@@ -6,12 +6,15 @@ use crate::components::authentication::calendar_task_guard::{
 use crate::components::authentication::global_auth::{check_auth_bearer, claims_from_req};
 use crate::components::errors::ApiError;
 use crate::components::services::audit_log::{log_event, LogEventParams};
+use crate::components::services::notifications::{
+    create_notification, CreateNotificationParams, NotifType,
+};
 use crate::components::structs::auth::{Claims, LawyerInfo, LawyerWithSpecialization, UserInfo};
 use crate::components::structs::database::{
-    AdminCalendarEvent, AdminCalendarEventsQuery, ClientBookingWithLawyerNpub, LawyerNpub,
-    LawyerTimeSlot, LawyerTimeSlotWithClientNpub, LawyerTimeSlotWithNpub, NewAdminEventRequest,
-    NewBookedSlot, NewTaskAssignmentRequest, NewUnavailableSlot, ProBonoDocs, RoomInfo,
-    TaskStatusUpdateRequest, UpdateSlotRequest,
+    AdminCalendarEvent, AdminCalendarEventsQuery, ClientBookingWithLawyerNpub,
+    DeclineBookingRequest, LawyerNpub, LawyerTimeSlot, LawyerTimeSlotWithClientNpub,
+    LawyerTimeSlotWithNpub, NewAdminEventRequest, NewBookedSlot, NewTaskAssignmentRequest,
+    NewUnavailableSlot, ProBonoDocs, RoomInfo, TaskStatusUpdateRequest, UpdateSlotRequest,
 };
 // use crate::components::authentication::global_auth::check_auth;
 
@@ -668,16 +671,19 @@ pub async fn add_booked_slot(
     let claims = claims_from_req(&req).map_err(|e| ApiError::Unauthorized(e.to_string()))?;
     let client_id = i64::from(claims.user_id);
 
-    // Verify the lawyer exists and is actually a lawyer
+    // Verify the lawyer exists and is actually a lawyer. `npub` is selected alongside the
+    // existence check purely so the notification body below can name them: the CLIENT is
+    // the caller here, so claims.sub is the client's npub, not the lawyer's. This probe
+    // already runs unconditionally, so carrying npub out of it costs no extra round-trip.
     let lawyer_check = sqlx::query!(
-        "SELECT id FROM public.users WHERE id = $1 AND is_lawyer = true",
+        "SELECT id, npub FROM public.users WHERE id = $1 AND is_lawyer = true",
         slot.lawyer_id as i64
     )
     .fetch_optional(pool.get_ref())
     .await;
 
-    match lawyer_check {
-        Ok(Some(_)) => {}
+    let lawyer_npub = match lawyer_check {
+        Ok(Some(row)) => row.npub,
         Ok(None) => {
             return Err(ApiError::NotFound(
                 "Lawyer not found or user is not a lawyer".into(),
@@ -687,7 +693,7 @@ pub async fn add_booked_slot(
             error!(error = ?e, "failed to verify lawyer");
             return Err(ApiError::Db(e));
         }
-    }
+    };
 
     // Authoritative confirmation: derive payment_tier/lightning_payment_hash from a paid,
     // owned invoice row — never from the request body. No invoice_id (the pro-bono path)
@@ -808,7 +814,24 @@ pub async fn add_booked_slot(
         }
     })?;
 
-    if promoted.is_some() {
+    if let Some(row) = &promoted {
+        if auto_confirmed {
+            let body = serde_json::json!({ "lawyer_npub": lawyer_npub }).to_string();
+            create_notification(
+                &mut *tx,
+                CreateNotificationParams {
+                    recipient_user_id: client_id as i32,
+                    notif_type: NotifType::PaymentVerified,
+                    body: Some(&body),
+                    reference_id: Some(row.id),
+                },
+            )
+            .await
+            .map_err(|e| {
+                error!(error = ?e, "failed to write payment_verified notification");
+                ApiError::Db(e)
+            })?;
+        }
         tx.commit().await.map_err(|e| {
             error!(error = ?e, "booking commit failed");
             ApiError::Db(e)
@@ -877,6 +900,26 @@ pub async fn add_booked_slot(
         if is_unique_violation(&e) { ApiError::Conflict("This invoice has already been used for a booking".into()) }
         else { ApiError::Db(e) }
     })?;
+
+    if let Some(row) = &inserted {
+        if auto_confirmed {
+            let body = serde_json::json!({ "lawyer_npub": lawyer_npub }).to_string();
+            create_notification(
+                &mut *tx,
+                CreateNotificationParams {
+                    recipient_user_id: client_id as i32,
+                    notif_type: NotifType::PaymentVerified,
+                    body: Some(&body),
+                    reference_id: Some(row.id),
+                },
+            )
+            .await
+            .map_err(|e| {
+                error!(error = ?e, "failed to write payment_verified notification");
+                ApiError::Db(e)
+            })?;
+        }
+    }
 
     tx.commit().await.map_err(|e| {
         error!(error = ?e, "booking commit failed");
@@ -1180,24 +1223,62 @@ pub async fn confirm_booking(
     let lawyer_id = i64::from(claims.user_id);
     let id = slot_id.into_inner();
 
-    let query_result = sqlx::query!(
-        "UPDATE public.lawyer_time_slots SET attorney_confirmed = true, updated_at = now() WHERE id = $1 AND lawyer_id = $2 AND status = 'booked'",
+    let mut tx = pool.get_ref().begin().await.map_err(|e| {
+        error!(error = ?e, "failed to begin confirm_booking tx");
+        ApiError::Db(e)
+    })?;
+
+    let updated = sqlx::query!(
+        "UPDATE public.lawyer_time_slots SET attorney_confirmed = true, updated_at = now()
+         WHERE id = $1 AND lawyer_id = $2 AND status = 'booked'
+         RETURNING client_id",
         id,
         lawyer_id
     )
-    .execute(pool.get_ref())
+    .fetch_optional(&mut *tx)
     .await
     .map_err(|e| {
         error!(lawyer_id = %lawyer_id, slot_id = %id, error = %e, "confirm_booking failed");
         ApiError::Db(e)
     })?;
 
-    if query_result.rows_affected() == 0 {
-        warn!(lawyer_id = %lawyer_id, slot_id = %id, "confirm_booking: booking not found");
-        return Err(ApiError::NotFound(
-            "Booking not found or already declined".into(),
-        ));
+    let row = match updated {
+        Some(row) => row,
+        None => {
+            tx.rollback().await.ok();
+            warn!(lawyer_id = %lawyer_id, slot_id = %id, "confirm_booking: booking not found");
+            return Err(ApiError::NotFound(
+                "Booking not found or already declined".into(),
+            ));
+        }
+    };
+
+    if let Some(client_id) = row.client_id {
+        // ManualVerified, not PaymentVerified: this is a lawyer reviewing payment proof by
+        // hand, distinct from add_booked_slot's server-auto-verified tiers. claims.sub is
+        // the confirming lawyer's own npub -- the route is gated by
+        // require_approved_lawyer_role, so the caller is definitionally the lawyer.
+        let body = serde_json::json!({ "lawyer_npub": claims.sub }).to_string();
+        create_notification(
+            &mut *tx,
+            CreateNotificationParams {
+                recipient_user_id: client_id as i32,
+                notif_type: NotifType::ManualVerified,
+                body: Some(&body),
+                reference_id: Some(id),
+            },
+        )
+        .await
+        .map_err(|e| {
+            error!(error = ?e, "failed to write manual_verified notification");
+            ApiError::Db(e)
+        })?;
     }
+
+    tx.commit().await.map_err(|e| {
+        error!(error = ?e, "confirm_booking commit failed");
+        ApiError::Db(e)
+    })?;
 
     Ok(HttpResponse::Ok().json(serde_json::json!({"message": "Booking confirmed"})))
 }
@@ -1207,29 +1288,86 @@ pub async fn decline_booking(
     req: HttpRequest,
     pool: web::Data<sqlx::PgPool>,
     slot_id: web::Path<i64>,
+    // Option<Json<T>>, not Json<T>: BookingActionButtons.tsx and booking.json's two decline
+    // tests all POST with no body, and a required body would 400 every one of them. Actix
+    // yields None on a missing (or unparseable) payload rather than erroring.
+    payload: Option<web::Json<DeclineBookingRequest>>,
 ) -> Result<HttpResponse, ApiError> {
     let claims = claims_from_req(&req).map_err(|e| ApiError::Unauthorized(e.to_string()))?;
     let lawyer_id = i64::from(claims.user_id);
     let id = slot_id.into_inner();
 
-    let query_result = sqlx::query!(
-        "UPDATE public.lawyer_time_slots SET status = 'cancelled', updated_at = now() WHERE id = $1 AND lawyer_id = $2 AND status = 'booked'",
+    /// Cap on the decline reason. It's rendered verbatim in the client's notification
+    /// popover, so this is about keeping that readable, not a security boundary.
+    const MAX_REASON_LEN: usize = 500;
+
+    let reason: Option<String> = payload
+        .and_then(|p| p.into_inner().reason)
+        .map(|r| r.trim().chars().take(MAX_REASON_LEN).collect::<String>())
+        .filter(|r| !r.is_empty());
+
+    // Now transactional (it wasn't before): the client's notification must land atomically
+    // with the cancellation, same contract as confirm_booking. RETURNING client_id is also
+    // new -- the old bare UPDATE left the recipient out of scope entirely.
+    let mut tx = pool.get_ref().begin().await.map_err(|e| {
+        error!(error = ?e, "failed to begin decline_booking tx");
+        ApiError::Db(e)
+    })?;
+
+    let updated = sqlx::query!(
+        "UPDATE public.lawyer_time_slots SET status = 'cancelled', updated_at = now()
+         WHERE id = $1 AND lawyer_id = $2 AND status = 'booked'
+         RETURNING client_id",
         id,
         lawyer_id
     )
-    .execute(pool.get_ref())
+    .fetch_optional(&mut *tx)
     .await
     .map_err(|e| {
         error!(lawyer_id = %lawyer_id, slot_id = %id, error = %e, "decline_booking failed");
         ApiError::Db(e)
     })?;
 
-    if query_result.rows_affected() == 0 {
-        warn!(lawyer_id = %lawyer_id, slot_id = %id, "decline_booking: booking not found");
-        return Err(ApiError::NotFound(
-            "Booking not found or already declined".into(),
-        ));
+    let row = match updated {
+        Some(row) => row,
+        None => {
+            tx.rollback().await.ok();
+            warn!(lawyer_id = %lawyer_id, slot_id = %id, "decline_booking: booking not found");
+            return Err(ApiError::NotFound(
+                "Booking not found or already declined".into(),
+            ));
+        }
+    };
+
+    if let Some(client_id) = row.client_id {
+        // The reason lives only here, deliberately not in lawyer_time_slots.reason: that
+        // column is already SELECTed by the booking-list endpoints, so writing it would
+        // change what those return as a side effect of adding a notification.
+        let body = serde_json::json!({
+            "lawyer_npub": claims.sub,
+            "reason": reason,
+        })
+        .to_string();
+        create_notification(
+            &mut *tx,
+            CreateNotificationParams {
+                recipient_user_id: client_id as i32,
+                notif_type: NotifType::ManualRejected,
+                body: Some(&body),
+                reference_id: Some(id),
+            },
+        )
+        .await
+        .map_err(|e| {
+            error!(error = ?e, "failed to write manual_rejected notification");
+            ApiError::Db(e)
+        })?;
     }
+
+    tx.commit().await.map_err(|e| {
+        error!(error = ?e, "decline_booking commit failed");
+        ApiError::Db(e)
+    })?;
 
     Ok(HttpResponse::Ok().json(serde_json::json!({"message": "Booking declined"})))
 }

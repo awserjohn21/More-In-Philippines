@@ -265,6 +265,12 @@ pub struct PendingLawyerItem {
     pub face_match_distance: Option<f64>,
     pub verified_registry_url: Option<String>,
     pub compliance_fields: Option<serde_json::Value>,
+    /// Whether this lawyer currently holds an active platform badge.
+    pub has_badge: bool,
+    /// Derived from `audit_logs` (category = 'badge'), not a stored column — the
+    /// latest badge-request lifecycle event for this lawyer, if any. One of
+    /// "pending" / "rejected" / `None` (never requested, or already badged).
+    pub badge_request_status: Option<String>,
 }
 
 /// Request body for updating a submission's selfie S3 key and/or face-match result.

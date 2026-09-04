@@ -311,16 +311,9 @@ export default function ClientMessages() {
     setSelectedNpub(conv.peerNpub);
     setMobileView("thread");
 
-    setConversations((prev) => {
-      const updated = prev.map((c) =>
-        c.conversationId === conv.conversationId ? { ...c, unread: 0 } : c
-      );
-      localStorage.setItem(
-        "client_unread_messages",
-        updated.reduce((s, c) => s + c.unread, 0).toString()
-      );
-      return updated;
-    });
+    setConversations((prev) =>
+      prev.map((c) => (c.conversationId === conv.conversationId ? { ...c, unread: 0 } : c))
+    );
 
     try {
       await api.post(`/api/chat/conversations/${conv.conversationId}/read`, {});

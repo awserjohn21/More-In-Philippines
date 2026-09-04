@@ -36,6 +36,11 @@ export interface PendingPayment {
   /** Set once add_booked_slot has succeeded, to guard against double-booking. */
   booked?: boolean;
 
+  /** Set once notifyLawyer has been called for this booking, to guard against duplicate
+   * lawyer DMs when the payment-return view remounts (revisit, refresh, back/forward) while
+   * still awaiting the lawyer's review. */
+  notified?: boolean;
+
    /** Only set for the lud16_manual_confirm tier — threaded into add_booked_slot so the
    * booking lands as pending until the lawyer reviews the payment hash and confirms. */
   paymentTier?: string;

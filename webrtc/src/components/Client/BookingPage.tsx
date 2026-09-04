@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useParams, useLocation, useNavigate } from 'react-router-dom';
+import { keyframes } from '@emotion/react';
 import {
   Box,
   Card,
@@ -16,6 +17,7 @@ import {
 import CloseIcon from '@mui/icons-material/Close';
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import ChevronRightIcon from '@mui/icons-material/ChevronRight';
+import CardGiftcardIcon from '@mui/icons-material/CardGiftcard';
 import ChatBubbleOutlineIcon from '@mui/icons-material/ChatBubbleOutlined';
 import SendIcon from '@mui/icons-material/Send';
 import api from '../Utils/apiClient';
@@ -45,6 +47,18 @@ import {
   type TimeSlot,
 } from './Calendar/bookingAvailability';
 
+// Draws the eye to "Request pro bono" when a code is actually in stock, without
+// resorting to the flashing-lights treatment (too gaudy for this site) — a single
+// bounce + left-right sway, then it settles.
+const proBonoAttention = keyframes`
+  0%, 100% { transform: translateY(0) rotate(0deg); }
+  15% { transform: translateY(-10px) rotate(-8deg); }
+  30% { transform: translateY(-8px) rotate(8deg); }
+  45% { transform: translateY(-3px) rotate(-6deg); }
+  60% { transform: translateY(0) rotate(6deg); }
+  75% { transform: translateY(-1px) rotate(-2deg); }
+`;
+
 interface DisplayChatMessage {
   id: string;
   content: string;
@@ -61,6 +75,13 @@ interface BookingLawyer {
   npub?: string;
   address?: string;
   image?: string;
+}
+
+// Minimal shape needed to re-verify a resumed pendingPayment record against the
+// server's current booking state — mirrors PaymentReturnView.tsx's local type.
+interface ResumeBookingSlot {
+  start_time: string;
+  end_time: string;
 }
 
 // Payment is not a step here: once a slot is chosen this page hands off to
@@ -147,9 +168,45 @@ export default function BookingPage() {
       clearPendingPayment(lawyerId);
       return;
     }
-    setResumePayment(rec);
-    setStep('payment');
-    setPaymentOpen(true);
+
+    // No booking attempt in flight yet (no proof/hash submitted, not yet booked) —
+    // nothing could have been declined server-side, so resume without a round trip.
+    if (!rec.booked && !rec.paymentProofKey && !rec.lightningPaymentHash) {
+      setResumePayment(rec);
+      setStep('payment');
+      setPaymentOpen(true);
+      return;
+    }
+
+    // A booking attempt was made (e.g. manual-verification proof submitted) — the
+    // lawyer may have since declined it, which frees the slot and never revisits this
+    // localStorage record. Confirm against the server before trusting it, otherwise a
+    // declined booking's stale record permanently reopens the "awaiting confirmation"
+    // screen instead of the calendar.
+    let cancelled = false;
+    (async () => {
+      try {
+        const { data } = await api.get<ResumeBookingSlot[]>(`/db_api/get_my_bookings/${lawyerId}`);
+        const stillActive = data.some((b) =>
+          rec.slotStartISO && rec.slotEndISO &&
+          new Date(b.start_time).getTime() === new Date(rec.slotStartISO).getTime() &&
+          new Date(b.end_time).getTime() === new Date(rec.slotEndISO).getTime()
+        );
+        if (cancelled) return;
+        if (stillActive) {
+          setResumePayment(rec);
+          setStep('payment');
+          setPaymentOpen(true);
+        } else {
+          clearPendingPayment(lawyerId);
+        }
+      } catch {
+        // Can't confirm either way — fail safe by not resuming into a possibly-dead
+        // awaiting screen; the calendar is always a safe fallback.
+        if (!cancelled) clearPendingPayment(lawyerId);
+      }
+    })();
+    return () => { cancelled = true; };
   }, [lawyerId]);
 
   // lawyerId (URL param) is the canonical id for API calls, matching the
@@ -182,6 +239,36 @@ export default function BookingPage() {
   useEffect(() => {
     fetchAvailability();
   }, [fetchAvailability]);
+
+  // Drives the "Request pro bono" attention animation — only worth playing if
+  // the lawyer actually has stock right now, per GET /screening/pro-bono-availability,
+  // or the client is actively redeeming a code in PaymentModal's probono-entry step.
+  // A finite-iteration CSS animation only (re)plays on a false→true edge of the style
+  // that carries it, so a plain boolean flag can't be reused across both triggers —
+  // once true it stays true and a second trigger wouldn't restart anything. Bumping
+  // this key instead forces the icon to remount, which always restarts it.
+  const [attentionKey, setAttentionKey] = useState(0);
+  const wasRedeemingProBono = useRef(false);
+  // Whether this lawyer holds an active verification badge — pro bono affordances
+  // (this button, the payment-method card in PaymentModal) are hidden without one.
+  // Starts `false` (fail closed) until the check resolves.
+  const [lawyerBadged, setLawyerBadged] = useState(false);
+
+  useEffect(() => {
+    if (!lawyerId) return;
+    let isMounted = true;
+    api
+      .get(`/screening/pro-bono-availability/${lawyerId}`)
+      .then((res) => {
+        if (!isMounted) return;
+        if (res.data?.available) setAttentionKey((k) => k + 1);
+        setLawyerBadged(Boolean(res.data?.lawyer_badged));
+      })
+      .catch(() => {});
+    return () => {
+      isMounted = false;
+    };
+  }, [lawyerId]);
 
   // ---------------------- chat ----------------------
   const [chatOpen, setChatOpen] = useState(openChatOnLoad);
@@ -347,6 +434,36 @@ export default function BookingPage() {
           <Typography variant="body2" color="text.secondary">{lawyer.address}</Typography>
         )}
       </Box>
+      {lawyerBadged && (
+        <Button
+          variant="contained"
+          onClick={() => navigate('/screening/certificate-indigency', { state: { lawyer } })}
+          startIcon={
+            <CardGiftcardIcon
+              key={attentionKey}
+              sx={{
+                fontSize: 18,
+                ...(attentionKey > 0 && {
+                  animation: `${proBonoAttention} 1.4s ease-in-out 1`,
+                }),
+              }}
+            />}
+          sx={{
+            backgroundColor: "text.secondary",
+            borderRadius: 999,
+            textTransform: 'none',
+            fontWeight: 600,
+            px: 2,
+            py: 0.75,
+            whiteSpace: 'nowrap',
+            '&:hover': {
+              backgroundColor: 'text.primary',
+              transform: 'scale(1.05)',          }
+          }}
+        >
+          Request pro bono
+        </Button>
+      )}
       {lawyer.npub && (
         <IconButton onClick={() => setChatOpen(true)} aria-label="Message this attorney">
           <ChatBubbleOutlineIcon />
@@ -514,7 +631,7 @@ export default function BookingPage() {
               setPaymentEyebrow(null);
               setStep('schedule');
             }}
-            onStepChange={(s) =>
+            onStepChange={(s) => {
               setPaymentEyebrow(
                 s === 'payment-choice' ? 'Step 2 of 2 · Choose booking method'
                 : s === 'btcpay-method' ? 'Pay in Bitcoin · Choose method'
@@ -524,11 +641,22 @@ export default function BookingPage() {
                 : s === 'onchain-wait' ? 'Pay in Bitcoin · On-chain'
                 : s === 'slot-unavailable' ? 'Slot no longer available'
                 : s === 'error' ? 'Something went wrong'
+                : s === 'return' ? 'Pay in Bitcoin · Confirming payment'
                 : 'Booking Confirmed'
-              )
-            }
+              );
+              const enteringProBono = s === 'probono-entry';
+              // onStepChange re-fires on every BookingPage re-render (its identity
+              // changes each render, and PaymentModal's effect depends on it) even
+              // when `s` hasn't actually changed — only bump the key on a genuine
+              // false→true edge, or every unrelated re-render would replay it.
+              if (enteringProBono && !wasRedeemingProBono.current) {
+                setAttentionKey((k) => k + 1);
+              }
+              wasRedeemingProBono.current = enteringProBono;
+            }}
             lawyerId={lawyerId}
             lawyerNpub={lawyer.npub ?? null}
+            lawyerBadged={lawyerBadged}
             selectedDate={selectedDate}
             timeSlotDisplay={selectedSlot?.display ?? ''}
             slotStartTime={selectedSlot?.startTime ?? null}

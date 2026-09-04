@@ -1,25 +1,47 @@
 import { useEffect, useState, useCallback } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import {
-  Card,
-  CardHeader,
-  CardContent,
   Box,
-  Typography,
   Button,
-  Alert,
+  CardContent,
   Chip,
   CircularProgress,
+  Container,
+  Alert,
+  Typography,
 } from "@mui/material";
+import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import api from "../../Utils/apiClient";
 import { extractApiError } from "../../Utils/apiClient";
 import { resolveDocumentUrl } from "../../Utils/documentViewer";
+import { AccentCard } from "../../Utils/LawyerPrimitives";
 import BookingActionButtons from "./BookingActionButtons";
-import { fmt, type LawyerBooking } from "./BookingRequests";
 
-/** Lawyer-facing detail page for a single booking submission: the same row shown in
- * BookingRequests.tsx's pending list, but as its own page so the proof is immediately
- * visible instead of tucked in an alert. Reached from that list's "View submission" button. */
+/** A single lawyer's booking, as returned by GET /db_api/lawyer_bookings[/:id]. */
+export interface LawyerBooking {
+  id: number;
+  client_id: number | null;
+  start_time: string;
+  end_time: string;
+  status: string;
+  reason: string | null;
+  attorney_confirmed: boolean;
+  payment_tier: string | null;
+  lightning_payment_hash: string | null;
+  payment_proof_key: string | null;
+}
+
+export function fmt(dt: string): string {
+  const d = new Date(dt);
+  return isNaN(d.getTime()) ? dt : d.toLocaleString();
+}
+
+/**
+ * Lawyer-facing detail page for a single booking submission — the proof screenshot and
+ * lightning-hash warning that don't fit on `AdminMain.tsx`'s compact request cards.
+ * Reached from that panel's "View submission" button, nested under `LawyerLayout` (see
+ * `Routes.tsx`) so the persistent `LawyerTopBar` stays mounted with Home highlighted.
+ */
 export default function BookingDetailPage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
@@ -79,39 +101,44 @@ export default function BookingDetailPage() {
   }, [booking?.payment_proof_key]);
 
   return (
-    <Card variant="outlined" sx={{ mb: 4 }}>
-      <CardHeader
-        title={<Typography sx={{ fontWeight: 600 }}>📋 Booking Submission {id ? `#${id}` : ""}</Typography>}
-        action={
-          <Button size="small" variant="outlined" onClick={() => navigate('/admin/bookings')}>
-            Back to requests
-          </Button>
-        }
-      />
-      <CardContent>
-        {loading && (
-          <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'text.secondary', py: 3 }}>
-            <CircularProgress size={18} sx={{ mr: 1 }} />
-            Loading submission…
-          </Box>
-        )}
+    <Container maxWidth="sm" sx={{ py: 4 }}>
+      <Button
+        startIcon={<ArrowBackIcon />}
+        onClick={() => navigate("/admin/dashboard")}
+        sx={{ mb: 2, textTransform: "none", color: "text.secondary" }}
+      >
+        Back to Dashboard
+      </Button>
 
-        {!loading && error && <Alert severity="error">{error}</Alert>}
+      <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, mb: 1.75 }}>
+        <Typography sx={{ fontFamily: '"Cormorant Garamond", serif', fontSize: "1.3rem", fontWeight: 500 }}>
+          Booking Submission{id ? ` #${id}` : ""}
+        </Typography>
+        <Box sx={{ flex: 1, height: "1px", bgcolor: "divider" }} />
+      </Box>
 
-        {!loading && !error && !booking && (
-          <Typography variant="body2" color="text.secondary" sx={{ mb: 0 }}>
-            Booking not found.
-          </Typography>
-        )}
+      {loading && (
+        <Box sx={{ display: 'flex', alignItems: 'center', color: 'text.secondary', py: 3 }}>
+          <CircularProgress size={16} sx={{ mr: 1 }} />
+          <Typography variant="body2">Loading submission…</Typography>
+        </Box>
+      )}
 
-        {!loading && booking && (
-          <Box sx={{ border: 1, borderColor: 'divider', borderRadius: 1, p: 2 }}>
-            <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', mb: 2 }}>
+      {!loading && error && <Alert severity="error" sx={{ py: 0.5 }}>{error}</Alert>}
+
+      {!loading && !error && !booking && (
+        <Typography variant="body2" color="text.disabled">Booking not found.</Typography>
+      )}
+
+      {!loading && booking && (
+        <AccentCard accentPosition="left">
+          <CardContent>
+            <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', mb: 1 }}>
               <Box>
-                <Typography sx={{ fontWeight: 600 }}>{fmt(booking.start_time)}</Typography>
-                <Typography variant="body2" color="text.secondary">to {fmt(booking.end_time)}</Typography>
+                <Typography variant="body2" sx={{ fontWeight: 600 }}>{fmt(booking.start_time)}</Typography>
+                <Typography variant="caption" color="text.secondary">to {fmt(booking.end_time)}</Typography>
                 {booking.reason && (
-                  <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
+                  <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 0.5 }}>
                     {booking.reason}
                   </Typography>
                 )}
@@ -122,10 +149,8 @@ export default function BookingDetailPage() {
             </Box>
 
             {booking.payment_tier === "lud16_manual_confirm" && booking.lightning_payment_hash && (
-              <Alert severity="warning" sx={{ mb: 2 }}>
-                <Typography variant="body2" sx={{ fontWeight: 600, mb: 0.5 }}>
-                  ⚠️ Self-reported payment — verify before confirming
-                </Typography>
+              <Alert severity="warning" sx={{ mb: 1, py: 0.5 }}>
+                <Typography variant="body2" sx={{ fontWeight: 600, mb: 0.5 }}>⚠️ Self-reported payment — verify before confirming</Typography>
                 <Typography variant="body2">
                   Check this payment hash against your own wallet's paid-invoices history:
                 </Typography>
@@ -134,45 +159,35 @@ export default function BookingDetailPage() {
                 </Box>
               </Alert>
             )}
-
             {booking.payment_proof_key && (
-              <Alert severity="warning" sx={{ mb: 2 }}>
-                <Typography variant="body2" sx={{ fontWeight: 600, mb: 1 }}>
-                  ⚠️ Self-reported payment — review the screenshot before confirming
-                </Typography>
+              <Alert severity="warning" sx={{ mb: 1, py: 0.5 }}>
+                <Typography variant="body2" sx={{ fontWeight: 600, mb: 0.5 }}>⚠️ Self-reported payment — review the screenshot before confirming</Typography>
                 {proofLoading && (
                   <Box sx={{ display: 'flex', alignItems: 'center', color: 'text.secondary' }}>
-                    <CircularProgress size={16} sx={{ mr: 1 }} />
-                    Loading screenshot…
+                    <CircularProgress size={14} sx={{ mr: 1 }} />
+                    <Typography variant="body2">Loading screenshot…</Typography>
                   </Box>
                 )}
-                {!proofLoading && proofError && (
-                  <Typography variant="body2" color="error">{proofError}</Typography>
-                )}
+                {!proofLoading && proofError && <Typography variant="body2" color="error">{proofError}</Typography>}
                 {!proofLoading && proofUrl && (
                   <Box
                     component="img"
                     src={proofUrl}
                     alt="Payment proof screenshot"
-                    sx={{
-                      maxHeight: 480,
-                      maxWidth: '100%',
-                      borderRadius: 1,
-                      border: 1,
-                      borderColor: 'divider',
-                      mt: 1,
-                    }}
+                    sx={{ maxWidth: '100%', maxHeight: 480, borderRadius: 1, border: '1px solid', borderColor: 'divider', mt: 1 }}
                   />
                 )}
               </Alert>
             )}
 
             {!booking.attorney_confirmed && (
-              <BookingActionButtons bookingId={booking.id} onActed={load} />
+              <Box sx={{ mt: 1.25 }}>
+                <BookingActionButtons bookingId={booking.id} onActed={load} />
+              </Box>
             )}
-          </Box>
-        )}
-      </CardContent>
-    </Card>
+          </CardContent>
+        </AccentCard>
+      )}
+    </Container>
   );
 }

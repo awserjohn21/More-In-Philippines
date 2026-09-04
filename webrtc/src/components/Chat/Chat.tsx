@@ -1,12 +1,8 @@
 import { useState, useEffect, useRef, useMemo } from "react";
 import { useParams } from "react-router-dom";
-import * as Y from "yjs";
-import { WebsocketProvider } from "y-websocket";
-import { WS_URL_YJS, ROOM_CHAT_TRANSPORT } from "../../config/api";
 import { Box, IconButton, InputBase, Stack, Typography } from "@mui/material";
 import SendIcon from "@mui/icons-material/Send";
 import LockOutlinedIcon from "@mui/icons-material/LockOutlined";
-import "../css/Chat.css";
 import { useCallTypes } from "../States/GlobalTypes";
 import { useTokenState } from "../States/AuthStates";
 import { isMlsSupported } from "../Utils/mlsEngine";
@@ -27,40 +23,21 @@ interface ChatSidebarProps {
   onUnreadChange?: (count: number) => void;
 }
 
-type EncryptionBadgeStatus = "connecting" | "encrypted" | "unavailable" | "none";
+type EncryptionBadgeStatus = "connecting" | "encrypted" | "unavailable";
 
-/**
- * Chat sidebar for session. Transport is chosen via `ROOM_CHAT_TRANSPORT`
- * (`src/config/api.ts`, `VITE_ROOM_CHAT_TRANSPORT`):
- *  - "yjs" (default) — the original shared `Y.Array` over WebSocket. No real
- *    encryption beyond transport TLS; kept working during rollout.
- *  - "mls" — pairwise Marmot/MLS lines fanned out to every other current room
- *    participant (`roomMlsManager.ts`), reusing the same MLS stack as the 1:1
- *    client↔lawyer chat. Genuinely end-to-end encrypted — the backend never
- *    sees plaintext or ciphertext.
- */
+/** Chat thread for the room panel's Chat tab: pairwise Marmot/MLS lines fanned
+ *  out to every other current room participant (`roomMlsManager.ts`), reusing
+ *  the same MLS stack as the 1:1 client↔lawyer chat — genuinely end-to-end
+ *  encrypted, the backend never sees plaintext or ciphertext. The panel owns
+ *  the surrounding chrome, tabs, and open/close state; this renders only the
+ *  thread and composer. */
 const ChatSidebar = ({ userName, isActive, onUnreadChange }: ChatSidebarProps) => {
   const { room } = useParams(); // Get session key from URL
-  /** State for the list of chat messages (Yjs transport only). */
-  const [messages, setMessages] = useState<Message[]>([]);
-  /** State for the current text input. */
   const [input, setInput] = useState("");
   const [unreadCount, setUnreadCount] = useState(0);
-  /** Reference to the shared Yjs array containing chat messages. */
-  const yArrayRef = useRef<Y.Array<Message> | null>(null);
   const isActiveRef = useRef(isActive);
   const prevMsgLengthRef = useRef(0);
-  /** Timestamp of when this client first joined this room — persisted across refreshes via sessionStorage. Yjs transport only. */
-  const joinedAtRef = useRef((() => {
-    const key = `chat-joined-${room}`;
-    const stored = sessionStorage.getItem(key);
-    if (stored) return parseInt(stored, 10);
-    const ts = Date.now();
-    if (room) sessionStorage.setItem(key, String(ts));
-    return ts;
-  })());
 
-  // --- MLS room-chat state (used only when ROOM_CHAT_TRANSPORT === "mls") ---
   const participants = useCallTypes((s) => s.participants);
   const participantNpubs = useCallTypes((s) => s.participantNpubs);
   const ownNpub = useTokenState((s) => s.npub);
@@ -69,7 +46,6 @@ const ChatSidebar = ({ userName, isActive, onUnreadChange }: ChatSidebarProps) =
   const [mlsMessages, setMlsMessages] = useState<RoomChatMessage[]>([]);
   const [lineStatuses, setLineStatuses] = useState<Map<string, LineStatus>>(new Map());
   const [expectedLineCount, setExpectedLineCount] = useState(0);
-  const prevBadgeStatusRef = useRef<EncryptionBadgeStatus>("none");
 
   const ownPubkeyHex = useMemo(() => (ownNpub ? convertToHex(ownNpub) : null), [ownNpub]);
 
@@ -85,38 +61,8 @@ const ChatSidebar = ({ userName, isActive, onUnreadChange }: ChatSidebarProps) =
     return map;
   }, [participantNpubs, participants]);
 
-  // --- Yjs transport (default) ---
-  // WebSocket provider (Ensures persistence)
-  /** Connects Yjs doc to WebSocket, gets chat array, clears on sync, observes and cleans up on unmount. */
+  /** Manager lifecycle: one per room. */
   useEffect(() => {
-    if (ROOM_CHAT_TRANSPORT !== "yjs" || !room) return;
-
-    const ydoc = new Y.Doc();
-    const provider = new WebsocketProvider(WS_URL_YJS, room ?? "default-room", ydoc);
-    const yArray = ydoc.getArray<Message>("chat");
-    yArrayRef.current = yArray;
-
-    const updateMessages = () => {
-      const arr = yArray.toArray().filter(m => typeof m.id === "number" && m.id >= joinedAtRef.current);
-      if (!isActiveRef.current) {
-        const newCount = arr.length - prevMsgLengthRef.current;
-        if (newCount > 0) setUnreadCount((c) => c + newCount);
-      }
-      prevMsgLengthRef.current = arr.length;
-      setMessages([...arr]);
-    };
-    yArray.observeDeep(updateMessages);
-
-    return () => {
-      yArray.unobserve(updateMessages);
-      provider.disconnect();
-      yArrayRef.current = null;
-    };
-  }, [room]);
-
-  // --- MLS transport: manager lifecycle ---
-  useEffect(() => {
-    if (ROOM_CHAT_TRANSPORT !== "mls") return;
     const manager = new RoomMlsManager({
       onMessagesChanged: setMlsMessages,
       onStatusChanged: setLineStatuses,
@@ -129,10 +75,10 @@ const ChatSidebar = ({ userName, isActive, onUnreadChange }: ChatSidebarProps) =
     };
   }, [room]);
 
-  // --- MLS transport: open/close a private line as the room roster's npubs change ---
+  /** Opens/closes a private line as the room roster's npubs change. */
   useEffect(() => {
-    if (ROOM_CHAT_TRANSPORT !== "mls" || !managerRef.current) return;
     const manager = managerRef.current;
+    if (!manager) return;
     const currentPeerNpubs = new Set(
       Object.values(participantNpubs).filter(
         (npub): npub is string => !!npub && npub !== ownNpub,
@@ -155,9 +101,8 @@ const ChatSidebar = ({ userName, isActive, onUnreadChange }: ChatSidebarProps) =
     setExpectedLineCount(currentPeerNpubs.size);
   }, [participantNpubs, ownNpub]);
 
-  // --- MLS transport: unread-count tracking (mirrors the Yjs path above) ---
+  /** Unread-count tracking while the Chat tab isn't the visible one. */
   useEffect(() => {
-    if (ROOM_CHAT_TRANSPORT !== "mls") return;
     if (!isActiveRef.current) {
       const newCount = mlsMessages.length - prevMsgLengthRef.current;
       if (newCount > 0) setUnreadCount((c) => c + newCount);
@@ -177,92 +122,58 @@ const ChatSidebar = ({ userName, isActive, onUnreadChange }: ChatSidebarProps) =
   }, [unreadCount, onUnreadChange]);
 
   const encryptionBadgeStatus: EncryptionBadgeStatus = useMemo(() => {
-    if (ROOM_CHAT_TRANSPORT !== "mls") return "none";
     if (!isMlsSupported() || !ownNpub) return "unavailable";
     if (expectedLineCount === 0) return "encrypted"; // alone in the room — nothing to connect to yet
     const openCount = [...lineStatuses.values()].filter((s) => s === "open").length;
     return openCount >= expectedLineCount ? "encrypted" : "connecting";
   }, [ownNpub, expectedLineCount, lineStatuses]);
 
-  useEffect(() => {
-    if (ROOM_CHAT_TRANSPORT === "mls" && prevBadgeStatusRef.current !== encryptionBadgeStatus) {
-      console.debug(`[room-chat] badge status: ${prevBadgeStatusRef.current} -> ${encryptionBadgeStatus}`);
-      prevBadgeStatusRef.current = encryptionBadgeStatus;
-    }
-  }, [encryptionBadgeStatus]);
-
-  /** Pushes a new message to the active transport and clears input. */
-  const sendMessage = () => {
-    if (!input.trim() || !userName.trim()) return;
-    // Defense in depth alongside the input/button `disabled` wiring below —
-    // a message sent before the MLS line to the other participant is open
-    // would just be queued/dropped by RoomMlsManager with nowhere real to go.
-    if (encryptionBadgeStatus === "connecting") return;
-    if (ROOM_CHAT_TRANSPORT === "mls") {
-      managerRef.current?.sendMessage(input);
-    } else if (yArrayRef.current) {
-      yArrayRef.current.push([{ id: Date.now(), text: input, sender: userName }]);
-    }
-    setInput("");
-  };
-
   // The MLS handshake to the other participant hasn't opened yet — sending now
   // would have nowhere real to go, so the input/button are disabled until it
   // resolves to "encrypted" (never true for a solo participant, see the memo
-  // above, and never true on the Yjs transport, which has no "connecting" state).
+  // above).
   const isConnecting = encryptionBadgeStatus === "connecting";
 
-  const displayMessages: Message[] =
-    ROOM_CHAT_TRANSPORT === "mls"
-      ? mlsMessages.map((m) => {
-          const isMine = m.sourceNpub === "__self__" || m.sender_user_id === ownPubkeyHex;
-          return {
-            id: m.clientId ?? m.id,
-            text: m.body,
-            sender: isMine ? userName : hexToDisplayName.get(String(m.sender_user_id)) || "Participant",
-          };
-        })
-      : messages;
+  /** Pushes a new message down every open MLS line and clears input. */
+  const sendMessage = () => {
+    if (!input.trim() || !userName.trim() || isConnecting) return;
+    managerRef.current?.sendMessage(input);
+    setInput("");
+  };
+
+  const displayMessages: Message[] = mlsMessages.map((m) => {
+    const isMine = m.sourceNpub === "__self__" || m.sender_user_id === ownPubkeyHex;
+    return {
+      id: m.clientId ?? m.id,
+      text: m.body,
+      sender: isMine ? userName : hexToDisplayName.get(String(m.sender_user_id)) || "Participant",
+    };
+  });
 
   return (
     <>
-      {/* Thread. The panel owns the chrome, tabs and open/close state, so this
-          renders only the conversation and composer. The encryption pill is shown
-          only on the MLS transport, where the claim is actually true — on plain
-          Yjs over WSS it would be a lie, and the room header's "Privileged &
-          confidential" already carries the honest statement. */}
-      {ROOM_CHAT_TRANSPORT === "mls" && (
-        <Stack
-          direction="row"
-          spacing={0.5}
-          sx={{ alignItems: "center", px: 1.5, py: 0.75, borderBottom: "1px solid", borderColor: "divider" }}
-        >
-          <LockOutlinedIcon sx={{ fontSize: 14, color: "text.disabled" }} />
-          <Typography variant="caption" color="text.disabled">
-            {encryptionBadgeStatus === "encrypted"
-              ? "Encrypted"
-              : encryptionBadgeStatus === "connecting"
-                ? "Connecting…"
-                : "Unavailable"}
-          </Typography>
-        </Stack>
-      )}
+      {/* Encryption status row. */}
+      <Stack
+        direction="row"
+        spacing={0.5}
+        sx={{ alignItems: "center", px: 1.5, py: 1, borderBottom: "1px solid", borderColor: "divider" }}
+      >
+        <LockOutlinedIcon sx={{ fontSize: 14, color: "text.disabled" }} />
+        <Typography variant="caption" color="text.disabled">
+          {encryptionBadgeStatus === "encrypted"
+            ? "Encrypted"
+            : encryptionBadgeStatus === "connecting"
+              ? "Connecting…"
+              : "Unavailable"}
+        </Typography>
+      </Stack>
 
+      {/* Thread. Own messages sit right-aligned in an accented frame, others read as
+          plain left-aligned text — per the room reference. */}
       <Box sx={{ flex: 1, minHeight: 0, overflowY: "auto", px: 1.5, py: 1.5, display: "flex", flexDirection: "column", gap: 1.5 }}>
-        {isConnecting ? (
-          <Box sx={{ flex: 1, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center" }}>
-            <Stack direction="row" spacing={1} sx={{ alignItems: "center", color: "text.disabled" }} aria-hidden="true">
-              {[0, 1, 2, 3, 4].map((i) => (
-                <span key={i} className="chat-connecting-dot" style={{ animationDelay: `${i * 0.15}s` }} />
-              ))}
-            </Stack>
-            <Typography variant="body2" color="text.disabled" sx={{ mt: 1.5 }}>
-              Connecting to chat
-            </Typography>
-          </Box>
-        ) : displayMessages.length === 0 ? (
+        {displayMessages.length === 0 ? (
           <Typography variant="body2" color="text.disabled" sx={{ textAlign: "center", py: 3 }}>
-            No messages yet.
+            {isConnecting ? "Connecting to chat…" : "No messages yet."}
           </Typography>
         ) : (
           displayMessages.map((msg) => {

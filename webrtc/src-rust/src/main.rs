@@ -24,7 +24,8 @@ use crate::components::api::chat::{
     conversation_with, list_conversations, list_messages, mark_read, send_message,
 };
 use crate::components::api::lawyer_onboarding::{
-    approve_lawyer, delete_lawyer, get_detail, list_pending, reject_lawyer,
+    approve_badge_request, approve_lawyer, delete_lawyer, get_detail, list_pending,
+    reject_badge_request, reject_lawyer,
 };
 use crate::components::authentication::chat_auth::require_chat_participant;
 use crate::components::authentication::client_auth::verify_login;
@@ -54,9 +55,14 @@ use crate::components::api::account_admin::{
 };
 use crate::components::api::approval_status::{get_approval_status, get_my_approval_status};
 use crate::components::api::audit_logs::list_audit_logs;
-use crate::components::api::badge::{get_account_badge, get_lawyer_badge};
+use crate::components::api::badge::{
+    create_badge_request, get_account_badge, get_badge_request_status, get_lawyer_badge,
+};
 use crate::components::api::lawyer_cleanup_settings::{
     get_lawyer_cleanup_status, toggle_lawyer_cleanup,
+};
+use crate::components::api::notifications::{
+    get_unread_count, list_notifications, mark_notification_read,
 };
 use crate::components::api::superadmin_screening::{
     approve_screening, get_screening, list_screenings, reject_screening,
@@ -74,7 +80,8 @@ use crate::components::api::affidavit_screening::{
     update_selfie_key,
 };
 use crate::components::api::screening::{
-    create_screening_submission, list_screening_submissions, update_screening_decision,
+    check_pro_bono_availability, create_screening_submission, list_screening_submissions,
+    update_screening_decision,
 };
 use crate::components::database::database_admin::{
     approve_request, fetch_approvals, get_data, get_user_info, get_user_room, reject_request,
@@ -624,6 +631,14 @@ async fn main() -> std::io::Result<()> {
                             .route("/{npub}/approve", web::post().to(approve_lawyer))
                             .route("/{npub}/reject", web::post().to(reject_lawyer))
                             .route("/{npub}/delete", web::delete().to(delete_lawyer))
+                            .route(
+                                "/{npub}/badge_request/approve",
+                                web::post().to(approve_badge_request),
+                            )
+                            .route(
+                                "/{npub}/badge_request/reject",
+                                web::post().to(reject_badge_request),
+                            )
                             .route("/{npub}", web::get().to(get_detail)),
                     )
                     // Certificate of Indigency Screening ("Eyeball of Certifications"). Gated by
@@ -718,12 +733,29 @@ async fn main() -> std::io::Result<()> {
                             .wrap(from_fn(bearer_auth_middleware))
                             .route(web::get().to(get_account_badge)),
                     )
+                    // Notifications (any authenticated role, self-scoped)
+                    .service(
+                        web::scope("/notifications")
+                            .wrap(from_fn(bearer_auth_middleware))
+                            .route("", web::get().to(list_notifications))
+                            .route("/unread_count", web::get().to(get_unread_count))
+                            .route("/{id}/read", web::post().to(mark_notification_read)),
+                    )
                     // Lawyer — Badge (alias, kept during transition to account_badges)
                     .service(
                         web::resource("/lawyers/badge")
                             .wrap(from_fn(require_approved_lawyer_role))
                             .wrap(from_fn(bearer_auth_middleware))
                             .route(web::get().to(get_lawyer_badge)),
+                    )
+                    // Lawyer — self-service badge request for accounts approved before
+                    // badge issuance existed (see services::badge_request).
+                    .service(
+                        web::resource("/lawyers/badge_request")
+                            .wrap(from_fn(require_approved_lawyer_role))
+                            .wrap(from_fn(bearer_auth_middleware))
+                            .route(web::get().to(get_badge_request_status))
+                            .route(web::post().to(create_badge_request)),
                     )
                     // no auth at all — the doc comment explicitly says this is intentional.
                     // Bare approval_status only; rejection_feedback lives behind the
@@ -1012,6 +1044,14 @@ async fn main() -> std::io::Result<()> {
                             .wrap(from_fn(require_approved_lawyer_role))
                             .route(web::post().to(update_screening_decision)),
                     ),
+            )
+            // Read-only, non-sensitive (just a boolean) — any authenticated role can check
+            // whether a given lawyer currently has pro bono stock, e.g. the booking page
+            // deciding whether to draw attention to its "Request pro bono" button.
+            .service(
+                web::scope("/screening/pro-bono-availability")
+                    .wrap(from_fn(bearer_auth_middleware))
+                    .route("/{lawyer_id}", web::get().to(check_pro_bono_availability)),
             )
             // Affidavit of Lawyer Screening — mixed auth, checked inline per-route (via
             // check_auth_bearer in the handler) rather than middleware, because each one has

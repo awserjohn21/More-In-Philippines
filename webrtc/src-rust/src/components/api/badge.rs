@@ -4,6 +4,10 @@ use tracing::error;
 
 use crate::components::authentication::global_auth::claims_from_req;
 use crate::components::errors::ApiError;
+use crate::components::services::badge_issuance::has_active_badge;
+use crate::components::services::badge_request::{
+    latest_request_status, log_requested, RequestStatus,
+};
 
 /// GET /api/account/badge
 ///
@@ -75,4 +79,94 @@ pub async fn get_lawyer_badge(req: HttpRequest, pool: web::Data<PgPool>) -> impl
             Err(ApiError::Db(e))
         }
     }
+}
+
+/// GET /api/lawyers/badge_request
+///
+/// Self-scoped status check for the legacy-lawyer badge request flow (see
+/// `services::badge_request` for the full design). Gated by
+/// `require_approved_lawyer_role` + `bearer_auth_middleware`. Lets the Profile →
+/// Badge tab decide whether to show "Request Badge", a pending notice, or a
+/// rejection reason with a "Request Again" action.
+pub async fn get_badge_request_status(
+    req: HttpRequest,
+    pool: web::Data<PgPool>,
+) -> Result<HttpResponse, ApiError> {
+    let claims = claims_from_req(&req).map_err(|e| ApiError::Unauthorized(e.to_string()))?;
+
+    let badged = has_active_badge(pool.get_ref(), &claims.sub)
+        .await
+        .map_err(|e| {
+            error!(error = ?e, npub = %claims.sub, "DB error checking active badge");
+            ApiError::Db(e)
+        })?;
+
+    if badged {
+        return Ok(HttpResponse::Ok().json(serde_json::json!({
+            "status": "active",
+            "feedback": Option::<String>::None,
+        })));
+    }
+
+    let status = latest_request_status(pool.get_ref(), &claims.sub)
+        .await
+        .map_err(|e| {
+            error!(error = ?e, npub = %claims.sub, "DB error checking badge request status");
+            ApiError::Db(e)
+        })?;
+
+    let feedback = match &status {
+        RequestStatus::Rejected { feedback } => feedback.clone(),
+        _ => None,
+    };
+
+    Ok(HttpResponse::Ok().json(serde_json::json!({
+        "status": status.as_str(),
+        "feedback": feedback,
+    })))
+}
+
+/// POST /api/lawyers/badge_request
+///
+/// Self-service badge request for an approved lawyer with no active badge yet
+/// (typically one approved before badge issuance existed). Re-checks eligibility
+/// server-side — the frontend button is expected to hide itself once already
+/// pending/badged, but that's UI convenience only, never trusted here.
+pub async fn create_badge_request(
+    req: HttpRequest,
+    pool: web::Data<PgPool>,
+) -> Result<HttpResponse, ApiError> {
+    let claims = claims_from_req(&req).map_err(|e| ApiError::Unauthorized(e.to_string()))?;
+
+    let badged = has_active_badge(pool.get_ref(), &claims.sub)
+        .await
+        .map_err(|e| {
+            error!(error = ?e, npub = %claims.sub, "DB error checking active badge");
+            ApiError::Db(e)
+        })?;
+
+    if badged {
+        return Err(ApiError::ConflictWithCode(
+            "You already have an active badge.".into(),
+            "ALREADY_BADGED",
+        ));
+    }
+
+    let status = latest_request_status(pool.get_ref(), &claims.sub)
+        .await
+        .map_err(|e| {
+            error!(error = ?e, npub = %claims.sub, "DB error checking badge request status");
+            ApiError::Db(e)
+        })?;
+
+    if status == RequestStatus::Pending {
+        return Err(ApiError::ConflictWithCode(
+            "Your badge request is already pending review.".into(),
+            "REQUEST_ALREADY_PENDING",
+        ));
+    }
+
+    log_requested(pool.get_ref(), claims.user_id, &claims.sub).await;
+
+    Ok(HttpResponse::Ok().json(serde_json::json!({ "status": "pending" })))
 }

@@ -1,7 +1,7 @@
-import api from "../../Utils/apiClient";
-import { CHAT_TRANSPORT } from "../../../config/api";
-import { sendNostrDm } from "../../Utils/nostrDmSocket";
-import { getNamespacedAccountInfo } from "../../Utils/AuthContext";
+import api from "./apiClient";
+import { CHAT_TRANSPORT } from "../../config/api";
+import { sendNostrDm } from "./nostrDmSocket";
+import { getNamespacedAccountInfo } from "./AuthContext";
 
 
 /**
@@ -35,4 +35,15 @@ export function onchainHireDmBody(args: { amountSats?: number; txid?: string | n
   const amount = args.amountSats != null ? ` (${args.amountSats} sats)` : "";
   const tx = args.txid ? `\nTxID: ${args.txid}` : "";
   return `⚖️ A client has hired you and completed an on-chain payment${amount}.${tx}`;
+}
+
+/** Same mechanism as notifyLawyer — sends from the currently logged-in session
+ * (here, the lawyer) to the given peer npub. Named separately for readability
+ * at call sites, not because the underlying transport differs. */
+export async function notifyClient(clientNpub: string, body: string): Promise<boolean> {
+  return notifyLawyer(clientNpub, body);
+}
+
+export function probonoApprovedDmBody(code: string): string {
+  return `Greetings! I approved your pro bono request. Your pro bono code is: ${code}`;
 }

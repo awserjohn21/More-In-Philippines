@@ -30,6 +30,7 @@ import { showAlert, showConfirm } from "../Utils/AlertContext";
 import { listScreeningSubmissions, updateScreeningDecision } from "./screeningApi";
 import { getAiDisplay, getAiDisplayCompact } from "./aiClassificationDisplay";
 import { ScreeningStatus, ScreeningSubmission } from "./types";
+import { notifyClient, probonoApprovedDmBody } from "../Utils/notifyMessaging";
 
 type QueueFilter = ScreeningStatus | "all";
 
@@ -197,6 +198,10 @@ export default function LawyerScreeningQueuePage() {
         [submissionId]: updated.reviewer_notes ?? reviewerNotes,
       }));
       showAlert(`Submission ${status} successfully.`, "success");
+
+      if (status === "approved" && updated.pro_bono_code && updated.client_npub) {
+        void notifyClient(updated.client_npub, probonoApprovedDmBody(updated.pro_bono_code));
+      }
     } catch (err) {
       const message = extractApiError(err);
       showAlert(message, "danger");

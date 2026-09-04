@@ -63,7 +63,10 @@ function toConsultation(b: ClientBooking, now: Date): Consultation {
     date: formatDate(start),
     time: formatTime(start),
     duration: Math.max(0, Math.round((end.getTime() - start.getTime()) / 60000)),
-    status: classifyStatus(start, end, now),
+    // Awaiting-lawyer-review bookings stay flagged even past their scheduled time —
+    // a silently-expired unconfirmed booking should still read as "needs attention,"
+    // not roll into "completed" and disappear from view.
+    status: b.attorney_confirmed ? classifyStatus(start, end, now) : 'pending_verification',
     // No `matter` field exists on the real booking model (NewBookedSlot carries no
     // subject/notes at booking time) — left undefined rather than fabricated.
     room: String(b.lawyer_id),

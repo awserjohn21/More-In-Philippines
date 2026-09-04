@@ -17,7 +17,7 @@ import ErrorIcon from "@mui/icons-material/Error";
 import api from "../../Utils/apiClient";
 import { paywallFetch } from "../../Utils/paywallClient";
 import { PendingPayment, persistPendingPayment, updatePendingPayment, clearPendingPayment, isLightningResumable, type PaymentMethod } from "./pendingPayment";
-import { notifyLawyer, bookingDmBody } from "./notifyLawyer";
+import { notifyLawyer, bookingDmBody } from "../../Utils/notifyMessaging";
 import LightningPaymentModal, { type LightningInvoiceResponse } from "./LightningPaymentModal";
 import PaymentReturnView from "./PaymentReturnView";
 
@@ -29,6 +29,11 @@ interface PaymentModalProps {
     onSlotReleased?: () => void;
 	lawyerId: string;
 	lawyerNpub?: string | null; //NEW: persisted so the return page can message the lawyer
+	/** Whether this lawyer holds an active verification badge. Unbadged lawyers
+	 *  cannot distribute pro bono codes server-side, so the "Pro Bono Code"
+	 *  payment method is hidden entirely when false. Defaults to false (fail
+	 *  closed) for callers that haven't been updated to pass it. */
+	lawyerBadged?: boolean;
 	selectedDate: Date | null;
 	timeSlotDisplay: string;
 	slotStartTime: Date | null;
@@ -111,6 +116,7 @@ export default function PaymentModal({
     onSlotReleased,
 	lawyerId,
 	lawyerNpub,
+	lawyerBadged = false,
 	selectedDate,
 	timeSlotDisplay,
 	slotStartTime,
@@ -602,6 +608,7 @@ export default function PaymentModal({
             {step === "payment-choice" && (
             <>
                 <Stack direction={{ xs: "column", md: "row" }} spacing={2}>
+                {lawyerBadged && (
                 <Card
                     variant="outlined"
                     sx={{
@@ -626,6 +633,7 @@ export default function PaymentModal({
                     </Typography>
                     )}
                 </Card>
+                )}
 
                 <Card
                     variant="outlined"

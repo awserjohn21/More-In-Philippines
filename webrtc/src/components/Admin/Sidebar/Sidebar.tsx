@@ -55,11 +55,10 @@ const AdminSidebar = () => {
         const data_result = await api.get(`/db_api/data`);
         setData(data_result.data);
       } catch (error) {
-          console.error("AdminSidebar: failed to load documents", error);
+        console.error("AdminSidebar: failed to load documents", error);
       }
     };
     fetchData();
-    // Runs once on mount, as before.
   }, []);
 
   return (

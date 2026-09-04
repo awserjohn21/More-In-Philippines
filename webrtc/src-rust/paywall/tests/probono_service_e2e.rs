@@ -1,5 +1,5 @@
 use chrono::{Datelike, Utc};
-use paywall::services::probono::has_user_used_probono_this_month;
+use paywall::services::probono::{has_user_used_probono_this_month, lawyer_has_active_badge};
 use sqlx::{postgres::PgPoolOptions, Pool, Postgres, Row};
 use std::env;
 
@@ -73,7 +73,33 @@ async fn init_test_db() -> Pool<Postgres> {
     .await
     .expect("failed to create temp pro_bono_monthly_usage table");
 
+    // account_badges is also shadowed as TEMP so badge-gate tests never touch
+    // real badge data — this only mirrors the columns `lawyer_has_active_badge`
+    // reads, not the full production schema (no submission_id/badge_version FKs).
+    sqlx::query(
+        r#"
+        CREATE TEMP TABLE IF NOT EXISTS account_badges (
+            id SERIAL PRIMARY KEY,
+            npub TEXT NOT NULL,
+            badge_type TEXT NOT NULL,
+            revoked_at TIMESTAMP
+        )
+        "#,
+    )
+    .execute(&pool)
+    .await
+    .expect("failed to create temp account_badges table");
+
     pool
+}
+
+/// Seed an active lawyer badge for `npub`.
+async fn insert_mock_badge(pool: &Pool<Postgres>, npub: &str) {
+    sqlx::query("INSERT INTO account_badges (npub, badge_type) VALUES ($1, 'lawyer')")
+        .bind(npub)
+        .execute(pool)
+        .await
+        .expect("failed to insert mock badge");
 }
 
 /// Seed a mock user row into the temp users table and return its id + npub.
@@ -167,4 +193,56 @@ async fn probono_usage_finds_current_month_record() {
 
     assert_eq!(found_lawyer_id, lawyer_id);
     assert_eq!(found_lawyer_name, lawyer_npub);
+}
+
+// ---------------------------------------------------------------------------
+// Badge gate — proves the restriction in issue #288 actually distinguishes
+// badged from unbadged lawyers, and that a revoked badge is treated the same
+// as never having had one.
+
+#[tokio::test]
+async fn lawyer_without_badge_is_not_active() {
+    let pool = init_test_db().await;
+
+    let (lawyer_id, _) = insert_mock_user(&pool, "npub_unbadged_lawyer").await;
+
+    let badged = lawyer_has_active_badge(&pool, lawyer_id)
+        .await
+        .expect("query failed");
+
+    assert!(!badged, "a lawyer with no account_badges row must not pass");
+}
+
+#[tokio::test]
+async fn lawyer_with_active_badge_is_active() {
+    let pool = init_test_db().await;
+
+    let (lawyer_id, lawyer_npub) = insert_mock_user(&pool, "npub_badged_lawyer").await;
+    insert_mock_badge(&pool, &lawyer_npub).await;
+
+    let badged = lawyer_has_active_badge(&pool, lawyer_id)
+        .await
+        .expect("query failed");
+
+    assert!(badged, "a lawyer with an active badge row must pass");
+}
+
+#[tokio::test]
+async fn lawyer_with_revoked_badge_is_not_active() {
+    let pool = init_test_db().await;
+
+    let (lawyer_id, lawyer_npub) = insert_mock_user(&pool, "npub_revoked_lawyer").await;
+    insert_mock_badge(&pool, &lawyer_npub).await;
+
+    sqlx::query("UPDATE account_badges SET revoked_at = NOW() WHERE npub = $1")
+        .bind(&lawyer_npub)
+        .execute(&pool)
+        .await
+        .expect("failed to revoke mock badge");
+
+    let badged = lawyer_has_active_badge(&pool, lawyer_id)
+        .await
+        .expect("query failed");
+
+    assert!(!badged, "a revoked badge must not count as active");
 }
