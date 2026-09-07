@@ -14,9 +14,20 @@ const MAX_POLLS = 10;
 // submitted their proof), matching the on-chain confirmation poll's pace.
 const LAWYER_REVIEW_POLL_MS = 15000;
 
-interface LawyerBookingSlot {
+/**
+ * A row from `GET /db_api/get_my_bookings/{lawyerId}` — the caller's own bookings with one
+ * lawyer (Rust `LawyerTimeSlot`, filtered server-side to `status = 'booked'`).
+ *
+ * `status` is typed as `string` rather than the `'booked'` literal the query guarantees: the
+ * client calendar still branches on `"cancelled"` here, and a literal type would turn that dead
+ * branch into a compile error, forcing a behaviour change out of what is only a typing pass.
+ * The dead branch is reported separately.
+ */
+export interface LawyerBookingSlot {
+  id: number;
   start_time: string;
   end_time: string;
+  status: string;
   attorney_confirmed: boolean;
 }
 

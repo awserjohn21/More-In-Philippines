@@ -12,7 +12,13 @@ import { detectUserCountry } from '../../Calendar/timezone';
 import { useHolidays } from '../../Calendar/useHolidays';
 import LawyerMonthGrid, { LawyerDayDetailRail } from './LawyerMonthGrid';
 
-interface BookingResponse {
+/**
+ * A row from `GET /db_api/lawyer_unavailable_slots` — the lawyer's own merged calendar events
+ * and booked slots (Rust `LawyerTimeSlot`). Exported because AdminMain reads the same endpoint;
+ * four other files model this same payload with their own partial copies, which is worth
+ * collapsing one day but is a refactor, not a type annotation.
+ */
+export interface BookingResponse {
   id: number;
   client_id: number | null;
   start_time: string;

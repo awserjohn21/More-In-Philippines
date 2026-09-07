@@ -12,7 +12,7 @@ import { clearReloadHistory } from "./SessionRecovery";
 // Only utility, no React hook
 
 /** One `rooms` row as `GET /db_api/rooms` returns it — Rust `RoomInfo`, every column NOT NULL. */
-interface RoomRow {
+export interface RoomRow {
   room_id: number;
   room_name: string;
   user_count: number;

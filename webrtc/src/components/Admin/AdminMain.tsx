@@ -15,6 +15,11 @@ import { clearNamespacedAccountInfo } from "../Utils/AuthContext"
 import { showAlert } from "../Utils/AlertContext"
 import { AccentCard, StatusChip } from "../Utils/LawyerPrimitives"
 import JoinSessionPreview, { readAlwaysShowPreference } from "../Video/JoinSessionPreview"
+// Type-only imports (erased at compile time, no runtime dependency added). Both endpoints below
+// are already modelled elsewhere, and this payload is copied in four files as it is — reusing
+// beats adding a fifth partial copy.
+import type { RoomRow } from "../Utils/RoomUtils"
+import type { BookingResponse } from "./Calendar/LawyerCalendar"
 
 const MAX_USERS = 5;
 
@@ -27,6 +32,29 @@ interface LawyerBooking {
   status: string;
   reason: string | null;
   attorney_confirmed: boolean;
+}
+
+/**
+ * The room this lawyer hosts, from `GET /db_api/user_room`. `host` is not on the wire — the
+ * fetch resolves it from Nostr and assigns it onto the response before this is stored, so the
+ * state type has to carry it even though the backend never sends it.
+ */
+type UserRoom = RoomRow & { host: string };
+
+/**
+ * One notice from `GET /db_api/data` — Rust `DataInfo`. Everything but `id` is `Option` there,
+ * and nothing is skipped on serialize, so every one of these arrives as an explicit null rather
+ * than being absent.
+ */
+interface DataRecord {
+  id: number;
+  ticket_number: number | null;
+  name: string | null;
+  description: string | null;
+  docs: string | null;
+  image: string | null;
+  lawyer_id: number | null;
+  created_at: string | null;
 }
 
 function fmtDateTime(dt: string): string {
@@ -44,11 +72,12 @@ function greeting(hour: number): string {
 const AdminMain = () => {
     const navigate = useNavigate()
     const [name, setName] = useState("")
-    const [room, setRoom] = useState<any>(null)
+    const [room, setRoom] = useState<UserRoom | null>(null)
     const [roomLoading, setRoomLoading] = useState(true)
-    const [data, setData] = useState<any>(null)
+    // Named `data`, but it is the notices list — `null` until the first fetch resolves.
+    const [data, setData] = useState<DataRecord[] | null>(null)
     const [dataLoading, setDataLoading] = useState(true)
-    const [weekEvents, setWeekEvents] = useState<any[]>([])
+    const [weekEvents, setWeekEvents] = useState<BookingResponse[]>([])
     const [now, setNow] = useState(() => new Date())
     const [requests, setRequests] = useState<LawyerBooking[]>([])
     const [requestsLoading, setRequestsLoading] = useState(true)
@@ -157,13 +186,15 @@ const AdminMain = () => {
 
         const fetchUserRoom = async () => {
             try {
-                const room_result = await api.get(`/db_api/user_room`)
+                const room_result = await api.get<RoomRow>(`/db_api/user_room`)
                 const npub = room_result.data.room_name
                 const pubkey = convertToHex(npub)
                 const metadata = await fetchMetadata(pubkey as string)
-                room_result.data.host = metadata?.display_name || metadata?.name || npub
+                // Built as a new object rather than assigned onto the response: `host` is not a
+                // wire field, and typing the response means it cannot be bolted on afterwards.
+                const host = metadata?.display_name || metadata?.name || npub
                 if (mounted) {
-                    setRoom(room_result.data)
+                    setRoom({ ...room_result.data, host })
                     setRoomLoading(false)
                 }
             } catch (error) {
@@ -174,7 +205,7 @@ const AdminMain = () => {
 
         const fetchData = async () => {
             try {
-                const data_result = await api.get(`/db_api/data`)
+                const data_result = await api.get<DataRecord[]>(`/db_api/data`)
                 if (mounted) {
                     setData(data_result.data)
                     setDataLoading(false)
@@ -187,7 +218,7 @@ const AdminMain = () => {
 
         const fetchWeekEvents = async () => {
             try {
-                const result = await api.get(`/db_api/lawyer_unavailable_slots`)
+                const result = await api.get<BookingResponse[]>(`/db_api/lawyer_unavailable_slots`)
                 if (mounted) {
                     setWeekEvents(Array.isArray(result.data) ? result.data : [])
                 }
@@ -225,10 +256,10 @@ const AdminMain = () => {
     }
 
     const upcomingBookings = weekEvents
-        .filter((e: any) => e.status === 'booked' && new Date(e.start_time) >= now)
-        .sort((a: any, b: any) => new Date(a.start_time).getTime() - new Date(b.start_time).getTime())
+        .filter((e) => e.status === 'booked' && new Date(e.start_time) >= now)
+        .sort((a, b) => new Date(a.start_time).getTime() - new Date(b.start_time).getTime())
 
-    const todayCount = weekEvents.filter((e: any) => {
+    const todayCount = weekEvents.filter((e) => {
         if (e.status !== 'booked') return false
         const d = new Date(e.start_time)
         return d.toDateString() === now.toDateString()
@@ -379,7 +410,7 @@ const AdminMain = () => {
 
                             {upcomingBookings.length > 0 && (
                                 <Box sx={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(240px,1fr))", gap: 1.75 }}>
-                                    {upcomingBookings.slice(0, 6).map((booking: any, idx: number) => (
+                                    {upcomingBookings.slice(0, 6).map((booking, idx) => (
                                         <AccentCard key={idx}>
                                             <CardContent>
                                                 <StatusChip status="upcoming" />
@@ -456,7 +487,7 @@ const AdminMain = () => {
                         <Box sx={{ mt: 3.5 }}>
                             <Typography sx={{ fontFamily: '"Cormorant Garamond", serif', fontSize: "1.3rem", fontWeight: 500, mb: 1.75 }}>Notices</Typography>
                             <Box sx={{ display: "flex", overflowX: "auto", gap: 2 }}>
-                                {data.map((item: any, index: number) => (
+                                {data.map((item, index) => (
                                     <Card key={index} sx={{ minWidth: 240, flex: "0 0 auto" }}>
                                         <CardContent>
                                             <Typography variant="subtitle2" sx={{ fontWeight: 700 }}>{item.ticket_number}</Typography>
