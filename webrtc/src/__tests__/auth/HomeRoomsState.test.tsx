@@ -86,6 +86,16 @@ jest.mock('../../components/Utils/apiClient', () => ({
   extractApiErrorCode: jest.fn(() => undefined),
 }));
 
+// AppTopBar's display-name effect calls fetchMetadata/convertToHex; stub just those
+// (keeping every other real export, e.g. DEFAULT_RELAYS used by the lawyer-roster
+// fetch below) so the DB-display_name / truncated-npub / 'User' fallback assertions
+// stay deliberate rather than relying on the real module's relay-call failure mode.
+jest.mock('../../components/Utils/NostrUtilsGlobal', () => ({
+  ...jest.requireActual('../../components/Utils/NostrUtilsGlobal'),
+  fetchMetadata: jest.fn().mockResolvedValue(null),
+  convertToHex: jest.fn().mockReturnValue('pubkey-hex'),
+}));
+
 const FIXTURE_LAWYERS = [
   { id: 1, npub: 'npub1sarah', name: 'Sarah Martinez' },
   { id: 2, npub: 'npub1james', name: 'James Chen' },
