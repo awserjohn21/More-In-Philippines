@@ -106,11 +106,17 @@ const AdminMain = () => {
                     setRequestsLoading(false)
                 }
                 for (const b of pending) {
-                    if (b.client_id != null && b.client_npub) {
-                        fetchMetadata(convertToHex(b.client_npub) as string)
-                            .then((meta: any) => {
-                                const clientName = meta?.display_name || meta?.name || b.client_npub
-                                if (mounted) setClientNames((prev) => ({ ...prev, [b.client_id as number]: clientName }))
+                    // Bound to consts before the closure: narrowing a *property* does not survive
+                    // into an async callback (the compiler cannot prove `b` was not reassigned), so
+                    // reading `b.client_npub` inside `.then` would still be `string | null` and the
+                    // resolved name could be null. Consts keep the guard and drop two casts.
+                    const clientId = b.client_id
+                    const clientNpub = b.client_npub
+                    if (clientId != null && clientNpub) {
+                        fetchMetadata(convertToHex(clientNpub) as string)
+                            .then((meta) => {
+                                const clientName = meta?.display_name || meta?.name || clientNpub
+                                if (mounted) setClientNames((prev) => ({ ...prev, [clientId]: clientName }))
                             })
                             .catch(() => {})
                     }
@@ -132,8 +138,7 @@ const AdminMain = () => {
                 const npub = db_result.data.user.npub
                 const pubkey = convertToHex(npub)
                 const metadata = await fetchMetadata(pubkey as string)
-                const md = metadata as any
-                db_result.data.user.name = md?.display_name || md?.name || npub
+                db_result.data.user.name = metadata?.display_name || metadata?.name || npub
                 if (mounted) setName(db_result.data.user.name)
                 // Fail open (undefined/null -> verified) so a data hiccup can't lock out a
                 // real approved lawyer; only an explicit false blocks the dashboard.
@@ -149,8 +154,7 @@ const AdminMain = () => {
                 const npub = room_result.data.room_name
                 const pubkey = convertToHex(npub)
                 const metadata = await fetchMetadata(pubkey as string)
-                const md = metadata as any
-                room_result.data.host = md?.display_name || md?.name || npub
+                room_result.data.host = metadata?.display_name || metadata?.name || npub
                 if (mounted) {
                     setRoom(room_result.data)
                     setRoomLoading(false)

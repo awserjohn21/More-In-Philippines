@@ -49,19 +49,38 @@ export const convertToHex = (npub: string): string | null => {
 // ===============================================================================
 // ========================== ** Fetch Metadata ** ===============================
 // ===============================================================================
-interface Metadata {
+/**
+ * A kind-0 profile's content, as this app writes and reads it.
+ *
+ * Every field is optional because a kind-0 event is whatever its author published — a profile
+ * from any other Nostr client will carry some subset of these and possibly keys we never read.
+ *
+ * The three name keys are all live and none can be dropped: `publishMetadata` (nsec path) writes
+ * `displayName` and `display_name`, `publishMetadataExtension` writes `display_name` and
+ * `DisplayName`, and different readers reach for different ones. That inconsistency is a real
+ * bug — an extension-signed profile has no `displayName`, so readers that check it first fall
+ * through — but it is a publish-path bug, not something to "fix" by narrowing this type, which
+ * would only hide which readers are affected.
+ */
+export interface Metadata {
   display_name?: string;
   DisplayName?: string;
+  displayName?: string;
   name?: string;
   about?: string;
   lud16?: string;
   picture?: string;
   banner?: string;
-  // Add other fields as needed
+  address?: string;
+  country?: string;
+  geohash?: string;
+  label?: string;
+  registryWebsite?: string;
+  specialization?: string[];
 }
 
 /** Fetches kind-0 metadata for pubkey across all relays; returns the newest event's content by created_at, or null. */
-export const fetchMetadata = async (pubkey: string): Promise<any | null> => {
+export const fetchMetadata = async (pubkey: string): Promise<Metadata | null> => {
   const relays = getRelays();
   const event = await pool.get(relays, {
     kinds: [kinds.Metadata],
