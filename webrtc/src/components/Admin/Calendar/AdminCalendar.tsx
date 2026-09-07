@@ -117,6 +117,21 @@ function toAppCalendarEvent(e: AdminCalendarEventResponse, withResource: boolean
 }
 
 /**
+ * Makes the library month grid fit the shell's fixed stage instead of growing past it.
+ *
+ * A month that starts late enough in the week spills into a sixth row (e.g. March 2026 —
+ * 1st on a Sunday, 31 days), and the grid's rows are `auto` by default, so those months
+ * rendered taller than the 544px stage and pushed out of the panel. `height: "100%"` fills
+ * the stage exactly; `dayMaxEvents` divides it into equal rows and moves whatever no longer
+ * fits in a day cell behind a "+N more" link. Five-row and six-row months now occupy the
+ * same box, which is the whole point of the stage being fixed.
+ *
+ * Applied to all three scope panes because only the Monthly view reaches the library at all
+ * (Weekly and Daily are our own components — see `viewCatalog`), so this *is* the month grid.
+ */
+const MONTH_GRID_FIT = { height: "100%", dayMaxEvents: true } as const;
+
+/**
  * Own-calendar pane: personal events (create/edit/delete) plus, for whoever they're assigned
  * to, tasks (status-only). Shared by the Host's "My Calendar" segment and the Paralegal's
  * entire calendar — both are just `GET .../events?scope=own` read through the same lens.
@@ -285,6 +300,7 @@ const OwnCalendarPane: React.FC<PaneProps & { myUserId: number | null }> = ({ my
           initialView={VIEWS[viewKey].view}
           date={date}
           availableViews={[]}
+          {...MONTH_GRID_FIT}
           onVisibleRangeChange={(start, end) => { onVisibleRangeChange(start, end); onRange(start, end); }}
           onSelectSlot={handleSelectSlot}
           onEventClick={handleEventClick}
@@ -524,6 +540,7 @@ const ParalegalsResourceView: React.FC<PaneProps & { myUserId: number | null }> 
           initialView={VIEWS[viewKey].view}
           date={date}
           availableViews={[]}
+          {...MONTH_GRID_FIT}
           onVisibleRangeChange={(start, end) => { onVisibleRangeChange(start, end); onRange(start, end); }}
           onSelectSlot={handleSelectSlot}
           onEventClick={handleEventClick}
@@ -698,6 +715,7 @@ const LawyersResourceView: React.FC<PaneProps> = ({ viewKey, date, onRange, onIt
           initialView={VIEWS[viewKey].view}
           date={date}
           availableViews={[]}
+          {...MONTH_GRID_FIT}
           onVisibleRangeChange={(start, end) => { onVisibleRangeChange(start, end); onRange(start, end); }}
           onEventClick={handleEventClick}
         />

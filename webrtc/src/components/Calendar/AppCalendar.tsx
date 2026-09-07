@@ -31,6 +31,27 @@ export interface AppCalendarProps {
   resources?: { id: string; title: string }[];
   businessHours?: { daysOfWeek: number[]; startTime: string; endTime: string }[];
   slotDuration?: string;
+  /**
+   * Definite height for the calendar itself — any CSS length, e.g. `"100%"` or `"544px"`.
+   *
+   * Omitted, the calendar sizes to its content, and a month grid's rows are `auto`: a month
+   * that spills into a sixth week is simply taller than a five-week one, and overflows a
+   * caller's fixed-height panel. Passing a height makes the calendar fill exactly that box
+   * instead. The wrapper and the library's container below then fill too, so a percentage has
+   * a definite ancestor to resolve against (a `%` height against an `auto` parent is
+   * indefinite, and would silently behave as `auto`).
+   */
+  height?: string;
+  /**
+   * Cap each day cell's events at what actually fits and render the remainder behind a
+   * "+N more" link (the library opens its own day popup on click).
+   *
+   * Only meaningful together with `height` — this is what puts the day grid in the library's
+   * `ec-uniform` mode, where rows become equal fractions of the available height instead of
+   * `auto`, so five-week and six-week months occupy an identical box. Without a definite
+   * height there is no "available height" to divide, and nothing changes.
+   */
+  dayMaxEvents?: boolean;
   onSelectSlot?: (start: Date, end: Date, allDay?: boolean) => void;
   onDateClick?: (date: Date, allDay?: boolean) => void;
   onEventClick?: (info: AppCalendarEventClickInfo) => void;
@@ -110,6 +131,8 @@ const AppCalendar: React.FC<AppCalendarProps> = ({
   availableViews,
   resources,
   slotDuration = "00:30:00",
+  height,
+  dayMaxEvents = false,
   onSelectSlot,
   onDateClick,
   onEventClick,
@@ -199,6 +222,11 @@ const AppCalendar: React.FC<AppCalendarProps> = ({
         // of that timing.
         resources: resources || [],
         events: allEvents,
+        // Spread in only when supplied — the library writes this straight into the root
+        // `.ec` element's inline style, and leaving the option absent is what keeps every
+        // existing caller content-sized.
+        ...(height ? { height } : {}),
+        dayMaxEvents,
         timeZone: "UTC",
         selectable: mode === "book" || mode === "manage",
         // `eventStartEditable`/`eventDurationEditable` default to TRUE in @event-calendar/core and
@@ -326,6 +354,17 @@ const AppCalendar: React.FC<AppCalendarProps> = ({
     calendarRef.current?.setOption("slotDuration", slotDuration);
   }, [slotDuration]);
 
+  // Follow the caller's height/fitting mode. Only pushed when a height is actually supplied:
+  // clearing it back to content-sized isn't a transition any caller makes, and `setOption`
+  // with undefined would fight the `...(height ? ...)` spread above for no gain.
+  useEffect(() => {
+    if (height) calendarRef.current?.setOption("height", height);
+  }, [height]);
+
+  useEffect(() => {
+    calendarRef.current?.setOption("dayMaxEvents", dayMaxEvents);
+  }, [dayMaxEvents]);
+
   // Update resources on change
   useEffect(() => {
     calendarRef.current?.setOption("resources", resources || []);
@@ -358,10 +397,16 @@ const AppCalendar: React.FC<AppCalendarProps> = ({
           "--cal-dot-green": theme.palette.success.main,
           "--cal-dot-yellow": theme.palette.warning.main,
           "--cal-dot-red": theme.palette.error.main,
+          // A `height` of "100%" on the calendar resolves against its nearest ancestor with a
+          // definite height, so these two must fill as well or the percentage is indefinite
+          // and the calendar quietly falls back to content-sized — the bug this is here to
+          // stop. `minHeight: 0` keeps it from refusing to shrink below its content if a
+          // caller's panel is a flex item.
+          ...(height ? { height: "100%", minHeight: 0 } : {}),
         } as React.CSSProperties
       }
     >
-      <div ref={containerRef} style={{ height: "auto" }} />
+      <div ref={containerRef} style={{ height: height ? "100%" : "auto" }} />
     </div>
   );
 };

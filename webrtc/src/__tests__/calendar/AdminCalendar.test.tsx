@@ -135,6 +135,32 @@ describe("AdminCalendar", () => {
     expect(screen.queryByText("Resource")).not.toBeInTheDocument();
   });
 
+  // Regression test for the six-row month overflow. The stage is a fixed 544px box, but the
+  // library's month rows are `auto` by default, so a month spilling into a sixth week (e.g.
+  // March 2026) rendered taller than the stage and pushed out of the panel. Every scope pane
+  // must ask the calendar to fit that box, since Monthly is the only view that reaches the
+  // library at all — Weekly and Daily are our own components.
+  it.each([
+    ["mine", null],
+    ["paralegals", "Paralegal"],
+    ["lawyers", "Lawyer"],
+  ] as const)("month grid in the %s scope is told to fit the fixed stage", async (_scope, scopeChip) => {
+    activeRole = "super_admin";
+    currentUserId = 1;
+    mockFetchAdminCalendarEvents.mockResolvedValue([]);
+    mockFetchParalegalResources.mockResolvedValue([{ id: "2", title: "npub1parale..." }]);
+    mockFetchLawyerResources.mockResolvedValue([{ id: "3", title: "npub1lawyer..." }]);
+
+    render(<AdminCalendar />);
+    if (scopeChip) fireEvent.click(screen.getByText(scopeChip));
+
+    await waitFor(() => expect(lastAppCalendarProps).not.toBeNull());
+    expect(lastAppCalendarProps.initialView).toBe("dayGridMonth");
+    expect(lastAppCalendarProps.height).toBe("100%");
+    // Without this the rows stay `auto` and a definite height alone would just clip them.
+    expect(lastAppCalendarProps.dayMaxEvents).toBe(true);
+  });
+
   it("host sees the three-way segmented control and defaults to their own calendar", async () => {
     activeRole = "super_admin";
     currentUserId = 1;
