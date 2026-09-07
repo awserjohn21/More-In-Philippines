@@ -4,13 +4,14 @@ import {
   Button, Skeleton, Alert, Container,
 } from "@mui/material"
 import { useNavigate } from "react-router-dom"
-import api, { extractApiError } from "../Utils/apiClient"
+import api from "../Utils/apiClient"
 import { convertToHex, fetchMetadata } from "../Utils/NostrUtilsGlobal"
 import { useTokenState } from "../States/AuthStates"
 import { clearNamespacedAccountInfo } from "../Utils/AuthContext"
 import { showAlert } from "../Utils/AlertContext"
 import { AccentCard, StatusChip } from "../Utils/LawyerPrimitives"
 import JoinSessionPreview, { readAlwaysShowPreference } from "../Video/JoinSessionPreview"
+import BookingActionButtons from "./Calendar/BookingActionButtons"
 
 const MAX_USERS = 5;
 
@@ -49,7 +50,6 @@ const AdminMain = () => {
     const [requests, setRequests] = useState<LawyerBooking[]>([])
     const [requestsLoading, setRequestsLoading] = useState(true)
     const [clientNames, setClientNames] = useState<Record<number, string>>({})
-    const [actingId, setActingId] = useState<number | null>(null)
     // Set by handleCriticalFetchError but not rendered: the Phase D Home-tab rebuild
     // replaced the inline error banner main used to show. Kept so the handler's
     // non-auth error path still has somewhere to go; surfacing it again is a follow-up.
@@ -80,12 +80,6 @@ const AdminMain = () => {
                 if (redirectedRef.current) return
                 redirectedRef.current = true
                 useTokenState.getState().clearAccessToken()
-                // Also drop the "lawyer" auth context (not just the token) — otherwise
-                // apiClient's response interceptor keeps silently re-minting a fresh
-                // access token from the still-valid refresh cookie on every later
-                // verify_bearer call, resurrecting this same invalid session and
-                // repeating this exact redirect on the next page/route.
-                useTokenState.getState().setAuthContext(null)
                 clearNamespacedAccountInfo("lawyer")
                 showAlert("Your session is no longer valid. Please log in.", "warning")
                 navigate("/admin", { replace: true })
@@ -125,9 +119,6 @@ const AdminMain = () => {
         const fetchUser = async () => {
             try {
                 const db_result = await api.get(`/db_api/user`)
-                // Fail open (undefined/null -> treated as verified) so a data hiccup doesn't
-                // lock out a real approved lawyer; explicit `false` is what blocks the dashboard.
-                if (mounted) setIsLawyer(db_result.data.user.is_lawyer !== false)
                 const npub = db_result.data.user.npub
                 const pubkey = convertToHex(npub)
                 const metadata = await fetchMetadata(pubkey as string)
@@ -196,21 +187,6 @@ const AdminMain = () => {
             clearInterval(roomInterval)
         }
     }, [])
-
-    const act = async (id: number, action: 'confirm' | 'decline') => {
-        setActingId(id)
-        try {
-            await api.post(`/db_api/${action}_booking/${id}`)
-            showAlert(`Booking ${action}ed successfully`, 'success')
-            setRequests((prev) => prev.filter((b) => b.id !== id))
-        } catch (e) {
-            const msg = extractApiError(e)
-            showAlert(`Could not ${action} the booking: ${msg}`, 'danger')
-            console.error(`${action}_booking failed:`, e)
-        } finally {
-            setActingId(null)
-        }
-    }
 
     const upcomingBookings = weekEvents
         .filter((e: any) => e.status === 'booked' && new Date(e.start_time) >= now)
@@ -411,24 +387,18 @@ const AdminMain = () => {
                                                 {b.reason && (
                                                     <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 0.5 }}>{b.reason}</Typography>
                                                 )}
-                                                <Box sx={{ display: "flex", gap: 1, mt: 1.25 }}>
+                                                <Box sx={{ mt: 1.25, display: "flex", gap: 1, alignItems: "center", flexWrap: "wrap" }}>
+                                                  <BookingActionButtons
+                                                      bookingId={b.id}
+                                                      onActed={() => setRequests((prev) => prev.filter((x) => x.id !== b.id))}
+                                                  />
                                                     <Button
                                                         size="small"
-                                                        variant="contained"
-                                                        disabled={actingId === b.id}
-                                                        onClick={() => act(b.id, 'confirm')}
-                                                        sx={{ flex: 1 }}
+                                                        variant="text"
+                                                        onClick={() => navigate(`/admin/bookings/${b.id}`)}
+                                                        sx={{ textTransform: "none" }}
                                                     >
-                                                        Confirm
-                                                    </Button>
-                                                    <Button
-                                                        size="small"
-                                                        variant="outlined"
-                                                        color="error"
-                                                        disabled={actingId === b.id}
-                                                        onClick={() => act(b.id, 'decline')}
-                                                    >
-                                                        Decline
+                                                        View submission
                                                     </Button>
                                                 </Box>
                                             </CardContent>

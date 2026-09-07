@@ -250,6 +250,15 @@ pub async fn check_onchain_payment(
 
                 // Update DB if new info
                 let is_settled = status.is_settled;
+
+                // `payment` was fetched by get_btcpay_onchain_payment BEFORE the update
+                // below, so this is the PRIOR paid state. Capture it now: this handler is
+                // polled by the client, so firing the notification on `is_settled` alone
+                // would add a row on every poll after settlement. Fire only on the
+                // not-paid -> paid edge (create_notification_once backstops the race where
+                // two concurrent polls both observe was_paid = false).
+                let was_paid = payment.paid;
+
                 let _ = update_btcpay_onchain_received(
                     &db.pool,
                     payment.id,
@@ -260,6 +269,41 @@ pub async fn check_onchain_payment(
                     is_settled,
                 )
                 .await;
+
+                if !was_paid && is_settled && !expired {
+                    // claims.sub is the CLIENT's npub here (the client polls this route),
+                    // so unlike confirm_booking the lawyer's npub needs a lookup.
+                    let lawyer_npub: Option<String> =
+                        sqlx::query_scalar("SELECT npub FROM users WHERE id = $1")
+                            .bind(payment.lawyer_id)
+                            .fetch_optional(&db.pool)
+                            .await
+                            .unwrap_or(None);
+
+                    let body = json!({
+                        "lawyer_npub": lawyer_npub,
+                        "amount_sats": amount_sats,
+                        "txid": txid,
+                    })
+                    .to_string();
+
+                    // Log-and-continue, NOT the main crate's rollback-on-failure contract:
+                    // this handler reports payment status to a polling client and the
+                    // payment has already settled on-chain. A failed notification insert
+                    // must not turn a confirmed payment into a 500.
+                    if let Err(e) = crate::services::notifications::create_notification_once(
+                        &db.pool,
+                        client_id as i32,
+                        "onchain_success",
+                        "Onchain payment success",
+                        Some(&body),
+                        payment.id as i64,
+                    )
+                    .await
+                    {
+                        eprintln!("failed to write onchain_success notification: {}", e);
+                    }
+                }
 
                 let payment_status = if expired || status.invoice_status == "Expired" {
                     "expired"

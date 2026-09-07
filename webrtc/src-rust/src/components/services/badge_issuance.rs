@@ -28,6 +28,22 @@ use crate::components::services::badge_generator::generate_badge_image;
 /// `account_badges_badge_type_check` constraint. Validated before any insert.
 pub const VALID_BADGE_TYPES: &[&str] = &["lawyer", "paralegal", "super_admin"];
 
+/// Whether `npub` currently holds any active (non-revoked) account badge.
+///
+/// Shared by [`attempt_account_badge_if_absent`] and by callers outside this
+/// module that need to gate a privileged action on badge status (e.g. pro bono
+/// code distribution — see `api::screening::update_screening_decision`).
+pub async fn has_active_badge(pool: &PgPool, npub: &str) -> Result<bool, sqlx::Error> {
+    let exists = sqlx::query_scalar!(
+        "SELECT EXISTS(SELECT 1 FROM account_badges WHERE npub = $1 AND revoked_at IS NULL)",
+        npub
+    )
+    .fetch_one(pool)
+    .await?;
+
+    Ok(exists.unwrap_or(false))
+}
+
 /// Issue the badge only if the account has no active badge yet (lazy issuance).
 ///
 /// Used for seeded roles with no natural "creation event" in application code
@@ -35,15 +51,9 @@ pub const VALID_BADGE_TYPES: &[&str] = &["lawyer", "paralegal", "super_admin"];
 /// [`attempt_account_badge`], this will NOT revoke + reissue on every call, so it
 /// is safe to invoke on a hot path like login. Best-effort and non-fatal.
 pub async fn attempt_account_badge_if_absent(pool: &PgPool, npub: &str, badge_type: &str) {
-    match sqlx::query_scalar!(
-        "SELECT EXISTS(SELECT 1 FROM account_badges WHERE npub = $1 AND revoked_at IS NULL)",
-        npub
-    )
-    .fetch_one(pool)
-    .await
-    {
-        Ok(Some(true)) => {} // already has an active badge — nothing to do
-        Ok(_) => attempt_account_badge(pool, npub, badge_type).await,
+    match has_active_badge(pool, npub).await {
+        Ok(true) => {} // already has an active badge — nothing to do
+        Ok(false) => attempt_account_badge(pool, npub, badge_type).await,
         Err(e) => error!(error = ?e, npub, badge_type, "badge lazy-issue check failed"),
     }
 }

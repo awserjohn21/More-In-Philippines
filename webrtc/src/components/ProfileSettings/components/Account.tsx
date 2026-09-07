@@ -322,9 +322,10 @@ export default function AccountSettings({
             value={practiceAreas}
             onChange={(_, v) => setPracticeAreas(v)}
             renderValue={(value, getItemProps) =>
-              value.map((option, index) => (
-                <Chip label={option} size="small" {...getItemProps({ index })} key={option} />
-              ))
+              value.map((option, index) => {
+                const { key, ...itemProps } = getItemProps({ index });
+                return <Chip label={option} size="small" key={key} {...itemProps} />;
+              })
             }
             renderInput={(params) => (
               <TextField {...params} label="Practice Areas" size="small" />

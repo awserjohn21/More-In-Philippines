@@ -75,6 +75,19 @@ pub struct MonthlyProBonoCodeResponse {
 }
 
 #[derive(Serialize)]
+pub struct ProBonoSettingsResponse {
+    pub annual_limit: i32,
+    pub valid_year: i32,
+    pub generated_count: i32,
+    pub remaining: i32,
+}
+
+#[derive(Deserialize)]
+pub struct UpdateProBonoLimitRequest {
+    pub annual_limit: i32,
+}
+
+#[derive(Serialize)]
 pub struct MonthlyProBonoCode {
     pub id: i32,
     pub code: String,

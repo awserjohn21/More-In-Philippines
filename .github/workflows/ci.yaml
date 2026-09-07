@@ -99,6 +99,7 @@ jobs:
           - db_api.json
           - host_github_config.json
           - invites.json
+          - notifications.json
           - pro_bono.json
           - screening_submissions.json
           - superadmin_lawyer.json

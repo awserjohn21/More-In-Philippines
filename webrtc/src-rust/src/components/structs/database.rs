@@ -312,6 +312,20 @@ pub struct NewBookedSlot {
     pub invoice_id: Option<i32>,
 }
 
+/// Optional payload for a lawyer declining a booking.
+///
+/// Every field is optional and the whole body is optional at the extractor
+/// (`Option<web::Json<DeclineBookingRequest>>`): the pre-existing frontend callers and
+/// Postman tests for `/db_api/decline_booking/{id}` POST with no body at all, so a
+/// required body would 400 all of them.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct DeclineBookingRequest {
+    /// Why the lawyer couldn't verify the payment. Surfaced to the client verbatim as the
+    /// body of their `manual_rejected` notification, so it's the only explanation they get.
+    #[serde(default)]
+    pub reason: Option<String>,
+}
+
 /// Information about a request for lawyer approval.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct RequestApproval {

@@ -3,6 +3,7 @@ use sqlx::PgPool;
 use tracing::error;
 
 use crate::components::api::aws::presign_document_key;
+use crate::components::api::screening::SUBMISSION_COLUMNS;
 use crate::components::errors::ApiError;
 use crate::components::services::storage;
 use crate::components::structs::screening::ScreeningSubmission;
@@ -120,13 +121,17 @@ pub async fn get_screening(
 ) -> Result<HttpResponse, ApiError> {
     let id = path.into_inner();
 
-    let result = sqlx::query_as::<_, ScreeningSubmission>(
-        "SELECT id, client_id, lawyer_id, certificate_key, status, reviewer_notes,
-                created_at, updated_at, classification_label, classification_confidence,
-                processing_state
-         FROM screening_submissions
-         WHERE id = $1",
-    )
+    // Reuses screening::SUBMISSION_COLUMNS (and its joins) rather than a hand-written
+    // column list: ScreeningSubmission also carries `pro_bono_code`/`client_npub`, and a
+    // SELECT missing either fails at runtime with a FromRow ColumnNotFound, not at compile
+    // time -- this endpoint 500'd on exactly that.
+    let result = sqlx::query_as::<_, ScreeningSubmission>(&format!(
+        "SELECT {SUBMISSION_COLUMNS}
+         FROM screening_submissions s
+         LEFT JOIN pro_bono_codes pbc ON pbc.screening_submission_id = s.id
+         JOIN users cu ON cu.id = s.client_id
+         WHERE s.id = $1"
+    ))
     .bind(id)
     .fetch_optional(pool.get_ref())
     .await;

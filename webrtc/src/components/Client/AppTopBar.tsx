@@ -42,6 +42,16 @@ import { resetSharedMlsEngine } from '../Utils/mlsEngineShared';
 import { useThemeState } from '../States/ThemeState';
 import { useUnreadMessages } from '../../hooks/useUnreadMessages';
 import ChatBubbleOutlineIcon from '@mui/icons-material/ChatBubbleOutlined';
+import {
+  fetchNotifications,
+  fetchUnreadCount,
+  markNotificationRead,
+  parseNotificationBody,
+  NotificationItem,
+} from '../Utils/notificationsApi';
+import NotificationBody from './NotificationBody';
+import { copyTextToClipboard } from '../Utils/clipboard';
+import { showAlert } from '../Utils/AlertContext';
 
 export type ClientTab = 'home' | 'consultations' | 'messages';
 
@@ -79,6 +89,10 @@ export default function AppTopBar({ activeTab }: { activeTab: ClientTab }) {
   const [notifAnchor, setNotifAnchor] = useState<HTMLElement | null>(null);
   const [avatarAnchor, setAvatarAnchor] = useState<HTMLElement | null>(null);
   const [displayName, setDisplayName] = useState('');
+  const [unreadNotifications, setUnreadNotifications] = useState(0);
+  const [notifications, setNotifications] = useState<NotificationItem[]>([]);
+  const [copiedNotificationId, setCopiedNotificationId] = useState<number | null>(null);
+
   const { unread: unreadMessages, clearUnread } = useUnreadMessages('client_unread_messages');
   const mode = useThemeState((s) => s.mode);
   const toggleMode = useThemeState((s) => s.toggleMode);
@@ -91,6 +105,7 @@ export default function AppTopBar({ activeTab }: { activeTab: ClientTab }) {
   // recomputed on every activeTab change and on resize.
   const tabRefs = useRef<Partial<Record<ClientTab, HTMLButtonElement | null>>>({});
   const [indicator, setIndicator] = useState<{ left: number; width: number } | null>(null);
+
 
   useLayoutEffect(() => {
     const measure = () => {
@@ -126,6 +141,73 @@ export default function AppTopBar({ activeTab }: { activeTab: ClientTab }) {
     })();
     return () => { mounted = false; };
   }, []);
+
+  useEffect(() => {
+    let mounted = true;
+    const pollUnreadCount = async () => {
+      try {
+        const count = await fetchUnreadCount();
+        if (mounted) setUnreadNotifications(count);
+      } catch (err) {
+        console.warn('Could not fetch unread notification count', err);
+      }
+    };
+    pollUnreadCount();
+    const interval = setInterval(pollUnreadCount, 30000);
+    return () => { mounted = false; clearInterval(interval); };
+  }, []);
+
+  const openNotifications = async (e: React.MouseEvent<HTMLElement>) => {
+    setNotifAnchor(e.currentTarget);
+    try {
+      const list = await fetchNotifications();
+      setNotifications(list);
+    } catch (err) {
+      console.warn('Could not fetch notifications', err);
+    }
+  };
+
+  const handleNotificationClick = async (n: NotificationItem) => {
+    if (!n.read_at) {
+      setNotifications((prev) => prev.map((item) => (item.id === n.id ? { ...item, read_at: new Date().toISOString() } : item)));
+      setUnreadNotifications((prev) => Math.max(0, prev - 1));
+      try {
+        await markNotificationRead(n.id);
+      } catch (err) {
+        console.warn('Could not mark notification read', err);
+      }
+    }
+    switch (n.notif_type) {
+      case 'probono_approved': {
+        // Copying on a tap anywhere on the row (rather than a small nested button) is what
+        // makes this usable on mobile — a precise tap on a tiny icon is unreliable there.
+        const code = parseNotificationBody(n.body)?.code ?? n.body;
+        if (code) {
+          const ok = await copyTextToClipboard(code);
+          setCopiedNotificationId(n.id);
+          setTimeout(() => setCopiedNotificationId((cur) => (cur === n.id ? null : cur)), 2000);
+          showAlert(ok ? 'Pro bono code copied to clipboard.' : `Could not copy automatically — code: ${code}`, ok ? 'success' : 'warning');
+        }
+        break;
+      }
+      case 'payment_verified':
+      case 'manual_verified':
+      case 'onchain_success':
+      case 'manual_rejected':
+        // Rejections land here too: the booking is now cancelled, and /consultations is
+        // where the client sees that and can rebook. Deliberately no clipboard write —
+        // there's nothing actionable to copy, and a silent copy on a rejection is baffling.
+        setNotifAnchor(null);
+        navigate('/consultations');
+        break;
+      case 'probono_rejected':
+        // Mark-read only. The reason IS the payload and is already fully visible in the
+        // popover, and there's no client-facing screening-status route to land on — the
+        // only screening route is the blank submission form, and dumping a just-rejected
+        // client back into it reads as the app not having registered the rejection.
+        break;
+    }
+  };
 
   // Logout clears server session, local auth state, and the client-side encrypted
   // chat/MLS caches — this must run even if the API call fails, so a user can never
@@ -242,9 +324,10 @@ export default function AppTopBar({ activeTab }: { activeTab: ClientTab }) {
 
           <IconButton
             sx={{ color: '#F7EDE4', border: '1px solid rgba(255,255,255,0.2)', borderRadius: '10px' }}
-            onClick={(e) => setNotifAnchor(e.currentTarget)}
+            onClick={openNotifications}
+            aria-label="Notifications"
           >
-            <Badge badgeContent={0} color="primary" invisible>
+            <Badge badgeContent={unreadNotifications > 0 ? unreadNotifications : null} color="primary">
               <NotificationsOutlinedIcon sx={{ fontSize: 20 }} />
             </Badge>
           </IconButton>
@@ -286,13 +369,42 @@ export default function AppTopBar({ activeTab }: { activeTab: ClientTab }) {
         anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
         transformOrigin={{ vertical: 'top', horizontal: 'right' }}
       >
-        <Box sx={{ width: 340, maxHeight: 420, overflowY: 'auto' }}>
+        <Box sx={{ width: 400, maxWidth: '100vw', maxHeight: 420, overflowY: 'auto', overflowX: 'hidden' }}>
           <Box sx={{ px: 2, py: 1.75, borderBottom: '1px solid', borderColor: 'divider' }}>
             <Typography variant="h6" sx={{ fontWeight: 500 }}>Activity</Typography>
           </Box>
-          <Box sx={{ p: 4, textAlign: 'center' }}>
-            <Typography variant="caption" color="text.secondary">No activity yet.</Typography>
-          </Box>
+          {notifications.length === 0 ? (
+            <Box sx={{ p: 4, textAlign: 'center' }}>
+              <Typography variant="caption" color="text.secondary">No activity yet.</Typography>
+            </Box>
+          ) : (
+            <List disablePadding>
+              {notifications.map((n) => (
+                <ListItemButton
+                  key={n.id}
+                  onClick={() => handleNotificationClick(n)}
+                  sx={{
+                    px: 2,
+                    py: 1.25,
+                    alignItems: 'flex-start',
+                    borderBottom: '1px solid',
+                    borderColor: 'divider',
+                    bgcolor: n.read_at ? 'transparent' : 'action.hover',
+                  }}
+                >
+                  <Box sx={{ width: '100%', minWidth: 0 }}>
+                    <Typography
+                      variant="body2"
+                      sx={{ fontWeight: n.read_at ? 600 : 700, overflowWrap: 'anywhere' }}
+                    >
+                      {n.title}
+                    </Typography>
+                    <NotificationBody n={n} copied={copiedNotificationId === n.id} />
+                  </Box>
+                </ListItemButton>
+              ))}
+            </List>
+          )}
         </Box>
       </Popover>
 
@@ -308,10 +420,17 @@ export default function AppTopBar({ activeTab }: { activeTab: ClientTab }) {
               selected={activeTab === tab}
               onClick={() => goToTab(tab)}
             >
-              <ListItemText primary={label} />
-              {tab === 'messages' && unreadMessages > 0 && (
-                <Badge badgeContent={unreadMessages} color="error" sx={{ mr: 1.5 }} />
-              )}
+              <ListItemText
+                primary={
+                  tab === 'messages' && unreadMessages > 0 ? (
+                    <Badge badgeContent={unreadMessages} color="error" sx={{ '& .MuiBadge-badge': { right: -12 } }}>
+                      {label}
+                    </Badge>
+                  ) : (
+                    label
+                  )
+                }
+              />
             </ListItemButton>
           ))}
           <ListItemButton onClick={handleLogout}>
