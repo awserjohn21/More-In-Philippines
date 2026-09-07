@@ -765,7 +765,8 @@ const VideoChat: React.FC<VideoChatProps> = ({
   }, [isSharingScreen, spotlightPeerId, localPeerId, localVideoRef, localStreamRef]);
 
   // Attach the saved camera stream to the preview bubble after it mounts.
-  // Ported from Admin/VideoConference.tsx lines 215-222.
+  // Originally ported from the Admin/VideoConference.tsx copy of this component, which was
+  // deleted 2026-09-07 once it had no importers left.
   useEffect(() => {
     if (!isSharingScreen || !showSharePreview) return;
     if (!cameraPreviewRef.current || !cameraStreamRef.current) return;

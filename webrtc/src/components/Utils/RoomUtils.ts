@@ -11,19 +11,42 @@ import { clearReloadHistory } from "./SessionRecovery";
 
 // Only utility, no React hook
 
+/** One `rooms` row as `GET /db_api/rooms` returns it — Rust `RoomInfo`, every column NOT NULL. */
+interface RoomRow {
+  room_id: number;
+  room_name: string;
+  user_count: number;
+  active: boolean;
+}
+
+/** A room as `generateRooms` hands it to a caller: the DB row plus a resolved host name. */
+export interface RoomListEntry {
+  id: number;
+  /**
+   * Holds `room_id`, not `room_name` — almost certainly a bug, but typing it as `number`
+   * documents the behaviour instead of silently changing it. Fixing it belongs in a change
+   * that can verify whatever renders this.
+   */
+  roomName: number;
+  /** Nostr kind-0 display name for the host, falling back to the raw npub held in `room_name`. */
+  host: string;
+  isActive: boolean;
+  userCount: number;
+}
+
 /** Fetches rooms from the API and enriches them with Nostr metadata. */
 export const generateRooms = async (
-  setRooms: React.Dispatch<React.SetStateAction<any[]>>
+  setRooms: React.Dispatch<React.SetStateAction<RoomListEntry[]>>
 ) => {
 
   // const navigate = useNavigate();
   try {
-    const db_result = await api.get(`/db_api/rooms`);
+    const db_result = await api.get<RoomRow[]>(`/db_api/rooms`);
     const roomsFromDB = db_result.data;
     console.log("roomsFromDB", roomsFromDB);
 
     const roomsWithMetadata = await Promise.all(
-      roomsFromDB.map(async (room: any) => {
+      roomsFromDB.map(async (room) => {
         const npub = room.room_name.toString();
         const hex = convertToHex(npub);
         let metadata = null;
