@@ -24,7 +24,7 @@ import api from "../../Utils/apiClient";
 import { showAlert } from "../../Utils/AlertContext";
 import { useLoginState, useTokenState, useAffidavitState } from "../../States/AuthStates";
 import { hexToBytes } from "nostr-tools/utils";
-import { extractApiError } from "../../Utils/apiClient";
+import { extractApiError, extractApiErrorCode } from "../../Utils/apiClient";
 import {
   setNamespacedAccountInfo,
   setPendingLawyerSignupKey,
@@ -92,14 +92,14 @@ function Login() {
         throw new Error("Invalid challenge format from server.");
       }
       challenge = challengeResp.data.challenge;
-    } catch (error: any) {
-      let message = "Failed to fetch challenge from server.";
-      if (error.response?.data?.message) {
-        message += ` Server says: ${error.response.data.message}`;
-      } else if (error.message) {
-        message += ` ${error.message}`;
-      }
-      throw new Error(message);
+    } catch (error) {
+      // `extractApiError` covers all three ways this can fail: a transport error (its own
+      // message), the explicit throw above (likewise), and an Actix-level rejection such as a
+      // missing `npub`, which arrives in the standard `{ error, code }` body. The previous
+      // branch read `data.message`, which this endpoint never sends — `get_challenge` has no
+      // error path at all — so a 400 surfaced as "Request failed with status code 400"
+      // instead of what the server actually said.
+      throw new Error(`Failed to fetch challenge from server. ${extractApiError(error)}`);
     }
     return {
       kind: 42069,
@@ -126,12 +126,12 @@ function Login() {
       const accountInfo = { pubkey: pubkeyHex, signerType: "nip-07" };
       setPendingLawyerSignupKey(accountInfo);
       await verifyLogin(npub, signedEvent.sig, signedEvent, accountInfo);
-    } catch (err: any) {
+    } catch (err) {
       const message = extractApiError(err);
       console.error("Extension login failed:", err);
       // Keep the stashed key around for the "not a registered lawyer" case so
       // accountCreation.tsx can reuse it if the user follows the sign-up link.
-      if (err?.response?.data?.code !== "NOT_REGISTERED_LAWYER") {
+      if (extractApiErrorCode(err) !== "NOT_REGISTERED_LAWYER") {
         clearPendingLawyerSignupKey();
       }
       setErrorMsg(message);
@@ -164,12 +164,12 @@ function Login() {
       const signatureHex = bytesToHex(signatureBytes);
       const SignedEvent = { ...unsignedEvent, id: eventId, sig: signatureHex };
       await verifyLogin(npub, signatureHex, SignedEvent, accountInfo);
-    } catch (error: any) {
+    } catch (error) {
       const message = extractApiError(error);
       console.error(message, error);
       // Keep the stashed key around for the "not a registered lawyer" case so
       // accountCreation.tsx can reuse it if the user follows the sign-up link.
-      if (error?.response?.data?.code !== "NOT_REGISTERED_LAWYER") {
+      if (extractApiErrorCode(error) !== "NOT_REGISTERED_LAWYER") {
         clearPendingLawyerSignupKey();
       }
       setErrorMsg(message);

@@ -4,6 +4,10 @@ import {
   Button, Skeleton, Alert, Container,
 } from "@mui/material"
 import { useNavigate } from "react-router-dom"
+// The axios module, not the `api` instance below: `isAxiosError` is a static on the default
+// export and is not copied onto instances from `axios.create()`. Matches how PaymentModal, the
+// badge pages and apiClient itself narrow errors.
+import axios from "axios"
 import api, { extractApiError } from "../Utils/apiClient"
 import { convertToHex, fetchMetadata } from "../Utils/NostrUtilsGlobal"
 import { useTokenState } from "../States/AuthStates"
@@ -71,8 +75,11 @@ const AdminMain = () => {
     useEffect(() => {
         let mounted = true
 
-        const handleCriticalFetchError = (error: any) => {
-            const status = error?.response?.status
+        const handleCriticalFetchError = (error: unknown) => {
+            // The one thing this branches on is the HTTP status, which neither `extractApiError`
+            // nor `extractApiErrorCode` exposes — so it narrows through axios directly, the same
+            // idiom used in PaymentModal and the badge pages.
+            const status = axios.isAxiosError(error) ? error.response?.status : undefined
             // Genuine auth failure: tear down the session and go to login ONCE.
             // Clearing the token is what breaks the /admin ⇄ /admin/dashboard loop —
             // GuestOnlyRoute then sees a guest and renders the login page instead of
