@@ -54,6 +54,7 @@ import CircularProgress from "@mui/material/CircularProgress";
 import DeviceSettingsDialog from "./DeviceSettingsDialog";
 import RecoveryFallback from "./RecoveryFallback";
 import { useCallTypes } from "../States/GlobalTypes";
+import type { PeerConnections } from "../States/GlobalStates";
 import { useTokenState } from "../States/AuthStates";
 import { PEER_CONFIG, PRESENCE_WS_URL } from "../../config/api";
 import api from "../Utils/apiClient";
@@ -476,6 +477,15 @@ const VideoChat: React.FC<VideoChatProps> = ({
     upsertParticipantNpub,
   } = useCallTypes();
 
+  /**
+   * The peer's open connections, typed. peerjs declares `Peer.connections` as `Object` — and
+   * marks it deprecated — so it cannot be indexed or iterated without asserting the shape it
+   * actually has. Doing that once here keeps the assertion in a single place instead of at each
+   * of the four call sites that need it.
+   */
+  const peerConnections = (): PeerConnections =>
+    (peerRef.current?.connections ?? {}) as PeerConnections;
+
   // Stable identity, used to key pairwise room-chat MLS lines — separate from the
   // ephemeral PeerJS peerId. May be null until auth resolves; presence messages
   // simply carry npub: null in that case (same trust model as displayName today).
@@ -781,8 +791,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
     lastPacketsRef.current = null;
 
     qualityTimerRef.current = window.setInterval(async () => {
-      const connections = peerRef.current?.connections ?? {};
-      const allConns = Object.values(connections).flat() as any[];
+      const allConns = Object.values(peerConnections()).flat();
       // `peerConnection`, not `_pc`: the private `_pc` exists only in peerjs's
       // legacy UMD build, and Vite resolves the package via `module` ->
       // dist/bundler.mjs, where it does not exist at all. So this was always
@@ -852,8 +861,8 @@ const VideoChat: React.FC<VideoChatProps> = ({
   };
 
   const replaceVideoTrackInPeers = (track: MediaStreamTrack) => {
-    Object.values(peerRef.current?.connections ?? {}).forEach((conns) => {
-      (conns as any[]).forEach((conn) => {
+    Object.values(peerConnections()).forEach((conns) => {
+      conns.forEach((conn) => {
         const pc: RTCPeerConnection | undefined = conn.peerConnection;
         if (!pc) return;
         pc.getSenders().find((s) => s.track?.kind === "video")?.replaceTrack(track).catch(console.warn);
@@ -862,8 +871,8 @@ const VideoChat: React.FC<VideoChatProps> = ({
   };
 
   const replaceAudioTrackInPeers = (track: MediaStreamTrack | null) => {
-    Object.values(peerRef.current?.connections ?? {}).forEach((conns) => {
-      (conns as any[]).forEach((conn) => {
+    Object.values(peerConnections()).forEach((conns) => {
+      conns.forEach((conn) => {
         const pc: RTCPeerConnection | undefined = conn.peerConnection;
         if (!pc) return;
         pc.getSenders().find((s) => s.track?.kind === "audio")?.replaceTrack(track).catch(console.warn);
@@ -1280,7 +1289,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
   // ones and report whether any usable connection remains.
   const DEAD_ICE_STATES = ["failed", "closed", "disconnected"];
   const hasLiveConnectionTo = (peerId: string): boolean => {
-    const existing = (peerRef.current?.connections?.[peerId] ?? []) as MediaConnection[];
+    const existing: MediaConnection[] = peerConnections()[peerId] ?? [];
     let live = false;
     for (const conn of existing) {
       const pc = conn.peerConnection;
