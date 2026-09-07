@@ -6,6 +6,7 @@ import api, { extractApiError } from "../../Utils/apiClient";
 import { showAlert } from "../../Utils/AlertContext";
 import { BADGE_LABELS, pendingBadgeMessage } from "../../Badge/badgeCopy";
 import { getActiveAuthContext } from "../../Utils/AuthContext";
+import { publishProfileBadges } from "../../Utils/NostrUtilsMan";
 
 /** Shape returned by GET /api/account/badge. */
 interface AccountBadge {
@@ -13,6 +14,11 @@ interface AccountBadge {
     badge_type: string;
     issued_at: string;
     badge_version: number;
+    // Additive NIP-58 dual-publish (kind 30777 stays authoritative — see
+    // nostr_badge.rs's module doc). Null whenever NIP-58 publishing was
+    // skipped (env unset) or hasn't happened yet.
+    nip58_award_event_id?: string | null;
+    nip58_badge_coordinate?: string | null;
 }
 
 type LoadState =
@@ -43,6 +49,8 @@ export default function ProfileBadge() {
     const [requestState, setRequestState] = useState<BadgeRequestState | null>(null);
     const [requesting, setRequesting] = useState(false);
     const [requestError, setRequestError] = useState<string | null>(null);
+    const [nip58Publishing, setNip58Publishing] = useState(false);
+    const [nip58Error, setNip58Error] = useState<string | null>(null);
 
     useEffect(() => {
         let cancelled = false;
@@ -101,6 +109,21 @@ export default function ProfileBadge() {
             setRequestError(extractApiError(err));
         } finally {
             setRequesting(false);
+        }
+    };
+
+    const handleAcceptNip58 = async (badge: AccountBadge) => {
+        if (!badge.nip58_badge_coordinate) return;
+        setNip58Publishing(true);
+        setNip58Error(null);
+        try {
+            await publishProfileBadges([
+                { coordinate: badge.nip58_badge_coordinate, awardEventId: badge.nip58_award_event_id },
+            ]);
+        } catch (err) {
+            setNip58Error(err instanceof Error ? err.message : "Failed to publish to Nostr");
+        } finally {
+            setNip58Publishing(false);
         }
     };
 
@@ -203,6 +226,26 @@ export default function ProfileBadge() {
             <Button variant="contained" startIcon={<DownloadIcon />} onClick={() => handleSave(badge)}>
                 Save to device
             </Button>
+
+            {badge.badge_type === "lawyer" && badge.nip58_badge_coordinate && (
+                <Box sx={{ mt: 2 }}>
+                    {nip58Error && (
+                        <Alert severity="error" sx={{ mb: 2 }} onClose={() => setNip58Error(null)}>
+                            {nip58Error}
+                        </Alert>
+                    )}
+                    <Button
+                        variant="outlined"
+                        onClick={() => handleAcceptNip58(badge)}
+                        disabled={nip58Publishing}
+                    >
+                        {nip58Publishing ? "Publishing…" : "Accept & Publish to Nostr"}
+                    </Button>
+                    <Typography variant="caption" display="block" color="text.secondary" sx={{ mt: 1 }}>
+                        Makes your badge visible in other Nostr apps (e.g. Damus, Amethyst).
+                    </Typography>
+                </Box>
+            )}
         </Box>
     );
 }

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT badge_image, badge_type, issued_at, badge_version\n         FROM account_badges\n         WHERE npub = $1 AND revoked_at IS NULL",
+  "query": "SELECT badge_image, badge_type, issued_at, badge_version,\n                nip58_award_event_id, nip58_badge_coordinate\n         FROM account_badges\n         WHERE npub = $1 AND revoked_at IS NULL",
   "describe": {
     "columns": [
       {
@@ -22,6 +22,16 @@
         "ordinal": 3,
         "name": "badge_version",
         "type_info": "Int2"
+      },
+      {
+        "ordinal": 4,
+        "name": "nip58_award_event_id",
+        "type_info": "Varchar"
+      },
+      {
+        "ordinal": 5,
+        "name": "nip58_badge_coordinate",
+        "type_info": "Varchar"
       }
     ],
     "parameters": {
@@ -33,8 +43,10 @@
       false,
       false,
       false,
-      false
+      false,
+      true,
+      true
     ]
   },
-  "hash": "46f398230c5c6dfe0efa538667b8cc39dcf82e9de635530ff9c29621985a293b"
+  "hash": "db3b601a6007c5ad0b0f298283320ec21bb454c3224cd1ed29fa447d5fbd0835"
 }

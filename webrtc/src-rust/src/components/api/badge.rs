@@ -24,7 +24,8 @@ pub async fn get_account_badge(
     let claims = claims_from_req(&req).map_err(|e| ApiError::Unauthorized(e.to_string()))?;
 
     match sqlx::query!(
-        "SELECT badge_image, badge_type, issued_at, badge_version
+        "SELECT badge_image, badge_type, issued_at, badge_version,
+                nip58_award_event_id, nip58_badge_coordinate
          FROM account_badges
          WHERE npub = $1 AND revoked_at IS NULL",
         claims.sub
@@ -37,6 +38,12 @@ pub async fn get_account_badge(
             "badge_type":    row.badge_type,
             "issued_at":     row.issued_at,
             "badge_version": row.badge_version,
+            // NIP-58 dual-publish (additive, kind 30777 stays authoritative — see
+            // nostr_badge.rs's module doc). Null whenever NIP-58 publishing was
+            // skipped (env unset) or hasn't happened yet; the frontend must treat
+            // null as "cannot offer Accept yet," not an error.
+            "nip58_award_event_id":   row.nip58_award_event_id,
+            "nip58_badge_coordinate": row.nip58_badge_coordinate,
         }))),
         Ok(None) => Err(ApiError::NotFound("Badge not yet issued".into())),
         Err(e) => {

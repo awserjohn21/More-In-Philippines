@@ -50,6 +50,51 @@
 //! logged and swallowed so it never affects the approval outcome. The platform
 //! badge (DB row + image) is issued independently and remains authoritative for
 //! gating; the Nostr layer is the portable, publicly-verifiable copy.
+//!
+//! ## Additive NIP-58 dual-publish (decided, not a replacement for kind 30777)
+//!
+//! Kind 30777 stays authoritative and unchanged — it is the only event with
+//! working revocation (see below). On top of it, this module also publishes
+//! standard NIP-58 badge events so third-party Nostr clients (Damus, Amethyst,
+//! etc.) can render the badge, which they never will for a proprietary kind:
+//!
+//! - **Kind 30009 (Badge Definition)** — one per Host, addressable on a constant
+//!   `d` (`NIP58_DEFINITION_SLUG`), built by [`ensure_badge_definition`].
+//!   Idempotent to republish every approval: same `d`, same content, so relays
+//!   just keep the latest — a practical no-op after the first publish.
+//! - **Kind 8 (Badge Award)** — one per lawyer, built by
+//!   [`publish_nip58_award`]. **Not addressable.** Every send is a new,
+//!   permanent event, so it is only ever sent once per lawyer (guarded by the
+//!   `nip58_award_event_id` column already being set) and only on the
+//!   `status == "active"` path — there is no "un-award."
+//! - **Kind 30008 (Profile Badges)** — the recipient's own acceptance,
+//!   published **client-side** by the lawyer with their own key
+//!   (`NostrUtilsMan.ts`'s `publishProfileBadges`), referencing the coordinate
+//!   this module writes back to `account_badges.nip58_badge_coordinate`. This
+//!   module never builds or signs that event.
+//!
+//! **Revocation gap, accepted, not fixed here.** A kind-8 award cannot be
+//! un-awarded — NIP-58 defines no revocation mechanism at all. A lawyer whose
+//! platform badge is later revoked (`revoked_at` set, kind 30777 superseded to
+//! `status: revoked`) will still have a **permanent** kind-8 award — and, if
+//! they clicked Accept, a kind-30008 acceptance — visible on relays forever.
+//! This is the same class of accepted gap as [`revoke_lawyer_badge`] being dead
+//! code today, just larger in blast radius (a permanent non-addressable event
+//! plus a third-party-rendered profile chip, instead of one stale addressable
+//! event). See `docs/badges/nip58-migration-feasibility.md`'s revocation
+//! section. The platform (`revoked_at`) stays authoritative for gating
+//! regardless — nothing in this module's revocation gap affects access control.
+//!
+//! **Not the deleted C1 pattern.** C1 (fixed 2026-07-27) was the server
+//! building a ready-to-sign attestation-of-role and handing it to the client to
+//! sign on the server's behalf — a forgeable "sign whatever we tell you" hole.
+//! The kind-30008 client-side flow is the opposite shape: the lawyer signs a
+//! **self-authored acceptance event** referencing a definition and award this
+//! module already published independently, under the Host operator key, with
+//! no client input into their content. The client cannot fabricate an award
+//! for itself — kind 8 requires `HOST_OPERATOR_NSEC`, which it never holds —
+//! it can only choose to broadcast that it accepts an award that already
+//! exists.
 
 use nostr_sdk::prelude::*;
 use sqlx::PgPool;
@@ -58,6 +103,74 @@ use tracing::{error, info, warn};
 /// Proprietary MIL - Online attestation kind (not part of any NIP). Parameterized
 /// replaceable (30000-39999) — see the module doc for why this replaced 10777.
 const BADGE_KIND: u16 = 30777;
+
+/// `d` tag on the Host's NIP-58 kind-30009 Badge Definition — constant, shared
+/// by every lawyer on this Host (the definition describes the badge *type*,
+/// not an individual award).
+const NIP58_DEFINITION_SLUG: &str = "verified-lawyer";
+
+/// Build (but do not send) the Host's NIP-58 kind-30009 Badge Definition.
+/// Reads artwork/copy from `HOST_BADGE_NAME` / `HOST_BADGE_DESCRIPTION` /
+/// `HOST_BADGE_IMAGE_URL` / `HOST_BADGE_THUMB_URL` — any of these being unset
+/// skips only the NIP-58 layer (kind 30777 is unaffected). Safe to call and
+/// send every approval: the `d` tag is constant, so a relay just supersedes
+/// the prior definition with (typically) identical content.
+fn build_badge_definition(keys: &Keys) -> Option<Event> {
+    let name = std::env::var("HOST_BADGE_NAME").ok().filter(|v| !v.trim().is_empty());
+    let description =
+        std::env::var("HOST_BADGE_DESCRIPTION").ok().filter(|v| !v.trim().is_empty());
+    let image_url = std::env::var("HOST_BADGE_IMAGE_URL").ok().filter(|v| !v.trim().is_empty());
+    let thumb_url = std::env::var("HOST_BADGE_THUMB_URL").ok().filter(|v| !v.trim().is_empty());
+
+    let (name, description, image_url) = match (name, description, image_url) {
+        (Some(n), Some(d), Some(i)) => (n, d, i),
+        _ => {
+            warn!("HOST_BADGE_NAME/DESCRIPTION/IMAGE_URL not fully set — skipping NIP-58 publish");
+            return None;
+        }
+    };
+
+    let thumbnails = thumb_url
+        .map(|url| vec![(UncheckedUrl::from(url), Some(ImageDimensions::new(254, 254)))])
+        .unwrap_or_default();
+
+    let builder = EventBuilder::define_badge(
+        NIP58_DEFINITION_SLUG,
+        Some(name.as_str()),
+        Some(description.as_str()),
+        Some(UncheckedUrl::from(image_url)),
+        Some(ImageDimensions::new(1024, 1024)),
+        thumbnails,
+    );
+
+    match builder.to_event(keys) {
+        Ok(ev) => Some(ev),
+        Err(e) => {
+            error!(error = %e, "failed to build/sign NIP-58 badge definition");
+            None
+        }
+    }
+}
+
+/// Build (but do not send) the Host's NIP-58 kind-8 Badge Award for
+/// `lawyer_pubkey`, referencing `definition`. Not addressable — the caller
+/// must only send this once per lawyer, ever (see the module doc).
+fn build_badge_award(keys: &Keys, definition: &Event, lawyer_pubkey: PublicKey) -> Option<Event> {
+    let builder = match EventBuilder::award_badge(definition, vec![Tag::public_key(lawyer_pubkey)]) {
+        Ok(b) => b,
+        Err(e) => {
+            error!(error = %e, "failed to build NIP-58 badge award");
+            return None;
+        }
+    };
+    match builder.to_event(keys) {
+        Ok(ev) => Some(ev),
+        Err(e) => {
+            error!(error = %e, "failed to sign NIP-58 badge award");
+            None
+        }
+    }
+}
 
 /// Publish (or supersede) the Host-authored, addressable lawyer badge for
 /// `lawyer_npub` with `status`, and write the resulting event id back onto the
@@ -142,7 +255,7 @@ async fn publish_lawyer_badge_with_status(pool: &PgPool, lawyer_npub: &str, stat
     let event_id_hex = event.id.to_hex();
 
     // Publish to the configured relays.
-    let client = Client::new(keys);
+    let client = Client::new(keys.clone());
     for relay in &relays {
         if let Err(e) = client.add_relay(relay).await {
             warn!(relay = %relay, error = %e, "failed to add relay");
@@ -150,19 +263,68 @@ async fn publish_lawyer_badge_with_status(pool: &PgPool, lawyer_npub: &str, stat
     }
     client.connect().await;
     let publish_result = client.send_event(event).await;
-    client.disconnect().await.ok();
 
     if let Err(e) = publish_result {
         error!(error = %e, npub = lawyer_npub, "failed to publish badge event to relays");
+        client.disconnect().await.ok();
         return;
     }
 
-    // Link the two layers: persist the event id on the active platform badge row.
+    // NIP-58 dual-publish, additive to the kind-30777 event above — see the
+    // module doc. Only attempted on the "active" path: a kind-8 award cannot
+    // be un-awarded, so there is nothing to (re)send on "revoked".
+    let mut nip58_award_event_id: Option<String> = None;
+    let mut nip58_badge_coordinate: Option<String> = None;
+    if status == "active" {
+        let already_awarded: Option<bool> = sqlx::query_scalar!(
+            "SELECT nip58_award_event_id IS NOT NULL AS \"has_award!\"
+             FROM account_badges
+             WHERE npub = $1 AND badge_type = 'lawyer' AND revoked_at IS NULL",
+            lawyer_npub
+        )
+        .fetch_optional(pool)
+        .await
+        .unwrap_or(None);
+
+        if let Some(definition) = build_badge_definition(&keys) {
+            if client.send_event(definition.clone()).await.is_ok() {
+                nip58_badge_coordinate = Some(
+                    Coordinate::new(Kind::BadgeDefinition, keys.public_key())
+                        .identifier(NIP58_DEFINITION_SLUG)
+                        .to_string(),
+                );
+
+                if already_awarded != Some(true) {
+                    if let Some(award) = build_badge_award(&keys, &definition, lawyer_pubkey) {
+                        let award_id_hex = award.id.to_hex();
+                        match client.send_event(award).await {
+                            Ok(_) => nip58_award_event_id = Some(award_id_hex),
+                            Err(e) => error!(error = %e, npub = lawyer_npub, "failed to publish NIP-58 badge award"),
+                        }
+                    }
+                }
+            } else {
+                warn!(npub = lawyer_npub, "failed to publish NIP-58 badge definition — skipping award");
+            }
+        }
+    }
+
+    client.disconnect().await.ok();
+
+    // Link the layers: persist event ids on the active platform badge row.
+    // COALESCE preserves nip58_award_event_id/nip58_badge_coordinate already
+    // set from a prior approval (e.g. this call is a "revoked" republish, or
+    // NIP-58 env vars are unset this time but were set previously).
     if let Err(e) = sqlx::query!(
-        "UPDATE account_badges SET nostr_event_id = $1
+        "UPDATE account_badges
+         SET nostr_event_id = $1,
+             nip58_award_event_id = COALESCE($3, nip58_award_event_id),
+             nip58_badge_coordinate = COALESCE($4, nip58_badge_coordinate)
          WHERE npub = $2 AND badge_type = 'lawyer' AND revoked_at IS NULL",
         event_id_hex,
-        lawyer_npub
+        lawyer_npub,
+        nip58_award_event_id,
+        nip58_badge_coordinate,
     )
     .execute(pool)
     .await
