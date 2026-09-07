@@ -545,7 +545,10 @@ export default function ClientMessages() {
   };
 
   return (
-    <Box sx={{ display: "flex", height: "calc(100vh - 74px)", bgcolor: "background.paper" }}>
+    // 100dvh, not 100vh: the 74px AppTopBar above is sticky (still in flow), so on
+    // mobile — where 100vh is the address-bar-hidden height — 100vh - 74px still
+    // overflowed the visible viewport and left a scrollable dead band below.
+    <Box sx={{ display: "flex", height: "calc(100dvh - 74px)", overflow: "hidden", bgcolor: "background.paper" }}>
       {/* Two independent guards, matching the Lawyer View's Messages tab: on desktop
           both panes mount side by side, on mobile only the active one. These were
           previously fused into a single ternary — `!isMobile || mobileView === "list"
