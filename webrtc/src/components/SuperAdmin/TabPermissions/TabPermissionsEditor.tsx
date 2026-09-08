@@ -153,7 +153,10 @@ function TabPermissionsEditor() {
           <Box
             sx={{
               display: "grid",
-              gridTemplateColumns: "repeat(auto-fit, minmax(300px, 1fr))",
+              // `min(300px, 100%)`, not a bare 300px: a bare minimum still applies when the
+              // container is narrower than it, so on a 320px phone the track would be wider
+              // than the space available and the cards would overflow sideways.
+              gridTemplateColumns: "repeat(auto-fit, minmax(min(300px, 100%), 1fr))",
               gap: 2,
             }}
           >

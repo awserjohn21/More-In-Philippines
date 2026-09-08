@@ -1,5 +1,8 @@
 import { useEffect, useState } from "react";
-import { Box, Chip, MenuItem, Select, Typography } from "@mui/material";
+import {
+  Box, Card, Chip, MenuItem, Pagination, Select, Stack, Typography,
+  useMediaQuery, useTheme,
+} from "@mui/material";
 import { DataGrid, GridColDef, GridPaginationModel } from "@mui/x-data-grid";
 import api from "../../Utils/apiClient";
 import { showAlert } from "../../Utils/AlertContext";
@@ -55,8 +58,65 @@ const columns: GridColDef<AuditLogItem>[] = [
   { field: "message", headerName: "Message", flex: 1, minWidth: 260 },
 ];
 
+/**
+ * One log entry as a card. The phone path: the grid's six columns are ~1050px of fixed width,
+ * so on a phone it could only ever be read by scrolling sideways one column at a time — and
+ * `message`, the column that actually says what happened, is the last one.
+ *
+ * Ordered by what identifies an entry: severity and time first, then what happened, then who.
+ */
+function LogCard({ item }: { item: AuditLogItem }) {
+  return (
+    <Card
+      elevation={0}
+      sx={{ border: "1px solid", borderColor: "divider", borderRadius: 2, p: 1.75 }}
+    >
+      <Box sx={{ display: "flex", alignItems: "center", gap: 1, flexWrap: "wrap", mb: 0.75 }}>
+        <Chip
+          size="small"
+          variant="outlined"
+          label={item.severity}
+          color={SEVERITY_COLOR[item.severity] ?? "default"}
+          sx={{ fontSize: "0.58rem", height: 20, textTransform: "uppercase", flexShrink: 0 }}
+        />
+        <Typography
+          sx={{ fontSize: "0.66rem", color: "text.secondary", fontVariantNumeric: "tabular-nums" }}
+        >
+          {new Date(item.occurred_at).toLocaleString()}
+        </Typography>
+      </Box>
+
+      {/* `break-word`, not nowrap: a message is free text and truncating it here would hide the
+          only part of the row that explains the event. */}
+      <Typography sx={{ fontSize: "0.8rem", mb: 0.75, overflowWrap: "break-word" }}>
+        {item.message}
+      </Typography>
+
+      <Box sx={{ display: "flex", gap: 0.75, flexWrap: "wrap", alignItems: "center" }}>
+        <Typography
+          sx={{
+            fontSize: "0.62rem", color: "text.secondary", textTransform: "uppercase",
+            letterSpacing: "0.08em",
+          }}
+        >
+          {item.category} · {item.event_type}
+        </Typography>
+        {item.actor_role && (
+          <Chip
+            size="small"
+            label={item.actor_role}
+            sx={{ fontSize: "0.58rem", height: 18, flexShrink: 0 }}
+          />
+        )}
+      </Box>
+    </Card>
+  );
+}
+
 /** MUI DataGrid, same pattern as LawyerScreeningQueuePage.tsx — server-side pagination + filters. */
 function ServerLogsPage() {
+  const theme = useTheme();
+  const isPhone = useMediaQuery(theme.breakpoints.down("sm"));
   const [rows, setRows] = useState<AuditLogItem[]>([]);
   const [loading, setLoading] = useState(false);
   const [category, setCategory] = useState("all");
@@ -121,6 +181,37 @@ function ServerLogsPage() {
         </Select>
       </Box>
 
+      {isPhone ? (
+        <Stack spacing={1.25}>
+          {loading && (
+            <Typography sx={{ fontSize: "0.76rem", color: "text.secondary" }}>
+              Loading logs…
+            </Typography>
+          )}
+          {!loading && rows.length === 0 && (
+            <Typography sx={{ fontSize: "0.76rem", color: "text.secondary" }}>
+              No log entries for this filter.
+            </Typography>
+          )}
+          {rows.map((item) => (
+            <LogCard key={item.id} item={item} />
+          ))}
+
+          {/* Pagination is server-side with an unknown total, so this offers next/previous
+              rather than a page count it cannot know. Disabled forward at a short page, which
+              is the only signal available that this is the last one. */}
+          {rows.length > 0 && (
+            <Pagination
+              count={rows.length < paginationModel.pageSize ? paginationModel.page + 1 : paginationModel.page + 2}
+              page={paginationModel.page + 1}
+              onChange={(_, page) => setPaginationModel((prev) => ({ ...prev, page: page - 1 }))}
+              siblingCount={0}
+              boundaryCount={1}
+              sx={{ alignSelf: "center", mt: 1, "& .MuiPaginationItem-root": { minWidth: 44, height: 44 } }}
+            />
+          )}
+        </Stack>
+      ) : (
       <Box
         sx={{
           height: 600,
@@ -163,6 +254,7 @@ function ServerLogsPage() {
           }}
         />
       </Box>
+      )}
     </Box>
   );
 }

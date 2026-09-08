@@ -418,7 +418,9 @@ function LawyerReviewDetail() {
               </Typography>
             </Box>
             <Divider />
-            <Box sx={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 2 }}>
+            {/* Two up on a phone, three from `sm`: at three columns these fields get about
+                90px each, which wraps a date onto three lines. */}
+            <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr 1fr", sm: "1fr 1fr 1fr" }, gap: 2 }}>
               <Box>
                 <Typography variant="caption" color="text.secondary">Country</Typography>
                 <Typography variant="body2">{lawyer.country ?? "—"}</Typography>

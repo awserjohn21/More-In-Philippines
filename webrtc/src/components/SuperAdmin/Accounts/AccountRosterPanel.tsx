@@ -33,6 +33,19 @@ const PERSONA_LABEL: Record<AccountRosterItem["persona"], string> = {
  * reachable only via the `accounts` tab, which is Super-Admin-only in the tab eligibility
  * ceiling.
  */
+/**
+ * `size="small"` gives these buttons roughly a 30px box, which is under the 44px minimum a
+ * finger needs — fine with a mouse, a miss risk on a phone, and these actions deactivate and
+ * delete accounts. Raised on `xs` only, so the desktop density is unchanged.
+ */
+const ROSTER_ACTION_SX = {
+  textTransform: "uppercase",
+  fontSize: "0.62rem",
+  letterSpacing: "0.08em",
+  minHeight: { xs: 44, sm: "auto" },
+  flex: { xs: 1, sm: "0 0 auto" },
+} as const;
+
 function AccountRosterPanel() {
   const [roster, setRoster] = useState<AccountRosterItem[]>([]);
   const [loading, setLoading] = useState(false);
@@ -137,13 +150,19 @@ function AccountRosterPanel() {
               </Typography>
             </Box>
 
-            <Stack direction="row" spacing={1} sx={{ flexShrink: 0 }}>
+            {/* Full width on a phone so the two actions sit on their own row under the
+                identity block rather than being squeezed beside a wrapping npub. */}
+            <Stack
+              direction="row"
+              spacing={1}
+              sx={{ flexShrink: 0, width: { xs: "100%", sm: "auto" } }}
+            >
               {r.deactivated_at ? (
                 <Button
                   size="small"
                   variant="contained"
                   onClick={() => setAccountActive(r.npub, true)}
-                  sx={{ textTransform: "uppercase", fontSize: "0.62rem", letterSpacing: "0.08em" }}
+                  sx={ROSTER_ACTION_SX}
                 >
                   Reactivate
                 </Button>
@@ -153,7 +172,7 @@ function AccountRosterPanel() {
                   variant="outlined"
                   color="warning"
                   onClick={() => setAccountActive(r.npub, false)}
-                  sx={{ textTransform: "uppercase", fontSize: "0.62rem", letterSpacing: "0.08em" }}
+                  sx={ROSTER_ACTION_SX}
                 >
                   Deactivate
                 </Button>
@@ -162,10 +181,7 @@ function AccountRosterPanel() {
                 size="small"
                 variant="outlined"
                 onClick={() => deleteAccount(r.npub)}
-                sx={{
-                  textTransform: "uppercase", fontSize: "0.62rem", letterSpacing: "0.08em",
-                  color: "text.secondary", borderColor: "divider",
-                }}
+                sx={{ ...ROSTER_ACTION_SX, color: "text.secondary", borderColor: "divider" }}
               >
                 Delete
               </Button>
