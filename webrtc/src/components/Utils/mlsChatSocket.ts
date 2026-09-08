@@ -348,8 +348,12 @@ export class MlsChatSocket {
    * So: trust the pointer we persisted the last time a group was actually
    * resolved for this peer, and fall back to "the candidate with the most
    * recent message" only when there's no usable pointer (a conversation from
-   * before this pointer existed). A tie there is still arbitrary, but it can
-   * only be as bad as the old behavior, never worse.
+   * before this pointer existed). A tie there (same `lastActivityAt`, down to
+   * the millisecond) is still arbitrary -- `sort` is stable, so it resolves to
+   * whatever order `candidates` happened to come back in, i.e. the same
+   * effectively-random `getGroups()` order described above -- but that can
+   * only be as bad as the old behavior, never worse, and an exact-millisecond
+   * tie between two genuinely distinct abandoned groups should be rare.
    */
   private async resolveResumableGroup(session: MlsSession, ownPubkeyHex: string): Promise<string | null> {
     const candidates = await this.candidateGroupsWithPeer(session, ownPubkeyHex);
@@ -491,6 +495,13 @@ export class MlsChatSocket {
       // (two sequential lookups against a single hardcoded relay with no
       // connect timeout, so it can hang) and would only be unioned into
       // DEFAULT_RELAYS anyway.
+      //
+      // Trade-off worth knowing when debugging a delivery complaint: because
+      // this list is never latency-ranked, a room-chat line can end up
+      // routing through a slow/flaky relay for the whole session in a way a
+      // 1:1 DM line (ranked below) would have dropped in favor of a faster
+      // one -- so "messages are slower in room chat than in 1:1 DMs" can be
+      // this, not a regression.
       return [...DEFAULT_RELAYS];
     }
     // 1:1 DM lines: discover each party's published DM relays, unioned with
@@ -720,9 +731,17 @@ export class MlsChatSocket {
    * on `publish()`: a failed/rejected ack must never call `handlers.onError` --
    * `useChat.ts`'s error handler blindly fails the FIRST "sending" message in the
    * whole conversation, and a hiccup acking the PEER's message must not fail our
-   * OWN unrelated in-flight send. Fire-and-forget, no retry loop -- a lost ack is
-   * cheap and self-healing (see the resend-recovery risk note in this module's
-   * docs), not worth the complexity of making acks themselves reliable.
+   * OWN unrelated in-flight send. Fire-and-forget, no retry loop of its own --
+   * but the ack event's id is tracked in `unconfirmedMessageIds` exactly like a
+   * real message's (added here, deleted on relay accept), so a rejected ack is
+   * NOT treated as delivered by `loadHistory`'s retroactive-ack scan (see the
+   * `isUnconfirmedOwnMessage` filter there) -- if this socket gets another
+   * chance to run that scan later in the same session (e.g. the peer restarts
+   * and we switch groups), the ack is retried instead of being silently lost.
+   * This does not survive a full page reload -- a fresh socket's
+   * `unconfirmedMessageIds` starts empty, the same limitation real messages
+   * already have -- since there's no relay-visible ground truth for "was my
+   * ack itself received" to reconstruct after that.
    */
   private sendAck(originalId: string): void {
     if (!this.session || !this.groupId) {
@@ -731,9 +750,23 @@ export class MlsChatSocket {
     const tagsJson = JSON.stringify([[ACK_OF_TAG, originalId]]);
     this.session
       .createMessage(this.groupId, "", tagsJson, undefined)
-      .then((eventJson) => sendGroupMessage(eventJson, this.relays))
-      .then((ok) => {
-        if (!ok) log("ack publish rejected by all relays for", originalId);
+      .then((eventJson) => {
+        let eventId: string | null = null;
+        try {
+          eventId = (JSON.parse(eventJson) as { id?: string }).id ?? null;
+        } catch {
+          // Ignored -- see the analogous parse in publish(); this only costs
+          // the confirmation-tracking for this one ack, not the ack itself.
+        }
+        if (eventId) this.unconfirmedMessageIds.add(eventId);
+        return sendGroupMessage(eventJson, this.relays).then((ok) => ({ ok, eventId }));
+      })
+      .then(({ ok, eventId }) => {
+        if (!ok) {
+          log("ack publish rejected by all relays for", originalId);
+        } else if (eventId) {
+          this.unconfirmedMessageIds.delete(eventId);
+        }
       })
       .catch((e) => log("ack publish threw for", originalId, e));
   }
@@ -785,18 +818,30 @@ export class MlsChatSocket {
     this.extractAckTargets(messages, this.peerPubkeyHex as string).forEach((id) =>
       this.deliveredMessageIds.add(id),
     );
-    const undelivered = messages
-      .filter(
-        (m) =>
-          m.sender === this.ownPubkeyHex &&
-          m.content.trim().length > 0 &&
-          !this.isAckMessage(m) &&
-          // Attachment-carrying messages only; a bare RESENT_OF_TAG must not
-          // disqualify a message from being resent again (a redelivery can
-          // itself land in a group that later gets abandoned).
-          !(m.tags ?? []).some((t) => t[0] === "imeta") &&
-          !this.deliveredMessageIds.has(this.canonicalId(m)),
-      )
+    // Checks specifically for an `imeta` tag, not "any tag" -- a bare RESENT_OF_TAG must not
+    // disqualify a message from being resent again (a redelivery can itself land in a group
+    // that later gets abandoned).
+    const hasAttachment = (m: MlsMessage) => (m.tags ?? []).some((t) => t[0] === "imeta");
+    const ownUnacked = messages.filter(
+      (m) =>
+        m.sender === this.ownPubkeyHex &&
+        m.content.trim().length > 0 &&
+        !this.isAckMessage(m) &&
+        !this.deliveredMessageIds.has(this.canonicalId(m)),
+    );
+    // Attachment-carrying messages are silently unresendable (see the doc comment above) --
+    // console.warn, not the module's console.debug `log`, so this actually reaches
+    // clientLogBuffer.ts's ring buffer (and hence a support ticket's attached logs): without
+    // it there is otherwise NO trace anywhere that one of the user's own attachments never
+    // reached the peer.
+    const strandedAttachments = ownUnacked.filter(hasAttachment);
+    if (strandedAttachments.length > 0) {
+      console.warn(
+        `[mls] ${strandedAttachments.length} own attachment message(s) in abandoned group ${abandonedGroupId} were never acknowledged by the peer and cannot be resent (attachment ciphertext is bound to the old group) -- will not reach the peer`,
+      );
+    }
+    const undelivered = ownUnacked
+      .filter((m) => !hasAttachment(m))
       // getMessages returns newest-first; resend oldest-first so publishing order
       // matches the original send order too (each one also carries its own
       // original createdAt -- see resendUndelivered -- so this ordering is
@@ -928,7 +973,14 @@ export class MlsChatSocket {
       this.handlers.onHistory?.(withDeliveredStatus);
 
       if (this.resumeExisting) {
-        const alreadyAckedByUs = this.extractAckTargets(allSeen, this.ownPubkeyHex as string);
+        // Exclude our own not-yet-relay-confirmed ack events here: a rejected ack must not
+        // count as "already acked" or it would never get a chance to retry -- see sendAck's
+        // unconfirmedMessageIds tracking. Doesn't affect deliveredMessageIds above (the
+        // PEER's acks of OUR messages), only this scan of OUR acks of the peer's messages.
+        const alreadyAckedByUs = this.extractAckTargets(
+          allSeen.filter((m) => !isUnconfirmedOwnMessage(m)),
+          this.ownPubkeyHex as string,
+        );
         withDeliveredStatus
           .filter((m) => m.sender_user_id === this.peerPubkeyHex && !alreadyAckedByUs.has(String(m.id)))
           .forEach((m) => this.sendAck(String(m.id)));

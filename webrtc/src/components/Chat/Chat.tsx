@@ -149,7 +149,9 @@ const ChatSidebar = ({ userName, isActive, onUnreadChange, role }: ChatSidebarPr
   // relay list. Report-only — never changes DEFAULT_RELAYS or which relays a
   // line uses; only surfaces the case where every single relay in the list is
   // unreachable (fan-out only needs one shared relay to still work, so a
-  // partial outage isn't worth alarming over). ---
+  // partial outage isn't worth alarming over). The "degraded" verdict this
+  // sets isn't permanent for the session -- see the recovery effect below,
+  // which clears it as soon as a line actually opens. ---
   useEffect(() => {
     if (ROOM_CHAT_TRANSPORT !== "mls") return;
     let cancelled = false;
@@ -231,6 +233,19 @@ const ChatSidebar = ({ userName, isActive, onUnreadChange, role }: ChatSidebarPr
       prevBadgeStatusRef.current = encryptionBadgeStatus;
     }
   }, [encryptionBadgeStatus]);
+
+  // A line reaching "open" is proof relays are reachable again (the MLS handshake it just
+  // completed needed a real relay round-trip) -- clears the one-shot health check's "degraded"
+  // verdict, which otherwise never gets re-evaluated for the rest of the session even after the
+  // underlying relay pool's own reconnect logic (mlsTransport.ts) quietly recovers.
+  useEffect(() => {
+    if (!relayHealthDegraded) return;
+    const anyOpen = [...lineStatuses.values()].some((s) => s === "open");
+    if (anyOpen) {
+      console.debug("[room-chat] a line opened while degraded -- relays recovered, clearing badge");
+      setRelayHealthDegraded(false);
+    }
+  }, [lineStatuses, relayHealthDegraded]);
 
   /** Pushes a new message to the active transport and clears input. */
   const sendMessage = () => {

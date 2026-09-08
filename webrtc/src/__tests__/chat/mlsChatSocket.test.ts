@@ -495,6 +495,88 @@ test("an ack marker never surfaces via onMessage and instead fires onAck", async
 	expect(session.createMessage).not.toHaveBeenCalled();
 });
 
+test("retries an ack whose relay publish was rejected, the next time loadHistory runs", async () => {
+	// The bug: sendAck's local createMessage() commits the ack event to the group's message
+	// log regardless of whether sendGroupMessage ever reached a relay -- so a plain rejection
+	// used to look identical to a successful ack to loadHistory's "already acked" scan, and the
+	// peer's message would never get re-acked even though they never actually got the ack.
+	const session = makeSession("aaa");
+	session.getGroups.mockResolvedValue([
+		{ mlsGroupId: "grp-1", nostrGroupId: "ng1", name: "x", memberPubkeys: ["aaa", "hexPEER"] },
+	]);
+	session.getMessages.mockImplementation(async (groupId: string) =>
+		groupId === "grp-1" ? [{ id: "evt1", sender: "hexPEER", content: "hi", tags: [], createdAt: 1 }] : [],
+	);
+	(createEngine as jest.Mock).mockResolvedValue(session);
+	session.createMessage.mockResolvedValueOnce(JSON.stringify({ id: "evt-ack1" }));
+	(sendGroupMessage as jest.Mock).mockResolvedValueOnce(false); // ack publish rejected by every relay
+	const handlers = makeHandlers();
+	new MlsChatSocket("npubPEER", handlers);
+	await flush();
+
+	expect(session.createMessage).toHaveBeenCalledWith("grp-1", "", JSON.stringify([["ack-of", "evt1"]]), undefined);
+	expect(session.createMessage).toHaveBeenCalledTimes(1);
+
+	// The peer restarts and welcomes us into a fresh group -- the rejected ack (still sitting,
+	// unconfirmed, in grp-1's local log) is carried over as part of the abandoned group's history.
+	session.getGroups.mockResolvedValue([
+		{ mlsGroupId: "grp-1", nostrGroupId: "ng1", name: "x", memberPubkeys: ["aaa", "hexPEER"] },
+		{ mlsGroupId: "grp-2", nostrGroupId: "ng2", name: "x", memberPubkeys: ["aaa", "hexPEER"] },
+	]);
+	session.getMessages.mockImplementation(async (groupId: string) =>
+		groupId === "grp-1"
+			? [
+					{ id: "evt1", sender: "hexPEER", content: "hi", tags: [], createdAt: 1 },
+					{ id: "evt-ack1", sender: "aaa", content: "", tags: [["ack-of", "evt1"]], createdAt: 2 },
+				]
+			: [],
+	);
+	welcomeHandlers?.onGroupJoined?.({ mlsGroupId: "grp-2" });
+	await flush();
+
+	// The ack is retried into the new group instead of being treated as already delivered.
+	expect(session.createMessage).toHaveBeenCalledWith("grp-2", "", JSON.stringify([["ack-of", "evt1"]]), undefined);
+	expect(session.createMessage).toHaveBeenCalledTimes(2);
+});
+
+test("does not re-retry an ack once its relay publish actually succeeded", async () => {
+	// Regression guard for the fix above: a genuinely-accepted ack must not start looking
+	// unconfirmed and get resent on every later loadHistory pass.
+	const session = makeSession("aaa");
+	session.getGroups.mockResolvedValue([
+		{ mlsGroupId: "grp-1", nostrGroupId: "ng1", name: "x", memberPubkeys: ["aaa", "hexPEER"] },
+	]);
+	session.getMessages.mockImplementation(async (groupId: string) =>
+		groupId === "grp-1" ? [{ id: "evt1", sender: "hexPEER", content: "hi", tags: [], createdAt: 1 }] : [],
+	);
+	(createEngine as jest.Mock).mockResolvedValue(session);
+	session.createMessage.mockResolvedValueOnce(JSON.stringify({ id: "evt-ack1" }));
+	// sendGroupMessage's default mock resolves true -- the ack publish succeeds.
+	const handlers = makeHandlers();
+	new MlsChatSocket("npubPEER", handlers);
+	await flush();
+
+	expect(session.createMessage).toHaveBeenCalledTimes(1);
+
+	session.getGroups.mockResolvedValue([
+		{ mlsGroupId: "grp-1", nostrGroupId: "ng1", name: "x", memberPubkeys: ["aaa", "hexPEER"] },
+		{ mlsGroupId: "grp-2", nostrGroupId: "ng2", name: "x", memberPubkeys: ["aaa", "hexPEER"] },
+	]);
+	session.getMessages.mockImplementation(async (groupId: string) =>
+		groupId === "grp-1"
+			? [
+					{ id: "evt1", sender: "hexPEER", content: "hi", tags: [], createdAt: 1 },
+					{ id: "evt-ack1", sender: "aaa", content: "", tags: [["ack-of", "evt1"]], createdAt: 2 },
+				]
+			: [],
+	);
+	welcomeHandlers?.onGroupJoined?.({ mlsGroupId: "grp-2" });
+	await flush();
+
+	// No second ack -- the first one already reached a relay.
+	expect(session.createMessage).toHaveBeenCalledTimes(1);
+});
+
 test("resumeExisting: false (room-chat) never sends or reacts to acks", async () => {
 	const session = makeSession("zzz");
 	(createEngine as jest.Mock).mockResolvedValue(session);
@@ -1188,6 +1270,58 @@ test("resends a relay-confirmed message when the peer never acknowledged the aba
 		JSON.stringify([["resent-of", "evt-stranded"]]),
 		1,
 	);
+});
+
+test("skips resending an abandoned group's own attachment message and warns instead of silently dropping it", async () => {
+	// Attachment ciphertext is bound to the OLD group's exporter secret and can't be
+	// re-encrypted without the original plaintext (which this socket never holds onto) --
+	// so unlike a plain text message, an unacknowledged attachment is NOT redelivered. Without
+	// a log line, that's a totally silent loss: the sender sees nothing wrong.
+	const warnSpy = jest.spyOn(console, "warn").mockImplementation(() => {});
+	const session = makeSession("aaa");
+	session.getGroups.mockResolvedValue([
+		{ mlsGroupId: "doomed-group", nostrGroupId: "ng-doomed", name: "x", memberPubkeys: ["aaa", "hexPEER"] },
+	]);
+	session.getMessages.mockResolvedValue([
+		{ id: "evt-text", sender: "aaa", content: "plain message", tags: [], createdAt: 1 },
+		{
+			id: "evt-attach",
+			sender: "aaa",
+			content: "check this file out",
+			tags: [["imeta", "url https://blossom.example/blob"]],
+			createdAt: 2,
+		},
+	]);
+	(createEngine as jest.Mock).mockResolvedValue(session);
+	const handlers = makeHandlers();
+	new MlsChatSocket("npubPEER", handlers);
+	await flush();
+
+	session.getGroups.mockResolvedValue([
+		{ mlsGroupId: "live-group", nostrGroupId: "ng-live", name: "x", memberPubkeys: ["aaa", "hexPEER"] },
+	]);
+	welcomeHandlers?.onGroupJoined?.({ mlsGroupId: "live-group" });
+	await flush();
+	await flush(); // resend loop's RESEND_THROTTLE_MS tick
+
+	// The plain text message still resends normally...
+	expect(session.createMessage).toHaveBeenCalledWith(
+		"live-group",
+		"plain message",
+		JSON.stringify([["resent-of", "evt-text"]]),
+		1,
+	);
+	// ...but the attachment message is never redelivered under any content/tag combination.
+	expect(session.createMessage).not.toHaveBeenCalledWith(
+		"live-group",
+		"check this file out",
+		expect.anything(),
+		expect.anything(),
+	);
+	// And the drop is actually logged, not silent.
+	expect(warnSpy).toHaveBeenCalledTimes(1);
+	expect(warnSpy.mock.calls[0][0]).toContain("1 own attachment message");
+	warnSpy.mockRestore();
 });
 
 test("a redelivered message reports the original event's id, so it dedups instead of duplicating", async () => {
