@@ -5,6 +5,7 @@
 |---|---|---|---|
 | id | integer | NOT NULL | |
 | npub | text | NOT NULL | |
+| geohash | character varying | | |
 | role | enum('client', 'lawyer', 'paralegal', 'tech_admin','super_admin') | NOT NULL | |
 | profile_pic_url | text | | |
 | lightning_contact | text | | |
@@ -37,7 +38,6 @@
 |---|---|---|---|
 | user_id | integer | NOT NULL | |
 | consultation_fee_sats | integer | | 1000 |
-| geohash | character varying | | |
 | probono_annual_limit | integer | NOT NULL | 60 |
 
 - PRIMARY KEY (user_id);
@@ -135,6 +135,7 @@
 
 - PRIMARY KEY (id)
 - FOREIGN KEY (recipient_user_id) → users(id) ON DELETE CASCADE
+- UNIQUE INDEX `idx_notifications_dedupe` ON (recipient_user_id, notif_type, reference_id)
 
 ## **`calendar_events`** — unavailability blocks, notes, tasks (FullCalendar-backed).
 
@@ -234,10 +235,75 @@
 | lightning_payment_hash | text | | |
 | payment_proof_key | text | | |
 | invoice_id | integer | | |
+| onchain_payment_id | integer | | |
 
 - PRIMARY KEY (id)
 - CHECK: status IN ('booked','unavailable','cancelled','pending')
 - CHECK: end_time > start_time
+- UNIQUE INDEX `ux_lawyer_time_slots_onchain_payment_id` ON (onchain_payment_id) WHERE onchain_payment_id IS NOT NULL
+
+## **`booking_reschedule_requests`** — client-proposed reschedule of an existing booking; the
+booking's actual `start_time`/`end_time` only change once the lawyer accepts.
+
+| Column | Type | Nullable | Default |
+|---|---|---|---|
+| id | bigint | NOT NULL | |
+| slot_id | bigint | NOT NULL | |
+| requested_by_user_id | bigint | | |
+| requested_start_time | timestamptz | NOT NULL | |
+| requested_end_time | timestamptz | NOT NULL | |
+| status | character varying(16) | NOT NULL | 'pending' |
+| reason | text | | |
+| decided_at | timestamptz | | |
+| created_at | timestamptz | NOT NULL | CURRENT_TIMESTAMP |
+| updated_at | timestamptz | NOT NULL | CURRENT_TIMESTAMP |
+
+- PRIMARY KEY (id)
+- CHECK: status IN ('pending','accepted','declined','withdrawn')
+- CHECK: requested_end_time > requested_start_time
+- UNIQUE partial INDEX `ux_brr_one_pending_per_slot` ON (slot_id) WHERE status = 'pending'
+- FOREIGN KEY (slot_id) → lawyer_time_slots(id) ON DELETE CASCADE
+- FOREIGN KEY (requested_by_user_id) → users(id) ON DELETE SET NULL
+
+## **`refund_requests`** — lightweight "this booking needs a refund" record. The platform is
+non-custodial (Lightning money always lands with the lawyer; on-chain funds are forwarded to
+the lawyer within ~60s), so refunds are lawyer-paid and platform-brokered — the platform never
+takes custody of the refund either. `amount_sats`/`original_rail`/`original_payment_tier` are a
+snapshot, not a live join, since `invoices` rows are hard-deleted on expiry. Manual-proof
+payment tiers (`payment_proof_key` set, or `lud16_manual_confirm`/`external_zap_only`)
+intentionally get no row here — there is no automated verification for that rail.
+
+| Column | Type | Nullable | Default |
+|---|---|---|---|
+| id | bigint | NOT NULL | |
+| slot_id | bigint | NOT NULL | |
+| client_id | bigint | | |
+| lawyer_id | bigint | | |
+| original_rail | character varying(16) | NOT NULL | |
+| original_payment_tier | text | | |
+| amount_sats | bigint | NOT NULL | |
+| source_invoice_id | integer | | |
+| source_onchain_payment_id | integer | | |
+| cancelled_by | character varying(16) | NOT NULL | |
+| destination_lnaddr | text | | |
+| refund_bolt11 | text | | |
+| refund_payment_hash | text | | |
+| verify_url | text | | |
+| verification_method | text | | |
+| status | character varying(32) | NOT NULL | 'pending' |
+| settled_at | timestamptz | | |
+| created_at | timestamptz | NOT NULL | CURRENT_TIMESTAMP |
+| updated_at | timestamptz | NOT NULL | CURRENT_TIMESTAMP |
+| nip57_zapper_pubkey | text | | |
+
+- PRIMARY KEY (id)
+- CHECK: status IN ('needs_client_lightning_address','pending','awaiting_payment','settled','cancelled')
+- CHECK: original_rail IN ('lightning','onchain')
+- CHECK: cancelled_by IN ('client','lawyer')
+- UNIQUE partial INDEX `ux_rr_one_open_per_slot` ON (slot_id) WHERE status <> 'cancelled'
+- FOREIGN KEY (slot_id) → lawyer_time_slots(id) ON DELETE CASCADE
+- FOREIGN KEY (client_id) → users(id) ON DELETE SET NULL
+- FOREIGN KEY (lawyer_id) → users(id) ON DELETE SET NULL
 
 ## **`screening_submissions`** — certificate-of-indigency ML screening.
 
@@ -384,7 +450,6 @@ config/circuit-breaker rows for a background lawyer-cleanup worker.
 | id | integer | NOT NULL | |
 | lawyer_id | integer | NOT NULL | |
 | lawyer_wallet | text | NOT NULL | |
-| platform_wallet | text | NOT NULL | |
 | user_invoice | text | NOT NULL | |
 | user_payment_hash | text | NOT NULL | |
 | consultation_fee_sats | integer | NOT NULL | |
@@ -410,6 +475,34 @@ config/circuit-breaker rows for a background lawyer-cleanup worker.
 
 - PRIMARY KEY (id)
 - FOREIGN KEY (lawyer_id) → lawyer_profiles(user_id) ON DELETE CASCADE
+
+> **3NF pass over this table:**
+> - `platform_wallet` was dropped from here — it was the same value on every row (not
+>   functionally dependent on `id`, `lawyer_id`, or anything else in the row), a pure
+>   redundant constant rather than an invoice fact. Moved to a new singleton config table,
+>   `platform_payment_config` (below), same pattern as `host_github_config`.
+> - `lawyer_wallet` and `amount_forwarded_to_lawyer_sats` are left as-is even though they're
+>   technically transitive/derivable (`lawyer_wallet` via `lawyer_id → lawyer_payment_methods`;
+>   `amount_forwarded_to_lawyer_sats` = `total_amount_sats - platform_fee_sats`). This is
+>   deliberate, not an oversight: `invoices` is a payment ledger, and a ledger row must freeze
+>   what the wallet/amounts *were at the time of that invoice* — if a lawyer changes their
+>   wallet or a fee formula changes later, historical invoices must not silently change with
+>   them. Same snapshot-over-live-join reasoning already documented on `refund_requests`
+>   (migration 063) for exactly this reason.
+
+## **`platform_payment_config`** — singleton: the platform's own receiving wallet for the
+Lightning fee split. Extracted out of `invoices` (see note above) since it was a constant
+repeated on every row, not a fact about any individual invoice.
+
+| Column | Type | Nullable | Default |
+|---|---|---|---|
+| id | smallint | NOT NULL | 1 |
+| platform_wallet | text | NOT NULL | |
+| updated_by_user_id | integer | | |
+| updated_at | timestamptz | NOT NULL | CURRENT_TIMESTAMP |
+
+- CHECK (id = 1) — singleton row
+- FOREIGN KEY (updated_by_user_id) → users(id) ON DELETE SET NULL
 
 ## **`btcpay_onchain_payments`** — BTCPay on-chain payment tracking.
 

@@ -103,6 +103,11 @@ pub struct LawyerTimeSlotWithClientNpub {
     /// S3 key for a client-submitted payment-proof screenshot (lud16_manual_confirm
     /// fallback for wallets that never expose a preimage, e.g. Wallet of Satoshi).
     pub payment_proof_key: Option<String>,
+    /// When this booking was created — lets the lawyer's Home-tab Requests rail
+    /// interleave booking requests and reschedule requests in one chronological list.
+    /// Nullable only because the underlying column has no NOT NULL constraint (it's
+    /// DEFAULT CURRENT_TIMESTAMP-backed in practice); every real row has one.
+    pub created_at: Option<DateTime<Utc>>,
 }
 
 /// A client's own booking, enriched with the lawyer's npub so the client view can

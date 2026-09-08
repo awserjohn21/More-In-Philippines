@@ -1212,7 +1212,7 @@ pub async fn get_my_bookings(
     // feature, since both consume this same list endpoint.
     let result = sqlx::query_as!(
         LawyerTimeSlotWithClientNpub,
-        r#"SELECT s.id, s.lawyer_id, s.client_id, u.npub AS "client_npub?", s.start_time, s.end_time, s.status, s.reason, s.attorney_confirmed, s.payment_tier, s.lightning_payment_hash, s.payment_proof_key
+        r#"SELECT s.id, s.lawyer_id, s.client_id, u.npub AS "client_npub?", s.start_time, s.end_time, s.status, s.reason, s.attorney_confirmed, s.payment_tier, s.lightning_payment_hash, s.payment_proof_key, s.created_at
          FROM public.lawyer_time_slots s
          LEFT JOIN public.users u ON u.id = s.client_id
          WHERE s.lawyer_id = $1 AND s.status = 'booked'

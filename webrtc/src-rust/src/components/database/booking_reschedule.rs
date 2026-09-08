@@ -213,7 +213,10 @@ pub async fn withdraw_reschedule(
 
 /// GET /db_api/lawyer_bookings/reschedule_requests — pending requests for the authenticated
 /// lawyer's own bookings, current time vs. requested time. Excludes requests whose
-/// *original* booking start has already passed — those are stale and no longer actionable.
+/// *requested* new time has already passed — those are stale and no longer actionable. Not
+/// gated on the original booking's start time: that's expected to tick past between the
+/// client filing the request and the lawyer checking their dashboard, and doing so must not
+/// make an otherwise-valid request vanish.
 pub async fn list_reschedule_requests(
     req: HttpRequest,
     pool: web::Data<sqlx::PgPool>,
@@ -229,7 +232,7 @@ pub async fn list_reschedule_requests(
            FROM public.booking_reschedule_requests r
            JOIN public.lawyer_time_slots s ON s.id = r.slot_id
            LEFT JOIN public.users u ON u.id = s.client_id
-           WHERE s.lawyer_id = $1 AND r.status = 'pending' AND s.start_time > now()
+           WHERE s.lawyer_id = $1 AND r.status = 'pending' AND r.requested_start_time > now()
            ORDER BY r.created_at ASC"#,
         lawyer_id
     )
@@ -283,7 +286,7 @@ pub async fn accept_reschedule(
         "SELECT r.slot_id, r.requested_start_time, r.requested_end_time, s.client_id, s.lawyer_id
          FROM public.booking_reschedule_requests r
          JOIN public.lawyer_time_slots s ON s.id = r.slot_id
-         WHERE r.id = $1 AND s.lawyer_id = $2 AND r.status = 'pending' AND s.start_time > now()
+         WHERE r.id = $1 AND s.lawyer_id = $2 AND r.status = 'pending' AND r.requested_start_time > now()
          FOR UPDATE OF r",
         id,
         lawyer_id
