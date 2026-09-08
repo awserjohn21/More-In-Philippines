@@ -4,14 +4,31 @@ import { render, screen, waitFor, cleanup, fireEvent } from "@testing-library/re
 // AppCalendar.test.tsx). AdminCalendar doesn't need real calendar-library behavior here: it
 // only needs to know what AppCalendar was asked to render (events/resources) and to be able to
 // simulate a click by invoking the captured onEventClick/onSelectSlot callbacks directly.
-let lastAppCalendarProps: any = null;
+// `import type` is required: a value import of AppCalendar would pull in the ESM this mock
+// exists to avoid.
+import type { AppCalendarProps } from "../../components/Calendar/AppCalendar";
+
+let lastAppCalendarProps: AppCalendarProps | null = null;
 jest.mock("../../components/Calendar/AppCalendar", () => ({
   __esModule: true,
-  default: (props: any) => {
+  default: (props: AppCalendarProps) => {
     lastAppCalendarProps = props;
     return <div data-testid="app-calendar" />;
   },
 }));
+
+/** The captured props, asserting they exist — `waitFor` above each read doesn't narrow. */
+function props(): AppCalendarProps {
+  if (!lastAppCalendarProps) throw new Error("AppCalendar has not rendered");
+  return lastAppCalendarProps;
+}
+
+/** The captured click handler. Optional on the props type, but every pane passes one. */
+function onEventClick(): NonNullable<AppCalendarProps["onEventClick"]> {
+  const handler = props().onEventClick;
+  if (!handler) throw new Error("AppCalendar was rendered without onEventClick");
+  return handler;
+}
 
 jest.mock("../../components/Calendar/useHolidays", () => ({
   __esModule: true,
@@ -122,7 +139,7 @@ describe("AdminCalendar", () => {
     expect(screen.queryByText("Lawyer")).not.toBeInTheDocument();
 
     await waitFor(() => expect(mockFetchAdminCalendarEvents).toHaveBeenCalledWith("own"));
-    expect(lastAppCalendarProps.resources).toBeUndefined();
+    expect(props().resources).toBeUndefined();
     // The shell owns the view control now, so the offered set is the segmented control,
     // not `availableViews`. Every scope offers the same three.
     expect(screen.getByText("Monthly")).toBeInTheDocument();
@@ -155,10 +172,10 @@ describe("AdminCalendar", () => {
     if (scopeChip) fireEvent.click(screen.getByText(scopeChip));
 
     await waitFor(() => expect(lastAppCalendarProps).not.toBeNull());
-    expect(lastAppCalendarProps.initialView).toBe("dayGridMonth");
-    expect(lastAppCalendarProps.height).toBe("100%");
+    expect(props().initialView).toBe("dayGridMonth");
+    expect(props().height).toBe("100%");
     // Without this the rows stay `auto` and a definite height alone would just clip them.
-    expect(lastAppCalendarProps.dayMaxEvents).toBe(true);
+    expect(props().dayMaxEvents).toBe(true);
   });
 
   it("host sees the three-way segmented control and defaults to their own calendar", async () => {
@@ -190,14 +207,14 @@ describe("AdminCalendar", () => {
     await waitFor(() => expect(lastAppCalendarProps).not.toBeNull());
     expect(mockFetchAdminCalendarEvents).toHaveBeenCalledWith("all");
     expect(mockFetchParalegalResources).toHaveBeenCalled();
-    expect(lastAppCalendarProps.resources).toEqual([{ id: "2", title: "npub1parale..." }]);
+    expect(props().resources).toEqual([{ id: "2", title: "npub1parale..." }]);
     // The shell owns the view control, so the calendar itself offers no view buttons
     // (`availableViews: []` empties the toolbar's end segment). This scope still fetches
     // its roster — the names now ride in event titles, since the lanes that carried them
     // are gone.
-    expect(lastAppCalendarProps.availableViews).toEqual([]);
+    expect(props().availableViews).toEqual([]);
     expect(screen.queryByText("Resource")).not.toBeInTheDocument();
-    expect(lastAppCalendarProps.initialView).toBe("dayGridMonth");
+    expect(props().initialView).toBe("dayGridMonth");
 
     fireEvent.click(screen.getByText("Weekly"));
     // Weekly is one of ours, so the library calendar unmounts entirely.
@@ -218,7 +235,7 @@ describe("AdminCalendar", () => {
     await waitFor(() => expect(lastAppCalendarProps).not.toBeNull());
     expect(mockFetchAdminCalendarEvents).toHaveBeenCalledWith("all");
 
-    lastAppCalendarProps.onEventClick({
+    onEventClick()({
       eventId: "event-10",
       title: "Personal Event",
       start: new Date("2026-04-01T09:00:00Z"),
@@ -253,7 +270,7 @@ describe("AdminCalendar", () => {
     await waitFor(() => expect(lastAppCalendarProps).not.toBeNull());
     expect(mockFetchAdminCalendarEvents).toHaveBeenCalledWith("all");
 
-    lastAppCalendarProps.onEventClick({
+    onEventClick()({
       eventId: "event-11",
       title: "Assigned Task",
       start: new Date("2026-04-01T09:00:00Z"),
@@ -283,7 +300,7 @@ describe("AdminCalendar", () => {
     render(<AdminCalendar />);
     await waitFor(() => expect(mockFetchAdminCalendarEvents).toHaveBeenCalledWith("own"));
 
-    lastAppCalendarProps.onEventClick({
+    onEventClick()({
       eventId: "event-12",
       title: "My Task",
       start: new Date("2026-04-01T09:00:00Z"),
@@ -344,7 +361,7 @@ describe("AdminCalendar", () => {
 
     // Monthly is this scope's default and is a library view.
     await waitFor(() => expect(lastAppCalendarProps).not.toBeNull());
-    expect(lastAppCalendarProps.initialView).toBe("dayGridMonth");
+    expect(props().initialView).toBe("dayGridMonth");
 
     lastAppCalendarProps = null;
     fireEvent.click(screen.getByText("Weekly"));
