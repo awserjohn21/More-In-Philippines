@@ -70,6 +70,7 @@ use crate::components::api::affidavit_screening::{
     create_affidavit_submission, get_affidavit_submission, list_affidavit_submissions,
     update_selfie_key,
 };
+use crate::components::api::referrals::{create_referral, list_referrals, respond_to_referral};
 use crate::components::api::screening::{
     create_screening_submission, list_screening_submissions, update_screening_decision,
 };
@@ -972,6 +973,22 @@ async fn main() -> std::io::Result<()> {
                         web::resource("/{id}/decision")
                             .wrap(from_fn(require_approved_lawyer_role))
                             .route(web::post().to(update_screening_decision)),
+                    ),
+            )
+            // Lawyer-to-lawyer matter referrals (Counsel tab). Every route is a privileged
+            // lawyer action — referring a client's matter, and answering one — so the approval
+            // guard sits on the whole scope rather than one route, unlike screening above
+            // where create is client-only. It must be the inner wrap so bearer_auth_middleware
+            // has already populated claims by the time it runs.
+            .service(
+                web::scope("/api/referrals")
+                    .wrap(from_fn(bearer_auth_middleware))
+                    .service(
+                        web::scope("")
+                            .wrap(from_fn(require_approved_lawyer_role))
+                            .route("", web::post().to(create_referral))
+                            .route("", web::get().to(list_referrals))
+                            .route("/{id}/respond", web::post().to(respond_to_referral)),
                     ),
             )
             // Affidavit of Lawyer Screening — mixed auth, checked inline per-route (via

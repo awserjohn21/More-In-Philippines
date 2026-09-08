@@ -11,6 +11,7 @@ pub mod chat;
 pub mod host_github_config;
 pub mod lawyer_cleanup_settings;
 pub mod lawyer_onboarding;
+pub mod referrals;
 pub mod rooms;
 pub mod screening;
 pub mod session_events;
