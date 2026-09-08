@@ -1,4 +1,4 @@
-import axios, { AxiosResponse } from 'axios';
+import axios, { AxiosResponse, InternalAxiosRequestConfig } from 'axios';
 import { API_URL } from '../../config/api';
 import { useTokenState } from '../States/AuthStates';
 import { getActiveAuthContext } from './AuthContext';
@@ -81,11 +81,14 @@ const api = axios.create({
 });
 
 /** Request interceptor: attaches Bearer token from Zustand store when present. */
-api.interceptors.request.use((config: any) => {
-  const headerContext = config?.headers?.['X-Auth-Context'];
+api.interceptors.request.use((config: InternalAxiosRequestConfig) => {
+  const headerContext = config.headers['X-Auth-Context'];
   const activeContext = headerContext || useTokenState.getState().authContext || getActiveAuthContext();
 
-  if (!config.headers) config.headers = {};
+  // The `if (!config.headers) config.headers = {}` guard that used to sit here is gone. Axios
+  // v1 normalises `headers` into an `AxiosHeaders` instance before request interceptors run, so
+  // it was already unreachable — and a bare `{}` is not assignable to `AxiosRequestHeaders`
+  // anyway, which is what made the parameter need `any` in the first place.
   if (activeContext) {
     config.headers['X-Auth-Context'] = activeContext;
   }
