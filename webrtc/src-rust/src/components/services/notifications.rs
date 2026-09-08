@@ -94,6 +94,13 @@ pub struct CreateNotificationParams<'a> {
     pub reference_id: Option<i64>,
 }
 
+/// `ON CONFLICT DO NOTHING` guards the `idx_notifications_dedupe` unique index
+/// (`db/migrations/062_notifications_dedupe_unique_index.sql`) on
+/// `(recipient_user_id, notif_type, reference_id)`. Without it, a duplicate call for the
+/// same event (e.g. a double-submitted approve/reject click racing two requests) would
+/// raise a unique-violation error here and roll back the whole transaction this runs
+/// in -- exactly the atomic-with-the-event contract described above -- instead of just
+/// silently no-oping the redundant notification.
 pub async fn create_notification<'e, E>(
     executor: E,
     params: CreateNotificationParams<'_>,
@@ -103,7 +110,8 @@ where
 {
     sqlx::query!(
         "INSERT INTO notifications (recipient_user_id, notif_type, title, body, reference_id)
-         VALUES ($1, $2, $3, $4, $5)",
+         VALUES ($1, $2, $3, $4, $5)
+         ON CONFLICT (recipient_user_id, notif_type, reference_id) DO NOTHING",
         params.recipient_user_id,
         params.notif_type.as_str(),
         params.notif_type.title(),
