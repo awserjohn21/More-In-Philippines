@@ -29,6 +29,9 @@ const makeSession = (groups: MlsGroupInfo[]): MlsSession => ({
 	getGroups: jest.fn(async () => groups),
 	getMessages: jest.fn(async () => []),
 	exportSnapshot: jest.fn(async () => ""),
+	encryptAttachment: jest.fn(),
+	imetaTag: jest.fn(async () => "[]"),
+	decryptAttachment: jest.fn(),
 });
 
 let capturedHandlers: Required<InboxHandlers>;

@@ -226,7 +226,8 @@ export const uploadBlossomExt = async (file: File) => {
   const base = blossomBaseUrl.trim().replace(/\/+$/, "");
   const blossomUrl = `${base}/upload`;
 
-  if (!window.nostr) {
+  const nostr = window.nostr;
+  if (!nostr) {
     showAlert("nos2x extension (NIP-07) not detected.", "warning");
     return;
   }
@@ -244,10 +245,10 @@ export const uploadBlossomExt = async (file: File) => {
     const shaHex = sha256Hex(fileBytes);
 
     // Get Nostr pubkey via NIP-07
-    const pubkey = await window.nostr.getPublicKey();
+    const pubkey = await nostr.getPublicKey();
 
     const authHeader = await buildBlossomAuth("upload", shaHex, blossomUrl, pubkey, (draft) =>
-      window.nostr.signEvent(draft),
+      nostr.signEvent(draft),
     );
 
     // Upload to Blossom endpoint

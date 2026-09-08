@@ -93,7 +93,7 @@ export default function BookingActionButtons({
             label="Why can't you verify this payment? (optional)"
             value={reason}
             onChange={(e) => setReason(e.target.value)}
-            inputProps={{ maxLength: 500 }}
+            slotProps={{ htmlInput: { maxLength: 500 } }}
           />
         </DialogContent>
         <DialogActions>
