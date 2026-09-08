@@ -25,6 +25,7 @@ import { showAlert } from "../../Utils/AlertContext";
 import { useLoginState, useTokenState, useAffidavitState } from "../../States/AuthStates";
 import { hexToBytes } from "nostr-tools/utils";
 import { extractApiError, extractApiErrorCode } from "../../Utils/apiClient";
+import type { SignedLoginEvent } from "../../Utils/nostrLogin";
 import {
   setNamespacedAccountInfo,
   setPendingLawyerSignupKey,
@@ -42,7 +43,10 @@ function Login() {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   /** Sends npub + signature + event to backend; stores token and redirects to dashboard or verification. */
-  const verifyLogin = async (npub: string, signature: string, eventToSign: any, accountInfo: unknown) => {
+  // `SignedLoginEvent`, despite the parameter name: both callers sign before calling here — the
+  // extension path through `window.nostr.signEvent` (whose `Nip07SignedEvent` matches this
+  // shape field for field) and the nsec path by spreading id/sig onto the built event.
+  const verifyLogin = async (npub: string, signature: string, eventToSign: SignedLoginEvent, accountInfo: unknown) => {
     const verifyResp = await api.post(
       `/api/login/verify_lawyer`,
       { npub, signature: signature, event: eventToSign },

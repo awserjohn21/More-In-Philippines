@@ -1,5 +1,5 @@
 /** Basic representation of a user's metadata in the feed. */
-type UserInfo = {
+export type UserInfo = {
   displayName?: string;
   profileUrl?: string;
 };

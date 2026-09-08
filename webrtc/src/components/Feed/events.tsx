@@ -1,6 +1,9 @@
 import { SimplePool, Event } from "nostr-tools";
 import { useEffect, useRef } from "react";
 import { useUserStore } from "../States/FeedStates";
+import type { UserInfo } from "../States/FeedTypes";
+// The kind-0 shape, plus the two non-standard aliases this reader also accepts.
+import type { Metadata } from "../Utils/NostrUtilsGlobal";
 
 /** Subscribes to kind-1 notes from relays, fetches author metadata, and calls onNewEvent for each note. */
 export const useFeedSocket = (onNewEvent: (post: Event) => void) => {
@@ -48,11 +51,15 @@ export const useFeedSocket = (onNewEvent: (post: Event) => void) => {
             return pool.subscribeMany(relays, { kinds: [0], authors, limit: authors.length }, {
                 onevent: (metaEvent) => {
                     try {
-                        const meta = JSON.parse(metaEvent.content);
-                        const userInfo: any = {};
-                        // Use NIP-01 standard fields
-                        userInfo.displayName = meta.displayName || meta.name || meta.username || "";
-                        userInfo.profileUrl = meta.picture || meta.profileUrl || "";
+                        const meta: Metadata & { username?: string; profileUrl?: string } =
+                            JSON.parse(metaEvent.content);
+                        // Built in one go rather than mutated field by field, so the type is the
+                        // store's own `UserInfo` instead of an empty object widened to fit.
+                        const userInfo: UserInfo = {
+                            // Use NIP-01 standard fields
+                            displayName: meta.displayName || meta.name || meta.username || "",
+                            profileUrl: meta.picture || meta.profileUrl || "",
+                        };
                         if (userInfo.displayName || userInfo.profileUrl) {
                             console.log("Setting user:", metaEvent.pubkey, userInfo);
                             useUserStore.getState().setUser(metaEvent.pubkey, userInfo);
