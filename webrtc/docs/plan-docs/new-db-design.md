@@ -57,17 +57,46 @@
 - PRIMARY KEY (id);
 - FOREIGN KEY (user_id) → lawyer_profiles(user_id) ON DELETE CASCADE
 
+## **`practice_areas`** — lookup table of practice-area tags. Both lawyers and admins can add a
+new tag freely (it's just a row insert, not a migration); an admin can delete a tag, but only
+after reassigning any lawyers still using it, since deleting isn't allowed to silently strip a
+tag out from under them.
+
+| Column | Type | Nullable | Default |
+|---|---|---|---|
+| id | bigint | NOT NULL | |
+| name | character varying(64) | NOT NULL | |
+| created_by_user_id | integer | | |
+| created_at | timestamptz | NOT NULL | CURRENT_TIMESTAMP |
+
+- PRIMARY KEY (id)
+- UNIQUE (name)
+- FOREIGN KEY (created_by_user_id) → users(id) ON DELETE SET NULL
+
+> Note: `created_by_user_id` records who added the tag (a lawyer self-adding one, or an admin) —
+> NULL for the original system-seeded areas. No separate "is custom" flag is needed; that's
+> already derivable from whether `created_by_user_id` is set.
+
 **`lawyer_practice_areas`** — one row per practice-area tag a lawyer has.
 
 | Column | Type | Nullable | Default |
 |---|---|---|---|
 | id | bigint | NOT NULL | |
 | lawyer_id | integer | NOT NULL | |
-| practice_area | character varying(64) | NOT NULL | |
+| practice_area_id | bigint | NOT NULL | |
 | created_at | timestamptz | NOT NULL | CURRENT_TIMESTAMP |
 
 - PRIMARY KEY (id)
+- UNIQUE (lawyer_id, practice_area_id)
 - FOREIGN KEY (lawyer_id) → lawyer_profiles(user_id) ON DELETE CASCADE
+- FOREIGN KEY (practice_area_id) → practice_areas(id) ON DELETE RESTRICT
+
+> Note: `ON DELETE RESTRICT` (not CASCADE) is the enforcement point for the "reassign lawyers to
+> a different area before deleting" rule on `practice_areas` above — a `practice_areas` row
+> can't be deleted while any `lawyer_practice_areas` row still references it. This design
+> supersedes migration 039's `practice_area character varying(64)` free-text column (validated
+> only in application code against a hardcoded 8-value list) — a **proposed target-design
+> change**, not current DB state.
 
 ## **`admin_persona_profiles`** — paralegal-specific profile (name, department), already split out of
 `users`.

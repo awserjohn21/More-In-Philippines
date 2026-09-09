@@ -12,8 +12,18 @@ use nwc::nostr::nips::nip47::{
     ListTransactionsRequestParams, LookupInvoiceRequestParams, NostrWalletConnectURI,
     TransactionType,
 };
+use nwc::options::NostrWalletConnectOptions;
 use nwc::NWC;
 use std::str::FromStr;
+use std::time::Duration;
+
+// The crate default (10s) covers only the response-wait phase, on top of its own
+// separately hardcoded 10s relay-connect phase (see `nwc::NWC::init`, not
+// configurable via NostrWalletConnectOptions) — under real relay round-trip latency
+// the two combined regularly exceed the default before the wallet's response event
+// ever arrives, surfacing as a bare "list_transactions failed: timeout" even when
+// the payment genuinely settled. 30s gives realistic slack for both phases.
+const NWC_REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Decrypts a lawyer's stored NWC connection string. Same `nonce(12) || ciphertext`
 /// AES-256-GCM layout as `btcpay_api_key_enc` (see encrypt.rs) — reuses that decrypt
@@ -39,7 +49,8 @@ async fn connect(connection_uri: &str) -> Result<NWC, String> {
         .map_err(|e| format!("Invalid NWC connection string: {}", e))?;
     // NWC::new is synchronous as of nwc 0.35 — it connects lazily on the first request
     // instead of eagerly during construction (unlike the 0.30 API this replaced).
-    Ok(NWC::new(uri))
+    let opts = NostrWalletConnectOptions::default().timeout(NWC_REQUEST_TIMEOUT);
+    Ok(NWC::with_opts(uri, opts))
 }
 
 /// Connects and reads the wallet's advertised NIP-47 methods. Used by `/probe-nwc` to
