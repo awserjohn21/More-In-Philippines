@@ -102,7 +102,7 @@ jobs:
           - rooms.json
           - screening_submissions.json
           - superadmin_lawyer.json
-          - superadmin_screening.json
+          - referrals.json
           - tab_permissions.json
           - tickets.json
 
