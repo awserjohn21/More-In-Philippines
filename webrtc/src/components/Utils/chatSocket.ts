@@ -12,6 +12,34 @@ import { useTokenState } from "../States/AuthStates";
  * exponential backoff, matching the app's other WebSocket clients.
  */
 
+/**
+ * An encrypted file attached to a chat message (AD-101 M3). Currently only ever populated
+ * by the MLS transport (`mlsChatSocket.ts`) -- the WebSocket/NIP-17 transports don't attach
+ * anything to this field, so it's additive for them.
+ */
+export interface ChatAttachment {
+	/** Blossom URL the encrypted blob can be fetched from. */
+	url: string;
+	/** MIME type as passed to mdk's encryptor -- may be `application/octet-stream` for the Office/OpenDocument escape hatch (M4 picks the icon from `filename`'s extension in that case, not this field). */
+	mime: string;
+	filename: string;
+	/**
+	 * Hex SHA-256 of the *plaintext*, i.e. the imeta tag's `x` field (mdk's `original_hash`) --
+	 * NOT the ciphertext content-address hash embedded in `url`. Present identically on the
+	 * pre-send optimistic entry (parsed right after building the tag, before upload) and on the
+	 * self-echoed message (parsed from the received tag), which is exactly what optimistic-send
+	 * reconciliation in `useChat.ts` needs and nothing else in this file requires.
+	 */
+	plaintextSha256: string;
+	originalSize?: number;
+	encryptedSize?: number;
+	/** `"WxH"`, only present for images. */
+	dimensions?: string;
+	thumbhash?: string;
+	/** The raw `imeta` tag (JSON array of strings, `tag[0] === "imeta"`) exactly as sent/received -- pass verbatim to `decryptAttachment`. */
+	imetaTagJson: string;
+}
+
 export interface ChatMessage {
 	/** Numeric under the WebSocket transport (Postgres serial); a real Nostr event/rumor id (hex string) under the Nostr transport. */
 	id: string | number;
@@ -27,6 +55,69 @@ export interface ChatMessage {
 	status?: "sending" | "sent" | "failed";
 	/** Optimistic-UI only. Stable id for React keys + retry correlation while status is set. */
 	clientId?: string;
+	/** Present only on the MLS transport when the message carries file attachments (AD-101). */
+	attachments?: ChatAttachment[];
+}
+
+/**
+ * Parses a single received `imeta` tag (as emitted by `MlsMessage.tags` / `MlsIncoming.tags`)
+ * back into a {@link ChatAttachment}. Returns `null` for a malformed tag (missing a required
+ * field) rather than throwing, so one bad tag can't take down history replay for an entire
+ * conversation -- the caller just drops it.
+ */
+export function parseImetaTag(tag: string[]): ChatAttachment | null {
+	if (tag[0] !== "imeta") {
+		return null;
+	}
+	let url: string | undefined;
+	let mime: string | undefined;
+	let filename: string | undefined;
+	let plaintextSha256: string | undefined;
+	let dimensions: string | undefined;
+	let thumbhash: string | undefined;
+
+	for (const entry of tag.slice(1)) {
+		const spaceIdx = entry.indexOf(" ");
+		if (spaceIdx === -1) {
+			continue;
+		}
+		const key = entry.slice(0, spaceIdx);
+		const value = entry.slice(spaceIdx + 1);
+		switch (key) {
+			case "url":
+				url = value;
+				break;
+			case "m":
+				mime = value;
+				break;
+			case "filename":
+				filename = value;
+				break;
+			case "x":
+				plaintextSha256 = value;
+				break;
+			case "dim":
+				dimensions = value;
+				break;
+			case "thumbhash":
+				thumbhash = value;
+				break;
+		}
+	}
+
+	if (!url || !mime || !filename || !plaintextSha256) {
+		return null;
+	}
+
+	return {
+		url,
+		mime,
+		filename,
+		plaintextSha256,
+		dimensions,
+		thumbhash,
+		imetaTagJson: JSON.stringify(tag),
+	};
 }
 
 export interface ChatSocketHandlers {
@@ -84,8 +175,14 @@ export class ChatSocket {
 		this.connect();
 	}
 
-	/** Sends a chat message body over the socket. No-op if not yet open. */
-	send(body: string): boolean {
+	/**
+	 * Sends a chat message body over the socket. No-op if not yet open.
+	 * `attachments` is accepted only so this transport's signature matches `MlsChatSocket`'s for
+	 * `useChat`'s polymorphic `socketRef.current?.send(...)` call -- this WebSocket transport
+	 * doesn't support attachments (AD-101 targets the MLS chat only) and silently ignores it.
+	 */
+	send(body: string, attachments?: ChatAttachment[]): boolean {
+		void attachments;
 		const text = body.trim();
 		if (!text || !this.ws || this.ws.readyState !== WebSocket.OPEN) {
 			return false;

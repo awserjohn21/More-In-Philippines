@@ -50,10 +50,6 @@ interface ScreeningRow {
   id: number;
   status: string;
   created_at: string | null;
-  /** Both read only by the client hook below. `pro_bono_code` is reserved at approval. */
-  updated_at?: string | null;
-  lawyer_id?: number;
-  pro_bono_code?: string | null;
 }
 
 const asDate = (v: string | null): Date | null => {
@@ -178,74 +174,4 @@ export function useLawyerNotifications() {
     referrals: items.filter((i) => i.kind === "referral").length,
     refresh: load,
   };
-}
-
-// ─── Client side ─────────────────────────────────────────────────────────────
-//
-// The client's bell, sharing this file rather than getting its own so the item shape, the
-// poll cadence and the "only if it is still actionable" rule stay defined once. It lives
-// under Admin/ only because this file predates it.
-//
-// For whoever merges `main`: `main` already has a `notifications` table (migration 053) whose
-// first notif_type is `probono_approved`, plus api/notifications.rs. This polls because that
-// table is not on this branch yet — when it lands, this should read it instead, which is what
-// 053's own header anticipates.
-
-/** Carries the reserved code, so the booking page can apply it without the client typing it. */
-export interface ClientNotification extends LawyerNotification {
-  proBonoCode?: string;
-}
-
-export function useClientNotifications() {
-  const [items, setItems] = useState<ClientNotification[]>([]);
-  const [loading, setLoading] = useState(true);
-
-  const load = useCallback(async () => {
-    try {
-      const { data } = await api.get<ScreeningRow[]>("/screening/submissions", {
-        params: { role: "client" },
-      });
-      const rows = Array.isArray(data) ? data : [];
-      const next: ClientNotification[] = [];
-
-      for (const s of rows) {
-        // Approved *and* carrying a code. An approval with no code reserved is not actionable —
-        // there is nothing to spend — so it must not become a notification that navigates to a
-        // booking the client cannot complete.
-        if (s.status !== "approved" || !s.pro_bono_code || s.lawyer_id == null) continue;
-
-        next.push({
-          id: `probono-${s.id}`,
-          kind: "pro_bono",
-          title: "Pro bono approved",
-          detail: "Pick a date and time — your code is applied for you.",
-          at: asDate(s.updated_at ?? s.created_at),
-          href: `/book/${s.lawyer_id}`,
-          proBonoCode: s.pro_bono_code,
-        });
-      }
-
-      next.sort((x, y) => (y.at?.getTime() ?? 0) - (x.at?.getTime() ?? 0));
-      setItems(next);
-    } catch (err) {
-      // A failed poll leaves the previous items alone rather than blanking the bell — the same
-      // posture as the lawyer hook's allSettled above.
-      console.warn("[useClientNotifications] could not load notifications", err);
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    let alive = true;
-    const run = () => { if (alive) void load(); };
-    run();
-    const timer = window.setInterval(run, POLL_MS);
-    return () => {
-      alive = false;
-      window.clearInterval(timer);
-    };
-  }, [load]);
-
-  return { items, loading, total: items.length, refresh: load };
 }

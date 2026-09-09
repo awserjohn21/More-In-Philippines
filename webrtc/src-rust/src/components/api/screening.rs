@@ -1,8 +1,14 @@
 use actix_web::{web, HttpResponse};
+use chrono::{Datelike, Utc};
 use sqlx::{Postgres, QueryBuilder};
 use tracing::error;
 
+//use crate::components::authentication::lawyer_auth;
 use crate::components::errors::ApiError;
+use crate::components::services::badge_issuance::has_active_badge;
+use crate::components::services::notifications::{
+    create_notification, CreateNotificationParams, NotifType,
+};
 use crate::components::structs::auth::Claims;
 use crate::components::structs::screening::{
     CreateSubmissionRequest, ListSubmissionsQuery, ScreeningSubmission, UpdateDecisionRequest,
@@ -12,15 +18,90 @@ fn is_valid_status(status: &str) -> bool {
     matches!(status, "pending" | "approved" | "rejected")
 }
 
-/// Every column the three queries below return, aliased `s` for the submission.
+/// Whether `lawyer_id` currently has at least one unreserved, unused pro bono
+/// code for the current calendar month/year. Read-only — the authoritative,
+/// race-safe claim still happens via `FOR UPDATE SKIP LOCKED` in
+/// `update_screening_decision`; this is for callers that only need to know
+/// "is it worth trying" (the availability endpoint, and an early-exit there).
+async fn pro_bono_code_available(pool: &sqlx::PgPool, lawyer_id: i32) -> Result<bool, sqlx::Error> {
+    let now = Utc::now();
+    sqlx::query_scalar::<_, bool>(
+        "SELECT EXISTS(
+            SELECT 1 FROM pro_bono_codes
+            WHERE lawyer_id = $1 AND valid_month = $2 AND valid_year = $3
+              AND reserved_client_id IS NULL AND is_used = FALSE
+        )",
+    )
+    .bind(lawyer_id)
+    .bind(now.month() as i32)
+    .bind(now.year())
+    .fetch_one(pool)
+    .await
+}
+
+/// Whether `lawyer_id` currently holds an active lawyer badge. `account_badges`
+/// is keyed by `npub`, while this endpoint is keyed by `users.id`, hence the join.
+async fn lawyer_badge_active_by_id(
+    pool: &sqlx::PgPool,
+    lawyer_id: i32,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar::<_, bool>(
+        "SELECT EXISTS(
+            SELECT 1 FROM account_badges ab
+            JOIN users u ON u.npub = ab.npub
+            WHERE u.id = $1 AND ab.badge_type = 'lawyer' AND ab.revoked_at IS NULL
+        )",
+    )
+    .bind(lawyer_id)
+    .fetch_one(pool)
+    .await
+}
+
+pub async fn check_pro_bono_availability(
+    _claims: Claims,
+    pool: web::Data<sqlx::PgPool>,
+    path: web::Path<i32>,
+) -> Result<HttpResponse, ApiError> {
+    let lawyer_id = path.into_inner();
+
+    let lawyer_badged = lawyer_badge_active_by_id(pool.get_ref(), lawyer_id)
+        .await
+        .map_err(|e| {
+            error!(error = ?e, "failed to check lawyer badge status");
+            ApiError::Db(e)
+        })?;
+
+    // An unbadged lawyer can never actually distribute a pro bono code (the
+    // approval path in `update_screening_decision` refuses it), so surface
+    // `available: false` here too rather than letting the client think a slot
+    // exists.
+    let available = lawyer_badged
+        && pro_bono_code_available(pool.get_ref(), lawyer_id)
+            .await
+            .map_err(|e| {
+                error!(error = ?e, "failed to check pro bono availability");
+                ApiError::Db(e)
+            })?;
+
+    Ok(HttpResponse::Ok().json(serde_json::json!({
+        "available": available,
+        "lawyer_badged": lawyer_badged
+    })))
+}
+
+/// Every column the queries below return, aliased `s` for the submission.
 ///
-/// One constant rather than three inline lists: they had already drifted apart once, and a
-/// column added to the INSERT's RETURNING but not to the list query is the kind of gap that
-/// only shows up as a missing field in the UI.
+/// One constant rather than an inline list per query: they had already drifted apart once, and
+/// a column added to the INSERT's RETURNING but not to the list query is the kind of gap that
+/// only shows up as a missing field in the UI. The failure mode is worse than cosmetic — every
+/// query decoding into [`ScreeningSubmission`] must return each field by name, or `try_get`
+/// fails at *runtime* with a `FromRow` ColumnNotFound. `superadmin_screening::get_screening`
+/// 500'd on exactly that before it was deleted.
 ///
 /// `cu.npub` is an inner join, so it can never actually be NULL — the struct field stays
 /// `Option` anyway because that costs nothing and keeps the type stable if the join is ever
-/// relaxed to a LEFT JOIN for deleted accounts.
+/// relaxed to a LEFT JOIN for deleted accounts. `pbc.code` genuinely can be NULL: the join is
+/// LEFT because a submission has no reserved code until it is approved.
 const SUBMISSION_COLUMNS: &str = "
     s.id,
     s.client_id,
@@ -34,6 +115,7 @@ const SUBMISSION_COLUMNS: &str = "
     s.classification_confidence,
     s.processing_state,
     s.form_data,
+    pbc.code AS pro_bono_code,
     cu.npub AS client_npub
     ";
 
@@ -73,8 +155,8 @@ pub async fn create_screening_submission(
     // Client note is accepted for API compatibility but not persisted in this phase.
     let _client_note = payload.note.as_deref();
 
-    // Insert, then re-select through the join. RETURNING only sees the inserted table's own
-    // columns, so it cannot produce `cu.npub` — and every query decoding into
+    // Insert, then re-select through the joins. RETURNING only sees the inserted table's own
+    // columns, so it cannot produce `cu.npub` or `pbc.code` — and every query decoding into
     // `ScreeningSubmission` must return each of its fields by name or `try_get` fails at
     // runtime with ColumnNotFound.
     let query = format!(
@@ -92,6 +174,7 @@ pub async fn create_screening_submission(
         )
         SELECT {SUBMISSION_COLUMNS}
         FROM inserted s
+        LEFT JOIN pro_bono_codes pbc ON pbc.screening_submission_id = s.id
         JOIN users cu ON cu.id = s.client_id",
     );
 
@@ -139,6 +222,7 @@ pub async fn list_screening_submissions(
         "SELECT
             {SUBMISSION_COLUMNS}
         FROM screening_submissions s
+        LEFT JOIN pro_bono_codes pbc ON pbc.screening_submission_id = s.id
         JOIN users cu ON cu.id = s.client_id
         WHERE ",
     ));
@@ -189,43 +273,163 @@ pub async fn update_screening_decision(
 
     let submission_id = path.into_inner();
 
-    // Same join-after-write shape as the insert. One statement rather than a transaction: the
-    // CTE's UPDATE and the SELECT that reads it back are atomic already. If the WHERE matches
-    // nothing the CTE is empty, the SELECT returns no rows, and `fetch_one` still yields
-    // RowNotFound — so the 404 below behaves exactly as before.
-    let query = format!(
-        "WITH updated AS (
-            UPDATE screening_submissions
-            SET
-                status = $1,
-                reviewer_notes = $2,
-                updated_at = NOW()
-            WHERE id = $3
-              AND lawyer_id = $4
-              AND status = 'pending'
-            RETURNING *
-        )
-        SELECT {SUBMISSION_COLUMNS}
-        FROM updated s
-        JOIN users cu ON cu.id = s.client_id",
-    );
+    if status == "approved" {
+        if !has_active_badge(pool.get_ref(), &claims.sub)
+            .await
+            .map_err(ApiError::Db)?
+        {
+            return Err(ApiError::ConflictWithCode(
+                "You need a verification badge before you can approve pro bono requests.".into(),
+                "LAWYER_NOT_BADGED",
+            ));
+        }
 
-    let result = sqlx::query_as::<_, ScreeningSubmission>(&query)
-        .bind(status)
-        .bind(payload.reviewer_notes.as_deref())
-        .bind(submission_id)
-        .bind(claims.user_id)
-        .fetch_one(pool.get_ref())
-        .await;
-
-    match result {
-        Ok(submission) => Ok(HttpResponse::Ok().json(submission)),
-        Err(sqlx::Error::RowNotFound) => Err(ApiError::NotFound(
-            "Submission not found or already reviewed".into(),
-        )),
-        Err(e) => {
-            error!(error = ?e, "failed to update screening decision");
-            Err(ApiError::Db(e))
+        if !pro_bono_code_available(pool.get_ref(), claims.user_id)
+            .await
+            .map_err(ApiError::Db)?
+        {
+            return Err(ApiError::ConflictWithCode(
+                "Generate a pro bono code for this month before approving requests.".into(),
+                "NO_PROBONO_CODE_AVAILABLE",
+            ));
         }
     }
+
+    let mut tx = pool.get_ref().begin().await.map_err(ApiError::Db)?;
+
+    let updated = sqlx::query_as::<_, (i64, i32, i32)>(
+        "UPDATE screening_submissions
+        SET
+            status = $1,
+            reviewer_notes = $2,
+            updated_at = NOW()
+        WHERE id = $3
+          AND lawyer_id = $4
+          AND status = 'pending'
+        RETURNING
+            id,
+            client_id,
+            lawyer_id",
+    )
+    .bind(&status)
+    .bind(payload.reviewer_notes.as_deref())
+    .bind(submission_id)
+    .bind(claims.user_id)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(ApiError::Db)?;
+
+    let (submission_id, client_id, lawyer_id) = match updated {
+        Some(row) => row,
+        None => {
+            tx.rollback().await.ok();
+            return Err(ApiError::NotFound(
+                "Submission not found or already reviewed".into(),
+            ));
+        }
+    };
+
+    if status == "approved" {
+        let now = Utc::now();
+        let claimed = sqlx::query_scalar::<_, i32>(
+            "UPDATE pro_bono_codes
+            SET reserved_client_id = $1, screening_submission_id = $2, reserved_at = NOW()
+            WHERE id = (
+                SELECT id
+                FROM pro_bono_codes
+                WHERE lawyer_id = $3 AND valid_month = $4 AND valid_year = $5
+                AND reserved_client_id IS NULL AND is_used = FALSE
+                ORDER BY created_at ASC
+                LIMIT 1
+                FOR UPDATE SKIP LOCKED
+            )
+            RETURNING id",
+        )
+        .bind(client_id)
+        .bind(submission_id)
+        .bind(lawyer_id)
+        .bind(now.month() as i32)
+        .bind(now.year())
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(ApiError::Db)?;
+
+        if claimed.is_none() {
+            tx.rollback().await.ok();
+            return Err(ApiError::ConflictWithCode(
+                "Generate a pro bono code for this month before approving requests.".into(),
+                "NO_PROBONO_CODE_AVAILABLE",
+            ));
+        }
+    }
+
+    let submission = sqlx::query_as::<_, ScreeningSubmission>(&format!(
+        "SELECT {SUBMISSION_COLUMNS}
+        FROM screening_submissions s
+        LEFT JOIN pro_bono_codes pbc ON pbc.screening_submission_id = s.id
+        JOIN users cu ON cu.id = s.client_id
+        WHERE s.id = $1"
+    ))
+    .bind(submission_id)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(ApiError::Db)?;
+
+    // Structured body so the frontend can resolve the lawyer's display name from their
+    // npub (via the existing Nostr metadata fetch) instead of storing a name snapshot
+    // that could go stale. `claims.sub` is the deciding lawyer's own npub -- no extra
+    // query needed since they're the caller (non-lawyers are rejected at the top).
+    if status == "approved" {
+        let code = submission.pro_bono_code.as_deref().unwrap_or("");
+        // `lawyer_id` rides along purely so the client's tap can open /book/{id} for this
+        // lawyer -- that route keys off the numeric id, and resolving one from the npub
+        // client-side would mean an extra lookup on every tap. The npub stays for the
+        // display-name fetch above.
+        let body = serde_json::json!({
+            "code": code,
+            "lawyer_npub": claims.sub,
+            "lawyer_id": lawyer_id,
+        })
+        .to_string();
+        create_notification(
+            &mut *tx,
+            CreateNotificationParams {
+                recipient_user_id: client_id,
+                notif_type: NotifType::ProBonoApproved,
+                body: Some(&body),
+                reference_id: Some(submission_id),
+            },
+        )
+        .await
+        .map_err(ApiError::Db)?;
+    } else {
+        // A rejection's only explanation to the client is the reviewer's own note, so the
+        // note IS the body. It's optional end-to-end -- LawyerScreeningQueuePage's decide()
+        // posts `reviewerNotes.trim() || undefined` -- so a blank note arrives as NULL and
+        // the frontend renders generic copy instead of an empty quote block.
+        let body = serde_json::json!({
+            "lawyer_npub": claims.sub,
+            "reason": payload
+                .reviewer_notes
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty()),
+        })
+        .to_string();
+        create_notification(
+            &mut *tx,
+            CreateNotificationParams {
+                recipient_user_id: client_id,
+                notif_type: NotifType::ProBonoRejected,
+                body: Some(&body),
+                reference_id: Some(submission_id),
+            },
+        )
+        .await
+        .map_err(ApiError::Db)?;
+    }
+
+    tx.commit().await.map_err(ApiError::Db)?;
+
+    Ok(HttpResponse::Ok().json(submission))
 }

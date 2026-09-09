@@ -7,6 +7,7 @@ use sqlx::Row;
 use crate::database::Database;
 use crate::models::*;
 use crate::services::probono as probono_service;
+use crate::services::probono::lawyer_has_active_badge;
 use crate::utils::{
     generate_pro_bono_code, get_month_name, is_code_valid_for_current_period, validate_hex_string,
 };
@@ -31,6 +32,20 @@ pub async fn generate_monthly_probono_code(
         }));
     }
 
+    match lawyer_has_active_badge(&db.pool, req.lawyer_id).await {
+        Ok(true) => {}
+        Ok(false) => {
+            return HttpResponse::Forbidden().json(json!({
+                "error": "You need a verification badge before you can generate pro bono codes.",
+                "code": "LAWYER_NOT_BADGED"
+            }));
+        }
+        Err(e) => {
+            eprintln!("❌ Failed to check lawyer badge status: {:?}", e);
+            return HttpResponse::InternalServerError().json(json!({ "error": "Database error" }));
+        }
+    }
+
     if req.valid_month < 1 || req.valid_month > 12 {
         return HttpResponse::BadRequest().json(json!({
             "error": "Month must be between 1 and 12"
@@ -44,12 +59,52 @@ pub async fn generate_monthly_probono_code(
         }));
     }
 
+    let limit_row = sqlx::query("SELECT probono_annual_limit FROM users WHERE id = $1")
+        .bind(req.lawyer_id)
+        .fetch_optional(&db.pool)
+        .await;
+    let annual_limit: i32 = match limit_row {
+        Ok(Some(row)) => row.get("probono_annual_limit"),
+        Ok(None) => {
+            return HttpResponse::BadRequest().json(json!({ "error": "Lawyer not found" }));
+        }
+        Err(e) => {
+            eprintln!("❌ Failed to fetch lawyer's pro bono limit: {:?}", e);
+            return HttpResponse::InternalServerError().json(json!({ "error": "Database error" }));
+        }
+    };
+
+    let count_row = sqlx::query(
+        "SELECT COUNT(*) as count FROM pro_bono_codes WHERE lawyer_id = $1 AND valid_year = $2",
+    )
+    .bind(req.lawyer_id)
+    .bind(req.valid_year)
+    .fetch_one(&db.pool)
+    .await;
+    let generated_count: i64 = match count_row {
+        Ok(row) => row.get("count"),
+        Err(e) => {
+            eprintln!("❌ Failed to count pro bono codes: {:?}", e);
+            return HttpResponse::InternalServerError().json(json!({ "error": "Database error" }));
+        }
+    };
+
+    if generated_count >= annual_limit as i64 {
+        return HttpResponse::Conflict().json(json!({
+            "error": format!(
+                "You've reached your annual pro bono code limit of {} for {}.",
+                annual_limit, req.valid_year
+            ),
+            "code": "PROBONO_LIMIT_REACHED"
+        }));
+    }
+
     let code = generate_pro_bono_code();
 
     let result = sqlx::query(
         r#"
-        INSERT INTO pro_bono_codes 
-        (code, lawyer_id, description, valid_month, valid_year) 
+        INSERT INTO pro_bono_codes
+        (code, lawyer_id, description, valid_month, valid_year)
         VALUES ($1, $2, $3, $4, $5)
         RETURNING id
         "#,
@@ -91,6 +146,113 @@ pub async fn generate_monthly_probono_code(
     }
 }
 
+#[derive(serde::Deserialize)]
+pub struct ProBonoSettingsQuery {
+    pub year: Option<i32>,
+}
+
+#[get("/probono-settings/{lawyer_id}")]
+pub async fn get_probono_settings(
+    http_req: HttpRequest,
+    db: web::Data<Database>,
+    lawyer_id: web::Path<i32>,
+    query: web::Query<ProBonoSettingsQuery>,
+) -> impl Responder {
+    let claims = match crate::auth::check_auth_bearer(&http_req) {
+        Ok(c) => c,
+        Err(e) => return e.error_response(),
+    };
+    if claims.user_id != *lawyer_id {
+        return HttpResponse::Forbidden().json(json!({
+            "error": "You can only view your own pro bono settings.",
+            "code": "NOT_OWNER"
+        }));
+    }
+
+    let valid_year = query.year.unwrap_or_else(|| chrono::Utc::now().year());
+
+    let limit_row = sqlx::query("SELECT probono_annual_limit FROM users WHERE id = $1")
+        .bind(*lawyer_id)
+        .fetch_optional(&db.pool)
+        .await;
+    let annual_limit: i32 = match limit_row {
+        Ok(Some(row)) => row.get("probono_annual_limit"),
+        Ok(None) => {
+            return HttpResponse::BadRequest().json(json!({ "error": "Lawyer not found" }));
+        }
+        Err(e) => {
+            eprintln!("❌ Failed to fetch lawyer's pro bono limit: {:?}", e);
+            return HttpResponse::InternalServerError().json(json!({ "error": "Database error" }));
+        }
+    };
+
+    let count_row = sqlx::query(
+        "SELECT COUNT(*) as count FROM pro_bono_codes WHERE lawyer_id = $1 AND valid_year = $2",
+    )
+    .bind(*lawyer_id)
+    .bind(valid_year)
+    .fetch_one(&db.pool)
+    .await;
+    let generated_count: i64 = match count_row {
+        Ok(row) => row.get("count"),
+        Err(e) => {
+            eprintln!("❌ Failed to count pro bono codes: {:?}", e);
+            return HttpResponse::InternalServerError().json(json!({ "error": "Database error" }));
+        }
+    };
+
+    HttpResponse::Ok().json(ProBonoSettingsResponse {
+        annual_limit,
+        valid_year,
+        generated_count: generated_count as i32,
+        remaining: (annual_limit as i64 - generated_count).max(0) as i32,
+    })
+}
+
+#[actix_web::put("/probono-settings/{lawyer_id}")]
+pub async fn update_probono_limit(
+    http_req: HttpRequest,
+    db: web::Data<Database>,
+    lawyer_id: web::Path<i32>,
+    req: web::Json<UpdateProBonoLimitRequest>,
+) -> impl Responder {
+    let claims = match crate::auth::check_auth_bearer(&http_req) {
+        Ok(c) => c,
+        Err(e) => return e.error_response(),
+    };
+    if claims.role != "lawyer" || claims.user_id != *lawyer_id {
+        return HttpResponse::Forbidden().json(json!({
+            "error": "You can only change your own pro bono settings.",
+            "code": "NOT_OWNER"
+        }));
+    }
+
+    if req.annual_limit < 1 || req.annual_limit > 365 {
+        return HttpResponse::BadRequest().json(json!({
+            "error": "Annual limit must be between 1 and 365"
+        }));
+    }
+
+    let result = sqlx::query("UPDATE users SET probono_annual_limit = $1 WHERE id = $2")
+        .bind(req.annual_limit)
+        .bind(*lawyer_id)
+        .execute(&db.pool)
+        .await;
+
+    match result {
+        Ok(_) => HttpResponse::Ok().json(json!({
+            "success": true,
+            "annual_limit": req.annual_limit
+        })),
+        Err(e) => {
+            eprintln!("❌ Failed to update pro bono annual limit: {:?}", e);
+            HttpResponse::InternalServerError().json(json!({
+                "error": "Failed to update limit"
+            }))
+        }
+    }
+}
+
 #[get("/lawyer-monthly-probono-codes/{lawyer_id}")]
 pub async fn get_lawyer_monthly_probono_codes(
     http_req: HttpRequest,
@@ -125,12 +287,12 @@ pub async fn get_lawyer_monthly_probono_codes(
         ),
     >(
         r#"
-        SELECT id, code, description, valid_month, valid_year, 
+        SELECT id, code, description, valid_month, valid_year,
                is_used, used_by_user_id, created_at, used_at
-        FROM pro_bono_codes 
+        FROM pro_bono_codes
         WHERE lawyer_id = $1
             AND valid_month IS NOT NULL
-            AND valid_year IS NOT NULL 
+            AND valid_year IS NOT NULL
         ORDER BY valid_year DESC, valid_month DESC, created_at DESC
         "#,
     )
@@ -198,8 +360,8 @@ pub async fn validate_monthly_probono_code(
 
     let result = sqlx::query(
         r#"
-        SELECT id, lawyer_id, valid_month, valid_year, is_used
-        FROM pro_bono_codes 
+        SELECT id, lawyer_id, valid_month, valid_year, is_used, reserved_client_id
+        FROM pro_bono_codes
         WHERE code = $1
         "#,
     )
@@ -214,6 +376,7 @@ pub async fn validate_monthly_probono_code(
             let valid_month: i32 = row.get("valid_month");
             let valid_year: i32 = row.get("valid_year");
             let is_used: bool = row.get("is_used");
+            let reserved_client_id: Option<i32> = row.get("reserved_client_id");
 
             let now = chrono::Utc::now();
             let current_month = now.month() as i32;
@@ -226,6 +389,40 @@ pub async fn validate_monthly_probono_code(
                     code_id: None,
                     restrictions: None,
                 });
+            }
+
+            match lawyer_has_active_badge(&db.pool, lawyer_id).await {
+                Ok(true) => {}
+                Ok(false) => {
+                    return HttpResponse::Ok().json(ValidateMonthlyProBonoResponse {
+                        valid: false,
+                        message: "This pro bono code is no longer valid because the issuing lawyer is not verified.".to_string(),
+                        code_id: None,
+                        restrictions: None,
+                    });
+                }
+                Err(e) => {
+                    eprintln!("❌ Failed to check lawyer badge status: {:?}", e);
+                    return HttpResponse::InternalServerError().json(
+                        ValidateMonthlyProBonoResponse {
+                            valid: false,
+                            message: "Error validating code".to_string(),
+                            code_id: None,
+                            restrictions: None,
+                        },
+                    );
+                }
+            }
+
+            if let Some(owner_id) = reserved_client_id {
+                if owner_id != user_id {
+                    return HttpResponse::Ok().json(ValidateMonthlyProBonoResponse {
+                        valid: false,
+                        message: "This code is not valid for this client".to_string(),
+                        code_id: None,
+                        restrictions: None,
+                    });
+                }
             }
 
             if is_used {
@@ -346,19 +543,46 @@ pub async fn use_monthly_probono_code(
         }
     };
 
-    let code_info = sqlx::query("SELECT lawyer_id FROM pro_bono_codes WHERE id = $1")
-        .bind(code_id)
-        .fetch_optional(&db.pool)
-        .await;
+    let code_info =
+        sqlx::query("SELECT lawyer_id, reserved_client_id FROM pro_bono_codes WHERE id = $1")
+            .bind(code_id)
+            .fetch_optional(&db.pool)
+            .await;
 
-    let lawyer_id = match code_info {
-        Ok(Some(row)) => row.get::<i32, _>("lawyer_id"),
+    let (lawyer_id, reserved_client_id) = match code_info {
+        Ok(Some(row)) => (
+            row.get::<i32, _>("lawyer_id"),
+            row.get::<Option<i32>, _>("reserved_client_id"),
+        ),
         _ => {
             return HttpResponse::BadRequest().json(json!({
                 "error": "Code not found"
             }));
         }
     };
+
+    if let Some(owner_id) = reserved_client_id {
+        if owner_id != user_id {
+            return HttpResponse::BadRequest().json(json!({
+            "error": "Code is already reserved for a different client.",
+                "code": "NOT_OWNER"
+            }));
+        }
+    }
+
+    match lawyer_has_active_badge(&db.pool, lawyer_id).await {
+        Ok(true) => {}
+        Ok(false) => {
+            return HttpResponse::Conflict().json(json!({
+                "error": "This pro bono code is no longer valid because the issuing lawyer is not verified.",
+                "code": "LAWYER_NOT_BADGED"
+            }));
+        }
+        Err(e) => {
+            eprintln!("❌ Failed to check lawyer badge status: {:?}", e);
+            return HttpResponse::InternalServerError().json(json!({ "error": "Database error" }));
+        }
+    }
 
     // If a booking_id is supplied, it must actually be this caller's own booking with
     // this same lawyer — otherwise a valid code could be redeemed against a fabricated
@@ -413,9 +637,9 @@ pub async fn use_monthly_probono_code(
 
     let update_result = sqlx::query(
         r#"
-        UPDATE pro_bono_codes 
+        UPDATE pro_bono_codes
         SET is_used = TRUE, used_at = CURRENT_TIMESTAMP, used_by_user_id = $1
-        WHERE id = $2 AND is_used = FALSE
+        WHERE id = $2 AND is_used = FALSE AND (reserved_client_id IS NULL OR reserved_client_id = $1)
         RETURNING id
         "#,
     )
@@ -433,7 +657,7 @@ pub async fn use_monthly_probono_code(
 
     let usage_result = sqlx::query(
         r#"
-        INSERT INTO pro_bono_monthly_usage 
+        INSERT INTO pro_bono_monthly_usage
         (user_id, lawyer_id, booking_month, booking_year, code_id, booking_id)
         VALUES ($1, $2, $3, $4, $5, $6)
         "#,
@@ -509,7 +733,7 @@ pub async fn get_user_probono_usage(
 
     let usage = sqlx::query(
         r#"
-        SELECT 
+        SELECT
             pbu.booking_month,
             pbu.booking_year,
             pbu.created_at,

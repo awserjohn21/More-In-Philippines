@@ -93,16 +93,18 @@ jobs:
           - audit_logs.json
           - auth.json
           - badges.json
+          - blossom.json
           - booking.json
           - chat.json
           - db_api.json
           - host_github_config.json
           - invites.json
+          - notifications.json
           - pro_bono.json
+          - referrals.json
           - rooms.json
           - screening_submissions.json
           - superadmin_lawyer.json
-          - referrals.json
           - tab_permissions.json
           - tickets.json
 

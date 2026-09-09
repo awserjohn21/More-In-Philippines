@@ -13,7 +13,12 @@ description = "WebAssembly bindings over mdk-core (Marmot/MLS) for the MIL - Onl
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-mdk-core = "0.8"
+# `mip04` enables Marmot's encrypted-media support (AD-101 M1). Its media
+# processing deps (image/blurhash/fast-thumbhash/chacha20poly1305/hkdf) are
+# already unconditional dependencies of mdk-core 0.8 (see AD-65 M1 notes), so
+# this flag adds zero new crates to the wasm bundle -- it only unlocks the
+# `mdk_core::encrypted_media` module.
+mdk-core = { version = "0.8", features = ["mip04"] }
 nostr = "0.44"
 wasm-bindgen = "0.2"
 serde = { version = "1.0", features = ["std", "derive"] }

@@ -1,15 +1,22 @@
 import { SimplePool, Event } from "nostr-tools";
 import { useEffect, useRef } from "react";
 import { useUserStore } from "../States/FeedStates";
+import { rankRelays } from "../Utils/relayScoring";
 import type { UserInfo } from "../States/FeedTypes";
 // The kind-0 shape, plus the two non-standard aliases this reader also accepts.
 import type { Metadata } from "../Utils/NostrUtilsGlobal";
+
+// A public feed benefits from breadth (more distinct relays = more content
+// diversity), unlike a latency-sensitive 1:1 handshake, so this asks for more
+// than rankRelays' default of 3 fastest-reachable relays.
+const FEED_RELAY_COUNT = 8;
 
 /** Subscribes to kind-1 notes from relays, fetches author metadata, and calls onNewEvent for each note. */
 export const useFeedSocket = (onNewEvent: (post: Event) => void) => {
     const pubkeyBatchRef = useRef<Set<string>>(new Set());
 
     useEffect(() => {
+        let cancelled = false;
         const pool = new SimplePool();
 
         // const relays = [
@@ -40,15 +47,15 @@ export const useFeedSocket = (onNewEvent: (post: Event) => void) => {
             "wss://nostr.oxtr.dev",
             "wss://purplerelay.com",
             "wss://relay.spore.ws",
-            "ws://192.168.1.216:7777",
         ];
 
         // const allUsers = useUserStore.getState().users;
         const pubkeyBatch = pubkeyBatchRef.current;
+        let rankedRelays = relays;
 
         /** Subscribes for kind-0 for given authors and updates user store with displayName/profileUrl. */
         const fetchMetadata = (authors: string[]) => {
-            return pool.subscribeMany(relays, { kinds: [0], authors, limit: authors.length }, {
+            return pool.subscribeMany(rankedRelays, { kinds: [0], authors, limit: authors.length }, {
                 onevent: (metaEvent) => {
                     try {
                         const meta: Metadata & { username?: string; profileUrl?: string } =
@@ -82,51 +89,62 @@ export const useFeedSocket = (onNewEvent: (post: Event) => void) => {
             // "#t": ["Law"]
         };
 
-        const sub = pool.subscribeMany(relays, queryParams, {
-            onevent: (event) => {
-                const newEvent: Event = JSON.parse(JSON.stringify(event));
-                onNewEvent(newEvent);
+        let sub: ReturnType<typeof pool.subscribeMany> | null = null;
 
-                // Get fresh state each time
-                const currentUsers = useUserStore.getState().users;
+        const start = async () => {
+            // Rank to the fastest reachable relays; a dead relay (e.g.
+            // relay.nostr.band) scores Infinity and is dropped.
+            rankedRelays = await rankRelays(pool, relays, FEED_RELAY_COUNT);
+            if (cancelled) return;
 
-                if (!(event.pubkey in currentUsers) && !pubkeyBatch.has(event.pubkey)) {
-                    pubkeyBatch.add(event.pubkey);
+            sub = pool.subscribeMany(rankedRelays, queryParams, {
+                onevent: (event) => {
+                    const newEvent: Event = JSON.parse(JSON.stringify(event));
+                    onNewEvent(newEvent);
 
-                    // Fetch metadata when we have a batch
-                    if (pubkeyBatch.size >= 5) {
+                    // Get fresh state each time
+                    const currentUsers = useUserStore.getState().users;
+
+                    if (!(event.pubkey in currentUsers) && !pubkeyBatch.has(event.pubkey)) {
+                        pubkeyBatch.add(event.pubkey);
+
+                        // Fetch metadata when we have a batch
+                        if (pubkeyBatch.size >= 5) {
+                            const authors = Array.from(pubkeyBatch);
+                            pubkeyBatch.clear();
+
+                            const metadataSub = fetchMetadata(authors);
+                            // Auto-close metadata subscription after a timeout
+                            setTimeout(() => {
+                                metadataSub.close();
+                            }, 10000); // 10 second timeout
+                        }
+                    }
+                },
+                oneose: () => {
+                    console.log("Initial feed loaded");
+
+                    // Fetch metadata for any remaining pubkeys
+                    if (pubkeyBatch.size > 0) {
                         const authors = Array.from(pubkeyBatch);
                         pubkeyBatch.clear();
 
                         const metadataSub = fetchMetadata(authors);
-                        // Auto-close metadata subscription after a timeout
                         setTimeout(() => {
                             metadataSub.close();
-                        }, 10000); // 10 second timeout
+                        }, 10000);
                     }
                 }
-            },
-            oneose: () => {
-                console.log("Initial feed loaded");
-
-                // Fetch metadata for any remaining pubkeys
-                if (pubkeyBatch.size > 0) {
-                    const authors = Array.from(pubkeyBatch);
-                    pubkeyBatch.clear();
-
-                    const metadataSub = fetchMetadata(authors);
-                    setTimeout(() => {
-                        metadataSub.close();
-                    }, 10000);
-                }
-            }
-        });
+            });
+        };
+        start();
 
         // Cleanup function
         return () => {
             console.log("Cleaning up feed socket");
-            sub.close();
-            pool.close(relays);
+            cancelled = true;
+            sub?.close();
+            pool.close(rankedRelays);
             pubkeyBatch.clear();
         };
     }, [onNewEvent]); // Include onNewEvent in dependencies

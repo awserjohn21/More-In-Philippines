@@ -151,6 +151,8 @@ fn configure_routes(cfg: &mut web::ServiceConfig) {
         .service(probono::validate_monthly_probono_code)
         .service(probono::use_monthly_probono_code)
         .service(probono::get_user_probono_usage)
+        .service(probono::get_probono_settings)
+        .service(probono::update_probono_limit)
         // On-chain payment endpoints
         .service(btcpay_onchain::generate_onchain_payment)
         .service(btcpay_onchain::check_onchain_payment)

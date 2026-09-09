@@ -15,6 +15,9 @@ import PaymentModal from "./PaymentModal";
 import { readPendingPayment, clearPendingPayment, isPendingPaymentStale, isLightningResumable, type PendingPayment } from "./pendingPayment";
 import { notifyLawyer, bookingDmBody } from "../../Utils/notifyMessaging";
 import { useChat } from "../../../hooks/useChat";
+import type { ChatAttachment } from "../../Utils/chatSocket";
+import { AttachmentPicker, type AttachmentPickerHandle } from "../../Chat/AttachmentPicker";
+import { AttachmentBubble } from "../../Chat/AttachmentBubble";
 import { nip19 } from "nostr-tools";
 import { CHAT_TRANSPORT } from "../../../config/api";
 import { paywallFetch } from "../../Utils/paywallClient";
@@ -69,7 +72,6 @@ const RELAYS = [
   "wss://relay.damus.io",
   "wss://relay.nostr.band",
   "wss://nos.lol",
-  "ws://192.168.1.216:7777",
 ];
 
 interface TimeSlot {
@@ -87,6 +89,7 @@ interface ChatMessage {
   isMe: boolean;
   status?: "sending" | "sent" | "failed";
   clientId?: string;
+  attachments?: ChatAttachment[];
 }
 
 interface OnchainPaymentSuccessData {
@@ -185,6 +188,25 @@ export default function Calendar() {
     } finally {
       setLoading(false);
     }
+  }, [lawyerId]);
+
+  // Whether this lawyer holds an active verification badge — pro bono affordances
+  // (the "Apply for Pro Bono" button, PaymentModal's pro bono card) are hidden
+  // without one. Starts `false` (fail closed) until the check resolves.
+  const [lawyerBadged, setLawyerBadged] = useState(false);
+
+  useEffect(() => {
+    if (!lawyerId) return;
+    let isMounted = true;
+    api
+      .get(`/screening/pro-bono-availability/${lawyerId}`)
+      .then((res) => {
+        if (isMounted) setLawyerBadged(Boolean(res.data?.lawyer_badged));
+      })
+      .catch(() => {});
+    return () => {
+      isMounted = false;
+    };
   }, [lawyerId]);
 
   const fetchMyBookings = useCallback(async () => {
@@ -346,9 +368,12 @@ export default function Calendar() {
   const {
     messages: liveMessages,
     status: chatStatus,
+    error: chatError,
     sendMessage: sendChat,
     retryMessage: retryChat,
     resolvedPeerId,
+    prepareAttachment,
+    decryptAttachment,
   } = useChat(chatOpen ? lawyerNpub : null, peerUserId);
   const loadingMessages = chatStatus === "connecting";
   const messages: ChatMessage[] = useMemo(
@@ -360,9 +385,17 @@ export default function Calendar() {
         isMe: resolvedPeerId !== null ? m.sender_user_id !== resolvedPeerId : false,
         status: m.status,
         clientId: m.clientId,
+        attachments: m.attachments,
       })),
     [liveMessages, resolvedPeerId]
   );
+  const [pendingAttachments, setPendingAttachments] = useState<ChatAttachment[]>([]);
+  const attachmentPickerRef = useRef<AttachmentPickerHandle>(null);
+
+  useEffect(() => {
+    attachmentPickerRef.current?.clear();
+    setPendingAttachments([]);
+  }, [lawyerNpub]);
 
   // -- onchain state
   const [showOnchainModal, setShowOnchainModal] = useState(false);
@@ -487,7 +520,7 @@ export default function Calendar() {
       showAlert("Lawyer not loaded yet.", "warning");
       return;
     }
-    if (!customDM.trim()) {
+    if (!customDM.trim() && pendingAttachments.length === 0) {
       showAlert("Message cannot be empty!", "warning");
       return;
     }
@@ -495,9 +528,15 @@ export default function Calendar() {
       showAlert("Encrypted Nostr DMs require signing in with your private key directly.", "warning");
       return;
     }
+    if (attachmentPickerRef.current?.hasPending()) {
+      showAlert("Please wait for your attachment to finish uploading.", "warning");
+      return;
+    }
     // Send over the chat WebSocket; the server echoes it back into the thread.
-    if (sendChat(customDM.trim())) {
+    if (sendChat(customDM.trim(), pendingAttachments.length > 0 ? pendingAttachments : undefined)) {
       setCustomDM("");
+      setPendingAttachments([]);
+      attachmentPickerRef.current?.clear();
     } else {
       showAlert("Chat is reconnecting. Please try again in a moment.", "warning");
     }
@@ -507,7 +546,7 @@ export default function Calendar() {
     setShowPaymentModal(false);
     // Auto-reload the calendar on close so a freshly booked slot appears immediately.
     // A data refetch (not window.location.reload) avoids wiping the in-memory access token.
-    
+
     if (step === 'return' || step === 'success' || step === 'slot-unavailable') {
       void refreshToCalendarView();
       return;
@@ -975,14 +1014,16 @@ export default function Calendar() {
               INQUIRE
             </Button>
 
-            <Button
-              variant="outlined"
-              fullWidth
-              startIcon={<ArticleOutlinedIcon />}
-              onClick={() => requireClient(() => setIsProBonoOpen(true))}
-            >
-              Apply for Pro Bono
-            </Button>
+            {lawyerBadged && (
+              <Button
+                variant="outlined"
+                fullWidth
+                startIcon={<ArticleOutlinedIcon />}
+                onClick={() => requireClient(() => setIsProBonoOpen(true))}
+              >
+                Apply for Pro Bono
+              </Button>
+            )}
 
             <Button
               variant="text"
@@ -1295,7 +1336,14 @@ export default function Calendar() {
                     wordBreak: "break-word",
                   }}
                 >
-                  <Typography variant="body2">{msg.content}</Typography>
+                  {msg.attachments && msg.attachments.length > 0 && (
+                    <Stack spacing={0.75} sx={{ mb: msg.content ? 0.75 : 0 }}>
+                      {msg.attachments.map((att) => (
+                        <AttachmentBubble key={att.imetaTagJson} attachment={att} decryptAttachment={decryptAttachment} />
+                      ))}
+                    </Stack>
+                  )}
+                  {msg.content && <Typography variant="body2">{msg.content}</Typography>}
                   <Typography
                     variant="caption"
                     sx={{
@@ -1348,48 +1396,60 @@ export default function Calendar() {
             a browser with WebAssembly support.
           </Alert>
         )}
+        {chatError === "MLS_HANDSHAKE_TIMEOUT" && chatStatus !== "open" && (
+          <Alert severity="info" sx={{ mx: 1.5, mt: 1 }}>
+            Still trying to reach the other party — your message will send as soon as they're
+            online.
+          </Alert>
+        )}
         <Box
           sx={{
             px: 1.5,
             py: 1,
             borderTop: "1px solid",
             borderColor: "divider",
-            display: "flex",
-            alignItems: "flex-end",
-            gap: 1,
           }}
         >
-          <TextField
-            multiline
-            maxRows={3}
-            value={customDM}
-            onChange={(e) => setCustomDM(e.target.value)}
-            placeholder="Message your lawyer…"
-            variant="outlined"
-            size="small"
-            fullWidth
-            disabled={chatStatus === "unavailable"}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.shiftKey) {
-                e.preventDefault();
-                handleSendCustomDM();
-              }
-            }}
-            sx={{
-              "& .MuiOutlinedInput-root": {
-                borderRadius: 2,
-                bgcolor: "grey.50",
-              },
-            }}
-          />
-          <IconButton
-            color="primary"
-            onClick={handleSendCustomDM}
-            disabled={!customDM.trim() || chatStatus === "unavailable"}
-            sx={{ mb: 0.25 }}
-          >
-            <SendIcon />
-          </IconButton>
+          <Stack direction="row" sx={{ alignItems: "flex-end", gap: 1 }}>
+            <AttachmentPicker
+              ref={attachmentPickerRef}
+              peerNpub={lawyerNpub ?? ""}
+              disabled={chatStatus !== "open"}
+              prepareAttachment={prepareAttachment}
+              onAttachmentsChange={setPendingAttachments}
+            />
+            <TextField
+              multiline
+              maxRows={3}
+              value={customDM}
+              onChange={(e) => setCustomDM(e.target.value)}
+              placeholder="Message your lawyer…"
+              variant="outlined"
+              size="small"
+              fullWidth
+              disabled={chatStatus === "unavailable"}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.shiftKey) {
+                  e.preventDefault();
+                  handleSendCustomDM();
+                }
+              }}
+              sx={{
+                "& .MuiOutlinedInput-root": {
+                  borderRadius: 2,
+                  bgcolor: "grey.50",
+                },
+              }}
+            />
+            <IconButton
+              color="primary"
+              onClick={handleSendCustomDM}
+              disabled={(!customDM.trim() && pendingAttachments.length === 0) || chatStatus === "unavailable"}
+              sx={{ mb: 0.25 }}
+            >
+              <SendIcon />
+            </IconButton>
+          </Stack>
         </Box>
       </Paper>
 
@@ -1676,6 +1736,7 @@ export default function Calendar() {
           onSlotReleased={() => fetchUnavailableSlots({silent: true})}
           lawyerId={lawyerId}
           lawyerNpub={lawyerNpub}
+          lawyerBadged={lawyerBadged}
           selectedDate={selectedDate}
           timeSlotDisplay={getSelectedTimeSlotDisplay()}
           slotStartTime={getSelectedTimeSlotTimes().start}

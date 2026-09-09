@@ -143,8 +143,9 @@ export default function OnchainPaymentModal({
         body: JSON.stringify({ lawyer_id: parseInt(lawyerId) })
       });
       if (!response.ok) {
-        const errorData = await response.json();
-        throw new Error(errorData.error || 'Failed to create payment');
+        const errorData = await response.json().catch(() => null);
+        console.error('generate-onchain-payment failed:', response.status, errorData);
+        throw new Error(errorData?.error || 'Failed to create payment');
       }
       const data: OnchainPaymentResponse = await response.json();
       setPaymentDataSynced(data);
@@ -152,7 +153,16 @@ export default function OnchainPaymentModal({
       startPolling(data.id);
       await doStatusCheck(data.id);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to create payment');
+      console.error('Onchain payment creation failed:', err);
+      const message = err instanceof Error ? err.message : 'Failed to create payment';
+      // The backend is expected to return short, display-safe messages already — this is
+      // a defense-in-depth guard so an unexpected verbose/multi-line upstream leak never
+      // reaches the UI; full detail is always in the console above regardless.
+      const safeMessage =
+        message.includes('\n') || message.length > 200
+          ? 'Failed to create payment. Please try again or contact support.'
+          : message;
+      setError(safeMessage);
       // Go back to agreement so the error renders outside the paymentData guard
       setStep('agreement');
     }

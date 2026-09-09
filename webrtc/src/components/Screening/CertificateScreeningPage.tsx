@@ -1,5 +1,5 @@
 import { ChangeEvent, FormEvent, useEffect, useMemo, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useLocation } from "react-router-dom";
 import { SimplePool } from "nostr-tools";
 import { nip19 } from "nostr-tools";
 import {
@@ -23,6 +23,7 @@ import {
 import ArrowBackOutlinedIcon from "@mui/icons-material/ArrowBackOutlined";
 import CloudUploadOutlinedIcon from "@mui/icons-material/CloudUploadOutlined";
 import { showAlert } from "../Utils/AlertContext";
+import { rankRelays } from "../Utils/relayScoring";
 import { getAiDisplayCompact } from "./aiClassificationDisplay";
 import { extractApiError } from "../Utils/apiClient";
 import { createScreeningSubmission, fetchLawyers, listScreeningSubmissions, uploadScreeningImage } from "./screeningApi";
@@ -124,7 +125,6 @@ export default function CertificateScreeningPage() {
           "wss://relay.snort.social",
           "wss://nostr.oxtr.dev",
           "wss://purplerelay.com",
-          "ws://192.168.1.216:7777",
         ];
 
         try {
@@ -147,8 +147,10 @@ export default function CertificateScreeningPage() {
             return;
           }
 
-          // Query all user profiles at once
-          const sub = pool.subscribeMany(relays, { kinds: [0], authors }, {
+          // Query all user profiles at once, from the fastest reachable relays
+          // (a dead relay in `relays` scores Infinity and is dropped).
+          const rankedRelays = await rankRelays(pool, relays);
+          const sub = pool.subscribeMany(rankedRelays, { kinds: [0], authors }, {
             onevent: (metaEvent) => {
               try {
                 const meta = JSON.parse(metaEvent.content);
@@ -190,7 +192,7 @@ export default function CertificateScreeningPage() {
           // Auto-close subscription and pool after timeout
           setTimeout(() => {
             sub.close();
-            pool.close(relays);
+            pool.close(rankedRelays);
           }, 10000);
         } catch (error) {
           console.error("[CertificateScreeningPage] Error fetching Nostr profiles:", error);
@@ -279,7 +281,16 @@ export default function CertificateScreeningPage() {
   };
 
   const navigate = useNavigate();
+  const location = useLocation();
   const pendingCount = submissions.filter((submission) => submission.status === "pending").length;
+
+  useEffect(() => {
+     const preselected = (location.state as { lawyer?: { id: string | number } } | null)?.lawyer;
+     if (preselected?.id != null) {
+       setLawyerId(String(preselected.id));
+     }
+     // eslint-disable-next-line react-hooks/exhaustive-deps
+   }, []);
 
   return (
     <Box sx={{ maxWidth: 1100, mx: "auto", px: { xs: 2, md: 4 }, py: 5 }}>

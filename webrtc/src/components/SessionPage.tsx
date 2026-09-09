@@ -604,7 +604,6 @@ function SessionPage() {
             chatContent={
               <ChatSidebar
                 userName={username}
-                sessionEpoch={sessionEpoch}
                 isActive={isChatOpen && panelTab === "chat"}
                 onUnreadChange={setChatUnread}
               />

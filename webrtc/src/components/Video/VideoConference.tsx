@@ -159,12 +159,12 @@ interface PresenceMessage {
   displayName?: string;
   message?: string;
   participants?: Record<string, string>;
-  doc?: PresentedDoc | null;
   /** Stable Nostr identity of the peer named in `from`/join payloads — used to key
    * pairwise room-chat MLS lines. May be absent/null for older clients. */
   npub?: string | null;
   /** Parallel to `participants` on the "room-participants" snapshot message. */
   participantNpubs?: Record<string, string | null>;
+  doc?: PresentedDoc | null;
 }
 
 type LobbyState =
@@ -718,16 +718,6 @@ const VideoChat: React.FC<VideoChatProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [role]);
 
-  // Drop a pin that no longer points at anyone in the room, rather than hooking
-  // into the websocket message handler — this is plain React state derived from
-  // the roster the store already maintains, so it can't affect the fragile
-  // screen-share message-processing path at all.
-  useEffect(() => {
-    if (!pinnedPeerId) return;
-    if (pinnedPeerId === localPeerId) return;
-    if (!remotePeerIds.includes(pinnedPeerId)) setPinnedPeerId(null);
-  }, [pinnedPeerId, remotePeerIds, localPeerId]);
-
   // Keep npubRef in sync, and re-announce ourselves once npub resolves after
   // the initial join already went out — e.g. right after a page reload, the
   // presence socket typically connects and sends "join" before the token
@@ -760,6 +750,16 @@ const VideoChat: React.FC<VideoChatProps> = ({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [displayName]);
+
+  // Drop a pin that no longer points at anyone in the room, rather than hooking
+  // into the websocket message handler — this is plain React state derived from
+  // the roster the store already maintains, so it can't affect the fragile
+  // screen-share message-processing path at all.
+  useEffect(() => {
+    if (!pinnedPeerId) return;
+    if (pinnedPeerId === localPeerId) return;
+    if (!remotePeerIds.includes(pinnedPeerId)) setPinnedPeerId(null);
+  }, [pinnedPeerId, remotePeerIds, localPeerId]);
 
   // Attach the screen capture stream to localVideoRef after the spotlight element
   // mounts. Setting srcObject synchronously in startScreenShare targets the old

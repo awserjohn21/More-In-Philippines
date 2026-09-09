@@ -1,8 +1,9 @@
 import { SimplePool, nip19, kinds } from "nostr-tools";
 import { Relay, Filter } from 'nostr-tools';
 
-import { useNostrState } from "../States/NostrStates";
+import { useNostrState, isRetiredRelay } from "../States/NostrStates";
 import { getNamespacedAccountInfo } from "./AuthContext";
+import { rankRelays } from "./relayScoring";
 
 const pool = new SimplePool();
 export const DEFAULT_RELAYS = [
@@ -11,7 +12,6 @@ export const DEFAULT_RELAYS = [
   "wss://relay.primal.net",
   "wss://nos.lol",
   "wss://relay.nostr.band",
-  "ws://192.168.1.216:7777",
 ];
 
 /** Fallback Blossom server used when a user hasn't configured one yet (e.g. during signup). */
@@ -25,6 +25,23 @@ export function getServers(): string[] {
   if (state.servers.length > 0) return state.servers;
   if (backup.length > 0) return backup;
   return DEFAULT_SERVERS;
+}
+
+/**
+ * Returns the user's actively-nominated Blossom server (AD-101 M8), or `null` if they haven't
+ * configured one -- distinct from `getServers()`, which falls back to `DEFAULT_SERVERS`, a
+ * hardcoded default nobody actually chose. Chat attachments should route to a nominated server
+ * only when this returns non-null; otherwise they go to our own default `CHAT_BLOSSOM_URL`
+ * (M2's original, still-baseline behavior). Also `null` when the user has switched
+ * `serverType` away from `"blossom"` (e.g. back to S3) -- that switch is a statement they don't
+ * want Blossom used for their media at all, chat attachments included.
+ */
+export function getNominatedServer(): string | null {
+  const state = useNostrState.getState();
+  if (state.serverType !== "blossom") return null;
+  const backup = JSON.parse(localStorage.getItem("servers") || "[]");
+  const servers = state.servers.length > 0 ? state.servers : backup;
+  return servers.length > 0 ? servers[0] : null;
 }
 
 /** Fetches the list of relays from the Nostr state or localStorage. */
@@ -81,7 +98,7 @@ export interface Metadata {
 
 /** Fetches kind-0 metadata for pubkey across all relays; returns the newest event's content by created_at, or null. */
 export const fetchMetadata = async (pubkey: string): Promise<Metadata | null> => {
-  const relays = getRelays();
+  const relays = await rankRelays(pool, getRelays());
   const event = await pool.get(relays, {
     kinds: [kinds.Metadata],
     authors: [pubkey],
@@ -98,35 +115,77 @@ export const fetchMetadata = async (pubkey: string): Promise<Metadata | null> =>
   }
 };
 
-/** Fetches the `r`-tag values from a pubkey's most recent event of the given kind. */
+/**
+ * Fetches the `r`-tag values from a pubkey's most recent event of the given kind.
+ *
+ * Walks candidate relays in health order until one actually connects, and
+ * returns `[]` only once every one of them has failed. This previously
+ * connected to `DEFAULT_RELAYS[0]` alone and let `Relay.connect`'s rejection
+ * escape, which turned a single unreachable relay into a hard failure for
+ * every caller — and because relay discovery gates `resolveMlsRelays`, that
+ * took the entire MLS chat handshake down with it (no key package published,
+ * no group created, no welcome sent) while the UI just sat at "Connecting…".
+ *
+ * `[]` is the shape callers already handle for "found nothing" (see
+ * `fetchDmRelays`, which documents that callers apply their own
+ * `DEFAULT_RELAYS` fallback) and is exactly what the `timeoutMs` race below
+ * has always returned, so reporting an unreachable relay the same way keeps
+ * this function's contract internally consistent rather than having two
+ * different outcomes for "couldn't get the data".
+ *
+ * Note it stops at the first relay it can *connect* to, rather than trying the
+ * rest when that relay returns nothing: an account that has simply never
+ * published a relay list is a normal case, and continuing would multiply this
+ * function's timeout by the relay count on exactly the brand-new-account path
+ * that most needs to stay fast.
+ */
 async function fetchRTagsForKind(pubkeyHex: string, kind: number, timeoutMs = 3000): Promise<string[]> {
-  const relay = await Relay.connect(DEFAULT_RELAYS[0]);
-  const found = new Set<string>();
   const filter: Filter = { kinds: [kind], authors: [pubkeyHex], limit: 10 };
+  // Full length, so this only ever reorders (reachable first) and never drops a
+  // candidate -- rankRelays already falls back to the unranked list when too
+  // few probes come back reachable.
+  const candidates = await rankRelays(pool, DEFAULT_RELAYS, DEFAULT_RELAYS.length);
 
-  let earlyResolve!: () => void;
-  const done = new Promise<void>((res) => { earlyResolve = res; });
+  for (const url of candidates) {
+    let relay: Relay;
+    try {
+      relay = await Relay.connect(url);
+    } catch {
+      continue; // unreachable — try the next candidate rather than giving up
+    }
 
-  const sub = relay.subscribe([filter], {
-    onevent(event) {
-      const urlTags = event.tags
-        .filter(tag => tag[0] === "r")
-        .map(tag => tag[1]);
+    const found = new Set<string>();
+    let earlyResolve!: () => void;
+    const done = new Promise<void>((res) => { earlyResolve = res; });
 
-      urlTags.forEach((url) => found.add(url));
+    const sub = relay.subscribe([filter], {
+      onevent(event) {
+        // Filtered here, not just at the localStorage layer (NostrStates.tsx's
+        // sanitizeRelays), because this is a live fetch of a *published* Nostr event -- a
+        // retired relay baked into a historical kind 10002/10050 event can never be cleaned
+        // up locally; it resurfaces every time this function fetches that event fresh.
+        const urlTags = event.tags
+          .filter(tag => tag[0] === "r")
+          .map(tag => tag[1])
+          .filter((url) => !isRetiredRelay(url));
 
-      if (urlTags.length > 0) {
-        earlyResolve();
-      }
-    },
-  });
+        urlTags.forEach((url) => found.add(url));
 
-  await Promise.race([done, new Promise<void>((res) => setTimeout(res, timeoutMs))]);
+        if (urlTags.length > 0) {
+          earlyResolve();
+        }
+      },
+    });
 
-  sub.close();
-  relay.close();
+    await Promise.race([done, new Promise<void>((res) => setTimeout(res, timeoutMs))]);
 
-  return Array.from(found);
+    sub.close();
+    relay.close();
+
+    return Array.from(found);
+  }
+
+  return [];
 }
 
 /** Fetches the user's relay list (kind 10002) from the primary relay. */

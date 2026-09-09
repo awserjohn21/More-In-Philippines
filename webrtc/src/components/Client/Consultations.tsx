@@ -29,6 +29,10 @@ export default function ConsultationsPage() {
     () => consultations.filter(c => c.status === 'ready' || c.status === 'upcoming'),
     [consultations]
   );
+  const pendingVerification = useMemo(
+    () => consultations.filter(c => c.status === 'pending_verification'),
+    [consultations]
+  );
   const past = useMemo(
     () => consultations.filter(c => c.status === 'completed'),
     [consultations]
@@ -76,6 +80,7 @@ export default function ConsultationsPage() {
           <>
             {/* Stat tiles */}
             <Box sx={{ display: 'flex', gap: 2, flexWrap: 'wrap', mb: 4 }}>
+              <StatTile label="Pending verification" value={pendingVerification.length} accent="warning" />
               <StatTile label="Scheduled" value={scheduled.length} accent="primary" />
               <StatTile label="Ready now" value={readyCount} accent="success" />
               <StatTile label="Completed" value={past.length} accent="info" />
@@ -83,6 +88,20 @@ export default function ConsultationsPage() {
             </Box>
 
             {upNext && <UpNextCard consultation={upNext} />}
+
+            {/* Pending verification section */}
+            <Box data-testid="pending-verification-section" sx={{ mb: 4 }}>
+              <Typography variant="h6" sx={{ mb: 2 }}>
+                Pending verification <Typography component="span" variant="body2" color="text.secondary">· {pendingVerification.length}</Typography>
+              </Typography>
+              {pendingVerification.length === 0 ? (
+                <Typography variant="body2" color="text.secondary">Nothing here yet.</Typography>
+              ) : (
+                <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: 'repeat(auto-fill, minmax(262px, 1fr))' }, gap: 2 }}>
+                  {pendingVerification.map(c => <ConsultationCard key={c.id} consultation={c} />)}
+                </Box>
+              )}
+            </Box>
 
             {/* Scheduled section */}
             <Box data-testid="scheduled-section" sx={{ mb: 4 }}>

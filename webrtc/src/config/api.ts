@@ -66,6 +66,14 @@ export const PRESENCE_WS_URL = toWebSocketBaseUrl(
 /** WebSocket base URL for the encrypted 1:1 chat. Shares the Rust backend origin. */
 export const CHAT_WS_URL = PRESENCE_WS_URL;
 /**
+ * Base URL for the Blossom endpoints chat attachments upload to (from VITE_CHAT_BLOSSOM_URL).
+ * Defaults to the API origin — the Blossom routes (`/media/upload`, `/media/{sha256}`, ...) are
+ * mounted on the same Actix backend, not a separate service (AD-101 M5). Deliberately NOT the
+ * user-editable Blossom server list (`getServers()`/`Servers.tsx`) — chat attachments are
+ * privileged client documents and must not be silently routable to a third-party host.
+ */
+export const CHAT_BLOSSOM_URL = trimTrailingSlash(readEnv(import.meta.env.VITE_CHAT_BLOSSOM_URL, API_URL));
+/**
  * Chat transport (from VITE_CHAT_TRANSPORT):
  *  - "nostr" — NIP-17 gift-wrapped DMs (T5).
  *  - "mls"   — Marmot/MLS over WebAssembly (AD-65).
@@ -75,18 +83,6 @@ export const CHAT_WS_URL = PRESENCE_WS_URL;
 export const CHAT_TRANSPORT: "websocket" | "nostr" | "mls" = ((): "websocket" | "nostr" | "mls" => {
 	const value = readEnv(import.meta.env.VITE_CHAT_TRANSPORT, "websocket");
 	return value === "nostr" || value === "mls" ? value : "websocket";
-})();
-/**
- * Video-room chat transport (from VITE_ROOM_CHAT_TRANSPORT), independent of
- * CHAT_TRANSPORT above (which governs the unrelated 1:1 client↔lawyer DM
- * feature, not room chat):
- *  - "mls"  — pairwise Marmot/MLS lines fanned out per room participant.
- *  - anything else (incl. unset) — the existing Yjs shared-array transport (default).
- * Kept separate so room chat's cutover can be staged independently of the DM feature's.
- */
-export const ROOM_CHAT_TRANSPORT: "yjs" | "mls" = ((): "yjs" | "mls" => {
-	const value = readEnv(import.meta.env.VITE_ROOM_CHAT_TRANSPORT, "yjs");
-	return value === "mls" ? "mls" : "yjs";
 })();
 
 const parsedPeerUrl = new URL(readEnv(import.meta.env.VITE_WS_URL_PEER, "ws://localhost:9000/peerjs"));

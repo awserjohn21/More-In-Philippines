@@ -23,7 +23,15 @@
  * or building.
  */
 import init, { MlsEngine as WasmMlsEngine } from "../../mls-wasm-pkg/mls_wasm.js";
+import type { EncryptedAttachment as WasmEncryptedAttachment } from "../../mls-wasm-pkg/mls_wasm.js";
 import wasmUrl from "../../mls-wasm-pkg/mls_wasm_bg.wasm?url";
+
+/**
+ * A just-encrypted attachment (AD-101 M1). Opaque handle over the wasm
+ * `EncryptedAttachment` -- pass it straight into `imetaTag` once you know the
+ * blob's uploaded URL; do not try to reconstruct one by hand.
+ */
+export type EncryptedAttachment = WasmEncryptedAttachment;
 
 /** A group created locally: its MLS id + the welcome rumor(s) to send the peer. */
 export interface MlsGroup {
@@ -32,17 +40,20 @@ export interface MlsGroup {
   welcomeRumors: string[];
 }
 
-/** A decrypted message row. */
+/** A decrypted message row. `tags` (AD-101) is the Nostr tags array as JSON
+ * arrays of strings, e.g. `[["imeta", "url ...", ...]]` -- empty for a plain
+ * text message, non-empty when the message carries an attachment. */
 export interface MlsMessage {
   id: string;
   sender: string;
   content: string;
+  tags: string[][];
   createdAt: number;
 }
 
 /** Result of processing an incoming MLS event. */
 export type MlsIncoming =
-  | { type: "message"; id: string; sender: string; content: string; createdAt: number }
+  | { type: "message"; id: string; sender: string; content: string; tags: string[][]; createdAt: number }
   | { type: "control" };
 
 export interface MlsGroupInfo {
@@ -79,13 +90,44 @@ export interface MlsSession {
    * wrapper event (a directly-passed rumor in a same-process test).
    */
   joinGroup(welcomeRumorJson: string, wrapperEventIdHex: string): Promise<{ mlsGroupId: string }>;
-  /** MLS message event JSON to publish. */
-  createMessage(mlsGroupId: string, text: string): Promise<string>;
+  /**
+   * MLS message event JSON to publish. `tagsJson`, if given, is a JSON array
+   * of Nostr tags (e.g. an `imeta` tag) to attach to the inner rumor -- used
+   * for attachments (AD-101 M3). Omit for a plain text message.
+   */
+  createMessage(mlsGroupId: string, text: string, tagsJson?: string): Promise<string>;
   processMessage(messageEventJson: string): Promise<MlsIncoming>;
   getGroups(): Promise<MlsGroupInfo[]>;
   getMessages(mlsGroupId: string): Promise<MlsMessage[]>;
   /** Hex-encoded full storage state, to cache and pass to `createEngine` on reload (AD-65 M2). */
   exportSnapshot(): Promise<string>;
+  /**
+   * Encrypt a file for upload to Blossom (AD-101 M1). Derives the file key
+   * from this group's current-epoch MIP-04 exporter secret; `maxFileSizeBytes`
+   * enforces the size cap during encryption rather than after.
+   */
+  encryptAttachment(
+    mlsGroupId: string,
+    bytes: Uint8Array,
+    mimeType: string,
+    filename: string,
+    maxFileSizeBytes: number,
+  ): Promise<EncryptedAttachment>;
+  /**
+   * Build the `imeta` tag (JSON array of strings) for a just-encrypted
+   * attachment, once its blob has actually been uploaded to `url`.
+   */
+  imetaTag(mlsGroupId: string, attachment: EncryptedAttachment, url: string): Promise<string>;
+  /**
+   * Decrypt a downloaded Blossom blob. `imetaTagJson` is the JSON array form
+   * of the message's `imeta` tag (one entry of `MlsIncoming.tags` /
+   * `MlsMessage.tags`).
+   */
+  decryptAttachment(
+    mlsGroupId: string,
+    imetaTagJson: string,
+    ciphertext: Uint8Array,
+  ): Promise<Uint8Array>;
 }
 
 let initPromise: Promise<void> | null = null;
@@ -145,8 +187,8 @@ export async function createEngine(secretKey: string, snapshotHex?: string): Pro
     async joinGroup(welcomeRumorJson, wrapperEventIdHex) {
       return JSON.parse(inner.joinGroup(welcomeRumorJson, wrapperEventIdHex)) as { mlsGroupId: string };
     },
-    async createMessage(mlsGroupId, text) {
-      return inner.createMessage(mlsGroupId, text);
+    async createMessage(mlsGroupId, text, tagsJson) {
+      return inner.createMessage(mlsGroupId, text, tagsJson ?? "[]");
     },
     async processMessage(messageEventJson) {
       return JSON.parse(inner.processMessage(messageEventJson)) as MlsIncoming;
@@ -159,6 +201,15 @@ export async function createEngine(secretKey: string, snapshotHex?: string): Pro
     },
     async exportSnapshot() {
       return inner.exportSnapshot();
+    },
+    async encryptAttachment(mlsGroupId, bytes, mimeType, filename, maxFileSizeBytes) {
+      return inner.encryptAttachment(mlsGroupId, bytes, mimeType, filename, maxFileSizeBytes);
+    },
+    async imetaTag(mlsGroupId, attachment, url) {
+      return inner.imetaTag(mlsGroupId, attachment, url);
+    },
+    async decryptAttachment(mlsGroupId, imetaTagJson, ciphertext) {
+      return inner.decryptAttachment(mlsGroupId, imetaTagJson, ciphertext);
     },
   };
 }

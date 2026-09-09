@@ -26,6 +26,7 @@ import * as geohash from 'ngeohash';
 import api from '../Utils/apiClient';
 import { useGeolocation } from '../Utils/useGeolocation';
 import { DEFAULT_RELAYS } from '../Utils/NostrUtilsGlobal';
+import { rankRelays } from '../Utils/relayScoring';
 import JoinSessionPreview from '../Video/JoinSessionPreview';
 import { useMyConsultations } from './useMyConsultations';
 import RescheduleDialog from './RescheduleDialog';
@@ -58,7 +59,7 @@ export interface Consultation {
   date: string;
   time: string;
   duration: number;
-  status: 'ready' | 'upcoming' | 'completed';
+  status: 'pending_verification' | 'ready' | 'upcoming' | 'completed';
   matter?: string;
   /** Real /session/:room id — same conferencing connection the old Home.tsx used. */
   room?: string;
@@ -426,7 +427,8 @@ function LawyerCard({
 }
 
 // Status → accent color + label (ready pulses terracotta, upcoming is sage, completed is muted).
-export const STATUS_META: Record<Consultation['status'], { label: string; color: 'primary' | 'success' | 'default' }> = {
+export const STATUS_META: Record<Consultation['status'], { label: string; color: 'primary' | 'success' | 'warning' | 'default' }> = {
+  pending_verification: { label: 'Pending verification', color: 'warning' },
   ready: { label: 'Ready to join', color: 'primary' },
   upcoming: { label: 'Upcoming', color: 'success' },
   completed: { label: 'Completed', color: 'default' },
@@ -516,7 +518,7 @@ export function ConsultationCard({
           <Button
             variant="contained"
             size="small"
-            disabled={consultation.status === 'upcoming' || (consultation.status === 'ready' && !consultation.room)}
+            disabled={consultation.status === 'upcoming' || consultation.status === 'pending_verification' || (consultation.status === 'ready' && !consultation.room)}
             sx={{ textTransform: 'none', fontWeight: 600 }}
             onClick={() => {
               if (consultation.status === 'ready' && consultation.room) {
@@ -526,18 +528,27 @@ export function ConsultationCard({
           >
             {consultation.status === 'ready' && 'Join now'}
             {consultation.status === 'upcoming' && 'Not yet time'}
+            {consultation.status === 'pending_verification' && 'Awaiting confirmation'}
             {consultation.status === 'completed' && 'View summary'}
           </Button>
           <Button
             variant="outlined"
             size="small"
-            // Completed consultations show "Receipt", which has no destination yet —
-            // disabled rather than inert, so it does not read as a broken control.
-            disabled={consultation.status === 'completed' || !onReschedule}
+            // "Receipt" and "Awaiting lawyer" both have no destination — disabled rather than
+            // inert, so neither reads as a broken control.
+            disabled={
+              consultation.status === 'completed'
+              || consultation.status === 'pending_verification'
+              || !onReschedule
+            }
             onClick={() => onReschedule?.(consultation)}
             sx={{ textTransform: 'none' }}
           >
-            {consultation.status === 'completed' ? 'Receipt' : 'Reschedule'}
+            {consultation.status === 'completed'
+              ? 'Receipt'
+              : consultation.status === 'pending_verification'
+                ? 'Awaiting lawyer'
+                : 'Reschedule'}
           </Button>
         </Box>
       </CardContent>
@@ -696,8 +707,9 @@ function CHome() {
         if (authors.length === 0) return;
 
         const pool = new SimplePool();
+        const relays = await rankRelays(pool, DEFAULT_RELAYS);
         const sub = pool.subscribeMany(
-          DEFAULT_RELAYS,
+          relays,
           { kinds: [0], authors },
           {
             onevent: event => {
@@ -730,7 +742,7 @@ function CHome() {
         );
         setTimeout(() => {
           sub.close();
-          pool.close(DEFAULT_RELAYS);
+          pool.close(relays);
         }, 8000);
       } catch {
         if (!cancelled) {

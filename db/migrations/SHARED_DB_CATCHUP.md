@@ -191,6 +191,35 @@ psql "$SHARED" -c "select column_name from information_schema.columns
   ('assignee_user_id', 'created_by_user_id', 'task_status');"   -- expect 3 rows
 ```
 
+## Follow-on: migrations 053/057 (client notifications)
+
+`053_notifications.sql` creates the `notifications` table (backing the client notification bell);
+`057_notification_types_drop_check.sql` then drops its `notif_type` CHECK constraint, because the
+value set grew to six and every future type would otherwise need its own migration — see 057's
+header for why that CHECK was a liability rather than a safety net (an unlisted value rolls back the
+approval/booking it was attached to, since `create_notification` is not fire-and-forget).
+
+Both are non-destructive: 053 is a new table, 057 only drops a constraint (a DROP validates
+nothing, so it cannot fail on existing rows). Apply in order:
+
+```bash
+pg_dump -Fc "$SHARED" > shared_auto_db_backup_$(date +%Y%m%d_%H%M)_pre053.dump
+psql "$SHARED" -v ON_ERROR_STOP=1 -f db/migrations/053_notifications.sql
+psql "$SHARED" -v ON_ERROR_STOP=1 -f db/migrations/057_notification_types_drop_check.sql
+```
+
+Note 053's own header says "LOCAL TEST DB ONLY FOR NOW" — that caveat is now lifted, since the
+backend/frontend plumbing it was waiting on has shipped.
+
+`cargo sqlx prepare` must be re-run after applying these if this is the DB you prepare against:
+`decline_booking` gained a `RETURNING client_id` and `add_booked_slot`'s lawyer probe gained `npub`.
+
+Verify:
+
+```bash
+psql "$SHARED" -c "\d public.notifications"   -- expect the table, and NO notif_type CHECK
+```
+
 ## Notes
 
 - **`.sqlx/` needs no regeneration** *for the 008–014 set*. The offline cache was built against the

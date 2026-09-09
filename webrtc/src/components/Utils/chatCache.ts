@@ -98,6 +98,44 @@ async function trimToRetentionCap(db: IDBPDatabase, peerNpub: string): Promise<v
 	await tx.done;
 }
 
+/**
+ * The max `created_at` cached per peer, across every conversation for this account.
+ *
+ * Exists for the conversation-list sidebar's stale-date bug: under the MLS transport, no message
+ * ever reaches the backend (`MlsChatSocket.publish` only touches Nostr relays), so the server's
+ * `conversations.last_message_at` never advances past whatever last hit `POST /api/chat/send`
+ * (booking/payment notifications) -- a conversation can be active today and still show a
+ * months-old date. This cache is written transport-agnostically from `useChat.ts` regardless of
+ * which transport is active, so the true last-message time per peer is already here; the
+ * conversation-list `mapConversation` just needs to read it and merge with the server's value.
+ *
+ * One `getAll()` over the whole store (not `getAllFromIndex` once per conversation, which would
+ * reopen the database N times) -- this cache is capped at 200 rows per peer, so a full scan is
+ * cheap even with a dozen conversations.
+ */
+export async function getLatestCachedMessageAtByPeer(npub: string): Promise<Map<string, string>> {
+	const latest = new Map<string, string>();
+	if (!canUseIndexedDB()) {
+		return latest;
+	}
+	try {
+		const db = await openCacheDb(npub);
+		const rows = await db.getAll(STORE_NAME);
+		db.close();
+		for (const row of rows as (ChatMessage & { peerNpub?: string })[]) {
+			const peer = row.peerNpub;
+			if (!peer) continue;
+			const existing = latest.get(peer);
+			if (!existing || new Date(row.created_at).getTime() > new Date(existing).getTime()) {
+				latest.set(peer, row.created_at);
+			}
+		}
+		return latest;
+	} catch {
+		return latest;
+	}
+}
+
 export async function clearChatCache(npub: string): Promise<void> {
 	if (!canUseIndexedDB()) {
 		return;

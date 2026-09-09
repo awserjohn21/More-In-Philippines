@@ -39,6 +39,9 @@ pub struct ScreeningSubmission {
     /// it and a malformed blob cannot fail this query. NULL for a plain certificate submission,
     /// which is how a reader tells the two apart.
     pub form_data: Option<serde_json::Value>,
+    /// The code reserved for this applicant when the lawyer approved it (migration 051).
+    /// NULL until then — the join is LEFT precisely because a pending submission has none.
+    pub pro_bono_code: Option<String>,
     /// Joined from `users`, so a reviewer sees who applied rather than a bare client_id.
     /// Optional despite the inner join — see the note on the join in `api/screening.rs`.
     pub client_npub: Option<String>,

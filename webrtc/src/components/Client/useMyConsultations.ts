@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { SimplePool, nip19 } from 'nostr-tools';
 import api from '../Utils/apiClient';
+import { rankRelays } from '../Utils/relayScoring';
 import type { Consultation } from './Home';
 
 /** Real shape of a row from GET /db_api/my_client_bookings — mirrors the backend's
@@ -62,9 +63,11 @@ function toConsultation(b: ClientBooking, now: Date): Consultation {
     date: formatDate(start),
     time: formatTime(start),
     duration: Math.max(0, Math.round((end.getTime() - start.getTime()) / 60000)),
-    status: classifyStatus(start, end, now),
-    // `reason` is the closest thing the booking model has to a subject line. It was
-    // fetched and discarded here on the grounds that no `matter` field exists — but the
+    // Awaiting-lawyer-review bookings stay flagged even past their scheduled time —
+    // a silently-expired unconfirmed booking should still read as "needs attention,"
+    // not roll into "completed" and disappear from view.
+    status: b.attorney_confirmed ? classifyStatus(start, end, now) : 'pending_verification',
+    // `reason` is the closest thing the booking model has to a subject line, and the
     // backend does return it (ClientBookingWithLawyerNpub), so surface it rather than
     // leaving the card's matter row permanently blank. Still undefined when absent:
     // blank beats fabricated.
@@ -118,11 +121,12 @@ export function useMyConsultations() {
 
         const pool = new SimplePool();
         const pubkeys = authors.map((a) => a.pk);
+        const relays = await rankRelays(pool, RELAYS);
         let settled = false;
-        const finish = () => { if (!settled) { settled = true; pool.close(RELAYS); } };
+        const finish = () => { if (!settled) { settled = true; pool.close(relays); } };
 
         try {
-          const sub = pool.subscribeMany(RELAYS, { kinds: [0], authors: pubkeys }, {
+          const sub = pool.subscribeMany(relays, { kinds: [0], authors: pubkeys }, {
             onevent: (ev) => {
               if (cancelled) return;
               try {

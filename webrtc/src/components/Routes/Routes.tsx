@@ -22,7 +22,6 @@ import Calendar from '../Client/Calendar/calendar';
 import PaymentReturn from '../Client/Calendar/PaymentReturn';
 import LawyersPage from '../Client/Lawyers/lawyers';
 import LawyerCalendar from '../Admin/Calendar/LawyerCalendar';
-import BookingRequestsPage from '../Admin/Calendar/BookingRequestsPage';
 import BookingDetailPage from '../Admin/Calendar/BookingDetailPage';
 import Profile from '../ProfileSettings/Profile';
 import AccountBadgePage from '../Badge/AccountBadgePage';
@@ -88,7 +87,7 @@ function LawyerLayout() {
     ? 'counsel'
     : location.pathname.startsWith('/admin/gain')
     ? 'gain'
-    : location.pathname.startsWith('/admin/dashboard')
+    : location.pathname.startsWith('/admin/dashboard') || location.pathname.startsWith('/admin/bookings')
     ? 'home'
     : null;
   return (
@@ -306,29 +305,24 @@ function Main() {
                 </ProtectedRoute>
               }
             />
+            {/* Booking detail — reached from AdminMain's Home-tab Requests panel via
+                "View submission", so it's nested here (not in the block below) to keep
+                the persistent LawyerTopBar mounted with Home highlighted. The standalone
+                /admin/bookings list page was dropped; AdminMain is the only surface for
+                booking requests now. */}
+            <Route
+              path="/admin/bookings/:id"
+              element={
+                <ProtectedRoute fallbackPath='/admin' allowedRoles={["lawyer"]} requireApproved>
+                  <BookingDetailPage />
+                </ProtectedRoute>
+              }
+            />
           </Route>
 
           {/* Every other authenticated route — no tab-bar layout, unchanged
               from before this refactor beyond gaining the theme via the
               AuthenticatedThemeProvider ancestor above. */}
-          <Route
-            path="/admin/bookings"
-            element={
-              <ProtectedRoute fallbackPath='/admin' allowedRoles={["lawyer"]} requireApproved>
-                <BookingRequestsPage />
-              </ProtectedRoute>
-            }
-          />
-          {/* Booking detail — added on main after this layout refactor was written,
-              so the rebase left it orphaned; re-homed here beside its sibling. */}
-          <Route
-            path="/admin/bookings/:id"
-            element={
-              <ProtectedRoute fallbackPath='/admin' allowedRoles={["lawyer"]} requireApproved>
-                <BookingDetailPage />
-              </ProtectedRoute>
-            }
-          />
           <Route
             path='/lawyers/:lawyerId/bookings'
             element={

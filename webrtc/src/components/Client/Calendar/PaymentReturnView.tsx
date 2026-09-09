@@ -91,11 +91,12 @@ export default function PaymentReturnView({
         completedRef.current = true;
         bookOkRef.current = await bookSlot();
         if (bookOkRef.current) {
-          if (pending.lawyerNpub) {
+          if (pending.lawyerNpub && !pending.notified) {
             const body = pending.isHire
               ? onchainHireDmBody({ amountSats: data?.amount_received_sats, txid: data?.txid })
               : bookingDmBody({ timeSlotDisplay: pending.timeSlotDisplay, selectedDateISO: pending.selectedDateISO });
             void notifyLawyer(pending.lawyerNpub, body).catch((e) => console.error("notifyLawyer failed on return:", e));
+            updatePendingPayment(pending.lawyerId, { notified: true });
           }
           clearPendingPayment(pending.lawyerId);
         }
@@ -118,10 +119,11 @@ export default function PaymentReturnView({
       if (!completedRef.current) {
         completedRef.current = true;
         bookOkRef.current = await bookSlot();
-        if (bookOkRef.current && pending.lawyerNpub) {
+        if (bookOkRef.current && pending.lawyerNpub && !pending.notified) {
           void notifyLawyer(pending.lawyerNpub, bookingDmBody({
             timeSlotDisplay: pending.timeSlotDisplay, selectedDateISO: pending.selectedDateISO,
           })).catch((e) => console.error("notifyLawyer failed on return:", e));
+          updatePendingPayment(pending.lawyerId, { notified: true });
         }
       }
       if (cancelled) return;

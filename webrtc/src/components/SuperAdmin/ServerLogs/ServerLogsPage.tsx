@@ -21,11 +21,13 @@ interface AuditLogItem {
   details: Record<string, unknown> | null;
 }
 
-// Must cover every value in audit_logs' category CHECK constraint — a category missing
-// here is written to the DB but unreachable from this filter, which is how `badge` (added
-// by migration 040) stayed invisible until now. `sla` is retained despite its worker being
-// deleted, because historical rows still carry it.
-const CATEGORIES = ["all", "auth", "account_admin", "ticket", "sla", "badge", "session", "other"];
+// Mirrors audit_logs_category_check (db/dump.sql) -- keep in sync. A category present in
+// the DB constraint but absent from this list is simply unfilterable in the UI, not an
+// error, which is how `badge` (040) stayed invisible until it was added here. `session`
+// (055) and `attachment` (061) came from two branches that each dropped the other's value
+// from the CHECK; migration 065 restores the union this list mirrors. `sla` is retained
+// despite its worker being deleted, because historical rows still carry it.
+const CATEGORIES = ["all", "auth", "account_admin", "ticket", "sla", "badge", "session", "attachment", "other"];
 const SEVERITIES = ["all", "debug", "info", "warning", "error", "critical"];
 
 const SEVERITY_COLOR: Record<string, "default" | "info" | "warning" | "error"> = {

@@ -6,14 +6,91 @@ import {
   ToggleButtonGroup, ToggleButton, Tooltip, IconButton, Avatar,
   Dialog, DialogTitle, DialogContent, DialogContentText, DialogActions,
   Skeleton, Card, CardContent, useTheme, useMediaQuery,
-  Switch, FormControlLabel, CircularProgress,
+  Switch, FormControlLabel, CircularProgress, TextField,
 } from "@mui/material";
+import type { SxProps, Theme } from "@mui/material";
 import OpenInNewIcon from "@mui/icons-material/OpenInNew";
 import DeleteIcon from "@mui/icons-material/Delete";
 import GavelIcon from "@mui/icons-material/Gavel";
 import api, { extractApiError } from "../../Utils/apiClient";
+import { convertToHex, fetchMetadata } from "../../Utils/NostrUtilsGlobal";
 import { lastActiveLabel } from "./lastActive";
 import { HostPageHeader, Pager } from "../hostChrome";
+
+/**
+ * Legacy lawyers (registered before affidavit screening existed, see the
+ * "Legacy" chip below) have no `full_name`/`profile_pic_url` in our own
+ * tables — this app never stores a name for them independent of that
+ * submission. Fall back to their Nostr kind-0 profile (the same source the
+ * client-facing Available Lawyers directory reads) so the row isn't just a
+ * blank "—". Only fetched when the DB-derived value is actually missing;
+ * the API's own fields always take priority when present.
+ */
+function useNostrProfileFallback(npub: string, enabled: boolean) {
+  const [profile, setProfile] = useState<{ name: string | null; picture: string | null }>({
+    name: null,
+    picture: null,
+  });
+
+  useEffect(() => {
+    if (!enabled) return;
+    const hex = convertToHex(npub);
+    if (!hex) return;
+    let cancelled = false;
+    fetchMetadata(hex)
+      .then((meta) => {
+        if (cancelled || !meta) return;
+        setProfile({
+          name: meta.display_name || meta.DisplayName || meta.name || null,
+          picture: meta.picture || null,
+        });
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [npub, enabled]);
+
+  return profile;
+}
+
+function LawyerName({
+  npub,
+  fullName,
+  fallback = "—",
+}: {
+  npub: string;
+  fullName: string | null;
+  fallback?: string;
+}) {
+  const { name } = useNostrProfileFallback(npub, !fullName);
+  return <>{fullName ?? name ?? fallback}</>;
+}
+
+function LawyerAvatar({
+  npub,
+  profilePicUrl,
+  fullName,
+  size,
+  sx,
+}: {
+  npub: string;
+  profilePicUrl: string | null;
+  fullName: string | null;
+  size: number;
+  /** Merged over the size, so the desktop table can tint legacy rows without
+   *  forking this component's Nostr fallback. */
+  sx?: SxProps<Theme>;
+}) {
+  const { name, picture } = useNostrProfileFallback(npub, !profilePicUrl || !fullName);
+  const src = profilePicUrl ?? picture ?? undefined;
+  const initial = (fullName ?? name)?.[0] ?? "?";
+  return (
+    <Avatar src={src} sx={[{ width: size, height: size }, ...(Array.isArray(sx) ? sx : [sx])]}>
+      {initial}
+    </Avatar>
+  );
+}
 
 interface LawyerApplication {
   user_id: number;
@@ -32,6 +109,10 @@ interface LawyerApplication {
   submission_id: number | null;
   submission_status: string | null;
   profile_pic_url: string | null;
+  has_badge: boolean;
+  /** Derived from `audit_logs`, not a stored column — see `services::badge_request`
+   *  on the backend. "pending" surfaces inline Approve/Reject actions here. */
+  badge_request_status: "pending" | "rejected" | null;
 }
 
 type StatusFilter = "all" | "pending" | "approved" | "rejected";
@@ -44,6 +125,16 @@ function statusChip(status: string) {
   };
   const cfg = map[status] ?? { label: status, color: "default" };
   return <Chip label={cfg.label} size="small" color={cfg.color} />;
+}
+
+function badgeRequestChip(status: LawyerApplication["badge_request_status"]) {
+  if (status === "pending") {
+    return <Chip label="Badge Requested" size="small" color="warning" sx={{ ml: 0.5 }} />;
+  }
+  if (status === "rejected") {
+    return <Chip label="Badge Rejected" size="small" variant="outlined" color="error" sx={{ ml: 0.5 }} />;
+  }
+  return null;
 }
 
 function classificationColor(label: string | null): "success" | "error" | "warning" | "default" {
@@ -226,6 +317,10 @@ function PendingLawyersList() {
   const [confirmNpub, setConfirmNpub] = useState<string | null>(null);
   const [deletingNpub, setDeletingNpub] = useState<string | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [badgeRequestNpub, setBadgeRequestNpub] = useState<string | null>(null);
+  const [badgeRequestError, setBadgeRequestError] = useState<string | null>(null);
+  const [rejectBadgeNpub, setRejectBadgeNpub] = useState<string | null>(null);
+  const [rejectBadgeFeedback, setRejectBadgeFeedback] = useState("");
   const navigate = useNavigate();
   const theme = useTheme();
   const isMobile = useMediaQuery(theme.breakpoints.down("md"));
@@ -245,7 +340,51 @@ function PendingLawyersList() {
     rejected: lawyers.filter((l) => l.approval_status === "rejected").length,
   };
 
-  const visible = filter === "all" ? lawyers : lawyers.filter((l) => l.approval_status === filter);
+  const filtered = filter === "all" ? lawyers : lawyers.filter((l) => l.approval_status === filter);
+  // Pending badge requests float to the top regardless of the active filter —
+  // they need review attention independent of the lawyer's (already-approved)
+  // approval_status. Stable sort preserves relative order otherwise.
+  const visible = [...filtered].sort((a, b) => {
+    const aPending = a.badge_request_status === "pending" ? 1 : 0;
+    const bPending = b.badge_request_status === "pending" ? 1 : 0;
+    return bPending - aPending;
+  });
+
+  async function handleApproveBadgeRequest(npub: string) {
+    setBadgeRequestNpub(npub);
+    setBadgeRequestError(null);
+    try {
+      await api.post(`/api/superadmin/lawyers/${encodeURIComponent(npub)}/badge_request/approve`);
+      setLawyers((prev) =>
+        prev.map((l) => (l.npub === npub ? { ...l, has_badge: true, badge_request_status: null } : l))
+      );
+    } catch (e) {
+      setBadgeRequestError(extractApiError(e) || "Failed to approve badge request");
+    } finally {
+      setBadgeRequestNpub(null);
+    }
+  }
+
+  async function handleRejectBadgeRequestConfirm() {
+    if (!rejectBadgeNpub || !rejectBadgeFeedback.trim()) return;
+    const npub = rejectBadgeNpub;
+    setBadgeRequestNpub(npub);
+    setBadgeRequestError(null);
+    try {
+      await api.post(`/api/superadmin/lawyers/${encodeURIComponent(npub)}/badge_request/reject`, {
+        feedback: rejectBadgeFeedback.trim(),
+      });
+      setLawyers((prev) =>
+        prev.map((l) => (l.npub === npub ? { ...l, badge_request_status: "rejected" } : l))
+      );
+      setRejectBadgeNpub(null);
+      setRejectBadgeFeedback("");
+    } catch (e) {
+      setBadgeRequestError(extractApiError(e) || "Failed to reject badge request");
+    } finally {
+      setBadgeRequestNpub(null);
+    }
+  }
 
   const pageCount = Math.max(1, Math.ceil(visible.length / PAGE_SIZE));
   // Clamp rather than store a page that no longer exists — deleting the last row of the last
@@ -334,6 +473,11 @@ function PendingLawyersList() {
           {deleteError}
         </Alert>
       )}
+      {badgeRequestError && (
+        <Alert severity="error" sx={{ mb: 3 }} onClose={() => setBadgeRequestError(null)}>
+          {badgeRequestError}
+        </Alert>
+      )}
 
       <ToggleButtonGroup
         value={filter}
@@ -412,12 +556,10 @@ function PendingLawyersList() {
             <Card key={l.user_id} sx={{ mb: 2, boxShadow: "0 2px 8px rgba(0,0,0,0.06)" }}>
               <CardContent sx={{ pb: "12px !important" }}>
                 <Box sx={{ display: "flex", alignItems: "flex-start", gap: 1.5, mb: 1 }}>
-                  <Avatar src={l.profile_pic_url ?? undefined} sx={{ width: 44, height: 44 }}>
-                    {l.full_name?.[0] ?? "?"}
-                  </Avatar>
+                  <LawyerAvatar npub={l.npub} profilePicUrl={l.profile_pic_url} fullName={l.full_name} size={44} />
                   <Box sx={{ flex: 1, minWidth: 0 }}>
                     <Typography variant="subtitle1" sx={{ fontWeight: 600, lineHeight: 1.3 }}>
-                      {l.full_name ?? "Unknown"}
+                      <LawyerName npub={l.npub} fullName={l.full_name} fallback="Unknown" />
                     </Typography>
                     <Typography variant="caption" color="text.secondary">
                       {[l.country, l.created_at ? new Date(l.created_at).toLocaleDateString() : null]
@@ -428,7 +570,33 @@ function PendingLawyersList() {
                     </Typography>
                   </Box>
                   {statusChip(l.approval_status)}
+                  {badgeRequestChip(l.badge_request_status)}
                 </Box>
+
+                {l.badge_request_status === "pending" && (
+                  <Box sx={{ display: "flex", gap: 1, mb: 1 }}>
+                    <Button
+                      fullWidth
+                      size="small"
+                      variant="contained"
+                      color="success"
+                      disabled={badgeRequestNpub === l.npub}
+                      onClick={() => handleApproveBadgeRequest(l.npub)}
+                    >
+                      Approve Badge
+                    </Button>
+                    <Button
+                      fullWidth
+                      size="small"
+                      variant="outlined"
+                      color="error"
+                      disabled={badgeRequestNpub === l.npub}
+                      onClick={() => setRejectBadgeNpub(l.npub)}
+                    >
+                      Reject Badge
+                    </Button>
+                  </Box>
+                )}
 
                 {l.classification_label && (
                   <Box sx={{ display: "flex", alignItems: "center", gap: 1, mb: 1 }}>
@@ -499,16 +667,17 @@ function PendingLawyersList() {
                     >
                       <TableCell sx={{ py: 1.25 }}>
                         <Box sx={{ display: "flex", alignItems: "center", gap: 1.25, minWidth: 0 }}>
-                          <Avatar
-                            src={l.profile_pic_url ?? undefined}
+                          <LawyerAvatar
+                            npub={l.npub}
+                            profilePicUrl={l.profile_pic_url}
+                            fullName={l.full_name}
+                            size={26}
                             sx={{
-                              width: 26, height: 26, fontSize: "0.7rem",
+                              fontSize: "0.7rem",
                               bgcolor: isLegacy ? "action.disabledBackground" : "primary.light",
                               color: isLegacy ? "text.disabled" : "primary.main",
                             }}
-                          >
-                            {l.full_name?.[0] ?? "?"}
-                          </Avatar>
+                          />
                           <Box sx={{ minWidth: 0 }}>
                             <Typography
                               sx={{
@@ -518,7 +687,7 @@ function PendingLawyersList() {
                                 overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap",
                               }}
                             >
-                              {l.full_name ?? LEGACY_NAME}
+                              <LawyerName npub={l.npub} fullName={l.full_name} fallback={LEGACY_NAME} />
                             </Typography>
                             <Typography
                               // Last-active is not in the visible line the reference specifies,
@@ -556,10 +725,15 @@ function PendingLawyersList() {
                         )}
                       </TableCell>
 
-                      <TableCell>{statusChip(l.approval_status)}</TableCell>
+                      <TableCell>
+                        {statusChip(l.approval_status)}
+                        {badgeRequestChip(l.badge_request_status)}
+                      </TableCell>
 
                       <TableCell align="right">
-                        <Box sx={{ display: "flex", alignItems: "center", justifyContent: "flex-end", gap: 0.5 }}>
+                        {/* Wraps because a pending badge request adds two more controls to this
+                            cell, and the table's fixed layout gives it no extra width. */}
+                        <Box sx={{ display: "flex", alignItems: "center", justifyContent: "flex-end", gap: 0.5, flexWrap: "wrap" }}>
                           <Button
                             size="small"
                             variant="outlined"
@@ -573,6 +747,30 @@ function PendingLawyersList() {
                           >
                             {l.approval_status === "pending" ? "Review" : "View"}
                           </Button>
+                          {l.badge_request_status === "pending" && (
+                            <>
+                              <Button
+                                size="small"
+                                variant="contained"
+                                color="success"
+                                disabled={badgeRequestNpub === l.npub}
+                                onClick={() => handleApproveBadgeRequest(l.npub)}
+                                sx={{ textTransform: "uppercase", fontSize: "0.62rem", letterSpacing: "0.08em", borderRadius: "8px", px: 1.25, minWidth: 0 }}
+                              >
+                                Approve Badge
+                              </Button>
+                              <Button
+                                size="small"
+                                variant="outlined"
+                                color="error"
+                                disabled={badgeRequestNpub === l.npub}
+                                onClick={() => setRejectBadgeNpub(l.npub)}
+                                sx={{ textTransform: "uppercase", fontSize: "0.62rem", letterSpacing: "0.08em", borderRadius: "8px", px: 1.25, minWidth: 0 }}
+                              >
+                                Reject Badge
+                              </Button>
+                            </>
+                          )}
                           <Tooltip title="Delete application" placement="top" arrow>
                             <span>
                               <IconButton
@@ -642,6 +840,41 @@ function PendingLawyersList() {
         <DialogActions>
           <Button onClick={() => setConfirmNpub(null)}>Cancel</Button>
           <Button onClick={handleDeleteConfirm} color="error" variant="contained">Delete</Button>
+        </DialogActions>
+      </Dialog>
+
+      <Dialog
+        open={rejectBadgeNpub !== null}
+        onClose={() => { setRejectBadgeNpub(null); setRejectBadgeFeedback(""); }}
+      >
+        <DialogTitle>Reject badge request?</DialogTitle>
+        <DialogContent>
+          <DialogContentText sx={{ mb: 2 }}>
+            Explain why this badge request is being rejected — the lawyer will see this feedback
+            and can request again.
+          </DialogContentText>
+          <TextField
+            autoFocus
+            fullWidth
+            multiline
+            minRows={2}
+            label="Feedback"
+            value={rejectBadgeFeedback}
+            onChange={(e) => setRejectBadgeFeedback(e.target.value)}
+          />
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => { setRejectBadgeNpub(null); setRejectBadgeFeedback(""); }}>
+            Cancel
+          </Button>
+          <Button
+            onClick={handleRejectBadgeRequestConfirm}
+            color="error"
+            variant="contained"
+            disabled={!rejectBadgeFeedback.trim() || badgeRequestNpub === rejectBadgeNpub}
+          >
+            Reject
+          </Button>
         </DialogActions>
       </Dialog>
     </Box>

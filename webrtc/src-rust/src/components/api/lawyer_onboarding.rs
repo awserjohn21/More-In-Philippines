@@ -7,7 +7,8 @@ use crate::components::authentication::global_auth::check_auth_bearer;
 use crate::components::errors::ApiError;
 use crate::components::services::account_lifecycle::{check_removal_guards, hard_delete_account};
 use crate::components::services::approval_cache::ApprovalCache;
-use crate::components::services::badge_issuance::attempt_account_badge;
+use crate::components::services::badge_issuance::{attempt_account_badge, has_active_badge};
+use crate::components::services::badge_request;
 use crate::components::services::nostr_badge::publish_lawyer_badge;
 use crate::components::services::storage;
 use crate::components::structs::auth::{
@@ -62,7 +63,16 @@ pub async fn list_pending(
             s.id_card_key,
             s.face_match_distance,
             s.verified_registry_url,
-            s.compliance_fields
+            s.compliance_fields,
+            EXISTS (
+                SELECT 1 FROM account_badges ab
+                WHERE ab.npub = u.npub AND ab.badge_type = 'lawyer' AND ab.revoked_at IS NULL
+            ) AS has_badge,
+            CASE br.event_type
+                WHEN 'badge.requested' THEN 'pending'
+                WHEN 'badge.request_rejected' THEN 'rejected'
+                ELSE NULL
+            END AS badge_request_status
          FROM users u
          LEFT JOIN LATERAL (
              SELECT id, full_name, country, lawyer_registry_website,
@@ -74,6 +84,18 @@ pub async fn list_pending(
              ORDER BY created_at DESC
              LIMIT 1
          ) s ON true
+         -- Derived badge-request lifecycle state (no dedicated table — see
+         -- services::badge_request docs). Only the single latest badge.* event for
+         -- this lawyer matters; older events are superseded.
+         LEFT JOIN LATERAL (
+             SELECT event_type
+             FROM audit_logs
+             WHERE category = 'badge'
+               AND event_type IN ('badge.requested', 'badge.request_approved', 'badge.request_rejected')
+               AND details ->> 'lawyer_npub' = u.npub
+             ORDER BY occurred_at DESC
+             LIMIT 1
+         ) br ON true
          WHERE u.is_lawyer = true
          ORDER BY s.created_at DESC NULLS LAST, u.id DESC",
     )
@@ -459,5 +481,69 @@ pub async fn reject_lawyer(
     Ok(HttpResponse::Ok().json(serde_json::json!({
         "status": "ok",
         "message": "Lawyer rejected"
+    })))
+}
+
+#[derive(serde::Deserialize)]
+pub struct RejectBadgeRequestBody {
+    pub feedback: String,
+}
+
+/// POST /api/superadmin/lawyers/{npub}/badge_request/approve
+///
+/// Approves a pending self-service badge request (see `services::badge_request`)
+/// for a lawyer who predates badge issuance. Registered under the same
+/// `/superadmin/lawyers` scope as `approve_lawyer` (`require_tab_lawyers` +
+/// `bearer_auth_middleware`) — no new tab, no new permission row.
+pub async fn approve_badge_request(
+    req: HttpRequest,
+    pool: web::Data<PgPool>,
+    path: web::Path<String>,
+) -> Result<HttpResponse, ApiError> {
+    let claims = check_auth_bearer(&req)?;
+    let npub = path.into_inner();
+
+    let badged = has_active_badge(pool.get_ref(), &npub).await.map_err(|e| {
+        error!(error = ?e, npub, "DB error checking active badge");
+        ApiError::Db(e)
+    })?;
+    if badged {
+        return Err(ApiError::Conflict(
+            "This lawyer already has an active badge.".into(),
+        ));
+    }
+
+    // Same chokepoint `approve_lawyer` uses — issues the platform badge and
+    // publishes the Nostr layer, then logs admin attribution.
+    badge_request::approve(pool.get_ref(), claims.user_id, &claims.sub, &npub).await;
+
+    Ok(HttpResponse::Ok().json(serde_json::json!({
+        "status": "ok",
+        "message": "Badge request approved"
+    })))
+}
+
+/// POST /api/superadmin/lawyers/{npub}/badge_request/reject
+pub async fn reject_badge_request(
+    req: HttpRequest,
+    pool: web::Data<PgPool>,
+    path: web::Path<String>,
+    body: web::Json<RejectBadgeRequestBody>,
+) -> Result<HttpResponse, ApiError> {
+    let claims = check_auth_bearer(&req)?;
+    let npub = path.into_inner();
+    let feedback = body.feedback.trim();
+
+    if feedback.is_empty() {
+        return Err(ApiError::BadRequest(
+            "Feedback is required to reject a badge request.".into(),
+        ));
+    }
+
+    badge_request::reject(pool.get_ref(), claims.user_id, &claims.sub, &npub, feedback).await;
+
+    Ok(HttpResponse::Ok().json(serde_json::json!({
+        "status": "ok",
+        "message": "Badge request rejected"
     })))
 }

@@ -55,6 +55,9 @@ function renderModal(overrides: Record<string, unknown> = {}) {
         isOpen
         onClose={() => {}}
         lawyerId="3"
+        // The Pro Bono Code method is hidden entirely for an unbadged lawyer (it fails
+        // closed), and this suite is about what happens once that method is available.
+        lawyerBadged
         selectedDate={START}
         timeSlotDisplay="9:00 AM – 10:00 AM"
         slotStartTime={START}

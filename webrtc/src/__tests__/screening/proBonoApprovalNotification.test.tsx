@@ -1,9 +1,7 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
-import { renderHook, waitFor as waitForHook } from "@testing-library/react";
 
 import AppTopBar from "../../components/Client/AppTopBar";
-import { useClientNotifications } from "../../components/Admin/useLawyerNotifications";
 import api from "../../components/Utils/apiClient";
 
 jest.mock("../../components/Utils/apiClient", () => ({
@@ -32,83 +30,61 @@ jest.mock("../../hooks/useUnreadMessages", () => ({
   __esModule: true,
   useUnreadMessages: () => ({ unread: 0, clearUnread: jest.fn() }),
 }));
+// The row's lawyer name comes from a Nostr kind-0 lookup; irrelevant to the tap behaviour
+// and it would otherwise open real relay connections in jsdom.
+jest.mock("../../components/Client/useLawyerDisplayName", () => ({
+  __esModule: true,
+  useLawyerDisplayName: () => null,
+}));
 
-const mockedApi = api as unknown as { get: jest.Mock };
+const copyTextToClipboard = jest.fn(() => Promise.resolve(true));
+jest.mock("../../components/Utils/clipboard", () => ({
+  __esModule: true,
+  copyTextToClipboard: (text: string) => copyTextToClipboard(text),
+}));
 
-const APPROVED_WITH_CODE = {
-  id: 12,
-  lawyer_id: 3,
-  status: "approved",
-  created_at: "2026-09-08T04:00:00Z",
-  updated_at: "2026-09-08T06:00:00Z",
-  pro_bono_code: "a".repeat(64),
-};
+const mockedApi = api as unknown as { get: jest.Mock; post: jest.Mock };
 
-describe("useClientNotifications", () => {
-  beforeEach(() => {
-    mockedApi.get.mockReset();
+const CODE = "a".repeat(64);
+
+/** One unread `probono_approved` row, shaped as GET /api/notifications returns it. */
+function approvedNotification(body: Record<string, unknown>) {
+  return {
+    id: 12,
+    notif_type: "probono_approved",
+    title: "Pro bono approved",
+    body: JSON.stringify(body),
+    reference_id: 5,
+    created_at: "2026-09-08T06:00:00Z",
+    read_at: null,
+  };
+}
+
+function mockNotifications(rows: unknown[]) {
+  mockedApi.get.mockImplementation((url: string) => {
+    if (url === "/api/notifications") return Promise.resolve({ data: rows });
+    if (url === "/api/notifications/unread_count") return Promise.resolve({ data: { count: rows.length } });
+    return Promise.resolve({ data: { user: { npub: "npub1client" } } });
   });
+}
 
-  it("surfaces an approved request that has a code, carrying the code and the lawyer", async () => {
-    mockedApi.get.mockResolvedValue({ data: [APPROVED_WITH_CODE] });
+async function openBellAndTapTheRow() {
+  render(
+    <MemoryRouter>
+      <AppTopBar activeTab="home" />
+    </MemoryRouter>,
+  );
 
-    const { result } = renderHook(() => useClientNotifications());
+  fireEvent.click(await screen.findByLabelText("Notifications"));
+  fireEvent.click(await screen.findByText("Pro bono approved"));
+}
 
-    await waitForHook(() => expect(result.current.total).toBe(1));
-    const item = result.current.items[0];
-    expect(item.kind).toBe("pro_bono");
-    expect(item.href).toBe("/book/3");
-    // The code rides on the item so the booking page never has to ask for it.
-    expect(item.proBonoCode).toBe("a".repeat(64));
-  });
-
-  it("ignores an approval with no code reserved", async () => {
-    // Approved but codeless is not actionable — there is nothing to spend, so a notification
-    // would navigate to a booking the client cannot complete.
-    mockedApi.get.mockResolvedValue({
-      data: [{ ...APPROVED_WITH_CODE, pro_bono_code: null }],
-    });
-
-    const { result } = renderHook(() => useClientNotifications());
-
-    await waitForHook(() => expect(result.current.loading).toBe(false));
-    expect(result.current.total).toBe(0);
-  });
-
-  it("ignores a pending or rejected request", async () => {
-    mockedApi.get.mockResolvedValue({
-      data: [
-        { ...APPROVED_WITH_CODE, id: 1, status: "pending" },
-        { ...APPROVED_WITH_CODE, id: 2, status: "rejected" },
-      ],
-    });
-
-    const { result } = renderHook(() => useClientNotifications());
-
-    await waitForHook(() => expect(result.current.loading).toBe(false));
-    expect(result.current.total).toBe(0);
-  });
-
-  it("keeps the previous items when a poll fails rather than blanking the bell", async () => {
-    mockedApi.get.mockResolvedValueOnce({ data: [APPROVED_WITH_CODE] });
-    const { result } = renderHook(() => useClientNotifications());
-    await waitForHook(() => expect(result.current.total).toBe(1));
-
-    mockedApi.get.mockRejectedValueOnce(new Error("network"));
-    await result.current.refresh();
-
-    expect(result.current.total).toBe(1);
-  });
-});
-
-describe("client bell", () => {
+describe("client pro-bono approval notification", () => {
   beforeEach(() => {
     mockNavigate.mockReset();
-    mockedApi.get.mockImplementation((url: string) =>
-      url.includes("/screening/submissions")
-        ? Promise.resolve({ data: [APPROVED_WITH_CODE] })
-        : Promise.resolve({ data: { user: { npub: "npub1client" } } }),
-    );
+    copyTextToClipboard.mockClear();
+    mockedApi.get.mockReset();
+    mockedApi.post.mockResolvedValue({ data: {} });
     window.matchMedia = jest.fn().mockImplementation((query: string) => ({
       matches: false,
       media: query,
@@ -121,23 +97,41 @@ describe("client bell", () => {
   });
 
   it("navigates to booking with the code in state, not the URL", async () => {
+    mockNotifications([approvedNotification({ code: CODE, lawyer_npub: "npub1atty", lawyer_id: 3 })]);
+
+    await openBellAndTapTheRow();
+
+    // `location.state`, not a query param: a pro-bono code is single-use and must not end up
+    // in a URL that gets copied, shared or logged.
+    await waitFor(() =>
+      expect(mockNavigate).toHaveBeenCalledWith("/book/3", { state: { proBonoCode: CODE } }),
+    );
+    // Routing replaces the copy, rather than doing both — a clipboard write the client
+    // never asked for is noise once they are already on the page that spends the code.
+    expect(copyTextToClipboard).not.toHaveBeenCalled();
+  });
+
+  it("falls back to copying the code when the body names no lawyer to book with", async () => {
+    // Rows written before `lawyer_id` was included in the body, and any body that fails to
+    // parse — there is nothing to route to, so the code itself is what gets handed over.
+    mockNotifications([approvedNotification({ code: CODE, lawyer_npub: "npub1atty" })]);
+
+    await openBellAndTapTheRow();
+
+    await waitFor(() => expect(copyTextToClipboard).toHaveBeenCalledWith(CODE));
+    expect(mockNavigate).not.toHaveBeenCalledWith(expect.stringContaining("/book/"), expect.anything());
+  });
+
+  it("says what the tap will do, so the outcome is not a surprise", async () => {
+    mockNotifications([approvedNotification({ code: CODE, lawyer_npub: "npub1atty", lawyer_id: 3 })]);
+
     render(
       <MemoryRouter>
         <AppTopBar activeTab="home" />
       </MemoryRouter>,
     );
+    fireEvent.click(await screen.findByLabelText("Notifications"));
 
-    const bell = await screen.findByTestId("client-notification-bell");
-    fireEvent.click(bell);
-
-    fireEvent.click(await screen.findByText("Pro bono approved"));
-
-    // `location.state`, not a query param: a pro-bono code is single-use and must not end up
-    // in a URL that gets copied, shared or logged.
-    await waitFor(() =>
-      expect(mockNavigate).toHaveBeenCalledWith("/book/3", {
-        state: { proBonoCode: "a".repeat(64) },
-      }),
-    );
+    expect(await screen.findByText("Tap to book — code applied automatically")).toBeInTheDocument();
   });
 });

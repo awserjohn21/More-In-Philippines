@@ -14,6 +14,7 @@ import Routes from './components/Routes/Routes.tsx'
 import { AlertProvider } from './components/Utils/AlertContext.tsx'
 import ErrorBoundary from './components/ErrorHandling/ErrorBoundary.tsx'
 import EscalationWidget from './components/ErrorHandling/EscalationWidget.tsx'
+import MlsPresence from './components/Chat/MlsPresence.tsx'
 import { installGlobalErrorListeners } from './components/ErrorHandling/clientLogBuffer.ts'
 import { lightTheme } from './theme'
 
@@ -27,6 +28,7 @@ createRoot(document.getElementById('root')!).render(
         <ErrorBoundary>
           <Routes />
           <EscalationWidget />
+          <MlsPresence />
         </ErrorBoundary>
       </AlertProvider>
     </ThemeProvider>

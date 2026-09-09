@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Box, Typography, Button, Card, CircularProgress } from "@mui/material";
+import { Box, Typography, Button, Card, CircularProgress, Alert } from "@mui/material";
 import DownloadIcon from "@mui/icons-material/Download";
 import ContentCopyIcon from "@mui/icons-material/ContentCopy";
 import axios from "axios";
@@ -7,6 +7,7 @@ import api, { extractApiError } from "../../Utils/apiClient";
 import { showAlert } from "../../Utils/AlertContext";
 import { useTokenState } from "../../States/AuthStates";
 import { BADGE_LABELS, pendingBadgeMessage } from "../../Badge/badgeCopy";
+import { getActiveAuthContext } from "../../Utils/AuthContext";
 
 /** Shape returned by GET /api/account/badge. */
 interface AccountBadge {
@@ -22,6 +23,16 @@ type LoadState =
     | { status: "pending" } // 404 — expected "not issued yet", not an error
     | { status: "error"; message: string };
 
+/** Shape returned by GET /api/lawyers/badge_request — see services::badge_request
+ *  on the backend for the full design (no dedicated table, layered on account_badges
+ *  + audit_logs). Only fetched for lawyers, since that's the only role this
+ *  self-service flow applies to (staff badges are auto-issued at login/invite). */
+type BadgeRequestState =
+    | { status: "not_requested" }
+    | { status: "pending" }
+    | { status: "rejected"; feedback: string | null }
+    | { status: "active" };
+
 /**
  * Badge panel for the Profile page. Fetches the authenticated caller's OWN badge
  * (server-scoped to their npub) and renders it with a save-to-device action. A
@@ -31,6 +42,10 @@ type LoadState =
 export default function ProfileBadge() {
     const [state, setState] = useState<LoadState>({ status: "loading" });
     const npub = useTokenState((s) => s.npub);
+    const isLawyer = getActiveAuthContext() === "lawyer";
+    const [requestState, setRequestState] = useState<BadgeRequestState | null>(null);
+    const [requesting, setRequesting] = useState(false);
+    const [requestError, setRequestError] = useState<string | null>(null);
 
     useEffect(() => {
         let cancelled = false;
@@ -58,6 +73,40 @@ export default function ProfileBadge() {
         };
     }, []);
 
+    // Only relevant for lawyers — staff badges are auto-issued at login/invite,
+    // so the request flow doesn't apply to them (see badgeCopy.ts's pendingBadgeMessage).
+    useEffect(() => {
+        if (state.status !== "pending" || !isLawyer) return;
+        let cancelled = false;
+
+        api
+            .get<BadgeRequestState>("/api/lawyers/badge_request")
+            .then((resp) => {
+                if (!cancelled) setRequestState(resp.data);
+            })
+            .catch((err) => {
+                if (cancelled) return;
+                console.error("[ProfileBadge] failed to load badge request status:", err);
+            });
+
+        return () => {
+            cancelled = true;
+        };
+    }, [state.status, isLawyer]);
+
+    const submitBadgeRequest = async () => {
+        setRequesting(true);
+        setRequestError(null);
+        try {
+            await api.post("/api/lawyers/badge_request");
+            setRequestState({ status: "pending" });
+        } catch (err) {
+            setRequestError(extractApiError(err));
+        } finally {
+            setRequesting(false);
+        }
+    };
+
     const handleSave = (badge: AccountBadge) => {
         const link = document.createElement("a");
         link.href = badge.badge_image;
@@ -82,9 +131,40 @@ export default function ProfileBadge() {
                 <Typography variant="h6" sx={{ fontWeight: 700, mb: 1 }}>
                     Badge pending
                 </Typography>
-                <Typography variant="body2" color="text.secondary">
+                <Typography variant="body2" color="text.secondary" sx={{ mb: isLawyer ? 2 : 0 }}>
                     {pendingBadgeMessage()}
                 </Typography>
+
+                {isLawyer && requestError && (
+                    <Alert severity="error" sx={{ mb: 2 }} onClose={() => setRequestError(null)}>
+                        {requestError}
+                    </Alert>
+                )}
+
+                {isLawyer && requestState?.status === "not_requested" && (
+                    <Button variant="contained" onClick={submitBadgeRequest} disabled={requesting}>
+                        {requesting ? "Requesting…" : "Request Badge"}
+                    </Button>
+                )}
+
+                {isLawyer && requestState?.status === "pending" && (
+                    <Typography variant="body2" color="text.secondary">
+                        Your badge request is awaiting review.
+                    </Typography>
+                )}
+
+                {isLawyer && requestState?.status === "rejected" && (
+                    <Box>
+                        {requestState.feedback && (
+                            <Alert severity="warning" sx={{ mb: 2 }}>
+                                {requestState.feedback}
+                            </Alert>
+                        )}
+                        <Button variant="contained" onClick={submitBadgeRequest} disabled={requesting}>
+                            {requesting ? "Requesting…" : "Request Again"}
+                        </Button>
+                    </Box>
+                )}
             </Box>
         );
     }

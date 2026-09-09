@@ -16,6 +16,7 @@
     "verify:mls-relay": "node --experimental-strip-types mls-wasm/verify-relay.ts",
     "verify:mls-stale-welcome": "node --experimental-strip-types mls-wasm/verify-stale-welcome.ts",
     "verify:mls-reload": "node --experimental-strip-types mls-wasm/verify-reload.ts",
+    "verify:mls-media": "node --experimental-strip-types mls-wasm/verify-media.ts",
     "build": "npm run build:mls && tsc -b && vite build",
     "lint": "eslint .",
     "preview": "vite preview",
@@ -95,5 +96,10 @@
     "typescript": "~5.7.2",
     "typescript-eslint": "^8.22.0",
     "vite": "^8.0.16"
+  },
+  "allowScripts": {
+    "core-js@3.49.0": true,
+    "core-js-pure@3.49.0": true,
+    "leveldown@5.6.0": true
   }
 }

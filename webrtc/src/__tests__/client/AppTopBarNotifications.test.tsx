@@ -1,0 +1,286 @@
+import { render, screen, waitFor, act } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
+import { ThemeProvider } from '@mui/material';
+import userEvent from '@testing-library/user-event';
+
+import AppTopBar from '../../components/Client/AppTopBar';
+import api from '../../components/Utils/apiClient';
+import { lightTheme } from '../../theme';
+
+const mockNavigate = jest.fn();
+
+jest.mock('react-router-dom', () => {
+  const actual = jest.requireActual('react-router-dom');
+  return {
+    ...actual,
+    useNavigate: () => mockNavigate,
+  };
+});
+
+jest.mock('../../components/Utils/apiClient', () => ({
+  __esModule: true,
+  default: { get: jest.fn(), post: jest.fn() },
+}));
+
+const mockedApi = api as unknown as { get: jest.Mock; post: jest.Mock };
+let mockWriteText: jest.Mock;
+
+const renderTopBar = () =>
+  render(
+    <ThemeProvider theme={lightTheme}>
+      <MemoryRouter>
+        <AppTopBar activeTab="home" />
+      </MemoryRouter>
+    </ThemeProvider>
+  );
+
+const NOTIFICATIONS = [
+  {
+    id: 1,
+    notif_type: 'probono_approved',
+    title: 'Pro bono request approved',
+    body: JSON.stringify({ code: 'ABC123-XYZ', lawyer_npub: 'npub1notarealnpub' }),
+    reference_id: 10,
+    created_at: '2026-08-01T00:00:00Z',
+    read_at: null,
+  },
+  {
+    // Legacy prose body, predating the structured-JSON convention. Deliberately not
+    // backfilled, so this row also locks in the raw-text fallback.
+    id: 2,
+    notif_type: 'payment_verified',
+    title: 'Payment verified',
+    body: 'Your payment has been verified and your consultation is booked.',
+    reference_id: 20,
+    created_at: '2026-08-02T00:00:00Z',
+    read_at: '2026-08-02T01:00:00Z',
+  },
+  {
+    id: 3,
+    notif_type: 'manual_rejected',
+    title: 'Payment could not be verified',
+    body: JSON.stringify({
+      lawyer_npub: 'npub1notarealnpub',
+      reason: 'Screenshot shows a different amount.',
+    }),
+    reference_id: 30,
+    created_at: '2026-08-03T00:00:00Z',
+    read_at: null,
+  },
+  {
+    id: 4,
+    notif_type: 'probono_rejected',
+    title: 'Pro bono request declined',
+    body: JSON.stringify({ lawyer_npub: 'npub1notarealnpub', reason: null }),
+    reference_id: 40,
+    created_at: '2026-08-04T00:00:00Z',
+    read_at: null,
+  },
+  {
+    id: 5,
+    notif_type: 'onchain_success',
+    title: 'Onchain payment success',
+    body: JSON.stringify({
+      lawyer_npub: 'npub1notarealnpub',
+      amount_sats: 50000,
+      txid: 'abc123',
+    }),
+    reference_id: 50,
+    created_at: '2026-08-05T00:00:00Z',
+    read_at: null,
+  },
+];
+
+// Two unread across two conversations -> total unread_count of 2.
+const CONVERSATIONS = {
+  conversations: [
+    { conversationId: 1, unread_count: 1 },
+    { conversationId: 2, unread_count: 1 },
+  ],
+};
+
+const defaultGetImpl = (url: string) => {
+  if (url === '/db_api/user') {
+    return Promise.resolve({ data: { user: { npub: 'npub1client', display_name: 'Alice' } } });
+  }
+  if (url === '/api/notifications/unread_count') {
+    return Promise.resolve({ data: { count: 1 } });
+  }
+  if (url === '/api/notifications') {
+    return Promise.resolve({ data: NOTIFICATIONS });
+  }
+  if (url === '/api/chat/conversations') {
+    return Promise.resolve({ data: CONVERSATIONS });
+  }
+  return Promise.reject(new Error(`unexpected url: ${url}`));
+};
+
+describe('AppTopBar notifications bell', () => {
+  beforeEach(() => {
+    jest.useFakeTimers({ legacyFakeTimers: false });
+    mockNavigate.mockReset();
+    mockedApi.get.mockReset();
+    mockedApi.post.mockReset();
+    mockedApi.get.mockImplementation(defaultGetImpl);
+    mockedApi.post.mockResolvedValue({ data: {} });
+
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  it('shows the unread count badge once the initial poll resolves', async () => {
+    renderTopBar();
+
+    await waitFor(() => {
+      expect(mockedApi.get).toHaveBeenCalledWith('/api/notifications/unread_count');
+    });
+    expect(await screen.findByText('1')).toBeInTheDocument();
+  });
+
+  it('hides the badge when there are no unread notifications', async () => {
+    mockedApi.get.mockImplementation((url: string) => {
+      if (url === '/api/notifications/unread_count') {
+        return Promise.resolve({ data: { count: 0 } });
+      }
+      return defaultGetImpl(url);
+    });
+
+    renderTopBar();
+
+    await waitFor(() => {
+      expect(mockedApi.get).toHaveBeenCalledWith('/api/notifications/unread_count');
+    });
+    expect(screen.queryByText('0')).not.toBeInTheDocument();
+  });
+
+  it('fetches and lists notifications when the bell is opened', async () => {
+    const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
+    renderTopBar();
+
+    await waitFor(() => expect(mockedApi.get).toHaveBeenCalledWith('/api/notifications/unread_count'));
+
+    await user.click(screen.getByLabelText('Notifications'));
+
+    expect(await screen.findByText('Pro bono request approved')).toBeInTheDocument();
+    expect(screen.getByText('Payment verified')).toBeInTheDocument();
+  });
+
+  it('marks a notification read and decrements the badge on click', async () => {
+    const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
+    renderTopBar();
+
+    await waitFor(() => expect(mockedApi.get).toHaveBeenCalledWith('/api/notifications/unread_count'));
+    expect(await screen.findByText('1')).toBeInTheDocument();
+
+    await user.click(screen.getByLabelText('Notifications'));
+    const item = await screen.findByText('Pro bono request approved');
+    await user.click(item);
+
+    await waitFor(() => {
+      expect(mockedApi.post).toHaveBeenCalledWith('/api/notifications/1/read');
+    });
+    expect(screen.queryByText('1')).not.toBeInTheDocument();
+  });
+
+  it('navigates to consultations when a payment_verified notification is clicked', async () => {
+    const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
+    renderTopBar();
+
+    await waitFor(() => expect(mockedApi.get).toHaveBeenCalledWith('/api/notifications/unread_count'));
+
+    await user.click(screen.getByLabelText('Notifications'));
+    const item = await screen.findByText('Payment verified');
+    await user.click(item);
+
+    await waitFor(() => {
+      expect(mockNavigate).toHaveBeenCalledWith('/consultations');
+    });
+  });
+
+  it('renders the pro bono code chip with no unresolved lawyer name yet', async () => {
+    const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
+    renderTopBar();
+
+    await waitFor(() => expect(mockedApi.get).toHaveBeenCalledWith('/api/notifications/unread_count'));
+    await user.click(screen.getByLabelText('Notifications'));
+
+    expect(await screen.findByText('ABC123-XYZ')).toBeInTheDocument();
+    // No unresolved lawyer name yet (fake npub fails Nostr decode) -> generic fallback label.
+    expect(screen.getByText('Your pro bono code:')).toBeInTheDocument();
+    expect(screen.getByText('Tap to copy')).toBeInTheDocument();
+  });
+
+  it('copies the code when the whole notification row is tapped (works without a precise tap on a small button)', async () => {
+    const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
+
+    if (!navigator.clipboard) {
+      Object.defineProperty(navigator, 'clipboard', { value: {}, configurable: true });
+    }
+    mockWriteText = jest.fn().mockResolvedValue(undefined);
+    (navigator.clipboard as unknown as { writeText: typeof mockWriteText }).writeText = mockWriteText;
+
+    renderTopBar();
+
+    await waitFor(() => expect(mockedApi.get).toHaveBeenCalledWith('/api/notifications/unread_count'));
+    await user.click(screen.getByLabelText('Notifications'));
+
+    const row = await screen.findByText('Pro bono request approved');
+    await user.click(row);
+
+    expect(mockWriteText).toHaveBeenCalledWith('ABC123-XYZ');
+    expect(await screen.findByText('Copied!')).toBeInTheDocument();
+  });
+
+  it('falls back to the legacy copy path and still confirms when the Clipboard API is unavailable (e.g. mobile/insecure context)', async () => {
+    const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
+
+    Object.defineProperty(navigator, 'clipboard', { value: undefined, configurable: true });
+    // jsdom doesn't implement execCommand at all (not even a stub), so it can't be spied on —
+    // define it directly, matching the legacy fallback path a real old/insecure-context browser exercises.
+    const execCommandMock = jest.fn().mockReturnValue(true);
+    (document as unknown as { execCommand: typeof execCommandMock }).execCommand = execCommandMock;
+
+    renderTopBar();
+
+    await waitFor(() => expect(mockedApi.get).toHaveBeenCalledWith('/api/notifications/unread_count'));
+    await user.click(screen.getByLabelText('Notifications'));
+
+    const row = await screen.findByText('Pro bono request approved');
+    await user.click(row);
+
+    expect(execCommandMock).toHaveBeenCalledWith('copy');
+    expect(await screen.findByText('Copied!')).toBeInTheDocument();
+  });
+
+  it('shows the Messages tab badge from live conversation unread counts', async () => {
+    renderTopBar();
+
+    await waitFor(() => {
+      expect(mockedApi.get).toHaveBeenCalledWith('/api/chat/conversations');
+    });
+    expect(await screen.findAllByText('2')).not.toHaveLength(0);
+  });
+
+  it('polls unread_count and unread messages on an interval and stops after unmount', async () => {
+    const { unmount } = renderTopBar();
+
+    await waitFor(() => expect(mockedApi.get).toHaveBeenCalledTimes(3));
+
+    await act(async () => {
+      jest.advanceTimersByTime(30000);
+    });
+    await waitFor(() => {
+      expect(mockedApi.get.mock.calls.filter((c) => c[0] === '/api/notifications/unread_count').length).toBe(2);
+      expect(mockedApi.get.mock.calls.filter((c) => c[0] === '/api/chat/conversations').length).toBe(2);
+    });
+
+    unmount();
+    const callsBeforeMore = mockedApi.get.mock.calls.length;
+    await act(async () => {
+      jest.advanceTimersByTime(60000);
+    });
+    expect(mockedApi.get.mock.calls.length).toBe(callsBeforeMore);
+  });
+});
