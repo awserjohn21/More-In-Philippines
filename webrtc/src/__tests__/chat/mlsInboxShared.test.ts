@@ -29,6 +29,11 @@ const makeSession = (groups: MlsGroupInfo[]): MlsSession => ({
 	getGroups: jest.fn(async () => groups),
 	getMessages: jest.fn(async () => []),
 	exportSnapshot: jest.fn(async () => ""),
+	// Attachment methods exist for interface completeness — the shared inbox routes messages
+	// and never encrypts or decrypts a blob itself.
+	encryptAttachment: jest.fn(),
+	imetaTag: jest.fn(async () => "[]"),
+	decryptAttachment: jest.fn(async () => new Uint8Array()),
 });
 
 let capturedHandlers: Required<InboxHandlers>;
@@ -76,7 +81,7 @@ test("routes an incoming message only to the listener for its own group — no c
 	shared.registerGroupListener("mls-b", { onMessage: onMessageB });
 	await shared.refresh(); // builds the nostrGroupId -> mlsGroupId map
 
-	const msg = { id: "e1", sender: "peer", content: "hi", createdAt: 1 };
+	const msg = { id: "e1", sender: "peer", content: "hi", tags: [], createdAt: 1 };
 	capturedHandlers.onMessage(msg, "nostr-a");
 
 	expect(onMessageA).toHaveBeenCalledWith(msg);
@@ -88,7 +93,7 @@ test("drops a message for a group with no registered listener instead of throwin
 	const shared = getSharedInbox(session, "own", new Uint8Array(), ["wss://r"]);
 	await shared.refresh();
 	expect(() =>
-		capturedHandlers.onMessage({ id: "e1", sender: "p", content: "x", createdAt: 1 }, "nostr-a"),
+		capturedHandlers.onMessage({ id: "e1", sender: "p", content: "x", tags: [], createdAt: 1 }, "nostr-a"),
 	).not.toThrow();
 });
 

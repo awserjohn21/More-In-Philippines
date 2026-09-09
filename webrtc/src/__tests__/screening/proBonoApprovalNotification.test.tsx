@@ -37,7 +37,7 @@ jest.mock("../../components/Client/useLawyerDisplayName", () => ({
   useLawyerDisplayName: () => null,
 }));
 
-const copyTextToClipboard = jest.fn(() => Promise.resolve(true));
+const copyTextToClipboard = jest.fn<Promise<boolean>, [string]>(() => Promise.resolve(true));
 jest.mock("../../components/Utils/clipboard", () => ({
   __esModule: true,
   copyTextToClipboard: (text: string) => copyTextToClipboard(text),
