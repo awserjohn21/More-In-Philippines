@@ -643,6 +643,12 @@ const VideoChat: React.FC<VideoChatProps> = ({
   const teardownRef = useRef(false);
   const retryMediaLinkRef = useRef<(() => void) | null>(null);
 
+  // Last video encoding profile label actually applied to each sender, so a roster change that
+  // doesn't cross a tier boundary (see videoEncodingProfile.ts) is a true no-op instead of
+  // re-stamping every existing connection's live encoder for no reason. WeakMap needs no manual
+  // cleanup -- entries fall away with the sender once its connection closes.
+  const appliedProfileRef = useRef<WeakMap<RTCRtpSender, string>>(new WeakMap());
+
   // Keep spotlight ref in sync for use inside ws closure.
   useEffect(() => { spotlightPeerIdRef.current = spotlightPeerId; }, [spotlightPeerId]);
   useEffect(() => { isCameraOffRef.current = isCameraOff; }, [isCameraOff]);
@@ -819,7 +825,13 @@ const VideoChat: React.FC<VideoChatProps> = ({
         // on whatever the browser defaulted to.
         sender
           .replaceTrack(track)
-          .then(() => applyVideoQualityCapToPc(pc))
+          // Drop the cached label first: replaceTrack keeps the SAME sender object, so the
+          // skip-if-unchanged check in applyVideoQualityCapToPc would otherwise treat this as a
+          // no-op and never re-assert the cap on the swapped-in track.
+          .then(() => {
+            appliedProfileRef.current.delete(sender);
+            return applyVideoQualityCapToPc(pc);
+          })
           .catch(console.warn);
       });
     });
@@ -1381,6 +1393,16 @@ const buildDspChain = async (
     // Serialized, not Promise.all: each getParameters() hands back a single-use transaction id,
     // and concurrent writes to the same sender make all but one of them stale.
     for (const sender of pc.getSenders().filter((s) => s.track?.kind === "video")) {
+      // Skip a sender that's already running this exact profile. Without this, the roster-change
+      // effect below re-stamps EVERY existing connection's live encoder on every join or leave in
+      // the room, even when the computed profile hasn't changed at all -- a real, unnecessary risk
+      // on a live connection (setParameters resolving cleanly doesn't guarantee the browser's
+      // encoder recovers cleanly from the reconfiguration; a receiver can go silently black with
+      // no error on either side). Only a genuine tier crossing should ever touch an existing sender.
+      const previousLabel = appliedProfileRef.current.get(sender);
+      if (previousLabel === profile.label) continue;
+      console.info(`[video-profile] re-stamping sender for a live connection: ${previousLabel ?? "(none)"} → ${profile.label}`);
+
       // Casts needed: a stray legacy `@types/webrtc` package in node_modules redeclares
       // RTCRtpSender.getParameters() with an older signature that lacks `encodings`, and its
       // stricter RTCRtpEncodingParameters (requiring `rid`, optional in the real spec) merges
@@ -1392,6 +1414,7 @@ const buildDspChain = async (
       params.degradationPreference = profile.degradationPreference;
       try {
         await sender.setParameters(params);
+        appliedProfileRef.current.set(sender, profile.label);
       } catch (e) {
         console.warn("⚠️ could not apply video quality cap", e);
       }
