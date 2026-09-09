@@ -39,6 +39,9 @@ import { clearMlsStateCache } from '../Utils/mlsStateCache';
 import { resetSharedMlsEngine } from '../Utils/mlsEngineShared';
 import { useThemeState } from '../States/ThemeState';
 import { useUnreadMessages } from '../../hooks/useUnreadMessages';
+// Shares the lawyer bell's module so the item shape and the "only if still actionable" rule
+// are defined once; it lives under Admin/ only because that file predates the client bell.
+import { useClientNotifications } from '../Admin/useLawyerNotifications';
 import ChatBubbleOutlineIcon from '@mui/icons-material/ChatBubbleOutlined';
 
 export type ClientTab = 'home' | 'consultations' | 'messages';
@@ -78,6 +81,7 @@ export default function AppTopBar({ activeTab }: { activeTab: ClientTab }) {
   const [avatarAnchor, setAvatarAnchor] = useState<HTMLElement | null>(null);
   const [displayName, setDisplayName] = useState('');
   const { unread: unreadMessages, clearUnread } = useUnreadMessages('client_unread_messages');
+  const notifications = useClientNotifications();
   const mode = useThemeState((s) => s.mode);
   const toggleMode = useThemeState((s) => s.toggleMode);
 
@@ -230,10 +234,11 @@ export default function AppTopBar({ activeTab }: { activeTab: ClientTab }) {
           )}
 
           <IconButton
+            data-testid="client-notification-bell"
             sx={{ color: 'brand.onDark', border: '1px solid rgba(255,255,255,0.2)', borderRadius: '10px' }}
             onClick={(e) => setNotifAnchor(e.currentTarget)}
           >
-            <Badge badgeContent={0} color="primary" invisible>
+            <Badge badgeContent={notifications.total} color="primary" invisible={notifications.total === 0}>
               <NotificationsOutlinedIcon sx={{ fontSize: 20 }} />
             </Badge>
           </IconButton>
@@ -279,9 +284,45 @@ export default function AppTopBar({ activeTab }: { activeTab: ClientTab }) {
           <Box sx={{ px: 2, py: 1.75, borderBottom: '1px solid', borderColor: 'divider' }}>
             <Typography variant="h6" sx={{ fontWeight: 500 }}>Activity</Typography>
           </Box>
-          <Box sx={{ p: 4, textAlign: 'center' }}>
-            <Typography variant="caption" color="text.secondary">No activity yet.</Typography>
-          </Box>
+          {notifications.total === 0 ? (
+            <Box sx={{ p: 4, textAlign: 'center' }}>
+              <Typography variant="caption" color="text.secondary">
+                {notifications.loading ? 'Checking…' : 'No activity yet.'}
+              </Typography>
+            </Box>
+          ) : (
+            notifications.items.map((n) => (
+              <Box
+                key={n.id}
+                // The code rides in `location.state`, this app's idiom for an in-app click
+                // (see Home.tsx's `openChat`). Not the query string: a pro-bono code is
+                // single-use and does not belong in a URL that gets copied or logged.
+                onClick={() => {
+                  setNotifAnchor(null);
+                  navigate(n.href, { state: { proBonoCode: n.proBonoCode } });
+                }}
+                sx={{
+                  display: 'flex', gap: 1.25, px: 2, py: 1.5, cursor: 'pointer',
+                  minHeight: { xs: 56, md: 0 },
+                  borderBottom: '1px solid', borderColor: 'divider',
+                  '&:hover': { bgcolor: 'action.hover' },
+                }}
+              >
+                <Box sx={{ width: 8, height: 8, borderRadius: '50%', mt: 0.9, flexShrink: 0, bgcolor: 'success.main' }} />
+                <Box sx={{ minWidth: 0 }}>
+                  <Typography variant="body2" sx={{ fontWeight: 600 }}>{n.title}</Typography>
+                  <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>
+                    {n.detail}
+                  </Typography>
+                  {n.at && (
+                    <Typography variant="caption" color="text.disabled">
+                      {n.at.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}
+                    </Typography>
+                  )}
+                </Box>
+              </Box>
+            ))
+          )}
         </Box>
       </Popover>
 

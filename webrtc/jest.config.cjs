@@ -28,6 +28,11 @@ module.exports = {
   ],
   moduleNameMapper: {
     '\\.(css|less|scss|sass)$': '<rootDir>/src/test/styleMock.ts',
+    // Same problem as the styles above: Vite resolves an image import to a URL string, while
+    // Jest reads the file's bytes and tries to parse them as JS — which fails the whole suite
+    // at load, not just one assertion. PaymentModal's btcpay logo is the only image import in
+    // src/, and it made that component impossible to mount in a test until this was added.
+    '\\.(png|jpe?g|gif|svg|webp|avif)$': '<rootDir>/src/test/styleMock.ts',
     // Vite `?url` asset imports and the generated wasm-pack glue can't load in
     // jsdom; stub them so import graphs that touch them (e.g. useChat ->
     // mlsChatSocket -> mlsEngine, NoiseSuppression) stay loadable.

@@ -102,6 +102,18 @@ export default function BookingPage() {
   const exitPath = isLawyerCaller ? '/admin/counsel' : '/home';
   const doneCta = isLawyerCaller ? 'Back to Counsel' : 'View My Consultations';
   const donePath = isLawyerCaller ? '/admin/counsel' : '/consultations';
+  /**
+   * Set when the client arrived from their "pro bono approved" notification, which carries the
+   * code the lawyer's approval reserved for them. Its presence turns the payment step into an
+   * automatic redemption: they pick a time, and the code is applied without them ever seeing
+   * the method choice or the code input.
+   *
+   * Lawyer callers are excluded for the same reason the Pro Bono Code option is above — a
+   * lawyer booking a colleague has no pro-bono entitlement of their own to spend.
+   */
+  const autoProBonoCode = isLawyerCaller
+    ? null
+    : (location.state as { proBonoCode?: string } | null)?.proBonoCode ?? null;
 
   const [step, setStep] = useState<Step>('schedule');
   const [unavailableSlots, setUnavailableSlots] = useState<UnavailableSlot[]>([]);
@@ -323,6 +335,12 @@ export default function BookingPage() {
 
         {step === 'schedule' && (
           <Box>
+            {autoProBonoCode && (
+              <Alert severity="success" sx={{ mb: 2 }}>
+                Pro bono approved — pick a date and time, and your code is applied for you.
+                There is nothing to pay and no code to enter.
+              </Alert>
+            )}
             {slotsLoading && (
               <Box sx={{ display: 'flex', justifyContent: 'center', py: 4 }}>
                 <CircularProgress size={28} />
@@ -429,6 +447,9 @@ export default function BookingPage() {
               <Typography variant="body2" color="text.secondary" sx={{ flex: 1, minWidth: 0 }}>
                 {selectedDate && selectedSlot ? bookingSummary : 'Choose a date and time'}
               </Typography>
+              {/* Says what the button will do before it is pressed. Redeeming spends the
+                  client's one pro-bono consultation for the month and cannot be undone, so
+                  arriving from the notification must not feel like a surprise charge. */}
               <Button
                 variant="contained"
                 disabled={!selectedDate || !selectedSlot}
@@ -436,7 +457,7 @@ export default function BookingPage() {
                 onClick={goToPayment}
                 sx={{ flexShrink: 0 }}
               >
-                Continue
+                {autoProBonoCode ? 'Book with pro bono code' : 'Continue'}
               </Button>
             </Box>
           </Box>
@@ -492,6 +513,7 @@ export default function BookingPage() {
             slotStartTime={selectedSlot?.startTime ?? null}
             slotEndTime={selectedSlot?.endTime ?? null}
             resume={resumePayment}
+            autoProBonoCode={autoProBonoCode}
             onPaymentSuccess={async () => {
               setStep('success');
               // The slot list is now stale — the slot we just took reads as free.

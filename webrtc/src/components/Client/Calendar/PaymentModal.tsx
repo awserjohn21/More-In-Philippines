@@ -40,6 +40,18 @@ interface PaymentModalProps {
 	 *  the legacy calendar keeps the dialog. Same flow either way — only the shell
 	 *  differs, so there is still one payment implementation. */
 	embedded?: boolean;
+	/**
+	 * A pro-bono code to redeem without asking. Set when the client arrived from their
+	 * "pro bono approved" notification, which already carries the code the approval reserved
+	 * for them — so the payment-method choice and the code input are both skipped and the
+	 * booking completes on its own.
+	 *
+	 * Deliberately runs the same `validateMonthlyProBonoCode` path a typed code takes, rather
+	 * than a second copy of the paywall sequence. A rejection falls back to `probono-entry`
+	 * with the code filled in and the server's reason shown, which is also what covers a stale
+	 * notification.
+	 */
+	autoProBonoCode?: string | null;
 }
 
 interface GenerateResponse {
@@ -79,6 +91,8 @@ export type PaymentStep =
 	//'onchain-address'
 	| 'return'
     | 'slot-unavailable'
+	/** Redeeming a code the client never had to type — see `autoProBonoCode`. */
+	| 'probono-auto'
 	| 'success'
 	| 'error';
 
@@ -118,8 +132,11 @@ export default function PaymentModal({
     resume,
 	onPaymentSuccess,
 	embedded = false,
+	autoProBonoCode = null,
 }: PaymentModalProps) {
-	const [step, setStep] = useState<PaymentStep>('payment-choice');
+	// Start on the applying screen when a code was handed to us, so the payment-method choice
+	// never flashes up before being replaced.
+	const [step, setStep] = useState<PaymentStep>(autoProBonoCode ? 'probono-auto' : 'payment-choice');
 	//const [invoiceData, setInvoiceData] = useState<InvoiceResponse | null>(null);
 	// When a persisted invoice is rehydrated after a reload, its own display fields
 	// (recorded at generation time) take precedence over the live props, since the
@@ -245,9 +262,14 @@ export default function PaymentModal({
 	});
 
 
-    const validateMonthlyProBonoCode = async () => {
+    /**
+     * `overrideCode` lets the auto-redeem path (see `autoProBonoCode`) run without waiting a
+     * render for `proBonoCode` state to land. Same function either way, so a typed code and a
+     * handed-over one take exactly one path through the paywall.
+     */
+    const validateMonthlyProBonoCode = async (overrideCode?: string) => {
         if (verifying) return;
-        const trimmedCode = proBonoCode.trim();
+        const trimmedCode = (overrideCode ?? proBonoCode).trim();
 
         if (trimmedCode.length !== 64 || !trimmedCode.match(/^[0-9a-fA-F]+$/)) {
         setErrorMessage("Invalid code format (must be 64 hex characters)");
@@ -324,6 +346,39 @@ export default function PaymentModal({
         setStep('error');
         }
     };
+
+    /**
+     * Redeem a code the client never typed. Fires once, on mount, when `autoProBonoCode` is
+     * set — the ref guard matters because redeeming burns the client's single monthly
+     * entitlement, so a re-fired effect would spend a second code.
+     *
+     * On failure it drops to `probono-entry` with the code filled in: `validate` reports every
+     * rejection as a 200 with `valid: false`, and the reason has to be visible rather than
+     * leaving the client on a spinner. That fallback is also what covers a stale notification.
+     */
+    const autoRedeemRan = useRef(false);
+    useEffect(() => {
+        if (!isOpen || !autoProBonoCode || autoRedeemRan.current) return;
+        // Nothing to book against — the caller should not have got here, but redeeming without
+        // a slot would burn the code for nothing.
+        if (!slotStartTime || !slotEndTime) return;
+        // `userId` arrives from its own async fetch above. Waiting for it is load-bearing, not
+        // defensive: firing first means `validate` bails at its logged-in guard while the ref
+        // below has already been set, so the redemption would silently never happen again.
+        if (!userId) return;
+
+        autoRedeemRan.current = true;
+        setProBonoCode(autoProBonoCode);
+        setIsProBono(true);
+
+        void (async () => {
+            await validateMonthlyProBonoCode(autoProBonoCode);
+            // `validate` signals failure only through `errorMessage`, so "did it move us off
+            // this screen" is what distinguishes success from rejection here.
+            setStep((s) => (s === 'probono-auto' ? 'probono-entry' : s));
+        })();
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [isOpen, autoProBonoCode, slotStartTime, slotEndTime, userId]);
 
     // REMOVED: validateProBonoCode
     // REMOVED: verifyPayment function — no preimage needed, BTCPay confirms server-side
@@ -579,6 +634,7 @@ export default function PaymentModal({
         step === "payment-choice" ? "Step 2 of 2 · Choose booking method"
         : step === "btcpay-method" ? "Pay in Bitcoin · Choose method"
         : step === "terms" ? "Pay in Bitcoin · Review terms"
+        : step === "probono-auto" ? "Applying your pro bono code"
         : step === "probono-entry" ? "Redeem Pro Bono Code"
         : step === "lightning" ? "Pay in Bitcoin · Lightning"
         : step === "onchain-wait" ? "Pay in Bitcoin · On-chain"
@@ -735,6 +791,15 @@ export default function PaymentModal({
             )}
 
             {/* probono-entry */}
+            {step === "probono-auto" && (
+            <Box sx={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 2, py: 5 }}>
+                <CircularProgress size={28} />
+                <Typography variant="body2" color="text.secondary" sx={{ textAlign: "center" }}>
+                    Applying your approved pro bono code…
+                </Typography>
+            </Box>
+            )}
+
             {step === "probono-entry" && (
             <>
                 <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
@@ -757,7 +822,9 @@ export default function PaymentModal({
                 <Button
                     variant="contained" color="success"
                     disabled={verifying || proBonoCode.trim().length !== 64}
-                    onClick={validateMonthlyProBonoCode}
+                    // Wrapped, not passed directly: the function now takes an optional override
+                    // code, and React would hand it the click event as that argument.
+                    onClick={() => validateMonthlyProBonoCode()}
                     startIcon={verifying ? <CircularProgress size={18} color="inherit" /> : undefined}
                     sx={{ textTransform: "none", fontWeight: 600 }}
                 >
