@@ -52,6 +52,8 @@ import CircularProgress from "@mui/material/CircularProgress";
 import DeviceSettingsDialog from "./DeviceSettingsDialog";
 import AudioDspStatusIndicator from "./AudioDspStatusIndicator";
 import RecoveryFallback from "./RecoveryFallback";
+import CallTimer from "./CallTimer";
+import { computeVideoEncodingProfile } from "../Utils/videoEncodingProfile";
 import { useCallTypes } from "../States/GlobalTypes";
 import { useTokenState } from "../States/AuthStates";
 import { PEER_CONFIG, PRESENCE_WS_URL } from "../../config/api";
@@ -90,11 +92,11 @@ interface VideoChatProps {
   onScreenShareChange?: (isSharing: boolean) => void;
   role?: string | null;
   onLobbyStateChange?: (state: LobbyState) => void;
-  /** Elapsed call time, owned by SessionPage. Passed in rather than counted here:
+  /** Wall-clock ms the call started at, owned by SessionPage. Passed in rather than counted here:
    *  this component previously ran its own interval from mount, which drifted from
    *  the header's (that one starts on isInCall and resets), so the room showed two
    *  different times. One source, shown in both places. */
-  elapsedSeconds?: number;
+  callStartedAt?: number | null;
   /** Roster state lifted to SessionPage so the room panel's People tab can render
    *  it. Media/presence state stays owned here; this only mirrors it outward. */
   onRosterChange?: (roster: RoomRosterState) => void;
@@ -160,14 +162,6 @@ interface PresenceMessage {
 type LobbyState = "joining" | "waiting" | "admitted" | "denied" | "full" | "unreachable";
 
 type ConnectionQuality = "good" | "fair" | "poor" | "none";
-
-const formatElapsed = (s: number) => {
-  const h = Math.floor(s / 3600);
-  const m = Math.floor((s % 3600) / 60);
-  const sec = s % 60;
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return h > 0 ? `${pad(h)}:${pad(m)}:${pad(sec)}` : `${pad(m)}:${pad(sec)}`;
-};
 
 const NameBar = ({ children, small }: { children: React.ReactNode; small?: boolean }) => (
   <Box sx={{
@@ -431,7 +425,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
   onScreenShareChange,
   role,
   onLobbyStateChange,
-  elapsedSeconds,
+  callStartedAt,
   onRosterChange,
   presentSenderRef,
   onRemoteDocPresented,
@@ -619,6 +613,10 @@ const VideoChat: React.FC<VideoChatProps> = ({
   // "Admin" as the sender name instead of the lawyer's real display name.
   const displayNameRef = useRef<string | undefined>(displayName);
   const pendingPeerIdsRef = useRef<Set<string>>(new Set());
+  // Pending glare-recovery timers -- see callPeerIfReady's deterministic tie-break. Keyed by
+  // peerId so a real incoming call arriving first can cancel the fallback before it fires a
+  // second, redundant dial to someone we're already connected to.
+  const selfPromotionTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
   const joinRetryTimerRef = useRef<number | null>(null);
   const speakerAnalysersRef = useRef<Map<string, { analyser: AnalyserNode; ctx: AudioContext; data: Uint8Array<ArrayBuffer> }>>(new Map());
   const silenceCountersRef = useRef<Map<string, number>>(new Map());
@@ -813,7 +811,16 @@ const VideoChat: React.FC<VideoChatProps> = ({
       (conns as any[]).forEach((conn) => {
         const pc: RTCPeerConnection | undefined = conn.peerConnection;
         if (!pc) return;
-        pc.getSenders().find((s) => s.track?.kind === "video")?.replaceTrack(track).catch(console.warn);
+        const sender = pc.getSenders().find((s) => s.track?.kind === "video");
+        if (!sender) return;
+        // Re-assert the cap after the swap. applyVideoQualityCap otherwise only ever runs from
+        // the call.on("stream") handlers, i.e. once per connection at setup -- so every later
+        // track swap (screen share start/stop, camera device change) left the new track running
+        // on whatever the browser defaulted to.
+        sender
+          .replaceTrack(track)
+          .then(() => applyVideoQualityCapToPc(pc))
+          .catch(console.warn);
       });
     });
   };
@@ -1302,10 +1309,16 @@ const buildDspChain = async (
   // the peer (new-user), but the dedupe below skipped the re-dial. Reap the dead
   // ones and report whether any usable connection remains.
   const DEAD_ICE_STATES = ["failed", "closed", "disconnected"];
-  const hasLiveConnectionTo = (peerId: string): boolean => {
+  // `excluding` matters for the incoming-call glare guard: peerjs registers a just-arrived
+  // MediaConnection into peer.connections BEFORE emitting "call", with a brand-new
+  // RTCPeerConnection sitting in "new" state -- not yet answered, but also not "dead" by the
+  // check below. Without excluding that connection from its own liveness check, every incoming
+  // call would see itself as "already connected" and bail before ever answering.
+  const hasLiveConnectionTo = (peerId: string, excluding?: MediaConnection): boolean => {
     const existing = (peerRef.current?.connections?.[peerId] ?? []) as MediaConnection[];
     let live = false;
     for (const conn of existing) {
+      if (conn === excluding) continue;
       const pc = conn.peerConnection;
       // Judge only on the RTCPeerConnection's own state. `conn.open` is NOT a
       // liveness signal: an incoming call stays open === false until we answer
@@ -1328,15 +1341,96 @@ const buildDspChain = async (
     return live;
   };
 
-  const callPeerIfReady = (peerId: string, stream: MediaStream) => {
-    if (!peerRef.current || !peerReadyRef.current) { pendingPeerIdsRef.current.add(peerId); return; }
-    if (hasLiveConnectionTo(peerId)) return;
+  /**
+   * Live outbound senders sharing this device's uplink and CPU. Counted from real peer
+   * connections rather than the roster, which can list participants whose connection isn't up.
+   *
+   * Deliberately does NOT reuse hasLiveConnectionTo despite the near-identical predicate: that
+   * one reaps corpses as a side effect, stripping their listeners on the assumption that an
+   * immediate re-dial follows. Counting is not a re-dial, so borrowing it here would leave a
+   * reaped peer sitting in the roster with nothing left to clean it up.
+   */
+  const liveVideoPeerCount = () =>
+    Object.values(peerRef.current?.connections ?? {}).filter((conns) =>
+      (conns as MediaConnection[]).some((conn) => {
+        const pc = conn.peerConnection;
+        // Matches hasLiveConnectionTo: a connection with no RTCPeerConnection yet is still
+        // coming up, so it counts as live rather than dead.
+        return (
+          !pc ||
+          (!DEAD_ICE_STATES.includes(pc.connectionState) &&
+            !DEAD_ICE_STATES.includes(pc.iceConnectionState))
+        );
+      }),
+    ).length;
 
+  /**
+   * Proactively caps outgoing video quality instead of leaving it entirely to Chrome's internal
+   * bandwidth/CPU governor, which we watched throttle resolution unevenly and unpredictably once
+   * several simultaneous mesh connections were active. `degradationPreference:
+   * "maintain-framerate"` favors staying smooth over staying sharp -- the actual complaint was
+   * choppiness, not softness.
+   *
+   * This is the ONLY place that writes sender encoding parameters. setParameters replaces the
+   * whole encodings object rather than merging into it, so a second writer elsewhere would
+   * silently drop whatever this one set.
+   */
+  const applyVideoQualityCapToPc = async (pc: RTCPeerConnection | null | undefined) => {
+    if (!pc) return;
+    const profile = computeVideoEncodingProfile({ peerCount: liveVideoPeerCount() });
+    // Serialized, not Promise.all: each getParameters() hands back a single-use transaction id,
+    // and concurrent writes to the same sender make all but one of them stale.
+    for (const sender of pc.getSenders().filter((s) => s.track?.kind === "video")) {
+      // Casts needed: a stray legacy `@types/webrtc` package in node_modules redeclares
+      // RTCRtpSender.getParameters() with an older signature that lacks `encodings`, and its
+      // stricter RTCRtpEncodingParameters (requiring `rid`, optional in the real spec) merges
+      // with the correct lib.dom.d.ts one, so a plain `{}` no longer satisfies it either.
+      const params = sender.getParameters() as RTCRtpSendParameters;
+      params.encodings = params.encodings?.length ? params.encodings : ([{}] as RTCRtpEncodingParameters[]);
+      params.encodings[0].maxBitrate = profile.maxBitrateBps;
+      params.encodings[0].scaleResolutionDownBy = profile.scaleResolutionDownBy;
+      params.degradationPreference = profile.degradationPreference;
+      try {
+        await sender.setParameters(params);
+      } catch (e) {
+        console.warn("⚠️ could not apply video quality cap", e);
+      }
+    }
+  };
+
+  /** Called once a call's RTCPeerConnection is guaranteed to have senders attached (right when
+   *  its remote stream arrives). */
+  const applyVideoQualityCap = (call: MediaConnection) => {
+    void applyVideoQualityCapToPc(call.peerConnection);
+  };
+
+  // Peer count is an input to the profile, so every join and leave has to restamp the senders
+  // that were already up. Without this a 1:1 call that grows to four keeps every pre-existing
+  // connection encoding at the 1:1 profile, and only the newly-dialed ones get the reduced one.
+  useEffect(() => {
+    Object.values(peerRef.current?.connections ?? {}).forEach((conns) => {
+      (conns as MediaConnection[]).forEach((conn) => {
+        void applyVideoQualityCapToPc(conn.peerConnection);
+      });
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [remotePeerIds]);
+
+  // How long the non-initiating side of a pair waits for the deterministic initiator's call to
+  // actually arrive before dialing anyway. Short on purpose -- unlike mlsChatSocket.ts's own
+  // self-promotion delay (tuned for a slow multi-relay MLS handshake), a bare PeerJS LAN
+  // handshake completes in ~1s per our own diagnostic dumps, so this only needs to cover a
+  // genuinely late/failed initiator, not normal handshake latency.
+  const GLARE_SELF_PROMOTION_MS = 3000;
+
+  const dial = (peerId: string, stream: MediaStream) => {
+    if (!peerRef.current) return; // torn down/rebuilt while a self-promotion timer was pending
     const callStream = screenTrackRef.current
       ? new MediaStream([screenTrackRef.current, ...stream.getAudioTracks()])
       : stream;
     const call = peerRef.current.call(peerId, callStream);
     call.on("stream", (remoteStream: MediaStream) => {
+      applyVideoQualityCap(call);
       attachStream(peerId, remoteStream);
     });
     call.on("error", (err: Error) => console.error("🛑 outgoing call err", err));
@@ -1348,6 +1442,38 @@ const buildDspChain = async (
     });
     setPeers((prev) => ({ ...prev, [peerId]: call }));
     setRemotePeerIds((ids) => Array.from(new Set([...ids, peerId])));
+  };
+
+  /**
+   * Deterministic initiator, same pattern as mlsChatSocket.ts's establishGroup(): only the
+   * lexicographically smaller peer id dials, the other side waits to receive the call instead.
+   * Without this, both sides can independently decide to call each other in the same narrow
+   * window before either one's connection is visible to the other -- confirmed in production via
+   * chrome://webrtc-internals, where a single browser ended up with two separate, simultaneous,
+   * live connections to the SAME peer (one dialed out, one received) for every other participant
+   * in a 3-person call, roughly doubling real mesh encode/bandwidth load.
+   *
+   * The waiting side isn't left stuck if the initiator never calls, though (peer.on("call", ...)
+   * confirms nothing is lost by not dialing -- it answers unconditionally and registers into the
+   * same state either way): after GLARE_SELF_PROMOTION_MS with no live connection, it dials
+   * anyway. The timer is tracked per-peer so a genuine incoming call arriving first can cancel it
+   * before it fires a redundant second dial.
+   */
+  const callPeerIfReady = (peerId: string, stream: MediaStream) => {
+    if (!peerRef.current || !peerReadyRef.current) { pendingPeerIdsRef.current.add(peerId); return; }
+    if (hasLiveConnectionTo(peerId)) return;
+
+    const weInitiate = !openPeerIdRef.current || openPeerIdRef.current < peerId;
+    if (weInitiate) {
+      dial(peerId, stream);
+      return;
+    }
+    if (selfPromotionTimersRef.current.has(peerId)) return; // already waiting on this one
+    const timer = setTimeout(() => {
+      selfPromotionTimersRef.current.delete(peerId);
+      if (!hasLiveConnectionTo(peerId)) dial(peerId, stream);
+    }, GLARE_SELF_PROMOTION_MS);
+    selfPromotionTimersRef.current.set(peerId, timer);
   };
 
   const trySendJoin = () => {
@@ -1606,6 +1732,11 @@ const buildDspChain = async (
           return nextPeers;
         });
         pendingPeerIdsRef.current.delete(from);
+        const pendingSelfPromotion = selfPromotionTimersRef.current.get(from);
+        if (pendingSelfPromotion) {
+          clearTimeout(pendingSelfPromotion);
+          selfPromotionTimersRef.current.delete(from);
+        }
         streamRegistryRef.current.delete(from);
         setStreamedPeerIds((prev) => {
           if (!prev.has(from)) return prev;
@@ -1810,6 +1941,14 @@ const buildDspChain = async (
       peer.on("close", () => { peerReadyRef.current = false; });
 
       peer.on("call", (call) => {
+      // Defense in depth against glare (see callPeerIfReady's deterministic tie-break): if we
+      // already have a DIFFERENT live connection to this peer, this incoming call is the
+      // redundant half of a collision that should have been prevented upstream. Leaving it
+      // unanswered lets it time out on the caller's side instead of standing up a duplicate
+      // connection here. `call` itself is excluded from the check -- peerjs registers it into
+      // peer.connections before this handler runs, so without excluding it, every incoming call
+      // would see its own not-yet-answered self as "already connected" and never get answered.
+      if (hasLiveConnectionTo(call.peer, call)) return;
       const cleanupCall = () => {
         setRemotePeerIds((ids) => ids.filter((id) => id !== call.peer));
         setPeers((prev) => { const next = { ...prev }; delete next[call.peer]; return next; });
@@ -1833,7 +1972,10 @@ const buildDspChain = async (
               ? new MediaStream([screenTrackRef.current, ...localStream.getAudioTracks()])
               : localStream
           ));
-          call.on("stream", (remoteStream: MediaStream) => { attachStream(call.peer, remoteStream); });
+          call.on("stream", (remoteStream: MediaStream) => {
+            applyVideoQualityCap(call);
+            attachStream(call.peer, remoteStream);
+          });
           setPeers((prev) => ({ ...prev, [call.peer]: call }));
           setRemotePeerIds((ids) => Array.from(new Set([...ids, call.peer])));
         } else if (waitAttempts < 30) {
@@ -1842,7 +1984,10 @@ const buildDspChain = async (
         } else {
           // Camera unavailable — answer without local stream so we can still receive remote video.
           answered(() => call.answer(screenTrackRef.current ? new MediaStream([screenTrackRef.current]) : new MediaStream()));
-          call.on("stream", (remoteStream: MediaStream) => { attachStream(call.peer, remoteStream); });
+          call.on("stream", (remoteStream: MediaStream) => {
+            applyVideoQualityCap(call);
+            attachStream(call.peer, remoteStream);
+          });
           setPeers((prev) => ({ ...prev, [call.peer]: call }));
           setRemotePeerIds((ids) => Array.from(new Set([...ids, call.peer])));
         }
@@ -1899,9 +2044,19 @@ const buildDspChain = async (
       setIsCameraLoading(false);
       setCameraError("Camera/microphone access requires HTTPS or a local network connection.");
     } else {
+      // Resolution/frame-rate requested up front, capped at a size the mesh can sustain with
+      // several simultaneous outbound connections -- see applyVideoQualityCap's bitrate cap for
+      // the other half of this. Without a cap here, Chrome is left to silently and unevenly
+      // throttle resolution mid-call once the encoder falls behind (observed dropping from 480p
+      // to 240p in production), instead of starting from a size it can actually sustain.
       const videoConstraint = audioOnlyMode
         ? false
-        : cameraDeviceId ? { deviceId: { ideal: cameraDeviceId } } : true;
+        : {
+            ...(cameraDeviceId ? { deviceId: { ideal: cameraDeviceId } } : {}),
+            width: { ideal: 640 },
+            height: { ideal: 360 },
+            frameRate: { ideal: 24 },
+          };
       // Native suppression is requested OFF when RNNoise is wanted and the environment
       // looks capable — Chrome only honours this constraint at acquisition time, and
       // leaving it on meant both suppressors stacked (audibly worse voice). If RNNoise
@@ -1985,6 +2140,16 @@ const buildDspChain = async (
 
           commitDspChain(active, activeRaw);
           const stream = active.stream;
+
+          // Tells the encoder to sacrifice sharpness before framerate -- the same intent as the
+          // "maintain-framerate" degradationPreference set in applyVideoQualityCapToPc, but it
+          // applies from the moment the track exists, whereas that one only runs once a remote
+          // stream has arrived. Also covers browsers whose setParameters ignores
+          // degradationPreference. One assignment here reaches every acquisition path: the DSP
+          // chain only rebuilds audio, so this is the same track object getUserMedia returned,
+          // on the normal path, the RNNoise retry above, and every MediaRecovery fallback tier.
+          // Per spec an unrecognized value is a no-op, so this cannot throw.
+          stream.getVideoTracks().forEach((t) => { t.contentHint = "motion"; });
 
           const existing = localStreamRef.current;
           if (existing && existing !== stream) existing.getTracks().forEach((t) => t.stop());
@@ -2702,16 +2867,8 @@ const buildDspChain = async (
         <Box sx={{ display: "flex", alignItems: "center", flex: { sm: 1 }, minWidth: 0 }}>
           {/* Elapsed time. The value comes from SessionPage so this and the header
               band can never disagree. */}
-          {elapsedSeconds !== undefined && (
-            <Typography
-              variant="caption"
-              sx={{
-                color: "text.secondary", fontWeight: 600,
-                fontVariantNumeric: "tabular-nums", minWidth: "3ch",
-              }}
-            >
-              {formatElapsed(elapsedSeconds)}
-            </Typography>
+          {callStartedAt !== undefined && (
+            <CallTimer startedAt={callStartedAt} variant="plain" />
           )}
         </Box>
 

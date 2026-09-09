@@ -23,6 +23,7 @@ import DeviceSettingsDialog from "./Video/DeviceSettingsDialog";
 
 import QuillEditor from "./Quill/QuillEditor";
 import VideoConference, { type RoomRosterState } from "./Video/VideoConference";
+import CallTimer from "./Video/CallTimer";
 import AdminSidebar from "./Admin/Sidebar/Sidebar";
 import SessionDocuments, { type SessionDoc, PARCHMENT, PARCHMENT_INK } from "./Video/SessionDocuments";
 import ChatSidebar from "./Chat/Chat";
@@ -106,7 +107,9 @@ function SessionPage() {
   const { handleEndCall, handleLeaveCall } = useEndCall();
   const clearYjsContent = useQuillState((state) => state.clearYjsContent);
 
-  const [elapsedSeconds, setElapsedSeconds] = useState(0);
+  /** Wall-clock ms the call started at. A stable value rather than a ticking counter, so the
+   *  elapsed display re-renders only CallTimer instead of this whole tree every second. */
+  const [callStartedAt, setCallStartedAt] = useState<number | null>(null);
   /** Band 3 of the shell. Held in state (not a ref) so VideoConference re-renders
    *  once the node exists and its portal can target it. */
   const [controlsBand, setControlsBand] = useState<HTMLElement | null>(null);
@@ -117,21 +120,8 @@ function SessionPage() {
     (role === "admin" || (clientLobbyState !== "waiting" && clientLobbyState !== "denied" && clientLobbyState !== "full"));
 
   useEffect(() => {
-    if (!isInCall) {
-      setElapsedSeconds(0);
-      return;
-    }
-    const intervalId = setInterval(() => setElapsedSeconds((s) => s + 1), 1000);
-    return () => clearInterval(intervalId);
+    setCallStartedAt(isInCall ? Date.now() : null);
   }, [isInCall]);
-
-  const formatElapsed = (totalSeconds: number) => {
-    const h = Math.floor(totalSeconds / 3600);
-    const m = Math.floor((totalSeconds % 3600) / 60);
-    const s = totalSeconds % 60;
-    const pad = (n: number) => String(n).padStart(2, "0");
-    return h > 0 ? `${pad(h)}:${pad(m)}:${pad(s)}` : `${pad(m)}:${pad(s)}`;
-  };
 
   /** Joins a room once and marks refs used by leave flows. */
   const joinSessionOnce = async (roomId: string) => {
@@ -564,9 +554,7 @@ function SessionPage() {
               main-dev LAW
             </Typography>
             <Chip label={`Room ${room}`} size="small" />
-            {isInCall && (
-              <Chip label={formatElapsed(elapsedSeconds)} size="small" color="primary" variant="outlined" />
-            )}
+            {isInCall && <CallTimer startedAt={callStartedAt} variant="chip" />}
 
             <Box sx={{ ml: "auto", display: "flex", alignItems: "center", gap: 2 }}>
               <Box sx={{ display: { xs: "none", sm: "flex" }, alignItems: "center", gap: 0.75 }}>
@@ -637,7 +625,7 @@ function SessionPage() {
                   setVoiceEnhancement(ve);
                 }}
                 role={role}
-                elapsedSeconds={elapsedSeconds}
+                callStartedAt={callStartedAt}
                 onLobbyStateChange={role !== "admin" ? (state) => {
                   setClientLobbyState(state);
                   if (state === "full") setRoomUserCount(5);
