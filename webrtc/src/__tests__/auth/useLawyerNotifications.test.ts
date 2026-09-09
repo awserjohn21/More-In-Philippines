@@ -11,13 +11,21 @@ jest.mock('../../components/Utils/apiClient', () => ({
 const mockedGet = (api as unknown as { get: jest.Mock }).get;
 
 /** Routes each endpoint to its own payload, so a test can fail one independently. */
-function respond(bookings: unknown, approvals: unknown, screening: unknown = []) {
+function respond(
+  bookings: unknown,
+  approvals: unknown,
+  screening: unknown = [],
+  referrals: unknown = [],
+) {
   const settle = (payload: unknown) =>
     payload instanceof Error ? Promise.reject(payload) : Promise.resolve({ data: payload });
 
   mockedGet.mockImplementation((url: string) => {
     if (url.includes('lawyer_bookings')) return settle(bookings);
     if (url.includes('screening/submissions')) return settle(screening);
+    // Routed explicitly rather than left to the fallback: the hook gained a fourth source, and
+    // a catch-all returning `approvals` fed the same rows in twice.
+    if (url.includes('/api/referrals')) return settle(referrals);
     return settle(approvals);
   });
 }

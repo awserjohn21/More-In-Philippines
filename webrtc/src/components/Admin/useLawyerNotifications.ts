@@ -14,7 +14,7 @@ import api from "../Utils/apiClient";
  * A confirmed booking or a settled approval is not a notification, it is history.
  */
 
-export type LawyerNotificationKind = "booking" | "pro_bono";
+export type LawyerNotificationKind = "booking" | "pro_bono" | "referral";
 
 export interface LawyerNotification {
   id: string;
@@ -38,6 +38,11 @@ interface LawyerBookingRow {
 interface ApprovalRow {
   id: number;
   status: string;
+  created_at: string | null;
+}
+
+interface ReferralRow {
+  id: number;
   created_at: string | null;
 }
 
@@ -66,10 +71,13 @@ export function useLawyerNotifications() {
 
   const load = useCallback(async () => {
     // Settled, not all-or-nothing: one endpoint failing must not blank the other's items.
-    const [bookingsResult, approvalsResult, screeningResult] = await Promise.allSettled([
+    const [bookingsResult, approvalsResult, screeningResult, referralsResult] = await Promise.allSettled([
       api.get<LawyerBookingRow[]>("/db_api/lawyer_bookings"),
       api.get("/db_api/approvals"),
       api.get<ScreeningRow[]>("/screening/submissions", { params: { role: "lawyer" } }),
+      // Only referrals *to* me: one I sent is waiting on somebody else, so by this hook's own
+      // rule it is not my notification.
+      api.get<ReferralRow[]>("/api/referrals", { params: { role: "received", status: "pending" } }),
     ]);
 
     const next: LawyerNotification[] = [];
@@ -130,6 +138,20 @@ export function useLawyerNotifications() {
       }
     }
 
+    if (referralsResult.status === "fulfilled") {
+      const rows = Array.isArray(referralsResult.value.data) ? referralsResult.value.data : [];
+      for (const r of rows) {
+        next.push({
+          id: `referral-${r.id}`,
+          kind: "referral",
+          title: "Matter referred to you",
+          detail: "A colleague wants to hand a matter over — accept or decline in Counsel.",
+          at: asDate(r.created_at),
+          href: "/admin/counsel",
+        });
+      }
+    }
+
     // Newest first; anything undated sorts last rather than to the top.
     next.sort((x, y) => (y.at?.getTime() ?? 0) - (x.at?.getTime() ?? 0));
     setItems(next);
@@ -153,6 +175,7 @@ export function useLawyerNotifications() {
     total: items.length,
     bookings: items.filter((i) => i.kind === "booking").length,
     proBono: items.filter((i) => i.kind === "pro_bono").length,
+    referrals: items.filter((i) => i.kind === "referral").length,
     refresh: load,
   };
 }

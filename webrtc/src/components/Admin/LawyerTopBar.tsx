@@ -261,6 +261,12 @@ export default function LawyerTopBar({ activeTab }: { activeTab: LawyerTab | nul
                       <Badge badgeContent={unreadMessages} color="error">
                         {icon}
                       </Badge>
+                    ) : tab === 'counsel' && notifications.referrals > 0 ? (
+                      // A referral needs an answer from this lawyer, so it gets a count on the
+                      // tab rather than only living in the bell.
+                      <Badge badgeContent={notifications.referrals} color="error">
+                        {icon}
+                      </Badge>
                     ) : icon}
                     {label}
                   </Button>
@@ -353,7 +359,9 @@ export default function LawyerTopBar({ activeTab }: { activeTab: LawyerTab | nul
                 <Box
                   sx={{
                     width: 8, height: 8, borderRadius: '50%', mt: 0.9, flexShrink: 0,
-                    bgcolor: n.kind === 'booking' ? 'primary.main' : 'success.main',
+                    bgcolor: n.kind === 'booking' ? 'primary.main'
+                      : n.kind === 'referral' ? 'warning.main'
+                      : 'success.main',
                   }}
                 />
                 <Box sx={{ minWidth: 0 }}>

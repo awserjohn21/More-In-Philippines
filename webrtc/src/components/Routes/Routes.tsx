@@ -282,7 +282,10 @@ function Main() {
             <Route
               path='/admin/counsel'
               element={
-                <ProtectedRoute fallbackPath='/admin' allowedRoles={["lawyer"]}>
+                // `requireApproved` matches the referral endpoints, which are guarded by
+                // require_approved_lawyer_role. Without it an unapproved lawyer reaches this
+                // page and collects 403s from every action on it.
+                <ProtectedRoute fallbackPath='/admin' allowedRoles={["lawyer"]} requireApproved>
                   <CounselPage />
                 </ProtectedRoute>
               }
