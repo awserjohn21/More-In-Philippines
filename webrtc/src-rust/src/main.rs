@@ -750,6 +750,20 @@ async fn main() -> std::io::Result<()> {
                             .route("/unread_count", web::get().to(get_unread_count))
                             .route("/{id}/read", web::post().to(mark_notification_read)),
                     )
+                    // Lawyer-to-lawyer matter referrals (Counsel tab). Every route is a
+                    // privileged lawyer action — referring a client's matter, and answering
+                    // one — so the approval guard sits on the whole scope rather than one
+                    // route, unlike screening where create is client-only. bearer_auth is the
+                    // outer wrap (last .wrap wins) so claims are populated before the
+                    // approval guard reads them.
+                    .service(
+                        web::scope("/referrals")
+                            .wrap(from_fn(require_approved_lawyer_role))
+                            .wrap(from_fn(bearer_auth_middleware))
+                            .route("", web::post().to(create_referral))
+                            .route("", web::get().to(list_referrals))
+                            .route("/{id}/respond", web::post().to(respond_to_referral)),
+                    )
                     // Lawyer — Badge (alias, kept during transition to account_badges)
                     .service(
                         web::resource("/lawyers/badge")
@@ -1062,22 +1076,6 @@ async fn main() -> std::io::Result<()> {
                             .route(web::post().to(update_screening_decision)),
                     ),
             )
-            // Lawyer-to-lawyer matter referrals (Counsel tab). Every route is a privileged
-            // lawyer action — referring a client's matter, and answering one — so the approval
-            // guard sits on the whole scope rather than one route, unlike screening above
-            // where create is client-only. It must be the inner wrap so bearer_auth_middleware
-            // has already populated claims by the time it runs.
-            .service(
-                web::scope("/api/referrals")
-                    .wrap(from_fn(bearer_auth_middleware))
-                    .service(
-                        web::scope("")
-                            .wrap(from_fn(require_approved_lawyer_role))
-                            .route("", web::post().to(create_referral))
-                            .route("", web::get().to(list_referrals))
-                            .route("/{id}/respond", web::post().to(respond_to_referral)),
-                    ),
-            )
             // Read-only, non-sensitive (just a boolean) — any authenticated role can check
             // whether a given lawyer currently has pro bono stock, e.g. the booking page
             // deciding whether to draw attention to its "Request pro bono" button.
@@ -1354,5 +1352,71 @@ mod tls_path_tests {
         assert_eq!(resolved, present.to_str().unwrap());
         std::env::remove_var(var);
         let _ = std::fs::remove_file(&present);
+    }
+}
+
+#[cfg(test)]
+mod route_scope_tests {
+    /// The regression this guards: Actix matches sibling scopes by prefix in registration
+    /// order, so a scope whose path starts with an earlier sibling's path is unreachable —
+    /// every request to it 404s inside the earlier scope instead of falling through. This
+    /// shipped once: `/api/referrals` was registered at the App root, after `web::scope("/api")`,
+    /// and every route on it returned an empty 404. Nothing caught it locally — it compiles,
+    /// `cargo test` passed, and the handlers were correct; only the Newman leg failed, and it
+    /// failed on all 19 requests at once, including the unauthenticated ones (the scope's own
+    /// middleware never ran, so even the expected 401 came back as 404).
+    ///
+    /// Parsing the source is deliberate. The route tree is built inline inside
+    /// `HttpServer::new`, so there is no route table to introspect without either a running
+    /// server or a DB pool, and the invariant is purely about registration order in this one
+    /// file. `cargo fmt --check` is enforced, which is what keeps the indentation this reads
+    /// stable.
+    #[test]
+    fn no_scope_is_shadowed_by_an_earlier_sibling() {
+        let src = include_str!("main.rs");
+
+        // (full path, parent path, indent, line number), in registration order.
+        let mut scopes: Vec<(String, String, usize, usize)> = Vec::new();
+        let mut stack: Vec<(usize, String)> = Vec::new();
+
+        for (n, line) in src.lines().enumerate() {
+            let Some(open) = line.find("web::scope(\"") else {
+                continue;
+            };
+            let rest = &line[open + "web::scope(\"".len()..];
+            let Some(close) = rest.find('"') else {
+                continue;
+            };
+            let segment = &rest[..close];
+            let indent = line.len() - line.trim_start().len();
+
+            while stack.last().is_some_and(|(i, _)| *i >= indent) {
+                stack.pop();
+            }
+            let parent: String = stack.iter().map(|(_, p)| p.as_str()).collect();
+            scopes.push((format!("{parent}{segment}"), parent, indent, n + 1));
+            stack.push((indent, segment.to_string()));
+        }
+
+        assert!(
+            scopes.len() > 20,
+            "parsed only {} scopes — the parser has drifted from the source, not a real pass",
+            scopes.len()
+        );
+
+        for (i, (path, parent, indent, line)) in scopes.iter().enumerate() {
+            for (earlier, e_parent, e_indent, e_line) in &scopes[..i] {
+                let shadows = earlier != path
+                    && !earlier.is_empty()
+                    && parent == e_parent
+                    && indent == e_indent
+                    && path.starts_with(&format!("{}/", earlier.trim_end_matches('/')));
+                assert!(
+                    !shadows,
+                    "scope {path} (line {line}) is unreachable: the earlier sibling {earlier} \
+                     (line {e_line}) matches its prefix first. Nest it inside {earlier} instead."
+                );
+            }
+        }
     }
 }
