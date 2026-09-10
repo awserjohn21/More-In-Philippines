@@ -1,1061 +1,592 @@
-<a id="readme-top"></a>
-
 # MIL - Online
 
-**Auto Drafter** is an advanced document automation and collaboration platform for law firms and legal professionals. This repository contains the **frontend** and **real-time collaboration** layer: video conferencing, real-time document editing, chat, lawyer booking, and admin tools. It works with a Rust backend (in this repo) for API and database.
-
----
-
-## 📑 Table of Contents
-
-1. [📘 About The Project](#about-the-project)
-    * [💡 Description](#description)
-    * [🛠️ Tech Stack](#tech-stack)
-2. [💳 Paywall Service — Lightning & On-Chain Payments](#paywall-service)
-3. [🔮 Why Nostr?](#why-nostr)
-4. [👥 Roles & Admin Personas](#roles-personas)
-5. [💬 MLS/Marmot Encrypted Chat](#mls-chat)
-6. [🏅 Account Badges](#account-badges)
-7. [🗂️ Tab-Based Authorization](#tab-authorization)
-8. [📅 Admin Calendar & Task Assignment](#admin-calendar)
-9. [🎫 Support Tickets & Audit Logging](#tickets-audit)
-10. [🤖 AI Screening (On-Device)](#ai-screening)
-11. [🔒 Security Design](#security-design)
-    * [🔑 Authentication](#authentication)
-    * [🪪 Authorization](#authorization)
-    * [🔁 Token Lifecycle & Rotation](#token-lifecycle-rotation)
-    * [🗄️ Refresh Token Storage Strategy](#refresh-token-storage)
-    * [🛡️ Security Principles Applied](#security-principles)
-12. [⚙️ Setup](#setup)
-    * [✅ Prerequisites](#prerequisites)
-    * [🚀 Installation](#installation)
-13. [🧪 Tests](#tests)
-    * [🔎 Overview](#tests-overview)
-    * [🧪 Testing Prerequisites](#tests-prerequisites)
-    * [👮 Postman](#postman-setup)
-    * [🐳 Local Integration Testing (Docker Compose)](#local-integration-testing)
-    * [🧪 Simulating CI with Act](#simulating-ci-with-act)
-    * [🗄 Database Updates & SQLx Cache](#database-updates-sqlx-cache)
-    * [📋 Testing Methods Summary](#testing-methods-summary)
-14. [🗂️ File Tree](#file-tree)
-15. [🧾 Version History](#version-history)
-
----
-
-<a id="about-the-project"></a>
-## 📘 About The Project 
-
-<a id="description"></a>
-### 💡 Description 
-
-Auto Drafter streamlines legal workflows by combining:
-
-- **Live video sessions** — WebRTC-based video calls per room
-- **Real-time document editing** — Collaborative Quill editor synced with Yjs
-- **Session management** — Join/leave rooms, name entry, role-based access
-- **In-session chat** — Sidebar chat during video/document sessions (server-readable, AES-256-GCM at rest — for compliance/audit, not E2E)
-- **1:1 client↔lawyer chat** — End-to-end encrypted via MLS/Marmot over Nostr relays (the backend never sees plaintext or ciphertext)
-- **Lawyer discovery & booking** — Public lawyer list, calendar, and booking (Lightning + on-chain payments)
-- **Multi-persona admin dashboard** — Super Admin and Paralegal share one dashboard shell, gated by a runtime tab-permissions matrix
-- **Admin Calendar & task assignment** — Super Admin assigns tasks to Paralegals with status tracking; Paralegals also manage their own personal calendar events
-- **Account lifecycle** — invite-only onboarding for staff roles, reversible deactivation, and hard deletion
-- **Support ticketing & audit logs** — universal issue escalation routed to either the MIL - Online maintainers' repo or this deployment's own Host-configured repo, plus a structured audit trail for security/compliance events
-- **Account badges** — server-issued platform badges for all vouched-for roles; lawyers additionally get a portable, Nostr-signed badge
-- **AI-assisted screening** — on-device ONNX inference (no external AI API) for certificate-of-indigency and lawyer-affidavit review, advisory only — a human still approves/rejects
-- **Nostr integration** — identity, lawyer profile storage, feed, and the MLS chat transport
-- **Auth** — Nostr challenge-response login, JWT-based API authorization, protected routes
-
-The app is built for legal practitioners who need to draft letters, affidavits, pleadings, and other documents while collaborating in real time over video and text.
-
----
-
-<a id="tech-stack"></a>
-### 🛠️ Tech Stack 
-
-#### Frontend & build
-
-| Category        | Technology |
-|----------------|------------|
-| **Framework**  | React 18 |
-| **Language**   | TypeScript |
-| **Build**      | Vite 8 |
-| **Routing**    | React Router DOM 7 |
-| **State**      | Zustand |
-
-#### UI & styling
-
-| Category        | Technology |
-|----------------|------------|
-| **Components** | React Bootstrap 2 (+ Bootstrap 5 CSS), Material UI (MUI) |
-| **Icons**      | Font Awesome, React Icons, Lucide React |
-| **Calendar**   | React Big Calendar, date-fns, Moment |
-| **Alerts**     | Material UI (MUI) |
-
-#### Real-time & collaboration
-
-| Category        | Technology |
-|----------------|------------|
-| **Video / WebRTC** | Simple-Peer, PeerJS, `peer` (signaling) |
-| **Collaborative editor** | Quill, Quill Delta, Quill Cursors, y-quill |
-| **CRDT sync**  | Yjs, y-websocket, custom server (`yjs-server.cjs`) |
-| **Export**     | quill-to-word |
-
-#### Backend & API
-
-The database is running in the server.
+MIL - Online is a document and collaboration platform for law firms. Lawyers and clients meet
+over video, write documents together in real time, chat, book consultations, and pay by
+Bitcoin. Staff use a shared dashboard to approve lawyers and review legal-aid applications.
+
+This repository holds the whole app: the React frontend, the Rust backend, and a separate
+Rust service for payments.
+
+## Contents
+
+1. [What it does](#what-it-does)
+2. [How the parts fit together](#how-the-parts-fit-together)
+3. [Tech stack](#tech-stack)
+4. [Roles](#roles)
+5. [Identity and profiles (Nostr)](#identity-and-profiles-nostr)
+6. [The two kinds of chat](#the-two-kinds-of-chat)
+7. [Dashboard tab permissions](#dashboard-tab-permissions)
+8. [Calendar and task assignment](#calendar-and-task-assignment)
+9. [Referrals](#referrals)
+10. [Legal-aid screening](#legal-aid-screening)
+11. [Account badges](#account-badges)
+12. [Support tickets and audit log](#support-tickets-and-audit-log)
+13. [Payments](#payments)
+14. [Security](#security)
+15. [Setup](#setup)
+16. [Tests](#tests)
+17. [File tree](#file-tree)
+18. [Version history](#version-history)
+
+## What it does
+
+- **Video sessions** — one video call per room, peer to peer.
+- **Shared document editing** — a Quill editor that several people can type in at once. Edits
+  merge automatically, so no one overwrites anyone else.
+- **Two chats** — a sidebar chat during a session, and a private 1:1 chat between a client and
+  their lawyer. They have different privacy rules; see [The two kinds of chat](#the-two-kinds-of-chat).
+- **Find and book a lawyer** — a public lawyer list, a calendar, and payment by Lightning or
+  on-chain Bitcoin.
+- **Staff dashboard** — Super Admin and Paralegal share one dashboard. A settings table decides
+  which tabs each role may open.
+- **Legal-aid screening** — clients apply for free (pro bono) help; a lawyer or paralegal
+  reviews the application. A local AI model helps, but a person always decides.
+- **Referrals** — a lawyer can pass a matter to another lawyer, who accepts or declines.
+- **Support tickets** — anyone signed in can report a problem. Each report is filed as a GitHub
+  issue.
+- **Login without passwords** — users sign in with a keypair (see
+  [Identity and profiles](#identity-and-profiles-nostr)).
+
+## How the parts fit together
+
+Four processes run during development. Keeping them separate makes it clear which one broke.
+
+| Process | Port | Job | If it stops |
+|---|---|---|---|
+| Vite (frontend) | 5173 | Serves the React app | Nothing loads |
+| Yjs server | 1234 | Syncs shared documents | Editing stops; video and chat keep working |
+| PeerJS server | 9000 | Introduces video peers to each other | New calls can't start; existing ones may continue |
+| Rust backend | 6969 | API, database, login | API calls fail |
+
+The payment service (port 8084) runs separately and is only needed when testing payments.
+
+Start all of the first three with `npm run dev`, or one at a time with `npm run frontend`,
+`npm run yjs`, `npm run peerjs`.
+
+## Tech stack
+
+**Frontend**
+
+| Area | Choice |
+|---|---|
+| Framework | React 18, TypeScript |
+| Build | Vite 8 |
+| Routing | React Router 7 |
+| Shared state | Zustand |
+| Components | Material UI 9, React Bootstrap 2 |
+| Calendar | `@event-calendar/core` |
+| Icons | Font Awesome, React Icons, Lucide |
+| Dates | date-fns, Moment |
+
+**Real-time**
+
+| Area | Choice |
+|---|---|
+| Video | simple-peer, PeerJS |
+| Editor | Quill 2, y-quill |
+| Document sync | Yjs, y-websocket, and `yjs-server.cjs` |
+
+**Backend**
+
+| Area | Choice |
+|---|---|
+| API | Rust, Actix Web (`webrtc/src-rust/`) |
+| Database | PostgreSQL 16 |
+| Payments | Rust service in `webrtc/src-rust/paywall/`, BTCPay Server |
+| HTTP client | Axios |
+
+**Other**
+
+| Area | Choice |
+|---|---|
+| Keypair identity | nostr-tools, `@nostr-dev-kit/ndk`, `@noble/secp256k1` |
+| Private chat | `mls-wasm` — a Rust crate built to WebAssembly, on `mdk-core` and OpenMLS |
+| Local AI | ONNX Runtime with a quantized Gemma-4-E2B-IT model |
+| Face check | face-api.js, react-camera-pro |
+| Files | jspdf, quill-to-word, dompurify |
+| Tests | Jest, Postman/Newman in Docker |
+| Lint | ESLint |
 
-| Category        | Technology |
-|----------------|------------|
-| **Backend**    | Rust (see `src-rust/`, `Dockerfile.backend`) |
-| **Database**   | PostgreSQL 16 (Running on Server) |
-| **HTTP client**| Axios |
-| **Auth**       | JWT (jwt-decode) |
+## Roles
 
-#### Other
+There are four roles. Two of them are staff and share one dashboard.
 
-| Category        | Technology |
-|----------------|------------|
-| **Nostr**      | nostr-tools, @nostr-dev-kit/ndk, @noble/secp256k1 |
-| **Face / liveness** | face-api.js, react-camera-pro |
-| **Document export** | jspdf |
-| **MUI styling** | @emotion/react, @emotion/styled |
-| **Audio processing** | @sapphi-red/web-noise-suppressor |
-| **Location** | ngeohash |
-| **Utilities** | uuid, canvas-confetti |
-| **WebSocket** | ws |
-| **Testing**    | Newman (Postman) in Docker |
-| **Lint**       | ESLint, TypeScript ESLint |
+| Role | How the account is made | Main tasks |
+|---|---|---|
+| Client | Signs up | Books lawyers, applies for free legal help |
+| Lawyer | Signs up, or a client upgrades | Takes cases, edits documents, reviews applications sent to them |
+| Super Admin | Added straight to the database | Approves lawyers, manages staff accounts, sets tab permissions, reads the audit log |
+| Paralegal | Invited by a Super Admin | Reviews lawyer applications and legal-aid applications across the whole firm |
 
-#### Encrypted chat & ML inference
+Staff accounts are invite-only. A Super Admin makes an invite link, the new hire opens it, their
+keypair is generated in their own browser, and they land signed in. Links expire (one week by
+default) and can be cancelled.
 
-| Category        | Technology |
-|----------------|------------|
-| **MLS chat engine** | `mls-wasm` (standalone Rust crate → WASM via `wasm-pack`), built on `mdk-core` (Marmot Development Kit, MIT) + OpenMLS |
-| **Chat persistence** | IndexedDB snapshot export/restore (one engine per logged-in user) |
-| **On-device ML** | ONNX Runtime, Gemma-4-E2B-IT (quantized), 3-session inference (vision encoder / embed tokens / decoder) |
+Accounts can be **switched off** (login blocked, data kept) or **deleted** outright. These are
+separate actions.
 
+A lawyer who signs up is not approved yet. Holding a lawyer account is not the same as being
+approved, so every sensitive endpoint checks approval against the database rather than trusting
+the sign-in token.
 
----
+## Identity and profiles (Nostr)
 
-<a id="paywall-service"></a>
+MIL - Online uses [Nostr](https://nostr.com) for two things: proving who someone is, and storing
+lawyer profiles.
 
-## 💳 Paywall Service — Lightning & On-Chain Payments
+**Signing in.** Every user has a keypair: a public key (`npub`) and a private key (`nsec`). The
+private key never leaves the user's device. To sign in:
 
-MIL - Online includes a **standalone Rust microservice** (`webrtc/src-rust/paywall/`) for consultation fee payments via Bitcoin. It supports two payment methods:
+1. The server sends a random string.
+2. The browser signs that string with the private key.
+3. The server checks the signature against the public key.
 
-### Lightning Network (Node-to-Node Forward)
-1. **Client** requests a Lightning invoice for a lawyer consultation (amount = lawyer's fee + platform fee).
-2. **Platform node** receives the payment via the invoice, then **forwards the lawyer's share** to their LNURL endpoint (lawyer's node/wallet).
-3. **Retry loop** (`lightning_payment_forwarder`) ensures failed forwards are retried up to 5 times before manual intervention is required.
+A valid signature proves the user holds the key. There is no password to store or leak.
 
-### On-Chain (Address Forward)
-Similar pattern: create address, poll for payment, forward lawyer's share to their on-chain address with retries.
+**Lawyer profiles.** A lawyer's name, picture, bio, and office address are published to public
+Nostr relays, not kept in our database. We store only the lawyer's public key and whether they
+are approved. This means lawyers own their own profile data.
 
-### Key Components
-- **BTCPay Server integration** — Greenfield API for invoice creation, payment polling, and LNURL resolution.
-- **Async retry loops** — background tasks that sweep for unpaid/unforwarded invoices every 60 seconds.
-- **Claim-before-pay pattern** — atomic DB update ensures idempotency (no double-pays even if concurrent forwards race).
+One thing to watch: the relays we publish to and the relays we read from must overlap. Even a
+trailing slash makes them different (`wss://nos.lol/` is not `wss://nos.lol`). A mismatch shows
+up as a profile that saves successfully but looks unchanged after a refresh.
 
-### Environment Variables (Paywall)
-- `BTCPAY_URL` — BTCPay server base URL
-- `BTCPAY_API_KEY` — Greenfield API token
-- `BTCPAY_STORE_ID` — single platform store ID
-- `PLATFORM_WALLET` — LNURL or Lightning Address the platform node forwards into
-- `PLATFORM_FEE_PERCENTAGE` — service fee (e.g., `10` for 10%)
+## The two kinds of chat
 
-### Related Documentation
-- **[PAYWALL_CONTEXT.md](webrtc/docs/payments/PAYWALL_CONTEXT.md)** — detailed architecture, DB schema, test instructions
-- **[PAYWALL_SETUP.md](webrtc/docs/payments/PAYWALL_SETUP.md)** — BTCPay server setup and configuration
-- **Port**: 8084 (via `VITE_PAYWALL_SERVER_URL`)
+These are easy to confuse and have different privacy rules.
 
----
+| | In-session chat | Private 1:1 chat |
+|---|---|---|
+| Where | The sidebar during a video or document session | Between a client and their lawyer, any time |
+| Can the server read it? | **Yes** — kept encrypted on disk, but the server holds the key, for audit and compliance | **No** — encrypted end to end |
+| How | Stored in our database | MLS (Messaging Layer Security) sent over Nostr relays |
 
-<a id="why-nostr"></a>
+For the private chat, the backend records only *that* two people have a conversation, never what
+was said. Relays carry sealed blobs they cannot read.
 
-## 🔮 Why Nostr?
+The encryption code lives in `webrtc/mls-wasm`, a Rust crate that is **not** part of the
+`src-rust` workspace. Rebuild it whenever `mls-wasm/src/**` changes:
 
-MIL - Online uses [Nostr](https://nostr.com) (Notes and Other Stuff Transmitted by Relays) for two distinct purposes: **identity** and **profile data storage**. These replace what traditional apps would handle with a username/password database and a profiles table.
-
-### Identity — keypair authentication, no passwords
-
-Every user (lawyer or client) has a Nostr keypair: a public key (`npub`) and a private key (`nsec`). The private key never leaves the user's device. Login works via challenge-response:
-
-1. The server issues a unique challenge string.
-2. The client signs it with their private key.
-3. The server verifies the signature against the public key.
-
-Signing proves ownership of the key without exposing it. There is no password to hash, store, or breach.
-
-### Profile data — kind-0 events on public relays
-
-Lawyer profiles — name, picture, bio, office address, geohash — are stored as Nostr **kind-0 metadata events** published to public Nostr relays, not in MIL - Online's PostgreSQL database. MIL - Online's database only stores each lawyer's `npub` and their approval status (`is_lawyer = true`).
-
-When a lawyer updates their profile:
-
-1. The frontend sends the address text to the Rust backend.
-2. The backend geocodes it with Nominatim (OpenStreetMap), producing coordinates and a geohash.
-3. The frontend publishes a kind-0 event — containing name, bio, address, and geohash — to Nostr relays.
-
-When the Available Lawyers page loads:
-
-1. It fetches the list of approved `npub` values from `GET /lawyers`.
-2. It subscribes to Nostr relays for kind-0 events matching those public keys.
-3. Each event's content fills in the lawyer's card: name, picture, address, and geohash for distance sorting.
-
-This means lawyers own and control their profile data. MIL - Online reads it from the open relay network rather than maintaining it in a private database.
-
-### Why relay consistency matters
-
-Because profile data flows through relays, the publishing relay list and the reading relay list must overlap. A trailing slash difference (`wss://nos.lol/` vs `wss://nos.lol`) or a missing relay (`relay.primal.net` absent from the reading list) means a published update is never seen by the page — which is exactly the bug that caused "Profile updated!" to appear on screen while the address failed to persist after a refresh.
-
----
-
-<a id="roles-personas"></a>
-
-## 👥 Roles & Admin Personas
-
-MIL - Online has four roles. Two are staff/admin personas that share one dashboard shell (`SuperAdminMain.tsx`). (A fifth role, Tech Admin, existed until its removal — see [Escalation & Ticketing](CLAUDE.md#escalation--ticketing-support-ticket-system) in `CLAUDE.md`.)
-
-| Role | Account Creation | Dashboard | Key Responsibilities |
-|------|------------------|-----------|---------------------|
-| **End-user** | Self-register | Client home | Book lawyers, submit certificates of indigency |
-| **Lawyer** | Self-register or client upgrade | Lawyer home | Accept cases, edit collaborative documents, screen indigency certificates assigned to them |
-| **Super Admin** | DB-seeded only | Host Dashboard (all tabs) | Approve/reject lawyers, manage staff accounts, configure tab permissions, view audit logs |
-| **Paralegal** | Super Admin invite only | Host Dashboard (lawyers, certifications, schedule) | Firm-wide vetting of lawyer applications, affidavits, and indigency certifications |
-
-**Staff onboarding is invite-only**: Super Admin generates an invite link from `/superadmin/accounts`; the new hire opens it, generates their own Nostr keypair client-side, and lands logged in. Invite tokens expire after a configurable TTL (default one week) or can be revoked manually.
-
-**Account lifecycle**: accounts support reversible **deactivation** (blocks login, preserves data) distinct from hard **deletion** — see `webrtc/src-rust/src/components/services/account_lifecycle.rs`.
-
----
-
-<a id="mls-chat"></a>
-
-## 💬 MLS/Marmot Encrypted Chat
-
-1:1 async chat between a client and their lawyer is end-to-end encrypted using **MLS (Messaging Layer Security)** transported over Nostr relays — distinct from the in-session sidebar chat, which is server-readable.
-
-- The crypto layer (`webrtc/mls-wasm`) is a standalone Rust crate — **not** part of the `src-rust` Cargo workspace — compiled to WebAssembly via `wasm-pack`, built on `mdk-core` (MIT) + OpenMLS.
-- One MLS engine per logged-in user (not per conversation); state is persisted to IndexedDB via snapshot export/restore so history survives page reloads.
-- The backend only tracks *that* two accounts have a conversation — never message content, plaintext or ciphertext. Nostr relays are dumb pipes for encrypted blobs.
-- Known gaps (not yet hardened): no at-rest encryption of the local IndexedDB key material, no multi-device/multi-tab support.
-
-Rebuild the WASM package whenever `mls-wasm/src/**` changes:
-
-```bash
-npm run build:mls
-cd mls-wasm && cargo test        # Rust test suite (not covered by top-level cargo test)
-npm run verify:mls-relay         # round-trips a message over live Nostr relays
+```sh
+npm run build:mls                # also runs as part of `npm run build`
+cd mls-wasm && cargo test        # its own tests; `cargo test` in src-rust does not cover it
+npm run verify:mls-relay         # sends a real message through live relays
 ```
 
-Full design write-up: `webrtc/docs/chat/mls-chat-architecture.md`.
+Known gaps: keys in the browser's local storage are not encrypted at rest, and one account
+cannot use two devices or tabs at once. Design notes: `webrtc/docs/chat/mls-chat-architecture.md`.
 
----
+## Dashboard tab permissions
 
-<a id="account-badges"></a>
+Super Admin and Paralegal share one dashboard shell. A database table
+(`persona_tab_permissions`) decides which tabs each role may open, editable at
+`/superadmin/permissions`.
 
-## 🏅 Account Badges
+This is a real permission check, not just a hidden menu — the backend consults the same table.
+Two rules keep it safe:
 
-Every vouched-for role (Contact Lawyer, Paralegal, Super Admin) gets a server-authoritative **platform badge** — a DB record plus a generated JPEG. Contact Lawyers additionally get a **Nostr badge**: a Host-signed, relay-portable, addressable custom event, cryptographically verifiable against the issuing Host's key. Internal/staff roles are never broadcast to public relays. End-users do not get a badge, and neither does the now-removed Tech Admin role.
+- It can only take access away, never grant more than the list fixed in code allows.
+- Super Admin always keeps every tab it is allowed. This is enforced in code and by a database
+  constraint, so nobody can lock themselves out.
 
-Badge issuance is tied to existing account-lifecycle events (lawyer approval, invite redemption, first Super Admin login) and is best-effort/non-fatal — a badge failure never blocks the underlying account action.
+## Calendar and task assignment
 
-Full spec: `webrtc/docs/badges/lawyer-badge-architecture.md`.
+The dashboard's schedule tab holds three kinds of entries:
 
----
+- **Unavailable** — a lawyer's blocked-off time. Read-only here.
+- **Note** — a personal entry a Paralegal makes for themselves.
+- **Task** — work a Super Admin gives to a named Paralegal, with a status of pending, in
+  progress, or done. The Paralegal updates it.
 
-<a id="tab-authorization"></a>
+The backend enforces who may edit what, not just the screen: a Paralegal may change only their
+own notes, and a Super Admin only the tasks they created. Asking for an entry that is not yours
+returns the same "not found" as one that does not exist, so the endpoint cannot be used to
+discover other people's entries.
 
-## 🗂️ Tab-Based Authorization
+## Referrals
 
-Super Admin and Paralegal share one dashboard shell (`SuperAdminMain.tsx`). Which tabs each role can use is governed by a runtime permissions matrix (`persona_tab_permissions`), editable from `/superadmin/permissions` — this is a **real backend authorization source**, not just sidebar visibility. The matrix can only *restrict* access, never grant beyond a hard, code-defined eligibility ceiling, and Super Admin is unconditionally granted every tab it's eligible for (anti-lockout, enforced in code and by a DB constraint).
+A lawyer can refer one of their booked matters to another approved lawyer from the Counsel tab.
+The other lawyer sees it in their notifications and either accepts or declines.
 
----
+For now the fee stays with the referring lawyer and the two of them settle it in chat. Nothing is
+paid out automatically.
 
-<a id="admin-calendar"></a>
+## Legal-aid screening
 
-## 📅 Admin Calendar & Task Assignment
+Clients can apply for free help by submitting a certificate of indigency. Applications go to one
+review queue, where a lawyer or paralegal approves or rejects them.
 
-The Host Dashboard's `schedule` tab (`AdminCalendar.tsx`) supports three kinds of `calendar_events` rows, distinguished by `event_type`:
+The backend runs a small AI model **on the same machine** — no outside AI service is called — to
+help with two checks:
 
-- **`unavailable`** — a lawyer's blocked-off slots (read-only in this view; see [Roles & Admin Personas](#roles-personas)).
-- **`note`** — a personal event a Paralegal creates for their own calendar.
-- **`task`** — work a Super Admin assigns to a specific Paralegal, carrying a `task_status` (`pending` / `in_progress` / `done`) that the assignee updates via `TaskStatusControl.tsx`.
+- Reading certificates of indigency.
+- Reading lawyer affidavits, plus a fixed rule check.
 
-Edit rights are enforced server-side (`authentication::calendar_task_guard`), not just hidden in the UI: a Paralegal may edit/delete only their own non-task rows, and a Super Admin may edit/delete only tasks *they* created — a Host can never touch a Paralegal's personal event, and a Paralegal can never touch another Paralegal's row. `assignee_user_id` is validated against active, approved Paralegal accounts before a task can be created (`validate_assignee_is_paralegal`). "Not yours" and "doesn't exist" both collapse to a 404, so the endpoint can't be used to probe for other users' row IDs.
+Both run as background workers that poll the database. If the model files are missing the backend
+logs it and starts anyway, without the workers. The model's output is only a hint; a person still
+approves or rejects.
 
----
+When an application is approved, the client is sent a pro bono code. Tapping that notification
+takes them to booking, where they pick a time and the code is applied for them.
 
-<a id="tickets-audit"></a>
+## Account badges
 
-## 🎫 Support Tickets & Audit Logging
+Staff and approved lawyers get a **platform badge**: a database record plus a generated image.
+Approved lawyers also get a **Nostr badge** — a signed event, published to relays, that anyone can
+check against the issuing host's key. Staff badges are never published publicly. Clients do not
+get a badge.
 
-- **Universal escalation**: any authenticated role can file a support ticket (title, body, severity) via a floating "Report an Issue" widget, with auto-collected diagnostic context (browser/OS, route, recent console errors).
-- **Dual-repo GitHub routing**: every ticket is filed as a GitHub issue to one of two repos, chosen by `target_repo` (`maintainer` or `host`). `maintainer` (the MIL - Online developers' own repo) stays env-var-configured (`HOST_GITHUB_TOKEN` / `HOST_GITHUB_REPO_URL`) since it's the same for every deployment. `host` — a deployment-specific repo for operational issues (DB down, payments failing) — is configured per-Host from the dashboard (`HostGithubConfigPanel.tsx`, `PUT /api/superadmin/host_github_config`), with the API token stored encrypted at rest and never readable back through the API. The reporter can pick a target repo explicitly in the escalation widget; if omitted, the server suggests one from a fixed security-keyword allowlist (`guess_target_repo`), defaulting to `maintainer`.
-- **Audit log**: a structured, fire-and-forget event log (`audit_logs`) tracks security/operational events (login failures, invite creation/redemption, permission changes, Host GitHub config updates, GitHub issue filing), queryable from `GET /api/audit_logs` (Paralegal/Super Admin only).
+Badges are issued as part of steps that already happen: a lawyer being approved, an invite being
+used, a Super Admin's first sign-in. If badge creation fails, the underlying action still
+succeeds.
 
----
+Details: `webrtc/docs/badges/lawyer-badge-architecture.md`.
 
-<a id="ai-screening"></a>
+## Support tickets and audit log
 
-## 🤖 AI Screening (On-Device)
+Anyone signed in can report a problem from a floating "Report an Issue" button. The report
+carries a title, body, severity, and details collected automatically (browser, current page,
+recent errors).
 
-The Rust backend runs **on-device ML inference** — no external AI API — to assist screening of legal-aid documents:
+Every report becomes a GitHub issue in one of two repositories:
 
-- **Certificate-of-indigency screening**: a Gemma-4-E2B-IT ONNX classifier.
-- **Affidavit-of-lawyer screening**: the same inference client with an OCR-extraction prompt plus a rule-based compliance check.
+- **Maintainer** — the MIL - Online developers' repository. Set once by environment variables,
+  the same for every deployment.
+- **Host** — this deployment's own repository, for operational problems like the database being
+  down. Set from the dashboard; the token is stored encrypted and cannot be read back out.
 
-Both run as DB-polling background workers; the model directory is loaded once at startup and the backend **continues without workers** (rather than crashing) if it's missing. Inference results are advisory — a human reviewer still makes the approve/reject decision.
+The reporter may choose. If they don't, the server picks one based on a fixed keyword list and
+defaults to Maintainer.
 
----
+Separately, an audit log records security and admin events: failed logins, invites made and used,
+permission changes, GitHub settings changes, and issues filed. Super Admin and Paralegal can read
+it at `GET /api/audit_logs`.
 
-<a id="security-design"></a>
+## Payments
 
-## 🔒 Security Design
+Consultations are paid in Bitcoin, through a separate Rust service
+(`webrtc/src-rust/paywall/`) on port 8084. Two methods:
 
-<a id="authentication"></a>
-### 🔑 Authentication (Nostr-Based Login)
+- **Lightning** — the client pays an invoice covering the lawyer's fee plus a platform fee. The
+  platform node then forwards the lawyer's share to their Lightning address. Failed forwards are
+  retried up to five times before someone has to step in.
+- **On-chain** — the same shape: make an address, wait for payment, forward the lawyer's share,
+  retry on failure.
 
-We use the **Nostr challenge-response model** for authentication.
+Both use BTCPay Server. Background jobs sweep every 60 seconds for payments that came in but were
+not forwarded. A payment is claimed in the database before it is sent, so two workers racing
+cannot pay twice.
 
-#### Supported Login Methods
+Setup and schema notes: `webrtc/docs/payments/PAYWALL_SETUP.md` and
+`webrtc/docs/payments/PAYWALL_CONTEXT.md`.
 
-* **`nsec` (private key input)**
-* **Browser extensions** (e.g., nos2x)
+## Security
 
-Private key operations (signing, encryption, decryption) are performed client-side.
-⚠️ The server **never receives or stores private keys**.
+**Signing in** uses the keypair challenge described in
+[Identity and profiles](#identity-and-profiles-nostr). Users can type an `nsec` or use a browser
+extension such as nos2x. All signing happens in the browser. The server never receives a private
+key.
 
-#### Authentication Flow
+**API access** uses two tokens:
 
-1. Client requests login.
-2. Server generates a **unique challenge string**.
-3. Client signs the challenge using:
+| Token | Lifetime | Where it is kept | Used for |
+|---|---|---|---|
+| Access | 5 minutes | Sent in the `Authorization: Bearer` header | Every protected endpoint |
+| Refresh | 30 days | HTTP-only cookie | Getting a new access token |
 
-   * `nsec`, or
-   * a Nostr browser extension.
-4. Client sends:
+When an access token expires, the browser calls `/refresh`. The server checks the refresh token
+against the database, issues a new access token, and **replaces the refresh token**. Because each
+refresh token works once, a stolen one is only useful until the real user refreshes, and reuse is
+detectable. Refresh tokens are stored server-side, so sessions can be revoked.
 
-   * Public key
-   * Signature
-   * Challenge
-5. Server verifies the signature against the public key.
-6. If valid → authentication succeeds.
+In short: private keys stay on the device; access tokens are short-lived; refresh tokens rotate
+and are checked against the database; and the signed challenge cannot be replayed.
 
-This proves ownership of the private key **without exposing it**.
+Error responses always use one shape, so the frontend never parses prose:
 
----
+```json
+{ "error": "human-readable message", "code": "MACHINE_CODE", "details": {} }
+```
 
-<a id="authorization"></a>
-### 🪪 Authorization (JWT-Based)
+`details` never carries SQL or stack traces. The rules are in
+`.github/instructions/error-handling.instructions.md` — read that before changing backend or
+frontend error handling.
 
-After successful Nostr authentication, the system issues:
+## Setup
 
-* **Access Token (JWT)** – expires in **5 minutes**
-* **Refresh Token (JWT)** – expires in **30 days**
+### Prerequisites
 
-These tokens are used for API authorization.
+- **Node.js** — the version in `webrtc/.nvmrc` (currently v22.22.0). Install with
+  `nvm install && nvm use`.
+- **Rust** — via [rustup](https://rustup.rs/). The version is pinned by `rust-toolchain.toml`, so
+  any `cargo` command in `src-rust/` fetches the right one on its own.
+- **Docker** with Compose v2, for the integration tests.
+- **mkcert** — for trusted HTTPS on localhost: <https://github.com/FiloSottile/mkcert>
+- **OpenSSL**.
+- **wasm-pack** — only if you change `mls-wasm/`.
 
-#### Access Token
-
-* Short-lived
-* Sent in `Authorization: Bearer <token>`
-* Used for protected endpoints
-
-#### Refresh Token
-
-* Long-lived
-* Stored securely (HTTP-only cookie recommended)
-* Used only to obtain new access tokens
-
----
-
-<a id="token-lifecycle-rotation"></a>
-### 🔁 Token Lifecycle & Rotation
-
-#### Normal Request Flow
-
-1. Client sends request with Access Token.
-2. Server verifies token signature & expiration.
-3. If valid → request proceeds.
-
----
-
-#### Expired Access Token Flow
-
-1. Client detects expired Access Token.
-2. Client calls `/refresh` endpoint with Refresh Token.
-3. Server:
-
-   * Validates Refresh Token
-   * Checks database for token validity
-   * Rotates the Refresh Token (issues a new one)
-   * Issues a new Access Token
-4. Client replaces:
-
-   * Old Access Token
-   * Old Refresh Token
-
-🔁 **Refresh tokens are rotated on every use** to reduce replay attacks.
-
----
-
-<a id="refresh-token-storage"></a>
-### 🗄️ Refresh Token Storage Strategy
-
-Refresh tokens are:
-
-* Persisted in the server database
-* Associated with a specific user
-* Invalidated upon rotation
-
-This enables:
-
-* Token revocation
-* Single-session enforcement (if needed)
-* Detection of reused/stolen refresh tokens
-
----
-
-<a id="security-principles"></a>
-### 🛡️ Security Principles Applied
-
-* ✅ Private keys never leave the client
-* ✅ Short-lived Access Tokens (minimize exposure window)
-* ✅ Refresh Token Rotation
-* ✅ Server-side token validation
-* ✅ Challenge-response prevents replay attacks
-* ✅ Stateless access token verification (JWT)
-
----
-
-
-<a id="setup"></a>
-
-## ⚙️ Setup
-
-<a id="prerequisites"></a>
-
-### ✅ Prerequisites
-
-Ensure the following are installed:
-
-* **Node.js** (version pinned in `.nvmrc` — currently v22.22.0; use `nvm install && nvm use`)
-* **nvm** (Node Version Manager)
-* **Docker** (with Compose v2)
-* **Rust** (for `src-rust` backend)
-* **OpenSSL** (for HTTPS certificate generation and web server TLS configuration)
-* **mkcert** (for local trusted HTTPS development)
-  👉 [https://github.com/FiloSottile/mkcert](https://github.com/FiloSottile/mkcert)
-
----
-
-<a id="installation"></a>
-
-### 🚀 Installation
-
-#### 1️⃣ Clone the Repository
+### 1. Clone and enter the app directory
 
 ```sh
 git clone https://github.com/main-dev-gh/MIL-Online.git
-cd MIL - Online
+cd MIL-Online/webrtc
 ```
 
----
+Almost all work happens in `webrtc/`. The `letter_backend/`, `letter_frontend/`, and `webrtc2/`
+folders are empty stubs — ignore them.
 
-#### 2️⃣ Configure Environment Variables
-
-Navigate to the `webrtc` directory:
+### 2. Create your `.env`
 
 ```sh
-cd webrtc/
+cp .env.example .env
 ```
 
-Create a `.env` file:
+`.env.example` lists every setting with notes, and is the list to trust. To get the app running
+you must fill in at least:
 
-```env
-# Database (ask current developers or Ralph for connection details)
-DATABASE_URL=postgres://<db_user>:<db_password>@<host>:5432/<db_name>
+| Setting | What it is |
+|---|---|
+| `DATABASE_URL` | PostgreSQL connection string (ask the team) |
+| `JWT_SECRET` | Signs sign-in tokens. The backend and the Yjs server must use the same value |
+| `AUTODRAFTER_SECRET` | 32-byte hex key |
+| `CHAT_ENCRYPTION_KEY` | 32-byte hex key. The backend refuses to start without it |
+| `VITE_API_URL`, `VITE_WS_URL_QUILL`, `VITE_WS_URL_PEER` | Where the frontend looks for each service |
 
-# Authentication & Encryption (required for backend)
-JWT_SECRET=<your-jwt-secret>
-AUTODRAFTER_SECRET=<32-byte-hex-secp256k1-private-key>
-CHAT_ENCRYPTION_KEY=<32-byte-hex-key>
+Payments, AI screening, GitHub tickets, and S3 uploads each have their own settings. All are
+optional — leave them out and those features switch themselves off rather than crashing.
 
-# Host operator identity (Nostr badge signing)
-HOST_OPERATOR_NSEC=<host-operator-nsec>
-HOST_DOMAIN=<your-instance-domain>
-HOST_BADGE_RELAYS=<comma-separated-relay-urls>
-
-# Frontend / CORS
-USE_HTTPS=true
-CORS_ALLOWED_ORIGINS=<comma-separated-allowed-origins>
-FRONTEND_BASE_URL=http://localhost:5173
-VITE_API_URL=https://localhost:6969
-VITE_WS_URL_QUILL=https://localhost:1234
-VITE_WS_URL_PEER=https://localhost:9000
-VITE_WS_URL_PRESENCE=https://localhost:6969  # optional, falls back to VITE_API_URL
-VITE_PAYWALL_SERVER_URL=http://localhost:8084
-VITE_CHAT_TRANSPORT=<chat-transport-flag>
-
-# AWS S3 (optional, legacy — migrating to GCS)
-AWS_ACCESS_KEY_ID=<your-access-key>
-AWS_SECRET_ACCESS_KEY=<your-secret-key>
-AWS_REGION=<aws-region>
-
-# AI screening
-ORT_DYLIB_PATH=<path-to-onnxruntime-shared-lib>
-SCREENING_MODEL_DIR=<path-to-screening-model>
-
-# Paywall / Lightning (BTCPay integration)
-BTCPAY_URL=<https://btcpay-server-url>
-BTCPAY_API_KEY=<btcpay-api-key>
-BTCPAY_STORE_ID=<btcpay-store-id>
-PLATFORM_WALLET=<lawyer-lnurl-or-lightning-address>
-PLATFORM_FEE_PERCENTAGE=10
-
-# GitHub issue outbox — every support ticket is filed as a GitHub issue (optional;
-# the worker self-disables if unset). These two vars are the MAINTAINER repo only; a
-# deployment's own Host repo is configured separately from the Super Admin dashboard
-# (see Support Tickets & Audit Logging below), not via env vars. MAINTAINER_GITHUB_TOKEN
-# is still read as a deprecated fallback for HOST_GITHUB_TOKEN, for one release.
-HOST_GITHUB_TOKEN=<github-token>
-HOST_GITHUB_REPO_URL=<owner/repo-or-full-url>
-
-# Optional tunables (defaults documented in CLAUDE.md / code)
-# INVITE_TOKEN_TTL_HOURS, TAB_ACCESS_REFRESH_SECS, GITHUB_OUTBOX_POLL_MS,
-# GITHUB_OUTBOX_BATCH, GITHUB_OUTBOX_MAX_ATTEMPTS, SCREENING_*_WORKER_POLL_MS,
-# AFFIDAVIT_*_WORKER_POLL_MS
-```
-
----
-
-#### 3️⃣ Generate mkcert Keys
+### 3. Make local HTTPS certificates
 
 ```sh
 mkcert -install
 mkcert localhost 127.0.0.1 ::1
 ```
 
-This generates:
+This writes `localhost+2.pem` and `localhost+2-key.pem` into `webrtc/`.
 
-* `localhost+2.pem` → Certificate
-* `localhost+2-key.pem` → Private key
-
-> **Note:** If `cargo run` in `src-rust/` later fails with a TLS/certificate-not-found error, the Rust backend looks for `localhost+2.pem` / `localhost+2-key.pem` relative to `src-rust/`, but mkcert generates them in `webrtc/`. Symlink them in as needed:
-> ```sh
-> cd src-rust
-> ln -s ../localhost+2.pem localhost+2.pem
-> ln -s ../localhost+2-key.pem localhost+2-key.pem
-> cd ..
-> ```
-
-> **Testing from a phone / another device on your LAN:** the cert generated above is only valid for
-> `localhost`, `127.0.0.1`, and `::1` — a phone connecting to your machine's LAN IP (e.g.
-> `https://192.168.x.xx:xxxx`) will get a TLS hostname-mismatch error even with the mkcert CA trusted,
-> because the certificate itself has no SAN entry for that IP. To fix this:
-> 1. Regenerate the cert **including your LAN IP** as an extra argument:
->    ```sh
->    mkcert localhost 127.0.0.1 ::1 192.168.x.xxx  # replace with your actual LAN IP
->    ```
->    Re-run the symlink step above afterward if you also run the backend from `src-rust/`.
-> 2. Install the mkcert root CA on the phone: find it with `mkcert -CAROOT`, then transfer the
->    `rootCA.pem` file to the phone (AirDrop, email, USB, etc.) and install it as a trusted certificate
->    via the phone's Settings app. Without this step, the phone will still reject the certificate even
->    though the SAN now matches, since it doesn't yet trust the CA that signed it.
-> 3. Also make sure your backend's `CORS_ALLOWED_ORIGINS` (`webrtc/.env`) includes the phone's exact
->    origin (`http://`/`https://` + your LAN IP + port) — a missing/mismatched CORS entry causes a
->    generic Axios "Network Error" on login/API calls that looks identical to a TLS failure, so if
->    login still fails after steps 1–2, check this next.
-
----
-
-#### 4️⃣ Install Dependencies
-
-**Frontend & Node backend:**
+If `cargo run` later fails to find a certificate, it is looking relative to `src-rust/`. Link them:
 
 ```sh
-nvm install # Installs Node.js version from .nvmrc file (if present)
-nvm use # Switches to that Node.js version
+cd src-rust
+ln -s ../localhost+2.pem localhost+2.pem
+ln -s ../localhost+2-key.pem localhost+2-key.pem
+cd ..
+```
+
+**Testing from a phone on the same network** needs three extra things, because the certificate
+above only covers `localhost`:
+
+1. Include your machine's network address when creating it:
+   `mkcert localhost 127.0.0.1 ::1 192.168.x.x`. Redo the links above if you use them.
+2. Install mkcert's root certificate on the phone. Find it with `mkcert -CAROOT`, copy
+   `rootCA.pem` across, and trust it in the phone's settings.
+3. Add the phone's exact address to `CORS_ALLOWED_ORIGINS`. A missing entry looks like a network
+   error at login and is easy to mistake for a certificate problem.
+
+### 4. Install dependencies
+
+```sh
+nvm install && nvm use
 npm install
+
+cd src-rust && cargo build && cd ..
 ```
 
-**Rust backend:**
+Keep the Rust toolchain reasonably current, and agree upgrades with the team first.
 
-> **Note:** This project uses a `rust-toolchain.toml` file to pin the Rust version and required components.  
-> Please ensure you have [rustup](https://rustup.rs/) installed.  
-> When you run any `cargo` command in `src-rust/`, rustup will automatically download and use the correct Rust version and tools for our development.
+### 5. Connect to the database
+
+The app needs a PostgreSQL 16 database. Use the team's shared development database — ask a
+developer for the host, name, and password — or run your own.
+
+Set it in `.env` as:
+
+```
+DATABASE_URL=postgres://<user>:<password>@<host>:5432/<database>
+```
+
+Any client works for browsing it (DBeaver, psql, others). Check the database is reachable before
+starting the backend.
+
+The full schema is `webrtc/db/dump.sql`. Fresh containers and CI load that file. The shared
+development database can lag behind; `db/migrations/SHARED_DB_CATCHUP.md` explains how to catch it
+up, including the changes deliberately left out because they would delete real rows.
+
+### 6. Run it
+
+Three terminals, all from `webrtc/`:
 
 ```sh
-cd src-rust
-cargo build
+npm run dev                  # frontend, Yjs, and PeerJS together
+
+cd src-rust && cargo run     # backend on 6969
+
+cd src-rust/paywall && cargo run   # payments on 8084, only if you need it
 ```
 
-> **Rust update policy:**  
-> Update the Rust toolchain every few months or when needed for new features, security, or dependencies.  
-> Always test and coordinate updates with the team before upgrading.
+If a port is stuck from a previous run, `npm run kill-ports` clears 1234, 5173, 9000, and 6969.
 
----
+## Tests
 
-#### 5️⃣ Connect to the Database
+### Run before pushing
 
-Before starting the services, make sure you can connect to the PostgreSQL database.
-
-You may use **DBeaver** or any database management system (DBMS) of your choice.
-
----
-
-##### 🔹 Option A: Connect Using DBeaver (GUI)
-
-1. Open **DBeaver**
-2. Click **New Database Connection**
-3. Select **PostgreSQL**
-4. Enter the following details:
-
-```
-Host: 192.168.1.74
-Port: 5432
-Database: auto_db
-Username: auto_admin
-Password: [redacted] password provided by current developers or Ralph)
-```
-
-5. Click **Test Connection**
-6. Click **Finish**
-
-If successful, you should see the `auto_db` database in your navigator.
-
----
-
-##### 🔹 Option B: Using JDBC URL (For DBeaver Advanced Config)
-
-You may also configure it using a JDBC URL:
-
-```
-jdbc:postgresql://192.168.1.74:5432/auto_db
-```
-
-Then provide:
-
-```
-Username: auto_admin
-Password: [redacted] password provided by current developers or Ralph)
-```
-
----
-
-##### 🔹 Option C: Using a Connection String (App Configuration)
-
-If connecting from your application (e.g., Rust, Node, etc.), use:
-
-```
-postgres://auto_admin:<yourpassword>@192.168.1.74:5432/auto_db
-```
-
-Example format:
-
-```
-postgres://postgres:yourpassword@localhost:5432/your_db_name
-```
-
-> ⚠️ Make sure the database server is running and accessible before starting the backend.
-
----
-
-#### 6️⃣ Configure Paywall (Lightning Payments)
-
-The paywall service enables non-custodial Lightning Network payments for consultations. Add these environment variables to your `.env`:
-
-```env
-# BTCPay Server configuration
-BTCPAY_URL=https://<YOUR_BTCPAY_INSTANCE>/
-BTCPAY_API_KEY=<YOUR_BTCPAY_API_KEY>
-BTCPAY_STORE_ID=<YOUR_BTCPAY_STORE_ID>
-PLATFORM_WALLET=<YOUR_LIGHTNING_ADDRESS>
-PLATFORM_FEE_PERCENTAGE=10
-```
-
-> **Note:** Replace placeholders with actual values:
-> - `BTCPAY_URL`: Your BTCPay Server instance URL (e.g., `https://btcpay.example.com/`)
-> - `BTCPAY_API_KEY`: API key generated in BTCPay Server settings
-> - `BTCPAY_STORE_ID`: Store ID from BTCPay Server
-> - `PLATFORM_WALLET`: Your platform's Lightning address (e.g., `platform@example.com`)
-> - `PLATFORM_FEE_PERCENTAGE`: Platform service fee (default 10%)
-#### 7️⃣ Start Services
-
-**Frontend (inside `webrtc/`):**
+CI does not run Jest or ESLint, so run them yourself:
 
 ```sh
-nvm use
-npm run dev
+npx tsc -b        # types must be clean
+npm test          # Jest
+npm run lint      # ESLint
+
+cd src-rust && cargo fmt --check && cargo clippy && cargo test
 ```
 
-**Rust backend (separate terminal):**
+### Integration tests (Docker)
+
+These start a real database and backend and send real HTTP requests. First time on a machine:
 
 ```sh
-cd src-rust
-cargo run
+./scripts/setup-docker.sh
 ```
 
-**Paywall service (separate terminal, from `webrtc/`):**
+That checks Docker is installed and running, and creates `webrtc/.env.test` with throwaway keys.
+The file is not in git, so a fresh clone will not have it. Running the script again is safe. It
+does **not** install Docker for you. See `webrtc/scripts/README.md`.
+
+Then run every API collection, one after another:
 
 ```sh
-cd src-rust/paywall
-cargo run
+./postman/run-all.sh
 ```
 
-The paywall runs on port `8084` (configurable via environment).
+Or a single one, which is what one CI job does:
 
----
-
-<a id="tests"></a>
-
-## 🧪 Tests
-
-
-
-<a id="tests-overview"></a>
-### 1️⃣ Overview
-
-This project uses **containerized integration testing** to validate:
-
-* Database connectivity
-* API behavior
-* JWT authentication
-* End-to-end request flow
-
-Testing runs inside Docker using:
-
-1. PostgreSQL 16
-2. Rust backend (Actix Web)
-3. Postman & Newman test runner
-4. Act (local GitHub Actions simulation)
-
----
-
-<a id="tests-prerequisites"></a>
-### 2️⃣ Testing Prerequisites
-
-#### Docker
-
-```bash
-docker --version
-docker compose version
+```sh
+COLLECTION_FILE=tickets.json docker compose --env-file .env.test up \
+  --exit-code-from newman --abort-on-container-exit
 ```
 
----
+Collections live in `webrtc/postman/collections/`, one file per group of endpoints. Read
+`webrtc/postman/README.md` before adding tests: it covers naming, how tokens are made in a
+pre-request script, and how fixtures work.
 
-#### Rust
+You can also explore the API by hand in Postman. Import every file from
+`webrtc/postman/collections/` and the environment `webrtc/postman/environment.json`, then pick
+that environment before sending anything.
 
-```bash
-rustc --version
-cargo --version
-```
+### What CI runs
 
----
+`.github/workflows/ci.yaml` runs on pushes and pull requests to `main`, in four jobs:
 
-#### SQLx CLI
+| Job | What it does | Fails on |
+|---|---|---|
+| `build-backend` | Builds the backend Docker image once and caches it for the others | A build error |
+| `integration-tests` | One parallel run per collection file, each with its own database | Any failed request |
+| `code-quality` | `cargo sqlx prepare`, then `cargo fmt --check`, `cargo clippy`, `cargo test` | `cargo test` only |
+| `mls-wasm` | Builds the WebAssembly chat engine and checks it against live relays | A build or check error |
 
-```bash
-cargo install sqlx-cli --no-default-features --features postgres
-```
+In `code-quality`, formatting and clippy are reported but do not fail the job yet. Only
+`cargo test` does.
 
-Verify:
+To run the workflow locally you need [act](https://github.com/nektos/act):
 
-```bash
-cargo sqlx --help
-```
-
----
-
-#### Act (Optional)
-
-
-
-```bash
-curl https://raw.githubusercontent.com/nektos/act/master/install.sh | sudo bash
-```
-
-Verify:
-
-```bash
-act --version
-```
-
----
-
-<a id="postman-setup"></a>
-### 3️⃣ 👮 Postman
-
-
-You can use Postman to manually test and explore the API endpoints. The project provides ready-to-use Postman files:
-
-- **Collections:** `webrtc/postman/collections/*.json` (one file per route domain — auth, tickets, invites, etc.)
-- **Environment:** `webrtc/postman/environment.json`
-
-#### Importing Collections & Environment
-
-1. **Open Postman** (desktop or web).
-2. **Import the Collections:**
-   - Click **Import** > **Upload Files** > select all files in `webrtc/postman/collections/`.
-3. **Import the Environment:**
-   - Click **Environments** (gear icon) > **Import** > select `environment.json`.
-4. **Select the Environment** from the dropdown before sending requests.
-
-#### Exporting Collection & Environment
-
-1. Click the three dots (`...`) next to the collection or environment.
-2. Select **Export**.
-3. Choose the recommended format (v2.1 for collections).
-4. Save the file for sharing or version control.
-
----
-
-#### JWT Token Generation in Pre-request Script
-
-
-This project uses a custom Postman pre-request script to generate a JWT access token (and optionally a refresh token) and set it in the HTTP Authorization header for authentication. The script is embedded in the collection and runs automatically before requests that require authentication.
-
-**How it works:**
-
-- The script generates a JWT access token using the `CryptoJS` library and the secret from the environment variable `JWT_SECRET`.
-- The payload includes fields like `sub`, `user_id`, `role`, `exp`, and `token_type` (either `access` or `refresh`).
-- The JWT is signed using HMAC SHA256 and encoded in Base64url.
-- The token is set in the `Authorization` header as `Bearer <token>`.
-
-**Example Pre-request Script:**
-
-```javascript
-(function () {
-  const now = Math.floor(Date.now() / 1000);
-
-  const CryptoJS = require("crypto-js");
-
-  const payload = {
-    sub: "123",
-    user_id: 27,
-    role: "client",
-    exp: Math.floor(Date.now() / 1000) + 3600,
-    token_type: "access"
-  };
-
-  const secret = pm.environment.get("JWT_SECRET");
-
-  if (!secret) {
-    throw new Error("JWT_SECRET is not set in environment");
-  }
-
-  const header = {
-    alg: "HS256",
-    typ: "JWT"
-  };
-
-  function base64url(source) {
-    return CryptoJS.enc.Base64.stringify(source)
-      .replace(/=+$/, '')
-      .replace(/\+/g, '-')
-      .replace(/\//g, '_');
-  }
-
-  const encodedHeader = base64url(
-    CryptoJS.enc.Utf8.parse(JSON.stringify(header))
-  );
-
-  const encodedPayload = base64url(
-    CryptoJS.enc.Utf8.parse(JSON.stringify(payload))
-  );
-
-  const signatureInput = encodedHeader + "." + encodedPayload;
-
-  const signature = CryptoJS.HmacSHA256(signatureInput, secret);
-
-  const encodedSignature = base64url(signature);
-
-  const jwtToken = `${encodedHeader}.${encodedPayload}.${encodedSignature}`;
-
-  pm.request.headers.upsert({
-    key: "Authorization",
-    value: `Bearer ${jwtToken}`
-  });
-
-})();
-```
-
----
-
-<a id="local-integration-testing"></a>
-### 4️⃣ 🐳 Local Integration Testing (Docker Compose)
-
-### 1️⃣ Create Test Environment File
-
-Under ```webrtc/```, create:
-
-```
-.env.test
-```
-
-Paste:
-```env
-USE_HTTPS=false
-DATABASE_URL=postgres://<test_user>:<test_password>@test-db:5432/auto_drafter_test
-JWT_SECRET=<your-test-jwt-secret>
-AUTODRAFTER_SECRET=<32-byte-hex-secp256k1-private-key-for-testing>
-CHAT_ENCRYPTION_KEY=<32-byte-hex-key-for-testing>
-
-POSTGRES_DB=auto_drafter_test
-POSTGRES_USER=<test_user>
-POSTGRES_PASSWORD=<test_password>
-```
-
-> **Note:** The initial database schema and test data are loaded from the SQL dump file located at:
->
-> ```
-> webrtc/db/dump.sql
-> ```
->
-> The DB container automatically uses this file to populate the database on startup.
-
----
-
-### 2️⃣ Build Containers
-
-```bash
-docker compose build
-```
-
----
-
-### 3️⃣ Run Integration Tests
-
-```bash
-docker compose --env-file .env.test up --exit-code-from newman --abort-on-container-exit
-```
-
----
-
-<a id="simulating-ci-with-act"></a>
-### 5️⃣ 🧪 Simulating CI with Act
-
-### 1️⃣ Run Act
-
-```bash
+```sh
 act push --secret-file webrtc/.env.test
 ```
 
-This will:
+### After changing the database
 
-* Simulate a `push` event
-* Load secrets
-* Run `.github/workflows/*.yml`
-* Execute Docker-based tests
-* Output CI-style logs locally
+Two things are easy to get wrong.
 
----
+**Write every schema change twice.** Add a migration in `db/migrations/` for existing databases,
+**and** mirror it into `webrtc/db/dump.sql`. Docker and CI load only `dump.sql`, so a migration on
+its own never reaches them.
 
-<a id="database-updates-sqlx-cache"></a>
-### 6️⃣ 🗄 Database Updates & SQLx Cache
+**Migration numbers are shared across branches**, not per branch. Two branches cut from the same
+point will pick the same number. Check which numbers other branches have claimed — the table in
+`webrtc/docs/Change-Code-docs.md` and GitHub issue #253 — before creating the file.
 
-After any schema change:
+Then refresh the query cache:
 
-```bash
+```sh
 cd src-rust
 cargo sqlx prepare
 ```
 
-Updates:
+This rewrites `.sqlx/`, which Docker builds rely on because they compile with `SQLX_OFFLINE=true`.
+Apply your migration to a real database *before* running it, or the check fails on tables that do
+not exist yet.
 
-```
-.sqlx/
-```
+## File tree
 
-Required after:
-
-* Adding tables
-* Changing columns
-* Updating constraints
-
-Failure to update `.sqlx` may cause compile-time errors.
-
----
-
-<a id="testing-methods-summary"></a>
-## 📋 Testing Methods Summary
-
-| Method         | Purpose                   | Command                                                                                    |
-| -------------- | ------------------------- | ------------------------------------------------------------------------------------------ |
-| Docker Compose | Local integration testing (API + DB + Newman tests) | `docker compose --env-file .env.test up --exit-code-from newman --abort-on-container-exit` |
-| GitHub Actions CI | Actual CI workflow (integration-tests + code-quality jobs) | Triggered on push/PR to `main`; see `.github/workflows/ci.yaml` |
-| Act            | Simulate GitHub Actions locally   | `act push --secret-file webrtc/.env.test`                                                  |
-
----
-
-<a id="file-tree"></a>
-## 🗂️ File Tree 
 ```
 MIL-Online/
 ├── .github/
-│   ├── workflows/ci.yaml      # Docker Compose + Newman integration tests, code-quality job
-│   └── instructions/          # error-handling.instructions.md, etc.
-└── webrtc/
+│   ├── workflows/ci.yaml       # the four CI jobs above
+│   └── instructions/           # error-handling rules, PR conventions
+├── db/migrations/              # numbered SQL migrations (shared across branches)
+└── webrtc/                     # the app
     ├── src/
-    │   ├── main.tsx              # Entry, routes
-    │   ├── App.tsx                # Landing / nav
-    │   ├── config/
-    │   │   └── api.ts             # VITE_* env (API_URL, WS URLs)
-    │   ├── constants/
-    │   │   └── texts.ts           # Long static strings (help text, copy)
-    │   ├── components/
-    │   │   ├── Routes/            # Router, ProtectedRoute
-    │   │   ├── SessionPage.tsx    # Session UI (Quill + Video + Chat)
-    │   │   ├── Video/             # VideoConference, WebRTC
-    │   │   ├── Quill/             # QuillEditor (Yjs)
-    │   │   ├── Chat/              # Chat sidebar
-    │   │   ├── Admin/             # Sidebar, Calendar (AdminCalendar.tsx + task assignment), Auth, Approvals
-    │   │   ├── Client/            # Home, Lawyers, Calendar, Auth
-    │   │   ├── Feed/              # Nostr feed integration
-    │   │   ├── Screening/         # Lawyer screening / affidavit checks
-    │   │   ├── SuperAdmin/        # Shared Host Dashboard shell (Super Admin/Paralegal), incl. HostGithubConfig/ panel
-    │   │   ├── Badge/             # AccountBadgePage.tsx
-    │   │   ├── ProfileSettings/   # User profile configuration
-    │   │   ├── (mlsEngine.ts, mlsEngineShared.ts, mlsChatSocket.ts, mlsTransport.ts, mlsStateCache.ts — MLS chat)
-    │   │   ├── States/            # Zustand (Global, Auth, Quill, Nostr, Feed)
-    │   │   ├── Utils/              # RoomUtils, apiClient, MediaTrack, Nostr, etc.
-    │   │   ├── Props/             # Shared prop-type definitions
-    │   │   ├── css/               # Per-component styles
-    │   │   └── ...
-    │   └── ...
-    ├── src-rust/                  # Rust backend workspace (2 crates)
-    │   ├── src/                   # main backend (auth, lawyers, bookings, chat)
-    │   └── paywall/               # Lightning/BTCPay payment microservice
-    ├── mls-wasm/                  # Standalone Rust crate (NOT in src-rust workspace) — MLS/Marmot engine → WASM
-    ├── src/mls-wasm-pkg/          # Generated wasm-pack output (built via `npm run build:mls`)
-    ├── db/
-    │   ├── dump.sql                # full Postgres schema, loaded on container startup
-    │   └── INSTRUCTIONS.md
-    ├── docs/                      # organized by component (auth/, nostr/, payments/, chat-attachments/, etc.)
-    ├── postman/                   # Newman/Postman API tests
-    ├── docker-compose.yaml        # DB + backend + newman
-    ├── Dockerfile.backend         # Backend dockerfile
-    ├── vite.config.ts
-    ├── package.json
-    └── README.md
+    │   ├── main.tsx            # entry point
+    │   ├── App.tsx             # root component and routing
+    │   ├── config/api.ts       # reads VITE_* settings
+    │   ├── constants/texts.ts  # long fixed strings
+    │   └── components/
+    │       ├── Routes/         # router and route guards
+    │       ├── SessionPage.tsx # a session: document, video, chat
+    │       ├── Video/          # video calls
+    │       ├── Quill/          # shared editor
+    │       ├── Chat/           # in-session chat, attachments
+    │       ├── Calendar/       # shared calendar component
+    │       ├── Admin/          # lawyer-side pages, incl. Counsel (referrals)
+    │       ├── Client/         # client home, lawyer list, booking
+    │       ├── SuperAdmin/     # the shared staff dashboard
+    │       ├── Screening/      # legal-aid and affidavit review
+    │       ├── Badge/          # badge page
+    │       ├── ProfileSettings/
+    │       ├── Feed/           # Nostr feed
+    │       ├── States/         # Zustand stores
+    │       └── Utils/          # API client, Nostr and MLS helpers
+    ├── src-rust/               # Rust workspace (2 crates)
+    │   ├── src/                # API, login, database
+    │   └── paywall/            # payments
+    ├── mls-wasm/               # private-chat crate, built to WebAssembly (not in the workspace)
+    ├── db/dump.sql             # full schema — the only one Docker and CI load
+    ├── docs/                   # grouped by area: auth/, chat/, payments/, badges/, ...
+    ├── postman/                # API tests, one collection per endpoint group
+    ├── scripts/setup-docker.sh # first-time test setup
+    ├── docker-compose.yaml     # database, backend, test runner
+    └── Dockerfile.backend
 ```
 
----
-
-<a id="version-history"></a>
-## 🧾 Version History
+## Version history
 
 ### Unreleased
-- **Admin Calendar & task assignment** — Super Admin assigns tasks to Paralegals with status tracking (`pending`/`in_progress`/`done`); Paralegals also manage their own personal calendar events; edit rights enforced server-side per-row, not just in the UI
-- **Dual-repo GitHub ticket routing** — tickets route to either the maintainers' repo (env-configured) or a per-deployment Host repo (dashboard-configured, encrypted token at rest), replacing the earlier single-repo GitHub issue outbox
-- **Account lifecycle** — reversible deactivation and hard deletion, generalized from lawyers to Paralegals
-- **Account badges** — platform badges (all vouched-for roles) + Nostr-signed badges (lawyers), superseding the lawyer-only `lawyer_badges`
-- **Tab-based authorization** — `persona_tab_permissions` promoted from sidebar visibility to a real backend authorization source, with a hard eligibility ceiling and anti-lockout guarantees for Super Admin
-- **Support ticketing & audit logs** — universal escalation widget, structured audit trail
-- **AI screening** — on-device ONNX inference for indigency certificates and lawyer affidavits
-- **Chat** — 1:1 client↔lawyer chat migrated to end-to-end encrypted MLS/Marmot (superseding an earlier Nostr DM design)
-- **Paywall** — Lightning forwarding retry loop for missed payments
-- **Lawyer onboarding** — IBP HTML-parsing verification for Philippine bar credentials
 
----
+- **Referrals** — a lawyer can pass a booked matter to another approved lawyer, who accepts or
+  declines. The fee stays with the referring lawyer for now.
+- **Pro bono booking in one step** — an approved client taps their notification, picks a time, and
+  the code is applied for them. The payment step and the code box never appear.
+- **Staff dashboard rebuilt** — every tab rebuilt to the design reference, and made usable on a
+  phone.
+- **One review queue** — the two separate lawyer review pages became one, and the reviewer can now
+  read the application they are deciding on.
+- **Chat attachments** — files in the private chat are encrypted and stored on a Blossom server,
+  with a background job that retires and later erases unused ones.
+- **Notifications** — a real notifications table replaced page-by-page polling.
+- **Badge requests** — lawyers approved before badges existed can request one; Super Admin
+  approves or rejects it from the dashboard.
+- **Calendar and task assignment** — Super Admin assigns tasks to Paralegals with a status;
+  Paralegals keep their own notes. Edit rights are enforced per entry on the server.
+- **Tickets to two repositories** — reports route to the maintainers' repository or to this
+  deployment's own, replacing the single-repository setup.
+- **Account switch-off and deletion** — extended from lawyers to Paralegals.
+- **Badges** — platform badges for staff and lawyers, plus a signed Nostr badge for lawyers.
+- **Tab permissions became a real permission check** — with a fixed ceiling and Super Admin
+  lockout protection.
+- **Support tickets and audit log** — one report button for every role, and a structured trail of
+  security events.
+- **Local AI screening** — on-device model for certificates and affidavits, with a person still
+  deciding.
+- **Private chat moved to MLS** — replacing an earlier Nostr direct-message design.
+- **Payments** — retry loop for Lightning payments that were received but not forwarded.
+- **Lawyer sign-up** — checks Philippine bar credentials against the IBP listing.
