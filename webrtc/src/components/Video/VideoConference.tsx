@@ -618,7 +618,11 @@ const VideoChat: React.FC<VideoChatProps> = ({
   // second, redundant dial to someone we're already connected to.
   const selfPromotionTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
   const joinRetryTimerRef = useRef<number | null>(null);
-  const speakerAnalysersRef = useRef<Map<string, { analyser: AnalyserNode; ctx: AudioContext; data: Uint8Array<ArrayBuffer> }>>(new Map());
+  // Shared across every peer's speaking-indicator tap, so the room doesn't spend one
+  // real-time AudioContext thread per peer — see attachSpeakerAnalyser/removeSpeakerAnalyser,
+  // which disconnect just their own node rather than closing this out from under everyone else.
+  const speakerCtxRef = useRef<AudioContext | null>(null);
+  const speakerAnalysersRef = useRef<Map<string, { analyser: AnalyserNode; source: MediaStreamAudioSourceNode; data: Uint8Array<ArrayBuffer> }>>(new Map());
   const silenceCountersRef = useRef<Map<string, number>>(new Map());
   const speakerPollerRef = useRef<number | null>(null);
   const joinRetryCountRef = useRef(0);
@@ -2317,23 +2321,30 @@ const buildDspChain = async (
 
   const attachSpeakerAnalyser = (peerId: string, stream: MediaStream) => {
     const existing = speakerAnalysersRef.current.get(peerId);
-    if (existing) { try { existing.ctx.close(); } catch { /* already closed */ } speakerAnalysersRef.current.delete(peerId); }
+    // Disconnect just this peer's node — never close the shared context, or every other
+    // peer's speaking indicator dies the moment this one peer reattaches.
+    if (existing) { try { existing.source.disconnect(); } catch { /* already disconnected */ } speakerAnalysersRef.current.delete(peerId); }
     if (!stream.getAudioTracks().some(t => t.readyState === "live")) return;
     try {
-      const ctx = new AudioContext();
+      if (!speakerCtxRef.current || speakerCtxRef.current.state === "closed") {
+        speakerCtxRef.current = new AudioContext();
+      }
+      const ctx = speakerCtxRef.current;
       if (ctx.state === "suspended") ctx.resume().catch(() => {});
       const source = ctx.createMediaStreamSource(stream);
       const analyser = ctx.createAnalyser();
       analyser.fftSize = 512;
       analyser.smoothingTimeConstant = 0.5;
       source.connect(analyser);
-      speakerAnalysersRef.current.set(peerId, { analyser, ctx, data: new Uint8Array(new ArrayBuffer(analyser.fftSize)) });
+      speakerAnalysersRef.current.set(peerId, { analyser, source, data: new Uint8Array(new ArrayBuffer(analyser.fftSize)) });
     } catch { /* non-fatal — some environments block AudioContext */ }
   };
 
   const removeSpeakerAnalyser = (peerId: string) => {
     const entry = speakerAnalysersRef.current.get(peerId);
-    if (entry) { try { entry.ctx.close(); } catch { /* already closed */ } speakerAnalysersRef.current.delete(peerId); }
+    // Same rule as above: disconnect this peer's node only. The shared context is closed in
+    // exactly one place — the speaker-poller's unmount cleanup — once everyone is really gone.
+    if (entry) { try { entry.source.disconnect(); } catch { /* already disconnected */ } speakerAnalysersRef.current.delete(peerId); }
     silenceCountersRef.current.delete(peerId);
     setActiveSpeakers(prev => { if (!prev.has(peerId)) return prev; const next = new Set(prev); next.delete(peerId); return next; });
   };
@@ -2379,8 +2390,12 @@ const buildDspChain = async (
 
     return () => {
       if (speakerPollerRef.current) window.clearInterval(speakerPollerRef.current);
-      for (const { ctx } of speakerAnalysersRef.current.values()) { try { ctx.close(); } catch { /* already closed */ } }
+      // Everyone's really gone at this point (unmount), so this is the one place allowed to
+      // close the shared context — per-peer attach/remove only ever disconnect their own node.
+      for (const { source } of speakerAnalysersRef.current.values()) { try { source.disconnect(); } catch { /* already disconnected */ } }
       speakerAnalysersRef.current.clear();
+      try { speakerCtxRef.current?.close(); } catch { /* already closed */ }
+      speakerCtxRef.current = null;
     };
   }, []);
 
