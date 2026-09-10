@@ -4,10 +4,18 @@ import * as Y from "yjs";
 import Quill from "quill";
 import { QuillBinding } from "y-quill";
 import DOMPurify from "dompurify";
+import type Delta from "quill-delta";
+
+import { downloadBlob, safeFileName } from "../Utils/downloadFile";
+import { renderDeltaToPdf } from "../Utils/deltaToPdf";
+import { createPdfDoc, pdfToBlob } from "../Utils/pdfDocument";
+import { deltaToDocx } from "../Utils/deltaToDocx";
 import {
   Box,
   Button,
   CircularProgress,
+  Menu,
+  MenuItem,
   Dialog,
   DialogActions,
   DialogContent,
@@ -35,6 +43,14 @@ export interface SessionDocMeta {
    *  rows created before uploads existed, which are all authored. */
   kind?: "authored" | "upload";
 }
+
+export type ExportFormat = "pdf" | "docx" | "html";
+
+const EXPORT_FORMATS: { format: ExportFormat; label: string }[] = [
+  { format: "pdf", label: "PDF" },
+  { format: "docx", label: "Word (.docx)" },
+  { format: "html", label: "Web page (.html)" },
+];
 
 export interface SessionDoc {
   id: number;
@@ -85,10 +101,6 @@ const ESCAPES: Record<string, string> = {
 /** Escapes plain text (title, author) for interpolation into the export shell. */
 const escapeText = (text: string) => text.replace(/[&<>"']/g, (c) => ESCAPES[c]);
 
-/** Strips path separators and characters browsers/OSes reject in a download name. */
-const safeFileName = (title: string) =>
-  title.trim().replace(/[/\\?%*:|"<>]/g, "-").slice(0, 80) || "document";
-
 const downloadDoc = (doc: SessionDoc) => {
   const title = escapeText(doc.title);
   // The body is peer-authored and reaches us over an unauthenticated CRDT, so it is
@@ -96,15 +108,7 @@ const downloadDoc = (doc: SessionDoc) => {
   // whatever opens it.
   const body = DOMPurify.sanitize(doc.body || "<p>This document is empty.</p>");
   const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${title}</title><style>body { font-family: "Cormorant Garamond", serif; color: ${PARCHMENT_INK}; background: ${PARCHMENT}; padding: 2rem; } h1, h2, h3 { font-family: "Cormorant Garamond", serif; } strong { font-weight: 600; }</style></head><body><h1>${title}</h1><p style="opacity: 0.7;">${escapeText(doc.author)}</p>${body}</body></html>`;
-  const blob = new Blob([html], { type: "text/html;charset=utf-8" });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = `${safeFileName(doc.title)}.html`;
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-  URL.revokeObjectURL(url);
+  downloadBlob(new Blob([html], { type: "text/html;charset=utf-8" }), `${safeFileName(doc.title)}.html`);
 };
 
 /**
@@ -118,11 +122,12 @@ const downloadDoc = (doc: SessionDoc) => {
 const bodyDocName = (room: string, sessionEpoch: number, doc: Pick<SessionDocMeta, "id" | "kind">) =>
   `${room}-${sessionEpoch}-${doc.kind === "upload" ? "updoc" : "doc"}-${doc.id}`;
 
-const getDocBodyHtml = (
+/** HTML for presenting, Delta for PDF/DOCX. Both come off one throwaway Quill. */
+const getDocBody = (
   room: string,
   sessionEpoch: number,
   doc: Pick<SessionDocMeta, "id" | "kind">,
-): Promise<string> =>
+): Promise<{ html: string; delta: Delta }> =>
   new Promise((resolve, reject) => {
     const ydoc = new Y.Doc();
     const provider = createAuthedProvider(bodyDocName(room, sessionEpoch, doc), ydoc);
@@ -149,11 +154,19 @@ const getDocBodyHtml = (
       const host = document.createElement("div");
       const quill = new Quill(host, { modules: { toolbar: false } });
       const binding = new QuillBinding(ydoc.getText("body"), quill);
+      // Valid immediately: QuillBinding applies the Yjs state in its constructor.
       const html = quill.getSemanticHTML(0, quill.getLength());
+      const delta = quill.getContents();
       binding.destroy();
-      settle(() => resolve(html));
+      settle(() => resolve({ html, delta }));
     });
   });
+
+const getDocBodyHtml = async (
+  room: string,
+  sessionEpoch: number,
+  doc: Pick<SessionDocMeta, "id" | "kind">,
+): Promise<string> => (await getDocBody(room, sessionEpoch, doc)).html;
 
 /** Uploads are held in the same CRDT as authored documents and sync to every participant,
  *  so they are text-shaped and small by design. Anything else belongs in real storage. */
@@ -365,6 +378,8 @@ export default function SessionDocuments({
   };
 
   const [uploading, setUploading] = useState(false);
+  const [exportingId, setExportingId] = useState<number | null>(null);
+  const [exportMenu, setExportMenu] = useState<{ el: HTMLElement; doc: SessionDocMeta } | null>(null);
 
   /**
    * Adds a file to the session's documents. Open to the client as well as the lawyer — a
@@ -419,13 +434,26 @@ export default function SessionDocuments({
 
   /** Both actions read the body on demand, so both can fail — surface it rather than
    *  exporting or presenting a blank page. */
-  const handleDownload = async (doc: SessionDocMeta) => {
+  const handleDownload = async (doc: SessionDocMeta, format: ExportFormat) => {
     if (!room) return;
+    setExportingId(doc.id);
     try {
-      downloadDoc({ ...doc, body: await getDocBodyHtml(room, sessionEpoch, doc) });
+      const { html, delta } = await getDocBody(room, sessionEpoch, doc);
+      const name = safeFileName(doc.title);
+      if (format === "pdf") {
+        const rendered = renderDeltaToPdf(delta, createPdfDoc(), { title: doc.title, author: doc.author });
+        downloadBlob(pdfToBlob(rendered), `${name}.pdf`);
+      } else if (format === "docx") {
+        downloadBlob(await deltaToDocx(delta), `${name}.docx`);
+      } else {
+        downloadDoc({ ...doc, body: html });
+      }
       logSessionEvent(room, "session.document_downloaded", doc.id);
     } catch {
       showAlert("Could not read that document. Check your connection and try again.", "danger");
+    } finally {
+      setExportingId(null);
+      setExportMenu(null);
     }
   };
 
@@ -445,18 +473,11 @@ export default function SessionDocuments({
 
   const downloadRecording = () => {
     if (!recordedBlob) return;
-    const url = URL.createObjectURL(recordedBlob);
-    const link = document.createElement("a");
-    link.href = url;
     const timestamp = new Date().toISOString().slice(0, 19).replace(/:/g, "-");
     // Extension follows the Blob's actual type rather than a hardcoded .webm, so a browser
     // that negotiated a different container doesn't produce a mislabelled file.
     const ext = recordedBlob.type.includes("mp4") ? "mp4" : "webm";
-    link.download = `recording-${room}-${timestamp}.${ext}`;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(url);
+    downloadBlob(recordedBlob, `recording-${room}-${timestamp}.${ext}`);
     logSessionEvent(room, "session.recording_downloaded");
     onRecordingSaved?.();
   };
@@ -580,9 +601,15 @@ export default function SessionDocuments({
                     </IconButton>
                   </Tooltip>
                 )}
-                <Tooltip title="Download">
-                  <IconButton size="small" onClick={() => handleDownload(doc)}>
-                    <DownloadIcon sx={{ fontSize: 16 }} />
+                <Tooltip title="Download as…">
+                  <IconButton
+                    size="small"
+                    disabled={exportingId === doc.id}
+                    onClick={(e) => setExportMenu({ el: e.currentTarget, doc })}
+                  >
+                    {exportingId === doc.id
+                      ? <CircularProgress size={16} />
+                      : <DownloadIcon sx={{ fontSize: 16 }} />}
                   </IconButton>
                 </Tooltip>
                 <Button
@@ -599,6 +626,21 @@ export default function SessionDocuments({
           })}
         </Box>
       )}
+
+      <Menu
+        anchorEl={exportMenu?.el ?? null}
+        open={Boolean(exportMenu)}
+        onClose={() => setExportMenu(null)}
+      >
+        {EXPORT_FORMATS.map(({ format, label }) => (
+          <MenuItem
+            key={format}
+            onClick={() => exportMenu && handleDownload(exportMenu.doc, format)}
+          >
+            {label}
+          </MenuItem>
+        ))}
+      </Menu>
 
       {/* Compose sheet — light parchment island */}
       <Dialog open={composing !== null} onClose={() => setComposing(null)} maxWidth="sm" fullWidth>

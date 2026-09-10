@@ -76,6 +76,14 @@ jest.mock("../../components/Utils/apiClient", () => ({
   refreshAccessToken: () => Promise.resolve(null),
 }));
 
+// jspdf is ESM-only and unparseable by Jest; pdfDocument is the only module that loads it,
+// so stubbing that boundary keeps this suite off the whole graph.
+jest.mock("../../components/Utils/pdfDocument", () => ({
+	__esModule: true,
+	createPdfDoc: () => ({}),
+	pdfToBlob: () => new Blob(),
+}));
+
 describe("SessionPage participant name persistence", () => {
   const roomId = "room-123";
   const storageKey = `session.userName.${roomId}`;

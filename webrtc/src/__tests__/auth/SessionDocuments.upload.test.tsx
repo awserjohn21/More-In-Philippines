@@ -20,6 +20,14 @@ jest.mock('../../components/Utils/sessionEvents', () => ({
   logSessionEvent: jest.fn(),
 }));
 
+// jspdf is ESM-only and unparseable by Jest; pdfDocument is the only module that loads it,
+// so stubbing that boundary keeps this suite off the whole graph.
+jest.mock("../../components/Utils/pdfDocument", () => ({
+	__esModule: true,
+	createPdfDoc: () => ({}),
+	pdfToBlob: () => new Blob(),
+}));
+
 function renderPanel(canAuthor: boolean) {
   return render(
     <MemoryRouter initialEntries={['/session/42']}>
