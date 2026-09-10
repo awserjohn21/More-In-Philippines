@@ -25,6 +25,7 @@ import {
   useMediaQuery,
 } from "@mui/material";
 import { alpha } from "@mui/material/styles";
+import type { SxProps, Theme } from "@mui/material/styles";
 import MoreHorizIcon from "@mui/icons-material/MoreHoriz";
 import MicIcon from "@mui/icons-material/Mic";
 import MicOffIcon from "@mui/icons-material/MicOff";
@@ -177,6 +178,12 @@ const NameBar = ({ children, small }: { children: React.ReactNode; small?: boole
 interface ThumbnailTileProps {
   id: string;
   isLocal?: boolean;
+  // "focused" is the same tile, sized/positioned as the speaker-mode spotlight instead of a
+  // small strip tile — never a different render branch, so a peer moving between roles never
+  // remounts (see the speaker-mode layout below, which relies on exactly that).
+  role?: "focused" | "thumbnail";
+  // Positioning override (e.g. CSS Grid placement) merged over this tile's own base sizing.
+  sx?: SxProps<Theme>;
   attachVideoRef?: (id: string, el: HTMLVideoElement | null) => void;
   displayName?: string;
   isActiveSpeaker?: boolean;
@@ -188,6 +195,12 @@ interface ThumbnailTileProps {
   // unmuted autoplay; attaching muted lets the picture render, then a single user
   // gesture (see the "Tap to enable sound" affordance) flips this to false.
   remoteMuted?: boolean;
+  // Local-only, and only rendered while role === "focused" — matches what the old
+  // speaker-mode focused slot showed before this tile absorbed it.
+  isCameraLoading?: boolean;
+  // Only meaningful while role === "focused": shows the Unpin button.
+  isPinned?: boolean;
+  onUnpin?: () => void;
 }
 
 // Tile geometry for the gallery grid. Tiles used to be sized by width alone
@@ -339,25 +352,39 @@ const RemoteGridTile = React.memo(({ peerId, attachVideoRef, displayName, isActi
 });
 
 const ThumbnailTile = React.memo(({
-  id, isLocal,
+  id, isLocal, role = "thumbnail", sx,
   attachVideoRef, displayName, isActiveSpeaker,
   localStreamReady, attachLocalVideo, isCameraOff, isMuted, remoteMuted,
+  isCameraLoading, isPinned, onUnpin,
 }: ThumbnailTileProps) => {
   const videoRef = useCallback(
     (el: HTMLVideoElement | null) => attachVideoRef?.(id, el),
     [id, attachVideoRef],
   );
+  const isFocused = role === "focused";
+  const unpinButton = isFocused && isPinned && (
+    <Tooltip title="Unpin">
+      <IconButton
+        size="small"
+        onClick={onUnpin}
+        sx={{ position: "absolute", top: 8, right: 8, zIndex: 3, bgcolor: "rgba(0,0,0,0.45)", "@media (max-width: 640px)": { width: 44, height: 44 }, color: "text.primary", "&:hover": { bgcolor: "rgba(0,0,0,0.7)" } }}
+      >
+        <PushPinIcon fontSize="small" />
+      </IconButton>
+    </Tooltip>
+  );
   return (
     <Box sx={{
       position: "relative",
+      minWidth: 0,
       // 96px filmstrip tiles on phones, per the mobile spec; the fluid clamp keeps
       // its existing behaviour above that width (13vw would collapse to ~47px on a
       // phone and clamp to 90px, so this is a small, deliberate bump to spec).
-      flex: "0 0 clamp(90px, 13vw, 150px)",
-      "@media (max-width: 640px)": { flex: "0 0 96px" },
+      flex: isFocused ? 1 : "0 0 clamp(90px, 13vw, 150px)",
+      ...(isFocused ? {} : { "@media (max-width: 640px)": { flex: "0 0 96px" } }),
       aspectRatio: "16/9",
-      bgcolor: "brand.surface2", borderRadius: 1.5, overflow: "hidden",
-      ...(isLocal ? { outline: "2px solid", outlineColor: "primary.main", outlineOffset: "1px" } : {}),
+      bgcolor: "brand.surface2", borderRadius: isFocused ? 2 : 1.5, overflow: "hidden",
+      ...(isLocal && !isFocused ? { outline: "2px solid", outlineColor: "primary.main", outlineOffset: "1px" } : {}),
       transition: "opacity 240ms ease",
       ...(!isLocal ? {
         animation: "tile-enter 320ms cubic-bezier(0.34,1.56,0.64,1)",
@@ -367,21 +394,37 @@ const ThumbnailTile = React.memo(({
         },
         "@media (prefers-reduced-motion: reduce)": { animation: "none" },
       } : {}),
+      ...sx,
     }}>
       {isLocal ? (
         <>
+          {isFocused && isCameraLoading && (
+            <Skeleton variant="rectangular" sx={{ position: "absolute", inset: 0, bgcolor: "brand.surfaceRaise", zIndex: 1 }} />
+          )}
           {localStreamReady && (
             <video ref={attachLocalVideo} autoPlay playsInline muted style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} />
           )}
           {isCameraOff && (
             <Box sx={{ position: "absolute", inset: 0, bgcolor: "brand.surface2", display: "flex", alignItems: "center", justifyContent: "center" }}>
-              <VideocamOffIcon sx={{ color: "text.disabled", fontSize: 20 }} />
+              <VideocamOffIcon sx={{ color: "text.disabled", fontSize: isFocused ? 32 : 20 }} />
             </Box>
           )}
-          <NameBar small>
-            {isMuted && <MicOffIcon sx={{ color: "error.main", fontSize: 12 }} />}
-            <Typography variant="caption" sx={{ color: "text.primary", fontWeight: 700, fontSize: "0.72rem", textShadow: "0 1px 3px rgba(0,0,0,0.9)", lineHeight: 1.2 }}>You</Typography>
+          <NameBar small={!isFocused}>
+            {isMuted && <MicOffIcon sx={{ color: "error.main", fontSize: isFocused ? 14 : 12 }} />}
+            <Typography variant={isFocused ? "body2" : "caption"} sx={{ color: "text.primary", fontWeight: 700, fontSize: isFocused ? undefined : "0.72rem", textShadow: "0 1px 3px rgba(0,0,0,0.9)", lineHeight: 1.2 }}>
+              {isFocused ? `You · ${displayName}` : "You"}
+            </Typography>
           </NameBar>
+          {isFocused && (
+            <Box sx={{
+              position: "absolute", inset: 0, borderRadius: "inherit",
+              border: "2.5px solid", borderColor: "success.main",
+              pointerEvents: "none", zIndex: 2,
+              opacity: isActiveSpeaker ? 1 : 0,
+              transition: "opacity 150ms ease",
+            }} />
+          )}
+          {unpinButton}
         </>
       ) : (
         <>
@@ -390,23 +433,24 @@ const ThumbnailTile = React.memo(({
             autoPlay playsInline muted={remoteMuted}
             style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
           />
-          {isCameraOff && (
+          {!isFocused && isCameraOff && (
             <Box sx={{ position: "absolute", inset: 0, bgcolor: "brand.surface2", display: "flex", alignItems: "center", justifyContent: "center" }}>
               <VideocamOffIcon sx={{ color: "text.disabled", fontSize: 20 }} />
             </Box>
           )}
-          <NameBar small>
-            <Typography variant="caption" sx={{ color: "text.primary", fontWeight: 700, fontSize: "0.72rem", textShadow: "0 1px 3px rgba(0,0,0,0.9)", lineHeight: 1.2 }}>
+          <NameBar small={!isFocused}>
+            <Typography variant={isFocused ? "body2" : "caption"} sx={{ color: "text.primary", fontWeight: 700, fontSize: isFocused ? undefined : "0.72rem", textShadow: "0 1px 3px rgba(0,0,0,0.9)", lineHeight: 1.2 }}>
               {displayName}
             </Typography>
           </NameBar>
           <Box sx={{
             position: "absolute", inset: 0, borderRadius: "inherit",
-            border: "2px solid", borderColor: "success.main",
+            border: isFocused ? "2.5px solid" : "2px solid", borderColor: "success.main",
             pointerEvents: "none", zIndex: 2,
             opacity: isActiveSpeaker ? 1 : 0,
             transition: "opacity 150ms ease",
           }} />
+          {unpinButton}
         </>
       )}
     </Box>
@@ -2446,11 +2490,6 @@ const buildDspChain = async (
   // this can't run at the same time as that path.
   const remoteActiveSpeakerId = remotePeerIds.find((id) => activeSpeakers.has(id));
   const focusedPeerId = pinnedPeerId ?? remoteActiveSpeakerId ?? remotePeerIds[0] ?? localPeerId;
-  const isFocusedLocal = focusedPeerId === localPeerId;
-  const focusedVideoRef = useCallback(
-    (el: HTMLVideoElement | null) => { if (!isFocusedLocal && focusedPeerId) attachVideoRef(focusedPeerId, el); },
-    [focusedPeerId, isFocusedLocal, attachVideoRef],
-  );
 
   const participantList = Object.entries(participants);
   const isLocalSpotlighted = spotlightPeerId === localPeerId;
@@ -2702,105 +2741,60 @@ const buildDspChain = async (
         </Box>
       ) : layoutMode === "speaker" ? (
         // SPEAKER MODE (design brief §3) — focused tile (pinned, else the active
-        // speaker) + a column of everyone else. Only reachable when nobody is
-        // screen sharing, so it can never interact with the block above.
-        // Stacks on phones so the side column becomes a horizontal filmstrip under
-        // the focused tile — a 200px column would take over half a 360px screen.
-        // sx-only: the render tree is identical at every width, so this is not the
-        // conditional-render class of change that produced the f7d8203 regression.
-        <Box sx={{ display: "flex", flexDirection: { xs: "column", sm: "row" }, gap: 1 }}>
-          <Box sx={{
-            position: "relative", flex: 1, minWidth: 0, aspectRatio: "16/9",
-            bgcolor: "brand.surface2", borderRadius: 2, overflow: "hidden",
-          }}>
-            {isFocusedLocal ? (
-              <>
-                {isCameraLoading && (
-                  <Skeleton variant="rectangular" sx={{ position: "absolute", inset: 0, bgcolor: "brand.surfaceRaise", zIndex: 1 }} />
-                )}
-                {localStreamReady && (
-                  <video ref={attachLocalVideo} autoPlay playsInline muted style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} />
-                )}
-                {isCameraOff && (
-                  <Box sx={{ position: "absolute", inset: 0, bgcolor: "brand.surface2", display: "flex", alignItems: "center", justifyContent: "center" }}>
-                    <VideocamOffIcon sx={{ color: "text.disabled", fontSize: 32 }} />
-                  </Box>
-                )}
-                <NameBar>
-                  {isMuted && <MicOffIcon sx={{ color: "error.main", fontSize: 14 }} />}
-                  <Typography variant="body2" sx={{ color: "text.primary", fontWeight: 700, textShadow: "0 1px 4px rgba(0,0,0,0.9)", lineHeight: 1.2 }}>
-                    You · {displayName}
-                  </Typography>
-                </NameBar>
-              </>
-            ) : (
-              <>
-                <video
-                  ref={focusedVideoRef}
-                  autoPlay playsInline
-                  style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
-                />
-                <NameBar>
-                  <Typography variant="body2" sx={{ color: "text.primary", fontWeight: 700, textShadow: "0 1px 4px rgba(0,0,0,0.9)", lineHeight: 1.2 }}>
-                    {participants[focusedPeerId] || "Participant"}
-                  </Typography>
-                </NameBar>
-              </>
-            )}
+        // speaker) + everyone else, laid out as one flat CSS Grid of ThumbnailTile
+        // siblings. Only reachable when nobody is screen sharing, so it can never
+        // interact with the block above.
+        //
+        // Every peer (including "__local__") is always a direct child of this one
+        // grid — moving between "focused" and "thumbnail" only changes a tile's own
+        // gridColumn/gridRow (via its `role`/`sx` props), it never moves to a
+        // different parent. That's what stops the remount ticket 04 was filed
+        // about: previously the focused slot was a literal branch swap
+        // (`isFocusedLocal ? <.../> : <.../>`) and the thumbnail list re-filtered
+        // by `!== focusedPeerId`, so a peer transitioning roles unmounted from one
+        // spot and mounted fresh in the other — every time the active speaker
+        // changed, with no layout switch at all. Gallery mode is intentionally
+        // untouched and still remounts everyone on a gallery↔speaker toggle — a
+        // separate, accepted gap (see ticket 04 in the punch list).
+        (() => {
+          const speakerIds = [localPeerId, ...remotePeerIds];
+          const thumbIds = speakerIds.filter((sid) => sid !== focusedPeerId);
+          return (
             <Box sx={{
-              position: "absolute", inset: 0, borderRadius: "inherit",
-              border: "2.5px solid", borderColor: "success.main",
-              pointerEvents: "none", zIndex: 2,
-              opacity: activeSpeakers.has(isFocusedLocal ? "__local__" : focusedPeerId) ? 1 : 0,
-              transition: "opacity 150ms ease",
-            }} />
-            {pinnedPeerId === focusedPeerId && (
-              <Tooltip title="Unpin">
-                <IconButton
-                  size="small"
-                  onClick={() => setPinnedPeerId(null)}
-                  sx={{ position: "absolute", top: 8, right: 8, zIndex: 3, bgcolor: "rgba(0,0,0,0.45)", "@media (max-width: 640px)": { width: 44, height: 44 }, color: "text.primary", "&:hover": { bgcolor: "rgba(0,0,0,0.7)" } }}
-                >
-                  <PushPinIcon fontSize="small" />
-                </IconButton>
-              </Tooltip>
-            )}
-          </Box>
-
-          {/* Right column — everyone except whoever is focused. Reuses the same
-              ThumbnailTile the sharing layout already relies on. */}
-          <Box sx={{
-            width: { xs: "100%", sm: 200 },
-            flexShrink: 0,
-            display: "flex",
-            flexDirection: { xs: "row", sm: "column" },
-            gap: 1,
-            overflowY: { xs: "visible", sm: "auto" },
-            overflowX: { xs: "auto", sm: "visible" },
-            pb: { xs: 0.5, sm: 0 },
-          }}>
-            {!isFocusedLocal && (
-              <ThumbnailTile
-                id={localPeerId} isLocal
-                localStreamReady={localStreamReady}
-                attachLocalVideo={attachLocalVideo}
-                isCameraOff={isCameraOff}
-                isMuted={isMuted}
-              />
-            )}
-            {remotePeerIds
-              .filter((id) => id !== focusedPeerId)
-              .map((id) => (
-                <ThumbnailTile
-                  key={id} id={id}
-                  attachVideoRef={attachVideoRef}
-                  displayName={participants[id] || "Participant"}
-                  isActiveSpeaker={activeSpeakers.has(id)}
-                  isCameraOff={camerasOff.has(id)}
-                />
-              ))}
-          </Box>
-        </Box>
+              display: "grid",
+              gridTemplateColumns: { xs: `repeat(${Math.max(thumbIds.length, 1)}, 1fr)`, sm: "1fr 200px" },
+              gridTemplateRows: { xs: "auto auto", sm: `repeat(${Math.max(thumbIds.length, 1)}, 1fr)` },
+              gap: 1, flex: 1, minHeight: 0,
+            }}>
+              {speakerIds.map((sid) => {
+                const isLocalTile = sid === localPeerId;
+                const isFocusedTile = sid === focusedPeerId;
+                const thumbIndex = thumbIds.indexOf(sid);
+                return (
+                  <ThumbnailTile
+                    key={sid}
+                    id={sid}
+                    isLocal={isLocalTile}
+                    role={isFocusedTile ? "focused" : "thumbnail"}
+                    sx={isFocusedTile
+                      ? { gridColumn: "1", gridRow: { xs: "1", sm: "1 / -1" } }
+                      : { gridColumn: { xs: thumbIndex + 1, sm: "2" }, gridRow: { xs: "2", sm: thumbIndex + 1 } }}
+                    attachVideoRef={isLocalTile ? undefined : attachVideoRef}
+                    attachLocalVideo={isLocalTile ? attachLocalVideo : undefined}
+                    localStreamReady={isLocalTile ? localStreamReady : undefined}
+                    isCameraLoading={isLocalTile ? isCameraLoading : undefined}
+                    displayName={isLocalTile ? displayName : (participants[sid] || "Participant")}
+                    isActiveSpeaker={activeSpeakers.has(isLocalTile ? "__local__" : sid)}
+                    isCameraOff={isLocalTile ? isCameraOff : camerasOff.has(sid)}
+                    isMuted={isLocalTile ? isMuted : undefined}
+                    isPinned={isFocusedTile && pinnedPeerId === sid}
+                    onUnpin={() => setPinnedPeerId(null)}
+                  />
+                );
+              })}
+            </Box>
+          );
+        })()
       ) : (
         // GRID MODE
         <Box
