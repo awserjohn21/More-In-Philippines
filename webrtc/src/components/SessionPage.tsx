@@ -524,7 +524,9 @@ function SessionPage() {
             roster={{
               participants: roster?.participants ?? [],
               localPeerId: roster?.localPeerId ?? "",
-              activeSpeakers: roster?.activeSpeakers ?? new Set<string>(),
+              // No activeSpeakers here on purpose: it transitions several times a second, and
+              // threading it through this state re-rendered this page and the Quill editor every
+              // time. ParticipantRoster's rows subscribe to the speaking store per peer instead.
               pinnedPeerId: roster?.pinnedPeerId ?? null,
               raisedHands: roster?.raisedHands ?? new Set<string>(),
               handRaised: roster?.handRaised ?? false,

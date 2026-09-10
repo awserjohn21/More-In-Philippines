@@ -138,3 +138,27 @@ export const computeScreenShareEncodingProfile = ({
     label: `screen-${peers <= 2 ? "full" : "reduced"}`,
   };
 };
+
+/**
+ * Identity of a profile's *behavioural* parameters — everything setParameters actually writes,
+ * and nothing else.
+ *
+ * This is the key for the skip-if-unchanged memo in VideoConference's applyVideoQualityCapToPc.
+ * It exists because `label` is NOT safe for that job: the camera labels embed the peer count, so
+ * two tiers that resolve to byte-identical encodings carry different labels — `mesh-3-reduced`
+ * vs `mesh-4-reduced` (identical ever since 3 and 4 peers were merged onto one bitrate floor),
+ * and `mesh-1-full` vs `mesh-2-full`. Keying the memo on the label therefore reconfigured every
+ * live encoder in the room on a join that changed nothing at all, which is exactly the hazard
+ * that memo was added to avoid: a clean `setParameters` resolve does not guarantee the browser's
+ * encoder recovers cleanly, and a receiver can go silently black with no error on either side.
+ *
+ * Keeping this here rather than inline at the call site means the invariant "the memo key is
+ * exactly the written parameters" is testable, and `label` stays logging-only as documented.
+ */
+export const encodingParamsKey = (
+  profile: Pick<
+    VideoEncodingProfile,
+    "maxBitrateBps" | "scaleResolutionDownBy" | "degradationPreference"
+  >,
+): string =>
+  `${profile.maxBitrateBps}|${profile.scaleResolutionDownBy}|${profile.degradationPreference}`;

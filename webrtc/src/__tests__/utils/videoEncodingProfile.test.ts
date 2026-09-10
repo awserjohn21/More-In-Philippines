@@ -5,6 +5,7 @@ import {
   MIN_MAX_BITRATE_BPS,
   SCREEN_SHARE_BASE_MAX_BITRATE_BPS,
   SCREEN_SHARE_REDUCED_MAX_BITRATE_BPS,
+  encodingParamsKey,
 } from "../../components/Utils/videoEncodingProfile";
 
 /**
@@ -139,5 +140,66 @@ describe("computeScreenShareEncodingProfile", () => {
     for (const peerCount of [5, 9, 100]) {
       expect(computeScreenShareEncodingProfile({ peerCount })).toEqual(atCap);
     }
+  });
+});
+
+/**
+ * The memo key that guards live encoders against pointless reconfiguration.
+ *
+ * The bug these lock down: VideoConference memoized "already applied" per sender on
+ * `profile.label`, but the camera labels embed the peer count. So `mesh-3-reduced` and
+ * `mesh-4-reduced` compared unequal despite carrying identical parameters, and the roster-change
+ * effect re-stamped every already-live encoder in the room the moment a 4th participant joined —
+ * a simultaneous encoder reset on every peer, for no change whatsoever. That is a visible hitch
+ * for everyone already in the call, and per applyVideoQualityCapToPc's own comment it also risks
+ * a receiver going silently black.
+ */
+describe("encodingParamsKey", () => {
+  it("is equal across the 3→4 peer transition, so a 4th joiner re-stamps nobody", () => {
+    const three = computeVideoEncodingProfile({ peerCount: 3 });
+    const four = computeVideoEncodingProfile({ peerCount: 4 });
+    // Guard the premise as well as the key: if these tiers ever genuinely diverge, this test
+    // should start failing rather than silently asserting nothing.
+    expect(three.maxBitrateBps).toBe(four.maxBitrateBps);
+    expect(three.scaleResolutionDownBy).toBe(four.scaleResolutionDownBy);
+    expect(three.degradationPreference).toBe(four.degradationPreference);
+    expect(encodingParamsKey(three)).toBe(encodingParamsKey(four));
+    // ...even though the labels differ, which is exactly why the label was the wrong key.
+    expect(three.label).not.toBe(four.label);
+  });
+
+  it("is equal across the 1→2 peer transition", () => {
+    expect(encodingParamsKey(computeVideoEncodingProfile({ peerCount: 1 }))).toBe(
+      encodingParamsKey(computeVideoEncodingProfile({ peerCount: 2 })),
+    );
+  });
+
+  it("still differs across the genuine 2→3 tier crossing, so a real change is never skipped", () => {
+    expect(encodingParamsKey(computeVideoEncodingProfile({ peerCount: 2 }))).not.toBe(
+      encodingParamsKey(computeVideoEncodingProfile({ peerCount: 3 })),
+    );
+  });
+
+  it("distinguishes camera from screen-share profiles at the same peer count", () => {
+    // Screen share and camera land on the same sender via replaceTrack, so their keys must not
+    // collide or a share would inherit the camera's cap.
+    for (const peerCount of [1, 2, 3, 4]) {
+      expect(encodingParamsKey(computeVideoEncodingProfile({ peerCount }))).not.toBe(
+        encodingParamsKey(computeScreenShareEncodingProfile({ peerCount })),
+      );
+    }
+  });
+
+  it("changes if any single written parameter changes", () => {
+    const base = computeVideoEncodingProfile({ peerCount: 1 });
+    expect(encodingParamsKey({ ...base, maxBitrateBps: base.maxBitrateBps + 1 })).not.toBe(
+      encodingParamsKey(base),
+    );
+    expect(encodingParamsKey({ ...base, scaleResolutionDownBy: 2 })).not.toBe(
+      encodingParamsKey(base),
+    );
+    expect(
+      encodingParamsKey({ ...base, degradationPreference: "maintain-resolution" }),
+    ).not.toBe(encodingParamsKey(base));
   });
 });
