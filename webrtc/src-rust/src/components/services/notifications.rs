@@ -41,6 +41,10 @@ pub enum NotifType {
     BookingCancelled,
     /// A refund_requests row was opened for a cancelled paid booking.
     RefundPending,
+    /// A client successfully booked a slot (any tier — pro-bono, manual-review, or
+    /// auto-verified). Distinct from `PaymentVerified`, which tells the CLIENT their
+    /// payment cleared; this tells the LAWYER a new booking exists at all.
+    BookingCreated,
 }
 
 impl NotifType {
@@ -57,6 +61,7 @@ impl NotifType {
             Self::RescheduleDeclined => "reschedule_declined",
             Self::BookingCancelled => "booking_cancelled",
             Self::RefundPending => "refund_pending",
+            Self::BookingCreated => "booking_created",
         }
     }
 
@@ -75,6 +80,7 @@ impl NotifType {
             Self::RescheduleDeclined => "Reschedule declined",
             Self::BookingCancelled => "Booking cancelled",
             Self::RefundPending => "Refund pending",
+            Self::BookingCreated => "New booking",
         }
     }
 }

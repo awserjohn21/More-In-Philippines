@@ -59,6 +59,7 @@ export interface Consultation {
   /** The real lawyer_time_slots.id — needed for reschedule/cancel calls. */
   slotId: number;
   lawyerId: string;
+  lawyerNpub: string | null;
   lawyerName: string;
   date: string;
   time: string;
@@ -599,6 +600,9 @@ export function ConsultationCard({
           open={cancelOpen}
           onClose={() => setCancelOpen(false)}
           slotId={consultation.slotId}
+          lawyerNpub={consultation.lawyerNpub}
+          dateDisplay={consultation.date}
+          timeDisplay={consultation.time}
           onCancelled={() => onChanged?.()}
         />
       )}

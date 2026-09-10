@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from "react";
+import { useSearchParams } from "react-router-dom";
 import { format, isToday, isYesterday } from "date-fns";
 import {
   Box, Typography, Stack, Avatar, Chip, Button, IconButton,
@@ -321,6 +322,27 @@ export default function ClientMessages() {
       // Non-fatal
     }
   }, []);
+
+  // ── deep-link from a notification (e.g. "refund pending" → this lawyer's thread) ──────
+
+  const [searchParams, setSearchParams] = useSearchParams();
+
+  useEffect(() => {
+    const peer = searchParams.get("peer");
+    if (!peer || peer === selectedNpub || loadPhase === "loading") return;
+    const conv = conversations.find((c) => c.peerNpub === peer);
+    if (conv) {
+      selectConversation(conv);
+    } else {
+      // No conversation row yet — create-or-open it the same way starting a new thread does.
+      startConversation(peer);
+    }
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev);
+      next.delete("peer");
+      return next;
+    }, { replace: true });
+  }, [searchParams, conversations, loadPhase, selectedNpub, selectConversation, startConversation, setSearchParams]);
 
   const handleSend = () => {
     const text = replyText.trim();

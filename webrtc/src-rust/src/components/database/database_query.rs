@@ -864,6 +864,21 @@ pub async fn add_booked_slot(
                 ApiError::Db(e)
             })?;
         }
+        let lawyer_body = serde_json::json!({ "client_npub": claims.sub }).to_string();
+        create_notification(
+            &mut *tx,
+            CreateNotificationParams {
+                recipient_user_id: slot.lawyer_id as i32,
+                notif_type: NotifType::BookingCreated,
+                body: Some(&lawyer_body),
+                reference_id: Some(row.id),
+            },
+        )
+        .await
+        .map_err(|e| {
+            error!(error = ?e, "failed to write booking_created notification");
+            ApiError::Db(e)
+        })?;
         tx.commit().await.map_err(|e| {
             error!(error = ?e, "booking commit failed");
             ApiError::Db(e)
@@ -951,6 +966,21 @@ pub async fn add_booked_slot(
                 ApiError::Db(e)
             })?;
         }
+        let lawyer_body = serde_json::json!({ "client_npub": claims.sub }).to_string();
+        create_notification(
+            &mut *tx,
+            CreateNotificationParams {
+                recipient_user_id: slot.lawyer_id as i32,
+                notif_type: NotifType::BookingCreated,
+                body: Some(&lawyer_body),
+                reference_id: Some(row.id),
+            },
+        )
+        .await
+        .map_err(|e| {
+            error!(error = ?e, "failed to write booking_created notification");
+            ApiError::Db(e)
+        })?;
     }
 
     tx.commit().await.map_err(|e| {

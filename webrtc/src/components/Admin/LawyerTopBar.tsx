@@ -50,6 +50,7 @@ import {
   fetchNotifications,
   fetchUnreadCount,
   markNotificationRead,
+  parseNotificationBody,
   NotificationItem,
 } from '../Utils/notificationsApi';
 import NotificationBody from '../Client/NotificationBody';
@@ -248,11 +249,20 @@ export default function LawyerTopBar({ activeTab }: { activeTab: LawyerTab | nul
     switch (n.notif_type) {
       case 'reschedule_requested':
       case 'booking_cancelled':
-      case 'refund_pending':
+      case 'booking_created':
         // All three land on the Home tab's Requests rail / reschedule-requests rail.
         setNotifAnchor(null);
         navigate('/admin');
         break;
+      case 'refund_pending': {
+        // The client's cancellation message (with their Lightning address, if any) lands
+        // in this same conversation — see CancelBookingDialog's auto-message — so refunds
+        // route to Messages instead of the Home tab the other booking events use.
+        setNotifAnchor(null);
+        const peerNpub = parseNotificationBody(n.body)?.client_npub;
+        navigate(peerNpub ? `/admin/messages?peer=${encodeURIComponent(peerNpub)}` : '/admin/messages');
+        break;
+      }
     }
   };
 

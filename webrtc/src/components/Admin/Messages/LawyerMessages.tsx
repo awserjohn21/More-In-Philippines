@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from "react";
+import { useSearchParams } from "react-router-dom";
 import { format, isToday, isYesterday } from "date-fns";
 import {
   Box, Typography, Stack, Avatar, Chip, Button, IconButton,
@@ -287,6 +288,29 @@ export default function LawyerMessages() {
       // Non-fatal: unread will reconcile on the next poll.
     }
   }, []);
+
+  // ── deep-link from a notification (e.g. "refund pending" → this client's thread) ──────
+
+  const [searchParams, setSearchParams] = useSearchParams();
+
+  useEffect(() => {
+    const peer = searchParams.get("peer");
+    if (!peer || peer === selectedNpub || loadPhase === "loading") return;
+    const conv = conversations.find((c) => c.peerNpub === peer);
+    if (conv) {
+      selectConversation(conv);
+    } else {
+      // No conversation row yet (e.g. this cancellation's auto-message hasn't landed
+      // server-side yet) — open the thread directly so useChat can still load/send.
+      setSelectedNpub(peer);
+      setMobileView("thread");
+    }
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev);
+      next.delete("peer");
+      return next;
+    }, { replace: true });
+  }, [searchParams, conversations, loadPhase, selectedNpub, selectConversation, setSearchParams]);
 
   // ── send reply ──────────────────────────────────────────────────────────────
 

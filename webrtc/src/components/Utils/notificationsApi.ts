@@ -20,6 +20,7 @@ export const NOTIFICATION_TYPES = [
   'reschedule_declined',
   'booking_cancelled',
   'refund_pending',
+  'booking_created',
 ] as const;
 
 export type NotificationType = (typeof NOTIFICATION_TYPES)[number];
@@ -32,7 +33,7 @@ export type NotificationType = (typeof NOTIFICATION_TYPES)[number];
 export interface NotificationBodyPayload {
   lawyer_npub?: string;
   /** Present on the reverse direction — a notification sent TO a lawyer about a client
-   *  action (reschedule_requested, booking_cancelled, refund_pending). */
+   *  action (reschedule_requested, booking_cancelled, refund_pending, booking_created). */
   client_npub?: string;
   /** probono_approved only. */
   code?: string;

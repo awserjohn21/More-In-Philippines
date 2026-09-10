@@ -47,3 +47,12 @@ export async function notifyClient(clientNpub: string, body: string): Promise<bo
 export function probonoApprovedDmBody(code: string): string {
   return `Greetings! I approved your pro bono request. Your pro bono code is: ${code}`;
 }
+
+export function bookingCancelledDmBody(args: {
+  dateDisplay: string;
+  timeDisplay: string;
+  lightningAddress: string | null;
+}): string {
+  const address = args.lightningAddress?.trim() || 'client wallet information not provided';
+  return `I have cancelled my booking for ${args.dateDisplay} ${args.timeDisplay}. I am waiting for a refund.\n\n${address}`;
+}

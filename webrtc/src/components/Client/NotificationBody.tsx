@@ -170,6 +170,15 @@ export default function NotificationBody({
         </Caption>
       );
 
+    case 'booking_created':
+      return (
+        <Caption>
+          {clientName
+            ? `${clientName} booked a consultation with you.`
+            : 'A client booked a consultation with you.'}
+        </Caption>
+      );
+
     default:
       return <Caption>{n.body}</Caption>;
   }

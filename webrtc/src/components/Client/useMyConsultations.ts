@@ -62,6 +62,7 @@ function toConsultation(b: ClientBooking, now: Date): Consultation {
     id: String(b.id),
     slotId: b.id,
     lawyerId: String(b.lawyer_id),
+    lawyerNpub: b.lawyer_npub,
     // Placeholder until Nostr enrichment resolves — never left as a raw npub if a
     // display name is available, but never fabricated if one isn't.
     lawyerName: b.lawyer_npub ? `${b.lawyer_npub.slice(0, 8)}…${b.lawyer_npub.slice(-5)}` : 'Unknown lawyer',
