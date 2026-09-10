@@ -54,5 +54,5 @@ export function bookingCancelledDmBody(args: {
   lightningAddress: string | null;
 }): string {
   const address = args.lightningAddress?.trim() || 'client wallet information not provided';
-  return `I have cancelled my booking for ${args.dateDisplay} ${args.timeDisplay}. I am waiting for a refund.\n\n${address}`;
+  return `I have cancelled my booking for ${args.dateDisplay} ${args.timeDisplay}. I am waiting for a refund. \n\n${address}`;
 }

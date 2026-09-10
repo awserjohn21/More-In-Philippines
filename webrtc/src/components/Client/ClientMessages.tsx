@@ -614,7 +614,7 @@ export default function ClientMessages() {
                     ))}
                   </Stack>
                 )}
-                {msg.body && <Typography variant="body2">{msg.body}</Typography>}
+                {msg.body && <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap' }}>{msg.body}</Typography>}
                 <Typography
                   variant="caption"
                   sx={{
