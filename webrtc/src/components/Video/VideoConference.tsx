@@ -1298,9 +1298,14 @@ const buildDspChain = async (
         gain.gain.exponentialRampToValueAtTime(0.001, start + dur);
         osc.start(start);
         osc.stop(start + dur);
+        return osc;
       };
       tone(784, ctx.currentTime, 0.35);        // G5
-      tone(523.25, ctx.currentTime + 0.28, 0.5); // C5
+      const lastTone = tone(523.25, ctx.currentTime + 0.28, 0.5); // C5
+      // Without this, each knock leaves its AudioContext's real-time thread running forever.
+      lastTone.onended = () => {
+        try { ctx.close(); } catch { /* already closed */ }
+      };
     } catch {
       // AudioContext blocked in some environments — silently skip.
     }
