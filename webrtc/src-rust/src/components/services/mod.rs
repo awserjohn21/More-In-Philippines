@@ -22,5 +22,6 @@ pub mod notifications;
 pub mod screening_inference;
 pub mod screening_processor;
 pub mod session_doc_store;
+pub mod session_document_lifecycle;
 pub mod storage;
 pub mod tab_access_cache;

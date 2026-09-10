@@ -52,6 +52,10 @@ services:
       ATTACHMENT_LIFECYCLE_POLL_MS: ${ATTACHMENT_LIFECYCLE_POLL_MS:-}
       ATTACHMENT_WITHDRAWAL_AFTER_SECS: ${ATTACHMENT_WITHDRAWAL_AFTER_SECS:-}
       ATTACHMENT_ERASURE_AFTER_SECS: ${ATTACHMENT_ERASURE_AFTER_SECS:-}
+      # Consultation-document sweeper, same parse-then-default handling.
+      SESSION_DOCUMENT_LIFECYCLE_POLL_MS: ${SESSION_DOCUMENT_LIFECYCLE_POLL_MS:-}
+      SESSION_DOCUMENT_DELETE_GRACE_SECS: ${SESSION_DOCUMENT_DELETE_GRACE_SECS:-}
+      SESSION_DOCUMENT_RETENTION_SECS: ${SESSION_DOCUMENT_RETENTION_SECS:-}
       # /login/challenge rate-limit overrides — unset in real .env, so production keeps the
       # tight 2/sec-burst-10 default; only .env.test loosens this for the Newman auth suite.
       CHALLENGE_RATE_PER_SECOND: ${CHALLENGE_RATE_PER_SECOND:-}

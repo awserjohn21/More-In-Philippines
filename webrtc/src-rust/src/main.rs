@@ -132,6 +132,7 @@ use crate::components::services::screening_inference::GemmaOnnxClient;
 use crate::components::services::screening_processor::{
     reconcile_stuck_screening_submissions, start_screening_worker,
 };
+use crate::components::services::session_document_lifecycle::start_session_document_lifecycle_worker;
 use crate::components::services::tab_access_cache::{start_tab_access_refresher, TabAccessCache};
 
 /// Health check endpoint. Probes the database with a cheap `SELECT 1` and returns 200
@@ -366,6 +367,10 @@ async fn main() -> std::io::Result<()> {
     // then permanently erases long-withdrawn ones. Always runs -- unlike the screening workers,
     // nothing here depends on an external credential being configured.
     start_attachment_lifecycle_worker(pool.clone());
+
+    // Consultation documents: erases soft-deleted files once their grace window is up, and
+    // anything past the retention horizon. Same reason it always runs.
+    start_session_document_lifecycle_worker(pool.clone());
 
     // In-memory snapshot of `persona_tab_permissions`, backing the `tab_decision` authorization
     // check. Built ONCE here (not inside the app factory) and cloned as an `Arc` into every
