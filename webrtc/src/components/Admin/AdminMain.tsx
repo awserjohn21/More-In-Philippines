@@ -223,11 +223,16 @@ const AdminMain = () => {
         fetchUser()
         fetchWeekEvents()
         const roomInterval = setInterval(fetchUserRoom, 5000)
+        // Without this, a booking cancelled by the client after the Home tab loaded stays
+        // stuck showing "Upcoming" here forever — weekEvents was only ever fetched once on
+        // mount. Same 30s cadence as fetchRequests/fetchRescheduleRequests below.
+        const weekEventsInterval = setInterval(fetchWeekEvents, 30000)
 
         return () => {
             mounted = false
             clearInterval(interval)
             clearInterval(roomInterval)
+            clearInterval(weekEventsInterval)
         }
     }, [])
 
