@@ -14,7 +14,8 @@ use crate::components::structs::database::{
     AdminCalendarEvent, AdminCalendarEventsQuery, ClientBookingWithLawyerNpub,
     DeclineBookingRequest, LawyerNpub, LawyerTimeSlot, LawyerTimeSlotWithClientNpub,
     LawyerTimeSlotWithNpub, NewAdminEventRequest, NewBookedSlot, NewTaskAssignmentRequest,
-    NewUnavailableSlot, ProBonoDocs, RoomInfo, TaskStatusUpdateRequest, UpdateSlotRequest,
+    NewUnavailableSlot, ProBonoDocs, RescheduleBookingRequest, RoomInfo, TaskStatusUpdateRequest,
+    UpdateSlotRequest,
 };
 // use crate::components::authentication::global_auth::check_auth;
 
@@ -1281,6 +1282,186 @@ pub async fn confirm_booking(
     })?;
 
     Ok(HttpResponse::Ok().json(serde_json::json!({"message": "Booking confirmed"})))
+}
+
+/// Moves an existing booking to a new time. Client-initiated; the lawyer must re-confirm.
+///
+/// In place rather than cancel-and-rebook, deliberately: `ux_lawyer_time_slots_invoice_id`
+/// is unique, so a replacement row cannot carry `invoice_id` across without first nulling
+/// it on the old one. Updating the same row preserves `invoice_id`, `payment_tier`,
+/// `lightning_payment_hash` and `payment_proof_key` untouched — those are settled facts
+/// about a payment that already happened, and moving the appointment does not change them.
+///
+/// `attorney_confirmed` is reset, and that is the point of the feature. Confirmation is
+/// otherwise derived from the *payment tier* at booking time (see `add_booked_slot`), never
+/// from the time itself, so a moved booking would keep asserting the lawyer had agreed to a
+/// slot they never saw. Resetting it returns the booking to their Requests rail, which is
+/// also the only notification available — no booking event notifies anyone server-side.
+pub async fn reschedule_booking(
+    claims: Claims,
+    pool: web::Data<sqlx::PgPool>,
+    slot_id: web::Path<i64>,
+    body: web::Json<RescheduleBookingRequest>,
+) -> Result<HttpResponse, ApiError> {
+    let client_id = i64::from(claims.user_id);
+    let id = slot_id.into_inner();
+    let (start, end) = (body.start_time, body.end_time);
+
+    if end <= start {
+        return Err(ApiError::BadRequest(
+            "end_time must be after start_time".into(),
+        ));
+    }
+    if start <= chrono::Utc::now() {
+        return Err(ApiError::BadRequest(
+            "Cannot reschedule to a time in the past".into(),
+        ));
+    }
+
+    let mut tx = pool.get_ref().begin().await.map_err(ApiError::Db)?;
+
+    // Locked so a concurrent reschedule of the same booking cannot both pass the overlap
+    // check below and then both write.
+    let slot = sqlx::query!(
+        "SELECT lawyer_id, start_time, end_time FROM public.lawyer_time_slots
+         WHERE id = $1 AND client_id = $2 AND status = 'booked'
+         FOR UPDATE",
+        id,
+        client_id
+    )
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(ApiError::Db)?;
+
+    // One message for "not yours" and "not found" alike — distinguishing them would confirm
+    // the existence of other clients' booking ids to anyone who can guess a number.
+    let Some(slot) = slot else {
+        tx.rollback().await.ok();
+        return Err(ApiError::NotFound("Booking not found".into()));
+    };
+
+    // Nothing ever moves a finished consultation out of 'booked' — the hold sweeper only
+    // touches 'pending' and decline is the lawyer's action — so a booking from months ago
+    // is still selectable here. Without this a client could move a completed consultation
+    // to next week, resetting attorney_confirmed and re-listing it as a live request.
+    if slot.end_time <= chrono::Utc::now() {
+        tx.rollback().await.ok();
+        return Err(ApiError::ConflictWithCode(
+            "That consultation has already taken place and cannot be moved.".into(),
+            "BOOKING_ALREADY_ELAPSED",
+        ));
+    }
+
+    // Pro-bono quota is accounted per calendar month in `pro_bono_monthly_usage`, which has
+    // no foreign key to the booking and is never updated after insert. Moving a pro-bono
+    // booking across a month boundary would therefore either burn the client's allowance for
+    // a month they are no longer booked in, or free them to redeem a second code. Refusing
+    // is the only option that does not write to quota accounting from a second place.
+    let probono = sqlx::query!(
+        "SELECT booking_month, booking_year FROM public.pro_bono_monthly_usage
+         WHERE booking_id = $1",
+        id as i32
+    )
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(ApiError::Db)?;
+
+    if let Some(usage) = probono {
+        use chrono::Datelike;
+        let same_month =
+            start.month() as i32 == usage.booking_month && start.year() == usage.booking_year;
+        if !same_month {
+            tx.rollback().await.ok();
+            return Err(ApiError::ConflictWithCode(
+                "A pro bono consultation can only be moved within the same month. \
+                 Cancel and book again to use a different month."
+                    .into(),
+                "PROBONO_CROSS_MONTH",
+            ));
+        }
+    }
+
+    // `ux_lawyer_slot_active` is a UNIQUE index on the exact (lawyer_id, start_time,
+    // end_time) tuple, not an exclusion constraint — it would happily accept a move to
+    // 10:15 while 10:00-11:00 is booked. The frontend's fixed slot grid is what keeps that
+    // from happening today, and a server endpoint cannot assume it, so overlap is checked
+    // explicitly here against both booked/held slots and the lawyer's unavailable events.
+    let conflict = sqlx::query_scalar!(
+        r#"SELECT EXISTS(
+             SELECT 1 FROM public.lawyer_time_slots
+             WHERE lawyer_id = $1 AND id <> $2
+               AND (status = 'booked' OR (status = 'pending' AND reserved_until > now()))
+               AND start_time < $4 AND end_time > $3
+             UNION ALL
+             SELECT 1 FROM public.calendar_events
+             WHERE owner_user_id = $1 AND status = 'active' AND event_type = 'unavailable'
+               AND start_time < $4 AND end_time > $3
+           ) AS "conflict!""#,
+        slot.lawyer_id,
+        id,
+        start,
+        end
+    )
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(ApiError::Db)?;
+
+    if conflict {
+        tx.rollback().await.ok();
+        return Err(ApiError::ConflictWithCode(
+            "That time is no longer available. Please choose another.".into(),
+            "SLOT_UNAVAILABLE",
+        ));
+    }
+
+    let updated = sqlx::query!(
+        "UPDATE public.lawyer_time_slots
+         SET start_time = $3, end_time = $4, attorney_confirmed = false, updated_at = now()
+         WHERE id = $1 AND client_id = $2 AND status = 'booked'
+         RETURNING id, lawyer_id, start_time, end_time, attorney_confirmed",
+        id,
+        client_id,
+        start,
+        end
+    )
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(|e| {
+        // 23505 here is the exact-tuple `ux_lawyer_slot_active` collision, not the invoice
+        // replay that `is_unique_violation` names — so it gets its own message.
+        if is_unique_violation(&e) {
+            ApiError::ConflictWithCode(
+                "That time is no longer available. Please choose another.".into(),
+                "SLOT_UNAVAILABLE",
+            )
+        } else {
+            error!(client_id, slot_id = id, error = %e, "reschedule_booking update failed");
+            ApiError::Db(e)
+        }
+    })?;
+
+    let Some(updated) = updated else {
+        tx.rollback().await.ok();
+        return Err(ApiError::NotFound("Booking not found".into()));
+    };
+
+    tx.commit().await.map_err(ApiError::Db)?;
+
+    info!(
+        client_id,
+        slot_id = id,
+        from = %slot.start_time,
+        to = %start,
+        "booking rescheduled; awaiting lawyer re-confirmation"
+    );
+
+    Ok(HttpResponse::Ok().json(serde_json::json!({
+        "id": updated.id,
+        "lawyer_id": updated.lawyer_id,
+        "start_time": updated.start_time,
+        "end_time": updated.end_time,
+        "attorney_confirmed": updated.attorney_confirmed,
+    })))
 }
 
 /// Declines a booking by the attorney (marks as cancelled).

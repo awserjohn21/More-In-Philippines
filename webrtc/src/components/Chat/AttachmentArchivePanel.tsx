@@ -139,8 +139,7 @@ export function AttachmentArchivePanel({
 			>
 				<Stack
 					direction="row"
-					alignItems="center"
-					sx={{ px: 2, py: 1.5, borderBottom: "1px solid", borderColor: "divider" }}
+					sx={{ alignItems: "center", px: 2, py: 1.5, borderBottom: "1px solid", borderColor: "divider" }}
 				>
 					<Box sx={{ flex: 1, minWidth: 0 }}>
 						<Typography variant="subtitle1" sx={{ fontWeight: 700 }} noWrap>
@@ -171,7 +170,7 @@ export function AttachmentArchivePanel({
 								</Typography>
 							)}
 							{withdrawnRows.length > 0 && (
-								<Stack direction="row" alignItems="center" spacing={1}>
+								<Stack direction="row" spacing={1} sx={{ alignItems: "center" }}>
 									<Typography variant="caption" color="text.secondary">
 										{withdrawnRows.length} file{withdrawnRows.length === 1 ? "" : "s"} can be restored
 									</Typography>
@@ -238,9 +237,8 @@ export function AttachmentArchivePanel({
 							<Box key={row.ciphertextSha} sx={{ borderBottom: "1px solid", borderColor: "divider" }}>
 								<Stack
 									direction="row"
-									alignItems="center"
 									spacing={1.25}
-									sx={{ px: 2, py: 1.25 }}
+									sx={{ alignItems: "center", px: 2, py: 1.25 }}
 								>
 									{row.attachment.mime.startsWith("image/") || row.attachment.mime.startsWith("video/") ? (
 										<ImageOutlinedIcon
@@ -326,7 +324,7 @@ export function AttachmentArchivePanel({
 function RowSecondary({ row }: { row: ArchiveRow }) {
 	if (row.state === "available") {
 		return (
-			<Stack direction="row" spacing={0.75} alignItems="center">
+			<Stack direction="row" spacing={0.75} sx={{ alignItems: "center" }}>
 				<Typography variant="caption" color="text.secondary">
 					{formatBytes(row.status?.size_bytes ?? row.attachment.originalSize ?? 0)}
 				</Typography>
@@ -352,7 +350,7 @@ function RowSecondary({ row }: { row: ArchiveRow }) {
 	}
 	if (row.state === "erased") {
 		return (
-			<Stack direction="row" spacing={0.5} alignItems="center">
+			<Stack direction="row" spacing={0.5} sx={{ alignItems: "center" }}>
 				<ErrorOutlineIcon sx={{ fontSize: 12, color: "text.disabled" }} />
 				<Typography variant="caption" color="text.disabled">
 					Permanently deleted

@@ -99,7 +99,7 @@ describe('holidaysToBackgroundEvents', () => {
         end: '2026-01-02',
         allDay: true,
         display: 'background',
-        backgroundColor: '#ffebee',
+        backgroundColor: 'var(--cal-holiday-bg)',
         title: "New Year's Day",
         extendedProps: { isHoliday: true, holidayName: "New Year's Day" },
       },

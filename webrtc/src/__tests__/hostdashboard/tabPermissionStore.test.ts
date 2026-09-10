@@ -21,7 +21,7 @@ describe('useTabPermissionState', () => {
 
   it('goes idle -> loading -> ready with the eligible subset of the server response', async () => {
     mockedApi.get.mockResolvedValue({
-      data: { tab_keys: ['lawyers', 'certifications', 'badge'] },
+      data: { tab_keys: ['lawyers', 'schedule', 'badge'] },
     });
 
     const loadPromise = useTabPermissionState.getState().load();
@@ -31,7 +31,7 @@ describe('useTabPermissionState', () => {
 
     expect(useTabPermissionState.getState().status).toBe('ready');
     expect(useTabPermissionState.getState().tabKeys.sort()).toEqual(
-      ['badge', 'certifications', 'lawyers'].sort()
+      ['badge', 'lawyers', 'schedule'].sort()
     );
   });
 

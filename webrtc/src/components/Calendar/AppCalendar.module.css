@@ -1,38 +1,52 @@
 /*
- * Overrides Event Calendar's CSS custom properties to match the existing
- * MUI/Bootstrap palette already used across Calendar.module.css /
- * LawyerCalendar.module.css, so swapping the rendering engine reads as an
- * incremental upgrade rather than a redesign.
+ * Theming contract, and why it looks indirect.
+ *
+ * @event-calendar/core declares every `--ec-*` property on `.ec` itself
+ * (dist/index.css:5). A custom property declared on an element beats the value
+ * inherited from an ancestor, so setting `--ec-*` on the wrapper — as this file
+ * did for years — is silently shadowed and does nothing. The calendar rendered
+ * the library's own defaults, including its blue events.
+ *
+ * So: AppCalendar.tsx sets our `--cal-*` names on the wrapper from the MUI
+ * palette (those the library never declares, so they inherit normally), and the
+ * `.wrapper :global(.ec)` rule below maps them onto `--ec-*` at a specificity
+ * that outranks `.ec`.
+ *
+ * Values stay in the palette rather than here because the calendar instance is
+ * created in a mount-once effect: reading the theme at create time would rebuild
+ * the whole calendar on every theme toggle. Properties let CSS repaint instead.
  */
 .wrapper {
-  --ec-bg-color: #ffffff;
-  --ec-text-color: #374151;
-  --ec-border-color: #e5e7eb;
-  --ec-neutral-bg-color: #f8fafc;
-  --ec-list-event-hover-bg-color: rgba(37, 99, 235, 0.08);
-  --ec-today-bg-color: rgba(37, 99, 235, 0.08);
-  --ec-button-bg-color: #2563eb;
-  --ec-button-border-color: #2563eb;
-  --ec-button-hover-bg-color: #1d4ed8;
-  --ec-button-hover-border-color: #1d4ed8;
-  --ec-button-active-bg-color: #1e40af;
-  --ec-button-active-border-color: #1e40af;
-  --ec-event-bg-color: #2563eb;
-  --ec-event-border-color: #2563eb;
-  --ec-now-indicator-color: #ef4444;
-
   font-family: inherit;
-  color: #374151;
+  color: var(--cal-text);
 }
 
 .wrapper :global(.ec) {
   font-family: inherit;
+
+  --ec-bg-color: var(--cal-bg);
+  --ec-text-color: var(--cal-text);
+  --ec-border-color: var(--cal-border);
+  --ec-today-bg-color: var(--cal-today);
+  --ec-highlight-color: var(--cal-highlight);
+
+  --ec-button-bg-color: var(--cal-accent);
+  --ec-button-border-color: var(--cal-accent);
+  --ec-button-text-color: var(--cal-on-accent);
+  --ec-button-active-bg-color: var(--cal-accent-strong);
+  --ec-button-active-border-color: var(--cal-accent-strong);
+  --ec-button-active-text-color: var(--cal-on-accent);
+
+  --ec-event-bg-color: var(--cal-accent);
+  --ec-event-text-color: var(--cal-on-accent);
+  --ec-bg-event-color: var(--cal-bg-event);
+  --ec-now-indicator-color: var(--cal-now);
 }
 
 .wrapper :global(.ec-toolbar-title) {
   font-size: 1.1rem;
   font-weight: 600;
-  color: #374151;
+  color: var(--cal-text);
 }
 
 .wrapper :global(.ec-button) {
@@ -49,36 +63,5 @@
 .holidayLabel {
   font-size: 0.75rem;
   font-weight: 600;
-  color: #b91c1c;
-}
-
-/* Day-cell availability dots, matching the existing green/yellow/red convention. */
-.day-green,
-.day-yellow,
-.day-red {
-  position: relative;
-}
-
-.day-green::after,
-.day-yellow::after,
-.day-red::after {
-  content: "";
-  position: absolute;
-  top: 4px;
-  right: 4px;
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-}
-
-.day-green::after {
-  background-color: #22c55e;
-}
-
-.day-yellow::after {
-  background-color: #eab308;
-}
-
-.day-red::after {
-  background-color: #ef4444;
+  color: var(--cal-holiday-color);
 }

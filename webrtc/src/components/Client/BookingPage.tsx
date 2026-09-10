@@ -137,6 +137,18 @@ export default function BookingPage() {
   const exitPath = isLawyerCaller ? '/admin/counsel' : '/home';
   const doneCta = isLawyerCaller ? 'Back to Counsel' : 'View My Consultations';
   const donePath = isLawyerCaller ? '/admin/counsel' : '/consultations';
+  /**
+   * Set when the client arrived from their "pro bono approved" notification, which carries the
+   * code the lawyer's approval reserved for them. Its presence turns the payment step into an
+   * automatic redemption: they pick a time, and the code is applied without them ever seeing
+   * the method choice or the code input.
+   *
+   * Lawyer callers are excluded for the same reason the Pro Bono Code option is above — a
+   * lawyer booking a colleague has no pro-bono entitlement of their own to spend.
+   */
+  const autoProBonoCode = isLawyerCaller
+    ? null
+    : (location.state as { proBonoCode?: string } | null)?.proBonoCode ?? null;
 
   const [step, setStep] = useState<Step>('schedule');
   const [unavailableSlots, setUnavailableSlots] = useState<UnavailableSlot[]>([]);
@@ -412,7 +424,12 @@ export default function BookingPage() {
   };
 
   const Header = (
-    <Box sx={{ display: 'flex', alignItems: 'flex-start', gap: 2, mb: 3 }}>
+    // Tighter gap and a smaller avatar on phones. Everything in this row is
+    // unshrinkable — MUI gives Avatar `flexShrink: 0`, and each IconButton is a 24px
+    // glyph in 8px padding — so at the desktop sizing the fixed children alone came to
+    // ~248px of a ~296px phone viewport, leaving the lawyer's name to push the page
+    // sideways. Nothing clips horizontal overflow globally, so it scrolled the document.
+    <Box sx={{ display: 'flex', alignItems: 'flex-start', gap: { xs: 1, sm: 2 }, mb: 3 }}>
       {/* Back leaves the booking flow entirely; the payment step has its own
           in-flow back that returns to scheduling rather than exiting. */}
       {step === 'schedule' && (
@@ -420,16 +437,30 @@ export default function BookingPage() {
           <ArrowBackIcon />
         </IconButton>
       )}
-      <Avatar src={lawyer.image || undefined} variant="rounded" sx={{ width: 64, height: 64 }}>
+      <Avatar
+      src={lawyer.image || undefined}
+      variant="rounded"
+      sx={{ width: { xs: 44, sm: 64 }, height: { xs: 44, sm: 64 }, flexShrink: 0 }}
+    >
         {lawyer.name.charAt(0).toUpperCase()}
       </Avatar>
-      <Box sx={{ flex: 1 }}>
+      {/* `minWidth: 0` is the load-bearing part: without it a flex child's automatic
+          minimum size is its min-content, so a long name refuses to wrap or ellipsise
+          and widens the row instead. */}
+      <Box sx={{ flex: 1, minWidth: 0 }}>
         <Typography variant="overline" color="primary.main">
           {step === 'schedule' && 'Step 1 of 2 · Schedule'}
           {step === 'payment' && (paymentEyebrow ?? 'Step 2 of 2 · Payment')}
           {step === 'success' && 'Booking Confirmed'}
         </Typography>
-        <Typography variant="h5" sx={{ fontWeight: 600 }}>{lawyer.name}</Typography>
+        {/* Slightly smaller on phones, and allowed to break a long unbroken name rather
+            than widen the row. */}
+        <Typography
+          variant="h5"
+          sx={{ fontWeight: 600, fontSize: { xs: '1.25rem', sm: '1.5rem' }, overflowWrap: 'anywhere' }}
+        >
+          {lawyer.name}
+        </Typography>
         {lawyer.address && (
           <Typography variant="body2" color="text.secondary">{lawyer.address}</Typography>
         )}
@@ -482,6 +513,12 @@ export default function BookingPage() {
 
         {step === 'schedule' && (
           <Box>
+            {autoProBonoCode && (
+              <Alert severity="success" sx={{ mb: 2 }}>
+                Pro bono approved — pick a date and time, and your code is applied for you.
+                There is nothing to pay and no code to enter.
+              </Alert>
+            )}
             {slotsLoading && (
               <Box sx={{ display: 'flex', justifyContent: 'center', py: 4 }}>
                 <CircularProgress size={28} />
@@ -588,6 +625,9 @@ export default function BookingPage() {
               <Typography variant="body2" color="text.secondary" sx={{ flex: 1, minWidth: 0 }}>
                 {selectedDate && selectedSlot ? bookingSummary : 'Choose a date and time'}
               </Typography>
+              {/* Says what the button will do before it is pressed. Redeeming spends the
+                  client's one pro-bono consultation for the month and cannot be undone, so
+                  arriving from the notification must not feel like a surprise charge. */}
               <Button
                 variant="contained"
                 disabled={!selectedDate || !selectedSlot}
@@ -595,7 +635,7 @@ export default function BookingPage() {
                 onClick={goToPayment}
                 sx={{ flexShrink: 0 }}
               >
-                Continue
+                {autoProBonoCode ? 'Book with pro bono code' : 'Continue'}
               </Button>
             </Box>
           </Box>
@@ -662,6 +702,7 @@ export default function BookingPage() {
             slotStartTime={selectedSlot?.startTime ?? null}
             slotEndTime={selectedSlot?.endTime ?? null}
             resume={resumePayment}
+            autoProBonoCode={autoProBonoCode}
             onPaymentSuccess={async () => {
               setStep('success');
               // The slot list is now stale — the slot we just took reads as free.

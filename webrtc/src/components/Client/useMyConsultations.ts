@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { SimplePool, nip19 } from 'nostr-tools';
 import api from '../Utils/apiClient';
 import { rankRelays } from '../Utils/relayScoring';
@@ -67,8 +67,11 @@ function toConsultation(b: ClientBooking, now: Date): Consultation {
     // a silently-expired unconfirmed booking should still read as "needs attention,"
     // not roll into "completed" and disappear from view.
     status: b.attorney_confirmed ? classifyStatus(start, end, now) : 'pending_verification',
-    // No `matter` field exists on the real booking model (NewBookedSlot carries no
-    // subject/notes at booking time) — left undefined rather than fabricated.
+    // `reason` is the closest thing the booking model has to a subject line, and the
+    // backend does return it (ClientBookingWithLawyerNpub), so surface it rather than
+    // leaving the card's matter row permanently blank. Still undefined when absent:
+    // blank beats fabricated.
+    matter: b.reason?.trim() || undefined,
     room: String(b.lawyer_id),
   };
 }
@@ -84,6 +87,10 @@ export function useMyConsultations() {
   const [consultations, setConsultations] = useState<Consultation[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  /** Bumped to re-run the fetch. Needed once a booking can be mutated in-session —
+   *  without it a rescheduled card keeps showing the old time until a full reload. */
+  const [reloadTick, setReloadTick] = useState(0);
+  const refetch = useCallback(() => setReloadTick((t) => t + 1), []);
 
   useEffect(() => {
     let cancelled = false;
@@ -148,7 +155,7 @@ export function useMyConsultations() {
 
     fetchBookings();
     return () => { cancelled = true; };
-  }, []);
+  }, [reloadTick]);
 
-  return { consultations, loading, error };
+  return { consultations, loading, error, refetch };
 }

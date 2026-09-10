@@ -130,6 +130,34 @@ export interface ChatSocketHandlers {
 	onReconnected?: () => void;
 }
 
+/**
+ * Every frame the backend sends (`websockets/chat.rs`). Deliberately separate from
+ * `ChatMessage`, which models a message body and is shared with the Nostr/MLS transport — this
+ * is only the envelope this socket sees.
+ *
+ * Note `message` carries the message fields inline on the envelope rather than nested, and
+ * omits `delivered_at`/`read_at`, which `history` always sends (as null when unset). That is
+ * why those two are optional on `ChatMessage` and cannot be tightened.
+ */
+type ChatServerFrame =
+	| { type: "history"; messages: ChatMessage[] }
+	| ({ type: "message" } & ChatMessage)
+	| { type: "error"; code?: string };
+
+/**
+ * Accepts anything carrying a string `type` — the one field every frame guarantees. This is an
+ * assertion, not full validation: it deliberately does not verify `messages` or the message
+ * fields, which the switch below still guards at the point of use. Its job is only to get off
+ * `unknown` safely enough to read `type`.
+ */
+function isServerFrame(value: unknown): value is ChatServerFrame {
+	return (
+		typeof value === "object" &&
+		value !== null &&
+		typeof (value as { type?: unknown }).type === "string"
+	);
+}
+
 const MAX_BACKOFF_MS = 15_000;
 const BASE_BACKOFF_MS = 1_000;
 
@@ -192,18 +220,21 @@ export class ChatSocket {
 		};
 
 		ws.onmessage = (event: MessageEvent) => {
-			let payload: any;
+			// `unknown`, not the frame union: this is whatever arrived over a socket, so it is
+			// narrowed below rather than asserted to be well-formed on arrival.
+			let payload: unknown;
 			try {
 				payload = JSON.parse(event.data as string);
 			} catch {
 				return;
 			}
-			switch (payload?.type) {
+			if (!isServerFrame(payload)) return;
+			switch (payload.type) {
 				case "history":
 					this.handlers.onHistory?.(Array.isArray(payload.messages) ? payload.messages : []);
 					break;
 				case "message":
-					this.handlers.onMessage?.(payload as ChatMessage);
+					this.handlers.onMessage?.(payload);
 					break;
 				case "error":
 					this.handlers.onError?.(payload.code ?? "UNKNOWN");

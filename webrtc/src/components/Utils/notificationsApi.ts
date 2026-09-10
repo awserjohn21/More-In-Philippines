@@ -28,6 +28,8 @@ export interface NotificationBodyPayload {
   lawyer_npub?: string;
   /** probono_approved only. */
   code?: string;
+  /** probono_approved only — the approving lawyer, for routing the tap to /book/{id}. */
+  lawyer_id?: number;
   /** probono_rejected / manual_rejected — the attorney's own note. Absent = none given. */
   reason?: string | null;
   /** onchain_success only. */

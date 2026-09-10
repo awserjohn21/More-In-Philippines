@@ -130,6 +130,17 @@ pub struct ClientBookingWithLawyerNpub {
     pub attorney_confirmed: bool,
 }
 
+/// Body of `POST /db_api/bookings/{id}/reschedule`.
+///
+/// Times only — the slot's identity, its client, and every settled payment fact stay put.
+/// Deliberately does NOT accept `lawyer_id` or `client_id`: the row is looked up by id and
+/// its ownership checked against the caller's token, so neither can be steered from a body.
+#[derive(Debug, Deserialize)]
+pub struct RescheduleBookingRequest {
+    pub start_time: DateTime<Utc>,
+    pub end_time: DateTime<Utc>,
+}
+
 /// Wrapper for a lawyer's Nostr public key.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct LawyerNpub {

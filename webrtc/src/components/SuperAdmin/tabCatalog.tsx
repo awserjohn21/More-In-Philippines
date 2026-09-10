@@ -1,6 +1,5 @@
 import React from "react";
 import GavelIcon from "@mui/icons-material/Gavel";
-import AssignmentIcon from "@mui/icons-material/Assignment";
 import CalendarMonthIcon from "@mui/icons-material/CalendarMonth";
 import GroupAddIcon from "@mui/icons-material/GroupAdd";
 import ArticleIcon from "@mui/icons-material/Article";
@@ -27,7 +26,6 @@ import { AuthContextRole } from "../Utils/AuthContext";
 
 export const TAB_ORDER = [
   "lawyers",
-  "certifications",
   "schedule",
   "logs",
   "accounts",
@@ -40,11 +38,6 @@ export type TabKey = (typeof TAB_ORDER)[number];
 
 export const TAB_META: Record<TabKey, { label: string; icon: React.ReactNode; path: string }> = {
   lawyers: { label: "Lawyer Onboarding", icon: <GavelIcon />, path: "/superadmin/lawyers" },
-  certifications: {
-    label: "Indigency Screening",
-    icon: <AssignmentIcon />,
-    path: "/superadmin/screenings",
-  },
   schedule: {
     label: "Calendar",
     icon: <CalendarMonthIcon />,
@@ -86,7 +79,6 @@ export const TAB_META: Record<TabKey, { label: string; icon: React.ReactNode; pa
  */
 export const TAB_ELIGIBILITY: Record<TabKey, readonly AuthContextRole[]> = {
   lawyers: ["super_admin", "paralegal"],
-  certifications: ["super_admin", "paralegal"],
   logs: ["super_admin", "paralegal"],
   schedule: ["super_admin", "paralegal"],
   badge: ["super_admin", "paralegal"],

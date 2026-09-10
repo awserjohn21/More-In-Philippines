@@ -29,6 +29,7 @@ import { DEFAULT_RELAYS } from '../Utils/NostrUtilsGlobal';
 import { rankRelays } from '../Utils/relayScoring';
 import JoinSessionPreview from '../Video/JoinSessionPreview';
 import { useMyConsultations } from './useMyConsultations';
+import RescheduleDialog from './RescheduleDialog';
 
 // ── Types (Client View data contracts) ────────────────────────────────────
 // Practice-area filtering is UI-only for now — the backend has no per-lawyer
@@ -63,6 +64,10 @@ export interface Consultation {
   /** Real /session/:room id — same conferencing connection the old Home.tsx used. */
   room?: string;
 }
+
+/** Above this many lawyers the carousel shows a counter instead of one dot each —
+ *  20 dots plus gaps is already ~290px, and the row cannot shrink. */
+const DOT_INDICATOR_LIMIT = 12;
 
 const PRACTICE_AREAS: { label: string; value: PracticeArea }[] = [
   { label: 'All Attorneys', value: 'all' },
@@ -130,40 +135,6 @@ function persistCachedLawyers(lawyers: Lawyer[]) {
 // for seed rows whose id is a bare number.
 const formatRoomCode = (room: string) =>
   /^\d+$/.test(room) ? `SAL-${room.padStart(4, '0')}-AX` : room;
-
-export const SEED_CONSULTATIONS: Consultation[] = [
-  {
-    id: 'cons-1',
-    lawyerId: 'law-1',
-    lawyerName: 'Sarah Martinez',
-    date: '2026-07-22',
-    time: '11:30 AM',
-    duration: 45,
-    status: 'ready',
-    matter: 'Contract Review',
-    room: '1',
-  },
-  {
-    id: 'cons-2',
-    lawyerId: 'law-3',
-    lawyerName: 'Michelle Williams',
-    date: '2026-07-23',
-    time: '2:00 PM',
-    duration: 30,
-    status: 'upcoming',
-    matter: 'Custody Agreement',
-  },
-  {
-    id: 'cons-3',
-    lawyerId: 'law-2',
-    lawyerName: 'James Chen',
-    date: '2026-07-10',
-    time: '9:00 AM',
-    duration: 45,
-    status: 'completed',
-    matter: 'Civil Appeal Review',
-  },
-];
 
 // ── Placeholder Components (unstyled, structure only) ───────────────────────
 
@@ -464,7 +435,15 @@ export const STATUS_META: Record<Consultation['status'], { label: string; color:
 };
 
 /** Consultation card — solid accent top-bar keyed to status, status chip, avatar medallion. */
-export function ConsultationCard({ consultation }: { consultation: Consultation }) {
+export function ConsultationCard({
+  consultation,
+  onReschedule,
+}: {
+  consultation: Consultation;
+  /** Omitted where rescheduling has nowhere to go — the button disables rather than
+   *  sitting there doing nothing when clicked. */
+  onReschedule?: (consultation: Consultation) => void;
+}) {
   const [previewOpen, setPreviewOpen] = useState(false);
   const meta = STATUS_META[consultation.status];
   const accentSx = meta.color === 'default'
@@ -555,10 +534,21 @@ export function ConsultationCard({ consultation }: { consultation: Consultation 
           <Button
             variant="outlined"
             size="small"
+            // "Receipt" and "Awaiting lawyer" both have no destination — disabled rather than
+            // inert, so neither reads as a broken control.
+            disabled={
+              consultation.status === 'completed'
+              || consultation.status === 'pending_verification'
+              || !onReschedule
+            }
+            onClick={() => onReschedule?.(consultation)}
             sx={{ textTransform: 'none' }}
-            disabled={consultation.status === 'pending_verification'}
           >
-            {consultation.status === 'completed' ? 'Receipt' : consultation.status === 'pending_verification' ? 'Awaiting lawyer' : 'Reschedule'}
+            {consultation.status === 'completed'
+              ? 'Receipt'
+              : consultation.status === 'pending_verification'
+                ? 'Awaiting lawyer'
+                : 'Reschedule'}
           </Button>
         </Box>
       </CardContent>
@@ -664,7 +654,8 @@ function CHome() {
 
   // Real bookings for the ribbon below — same source and shape the full
   // Consultations page uses, so "ready to join" agrees in both places.
-  const { consultations: myConsultations } = useMyConsultations();
+  const { consultations: myConsultations, refetch: refetchConsultations } = useMyConsultations();
+  const [reschedulingConsultation, setReschedulingConsultation] = useState<Consultation | null>(null);
   const upNextConsultation = useMemo(
     () => myConsultations.find((c) => c.status === 'ready') ?? null,
     [myConsultations]
@@ -846,19 +837,38 @@ function CHome() {
         <UpcomingRibbon consultation={upNextConsultation} />
 
         {/* Section: Choose your Counsel */}
-        <Box sx={{ display: 'flex', alignItems: 'baseline', gap: 1.5, mb: 3 }}>
+        {/* Wraps on narrow screens. Every item here used to be unshrinkable — both
+            Typographies `nowrap`, the Button `flexShrink: 0` — in a row that could not
+            wrap, so the minimum width ran to roughly 580px and a phone viewport simply
+            overflowed. Nothing clips horizontal overflow globally, so the whole page
+            scrolled sideways and "View all" sat off-screen until you dragged to it. */}
+        <Box sx={{ display: 'flex', alignItems: 'baseline', gap: 1.5, mb: 3, flexWrap: 'wrap' }}>
           <Typography variant="h5" sx={{ whiteSpace: 'nowrap' }}>Choose your counsel</Typography>
-          <Typography variant="body2" color="text.secondary" sx={{ whiteSpace: 'nowrap' }}>
+          {/* Allowed to wrap: it is the longest item and the least important to keep on
+              one line. */}
+          <Typography variant="body2" color="text.secondary" sx={{ minWidth: 0 }}>
             {isLawyersLoading ? 'Loading…' : `${filteredLawyers.length} attorneys`}
             {' · '}
             {PRACTICE_AREAS.find(a => a.value === selectedArea)?.label ?? 'All Attorneys'}
           </Typography>
-          <Box sx={{ flex: 1, borderTop: '1px solid', borderColor: 'divider' }} />
+          {/* Decorative rule. Hidden once the row wraps, where it would either eat a line
+              of its own or sit stranded beside a half-empty one. */}
+          <Box
+            sx={{
+              flex: 1,
+              minWidth: 24,
+              borderTop: '1px solid',
+              borderColor: 'divider',
+              display: { xs: 'none', sm: 'block' },
+            }}
+          />
           <Button
             variant="outlined"
             size="small"
             onClick={() => setShowAllGrid(v => !v)}
-            sx={{ textTransform: 'none', borderRadius: 999, flexShrink: 0 }}
+            // `ml: auto` keeps it right-aligned on its own line once wrapped, since the
+            // divider that used to push it there is hidden at that width.
+            sx={{ textTransform: 'none', borderRadius: 999, flexShrink: 0, ml: { xs: 'auto', sm: 0 } }}
           >
             {showAllGrid ? 'Show carousel' : 'View all'}
           </Button>
@@ -998,20 +1008,33 @@ function CHome() {
                     );
                   })}
                 </Box>
-                <Box sx={{ display: 'flex', justifyContent: 'center', gap: 0.75, mt: 1.5 }}>
-                  {filteredLawyers.map((lawyer, i) => (
-                    <Box
-                      key={lawyer.id}
-                      sx={{
-                        width: i === activeCardIndex ? 22 : 8,
-                        height: 8,
-                        borderRadius: 999,
-                        bgcolor: i === activeCardIndex ? 'primary.main' : 'divider',
-                        transition: 'width 150ms ease, background-color 150ms ease',
-                      }}
-                    />
-                  ))}
-                </Box>
+                {/* One dot per lawyer is unbounded: a dot's specified size IS its minimum,
+                    so the row cannot shrink and crosses a phone viewport at ~23 lawyers.
+                    Past that a counter says the same thing in constant width. */}
+                {filteredLawyers.length > DOT_INDICATOR_LIMIT ? (
+                  <Typography
+                    variant="caption"
+                    color="text.secondary"
+                    sx={{ display: 'block', textAlign: 'center', mt: 1.5 }}
+                  >
+                    {activeCardIndex + 1} / {filteredLawyers.length}
+                  </Typography>
+                ) : (
+                  <Box sx={{ display: 'flex', justifyContent: 'center', gap: 0.75, mt: 1.5 }}>
+                    {filteredLawyers.map((lawyer, i) => (
+                      <Box
+                        key={lawyer.id}
+                        sx={{
+                          width: i === activeCardIndex ? 22 : 8,
+                          height: 8,
+                          borderRadius: 999,
+                          bgcolor: i === activeCardIndex ? 'primary.main' : 'divider',
+                          transition: 'width 150ms ease, background-color 150ms ease',
+                        }}
+                      />
+                    ))}
+                  </Box>
+                )}
               </>
             )
           )}
@@ -1025,10 +1048,11 @@ function CHome() {
           </Box>
           <Box sx={{ display: 'flex', gap: 2, overflowX: 'auto', pb: 2 }}>
             {/* Preview upcoming sessions only — past/completed ones belong on the
-                Bookings page's "Past rooms" section, not this "what's next" strip. */}
-            {SEED_CONSULTATIONS.filter(c => c.status !== 'completed').map(cons => (
+                Bookings page's "Past rooms" section, not this "what's next" strip.
+                Same hook the ribbon above already uses, so both read one source. */}
+            {myConsultations.filter(c => c.status !== 'completed').map(cons => (
               <Box key={cons.id} sx={{ minWidth: 300 }}>
-                <ConsultationCard consultation={cons} />
+                <ConsultationCard consultation={cons} onReschedule={setReschedulingConsultation} />
               </Box>
             ))}
             <Box sx={{
@@ -1048,6 +1072,15 @@ function CHome() {
             </Box>
           </Box>
         </Box>
+
+        {reschedulingConsultation && (
+          <RescheduleDialog
+            consultation={reschedulingConsultation}
+            open
+            onClose={() => setReschedulingConsultation(null)}
+            onRescheduled={refetchConsultations}
+          />
+        )}
 
         {/* Preview dialog for joining available lawyer rooms */}
         {previewLawyer && (

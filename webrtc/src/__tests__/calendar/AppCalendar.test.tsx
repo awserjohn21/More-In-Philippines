@@ -164,6 +164,48 @@ describe('AppCalendar', () => {
     }
   );
 
+  // Regression tests for the six-row month overflow: a dayGridMonth's rows are `auto`, so a
+  // month spilling into a sixth week rendered taller than its caller's fixed-height panel and
+  // pushed out of it. The fix is the library's own fitting mode — a definite `height` on `.ec`
+  // plus `dayMaxEvents` (which is what puts the grid in `ec-uniform`, equal-fraction rows).
+  describe('fixed-height fitting', () => {
+    it('forwards height and dayMaxEvents into the initial options so a six-row month fits its panel', async () => {
+      render(<AppCalendar mode="view" events={[]} initialView="dayGridMonth" height="100%" dayMaxEvents />);
+      await waitFor(() => expect(createCalendarMock).toHaveBeenCalled());
+
+      const options = getOptions() as unknown as { height?: string; dayMaxEvents?: boolean };
+      expect(options.height).toBe('100%');
+      expect(options.dayMaxEvents).toBe(true);
+    });
+
+    it('fills the wrapper and the library container so a percentage height has a definite ancestor', async () => {
+      // A `%` height resolves against the nearest ancestor with a definite height; against an
+      // `auto` one it is indefinite and the calendar silently falls back to content-sized —
+      // i.e. the bug would still be there while the option looked correctly set.
+      const { container } = render(
+        <AppCalendar mode="view" events={[]} initialView="dayGridMonth" height="100%" dayMaxEvents />
+      );
+      await waitFor(() => expect(createCalendarMock).toHaveBeenCalled());
+
+      const wrapper = container.firstElementChild as HTMLElement;
+      expect(wrapper.style.height).toBe('100%');
+      expect((wrapper.firstElementChild as HTMLElement).style.height).toBe('100%');
+    });
+
+    it('stays content-sized when no height is given, so existing callers are untouched', async () => {
+      const { container } = render(<AppCalendar mode="view" events={[]} initialView="dayGridMonth" />);
+      await waitFor(() => expect(createCalendarMock).toHaveBeenCalled());
+
+      const options = getOptions() as unknown as { height?: string; dayMaxEvents?: boolean };
+      expect(options.height).toBeUndefined();
+      expect(options.dayMaxEvents).toBe(false);
+
+      const wrapper = container.firstElementChild as HTMLElement;
+      expect(wrapper.style.height).toBe('');
+      expect((wrapper.firstElementChild as HTMLElement).style.height).toBe('auto');
+    });
+  });
+
   it('uses selectConstraint (a real @event-calendar/core option), not the nonexistent selectAllow', async () => {
     render(<AppCalendar mode="book" events={[]} initialView="dayGridMonth" />);
     await waitFor(() => expect(createCalendarMock).toHaveBeenCalled());

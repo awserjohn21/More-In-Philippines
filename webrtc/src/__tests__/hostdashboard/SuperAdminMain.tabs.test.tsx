@@ -1,10 +1,11 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 
 import api from '../../components/Utils/apiClient';
 import SuperAdminMain from '../../components/SuperAdmin/SuperAdminMain';
 import { useTabPermissionState } from '../../components/States/TabPermissionStates';
 import { setActiveAuthContext } from '../../components/Utils/AuthContext';
+import { useThemeState } from '../../components/States/ThemeState';
 
 jest.mock('../../components/Utils/apiClient', () => ({
   __esModule: true,
@@ -19,10 +20,6 @@ jest.mock('../../components/Utils/apiClient', () => ({
 jest.mock('../../components/SuperAdmin/LawyerOnboarding/PendingLawyersList', () => ({
   __esModule: true,
   default: () => <div>Lawyer Onboarding pane</div>,
-}));
-jest.mock('../../components/SuperAdmin/IndigencyScreening/PendingScreeningsList', () => ({
-  __esModule: true,
-  default: () => <div>Indigency Screening pane</div>,
 }));
 jest.mock('../../components/Admin/Calendar/AdminCalendar', () => ({
   __esModule: true,
@@ -115,7 +112,7 @@ describe('SuperAdminMain tab gating', () => {
     expect(screen.getByText('My Badge')).toBeInTheDocument();
   });
 
-  it('shows an empty-state message and keeps Logout reachable when no tabs are granted', async () => {
+  it('shows an empty-state message and keeps sign-out reachable when no tabs are granted', async () => {
     mockedApi.get.mockResolvedValue({ data: { tab_keys: [] } });
 
     renderAt('/superadmin/lawyers');
@@ -123,7 +120,11 @@ describe('SuperAdminMain tab gating', () => {
     await waitFor(() => {
       expect(screen.getAllByText(/no tabs are enabled/i).length).toBeGreaterThan(0);
     });
-    expect(screen.getByText('Logout')).toBeInTheDocument();
+
+    // Sign out lives in the profile popover, so an account with nothing granted must still
+    // be able to open that popover — otherwise they are stranded in the shell.
+    fireEvent.click(screen.getByRole('button', { name: /account menu/i }));
+    expect(await screen.findByText('Sign out')).toBeInTheDocument();
   });
 
   it('shows an error state with a retry action when the fetch fails', async () => {
@@ -143,5 +144,26 @@ describe('SuperAdminMain tab gating', () => {
     await screen.findByText('Lawyer Onboarding pane');
     const labels = screen.getAllByText(/Lawyer Onboarding|My Badge/).map((el) => el.textContent);
     expect(labels.indexOf('Lawyer Onboarding')).toBeLessThan(labels.indexOf('My Badge'));
+  });
+
+  it('the profile popover\'s dark-mode switch actually flips the theme store', async () => {
+    // Reported as decorative. The switch was wired, but every Host Dashboard route was
+    // generated OUTSIDE AuthenticatedThemeProvider, so the only provider above it was
+    // main.tsx's static lightTheme — the store changed and nothing repainted.
+    useThemeState.getState().setMode('light');
+    mockedApi.get.mockResolvedValue({ data: { tab_keys: ['lawyers'] } });
+
+    renderAt('/superadmin/lawyers');
+    await screen.findByText('Lawyer Onboarding pane');
+
+    fireEvent.click(screen.getByRole('button', { name: /account menu/i }));
+    // MUI exposes a Switch as role="switch", not "checkbox".
+    const toggle = await screen.findByRole('switch');
+
+    fireEvent.click(toggle);
+    expect(useThemeState.getState().mode).toBe('dark');
+
+    fireEvent.click(toggle);
+    expect(useThemeState.getState().mode).toBe('light');
   });
 });

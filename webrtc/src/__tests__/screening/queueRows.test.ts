@@ -1,0 +1,153 @@
+import {
+  buildQueue,
+  legacyRow,
+  normaliseStatus,
+  submissionRow,
+  LegacyApproval,
+} from '../../components/Screening/queueRows';
+import { ScreeningSubmission } from '../../components/Screening/types';
+
+const submission = (over: Partial<ScreeningSubmission> = {}): ScreeningSubmission => ({
+  id: 1,
+  client_id: 49,
+  lawyer_id: 30,
+  certificate_key: 'pro-bono-uploads/abc.jpg',
+  status: 'pending',
+  reviewer_notes: null,
+  created_at: '2026-08-20T10:00:00Z',
+  updated_at: null,
+  classification_label: 'certificate_of_indigency',
+  classification_confidence: 0.91,
+  processing_state: 'completed',
+  ...over,
+});
+
+const approval = (over: Partial<LegacyApproval> = {}): LegacyApproval => ({
+  id: 1,
+  lawyer_id: 30,
+  document1: 'pro-bono-uploads/decl.pdf',
+  document2: 'pro-bono-uploads/indigency.pdf',
+  status: 'pending',
+  created_at: '2026-08-19T10:00:00Z',
+  updated_at: null,
+  ...over,
+});
+
+describe('normaliseStatus', () => {
+  it('maps the decided states', () => {
+    expect(normaliseStatus('approved')).toBe('approved');
+    expect(normaliseStatus('rejected')).toBe('rejected');
+  });
+
+  it('treats anything unrecognised as pending rather than dropping the row', () => {
+    // `approval.status` is an unconstrained varchar(255). A row carrying junk is still a row
+    // the lawyer has not decided on, so it must stay visible and actionable.
+    expect(normaliseStatus('WAITING')).toBe('pending');
+    expect(normaliseStatus('')).toBe('pending');
+    expect(normaliseStatus(null)).toBe('pending');
+    expect(normaliseStatus(undefined)).toBe('pending');
+  });
+
+  it('ignores casing and surrounding whitespace', () => {
+    expect(normaliseStatus(' Approved ')).toBe('approved');
+  });
+});
+
+describe('row keys', () => {
+  it('keeps same-numbered rows from the two tables distinct', () => {
+    // The tables have independent id sequences, so approval #1 and submission #1 both exist
+    // and are different requests. A bare id as the DataGrid row id collapses them into one.
+    expect(submissionRow(submission({ id: 1 })).key).not.toBe(legacyRow(approval({ id: 1 })).key);
+  });
+
+  it('gives every row in a mixed queue a unique key', () => {
+    const rows = buildQueue(
+      [submission({ id: 1 }), submission({ id: 2 })],
+      [approval({ id: 1 }), approval({ id: 2 })],
+    );
+    expect(new Set(rows.map((r) => r.key)).size).toBe(4);
+  });
+});
+
+describe('submissionRow', () => {
+  it('carries the AI result and the single certificate key', () => {
+    const row = submissionRow(submission());
+    expect(row.source).toBe('submission');
+    expect(row.documentKeys).toEqual(['pro-bono-uploads/abc.jpg']);
+    expect(row.aiLabel).toBe('certificate_of_indigency');
+    expect(row.aiConfidence).toBe(0.91);
+    expect(row.clientId).toBe(49);
+  });
+
+  it('carries the joined npub when the backend supplies one', () => {
+    expect(submissionRow(submission({ client_npub: 'npub1abc' })).clientNpub).toBe('npub1abc');
+  });
+
+  it('tolerates a backend that predates the npub join', () => {
+    // The field is additive, so an older backend simply omits it — that must not blank the row.
+    expect(submissionRow(submission()).clientNpub).toBeNull();
+  });
+
+  it('flags a submission that carries a pro-bono form', () => {
+    expect(submissionRow(submission({ form_data: { full_name: 'A' } })).hasForm).toBe(true);
+  });
+
+  it('treats an empty form object as a form, since the client did submit one', () => {
+    // Presence, not truthiness: `{}` would be falsy-ish under a sloppy check and wrongly read
+    // as a bare certificate upload.
+    expect(submissionRow(submission({ form_data: {} })).hasForm).toBe(true);
+  });
+
+  it('is not a form submission when form_data is null or absent', () => {
+    expect(submissionRow(submission({ form_data: null })).hasForm).toBe(false);
+    expect(submissionRow(submission()).hasForm).toBe(false);
+  });
+});
+
+describe('legacyRow', () => {
+  it('carries both documents', () => {
+    expect(legacyRow(approval()).documentKeys).toHaveLength(2);
+  });
+
+  it('drops missing or empty document slots instead of rendering blank buttons', () => {
+    expect(legacyRow(approval({ document2: null })).documentKeys).toEqual([
+      'pro-bono-uploads/decl.pdf',
+    ]);
+    expect(legacyRow(approval({ document1: '', document2: undefined })).documentKeys).toEqual([]);
+  });
+
+  it('has no applicant, no AI result and no form', () => {
+    // `approval` has no client column at all, its rows never entered the AI worker, and the
+    // pro-bono form only ever lands on screening_submissions.
+    const row = legacyRow(approval());
+    expect(row.clientId).toBeNull();
+    expect(row.clientNpub).toBeNull();
+    expect(row.aiLabel).toBeNull();
+    expect(row.processingState).toBeNull();
+    expect(row.hasForm).toBe(false);
+  });
+});
+
+describe('buildQueue', () => {
+  it('interleaves both sources newest first', () => {
+    const rows = buildQueue(
+      [submission({ id: 1, created_at: '2026-08-20T10:00:00Z' })],
+      [approval({ id: 9, created_at: '2026-08-21T10:00:00Z' })],
+    );
+    expect(rows.map((r) => r.key)).toEqual(['appr-9', 'sub-1']);
+  });
+
+  it('sorts undated rows last rather than to the top', () => {
+    const rows = buildQueue(
+      [submission({ id: 1, created_at: '2026-08-20T10:00:00Z' })],
+      [approval({ id: 9, created_at: null })],
+    );
+    expect(rows[rows.length - 1].key).toBe('appr-9');
+  });
+
+  it('works when either source is empty', () => {
+    expect(buildQueue([submission()], [])).toHaveLength(1);
+    expect(buildQueue([], [approval()])).toHaveLength(1);
+    expect(buildQueue([], [])).toEqual([]);
+  });
+});

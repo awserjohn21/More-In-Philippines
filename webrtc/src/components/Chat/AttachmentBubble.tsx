@@ -377,7 +377,7 @@ export function AttachmentBubble({ attachment, decryptAttachment, status, server
 						<Typography variant="caption" color="text.disabled">
 							No longer available
 						</Typography>
-						<Stack direction="row" spacing={0.75} alignItems="center">
+						<Stack direction="row" spacing={0.75} sx={{ alignItems: "center" }}>
 							<Tooltip title="Restore this attachment">
 								<span>
 									<IconButton size="small" onClick={() => void handleRestore()} disabled={restoring}>
@@ -394,7 +394,7 @@ export function AttachmentBubble({ attachment, decryptAttachment, status, server
 					</Stack>
 				)}
 				{state === "ready" && (
-					<Stack direction="row" spacing={0.75} alignItems="center" sx={{ mt: 0.5, flexWrap: "wrap", rowGap: 0.5 }}>
+					<Stack direction="row" spacing={0.75} sx={{ alignItems: "center", mt: 0.5, flexWrap: "wrap", rowGap: 0.5 }}>
 						{!saved && <Chip label="Not saved" size="small" color="warning" variant="outlined" sx={{ height: 20 }} />}
 						{expiresInDays !== undefined && expiresInDays <= 3 && (
 							<Chip
@@ -454,8 +454,8 @@ export function AttachmentBubble({ attachment, decryptAttachment, status, server
 		<Stack
 			direction="row"
 			spacing={1}
-			alignItems="center"
 			sx={{
+				alignItems: "center",
 				px: 1.25,
 				py: 1,
 				borderRadius: 1.5,
@@ -468,7 +468,7 @@ export function AttachmentBubble({ attachment, decryptAttachment, status, server
 				<Typography variant="body2" noWrap sx={{ fontWeight: 600 }}>
 					{attachment.filename}
 				</Typography>
-				<Stack direction="row" spacing={0.75} alignItems="center" sx={{ flexWrap: "wrap", rowGap: 0.5 }}>
+				<Stack direction="row" spacing={0.75} sx={{ alignItems: "center", flexWrap: "wrap", rowGap: 0.5 }}>
 					<Typography variant="caption" color="text.disabled">
 						{attachment.originalSize ? formatBytes(attachment.originalSize) : ""}
 					</Typography>
