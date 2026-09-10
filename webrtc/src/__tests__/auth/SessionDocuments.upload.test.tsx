@@ -58,14 +58,14 @@ describe('SessionDocuments upload affordance', () => {
     expect(screen.getByText('Create a document')).toBeInTheDocument();
   });
 
-  it('accepts text-shaped files only, which is the documented limit', () => {
-    // Bodies are Quill deltas in a CRDT synced to every participant, so a PDF or scan does
-    // not fit this path — it belongs in the S3-compatible storage the app already uses for
-    // sensitive documents. This asserts the limit rather than leaving it implicit.
+  it('accepts both lanes from one picker, text extensions first', () => {
+    // Text extensions lead because they win the routing decision: `.txt` is in both lists and
+    // must stay in the editable CRDT lane rather than becoming an opaque stored file.
     const { container } = renderPanel(false);
 
-    const input = container.querySelector('input[type="file"]');
-    expect(input).not.toBeNull();
-    expect(input?.getAttribute('accept')).toBe('.txt,.md,.markdown,.html,.htm');
+    const accept = container.querySelector('input[type="file"]')?.getAttribute('accept');
+    expect(accept).toBe('.txt,.md,.markdown,.html,.htm,.jpg,.jpeg,.png,.pdf,.mp4,.docx,.xlsx,.xls,.pptx,.odt');
+    // No duplicate .txt — the union is deduplicated, so the browser gets a clean filter.
+    expect(accept?.split(',').filter((e) => e === '.txt')).toHaveLength(1);
   });
 });

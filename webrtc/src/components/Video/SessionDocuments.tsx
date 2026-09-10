@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useParams } from "react-router-dom";
 import * as Y from "yjs";
 import Quill from "quill";
@@ -33,6 +33,10 @@ import CloseIcon from "@mui/icons-material/Close";
 import { showAlert, showConfirm } from "../Utils/AlertContext";
 import { createAuthedProvider } from "../Utils/yjsProvider";
 import { logSessionEvent } from "../Utils/sessionEvents";
+import api, { extractApiError } from "../Utils/apiClient";
+import { ATTACHMENT_ACCEPT, formatBytes, resolveAttachmentType } from "../Utils/attachmentPolicy";
+import { getCurrentUserId } from "../Utils/AuthContext";
+import { useTokenState } from "../States/AuthStates";
 
 export interface SessionDocMeta {
   id: number;
@@ -40,9 +44,41 @@ export interface SessionDocMeta {
   author: string;
   /** `upload` bodies live under a doc name participants are allowed to write, so a client
    *  can add a file without being able to write the lawyer's authored documents. Absent on
-   *  rows created before uploads existed, which are all authored. */
-  kind?: "authored" | "upload";
+   *  rows created before uploads existed, which are all authored.
+   *
+   *  `file` is the binary lane: bytes live in storage behind a `session_documents` row, never
+   *  in the CRDT. It has no body, so it cannot be edited, presented or format-converted. */
+  kind?: "authored" | "upload" | "file";
+  /** `file` only — from the database row. */
+  mimeType?: string;
+  sizeBytes?: number;
+  uploaderId?: number;
 }
+
+/** A `session_documents` row as the backend serves it. */
+interface SessionDocumentRow {
+  id: number;
+  uploader_user_id: number;
+  filename: string;
+  mime_type: string;
+  size_bytes: number;
+}
+
+/**
+ * Identity for merging the two lists. Authored/text ids are `Date.now()` and file ids are
+ * database identities, so a bare id can collide across lanes and silently drop a document.
+ */
+const docKey = (doc: Pick<SessionDocMeta, "id" | "kind">) => `${doc.kind ?? "authored"}:${doc.id}`;
+
+const rowToMeta = (row: SessionDocumentRow): SessionDocMeta => ({
+  id: row.id,
+  title: row.filename,
+  author: "Shared file",
+  kind: "file",
+  mimeType: row.mime_type,
+  sizeBytes: row.size_bytes,
+  uploaderId: row.uploader_user_id,
+});
 
 export type ExportFormat = "pdf" | "docx" | "html";
 
@@ -168,10 +204,18 @@ const getDocBodyHtml = async (
   doc: Pick<SessionDocMeta, "id" | "kind">,
 ): Promise<string> => (await getDocBody(room, sessionEpoch, doc)).html;
 
-/** Uploads are held in the same CRDT as authored documents and sync to every participant,
- *  so they are text-shaped and small by design. Anything else belongs in real storage. */
-const UPLOAD_ACCEPT = ".txt,.md,.markdown,.html,.htm";
+/** Text uploads are held in the same CRDT as authored documents and sync to every
+ *  participant, so they stay text-shaped and small. Everything else takes the binary lane. */
+const TEXT_EXTENSIONS = ["txt", "md", "markdown", "html", "htm"];
 const MAX_UPLOAD_BYTES = 512 * 1024;
+
+/** Text extensions win the overlap: `.txt` is in both lists and must stay editable. */
+const UPLOAD_ACCEPT = [...TEXT_EXTENSIONS.map((e) => `.${e}`), ...ATTACHMENT_ACCEPT.split(",")]
+  .filter((ext, i, all) => all.indexOf(ext) === i)
+  .join(",");
+
+const isTextLane = (filename: string) =>
+  TEXT_EXTENSIONS.includes(filename.slice(filename.lastIndexOf(".") + 1).toLowerCase());
 
 /** Plain text to HTML: blank lines separate paragraphs, single newlines stay line breaks. */
 const textToHtml = (text: string) =>
@@ -248,7 +292,43 @@ export default function SessionDocuments({
   onRecordingDiscarded,
 }: SessionDocumentsProps) {
   const { room } = useParams();
-  const [docs, setDocs] = useState<SessionDocMeta[]>([]);
+  const [yjsDocs, setYjsDocs] = useState<SessionDocMeta[]>([]);
+  const [fileDocs, setFileDocs] = useState<SessionDocMeta[]>([]);
+
+  const accessToken = useTokenState((state) => state.accessToken);
+  const myUserId = useMemo(() => getCurrentUserId(accessToken), [accessToken]);
+  /** `rooms.room_id` IS the owning lawyer's `users.id`, so this is the whole ownership test.
+   *  A UI hint only — the backend refuses the bytes either way. */
+  const isOwningLawyer = myUserId !== null && Number(room) === myUserId;
+
+  /**
+   * The uploader's own bytes, kept for this tab's lifetime so a client who hands over a file
+   * is not locked out of the thing they just picked off their own disk. Dies on reload, and
+   * is never presented as retrieval from the server.
+   */
+  const ownBytesRef = useRef<Map<number, File>>(new Map());
+
+  /** The CRDT owns authored and text-uploaded documents; the database owns binaries. Merged
+   *  on a composite key because the two id spaces are unrelated. */
+  const docs = useMemo(() => {
+    const seen = new Set<string>();
+    return [...yjsDocs, ...fileDocs].filter((doc) => {
+      const key = docKey(doc);
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+  }, [yjsDocs, fileDocs]);
+
+  const refreshFileDocs = useCallback(async () => {
+    if (!room) return;
+    try {
+      const { data } = await api.get<SessionDocumentRow[]>(`/api/session_documents/${room}`);
+      setFileDocs(data.map(rowToMeta));
+    } catch {
+      // Non-fatal: the Yjs list still renders, and the next sync retries.
+    }
+  }, [room]);
   /**
    * The document open in the compose sheet. `meta.id` is generated once, at open time,
    * and is the single source for both the Yjs doc name and the metadata row — they were
@@ -270,11 +350,20 @@ export default function SessionDocuments({
     const yArray = ydoc.getArray<SessionDocMeta>("sessionDocs");
     yArrayRef.current = yArray;
 
-    const sync = () => setDocs([...yArray.toArray()]);
+    const sync = () => setYjsDocs([...yArray.toArray()]);
     yArray.observeDeep(sync);
     sync();
 
+    // The Yjs server holds no persistence, so a restart empties the list mid-session. The
+    // database rows survive that, and this transition is exactly when to re-read them.
+    const onProviderSync = (isSynced: boolean) => {
+      if (isSynced) void refreshFileDocs();
+    };
+    provider.on("sync", onProviderSync);
+    void refreshFileDocs();
+
     return () => {
+      provider.off("sync", onProviderSync);
       // `observeDeep` registers on a different handler list than `observe`, so the
       // `unobserve` this used to call never detached anything: every epoch change left a
       // live observer writing state into an unmounted component.
@@ -285,7 +374,7 @@ export default function SessionDocuments({
       ydoc.destroy();
       yArrayRef.current = null;
     };
-  }, [room, sessionEpoch]);
+  }, [room, sessionEpoch, refreshFileDocs]);
 
   // Per-document Yjs connection (opened when composing)
   useEffect(() => {
@@ -389,8 +478,69 @@ export default function SessionDocuments({
    * the one document body that did not come from our own editor, and it reaches every other
    * participant, so it is never stored as raw markup.
    */
+  /**
+   * The binary lane. Bytes go to storage behind a `session_documents` row and never enter the
+   * CRDT, so unlike the text lane they survive a Yjs restart and an 8-hour eviction.
+   *
+   * The client-side type check is UX only — the server sniffs the magic bytes again, since
+   * nothing reaching it over the wire is trustworthy.
+   */
+  const handleBinaryUpload = async (file: File) => {
+    if (!room) return;
+
+    const check = resolveAttachmentType(file.name, new Uint8Array(await file.slice(0, 16).arrayBuffer()));
+    if (!check.ok) {
+      showAlert(check.reason, "warning");
+      return;
+    }
+    if (file.size > check.maxBytes) {
+      showAlert(`That file is too large. The limit is ${Math.round(check.maxBytes / (1024 * 1024))} MB.`, "warning");
+      return;
+    }
+
+    // Said before the upload, not discovered after it: the bytes are the lawyer's alone.
+    if (!isOwningLawyer) {
+      const confirmed = await showConfirm(
+        `Share “${file.name}” with your lawyer?`,
+        "Your lawyer will be able to open it. You won't be able to download it back here later, so keep your own copy.",
+        "Share",
+        "Cancel",
+      );
+      if (!confirmed) return;
+    }
+
+    setUploading(true);
+    try {
+      const { data } = await api.post<SessionDocumentRow>(`/api/session_documents/${room}`, file, {
+        headers: { "Content-Type": "application/octet-stream", "X-Filename": file.name },
+      });
+      const meta = rowToMeta(data);
+      ownBytesRef.current.set(data.id, file);
+      setFileDocs((prev) => [...prev.filter((d) => d.id !== meta.id), meta]);
+
+      // The row is what makes the file real, so a disconnected CRDT is a missed live update,
+      // not a lost file — the other participant sees it on their next list refresh. This is
+      // why it warns where the text lane, whose only record IS the CRDT, throws.
+      const arr = yArrayRef.current;
+      if (arr) arr.push([meta]);
+      else console.warn("[session-docs] uploaded, but the live list is disconnected");
+
+      logSessionEvent(room, "session.document_uploaded", meta.id);
+      showAlert(`Shared “${meta.title}”.`, "success");
+    } catch (err) {
+      showAlert(extractApiError(err), "danger");
+    } finally {
+      setUploading(false);
+    }
+  };
+
   const handleUpload = async (file: File | undefined) => {
     if (!file || !room) return;
+    // Routed on extension before the file is read, so a 40 MB video is never `file.text()`'d.
+    if (!isTextLane(file.name)) {
+      await handleBinaryUpload(file);
+      return;
+    }
     if (file.size > MAX_UPLOAD_BYTES) {
       showAlert(`That file is too large. The limit is ${Math.round(MAX_UPLOAD_BYTES / 1024)} KB.`, "warning");
       return;
@@ -454,6 +604,29 @@ export default function SessionDocuments({
     } finally {
       setExportingId(null);
       setExportMenu(null);
+    }
+  };
+
+  /** Stored bytes come back as they were uploaded — there is no body to convert. */
+  const handleFileDownload = async (doc: SessionDocMeta) => {
+    if (!room) return;
+    const own = ownBytesRef.current.get(doc.id);
+    if (own) {
+      // Their own file, still in this tab. Not a fetch from the server.
+      downloadBlob(own, doc.title);
+      return;
+    }
+    setExportingId(doc.id);
+    try {
+      const { data } = await api.get<Blob>(`/api/session_documents/${room}/${doc.id}/content`, {
+        responseType: "blob",
+      });
+      downloadBlob(data, doc.title);
+      logSessionEvent(room, "session.document_downloaded", doc.id);
+    } catch {
+      showAlert("Could not download that file. Check your connection and try again.", "danger");
+    } finally {
+      setExportingId(null);
     }
   };
 
@@ -572,10 +745,14 @@ export default function SessionDocuments({
       ) : (
         <Box sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
           {docs.map((doc) => {
-            const isPresented = presentedId === doc.id;
+            const isFile = doc.kind === "file";
+            const isPresented = !isFile && presentedId === doc.id;
+            // Their own upload stays available from memory; everyone else needs the server,
+            // which serves the owning lawyer alone. Computed so no button is rendered that 403s.
+            const canDownloadFile = isOwningLawyer || ownBytesRef.current.has(doc.id);
             return (
               <Box
-                key={doc.id}
+                key={docKey(doc)}
                 sx={{
                   border: "1px solid",
                   borderColor: isPresented ? "success.main" : "divider",
@@ -592,35 +769,52 @@ export default function SessionDocuments({
                   </Typography>
                   <Typography variant="caption" color="text.secondary">
                     {isPresented ? "Presenting" : doc.author}
+                    {isFile && doc.sizeBytes ? ` · ${formatBytes(doc.sizeBytes)}` : ""}
                   </Typography>
                 </Box>
-                {canAuthor && (
+                {canAuthor && !isFile && (
                   <Tooltip title="Edit">
                     <IconButton size="small" onClick={() => openCompose(doc)}>
                       <EditOutlinedIcon sx={{ fontSize: 16 }} />
                     </IconButton>
                   </Tooltip>
                 )}
-                <Tooltip title="Download as…">
-                  <IconButton
-                    size="small"
-                    disabled={exportingId === doc.id}
-                    onClick={(e) => setExportMenu({ el: e.currentTarget, doc })}
-                  >
-                    {exportingId === doc.id
-                      ? <CircularProgress size={16} />
-                      : <DownloadIcon sx={{ fontSize: 16 }} />}
-                  </IconButton>
-                </Tooltip>
-                <Button
-                  size="small"
-                  variant={isPresented ? "contained" : "outlined"}
-                  color={isPresented ? "success" : "primary"}
-                  onClick={() => handlePresent(doc, isPresented)}
-                  sx={{ textTransform: "none", flexShrink: 0 }}
+                <Tooltip
+                  title={
+                    isFile
+                      ? canDownloadFile
+                        ? "Download"
+                        : "Only your lawyer can open this file"
+                      : "Download as…"
+                  }
                 >
-                  {isPresented ? "Stop" : "Present"}
-                </Button>
+                  {/* Span so the tooltip still fires on the disabled button. */}
+                  <span>
+                    <IconButton
+                      size="small"
+                      disabled={exportingId === doc.id || (isFile && !canDownloadFile)}
+                      onClick={(e) =>
+                        isFile ? handleFileDownload(doc) : setExportMenu({ el: e.currentTarget, doc })
+                      }
+                    >
+                      {exportingId === doc.id
+                        ? <CircularProgress size={16} />
+                        : <DownloadIcon sx={{ fontSize: 16 }} />}
+                    </IconButton>
+                  </span>
+                </Tooltip>
+                {/* A stored binary has no HTML to put on the stage. */}
+                {!isFile && (
+                  <Button
+                    size="small"
+                    variant={isPresented ? "contained" : "outlined"}
+                    color={isPresented ? "success" : "primary"}
+                    onClick={() => handlePresent(doc, isPresented)}
+                    sx={{ textTransform: "none", flexShrink: 0 }}
+                  >
+                    {isPresented ? "Stop" : "Present"}
+                  </Button>
+                )}
               </Box>
             );
           })}
