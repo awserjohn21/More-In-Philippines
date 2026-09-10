@@ -98,3 +98,43 @@ export const computeVideoEncodingProfile = ({
     label: `mesh-${peers}-reduced`,
   };
 };
+
+/**
+ * Screen share is the mirror image of camera video: it wants the opposite of everything above.
+ * A document doesn't move, so trading resolution for framerate (the camera's whole strategy)
+ * makes text illegible for no benefit — nobody needs a still page to redraw at 24fps. So here,
+ * resolution is never cut (`scaleResolutionDownBy` stays 1) and `degradationPreference` is
+ * "maintain-resolution", the inverse of the camera profile's "maintain-framerate".
+ *
+ * Screen share replaces the camera track on the same sender rather than sending alongside it, so
+ * a room's aggregate uplink while sharing is (peer count) x (this bitrate), not camera + screen.
+ * A fully fixed, high bitrate here would multiply badly in a full room (4 peers x ~2 Mbps is a
+ * lot to ask of a typical uplink), so this still steps down at 3+ peers like the camera profile
+ * does — just from a much higher floor, since legibility at 3+ peers is the entire point of this
+ * profile existing.
+ *
+ * These starting numbers are a reasoned starting point, not yet validated the way
+ * BASE_MAX_BITRATE_BPS was ("validated across every device tested") — tune from real
+ * multi-participant testing, not on the strength of this comment alone.
+ */
+export const SCREEN_SHARE_BASE_MAX_BITRATE_BPS = 2_000_000;
+export const SCREEN_SHARE_REDUCED_MAX_BITRATE_BPS = 1_200_000;
+
+export interface ScreenShareEncodingProfile {
+  maxBitrateBps: number;
+  scaleResolutionDownBy: number;
+  degradationPreference: RTCDegradationPreference;
+  label: string;
+}
+
+export const computeScreenShareEncodingProfile = ({
+  peerCount,
+}: VideoProfileInputs): ScreenShareEncodingProfile => {
+  const peers = Math.min(Math.max(Math.floor(peerCount) || 0, 1), 4);
+  return {
+    maxBitrateBps: peers <= 2 ? SCREEN_SHARE_BASE_MAX_BITRATE_BPS : SCREEN_SHARE_REDUCED_MAX_BITRATE_BPS,
+    scaleResolutionDownBy: 1,
+    degradationPreference: "maintain-resolution",
+    label: `screen-${peers <= 2 ? "full" : "reduced"}`,
+  };
+};

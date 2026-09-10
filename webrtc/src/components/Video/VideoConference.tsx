@@ -54,7 +54,7 @@ import DeviceSettingsDialog from "./DeviceSettingsDialog";
 import AudioDspStatusIndicator from "./AudioDspStatusIndicator";
 import RecoveryFallback from "./RecoveryFallback";
 import CallTimer from "./CallTimer";
-import { computeVideoEncodingProfile } from "../Utils/videoEncodingProfile";
+import { computeVideoEncodingProfile, computeScreenShareEncodingProfile } from "../Utils/videoEncodingProfile";
 import { useCallTypes } from "../States/GlobalTypes";
 import { useTokenState } from "../States/AuthStates";
 import { PEER_CONFIG, PRESENCE_WS_URL } from "../../config/api";
@@ -1230,8 +1230,19 @@ const buildDspChain = async (
 
   const startScreenShare = async (withAudio: boolean) => {
     try {
-      const displayStream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: withAudio });
+      const displayStream = await navigator.mediaDevices.getDisplayMedia({
+        video: {
+          width: { ideal: 1920, max: 1920 },
+          height: { ideal: 1080, max: 1080 },
+          frameRate: { ideal: 5, max: 10 },
+        },
+        audio: withAudio,
+      });
       const screenTrack = displayStream.getVideoTracks()[0];
+      // Tells the encoder this is a still document, not a moving face — the opposite hint from
+      // the camera's "motion" (see applyVideoQualityCapToPc for the matching bitrate/degradation
+      // profile switch).
+      screenTrack.contentHint = "text";
       screenTrackRef.current = screenTrack;
       cameraStreamRef.current = localStreamRef.current;
 
@@ -1442,10 +1453,18 @@ const buildDspChain = async (
    */
   const applyVideoQualityCapToPc = async (pc: RTCPeerConnection | null | undefined) => {
     if (!pc) return;
-    const profile = computeVideoEncodingProfile({ peerCount: liveVideoPeerCount() });
+    const peerCount = liveVideoPeerCount();
+    const cameraProfile = computeVideoEncodingProfile({ peerCount });
+    const screenProfile = computeScreenShareEncodingProfile({ peerCount });
     // Serialized, not Promise.all: each getParameters() hands back a single-use transaction id,
     // and concurrent writes to the same sender make all but one of them stale.
     for (const sender of pc.getSenders().filter((s) => s.track?.kind === "video")) {
+      // A sender currently carrying the screen-share track gets the screen profile instead of
+      // the camera one -- screenTrackRef's set/null ordering around every replaceTrack call
+      // (see startScreenShare/stopScreenShare) already guarantees this is correct at the exact
+      // moment a track swap resolves, with no extra state needed.
+      const isScreenShare = screenTrackRef.current !== null && sender.track === screenTrackRef.current;
+      const profile = isScreenShare ? screenProfile : cameraProfile;
       // Skip a sender that's already running this exact profile. Without this, the roster-change
       // effect below re-stamps EVERY existing connection's live encoder on every join or leave in
       // the room, even when the computed profile hasn't changed at all -- a real, unnecessary risk

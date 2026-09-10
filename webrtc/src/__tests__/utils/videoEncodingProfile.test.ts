@@ -1,7 +1,10 @@
 import {
   computeVideoEncodingProfile,
+  computeScreenShareEncodingProfile,
   BASE_MAX_BITRATE_BPS,
   MIN_MAX_BITRATE_BPS,
+  SCREEN_SHARE_BASE_MAX_BITRATE_BPS,
+  SCREEN_SHARE_REDUCED_MAX_BITRATE_BPS,
 } from "../../components/Utils/videoEncodingProfile";
 
 /**
@@ -80,6 +83,61 @@ describe("computeVideoEncodingProfile", () => {
     const atCap = computeVideoEncodingProfile({ peerCount: 4 });
     for (const peerCount of [5, 9, 100]) {
       expect(computeVideoEncodingProfile({ peerCount })).toEqual(atCap);
+    }
+  });
+});
+
+/**
+ * Screen share is the mirror image of the camera profile above: resolution must never degrade
+ * (that's the entire point — illegible text is the bug this profile exists to fix), so these
+ * assertions protect the opposite invariant from the camera tests.
+ */
+describe("computeScreenShareEncodingProfile", () => {
+  it("never scales down resolution, at any peer count", () => {
+    for (let peerCount = 0; peerCount <= 8; peerCount++) {
+      expect(computeScreenShareEncodingProfile({ peerCount }).scaleResolutionDownBy).toBe(1);
+    }
+  });
+
+  it("always prefers resolution over framerate — the opposite of the camera profile", () => {
+    for (let peerCount = 0; peerCount <= 8; peerCount++) {
+      expect(computeScreenShareEncodingProfile({ peerCount }).degradationPreference).toBe(
+        "maintain-resolution",
+      );
+    }
+  });
+
+  it("leaves 1-2 peers at the full screen-share ceiling", () => {
+    for (const peerCount of [1, 2]) {
+      expect(computeScreenShareEncodingProfile({ peerCount }).maxBitrateBps).toBe(
+        SCREEN_SHARE_BASE_MAX_BITRATE_BPS,
+      );
+    }
+  });
+
+  it("steps down exactly once, between 2 and 3 peers", () => {
+    expect(computeScreenShareEncodingProfile({ peerCount: 2 }).maxBitrateBps).toBe(
+      SCREEN_SHARE_BASE_MAX_BITRATE_BPS,
+    );
+    for (const peerCount of [3, 4]) {
+      expect(computeScreenShareEncodingProfile({ peerCount }).maxBitrateBps).toBe(
+        SCREEN_SHARE_REDUCED_MAX_BITRATE_BPS,
+      );
+    }
+  });
+
+  it("never drops below the reduced floor, and stays well above the camera profile's ceiling", () => {
+    for (let peerCount = 0; peerCount <= 8; peerCount++) {
+      const bitrate = computeScreenShareEncodingProfile({ peerCount }).maxBitrateBps;
+      expect(bitrate).toBeGreaterThanOrEqual(SCREEN_SHARE_REDUCED_MAX_BITRATE_BPS);
+      expect(bitrate).toBeGreaterThan(BASE_MAX_BITRATE_BPS);
+    }
+  });
+
+  it("clamps above the 5-user room cap rather than extrapolating downward", () => {
+    const atCap = computeScreenShareEncodingProfile({ peerCount: 4 });
+    for (const peerCount of [5, 9, 100]) {
+      expect(computeScreenShareEncodingProfile({ peerCount })).toEqual(atCap);
     }
   });
 });
