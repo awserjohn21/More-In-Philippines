@@ -23,7 +23,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 This repo is a monorepo, but **`webrtc/` is the only actively developed application**. Be aware of the other top-level entries so you don't waste time in dead ends:
 
 - **`webrtc/`** — the real app (React frontend + `src-rust` Actix backend + `paywall-server`). Almost all work happens here.
-- **`letter_backend/`, `letter_frontend/`, `webrtc2/`** — scaffolding stubs (mostly empty `src/` subdirs, no `Cargo.toml`/`package.json`). Not wired into the build; treat as WIP/experimental unless told otherwise.
+- **`db_backups/` and three loose `shared_auto_db_backup_*.dump` files at the root** — real PostgreSQL dumps, ~30 MB each, tracked in git. Not needed to build or run anything; don't add more, and prefer somewhere outside the repo for new ones.
+- Older docs list `letter_backend/`, `letter_frontend/` and `webrtc2/` as scaffolding stubs. **They do not exist** and were never tracked — nothing to look at, nothing to avoid.
 - **`db/migrations/`** (root) — standalone SQL migrations (e.g. `001_super_admin_approval.sql`), separate from `webrtc/db/dump.sql` which is the full schema loaded at container startup.
 - **Root `*.md` files** (`DESIGN.md`, dated issue notes, etc.) — ad-hoc design/status docs. Useful for background but may be stale; trust the code over these. Some formerly-root docs (`PAYMENT-SYSTEM.md`, `PAYWALL_SETUP.md`, and others) have since been reorganized into `webrtc/docs/`, grouped into component subfolders (`auth/`, `nostr/`, `payments/`, `chat-attachments/`, `screening/`, `calendar/`, `video/`, `networking/`) with general/cross-cutting docs staying directly in `webrtc/docs/`. Docs that are purely historical or fully superseded (`problems.md`, `CODEBASE.md`, and others) live in `webrtc/docs/historical_docs/` — see that folder's README and the [Historical & Superseded Documentation](#historical--superseded-documentation) policy below.
 
