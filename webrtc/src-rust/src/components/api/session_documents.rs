@@ -1,0 +1,366 @@
+//! Binary files handed over in a consultation's Documents tab.
+//!
+//! Bytes stream through this backend rather than a presigned PUT, which lets the magic-byte
+//! check run before anything is stored and works in CI/dev where `STORAGE_*` is unset.
+//!
+//! Upload and list are open to any room participant — a client needs to be able to hand a
+//! document over. Fetching the bytes and deleting are the lawyer's alone: `rooms.room_id` IS
+//! the owning lawyer's `users.id` (see `room_auth`), so that is one equality, no lookup.
+
+use actix_web::{web, HttpRequest, HttpResponse};
+use chrono::{DateTime, Utc};
+use futures_util::StreamExt;
+use serde::Serialize;
+use sqlx::PgPool;
+use uuid::Uuid;
+
+use crate::components::authentication::room_auth::room_access;
+use crate::components::errors::ApiError;
+use crate::components::services::session_doc_store;
+use crate::components::structs::auth::Claims;
+
+/// 25 MB, or 50 MB for video — mirrors `attachmentPolicy.ts` so the UI and the server agree.
+const MAX_BYTES: usize = 25 * 1024 * 1024;
+const MAX_BYTES_VIDEO: usize = 50 * 1024 * 1024;
+
+/// (extension, MIME, is_video). Kept in step with `EXTENSION_TO_MIME` in `attachmentPolicy.ts`;
+/// the parity test asserts the counts match.
+pub const ALLOWED_TYPES: &[(&str, &str, bool)] = &[
+    ("pdf", "application/pdf", false),
+    ("png", "image/png", false),
+    ("jpg", "image/jpeg", false),
+    ("jpeg", "image/jpeg", false),
+    ("txt", "text/plain", false),
+    (
+        "docx",
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        false,
+    ),
+    (
+        "xlsx",
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        false,
+    ),
+    ("xls", "application/vnd.ms-excel", false),
+    (
+        "pptx",
+        "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        false,
+    ),
+    ("odt", "application/vnd.oasis.opendocument.text", false),
+    ("mp4", "video/mp4", true),
+];
+
+pub struct UploadType {
+    pub extension: &'static str,
+    pub mime: &'static str,
+    pub max_bytes: usize,
+}
+
+/// Pure, so it is testable without a database or storage.
+pub fn resolve_session_upload_type(filename: &str, size: usize) -> Result<UploadType, ApiError> {
+    let ext = filename
+        .rsplit_once('.')
+        .map(|(_, e)| e.to_ascii_lowercase())
+        .ok_or_else(|| ApiError::BadRequest("File has no extension.".into()))?;
+
+    let (extension, mime, is_video) = ALLOWED_TYPES
+        .iter()
+        .find(|(e, _, _)| *e == ext)
+        .copied()
+        .ok_or_else(|| ApiError::BadRequest(format!("{ext} files are not accepted here.")))?;
+
+    let max_bytes = if is_video { MAX_BYTES_VIDEO } else { MAX_BYTES };
+    if size == 0 {
+        return Err(ApiError::BadRequest("That file is empty.".into()));
+    }
+    if size > max_bytes {
+        return Err(ApiError::BadRequest(format!(
+            "That file is too large. The limit is {} MB.",
+            max_bytes / (1024 * 1024)
+        )));
+    }
+
+    Ok(UploadType {
+        extension,
+        mime,
+        max_bytes,
+    })
+}
+
+/// Rejects a file whose bytes disagree with its extension. `txt` has no signature, and the
+/// Office formats are all ZIP containers, so this catches renames rather than proving format.
+pub fn magic_bytes_ok(extension: &str, bytes: &[u8]) -> bool {
+    let starts = |sig: &[u8]| bytes.len() >= sig.len() && &bytes[..sig.len()] == sig;
+    match extension {
+        "pdf" => starts(b"%PDF-"),
+        "png" => starts(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]),
+        "jpg" | "jpeg" => starts(&[0xFF, 0xD8, 0xFF]),
+        "docx" | "xlsx" | "pptx" | "odt" => starts(&[0x50, 0x4B, 0x03, 0x04]),
+        "xls" => starts(&[0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1]),
+        "mp4" => bytes.len() >= 8 && &bytes[4..8] == b"ftyp",
+        _ => true,
+    }
+}
+
+#[derive(Debug, Serialize, sqlx::FromRow)]
+pub struct SessionDocumentRow {
+    pub id: i64,
+    pub room_id: i32,
+    pub session_epoch: i32,
+    pub uploader_user_id: i32,
+    pub file_key: String,
+    pub filename: String,
+    pub mime_type: String,
+    pub size_bytes: i64,
+    pub created_at: DateTime<Utc>,
+}
+
+const COLUMNS: &str = "id, room_id, session_epoch, uploader_user_id, file_key, filename, \
+                       mime_type, size_bytes, created_at";
+
+async fn require_participant(pool: &PgPool, claims: &Claims, room_id: i32) -> Result<(), ApiError> {
+    if room_access(pool, claims, room_id).await?.allowed() {
+        return Ok(());
+    }
+    Err(ApiError::Forbidden(
+        "You are not authorized for this room.".into(),
+    ))
+}
+
+/// The room's own lawyer. Also covers the participant check, since the owner always passes it.
+fn require_owning_lawyer(claims: &Claims, room_id: i32) -> Result<(), ApiError> {
+    if claims.user_id == room_id {
+        return Ok(());
+    }
+    Err(ApiError::Forbidden(
+        "Only the lawyer for this consultation can access its files.".into(),
+    ))
+}
+
+/// Read server-side: a client-supplied epoch could seed the next consultation's list.
+async fn current_epoch(pool: &PgPool, room_id: i32) -> Result<i32, ApiError> {
+    sqlx::query_scalar::<_, i32>("SELECT session_epoch FROM public.rooms WHERE room_id = $1")
+        .bind(room_id)
+        .fetch_optional(pool)
+        .await
+        .map_err(ApiError::Db)?
+        .ok_or_else(|| ApiError::NotFound("No such room.".into()))
+}
+
+/// `POST /api/session_documents/{room_id}` — raw bytes, `X-Filename` names the file.
+pub async fn upload_session_document(
+    req: HttpRequest,
+    path: web::Path<i32>,
+    mut payload: web::Payload,
+    pool: web::Data<PgPool>,
+    claims: Claims,
+) -> Result<HttpResponse, ApiError> {
+    let room_id = path.into_inner();
+    require_participant(pool.get_ref(), &claims, room_id).await?;
+
+    let filename = req
+        .headers()
+        .get("X-Filename")
+        .and_then(|v| v.to_str().ok())
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| ApiError::BadRequest("Missing X-Filename.".into()))?
+        .to_string();
+
+    // Extension decides the cap, so it is known before reading; the stream is cut the moment
+    // it exceeds that rather than buffering a hostile upload.
+    let declared = resolve_session_upload_type(&filename, 1)?;
+    let mut bytes: Vec<u8> = Vec::new();
+    while let Some(chunk) = payload.next().await {
+        let chunk = chunk.map_err(|e| ApiError::BadRequest(format!("Upload failed: {e}")))?;
+        if bytes.len() + chunk.len() > declared.max_bytes {
+            return Err(ApiError::BadRequest(format!(
+                "That file is too large. The limit is {} MB.",
+                declared.max_bytes / (1024 * 1024)
+            )));
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+
+    let resolved = resolve_session_upload_type(&filename, bytes.len())?;
+    if !magic_bytes_ok(resolved.extension, &bytes) {
+        return Err(ApiError::BadRequest(
+            "That file's contents do not match its extension.".into(),
+        ));
+    }
+
+    let epoch = current_epoch(pool.get_ref(), room_id).await?;
+    let size = bytes.len() as i64;
+    let file_key = format!(
+        "session-documents/{room_id}/{epoch}/{}.{}",
+        Uuid::new_v4(),
+        resolved.extension
+    );
+
+    session_doc_store::put(&file_key, bytes, resolved.mime)
+        .await
+        .map_err(|e| ApiError::Internal(format!("Could not store the file: {e}")))?;
+
+    // Storage first: a row with no object would 404 on download, while an object with no row
+    // is caught by the retention sweep.
+    let row = sqlx::query_as::<_, SessionDocumentRow>(&format!(
+        "INSERT INTO public.session_documents
+             (room_id, session_epoch, uploader_user_id, file_key, filename, mime_type, size_bytes)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)
+         RETURNING {COLUMNS}"
+    ))
+    .bind(room_id)
+    .bind(epoch)
+    .bind(claims.user_id)
+    .bind(&file_key)
+    .bind(&filename)
+    .bind(resolved.mime)
+    .bind(size)
+    .fetch_one(pool.get_ref())
+    .await;
+
+    match row {
+        Ok(row) => Ok(HttpResponse::Ok().json(row)),
+        Err(e) => {
+            let _ = session_doc_store::delete(&file_key).await;
+            Err(ApiError::Db(e))
+        }
+    }
+}
+
+/// `GET /api/session_documents/{room_id}` — this session's files only.
+pub async fn list_session_documents(
+    path: web::Path<i32>,
+    pool: web::Data<PgPool>,
+    claims: Claims,
+) -> Result<HttpResponse, ApiError> {
+    let room_id = path.into_inner();
+    require_participant(pool.get_ref(), &claims, room_id).await?;
+    let epoch = current_epoch(pool.get_ref(), room_id).await?;
+
+    let rows = sqlx::query_as::<_, SessionDocumentRow>(&format!(
+        "SELECT {COLUMNS} FROM public.session_documents
+          WHERE room_id = $1 AND session_epoch = $2 AND deleted_at IS NULL
+          ORDER BY created_at"
+    ))
+    .bind(room_id)
+    .bind(epoch)
+    .fetch_all(pool.get_ref())
+    .await
+    .map_err(ApiError::Db)?;
+
+    Ok(HttpResponse::Ok().json(rows))
+}
+
+/// `GET /api/session_documents/{room_id}/{id}/content` — the lawyer's alone.
+pub async fn download_session_document(
+    path: web::Path<(i32, i64)>,
+    pool: web::Data<PgPool>,
+    claims: Claims,
+) -> Result<HttpResponse, ApiError> {
+    let (room_id, id) = path.into_inner();
+    require_owning_lawyer(&claims, room_id)?;
+
+    let row = sqlx::query_as::<_, SessionDocumentRow>(&format!(
+        "SELECT {COLUMNS} FROM public.session_documents
+          WHERE id = $1 AND room_id = $2 AND deleted_at IS NULL"
+    ))
+    .bind(id)
+    .bind(room_id)
+    .fetch_optional(pool.get_ref())
+    .await
+    .map_err(ApiError::Db)?
+    .ok_or_else(|| ApiError::NotFound("No such document.".into()))?;
+
+    let bytes = session_doc_store::get(&row.file_key)
+        .await
+        .map_err(|e| ApiError::Internal(format!("Could not read the file: {e}")))?
+        .ok_or_else(|| ApiError::NotFound("That file is no longer stored.".into()))?;
+
+    Ok(HttpResponse::Ok()
+        .content_type(row.mime_type.as_str())
+        .insert_header((
+            "Content-Disposition",
+            format!("attachment; filename=\"{}\"", row.filename.replace('"', "")),
+        ))
+        .insert_header(("Cache-Control", "private, no-store"))
+        .body(bytes))
+}
+
+/// `DELETE /api/session_documents/{room_id}/{id}` — soft, so the sweep can still erase the
+/// object and a mis-click is recoverable.
+pub async fn delete_session_document(
+    path: web::Path<(i32, i64)>,
+    pool: web::Data<PgPool>,
+    claims: Claims,
+) -> Result<HttpResponse, ApiError> {
+    let (room_id, id) = path.into_inner();
+    require_owning_lawyer(&claims, room_id)?;
+
+    let affected = sqlx::query(
+        "UPDATE public.session_documents SET deleted_at = NOW()
+          WHERE id = $1 AND room_id = $2 AND deleted_at IS NULL",
+    )
+    .bind(id)
+    .bind(room_id)
+    .execute(pool.get_ref())
+    .await
+    .map_err(ApiError::Db)?
+    .rows_affected();
+
+    if affected == 0 {
+        return Err(ApiError::NotFound("No such document.".into()));
+    }
+    Ok(HttpResponse::NoContent().finish())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejects_an_extension_that_is_not_allowed() {
+        assert!(resolve_session_upload_type("payload.exe", 10).is_err());
+        assert!(resolve_session_upload_type("noextension", 10).is_err());
+    }
+
+    #[test]
+    fn caps_video_higher_than_everything_else() {
+        assert!(resolve_session_upload_type("clip.mp4", 40 * 1024 * 1024).is_ok());
+        assert!(resolve_session_upload_type("scan.pdf", 40 * 1024 * 1024).is_err());
+        assert!(resolve_session_upload_type("scan.pdf", 24 * 1024 * 1024).is_ok());
+        assert!(resolve_session_upload_type("clip.mp4", 51 * 1024 * 1024).is_err());
+    }
+
+    #[test]
+    fn rejects_an_empty_file() {
+        assert!(resolve_session_upload_type("scan.pdf", 0).is_err());
+    }
+
+    #[test]
+    fn stores_the_real_mime_not_octet_stream() {
+        let t = resolve_session_upload_type("brief.docx", 1024).unwrap();
+        assert_eq!(
+            t.mime,
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        );
+    }
+
+    #[test]
+    fn magic_bytes_catch_a_renamed_file() {
+        assert!(magic_bytes_ok("pdf", b"%PDF-1.7 rest"));
+        assert!(!magic_bytes_ok("pdf", &[0x50, 0x4B, 0x03, 0x04]));
+        assert!(magic_bytes_ok("docx", &[0x50, 0x4B, 0x03, 0x04, 0x00]));
+        assert!(!magic_bytes_ok("png", b"not a png"));
+        // No signature exists for plain text, so it is accepted as-is.
+        assert!(magic_bytes_ok("txt", b"anything"));
+    }
+
+    #[test]
+    fn extension_list_matches_the_frontend_policy() {
+        // attachmentPolicy.ts's EXTENSION_TO_MIME has 11 entries; drift means a file the UI
+        // accepts and the server refuses.
+        assert_eq!(ALLOWED_TYPES.len(), 11);
+    }
+}

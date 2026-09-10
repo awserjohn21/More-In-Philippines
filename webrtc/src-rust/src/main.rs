@@ -85,6 +85,10 @@ use crate::components::api::screening::{
     check_pro_bono_availability, create_screening_submission, list_screening_submissions,
     update_screening_decision,
 };
+use crate::components::api::session_documents::{
+    delete_session_document, download_session_document, list_session_documents,
+    upload_session_document,
+};
 use crate::components::database::database_admin::{
     approve_request, fetch_approvals, get_data, get_user_info, get_user_room, reject_request,
     update_payment_settings, update_practice_areas,
@@ -749,6 +753,21 @@ async fn main() -> std::io::Result<()> {
                             .route("", web::get().to(list_notifications))
                             .route("/unread_count", web::get().to(get_unread_count))
                             .route("/{id}/read", web::post().to(mark_notification_read)),
+                    )
+                    // Files handed over in a room's Documents tab. Upload and list are open to
+                    // any room participant (a client must be able to hand a document over);
+                    // the handlers restrict the bytes and deletion to the room's lawyer.
+                    .service(
+                        web::scope("/session_documents")
+                            .app_data(web::PayloadConfig::new(50 * 1024 * 1024 + 4096))
+                            .wrap(from_fn(bearer_auth_middleware))
+                            .route("/{room_id}", web::post().to(upload_session_document))
+                            .route("/{room_id}", web::get().to(list_session_documents))
+                            .route(
+                                "/{room_id}/{id}/content",
+                                web::get().to(download_session_document),
+                            )
+                            .route("/{room_id}/{id}", web::delete().to(delete_session_document)),
                     )
                     // Lawyer-to-lawyer matter referrals (Counsel tab). Every route is a
                     // privileged lawyer action — referring a client's matter, and answering
