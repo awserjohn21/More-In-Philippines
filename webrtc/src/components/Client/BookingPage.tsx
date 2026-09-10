@@ -31,7 +31,7 @@ import {
   isPendingPaymentStale,
   type PendingPayment,
 } from './Calendar/pendingPayment';
-import { DEFAULT_RELAYS } from '../Utils/NostrUtilsGlobal';
+import { DEFAULT_RELAYS, convertToHex, fetchMetadata } from '../Utils/NostrUtilsGlobal';
 import { useHolidays } from '../Calendar/useHolidays';
 import { detectUserCountry } from '../Calendar/timezone';
 import { useChat } from '../../hooks/useChat';
@@ -128,7 +128,19 @@ export default function BookingPage() {
   const { lawyerId } = useParams<{ lawyerId: string }>();
   const location = useLocation();
   const navigate = useNavigate();
-  const lawyer = (location.state as { lawyer?: BookingLawyer } | null)?.lawyer;
+  /**
+   * The lawyer normally arrives in `location.state` from whichever card was clicked, which
+   * is why this page never fetched one. But any entry point that isn't a card click has only
+   * the `:lawyerId` in the URL — the pro-bono approval notification is one, and a pasted or
+   * reloaded link is another — and those all hit the "No attorney selected" dead end below,
+   * being told to start over on the page they were deliberately sent to. So the id is
+   * resolvable on its own now: `state` stays the fast path (no fetch, no flicker) and this is
+   * the fallback.
+   */
+  const stateLawyer = (location.state as { lawyer?: BookingLawyer } | null)?.lawyer;
+  const [resolvedLawyer, setResolvedLawyer] = useState<BookingLawyer | null>(null);
+  const [lawyerResolving, setLawyerResolving] = useState(false);
+  const lawyer = stateLawyer ?? resolvedLawyer ?? undefined;
   const openChatOnLoad = Boolean((location.state as { openChat?: boolean } | null)?.openChat);
   // A lawyer can also land here (booking a colleague via the Counsel tab) —
   // exit destinations must match whichever role is actually signed in, and
@@ -220,6 +232,38 @@ export default function BookingPage() {
     })();
     return () => { cancelled = true; };
   }, [lawyerId]);
+
+  // Resolve the lawyer from the URL when no card handed one over. Same two steps every
+  // other lawyer-facing view uses: the id/npub pairing from /db_api/lawyers, then kind-0
+  // metadata for the display fields. Name falls back to the npub rather than staying blank,
+  // since an unreachable relay must not turn this into the dead end it used to be.
+  useEffect(() => {
+    if (stateLawyer || !lawyerId) return;
+    let cancelled = false;
+    setLawyerResolving(true);
+    (async () => {
+      try {
+        const { data } = await api.get<{ id: number; npub: string }[]>('/db_api/lawyers');
+        const match = (data ?? []).find((l) => String(l.id) === lawyerId);
+        if (!match) return;
+        const hex = convertToHex(match.npub);
+        const meta = hex ? await fetchMetadata(hex).catch(() => null) : null;
+        if (cancelled) return;
+        setResolvedLawyer({
+          id: String(match.id),
+          name: meta?.display_name || meta?.name || match.npub,
+          npub: match.npub,
+          image: meta?.picture,
+          address: meta?.address,
+        });
+      } catch (err) {
+        console.warn('Could not resolve the lawyer for this booking link', err);
+      } finally {
+        if (!cancelled) setLawyerResolving(false);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [stateLawyer, lawyerId]);
 
   // lawyerId (URL param) is the canonical id for API calls, matching the
   // existing Client/Calendar/calendar.tsx pattern — location.state.lawyer is
@@ -400,9 +444,15 @@ export default function BookingPage() {
   if (!lawyer) {
     return (
       <Box sx={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', p: 3 }}>
-        <Alert severity="warning" action={<Button onClick={() => navigate(exitPath)}>Back to Dashboard</Button>}>
-          No attorney selected. Please start booking again from the Dashboard.
-        </Alert>
+        {lawyerResolving ? (
+          <CircularProgress />
+        ) : (
+          // Now genuinely "we looked and there is no such lawyer", rather than "you didn't
+          // arrive the way this page expected".
+          <Alert severity="warning" action={<Button onClick={() => navigate(exitPath)}>Back to Dashboard</Button>}>
+            We couldn&apos;t find that attorney. Please pick one from the Dashboard.
+          </Alert>
+        )}
       </Box>
     );
   }
