@@ -43,10 +43,10 @@ describe("computeVideoEncodingProfile", () => {
     }
   });
 
-  it("keeps aggregate uplink under 1.5 Mbps across the whole supported range", () => {
+  it("keeps aggregate uplink under 1.8 Mbps across the whole supported range", () => {
     for (let peerCount = 1; peerCount <= 4; peerCount++) {
       const { maxBitrateBps } = computeVideoEncodingProfile({ peerCount });
-      expect(maxBitrateBps * peerCount).toBeLessThanOrEqual(1_500_000);
+      expect(maxBitrateBps * peerCount).toBeLessThanOrEqual(1_800_000);
     }
   });
 

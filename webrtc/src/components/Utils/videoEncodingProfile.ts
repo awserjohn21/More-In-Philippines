@@ -33,8 +33,13 @@
 /** Ceiling that has been validated across every device tested. Never exceeded, only reduced. */
 export const BASE_MAX_BITRATE_BPS = 500_000;
 
-/** Floor, so a roster race or a glare duplicate can never drive the picture to nothing. */
-export const MIN_MAX_BITRATE_BPS = 350_000;
+/**
+ * Floor, so a roster race or a glare duplicate can never drive the picture to nothing. Also the
+ * bitrate used at 3+ peers generally — a 4-peer call previously stepped this down further to
+ * 350 kbps, but that made the newest joiner's outbound video blurry and delayed at 426x240
+ * (reproduced consistently across devices), so 3 and 4(+) peers now share the same floor.
+ */
+export const MIN_MAX_BITRATE_BPS = 450_000;
 
 export interface VideoProfileInputs {
   /**
@@ -87,7 +92,7 @@ export const computeVideoEncodingProfile = ({
   // bit budget for the same frames. 640x360 / 1.5 = 426x240, which still reads fine in a
   // 4-up gallery where each tile is rendered small anyway.
   return {
-    maxBitrateBps: peers === 3 ? 450_000 : MIN_MAX_BITRATE_BPS,
+    maxBitrateBps: MIN_MAX_BITRATE_BPS,
     scaleResolutionDownBy: 1.5,
     degradationPreference: "maintain-framerate",
     label: `mesh-${peers}-reduced`,
