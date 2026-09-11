@@ -20,6 +20,7 @@ import SettingsIcon from "@mui/icons-material/Settings";
 import LockOutlinedIcon from "@mui/icons-material/LockOutlined";
 import CheckCircleOutlinedIcon from "@mui/icons-material/CheckCircleOutlined";
 import BalanceIcon from "@mui/icons-material/Balance";
+import PanToolOutlinedIcon from "@mui/icons-material/PanToolOutlined";
 import DeviceSettingsDialog from "./Video/DeviceSettingsDialog";
 
 import QuillEditor from "./Quill/QuillEditor";
@@ -74,6 +75,8 @@ function SessionPage() {
   const [panelTab, setPanelTab] = useState<RoomPanelTab>("chat");
   const [chatUnread, setChatUnread] = useState(0);
   const [roster, setRoster] = useState<RoomRosterState | null>(null);
+  /** Remote hands plus your own, so the stage indicator matches the People tab's count. */
+  const raisedHandCount = (roster?.raisedHands?.size ?? 0) + (roster?.handRaised ? 1 : 0);
   // Presented session document. Local to this participant for now: the presence
   // socket carries no document signal yet, so "Present" swaps this viewer's stage
   // rather than the room's. Flagged in the progress log, not silently implied.
@@ -110,6 +113,9 @@ function SessionPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedQuill]);
 
+  // Screen sharing must NOT open the chat panel. The change fires on `spotlightPeerId`, which
+  // any participant's share sets, so one person sharing was forcing the panel open on
+  // everyone's screen — covering the very thing they had just been shown.
   const [isScreenSharing, setIsScreenSharing] = useState(false);
   const [isRecording, setIsRecording] = useState(false);
   const [recordedBlob, setRecordedBlob] = useState<Blob | null>(null);
@@ -332,6 +338,10 @@ function SessionPage() {
       if (cancelled || !room) return;
       setUsername(name);
       writeStoredUserName(room, name);
+      // Also closes the dialog. Without this a slow first pass could open it (no account info
+      // yet, or a timeout) and a later successful resolve would fill the field but leave the
+      // dialog up — asking the user to confirm a name we had just read for them.
+      setShowModal(false);
     };
 
     const hexPubkey = getNamespacedAccountInfo("client")?.pubkey as string | undefined;
@@ -709,6 +719,19 @@ function SessionPage() {
             {isInCall && (
               <Chip label={formatElapsed(elapsedSeconds)} size="small" color="primary" variant="outlined" />
             )}
+            {/* A raised hand was only visible inside the People tab, so nobody saw it unless
+                they happened to have that panel open — which defeats the point of raising it.
+                This puts it on the stage itself, where the room is already looking. */}
+            {raisedHandCount > 0 && (
+              <Chip
+                icon={<PanToolOutlinedIcon sx={{ fontSize: 15 }} />}
+                label={raisedHandCount === 1 ? "1 hand raised" : `${raisedHandCount} hands raised`}
+                size="small"
+                color="warning"
+                onClick={() => { setPanelTab("people"); setIsChatOpen(true); }}
+                sx={{ flexShrink: 0, cursor: "pointer" }}
+              />
+            )}
 
             <Box sx={{ ml: "auto", display: "flex", alignItems: "center", gap: 2 }}>
               <Box sx={{ display: { xs: "none", sm: "flex" }, alignItems: "center", gap: 0.75 }}>
@@ -817,7 +840,7 @@ function SessionPage() {
                 onEndCall={() =>
                   handleEndCall(room, role, navigate, clearYjsContent, leaveRoomOnce)
                 }
-                onScreenShareChange={(sharing) => { if (sharing) setIsChatOpen(true); setIsScreenSharing(sharing); }}
+                onScreenShareChange={setIsScreenSharing}
                 onRosterChange={setRoster}
                 presentSenderRef={presentSenderRef}
                 sharedEditorSenderRef={sharedEditorSenderRef}

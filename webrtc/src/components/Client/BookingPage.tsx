@@ -479,7 +479,11 @@ export default function BookingPage() {
     // glyph in 8px padding — so at the desktop sizing the fixed children alone came to
     // ~248px of a ~296px phone viewport, leaving the lawyer's name to push the page
     // sideways. Nothing clips horizontal overflow globally, so it scrolled the document.
-    <Box sx={{ display: 'flex', alignItems: 'flex-start', gap: { xs: 1, sm: 2 }, mb: 3 }}>
+    // That sizing fix was not enough once the "Request pro bono" pill joined the row: back,
+    // avatar, a nowrap pill and two icon buttons come to ~390px against a ~367px content box,
+    // so the name box still collapsed to zero and `overflowWrap: anywhere` broke an npub one
+    // character per line. The row now wraps, with the pill ordered onto its own line below sm.
+    <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'flex-start', gap: { xs: 1, sm: 2 }, mb: 3 }}>
       {/* Back leaves the booking flow entirely; the payment step has its own
           in-flow back that returns to scheduling rather than exiting. */}
       {step === 'schedule' && (
@@ -537,6 +541,9 @@ export default function BookingPage() {
             px: 2,
             py: 0.75,
             whiteSpace: 'nowrap',
+            // Its own row below sm, so it stops starving the name beside it.
+            order: { xs: 1, sm: 0 },
+            flexBasis: { xs: '100%', sm: 'auto' },
             '&:hover': {
               backgroundColor: 'text.primary',
               transform: 'scale(1.05)',          }

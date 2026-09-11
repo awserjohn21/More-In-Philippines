@@ -446,7 +446,9 @@ export default function LawyerTopBar({ activeTab }: { activeTab: LawyerTab | nul
         aria-label={mode === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
         sx={{
           position: 'fixed',
-          bottom: 24,
+          // Clears a bottom-anchored message composer on phones, where this sat directly on
+          // top of the chat input.
+          bottom: { xs: 92, sm: 24 },
           right: 24,
           zIndex: (t) => t.zIndex.speedDial,
           bgcolor: 'background.paper',

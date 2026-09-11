@@ -514,7 +514,10 @@ export function ConsultationCard({
           </Box>
         </Box>
 
-        <Box sx={{ display: 'flex', gap: 1 }}>
+        {/* A finished consultation gets no actions. "View summary" had no destination and
+            "Receipt" was permanently disabled — two dead controls on every past booking. The
+            card still carries the date, lawyer and matter, which is the whole record there is. */}
+        <Box sx={{ display: consultation.status === 'completed' ? 'none' : 'flex', gap: 1 }}>
           <Button
             variant="contained"
             size="small"
