@@ -512,7 +512,11 @@ export default function SessionDocuments({
     setUploading(true);
     try {
       const { data } = await api.post<SessionDocumentRow>(`/api/session_documents/${room}`, file, {
-        headers: { "Content-Type": "application/octet-stream", "X-Filename": file.name },
+        // Encoded because header values are latin-1 — a raw "ñ" makes the browser throw.
+        headers: {
+          "Content-Type": "application/octet-stream",
+          "X-Filename": encodeURIComponent(file.name),
+        },
       });
       const meta = rowToMeta(data);
       ownBytesRef.current.set(data.id, file);

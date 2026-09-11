@@ -103,6 +103,27 @@ pub fn magic_bytes_ok(extension: &str, bytes: &[u8]) -> bool {
     }
 }
 
+/// RFC 6266 `Content-Disposition`. Header values are latin-1, so a name like
+/// `Kontrata_Señor.pdf` cannot go in raw — actix would reject the header and fail the whole
+/// download. The ASCII `filename` is the fallback; `filename*` carries the real one.
+pub fn content_disposition(filename: &str) -> String {
+    let ascii: String = filename
+        .chars()
+        .map(|c| {
+            if c.is_ascii_graphic() && c != '"' && c != '\\' || c == ' ' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    format!(
+        "attachment; filename=\"{}\"; filename*=UTF-8''{}",
+        ascii,
+        urlencoding::encode(filename)
+    )
+}
+
 #[derive(Debug, Serialize, sqlx::FromRow)]
 pub struct SessionDocumentRow {
     pub id: i64,
@@ -159,14 +180,16 @@ pub async fn upload_session_document(
     let room_id = path.into_inner();
     require_participant(pool.get_ref(), &claims, room_id).await?;
 
+    // Percent-encoded by the client: HTTP header values are latin-1, so a filename with any
+    // non-ASCII character (ñ, CJK) cannot be sent raw — the browser refuses to set the header.
     let filename = req
         .headers()
         .get("X-Filename")
         .and_then(|v| v.to_str().ok())
-        .map(|s| s.trim())
+        .and_then(|v| urlencoding::decode(v).ok())
+        .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
-        .ok_or_else(|| ApiError::BadRequest("Missing X-Filename.".into()))?
-        .to_string();
+        .ok_or_else(|| ApiError::BadRequest("Missing X-Filename.".into()))?;
 
     // Extension decides the cap, so it is known before reading; the stream is cut the moment
     // it exceeds that rather than buffering a hostile upload.
@@ -280,10 +303,7 @@ pub async fn download_session_document(
 
     Ok(HttpResponse::Ok()
         .content_type(row.mime_type.as_str())
-        .insert_header((
-            "Content-Disposition",
-            format!("attachment; filename=\"{}\"", row.filename.replace('"', "")),
-        ))
+        .insert_header(("Content-Disposition", content_disposition(&row.filename)))
         .insert_header(("Cache-Control", "private, no-store"))
         .body(bytes))
 }
@@ -355,6 +375,28 @@ mod tests {
         assert!(!magic_bytes_ok("png", b"not a png"));
         // No signature exists for plain text, so it is accepted as-is.
         assert!(magic_bytes_ok("txt", b"anything"));
+    }
+
+    #[test]
+    fn a_percent_encoded_filename_survives_the_round_trip() {
+        // What `encodeURIComponent` produces for "Kontrata_Señor Ramírez.pdf" — the header
+        // could not carry those bytes raw, and the extension must still resolve after decoding.
+        let encoded = "Kontrata_Se%C3%B1or%20Ram%C3%ADrez.pdf";
+        let decoded = urlencoding::decode(encoded).unwrap().to_string();
+        assert_eq!(decoded, "Kontrata_Señor Ramírez.pdf");
+        assert_eq!(
+            resolve_session_upload_type(&decoded, 1024).unwrap().mime,
+            "application/pdf"
+        );
+    }
+
+    #[test]
+    fn content_disposition_stays_header_safe() {
+        let header = content_disposition("Kontrata_Señor \"quoted\".pdf");
+        assert!(header.is_ascii(), "header values are latin-1: {header}");
+        // The quote is neutralised so it cannot close the quoted-string early.
+        assert!(header.contains("filename=\"Kontrata_Se_or _quoted_.pdf\""));
+        assert!(header.contains("filename*=UTF-8''Kontrata_Se%C3%B1or"));
     }
 
     #[test]

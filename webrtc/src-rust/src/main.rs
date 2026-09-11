@@ -501,7 +501,14 @@ async fn main() -> std::io::Result<()> {
             // Allow common methods including OPTIONS for preflight
             .allowed_methods(vec!["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"])
             // Allow auth headers used by bearer verification and context-scoped refresh
-            .allowed_headers(vec!["Content-Type", "Authorization", "X-Auth-Context"])
+            // `X-Filename` carries a session document's name past the raw-bytes upload body;
+            // omitting it here fails the preflight, so the upload never leaves the browser.
+            .allowed_headers(vec![
+                "Content-Type",
+                "Authorization",
+                "X-Auth-Context",
+                "X-Filename",
+            ])
             // Allow credentials if you still use cookie-based flows for refresh
             .supports_credentials()
             .max_age(3600);
