@@ -752,7 +752,7 @@ export default function Calendar() {
               sx={{
                 borderLeft: "4px solid",
                 borderColor: "success.main",
-                bgcolor: "grey.50",
+                bgcolor: "brand.surface2",
                 px: 1.5,
                 py: 1,
                 borderRadius: "0 4px 4px 0",
@@ -784,7 +784,7 @@ export default function Calendar() {
   // ---------------------- loading skeleton ----------------------
   if (loading) {
     return (
-      <Box sx={{ bgcolor: "grey.50", minHeight: "100vh", p: { xs: 2, sm: 4 } }}>
+      <Box sx={{ bgcolor: "background.default", minHeight: "100vh", p: { xs: 2, sm: 4 } }}>
         <Box
           sx={{
             maxWidth: 1100,

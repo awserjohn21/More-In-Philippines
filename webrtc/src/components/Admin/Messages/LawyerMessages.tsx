@@ -12,7 +12,6 @@ import ForumOutlinedIcon from "@mui/icons-material/ForumOutlined";
 import CurrencyBitcoinIcon from "@mui/icons-material/CurrencyBitcoin";
 import DrawOutlinedIcon from "@mui/icons-material/DrawOutlined";
 import ReplayIcon from "@mui/icons-material/Replay";
-import AutoAwesomeIcon from "@mui/icons-material/AutoAwesome";
 import FolderOutlinedIcon from "@mui/icons-material/FolderOutlined";
 import api, { extractApiError } from "../../Utils/apiClient";
 import { convertToHex, fetchMetadata } from "../../Utils/NostrUtilsGlobal";
@@ -713,7 +712,8 @@ export default function LawyerMessages() {
               { label: "Invoice", icon: <CurrencyBitcoinIcon sx={{ fontSize: 14 }} />, color: "warning.main" },
               { label: "Contract", icon: <DrawOutlinedIcon sx={{ fontSize: 14 }} />, color: "primary.main" },
               { label: "Refund", icon: <ReplayIcon sx={{ fontSize: 14 }} />, color: "info.main" },
-              { label: "AI assist", icon: <AutoAwesomeIcon sx={{ fontSize: 14 }} />, color: "success.main" },
+              // "AI assist" removed: there is no model behind it, and offering one on a
+              // privileged client conversation invites a question the product cannot answer yet.
             ].map((pill) => (
               <Chip
                 key={pill.label}

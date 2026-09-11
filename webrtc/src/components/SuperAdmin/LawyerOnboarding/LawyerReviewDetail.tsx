@@ -188,7 +188,9 @@ function ImageCard({
             sx={{
               width: "100%",
               aspectRatio: "4/3",
-              bgcolor: "grey.100",
+              // grey.* is a fixed light ramp that does not flip with the theme, so this
+              // read as a near-white block in dark mode.
+              bgcolor: "brand.surface2",
               borderRadius: 1,
               display: "flex",
               flexDirection: "column",
@@ -385,7 +387,7 @@ function LawyerReviewDetail() {
                   onClick={() => setLightbox(lawyer.profile_pic_url!)}
                 />
               ) : (
-                <Box sx={{ width: 160, height: 160, bgcolor: "grey.100", borderRadius: "50%", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", color: "text.disabled", gap: 0.5 }}>
+                <Box sx={{ width: 160, height: 160, bgcolor: "brand.surface2", borderRadius: "50%", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", color: "text.disabled", gap: 0.5 }}>
                   <PersonIcon sx={{ fontSize: 48 }} />
                   <Typography variant="caption">Not provided</Typography>
                 </Box>
