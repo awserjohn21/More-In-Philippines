@@ -76,8 +76,11 @@ function toConsultation(b: ClientBooking, now: Date): Consultation {
     status: b.status === 'cancelled'
       ? 'cancelled'
       : b.attorney_confirmed ? classifyStatus(start, end, now) : 'pending_verification',
-    // No `matter` field exists on the real booking model (NewBookedSlot carries no
-    // subject/notes at booking time) — left undefined rather than fabricated.
+    // `reason` is the closest thing the booking model has to a subject line, and the
+    // backend does return it (ClientBookingWithLawyerNpub), so surface it rather than
+    // leaving the card's matter row permanently blank. Still undefined when absent:
+    // blank beats fabricated.
+    matter: b.reason?.trim() || undefined,
     room: String(b.lawyer_id),
     pendingReschedule: b.pending_reschedule
       ? {
@@ -193,6 +196,7 @@ export function useMyConsultations() {
       setConsultations(data.map((b) => toConsultation(b, now)));
     }).catch(() => { /* best-effort refetch after an action; polling will retry */ });
   };
+
 
   return { consultations, loading, error, refetch };
 }

@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE rooms SET session_epoch = session_epoch + 1 WHERE room_id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "28154d777e74bd5e69fc74d1d0c9b2b06e70a80b49ce3b4879e24819952bd3b6"
+}

@@ -1,0 +1,171 @@
+import { render, screen, waitFor } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
+
+import PaymentModal from "../../components/Client/Calendar/PaymentModal";
+
+jest.mock("../../components/Utils/AlertContext", () => ({
+  __esModule: true,
+  showAlert: jest.fn(),
+  showConfirm: jest.fn(() => Promise.resolve(true)),
+}));
+
+const mockPaywallFetch = jest.fn();
+jest.mock("../../components/Utils/paywallClient", () => ({
+  __esModule: true,
+  paywallFetch: (...args: unknown[]) => mockPaywallFetch(...args),
+}));
+
+const mockApiPost = jest.fn();
+jest.mock("../../components/Utils/apiClient", () => ({
+  __esModule: true,
+  default: {
+    // The modal resolves its own user id from this before it can redeem anything — without it
+    // `validateMonthlyProBonoCode` bails at its logged-in guard and never reaches the paywall.
+    get: jest.fn(() => Promise.resolve({ data: { user: { id: 42 } } })),
+    post: (...a: unknown[]) => mockApiPost(...a),
+  },
+  extractApiError: jest.fn(() => "error"),
+}));
+
+jest.mock("../../components/Utils/notifyMessaging", () => ({
+  __esModule: true,
+  notifyLawyer: jest.fn(() => Promise.resolve(true)),
+  bookingDmBody: jest.fn(() => "booked"),
+  onchainHireDmBody: jest.fn(() => "hired"),
+}));
+
+jest.mock("../../components/States/AuthStates", () => ({
+  __esModule: true,
+  useTokenState: (selector: (s: { accessToken: string | null; userId: number | null }) => unknown) =>
+    selector({ accessToken: "token", userId: 42 }),
+}));
+
+const CODE = "b".repeat(64);
+const START = new Date("2026-10-01T09:00:00Z");
+const END = new Date("2026-10-01T10:00:00Z");
+
+/** `validate` answers 200 with `valid:false` for every rejection, so the body is the signal. */
+const jsonOnce = (body: unknown) => Promise.resolve({ json: () => Promise.resolve(body) });
+
+function renderModal(overrides: Record<string, unknown> = {}) {
+  return render(
+    <MemoryRouter>
+      <PaymentModal
+        embedded
+        isOpen
+        onClose={() => {}}
+        lawyerId="3"
+        // The Pro Bono Code method is hidden entirely for an unbadged lawyer (it fails
+        // closed), and this suite is about what happens once that method is available.
+        lawyerBadged
+        selectedDate={START}
+        timeSlotDisplay="9:00 AM – 10:00 AM"
+        slotStartTime={START}
+        slotEndTime={END}
+        autoProBonoCode={CODE}
+        {...overrides}
+      />
+    </MemoryRouter>,
+  );
+}
+
+describe("PaymentModal — automatic pro-bono redemption", () => {
+  beforeEach(() => {
+    mockPaywallFetch.mockReset();
+    mockApiPost.mockReset();
+    mockApiPost.mockResolvedValue({ data: { id: 99 } });
+  });
+
+  it("redeems the handed-over code without ever showing the code input", async () => {
+    mockPaywallFetch.mockImplementation((path: string) =>
+      path.includes("validate-monthly-probono-code")
+        ? jsonOnce({ valid: true, message: "ok", code_id: 7 })
+        : jsonOnce({ success: true }),
+    );
+    const onPaymentSuccess = jest.fn(() => Promise.resolve());
+
+    renderModal({ onPaymentSuccess });
+
+    // The client never chooses a method and never sees a code field.
+    expect(screen.queryByLabelText(/Pro Bono Code/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/No payment required/i)).not.toBeInTheDocument();
+
+    await waitFor(() => expect(onPaymentSuccess).toHaveBeenCalled());
+
+    // Same paywall sequence a typed code takes: validate, book the slot, then burn the code.
+    const paths = mockPaywallFetch.mock.calls.map((c) => c[0] as string);
+    expect(paths[0]).toContain("validate-monthly-probono-code");
+    expect(paths.some((p) => p.includes("use-monthly-probono-code"))).toBe(true);
+    expect(mockApiPost).toHaveBeenCalledWith(
+      expect.stringContaining("add_booked_slot"),
+      expect.anything(),
+    );
+  });
+
+  it("sends the code it was handed, not one typed in", async () => {
+    mockPaywallFetch.mockImplementation(() => jsonOnce({ valid: true, message: "ok", code_id: 7 }));
+
+    renderModal();
+
+    await waitFor(() => expect(mockPaywallFetch).toHaveBeenCalled());
+    const body = JSON.parse((mockPaywallFetch.mock.calls[0][1] as { body: string }).body);
+    expect(body.code).toBe(CODE);
+    expect(body.lawyer_id).toBe(3);
+  });
+
+  it("falls back to the code input, pre-filled, when the code is refused", async () => {
+    // Covers a stale notification: already spent, wrong month, wrong lawyer.
+    mockPaywallFetch.mockImplementation(() =>
+      jsonOnce({ valid: false, message: "This code has already been used" }),
+    );
+
+    renderModal();
+
+    // The reason has to be visible rather than leaving the client on a spinner, and the code
+    // stays filled so they can retry or pay another way.
+    expect(await screen.findByText(/already been used/i)).toBeInTheDocument();
+    expect(await screen.findByDisplayValue(CODE)).toBeInTheDocument();
+  });
+
+  it("does not redeem when there is no slot to book against", async () => {
+    // Redeeming without a slot would burn the client's one monthly entitlement for nothing.
+    renderModal({ slotStartTime: null, slotEndTime: null });
+
+    await waitFor(() => expect(mockPaywallFetch).not.toHaveBeenCalled());
+  });
+
+  it("redeems only once even if the effect re-runs", async () => {
+    mockPaywallFetch.mockImplementation(() => jsonOnce({ valid: true, message: "ok", code_id: 7 }));
+
+    const { rerender } = renderModal();
+    await waitFor(() => expect(mockPaywallFetch).toHaveBeenCalled());
+
+    rerender(
+      <MemoryRouter>
+        <PaymentModal
+          embedded
+          isOpen
+          onClose={() => {}}
+          lawyerId="3"
+          selectedDate={START}
+          timeSlotDisplay="9:00 AM – 10:00 AM"
+          slotStartTime={START}
+          slotEndTime={END}
+          autoProBonoCode={CODE}
+        />
+      </MemoryRouter>,
+    );
+
+    const validateCalls = mockPaywallFetch.mock.calls.filter((c) =>
+      (c[0] as string).includes("validate-monthly-probono-code"),
+    );
+    expect(validateCalls).toHaveLength(1);
+  });
+
+  it("leaves the normal flow alone when no code was handed over", async () => {
+    renderModal({ autoProBonoCode: null });
+
+    expect(await screen.findByText(/No payment required/i)).toBeInTheDocument();
+    expect(mockPaywallFetch).not.toHaveBeenCalled();
+  });
+});

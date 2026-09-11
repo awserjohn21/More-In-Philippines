@@ -44,6 +44,21 @@ export async function notifyClient(clientNpub: string, body: string): Promise<bo
   return notifyLawyer(clientNpub, body);
 }
 
+/**
+ * Both referral bodies name the fee explicitly. Accepting a referral transfers no money —
+ * the client paid the referring lawyer and no split mechanism exists — so the DM has to say
+ * that plainly, or "referral accepted" reads as though a payout followed.
+ */
+export function referralDmBody(): string {
+  return "⚖️ A colleague has referred a matter to you. Open the Counsel tab to accept or decline. "
+    + "Any fee is settled between the two of you here in chat — nothing is transferred automatically.";
+}
+
+export function referralAcceptedDmBody(): string {
+  return "⚖️ Your referral was accepted. The fee is settled between the two of you here in chat — "
+    + "the client's payment stays with you, so agree the split directly.";
+}
+
 export function probonoApprovedDmBody(code: string): string {
   return `Greetings! I approved your pro bono request. Your pro bono code is: ${code}`;
 }

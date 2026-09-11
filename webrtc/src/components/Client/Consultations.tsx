@@ -44,14 +44,24 @@ export default function ConsultationsPage() {
     [past]
   );
 
+  /** What the rows below render. Gives the empty placeholder an element type; no endpoint
+   *  fills it yet, so the field names are provisional. */
+  interface PaymentHistoryRow {
+    id: string;
+    lawyerName: string;
+    service: string;
+    date: string;
+    status: string;
+    amountSats: number;
+  }
+
   // Payment history will be derived from real bookings once the backend provides
   // settlement/payment data. Currently empty placeholder ready for real data.
-  const paymentHistory = useMemo(
+  const paymentHistory = useMemo<PaymentHistoryRow[]>(
     () => {
-      // TODO: When real booking/payment endpoints exist, derive from:
-      // - GET /db_api/client-payments (client's settled consultations)
-      // - Each completed consultation that has a corresponding payment record
-      // Format: { id, lawyerId, lawyerName, service, amountSats, status, date }
+      // TODO: derive from GET /db_api/client-payments once it exists. Intended payload:
+      // { id, lawyerId, lawyerName, service, amountSats, status, date } — lawyerId is not on
+      // the interface above, which covers only what this page reads today.
       return [];
     },
     []
@@ -149,7 +159,7 @@ export default function ConsultationsPage() {
             </Typography>
           ) : (
             <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
-              {paymentHistory.map((p: any) => (
+              {paymentHistory.map((p) => (
                 <Box
                   key={p.id}
                   sx={{

@@ -99,7 +99,9 @@ function makeBookings() {
     {
       id: 3, lawyer_id: 2, lawyer_npub: 'npub1james',
       start_time: iso(now - 5 * 86_400_000), end_time: iso(now - 5 * 86_400_000 + 45 * 60_000),
-      status: 'booked', reason: null, attorney_confirmed: false,
+      // Confirmed, so it classifies by clock and reads as completed. An unconfirmed past
+      // booking deliberately does not — see the pending_verification case below.
+      status: 'booked', reason: null, attorney_confirmed: true,
     },
   ];
 }
@@ -170,6 +172,35 @@ describe('Consultations (Bookings) page', () => {
 
     const pastSection = screen.getByTestId('past-section');
     expect(within(pastSection).getByText('npub1jam…james')).toBeInTheDocument();
+  });
+
+  it('keeps a past unconfirmed booking flagged rather than rolling it into Completed', async () => {
+    // The lawyer never confirmed and the slot has come and gone. Classifying by the clock
+    // alone would call that "completed" and retire it from view, so the client would never
+    // learn it was not honoured; it stays pending_verification instead.
+    const now = Date.now();
+    const iso = (ms: number) => new Date(ms).toISOString();
+    mockedApi.get.mockImplementation((url: string) => {
+      if (url === '/db_api/user') {
+        return Promise.resolve({ data: { user: { npub: 'npub1client', display_name: 'Alice' } } });
+      }
+      if (url === '/db_api/lawyers') return Promise.resolve({ data: [] });
+      if (url === '/db_api/my_client_bookings') {
+        return Promise.resolve({
+          data: [{
+            id: 9, lawyer_id: 2, lawyer_npub: 'npub1james',
+            start_time: iso(now - 5 * 86_400_000), end_time: iso(now - 5 * 86_400_000 + 45 * 60_000),
+            status: 'booked', reason: null, attorney_confirmed: false,
+          }],
+        });
+      }
+      return Promise.reject(new Error(`unexpected url: ${url}`));
+    });
+
+    renderPage();
+
+    const completedTile = await screen.findByTestId('stat-tile-Completed');
+    expect(within(completedTile).getByText('0')).toBeInTheDocument();
   });
 
   it('shows an error and no stale data when the bookings fetch fails', async () => {

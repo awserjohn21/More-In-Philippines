@@ -127,6 +127,19 @@ const AccountCreation = () => {
             // MIL-Online-attested lawyer claim for an unvetted account.
             // Only the public profile metadata (kind 0) is published now.
             try {
+                // Geocoding is best-effort enrichment for "Lawyers near you" distance sorting
+                // only — it must never block the rest of the profile from saving, so failures
+                // are swallowed here rather than propagating into the outer try/catch below.
+                let geocode;
+                if (formData.address) {
+                    geocode = await axios.post(`${API_URL}/api/geocode`, { address: formData.address }).catch((geocodeErr) => {
+                        console.warn("[AccountCreation] geocoding address failed, continuing without geohash:", geocodeErr);
+                        return null;
+                    });
+                } else {
+                    geocode = null;
+                }
+
                 // A pending nip-07 key has no private key here to sign with directly —
                 // sign through the same extension the user logged in with instead, same as
                 // every other extension-signed publish in the app.
@@ -135,12 +148,16 @@ const AccountCreation = () => {
                         displayName: formData.fullName,
                         address: formData.address,
                         country: formData.country,
+                        geohash: geocode?.data.geohash,
+                        label: geocode?.data.label,
                     });
                 } else {
                     await publishMetadataExtension({
                         displayName: formData.fullName,
                         address: formData.address,
                         country: formData.country,
+                        geohash: geocode?.data.geohash,
+                        label: geocode?.data.label,
                     });
                 }
             } catch (postSignupErr) {

@@ -1,19 +1,24 @@
 import { useEffect, useState } from "react";
-import { useNavigate, useLocation } from "react-router-dom";
+import { useNavigate, useLocation, useParams } from "react-router-dom";
 import {
-  Box, Typography, Button, Divider, Alert,
-  AppBar, Toolbar, Drawer, IconButton, useTheme, useMediaQuery, Skeleton,
+  Box, Typography, Button, Divider, Alert, Avatar, Popover, Switch,
+  AppBar, Toolbar, Drawer, IconButton, useTheme, useMediaQuery, Skeleton, alpha,
 } from "@mui/material";
 import LockIcon from "@mui/icons-material/Lock";
-import GavelIcon from "@mui/icons-material/Gavel";
+import BalanceIcon from "@mui/icons-material/Balance";
 import LogoutIcon from "@mui/icons-material/Logout";
 import MenuIcon from "@mui/icons-material/Menu";
 import CloseIcon from "@mui/icons-material/Close";
+import ExpandLessIcon from "@mui/icons-material/ExpandLess";
+import DarkModeIcon from "@mui/icons-material/DarkMode";
+import LightModeIcon from "@mui/icons-material/LightMode";
+import MilitaryTechIcon from "@mui/icons-material/MilitaryTech";
 import { useTokenState } from "../States/AuthStates";
+import { useThemeState } from "../States/ThemeState";
 import { useTabPermissionState } from "../States/TabPermissionStates";
 import { clearNamespacedAccountInfo, getActiveAuthContext, AuthContextRole } from "../Utils/AuthContext";
 import PendingLawyersList from "./LawyerOnboarding/PendingLawyersList";
-import PendingScreeningsList from "./IndigencyScreening/PendingScreeningsList";
+import LawyerReviewDetail from "./LawyerOnboarding/LawyerReviewDetail";
 import AdminCalendar from "../Admin/Calendar/AdminCalendar";
 import CreateInvitePage from "./Accounts/CreateInvitePage";
 import AccountRosterPanel from "./Accounts/AccountRosterPanel";
@@ -22,13 +27,21 @@ import TabPermissionsEditor from "./TabPermissions/TabPermissionsEditor";
 import ProfileBadge from "../ProfileSettings/components/ProfileBadge";
 import HostGithubConfigPanel from "./HostGithubConfig/HostGithubConfigPanel";
 import { TAB_ORDER, TAB_META, TabKey } from "./tabCatalog";
+import { HostPageHeader } from "./hostChrome";
 
 /** Render closures for each tab's pane. Deliberately NOT part of `tabCatalog.tsx` (a leaf
  * module with no component imports) so that module can be shared with `TabPermissionsEditor`
  * and `Routes.tsx` without pulling in this whole component tree. */
+/** One applicant's review, or the queue. `/superadmin/lawyers/:npub` resolves to the
+ *  `lawyers` tab, so both live behind one renderer and the sidebar stays put across the
+ *  click — the detail used to render bare, dropping the shell entirely. */
+function LawyerOnboardingPane() {
+  const { npub } = useParams();
+  return npub ? <LawyerReviewDetail /> : <PendingLawyersList />;
+}
+
 const TAB_RENDERERS: Record<TabKey, () => React.ReactNode> = {
-  lawyers: () => <PendingLawyersList />,
-  certifications: () => <PendingScreeningsList />,
+  lawyers: () => <LawyerOnboardingPane />,
   schedule: () => <AdminCalendar />,
   // Invite creation + removal/deactivation live under the same tab: both are Super-Admin-only
   // privilege-delegation actions (creating an account vs. revoking one).
@@ -40,14 +53,32 @@ const TAB_RENDERERS: Record<TabKey, () => React.ReactNode> = {
   ),
   logs: () => <ServerLogsPage />,
   tab_permissions: () => <TabPermissionsEditor />,
-  badge: () => <ProfileBadge />,
+  // ProfileBadge is shared with the lawyer's Profile page, which supplies its own heading,
+  // so the page chrome lives here rather than inside the component.
+  badge: () => (
+    <>
+      <HostPageHeader title="My badge" eyebrow="Identity" inline={false} />
+      <ProfileBadge />
+    </>
+  ),
   github_config: () => <HostGithubConfigPanel />,
 };
 
 const ROLE_LABELS: Record<string, string> = {
-  super_admin: "Super Admin Portal",
-  paralegal: "Paralegal Portal",
+  super_admin: "Host Dashboard",
+  paralegal: "Paralegal Dashboard",
 };
+
+/** Short form for the profile footer and its avatar disc. */
+const ROLE_SHORT: Record<string, string> = {
+  super_admin: "Host",
+  paralegal: "Paralegal",
+};
+
+const SIDEBAR_WIDTH = 238;
+/** Fallback for the ink used on the sidebar. `brand` is our own palette augmentation, so a
+ *  consumer rendering outside the app's ThemeProvider (a test, typically) has none. */
+const ON_DARK_FALLBACK = "#F7EDE4";
 
 const ROLE_LOGOUT_PATH: Record<string, string> = {
   super_admin: "/superadmin/login",
@@ -72,13 +103,16 @@ function matchTabKey(pathname: string): TabKey | undefined {
  * backend enforces the same decision independently, this is not merely a UI convenience.
  */
 function SuperAdminMain() {
-  const { clearAccessToken, setAuthContext } = useTokenState((state) => state);
+  const { clearAccessToken, setAuthContext, npub } = useTokenState((state) => state);
   const { tabKeys, status, error, load } = useTabPermissionState((state) => state);
+  const { mode, toggleMode } = useThemeState((state) => state);
   const navigate = useNavigate();
   const location = useLocation();
   const theme = useTheme();
   const isMobile = useMediaQuery(theme.breakpoints.down("md"));
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [profileAnchor, setProfileAnchor] = useState<HTMLElement | null>(null);
+  const IVORY = theme.palette.brand?.onDark ?? ON_DARK_FALLBACK;
 
   const activeRole = (getActiveAuthContext() ?? "super_admin") as AuthContextRole;
 
@@ -107,16 +141,29 @@ function SuperAdminMain() {
   };
 
   const sidebarContent = (
-    <Box sx={{ display: "flex", flexDirection: "column", height: "100%", p: 2 }}>
-      <Box sx={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", mb: 1 }}>
-        <Box sx={{ display: "flex", flexDirection: "column" }}>
-          <GavelIcon sx={{ color: "primary.light", fontSize: 28, mb: 0.5 }} />
-          <Typography variant="h6" sx={{ fontWeight: 700, color: "white", lineHeight: 1.2 }}>
-            MIL - Online
-          </Typography>
-          <Typography variant="caption" sx={{ color: "grey.400", letterSpacing: 0.5, textTransform: "uppercase" }}>
-            {ROLE_LABELS[activeRole] ?? "Host Portal"}
-          </Typography>
+    <Box sx={{ display: "flex", flexDirection: "column", height: "100%" }}>
+      <Box sx={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", px: 2.25, pt: 2.25, pb: 2 }}>
+        <Box sx={{ display: "flex", gap: 1.25, alignItems: "flex-start", minWidth: 0 }}>
+          <BalanceIcon sx={{ color: IVORY, fontSize: 22, mt: 0.25, flexShrink: 0 }} />
+          <Box sx={{ minWidth: 0 }}>
+            <Typography
+              sx={{
+                fontFamily: '"Cormorant Garamond", Georgia, serif',
+                fontWeight: 400, fontSize: "1.15rem", letterSpacing: "0.11em",
+                color: IVORY, lineHeight: 1.15, textTransform: "uppercase",
+              }}
+            >
+              MIL - Online
+            </Typography>
+            <Typography
+              sx={{
+                fontSize: "0.55rem", letterSpacing: "0.18em", textTransform: "uppercase",
+                color: alpha(IVORY, 0.55), mt: 0.4,
+              }}
+            >
+              {ROLE_LABELS[activeRole] ?? "Host Dashboard"}
+            </Typography>
+          </Box>
         </Box>
         <IconButton
           onClick={() => setDrawerOpen(false)}
@@ -124,80 +171,174 @@ function SuperAdminMain() {
           aria-label="Close menu"
           sx={{
             display: { md: "none" },
-            color: "grey.400",
-            mt: 0.5,
-            "&:hover": { color: "white", bgcolor: "grey.800" },
+            color: alpha(IVORY, 0.6),
+            "&:hover": { color: IVORY, bgcolor: alpha(IVORY, 0.08) },
           }}
         >
           <CloseIcon fontSize="small" />
         </IconButton>
       </Box>
 
-      <Divider sx={{ borderColor: "grey.700", mb: 2, mt: 1 }} />
+      <Divider sx={{ borderColor: alpha(IVORY, 0.09) }} />
+      <Box sx={{ px: 1.5, pt: 1.5, display: "flex", flexDirection: "column", gap: "2px" }}>
 
-      {status === "loading" &&
-        Array.from({ length: 5 }).map((_, i) => (
-          <Skeleton
-            key={i}
-            variant="rounded"
-            height={36}
-            sx={{ mb: 1, bgcolor: "grey.800" }}
-          />
-        ))}
+        {status === "loading" &&
+          Array.from({ length: 5 }).map((_, i) => (
+            <Skeleton
+              key={i}
+              variant="rounded"
+              height={37}
+              sx={{ bgcolor: alpha(IVORY, 0.07) }}
+            />
+          ))}
 
-      {status !== "loading" &&
-        visibleTabKeys.map((key) => {
-          const tab = TAB_META[key];
-          const isActive = routeTabKey === key;
-          return (
-            <Button
-              key={key}
-              startIcon={tab.icon}
-              onClick={() => handleNav(tab.path)}
-              sx={{
-                color: "white",
-                justifyContent: "flex-start",
-                mb: 1,
-                textTransform: "none",
-                borderRadius: 1,
-                py: { xs: 1.25, md: 0.5 },
-                bgcolor: isActive ? "grey.700" : "transparent",
-                borderLeft: isActive ? "3px solid" : "3px solid transparent",
-                borderLeftColor: isActive ? "primary.light" : "transparent",
-                pl: isActive ? 1.25 : 1.5,
-                "&:hover": { bgcolor: "grey.700" },
-              }}
-            >
-              {tab.label}
-            </Button>
-          );
-        })}
+        {status !== "loading" &&
+          visibleTabKeys.map((key) => {
+            const tab = TAB_META[key];
+            const isActive = routeTabKey === key;
+            return (
+              <Button
+                key={key}
+                startIcon={tab.icon}
+                onClick={() => handleNav(tab.path)}
+                sx={{
+                  color: IVORY,
+                  justifyContent: "flex-start",
+                  textTransform: "none",
+                  fontSize: "0.76rem",
+                  borderRadius: "9px",
+                  px: 1.25,
+                  py: { xs: 1.4, md: 1.25 },
+                  minHeight: { xs: 44, md: 0 },
+                  bgcolor: isActive ? alpha(IVORY, 0.13) : "transparent",
+                  boxShadow: isActive ? `inset 3px 0 0 ${theme.palette.primary.main}` : "none",
+                  "& .MuiSvgIcon-root": { fontSize: 17 },
+                  "&:hover": { bgcolor: alpha(IVORY, isActive ? 0.16 : 0.07) },
+                }}
+              >
+                {tab.label}
+              </Button>
+            );
+          })}
 
-      {status === "ready" && visibleTabKeys.length === 0 && (
-        <Typography variant="body2" sx={{ color: "grey.400", px: 1 }}>
-          No tabs are enabled for your account yet.
-        </Typography>
-      )}
+        {status === "ready" && visibleTabKeys.length === 0 && (
+          <Typography variant="body2" sx={{ color: alpha(IVORY, 0.6), px: 1 }}>
+            No tabs are enabled for your account yet.
+          </Typography>
+        )}
+      </Box>
 
       <Box sx={{ flexGrow: { xs: 0, md: 1 }, mt: { xs: 1, md: 0 } }} />
 
-      <Divider sx={{ borderColor: "grey.700", mb: 2 }} />
-
+      <Divider sx={{ borderColor: alpha(IVORY, 0.09) }} />
       <Button
-        startIcon={<LogoutIcon />}
+        onClick={(e) => setProfileAnchor(e.currentTarget)}
+        aria-label="Account menu"
         sx={{
-          color: "grey.400",
-          justifyContent: "flex-start",
-          textTransform: "none",
-          borderRadius: 1,
-          py: { xs: 1.25, md: 0.5 },
-          "&:hover": { bgcolor: "grey.800" },
+          m: 1.25, px: 1, py: 1, borderRadius: "9px", textTransform: "none",
+          minHeight: { xs: 52, md: 0 },
+          color: IVORY, justifyContent: "flex-start", gap: 1.25,
+          "&:hover": { bgcolor: alpha(IVORY, 0.07) },
         }}
-        onClick={handleLogout}
       >
-        Logout
+        <Avatar
+          sx={{
+            width: 34, height: 34, flexShrink: 0, fontSize: "0.78rem",
+            fontFamily: '"Cormorant Garamond", Georgia, serif',
+            bgcolor: "primary.main", color: "primary.contrastText",
+          }}
+        >
+          {(ROLE_SHORT[activeRole] ?? "H").charAt(0)}
+        </Avatar>
+        <Box sx={{ minWidth: 0, textAlign: "left", flex: 1 }}>
+          <Typography
+            sx={{
+              fontFamily: '"Cormorant Garamond", Georgia, serif', fontSize: "0.95rem",
+              color: IVORY, lineHeight: 1.2,
+              overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap",
+            }}
+            title={npub ?? undefined}
+          >
+            {npub ? `${npub.slice(0, 10)}…${npub.slice(-4)}` : "Signed in"}
+          </Typography>
+          <Typography sx={{ fontSize: "0.55rem", letterSpacing: "0.16em", textTransform: "uppercase", color: alpha(IVORY, 0.55) }}>
+            {ROLE_SHORT[activeRole] ?? "Host"}
+          </Typography>
+        </Box>
+        <ExpandLessIcon sx={{ fontSize: 18, color: alpha(IVORY, 0.55), flexShrink: 0 }} />
       </Button>
     </Box>
+  );
+
+  const profileMenu = (
+    <Popover
+      open={Boolean(profileAnchor)}
+      anchorEl={profileAnchor}
+      onClose={() => setProfileAnchor(null)}
+      anchorOrigin={
+        isMobile
+          ? { vertical: "bottom", horizontal: "center" }
+          : { vertical: "top", horizontal: "left" }
+      }
+      transformOrigin={
+        isMobile
+          ? { vertical: "bottom", horizontal: "center" }
+          : { vertical: "bottom", horizontal: "left" }
+      }
+      marginThreshold={0}
+      slotProps={{
+        paper: {
+          sx: isMobile
+            ? {
+                // Bottom sheet: full width, pinned to the bottom edge, rounded only on top.
+                left: "0 !important",
+                right: 0,
+                top: "auto !important",
+                bottom: 0,
+                width: "100vw",
+                maxWidth: "100vw",
+                borderRadius: "16px 16px 0 0",
+                boxShadow: 13,
+                overflow: "hidden",
+              }
+            : { width: 232, borderRadius: "12px", boxShadow: 13, overflow: "hidden" },
+        },
+      }}
+    >
+      <Box
+        sx={{
+          display: "flex", alignItems: "center", justifyContent: "space-between",
+          px: 1.75, py: 1.25, minHeight: { xs: 52, md: 0 },
+          borderBottom: "1px solid", borderColor: "divider",
+        }}
+      >
+        <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
+          {mode === "dark" ? <DarkModeIcon sx={{ fontSize: 17 }} /> : <LightModeIcon sx={{ fontSize: 17 }} />}
+          <Typography sx={{ fontSize: "0.76rem" }}>Dark mode</Typography>
+        </Box>
+        <Switch size="small" checked={mode === "dark"} onChange={toggleMode} />
+      </Box>
+
+      {tabKeys.includes("badge") && (
+        <Button
+          fullWidth
+          startIcon={<MilitaryTechIcon sx={{ fontSize: 17 }} />}
+          onClick={() => { setProfileAnchor(null); handleNav(TAB_META.badge.path); }}
+          sx={{ justifyContent: "flex-start", textTransform: "none", fontSize: "0.76rem", px: 1.75, py: 1.25, minHeight: { xs: 52, md: 0 }, borderRadius: 0, color: "text.primary" }}
+        >
+          My badge
+        </Button>
+      )}
+
+      <Button
+        fullWidth
+        startIcon={<LogoutIcon sx={{ fontSize: 17 }} />}
+        onClick={handleLogout}
+        sx={{ justifyContent: "flex-start", textTransform: "none", fontSize: "0.76rem", px: 1.75, py: 1.25, minHeight: { xs: 52, md: 0 }, borderRadius: 0, color: "error.main" }}
+      >
+        Sign out
+      </Button>
+    </Popover>
   );
 
   const renderPane = () => {
@@ -265,13 +406,21 @@ function SuperAdminMain() {
   return (
     <Box sx={{ display: "flex", minHeight: "100vh" }}>
       {isMobile && (
-        <AppBar position="fixed" sx={{ bgcolor: "grey.900", boxShadow: "none" }}>
+        <AppBar position="fixed" sx={{ bgcolor: "brand.sidebar", boxShadow: "none" }}>
           <Toolbar>
-            <IconButton color="inherit" edge="start" onClick={() => setDrawerOpen(true)} sx={{ mr: 1 }}>
+            <IconButton edge="start" onClick={() => setDrawerOpen(true)} sx={{ mr: 1, color: IVORY }}>
               <MenuIcon />
             </IconButton>
-            <GavelIcon sx={{ color: "primary.light", mr: 1, fontSize: 22 }} />
-            <Typography variant="h6" sx={{ fontWeight: 700 }}>MIL - Online</Typography>
+            <BalanceIcon sx={{ color: IVORY, mr: 1, fontSize: 20 }} />
+            <Typography
+              sx={{
+                fontFamily: '"Cormorant Garamond", Georgia, serif',
+                fontSize: "1.05rem", letterSpacing: "0.11em",
+                textTransform: "uppercase", color: IVORY,
+              }}
+            >
+              MIL - Online
+            </Typography>
           </Toolbar>
         </AppBar>
       )}
@@ -281,7 +430,7 @@ function SuperAdminMain() {
         onClose={() => setDrawerOpen(false)}
         sx={{
           display: { md: "none" },
-          "& .MuiDrawer-paper": { width: 240, bgcolor: "grey.900", color: "white" },
+          "& .MuiDrawer-paper": { width: SIDEBAR_WIDTH, bgcolor: "brand.sidebar", color: IVORY },
         }}
       >
         {sidebarContent}
@@ -290,21 +439,29 @@ function SuperAdminMain() {
       <Box
         sx={{
           display: { xs: "none", md: "flex" },
-          width: 240,
-          bgcolor: "grey.900",
-          color: "white",
+          width: SIDEBAR_WIDTH,
+          bgcolor: "brand.sidebar",
+          color: IVORY,
           flexDirection: "column",
           flexShrink: 0,
+          position: "sticky",
+          top: 0,
+          alignSelf: "flex-start",
+          height: "100vh",
         }}
       >
         {sidebarContent}
       </Box>
 
+      {profileMenu}
+
       <Box
         sx={{
           flexGrow: 1,
-          p: { xs: 2, sm: 3, md: 4 },
-          bgcolor: "grey.50",
+          px: { xs: 2, sm: 3, md: 4.25 },
+          pt: { xs: 2, md: 2.25 },
+          pb: { xs: 5, md: 7 },
+          bgcolor: "background.default",
           mt: { xs: "64px", md: 0 },
           minWidth: 0,
         }}

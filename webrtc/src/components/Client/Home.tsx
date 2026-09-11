@@ -74,6 +74,10 @@ export interface Consultation {
   pendingRefund?: { id: number; status: string; amountSats: number; originalRail: string };
 }
 
+/** Above this many lawyers the carousel shows a counter instead of one dot each —
+ *  20 dots plus gaps is already ~290px, and the row cannot shrink. */
+const DOT_INDICATOR_LIMIT = 12;
+
 const PRACTICE_AREAS: { label: string; value: PracticeArea }[] = [
   { label: 'All Attorneys', value: 'all' },
   { label: 'Corporate & M&A', value: 'corporate' },
@@ -880,19 +884,38 @@ function CHome() {
         <UpcomingRibbon consultation={upNextConsultation} />
 
         {/* Section: Choose your Counsel */}
-        <Box sx={{ display: 'flex', alignItems: 'baseline', gap: 1.5, mb: 3 }}>
+        {/* Wraps on narrow screens. Every item here used to be unshrinkable — both
+            Typographies `nowrap`, the Button `flexShrink: 0` — in a row that could not
+            wrap, so the minimum width ran to roughly 580px and a phone viewport simply
+            overflowed. Nothing clips horizontal overflow globally, so the whole page
+            scrolled sideways and "View all" sat off-screen until you dragged to it. */}
+        <Box sx={{ display: 'flex', alignItems: 'baseline', gap: 1.5, mb: 3, flexWrap: 'wrap' }}>
           <Typography variant="h5" sx={{ whiteSpace: 'nowrap' }}>Choose your counsel</Typography>
-          <Typography variant="body2" color="text.secondary" sx={{ whiteSpace: 'nowrap' }}>
+          {/* Allowed to wrap: it is the longest item and the least important to keep on
+              one line. */}
+          <Typography variant="body2" color="text.secondary" sx={{ minWidth: 0 }}>
             {isLawyersLoading ? 'Loading…' : `${filteredLawyers.length} attorneys`}
             {' · '}
             {PRACTICE_AREAS.find(a => a.value === selectedArea)?.label ?? 'All Attorneys'}
           </Typography>
-          <Box sx={{ flex: 1, borderTop: '1px solid', borderColor: 'divider' }} />
+          {/* Decorative rule. Hidden once the row wraps, where it would either eat a line
+              of its own or sit stranded beside a half-empty one. */}
+          <Box
+            sx={{
+              flex: 1,
+              minWidth: 24,
+              borderTop: '1px solid',
+              borderColor: 'divider',
+              display: { xs: 'none', sm: 'block' },
+            }}
+          />
           <Button
             variant="outlined"
             size="small"
             onClick={() => setShowAllGrid(v => !v)}
-            sx={{ textTransform: 'none', borderRadius: 999, flexShrink: 0 }}
+            // `ml: auto` keeps it right-aligned on its own line once wrapped, since the
+            // divider that used to push it there is hidden at that width.
+            sx={{ textTransform: 'none', borderRadius: 999, flexShrink: 0, ml: { xs: 'auto', sm: 0 } }}
           >
             {showAllGrid ? 'Show carousel' : 'View all'}
           </Button>
@@ -1032,20 +1055,33 @@ function CHome() {
                     );
                   })}
                 </Box>
-                <Box sx={{ display: 'flex', justifyContent: 'center', gap: 0.75, mt: 1.5 }}>
-                  {filteredLawyers.map((lawyer, i) => (
-                    <Box
-                      key={lawyer.id}
-                      sx={{
-                        width: i === activeCardIndex ? 22 : 8,
-                        height: 8,
-                        borderRadius: 999,
-                        bgcolor: i === activeCardIndex ? 'primary.main' : 'divider',
-                        transition: 'width 150ms ease, background-color 150ms ease',
-                      }}
-                    />
-                  ))}
-                </Box>
+                {/* One dot per lawyer is unbounded: a dot's specified size IS its minimum,
+                    so the row cannot shrink and crosses a phone viewport at ~23 lawyers.
+                    Past that a counter says the same thing in constant width. */}
+                {filteredLawyers.length > DOT_INDICATOR_LIMIT ? (
+                  <Typography
+                    variant="caption"
+                    color="text.secondary"
+                    sx={{ display: 'block', textAlign: 'center', mt: 1.5 }}
+                  >
+                    {activeCardIndex + 1} / {filteredLawyers.length}
+                  </Typography>
+                ) : (
+                  <Box sx={{ display: 'flex', justifyContent: 'center', gap: 0.75, mt: 1.5 }}>
+                    {filteredLawyers.map((lawyer, i) => (
+                      <Box
+                        key={lawyer.id}
+                        sx={{
+                          width: i === activeCardIndex ? 22 : 8,
+                          height: 8,
+                          borderRadius: 999,
+                          bgcolor: i === activeCardIndex ? 'primary.main' : 'divider',
+                          transition: 'width 150ms ease, background-color 150ms ease',
+                        }}
+                      />
+                    ))}
+                  </Box>
+                )}
               </>
             )
           )}

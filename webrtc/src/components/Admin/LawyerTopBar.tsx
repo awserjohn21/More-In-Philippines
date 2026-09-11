@@ -32,13 +32,13 @@ import NotificationsOutlinedIcon from '@mui/icons-material/NotificationsOutlined
 import LightModeOutlinedIcon from '@mui/icons-material/LightModeOutlined';
 import DarkModeOutlinedIcon from '@mui/icons-material/DarkModeOutlined';
 import FactCheckOutlinedIcon from '@mui/icons-material/FactCheckOutlined';
-import VerifiedUserOutlinedIcon from '@mui/icons-material/VerifiedUserOutlined';
 import PersonOutlineIcon from '@mui/icons-material/PersonOutlined';
 import LogoutIcon from '@mui/icons-material/Logout';
 import api from '../Utils/apiClient';
 import { convertToHex, fetchMetadata } from '../Utils/NostrUtilsGlobal';
 import { showAlert } from '../Utils/AlertContext';
 import { useThemeState } from '../States/ThemeState';
+import { useLawyerNotifications, type LawyerNotification } from './useLawyerNotifications';
 import { useLoginState, useTokenState } from '../States/AuthStates';
 import { clearNamespacedAccountInfo } from '../Utils/AuthContext';
 import { clearChatCache } from '../Utils/chatCache';
@@ -46,14 +46,6 @@ import { clearMlsStateCache } from '../Utils/mlsStateCache';
 import { resetSharedMlsEngine } from '../Utils/mlsEngineShared';
 import { InitialsAvatar } from '../Utils/LawyerPrimitives';
 import { useUnreadMessages } from '../../hooks/useUnreadMessages';
-import {
-  fetchNotifications,
-  fetchUnreadCount,
-  markNotificationRead,
-  parseNotificationBody,
-  NotificationItem,
-} from '../Utils/notificationsApi';
-import NotificationBody from '../Client/NotificationBody';
 
 export type LawyerTab = 'home' | 'schedule' | 'clients' | 'chat' | 'counsel' | 'gain';
 
@@ -123,12 +115,11 @@ export default function LawyerTopBar({ activeTab }: { activeTab: LawyerTab | nul
   const isMobile = useMediaQuery(theme.breakpoints.down('md'));
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [notifAnchor, setNotifAnchor] = useState<HTMLElement | null>(null);
-  const [unreadNotifications, setUnreadNotifications] = useState(0);
-  const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [avatarAnchor, setAvatarAnchor] = useState<HTMLElement | null>(null);
   const [displayName, setDisplayName] = useState('');
-  const [pendingApprovals, setPendingApprovals] = useState(0);
-  const [pendingScreenings, setPendingScreenings] = useState(0);
+  // One source for the bell and both badges — the bar used to poll approvals on its own,
+  // which could disagree with the Requests rail about what was outstanding.
+  const notifications = useLawyerNotifications();
   const { unread: unreadMessages, clearUnread } = useUnreadMessages('lawyer_unread_messages');
   const mode = useThemeState((s) => s.mode);
   const toggleMode = useThemeState((s) => s.toggleMode);
@@ -173,97 +164,14 @@ export default function LawyerTopBar({ activeTab }: { activeTab: LawyerTab | nul
     return () => { mounted = false; };
   }, []);
 
-  useEffect(() => {
-    let mounted = true;
-    const fetchPendingScreenings = async () => {
-      try {
-        const resp = await api.get('/screening/submissions', { params: { role: 'lawyer', status: 'pending' } });
-        const list = Array.isArray(resp.data) ? resp.data : [];
-        if (mounted) setPendingScreenings(list.length);
-      } catch (err) {
-        console.warn('Could not fetch pending screenings count', err);
-      }
-    };
-    fetchPendingScreenings();
-    const interval = setInterval(fetchPendingScreenings, 30000);
-    return () => { mounted = false; clearInterval(interval); };
-  }, []);
-
-
-  useEffect(() => {
-    let mounted = true;
-    const fetchPendingApprovals = async () => {
-      try {
-        const resp = await api.get('/db_api/approvals');
-        const list = Array.isArray(resp.data) ? resp.data : resp.data?.approvals || [];
-        const count = list.filter((a: { status?: string }) => a.status !== 'approved' && a.status !== 'rejected').length;
-        if (mounted) setPendingApprovals(count);
-      } catch (err) {
-        console.warn('Could not fetch approvals count', err);
-      }
-    };
-    fetchPendingApprovals();
-    const interval = setInterval(fetchPendingApprovals, 30000);
-    return () => { mounted = false; clearInterval(interval); };
-  }, []);
-
-  // Real notifications (booking_cancelled, refund_pending, reschedule_requested, etc.) —
-  // same /api/notifications* endpoints and polling cadence as Client/AppTopBar.tsx. This
-  // bell used to be permanently empty (hardcoded badgeContent={0}), so a lawyer had no way
-  // to learn a client had cancelled a paid booking and a refund was owed.
-  useEffect(() => {
-    let mounted = true;
-    const pollUnreadCount = async () => {
-      try {
-        const count = await fetchUnreadCount();
-        if (mounted) setUnreadNotifications(count);
-      } catch (err) {
-        console.warn('Could not fetch unread notification count', err);
-      }
-    };
-    pollUnreadCount();
-    const interval = setInterval(pollUnreadCount, 30000);
-    return () => { mounted = false; clearInterval(interval); };
-  }, []);
-
-  const openNotifications = async (e: React.MouseEvent<HTMLElement>) => {
+  const openNotifications = (e: React.MouseEvent<HTMLElement>) => {
     setNotifAnchor(e.currentTarget);
-    try {
-      const list = await fetchNotifications();
-      setNotifications(list);
-    } catch (err) {
-      console.warn('Could not fetch notifications', err);
-    }
   };
 
-  const handleNotificationClick = async (n: NotificationItem) => {
-    if (!n.read_at) {
-      setNotifications((prev) => prev.map((item) => (item.id === n.id ? { ...item, read_at: new Date().toISOString() } : item)));
-      setUnreadNotifications((prev) => Math.max(0, prev - 1));
-      try {
-        await markNotificationRead(n.id);
-      } catch (err) {
-        console.warn('Could not mark notification read', err);
-      }
-    }
-    switch (n.notif_type) {
-      case 'reschedule_requested':
-      case 'booking_cancelled':
-      case 'booking_created':
-        // All three land on the Home tab's Requests rail / reschedule-requests rail.
-        setNotifAnchor(null);
-        navigate('/admin');
-        break;
-      case 'refund_pending': {
-        // The client's cancellation message (with their Lightning address, if any) lands
-        // in this same conversation — see CancelBookingDialog's auto-message — so refunds
-        // route to Messages instead of the Home tab the other booking events use.
-        setNotifAnchor(null);
-        const peerNpub = parseNotificationBody(n.body)?.client_npub;
-        navigate(peerNpub ? `/admin/messages?peer=${encodeURIComponent(peerNpub)}` : '/admin/messages');
-        break;
-      }
-    }
+  const handleNotificationClick = (n: LawyerNotification) => {
+    setNotifAnchor(null);
+    void notifications.dismiss(n);
+    navigate(n.href);
   };
 
   const handleLogout = async () => {
@@ -300,7 +208,7 @@ export default function LawyerTopBar({ activeTab }: { activeTab: LawyerTab | nul
     <>
       <AppBar
         position="sticky"
-        sx={{ bgcolor: '#102D37', color: '#F7EDE4', height: 74, justifyContent: 'center', zIndex: (t) => t.zIndex.drawer + 1 }}
+        sx={{ bgcolor: 'brand.sidebar', color: 'brand.onDark', height: 74, justifyContent: 'center', zIndex: (t) => t.zIndex.drawer + 1 }}
       >
         <Toolbar sx={{ height: 74, minHeight: '74px !important', gap: 1.5 }}>
           <BalanceIcon sx={{ fontSize: 22, flexShrink: 0 }} />
@@ -356,11 +264,17 @@ export default function LawyerTopBar({ activeTab }: { activeTab: LawyerTab | nul
                       whiteSpace: 'nowrap',
                       color: isActive ? 'text.primary' : 'rgba(247,237,228,0.72)',
                       bgcolor: 'transparent',
-                      '&:hover': { color: '#F7EDE4', bgcolor: isActive ? 'transparent' : 'rgba(255,255,255,0.06)' },
+                      '&:hover': { color: 'brand.onDark', bgcolor: isActive ? 'transparent' : 'rgba(255,255,255,0.06)' },
                     }}
                   >
                     {tab === 'chat' && unreadMessages > 0 ? (
                       <Badge badgeContent={unreadMessages} color="error">
+                        {icon}
+                      </Badge>
+                    ) : tab === 'counsel' && notifications.referrals > 0 ? (
+                      // A referral needs an answer from this lawyer, so it gets a count on the
+                      // tab rather than only living in the bell.
+                      <Badge badgeContent={notifications.referrals} color="error">
                         {icon}
                       </Badge>
                     ) : icon}
@@ -373,40 +287,32 @@ export default function LawyerTopBar({ activeTab }: { activeTab: LawyerTab | nul
           {isMobile && <Box sx={{ flex: 1 }} />}
 
           {isMobile && (
-            <IconButton sx={{ color: '#F7EDE4' }} onClick={() => setDrawerOpen(true)}>
+            <IconButton sx={{ color: 'brand.onDark' }} onClick={() => setDrawerOpen(true)}>
               <MenuIcon />
             </IconButton>
           )}
 
           {!isMobile && (
             <>
+              {/* One icon: approvals and certificate screening are now the same queue. */}
               <IconButton
-                sx={{ color: '#F7EDE4', border: '1px solid rgba(255,255,255,0.2)', borderRadius: '10px' }}
-                onClick={() => navigate('/admin/approvals')}
-                aria-label="Approvals"
-              >
-                <Badge badgeContent={pendingApprovals > 0 ? pendingApprovals : null} color="error">
-                  <FactCheckOutlinedIcon sx={{ fontSize: 20 }} />
-                </Badge>
-              </IconButton>
-              <IconButton
-                sx={{ color: '#F7EDE4', border: '1px solid rgba(255,255,255,0.2)', borderRadius: '10px' }}
+                sx={{ color: 'brand.onDark', border: '1px solid rgba(255,255,255,0.2)', borderRadius: '10px' }}
                 onClick={() => navigate('/lawyer/screening')}
-                aria-label="Certificate Screening"
+                aria-label="Eligibility review"
               >
-                <Badge badgeContent={pendingScreenings > 0 ? pendingScreenings : null} color="error">
-                  <VerifiedUserOutlinedIcon sx={{ fontSize: 20 }} />
+                <Badge badgeContent={notifications.proBono > 0 ? notifications.proBono : null} color="error">
+                  <FactCheckOutlinedIcon sx={{ fontSize: 20 }} />
                 </Badge>
               </IconButton>
             </>
           )}
 
           <IconButton
-            sx={{ color: '#F7EDE4', border: '1px solid rgba(255,255,255,0.2)', borderRadius: '10px' }}
+            sx={{ color: 'brand.onDark', border: '1px solid rgba(255,255,255,0.2)', borderRadius: '10px' }}
             onClick={openNotifications}
             aria-label="Notifications"
           >
-            <Badge badgeContent={unreadNotifications > 0 ? unreadNotifications : null} color="primary">
+            <Badge badgeContent={notifications.total} color="error" invisible={notifications.total === 0}>
               <NotificationsOutlinedIcon sx={{ fontSize: 20 }} />
             </Badge>
           </IconButton>
@@ -443,37 +349,47 @@ export default function LawyerTopBar({ activeTab }: { activeTab: LawyerTab | nul
           <Box sx={{ px: 2, py: 1.75, borderBottom: '1px solid', borderColor: 'divider' }}>
             <Typography variant="h6" sx={{ fontWeight: 500 }}>Activity</Typography>
           </Box>
-          {notifications.length === 0 ? (
+          {notifications.total === 0 ? (
             <Box sx={{ p: 4, textAlign: 'center' }}>
-              <Typography variant="caption" color="text.secondary">No activity yet.</Typography>
+              <Typography variant="caption" color="text.secondary">
+                {notifications.loading ? 'Checking…' : 'Nothing needs your decision.'}
+              </Typography>
             </Box>
           ) : (
-            <List disablePadding>
-              {notifications.map((n) => (
-                <ListItemButton
-                  key={n.id}
-                  onClick={() => handleNotificationClick(n)}
+            notifications.items.map((n) => (
+              <Box
+                key={n.id}
+                onClick={() => handleNotificationClick(n)}
+                sx={{
+                  display: 'flex', gap: 1.25, px: 2, py: 1.5, cursor: 'pointer',
+                  minHeight: { xs: 56, md: 0 },
+                  borderBottom: '1px solid', borderColor: 'divider',
+                  '&:hover': { bgcolor: 'action.hover' },
+                }}
+              >
+                <Box
                   sx={{
-                    px: 2,
-                    py: 1.25,
-                    alignItems: 'flex-start',
-                    borderBottom: '1px solid',
-                    borderColor: 'divider',
-                    bgcolor: n.read_at ? 'transparent' : 'action.hover',
+                    width: 8, height: 8, borderRadius: '50%', mt: 0.9, flexShrink: 0,
+                    bgcolor: n.kind === 'booking' ? 'primary.main'
+                      : n.kind === 'referral' ? 'warning.main'
+                      : n.kind === 'cancellation' || n.kind === 'refund' ? 'error.main'
+                      : n.kind === 'reschedule' ? 'info.main'
+                      : 'success.main',
                   }}
-                >
-                  <Box sx={{ width: '100%', minWidth: 0 }}>
-                    <Typography
-                      variant="body2"
-                      sx={{ fontWeight: n.read_at ? 600 : 700, overflowWrap: 'anywhere' }}
-                    >
-                      {n.title}
+                />
+                <Box sx={{ minWidth: 0 }}>
+                  <Typography variant="body2" sx={{ fontWeight: 600 }}>{n.title}</Typography>
+                  <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>
+                    {n.detail}
+                  </Typography>
+                  {n.at && (
+                    <Typography variant="caption" color="text.disabled">
+                      {n.at.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}
                     </Typography>
-                    <NotificationBody n={n} copied={false} />
-                  </Box>
-                </ListItemButton>
-              ))}
-            </List>
+                  )}
+                </Box>
+              </Box>
+            ))
           )}
         </Box>
       </Popover>
@@ -489,6 +405,17 @@ export default function LawyerTopBar({ activeTab }: { activeTab: LawyerTab | nul
               <ListItemText primary={label} />
             </ListItemButton>
           ))}
+          {/* Not a 7th tab — it would add a folder tab on desktop. Listed here because the
+              desktop icon that reaches it is hidden on phones, leaving the page unreachable. */}
+          <Divider />
+          <ListItemButton
+            onClick={() => {
+              setDrawerOpen(false);
+              navigate('/lawyer/screening');
+            }}
+          >
+            <ListItemText primary="Eligibility Review" />
+          </ListItemButton>
         </List>
       </Drawer>
 

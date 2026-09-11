@@ -59,6 +59,10 @@ jest.mock("../../components/Utils/RoomUtils", () => ({
   leaveRoom: (roomId: string, onSuccess: () => void) => mockLeaveRoom(roomId, onSuccess),
   joinRoom: (roomId: string) => mockJoinRoom(roomId),
   fetchRoomUserCount: () => Promise.resolve(1),
+  // SessionPage fails closed without a session epoch — it refuses to open the room rather
+  // than fall back to a bare room-id Yjs doc name, which would leak one consultation's
+  // documents into the next. The mock must supply one or the page renders its error card.
+  fetchRoomSession: () => Promise.resolve({ count: 1, sessionEpoch: 1 }),
 }));
 
 // Non-admin entry verifies the session before rendering; without this the page
@@ -67,6 +71,9 @@ jest.mock("../../components/Utils/apiClient", () => ({
   __esModule: true,
   default: { get: () => Promise.resolve({ data: {} }), post: () => Promise.resolve({ data: {} }) },
   extractApiError: () => "error",
+  // The docs panel holds a Yjs connection for the whole session, and that provider's
+  // close handler reaches for this. Omitting it made a socket close throw.
+  refreshAccessToken: () => Promise.resolve(null),
 }));
 
 describe("SessionPage participant name persistence", () => {

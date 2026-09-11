@@ -34,6 +34,8 @@ import CallEndIcon from "@mui/icons-material/CallEnd";
 import SettingsIcon from "@mui/icons-material/Settings";
 import ScreenShareIcon from "@mui/icons-material/ScreenShare";
 import StopScreenShareIcon from "@mui/icons-material/StopScreenShare";
+import FiberManualRecordIcon from "@mui/icons-material/FiberManualRecord";
+import StopCircleIcon from "@mui/icons-material/StopCircle";
 import CloseIcon from "@mui/icons-material/Close";
 import FullscreenIcon from "@mui/icons-material/Fullscreen";
 import FullscreenExitIcon from "@mui/icons-material/FullscreenExit";
@@ -52,9 +54,12 @@ import CircularProgress from "@mui/material/CircularProgress";
 import DeviceSettingsDialog from "./DeviceSettingsDialog";
 import RecoveryFallback from "./RecoveryFallback";
 import { useCallTypes } from "../States/GlobalTypes";
+import type { PeerConnections } from "../States/GlobalStates";
 import { useTokenState } from "../States/AuthStates";
 import { PEER_CONFIG, PRESENCE_WS_URL } from "../../config/api";
+import api from "../Utils/apiClient";
 import { stopAllLocalMediaTracks } from "../Utils/MediaTrackUtils";
+import { logSessionEvent } from "../Utils/sessionEvents";
 import { showAlert, showConfirm } from "../Utils/AlertContext";
 import { applyRnnoiseToStream } from "../Utils/NoiseSuppression";
 import { applyVoiceEnhancementToStream } from "../Utils/VoiceEnhancement";
@@ -77,12 +82,29 @@ interface VideoChatProps {
    *  the header's (that one starts on isInCall and resets), so the room showed two
    *  different times. One source, shown in both places. */
   elapsedSeconds?: number;
+  /** Recording state — UI only, no actual recording. Owned by SessionPage. */
+  isRecording?: boolean;
+  /** Called when user clicks the Record button to toggle recording state. */
+  onRecordingChange?: (recording: boolean) => void;
+  /** Fired once MediaRecorder.onstop finalizes a Blob from recording. Null clears
+   *  any previous recording (called at start to reset before capturing new one). */
+  onRecordingReady?: (blob: Blob | null) => void;
+  /** Bumped by the parent when the recording has been dealt with — downloaded or
+   *  explicitly discarded — so leaving the room stops warning about losing it. A counter
+   *  rather than a boolean because two successive recordings can both be saved. */
+  recordingResolvedTick?: number;
   /** Roster state lifted to SessionPage so the room panel's People tab can render
    *  it. Media/presence state stays owned here; this only mirrors it outward. */
   onRosterChange?: (roster: RoomRosterState) => void;
   /** Filled with a sender so the panel (which owns the document list) can present
    *  through this component's presence socket instead of opening a second one. */
   presentSenderRef?: React.MutableRefObject<((doc: PresentedDoc | null) => void) | null>;
+  /** Filled with a sender so the panel can open/close the shared editor for the whole
+   *  room. Opening it locally would show it to the opener only — `selectedQuill` never
+   *  leaves the lawyer's tab. */
+  sharedEditorSenderRef?: React.MutableRefObject<((open: boolean) => void) | null>;
+  /** A peer opened or closed the shared document editor. */
+  onSharedEditorChange?: (open: boolean) => void;
   /** A peer started or stopped presenting a document. */
   onRemoteDocPresented?: (doc: PresentedDoc | null) => void;
   /** Control-bar buttons for the room panel, owned by SessionPage. */
@@ -107,7 +129,13 @@ function ControlsHost({ container, children }: { container?: HTMLElement | null;
 /** Snapshot of the roster-relevant state VideoConference owns, mirrored out so
  *  the room panel can render the People tab without duplicating the machinery. */
 /** Mirrors SessionDocuments' SessionDoc; declared here to keep the presence
- *  layer from importing the panel. */
+ *  layer from importing the panel.
+ *
+ *  `body` is **HTML**, not plain text — it is extracted from Quill via
+ *  `getSemanticHTML()` at present time and travels as JSON over the presence socket. Any
+ *  consumer must sanitize before rendering (SessionPage does, via DOMPurify): it is
+ *  peer-authored content arriving over a CRDT with no server-side validation. This
+ *  component only relays it and never inspects it. */
 export interface PresentedDoc {
   id: number;
   title: string;
@@ -139,7 +167,16 @@ interface PresenceMessage {
   doc?: PresentedDoc | null;
 }
 
-type LobbyState = "joining" | "waiting" | "admitted" | "denied" | "full" | "unreachable";
+type LobbyState =
+  | "joining"
+  | "waiting"
+  | "admitted"
+  | "denied"
+  | "full"
+  | "unreachable"
+  /** The presence socket rejected our credentials, rather than being unreachable.
+   *  Distinct because "Retry" can never fix it — the user has to sign in again. */
+  | "unauthorized";
 
 type ConnectionQuality = "good" | "fair" | "poor" | "none";
 
@@ -401,8 +438,14 @@ const VideoChat: React.FC<VideoChatProps> = ({
   role,
   onLobbyStateChange,
   elapsedSeconds,
+  isRecording = false,
+  onRecordingChange,
+  onRecordingReady,
+  recordingResolvedTick,
   onRosterChange,
   presentSenderRef,
+  sharedEditorSenderRef,
+  onSharedEditorChange,
   onRemoteDocPresented,
   onOpenPanel,
   panelUnreadCount = 0,
@@ -433,6 +476,15 @@ const VideoChat: React.FC<VideoChatProps> = ({
     clearParticipants,
     upsertParticipantNpub,
   } = useCallTypes();
+
+  /**
+   * The peer's open connections, typed. peerjs declares `Peer.connections` as `Object` — and
+   * marks it deprecated — so it cannot be indexed or iterated without asserting the shape it
+   * actually has. Doing that once here keeps the assertion in a single place instead of at each
+   * of the four call sites that need it.
+   */
+  const peerConnections = (): PeerConnections =>
+    (peerRef.current?.connections ?? {}) as PeerConnections;
 
   // Stable identity, used to key pairwise room-chat MLS lines — separate from the
   // ephemeral PeerJS peerId. May be null until auth resolves; presence messages
@@ -487,6 +539,13 @@ const VideoChat: React.FC<VideoChatProps> = ({
   // Flipped to false by the "Tap to enable sound" banner below — moving an
   // already-playing element from muted to unmuted does not require a fresh gesture.
   const [remoteAudioMuted, setRemoteAudioMuted] = useState(true);
+  /** Someone else in the room is recording. Set from the presence socket, including a
+   *  replay for anyone who joins mid-recording. */
+  const [remoteRecording, setRemoteRecording] = useState(false);
+  /** Guards the disclosure dialog so a single recording prompts once, not on every
+   *  re-render — while still re-prompting if recording is stopped and started again,
+   *  because that is a new recording the participant has not been told about. */
+  const recordingNoticeShownRef = useRef(false);
 
   // Lobby state — client waits here until lawyer admits/denies.
   const [lobbyState, setLobbyState] = useState<LobbyState>(role === "admin" ? "admitted" : "joining");
@@ -520,6 +579,28 @@ const VideoChat: React.FC<VideoChatProps> = ({
   const cameraPreviewRef = useRef<HTMLVideoElement | null>(null);
   const screenShareAudioActiveRef = useRef(false);
   const spotlightPeerIdRef = useRef<string | null>(null);
+
+  // Recording refs (lawyer-only full-room capture via getDisplayMedia)
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const recordingChunksRef = useRef<Blob[]>([]);
+  const recordingDisplayStreamRef = useRef<MediaStream | null>(null);
+  const recordingAudioContextRef = useRef<AudioContext | null>(null);
+  /** True once a Blob exists that nobody has downloaded yet. Tracked here, not derived
+   *  from a prop, because the dangerous window is "stop recording, immediately hit Leave"
+   *  — too fast for a setState round-trip through the parent to have landed. `onstop` is
+   *  our own callback, so setting it there is synchronous and always accurate. */
+  const hasUnsavedRecordingRef = useRef(false);
+  /** Resolves the promise `finalizeRecording()` waits on, once `onstop` has produced the
+   *  Blob and handed it up. */
+  const recordingStopResolveRef = useRef<(() => void) | null>(null);
+  /** The live audio graph feeding MediaRecorder: one source per participant, all summed
+   *  into one destination. Held so peers joining or leaving mid-recording can be wired in
+   *  and out without rebuilding the recorder. */
+  const recordingMixRef = useRef<{
+    context: AudioContext;
+    destination: MediaStreamAudioDestinationNode;
+    sources: Map<string, MediaStreamAudioSourceNode>;
+  } | null>(null);
   // Holds the MediaStream for each remote peer so it can be re-attached when
   // video elements remount during layout switches (grid ↔ spotlight).
   const streamRegistryRef = useRef<Map<string, MediaStream>>(new Map());
@@ -579,6 +660,64 @@ const VideoChat: React.FC<VideoChatProps> = ({
   // Keep spotlight ref in sync for use inside ws closure.
   useEffect(() => { spotlightPeerIdRef.current = spotlightPeerId; }, [spotlightPeerId]);
 
+  // `spotlightPeerId` is set only by screen sharing — pinning has its own `pinnedPeerId` —
+  // so it is the one source of truth for "a screen share is on the stage", local or remote.
+  //
+  // This was reported from startScreenShare/stopScreenShare instead, which told the parent
+  // about the local user's own share and nothing else. A viewer's stage therefore never
+  // rebalanced for someone else's screen: with a document also presented, the incoming
+  // share was squeezed into a third of the stage while the document kept two thirds.
+  //
+  // Held in a ref because the parent passes an inline arrow, so depending on the prop
+  // itself would re-run this on every render.
+  const onScreenShareChangeRef = useRef(onScreenShareChange);
+  useEffect(() => { onScreenShareChangeRef.current = onScreenShareChange; });
+  useEffect(() => {
+    onScreenShareChangeRef.current?.(spotlightPeerId !== null);
+  }, [spotlightPeerId]);
+
+  // The parent saved or discarded the recording; nothing left to warn about on exit.
+  useEffect(() => {
+    hasUnsavedRecordingRef.current = false;
+  }, [recordingResolvedTick]);
+
+  /**
+   * Disclose an in-progress recording to everyone who is not the one recording.
+   *
+   * A passive chip alone is too easy to miss for something this consequential — a client
+   * should not discover afterwards that a privileged consultation was recorded. This is
+   * deliberately a notice, not a veto: the lawyer's record-keeping is theirs to decide,
+   * but the client gets told plainly and can leave. `showConfirm`'s cancel path is that
+   * exit, which is why the wording names it.
+   */
+  useEffect(() => {
+    if (!remoteRecording) {
+      recordingNoticeShownRef.current = false;
+      return;
+    }
+    if (recordingNoticeShownRef.current) return;
+    recordingNoticeShownRef.current = true;
+
+    void (async () => {
+      const stay = await showConfirm(
+        "This session is being recorded",
+        "The other participant has started recording this consultation, including video, audio and anything shown on screen. You can stay, or leave the call now.",
+        "Stay in the call",
+        "Leave call",
+      );
+      if (!stay) onEndCall();
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [remoteRecording]);
+
+  // Stop recording if role changes away from admin
+  useEffect(() => {
+    if (role !== "admin" && isRecording) {
+      stopRecording();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [role]);
+
   // Keep npubRef in sync, and re-announce ourselves once npub resolves after
   // the initial join already went out — e.g. right after a page reload, the
   // presence socket typically connects and sends "join" before the token
@@ -636,7 +775,8 @@ const VideoChat: React.FC<VideoChatProps> = ({
   }, [isSharingScreen, spotlightPeerId, localPeerId, localVideoRef, localStreamRef]);
 
   // Attach the saved camera stream to the preview bubble after it mounts.
-  // Ported from Admin/VideoConference.tsx lines 215-222.
+  // Originally ported from the Admin/VideoConference.tsx copy of this component, which was
+  // deleted 2026-09-07 once it had no importers left.
   useEffect(() => {
     if (!isSharingScreen || !showSharePreview) return;
     if (!cameraPreviewRef.current || !cameraStreamRef.current) return;
@@ -651,8 +791,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
     lastPacketsRef.current = null;
 
     qualityTimerRef.current = window.setInterval(async () => {
-      const connections = peerRef.current?.connections ?? {};
-      const allConns = Object.values(connections).flat() as any[];
+      const allConns = Object.values(peerConnections()).flat();
       // `peerConnection`, not `_pc`: the private `_pc` exists only in peerjs's
       // legacy UMD build, and Vite resolves the package via `module` ->
       // dist/bundler.mjs, where it does not exist at all. So this was always
@@ -722,8 +861,8 @@ const VideoChat: React.FC<VideoChatProps> = ({
   };
 
   const replaceVideoTrackInPeers = (track: MediaStreamTrack) => {
-    Object.values(peerRef.current?.connections ?? {}).forEach((conns) => {
-      (conns as any[]).forEach((conn) => {
+    Object.values(peerConnections()).forEach((conns) => {
+      conns.forEach((conn) => {
         const pc: RTCPeerConnection | undefined = conn.peerConnection;
         if (!pc) return;
         pc.getSenders().find((s) => s.track?.kind === "video")?.replaceTrack(track).catch(console.warn);
@@ -732,8 +871,8 @@ const VideoChat: React.FC<VideoChatProps> = ({
   };
 
   const replaceAudioTrackInPeers = (track: MediaStreamTrack | null) => {
-    Object.values(peerRef.current?.connections ?? {}).forEach((conns) => {
-      (conns as any[]).forEach((conn) => {
+    Object.values(peerConnections()).forEach((conns) => {
+      conns.forEach((conn) => {
         const pc: RTCPeerConnection | undefined = conn.peerConnection;
         if (!pc) return;
         pc.getSenders().find((s) => s.track?.kind === "audio")?.replaceTrack(track).catch(console.warn);
@@ -766,8 +905,6 @@ const VideoChat: React.FC<VideoChatProps> = ({
         from: openPeerIdRef.current,
         displayName,
       }));
-      onScreenShareChange?.(true);
-
       screenTrack.onended = () => stopScreenShare();
     } catch (err: unknown) {
       if (err instanceof Error && err.name !== "NotAllowedError") {
@@ -807,7 +944,262 @@ const VideoChat: React.FC<VideoChatProps> = ({
       room,
       from: openPeerIdRef.current,
     }));
-    onScreenShareChange?.(false);
+  };
+
+  /** Key for the local mic inside the recording mix, namespaced away from peer ids. */
+  const LOCAL_MIX_KEY = "__local__";
+
+  /**
+   * Wires one remote participant's audio into the recording.
+   *
+   * Safe to call for a peer already in the mix (no-op) and for one with no live audio
+   * track. The same `createMediaStreamSource` on a remote stream already drives the
+   * speaking indicator (`attachSpeakerAnalyser`), so this path is proven.
+   */
+  const addPeerToRecordingMix = (peerId: string, stream: MediaStream) => {
+    const mix = recordingMixRef.current;
+    if (!mix) return;
+    // Replace rather than skip when the peer is already in the mix. A peer that drops and
+    // re-dials mid-recording arrives with a NEW MediaStream; keeping the old source would
+    // hold a dead track and silently drop their voice for the rest of the recording —
+    // exactly the failure this mix was built to prevent, one level down.
+    removePeerFromRecordingMix(peerId);
+    if (!stream.getAudioTracks().some((t) => t.readyState === "live")) return;
+    try {
+      const source = mix.context.createMediaStreamSource(stream);
+      source.connect(mix.destination);
+      mix.sources.set(peerId, source);
+    } catch (e) {
+      // Non-fatal: one participant missing from the recording beats losing the recording.
+      console.warn("[recording] could not add peer audio", peerId, e);
+    }
+  };
+
+  /**
+   * Re-points the recording at the CURRENT local mic.
+   *
+   * `localStreamRef.current` is not stable for the life of a call: the acquisition effect
+   * rebuilds it (recovery retry, device change, audio-only fallback) and stops the tracks
+   * it replaces. A mix that captured the old track at recording start would then hold a
+   * dead one — the lawyer's own voice silently vanishing from the recording partway
+   * through, which is worse than not recording at all.
+   *
+   * INVARIANT: call this after every assignment to `localStreamRef.current` while a
+   * recording may be in progress. It is a no-op when nothing is recording.
+   */
+  const refreshLocalRecordingSource = () => {
+    const mix = recordingMixRef.current;
+    if (!mix) return;
+
+    const existing = mix.sources.get(LOCAL_MIX_KEY);
+    if (existing) {
+      try { existing.disconnect(); } catch { /* already disconnected */ }
+      mix.sources.delete(LOCAL_MIX_KEY);
+    }
+
+    const tracks = localStreamRef.current?.getAudioTracks() ?? [];
+    if (!tracks.some((t) => t.readyState === "live")) return;
+    try {
+      const source = mix.context.createMediaStreamSource(new MediaStream(tracks));
+      source.connect(mix.destination);
+      mix.sources.set(LOCAL_MIX_KEY, source);
+    } catch (e) {
+      console.warn("[recording] could not attach local mic", e);
+    }
+  };
+
+  /** Removes a participant from the recording when they leave, so the graph does not
+   *  retain a dead source for the rest of the session. */
+  const removePeerFromRecordingMix = (peerId: string) => {
+    const mix = recordingMixRef.current;
+    const source = mix?.sources.get(peerId);
+    if (!mix || !source) return;
+    try { source.disconnect(); } catch { /* already disconnected */ }
+    mix.sources.delete(peerId);
+  };
+
+  const startRecording = async () => {
+    try {
+      onRecordingReady?.(null);
+      recordingChunksRef.current = [];
+      hasUnsavedRecordingRef.current = false;
+
+      // Video only. Audio is mixed explicitly below from the peer connections instead of
+      // being taken from tab capture, because tab audio is what the page is *playing* —
+      // i.e. the remote participants' voices coming out of the <video> elements. Capturing
+      // both would record every remote voice twice, a beat apart, which is worse than the
+      // bug it replaces.
+      //
+      // `preferCurrentTab` is Chromium-only and absent from the DOM typings; on Firefox and
+      // Safari it is ignored and the user picks the tab from the normal source picker.
+      const displayStream = await navigator.mediaDevices.getDisplayMedia({
+        video: true,
+        audio: false,
+        preferCurrentTab: true,
+      } as DisplayMediaStreamOptions & { preferCurrentTab?: boolean });
+      recordingDisplayStreamRef.current = displayStream;
+
+      const AudioCtx =
+        window.AudioContext ??
+        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      const audioContext = new AudioCtx();
+      recordingAudioContextRef.current = audioContext;
+
+      const destination = audioContext.createMediaStreamDestination();
+      const videoTrack = displayStream.getVideoTracks()[0];
+      recordingMixRef.current = { context: audioContext, destination, sources: new Map() };
+
+      // Local mic. A muted mic is a *disabled* track, which feeds silence rather than
+      // disappearing, so a muted stretch records as silence — which is what a reviewer
+      // needs to see. Goes through the same helper the re-acquisition path uses, so there
+      // is one definition of how the mic joins the mix.
+      refreshLocalRecordingSource();
+
+      // Every remote participant already in the room. Peers arriving or leaving mid-recording
+      // are handled by addPeerToRecordingMix / removePeerFromRecordingMix.
+      streamRegistryRef.current.forEach((stream, peerId) => {
+        addPeerToRecordingMix(peerId, stream);
+      });
+
+      if (recordingMixRef.current.sources.size === 0) {
+        showAlert("No audio source available — recording video only.", "warning");
+      }
+
+      const combinedStream = new MediaStream([
+        videoTrack,
+        ...destination.stream.getAudioTracks(),
+      ]);
+
+      const mimeTypes = [
+        "video/webm;codecs=vp9,opus",
+        "video/webm;codecs=vp8,opus",
+        "video/webm",
+      ];
+      let selectedMimeType = "";
+      for (const mime of mimeTypes) {
+        if (MediaRecorder.isTypeSupported(mime)) {
+          selectedMimeType = mime;
+          break;
+        }
+      }
+
+      if (!selectedMimeType) {
+        showAlert("MediaRecorder not supported in this browser.", "danger");
+        displayStream.getTracks().forEach((t) => t.stop());
+        audioContext.close();
+        return;
+      }
+
+      const recorder = new MediaRecorder(combinedStream, { mimeType: selectedMimeType });
+      mediaRecorderRef.current = recorder;
+
+      recorder.ondataavailable = (e) => {
+        if (e.data.size > 0) recordingChunksRef.current.push(e.data);
+      };
+
+      recorder.onstop = () => {
+        const blob = new Blob(recordingChunksRef.current, { type: selectedMimeType });
+        recordingChunksRef.current = [];
+        // A zero-length blob means nothing was captured; don't claim there is a recording
+        // to save, or leaving would warn about a file that doesn't exist.
+        hasUnsavedRecordingRef.current = blob.size > 0;
+        onRecordingReady?.(blob);
+        mediaRecorderRef.current = null;
+        recordingStopResolveRef.current?.();
+        recordingStopResolveRef.current = null;
+      };
+
+      recorder.onerror = (e) => {
+        showAlert(`Recording error: ${e.error}`, "danger");
+        stopRecording();
+      };
+
+      recorder.start(1000);
+      onRecordingChange?.(true);
+      logSessionEvent(room, "session.recording_started");
+      // Tell the room. Cooperative by nature — a modified client could record silently and
+      // nothing can stop screen capture anyway — so this is disclosure, never a guarantee.
+      socketRef.current?.send(JSON.stringify({
+        type: "recording-start",
+        room,
+        from: openPeerIdRef.current,
+      }));
+
+      displayStream.getVideoTracks()[0].onended = stopRecording;
+    } catch (err: unknown) {
+      if (err instanceof Error && err.name !== "NotAllowedError") {
+        showAlert("Failed to start recording. Check browser permissions.", "warning");
+      }
+    }
+  };
+
+  /**
+   * Stops an in-progress recording and waits for the Blob to actually materialise.
+   *
+   * `MediaRecorder.stop()` is asynchronous — `onstop` fires on a later tick. Leaving the
+   * room navigates away and unmounts everything, so without this await the recording is
+   * destroyed somewhere between the click and the Blob existing. Resolves immediately when
+   * nothing is recording.
+   */
+  const finalizeRecording = (): Promise<void> => {
+    const recorder = mediaRecorderRef.current;
+    if (!recorder || recorder.state === "inactive") return Promise.resolve();
+    return new Promise<void>((resolve) => {
+      // Bounded: if onstop never fires we must not wedge the leave button forever.
+      const timer = window.setTimeout(resolve, 3000);
+      recordingStopResolveRef.current = () => {
+        window.clearTimeout(timer);
+        resolve();
+      };
+      stopRecording();
+    });
+  };
+
+  /**
+   * Every exit from the room goes through here so an unsaved recording can never be
+   * silently discarded by navigation. Finalises first, then folds a warning into the
+   * existing confirmation rather than stacking a second dialog on top of it.
+   */
+  const confirmExit = async (title: string, body: string, confirmLabel: string) => {
+    await finalizeRecording();
+    const warning = hasUnsavedRecordingRef.current
+      ? " You have a recording that has not been downloaded yet — leaving discards it, and it cannot be recovered."
+      : "";
+    return showConfirm(title, `${body}${warning}`, confirmLabel, "Cancel");
+  };
+
+  const stopRecording = () => {
+    const recorder = mediaRecorderRef.current;
+    if (recorder && recorder.state !== "inactive") {
+      recorder.stop();
+      // Logged here rather than in `onstop` so a teardown that never fires onstop still
+      // leaves a record that recording ended.
+      logSessionEvent(room, "session.recording_stopped");
+      socketRef.current?.send(JSON.stringify({
+        type: "recording-stop",
+        room,
+        from: openPeerIdRef.current,
+      }));
+    }
+
+    recordingDisplayStreamRef.current?.getTracks().forEach((t) => t.stop());
+    recordingDisplayStreamRef.current = null;
+
+    // Release every source node before closing the context, so a peer that churned during
+    // the recording cannot keep a node alive past it.
+    if (recordingMixRef.current) {
+      recordingMixRef.current.sources.forEach((source) => {
+        try { source.disconnect(); } catch { /* already disconnected */ }
+      });
+      recordingMixRef.current = null;
+    }
+
+    if (recordingAudioContextRef.current) {
+      recordingAudioContextRef.current.close();
+      recordingAudioContextRef.current = null;
+    }
+
+    onRecordingChange?.(false);
   };
 
   // Published through the same presence socket as raise-hand. Late joiners do
@@ -823,6 +1215,20 @@ const VideoChat: React.FC<VideoChatProps> = ({
     };
     return () => { presentSenderRef.current = null; };
   }, [presentSenderRef, room, socketRef]);
+
+  // Same presence socket as present-doc, so opening the editor is room state rather
+  // than one participant's local view.
+  useEffect(() => {
+    if (!sharedEditorSenderRef) return;
+    sharedEditorSenderRef.current = (open: boolean) => {
+      socketRef.current?.send(JSON.stringify({
+        type: open ? "editor-open" : "editor-close",
+        room,
+        from: openPeerIdRef.current,
+      }));
+    };
+    return () => { sharedEditorSenderRef.current = null; };
+  }, [sharedEditorSenderRef, room, socketRef]);
 
   const toggleRaiseHand = () => {
     const next = !handRaised;
@@ -883,7 +1289,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
   // ones and report whether any usable connection remains.
   const DEAD_ICE_STATES = ["failed", "closed", "disconnected"];
   const hasLiveConnectionTo = (peerId: string): boolean => {
-    const existing = (peerRef.current?.connections?.[peerId] ?? []) as MediaConnection[];
+    const existing: MediaConnection[] = peerConnections()[peerId] ?? [];
     let live = false;
     for (const conn of existing) {
       const pc = conn.peerConnection;
@@ -1101,6 +1507,26 @@ const VideoChat: React.FC<VideoChatProps> = ({
         return;
       }
 
+      if (type === "editor-open" && from && from !== openPeerIdRef.current) {
+        onSharedEditorChange?.(true);
+        return;
+      }
+
+      if (type === "editor-close" && from && from !== openPeerIdRef.current) {
+        onSharedEditorChange?.(false);
+        return;
+      }
+
+      if (type === "recording-start" && from && from !== openPeerIdRef.current) {
+        setRemoteRecording(true);
+        return;
+      }
+
+      if (type === "recording-stop" && from && from !== openPeerIdRef.current) {
+        setRemoteRecording(false);
+        return;
+      }
+
       if (type === "raise-hand" && from) {
         setRaisedHands((prev) => new Set(prev).add(from));
         return;
@@ -1162,6 +1588,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
           return nextPeers;
         });
         pendingPeerIdsRef.current.delete(from);
+        removePeerFromRecordingMix(from);
         streamRegistryRef.current.delete(from);
         setStreamedPeerIds((prev) => {
           if (!prev.has(from)) return prev;
@@ -1196,10 +1623,35 @@ const VideoChat: React.FC<VideoChatProps> = ({
 
     const MAX_PRESENCE_RECONNECT_ATTEMPTS = 5;
 
+    /**
+     * Decides whether repeated presence-socket failures mean "server down" or "your
+     * credentials were rejected", and sets the lobby state accordingly.
+     *
+     * `apiClient` transparently refreshes once on a 401, so a 401 reaching us here means
+     * the refresh cookie is dead too — genuinely signed out, not a transient blip.
+     */
+    async function classifyPresenceFailure() {
+      try {
+        await api.get(`/api/rooms/${room}/access`);
+        // Reachable and authenticated: the socket layer itself is the problem.
+        setLobbyState("unreachable");
+      } catch (err) {
+        const status = (err as { response?: { status?: number } })?.response?.status;
+        setLobbyState(status === 401 || status === 403 ? "unauthorized" : "unreachable");
+      }
+    }
+
     const scheduleReconnect = () => {
       if (intentionalCloseRef.current) return;
       if (presenceReconnectAttemptsRef.current >= MAX_PRESENCE_RECONNECT_ATTEMPTS) {
-        if (lobbyStateRef.current === "joining") setLobbyState("unreachable");
+        if (lobbyStateRef.current === "joining") {
+          // The socket now requires a token, so "gave up connecting" has two very
+          // different causes that the browser cannot tell apart — a failed WebSocket
+          // upgrade exposes no HTTP status. Ask the policy endpoint over plain HTTP,
+          // where the status *is* readable, so an expired session stops presenting
+          // itself as a server outage with a Retry button that can never work.
+          void classifyPresenceFailure();
+        }
         return;
       }
       const attempt = presenceReconnectAttemptsRef.current;
@@ -1215,7 +1667,14 @@ const VideoChat: React.FC<VideoChatProps> = ({
     // reconnect so a mobile page-suspend / network flip recovers automatically
     // instead of leaving the client in a silent, un-knocked "joining" limbo.
     function connectPresence() {
-      const ws = new WebSocket(`${PRESENCE_WS_URL}/ws/${room}`);
+      // Token read here rather than closed over: this function is re-invoked by the
+      // reconnect timer, and access tokens live ~5 minutes, so a captured one is stale by
+      // the second attempt. Matches chatSocket.ts, which reads it per connect for the same
+      // reason.
+      const token = useTokenState.getState().accessToken ?? "";
+      const ws = new WebSocket(
+        `${PRESENCE_WS_URL}/ws/${room}?token=${encodeURIComponent(token)}`,
+      );
       socketRef.current = ws;
 
       ws.onopen = () => {
@@ -1363,6 +1822,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
 
       peer.on("call", (call) => {
       const cleanupCall = () => {
+        removePeerFromRecordingMix(call.peer);
         setRemotePeerIds((ids) => ids.filter((id) => id !== call.peer));
         setPeers((prev) => { const next = { ...prev }; delete next[call.peer]; return next; });
         removeParticipant(call.peer);
@@ -1493,6 +1953,10 @@ const VideoChat: React.FC<VideoChatProps> = ({
           const existing = localStreamRef.current;
           if (existing && existing !== stream) existing.getTracks().forEach((t) => t.stop());
           localStreamRef.current = stream;
+          // The line above just stopped the tracks an in-progress recording may be holding.
+          // See refreshLocalRecordingSource's INVARIANT — any future code that reassigns
+          // localStreamRef (e.g. rebuilding the audio pipeline mid-call) must call this too.
+          refreshLocalRecordingSource();
           setLocalStreamReady(true);
           attachSpeakerAnalyser("__local__", stream);
 
@@ -1571,6 +2035,17 @@ const VideoChat: React.FC<VideoChatProps> = ({
       wsReadyRef.current = false; peerReadyRef.current = false;
       openPeerIdRef.current = null; hasSentJoinRef.current = false;
       pendingPeerIdsRef.current.clear();
+
+      // Recording cleanup
+      if (mediaRecorderRef.current?.state !== "inactive") {
+        mediaRecorderRef.current?.stop();
+      }
+      recordingDisplayStreamRef.current?.getTracks().forEach((t) => t.stop());
+      recordingDisplayStreamRef.current = null;
+      recordingAudioContextRef.current?.close();
+      recordingAudioContextRef.current = null;
+      mediaRecorderRef.current = null;
+      recordingChunksRef.current = [];
     };
     // acquireNonce/audioOnlyMode/noMediaMode are bumped by recovery handlers below to retrigger the effect.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1671,6 +2146,9 @@ const VideoChat: React.FC<VideoChatProps> = ({
 
   const attachStream = (peerId: string, stream: MediaStream) => {
     streamRegistryRef.current.set(peerId, stream);
+    // If a recording is already running, fold the new arrival in — otherwise anyone who
+    // joins mid-recording is silent in the file.
+    addPeerToRecordingMix(peerId, stream);
     // The registry is a ref, so tiles can't react to it — mirror membership into
     // state so a tile can drop its "Connecting…" overlay the moment media lands.
     setStreamedPeerIds((prev) => (prev.has(peerId) ? prev : new Set(prev).add(peerId)));
@@ -1797,6 +2275,25 @@ const VideoChat: React.FC<VideoChatProps> = ({
           }
         >
           {mediaLinkError}
+        </Alert>
+      )}
+
+      {/* Persistent for the whole recording, not just the moment it starts: the dialog is
+          dismissed in a second and the participant needs to be able to check at any point
+          whether they are still being recorded. */}
+      {remoteRecording && (
+        <Alert
+          severity="error"
+          icon={
+            <Box sx={{
+              width: 10, height: 10, borderRadius: "50%", bgcolor: "error.main",
+              alignSelf: "center",
+              animation: "record-pulse 1.5s ease-in-out infinite",
+            }} />
+          }
+          sx={{ mb: 1 }}
+        >
+          This session is being recorded.
         </Alert>
       )}
 
@@ -2214,6 +2711,31 @@ const VideoChat: React.FC<VideoChatProps> = ({
             </IconButton>
           </Tooltip>
 
+          {/* Sits next to Share screen: both capture and broadcast the session, so they
+              group naturally, and it stays clear of the destructive exit buttons on the
+              right. Sized like every other control — it was a 10px Box dot against 24px
+              icons, which read as a rendering glitch rather than a button. */}
+          {!isPhone && role === "admin" && (
+            <Tooltip title={isRecording ? "Stop recording" : "Start recording"}>
+              <IconButton
+                onClick={() => (isRecording ? stopRecording() : startRecording())}
+                size="medium"
+                aria-label={isRecording ? "Stop recording" : "Start recording"}
+                sx={{
+                  color: isRecording ? "error.main" : "text.primary",
+                  bgcolor: isRecording ? "error.light" : "action.hover",
+                  p: { xs: 1.5, sm: 1 },
+                  "&:hover": { bgcolor: isRecording ? "error.light" : "action.selected" },
+                  ...(isRecording && {
+                    animation: "record-pulse 1.5s ease-in-out infinite",
+                  }),
+                }}
+              >
+                {isRecording ? <StopCircleIcon /> : <FiberManualRecordIcon />}
+              </IconButton>
+            </Tooltip>
+          )}
+
           {/* Demoted into the More menu on phones, per the mobile spec's reduced bar
               (Mic/Cam/Share/Chat/Leave + More). Still reachable, one tap deeper. */}
           {!isPhone && (
@@ -2274,6 +2796,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
             </Tooltip>
           )}
 
+
           {!isPhone && (
             <Tooltip title="Device settings">
               <IconButton onClick={() => setShowSettings(true)} size="medium" sx={{ color: "text.primary", bgcolor: "action.hover", p: { xs: 1.5, sm: 1 }, "&:hover": { bgcolor: "action.selected" } }}>
@@ -2323,7 +2846,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
               <IconButton
                 aria-label="Leave call"
                 onClick={async () => {
-                  const confirmed = await showConfirm("Leave call?", "This will disconnect you from the session.", "Leave Call", "Cancel");
+                  const confirmed = await confirmExit("Leave call?", "This will disconnect you from the session.", "Leave Call");
                   if (confirmed) onEndCall();
                 }}
                 sx={{ p: 1.5, flexShrink: 0, bgcolor: "error.main", color: "error.contrastText", "&:hover": { bgcolor: "error.dark" } }}
@@ -2337,11 +2860,10 @@ const VideoChat: React.FC<VideoChatProps> = ({
                 <IconButton
                   aria-label="End session for all"
                   onClick={async () => {
-                    const confirmed = await showConfirm(
+                    const confirmed = await confirmExit(
                       "End session for all?",
                       "This will immediately end the session for every participant. This cannot be undone.",
                       "End Session",
-                      "Cancel",
                     );
                     if (confirmed) {
                       socketRef.current?.send(JSON.stringify({ type: "end-session", room, peerId: localPeerId }));
@@ -2360,7 +2882,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
             <Button
               variant="contained" color="error" size="large" startIcon={<CallEndIcon />}
               onClick={async () => {
-                const confirmed = await showConfirm("Leave call?", "This will disconnect you from the session.", "Leave Call", "Cancel");
+                const confirmed = await confirmExit("Leave call?", "This will disconnect you from the session.", "Leave Call");
                 if (confirmed) onEndCall();
               }}
               sx={{ flexShrink: 0 }}
@@ -2372,11 +2894,10 @@ const VideoChat: React.FC<VideoChatProps> = ({
               <Button
                 variant="outlined" color="error" size="large" startIcon={<GavelIcon />}
                 onClick={async () => {
-                  const confirmed = await showConfirm(
+                  const confirmed = await confirmExit(
                     "End session for all?",
                     "This will immediately end the session for every participant. This cannot be undone.",
                     "End Session",
-                    "Cancel",
                   );
                   if (confirmed) {
                     socketRef.current?.send(JSON.stringify({ type: "end-session", room, peerId: localPeerId }));
@@ -2426,6 +2947,17 @@ const VideoChat: React.FC<VideoChatProps> = ({
               {layoutMode === "gallery" ? <ViewSidebarIcon fontSize="small" /> : <GridViewIcon fontSize="small" />}
             </ListItemIcon>
             <ListItemText>{layoutMode === "gallery" ? "Speaker view" : "Gallery view"}</ListItemText>
+          </MenuItem>
+        )}
+
+        {role === "admin" && (
+          <MenuItem onClick={() => { setMoreAnchor(null); if (isRecording) stopRecording(); else startRecording(); }}>
+            <ListItemIcon>
+              {isRecording
+                ? <StopCircleIcon fontSize="small" sx={{ color: "error.main" }} />
+                : <FiberManualRecordIcon fontSize="small" />}
+            </ListItemIcon>
+            <ListItemText>{isRecording ? "Stop recording" : "Start recording"}</ListItemText>
           </MenuItem>
         )}
 

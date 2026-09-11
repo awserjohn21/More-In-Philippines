@@ -1,0 +1,173 @@
+import { Box, IconButton, Typography } from "@mui/material";
+
+/**
+ * Chrome shared by the Host Dashboard panes, extracted once each pattern had a second
+ * consumer rather than up front. Every value here comes from the theme — the dashboard's
+ * own tokens, not a private palette.
+ */
+
+const EYEBROW_SX = {
+  fontSize: "0.55rem",
+  letterSpacing: "0.18em",
+  textTransform: "uppercase" as const,
+  color: "text.secondary",
+};
+
+/**
+ * A pane's title row.
+ *
+ * `inline` puts the eyebrow beside the title on one baseline and is the default: it is what
+ * lets a queue's table start near the top of the viewport. Pages whose content is not a
+ * queue (invites, permissions, badge) stack the eyebrow above instead.
+ */
+export function HostPageHeader({
+  title,
+  eyebrow,
+  right,
+  inline = true,
+}: {
+  title: string;
+  eyebrow: string;
+  right?: React.ReactNode;
+  inline?: boolean;
+}) {
+  if (!inline) {
+    return (
+      <Box sx={{ mb: 3 }}>
+        <Typography sx={EYEBROW_SX}>{eyebrow}</Typography>
+        <Typography variant="h1" sx={{ fontSize: "1.9rem", fontWeight: 400, mt: 0.5 }}>
+          {title}
+        </Typography>
+      </Box>
+    );
+  }
+
+  return (
+    <Box
+      sx={{
+        display: "flex", alignItems: "baseline", justifyContent: "space-between",
+        flexWrap: "wrap", gap: 1.5, mb: 2.5,
+      }}
+    >
+      <Box sx={{ display: "flex", alignItems: "baseline", gap: 1.5, minWidth: 0 }}>
+        <Typography variant="h1" sx={{ fontSize: "1.65rem", fontWeight: 400 }}>
+          {title}
+        </Typography>
+        <Typography sx={{ ...EYEBROW_SX, whiteSpace: "nowrap" }}>{eyebrow}</Typography>
+      </Box>
+      {right}
+    </Box>
+  );
+}
+
+/** Serif label, a rule filling the gap, then optional metadata hard right. */
+export function SectionRule({ label, right }: { label: string; right?: React.ReactNode }) {
+  return (
+    <Box sx={{ display: "flex", alignItems: "center", gap: 2, mb: 1.5, mt: 4 }}>
+      <Typography
+        sx={{
+          fontFamily: '"Cormorant Garamond", Georgia, serif',
+          fontSize: "1.3rem", fontWeight: 400, whiteSpace: "nowrap",
+        }}
+      >
+        {label}
+      </Typography>
+      <Box sx={{ flex: 1, height: "1px", bgcolor: "divider", minWidth: 16 }} />
+      {right}
+    </Box>
+  );
+}
+
+/** One square button in a pager strip: `‹`, a page number, or `›`. */
+export function PagerButton({
+  label, ariaLabel, active = false, disabled = false, onClick,
+}: {
+  label: string;
+  ariaLabel: string;
+  active?: boolean;
+  disabled?: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <IconButton
+      aria-label={ariaLabel}
+      aria-current={active ? "page" : undefined}
+      disabled={disabled}
+      onClick={onClick}
+      sx={{
+        // 28px is the reference's desktop size; a finger needs 44. Growing the button
+        // rather than adding padding keeps the strip's spacing intact at both sizes.
+        width: { xs: 44, sm: 28 }, height: { xs: 44, sm: 28 },
+        borderRadius: "8px", fontSize: "0.7rem",
+        border: "1px solid",
+        borderColor: active ? "primary.main" : "divider",
+        bgcolor: active ? "primary.main" : "background.paper",
+        color: active ? "primary.contrastText" : "text.primary",
+        "&.Mui-disabled": { opacity: 0.45 },
+        "&:hover": { bgcolor: active ? "primary.dark" : "action.hover" },
+      }}
+    >
+      {label}
+    </IconButton>
+  );
+}
+
+/**
+ * Prev / numbered / next strip. Rendered only when there is more than one page — a single
+ * page needs no controls, and showing a lone disabled "1" reads as broken.
+ */
+export function Pager({
+  page, pageCount, onChange,
+}: {
+  page: number;
+  pageCount: number;
+  onChange: (page: number) => void;
+}) {
+  if (pageCount <= 1) return null;
+  return (
+    <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
+      <PagerButton
+        label="‹"
+        ariaLabel="Previous page"
+        disabled={page === 0}
+        onClick={() => onChange(Math.max(0, page - 1))}
+      />
+      {Array.from({ length: pageCount }).map((_, i) => (
+        <PagerButton
+          key={i}
+          label={String(i + 1)}
+          ariaLabel={`Page ${i + 1}`}
+          active={i === page}
+          onClick={() => onChange(i)}
+        />
+      ))}
+      <PagerButton
+        label="›"
+        ariaLabel="Next page"
+        disabled={page >= pageCount - 1}
+        onClick={() => onChange(Math.min(pageCount - 1, page + 1))}
+      />
+    </Box>
+  );
+}
+
+/** Squared, non-uppercase tag for a role or department. */
+export function SoftChip({ label, tone = "default" }: { label: string; tone?: "default" | "sage" | "caution" }) {
+  const palette = {
+    default: { color: "text.secondary", bgcolor: "brand.surface2" },
+    sage: { color: "success.dark", bgcolor: "success.light" },
+    caution: { color: "warning.dark", bgcolor: "warning.light" },
+  }[tone];
+  return (
+    <Box
+      component="span"
+      sx={{
+        ...palette,
+        display: "inline-block", px: 0.9, py: 0.3, borderRadius: "6px",
+        fontSize: "0.62rem", whiteSpace: "nowrap",
+      }}
+    >
+      {label}
+    </Box>
+  );
+}

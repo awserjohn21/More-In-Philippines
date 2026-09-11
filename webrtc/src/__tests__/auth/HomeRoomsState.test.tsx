@@ -232,7 +232,13 @@ describe('Client home dashboard', () => {
   // Regression test: the "My Consultations" strip previews what's coming up, not
   // history — a completed booking must not leak into this strip unfiltered. Uses real
   // /db_api/my_client_bookings data (the strip no longer renders any mock/sample rows).
-  it('excludes completed consultations from the "My Consultations" preview strip', async () => {
+  it('excludes completed and cancelled consultations from the "My Consultations" preview strip', async () => {
+    // Real bookings now, not seed data. Times are relative so useMyConsultations'
+    // classifier resolves the same way whenever the suite runs; names are the
+    // pre-enrichment npub placeholders, since Nostr enrichment is async and this test
+    // is about which rows appear, not what they are eventually called.
+    const now = Date.now();
+    const iso = (offsetMs: number) => new Date(now + offsetMs).toISOString();
     mockedApi.get.mockImplementation((url: string) => {
       if (url === '/db_api/user') {
         return Promise.resolve({ data: { user: { npub: 'npub1client', display_name: 'Alice' } } });
@@ -241,23 +247,28 @@ describe('Client home dashboard', () => {
         return Promise.resolve({ data: FIXTURE_LAWYERS.map(l => ({ id: l.id, npub: l.npub })) });
       }
       if (url === '/db_api/my_client_bookings') {
-        const now = Date.now();
         return Promise.resolve({
           data: [
-            {
-              id: 1, lawyer_id: 1, lawyer_npub: 'npub1sarah',
-              start_time: new Date(now + 2 * 86_400_000).toISOString(),
-              end_time: new Date(now + 2 * 86_400_000 + 45 * 60_000).toISOString(),
+            // ready — started a minute ago, still running
+            { id: 1, lawyer_id: 11, lawyer_npub: 'npub1alpha00000000000alpha',
+              start_time: iso(-60_000), end_time: iso(59 * 60_000),
               status: 'booked', reason: null, attorney_confirmed: true,
-              pending_reschedule: null, pending_refund: null,
-            },
-            {
-              id: 2, lawyer_id: 2, lawyer_npub: 'npub1james',
-              start_time: new Date(now - 5 * 86_400_000).toISOString(),
-              end_time: new Date(now - 5 * 86_400_000 + 45 * 60_000).toISOString(),
+              pending_reschedule: null, pending_refund: null },
+            // upcoming
+            { id: 2, lawyer_id: 12, lawyer_npub: 'npub1bravo00000000000bravo',
+              start_time: iso(2 * 3_600_000), end_time: iso(3 * 3_600_000),
               status: 'booked', reason: null, attorney_confirmed: true,
-              pending_reschedule: null, pending_refund: null,
-            },
+              pending_reschedule: null, pending_refund: null },
+            // completed — must NOT reach the strip
+            { id: 3, lawyer_id: 13, lawyer_npub: 'npub1delta00000000000delta',
+              start_time: iso(-3 * 3_600_000), end_time: iso(-2 * 3_600_000),
+              status: 'booked', reason: null, attorney_confirmed: true,
+              pending_reschedule: null, pending_refund: null },
+            // cancelled — must NOT reach the strip either, regardless of timing
+            { id: 4, lawyer_id: 14, lawyer_npub: 'npub1cancelcancelcancelcancel',
+              start_time: iso(2 * 3_600_000), end_time: iso(3 * 3_600_000),
+              status: 'cancelled', reason: null, attorney_confirmed: true,
+              pending_reschedule: null, pending_refund: null },
           ],
         });
       }
@@ -267,10 +278,12 @@ describe('Client home dashboard', () => {
     renderHome();
 
     const strip = await screen.findByTestId('my-consultations-strip');
-    // Upcoming booking (2 days out) stays in the strip...
-    expect(within(strip).getByText('npub1sar…sarah')).toBeInTheDocument();
-    // ...but the completed one (5 days in the past) does not.
-    expect(within(strip).queryByText('npub1jam…james')).not.toBeInTheDocument();
+    await waitFor(() => {
+      expect(within(strip).getByText('npub1alp…alpha')).toBeInTheDocument();
+    });
+    expect(within(strip).getByText('npub1bra…bravo')).toBeInTheDocument();
+    expect(within(strip).queryByText('npub1del…delta')).not.toBeInTheDocument();
+    expect(within(strip).queryByText('npub1can…ancel')).not.toBeInTheDocument();
   });
 
   describe('roster session cache', () => {

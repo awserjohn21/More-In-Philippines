@@ -37,7 +37,11 @@ jest.mock('../../components/Utils/apiClient', () => {
       get: jest.fn(),
       post: jest.fn(),
     },
+    // Both narrowing helpers come from the real module: login.tsx branches on the error *code*
+    // to decide whether to keep the stashed signup key, so a stubbed one would silently take
+    // the wrong branch. Only the axios instance is faked here.
     extractApiError: actual.extractApiError,
+    extractApiErrorCode: actual.extractApiErrorCode,
   };
 });
 

@@ -19,6 +19,7 @@ import ZoomOutIcon from "@mui/icons-material/ZoomOut";
 import api from "../../Utils/apiClient";
 import { showAlert } from "../../Utils/AlertContext";
 import { lastActiveLabel } from "./lastActive";
+import { HostPageHeader } from "../hostChrome";
 
 /** Per-clause AI compliance checklist, mirroring affidavitScreening.tsx's renderComplianceFields. */
 type ComplianceFields = Record<string, boolean | null>;
@@ -128,10 +129,13 @@ function ComplianceChecklist({ fields, country }: { fields: ComplianceFields | n
       {Object.entries(labels).map(([key, label], idx, arr) => {
         const val = fields[key] ?? null;
         const isLast = idx === arr.length - 1;
-        let bgcolor = "#fff3e0";
+        // Palette `.light` entries are alpha tints in this theme, so they read correctly on
+        // either ground. The opaque pastels these replaced stayed pale in dark mode, putting
+        // near-white text on a near-white row.
+        let bgcolor = "warning.light";
         let icon: React.ReactNode = null;
-        if (val === true) { bgcolor = "#e8f5e9"; icon = <CheckCircleIcon fontSize="small" color="success" />; }
-        if (val === false) { bgcolor = "#ffebee"; icon = <CancelIcon fontSize="small" color="error" />; }
+        if (val === true) { bgcolor = "success.light"; icon = <CheckCircleIcon fontSize="small" color="success" />; }
+        if (val === false) { bgcolor = "error.light"; icon = <CancelIcon fontSize="small" color="error" />; }
         return (
           <Box key={key}>
             <Box sx={{ bgcolor, py: 1, px: 2, display: "flex", alignItems: "center", justifyContent: "space-between" }}>
@@ -349,22 +353,22 @@ function LawyerReviewDetail() {
   const isPending = lawyer.approval_status === "pending";
 
   return (
-    <Box sx={{ maxWidth: 860, mx: "auto", px: { xs: 2, sm: 3, md: 0 }, py: { xs: 2, sm: 3, md: 4 } }}>
+    // No page padding or centring of its own: this renders inside the dashboard shell,
+    // which already supplies both. It used to render bare, hence the self-contained layout.
+    <Box sx={{ maxWidth: 860 }}>
       <Button
         startIcon={<ArrowBackIcon />}
         onClick={() => navigate("/superadmin/lawyers")}
-        sx={{ mb: 3, textTransform: "none" }}
+        sx={{ mb: 2, textTransform: "none", ml: -1 }}
       >
-        Back to list
+        Back to applications
       </Button>
 
-      {/* Header with status chip */}
-      <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, mb: 3, flexWrap: "wrap" }}>
-        <Typography variant="h5" sx={{ fontWeight: "bold" }}>
-          {lawyer.full_name ?? "Unknown"}
-        </Typography>
-        {statusChip(lawyer.approval_status)}
-      </Box>
+      <HostPageHeader
+        title={lawyer.full_name ?? "Unnamed legacy record"}
+        eyebrow="Application review"
+        right={statusChip(lawyer.approval_status)}
+      />
 
       {/* Section 1 — Identity images */}
       <Grid container spacing={2} sx={{ mb: 3 }}>
@@ -414,7 +418,9 @@ function LawyerReviewDetail() {
               </Typography>
             </Box>
             <Divider />
-            <Box sx={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 2 }}>
+            {/* Two up on a phone, three from `sm`: at three columns these fields get about
+                90px each, which wraps a date onto three lines. */}
+            <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr 1fr", sm: "1fr 1fr 1fr" }, gap: 2 }}>
               <Box>
                 <Typography variant="caption" color="text.secondary">Country</Typography>
                 <Typography variant="body2">{lawyer.country ?? "—"}</Typography>
@@ -698,7 +704,9 @@ function LawyerReviewDetail() {
         </Alert>
       )}
 
-      {/* Lightbox */}
+      {/* Lightbox. Deliberately theme-independent: a scanned ID or affidavit is read against
+          black in either mode, the same as any image viewer, so these literals are the design
+          rather than an un-themed leftover. */}
       <Dialog open={!!lightbox} onClose={closeLightbox} maxWidth={false}>
         <DialogContent
           sx={{
