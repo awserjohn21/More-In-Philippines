@@ -5,6 +5,7 @@ import {
 	Dialog, DialogTitle, DialogContent, IconButton, Box, Typography, Card,
 	Button, Stack, Alert, TextField, Checkbox,
 	FormControlLabel, CircularProgress, LinearProgress, Divider,
+	useMediaQuery, useTheme,
 } from "@mui/material";
 import CloseIcon from "@mui/icons-material/Close";
 import EventBusyIcon from "@mui/icons-material/EventBusy";
@@ -140,6 +141,8 @@ export default function PaymentModal({
 	embedded = false,
 	autoProBonoCode = null,
 }: PaymentModalProps) {
+	const theme = useTheme();
+	const isNarrow = useMediaQuery(theme.breakpoints.down("sm"));
 	// Start on the applying screen when a code was handed to us, so the payment-method choice
 	// never flashes up before being replaced.
 	const [step, setStep] = useState<PaymentStep>(autoProBonoCode ? 'probono-auto' : 'payment-choice');
@@ -1037,12 +1040,15 @@ export default function PaymentModal({
     if (embedded) return <Box>{body}</Box>;
 
     return (
+    // Full screen on a phone: a QR code and a full invoice string do not survive being
+    // margined down to ~296px, and this is the one flow where unreadable means unpayable.
     <Dialog
         open={isOpen}
         onClose={handleClose}
         maxWidth={maxWidth}
         fullWidth
-        slotProps={{ paper: { sx: { borderRadius: 3 } } }}
+        fullScreen={isNarrow}
+        slotProps={{ paper: { sx: { borderRadius: isNarrow ? 0 : 3 } } }}
     >
         <DialogTitle sx={{ pr: 6, pb: 1 }}>
             <Typography variant="overline" color="primary.main" sx={{ display: "block", lineHeight: 1.6 }}>

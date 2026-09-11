@@ -23,6 +23,8 @@ import {
   TextField,
   Typography,
   Tooltip,
+  useMediaQuery,
+  useTheme,
 } from "@mui/material";
 import { alpha } from "@mui/material/styles";
 import AddIcon from "@mui/icons-material/Add";
@@ -292,6 +294,8 @@ export default function SessionDocuments({
   onRecordingDiscarded,
 }: SessionDocumentsProps) {
   const { room } = useParams();
+  const theme = useTheme();
+  const isNarrow = useMediaQuery(theme.breakpoints.down("sm"));
   const [yjsDocs, setYjsDocs] = useState<SessionDocMeta[]>([]);
   const [fileDocs, setFileDocs] = useState<SessionDocMeta[]>([]);
 
@@ -841,7 +845,9 @@ export default function SessionDocuments({
       </Menu>
 
       {/* Compose sheet — light parchment island */}
-      <Dialog open={composing !== null} onClose={() => setComposing(null)} maxWidth="sm" fullWidth>
+      {/* Full screen on a phone: the editor asks for 400px of height inside a dialog that MUI
+          margins down to roughly 296px wide, which is not a surface anyone can draft in. */}
+      <Dialog open={composing !== null} onClose={() => setComposing(null)} maxWidth="sm" fullWidth fullScreen={isNarrow}>
         <Box sx={{ bgcolor: PARCHMENT, color: PARCHMENT_INK }}>
           <Box sx={{ display: "flex", alignItems: "center", px: 3, pt: 2 }}>
             <Typography variant="caption" sx={{ flex: 1, letterSpacing: "0.18em", opacity: 0.7 }}>
