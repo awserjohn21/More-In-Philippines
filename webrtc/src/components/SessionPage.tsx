@@ -713,7 +713,7 @@ function SessionPage() {
             <Typography
               sx={{ fontFamily: '"Cormorant Garamond", serif', fontWeight: 500, fontSize: "0.85rem", letterSpacing: "0.1em", flexShrink: 0, display: { xs: "none", sm: "block" } }}
             >
-              main-dev LAW
+              AUTODRAFTER
             </Typography>
             <Chip label={`Room ${room}`} size="small" />
             {isInCall && (
@@ -777,7 +777,7 @@ function SessionPage() {
                 <Box sx={{ bgcolor: PARCHMENT, color: PARCHMENT_INK, borderRadius: 2, p: 4, flex: 1, minHeight: 0, overflowY: "auto" }}>
                   <Box sx={{ display: "flex", alignItems: "flex-start", gap: 1 }}>
                     <Typography variant="caption" sx={{ flex: 1, letterSpacing: "0.18em", opacity: 0.7 }}>
-                      main-dev LAW · PRIVILEGED &amp; CONFIDENTIAL
+                      AUTODRAFTER · PRIVILEGED &amp; CONFIDENTIAL
                     </Typography>
                     <Button size="small" onClick={() => presentDocument(null)} sx={{ color: PARCHMENT_INK, textTransform: "none" }}>
                       Stop presenting

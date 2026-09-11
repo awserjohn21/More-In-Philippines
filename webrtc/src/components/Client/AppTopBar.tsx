@@ -253,7 +253,7 @@ export default function AppTopBar({ activeTab }: { activeTab: ClientTab }) {
               nothing clips horizontal overflow globally, so the whole page scrolled sideways. */}
           <Box sx={{ minWidth: 0, lineHeight: 1 }}>
             <Typography noWrap sx={{ fontFamily: '"Cormorant Garamond", serif', fontWeight: 500, fontSize: '1.05rem', letterSpacing: '0.12em' }}>
-              main-dev LAW
+              AUTODRAFTER
             </Typography>
             <Typography noWrap sx={{ fontSize: '0.58rem', letterSpacing: '0.22em', color: 'rgba(247,237,228,0.55)', mt: 0.3 }}>
               CLIENT PORTAL
@@ -429,7 +429,7 @@ export default function AppTopBar({ activeTab }: { activeTab: ClientTab }) {
             <BalanceIcon sx={{ fontSize: 22, flexShrink: 0 }} />
             <Box sx={{ minWidth: 0, lineHeight: 1 }}>
               <Typography noWrap sx={{ fontFamily: '"Cormorant Garamond", serif', fontWeight: 500, fontSize: '1.05rem', letterSpacing: '0.12em' }}>
-                main-dev LAW
+                AUTODRAFTER
               </Typography>
               <Typography noWrap sx={{ fontSize: '0.58rem', letterSpacing: '0.22em', color: 'rgba(247,237,228,0.55)', mt: 0.3 }}>
                 CLIENT PORTAL

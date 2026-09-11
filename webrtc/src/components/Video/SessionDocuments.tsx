@@ -851,7 +851,7 @@ export default function SessionDocuments({
         <Box sx={{ bgcolor: PARCHMENT, color: PARCHMENT_INK }}>
           <Box sx={{ display: "flex", alignItems: "center", px: 3, pt: 2 }}>
             <Typography variant="caption" sx={{ flex: 1, letterSpacing: "0.18em", opacity: 0.7 }}>
-              main-dev LAW · PRIVILEGED &amp; CONFIDENTIAL
+              AUTODRAFTER · PRIVILEGED &amp; CONFIDENTIAL
             </Typography>
             <IconButton size="small" onClick={() => setComposing(null)} sx={{ color: PARCHMENT_INK }}>
               <CloseIcon fontSize="small" />

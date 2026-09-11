@@ -206,7 +206,7 @@ export default function LawyerTopBar({ activeTab }: { activeTab: LawyerTab | nul
               fit a 320px phone, and nothing clips horizontal overflow globally. */}
           <Box sx={{ minWidth: 0, lineHeight: 1 }}>
             <Typography noWrap sx={{ fontFamily: '"Cormorant Garamond", serif', fontWeight: 500, fontSize: '1.05rem', letterSpacing: '0.12em' }}>
-              main-dev LAW
+              AUTODRAFTER
             </Typography>
             <Typography noWrap sx={{ fontSize: '0.58rem', letterSpacing: '0.22em', color: 'rgba(247,237,228,0.55)', mt: 0.3 }}>
               ATTORNEY PORTAL
@@ -397,7 +397,7 @@ export default function LawyerTopBar({ activeTab }: { activeTab: LawyerTab | nul
             <BalanceIcon sx={{ fontSize: 22, flexShrink: 0 }} />
             <Box sx={{ minWidth: 0, lineHeight: 1 }}>
               <Typography noWrap sx={{ fontFamily: '"Cormorant Garamond", serif', fontWeight: 500, fontSize: '1.05rem', letterSpacing: '0.12em' }}>
-                main-dev LAW
+                AUTODRAFTER
               </Typography>
               <Typography noWrap sx={{ fontSize: '0.58rem', letterSpacing: '0.22em', color: 'rgba(247,237,228,0.55)', mt: 0.3 }}>
                 ATTORNEY PORTAL
