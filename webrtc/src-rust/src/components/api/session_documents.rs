@@ -22,6 +22,7 @@ use crate::components::structs::auth::Claims;
 /// 25 MB, or 50 MB for video — mirrors `attachmentPolicy.ts` so the UI and the server agree.
 const MAX_BYTES: usize = 25 * 1024 * 1024;
 const MAX_BYTES_VIDEO: usize = 50 * 1024 * 1024;
+const MAX_FILENAME_CHARS: usize = 255;
 
 /// (extension, MIME, is_video). Kept in step with `EXTENSION_TO_MIME` in `attachmentPolicy.ts`;
 /// the parity test asserts the counts match.
@@ -59,6 +60,13 @@ pub struct UploadType {
 
 /// Pure, so it is testable without a database or storage.
 pub fn resolve_session_upload_type(filename: &str, size: usize) -> Result<UploadType, ApiError> {
+    // The name is client-supplied and ends up in a `Content-Disposition` twice over (plain plus
+    // percent-encoded), so an unbounded one becomes an unbounded response header. 255 is the
+    // conventional filesystem limit and far past anything a person types.
+    if filename.chars().count() > MAX_FILENAME_CHARS {
+        return Err(ApiError::BadRequest("That file's name is too long.".into()));
+    }
+
     let ext = filename
         .rsplit_once('.')
         .map(|(_, e)| e.to_ascii_lowercase())
@@ -375,6 +383,26 @@ mod tests {
         assert!(!magic_bytes_ok("png", b"not a png"));
         // No signature exists for plain text, so it is accepted as-is.
         assert!(magic_bytes_ok("txt", b"anything"));
+    }
+
+    #[test]
+    fn rejects_an_unbounded_filename() {
+        let long = format!("{}.pdf", "a".repeat(MAX_FILENAME_CHARS));
+        assert!(resolve_session_upload_type(&long, 1024).is_err());
+        let ok = format!("{}.pdf", "a".repeat(MAX_FILENAME_CHARS - 8));
+        assert!(resolve_session_upload_type(&ok, 1024).is_ok());
+        // Counted in chars, not bytes — a multi-byte name must not be rejected early.
+        let multibyte = format!("{}.pdf", "ñ".repeat(200));
+        assert!(resolve_session_upload_type(&multibyte, 1024).is_ok());
+    }
+
+    #[test]
+    fn the_stored_key_never_embeds_the_filename() {
+        // Traversal safety is structural: the key is `session-documents/{room}/{epoch}/{uuid}.{ext}`
+        // and the extension comes from the allowlist, so a name like "../../etc/passwd.pdf"
+        // contributes nothing to the path.
+        let t = resolve_session_upload_type("../../etc/passwd.pdf", 1024).unwrap();
+        assert_eq!(t.extension, "pdf");
     }
 
     #[test]

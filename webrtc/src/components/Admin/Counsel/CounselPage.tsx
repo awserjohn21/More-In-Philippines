@@ -315,7 +315,7 @@ export default function CounselPage() {
           )}
 
           {loading ? (
-            <Box sx={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(340px,1fr))", gap: 3.5 }}>
+            <Box sx={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(min(340px, 100%),1fr))", gap: 3.5 }}>
               {[0, 1, 2].map((i) => <Skeleton key={i} variant="rectangular" height={312} sx={{ borderRadius: 1 }} />)}
             </Box>
           ) : null}
@@ -389,7 +389,7 @@ export default function CounselPage() {
                   : "No colleagues match that search."}
             </Typography>
           ) : (
-            <Box sx={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(340px,1fr))", gap: 3.5 }}>
+            <Box sx={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(min(340px, 100%),1fr))", gap: 3.5 }}>
               {filtered.map((c) => (
                 <AccentCard key={c.id} hoverLift sx={{ minHeight: 330 }}>
                   <CardContent sx={{ display: "flex", flexDirection: "column", gap: 2, flex: 1, p: 2.75 }}>

@@ -78,7 +78,7 @@ export default function ClientsPage() {
           </Box>
 
           {loading ? (
-            <Box sx={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(300px,1fr))", gap: 2 }}>
+            <Box sx={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(min(300px, 100%),1fr))", gap: 2 }}>
               {[0, 1, 2].map((i) => <Skeleton key={i} variant="rectangular" height={140} sx={{ borderRadius: 1 }} />)}
             </Box>
           ) : clients.length === 0 ? (
@@ -86,7 +86,7 @@ export default function ClientsPage() {
               No clients yet — they'll appear here once someone books a consultation with you.
             </Typography>
           ) : (
-            <Box sx={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(300px,1fr))", gap: 2 }}>
+            <Box sx={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(min(300px, 100%),1fr))", gap: 2 }}>
               {clients.map((c) => (
                 <AccentCard key={c.clientId}>
                   <CardContent sx={{ display: "flex", flexDirection: "column", gap: 1.75, flex: 1 }}>
