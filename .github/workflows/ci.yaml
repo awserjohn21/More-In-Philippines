@@ -1,6 +1,6 @@
 name: API Integration Tests
 
-# Three jobs run on every PR into main:
+# Four jobs run on every PR into main:
 #   build-backend     : builds the Rust backend Docker image once and shares it with every
 #                       integration-tests leg via artifact, so the expensive build only
 #                       happens a single time per run instead of once per matrix leg.
@@ -9,8 +9,14 @@ name: API Integration Tests
 #                       against the real API. Legs run in parallel (their own isolated DB
 #                       each) so splitting the old collection.json into per-domain files
 #                       doesn't add to total wall-clock. Highest-confidence check.
-#   code-quality      : fast static analysis (fmt, clippy, unit tests) -- no Docker, no DB.
-# All three must pass before a PR can merge.
+#   code-quality      : cargo fmt / clippy / test. Runs a postgres:16 service and loads
+#                       db/dump.sql into it, because `cargo sqlx prepare` needs real tables
+#                       to introspect -- so this is no longer a DB-free static-analysis job.
+#                       Only `cargo test` is a hard gate; fmt and clippy are
+#                       continue-on-error (see the steps for why).
+#   mls-wasm          : builds the MLS/mdk-core WebAssembly chat engine and runs its
+#                       verify scripts, including round-trips against live Nostr relays.
+# Jest and ESLint are NOT run here -- run them locally before pushing.
 
 on:
   push:
@@ -101,9 +107,10 @@ jobs:
           - invites.json
           - notifications.json
           - pro_bono.json
+          - referrals.json
+          - rooms.json
           - screening_submissions.json
           - superadmin_lawyer.json
-          - superadmin_screening.json
           - tab_permissions.json
           - tickets.json
 

@@ -1,15 +1,30 @@
 import { RefObject, MutableRefObject } from "react";
-import { MediaConnection } from "peerjs";
+import Peer, { MediaConnection } from "peerjs";
 import { AudioDspStatus } from "../Utils/AudioDspTypes";
+
+/**
+ * A peer's open media connections, keyed by remote peer id — the runtime shape of
+ * `Peer.connections`, which peerjs itself types only as `Object` (and marks deprecated), so it
+ * cannot be indexed or iterated usefully without this. The values are arrays because peerjs
+ * allows more than one connection per remote peer.
+ *
+ * `MediaConnection`, not `DataConnection`: this app never opens a data channel — every
+ * connection comes from `peer.call()` or the `peer.on("call")` handler.
+ */
+export type PeerConnections = Record<string, MediaConnection[]>;
 
 /** Represents the WebRTC and signaling state for a call. */
 export interface CallState {
-  peerRef: any;
+  // `MutableRefObject` matches the sibling refs below. React marks it deprecated in favour of a
+  // now-mutable `RefObject`, but migrating one field alone would just make this interface
+  // inconsistent with itself.
+  peerRef: MutableRefObject<Peer | null>;
   socketRef: MutableRefObject<WebSocket | null>;
   localStreamRef: MutableRefObject<MediaStream | null>;
   localVideoRef: RefObject<HTMLVideoElement | null>;
   videoRefs: RefObject<{ [id: string]: HTMLVideoElement | null } | null>;
-  peers: any;
+  /** Exactly what `setPeers` below already declares it accepts. */
+  peers: Record<string, MediaConnection>;
   remotePeerIds: string[];
   localPeerId: string;
   participants: Record<string, string>;

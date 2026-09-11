@@ -5,7 +5,7 @@
 //! Before this module existed, a paralegal could be invited but never removed or deactivated —
 //! no roster, no route, nothing. `is_paralegal` appeared in the backend only in
 //! `redeem_invite`'s INSERT. An offboarded paralegal kept firm-wide access to the
-//! lawyer-vetting and certifications queues indefinitely, since their login gate
+//! lawyer-vetting queue indefinitely, since their login gate
 //! (`ensure_account_active`, wired at their login endpoint) had nothing that could ever set
 //! `deactivated_at` for them.
 //!

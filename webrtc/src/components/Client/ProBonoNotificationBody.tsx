@@ -6,18 +6,23 @@ import CheckIcon from '@mui/icons-material/Check';
  * Renders a `probono_approved` notification's body: who approved it and the pro bono code.
  *
  * Purely presentational — parsing and lawyer-name resolution are hoisted to
- * `NotificationBody`, and copying happens on tap/click of the whole notification row (see
- * `AppTopBar.tsx`'s `handleNotificationClick`) rather than a nested button, so it behaves
- * the same on mobile as on desktop instead of needing a precise tap on a small icon.
+ * `NotificationBody`. Tapping the whole row (see `AppTopBar.tsx`'s
+ * `handleNotificationClick`) opens booking with the code already applied; when the body
+ * carries no lawyer to book with, the tap copies the code instead. Either way the action is
+ * on the row rather than a nested button, so it behaves the same on mobile as on desktop
+ * instead of needing a precise tap on a small icon.
  */
 export default function ProBonoNotificationBody({
   code,
   lawyerName,
   copied,
+  canBook,
 }: {
   code: string;
   lawyerName: string | null;
   copied: boolean;
+  /** True when the row's tap opens booking; false when it falls back to copying. */
+  canBook: boolean;
 }) {
   return (
     <Box>
@@ -39,14 +44,14 @@ export default function ProBonoNotificationBody({
         >
           {code}
         </Box>
-        {copied ? (
+        {canBook ? null : copied ? (
           <CheckIcon fontSize="inherit" color="success" />
         ) : (
           <ContentCopyIcon fontSize="inherit" color="disabled" />
         )}
       </Box>
       <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.25, opacity: 0.6}}>
-        {copied ? 'Copied!' : 'Tap to copy'}
+        {canBook ? 'Tap to book — code applied automatically' : copied ? 'Copied!' : 'Tap to copy'}
       </Typography>
     </Box>
   );

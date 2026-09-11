@@ -99,27 +99,12 @@ export const publishMetadata = async (nsec: string, options: PublishMetadataOpti
 
 
 // NOTE: `publishBadge` (client-side kind-10777 signing/publish) was removed
-// 2026-07-27. It had zero remaining callers once the C2 fix (removing the
-// pre-approval publish from accountCreation.tsx / faceVerification.tsx) landed —
-// badge publishing is now server-side only, from the approve_lawyer chokepoint
-// (services::nostr_badge::publish_lawyer_badge).
-// ===============================================================================
-// ==================  ** Publish Badge to confirm is lawyer ** ==================
-// ===============================================================================
-/** Signs and publishes a badge event using a private key. */
-export const publishBadge = async (seckey: string, badge: any) => {
-  // const RELAYS: string[] = useNostrState.getState().relays;
-
-  const { type, data: sk } = nip19.decode(seckey);
-  if (type !== "nsec") {
-    throw new Error("Not a valid nsec key");
-  }
-
-  const signedEvent = finalizeEvent(badge, sk);
-
-  assertPublished(await Promise.allSettled(pool.publish(await rankRelays(pool, getRelays()), signedEvent)))
-
-}
+// 2026-07-27 — the note landed then but the function body outlived it until
+// 2026-09-07, when it was deleted for real. It had zero remaining callers once
+// the C2 fix (removing the pre-approval publish from accountCreation.tsx /
+// faceVerification.tsx) landed — badge publishing is server-side only, from the
+// approve_lawyer chokepoint (services::nostr_badge::publish_lawyer_badge).
+// There is deliberately no client-callable badge signing path.
 
 // ===============================================================================
 // ========= ** Publish Relay List (NIP65) Manually using nsec ** ================

@@ -65,6 +65,9 @@ export default function NotificationBody({
           code={parsed.code ?? ''}
           lawyerName={lawyerName}
           copied={copied}
+          // Same condition AppTopBar's handler routes on, so the caption always describes
+          // what the tap will actually do.
+          canBook={typeof parsed.lawyer_id === 'number'}
         />
       );
 

@@ -5,6 +5,7 @@ import IdVerification from '../../components/Admin/Auth/signup/idVerification';
 import api from '../../components/Utils/apiClient';
 import { useIdState, useAffidavitState } from '../../components/States/AuthStates';
 import { showAlert } from '../../components/Utils/AlertContext';
+import { validateAndCompress } from '../../components/Utils/imageUtils';
 
 // apiClient.ts transitively imports config/api.ts, which reads import.meta.env (Vite-only
 // syntax Jest can't execute) — so this mock reimplements extractApiError's logic rather
@@ -21,27 +22,32 @@ jest.mock('../../components/Utils/AlertContext', () => ({
   showAlert: jest.fn(),
 }));
 
-// imageUtils' validateAndCompress relies on the browser Image/canvas APIs (draws the
-// upload into a canvas to downscale/re-encode it) which jsdom doesn't implement — the
-// real Image never fires onload in these tests, so the promise hangs forever. Mock it
-// to resolve immediately with a fake compressed data URL, the same shape the real
-// function returns.
+// validateAndCompress decodes through a real Image element, and jsdom never fires its `load`
+// — so the promise the upload handler awaits simply never settles, the component's local
+// state is never set, and every test past the upload step sees an empty form. Same reason
+// FaceVerification and the AffidavitGeneration suites stub this module. The returned value
+// stands in for the compressed data URL.
 jest.mock('../../components/Utils/imageUtils', () => ({
-  validateAndCompress: jest.fn().mockResolvedValue('data:image/jpeg;base64,COMPRESSED'),
+  __esModule: true,
+  validateAndCompress: jest.fn(() => Promise.resolve('data:image/jpeg;base64,COMPRESSED')),
+  IMAGE_LIMITS: {
+    idCard: { maxInputMB: 10, maxWidthPx: 1200, quality: 0.85 },
+  },
 }));
 
 const mockedApi = api as unknown as { post: jest.Mock };
 const mockedShowAlert = showAlert as jest.Mock;
+const mockedValidateAndCompress = validateAndCompress as jest.Mock;
 
-/** Selects a fake file into the QR upload input, exercising the same validate/compress path a real upload would. */
+/** Selects a fake file into the QR upload input and waits for the component to have taken it. */
 async function uploadFakeQrPhoto() {
   const file = new File(['qr-bytes'], 'qr.jpg', { type: 'image/jpeg' });
   const input = document.getElementById('ibp_qr') as HTMLInputElement;
   await userEvent.upload(input, file);
-  // handleImageUpload resets input.value once validateAndCompress resolves, so by
-  // then input.files is already cleared — wait for the QR preview it sets qrImage
-  // state for instead, which is the actual signal the upload finished processing.
-  await waitFor(() => expect(screen.getByAltText('QR code preview')).toBeInTheDocument());
+  // Not `input.files`: the handler resets `event.target.value` in a `finally`, so that the
+  // same file can be picked again after a failure. The observable effect of the upload is the
+  // compression call it awaits.
+  await waitFor(() => expect(mockedValidateAndCompress).toHaveBeenCalledWith(file, 'idCard'));
 }
 
 describe('IdVerification (IBP QR-scan step)', () => {

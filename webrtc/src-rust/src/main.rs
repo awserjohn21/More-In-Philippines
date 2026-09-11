@@ -39,9 +39,7 @@ use crate::components::authentication::paralegal_auth::verify_paralegal_login;
 use crate::components::authentication::super_admin_auth::{
     require_super_admin_role, verify_super_admin_login,
 };
-use crate::components::authentication::tab_guard::{
-    require_tab_certifications, require_tab_lawyers, require_tab_schedule,
-};
+use crate::components::authentication::tab_guard::{require_tab_lawyers, require_tab_schedule};
 use crate::components::authentication::unified_auth::verify_unified_login;
 use crate::components::services::message_crypto::{self, ChatKey};
 use crate::components::structs::auth::ChallengeStore;
@@ -64,9 +62,12 @@ use crate::components::api::lawyer_cleanup_settings::{
 use crate::components::api::notifications::{
     get_unread_count, list_notifications, mark_notification_read,
 };
-use crate::components::api::superadmin_screening::{
-    approve_screening, get_screening, list_screenings, reject_screening,
-};
+use crate::components::api::rooms::get_room_access;
+use crate::components::api::session_events::record_session_event;
+// `superadmin_screening`'s imports are deliberately absent: `dedf7e6` removed the firm-wide
+// Certificate of Indigency queue as redundant once screening became lawyer-owned, and this
+// merge keeps that removal — the tab is gone from both TAB_ELIGIBILITY mirrors, so its routes
+// would sit behind a guard that fails closed.
 use crate::components::api::support_tickets::create_ticket;
 use crate::components::api::tab_permissions::{
     get_my_tab_permissions, get_tab_permissions, update_tab_permissions,
@@ -79,6 +80,7 @@ use crate::components::api::affidavit_screening::{
     create_affidavit_submission, get_affidavit_submission, list_affidavit_submissions,
     update_selfie_key,
 };
+use crate::components::api::referrals::{create_referral, list_referrals, respond_to_referral};
 use crate::components::api::screening::{
     check_pro_bono_availability, create_screening_submission, list_screening_submissions,
     update_screening_decision,
@@ -94,8 +96,8 @@ use crate::components::database::database_query::{
     get_booking_by_id, get_lawyer_unavailable_slots, get_lawyers, get_my_bookings,
     get_my_client_bookings, get_my_unavailable_slots, get_paralegal_resources, get_rooms,
     get_user_bookings_from_a_lawyer, get_users_table, join_room, leave_room, log_location,
-    release_slot, reserve_slot, store_probono_docs, update_admin_calendar_event,
-    update_task_status, update_unavailable_slot,
+    release_slot, reschedule_booking, reserve_slot, store_probono_docs,
+    update_admin_calendar_event, update_task_status, update_unavailable_slot,
 };
 
 use crate::components::api::aws::{
@@ -563,6 +565,25 @@ async fn main() -> std::io::Result<()> {
                             .wrap(from_fn(bearer_auth_middleware))
                             .route(web::post().to(sign_url)),
                     )
+                    // Room access policy, for out-of-process consumers — `yjs-server.cjs`
+                    // terminates the document socket but has no DB, so it asks here. Bearer
+                    // only: no role guard belongs on it, because clients are first-class
+                    // callers and `room_access` itself decides host/participant/denied. The
+                    // matching check lives inline in `ws_index`, which upgrades at the App
+                    // root and can't be covered by this scope's middleware.
+                    .service(
+                        web::resource("/rooms/{room_id}/access")
+                            .wrap(from_fn(bearer_auth_middleware))
+                            .route(web::get().to(get_room_access)),
+                    )
+                    // Client-reported room activity (recording + document actions). Bearer
+                    // only: every role that can be in a room is a legitimate caller, and the
+                    // handler authorization-checks the room itself.
+                    .service(
+                        web::resource("/session_events")
+                            .wrap(from_fn(bearer_auth_middleware))
+                            .route(web::post().to(record_session_event)),
+                    )
                     // Chat (WebSocket-backed DMs) — REST read paths, auth enforced by middleware.
                     // `require_chat_participant` restricts this to clients and *approved*
                     // lawyers: pending/rejected lawyers hold a full lawyer-role token by
@@ -640,18 +661,6 @@ async fn main() -> std::io::Result<()> {
                                 web::post().to(reject_badge_request),
                             )
                             .route("/{npub}", web::get().to(get_detail)),
-                    )
-                    // Certificate of Indigency Screening ("Eyeball of Certifications"). Gated by
-                    // the `certifications` tab, same rationale as above.
-                    .service(
-                        // Protected routes (require a valid Bearer token, enforced by middleware)
-                        web::scope("/superadmin/screenings")
-                            .wrap(from_fn(require_tab_certifications))
-                            .wrap(from_fn(bearer_auth_middleware))
-                            .route("", web::get().to(list_screenings))
-                            .route("/{id}/approve", web::post().to(approve_screening))
-                            .route("/{id}/reject", web::post().to(reject_screening))
-                            .route("/{id}", web::get().to(get_screening)),
                     )
                     // Super Admin — Account invites (Tech Admin / Paralegal provisioning)
                     .service(
@@ -740,6 +749,20 @@ async fn main() -> std::io::Result<()> {
                             .route("", web::get().to(list_notifications))
                             .route("/unread_count", web::get().to(get_unread_count))
                             .route("/{id}/read", web::post().to(mark_notification_read)),
+                    )
+                    // Lawyer-to-lawyer matter referrals (Counsel tab). Every route is a
+                    // privileged lawyer action — referring a client's matter, and answering
+                    // one — so the approval guard sits on the whole scope rather than one
+                    // route, unlike screening where create is client-only. bearer_auth is the
+                    // outer wrap (last .wrap wins) so claims are populated before the
+                    // approval guard reads them.
+                    .service(
+                        web::scope("/referrals")
+                            .wrap(from_fn(require_approved_lawyer_role))
+                            .wrap(from_fn(bearer_auth_middleware))
+                            .route("", web::post().to(create_referral))
+                            .route("", web::get().to(list_referrals))
+                            .route("/{id}/respond", web::post().to(respond_to_referral)),
                     )
                     // Lawyer — Badge (alias, kept during transition to account_badges)
                     .service(
@@ -967,6 +990,14 @@ async fn main() -> std::io::Result<()> {
                                 web::scope("/decline_booking/{id}")
                                     .wrap(from_fn(require_approved_lawyer_role))
                                     .route("", web::post().to(decline_booking)),
+                            )
+                            // Client route, deliberately NOT under require_approved_lawyer_role
+                            // like its confirm/decline neighbours: the booking's own client
+                            // moves it, and the handler binds client_id from the token and
+                            // matches it against the row, so ownership cannot come from the path.
+                            .route(
+                                "/bookings/{id}/reschedule",
+                                web::post().to(reschedule_booking),
                             )
                             .route(
                                 "/get_my_bookings/{lawyer_id}",
@@ -1321,5 +1352,71 @@ mod tls_path_tests {
         assert_eq!(resolved, present.to_str().unwrap());
         std::env::remove_var(var);
         let _ = std::fs::remove_file(&present);
+    }
+}
+
+#[cfg(test)]
+mod route_scope_tests {
+    /// The regression this guards: Actix matches sibling scopes by prefix in registration
+    /// order, so a scope whose path starts with an earlier sibling's path is unreachable —
+    /// every request to it 404s inside the earlier scope instead of falling through. This
+    /// shipped once: `/api/referrals` was registered at the App root, after `web::scope("/api")`,
+    /// and every route on it returned an empty 404. Nothing caught it locally — it compiles,
+    /// `cargo test` passed, and the handlers were correct; only the Newman leg failed, and it
+    /// failed on all 19 requests at once, including the unauthenticated ones (the scope's own
+    /// middleware never ran, so even the expected 401 came back as 404).
+    ///
+    /// Parsing the source is deliberate. The route tree is built inline inside
+    /// `HttpServer::new`, so there is no route table to introspect without either a running
+    /// server or a DB pool, and the invariant is purely about registration order in this one
+    /// file. `cargo fmt --check` is enforced, which is what keeps the indentation this reads
+    /// stable.
+    #[test]
+    fn no_scope_is_shadowed_by_an_earlier_sibling() {
+        let src = include_str!("main.rs");
+
+        // (full path, parent path, indent, line number), in registration order.
+        let mut scopes: Vec<(String, String, usize, usize)> = Vec::new();
+        let mut stack: Vec<(usize, String)> = Vec::new();
+
+        for (n, line) in src.lines().enumerate() {
+            let Some(open) = line.find("web::scope(\"") else {
+                continue;
+            };
+            let rest = &line[open + "web::scope(\"".len()..];
+            let Some(close) = rest.find('"') else {
+                continue;
+            };
+            let segment = &rest[..close];
+            let indent = line.len() - line.trim_start().len();
+
+            while stack.last().is_some_and(|(i, _)| *i >= indent) {
+                stack.pop();
+            }
+            let parent: String = stack.iter().map(|(_, p)| p.as_str()).collect();
+            scopes.push((format!("{parent}{segment}"), parent, indent, n + 1));
+            stack.push((indent, segment.to_string()));
+        }
+
+        assert!(
+            scopes.len() > 20,
+            "parsed only {} scopes — the parser has drifted from the source, not a real pass",
+            scopes.len()
+        );
+
+        for (i, (path, parent, indent, line)) in scopes.iter().enumerate() {
+            for (earlier, e_parent, e_indent, e_line) in &scopes[..i] {
+                let shadows = earlier != path
+                    && !earlier.is_empty()
+                    && parent == e_parent
+                    && indent == e_indent
+                    && path.starts_with(&format!("{}/", earlier.trim_end_matches('/')));
+                assert!(
+                    !shadows,
+                    "scope {path} (line {line}) is unreachable: the earlier sibling {earlier} \
+                     (line {e_line}) matches its prefix first. Nest it inside {earlier} instead."
+                );
+            }
+        }
     }
 }

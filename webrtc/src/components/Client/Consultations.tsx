@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { Box, Container, Typography, Button, Card, CardContent, Chip, CircularProgress, Alert } from '@mui/material';
 import { ConsultationCard, type Consultation } from './Home';
 import { useMyConsultations } from './useMyConsultations';
+import RescheduleDialog from './RescheduleDialog';
 import { CollapsibleSection } from '../Utils/LawyerPrimitives';
 import JoinSessionPreview from '../Video/JoinSessionPreview';
 
@@ -13,7 +14,8 @@ import JoinSessionPreview from '../Video/JoinSessionPreview';
  * views render identically.
  */
 export default function ConsultationsPage() {
-  const { consultations, loading, error } = useMyConsultations();
+  const { consultations, loading, error, refetch } = useMyConsultations();
+  const [rescheduling, setRescheduling] = useState<Consultation | null>(null);
 
   const upNext = useMemo(
     () => consultations.find(c => c.status === 'ready'),
@@ -40,14 +42,24 @@ export default function ConsultationsPage() {
     [past]
   );
 
+  /** What the rows below render. Gives the empty placeholder an element type; no endpoint
+   *  fills it yet, so the field names are provisional. */
+  interface PaymentHistoryRow {
+    id: string;
+    lawyerName: string;
+    service: string;
+    date: string;
+    status: string;
+    amountSats: number;
+  }
+
   // Payment history will be derived from real bookings once the backend provides
   // settlement/payment data. Currently empty placeholder ready for real data.
-  const paymentHistory = useMemo(
+  const paymentHistory = useMemo<PaymentHistoryRow[]>(
     () => {
-      // TODO: When real booking/payment endpoints exist, derive from:
-      // - GET /db_api/client-payments (client's settled consultations)
-      // - Each completed consultation that has a corresponding payment record
-      // Format: { id, lawyerId, lawyerName, service, amountSats, status, date }
+      // TODO: derive from GET /db_api/client-payments once it exists. Intended payload:
+      // { id, lawyerId, lawyerName, service, amountSats, status, date } — lawyerId is not on
+      // the interface above, which covers only what this page reads today.
       return [];
     },
     []
@@ -100,7 +112,9 @@ export default function ConsultationsPage() {
                 <Typography variant="body2" color="text.secondary">Nothing here yet.</Typography>
               ) : (
                 <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: 'repeat(auto-fill, minmax(262px, 1fr))' }, gap: 2 }}>
-                  {scheduled.map(c => <ConsultationCard key={c.id} consultation={c} />)}
+                  {scheduled.map(c => (
+                    <ConsultationCard key={c.id} consultation={c} onReschedule={setRescheduling} />
+                  ))}
                 </Box>
               )}
             </Box>
@@ -133,7 +147,7 @@ export default function ConsultationsPage() {
             </Typography>
           ) : (
             <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
-              {paymentHistory.map((p: any) => (
+              {paymentHistory.map((p) => (
                 <Box
                   key={p.id}
                   sx={{
@@ -172,6 +186,15 @@ export default function ConsultationsPage() {
           )}
         </CollapsibleSection>
       </Container>
+
+      {rescheduling && (
+        <RescheduleDialog
+          consultation={rescheduling}
+          open
+          onClose={() => setRescheduling(null)}
+          onRescheduled={refetch}
+        />
+      )}
     </Box>
   );
 }

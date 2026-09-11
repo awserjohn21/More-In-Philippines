@@ -243,12 +243,48 @@ describe('Client home dashboard', () => {
   // not history — a completed seed consultation (added for the Bookings page's
   // stat tiles) briefly leaked into this strip unfiltered before being fixed.
   it('excludes completed consultations from the "My Consultations" preview strip', async () => {
+    // Real bookings now, not seed data. Times are relative so useMyConsultations'
+    // classifier resolves the same way whenever the suite runs; names are the
+    // pre-enrichment npub placeholders, since Nostr enrichment is async and this test
+    // is about which rows appear, not what they are eventually called.
+    const now = Date.now();
+    const iso = (offsetMs: number) => new Date(now + offsetMs).toISOString();
+    mockedApi.get.mockImplementation((url: string) => {
+      if (url === '/db_api/user') {
+        return Promise.resolve({ data: { user: { npub: 'npub1client', display_name: 'Alice' } } });
+      }
+      if (url === '/db_api/lawyers') {
+        return Promise.resolve({ data: FIXTURE_LAWYERS.map(l => ({ id: l.id, npub: l.npub })) });
+      }
+      if (url === '/db_api/my_client_bookings') {
+        return Promise.resolve({
+          data: [
+            // ready — started a minute ago, still running
+            { id: 1, lawyer_id: 11, lawyer_npub: 'npub1alpha00000000000alpha',
+              start_time: iso(-60_000), end_time: iso(59 * 60_000),
+              status: 'booked', reason: null, attorney_confirmed: true },
+            // upcoming
+            { id: 2, lawyer_id: 12, lawyer_npub: 'npub1bravo00000000000bravo',
+              start_time: iso(2 * 3_600_000), end_time: iso(3 * 3_600_000),
+              status: 'booked', reason: null, attorney_confirmed: true },
+            // completed — must NOT reach the strip
+            { id: 3, lawyer_id: 13, lawyer_npub: 'npub1delta00000000000delta',
+              start_time: iso(-3 * 3_600_000), end_time: iso(-2 * 3_600_000),
+              status: 'booked', reason: null, attorney_confirmed: true },
+          ],
+        });
+      }
+      return Promise.reject(new Error(`unexpected url: ${url}`));
+    });
+
     renderHome();
 
     const strip = await screen.findByTestId('my-consultations-strip');
-    expect(within(strip).getByText('Sarah Martinez')).toBeInTheDocument();
-    expect(within(strip).getByText('Michelle Williams')).toBeInTheDocument();
-    expect(within(strip).queryByText('James Chen')).not.toBeInTheDocument();
+    await waitFor(() => {
+      expect(within(strip).getByText('npub1alp…alpha')).toBeInTheDocument();
+    });
+    expect(within(strip).getByText('npub1bra…bravo')).toBeInTheDocument();
+    expect(within(strip).queryByText('npub1del…delta')).not.toBeInTheDocument();
   });
 
   describe('roster session cache', () => {

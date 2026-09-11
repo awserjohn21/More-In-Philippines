@@ -157,9 +157,58 @@ for the next free number, not `ls db/migrations/`. As of this write-up its comme
 | `024` | ann-dev | `024_user_activity_timestamps.sql` |
 | `025` | teammate-d-dev (calendar audit) | `025_calendar_event_title_description.sql` — adds `title`/`description` to `calendar_events` |
 | `048, 049` | teammate-d-dev (admin calendar) | `048_calendar_events_task_assignment.sql`, `049_calendar_events_task_status_check.sql` — assignee/creator columns and task-status CHECKs on `calendar_events`, backing Host-assigned paralegal tasks (047 was the highest claimed number at the time of this allocation) |
+| `050` | UI/UX-Rework | `050_ticket_attached_logs.sql`. **Double-claimed** — `teammate-d-dev` holds `050_blossom_attachments.sql` at the same number. Not resolved here; whoever merges second renames. |
+| `051` | teammate-a-dev | `051_probono_code_reservation.sql` — reserves a pro-bono code against a screening submission |
+| `052` | teammate-d-dev | `052_blob_last_accessed.sql` |
+| `053` | teammate-a-dev | `053_notifications.sql` — **claimed on #253 but not yet in any branch's tree**, so `ls db/migrations/` under-reports it |
+| `054, 055, 056` | UI/UX-Rework (room security) | `054_room_admissions.sql` (durable admit record so the knock/admit lobby survives socket auth), `055_audit_log_session_category.sql` (widens `audit_logs_category_check` with `session`), `056_room_session_epoch.sql` (`rooms.session_epoch`, so Yjs doc names become `${room}-${epoch}`) |
+| `059` | UI/UX-Rework (eligibility integration) | `059_screening_submission_form_data.sql` — adds `form_data jsonb` to `screening_submissions`. The new pro-bono form lands in this table (decided 2026-09-01), which is what keeps it in the AI worker's path and gives it a `client_id`. See below. |
+
+Next free number at the time of writing: **060**. `057` and `058` were taken on branches not
+visible from here — this claim is 059 on the user's instruction, not on a survey of #253, so
+check the issue before assuming 057/058 are what you think they are.
+
+### 059 — the decision behind it
+
+The lawyer reviews pro-bono eligibility through **two** unrelated paths today:
+
+| | `approval` (pro bono) | `screening_submissions` (indigency) |
+|---|---|---|
+| Requester | **no `client_id` at all** | `client_id` |
+| Documents | `document1`, `document2` | `certificate_key` |
+| AI | none | label, confidence, `processing_state` |
+| Reviewer UI | `/admin/approvals` | `/lawyer/screening` |
+
+**The constraint that decides the schema**: `screening_processor.rs` polls
+`screening_submissions WHERE processing_state = 'queued'` and nothing else. Anything the new
+form writes into `approval` is therefore never AI-screened, silently — the column simply stays
+empty. If the uploaded picture must go through AI, the submission has to land in
+`screening_submissions` or the worker must learn a second source.
+
+`approval` also has no `client_id`, so a merged queue cannot show who submitted a pro-bono
+request until that is added or the row moves.
+
+**Decided 2026-09-01: the new form writes to `screening_submissions`.** 059 adds `form_data
+jsonb` and nothing else — the uploaded file is singular, so `certificate_key` already carries
+it, and "has a form" is exactly `form_data IS NOT NULL` rather than a `kind` column that could
+disagree with the data. JSONB because the form's fields belong to the submission flow and will
+churn while it is built; freezing them into DDL would put every field revision through a
+migration and a cross-branch number claim.
+
+**Still open, deliberately not in 059**: what happens to `approval`. Retiring or backfilling it
+moves real rows and is its own decision, not a rider on a column addition.
+
+**Related, worth checking before building**: `053_notifications.sql` is claimed by teammate-a-dev
+on #253 and is not in any branch tree here. The lawyer notification bell added in `0b01f50`
+polls `/db_api/lawyer_bookings` and `/db_api/approvals` directly rather than reading a
+notifications table. If 053 lands, that hook should probably read it instead — worth
+coordinating rather than discovering the overlap at merge.
 
 Anyone adding a migration should check #253's comments first and post their own claim in the
 established format before creating the file.
+
+`053` is the standing proof of why: it is claimed on the issue and absent from every branch's
+`db/migrations/`, so a dev who trusts `ls` will take it and collide.
 
 ## Super Admin vs Host
 

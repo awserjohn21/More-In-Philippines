@@ -12,6 +12,7 @@ import {
   Divider,
   Stack,
   TextField,
+  Tooltip,
   Typography,
   useMediaQuery,
 } from "@mui/material";
@@ -24,13 +25,22 @@ import {
   GridPaginationModel,
   GridRenderCellParams,
 } from "@mui/x-data-grid";
-import { extractApiError } from "../Utils/apiClient";
+import { extractApiError, extractApiErrorCode } from "../Utils/apiClient";
+import { convertToHex, fetchMetadata } from "../Utils/NostrUtilsGlobal";
 import { resolveDocumentUrl } from "../Utils/documentViewer";
 import { showAlert, showConfirm } from "../Utils/AlertContext";
-import { listScreeningSubmissions, updateScreeningDecision } from "./screeningApi";
-import { getAiDisplay, getAiDisplayCompact } from "./aiClassificationDisplay";
-import { ScreeningStatus, ScreeningSubmission } from "./types";
 import { notifyClient, probonoApprovedDmBody } from "../Utils/notifyMessaging";
+import { HostPageHeader, SoftChip } from "../SuperAdmin/hostChrome";
+import {
+  decideLegacyApproval,
+  listLegacyApprovals,
+  listScreeningSubmissions,
+  updateScreeningDecision,
+} from "./screeningApi";
+import { getAiDisplay, getAiDisplayCompact } from "./aiClassificationDisplay";
+import SubmittedFormDialog from "./SubmittedFormDialog";
+import { buildQueue, QueueRow } from "./queueRows";
+import { ScreeningStatus } from "./types";
 
 type QueueFilter = ScreeningStatus | "all";
 
@@ -76,21 +86,100 @@ function mapAiVariantToChipColor(variant: string): ChipColor {
   return "default";
 }
 
-/** Lawyer queue page for reviewing Certificate of Indigency submissions. */
+/**
+ * Best available name for the applicant, in descending order of usefulness: their Nostr
+ * profile name, then a truncated npub, then the numeric id. Legacy rows have none of these —
+ * `approval` records no client at all.
+ */
+function applicantLabel(row: QueueRow, namesByNpub: Record<string, string>): string {
+  if (row.source === "legacy_approval") return "—";
+  if (row.clientNpub) {
+    const resolved = namesByNpub[row.clientNpub];
+    if (resolved) return resolved;
+    return `${row.clientNpub.slice(0, 12)}…`;
+  }
+  return row.clientId != null ? `Client #${row.clientId}` : "—";
+}
+
+/** Label for the Type column. `hasForm` is what distinguishes the two submission kinds. */
+function typeChip(row: QueueRow) {
+  if (row.source === "legacy_approval") return <SoftChip label="Legacy pro bono" tone="caution" />;
+  if (row.hasForm) return <SoftChip label="Pro-bono application" tone="sage" />;
+  return <SoftChip label="Certificate of indigency" tone="default" />;
+}
+
+/** One button per document — a legacy request carries up to two. */
+function DocumentButtons({
+  row,
+  fullWidth,
+  busy,
+  opening,
+  onOpen,
+}: {
+  row: QueueRow;
+  fullWidth: boolean;
+  busy: boolean;
+  opening: boolean;
+  onOpen: (row: QueueRow, fileKey: string) => void;
+}) {
+  if (row.documentKeys.length === 0) {
+    return (
+      <Typography variant="caption" color="text.secondary">
+        No document attached
+      </Typography>
+    );
+  }
+
+  const many = row.documentKeys.length > 1;
+  return (
+    <>
+      {row.documentKeys.map((fileKey, index) => (
+        <Button
+          key={fileKey}
+          size="small"
+          variant="outlined"
+          fullWidth={fullWidth}
+          onClick={() => onOpen(row, fileKey)}
+          disabled={busy}
+          aria-label={
+            many
+              ? `Open document ${index + 1} for request #${row.id}`
+              : `Open document for request #${row.id}`
+          }
+        >
+          {opening ? "Opening..." : many ? `Doc ${index + 1}` : "Open"}
+        </Button>
+      ))}
+    </>
+  );
+}
+
+/**
+ * The lawyer's eligibility inbox: certificate-of-indigency submissions and legacy pro-bono
+ * requests in one queue. Merged from the former `/lawyer/screening` and `/admin/approvals`
+ * pages, which asked the same question against two tables. Row shapes reconcile in `queueRows.ts`.
+ */
 export default function LawyerScreeningQueuePage() {
   const navigate = useNavigate();
   const theme = useTheme();
   const isMobile = useMediaQuery(theme.breakpoints.down("md"));
   const isPhone = useMediaQuery(theme.breakpoints.down("sm"));
 
-  const [items, setItems] = useState<ScreeningSubmission[]>([]);
+  const [items, setItems] = useState<QueueRow[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
-  const [processingId, setProcessingId] = useState<number | null>(null);
-  const [openingId, setOpeningId] = useState<number | null>(null);
+  // Set only by a 409 NO_PROBONO_CODE_AVAILABLE — a blocked approval the lawyer can unblock
+  // themselves, so it gets a persistent banner rather than a toast that scrolls away.
+  const [codeShortage, setCodeShortage] = useState<string | null>(null);
+  const [processingKey, setProcessingKey] = useState<string | null>(null);
+  const [openingKey, setOpeningKey] = useState<string | null>(null);
+  // The row whose application form is open for reading. Held by key, not by value, so a
+  // refresh behind the dialog shows the reloaded row instead of a stale copy of it.
+  const [formKey, setFormKey] = useState<string | null>(null);
   const [activeFilter, setActiveFilter] = useState<QueueFilter>("pending");
   const [searchQuery, setSearchQuery] = useState<string>("");
-  const [notesById, setNotesById] = useState<Record<number, string>>({});
+  const [notesByKey, setNotesByKey] = useState<Record<string, string>>({});
+  const [namesByNpub, setNamesByNpub] = useState<Record<string, string>>({});
   const [paginationModel, setPaginationModel] = useState<GridPaginationModel>({
     page: 0,
     pageSize: 10,
@@ -98,8 +187,8 @@ export default function LawyerScreeningQueuePage() {
 
   const columnVisibilityModel = useMemo<GridColumnVisibilityModel>(
     () => ({
-      client_id: !isMobile,
-      classification_label: !isMobile,
+      applicant: !isMobile,
+      aiLabel: !isMobile,
     }),
     [isMobile],
   );
@@ -107,22 +196,38 @@ export default function LawyerScreeningQueuePage() {
   const loadQueue = async () => {
     try {
       setLoading(true);
-      // Fetch all submissions without a status filter so counts are always accurate
-      // and filtering is done client-side.
-      const data = await listScreeningSubmissions("lawyer");
-      setItems(data);
-      setNotesById(
-        data.reduce<Record<number, string>>((acc, item) => {
-          acc[item.id] = item.reviewer_notes ?? "";
+      // Settled, not all-or-nothing: one source failing must not empty the whole queue.
+      const [submissionsResult, approvalsResult] = await Promise.allSettled([
+        listScreeningSubmissions("lawyer"),
+        listLegacyApprovals(),
+      ]);
+
+      const submissions = submissionsResult.status === "fulfilled" ? submissionsResult.value : [];
+      const approvals = approvalsResult.status === "fulfilled" ? approvalsResult.value : [];
+      const rows = buildQueue(submissions, approvals);
+
+      setItems(rows);
+      setNotesByKey(
+        rows.reduce<Record<string, string>>((acc, row) => {
+          acc[row.key] = row.reviewerNotes ?? "";
           return acc;
         }, {}),
       );
-      setError(null);
-    } catch (err) {
-      const message = extractApiError(err);
-      setError(message);
-      showAlert(message, "danger");
-      console.error("[LawyerScreeningQueuePage] failed to fetch queue:", err);
+
+      if (submissionsResult.status === "rejected" && approvalsResult.status === "rejected") {
+        const message = extractApiError(submissionsResult.reason);
+        setError(message);
+        showAlert(message, "danger");
+        console.error("[LawyerScreeningQueuePage] both queue sources failed:", submissionsResult.reason);
+      } else if (submissionsResult.status === "rejected") {
+        setError("Certificate submissions could not be loaded. Legacy requests are shown below.");
+        console.error("[LawyerScreeningQueuePage] submissions failed:", submissionsResult.reason);
+      } else if (approvalsResult.status === "rejected") {
+        setError("Legacy pro-bono requests could not be loaded. Submissions are shown below.");
+        console.error("[LawyerScreeningQueuePage] legacy approvals failed:", approvalsResult.reason);
+      } else {
+        setError(null);
+      }
     } finally {
       setLoading(false);
     }
@@ -132,6 +237,40 @@ export default function LawyerScreeningQueuePage() {
     loadQueue();
   }, []);
 
+  // Names live on Nostr, not in our DB (`users` has no name column), so they resolve
+  // client-side after the rows land. Deduped by npub, and each lookup fails independently so
+  // one unreachable relay cannot blank every name.
+  useEffect(() => {
+    const npubs = Array.from(
+      new Set(items.map((row) => row.clientNpub).filter((npub): npub is string => !!npub)),
+    ).filter((npub) => !(npub in namesByNpub));
+    if (npubs.length === 0) return;
+
+    let mounted = true;
+    (async () => {
+      const resolved = await Promise.all(
+        npubs.map(async (npub) => {
+          const meta = (await fetchMetadata(convertToHex(npub) as string).catch(() => null)) as
+            | { display_name?: string; name?: string }
+            | null;
+          return [npub, meta?.display_name || meta?.name || ""] as const;
+        }),
+      );
+      if (!mounted) return;
+      setNamesByNpub((prev) => {
+        const next = { ...prev };
+        for (const [npub, name] of resolved) if (name) next[npub] = name;
+        return next;
+      });
+    })();
+    return () => {
+      mounted = false;
+    };
+    // `namesByNpub` is intentionally not a dependency: it is written by this effect, and
+    // reading it here only serves to skip npubs already resolved.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [items]);
+
   const filteredItems = useMemo(() => {
     const statusFiltered =
       activeFilter === "all" ? items : items.filter((item) => item.status === activeFilter);
@@ -140,13 +279,14 @@ export default function LawyerScreeningQueuePage() {
     if (!query) return statusFiltered;
 
     return statusFiltered.filter((item) => {
-      const aiMessage = getAiDisplay(item.classification_label, item.classification_confidence).message;
+      const aiMessage = getAiDisplay(item.aiLabel, item.aiConfidence).message;
       const haystack = [
         String(item.id),
-        String(item.client_id ?? ""),
+        applicantLabel(item, namesByNpub),
+        item.source === "legacy_approval" ? "legacy pro bono" : "certificate of indigency",
         item.status,
-        item.processing_state ?? "",
-        item.reviewer_notes ?? "",
+        item.processingState ?? "",
+        item.reviewerNotes ?? "",
         aiMessage,
       ]
         .join(" ")
@@ -154,10 +294,10 @@ export default function LawyerScreeningQueuePage() {
 
       return haystack.includes(query);
     });
-  }, [activeFilter, items, searchQuery]);
+  }, [activeFilter, items, searchQuery, namesByNpub]);
 
-  const openDocument = async (submissionId: number, fileKey: string) => {
-    setOpeningId(submissionId);
+  const openDocument = async (row: QueueRow, fileKey: string) => {
+    setOpeningKey(row.key);
     try {
       const url = await resolveDocumentUrl(fileKey);
       if (!url) {
@@ -168,48 +308,94 @@ export default function LawyerScreeningQueuePage() {
     } catch (err) {
       const message = extractApiError(err);
       showAlert(message, "danger");
-      console.error("[LawyerScreeningQueuePage] failed to open certificate image:", err);
+      console.error("[LawyerScreeningQueuePage] failed to open document:", err);
     } finally {
-      setOpeningId(null);
+      setOpeningKey(null);
     }
   };
 
-  const decide = async (submissionId: number, status: "approved" | "rejected", reviewerNotes: string) => {
+  const decide = async (row: QueueRow, status: "approved" | "rejected", reviewerNotes: string) => {
     const actionLabel = status === "approved" ? "Approve" : "Reject";
     const confirmed = await showConfirm(
-      `${actionLabel} Submission?`,
-      `This will mark the submission as ${status}.`,
+      `${actionLabel} Request?`,
+      `This will mark the request as ${status}.`,
       actionLabel,
-      "Cancel"
+      "Cancel",
     );
 
     if (!confirmed) return;
 
     try {
-      setProcessingId(submissionId);
-      const updated = await updateScreeningDecision(submissionId, {
-        status,
-        reviewer_notes: reviewerNotes.trim() || undefined,
-      });
+      setProcessingKey(row.key);
 
-      setItems((prev) => prev.map((item) => (item.id === submissionId ? updated : item)));
-      setNotesById((prev) => ({
-        ...prev,
-        [submissionId]: updated.reviewer_notes ?? reviewerNotes,
-      }));
-      showAlert(`Submission ${status} successfully.`, "success");
+      if (row.source === "legacy_approval") {
+        // Legacy endpoints return only a message, so patch the row locally.
+        await decideLegacyApproval(row.id, status);
+        setItems((prev) => prev.map((item) => (item.key === row.key ? { ...item, status } : item)));
+      } else {
+        const updated = await updateScreeningDecision(row.id, {
+          status,
+          reviewer_notes: reviewerNotes.trim() || undefined,
+        });
+        setItems((prev) =>
+          prev.map((item) =>
+            item.key === row.key
+              ? { ...item, status: updated.status, reviewerNotes: updated.reviewer_notes ?? null }
+              : item,
+          ),
+        );
+        setNotesByKey((prev) => ({
+          ...prev,
+          [row.key]: updated.reviewer_notes ?? reviewerNotes,
+        }));
 
-      if (status === "approved" && updated.pro_bono_code && updated.client_npub) {
-        void notifyClient(updated.client_npub, probonoApprovedDmBody(updated.pro_bono_code));
+        // An approval claims a pro-bono code, and the code is useless to the applicant unless
+        // they are told it. The decision response is the only place it appears, so the DM is
+        // sent from here — best-effort and unawaited, because a relay that will not take the
+        // message must not make a recorded decision look like it failed.
+        // `.catch` rather than a bare `void`: an unreachable relay or a 500 from /api/chat/send
+        // would otherwise reject unhandled, and the app's `unhandledrejection` listener buffers
+        // those into the escalation widget's diagnostic context — a failed DM would start
+        // showing up as an app error in unrelated bug reports.
+        if (status === "approved" && updated.pro_bono_code && updated.client_npub) {
+          void notifyClient(
+            updated.client_npub,
+            probonoApprovedDmBody(updated.pro_bono_code),
+          ).catch((err) => {
+            console.error("[LawyerScreeningQueuePage] failed to send the pro-bono code:", err);
+          });
+        }
       }
+
+      setCodeShortage(null);
+      showAlert(`Request ${status} successfully.`, "success");
     } catch (err) {
       const message = extractApiError(err);
+
+      // Approving claims one of the lawyer's monthly pro-bono codes; with none left the
+      // backend refuses the whole transaction with 409 NO_PROBONO_CODE_AVAILABLE. That is a
+      // supply problem the lawyer fixes themselves, not a rejected review — so point at the
+      // generator instead of dead-ending. The row stays pending and `notesByKey` is
+      // deliberately left untouched, so notes typed before the failed approve survive it.
+      if (extractApiErrorCode(err) === "NO_PROBONO_CODE_AVAILABLE") {
+        setCodeShortage(message);
+        showAlert(message, "warning");
+        return;
+      }
+
       showAlert(message, "danger");
       console.error("[LawyerScreeningQueuePage] failed to update decision:", err);
     } finally {
-      setProcessingId(null);
+      setProcessingKey(null);
     }
   };
+
+  // Resolved from `items` rather than `filteredItems`: switching the status filter while the
+  // dialog is open must not yank the form out from under the reviewer reading it.
+  const formRow = useMemo(
+    () => items.find((item) => item.key === formKey) ?? null,
+    [items, formKey],
+  );
 
   const counts = useMemo(() => {
     return {
@@ -220,35 +406,52 @@ export default function LawyerScreeningQueuePage() {
     };
   }, [items]);
 
-  const columns = useMemo<GridColDef<ScreeningSubmission>[]>(
+  const columns = useMemo<GridColDef<QueueRow>[]>(
     () => [
       {
         field: "id",
-        headerName: "Submission",
+        headerName: "Request",
         minWidth: 110,
         flex: 0.45,
-        valueFormatter: (value) => `#${value}`,
+        // Formatted, not derived, so the column still sorts numerically.
+        valueFormatter: (value: number) => `#${value}`,
       },
       {
-        field: "client_id",
-        headerName: "Client ID",
-        minWidth: 110,
-        flex: 0.4,
-        valueGetter: (_, row) => row.client_id ?? "-",
+        field: "source",
+        headerName: "Type",
+        minWidth: 170,
+        flex: 0.6,
+        sortable: false,
+        renderCell: (params: GridRenderCellParams<QueueRow>) => typeChip(params.row),
       },
       {
-        field: "created_at",
+        field: "applicant",
+        headerName: "Applicant",
+        minWidth: 130,
+        flex: 0.5,
+        valueGetter: (_, row) => applicantLabel(row, namesByNpub),
+        renderCell: (params: GridRenderCellParams<QueueRow>) =>
+          params.row.source === "legacy_approval" ? (
+            <Tooltip title="Legacy request — the applicant was not recorded on this table.">
+              <span>—</span>
+            </Tooltip>
+          ) : (
+            <span>{applicantLabel(params.row, namesByNpub)}</span>
+          ),
+      },
+      {
+        field: "createdAt",
         headerName: "Created",
         minWidth: 170,
         flex: 0.75,
-        valueFormatter: (value: string) => new Date(value).toLocaleString(),
+        valueFormatter: (value: string | null) => (value ? new Date(value).toLocaleString() : "—"),
       },
       {
         field: "status",
         headerName: "Status",
         minWidth: 130,
         flex: 0.45,
-        renderCell: (params: GridRenderCellParams<ScreeningSubmission, ScreeningStatus>) => (
+        renderCell: (params: GridRenderCellParams<QueueRow, ScreeningStatus>) => (
           <Chip
             size="small"
             color={getStatusColor(params.value ?? "pending")}
@@ -258,11 +461,19 @@ export default function LawyerScreeningQueuePage() {
         ),
       },
       {
-        field: "processing_state",
+        field: "processingState",
         headerName: "AI State",
         minWidth: 150,
         flex: 0.55,
-        renderCell: (params: GridRenderCellParams<ScreeningSubmission, string | null>) => {
+        renderCell: (params: GridRenderCellParams<QueueRow, string | null>) => {
+          // Legacy rows never entered the AI worker's queue.
+          if (params.row.source === "legacy_approval") {
+            return (
+              <Typography variant="caption" color="text.secondary">
+                Not screened
+              </Typography>
+            );
+          }
           const meta = getProcessingStateMeta(params.value);
           return (
             <Chip
@@ -275,13 +486,22 @@ export default function LawyerScreeningQueuePage() {
         },
       },
       {
-        field: "classification_label",
+        field: "aiLabel",
         headerName: "AI Classification",
         minWidth: 260,
         flex: 1.2,
         sortable: false,
-        renderCell: (params: GridRenderCellParams<ScreeningSubmission, string | null>) => {
-          const ai = getAiDisplayCompact(params.value, params.row.classification_confidence);
+        description:
+          "Identifies the uploaded image only. It does not assess eligibility, and a certificate is not one of the statutory grounds.",
+        renderCell: (params: GridRenderCellParams<QueueRow>) => {
+          if (params.row.source === "legacy_approval") {
+            return (
+              <Typography variant="caption" color="text.secondary">
+                —
+              </Typography>
+            );
+          }
+          const ai = getAiDisplayCompact(params.row.aiLabel, params.row.aiConfidence);
           return (
             <Chip
               size="small"
@@ -293,19 +513,28 @@ export default function LawyerScreeningQueuePage() {
         },
       },
       {
-        field: "reviewer_notes",
+        field: "reviewerNotes",
         headerName: "Reviewer Notes",
         minWidth: 220,
         flex: 1.05,
         sortable: false,
-        renderCell: (params: GridRenderCellParams<ScreeningSubmission, string | null>) => {
-          const noteValue = notesById[params.row.id] ?? params.row.reviewer_notes ?? "";
+        renderCell: (params: GridRenderCellParams<QueueRow>) => {
+          // Legacy endpoints accept no notes; an editable box would silently discard them.
+          if (params.row.source === "legacy_approval") {
+            return (
+              <Typography variant="body2" color="text.secondary">
+                Not supported for legacy requests.
+              </Typography>
+            );
+          }
+
+          const noteValue = notesByKey[params.row.key] ?? params.row.reviewerNotes ?? "";
           const noteCount = noteValue.length;
 
           if (params.row.status !== "pending") {
             return (
               <Typography variant="body2" color="text.secondary">
-                {params.row.reviewer_notes?.trim() || "No reviewer notes provided."}
+                {params.row.reviewerNotes?.trim() || "No reviewer notes provided."}
               </Typography>
             );
           }
@@ -316,7 +545,7 @@ export default function LawyerScreeningQueuePage() {
                 value={noteValue}
                 onChange={(event) => {
                   const next = event.target.value;
-                  setNotesById((prev) => ({ ...prev, [params.row.id]: next }));
+                  setNotesByKey((prev) => ({ ...prev, [params.row.key]: next }));
                 }}
                 onKeyDown={(event) => event.stopPropagation()}
                 size="small"
@@ -325,8 +554,15 @@ export default function LawyerScreeningQueuePage() {
                 minRows={1}
                 maxRows={3}
                 placeholder="Optional decision notes"
-                aria-label={`Reviewer notes for submission #${params.row.id}`}
-                slotProps={{ htmlInput: { maxLength: 500 } }}
+                // Through `htmlInput`, not as a bare prop: TextField spreads unrecognised
+                // props onto its FormControl root, so a top-level aria-label names a wrapper
+                // <div> and leaves the textarea itself unnamed to a screen reader.
+                slotProps={{
+                  htmlInput: {
+                    maxLength: 500,
+                    "aria-label": `Reviewer notes for request #${params.row.id}`,
+                  },
+                }}
               />
               {noteCount > 0 && (
                 <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 0.5 }}>
@@ -344,32 +580,41 @@ export default function LawyerScreeningQueuePage() {
         flex: isMobile ? 0.8 : 1,
         sortable: false,
         filterable: false,
-        renderCell: (params: GridRenderCellParams<ScreeningSubmission>) => {
-          const rowId = params.row.id;
-          const isProcessing = processingId === rowId;
-          const isOpening = openingId === rowId;
-          const notes = notesById[rowId] ?? params.row.reviewer_notes ?? "";
+        renderCell: (params: GridRenderCellParams<QueueRow>) => {
+          const row = params.row;
+          const isProcessing = processingKey === row.key;
+          const isOpening = openingKey === row.key;
+          const notes = notesByKey[row.key] ?? row.reviewerNotes ?? "";
 
           return (
             <Stack direction={isMobile ? "column" : "row"} spacing={0.75} sx={{ width: "100%" }}>
-              <Button
-                size="small"
-                variant="outlined"
-                onClick={() => openDocument(rowId, params.row.certificate_key)}
-                disabled={isOpening || isProcessing}
-                aria-label={`Open certificate for submission #${rowId}`}
-              >
-                {isOpening ? "Opening..." : "Open"}
-              </Button>
-              {params.row.status === "pending" ? (
+              <DocumentButtons
+                row={row}
+                fullWidth={false}
+                busy={isProcessing || isOpening}
+                opening={isOpening}
+                onOpen={openDocument}
+              />
+              {row.hasForm && (
+                <Button
+                  size="small"
+                  variant="outlined"
+                  onClick={() => setFormKey(row.key)}
+                  disabled={isProcessing}
+                  aria-label={`View application form for request #${row.id}`}
+                >
+                  Form
+                </Button>
+              )}
+              {row.status === "pending" ? (
                 <>
                   <Button
                     size="small"
                     color="success"
                     variant="contained"
-                    onClick={() => decide(rowId, "approved", notes)}
+                    onClick={() => decide(row, "approved", notes)}
                     disabled={isProcessing || isOpening}
-                    aria-label={`Approve submission #${rowId}`}
+                    aria-label={`Approve request #${row.id}`}
                   >
                     {isProcessing ? "Saving..." : "Approve"}
                   </Button>
@@ -377,9 +622,9 @@ export default function LawyerScreeningQueuePage() {
                     size="small"
                     color="error"
                     variant="contained"
-                    onClick={() => decide(rowId, "rejected", notes)}
+                    onClick={() => decide(row, "rejected", notes)}
                     disabled={isProcessing || isOpening}
-                    aria-label={`Reject submission #${rowId}`}
+                    aria-label={`Reject request #${row.id}`}
                   >
                     {isProcessing ? "Saving..." : "Reject"}
                   </Button>
@@ -390,7 +635,7 @@ export default function LawyerScreeningQueuePage() {
         },
       },
     ],
-    [isMobile, notesById, openingId, processingId],
+    [isMobile, notesByKey, openingKey, processingKey, namesByNpub],
   );
 
   return (
@@ -405,28 +650,15 @@ export default function LawyerScreeningQueuePage() {
         Back to Dashboard
       </Button>
 
-      <Box
-        sx={{
-          display: "flex",
-          justifyContent: "space-between",
-          alignItems: { xs: "flex-start", md: "center" },
-          flexDirection: { xs: "column", md: "row" },
-          gap: 2,
-          mb: 3,
-        }}
-      >
-        <Box>
-          <Typography variant="h5" sx={{ mb: 0.5 }}>
-            Certificate of Indigency Screening Queue
-          </Typography>
-          <Typography variant="body2" color="text.secondary">
-            AI pre-screening
-          </Typography>
-        </Box>
-        <Button variant="outlined" onClick={loadQueue} disabled={loading}>
-          Refresh
-        </Button>
-      </Box>
+      <HostPageHeader
+        title="Eligibility Review"
+        eyebrow="PRO BONO & INDIGENCY"
+        right={
+          <Button variant="outlined" onClick={loadQueue} disabled={loading}>
+            Refresh
+          </Button>
+        }
+      />
 
       <Box
         sx={{
@@ -438,7 +670,7 @@ export default function LawyerScreeningQueuePage() {
           background: `linear-gradient(180deg, ${alpha(theme.palette.primary.light, 0.08)} 0%, ${alpha(theme.palette.background.paper, 0.9)} 100%)`,
         }}
       >
-        {/* Search + filter buttons on one row on desktop (Serial Position Effect — less vertical chrome before the data) */}
+        {/* Search + filters on one desktop row, so the table starts near the top */}
         <Stack
           direction={{ xs: "column", md: "row" }}
           spacing={1.5}
@@ -448,7 +680,7 @@ export default function LawyerScreeningQueuePage() {
           <TextField
             size="small"
             label="Search"
-            placeholder="Search by submission, client, status, AI result"
+            placeholder="Search by request, applicant, type, status, AI result"
             value={searchQuery}
             onChange={(event) => setSearchQuery(event.target.value)}
             sx={{ flex: { md: 1 }, minWidth: { xs: "100%", md: 300 }, maxWidth: { md: 480 } }}
@@ -500,9 +732,39 @@ export default function LawyerScreeningQueuePage() {
             );
           })}
         </Stack>  {/* end combined search + filter row */}
+
+        {/* Stated once, where both the grid and the phone cards are below it: the classifier
+            answers a document-identification question, and a reviewer reading its chip as a
+            recommendation would be reading in something that is not there. */}
+        <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 1.5 }}>
+          The AI check only identifies whether the uploaded image is a Certificate of Indigency.
+          It does not assess eligibility — decide on the application itself.
+        </Typography>
       </Box>
 
-      {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
+      {error && <Alert severity="warning" sx={{ mb: 2 }}>{error}</Alert>}
+
+      {codeShortage && (
+        <Alert
+          severity="warning"
+          sx={{ mb: 2 }}
+          action={
+            <Button
+              color="inherit"
+              size="small"
+              onClick={() => navigate("/admin/gain")}
+              sx={{ whiteSpace: "nowrap" }}
+            >
+              Generate codes
+            </Button>
+          }
+        >
+          {/* The server's own sentence already says to generate a code (see
+              `update_screening_decision`), so this adds only what it cannot know: that nothing
+              was recorded and the row is still waiting. */}
+          {codeShortage} The request is still pending.
+        </Alert>
+      )}
 
       {isPhone ? (
         <Stack spacing={1.25}>
@@ -512,24 +774,27 @@ export default function LawyerScreeningQueuePage() {
             </Box>
           ) : (
             filteredItems.map((item) => {
-              const ai = getAiDisplay(item.classification_label, item.classification_confidence);
-              const processingMeta = getProcessingStateMeta(item.processing_state);
-              const isProcessing = processingId === item.id;
-              const isOpening = openingId === item.id;
-              const noteValue = notesById[item.id] ?? item.reviewer_notes ?? "";
+              const isLegacy = item.source === "legacy_approval";
+              const ai = getAiDisplay(item.aiLabel, item.aiConfidence);
+              const processingMeta = getProcessingStateMeta(item.processingState);
+              const isProcessing = processingKey === item.key;
+              const isOpening = openingKey === item.key;
+              const noteValue = notesByKey[item.key] ?? item.reviewerNotes ?? "";
               const noteCount = noteValue.length;
 
               return (
-                <Card key={item.id} variant="outlined" sx={{ borderRadius: 2 }}>
+                <Card key={item.key} variant="outlined" sx={{ borderRadius: 2 }}>
                   <CardContent sx={{ p: 1.5, "&:last-child": { pb: 1.5 } }}>
                     <Stack spacing={1.2}>
                       <Box sx={{ display: "flex", justifyContent: "space-between", gap: 1, alignItems: "flex-start" }}>
                         <Box>
                           <Typography variant="subtitle2" sx={{ fontWeight: 700 }}>
-                            Submission #{item.id}
+                            Request #{item.id}
                           </Typography>
                           <Typography variant="caption" color="text.secondary">
-                            Created {new Date(item.created_at).toLocaleString()}
+                            {item.createdAt
+                              ? `Created ${new Date(item.createdAt).toLocaleString()}`
+                              : "Created date not recorded"}
                           </Typography>
                         </Box>
                         <Chip
@@ -540,30 +805,44 @@ export default function LawyerScreeningQueuePage() {
                         />
                       </Box>
 
-                      <Stack direction="row" spacing={0.75} useFlexGap sx={{ flexWrap: "wrap" }}>
-                        <Chip
-                          size="small"
-                          color={processingMeta.color}
-                          label={processingMeta.label}
-                          icon={processingMeta.showSpinner ? <CircularProgress size={14} /> : undefined}
-                        />
-                        <Chip
-                          size="small"
-                          color={mapAiVariantToChipColor(ai.variant)}
-                          label={ai.message}
-                          variant={ai.variant === "secondary" ? "outlined" : "filled"}
-                        />
+                      <Stack direction="row" spacing={0.75} useFlexGap sx={{ flexWrap: "wrap", alignItems: "center" }}>
+                        {typeChip(item)}
+                        <Typography variant="caption" color="text.secondary">
+                          {applicantLabel(item, namesByNpub)}
+                        </Typography>
                       </Stack>
+
+                      {!isLegacy && (
+                        <Stack direction="row" spacing={0.75} useFlexGap sx={{ flexWrap: "wrap" }}>
+                          <Chip
+                            size="small"
+                            color={processingMeta.color}
+                            label={processingMeta.label}
+                            icon={processingMeta.showSpinner ? <CircularProgress size={14} /> : undefined}
+                          />
+                          <Chip
+                            size="small"
+                            color={mapAiVariantToChipColor(ai.variant)}
+                            label={ai.message}
+                            variant={ai.variant === "secondary" ? "outlined" : "filled"}
+                          />
+                        </Stack>
+                      )}
 
                       <Divider />
 
-                      {item.status === "pending" ? (
+                      {isLegacy ? (
+                        <Typography variant="body2" color="text.secondary">
+                          Legacy request — the applicant was not recorded, and reviewer notes are
+                          not supported.
+                        </Typography>
+                      ) : item.status === "pending" ? (
                         <Box>
                           <TextField
                             value={noteValue}
                             onChange={(event) => {
                               const next = event.target.value;
-                              setNotesById((prev) => ({ ...prev, [item.id]: next }));
+                              setNotesByKey((prev) => ({ ...prev, [item.key]: next }));
                             }}
                             size="small"
                             fullWidth
@@ -571,8 +850,14 @@ export default function LawyerScreeningQueuePage() {
                             minRows={1}
                             maxRows={3}
                             placeholder="Optional decision notes"
-                            aria-label={`Reviewer notes for submission #${item.id}`}
-                            slotProps={{ htmlInput: { maxLength: 500 } }}
+                            // See the grid's notes column: a bare aria-label lands on the
+                            // wrapper, not the textarea.
+                            slotProps={{
+                              htmlInput: {
+                                maxLength: 500,
+                                "aria-label": `Reviewer notes for request #${item.id}`,
+                              },
+                            }}
                           />
                           <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 0.5 }}>
                             {noteCount}/500
@@ -580,30 +865,39 @@ export default function LawyerScreeningQueuePage() {
                         </Box>
                       ) : (
                         <Typography variant="body2" color="text.secondary">
-                          {item.reviewer_notes?.trim() || "No reviewer notes provided."}
+                          {item.reviewerNotes?.trim() || "No reviewer notes provided."}
                         </Typography>
                       )}
 
                       <Stack spacing={0.75}>
-                        <Button
-                          size="small"
-                          variant="outlined"
-                          onClick={() => openDocument(item.id, item.certificate_key)}
-                          disabled={isOpening || isProcessing}
-                          aria-label={`Open certificate for submission #${item.id}`}
+                        <DocumentButtons
+                          row={item}
                           fullWidth
-                        >
-                          {isOpening ? "Opening..." : "Open"}
-                        </Button>
+                          busy={isProcessing || isOpening}
+                          opening={isOpening}
+                          onOpen={openDocument}
+                        />
+                        {item.hasForm && (
+                          <Button
+                            size="small"
+                            variant="outlined"
+                            onClick={() => setFormKey(item.key)}
+                            disabled={isProcessing}
+                            aria-label={`View application form for request #${item.id}`}
+                            fullWidth
+                          >
+                            View application form
+                          </Button>
+                        )}
                         {item.status === "pending" ? (
                           <>
                             <Button
                               size="small"
                               color="success"
                               variant="contained"
-                              onClick={() => decide(item.id, "approved", noteValue)}
+                              onClick={() => decide(item, "approved", noteValue)}
                               disabled={isProcessing || isOpening}
-                              aria-label={`Approve submission #${item.id}`}
+                              aria-label={`Approve request #${item.id}`}
                               fullWidth
                             >
                               {isProcessing ? "Saving..." : "Approve"}
@@ -612,9 +906,9 @@ export default function LawyerScreeningQueuePage() {
                               size="small"
                               color="error"
                               variant="contained"
-                              onClick={() => decide(item.id, "rejected", noteValue)}
+                              onClick={() => decide(item, "rejected", noteValue)}
                               disabled={isProcessing || isOpening}
-                              aria-label={`Reject submission #${item.id}`}
+                              aria-label={`Reject request #${item.id}`}
                               fullWidth
                             >
                               {isProcessing ? "Saving..." : "Reject"}
@@ -633,6 +927,7 @@ export default function LawyerScreeningQueuePage() {
         <DataGrid
           autoHeight
           rows={filteredItems}
+          getRowId={(row) => row.key}
           columns={columns}
           loading={loading}
           disableRowSelectionOnClick
@@ -664,7 +959,7 @@ export default function LawyerScreeningQueuePage() {
           }}
           initialState={{
             sorting: {
-              sortModel: [{ field: "created_at", sort: "desc" }],
+              sortModel: [{ field: "createdAt", sort: "desc" }],
             },
           }}
           sx={{
@@ -683,9 +978,17 @@ export default function LawyerScreeningQueuePage() {
 
       {!loading && filteredItems.length === 0 && (
         <Alert severity="info" sx={{ mt: 2 }}>
-          No submissions found for this filter.
+          No requests found for this filter.
         </Alert>
       )}
+
+      <SubmittedFormDialog
+        row={formRow}
+        applicant={formRow ? applicantLabel(formRow, namesByNpub) : "—"}
+        open={formRow !== null}
+        onClose={() => setFormKey(null)}
+        onOpenDocument={openDocument}
+      />
     </Container>
   );
 }

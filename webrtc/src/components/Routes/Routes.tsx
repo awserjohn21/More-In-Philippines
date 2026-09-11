@@ -1,5 +1,5 @@
 import { lazy, Suspense } from 'react';
-import { BrowserRouter as Router, Routes, Route, Outlet, useLocation } from 'react-router-dom';
+import { BrowserRouter as Router, Routes, Route, Outlet, useLocation, Navigate } from 'react-router-dom';
 import GuestOnlyRoute from './GuestOnlyRoute';
 import RedirectToLogin from './RedirectToLogin';
 import UnifiedLogin from '../Auth/UnifiedLogin';
@@ -23,7 +23,6 @@ import PaymentReturn from '../Client/Calendar/PaymentReturn';
 import LawyersPage from '../Client/Lawyers/lawyers';
 import LawyerCalendar from '../Admin/Calendar/LawyerCalendar';
 import BookingDetailPage from '../Admin/Calendar/BookingDetailPage';
-import ApprovalRequests from '../Admin/Approvals/ApprovalRequestsPage';
 import Profile from '../ProfileSettings/Profile';
 import AccountBadgePage from '../Badge/AccountBadgePage';
 import CertificateScreeningPage from '../Screening/CertificateScreeningPage';
@@ -34,9 +33,6 @@ import CounselPage from '../Admin/Counsel/CounselPage';
 import GainPage from '../Admin/Gain/GainPage';
 import SuperAdminMain from '../SuperAdmin/SuperAdminMain';
 import SuperAdminIndexRedirect from '../SuperAdmin/SuperAdminIndexRedirect';
-import LawyerReviewDetail from '../SuperAdmin/LawyerOnboarding/LawyerReviewDetail';
-import ScreeningReviewDetail from '../SuperAdmin/IndigencyScreening/ScreeningReviewDetail';
-import TabGuard from './TabGuard';
 import { HOST_ROUTES, TAB_ELIGIBILITY } from '../SuperAdmin/tabCatalog';
 import AcceptInvitePage from '../Auth/AcceptInvitePage';
 import AppTopBar, { type ClientTab } from '../Client/AppTopBar';
@@ -192,37 +188,6 @@ function Main() {
             </ProtectedRoute>
           }
         />
-        {HOST_ROUTES.map(({ path, tabKey, fallbackPath }) => (
-          <Route
-            key={path}
-            path={path}
-            element={
-              <ProtectedRoute fallbackPath={fallbackPath} allowedRoles={[...TAB_ELIGIBILITY[tabKey]]}>
-                <SuperAdminMain />
-              </ProtectedRoute>
-            }
-          />
-        ))}
-        <Route
-          path='/superadmin/lawyers/:npub'
-          element={
-            <ProtectedRoute fallbackPath='/superadmin/login' allowedRoles={[...TAB_ELIGIBILITY.lawyers]}>
-              <TabGuard tabKey='lawyers'>
-                <LawyerReviewDetail />
-              </TabGuard>
-            </ProtectedRoute>
-          }
-        />
-        <Route
-          path='/superadmin/screenings/:id'
-          element={
-            <ProtectedRoute fallbackPath='/superadmin/login' allowedRoles={[...TAB_ELIGIBILITY.certifications]}>
-              <TabGuard tabKey='certifications'>
-                <ScreeningReviewDetail />
-              </TabGuard>
-            </ProtectedRoute>
-          }
-        />
         {/* Tech Admin role was removed (issue #272 / AD-100); every converted account is now a
             paralegal on the same Host Dashboard shell. Kept as a redirect for one release so a
             bookmarked `/techadmin/login` doesn't 404. */}
@@ -316,7 +281,10 @@ function Main() {
             <Route
               path='/admin/counsel'
               element={
-                <ProtectedRoute fallbackPath='/admin' allowedRoles={["lawyer"]}>
+                // `requireApproved` matches the referral endpoints, which are guarded by
+                // require_approved_lawyer_role. Without it an unapproved lawyer reaches this
+                // page and collects 403s from every action on it.
+                <ProtectedRoute fallbackPath='/admin' allowedRoles={["lawyer"]} requireApproved>
                   <CounselPage />
                 </ProtectedRoute>
               }
@@ -380,14 +348,9 @@ function Main() {
               </ProtectedRoute>
             }
           />
-          <Route
-            path="/admin/approvals"
-            element={
-              <ProtectedRoute fallbackPath='/admin' allowedRoles={["lawyer"]} requireApproved>
-                <ApprovalRequests />
-              </ProtectedRoute>
-            }
-          />
+          {/* Folded into the eligibility queue. Redirected rather than deleted: the path is
+              bookmarked and is the href baked into existing notification items. */}
+          <Route path="/admin/approvals" element={<Navigate to="/lawyer/screening" replace />} />
           <Route
             path='/book/:lawyerId'
             element={
@@ -413,53 +376,31 @@ function Main() {
             }
           />
 
-          {/* Host Dashboard shell — shared by Super Admin, Tech Admin, and Paralegal.
-              Tab visibility per role is Host-configurable at runtime (tab_permissions);
-              route access here is the outer gate, backend guards are the real boundary. */}
+          {/* Host Dashboard shell. Generated from HOST_ROUTES so a new tab cannot ship a
+              sidebar entry with no route behind it, and deliberately INSIDE this layout
+              route: these lived above it, where the only ThemeProvider is main.tsx's static
+              lightTheme, so the dashboard's dark-mode switch flipped the store and changed
+              nothing on screen. The hand-written duplicates that used to sit here were
+              shadowed by the generated ones and never matched. */}
+          {HOST_ROUTES.map(({ path, tabKey, fallbackPath }) => (
+            <Route
+              key={path}
+              path={path}
+              element={
+                <ProtectedRoute fallbackPath={fallbackPath} allowedRoles={[...TAB_ELIGIBILITY[tabKey]]}>
+                    <SuperAdminMain />
+                </ProtectedRoute>
+              }
+            />
+          ))}
           <Route
-            path='/superadmin/lawyers'
+            path='/superadmin/lawyers/:npub'
             element={
-              <ProtectedRoute fallbackPath='/superadmin/login' allowedRoles={["super_admin", "paralegal"]}>
-                <SuperAdminMain />
-              </ProtectedRoute>
-            }
-          />
-          <Route
-            path='/superadmin/screenings'
-            element={
-              <ProtectedRoute fallbackPath='/superadmin/login' allowedRoles={["super_admin", "paralegal"]}>
-                <SuperAdminMain />
-              </ProtectedRoute>
-            }
-          />
-          <Route
-            path='/superadmin/schedule'
-            element={
-              <ProtectedRoute fallbackPath='/superadmin/login' allowedRoles={["super_admin", "paralegal"]}>
-                <SuperAdminMain />
-              </ProtectedRoute>
-            }
-          />
-          <Route
-            path='/superadmin/accounts'
-            element={
-              <ProtectedRoute fallbackPath='/superadmin/login' allowedRoles={["super_admin"]}>
-                <SuperAdminMain />
-              </ProtectedRoute>
-            }
-          />
-          <Route
-            path='/superadmin/logs'
-            element={
-              <ProtectedRoute fallbackPath='/superadmin/login' allowedRoles={["super_admin", "paralegal"]}>
-                <SuperAdminMain />
-              </ProtectedRoute>
-            }
-          />
-          <Route
-            path='/superadmin/permissions'
-            element={
-              <ProtectedRoute fallbackPath='/superadmin/login' allowedRoles={["super_admin"]}>
+              /* Through the shell, like the list it came from. Rendering the detail bare
+                 dropped the sidebar the moment a Host clicked Review, and SuperAdminMain
+                 already resolves this sub-path to the `lawyers` tab and gates it, rendering
+                 its own in-shell denial panel. */
+              <ProtectedRoute fallbackPath='/superadmin/login' allowedRoles={[...TAB_ELIGIBILITY.lawyers]}>
                 <SuperAdminMain />
               </ProtectedRoute>
             }

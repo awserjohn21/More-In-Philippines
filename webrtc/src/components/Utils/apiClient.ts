@@ -1,4 +1,4 @@
-import axios, { AxiosResponse } from 'axios';
+import axios, { AxiosResponse, InternalAxiosRequestConfig } from 'axios';
 import { API_URL } from '../../config/api';
 import { useTokenState } from '../States/AuthStates';
 import { getActiveAuthContext } from './AuthContext';
@@ -81,11 +81,14 @@ const api = axios.create({
 });
 
 /** Request interceptor: attaches Bearer token from Zustand store when present. */
-api.interceptors.request.use((config: any) => {
-  const headerContext = config?.headers?.['X-Auth-Context'];
+api.interceptors.request.use((config: InternalAxiosRequestConfig) => {
+  const headerContext = config.headers['X-Auth-Context'];
   const activeContext = headerContext || useTokenState.getState().authContext || getActiveAuthContext();
 
-  if (!config.headers) config.headers = {};
+  // The `if (!config.headers) config.headers = {}` guard that used to sit here is gone. Axios
+  // v1 normalises `headers` into an `AxiosHeaders` instance before request interceptors run, so
+  // it was already unreachable — and a bare `{}` is not assignable to `AxiosRequestHeaders`
+  // anyway, which is what made the parameter need `any` in the first place.
   if (activeContext) {
     config.headers['X-Auth-Context'] = activeContext;
   }
@@ -138,6 +141,29 @@ async function attemptRefresh(context?: string): Promise<string | null> {
     return null;
   }
   return null;
+}
+
+/**
+ * Proactively refresh the access token, for callers that are not axios requests.
+ *
+ * The interceptor below only refreshes *reactively*, off a 401. That is fine for REST, but
+ * a WebSocket carries its token in the connect URL and gets no 401 to react to — a session
+ * idle past the 5-minute token lifetime would reconnect with a long-dead token and be
+ * rejected forever. See `createAuthedProvider` in `yjsProvider.ts`.
+ *
+ * Shares `isRefreshing` with the interceptor so a reconnect loop cannot stampede
+ * `/api/login/refresh`; concurrent callers get the currently-stored token instead.
+ */
+export async function refreshAccessToken(): Promise<string | null> {
+  const state = useTokenState.getState();
+  if (isRefreshing) return state.accessToken ?? null;
+
+  isRefreshing = true;
+  try {
+    return await attemptRefresh(state.authContext || getActiveAuthContext() || undefined);
+  } finally {
+    isRefreshing = false;
+  }
 }
 
 /** Response interceptor: on 401 attempts token refresh, queues concurrent requests, retries with new token or rejects. */
