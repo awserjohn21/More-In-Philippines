@@ -37,7 +37,7 @@ import { showAlert } from "./Utils/AlertContext";
 import { fetchMetadata, convertToHex } from "./Utils/NostrUtilsGlobal";
 import api from "./Utils/apiClient";
 import { getNamespacedAccountInfo } from "./Utils/AuthContext";
-import { readStoredUserName, writeStoredUserName, clearStoredUserName } from "./Utils/SessionUserName";
+import { readStoredUserName, writeStoredUserName, clearStoredUserName, placeholderNameFor } from "./Utils/SessionUserName";
 // Owns the room shell's layout stylesheet. Chat.tsx used to import this, but it no
 // longer uses any of these classes after its MUI restyle — the live consumers are
 // this file (.session-shell), RoomPanel (.chat-sidebar) and VideoConference
@@ -46,6 +46,7 @@ import "./css/Chat.css";
 
 /** How long to wait for the profile name before falling back to asking for one. */
 const PROFILE_NAME_TIMEOUT_MS = 6000;
+
 
 /**
  * Main session page: collaborative Quill editor, video conference, and chat. The display name
@@ -327,23 +328,35 @@ function SessionPage() {
 
     let cancelled = false;
     const askInstead = () => { if (!cancelled) setShowModal(true); };
+    const adopt = (name: string) => {
+      if (cancelled || !room) return;
+      setUsername(name);
+      writeStoredUserName(room, name);
+    };
 
     const hexPubkey = getNamespacedAccountInfo("client")?.pubkey as string | undefined;
     if (!hexPubkey) { askInstead(); return; }
 
     // Relays can stall without ever rejecting, and an unresolved promise would leave the user
     // staring at a room they never joined. Falling back to the dialog is the failure mode.
-    const timeout = new Promise<null>((resolve) => window.setTimeout(() => resolve(null), PROFILE_NAME_TIMEOUT_MS));
-    Promise.race([fetchMetadata(hexPubkey), timeout])
-      .then((meta) => {
-        const name = meta?.display_name || meta?.name;
+    const timeout = new Promise<"timeout">((resolve) =>
+      window.setTimeout(() => resolve("timeout"), PROFILE_NAME_TIMEOUT_MS),
+    );
+    Promise.race([fetchMetadata(hexPubkey).then((meta) => ({ meta })), timeout])
+      .then((result) => {
         if (cancelled) return;
-        if (name?.trim() && room) {
-          setUsername(name.trim());
-          writeStoredUserName(room, name.trim());
-        } else {
-          askInstead();
-        }
+        // A timeout is not the same as an empty profile: the name may well exist and simply be
+        // unreachable, so standing in for it would show the wrong thing to the lawyer. Ask.
+        if (result === "timeout") { askInstead(); return; }
+
+        const name = result.meta?.display_name || result.meta?.name;
+        if (name?.trim()) { adopt(name.trim()); return; }
+
+        // Profile read fine and carries no name — a key-only account. Stand in rather than
+        // interrupting, since there is nothing for them to remember and nothing to wait for.
+        const placeholder = placeholderNameFor(npub || hexPubkey);
+        if (placeholder) adopt(placeholder);
+        else askInstead();
       })
       .catch(askInstead);
 
