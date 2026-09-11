@@ -575,11 +575,12 @@ export function ConsultationCard({
  * an explanatory tooltip) rather than silently returning empty results.
  */
 function FilterBar({ selectedArea, onAreaChange }: { selectedArea: PracticeArea; onAreaChange: (area: PracticeArea) => void }) {
-  // Wraps on a phone rather than scrolling sideways. Eight nowrap chips are far wider than a
-  // mobile viewport, and a horizontal scroll strip here reads as the page itself leaking —
-  // the filters are a short fixed list, so stacking them costs nothing.
+  // Always wraps. Eight nowrap chips exceed not just a phone but a narrowed desktop window,
+  // and the horizontal scroll strip they used to sit in read as the page itself leaking —
+  // it clipped "Criminal Defense" and put a scrollbar mid-page. A short fixed list costs
+  // nothing to stack, so there is no width at which scrolling them is the better answer.
   return (
-    <Box sx={{ mb: 3, display: 'flex', gap: 1, flexWrap: { xs: 'wrap', sm: 'nowrap' }, overflowX: { xs: 'visible', sm: 'auto' }, pb: 1 }}>
+    <Box sx={{ mb: 3, display: 'flex', gap: 1, flexWrap: 'wrap', pb: 1 }}>
       {PRACTICE_AREAS.map(({ label, value }) => {
         const isActive = selectedArea === value;
         const isDisabled = value !== 'all';
