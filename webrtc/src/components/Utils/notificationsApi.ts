@@ -21,6 +21,7 @@ export const NOTIFICATION_TYPES = [
   'booking_cancelled',
   'refund_pending',
   'booking_created',
+  'refund_settled',
 ] as const;
 
 export type NotificationType = (typeof NOTIFICATION_TYPES)[number];

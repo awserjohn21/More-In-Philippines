@@ -28,6 +28,7 @@ import { AttachmentArchivePanel } from "../../Chat/AttachmentArchivePanel";
 import { useConversationAttachments } from "../../Chat/useConversationAttachments";
 import { buildArchiveRows } from "../../Utils/attachmentArchive";
 import { useTokenState } from "../../States/AuthStates";
+import RefundModal from "./RefundModal";
 
 /** Background poll cadence so unread counts / new conversations stay fresh. */
 const CONVERSATIONS_POLL_MS = 15_000;
@@ -126,6 +127,7 @@ export default function LawyerMessages() {
   const [mobileView, setMobileView] = useState<"list" | "thread">("list");
 
   const [replyText, setReplyText] = useState("");
+  const [refundOpen, setRefundOpen] = useState(false);
   const [pendingAttachments, setPendingAttachments] = useState<ChatAttachment[]>([]);
   const attachmentPickerRef = useRef<AttachmentPickerHandle>(null);
 
@@ -727,11 +729,11 @@ export default function LawyerMessages() {
             bgcolor: "background.paper",
           }}
         >
-          {/* Action pills — none have a real backend yet (no amount entry,
-              no upload, no AI model). Per explicit decision, clicking shows
-              an honest "not wired up" toast rather than inserting a
-              fabricated invoice/contract/refund card or a canned AI reply.
-              "Attach" isn't here — that's the real AttachmentPicker below. */}
+          {/* Action pills. "Refund" is real — it opens RefundModal against this
+              conversation's client. The other three have no backend yet (no amount
+              entry, no upload, no AI model), so clicking shows an honest "not wired
+              up" toast rather than inserting a fabricated invoice/contract card or a
+              canned AI reply. "Attach" isn't here — that's the AttachmentPicker below. */}
           <Stack direction="row" spacing={1} sx={{ mb: 1.25, flexWrap: "wrap", gap: 1 }}>
             {[
               { label: "Invoice", icon: <CurrencyBitcoinIcon sx={{ fontSize: 14 }} />, color: "warning.main" },
@@ -744,7 +746,7 @@ export default function LawyerMessages() {
                 icon={pill.icon}
                 label={pill.label}
                 size="small"
-                onClick={() => notWiredUp(pill.label)}
+                onClick={() => (pill.label === "Refund" ? setRefundOpen(true) : notWiredUp(pill.label))}
                 sx={{
                   bgcolor: "action.hover",
                   border: "1px solid",
@@ -827,6 +829,15 @@ export default function LawyerMessages() {
           error={attachmentsError}
           onRefresh={refreshAttachments}
           decryptAttachment={decryptAttachment}
+        />
+      )}
+
+      {activeConv && (
+        <RefundModal
+          open={refundOpen}
+          onClose={() => setRefundOpen(false)}
+          peerNpub={activeConv.peerNpub}
+          clientName={activeConv.displayName}
         />
       )}
     </Box>

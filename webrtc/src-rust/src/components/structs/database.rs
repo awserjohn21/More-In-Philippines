@@ -404,6 +404,23 @@ pub struct PendingRefundPreview {
     pub original_rail: String,
 }
 
+/// One open refund the lawyer owes a given client, for the refund modal in their chat
+/// thread. `destination_lnaddr` is included so that UI can still show the client's raw
+/// lightning address when minting an invoice against it fails — the paywall's
+/// `POST /refund/{id}/mint` is what mints, but it can only report the failure, not the
+/// address it failed on.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct OwedRefund {
+    pub id: i64,
+    pub slot_id: i64,
+    pub amount_sats: i64,
+    pub status: String,
+    pub destination_lnaddr: Option<String>,
+    pub verification_method: Option<String>,
+    pub refund_bolt11: Option<String>,
+    pub start_time: Option<DateTime<Utc>>,
+}
+
 /// Payload for storing pro bono documentation.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct ProBonoDocs {

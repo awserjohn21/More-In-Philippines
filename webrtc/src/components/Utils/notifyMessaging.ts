@@ -63,6 +63,10 @@ export function probonoApprovedDmBody(code: string): string {
   return `Greetings! I approved your pro bono request. Your pro bono code is: ${code}`;
 }
 
+export function refundSentDmBody(args: { amountSats: number }): string {
+  return `I have sent your refund of ${args.amountSats.toLocaleString()} sats for your cancelled booking. Thank you for your patience.`;
+}
+
 export function bookingCancelledDmBody(args: {
   dateDisplay: string;
   timeDisplay: string;

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, slot_id, lawyer_id, destination_lnaddr, amount_sats, status,\n                refund_bolt11, refund_payment_hash, verify_url, verification_method,\n                nip57_zapper_pubkey\n         FROM refund_requests WHERE id = $1",
+  "query": "SELECT id, slot_id, lawyer_id, client_id, destination_lnaddr, amount_sats, status,\n                refund_bolt11, refund_payment_hash, verify_url, verification_method,\n                nip57_zapper_pubkey\n         FROM refund_requests WHERE id = $1",
   "describe": {
     "columns": [
       {
@@ -20,41 +20,46 @@
       },
       {
         "ordinal": 3,
+        "name": "client_id",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 4,
         "name": "destination_lnaddr",
         "type_info": "Text"
       },
       {
-        "ordinal": 4,
+        "ordinal": 5,
         "name": "amount_sats",
         "type_info": "Int8"
       },
       {
-        "ordinal": 5,
+        "ordinal": 6,
         "name": "status",
         "type_info": "Varchar"
       },
       {
-        "ordinal": 6,
+        "ordinal": 7,
         "name": "refund_bolt11",
         "type_info": "Text"
       },
       {
-        "ordinal": 7,
+        "ordinal": 8,
         "name": "refund_payment_hash",
         "type_info": "Text"
       },
       {
-        "ordinal": 8,
+        "ordinal": 9,
         "name": "verify_url",
         "type_info": "Text"
       },
       {
-        "ordinal": 9,
+        "ordinal": 10,
         "name": "verification_method",
         "type_info": "Text"
       },
       {
-        "ordinal": 10,
+        "ordinal": 11,
         "name": "nip57_zapper_pubkey",
         "type_info": "Text"
       }
@@ -69,6 +74,7 @@
       false,
       true,
       true,
+      true,
       false,
       false,
       true,
@@ -78,5 +84,5 @@
       true
     ]
   },
-  "hash": "5d5c32c3a67cc8435ba5c09c699ffc7d46793d2619c7f27d36943bc9bc001fb7"
+  "hash": "5aaa7cd487c4d43fb03f1ae45e0ce96acbeef4a8d264e09b6a77e7edd694a70d"
 }

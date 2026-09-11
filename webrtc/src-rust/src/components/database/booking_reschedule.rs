@@ -16,7 +16,7 @@ use crate::components::services::notifications::{
     create_notification, CreateNotificationParams, NotifType,
 };
 use crate::components::services::refunds;
-use crate::components::structs::database::RescheduleSlotRequest;
+use crate::components::structs::database::{OwedRefund, RescheduleSlotRequest};
 
 use tracing::error;
 
@@ -518,6 +518,44 @@ pub async fn cancel_booking_as_client(
         "status": "cancelled",
         "refund_pending": refund_id.is_some(),
     })))
+}
+
+/// GET /db_api/refunds/owed/{client_npub} — the open refunds this lawyer owes one client.
+///
+/// The lawyer's only pointer to a refund is the `refund_pending` notification, whose
+/// `reference_id` is the slot id, not the refund id — and every paywall refund route is
+/// keyed on `{refund_id}`. This is the lookup that bridges the two, scoped to the caller so
+/// a lawyer can only ever see refunds they themselves owe.
+pub async fn list_owed_refunds(
+    req: HttpRequest,
+    pool: web::Data<sqlx::PgPool>,
+    client_npub: web::Path<String>,
+) -> Result<HttpResponse, ApiError> {
+    let claims = claims_from_req(&req).map_err(|e| ApiError::Unauthorized(e.to_string()))?;
+    let lawyer_id = i64::from(claims.user_id);
+
+    let rows = sqlx::query_as!(
+        OwedRefund,
+        r#"SELECT rr.id, rr.slot_id, rr.amount_sats, rr.status,
+                  rr.destination_lnaddr, rr.verification_method, rr.refund_bolt11,
+                  s.start_time AS "start_time?"
+           FROM public.refund_requests rr
+           JOIN public.users c ON c.id = rr.client_id
+           LEFT JOIN public.lawyer_time_slots s ON s.id = rr.slot_id
+           WHERE rr.lawyer_id = $1 AND c.npub = $2
+             AND rr.status IN ('needs_client_lightning_address', 'pending', 'awaiting_payment')
+           ORDER BY s.start_time DESC NULLS LAST, rr.id DESC"#,
+        lawyer_id,
+        client_npub.into_inner()
+    )
+    .fetch_all(pool.get_ref())
+    .await
+    .map_err(|e| {
+        error!(error = ?e, "failed to list owed refunds");
+        ApiError::Db(e)
+    })?;
+
+    Ok(HttpResponse::Ok().json(rows))
 }
 
 /// True if a Postgres error is a unique-constraint violation (SQLSTATE 23505).

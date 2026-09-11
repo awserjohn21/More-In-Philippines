@@ -15,6 +15,7 @@
 
 use actix_web::{get, post, web, HttpRequest, HttpResponse, Responder, ResponseError};
 use lightning_invoice::Invoice;
+use qrcode::{render::svg, QrCode};
 use serde::Deserialize;
 use serde_json::json;
 use sha2::{Digest, Sha256};
@@ -32,7 +33,7 @@ async fn require_owning_lawyer(
 ) -> Result<RefundRow, HttpResponse> {
     let row = sqlx::query_as!(
         RefundRow,
-        "SELECT id, slot_id, lawyer_id, destination_lnaddr, amount_sats, status,
+        "SELECT id, slot_id, lawyer_id, client_id, destination_lnaddr, amount_sats, status,
                 refund_bolt11, refund_payment_hash, verify_url, verification_method,
                 nip57_zapper_pubkey
          FROM refund_requests WHERE id = $1",
@@ -62,6 +63,7 @@ struct RefundRow {
     id: i64,
     slot_id: i64,
     lawyer_id: Option<i64>,
+    client_id: Option<i64>,
     destination_lnaddr: Option<String>,
     amount_sats: i64,
     status: String,
@@ -70,6 +72,38 @@ struct RefundRow {
     verify_url: Option<String>,
     verification_method: Option<String>,
     nip57_zapper_pubkey: Option<String>,
+}
+
+/// Same inline QR render the booking-invoice flow uses (`handlers::invoice`), so the
+/// refund modal can reuse the frontend's existing `qr_svg` rendering path verbatim.
+fn qr_svg_for(payload: &str) -> String {
+    QrCode::new(payload.as_bytes())
+        .map(|c| c.render::<svg::Color>().min_dimensions(220, 220).build())
+        .unwrap_or_default()
+}
+
+/// Tells the client their refund landed. Best-effort by design: a notification failure
+/// must never undo a settlement that already happened on-chain/on-Lightning, so this
+/// logs and returns rather than propagating. `refund_settled` is a bare literal here for
+/// the same reason `onchain_success` is -- the main crate's `NotifType` enum isn't
+/// importable from this workspace member.
+async fn notify_client_refund_settled(db: &Database, row: &RefundRow, lawyer_npub: &str) {
+    let Some(client_id) = row.client_id else {
+        return;
+    };
+    let body = json!({ "lawyer_npub": lawyer_npub, "amount_sats": row.amount_sats }).to_string();
+    if let Err(e) = crate::services::notifications::create_notification_once(
+        &db.pool,
+        client_id as i32,
+        "refund_settled",
+        "Refund sent",
+        Some(&body),
+        row.id,
+    )
+    .await
+    {
+        eprintln!("failed to write refund_settled notification: {}", e);
+    }
 }
 
 /// POST /refund/{refund_id}/mint — mints (or returns the already-minted) BOLT11 the
@@ -97,17 +131,21 @@ pub async fn mint_refund(
         return HttpResponse::Ok().json(json!({"status": "settled"}));
     }
 
-    if let Some(bolt11) = row.refund_bolt11 {
+    if let Some(bolt11) = &row.refund_bolt11 {
         // Already minted -- return the same invoice rather than minting a duplicate.
         return HttpResponse::Ok().json(json!({
             "bolt11": bolt11,
+            "qr_svg": qr_svg_for(bolt11),
             "verify_url": row.verify_url,
             "verification_method": row.verification_method,
             "status": row.status,
+            "slot_id": row.slot_id,
+            "amount_sats": row.amount_sats,
+            "destination_lnaddr": row.destination_lnaddr,
         }));
     }
 
-    let Some(lnaddr) = row.destination_lnaddr else {
+    let Some(lnaddr) = row.destination_lnaddr.clone() else {
         return HttpResponse::UnprocessableEntity().json(json!({
             "error": "The client has not set a lightning address yet",
             "code": "REFUND_NO_DESTINATION"
@@ -168,10 +206,13 @@ pub async fn mint_refund(
 
     HttpResponse::Ok().json(json!({
         "bolt11": inv.pr,
+        "qr_svg": qr_svg_for(&inv.pr),
         "verify_url": inv.verify,
         "verification_method": verification_method,
         "status": "awaiting_payment",
         "slot_id": row.slot_id,
+        "amount_sats": row.amount_sats,
+        "destination_lnaddr": lnaddr,
     }))
 }
 
@@ -238,6 +279,7 @@ pub async fn check_refund(
         )
         .execute(&db.pool)
         .await;
+        notify_client_refund_settled(&db, &row, &claims.sub).await;
         return HttpResponse::Ok().json(json!({"status": "settled"}));
     }
 
@@ -275,7 +317,7 @@ pub async fn confirm_preimage(
         return HttpResponse::Ok().json(json!({"status": "settled"}));
     }
 
-    let Some(expected_hash) = row.refund_payment_hash else {
+    let Some(expected_hash) = row.refund_payment_hash.clone() else {
         return HttpResponse::UnprocessableEntity().json(json!({
             "error": "No refund invoice has been minted yet",
             "code": "REFUND_NOT_MINTED"
@@ -310,6 +352,8 @@ pub async fn confirm_preimage(
         return HttpResponse::InternalServerError()
             .json(json!({"error": e.to_string(), "code": "DB_ERROR"}));
     }
+
+    notify_client_refund_settled(&db, &row, &claims.sub).await;
 
     HttpResponse::Ok().json(json!({"status": "settled"}))
 }

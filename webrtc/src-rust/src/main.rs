@@ -86,8 +86,8 @@ use crate::components::api::screening::{
     update_screening_decision,
 };
 use crate::components::database::booking_reschedule::{
-    accept_reschedule, cancel_booking_as_client, decline_reschedule, list_reschedule_requests,
-    request_reschedule, withdraw_reschedule,
+    accept_reschedule, cancel_booking_as_client, decline_reschedule, list_owed_refunds,
+    list_reschedule_requests, request_reschedule, withdraw_reschedule,
 };
 use crate::components::database::database_admin::{
     approve_request, fetch_approvals, get_data, get_user_info, get_user_room, reject_request,
@@ -100,8 +100,8 @@ use crate::components::database::database_query::{
     get_booking_by_id, get_lawyer_unavailable_slots, get_lawyers, get_my_bookings,
     get_my_client_bookings, get_my_unavailable_slots, get_paralegal_resources, get_rooms,
     get_user_bookings_from_a_lawyer, get_users_table, join_room, leave_room, log_location,
-    release_slot, reserve_slot, store_probono_docs,
-    update_admin_calendar_event, update_task_status, update_unavailable_slot,
+    release_slot, reserve_slot, store_probono_docs, update_admin_calendar_event,
+    update_task_status, update_unavailable_slot,
 };
 
 use crate::components::api::aws::{
@@ -1016,6 +1016,14 @@ async fn main() -> std::io::Result<()> {
                             .route(
                                 "/booking/{slot_id}/cancel",
                                 web::post().to(cancel_booking_as_client),
+                            )
+                            // Open refunds this lawyer owes one client — the lookup that turns
+                            // a refund_pending notification (which carries only a slot id) into
+                            // the refund ids every paywall /refund/{id}/* route needs.
+                            .service(
+                                web::scope("/refunds/owed/{client_npub}")
+                                    .wrap(from_fn(require_approved_lawyer_role))
+                                    .route("", web::get().to(list_owed_refunds)),
                             )
                             // Lawyer's accept/decline for a pending reschedule request (list
                             // above lives on /lawyer_bookings/reschedule_requests).

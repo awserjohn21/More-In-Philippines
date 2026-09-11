@@ -182,6 +182,26 @@ export default function NotificationBody({
         </Caption>
       );
 
+    case 'refund_settled':
+      return (
+        <Box>
+          <Caption>
+            {lawyerName
+              ? `Atty. ${lawyerName} sent your refund.`
+              : 'Your refund has been sent.'}
+          </Caption>
+          {typeof parsed.amount_sats === 'number' ? (
+            <Typography
+              variant="caption"
+              color="text.secondary"
+              sx={{ display: 'block', mt: 0.25, opacity: 0.6, ...NO_OVERFLOW_SX }}
+            >
+              {parsed.amount_sats.toLocaleString()} sats
+            </Typography>
+          ) : null}
+        </Box>
+      );
+
     default:
       return <Caption>{n.body}</Caption>;
   }
