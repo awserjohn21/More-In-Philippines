@@ -44,8 +44,12 @@ import { readStoredUserName, writeStoredUserName, clearStoredUserName } from "./
 // (.knock-panel), so the room root is where it belongs.
 import "./css/Chat.css";
 
+/** How long to wait for the profile name before falling back to asking for one. */
+const PROFILE_NAME_TIMEOUT_MS = 6000;
+
 /**
- * Main session page: name entry dialog, collaborative Quill editor, video conference, and chat.
+ * Main session page: collaborative Quill editor, video conference, and chat. The display name
+ * comes from the user's profile; the name dialog only appears if that cannot be resolved.
  * Handles join/leave room lifecycle and admin vs participant behavior.
  */
 function SessionPage() {
@@ -58,7 +62,10 @@ function SessionPage() {
   const setAuthContext = useTokenState((state) => state.setAuthContext);
   const initialUsername = role === "admin" ? "Admin" : readStoredUserName(room);
 
-  const [showModal, setShowModal] = useState(role !== "admin" && !initialUsername);
+  // The name dialog is a fallback, not a step. It opens only once the profile lookup has run
+  // and come back with nothing — opening it at mount is what made every client retype a name
+  // their profile already had.
+  const [showModal, setShowModal] = useState(false);
   const [username, setUsername] = useState(initialUsername);
   // Room panel (Chat / People / Docs). `isChatOpen` keeps its name because the
   // shell and knock-panel CSS still key off session-shell--chat-open.
@@ -310,17 +317,37 @@ function SessionPage() {
     loadName();
   }, [role, npub]);
 
-  // Pre-fill display name from Nostr profile for authenticated clients.
+  // Take the client's display name from their profile instead of asking for it. The dialog
+  // only appears if this yields nothing, so a user who has set a name in Profile Settings
+  // never sees it. The name is the Nostr kind-0 `display_name`/`name` that `Account.tsx`
+  // publishes, which is also what every other surface renders them as.
   useEffect(() => {
     if (role === "admin" || clientAuthStatus !== "authenticated") return;
-    if (readStoredUserName(room)) return; // Respect a name already set for this room.
-    const accountInfo = getNamespacedAccountInfo("client");
-    const hexPubkey = accountInfo?.pubkey as string | undefined;
-    if (!hexPubkey) return;
-    fetchMetadata(hexPubkey).then((meta) => {
-      const name = meta?.display_name || meta?.name;
-      if (name?.trim()) setUsername(name.trim());
-    }).catch(() => { /* silent fallback — user can type their name manually */ });
+    if (readStoredUserName(room)) return; // Already resolved for this room.
+
+    let cancelled = false;
+    const askInstead = () => { if (!cancelled) setShowModal(true); };
+
+    const hexPubkey = getNamespacedAccountInfo("client")?.pubkey as string | undefined;
+    if (!hexPubkey) { askInstead(); return; }
+
+    // Relays can stall without ever rejecting, and an unresolved promise would leave the user
+    // staring at a room they never joined. Falling back to the dialog is the failure mode.
+    const timeout = new Promise<null>((resolve) => window.setTimeout(() => resolve(null), PROFILE_NAME_TIMEOUT_MS));
+    Promise.race([fetchMetadata(hexPubkey), timeout])
+      .then((meta) => {
+        const name = meta?.display_name || meta?.name;
+        if (cancelled) return;
+        if (name?.trim() && room) {
+          setUsername(name.trim());
+          writeStoredUserName(room, name.trim());
+        } else {
+          askInstead();
+        }
+      })
+      .catch(askInstead);
+
+    return () => { cancelled = true; };
   // Runs once when auth is confirmed; room and role are stable for the session lifetime.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [clientAuthStatus]);
@@ -531,7 +558,9 @@ function SessionPage() {
           </DialogTitle>
           <DialogContent>
             <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-              Your name will be visible to all participants.
+              We couldn&apos;t read a name from your profile. Enter one for this consultation —
+              it will be visible to all participants. Set a name in Profile Settings to skip
+              this next time.
             </Typography>
             <TextField
               fullWidth
