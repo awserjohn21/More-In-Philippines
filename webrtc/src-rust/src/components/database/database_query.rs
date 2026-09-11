@@ -1357,6 +1357,9 @@ pub async fn reschedule_booking(
     // booking across a month boundary would therefore either burn the client's allowance for
     // a month they are no longer booked in, or free them to redeem a second code. Refusing
     // is the only option that does not write to quota accounting from a second place.
+    //
+    // Stays below the ownership check on purpose: this query is keyed by booking_id alone, so
+    // hoisting it above would tell anyone guessing ids which bookings are pro-bono.
     let probono = sqlx::query!(
         "SELECT booking_month, booking_year FROM public.pro_bono_monthly_usage
          WHERE booking_id = $1",
