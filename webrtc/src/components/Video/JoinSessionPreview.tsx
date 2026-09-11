@@ -12,6 +12,8 @@ import {
   MenuItem,
   Select,
   Typography,
+  useMediaQuery,
+  useTheme,
 } from "@mui/material";
 import CloseIcon from "@mui/icons-material/Close";
 import MicIcon from "@mui/icons-material/Mic";
@@ -68,6 +70,10 @@ const writeAlwaysShowPreference = (value: boolean) => {
  */
 export default function JoinSessionPreview({ open, room, counterpartName, date, time, onClose, viewerRole = 'client' }: JoinSessionPreviewProps) {
   const navigate = useNavigate();
+  const theme = useTheme();
+  // Below sm the dialog's own 32px margins plus 32px of content padding left roughly 230px
+  // for the preview, so the camera showed as a small letterbox. Full screen at this width.
+  const isNarrow = useMediaQuery(theme.breakpoints.down("sm"));
   const videoRef = useRef<HTMLVideoElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
@@ -266,6 +272,7 @@ export default function JoinSessionPreview({ open, room, counterpartName, date, 
       open={open}
       maxWidth="md"
       fullWidth
+      fullScreen={isNarrow}
       onClose={onClose}
       slotProps={{
         paper: {
@@ -273,12 +280,24 @@ export default function JoinSessionPreview({ open, room, counterpartName, date, 
           // only the middle content area scrolls when it doesn't fit — header and the
           // Start button stay pinned. Previously unbounded, so MUI's default overflow
           // on the whole Paper scrolled the header/CTA along with everything else.
-          sx: { bgcolor: "#102D37", color: "#FBF3EA", borderRadius: 3, display: "flex", flexDirection: "column", maxHeight: "90vh" },
+          //
+          // `overflowX: hidden` is the guard against the sideways swipe: nothing in a
+          // dialog this size should ever scroll horizontally, so clip it at the boundary
+          // rather than chasing whichever child overshoots.
+          sx: {
+            bgcolor: "#102D37",
+            color: "#FBF3EA",
+            borderRadius: isNarrow ? 0 : 3,
+            display: "flex",
+            flexDirection: "column",
+            maxHeight: isNarrow ? "100%" : "90vh",
+            overflowX: "hidden",
+          },
         },
       }}
     >
       <>
-          <Box sx={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 1, px: 4, pt: 3, flexShrink: 0 }}>
+          <Box sx={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 1, px: { xs: 2, sm: 4 }, pt: 3, flexShrink: 0 }}>
         <Typography variant="h6" sx={{ fontWeight: 600, flex: 1, minWidth: 0 }}>
           Virtual Consultation{counterpartName ? ` · ${viewerRole === 'lawyer' ? '' : 'Atty. '}${counterpartName}` : ""}
         </Typography>
@@ -287,13 +306,17 @@ export default function JoinSessionPreview({ open, room, counterpartName, date, 
         </IconButton>
       </Box>
 
-      <Box sx={{ px: 4, py: 4, display: "flex", flexDirection: "column", alignItems: "center", gap: 2, overflowY: "auto", flex: 1, minHeight: 0 }}>
+      <Box sx={{ px: { xs: 2, sm: 4 }, py: { xs: 2, sm: 4 }, display: "flex", flexDirection: "column", alignItems: "center", gap: 2, overflowY: "auto", overflowX: "hidden", flex: 1, minHeight: 0 }}>
         {videoEnabled && streamReady && !permissionError ? (
           <Box
             sx={{
               width: "100%",
               maxWidth: 640,
-              aspectRatio: "16 / 10",
+              // Taller on a phone: 16/10 across a narrow width is what made this a letterbox
+              // strip. Capped in vh so a tall preview can never push the controls and the
+              // Start button out of reach — the dialog must not need scrolling to be usable.
+              aspectRatio: { xs: "4 / 3", sm: "16 / 10" },
+              maxHeight: { xs: "44vh", sm: "none" },
               borderRadius: 3,
               overflow: "hidden",
               bgcolor: "rgba(251,243,234,0.12)",
@@ -313,7 +336,11 @@ export default function JoinSessionPreview({ open, room, counterpartName, date, 
             sx={{
               width: "100%",
               maxWidth: 640,
-              aspectRatio: "16 / 10",
+              // Taller on a phone: 16/10 across a narrow width is what made this a letterbox
+              // strip. Capped in vh so a tall preview can never push the controls and the
+              // Start button out of reach — the dialog must not need scrolling to be usable.
+              aspectRatio: { xs: "4 / 3", sm: "16 / 10" },
+              maxHeight: { xs: "44vh", sm: "none" },
               borderRadius: 3,
               // Matches the camera-on tile; without it the tile can bleed past its
               // rounded corners and add to the dialog's scroll height.
@@ -346,7 +373,9 @@ export default function JoinSessionPreview({ open, room, counterpartName, date, 
           </Typography>
         )}
 
-        <Box sx={{ display: "flex", gap: 4, mt: 1 }}>
+        {/* gap 4 plus three 52px buttons runs to ~220px, which is most of a 320px phone once
+            padding is taken out. Tighter below sm so it cannot be the thing that overflows. */}
+        <Box sx={{ display: "flex", gap: { xs: 2.5, sm: 4 }, mt: 1, maxWidth: "100%" }}>
           <Box sx={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 0.75 }}>
             <IconButton
               onClick={() => setMicEnabled((v) => !v)}
@@ -396,7 +425,9 @@ export default function JoinSessionPreview({ open, room, counterpartName, date, 
           </Typography>
         )}
 
-        <Box sx={{ display: "flex", gap: 2, width: "100%", maxWidth: 640, mt: 1.5 }}>
+        {/* Stacked below sm: two device pickers side by side leaves each too narrow to read a
+            device name in, and long labels are what push a row like this past the viewport. */}
+        <Box sx={{ display: "flex", flexDirection: { xs: "column", sm: "row" }, gap: 2, width: "100%", maxWidth: 640, mt: 1.5 }}>
           <FormControl fullWidth sx={{ "& .MuiOutlinedInput-notchedOutline": { borderColor: "rgba(251,243,234,0.25)" } }}>
             <Select
               value={selectedMicId}
