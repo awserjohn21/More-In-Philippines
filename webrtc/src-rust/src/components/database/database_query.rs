@@ -21,6 +21,11 @@ use crate::components::structs::database::{
 
 use tracing::{debug, error, info, warn};
 
+/// `classid` for this module's `pg_advisory_xact_lock(classid, objid)` calls, with `objid` a
+/// `lawyer_id`. Advisory keys share one database-wide namespace, so every feature claims its
+/// ow n classid — 4_100 is `ADVISORY_LOCK_CLASS_AFFIDAVIT_CAP` in `api::affidavit_screening`.
+const ADVISORY_LOCK_CLASS_LAWYER_SLOTS: i32 = 4_200;
+
 // pub async fn get_data(
 //     pool: web::Data<sqlx::PgPool>
 // ) -> impl Responder {
@@ -1383,6 +1388,26 @@ pub async fn reschedule_booking(
             ));
         }
     }
+
+    // Serialize reschedules per lawyer for the rest of this transaction. The `FOR UPDATE`
+    // above locks only the row being moved, so without this two moves of *different* bookings
+    // for the same lawyer both pass the overlap check below before either writes. Identical
+    // target times are still caught by `ux_lawyer_slot_active`, but a partial overlap
+    // (10:00-11:00 against 10:15-11:15) is not — that is the exact non-grid case the check
+    // below exists for, so it has to hold under concurrency too.
+    //
+    // The column is `bigint` while `users.id` it references is `integer`, so this converts
+    // rather than casts — a truncating cast would silently share one lock between two lawyers.
+    let lock_key = i32::try_from(slot.lawyer_id)
+        .map_err(|_| ApiError::Internal("Lawyer id out of range.".into()))?;
+    sqlx::query!(
+        "SELECT pg_advisory_xact_lock($1, $2)",
+        ADVISORY_LOCK_CLASS_LAWYER_SLOTS,
+        lock_key
+    )
+    .execute(&mut *tx)
+    .await
+    .map_err(ApiError::Db)?;
 
     // `ux_lawyer_slot_active` is a UNIQUE index on the exact (lawyer_id, start_time,
     // end_time) tuple, not an exclusion constraint — it would happily accept a move to
