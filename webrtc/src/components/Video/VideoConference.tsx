@@ -1039,9 +1039,9 @@ const VideoChat: React.FC<VideoChatProps> = ({
         );
         if (mesh.anyRelayed) {
           console.warn(
-            "[video-stats] ⚠ at least one pair is relayed through TURN. The room configures no " +
-              "iceServers of its own, so this is PeerJS's free shared turn.peerjs.com (EU/US) — " +
-              "on a LAN that means media is crossing continents. No encoder setting can fix that.",
+            "[video-stats] ⚠ at least one pair is relayed through TURN, but PEER_CONFIG is " +
+              "STUN-only (config/api.ts) with no TURN entry — this candidate type shouldn't be " +
+              "reachable and points at a stale/cached RTCPeerConnection config.",
           );
         }
       }

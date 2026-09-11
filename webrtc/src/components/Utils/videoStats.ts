@@ -23,11 +23,12 @@
  *   - `jitterBufferDelay / jitterBufferEmittedCount` — per-peer playout latency in seconds.
  *     This *is* "the delay is obvious", quantified.
  *   - the selected candidate pair's `candidateType` — `"relay"` on either side means media is
- *     hairpinning through a TURN server. The room passes no `iceServers` of its own, so the
- *     PeerJS defaults apply: Google STUN plus the free shared `turn:eu-0/us-0.turn.peerjs.com`.
- *     A relayed pair on a *LAN* test would mean media is round-tripping to Europe or the US,
- *     which alone would explain the reported delay — and would explain why it worsens with peer
- *     count, since more pairs mean more chances one fails to find a direct path.
+ *     hairpinning through a TURN server. `PEER_CONFIG.config.iceServers` (config/api.ts) pins
+ *     the room to STUN only (VITE_STUN_URLS, default Google's public STUN pair) with no TURN
+ *     entry, so a `"relay"` candidate type should no longer occur in practice — its absence
+ *     is expected. What STUN-only trades away is the TURN fallback itself: a pair behind a
+ *     symmetric NAT or restrictive firewall that can't find a direct/STUN-reflexive path will
+ *     simply fail to connect rather than relay.
  *
  * Read-only by construction: nothing here calls setParameters, applyConstraints, replaceTrack or
  * close. `getStats()` across at most four connections every couple of seconds is negligible next

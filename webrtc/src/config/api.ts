@@ -99,7 +99,26 @@ export const ROOM_CHAT_TRANSPORT: "yjs" | "mls" = ((): "yjs" | "mls" => {
 
 const parsedPeerUrl = new URL(readEnv(import.meta.env.VITE_WS_URL_PEER, "ws://localhost:9000/peerjs"));
 
-/** PeerJS connection settings derived from VITE_WS_URL_PEER. */
+/**
+ * STUN-only ICE server list (from VITE_STUN_URLS, comma-separated `stun:host:port` entries).
+ * Deliberately no TURN entry — see PEER_CONFIG below. Defaults to Google's public STUN pair.
+ */
+const STUN_URLS = readEnv(import.meta.env.VITE_STUN_URLS, "stun:stun.l.google.com:19302,stun:stun1.l.google.com:19302")
+	.split(",")
+	.map((url) => url.trim())
+	.filter(Boolean);
+
+/**
+ * PeerJS connection settings derived from VITE_WS_URL_PEER.
+ *
+ * `config.iceServers` pins the underlying RTCPeerConnection to STUN only. Passing this
+ * overrides PeerJS's built-in defaults entirely (Google STUN + its free shared
+ * turn:eu-0/us-0.turn.peerjs.com) rather than adding to them — so there is no TURN fallback.
+ * A peer pair that can't find a direct/STUN-reflexive path (symmetric NAT, restrictive
+ * firewall) will fail to connect instead of relaying, which is the accepted tradeoff of
+ * going STUN-only. See videoStats.ts's candidateType discussion for how this shows up in
+ * the per-call telemetry.
+ */
 export const PEER_CONFIG = {
 	host: parsedPeerUrl.hostname,
 	port:
@@ -110,6 +129,9 @@ export const PEER_CONFIG = {
 				: 80,
 	path: getDefaultPeerPath(parsedPeerUrl.pathname),
 	secure: parsedPeerUrl.protocol === "https:" || parsedPeerUrl.protocol === "wss:",
+	config: {
+		iceServers: STUN_URLS.map((url) => ({ urls: url })),
+	},
 };
 /** Paywall / Lightning server URL (from VITE_PAYWALL_SERVER_URL). */
 export const PAYWALL_SERVER_URL = trimTrailingSlash(
