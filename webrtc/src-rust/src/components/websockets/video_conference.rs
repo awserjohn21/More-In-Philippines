@@ -56,8 +56,12 @@ pub struct WebSocketManager {
     pending: Arc<Mutex<HashMap<String, PendingPeer>>>,
     /// Host (admin/lawyer) peer ID per room. Used to detect host absence and authorize end-session.
     host_peers: Arc<Mutex<HashMap<String, String>>>,
-    /// Active screen shares per room: room_id → raw screen-share-start JSON. Cleared on stop.
-    screen_shares: Arc<Mutex<HashMap<String, String>>>,
+    /// Active screen shares per room: room_id → (sharer peer id, raw screen-share-start JSON).
+    /// Keyed by peer for the same reason as `recordings` below: a sharer who drops without
+    /// sending `screen-share-stop` (tab close, crash, or the host ending the session) would
+    /// otherwise leave the share retained here and replayed to every future joiner as a
+    /// spotlight on someone who is no longer in the room.
+    screen_shares: Arc<Mutex<HashMap<String, (String, String)>>>,
     /// Rooms with a recording in progress: room_id → (recorder peer id, raw start JSON).
     /// Retained so a late joiner is told they are being recorded, and keyed by peer so a
     /// recorder who drops without sending `recording-stop` does not leave a phantom
@@ -237,6 +241,8 @@ impl WebSocketManager {
             editor.remove(room_id);
             let mut recordings = self.recordings.lock().unwrap_or_else(|p| p.into_inner());
             recordings.remove(room_id);
+            let mut screen_shares = self.screen_shares.lock().unwrap_or_else(|p| p.into_inner());
+            screen_shares.remove(room_id);
             let mut hands = self.raised_hands.lock().unwrap_or_else(|p| p.into_inner());
             hands.remove(room_id);
             let mut cameras_off = self.cameras_off.lock().unwrap_or_else(|p| p.into_inner());
@@ -927,7 +933,7 @@ impl Handler<RegisterSession> for WebSocketManager {
         // 2b. Replay active screen share to the new joiner if one is in progress.
         {
             let screen_shares = self.screen_shares.lock().unwrap_or_else(|p| p.into_inner());
-            if let Some(content) = screen_shares.get(&msg.room_id) {
+            if let Some((_, content)) = screen_shares.get(&msg.room_id) {
                 let _ = msg.addr.try_send(WebRTCMessage {
                     from: "server".to_string(),
                     to: Some(msg.id.clone()),
@@ -1031,6 +1037,20 @@ impl Handler<UnregisterSession> for WebSocketManager {
             let mut cameras_off = self.cameras_off.lock().unwrap_or_else(|p| p.into_inner());
             if let Some(set) = cameras_off.get_mut(&msg.room_id) {
                 set.remove(&msg.id);
+            }
+        }
+
+        // Same for a sharer that drops without sending `screen-share-stop`: the share would
+        // stay retained and be replayed to every future joiner as a spotlight on a peer who
+        // is no longer here. Unlike the recording below, no extra signal is needed for peers
+        // still in the room -- they clear their own spotlight when they see `user-left`.
+        {
+            let mut screen_shares = self.screen_shares.lock().unwrap_or_else(|p| p.into_inner());
+            if screen_shares
+                .get(&msg.room_id)
+                .is_some_and(|(peer, _)| peer == &msg.id)
+            {
+                screen_shares.remove(&msg.room_id);
             }
         }
 
@@ -1498,7 +1518,10 @@ impl Handler<ScreenShareBroadcast> for WebSocketManager {
         {
             let mut screen_shares = self.screen_shares.lock().unwrap_or_else(|p| p.into_inner());
             if msg.content.contains("\"screen-share-start\"") {
-                screen_shares.insert(msg.room_id.clone(), msg.content.clone());
+                screen_shares.insert(
+                    msg.room_id.clone(),
+                    (msg.from_peer_id.clone(), msg.content.clone()),
+                );
             } else {
                 screen_shares.remove(&msg.room_id);
             }
