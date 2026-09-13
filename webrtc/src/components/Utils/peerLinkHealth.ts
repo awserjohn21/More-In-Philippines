@@ -52,12 +52,26 @@ export interface CallMeta {
 }
 
 /**
- * Budget for a connection to get from created to connected. Must exceed BOTH a realistic relayed
- * ICE+DTLS setup AND the answering side's own 6s camera wait (`waitForLocalStream`, 30 x 200ms)
- * -- reaping sooner than the far side can physically answer would manufacture exactly the
- * duplicate connections the dial tie-break exists to prevent.
+ * Budget for a connection to get from created to connected. Reaping sooner than the far side can
+ * physically answer would manufacture exactly the duplicate connections the dial tie-break exists
+ * to prevent -- and worse, the re-dial puts more traffic on a socket that is already struggling.
+ *
+ * The clock starts at `noteCall`, which runs the instant an inbound call arrives -- before the
+ * callee has done anything. So this must exceed the sum of everything that happens before
+ * `call.answer()` is even reached, plus the negotiation itself:
+ *
+ *   ~6.9s  worst-case camera wait   (`waitForLocalStream`, 30 x up to 230ms)
+ *   +3.0s  worst-case pacing delay  (`DEFAULT_MAX_PACING_DELAY_MS`, signalPacer.ts)
+ *   +~9s   realistic ICE+DTLS setup on a weak link
+ *   -----
+ *   ~19s   -> 20s, with a little headroom
+ *
+ * This was 15s when the answer path had no pacing and a flat 200ms camera poll. Both of those
+ * changed; raising this kept the ICE window the original 15s was chosen to protect. **If you
+ * change the pacer ceiling or the camera-wait bounds, recompute this** — the failure mode is
+ * silent and looks like a network problem: connections get reaped mid-handshake and re-dialed.
  */
-export const NEGOTIATION_BUDGET_MS = 15_000;
+export const NEGOTIATION_BUDGET_MS = 20_000;
 
 /**
  * ICE "disconnected" is routine on mobile and usually self-heals in 1-3s; peerjs deliberately

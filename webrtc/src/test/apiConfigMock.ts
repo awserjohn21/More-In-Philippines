@@ -21,5 +21,18 @@ export const PEER_CONFIG = {
   port: 9000,
   path: "/peerjs",
   secure: false,
+  // Mirrors the real module's `config` block, which this mock used to omit entirely — so no
+  // test exercised the ICE configuration at all. The default is STUN-only (no TURN entry);
+  // see `src/config/api.ts` for why that override is total rather than additive, and why the
+  // default spans two operators and two ports.
+  config: {
+    iceServers: [
+      { urls: "stun:stun.l.google.com:19302" },
+      { urls: "stun:stun1.l.google.com:19302" },
+      { urls: "stun:stun.cloudflare.com:3478" },
+      { urls: "stun:global.stun.twilio.com:3478" },
+    ],
+    iceCandidatePoolSize: 1,
+  },
 };
 export const PAYWALL_SERVER_URL = "http://localhost:8084";

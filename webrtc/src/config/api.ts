@@ -101,9 +101,30 @@ const parsedPeerUrl = new URL(readEnv(import.meta.env.VITE_WS_URL_PEER, "ws://lo
 
 /**
  * STUN-only ICE server list (from VITE_STUN_URLS, comma-separated `stun:host:port` entries).
- * Deliberately no TURN entry — see PEER_CONFIG below. Defaults to Google's public STUN pair.
+ * Deliberately no TURN entry — see PEER_CONFIG below.
+ *
+ * The default spans two operators and two ports on purpose. With no relay tier, a reflexive
+ * candidate is the *only* thing standing between a cross-network pair and outright failure, so
+ * a single operator's outage — or one network blocking one host — would take the entire STUN
+ * tier down for everyone. Port diversity matters for the same reason: 3478 is the registered
+ * STUN port and the likelier of the two to survive a restrictive corporate egress filter, while
+ * Google's servers answer on 19302.
+ *
+ * Privacy note, since this is a legal platform: a STUN server learns the client's public IP and
+ * nothing else — no media, no signaling, no call content ever traverses it. That was already
+ * true of the Google-only default; adding operators widens who can observe that one fact, which
+ * is the trade being made for not having the whole tier depend on one provider. Set
+ * VITE_STUN_URLS to pin this to a self-hosted STUN server if that trade isn't acceptable.
  */
-const STUN_URLS = readEnv(import.meta.env.VITE_STUN_URLS, "stun:stun.l.google.com:19302,stun:stun1.l.google.com:19302")
+const STUN_URLS = readEnv(
+	import.meta.env.VITE_STUN_URLS,
+	[
+		"stun:stun.l.google.com:19302",
+		"stun:stun1.l.google.com:19302",
+		"stun:stun.cloudflare.com:3478",
+		"stun:global.stun.twilio.com:3478",
+	].join(","),
+)
 	.split(",")
 	.map((url) => url.trim())
 	.filter(Boolean);
@@ -131,6 +152,14 @@ export const PEER_CONFIG = {
 	secure: parsedPeerUrl.protocol === "https:" || parsedPeerUrl.protocol === "wss:",
 	config: {
 		iceServers: STUN_URLS.map((url) => ({ urls: url })),
+		// Start gathering as soon as the RTCPeerConnection exists rather than waiting for
+		// setLocalDescription. Kept at 1 deliberately: the room is a mesh, so this cost is paid
+		// once per peer connection, and a larger pool would re-create exactly the simultaneous
+		// STUN burst that staggering the dial fan-out (VideoConference.tsx) exists to avoid.
+		// Modest by nature — peerjs creates the connection and the offer back to back, so the
+		// head start is small — but free, and it compounds against the redial backoff whenever
+		// a gather is slow.
+		iceCandidatePoolSize: 1,
 	},
 };
 /** Paywall / Lightning server URL (from VITE_PAYWALL_SERVER_URL). */

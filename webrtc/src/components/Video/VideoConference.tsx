@@ -85,6 +85,29 @@ import type { PeerConnections } from "../States/GlobalStates";
 import { useTokenState } from "../States/AuthStates";
 import { PEER_CONFIG, PRESENCE_WS_URL } from "../../config/api";
 import api from "../Utils/apiClient";
+import {
+  startDiagSession,
+  endDiagSession,
+  setOwnPeerId as setDiagOwnPeerId,
+  recordDiag,
+  recordDial,
+  recordIceCandidate,
+  recordCandidateFields,
+  recordIceState,
+  recordSelectedPair,
+  recordPeerError,
+  forgetPeer as forgetDiagPeer,
+  formatPeerSummaries,
+  exportDiagnostics,
+  downloadDiagnosticsFile,
+  getPeerSummaries,
+  classifyVerdict,
+  type FailureVerdict,
+  STUCK_PEER_USER_COPY,
+  STUCK_PEER_ROOM_TOAST_TEXT,
+} from "./sessionDiagnostics";
+import VideoDiagPanel from "./VideoDiagPanel";
+import { createSignalPacer, type SignalPacer } from "../Utils/signalPacer";
 import { stopAllLocalMediaTracks } from "../Utils/MediaTrackUtils";
 import { logSessionEvent } from "../Utils/sessionEvents";
 import { showAlert, showConfirm } from "../Utils/AlertContext";
@@ -222,6 +245,13 @@ type LobbyState =
   | "unauthorized";
 
 type ConnectionQuality = "good" | "fair" | "poor" | "none";
+
+/** Identifies which synchronized dial fan-out a call belongs to, purely for diagnostics — see
+ *  staggerDials. Not consulted for any connection-establishment decision. */
+interface DialBatchInfo {
+  batchId: string;
+  batchSize: number;
+}
 
 const NameBar = ({ children, small }: { children: React.ReactNode; small?: boolean }) => (
   <Box sx={{
@@ -362,9 +392,19 @@ interface RemoteGridTileProps {
   // spec keeps one full-width tile per row.
   tileWidth: number | null;
   isCameraOff: boolean;
+  // The reconciliation sweep has redialed this peer past STUCK_PEER_ATTEMPT_THRESHOLD with no
+  // connection yet. Doesn't change the retry behavior (still uncapped, still cheap) -- only
+  // changes what the still-connecting tile says, so it stops looking identical to one that's
+  // about to succeed.
+  stuck: boolean;
+  // Set once diagnostics classify a stuck peer's failure as a genuine, durable network
+  // limitation (see STUCK_PEER_USER_COPY in sessionDiagnostics.ts). Null/undefined falls back to
+  // the generic caption below -- covers "not yet classified" and a stuck peer whose verdict is
+  // still "connecting"/"unknown".
+  stuckReason?: string | null;
 }
 
-const RemoteGridTile = React.memo(({ peerId, attachVideoRef, displayName, isPinned, onTogglePin, remoteMuted, hasStream, tileWidth, isCameraOff }: RemoteGridTileProps) => {
+const RemoteGridTile = React.memo(({ peerId, attachVideoRef, displayName, isPinned, onTogglePin, remoteMuted, hasStream, tileWidth, isCameraOff, stuck, stuckReason }: RemoteGridTileProps) => {
   const videoRef = useCallback(
     (el: HTMLVideoElement | null) => attachVideoRef(peerId, el),
     [peerId, attachVideoRef],
@@ -391,14 +431,19 @@ const RemoteGridTile = React.memo(({ peerId, attachVideoRef, displayName, isPinn
       />
       {!hasStream && (
         <Box sx={{
-          position: "absolute", inset: 0, display: "flex", gap: 1,
+          position: "absolute", inset: 0, display: "flex", gap: 0.5, px: 1,
           flexDirection: "column", alignItems: "center", justifyContent: "center",
           bgcolor: "brand.surface2",
         }}>
-          <CircularProgress size={22} thickness={5} sx={{ color: "text.disabled" }} />
-          <Typography variant="caption" sx={{ color: "text.secondary" }}>
-            Connecting…
+          <CircularProgress size={22} thickness={5} sx={{ color: stuck ? "warning.main" : "text.disabled" }} />
+          <Typography variant="caption" sx={{ color: stuck ? "warning.main" : "text.secondary" }}>
+            {stuck ? "Still trying to connect…" : "Connecting…"}
           </Typography>
+          {stuck && (
+            <Typography variant="caption" sx={{ color: "text.secondary", fontSize: 10.5, textAlign: "center" }}>
+              {stuckReason ?? "May be a network issue on their end — try a different network if it continues."}
+            </Typography>
+          )}
         </Box>
       )}
       {hasStream && isCameraOff && (
@@ -727,6 +772,17 @@ const VideoChat: React.FC<VideoChatProps> = ({
   const streamRegistryRef = useRef<Map<string, MediaStream>>(new Map());
   // Render-visible mirror of streamRegistryRef's keys — see attachStream.
   const [streamedPeerIds, setStreamedPeerIds] = useState<Set<string>>(new Set());
+  // A peer the reconciliation sweep has redialed at least STUCK_PEER_ATTEMPT_THRESHOLD times
+  // with no connection yet. The sweep's own backoff is deliberately uncapped (see its comment),
+  // and correctly so -- this doesn't change that. It only stops the tile from looking identical
+  // to a connection that's about to succeed, which was the entire "stuck forever, no feedback"
+  // complaint from the office retest.
+  const [stuckPeerIds, setStuckPeerIds] = useState<Set<string>>(new Set());
+  // Populated only for peers already in stuckPeerIds, once diagnostics classify their failure as
+  // a genuine, durable network limitation (see STUCK_PEER_USER_COPY) rather than "still trying".
+  // Drives the tile's specific caption instead of the generic one -- cleared at every site that
+  // clears stuckPeerIds so the two never drift out of sync.
+  const [stuckVerdicts, setStuckVerdicts] = useState<Map<string, FailureVerdict>>(new Map());
   const spotlightContainerRef = useRef<HTMLDivElement | null>(null);
 
   // Quality polling
@@ -1004,6 +1060,29 @@ const VideoChat: React.FC<VideoChatProps> = ({
           const report = await pc.getStats();
           const sample = sampleFromReport(peerId, report, statsBaselinesRef.current);
           if (sample) samples.push(sample);
+
+          // Diagnostics: the stats report is the only place the *remote* side's candidates are
+          // visible — peerjs owns the signaling channel and never surfaces the candidates it
+          // applies, so there is no event to listen to. recordCandidateFields de-dupes, which
+          // is what makes it safe to re-harvest the same report every tick.
+          report.forEach((raw) => {
+            const r = raw as unknown as Record<string, unknown>;
+            const t = r.type as string;
+            if (t !== "local-candidate" && t !== "remote-candidate") return;
+            recordCandidateFields(peerId, t === "local-candidate" ? "local" : "remote", {
+              type: (r.candidateType as string) ?? "unknown",
+              protocol: ((r.protocol as string) ?? "unknown").toLowerCase(),
+              address: (r.address as string) ?? (r.ip as string) ?? "",
+              port: r.port != null ? String(r.port) : undefined,
+            });
+          });
+
+          // candType is "<local>/<remote>" by construction (videoStats.ts) — "?" while no pair
+          // has been selected yet, which is exactly when there is nothing to record.
+          if (sample && sample.candType.includes("/") && !sample.candType.includes("?")) {
+            const [localType, remoteType] = sample.candType.split("/");
+            recordSelectedPair(peerId, localType, remoteType, sample.candProto);
+          }
         } catch { /* stats not yet available for this peer */ }
       }
       if (samples.length === 0) return;
@@ -1064,7 +1143,22 @@ const VideoChat: React.FC<VideoChatProps> = ({
       statsEnabledRef.current = true;
       return "video stats on (persists across reloads)";
     };
-    return () => { delete w.__videoStats; delete w.__videoStatsOn; };
+
+    // Session diagnostics (sessionDiagnostics.ts). `__videoDiag()` is the one to reach for
+    // first: one line per peer saying which tier it reached and what it gathered.
+    // `__videoDiagSave()` writes the full export to a file — the point being that every
+    // participant runs it and the files are compared side by side, which is the thing
+    // chrome://webrtc-internals structurally cannot do.
+    w.__videoDiag = () => formatPeerSummaries();
+    w.__videoDiagJson = () => JSON.stringify(exportDiagnostics(), null, 2);
+    w.__videoDiagSave = () => downloadDiagnosticsFile();
+    return () => {
+      delete w.__videoStats;
+      delete w.__videoStatsOn;
+      delete w.__videoDiag;
+      delete w.__videoDiagJson;
+      delete w.__videoDiagSave;
+    };
   }, []);
 
   // Attach camera preview stream whenever share preview becomes visible.
@@ -2082,6 +2176,23 @@ const buildDspChain = async (
   /** Floor between dials to one peer, so the sweep, new-user, room-participants and
    *  peer.on("open") can all call callPeerIfReady freely without stacking offers. */
   const REDIAL_MIN_INTERVAL_MS = 2500;
+
+  /** Gap between successive signaling actions — dials AND answers alike. One client's single
+   *  PeerJS socket carries every mesh peer's handshake, so firing them in the same tick is what
+   *  turns a lossy link into a synchronized multi-peer stall instead of one isolated slow
+   *  connection. See `signalPacer.ts` for why both directions share one clock. */
+  const DIAL_STAGGER_MS = 200;
+
+  /**
+   * The one clock every signaling-initiating action passes through: outgoing dials, the
+   * reconciliation sweep's re-dials, and inbound answers. Created once per mount; `cancelAll`
+   * on teardown guarantees nothing fires into a destroyed peer.
+   */
+  const signalPacerRef = useRef<SignalPacer | null>(null);
+  if (signalPacerRef.current === null) {
+    signalPacerRef.current = createSignalPacer({ spacingMs: DIAL_STAGGER_MS });
+  }
+  const pace = (fn: () => void) => signalPacerRef.current?.pace(fn);
   const lastDialAtRef = useRef<Map<string, number>>(new Map());
   /** Peer ids this client has itself used. A fresh uuid is minted per peer rebuild, so without
    *  this the reconciliation sweep would happily dial a former self that the presence server
@@ -2092,6 +2203,11 @@ const buildDspChain = async (
   /** Re-dial bookkeeping for the reconciliation sweep: attempt counts and per-peer backoff. */
   const redialAttemptsRef = useRef<Map<string, number>>(new Map());
   const redialNotBeforeRef = useRef<Map<string, number>>(new Map());
+  // Set the first time this session shows the "having trouble connecting" toast, so a second or
+  // third stuck peer in the same call doesn't repeat it. Resets naturally on remount -- a new
+  // call session always gets a fresh sessionRetryKey from SessionPage, same invariant stuckPeerIds
+  // itself already relies on.
+  const stuckNetworkToastShownRef = useRef(false);
   /** Receive-only stand-in, so a peer can still be dialed when local media failed entirely. */
   const emptyStreamRef = useRef<MediaStream>(new MediaStream());
 
@@ -2113,15 +2229,39 @@ const buildDspChain = async (
   const attachPcWatchdog = (peerId: string, call: MediaConnection) => {
     const pc = call.peerConnection;
     if (!pc) return;
+
+    // Candidate-level diagnostics. The stats poller can only read the *selected* pair, which by
+    // definition exists only once a pair has already succeeded -- so without this, every failed
+    // pair (the exact thing we need to explain) is invisible. Recording each candidate as it is
+    // gathered is what distinguishes "we never gathered a reflexive candidate" from "we gathered
+    // one and the pair still failed", and surfaces mDNS `.local` host candidates, which is the
+    // signature of a same-office pair whose network blocks mDNS resolution.
+    pc.addEventListener("icecandidate", (ev) => {
+      recordIceCandidate(peerId, ev.candidate, "local");
+    });
+    pc.addEventListener("icecandidateerror", (ev) => {
+      const e = ev as RTCPeerConnectionIceErrorEvent;
+      // Fires per STUN server that failed to respond -- directly diagnostic for the STUN tier,
+      // and silent in the UI today.
+      recordDiag("ice", "candidate-error", peerId, {
+        url: e.url,
+        errorCode: e.errorCode,
+        errorText: e.errorText,
+      });
+    });
+
     const onChange = () => {
       const meta = metaFor(call);
       const cs = pc.connectionState;
       const ice = pc.iceConnectionState;
+      recordIceState(peerId, cs, ice);
       if (cs === "connected" || ice === "connected" || ice === "completed") {
         meta.negotiated = true;
         meta.disconnectedSince = null;
         redialAttemptsRef.current.delete(peerId);
         redialNotBeforeRef.current.delete(peerId);
+        setStuckPeerIds((prev) => (prev.has(peerId) ? new Set([...prev].filter((id) => id !== peerId)) : prev));
+        setStuckVerdicts((prev) => (prev.has(peerId) ? new Map([...prev].filter(([id]) => id !== peerId)) : prev));
         return;
       }
       if (cs === "disconnected" || ice === "disconnected") {
@@ -2187,6 +2327,8 @@ const buildDspChain = async (
       metaFor(call).negotiated = true;
       redialAttemptsRef.current.delete(peerId);
       redialNotBeforeRef.current.delete(peerId);
+      setStuckPeerIds((prev) => (prev.has(peerId) ? new Set([...prev].filter((id) => id !== peerId)) : prev));
+      setStuckVerdicts((prev) => (prev.has(peerId) ? new Map([...prev].filter(([id]) => id !== peerId)) : prev));
       applyVideoQualityCap(call);
       attachStream(peerId, remoteStream);
     });
@@ -2195,7 +2337,7 @@ const buildDspChain = async (
     setRemotePeerIds((ids) => Array.from(new Set([...ids, peerId])));
   };
 
-  const dial = (peerId: string, stream: MediaStream) => {
+  const dial = (peerId: string, stream: MediaStream, batchInfo?: DialBatchInfo) => {
     if (!peerRef.current) return; // torn down/rebuilt while a self-promotion timer was pending
     const callStream = screenTrackRef.current
       ? new MediaStream([screenTrackRef.current, ...stream.getAudioTracks()])
@@ -2203,7 +2345,14 @@ const buildDspChain = async (
     const call = peerRef.current.call(peerId, callStream);
     if (!call) return; // peerjs returns undefined while its signaling socket is down
     lastDialAtRef.current.set(peerId, Date.now());
-    call.on("error", (err: Error) => console.error("🛑 outgoing call err", peerId, err));
+    recordDial(peerId, "outgoing", {
+      screenShare: !!screenTrackRef.current,
+      ...(batchInfo ? { batchId: batchInfo.batchId, batchSize: batchInfo.batchSize } : {}),
+    });
+    call.on("error", (err: Error) => {
+      console.error("🛑 outgoing call err", peerId, err);
+      recordPeerError(peerId, `outgoing call: ${err.message}`);
+    });
     registerCall(peerId, call, "out");
   };
 
@@ -2225,7 +2374,7 @@ const buildDspChain = async (
    * subsequent trigger (new-user, room-participants, the sweep) no-oped and the tile stayed
    * black for the whole session. "connecting" is now time-bounded, so waiting is always finite.
    */
-  const callPeerIfReady = (peerId: string, stream: MediaStream) => {
+  const callPeerIfReady = (peerId: string, stream: MediaStream, batchInfo?: DialBatchInfo) => {
     if (!peerId || peerId === openPeerIdRef.current || ownPeerIdsRef.current.has(peerId)) return;
     if (!peerRef.current || !peerReadyRef.current) { pendingPeerIdsRef.current.add(peerId); return; }
 
@@ -2241,14 +2390,55 @@ const buildDspChain = async (
     // dial anyway, because the safe fallback is whichever action makes progress. On the answer
     // side that is "answer"; here it is "dial". Both err toward a connection existing.
     if (!openPeerIdRef.current || weOwnTheOffer(openPeerIdRef.current, peerId)) {
-      dial(peerId, stream);
+      // Who wins the offer is a purely app-level decision, invisible to webrtc-internals — and
+      // a standoff here (both sides waiting) is a failure mode that looks identical to a NAT
+      // problem from the transport layer alone. Recording both sides of the branch is what
+      // makes the two distinguishable after the fact.
+      recordDiag("signal", "glare-won", peerId, { ownId: openPeerIdRef.current });
+      dial(peerId, stream, batchInfo);
       return;
     }
+    recordDiag("signal", "glare-deferred", peerId, {
+      ownId: openPeerIdRef.current,
+      selfPromoteInMs: GLARE_SELF_PROMOTION_MS,
+    });
     const timer = setTimeout(() => {
       selfPromotionTimersRef.current.delete(peerId);
-      if (healthTo(peerId) === "none") dial(peerId, stream);
+      if (healthTo(peerId) === "none") {
+        recordDiag("signal", "glare-self-promoted", peerId);
+        dial(peerId, stream, batchInfo);
+      }
     }, GLARE_SELF_PROMOTION_MS);
     selfPromotionTimersRef.current.set(peerId, timer);
+  };
+
+  /**
+   * Spaces a batch of dials out instead of firing them all in the same tick.
+   *
+   * PeerJS opens exactly one signaling WebSocket per client, and every OFFER/CANDIDATE for
+   * every mesh peer that client dials is serialized onto that single TCP stream. Joining a room
+   * with N existing peers used to fire all N dials synchronously -- fine on a good link, but on
+   * a weak/distant one, TCP head-of-line blocking means one lost segment can stall every queued
+   * message, not just one peer's -- producing exactly the reported symptom (several connections
+   * stuck on "Connecting..." together, worse the more people are already in the room). Spacing
+   * dials by DIAL_STAGGER_MS costs a few hundred ms of total spread, negligible next to
+   * GLARE_SELF_PROMOTION_MS (7s), and touches nothing about the tie-break or backoff logic.
+   *
+   * `batchId`/`batchSize` are recorded on each dial (see `dial()` -> `recordDial`) purely for
+   * diagnostics: the next retest's export can show whether staggering actually reduced
+   * clustered `disconnected` events, rather than staying a plausible-but-unmeasured guess.
+   */
+  const staggerDials = (ids: string[], stream: MediaStream, source: string) => {
+    if (ids.length === 0) return;
+    const batchInfo: DialBatchInfo = { batchId: `${source}-${Date.now()}`, batchSize: ids.length };
+    ids.forEach((peerId) => {
+      pace(() => {
+        // Re-checked at run time, not schedule time: a peer can leave, connect by another path,
+        // or the room can tear down entirely while this action sits in the queue.
+        if (teardownRef.current) return;
+        callPeerIfReady(peerId, stream, batchInfo);
+      });
+    });
   };
 
   /** Snapshot-then-clear, so an id that callPeerIfReady legitimately re-adds (because
@@ -2256,7 +2446,7 @@ const buildDspChain = async (
   const drainPendingPeers = (stream: MediaStream) => {
     const ids = Array.from(pendingPeerIdsRef.current);
     pendingPeerIdsRef.current.clear();
-    ids.forEach((id) => callPeerIfReady(id, stream));
+    staggerDials(ids, stream, "drain-pending");
   };
 
   /**
@@ -2281,6 +2471,10 @@ const buildDspChain = async (
     // Empty deps on purpose: everything is read through refs, so this interval lives for the
     // whole call instead of being torn down and rebuilt on every join and leave.
     const RECONCILE_INTERVAL_MS = 3000;
+    // 2s+4s+8s+16s of backoff before the 5th attempt fires -- ~30s of genuinely unreachable
+    // before a user sees anything beyond a spinner. Matches the plan's own estimate; tune here
+    // if the next retest shows this firing too eagerly on routine slow joins.
+    const STUCK_PEER_ATTEMPT_THRESHOLD = 5;
     const timer = window.setInterval(() => {
       if (teardownRef.current) return;
       if (!peerRef.current || !peerReadyRef.current) return;
@@ -2299,6 +2493,8 @@ const buildDspChain = async (
         if (health === "connected") {
           redialAttemptsRef.current.delete(peerId);
           redialNotBeforeRef.current.delete(peerId);
+          setStuckPeerIds((prev) => (prev.has(peerId) ? new Set([...prev].filter((id) => id !== peerId)) : prev));
+          setStuckVerdicts((prev) => (prev.has(peerId) ? new Map([...prev].filter(([id]) => id !== peerId)) : prev));
           continue;
         }
         if (health === "connecting") continue;
@@ -2311,9 +2507,40 @@ const buildDspChain = async (
         // 2s, 4s, 8s, 16s, then 30s forever. Deliberately not attempt-capped: the room holds at
         // most 5 people, so a 30s retry costs nothing, whereas giving up leaves a permanently
         // dead tile -- the exact symptom this exists to end.
-        redialNotBeforeRef.current.set(peerId, now + Math.min(2000 * 2 ** (attempt - 1), 30_000));
+        //
+        // ±15% jitter matters as much as the backoff itself. Peers that died together -- one
+        // peer rebuild, one network blip, one expired NEGOTIATION_BUDGET_MS cohort -- share an
+        // attempt count, so an exact backoff makes them eligible on the same sweep tick forever,
+        // re-dialing the whole room as one burst. Jitter breaks that lockstep.
+        const backoff = Math.min(2000 * 2 ** (attempt - 1), 30_000);
+        redialNotBeforeRef.current.set(peerId, now + backoff * (0.85 + Math.random() * 0.3));
         console.warn(`[reconcile] gap to ${peerId} (roster says present, nothing connected) — re-dial attempt ${attempt}`);
-        callPeerIfReady(peerId, stream);
+        if (attempt === STUCK_PEER_ATTEMPT_THRESHOLD) {
+          recordDiag("error", "peer-stuck-threshold", peerId, { attempt });
+          setStuckPeerIds((prev) => (prev.has(peerId) ? prev : new Set(prev).add(peerId)));
+        }
+        // Re-checked every tick (not just once at the threshold instant) because the diagnostics
+        // recorder can still read "connecting"/"unknown" right at the 5th attempt if the stats
+        // poller hasn't sampled fresh remote-candidate data yet (REMOTE_CANDIDATE_GRACE_MS) --
+        // this lets the tile's caption upgrade once real evidence resolves, instead of locking in
+        // the generic fallback forever. Retry cadence above is completely unaffected either way.
+        if (attempt >= STUCK_PEER_ATTEMPT_THRESHOLD) {
+          const summary = getPeerSummaries().find((s) => s.peerId === peerId);
+          const verdict = summary ? classifyVerdict(summary) : null;
+          if (verdict && STUCK_PEER_USER_COPY[verdict]) {
+            setStuckVerdicts((prev) => (prev.get(peerId) === verdict ? prev : new Map(prev).set(peerId, verdict)));
+            if (!stuckNetworkToastShownRef.current) {
+              stuckNetworkToastShownRef.current = true;
+              showAlert(STUCK_PEER_ROOM_TOAST_TEXT, "warning");
+            }
+          }
+        }
+        // Paced, not inline: this loop walks the whole roster, so a cohort that failed together
+        // would otherwise re-dial together -- the same burst this sweep is meant to heal.
+        pace(() => {
+          if (teardownRef.current) return;
+          callPeerIfReady(peerId, stream);
+        });
       }
     }, RECONCILE_INTERVAL_MS);
     return () => window.clearInterval(timer);
@@ -2374,6 +2601,9 @@ const buildDspChain = async (
     intentionalCloseRef.current = false;
     presenceReconnectAttemptsRef.current = 0;
     teardownRef.current = false;
+    // Re-arm the pacer alongside teardownRef: this effect re-runs on acquireNonce bumps (media
+    // recovery), and a pacer left cancelled would silently swallow every dial thereafter.
+    signalPacerRef.current?.reset();
     peerRetriesRef.current = 0;
     mediaAcquiredRef.current = false;
     initialCameraStateSentRef.current = false;
@@ -2473,13 +2703,21 @@ const buildDspChain = async (
         // arrived while our peer was down) got a roster row and no tile at all. Dial
         // them the same way new-user does; callPeerIfReady parks them if we aren't
         // ready yet, and no-ops when a live connection already exists.
+        //
+        // Collected rather than dialed inline: joining a room with several existing peers
+        // otherwise dials all of them in this one synchronous forEach. staggerDials spaces
+        // them out instead — see its own comment for why that matters on a weak link.
+        const toDial: string[] = [];
         Object.keys(snapshot).forEach((peerId) => {
           if (peerId === openPeerIdRef.current) return;
           setRemotePeerIds((ids) => Array.from(new Set([...ids, peerId])));
           const stream = localStreamRef.current;
           if (!stream || !peerReadyRef.current) { pendingPeerIdsRef.current.add(peerId); return; }
-          callPeerIfReady(peerId, stream);
+          toDial.push(peerId);
         });
+        if (toDial.length > 0 && localStreamRef.current) {
+          staggerDials(toDial, localStreamRef.current, "room-participants");
+        }
         if (joinRetryTimerRef.current && Object.keys(snapshot).length > 1) {
           window.clearInterval(joinRetryTimerRef.current);
           joinRetryTimerRef.current = null;
@@ -2574,6 +2812,9 @@ const buildDspChain = async (
       }
 
       if (type === "user-left" && from) {
+        // Only a real departure clears the peer's diagnostics. A media failure deliberately
+        // does not (see makeCleanupFor) — that summary is the record of what went wrong.
+        forgetDiagPeer(from);
         if (spotlightPeerIdRef.current === from) setSpotlightPeerId(null);
         setRaisedHands((prev) => {
           if (!prev.has(from)) return prev;
@@ -2609,6 +2850,8 @@ const buildDspChain = async (
         lastDialAtRef.current.delete(from);
         redialAttemptsRef.current.delete(from);
         redialNotBeforeRef.current.delete(from);
+        setStuckPeerIds((prev) => (prev.has(from) ? new Set([...prev].filter((id) => id !== from)) : prev));
+        setStuckVerdicts((prev) => (prev.has(from) ? new Map([...prev].filter(([id]) => id !== from)) : prev));
         removePeerFromRecordingMix(from);
         streamRegistryRef.current.delete(from);
         setStreamedPeerIds((prev) => {
@@ -2767,8 +3010,23 @@ const buildDspChain = async (
     // immediately (VITE_WS_URL_PEER is easy to point at the wrong scheme or host).
     console.info("🔗 PeerJS signaling target", { ...PEER_CONFIG });
 
+    // Idempotent per room, so StrictMode's double-mount doesn't discard the first mount's
+    // events. Records the ICE server list too — "which STUN servers was this session actually
+    // given" is the first question to ask of any export that shows no srflx candidates.
+    startDiagSession(room ?? "unknown");
+    recordDiag("signal", "ice-config", undefined, {
+      iceServers: PEER_CONFIG.config?.iceServers?.map((s) => s.urls) ?? [],
+      host: PEER_CONFIG.host,
+      secure: PEER_CONFIG.secure,
+    });
 
-    const MAX_PEER_REBUILDS = 3;
+    // Raised from 3. The backoff is 1s/2s/4s/8s/16s, so 3 attempts gave up after ~7 seconds --
+    // premature on exactly the link this matters for. Rebuilding the whole Peer means tearing
+    // down and re-establishing the one signaling socket, and a weak/lossy connection can easily
+    // need longer than 7s to get that back. 5 attempts spans ~31s before the terminal banner,
+    // and the user is not left guessing meanwhile: each retry updates the "retrying (n/5)"
+    // message, and the Retry button forces an immediate attempt at any point.
+    const MAX_PEER_REBUILDS = 5;
     // createPeer and rebuildPeer are mutually recursive — a peer's error handler
     // triggers a rebuild, and a rebuild creates a peer — so both are function
     // declarations, which hoist, rather than const arrows that would not.
@@ -2801,6 +3059,7 @@ const buildDspChain = async (
 
       peer.on("open", (id) => {
         if (id !== myPeerId) console.warn("⚠️ PeerJS id mismatch", { expected: myPeerId, actual: id });
+        setDiagOwnPeerId(id);
         peerReadyRef.current = true;
         peerRetriesRef.current = 0;
         setMediaLinkError(null);
@@ -2820,6 +3079,7 @@ const buildDspChain = async (
       peer.on("error", (err: Error & { type?: string }) => {
         console.error("🛑 PeerJS error", err);
         const type = err.type ?? "unknown";
+        recordDiag("error", "peerjs-error", undefined, { type, message: err.message });
         // `network` is the recoverable one: peerjs only disconnects, keeping
         // _lastServerId, so the `disconnected` handler's reconnect() genuinely
         // restores this same peer and re-emits "open". Everything else here is
@@ -2838,6 +3098,14 @@ const buildDspChain = async (
       });
       peer.on("disconnected", () => {
         peerReadyRef.current = false;
+        // The signaling-socket signature to watch for on a weak link: this fires when the
+        // PeerJS WebSocket itself drops, which -- per the office retest finding -- is exactly
+        // what a lossy connection does to the one socket carrying every mesh peer's handshake.
+        // pendingPeerIdsRef's size at this moment is how many dials just got parked, about to
+        // be released as a synchronized batch by drainPendingPeers once reconnect() succeeds.
+        recordDiag("signal", "peerjs-disconnected", undefined, {
+          parkedPeerCount: pendingPeerIdsRef.current.size,
+        });
         // PeerJS's own signaling reconnect — distinct from our presence-socket
         // reconnect above. Both guards are load-bearing: destroy() emits
         // "disconnected" on its way out (before setting _destroyed), and
@@ -2928,21 +3196,41 @@ const buildDspChain = async (
         const waitForLocalStream = () => {
           const localStream = localStreamRef?.current;
           if (localStream) {
-            const ok = answered(() => call.answer(
-              screenTrackRef.current
-                ? new MediaStream([screenTrackRef.current, ...localStream.getAudioTracks()])
-                : localStream
-            ));
-            // registerCall AFTER answer(): peerjs only builds the RTCPeerConnection inside
-            // answer(), so attaching the watchdog any earlier would find no pc to listen on.
-            if (ok) registerCall(peerId, call, "in");
+            // Paced. This is the larger half of the burst for someone joining a busy room: glare
+            // means they are DIALED BY roughly half the room, so several inbound calls land at
+            // once and each answer pushes an ANSWER plus trickled candidates onto the one
+            // signaling socket. Sharing the pacer with the dial side is the point -- both write
+            // to the same socket, so spacing them separately would still let them collide.
+            pace(() => {
+              if (teardownRef.current) return;
+              const fresh = localStreamRef?.current ?? localStream;
+              const ok = answered(() => call.answer(
+                screenTrackRef.current
+                  ? new MediaStream([screenTrackRef.current, ...fresh.getAudioTracks()])
+                  : fresh
+              ));
+              // registerCall AFTER answer(): peerjs only builds the RTCPeerConnection inside
+              // answer(), so attaching the watchdog any earlier would find no pc to listen on.
+              if (ok) registerCall(peerId, call, "in");
+            });
           } else if (waitAttempts < 30) {
             waitAttempts++;
-            setTimeout(waitForLocalStream, 200);
+            // Jittered. A flat 200ms poll phase-locks every inbound call still waiting on local
+            // media: they all retry on the same cadence and all answer on the very tick the
+            // stream lands. The pacer would serialize them anyway, but arriving spread out keeps
+            // the queue short rather than deep.
+            //
+            // Centred on the original 200ms rather than widened around it: this wait is a term in
+            // NEGOTIATION_BUDGET_MS (see peerLinkHealth.ts), so a bigger spread would eat the ICE
+            // window. 170-230ms de-phases fine and holds the worst case near where it was.
+            setTimeout(waitForLocalStream, 170 + Math.random() * 60);
           } else {
             // Camera unavailable — answer without local stream so we can still receive remote video.
-            const ok = answered(() => call.answer(screenTrackRef.current ? new MediaStream([screenTrackRef.current]) : new MediaStream()));
-            if (ok) registerCall(peerId, call, "in");
+            pace(() => {
+              if (teardownRef.current) return;
+              const ok = answered(() => call.answer(screenTrackRef.current ? new MediaStream([screenTrackRef.current]) : new MediaStream()));
+              if (ok) registerCall(peerId, call, "in");
+            });
           }
         };
         waitForLocalStream();
@@ -2955,6 +3243,11 @@ const buildDspChain = async (
     // exactly this, since PeerJS mints a new id per rejoin anyway.
     function rebuildPeer(reason: string) {
       if (teardownRef.current) return;
+      recordDiag("signal", "peer-rebuild", undefined, {
+        reason,
+        attempt: peerRetriesRef.current + 1,
+        max: MAX_PEER_REBUILDS,
+      });
       if (peerRetriesRef.current >= MAX_PEER_REBUILDS) {
         setMediaLinkError(
           `Video connection unavailable (${reason}) — reconnecting failed ${MAX_PEER_REBUILDS} times. Use Retry, or rejoin the session.`
@@ -3189,6 +3482,13 @@ const buildDspChain = async (
       // this flag that handler would try to reconnect (or schedule a rebuild) on
       // the way out, leaving an orphan Peer behind after the user left the room.
       teardownRef.current = true;
+      // Drop every queued dial/answer. The individual actions re-check teardownRef anyway, but
+      // clearing the timers means nothing is left holding a reference to a torn-down peer.
+      signalPacerRef.current?.cancelAll();
+      // Marks the diagnostics session finished without clearing it — the export stays available
+      // after the call, which is usually when someone thinks to grab it. What this prevents is a
+      // rejoin of the same room resuming the old session and carrying its stale peers forward.
+      endDiagSession();
       retryMediaLinkRef.current = null;
       if (peerRebuildTimerRef.current) { window.clearTimeout(peerRebuildTimerRef.current); peerRebuildTimerRef.current = null; }
       peerRetriesRef.current = 0;
@@ -3466,6 +3766,13 @@ const buildDspChain = async (
 
   return (
     <Box sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}>
+
+      {/* ── Live connection-tier panel (VideoDiagPanel) ──
+          Visible by default -- unlike meshStats below, this needs no flag or URL param. Built
+          for the LAN/STUN retest: every participant sees their own tier (LAN/STUN/failed) at a
+          glance, draggable out of the way, dismissible per-session via its own X button. This is
+          deliberately temporary scaffolding for that test, not a permanent fixture. */}
+      <VideoDiagPanel />
 
       {/* ── Diagnostics overlay (opt-in: ?videostats=1, or window.__videoStatsOn()) ──
           Deliberately on-screen rather than console-only: the person experiencing the lag is
@@ -3853,6 +4160,8 @@ const buildDspChain = async (
               hasStream={streamedPeerIds.has(peerId)}
               tileWidth={galleryTileWidth}
               isCameraOff={camerasOff.has(peerId)}
+              stuck={stuckPeerIds.has(peerId)}
+              stuckReason={stuckVerdicts.has(peerId) ? STUCK_PEER_USER_COPY[stuckVerdicts.get(peerId)!] ?? null : null}
             />
           ))}
         </Box>

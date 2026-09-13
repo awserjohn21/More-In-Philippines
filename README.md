@@ -82,7 +82,7 @@ Start all of the first three with `npm run dev`, or one at a time with `npm run 
 
 | Area | Choice |
 |---|---|
-| Video | simple-peer, PeerJS |
+| Video | PeerJS (mesh, signaling) |
 | Editor | Quill 2, y-quill |
 | Document sync | Yjs, y-websocket, and `yjs-server.cjs` |
 

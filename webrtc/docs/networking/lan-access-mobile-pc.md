@@ -141,7 +141,7 @@ after clicking through the `:5173` warning.
 | Login works, but API calls are blocked with a CORS message | Origin (LAN IP:5173) not in `CORS_ALLOWED_ORIGINS` | Add the origin to `CORS_ALLOWED_ORIGINS` in `.env`, restart backend |
 | Joined the room, roster/knock never updates | Presence `:6969` `wss://` cert not trusted (device hasn't installed the root CA) | Install the mkcert root CA on the device — clicking through the `:5173` warning does not cover `wss://` |
 | Page loads but document won't sync | Yjs `:1234` `wss://` cert not trusted on the device | Install the root CA (see Mobile cert trust above) — there is no click-through option for `wss://` |
-| Video never connects | PeerJS `:9000` `wss://` cert not trusted, or NAT/TURN | Install the root CA; for cross-network use TURN in `src/config/Peer.js` |
+| Video never connects | PeerJS `:9000` `wss://` cert not trusted, or no usable ICE path | Install the root CA; then run `__videoDiag()` in the console to see which tier the pair reached and what candidates it gathered |
 | Paywall/Lightning calls fail from a device using the IP | Mixed content: HTTPS page → `http://` paywall | See caveat below |
 
 **Verify a server's cert actually covers the LAN IP:**
@@ -166,5 +166,20 @@ echo | openssl s_client -connect <lan-ip>:6969 -servername <lan-ip> 2>/dev/null 
   `CORS_ALLOWED_ORIGINS`, and re-verify the certs. Since `CORS_ALLOWED_ORIGINS` is
   a runtime env var checked via `.allowed_origin_fn`, only a backend restart is
   needed — no recompile.
-- **WebRTC across networks.** Same-LAN video works via STUN. Across different
-  networks you need reachable TURN servers configured in `src/config/Peer.js`.
+- **WebRTC across networks.** ICE configuration lives in `src/config/api.ts`
+  (`PEER_CONFIG.config.iceServers`, from `VITE_STUN_URLS`) — not `src/config/Peer.js`,
+  which is dead code and never held it. The room is deliberately **STUN-only**, with no
+  TURN fallback: a pair connects either `host`/`host` (same LAN) or `srflx`/`srflx` (via
+  STUN), and one that can find neither path fails rather than relaying.
+
+  Two same-LAN failure modes are worth knowing, because they look like a cross-network
+  problem but are not: a network that blocks **mDNS** multicast stops Chrome's
+  `<uuid>.local` host candidates from resolving, and the reflexive fallback then needs
+  **NAT hairpinning**, which many routers don't do. That combination is why two people in
+  the same office can fail to connect while both reach someone at home.
+
+  To tell these apart, run `__videoDiag()` in the browser console for a per-peer verdict
+  (tier reached, candidates gathered, mDNS flag), or `__videoDiagSave()` to export the full
+  record. Collect the export from **every** participant — a single side's log cannot
+  distinguish "they sent no candidates" from "we rejected theirs", which is precisely the
+  limitation of `chrome://webrtc-internals`.
