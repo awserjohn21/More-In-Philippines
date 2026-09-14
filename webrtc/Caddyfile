@@ -1,34 +1,35 @@
 # Caddyfile — reverse proxy + static frontend for the GCP video field-test deployment.
 # See docs/networking/gcp-video-deployment-proposal.md (Option A, section 3).
 #
-# Replace `example.com` below with the real domain or free sslip.io hostname once the VM
-# exists (section 5) — it doesn't yet, so this is a placeholder throughout.
+# {$DEPLOY_DOMAIN} is Caddy's native runtime env-var substitution — set it in
+# docker-compose.deploy.yaml (from .env.deploy) to the real domain or free sslip.io hostname
+# once the VM exists (section 5). Using the env var instead of a hardcoded literal means the
+# domain can change without rebuilding this image — only .env.deploy needs editing.
 #
 # Caddy manages one automatic HTTPS certificate per HOSTNAME, not per port, and reuses it
 # across every site block below for the same hostname — so backend/Yjs/PeerJS each get
 # their own TLS-terminated port without needing a separate certificate each. The ACME
-# challenge itself only needs the plain `example.com` block's port (80/443) reachable.
+# challenge itself only needs the plain block's port (80/443) reachable.
 #
 # backend and Yjs already run in plain HTTP/WS internally when USE_HTTPS=false — Caddy is
-# the only thing terminating TLS. PeerJS's local dev script hardcodes --sslkey/--sslcert;
-# its deployment invocation must drop those flags to speak plain HTTP internally too (that's
-# a note for whoever writes the eventual deploy compose file, not controlled by this file).
+# the only thing terminating TLS. PeerJS's deploy invocation (docker-compose.deploy.yaml)
+# drops its local dev script's --sslkey/--sslcert flags to speak plain HTTP internally too.
 
-example.com {
+{$DEPLOY_DOMAIN} {
 	root * /usr/share/caddy
 	file_server
 	try_files {path} /index.html
 	encode gzip
 }
 
-example.com:6969 {
+{$DEPLOY_DOMAIN}:6969 {
 	reverse_proxy backend:6969
 }
 
-example.com:1234 {
+{$DEPLOY_DOMAIN}:1234 {
 	reverse_proxy yjs:1234
 }
 
-example.com:9000 {
+{$DEPLOY_DOMAIN}:9000 {
 	reverse_proxy peerjs:9000
 }
