@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within, act } from '@testing-library/react';
+import { render, screen, waitFor, within, act, fireEvent } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { ThemeProvider } from '@mui/material';
 
@@ -275,6 +275,54 @@ describe('Client home dashboard', () => {
     });
     expect(within(strip).getByText('npub1bra…bravo')).toBeInTheDocument();
     expect(within(strip).queryByText('npub1del…delta')).not.toBeInTheDocument();
+  });
+
+  // The strip used to be a permanent horizontal scroller, so the dashboard carried a
+  // scrollbar however few consultations there were. It now previews a fixed number and
+  // hands the rest to the Consultations page.
+  it('caps the preview strip and offers the remainder as a link to the Consultations page', async () => {
+    const now = Date.now();
+    const iso = (offsetMs: number) => new Date(now + offsetMs).toISOString();
+    const npubs = ['alpha', 'bravo', 'charl', 'delta', 'echoo'];
+    mockedApi.get.mockImplementation((url: string) => {
+      if (url === '/db_api/user') {
+        return Promise.resolve({ data: { user: { npub: 'npub1client', display_name: 'Alice' } } });
+      }
+      if (url === '/db_api/lawyers') {
+        return Promise.resolve({ data: FIXTURE_LAWYERS.map(l => ({ id: l.id, npub: l.npub })) });
+      }
+      if (url === '/db_api/my_client_bookings') {
+        // Five upcoming, each an hour further out than the last.
+        return Promise.resolve({
+          data: npubs.map((tag, i) => ({
+            id: 100 + i,
+            lawyer_id: 20 + i,
+            lawyer_npub: `npub1${tag}00000000000${tag}`,
+            start_time: iso((i + 2) * 3_600_000),
+            end_time: iso((i + 3) * 3_600_000),
+            status: 'booked',
+            reason: null,
+            attorney_confirmed: true,
+          })),
+        });
+      }
+      return Promise.reject(new Error(`unexpected url: ${url}`));
+    });
+
+    renderHome();
+
+    const strip = await screen.findByTestId('my-consultations-strip');
+    await waitFor(() => {
+      expect(within(strip).getByText('npub1alp…alpha')).toBeInTheDocument();
+    });
+    // Three shown, the last two deferred.
+    expect(within(strip).getByText('npub1bra…bravo')).toBeInTheDocument();
+    expect(within(strip).getByText('npub1cha…charl')).toBeInTheDocument();
+    expect(within(strip).queryByText('npub1del…delta')).not.toBeInTheDocument();
+    expect(within(strip).queryByText('npub1ech…echoo')).not.toBeInTheDocument();
+
+    fireEvent.click(within(strip).getByText('2 more consultations →'));
+    expect(mockNavigate).toHaveBeenCalledWith('/consultations');
   });
 
   describe('roster session cache', () => {

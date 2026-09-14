@@ -7,6 +7,7 @@ import {
   Card,
   CardContent,
   Button,
+  ButtonBase,
   Avatar,
   Skeleton,
   Alert,
@@ -68,6 +69,10 @@ export interface Consultation {
 /** Above this many lawyers the carousel shows a counter instead of one dot each —
  *  20 dots plus gaps is already ~290px, and the row cannot shrink. */
 const DOT_INDICATOR_LIMIT = 12;
+
+/** Consultation cards the dashboard previews before deferring to the Consultations page.
+ *  One full row at `lg`, so the strip never needs its own scrollbar. */
+const DASHBOARD_CONSULTATIONS = 3;
 
 const PRACTICE_AREAS: { label: string; value: PracticeArea }[] = [
   { label: 'All Attorneys', value: 'all' },
@@ -1053,31 +1058,46 @@ function CHome() {
             <Typography variant="h6">My Consultations</Typography>
             <Button onClick={() => navigate('/consultations')}>See all →</Button>
           </Box>
-          <Box sx={{ display: 'flex', gap: 2, overflowX: 'auto', pb: 2 }}>
-            {/* Preview upcoming sessions only — past/completed ones belong on the
-                Bookings page's "Past rooms" section, not this "what's next" strip.
-                Same hook the ribbon above already uses, so both read one source. */}
-            {myConsultations.filter(c => c.status !== 'completed').map(cons => (
-              <Box key={cons.id} sx={{ minWidth: 300 }}>
-                <ConsultationCard consultation={cons} onReschedule={setReschedulingConsultation} />
+          {/* Preview upcoming sessions only — past/completed ones belong on the
+              Bookings page's "Past rooms" section, not this "what's next" strip.
+              Same hook the ribbon above already uses, so both read one source. */}
+          {(() => {
+            const upcoming = myConsultations.filter(c => c.status !== 'completed');
+            const shown = upcoming.slice(0, DASHBOARD_CONSULTATIONS);
+            const hidden = upcoming.length - shown.length;
+            return (
+              // Wraps instead of scrolling sideways. The strip used to be a permanent
+              // horizontal scroller, so the dashboard carried a scrollbar even with one
+              // card in it; anything past what fits here is reached through the
+              // Consultations page rather than by dragging this row.
+              <Box sx={{
+                display: 'grid',
+                gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, 1fr)', lg: `repeat(${DASHBOARD_CONSULTATIONS}, 1fr)` },
+                gap: 2,
+              }}>
+                {shown.map(cons => (
+                  <ConsultationCard key={cons.id} consultation={cons} onReschedule={setReschedulingConsultation} />
+                ))}
+                {(hidden > 0 || shown.length === 0) && (
+                  <ButtonBase
+                    onClick={() => navigate('/consultations')}
+                    sx={{
+                      p: 2,
+                      minHeight: 140,
+                      border: '2px dashed',
+                      borderColor: 'divider',
+                      borderRadius: 1,
+                      textAlign: 'center',
+                    }}
+                  >
+                    <Typography variant="body2" color="textSecondary">
+                      {hidden > 0 ? `${hidden} more consultation${hidden === 1 ? '' : 's'} →` : 'See all consultations →'}
+                    </Typography>
+                  </ButtonBase>
+                )}
               </Box>
-            ))}
-            <Box sx={{
-              minWidth: 300,
-              p: 2,
-              border: '2px dashed',
-              borderColor: 'divider',
-              borderRadius: 1,
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              textAlign: 'center',
-            }}>
-              <Typography variant="body2" color="textSecondary">
-                See all consultations →
-              </Typography>
-            </Box>
-          </Box>
+            );
+          })()}
         </Box>
 
         {reschedulingConsultation && (
