@@ -608,6 +608,7 @@ const DeviceSettingsDialog: React.FC<DeviceSettingsDialogProps> = ({
                 height: "100%",
                 objectFit: "cover",
                 display: isPreviewLoading || previewError ? "none" : "block",
+                transform: "scaleX(-1)",
               }}
             />
           </Box>
