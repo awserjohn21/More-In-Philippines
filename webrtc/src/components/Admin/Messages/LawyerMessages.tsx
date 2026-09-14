@@ -9,13 +9,9 @@ import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import SendIcon from "@mui/icons-material/Send";
 import LockOutlinedIcon from "@mui/icons-material/LockOutlined";
 import ForumOutlinedIcon from "@mui/icons-material/ForumOutlined";
-import CurrencyBitcoinIcon from "@mui/icons-material/CurrencyBitcoin";
-import DrawOutlinedIcon from "@mui/icons-material/DrawOutlined";
-import ReplayIcon from "@mui/icons-material/Replay";
 import FolderOutlinedIcon from "@mui/icons-material/FolderOutlined";
 import api, { extractApiError } from "../../Utils/apiClient";
 import { convertToHex, fetchMetadata } from "../../Utils/NostrUtilsGlobal";
-import { showAlert } from "../../Utils/AlertContext";
 import { useChat } from "../../../hooks/useChat";
 import type { ChatAttachment } from "../../Utils/chatSocket";
 import { getLatestCachedMessageAtByPeer } from "../../Utils/chatCache";
@@ -29,13 +25,6 @@ import { useTokenState } from "../../States/AuthStates";
 
 /** Background poll cadence so unread counts / new conversations stay fresh. */
 const CONVERSATIONS_POLL_MS = 15_000;
-
-/** Toast for the composer's action pills — none have a real backend yet
- * (no amount entry, no upload, no AI model), so clicking shows an honest
- * "not wired up" message rather than inserting a fabricated card/reply. */
-function notWiredUp(feature: string) {
-  showAlert(`${feature} isn't wired up yet.`, "info");
-}
 
 // ─── types ──────────────────────────────────────────────────────────────────
 
@@ -702,37 +691,9 @@ export default function LawyerMessages() {
             bgcolor: "background.paper",
           }}
         >
-          {/* Action pills — none have a real backend yet (no amount entry,
-              no upload, no AI model). Per explicit decision, clicking shows
-              an honest "not wired up" toast rather than inserting a
-              fabricated invoice/contract/refund card or a canned AI reply.
-              "Attach" isn't here — that's the real AttachmentPicker below. */}
-          <Stack direction="row" spacing={1} sx={{ mb: 1.25, flexWrap: "wrap", gap: 1 }}>
-            {[
-              { label: "Invoice", icon: <CurrencyBitcoinIcon sx={{ fontSize: 14 }} />, color: "warning.main" },
-              { label: "Contract", icon: <DrawOutlinedIcon sx={{ fontSize: 14 }} />, color: "primary.main" },
-              { label: "Refund", icon: <ReplayIcon sx={{ fontSize: 14 }} />, color: "info.main" },
-              // "AI assist" removed: there is no model behind it, and offering one on a
-              // privileged client conversation invites a question the product cannot answer yet.
-            ].map((pill) => (
-              <Chip
-                key={pill.label}
-                icon={pill.icon}
-                label={pill.label}
-                size="small"
-                onClick={() => notWiredUp(pill.label)}
-                sx={{
-                  bgcolor: "action.hover",
-                  border: "1px solid",
-                  borderColor: "divider",
-                  color: pill.color,
-                  fontSize: "0.68rem",
-                  "& .MuiChip-icon": { color: pill.color },
-                }}
-              />
-            ))}
-          </Stack>
-
+          {/* Invoice / Contract / Refund pills lived here and only ever raised a
+              "not wired up" toast. Removed rather than kept as placeholders — the
+              real attachment control is the AttachmentPicker below. */}
           <Stack direction="row" sx={{ alignItems: "flex-end", gap: 1 }}>
             <AttachmentPicker
               ref={attachmentPickerRef}
