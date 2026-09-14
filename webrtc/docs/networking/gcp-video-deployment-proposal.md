@@ -1,6 +1,8 @@
 # Proposal: Deploy video conferencing to GCP for real-network testing
 
-**Status:** Proposal — awaiting approval
+**Status:** Proposal — awaiting approval. **Option A is settled as the implementation path**
+(engineering has moved on to executing it — see section 7); what remains open is management
+sign-off on budget and schedule.
 **Date:** 2026-09-13
 **Audience:** Management (sections 1–6) and the engineering team (sections 7–12)
 
@@ -9,61 +11,55 @@
 ## 1. Executive summary
 
 **The ask:** approval to stand up a small, temporary GCP environment — roughly **$15/month**,
-about **3–4 engineer-days** of setup — so the video-conferencing feature can be tested across
-real networks and real devices before it goes in front of clients.
+about **3–4 engineer-days** of setup — so video can be tested across real networks and real
+devices before it reaches clients.
 
-**Why now:** video conferencing is the one feature in the platform whose success depends entirely
-on conditions we cannot reproduce in the office. It already behaves differently at the office than
-it does on home WiFi, and today we have no way to measure *how often* it fails, *for whom*, or
-*why*. We have built the instrumentation to answer those questions; it has never been pointed at a
-real network.
+**Why now:** video already behaves differently at the office than on home WiFi, and we can't yet
+say how often it fails, for whom, or why. The diagnostics to answer that exist — they've just
+never run outside our office network.
 
-**What we get:** hard numbers. What percentage of calls connect, on which kinds of networks, on
-which devices, and a categorised breakdown of every failure. That converts an open-ended worry
-("does video work?") into a measured result we can act on.
+**What we get:** hard numbers — connection rate by network and device, with every failure
+categorised. An open-ended worry ("does video work?") becomes a measured result.
 
-**Why it is cheap:** video traffic travels directly between participants' devices, never through
-our server. The server only passes small connection-setup messages, so bandwidth cost is
-effectively zero. We are paying for one small virtual machine, nothing more.
+**Why it's cheap:** video runs directly between participants' devices, never through our server.
+We pay for one small virtual machine; bandwidth is effectively free.
 
-**Recommendation:** approve **Option A — a single Compute Engine virtual machine** (section 4).
-It is the cheapest option, the fastest to stand up, and the only one that works without first
-re-engineering parts of the application.
+**Decision:** proceed with **Option A — a single Compute Engine virtual machine** (section 4).
+Cheapest, fastest to stand up, and the only option that works without first re-engineering parts
+of the application. This is the path being implemented; what's still pending is management
+approval of the budget and schedule below.
 
 ---
 
 ## 2. Why this is needed
 
-Video calls in this platform connect **directly between two participants' devices**. Our server
-introduces them to each other and then steps out of the way. Whether that direct connection
-succeeds depends on the two networks involved — their firewalls, their routers, and how those
-routers handle outside connections.
+Video calls connect **directly between two participants' devices**. Our server just introduces
+them, then steps aside. Whether that direct connection succeeds depends on both networks involved
+— their firewalls, their routers, and how those routers treat outside connections.
 
-This creates a testing problem that no amount of local work solves:
+That creates a testing problem no amount of local work solves:
 
-- **On one office network, everyone looks identical.** Two laptops on the same WiFi connect the
-  easy way every time. That tells us nothing about a client dialling in from home, from a phone on
-  mobile data, or from another firm's guest WiFi.
-- **We have already seen it break unevenly.** Video worked on home WiFi but failed at the office
-  *for some pairs of people only* — the same build, the same room, different results depending on
-  who was talking to whom. That is the signature of a network-dependent problem, and it is
-  precisely what local testing cannot characterise.
-- **We built the measuring instrument but never used it in the field.** The application now
-  records, for every call, exactly which connection route was attempted, what each side offered,
-  and a plain-language diagnosis when it fails. That diagnostic work is finished and tested in
-  isolation — but it has only ever run against our own office network.
+- **One office network can't represent every client's setup.** Two laptops on the same WiFi
+  always connect the easy way — that says nothing about a client on home WiFi, mobile data, or
+  another firm's guest network.
+- **We've already seen it fail unevenly.** Same build, same room: video worked over home WiFi but
+  failed at the office, for some pairs of people only. That's the signature of a
+  network-dependent problem, and exactly what local testing can't characterise.
+- **We built the diagnostics but never used them in the field.** The app now records which
+  connection route was tried, what each side offered, and a plain-language diagnosis on failure —
+  but it's only ever run against our own office network.
 
-There is also a hard technical gate. Browsers refuse camera and microphone access unless a site is
-served over a **valid HTTPS certificate**, and our login system requires one too. The certificates
-we use locally must be manually installed on every test device, which is impractical for testers
-on their own phones. A proper deployment removes that friction entirely.
+There's also a hard gate: browsers refuse camera/microphone access without a **valid HTTPS
+certificate**, and our login requires one too. Locally we hand-install certificates on each dev
+machine — impractical for testers on their own phones. A real deployment removes that friction
+entirely.
 
 ---
 
 ## 3. What gets deployed
 
-We deploy **the whole application** and exercise **only the video path**. Carving video out into a
-standalone app would cost more engineering time than the deployment itself and would no longer be
+We deploy **the whole application** and exercise **only the video path**. Carving video into a
+standalone app would cost more engineering time than the deployment itself — and would stop
 testing the real product.
 
 | Component | Role in a video call | Port |
@@ -82,7 +78,10 @@ because the session screen is shared with the document feature, but video works 
 
 ## 4. Options considered — comparison
 
-| | **Option A — Single VM** *(recommended)* | **Option B — Cloud Run** | **Option C — Status quo** |
+**Option A has been selected.** B and C are kept below as the comparison that led to this
+decision, not as open alternatives.
+
+| | **Option A — Single VM** *(selected)* | **Option B — Cloud Run** | **Option C — Status quo** |
 |---|---|---|---|
 | **Est. monthly cost** | ~$15 | ~$25–35 | $0 |
 | **Setup effort** | 1–2 days | 3–4 days | — |
@@ -92,46 +91,44 @@ because the session screen is shared with the document feature, but video works 
 | **Answers the test question** | **Yes** | Yes, eventually | **No** |
 | **Teardown** | Delete one VM | Delete several services | — |
 
-### Option A — a single Compute Engine virtual machine *(recommended)*
+### Option A — a single Compute Engine virtual machine *(selected)*
 
-One small Linux VM runs every component together, with Caddy in front handling HTTPS and
-automatically obtaining a free, browser-trusted certificate. This mirrors how the stack already
-runs on a developer machine, so there is very little new to learn or get wrong.
+One small Linux VM runs every component together, with Caddy in front handling HTTPS and fetching
+a free, browser-trusted certificate automatically. This mirrors how the stack already runs on a
+developer machine, so there's little new to learn or get wrong.
 
 ### Option B — Cloud Run (investigated and rejected)
 
-Cloud Run is Google's managed container platform and would normally be an attractive default. We
-examined it and found **three independent blockers**, each of which requires changing application
-code before it could work at all:
+Cloud Run is Google's managed container platform and would normally be the obvious default. We
+evaluated it and found **three blockers**, each requiring application changes before it could
+even run:
 
-1. **The backend's network port is fixed in the source code.** Cloud Run assigns each service a
-   port at startup and expects the application to use it; ours always uses 6969 and ignores the
-   assignment. The service would never start.
-2. **The application keeps live call state in server memory**, not in the database — who is in
-   which room, who is waiting to be let in, and who is connected to whom.
-3. **Cloud Run automatically runs multiple copies** of a service under load. Combined with point 2,
-   two participants could be served by different copies and would be invisible to each other. Login
-   itself would fail roughly half the time for the same reason (section 8).
+1. **Fixed port.** The backend hardcodes port 6969; Cloud Run assigns its own port at startup and
+   expects the app to use it. The service would never start.
+2. **In-memory call state.** Who's in which room, who's waiting to be admitted, who's connected to
+   whom — none of it lives in the database.
+3. **Multiple copies.** Cloud Run runs several copies of a service under load. Combined with the
+   above, two participants could land on different copies and never see each other — and login
+   would fail roughly half the time, for the same reason (section 8).
 
-These are solvable, but solving them is a re-architecture project, not a deployment task. Rejected
-for now.
+These are solvable — but solving them is a re-architecture project, not a deployment task.
 
 ### Option C — keep testing on the office network
 
-Free, and genuinely useful for catching obvious breakage. But it cannot answer the actual
-question, because every tester sits behind the same router. It is the situation we are already in.
+Free, and genuinely useful for catching obvious breakage. But it can't answer the real question:
+every tester sits behind the same router. It's the situation we're already in.
 
 ---
 
-## 5. Recommendation
+## 5. Decision
 
-**Proceed with Option A.** It is the lowest cost, the lowest risk, and the only option that
-delivers results without a preceding engineering project. It is also trivially reversible: the
-entire environment is one virtual machine that can be deleted in a single action once testing is
-complete.
+**Proceeding with Option A.** Lowest cost, lowest risk, and the only option that produces results
+without an engineering project first. It's also trivial to reverse — one virtual machine, deleted
+in a single action once testing wraps. Engineering is executing this now (section 7); the open
+item is management approval of the budget and schedule (sections 6, 12).
 
 Suggested shape: **one `e2-small` VM** (2 GB memory) in a region close to the team, with a fixed
-public address and a free `sslip.io` hostname so no domain purchase or DNS work is required.
+public address and a free `sslip.io` hostname — no domain purchase or DNS work required.
 
 ---
 
@@ -150,48 +147,83 @@ All figures are **estimates to be confirmed against Google's pricing calculator 
 
 **Two notes on cost:**
 
-- **Bandwidth is not a factor.** Because calls are peer-to-peer, video and audio never touch our
-  server — the largest cost driver in most conferencing systems simply does not apply here.
+- **Bandwidth isn't a cost driver here.** Calls are peer-to-peer, so video and audio never touch
+  our server — the biggest cost in most conferencing systems simply doesn't apply.
 - **A cheaper tier exists.** An `e2-micro` instance qualifies for Google's always-free tier in
-  certain US regions, which would reduce this to a few dollars. Its 1 GB of memory is tight for
-  running everything at once, so `e2-small` is the safer starting point; we can downgrade after
-  measuring actual usage.
-- **This is a temporary environment.** Expected lifetime is the test window plus a short buffer.
-  Once the results are gathered, deleting the VM stops all charges.
+  some US regions, cutting this to a few dollars. Its 1 GB of memory is tight for running
+  everything at once, so `e2-small` is the safer start; we can downgrade once we've measured real
+  usage.
+- **This is temporary.** Expected lifetime is the test window plus a short buffer. Deleting the VM
+  stops all charges.
+
+### Memory sizing — verified locally, not just estimated
+
+Ran every service locally (the database and backend in Docker via `docker stats`; the Yjs server
+and PeerJS signaling as regular local processes via `ps`) and measured real usage, instead of
+trusting an estimate:
+
+| Process | Measured memory |
+|---|---|
+| PostgreSQL | ~43 MB |
+| Rust backend | ~19 MB |
+| Yjs server | ~59 MB |
+| PeerJS signaling | ~80 MB |
+| **Combined** | **~201 MB** |
+
+Only Caddy is still an estimate (~20-30 MB, typical for a small Go reverse proxy — no local Caddy
+setup exists in this repo to measure directly). Even padding generously for it and OS overhead,
+the full stack lands around a quarter of the 2 GB budget, leaving comfortable headroom. This
+confirms `e2-small` over `e2-micro` (1 GB, too tight) or `e2-medium` (4 GB, unnecessary given the
+measured numbers).
+
+**Two conditions this headroom depends on** — both covered in section 7 below:
+
+- **Build Docker images off the VM, never on it.** Compiling is far more memory-hungry than
+  running the compiled result — `cargo build --release` and the WebAssembly build step can each
+  peak well over a gigabyte mid-compile, which risks the VM's build step hanging or getting
+  OOM-killed. Build locally or in CI (this repo's own CI already does this for the backend image
+  — see `build-backend` in `ci.yaml`) and deploy the finished images.
+- **Leave the AI document-screening model unconfigured** (`SCREENING_MODEL_DIR` unset). It loads
+  two full ONNX model instances into memory and is irrelevant to a video-only test.
 
 ---
 
 ## 7. Prerequisites — engineering work required before deploying
 
-These are real code issues that will block a deployment build. They are small individually but
-must be handled first, and they are the main reason the estimate is days rather than hours.
+Real code issues that will block a deployment build. Small individually, but they need fixing
+first — the main reason this is days, not hours. Status as of this pass: two were real bugs and
+are now fixed; three turned out to need no code change, just a deployment-time decision.
 
-1. **The build fails without local development certificates present.**
-   `vite.config.ts` reads `localhost+2-key.pem` and `localhost+2.pem` at the top of the file,
-   unconditionally — so even a production build, which never serves HTTPS itself, crashes if those
-   files are absent. Needs a guard so the certificate read only happens for local development.
+1. **✅ Fixed — the build failed without local development certificates.**
+   `vite.config.ts` read `localhost+2-key.pem` and `localhost+2.pem` unconditionally, so even a
+   production build — which never serves HTTPS itself — crashed if they were missing. Now guarded
+   so the certificate read only happens outside `vite build`.
 
-2. **The build requires a Rust/WebAssembly toolchain.**
-   `npm run build` always runs the `build:mls` step, which compiles a Rust component to
-   WebAssembly. The output directory is excluded from source control but is *statically imported*
-   by the session screen, so a fresh checkout cannot build without it — even though the feature it
-   supports is switched off by default. The build image must include `wasm-pack` and a Rust
-   toolchain.
+2. **No code change — the build needs a Rust/WebAssembly toolchain.**
+   `npm run build` always compiles the MLS chat component to WebAssembly, and the session screen
+   statically imports the result, so a fresh checkout can't build without it — even though that
+   feature is off by default. There's no frontend Docker image yet to add this to; carry it into
+   Phase 2 (section 12) when that image is written: it needs `wasm-pack` and a Rust toolchain —
+   built into the image **off the VM** (see the memory-sizing note in section 6), never compiled
+   on the 2 GB box itself.
 
-3. **All WebSocket addresses must be configured as secure (`wss://`).**
-   The configuration module deliberately throws an error on load if an insecure WebSocket address
-   is used on an HTTPS page. This produces a blank screen rather than a degraded feature, so it is
-   worth stating explicitly in the deployment checklist.
+3. **No code change — all WebSocket addresses must be secure (`wss://`).**
+   The config module already fails loud, on purpose, if an insecure WebSocket address loads on an
+   HTTPS page — this is working as designed, not a bug. Just a deployment-config item: set
+   `VITE_API_URL` / `VITE_WS_URL_QUILL` / `VITE_WS_URL_PEER` to `https://` (not `http://`) origins
+   when building for the VM.
 
-4. **The document server has no plain-HTTP mode.**
-   It always starts as an HTTPS server and calls back into the backend for authorisation, failing
-   closed if that call fails. Its certificate handling needs a decision even though video does not
-   depend on it.
+4. **✅ Fixed — the document server had no plain-HTTP mode.**
+   `yjs-server.cjs` always started as HTTPS and read its cert files unconditionally, same root
+   cause as #1 — and unlike the Rust backend, it had no `USE_HTTPS` escape hatch to run plain
+   behind a TLS-terminating proxy. Added one (`USE_HTTPS=false`), matching the backend's existing
+   pattern. Worth knowing: this server also backs the **default in-room chat**, not just document
+   editing, so it stays in the deployment rather than being skipped as "video doesn't need it."
 
-5. **Allowed origins are matched exactly.**
-   The backend's cross-origin configuration does exact string matching with no wildcard support,
-   so the deployment's address must be listed verbatim. It is a runtime setting — no rebuild
-   needed to change it.
+5. **No code change — allowed origins are matched exactly.**
+   The backend's CORS config does exact string matching, no wildcards — this is intentional. Just
+   needs the deployment's real address added to `CORS_ALLOWED_ORIGINS` once the VM has one; no
+   rebuild required.
 
 **Minimum configuration for the backend to start:** database connection string, two signing
 secrets, a chat encryption key, and HTTPS disabled (the proxy handles it). The AI document-screening
@@ -201,23 +233,22 @@ models are genuinely optional — the service logs a warning and runs without th
 
 ## 8. Important constraint: this cannot run as multiple copies
 
-**Everything about a live call is held in the memory of a single server process** — the list of who
-is in each room, who is waiting in the lobby, who is connected to whom, and even the short-lived
-challenge used during login. There is no shared cache, message bus, or database coordination
-behind it.
+**Everything about a live call lives in the memory of one server process** — who's in each room,
+who's waiting in the lobby, who's connected to whom, and the short-lived login challenge. No
+shared cache, message bus, or database behind it.
 
 The practical consequences:
 
-- **Run exactly one copy of each service.** Minimum and maximum instance counts both set to 1.
-- **Avoid rolling deployments** that briefly run the old and new versions simultaneously — during
-  that overlap, live calls would break and logins would fail intermittently.
-- **Login is the most sensitive part.** The login challenge is issued by one process and verified
-  moments later; if those land on different copies, the login simply fails. This happens before any
-  call starts, so it would look like a broken product, not a video problem.
+- **Run exactly one copy of each service.** Minimum and maximum instance count both set to 1.
+- **Avoid rolling deploys** that briefly run old and new versions side by side — during that
+  overlap, live calls break and logins fail intermittently.
+- **Login is the most fragile part.** The login challenge is issued by one process and verified
+  moments later; land those on different copies and login just fails — before any call even
+  starts, so it reads as a broken product, not a video problem.
 
-This is a known and acceptable limitation for a test environment serving a handful of concurrent
-testers. It would need to be addressed before any high-availability production rollout, and this
-deployment is a good opportunity to document it properly.
+Known and acceptable for a handful of concurrent testers. It needs addressing before any
+high-availability production rollout — and this deployment is a good chance to document it
+properly.
 
 ---
 
@@ -225,8 +256,8 @@ deployment is a good opportunity to document it properly.
 
 ### Coverage matrix
 
-Each tester joins from a different combination, and every participant exports their diagnostic
-record at the end of each call.
+Each tester joins from a different network/device combination. Every participant exports their
+diagnostic record at the end of each call.
 
 | Network type | Desktop Chrome | Desktop Firefox | iOS Safari | Android Chrome |
 |---|---|---|---|---|
@@ -239,8 +270,8 @@ record at the end of each call.
 
 ### Metrics to collect
 
-The application already classifies every connection into one of ten named outcomes. The benchmark
-is the distribution across them:
+The app already classifies every connection into one of ten named outcomes. The benchmark is the
+distribution across them:
 
 | Metric | What it tells us |
 |---|---|
@@ -252,7 +283,7 @@ is the distribution across them:
 
 ### Proposed pass thresholds
 
-These are starting points for discussion, not settled targets:
+Starting points for discussion, not settled targets:
 
 - **≥ 95%** of same-network pairs connect directly.
 - **≥ 90%** of cross-network pairs connect by any route.
@@ -261,41 +292,39 @@ These are starting points for discussion, not settled targets:
 
 ### How data is collected
 
-Every participant has an on-screen diagnostics panel and a one-command export. **Exports must be
-collected from every participant in a call, not just one** — a single side cannot distinguish "the
-other person sent nothing" from "we rejected what they sent," and those have opposite causes.
+Every participant has an on-screen diagnostics panel and a one-command export. **Collect exports
+from every participant, not just one** — a single side can't distinguish "the other person sent
+nothing" from "we rejected what they sent," and those have opposite causes.
 
 ### Operating notes for testers
 
 - **Maximum 5 people per room.**
-- The lawyer/host joins via a host link; everyone else joins normally and must be **admitted by
-  someone already in the room** — there is no automatic entry.
-- Simplest setup: register **one fresh lawyer account** through the application, which creates its
-  room automatically; all other testers join that room as clients. The accounts in the sample
-  database cannot be used, as their private keys are not stored in the repository.
+- The host joins via a host link; everyone else must be **admitted by someone already in the
+  room** — there's no automatic entry.
+- Simplest setup: register **one fresh lawyer account** through the app, which creates its room
+  automatically; everyone else joins that room as a client. Sample database accounts won't work —
+  their private keys aren't in the repo.
 
 ---
 
 ## 10. Known ceiling and risks
 
 **The honest limitation:** the platform connects calls directly between devices, using public
-"discovery" servers to help each side find a reachable address. There is a category of restrictive
-network — most commonly **two mobile devices on different carriers**, or corporate networks with
-strict firewalls — where no direct path exists to discover, and the call will fail rather than
-degrade. There is no fallback route in the current design.
+discovery servers to help each side find a reachable address. Some restrictive networks — most
+often **two mobile devices on different carriers**, or a strict corporate firewall — have no
+direct path to discover, and the call just fails rather than degrades. There's no fallback route
+today.
 
-This is a known and deliberate architectural boundary, not a defect, and this proposal does not
-seek to change it.
+This is a known, deliberate boundary of the current design — this proposal doesn't try to change
+it.
 
-**What this deployment contributes is the missing number: how often it actually happens.** Today
-that is unknown, so we cannot tell whether it affects one call in a hundred or one in five. The
-test produces that figure directly, along with a breakdown of which network combinations are
-responsible.
+**What this deployment gives us is the missing number: how often that actually happens.** Today
+we don't know if it's one call in a hundred or one in five. The test produces that figure
+directly, broken down by which network combinations are responsible.
 
-That evidence is valuable either way. If failures are rare and confined to unusual setups, it
-confirms the current design is sufficient and we can ship with confidence. If they are common in
-combinations our clients actually use, we will know precisely where and how often — and the
-decision about what to do next becomes an informed business decision rather than a guess.
+Either answer is useful. Rare and confined to unusual setups — we ship with confidence. Common in
+combinations our clients actually use — we'll know exactly where, and what to do next becomes a
+real decision instead of a guess.
 
 **Other risks:**
 
@@ -310,22 +339,21 @@ decision about what to do next becomes an informed business decision rather than
 
 ## 11. Security considerations for a public deployment
 
-Exposing the application to the internet changes its threat model compared with office-LAN use.
-Two items found during preparation are worth stating plainly:
+Exposing the app to the internet changes its threat model compared with office-LAN use. Two things
+found during prep are worth stating plainly:
 
-1. **The participant's role is supplied by their own browser** and is not verified against room
-   ownership. Any account with lawyer-level access can enter any room as a host and bypass the
-   waiting room.
-2. **Admitting people is not restricted to the host** — any already-admitted participant can admit
+1. **Role comes from the browser**, not verified against room ownership. Any lawyer-level account
+   can enter any room as host and skip the waiting room.
+2. **Admitting people isn't restricted to the host** — any already-admitted participant can admit
    others.
 
-Neither is a new regression, and neither is dangerous on a closed office network. Both deserve
-attention before any genuinely public release. For this test window, the recommended controls are:
+Neither is new, and neither is dangerous on a closed office network. Both need attention before
+any genuinely public release. For this test window, the recommended controls are:
 
 - **Test accounts only — no real client data, no real matters discussed.**
 - Share the environment's address only with the testing group.
 - **Delete the environment when testing concludes.**
-- Track both items as follow-up work independently of this proposal.
+- Track both items as follow-up work, independently of this proposal.
 
 ---
 
@@ -341,9 +369,8 @@ attention before any genuinely public release. For this test window, the recomme
 | 6 | Collate diagnostics, analyse, write up results | 2–4 h |
 | | **Total** | **~18–31 h (3–4 engineer-days)** |
 
-Phases 1–4 are one engineer working alone. Phase 5 needs several people briefly, on varied
-networks and devices — it is coordination-limited rather than effort-limited, and is the phase
-most worth scheduling in advance.
+Phases 1–4 are one engineer, solo. Phase 5 needs several people briefly, across varied networks
+and devices — it's coordination-limited, not effort-limited, and worth scheduling ahead.
 
 ---
 

@@ -1,0 +1,37 @@
+# syntax=docker/dockerfile:1
+
+# ---------- Build stage: Node + Rust + wasm-pack ----------
+# Needs both toolchains because `npm run build` = build:mls (compiles the mls-wasm Rust
+# crate to WebAssembly via wasm-pack) && tsc -b && vite build. This image is built here —
+# never on the deploy VM — because that compile step can peak well over a gigabyte of RAM,
+# more than the target e2-small VM (2GB total) should have to survive mid-deploy, and much
+# slower on its shared vCPUs than on a real dev machine or CI runner. See
+# docs/networking/gcp-video-deployment-proposal.md section 6.
+FROM node:22-bookworm-slim AS build
+WORKDIR /app
+
+RUN apt-get update && \
+    apt-get install -y curl pkg-config libssl-dev gcc clang && \
+    rm -rf /var/lib/apt/lists/*
+
+# Rust + wasm-pack — only needed for the build:mls step below, never at runtime.
+RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain stable
+ENV PATH="/root/.cargo/bin:${PATH}"
+RUN rustup target add wasm32-unknown-unknown && \
+    curl https://rustwasm.github.io/wasm-pack/installer/init.sh -sSf | sh
+
+# Dependencies in their own layer so an ordinary source edit doesn't reinstall them.
+COPY package.json package-lock.json ./
+RUN npm ci
+
+COPY . .
+RUN npm run build
+
+# ---------- Final stage: Caddy serves the static build + proxies everything else ----------
+# One combined image so the deploy VM only ever runs it, never builds anything. Caddy here
+# does double duty as the static file server AND the reverse-proxy/TLS-terminator described
+# in the deployment proposal (section 3) — avoids needing a shared volume just to hand a
+# separately-built Caddy container the static files.
+FROM caddy:2-alpine
+COPY --from=build /app/dist /usr/share/caddy
+COPY Caddyfile /etc/caddy/Caddyfile
