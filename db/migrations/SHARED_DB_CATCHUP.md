@@ -77,7 +77,15 @@ done
 ```
 
 Rollback if needed: `pg_restore --clean --if-exists -d "$SHARED" shared_auto_db_backup_*.dump`
-(or restore into a fresh DB), since there is no migration-tracking table to unwind against.
+(or restore into a fresh DB), since there is nothing to unwind against migration by migration.
+
+The shared DB does contain a `_sqlx_migrations` table, but **do not read it as a record of what
+has been applied.** It is a dead vestige of an abandoned `sqlx migrate` workflow: as of
+2026-09-14 it stops at version 32, was last written 2026-08-05, and is missing rows even within
+that range (18–22, 27, 29, 30) — against 64 migration files on disk up to `066`. It reports
+`065` and `066` as unapplied when both are verifiably present. Since nothing maintains it,
+renumbering a migration file stays safe file-rename churn. To check whether a migration landed,
+query for the object it creates (see [Verification](#verification) below), never this table.
 
 ## Verification
 
