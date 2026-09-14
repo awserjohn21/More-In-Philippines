@@ -1372,7 +1372,6 @@ const VideoChat: React.FC<VideoChatProps> = ({
   };
 
   useEffect(() => {
-    console.log("[rejoin] VideoConference mount, room=", room, "role=", role, "url=", window.location.href);
     stopAllLocalMediaTracks();
     clearParticipants();
     // peers/remotePeerIds live in the same Zustand store, not component state, so
@@ -2005,7 +2004,6 @@ const VideoChat: React.FC<VideoChatProps> = ({
     }
 
     return () => {
-      console.log("[rejoin] VideoConference unmount, url=", window.location.href);
       document.removeEventListener("visibilitychange", onVisibilityChange);
       connectPresenceRef.current = null;
       intentionalCloseRef.current = true;

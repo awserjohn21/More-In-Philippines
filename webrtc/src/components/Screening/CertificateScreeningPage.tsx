@@ -142,7 +142,6 @@ export default function CertificateScreeningPage() {
             .filter((pubkey) => pubkey !== null) as string[];
 
           if (authors.length === 0) {
-            console.log("[CertificateScreeningPage] No valid npubs to query");
             pool.close(relays);
             return;
           }
@@ -184,7 +183,6 @@ export default function CertificateScreeningPage() {
               }
             },
             oneose: () => {
-              console.log("[CertificateScreeningPage] Profile metadata fetch completed");
               sub.close();
             },
           });

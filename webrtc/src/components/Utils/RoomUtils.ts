@@ -43,7 +43,6 @@ export const generateRooms = async (
   try {
     const db_result = await api.get<RoomRow[]>(`/db_api/rooms`);
     const roomsFromDB = db_result.data;
-    console.log("roomsFromDB", roomsFromDB);
 
     const roomsWithMetadata = await Promise.all(
       roomsFromDB.map(async (room) => {
@@ -124,8 +123,6 @@ export const leaveRoomBeacon = (roomId: string) => {
   const url = `${API_URL}/db_api/leave_room/${roomId}`;
   const blob = new Blob([JSON.stringify({})], { type: "application/json" }); // empty JSON payload
 
-  console.log("🔹 Sending leaveRoomBeacon", { url });
-
   const success = navigator.sendBeacon(url, blob);
 
   if (!success) {
@@ -140,8 +137,6 @@ export const leaveRoomBeacon = (roomId: string) => {
       body: JSON.stringify({}),
       keepalive: true, // Ensures request completes even if page unloads
     }).catch(err => console.error("❌ Fetch keepalive also failed:", err));
-  } else {
-    console.log("✅ Beacon sent successfully");
   }
 };
 
@@ -258,8 +253,6 @@ export function useEndCall() {
 
     if (hasEndedCall.current) return;
     hasEndedCall.current = true;
-    console.log("[rejoin] handleEndCall called from role=", role, "stack=", new Error().stack);
-    console.log("🔚 Ending call...");
 
     // Media teardown (including the raw getUserMedia stream held by the audio pipeline)
     // happens in VideoConference's unmount cleanup. Calling stopAllLocalMediaTracks() here

@@ -213,17 +213,14 @@ function SessionPage() {
   };
 
   useEffect(() => {
-    console.log("[rejoin] SessionPage auth-effect", { authContext, role });
     if (!authContext) return;
 
     if (role === "admin" && authContext !== "lawyer") {
-      console.log("[rejoin] auth-effect bouncing admin → /home (authContext was not 'lawyer')");
       navigate("/home", { replace: true });
       return;
     }
 
     if (role !== "admin" && authContext !== "client") {
-      console.log("[rejoin] auth-effect bouncing non-admin → /admin/dashboard (authContext was not 'client')");
       navigate("/admin/dashboard", { replace: true });
       return;
     }

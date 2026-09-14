@@ -94,9 +94,6 @@ const QuillEditor: React.FC<QuillEditorProps> = ({ sessionEpoch, fillHeight = fa
 
     new QuillBinding(ytext, quillInstance.current, provider.awareness);
     isQuillReady.current = true;
-    if (isQuillReady.current) {
-      console.log("Quill is ready");
-    }
     return () => {
       provider.destroy();
       ydoc.destroy();
@@ -108,7 +105,6 @@ const QuillEditor: React.FC<QuillEditorProps> = ({ sessionEpoch, fillHeight = fa
   useEffect(() => {
     const ytext = ytextRef.current;
     if (!isQuillReady.current || !ytext || !selectedQuill) {
-      console.log("Skipping delta apply: Not ready or no selectedQuill");
       return;
     }
 
@@ -123,7 +119,6 @@ const QuillEditor: React.FC<QuillEditorProps> = ({ sessionEpoch, fillHeight = fa
       // Apply new Delta ops to Yjs text
       ytext.applyDelta(delta.ops);
 
-      console.log("✅ Delta applied from HTML in selectedQuill");
     } catch (err) {
       console.error("❌ Error applying delta:", err);
     }
@@ -157,7 +152,6 @@ const QuillEditor: React.FC<QuillEditorProps> = ({ sessionEpoch, fillHeight = fa
       document.body.removeChild(link);
       URL.revokeObjectURL(url);
 
-      console.log("✅ Document downloaded successfully");
     } catch (error) {
       console.error("❌ Error downloading document:", error);
     }

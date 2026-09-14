@@ -49,8 +49,6 @@ export const publishMetadataExtension = async (options: PublishMetadataOptions) 
       return;
     }
 
-    console.log("Nostr extension found");
-
     // Get the public key from the extension
     const pubkey = await nostrExtension.getPublicKey();
 
@@ -82,8 +80,6 @@ export const publishMetadataExtension = async (options: PublishMetadataOptions) 
 
     // Sign the event
     const signedEvent = await nostrExtension.signEvent(event);
-
-    console.log("Signed metadata event:", signedEvent);
 
     const relays = getRelays();
 
@@ -138,7 +134,6 @@ export const publishRelayListExt = async (relays: string[]) => {
   // ✅ Save relays to localStorage after publish attempt
   try {
     localStorage.setItem("relays", JSON.stringify(relays));
-    console.log("📦 Saved relay list to localStorage:", relays);
   } catch (err) {
     console.error("Failed to save relays to localStorage:", err);
   }
@@ -211,7 +206,6 @@ export const publishServerListExt = async (servers: string[]) => {
   // ✅ Save relays to localStorage after publish attempt
   try {
     localStorage.setItem("servers", JSON.stringify(servers));
-    console.log("📦 Saved relay list to localStorage:", servers);
   } catch (err) {
     console.error("Failed to save relays to localStorage:", err);
   }
