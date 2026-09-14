@@ -15,7 +15,7 @@ import VolunteerActivismIcon from "@mui/icons-material/VolunteerActivism";
 import btcpayLogo from "../../../assets/btcpay-server.png";
 import CheckCircleIcon from "@mui/icons-material/CheckCircle";
 import ErrorIcon from "@mui/icons-material/Error";
-import api from "../../Utils/apiClient";
+import api, { extractApiError } from "../../Utils/apiClient";
 import { paywallFetch } from "../../Utils/paywallClient";
 import { PendingPayment, persistPendingPayment, updatePendingPayment, clearPendingPayment, isLightningResumable, type PaymentMethod } from "./pendingPayment";
 import { notifyLawyer, bookingDmBody } from "../../Utils/notifyMessaging";
@@ -351,7 +351,7 @@ export default function PaymentModal({
 
         setTimeout(() => handleClose(), 10000);
         } catch (error) {
-        setErrorMessage(error instanceof Error ? error.message : 'Failed to book slot');
+        setErrorMessage(extractApiError(error));
         setStep('error');
         }
     };
@@ -406,7 +406,6 @@ export default function PaymentModal({
         end_time: ctxEndISO,
         lawyer_id: parseInt(lawyerId),
         });
-        console.log('Slot booked successfully');
     };
 
 

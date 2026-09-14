@@ -413,7 +413,7 @@ const AffidavitGeneration = ({ onNext, onPrev, mode = "submit", onFinish }: Affi
             setPhase("liveness");
         } catch (err: unknown) {
             console.error("Affidavit submission failed:", err);
-            const msg = err instanceof Error ? err.message : extractApiError(err);
+            const msg = extractApiError(err);
             setError(msg);
             setPhase("upload");
         }

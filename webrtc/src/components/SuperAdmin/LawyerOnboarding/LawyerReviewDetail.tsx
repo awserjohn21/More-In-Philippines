@@ -16,7 +16,7 @@ import DescriptionIcon from "@mui/icons-material/Description";
 import CloseIcon from "@mui/icons-material/Close";
 import ZoomInIcon from "@mui/icons-material/ZoomIn";
 import ZoomOutIcon from "@mui/icons-material/ZoomOut";
-import api from "../../Utils/apiClient";
+import api, { extractApiError } from "../../Utils/apiClient";
 import { showAlert } from "../../Utils/AlertContext";
 import { lastActiveLabel } from "./lastActive";
 import { HostPageHeader } from "../hostChrome";
@@ -295,7 +295,7 @@ function LawyerReviewDetail() {
     api
       .get(`/api/superadmin/lawyers/${encodeURIComponent(npub)}`)
       .then((r) => setLawyer(r.data))
-      .catch((e) => setFetchError(e.response?.data?.error || "Failed to load lawyer"))
+      .catch((e) => setFetchError(extractApiError(e)))
       .finally(() => setLoading(false));
   }, [npub]);
 
@@ -309,8 +309,7 @@ function LawyerReviewDetail() {
       showAlert(`${lawyer.full_name ?? npub} approved successfully.`, "success");
       navigate("/superadmin/lawyers");
     } catch (e: unknown) {
-      const err = e as { response?: { data?: { error?: string } } };
-      showAlert(err.response?.data?.error || "Approval failed", "danger");
+      showAlert(extractApiError(e), "danger");
     } finally {
       setActing(false);
     }
@@ -331,8 +330,7 @@ function LawyerReviewDetail() {
       showAlert(`${lawyer.full_name ?? npub} rejected.`, "warning");
       navigate("/superadmin/lawyers");
     } catch (e: unknown) {
-      const err = e as { response?: { data?: { error?: string } } };
-      showAlert(err.response?.data?.error || "Rejection failed", "danger");
+      showAlert(extractApiError(e), "danger");
     } finally {
       setActing(false);
     }

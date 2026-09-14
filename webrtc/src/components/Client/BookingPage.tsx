@@ -20,7 +20,7 @@ import ChevronRightIcon from '@mui/icons-material/ChevronRight';
 import CardGiftcardIcon from '@mui/icons-material/CardGiftcard';
 import ChatBubbleOutlineIcon from '@mui/icons-material/ChatBubbleOutlined';
 import SendIcon from '@mui/icons-material/Send';
-import api from '../Utils/apiClient';
+import api, { extractApiError } from '../Utils/apiClient';
 import { getActiveAuthContext } from '../Utils/AuthContext';
 import { showAlert } from '../Utils/AlertContext';
 import { CHAT_TRANSPORT } from '../../config/api';
@@ -286,7 +286,7 @@ export default function BookingPage() {
         : [];
       setUnavailableSlots([...(apiSlots.slots ?? []), ...nostrSlots]);
     } catch (err) {
-      setSlotsError(err instanceof Error ? err.message : 'Failed to load availability');
+      setSlotsError(extractApiError(err));
     } finally {
       setSlotsLoading(false);
     }
