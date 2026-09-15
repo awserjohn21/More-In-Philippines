@@ -32,6 +32,7 @@ import {
   type PendingPayment,
 } from './Calendar/pendingPayment';
 import { DEFAULT_RELAYS, convertToHex, fetchMetadata } from '../Utils/NostrUtilsGlobal';
+import { shortNpub } from '../Utils/npubDisplay';
 import { useHolidays } from '../Calendar/useHolidays';
 import { detectUserCountry } from '../Calendar/timezone';
 import { useChat } from '../../hooks/useChat';
@@ -251,7 +252,7 @@ export default function BookingPage() {
         if (cancelled) return;
         setResolvedLawyer({
           id: String(match.id),
-          name: meta?.display_name || meta?.name || match.npub,
+          name: meta?.display_name || meta?.name || shortNpub(match.npub),
           npub: match.npub,
           image: meta?.picture,
           address: meta?.address,
@@ -500,8 +501,12 @@ export default function BookingPage() {
       </Avatar>
       {/* `minWidth: 0` is the load-bearing part: without it a flex child's automatic
           minimum size is its min-content, so a long name refuses to wrap or ellipsise
-          and widens the row instead. */}
-      <Box sx={{ flex: 1, minWidth: 0 }}>
+          and widens the row instead.
+          The `xs` basis is the other half: back arrow, avatar and two icon buttons are
+          ~180px of fixed width, which on a 360px phone left the name about 100px — narrow
+          enough that `overflowWrap: anywhere` below stacks it a few characters per line.
+          Claiming a basis makes the trailing icons wrap to their own line instead. */}
+      <Box sx={{ flexGrow: 1, flexBasis: { xs: 180, sm: 'auto' }, minWidth: 0 }}>
         <Typography variant="overline" color="primary.main">
           {step === 'schedule' && 'Step 1 of 2 · Schedule'}
           {step === 'payment' && (paymentEyebrow ?? 'Step 2 of 2 · Payment')}
@@ -778,7 +783,11 @@ export default function BookingPage() {
           sx={{
             position: 'fixed',
             bottom: chatOpen ? 0 : '-60vh',
-            left: { xs: '4%', md: '23%' },
+            // Right-hand side from `md` up: at `23%` it sat over the booking card's own
+            // content, which is the thing you are chatting about. Phones keep it centred
+            // and full-width — there is no "beside" at that size.
+            left: { xs: '4%', md: 'auto' },
+            right: { xs: 'auto', md: 24 },
             width: { xs: '92%', md: 410 },
             height: '54vh',
             transition: 'bottom 0.35s ease',
