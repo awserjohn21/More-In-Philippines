@@ -22,11 +22,19 @@ import { fetchNotifications, markNotificationRead, type NotificationItem } from 
 export type LawyerNotificationKind = "booking" | "pro_bono" | "referral" | "reschedule" | "cancellation" | "refund";
 
 /** Notification-table types surfaced in this bell — see notificationsApi.ts's NOTIFICATION_TYPES
- *  for the full wire contract. `booking_created` and the two `reschedule_*` outcome types are
- *  deliberately excluded: `booking_created` would double up with the `booking` items already
- *  sourced from `/db_api/lawyer_bookings` above, and the outcome types are sent to the client,
- *  not the lawyer. */
-const RELEVANT_NOTIF_TYPES = new Set(["reschedule_requested", "booking_cancelled", "refund_pending"]);
+ *  for the full wire contract. The two `reschedule_*` outcome types are excluded because they're
+ *  sent to the client, not the lawyer. `booking_created` IS included, but only conditionally: a
+ *  booking still awaiting the lawyer's decision is already shown as a `booking` item sourced from
+ *  `/db_api/lawyer_bookings` above, so that case is skipped below to avoid a duplicate. An
+ *  auto-confirmed (already paid) booking never appears in that list — `attorney_confirmed` is
+ *  `true` from the moment it's inserted — so for those, this is the only thing that tells the
+ *  lawyer anything landed on their calendar at all. */
+const RELEVANT_NOTIF_TYPES = new Set([
+  "reschedule_requested",
+  "booking_cancelled",
+  "refund_pending",
+  "booking_created",
+]);
 
 export interface LawyerNotification {
   id: string;
@@ -94,6 +102,9 @@ export function useLawyerNotifications() {
       ]);
 
     const next: LawyerNotification[] = [];
+    // Booking ids already represented by a pending "New booking request" item below —
+    // a `booking_created` row for one of these would be a duplicate, so it's skipped.
+    const pendingBookingIds = new Set<number>();
 
     if (bookingsResult.status === "fulfilled") {
       const rows = Array.isArray(bookingsResult.value.data) ? bookingsResult.value.data : [];
@@ -102,6 +113,7 @@ export function useLawyerNotifications() {
         // false whenever a client reschedules — so this is the same flag the Requests rail
         // uses, and a moved booking correctly reappears as something to decide on.
         if (b.status !== "booked" || b.attorney_confirmed) continue;
+        pendingBookingIds.add(b.id);
         const start = asDate(b.start_time);
         next.push({
           id: `booking-${b.id}`,
@@ -170,9 +182,13 @@ export function useLawyerNotifications() {
         ? notificationsResult.value
         : [];
       for (const n of rows) {
-        // Unread only, and only the three types this bell decides about — see
-        // RELEVANT_NOTIF_TYPES above.
+        // Unread only, and only the types this bell decides about — see
+        // RELEVANT_NOTIF_TYPES above. A booking_created row for a booking that's still
+        // awaiting the lawyer's decision is already shown as a pending "booking" item.
         if (n.read_at || !RELEVANT_NOTIF_TYPES.has(n.notif_type)) continue;
+        if (n.notif_type === "booking_created" && n.reference_id != null && pendingBookingIds.has(n.reference_id)) {
+          continue;
+        }
         const clientNpub = (() => {
           try {
             return n.body ? (JSON.parse(n.body) as { client_npub?: string }).client_npub : undefined;
@@ -183,12 +199,14 @@ export function useLawyerNotifications() {
             ? ["reschedule", "Reschedule requested", "A client requested a new time for their booking.", "/admin"]
             : n.notif_type === "booking_cancelled"
               ? ["cancellation", "Booking cancelled", "A client cancelled their booking.", "/admin"]
-              : [
-                  "refund",
-                  "Refund pending",
-                  "A refund is owed for a cancelled booking.",
-                  clientNpub ? `/admin/messages?peer=${encodeURIComponent(clientNpub)}` : "/admin/messages",
-                ];
+              : n.notif_type === "booking_created"
+                ? ["booking", "New booking confirmed", "A client booked and paid — no action needed.", "/admin/dashboard"]
+                : [
+                    "refund",
+                    "Refund pending",
+                    "A refund is owed for a cancelled booking.",
+                    clientNpub ? `/admin/messages?peer=${encodeURIComponent(clientNpub)}` : "/admin/messages",
+                  ];
         next.push({
           id: `notification-${n.id}`,
           kind,
