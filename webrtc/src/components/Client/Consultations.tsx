@@ -1,9 +1,10 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Box, Container, Typography, Button, Card, CardContent, Chip, CircularProgress, Alert } from '@mui/material';
 import { ConsultationCard, type Consultation } from './Home';
 import { useMyConsultations } from './useMyConsultations';
 import RescheduleDialog from './RescheduleDialog';
 import { CollapsibleSection } from '../Utils/LawyerPrimitives';
+import { paywallFetch } from '../Utils/paywallClient';
 import JoinSessionPreview from '../Video/JoinSessionPreview';
 
 /**
@@ -42,8 +43,7 @@ export default function ConsultationsPage() {
     [past]
   );
 
-  /** What the rows below render. Gives the empty placeholder an element type; no endpoint
-   *  fills it yet, so the field names are provisional. */
+  /** One row of GET /client-payments — both payment rails, newest first. */
   interface PaymentHistoryRow {
     id: string;
     lawyerName: string;
@@ -52,17 +52,55 @@ export default function ConsultationsPage() {
     status: string;
     amountSats: number;
   }
+  interface ClientPaymentApiRow {
+    id: string;
+    rail: 'onchain' | 'lightning';
+    lawyer_id: number;
+    amount_sats: number;
+    status: string;
+    created_at: string;
+  }
 
-  // Payment history will be derived from real bookings once the backend provides
-  // settlement/payment data. Currently empty placeholder ready for real data.
+  const [payments, setPayments] = useState<ClientPaymentApiRow[]>([]);
+  const [paymentsError, setPaymentsError] = useState<string | null>(null);
+
+  // The paywall owns both rails, so this is one call rather than a join across two services.
+  // Failure is surfaced but non-blocking: payment history is a supporting panel, and the
+  // consultations above it must still render if the paywall is down.
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await paywallFetch('/client-payments');
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const rows: ClientPaymentApiRow[] = await res.json();
+        if (!cancelled) setPayments(rows);
+      } catch (err) {
+        // `paywallFetch` is raw fetch, not Axios, so there is no API error envelope for
+        // `extractApiError` to narrow — same handling as GainPage's own fetch.
+        console.error('[consultations] payment history failed:', err);
+        if (!cancelled) setPaymentsError('Could not load payment history.');
+      }
+    })();
+    return () => { cancelled = true; };
+  }, []);
+
+  // Lawyer names come from the consultations already loaded above rather than a second Nostr
+  // round trip; a payment to someone they never booked in this window falls back to the id.
   const paymentHistory = useMemo<PaymentHistoryRow[]>(
-    () => {
-      // TODO: derive from GET /db_api/client-payments once it exists. Intended payload:
-      // { id, lawyerId, lawyerName, service, amountSats, status, date } — lawyerId is not on
-      // the interface above, which covers only what this page reads today.
-      return [];
-    },
-    []
+    () => payments.map((p) => ({
+      id: p.id,
+      lawyerName:
+        consultations.find((c) => String(c.lawyerId) === String(p.lawyer_id))?.lawyerName
+        ?? `Attorney #${p.lawyer_id}`,
+      service: p.rail === 'onchain' ? 'On-chain payment' : 'Lightning payment',
+      date: new Date(p.created_at).toLocaleDateString(undefined, {
+        year: 'numeric', month: 'short', day: 'numeric',
+      }),
+      status: p.status,
+      amountSats: p.amount_sats,
+    })),
+    [payments, consultations]
   );
 
   return (
@@ -141,7 +179,9 @@ export default function ConsultationsPage() {
           description="Your consultation payments forwarded to your account."
           countLabel={paymentHistory.length > 0 ? `${paymentHistory.length} transaction${paymentHistory.length === 1 ? '' : 's'}` : 'None yet'}
         >
-          {paymentHistory.length === 0 ? (
+          {paymentsError ? (
+            <Alert severity="warning" sx={{ my: 1 }}>{paymentsError}</Alert>
+          ) : paymentHistory.length === 0 ? (
             <Typography variant="body2" color="text.secondary" sx={{ py: 2 }}>
               No payments yet. Completed consultations will appear here once settled.
             </Typography>

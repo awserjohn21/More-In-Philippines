@@ -494,3 +494,74 @@ pub async fn probe_btcpay(req: HttpRequest, body: web::Json<serde_json::Value>) 
         Err(reason) => HttpResponse::Ok().json(json!({ "reachable": false, "reason": reason })),
     }
 }
+
+/// `GET /client-payments` — every payment the CALLING CLIENT has made, both rails.
+///
+/// The Consultations page carried a "Payment History" section hardcoded to an empty array
+/// with a TODO for an endpoint that was never built, so it could only ever say "None yet".
+/// The data was there the whole time: `btcpay_onchain_payments` and `invoices` both carry
+/// `client_id`, `lawyer_id`, an amount and timestamps.
+///
+/// Deliberately a new endpoint rather than relaxing `/user-onchain-payments`: that one is the
+/// on-chain modal's poller, capped at 5 rows and scoped to one lawyer, and widening it would
+/// change what the modal renders. This is also the only view that spans BOTH rails — an
+/// on-chain-only history would silently omit every Lightning payment.
+///
+/// Scoped to `claims.user_id` with no client-supplied id anywhere, so there is no IDOR
+/// surface — the same stance migration 046 established for the handler above after it was
+/// found returning other clients' payments.
+#[get("/client-payments")]
+pub async fn get_client_payments(req: HttpRequest, db: web::Data<Database>) -> impl Responder {
+    let claims = match crate::auth::check_auth_bearer(&req) {
+        Ok(c) => c,
+        Err(e) => return e.error_response(),
+    };
+    let client_id = claims.user_id as i64;
+
+    // `total_amount_sats` is `integer` where the on-chain column is `bigint`, so the cast is
+    // what lets the two legs union at all.
+    let rows = sqlx::query(
+        r#"
+        SELECT 'onchain' AS rail, id, lawyer_id,
+               amount_received_sats AS amount_sats, paid, created_at, paid_at
+        FROM btcpay_onchain_payments
+        WHERE client_id = $1
+        UNION ALL
+        SELECT 'lightning' AS rail, id, lawyer_id,
+               total_amount_sats::bigint AS amount_sats, paid, created_at, paid_at
+        FROM invoices
+        WHERE client_id = $1
+        ORDER BY created_at DESC
+        LIMIT 200
+        "#,
+    )
+    .bind(client_id)
+    .fetch_all(&db.pool)
+    .await;
+
+    match rows {
+        Ok(rows) => {
+            let payments: Vec<serde_json::Value> = rows
+                .into_iter()
+                .map(|r| {
+                    let paid: bool = r.get("paid");
+                    json!({
+                        "id": format!("{}-{}", r.get::<&str, _>("rail"), r.get::<i32, _>("id")),
+                        "rail": r.get::<&str, _>("rail"),
+                        "lawyer_id": r.get::<i32, _>("lawyer_id"),
+                        "amount_sats": r.get::<i64, _>("amount_sats"),
+                        "status": if paid { "paid" } else { "unpaid" },
+                        "created_at": r.get::<chrono::DateTime<chrono::Utc>, _>("created_at"),
+                        "paid_at": r.get::<Option<chrono::DateTime<chrono::Utc>>, _>("paid_at"),
+                    })
+                })
+                .collect();
+            HttpResponse::Ok().json(payments)
+        }
+        Err(e) => {
+            eprintln!("DB error fetching client payments: {:?}", e);
+            HttpResponse::InternalServerError()
+                .json(json!({"error": "Failed to fetch payment history"}))
+        }
+    }
+}
