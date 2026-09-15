@@ -108,6 +108,13 @@ export default function RefundModal({
   const [preimageError, setPreimageError] = useState("");
 
   const settledRef = useRef(false);
+  // Tracks which refund id a mint request has already been sent for. Using state
+  // (`minting`) for this guard doesn't work: `setMinting(true)` inside the effect below
+  // would itself flip a value the effect depends on, re-triggering the effect (cleanup +
+  // rerun) before the fetch can possibly resolve — which marks the original, real fetch
+  // `cancelled` within milliseconds every time, so its eventual (successful) response is
+  // always discarded and `minting` never gets reset. A ref sidesteps that self-retrigger.
+  const mintStartedForIdRef = useRef<number | null>(null);
 
   // ── load the refunds owed to this client ──────────────────────────────────
   useEffect(() => {
@@ -134,9 +141,11 @@ export default function RefundModal({
     setSelected(null);
     setInvoice(null);
     setMintError(null);
+    setMinting(false);
     setPreimage("");
     setPreimageError("");
     settledRef.current = false;
+    mintStartedForIdRef.current = null;
   }, [open]);
 
   const announceSettled = useCallback(async (amountSats: number) => {
@@ -153,9 +162,21 @@ export default function RefundModal({
     onClose();
   }, [peerNpub, onClose]);
 
+  // `announceSettled` is rebuilt whenever the parent passes a new `onClose` identity
+  // (LawyerMessages re-renders often — chat polling, websocket ticks — and doesn't
+  // memoize the callback it passes down). Reading it via a ref, instead of listing it
+  // as a dependency below, keeps those unrelated re-renders from tearing down and
+  // rebuilding the mint/poll effects mid-flight: a torn-down effect marks its in-flight
+  // fetch `cancelled`, so a real, successful response arrives to a no-op `.then` and
+  // `minting`/settlement-polling gets stuck forever even though the invoice minted fine.
+  const announceSettledRef = useRef(announceSettled);
+  useEffect(() => { announceSettledRef.current = announceSettled; }, [announceSettled]);
+
   // ── mint on selection ─────────────────────────────────────────────────────
   useEffect(() => {
-    if (!open || !selected || invoice || mintError || minting) return;
+    if (!open || !selected || invoice || mintError) return;
+    if (mintStartedForIdRef.current === selected.id) return;
+    mintStartedForIdRef.current = selected.id;
     let cancelled = false;
     setMinting(true);
     paywallFetch(`/refund/${selected.id}/mint`, { method: "POST" })
@@ -164,7 +185,7 @@ export default function RefundModal({
         if (cancelled) return;
         if (res.ok) {
           if (data.status === "settled") {
-            void announceSettled(selected.amount_sats);
+            void announceSettledRef.current(selected.amount_sats);
             return;
           }
           setInvoice({
@@ -188,11 +209,17 @@ export default function RefundModal({
       })
       .finally(() => { if (!cancelled) setMinting(false); });
     return () => { cancelled = true; };
-  }, [open, selected, invoice, mintError, minting, announceSettled]);
+  }, [open, selected, invoice, mintError]);
 
-  // ── poll for settlement (LUD-21 only) ─────────────────────────────────────
+  // ── poll for settlement (LUD-21 or NIP-57; preimage has no auto-check) ────
   useEffect(() => {
-    if (!open || !invoice || invoice.verification_method !== "lud21" || !selected) return;
+    if (
+      !open ||
+      !invoice ||
+      (invoice.verification_method !== "lud21" && invoice.verification_method !== "nip57") ||
+      !selected
+    )
+      return;
     let polls = 0;
     const interval = setInterval(async () => {
       if (polls++ >= MAX_POLLS) { clearInterval(interval); return; }
@@ -202,14 +229,14 @@ export default function RefundModal({
         const data = await res.json();
         if (data.status === "settled") {
           clearInterval(interval);
-          void announceSettled(invoice.amount_sats);
+          void announceSettledRef.current(invoice.amount_sats);
         }
       } catch {
         // Transient network/relay error — the next tick retries.
       }
     }, POLL_MS);
     return () => clearInterval(interval);
-  }, [open, invoice, selected, announceSettled]);
+  }, [open, invoice, selected]);
 
   const submitPreimage = async () => {
     if (!selected || !preimage.trim()) return;

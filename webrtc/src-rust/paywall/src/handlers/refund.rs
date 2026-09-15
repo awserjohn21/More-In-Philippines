@@ -19,6 +19,7 @@ use qrcode::{render::svg, QrCode};
 use serde::Deserialize;
 use serde_json::json;
 use sha2::{Digest, Sha256};
+use sqlx::Row;
 use std::str::FromStr;
 
 use crate::config::Config;
@@ -154,11 +155,34 @@ pub async fn mint_refund(
 
     let amount_sats = row.amount_sats.clamp(1, i32::MAX as i64) as i32;
 
+    // NIP-57 zap tier: resolve the CLIENT's hex pubkey (this invoice is paid by the
+    // lawyer TO the client, so the zap recipient is the client) — mirrors how
+    // `handlers::invoice::generate_invoice` resolves the lawyer's pubkey for the
+    // booking-payment direction. A failure here just means the zap tier is
+    // unavailable for this refund, not a hard error.
+    let client_npub: Option<String> = match row.client_id {
+        Some(client_id) => sqlx::query("SELECT npub FROM users WHERE id = $1")
+            .bind(client_id)
+            .fetch_optional(&db.pool)
+            .await
+            .ok()
+            .flatten()
+            .and_then(|r| r.try_get::<Option<String>, _>("npub").ok().flatten()),
+        None => None,
+    };
+    let client_pubkey_hex: Option<String> = client_npub
+        .as_deref()
+        .filter(|n| !n.trim().is_empty())
+        .and_then(|n| nip57::npub_to_hex(n).ok());
+    let zap_recipient = client_pubkey_hex
+        .as_deref()
+        .map(|hex| (&config.nostr_zapper_keys, hex));
+
     let inv = match btcpay_service::lnurl_request_invoice(
         &config.http_client,
         &lnaddr,
         amount_sats,
-        None,
+        zap_recipient,
     )
     .await
     {
