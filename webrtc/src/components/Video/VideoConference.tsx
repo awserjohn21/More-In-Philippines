@@ -33,6 +33,7 @@ import VideocamIcon from "@mui/icons-material/Videocam";
 import VideocamOffIcon from "@mui/icons-material/VideocamOff";
 import CallEndIcon from "@mui/icons-material/CallEnd";
 import SettingsIcon from "@mui/icons-material/Settings";
+import NetworkCheckIcon from "@mui/icons-material/NetworkCheck";
 import ScreenShareIcon from "@mui/icons-material/ScreenShare";
 import StopScreenShareIcon from "@mui/icons-material/StopScreenShare";
 import FiberManualRecordIcon from "@mui/icons-material/FiberManualRecord";
@@ -107,6 +108,7 @@ import {
   STUCK_PEER_ROOM_TOAST_TEXT,
 } from "./sessionDiagnostics";
 import VideoDiagPanel from "./VideoDiagPanel";
+import { useDiagPanelToggle } from "./videoDiagVisibility";
 import { createSignalPacer, type SignalPacer } from "../Utils/signalPacer";
 import { stopAllLocalMediaTracks } from "../Utils/MediaTrackUtils";
 import { logSessionEvent } from "../Utils/sessionEvents";
@@ -650,6 +652,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
   // signaling channel to the other peer is not.
   const [mediaLinkError, setMediaLinkError] = useState<string | null>(null);
   const [showSettings, setShowSettings] = useState(false);
+  const { visible: diagPanelVisible, toggle: toggleDiagPanel } = useDiagPanelToggle();
 
   // Recovery state — shown only when MediaRecovery exhausts all five tiers.
   const [showRecoveryFallback, setShowRecoveryFallback] = useState(false);
@@ -4316,6 +4319,27 @@ const buildDspChain = async (
             </Tooltip>
           )}
 
+          {/* Connection diagnostics — the only way back once the panel's X has persisted a
+              dismissal, which previously stranded anyone without DevTools. */}
+          {!isPhone && (
+            <Tooltip title={diagPanelVisible ? "Hide connection diagnostics" : "Show connection diagnostics"}>
+              <IconButton
+                onClick={toggleDiagPanel}
+                size="medium"
+                aria-label={diagPanelVisible ? "Hide connection diagnostics" : "Show connection diagnostics"}
+                aria-pressed={diagPanelVisible}
+                sx={{
+                  color: diagPanelVisible ? "primary.contrastText" : "text.primary",
+                  bgcolor: diagPanelVisible ? "primary.main" : "action.hover",
+                  p: { xs: 1.5, sm: 1 },
+                  "&:hover": { bgcolor: diagPanelVisible ? "primary.dark" : "action.selected" },
+                }}
+              >
+                <NetworkCheckIcon />
+              </IconButton>
+            </Tooltip>
+          )}
+
           {/* More — phone-only overflow holding everything the reduced bar demotes.
               Rendered inside the same centre zone so the bar stays balanced. */}
           {isPhone && (
@@ -4475,6 +4499,11 @@ const buildDspChain = async (
         <MenuItem onClick={() => { setMoreAnchor(null); setShowSettings(true); }}>
           <ListItemIcon><SettingsIcon fontSize="small" /></ListItemIcon>
           <ListItemText>Device settings</ListItemText>
+        </MenuItem>
+
+        <MenuItem onClick={() => { setMoreAnchor(null); toggleDiagPanel(); }}>
+          <ListItemIcon><NetworkCheckIcon fontSize="small" /></ListItemIcon>
+          <ListItemText>{diagPanelVisible ? "Hide connection diagnostics" : "Show connection diagnostics"}</ListItemText>
         </MenuItem>
       </Menu>
 

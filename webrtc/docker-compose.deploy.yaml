@@ -4,9 +4,19 @@
 # VM Memory Diagnostic artifacts from that same planning session.
 #
 # This is DIFFERENT from docker-compose.yaml, which is test/CI-only (db + backend + newman,
-# no frontend, no Caddy, no Yjs/PeerJS). Run this one with:
+# no frontend, no Caddy, no Yjs/PeerJS).
 #
+# LOCAL build + run (verification only — builds with whatever DEPLOY_DOMAIN is set, normally
+# the example.com placeholder until the real VM/domain exist):
 #   docker compose -f docker-compose.deploy.yaml --env-file .env.deploy build
+#   docker compose -f docker-compose.deploy.yaml --env-file .env.deploy up -d
+#
+# REAL deploy, once the VM and its sslip.io domain exist (see AR_HOST below): build and push
+# from here, then pull and run on the VM itself — the VM never builds anything:
+#   docker compose -f docker-compose.deploy.yaml --env-file .env.deploy build
+#   docker compose -f docker-compose.deploy.yaml --env-file .env.deploy push
+#   # ...on the VM, with just this file + .env.deploy copied over:
+#   docker compose -f docker-compose.deploy.yaml --env-file .env.deploy pull
 #   docker compose -f docker-compose.deploy.yaml --env-file .env.deploy up -d
 #
 # Copy .env.deploy.example to .env.deploy and fill in real values before running — see that
@@ -33,6 +43,7 @@ services:
       retries: 5
 
   backend:
+    image: ${AR_HOST}/backend:latest
     build:
       context: .
       dockerfile: Dockerfile.backend
@@ -56,6 +67,7 @@ services:
       start_period: 5s
 
   yjs:
+    image: ${AR_HOST}/yjs:latest
     build:
       context: .
       dockerfile: Dockerfile.node-services
@@ -70,6 +82,7 @@ services:
       USE_HTTPS: "false" # Caddy terminates TLS externally; see yjs-server.cjs's USE_HTTPS toggle
 
   peerjs:
+    image: ${AR_HOST}/peerjs:latest
     build:
       context: .
       dockerfile: Dockerfile.node-services
@@ -81,6 +94,7 @@ services:
       - backend
 
   web:
+    image: ${AR_HOST}/web:latest
     build:
       context: .
       dockerfile: Dockerfile.frontend

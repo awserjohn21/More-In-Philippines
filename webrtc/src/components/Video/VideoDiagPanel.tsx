@@ -14,7 +14,8 @@
  *     retest, not opt-in;
  *   - is draggable, so it can be moved out of the way of whatever it's covering;
  *   - is dismissible per session via the X button, with the dismissal persisted so it doesn't
- *     reappear on every reload -- brought back with `window.__videoDiagShow()`.
+ *     reappear on every reload -- brought back with the control-bar diagnostics button
+ *     (`useDiagPanelToggle`, next to Device settings) or `window.__videoDiagShow()`.
  *
  * Deliberately temporary in spirit: this is scaffolding for one specific test, not a permanent
  * fixture. Nothing here calls into the peer connections it reports on -- it only reads from
@@ -38,9 +39,9 @@ import {
   type PeerDiagSummary,
   type ConnectionTier,
 } from "./sessionDiagnostics";
+import { useDiagPanelHidden, setDiagPanelHidden } from "./videoDiagVisibility";
 
 const POSITION_STORAGE_KEY = "adVideoDiagPos";
-const HIDDEN_STORAGE_KEY = "adVideoDiagHidden";
 const POLL_MS = 1000;
 const DEFAULT_POS = { x: 16, y: 16 };
 /** Matches the panel's fixed `width` below. Used for clamping, so keep the two in step. */
@@ -87,17 +88,9 @@ function loadPosition(): { x: number; y: number } {
   return DEFAULT_POS;
 }
 
-function loadHidden(): boolean {
-  try {
-    return localStorage.getItem(HIDDEN_STORAGE_KEY) === "1";
-  } catch {
-    return false;
-  }
-}
-
 export default function VideoDiagPanel() {
   const theme = useTheme();
-  const [hidden, setHidden] = useState<boolean>(loadHidden);
+  const hidden = useDiagPanelHidden();
   const [collapsed, setCollapsed] = useState(false);
   const [peers, setPeers] = useState<PeerDiagSummary[]>([]);
   const [pos, setPos] = useState(loadPosition);
@@ -126,12 +119,7 @@ export default function VideoDiagPanel() {
   useEffect(() => {
     const w = window as unknown as Record<string, unknown>;
     w.__videoDiagShow = () => {
-      try {
-        localStorage.removeItem(HIDDEN_STORAGE_KEY);
-      } catch {
-        /* ignore */
-      }
-      setHidden(false);
+      setDiagPanelHidden(false);
       return "diagnostics panel shown";
     };
     return () => {
@@ -187,14 +175,7 @@ export default function VideoDiagPanel() {
     }
   }, []);
 
-  const dismiss = () => {
-    setHidden(true);
-    try {
-      localStorage.setItem(HIDDEN_STORAGE_KEY, "1");
-    } catch {
-      /* ignore */
-    }
-  };
+  const dismiss = () => setDiagPanelHidden(true);
 
   const handleExport = () => {
     const status = downloadDiagnosticsFile();
@@ -271,7 +252,7 @@ export default function VideoDiagPanel() {
         >
           {collapsed ? <ExpandMoreIcon sx={{ fontSize: 16 }} /> : <ExpandLessIcon sx={{ fontSize: 16 }} />}
         </IconButton>
-        <Tooltip title="Hide (bring back with __videoDiagShow() in the console)">
+        <Tooltip title="Hide (bring it back with the diagnostics button in the control bar)">
           <IconButton size="small" onClick={dismiss} aria-label="Hide diagnostics panel">
             <CloseIcon sx={{ fontSize: 16 }} />
           </IconButton>
