@@ -11,6 +11,7 @@ import {
   CardContent,
   Chip,
   CircularProgress,
+  Divider,
   FormControl,
   InputLabel,
   LinearProgress,
@@ -27,6 +28,13 @@ import { rankRelays } from "../Utils/relayScoring";
 import { getAiDisplayCompact } from "./aiClassificationDisplay";
 import { extractApiError } from "../Utils/apiClient";
 import { createScreeningSubmission, fetchLawyers, listScreeningSubmissions, uploadScreeningImage } from "./screeningApi";
+import QualifiedBeneficiaryForm from "./QualifiedBeneficiaryForm";
+import {
+  buildFormData,
+  hasClaimedGround,
+  EMPTY_DECLARATION,
+  type DeclarationDraft,
+} from "./declarationForm";
 import { LawyerOption, ScreeningSubmission } from "./types";
 
 const ALLOWED_TYPES = ["image/png", "image/jpeg"];
@@ -71,6 +79,7 @@ export default function CertificateScreeningPage() {
   const [lawyerId, setLawyerId] = useState<string>("");
   const [note, setNote] = useState<string>("");
   const [file, setFile] = useState<File | null>(null);
+  const [declaration, setDeclaration] = useState<DeclarationDraft>(EMPTY_DECLARATION);
   const [uploading, setUploading] = useState<boolean>(false);
   const [loadingList, setLoadingList] = useState<boolean>(true);
   const [submissions, setSubmissions] = useState<ScreeningSubmission[]>([]);
@@ -252,6 +261,18 @@ export default function CertificateScreeningPage() {
       return;
     }
 
+    if (!declaration.full_name.trim()) {
+      showAlert("Please give your full name on the declaration.", "warning");
+      return;
+    }
+    // §3 is the whole point of the instrument: it is the ground being applied for. A
+    // declaration with every box unticked claims nothing, so it is rejected here rather than
+    // reaching a reviewer who would have to decline it for the same reason.
+    if (!hasClaimedGround(declaration)) {
+      showAlert("Select at least one ground in section 3.", "warning");
+      return;
+    }
+
     try {
       setUploading(true);
       setError(null);
@@ -261,12 +282,14 @@ export default function CertificateScreeningPage() {
         lawyer_id: parsedLawyerId,
         certificate_key: certificateKey,
         note: note.trim() || undefined,
+        form_data: buildFormData(declaration),
       });
 
       setSubmissions((prev) => [created, ...prev]);
       setFile(null);
       setNote("");
       setLawyerId("");
+      setDeclaration(EMPTY_DECLARATION);
       showAlert("Certificate submitted. Status is now Pending review.", "success");
     } catch (err) {
       const message = extractApiError(err);
@@ -334,6 +357,17 @@ export default function CertificateScreeningPage() {
             </Typography>
 
             <form onSubmit={onSubmit}>
+              {/* The declaration comes first: it is the substance of the application, and the
+                  certificate below is the evidence supporting it. Filling it in-app replaces
+                  the download/notarise/scan round trip the pro-bono modal still asks for. */}
+              <QualifiedBeneficiaryForm
+                value={declaration}
+                onChange={setDeclaration}
+                disabled={uploading}
+              />
+
+              <Divider sx={{ my: 3 }} />
+
               {/* Group 1: Lawyer assignment (Hick's Law — one decision at a time) */}
               <FormControl fullWidth sx={{ mb: 3 }} disabled={uploading}>
                 <InputLabel id="lawyer-select-label">Assign to Lawyer</InputLabel>
