@@ -29,7 +29,10 @@ use crate::components::enums::auth::TokenType;
 use crate::components::errors::ApiError;
 use crate::components::services::account_lifecycle::ensure_account_active;
 use crate::components::services::audit_log::{log_event, LogEventParams};
-use crate::components::services::badge_issuance::attempt_account_badge_if_absent;
+use crate::components::services::badge_issuance::{
+    attempt_account_badge, attempt_account_badge_if_absent, has_active_badge,
+};
+use crate::components::services::nostr_badge::publish_lawyer_badge;
 use crate::components::structs::auth::{ChallengeStore, LoginUserRow, VerifyLoginRequest};
 
 use actix_web::cookie::Cookie;
@@ -188,12 +191,33 @@ pub async fn gate_and_issue_session(
         _ => LoginStatus::Ok,
     };
 
-    // 4. Badge backfill for accounts that predate the issuance hooks. Best-effort by design --
-    //    `attempt_account_badge_if_absent` swallows its own errors. Lawyers are badged at the
-    //    `approve_lawyer` chokepoint and end-users get no badge (migration 020), so neither is
-    //    backfilled here.
-    if matches!(role, "super_admin" | "paralegal") {
-        attempt_account_badge_if_absent(pool, &user.npub, role).await;
+    // 4. Badge backfill for accounts the issuance hooks missed. Best-effort throughout -- every
+    //    call below swallows its own errors, so login can never fail on account of a badge.
+    match role {
+        "super_admin" | "paralegal" => {
+            attempt_account_badge_if_absent(pool, &user.npub, role).await;
+        }
+        // Lawyers are normally badged in `approve_lawyer`, but that leaves two ways to end up
+        // permanently unbadged: approvals that predate the hook, and the hook's own issuance
+        // failing -- it is best-effort, so a failure is silent. Neither is recoverable, because
+        // `approve_lawyer` refuses to re-approve an already-approved lawyer. The visible symptom
+        // is that the badge gates pro bono (sub-issue #295), so those lawyers' clients are shown
+        // no "Request pro bono" button at all.
+        //
+        // Both halves are re-issued, matching that chokepoint: the platform badge is what the
+        // pro bono check reads, and the kind-30777 Nostr event is parameterized-replaceable, so
+        // republishing supersedes rather than duplicates. Guarded on `has_active_badge` so this
+        // costs one indexed lookup per login and the relay publish happens at most once.
+        "lawyer" if user.approval_status == "approved" => {
+            // On a lookup error, assume a badge exists: skipping a backfill is cheap, while
+            // re-issuing on every login would republish to relays each time.
+            if !has_active_badge(pool, &user.npub).await.unwrap_or(true) {
+                attempt_account_badge(pool, &user.npub, "lawyer").await;
+                publish_lawyer_badge(pool, &user.npub).await;
+            }
+        }
+        // End-users get no badge (migration 020), and an unapproved lawyer is not yet vouched for.
+        _ => {}
     }
 
     // 5. Tokens.
