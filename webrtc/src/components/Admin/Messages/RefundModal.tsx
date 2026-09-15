@@ -263,7 +263,7 @@ export default function RefundModal({
 
   const renderBody = () => {
     if (loading) {
-      return <Stack alignItems="center" sx={{ py: 3 }}><CircularProgress size={28} /></Stack>;
+      return <Stack sx={{ alignItems: "center", py: 3 }}><CircularProgress size={28} /></Stack>;
     }
     if (listError) return <Alert severity="error">{listError}</Alert>;
     if (refunds.length === 0) {
@@ -295,7 +295,7 @@ export default function RefundModal({
 
     if (minting) {
       return (
-        <Stack alignItems="center" spacing={1} sx={{ py: 3 }}>
+        <Stack spacing={1} sx={{ alignItems: "center", py: 3 }}>
           <CircularProgress size={28} />
           <Typography variant="caption" color="text.secondary">
             Minting an invoice on the client's wallet…
