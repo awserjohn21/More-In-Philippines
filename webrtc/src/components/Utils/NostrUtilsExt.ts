@@ -7,6 +7,7 @@ import { useNostrState } from "../States/NostrStates";
 import { PublishMetadataOptions } from "./NostrUtilsMan";
 import { DEFAULT_RELAYS } from "./NostrUtilsGlobal";
 import { rankRelays } from "./relayScoring";
+import { invalidateProfile } from "./nostrProfileCache";
 
 const pool = new SimplePool();
 
@@ -84,6 +85,8 @@ export const publishMetadataExtension = async (options: PublishMetadataOptions) 
     const relays = getRelays();
 
     assertPublished(await Promise.allSettled(pool.publish(relays, signedEvent)))
+    // Same reason as the nsec path: drop the stale copy the author just replaced.
+    invalidateProfile(pubkey);
 
   } catch (err) {
     console.error("Error publishing metadata:", err);

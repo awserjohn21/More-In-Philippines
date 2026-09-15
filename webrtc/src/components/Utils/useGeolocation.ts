@@ -13,6 +13,46 @@ const MAX_ACCURACY_M = 50;
 const MAX_WAIT_MS = 12000;
 
 /**
+ * Where a resolved geohash is remembered.
+ *
+ * `localStorage`, so it survives a reload and a new tab — `sessionStorage` is per-tab, which
+ * meant the first visit in any new tab still sat through a full high-accuracy fix, which is
+ * the wait this exists to remove.
+ *
+ * What is stored is a geohash, never coordinates: 8 characters is roughly ±19m, the same
+ * precision lawyers already publish in their public Nostr profiles. The short TTL below keeps
+ * it from lingering, and it is the user's own device.
+ */
+const GEO_CACHE_KEY = "clientGeohash";
+/** Short enough that a genuine move re-resolves, long enough to span normal navigation. */
+const GEO_CACHE_TTL_MS = 15 * 60 * 1000;
+
+interface CachedFix {
+  geohash: string;
+  accuracyMeters: number;
+  at: number;
+}
+
+function readCachedFix(): CachedFix | null {
+  try {
+    const raw = localStorage.getItem(GEO_CACHE_KEY);
+    if (!raw) return null;
+    const fix = JSON.parse(raw) as CachedFix;
+    return Date.now() - fix.at < GEO_CACHE_TTL_MS ? fix : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeCachedFix(geohash: string, accuracyMeters: number): void {
+  try {
+    localStorage.setItem(GEO_CACHE_KEY, JSON.stringify({ geohash, accuracyMeters, at: Date.now() }));
+  } catch {
+    // Unavailable or full — the cache is an optimisation, so fall back to re-resolving.
+  }
+}
+
+/**
  * Requests the browser's best-effort location and reduces it to a geohash immediately —
  * raw coordinates never leave the watchPosition callback, are never logged, and are never
  * stored in state or sent to the server. Mirrors the pattern used in Client/Lawyers/lawyers.tsx.
@@ -21,13 +61,20 @@ const MAX_WAIT_MS = 12000;
  * (e.g. behind a "detect my location" button) instead of firing on mount.
  */
 export function useGeolocation(enabled: boolean = true): GeolocationResult {
-  const [status, setStatus] = useState<GeolocationStatus>("idle");
-  const [hash, setHash] = useState<string | null>(null);
-  const [accuracyMeters, setAccuracyMeters] = useState<number | null>(null);
+  // Seeded from the session cache so returning to a page that sorts by distance applies that
+  // sort on the first render, rather than showing an unsorted roster for up to MAX_WAIT_MS.
+  const cached = readCachedFix();
+  const [status, setStatus] = useState<GeolocationStatus>(cached ? "granted" : "idle");
+  const [hash, setHash] = useState<string | null>(cached?.geohash ?? null);
+  const [accuracyMeters, setAccuracyMeters] = useState<number | null>(cached?.accuracyMeters ?? null);
   const requestId = useRef(0);
 
   useEffect(() => {
     if (!enabled) return;
+
+    // A fresh fix already in hand. Re-watching would re-prompt some browsers and spin the GPS
+    // for a result we have, which is what made every return to the dashboard wait again.
+    if (readCachedFix()) return;
 
     if (!navigator.geolocation) {
       setStatus("unavailable");
@@ -49,6 +96,7 @@ export function useGeolocation(enabled: boolean = true): GeolocationResult {
       setHash(finalGeohash);
       setAccuracyMeters(Math.round(finalAccuracy));
       setStatus("granted");
+      writeCachedFix(finalGeohash, Math.round(finalAccuracy));
     };
 
     const timeout = setTimeout(() => {
