@@ -74,12 +74,18 @@ const writeAlwaysShowPreference = (value: boolean) => {
  *
  * `minHeight` is the floor past which the content area scrolls instead — a scrollbar is the
  * right answer once the viewport genuinely cannot show a usable preview.
+ *
+ * The `height` is an ambition, not a promise: it is deliberately larger than a short viewport
+ * can grant, and `flexShrink` brings it down to whatever the fixed chrome leaves over. That is
+ * why overflow is structurally impossible here — the tile can only ever take up the slack.
+ * 16/9 rather than 16/10 because it is the shape most webcams actually produce, so it buys
+ * width at no cost in height and crops less of the frame.
  */
 const previewTileSx = {
   flexShrink: 1,
-  height: { xs: "34vh", sm: "min(400px, 42vh)" },
-  minHeight: { xs: 150, sm: 200 },
-  aspectRatio: { xs: "4 / 3", sm: "16 / 10" },
+  height: { xs: "44vh", sm: "min(600px, 60vh)" },
+  minHeight: { xs: 180, sm: 260 },
+  aspectRatio: { xs: "4 / 3", sm: "16 / 9" },
   maxWidth: "100%",
   borderRadius: 3,
   // Without this the tile bleeds past its rounded corners and adds to the scroll height.
@@ -314,7 +320,7 @@ export default function JoinSessionPreview({ open, room, counterpartName, date, 
             borderRadius: isNarrow ? 0 : 3,
             display: "flex",
             flexDirection: "column",
-            maxHeight: isNarrow ? "100%" : "90vh",
+            maxHeight: isNarrow ? "100%" : "95vh",
             overflowX: "hidden",
           },
         },
@@ -333,7 +339,7 @@ export default function JoinSessionPreview({ open, room, counterpartName, date, 
       {/* Every child but the preview tile is pinned with `flexShrink: 0`, so the tile is the
           one thing that gives when the viewport is short — otherwise a 52px control button
           can be squeezed and clipped before the preview has given up any of its own height. */}
-      <Box sx={{ px: { xs: 2, sm: 4 }, py: { xs: 2, sm: 3 }, display: "flex", flexDirection: "column", alignItems: "center", gap: 2, overflowY: "auto", overflowX: "hidden", flex: 1, minHeight: 0 }}>
+      <Box sx={{ px: { xs: 2, sm: 4 }, py: { xs: 2, sm: 3 }, display: "flex", flexDirection: "column", alignItems: "center", gap: 1.5, overflowY: "auto", overflowX: "hidden", flex: 1, minHeight: 0 }}>
         {videoEnabled && streamReady && !permissionError ? (
           <Box sx={{ ...previewTileSx, bgcolor: "rgba(251,243,234,0.12)" }}>
             <Box
@@ -462,8 +468,14 @@ export default function JoinSessionPreview({ open, room, counterpartName, date, 
           </FormControl>
         </Box>
 
+      </Box>
+
+      {/* The checkbox lives in the footer rather than the scrolling column above: it was
+          costing ~54px of height that the preview could use, and the footer row had spare
+          width. Wraps on a phone rather than squeezing the Start button. */}
+      <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", px: { xs: 2, sm: 4 }, pb: { xs: 2, sm: 3 }, gap: 1.5, flexShrink: 0 }}>
         <FormControlLabel
-          sx={{ alignSelf: "flex-start", mt: 0.5, color: "rgba(251,243,234,0.8)", flexShrink: 0 }}
+          sx={{ m: 0, color: "rgba(251,243,234,0.8)", flexShrink: 1, minWidth: 0 }}
           control={
             <Checkbox
               size="small"
@@ -474,9 +486,6 @@ export default function JoinSessionPreview({ open, room, counterpartName, date, 
           }
           label={<Typography variant="caption">Always show this preview when joining consultations</Typography>}
         />
-      </Box>
-
-      <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", px: { xs: 2, sm: 4 }, pb: { xs: 2, sm: 3 }, gap: 2, flexShrink: 0 }}>
         <Typography variant="caption" sx={{ color: "rgba(251,243,234,0.6)", minWidth: 0 }}>
           {[date, time].filter(Boolean).join(" · ")}{(date || time) ? " · " : ""}privileged &amp; confidential
         </Typography>
