@@ -269,10 +269,12 @@ const NameBar = ({ children, small }: { children: React.ReactNode; small?: boole
 interface ThumbnailTileProps {
   id: string;
   isLocal?: boolean;
-  // "focused" is the same tile, sized/positioned as the speaker-mode spotlight instead of a
-  // small strip tile — never a different render branch, so a peer moving between roles never
-  // remounts (see the speaker-mode layout below, which relies on exactly that).
-  role?: "focused" | "thumbnail";
+  // "focused"/"thumbnail" are the same tile, sized/positioned as the speaker-mode spotlight or
+  // strip instead of a different render branch, so a peer moving between roles never remounts
+  // (see the speaker-mode layout below, which relies on exactly that). "grid" extends the same
+  // guarantee to gallery mode — it absorbs what used to be the separate RemoteGridTile/local
+  // <Box>, so a gallery↔speaker layout switch is also just a prop change, not a remount.
+  role?: "focused" | "thumbnail" | "grid";
   // Positioning override (e.g. CSS Grid placement) merged over this tile's own base sizing.
   sx?: SxProps<Theme>;
   attachVideoRef?: (id: string, el: HTMLVideoElement | null) => void;
@@ -291,6 +293,15 @@ interface ThumbnailTileProps {
   // Only meaningful while role === "focused": shows the Unpin button.
   isPinned?: boolean;
   onUnpin?: () => void;
+  // role === "grid" only, ported from the retired RemoteGridTile — see that component's prior
+  // prop docs for the exact meaning of each of these.
+  hasStream?: boolean;
+  stuck?: boolean;
+  stuckReason?: string | null;
+  tileWidth?: number | null;
+  onTogglePin?: (id: string) => void;
+  // role === "grid" local tile only — shown next to "You · {displayName}".
+  isHost?: boolean;
 }
 
 // Tile geometry for the gallery grid. Tiles used to be sized by width alone
@@ -377,112 +388,22 @@ const SpeakingRing = React.memo(({ peerId, thick = true }: { peerId: string; thi
 });
 SpeakingRing.displayName = "SpeakingRing";
 
-interface RemoteGridTileProps {
-  peerId: string;
-  attachVideoRef: (id: string, el: HTMLVideoElement | null) => void;
-  displayName: string;
-  isPinned: boolean;
-  onTogglePin: (peerId: string) => void;
-  remoteMuted: boolean;
-  // False until a MediaConnection actually delivers a stream for this peer. A tile
-  // is created the moment the presence server announces someone, which is well
-  // before (and sometimes instead of) any media arriving — without this the two
-  // cases render identically as a black rectangle, and a broken link is
-  // indistinguishable from a slow one.
-  hasStream: boolean;
-  // Explicit fitted width in px (see fitTiles). Null on phones, where the mobile
-  // spec keeps one full-width tile per row.
-  tileWidth: number | null;
-  isCameraOff: boolean;
-  // The reconciliation sweep has redialed this peer past STUCK_PEER_ATTEMPT_THRESHOLD with no
-  // connection yet. Doesn't change the retry behavior (still uncapped, still cheap) -- only
-  // changes what the still-connecting tile says, so it stops looking identical to one that's
-  // about to succeed.
-  stuck: boolean;
-  // Set once diagnostics classify a stuck peer's failure as a genuine, durable network
-  // limitation (see STUCK_PEER_USER_COPY in sessionDiagnostics.ts). Null/undefined falls back to
-  // the generic caption below -- covers "not yet classified" and a stuck peer whose verdict is
-  // still "connecting"/"unknown".
-  stuckReason?: string | null;
-}
-
-const RemoteGridTile = React.memo(({ peerId, attachVideoRef, displayName, isPinned, onTogglePin, remoteMuted, hasStream, tileWidth, isCameraOff, stuck, stuckReason }: RemoteGridTileProps) => {
-  const videoRef = useCallback(
-    (el: HTMLVideoElement | null) => attachVideoRef(peerId, el),
-    [peerId, attachVideoRef],
-  );
-  return (
-    <Box sx={{
-      position: "relative",
-      // Single-column gallery below 640px per the mobile spec — a 160px basis
-      // otherwise packs two tiles per row on a phone and neither is legible.
-      ...(tileWidth ? { flex: `0 0 ${tileWidth}px` } : { flex: { xs: "1 1 100%", sm: "1 1 160px" } }),
-      minWidth: 0,
-      aspectRatio: "16/9", bgcolor: "brand.surface2", borderRadius: 2, overflow: "hidden",
-      animation: "tile-enter 320ms cubic-bezier(0.34,1.56,0.64,1)",
-      "@keyframes tile-enter": {
-        from: { opacity: 0, transform: "scale(0.94) translateY(6px)" },
-        to:   { opacity: 1, transform: "scale(1) translateY(0)" },
-      },
-      "@media (prefers-reduced-motion: reduce)": { animation: "none" },
-    }}>
-      <video
-        ref={videoRef}
-        autoPlay playsInline muted={remoteMuted}
-        style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
-      />
-      {!hasStream && (
-        <Box sx={{
-          position: "absolute", inset: 0, display: "flex", gap: 0.5, px: 1,
-          flexDirection: "column", alignItems: "center", justifyContent: "center",
-          bgcolor: "brand.surface2",
-        }}>
-          <CircularProgress size={22} thickness={5} sx={{ color: stuck ? "warning.main" : "text.disabled" }} />
-          <Typography variant="caption" sx={{ color: stuck ? "warning.main" : "text.secondary" }}>
-            {stuck ? "Still trying to connect…" : "Connecting…"}
-          </Typography>
-          {stuck && (
-            <Typography variant="caption" sx={{ color: "text.secondary", fontSize: 10.5, textAlign: "center" }}>
-              {stuckReason ?? "May be a network issue on their end — try a different network if it continues."}
-            </Typography>
-          )}
-        </Box>
-      )}
-      {hasStream && isCameraOff && (
-        <Box sx={{ position: "absolute", inset: 0, bgcolor: "brand.surface2", display: "flex", alignItems: "center", justifyContent: "center" }}>
-          <VideocamOffIcon sx={{ color: "text.disabled", fontSize: 32 }} />
-        </Box>
-      )}
-      <NameBar>
-        <Typography variant="body2" sx={{ color: "text.primary", fontWeight: 700, textShadow: "0 1px 4px rgba(0,0,0,0.9)", lineHeight: 1.2 }}>
-          {displayName}
-        </Typography>
-      </NameBar>
-      <SpeakingRing peerId={peerId} />
-      <Tooltip title={isPinned ? "Unpin" : "Pin to speaker view"}>
-        <IconButton
-          size="small"
-          onClick={() => onTogglePin(peerId)}
-          sx={{ position: "absolute", top: 8, right: 8, zIndex: 3, bgcolor: "rgba(0,0,0,0.45)", "@media (max-width: 640px)": { width: 44, height: 44 }, color: isPinned ? "primary.light" : "text.primary", "&:hover": { bgcolor: "rgba(0,0,0,0.7)" } }}
-        >
-          {isPinned ? <PushPinIcon fontSize="small" /> : <PushPinOutlinedIcon fontSize="small" />}
-        </IconButton>
-      </Tooltip>
-    </Box>
-  );
-});
-
 const ThumbnailTile = React.memo(({
   id, isLocal, role = "thumbnail", sx,
   attachVideoRef, displayName,
   localStreamReady, attachLocalVideo, isCameraOff, isMuted, remoteMuted,
   isCameraLoading, isPinned, onUnpin,
+  hasStream, stuck, stuckReason, tileWidth, onTogglePin, isHost,
 }: ThumbnailTileProps) => {
   const videoRef = useCallback(
     (el: HTMLVideoElement | null) => attachVideoRef?.(id, el),
     [id, attachVideoRef],
   );
   const isFocused = role === "focused";
+  const isGrid = role === "grid";
+  // "focused" and "grid" both get the large-tile treatment (full name, bigger icons,
+  // non-small NameBar) that a small filmstrip thumbnail doesn't.
+  const isLargeTile = isFocused || isGrid;
   const unpinButton = isFocused && isPinned && (
     <Tooltip title="Unpin">
       <IconButton
@@ -494,6 +415,20 @@ const ThumbnailTile = React.memo(({
       </IconButton>
     </Tooltip>
   );
+  // Ported from the retired RemoteGridTile: grid role always shows a two-state
+  // pin/unpin toggle (not just an unpin affordance), for both local and remote tiles.
+  const gridPinButton = isGrid && onTogglePin && (
+    <Tooltip title={isPinned ? "Unpin" : "Pin to speaker view"}>
+      <IconButton
+        size="small"
+        onClick={() => onTogglePin(id)}
+        sx={{ position: "absolute", top: 8, right: 8, zIndex: 3, bgcolor: "rgba(0,0,0,0.45)", "@media (max-width: 640px)": { width: 44, height: 44 }, color: isPinned ? "primary.light" : "text.primary", "&:hover": { bgcolor: "rgba(0,0,0,0.7)" } }}
+      >
+        {isPinned ? <PushPinIcon fontSize="small" /> : <PushPinOutlinedIcon fontSize="small" />}
+      </IconButton>
+    </Tooltip>
+  );
+  const pinControl = isGrid ? gridPinButton : unpinButton;
   return (
     <Box sx={{
       position: "relative",
@@ -501,11 +436,15 @@ const ThumbnailTile = React.memo(({
       // 96px filmstrip tiles on phones, per the mobile spec; the fluid clamp keeps
       // its existing behaviour above that width (13vw would collapse to ~47px on a
       // phone and clamp to 90px, so this is a small, deliberate bump to spec).
-      flex: isFocused ? 1 : "0 0 clamp(90px, 13vw, 150px)",
-      ...(isFocused ? {} : { "@media (max-width: 640px)": { flex: "0 0 96px" } }),
+      // Grid role has its own fitted/full-width phone behavior (see tileWidth and
+      // GRID MODE's flex fallback below), so it opts out of the thumbnail sizing.
+      flex: isGrid
+        ? (tileWidth ? `0 0 ${tileWidth}px` : { xs: "1 1 100%", sm: "1 1 160px" })
+        : (isFocused ? 1 : "0 0 clamp(90px, 13vw, 150px)"),
+      ...(!isFocused && !isGrid ? { "@media (max-width: 640px)": { flex: "0 0 96px" } } : {}),
       aspectRatio: "16/9",
-      bgcolor: "brand.surface2", borderRadius: isFocused ? 2 : 1.5, overflow: "hidden",
-      ...(isLocal && !isFocused ? { outline: "2px solid", outlineColor: "primary.main", outlineOffset: "1px" } : {}),
+      bgcolor: "brand.surface2", borderRadius: isLargeTile ? 2 : 1.5, overflow: "hidden",
+      ...(isLocal && !isFocused ? { outline: "2px solid", outlineColor: "primary.main", outlineOffset: isGrid ? "2px" : "1px" } : {}),
       transition: "opacity 240ms ease",
       ...(!isLocal ? {
         animation: "tile-enter 320ms cubic-bezier(0.34,1.56,0.64,1)",
@@ -519,7 +458,7 @@ const ThumbnailTile = React.memo(({
     }}>
       {isLocal ? (
         <>
-          {isFocused && isCameraLoading && (
+          {isLargeTile && isCameraLoading && (
             <Skeleton variant="rectangular" sx={{ position: "absolute", inset: 0, bgcolor: "brand.surfaceRaise", zIndex: 1 }} />
           )}
           {localStreamReady && (
@@ -527,17 +466,22 @@ const ThumbnailTile = React.memo(({
           )}
           {isCameraOff && (
             <Box sx={{ position: "absolute", inset: 0, bgcolor: "brand.surface2", display: "flex", alignItems: "center", justifyContent: "center" }}>
-              <VideocamOffIcon sx={{ color: "text.disabled", fontSize: isFocused ? 32 : 20 }} />
+              <VideocamOffIcon sx={{ color: "text.disabled", fontSize: isLargeTile ? 32 : 20 }} />
             </Box>
           )}
-          <NameBar small={!isFocused}>
-            {isMuted && <MicOffIcon sx={{ color: "error.main", fontSize: isFocused ? 14 : 12 }} />}
-            <Typography variant={isFocused ? "body2" : "caption"} sx={{ color: "text.primary", fontWeight: 700, fontSize: isFocused ? undefined : "0.72rem", textShadow: "0 1px 3px rgba(0,0,0,0.9)", lineHeight: 1.2 }}>
-              {isFocused ? `You · ${displayName}` : "You"}
+          <NameBar small={!isLargeTile}>
+            {isMuted && <MicOffIcon sx={{ color: "error.main", fontSize: isLargeTile ? 14 : 12 }} />}
+            <Typography variant={isLargeTile ? "body2" : "caption"} sx={{ color: "text.primary", fontWeight: 700, fontSize: isLargeTile ? undefined : "0.72rem", textShadow: "0 1px 3px rgba(0,0,0,0.9)", lineHeight: 1.2 }}>
+              {isLargeTile ? `You · ${displayName}` : "You"}
             </Typography>
+            {isGrid && isHost && (
+              <Typography variant="caption" sx={{ color: "warning.main", fontWeight: 700, ml: 0.25 }}>
+                HOST
+              </Typography>
+            )}
           </NameBar>
-          {isFocused && <SpeakingRing peerId={LOCAL_SPEAKER_ID} />}
-          {unpinButton}
+          {isLargeTile && <SpeakingRing peerId={LOCAL_SPEAKER_ID} />}
+          {pinControl}
         </>
       ) : (
         <>
@@ -546,18 +490,35 @@ const ThumbnailTile = React.memo(({
             autoPlay playsInline muted={remoteMuted}
             style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
           />
-          {!isFocused && isCameraOff && (
-            <Box sx={{ position: "absolute", inset: 0, bgcolor: "brand.surface2", display: "flex", alignItems: "center", justifyContent: "center" }}>
-              <VideocamOffIcon sx={{ color: "text.disabled", fontSize: 20 }} />
+          {isGrid && !hasStream && (
+            <Box sx={{
+              position: "absolute", inset: 0, display: "flex", gap: 0.5, px: 1,
+              flexDirection: "column", alignItems: "center", justifyContent: "center",
+              bgcolor: "brand.surface2",
+            }}>
+              <CircularProgress size={22} thickness={5} sx={{ color: stuck ? "warning.main" : "text.disabled" }} />
+              <Typography variant="caption" sx={{ color: stuck ? "warning.main" : "text.secondary" }}>
+                {stuck ? "Still trying to connect…" : "Connecting…"}
+              </Typography>
+              {stuck && (
+                <Typography variant="caption" sx={{ color: "text.secondary", fontSize: 10.5, textAlign: "center" }}>
+                  {stuckReason ?? "May be a network issue on their end — try a different network if it continues."}
+                </Typography>
+              )}
             </Box>
           )}
-          <NameBar small={!isFocused}>
-            <Typography variant={isFocused ? "body2" : "caption"} sx={{ color: "text.primary", fontWeight: 700, fontSize: isFocused ? undefined : "0.72rem", textShadow: "0 1px 3px rgba(0,0,0,0.9)", lineHeight: 1.2 }}>
+          {(isGrid ? hasStream && isCameraOff : !isFocused && isCameraOff) && (
+            <Box sx={{ position: "absolute", inset: 0, bgcolor: "brand.surface2", display: "flex", alignItems: "center", justifyContent: "center" }}>
+              <VideocamOffIcon sx={{ color: "text.disabled", fontSize: isGrid ? 32 : 20 }} />
+            </Box>
+          )}
+          <NameBar small={!isLargeTile}>
+            <Typography variant={isLargeTile ? "body2" : "caption"} sx={{ color: "text.primary", fontWeight: 700, fontSize: isLargeTile ? undefined : "0.72rem", textShadow: "0 1px 3px rgba(0,0,0,0.9)", lineHeight: 1.2 }}>
               {displayName}
             </Typography>
           </NameBar>
-          <SpeakingRing peerId={id} thick={isFocused} />
-          {unpinButton}
+          <SpeakingRing peerId={id} thick={isLargeTile} />
+          {pinControl}
         </>
       )}
     </Box>
@@ -3723,6 +3684,12 @@ const buildDspChain = async (
 
   const clearPin = useCallback(() => setPinnedPeerId(null), []);
 
+  // Distinct from togglePinFromRoster: this one must NOT force speaker mode, since it's the
+  // tile's own pin button in grid mode, not a roster action that should jump the layout.
+  const togglePinFromTile = useCallback((peerId: string) => {
+    setPinnedPeerId((prev) => (prev === peerId ? null : peerId));
+  }, []);
+
   /**
    * Speaker-mode grid placement per tile.
    *
@@ -3912,263 +3879,211 @@ const buildDspChain = async (
       )}
 
       {/* ── Video area ─────────────────────────────────────────── */}
-      {spotlightPeerId ? (
-        // SPOTLIGHT MODE — capped to 1000px and centered rather than filling the
-        // video column at whatever width it happens to have. The column used to
-        // share the stage with the editor column (max ~75% of it while sharing),
-        // which incidentally kept this reasonably sized; on a wide stage this
-        // tile would otherwise stretch a screen-share capture — fixed source
-        // resolution — well past it, reading as oversized and soft/blurry.
-        <Box sx={{ display: "flex", flexDirection: "column", gap: 1, width: "100%", maxWidth: 1000, mx: "auto" }}>
-          {/* Main spotlight tile */}
-          <Box ref={spotlightContainerRef} sx={{
-            position: "relative", width: "100%", aspectRatio: "16/9",
-            bgcolor: "brand.surface2", borderRadius: 2, overflow: "hidden",
-            transition: "all 240ms ease",
-          }}>
-            <Tooltip title={isFullscreen ? "Exit fullscreen" : "Fullscreen"}>
-              <IconButton
-                size="small"
-                onClick={toggleFullscreen}
-                sx={{
-                  position: "absolute", top: "8px", right: "8px", zIndex: 3,
-                  bgcolor: "rgba(0,0,0,0.45)", color: "text.primary",
-                  "&:hover": { bgcolor: "rgba(0,0,0,0.7)" },
-                }}
-              >
-                {isFullscreen ? <FullscreenExitIcon fontSize="small" /> : <FullscreenIcon fontSize="small" />}
-              </IconButton>
-            </Tooltip>
-            {isLocalSpotlighted ? (
-              // Local is sharing — show screen share + camera preview bubble
-              <>
-                <video
-                  ref={localVideoRef}
-                  autoPlay playsInline muted
-                  style={{ width: "100%", height: "100%", objectFit: "contain", display: "block" }}
-                />
-
-                {/* Camera preview bubble */}
-                {showSharePreview ? (
-                  <Box sx={{
-                    position: "absolute", bottom: 8, right: 8,
-                    width: 130, aspectRatio: "16/9",
-                    bgcolor: "brand.surfaceRaise", borderRadius: 1, overflow: "hidden",
-                    boxShadow: "0 4px 12px rgba(0,0,0,0.5)",
-                  }}>
-                    <video
-                      ref={cameraPreviewRef}
-                      autoPlay playsInline muted
-                      style={{ width: "100%", height: "100%", objectFit: "cover", display: "block", transform: "scaleX(-1)" }}
-                    />
-                    <Tooltip title="Hide camera preview">
-                      <IconButton
-                        size="small"
-                        onClick={() => setShowSharePreview(false)}
-                        sx={{ position: "absolute", top: 2, right: 2, bgcolor: "rgba(0,0,0,0.5)", color: "text.primary", p: 0.25, "&:hover": { bgcolor: "rgba(0,0,0,0.7)" } }}
-                      >
-                        <CloseIcon sx={{ fontSize: 12 }} />
-                      </IconButton>
-                    </Tooltip>
-                  </Box>
-                ) : (
-                  <Tooltip title="Show camera preview">
-                    <IconButton
-                      size="small"
-                      onClick={() => setShowSharePreview(true)}
-                      sx={{ position: "absolute", bottom: 8, right: 8, bgcolor: "rgba(0,0,0,0.45)", color: "text.primary", "&:hover": { bgcolor: "rgba(0,0,0,0.7)" } }}
-                    >
-                      <VideocamIcon fontSize="small" />
-                    </IconButton>
-                  </Tooltip>
-                )}
-
-                <NameBar>
-                  {isMuted && <MicOffIcon sx={{ color: "error.main", fontSize: 14 }} />}
-                  <Typography variant="body2" sx={{ color: "text.primary", fontWeight: 700, textShadow: "0 1px 4px rgba(0,0,0,0.9)", lineHeight: 1.2 }}>
-                    Sharing screen · {displayName}
-                  </Typography>
-                </NameBar>
-              </>
-            ) : (
-              // Remote peer is sharing — show their stream full-size
-              <>
-                {isCameraLoading ? (
-                  <Skeleton variant="rectangular" sx={{ width: "100%", height: "100%", bgcolor: "brand.surfaceRaise" }} />
-                ) : (
-                  <video
-                    ref={spotlightVideoRef}
-                    autoPlay playsInline muted={remoteAudioMuted}
-                    style={{ width: "100%", height: "100%", objectFit: "contain", display: "block" }}
-                  />
-                )}
-                <NameBar>
-                  <Typography variant="body2" sx={{ color: "text.primary", fontWeight: 700, textShadow: "0 1px 4px rgba(0,0,0,0.9)", lineHeight: 1.2 }}>
-                    {participants[spotlightPeerId] || "Participant"}'s screen
-                  </Typography>
-                </NameBar>
-              </>
-            )}
-          </Box>
-
-          {/* Thumbnail strip */}
-          <Box sx={{ display: "flex", gap: 1, overflowX: "auto", pb: 0.5 }}>
-            {/* Local thumbnail — only when someone else is spotlighted */}
-            {!isLocalSpotlighted && (
-              <ThumbnailTile
-                id={localPeerId} isLocal
-                localStreamReady={localStreamReady}
-                attachLocalVideo={attachLocalVideo}
-                isCameraOff={isCameraOff}
-                isMuted={isMuted}
-              />
-            )}
-
-            {/* Remote thumbnails — all except the spotlighted one */}
-            {remotePeerIds
-              .filter((id) => id !== spotlightPeerId)
-              .map((id) => (
-                <ThumbnailTile
-                  key={id} id={id}
-                  attachVideoRef={attachVideoRef}
-                  displayName={participants[id] || "Participant"}
-                  remoteMuted={remoteAudioMuted}
-                  isCameraOff={camerasOff.has(id)}
-                />
-              ))}
-          </Box>
-        </Box>
-      ) : layoutMode === "speaker" ? (
-        // SPEAKER MODE (design brief §3) — focused tile (pinned, else the active
-        // speaker) + everyone else, laid out as one flat CSS Grid of ThumbnailTile
-        // siblings. Only reachable when nobody is screen sharing, so it can never
-        // interact with the block above.
+      {(() => {
+        // Unified tile identity across grid/speaker/spotlight (ticket 04): every mode renders
+        // the SAME persistent roster of <ThumbnailTile> instances, one per participant, keyed
+        // by peer id — only which props (role/sx/tileWidth/...) each tile gets differs by mode.
+        // That's what stops a gallery↔speaker toggle or a screen-share start/stop from
+        // unmounting every <video> in the room: React only reuses a DOM node when the element
+        // *type* at a tree position matches across renders, so three different component types
+        // for the same peer (the old RemoteGridTile / ThumbnailTile / hand-rolled local <Box>)
+        // guaranteed a remount on every mode change, regardless of `key`. Speaker mode's
+        // internal focus changes already relied on exactly this trick (see below); this
+        // extends it to cover gallery mode and screen-share too.
         //
-        // Every peer (including "__local__") is always a direct child of this one
-        // grid — moving between "focused" and "thumbnail" only changes a tile's own
-        // gridColumn/gridRow (via its `role`/`sx` props), it never moves to a
-        // different parent. That's what stops the remount ticket 04 was filed
-        // about: previously the focused slot was a literal branch swap
-        // (`isFocusedLocal ? <.../> : <.../>`) and the thumbnail list re-filtered
-        // by `!== focusedPeerId`, so a peer transitioning roles unmounted from one
-        // spot and mounted fresh in the other — every time the active speaker
-        // changed, with no layout switch at all. Gallery mode is intentionally
-        // untouched and still remounts everyone on a gallery↔speaker toggle — a
-        // separate, accepted gap (see ticket 04 in the punch list).
-        (() => {
-          const thumbIds = speakerIds.filter((sid) => sid !== focusedPeerId);
-          return (
-            <Box sx={{
-              display: "grid",
-              gridTemplateColumns: { xs: `repeat(${Math.max(thumbIds.length, 1)}, 1fr)`, sm: "1fr 200px" },
-              gridTemplateRows: { xs: "auto auto", sm: `repeat(${Math.max(thumbIds.length, 1)}, 1fr)` },
-              gap: 1, flex: 1, minHeight: 0,
-            }}>
-              {speakerIds.map((sid) => {
-                const isLocalTile = sid === localPeerId;
-                const isFocusedTile = sid === focusedPeerId;
-                return (
-                  <ThumbnailTile
-                    key={sid}
-                    id={sid}
-                    isLocal={isLocalTile}
-                    role={isFocusedTile ? "focused" : "thumbnail"}
-                    sx={tilePlacement.get(sid)}
-                    attachVideoRef={isLocalTile ? undefined : attachVideoRef}
-                    attachLocalVideo={isLocalTile ? attachLocalVideo : undefined}
-                    localStreamReady={isLocalTile ? localStreamReady : undefined}
-                    isCameraLoading={isLocalTile ? isCameraLoading : undefined}
-                    displayName={isLocalTile ? displayName : (participants[sid] || "Participant")}
-                    isCameraOff={isLocalTile ? isCameraOff : camerasOff.has(sid)}
-                    isMuted={isLocalTile ? isMuted : undefined}
-                    isPinned={isFocusedTile && pinnedPeerId === sid}
-                    onUnpin={clearPin}
-                  />
-                );
-              })}
-            </Box>
-          );
-        })()
-      ) : (
-        // GRID MODE
-        <Box
-          ref={galleryRef}
-          sx={{
-            display: "flex", flexWrap: "wrap", gap: 1,
-            // Centring is what turns spare space into breathing room around the
-            // tiles instead of a dead band underneath them.
-            justifyContent: "center", alignContent: "center",
-            flex: 1, minHeight: 0,
-            // Phones keep the scrolling single column of the mobile spec. Wider
-            // layouts fit the grid to the space, so this rarely engages — but
-            // tiles bottom out at MIN_TILE_WIDTH_PX, and a scrollbar beats
-            // clipping a participant when even that can't fit.
-            ...(isPhone ? {} : { overflowY: "auto" }),
-          }}
-        >
-          {/* Local tile */}
+        // The one remaining exception is the screen-share presenter's own bespoke tile (the
+        // large spotlight view) — it's still a separate render, so it still remounts on
+        // entering/exiting spotlight. Accepted gap, same as gallery mode's remount used to be:
+        // everyone else in the room no longer remounts when someone starts or stops sharing,
+        // which is the part that actually affects the whole room.
+        const effectiveMode: "spotlight-strip" | "speaker" | "grid" =
+          spotlightPeerId ? "spotlight-strip" : layoutMode === "speaker" ? "speaker" : "grid";
+        const rosterIds = spotlightPeerId ? speakerIds.filter((sid) => sid !== spotlightPeerId) : speakerIds;
+        const thumbIds = speakerIds.filter((sid) => sid !== focusedPeerId);
+
+        const rosterContainerSx: SxProps<Theme> =
+          effectiveMode === "spotlight-strip"
+            ? { display: "flex", gap: 1, overflowX: "auto", pb: 0.5 }
+            : effectiveMode === "speaker"
+              ? {
+                  display: "grid",
+                  gridTemplateColumns: { xs: `repeat(${Math.max(thumbIds.length, 1)}, 1fr)`, sm: "1fr 200px" },
+                  gridTemplateRows: { xs: "auto auto", sm: `repeat(${Math.max(thumbIds.length, 1)}, 1fr)` },
+                  gap: 1, flex: 1, minHeight: 0,
+                }
+              : {
+                  display: "flex", flexWrap: "wrap", gap: 1,
+                  // Centring is what turns spare space into breathing room around the
+                  // tiles instead of a dead band underneath them.
+                  justifyContent: "center", alignContent: "center",
+                  flex: 1, minHeight: 0,
+                  // Phones keep the scrolling single column of the mobile spec. Wider
+                  // layouts fit the grid to the space, so this rarely engages — but
+                  // tiles bottom out at MIN_TILE_WIDTH_PX, and a scrollbar beats
+                  // clipping a participant when even that can't fit.
+                  ...(isPhone ? {} : { overflowY: "auto" }),
+                };
+
+        const renderRosterTile = (sid: string) => {
+          const isLocalTile = sid === localPeerId;
+          const commonProps = {
+            id: sid,
+            isLocal: isLocalTile,
+            attachVideoRef: isLocalTile ? undefined : attachVideoRef,
+            attachLocalVideo: isLocalTile ? attachLocalVideo : undefined,
+            localStreamReady: isLocalTile ? localStreamReady : undefined,
+            isCameraLoading: isLocalTile ? isCameraLoading : undefined,
+            displayName: isLocalTile ? displayName : (participants[sid] || "Participant"),
+            isCameraOff: isLocalTile ? isCameraOff : camerasOff.has(sid),
+            isMuted: isLocalTile ? isMuted : undefined,
+            remoteMuted: remoteAudioMuted,
+          };
+          if (effectiveMode === "speaker") {
+            const isFocusedTile = sid === focusedPeerId;
+            return (
+              <ThumbnailTile
+                key={sid}
+                {...commonProps}
+                role={isFocusedTile ? "focused" : "thumbnail"}
+                sx={tilePlacement.get(sid)}
+                isPinned={isFocusedTile && pinnedPeerId === sid}
+                onUnpin={clearPin}
+              />
+            );
+          }
+          if (effectiveMode === "grid") {
+            return (
+              <ThumbnailTile
+                key={sid}
+                {...commonProps}
+                role="grid"
+                tileWidth={galleryTileWidth}
+                hasStream={isLocalTile ? undefined : streamedPeerIds.has(sid)}
+                stuck={isLocalTile ? undefined : stuckPeerIds.has(sid)}
+                stuckReason={isLocalTile || !stuckVerdicts.has(sid) ? null : (STUCK_PEER_USER_COPY[stuckVerdicts.get(sid)!] ?? null)}
+                isHost={isLocalTile ? role === "admin" : undefined}
+                isPinned={pinnedPeerId === sid}
+                onTogglePin={togglePinFromTile}
+              />
+            );
+          }
+          // "spotlight-strip" — plain thumbnail, same as the old thumbnail-strip tiles.
+          return <ThumbnailTile key={sid} {...commonProps} />;
+        };
+
+        return (
           <Box sx={{
-            position: "relative",
-      // Single-column gallery below 640px per the mobile spec — a 160px basis
-      // otherwise packs two tiles per row on a phone and neither is legible.
-      ...(galleryTileWidth ? { flex: `0 0 ${galleryTileWidth}px` } : { flex: { xs: "1 1 100%", sm: "1 1 160px" } }),
-      minWidth: 0,
-            aspectRatio: "16/9", bgcolor: "brand.surface2", borderRadius: 2, overflow: "hidden",
-            outline: "2px solid", outlineColor: "primary.main", outlineOffset: "2px",
+            display: "flex", flexDirection: "column", gap: 1,
+            ...(effectiveMode === "spotlight-strip"
+              // SPOTLIGHT MODE — capped to 1000px and centered rather than filling the video
+              // column at whatever width it happens to have. The column used to share the
+              // stage with the editor column (max ~75% of it while sharing), which incidentally
+              // kept this reasonably sized; on a wide stage this tile would otherwise stretch a
+              // screen-share capture — fixed source resolution — well past it, reading as
+              // oversized and soft/blurry.
+              ? { width: "100%", maxWidth: 1000, mx: "auto" }
+              : { flex: 1, minHeight: 0 }),
           }}>
-            {isCameraLoading && (
-              <Skeleton variant="rectangular" sx={{ position: "absolute", inset: 0, bgcolor: "brand.surfaceRaise", zIndex: 1 }} />
-            )}
-            {localStreamReady && (
-              <video ref={attachLocalVideo} autoPlay playsInline muted style={{ width: "100%", height: "100%", objectFit: "cover", display: "block", transform: "scaleX(-1)" }} />
-            )}
-            {isCameraOff && (
-              <Box sx={{ position: "absolute", inset: 0, bgcolor: "brand.surface2", display: "flex", alignItems: "center", justifyContent: "center" }}>
-                <VideocamOffIcon sx={{ color: "text.disabled", fontSize: 32 }} />
+            {spotlightPeerId && (
+              <Box ref={spotlightContainerRef} sx={{
+                position: "relative", width: "100%", aspectRatio: "16/9",
+                bgcolor: "brand.surface2", borderRadius: 2, overflow: "hidden",
+                transition: "all 240ms ease",
+              }}>
+                <Tooltip title={isFullscreen ? "Exit fullscreen" : "Fullscreen"}>
+                  <IconButton
+                    size="small"
+                    onClick={toggleFullscreen}
+                    sx={{
+                      position: "absolute", top: "8px", right: "8px", zIndex: 3,
+                      bgcolor: "rgba(0,0,0,0.45)", color: "text.primary",
+                      "&:hover": { bgcolor: "rgba(0,0,0,0.7)" },
+                    }}
+                  >
+                    {isFullscreen ? <FullscreenExitIcon fontSize="small" /> : <FullscreenIcon fontSize="small" />}
+                  </IconButton>
+                </Tooltip>
+                {isLocalSpotlighted ? (
+                  // Local is sharing — show screen share + camera preview bubble
+                  <>
+                    <video
+                      ref={localVideoRef}
+                      autoPlay playsInline muted
+                      style={{ width: "100%", height: "100%", objectFit: "contain", display: "block" }}
+                    />
+
+                    {/* Camera preview bubble */}
+                    {showSharePreview ? (
+                      <Box sx={{
+                        position: "absolute", bottom: 8, right: 8,
+                        width: 130, aspectRatio: "16/9",
+                        bgcolor: "brand.surfaceRaise", borderRadius: 1, overflow: "hidden",
+                        boxShadow: "0 4px 12px rgba(0,0,0,0.5)",
+                      }}>
+                        <video
+                          ref={cameraPreviewRef}
+                          autoPlay playsInline muted
+                          style={{ width: "100%", height: "100%", objectFit: "cover", display: "block", transform: "scaleX(-1)" }}
+                        />
+                        <Tooltip title="Hide camera preview">
+                          <IconButton
+                            size="small"
+                            onClick={() => setShowSharePreview(false)}
+                            sx={{ position: "absolute", top: 2, right: 2, bgcolor: "rgba(0,0,0,0.5)", color: "text.primary", p: 0.25, "&:hover": { bgcolor: "rgba(0,0,0,0.7)" } }}
+                          >
+                            <CloseIcon sx={{ fontSize: 12 }} />
+                          </IconButton>
+                        </Tooltip>
+                      </Box>
+                    ) : (
+                      <Tooltip title="Show camera preview">
+                        <IconButton
+                          size="small"
+                          onClick={() => setShowSharePreview(true)}
+                          sx={{ position: "absolute", bottom: 8, right: 8, bgcolor: "rgba(0,0,0,0.45)", color: "text.primary", "&:hover": { bgcolor: "rgba(0,0,0,0.7)" } }}
+                        >
+                          <VideocamIcon fontSize="small" />
+                        </IconButton>
+                      </Tooltip>
+                    )}
+
+                    <NameBar>
+                      {isMuted && <MicOffIcon sx={{ color: "error.main", fontSize: 14 }} />}
+                      <Typography variant="body2" sx={{ color: "text.primary", fontWeight: 700, textShadow: "0 1px 4px rgba(0,0,0,0.9)", lineHeight: 1.2 }}>
+                        Sharing screen · {displayName}
+                      </Typography>
+                    </NameBar>
+                  </>
+                ) : (
+                  // Remote peer is sharing — show their stream full-size
+                  <>
+                    {isCameraLoading ? (
+                      <Skeleton variant="rectangular" sx={{ width: "100%", height: "100%", bgcolor: "brand.surfaceRaise" }} />
+                    ) : (
+                      <video
+                        ref={spotlightVideoRef}
+                        autoPlay playsInline muted={remoteAudioMuted}
+                        style={{ width: "100%", height: "100%", objectFit: "contain", display: "block" }}
+                      />
+                    )}
+                    <NameBar>
+                      <Typography variant="body2" sx={{ color: "text.primary", fontWeight: 700, textShadow: "0 1px 4px rgba(0,0,0,0.9)", lineHeight: 1.2 }}>
+                        {participants[spotlightPeerId] || "Participant"}'s screen
+                      </Typography>
+                    </NameBar>
+                  </>
+                )}
               </Box>
             )}
-            <NameBar>
-              {isMuted && <MicOffIcon sx={{ color: "error.main", fontSize: 14 }} />}
-              <Typography variant="body2" sx={{ color: "text.primary", fontWeight: 700, textShadow: "0 1px 4px rgba(0,0,0,0.9)", lineHeight: 1.2 }}>
-                You · {displayName}
-              </Typography>
-              {role === "admin" && (
-                <Typography variant="caption" sx={{ color: "warning.main", fontWeight: 700, ml: 0.25 }}>
-                  HOST
-                </Typography>
-              )}
-            </NameBar>
-            <SpeakingRing peerId={LOCAL_SPEAKER_ID} />
-            <Tooltip title={pinnedPeerId === localPeerId ? "Unpin" : "Pin to speaker view"}>
-              <IconButton
-                size="small"
-                onClick={() => setPinnedPeerId((prev) => (prev === localPeerId ? null : localPeerId))}
-                sx={{ position: "absolute", top: 8, right: 8, zIndex: 3, bgcolor: "rgba(0,0,0,0.45)", "@media (max-width: 640px)": { width: 44, height: 44 }, color: pinnedPeerId === localPeerId ? "primary.light" : "text.primary", "&:hover": { bgcolor: "rgba(0,0,0,0.7)" } }}
-              >
-                {pinnedPeerId === localPeerId ? <PushPinIcon fontSize="small" /> : <PushPinOutlinedIcon fontSize="small" />}
-              </IconButton>
-            </Tooltip>
-          </Box>
 
-          {/* Remote tiles */}
-          {remotePeerIds.map((peerId) => (
-            <RemoteGridTile
-              key={peerId}
-              peerId={peerId}
-              attachVideoRef={attachVideoRef}
-              displayName={participants[peerId] || "Participant"}
-              isPinned={pinnedPeerId === peerId}
-              onTogglePin={(id) => setPinnedPeerId((prev) => (prev === id ? null : id))}
-              remoteMuted={remoteAudioMuted}
-              hasStream={streamedPeerIds.has(peerId)}
-              tileWidth={galleryTileWidth}
-              isCameraOff={camerasOff.has(peerId)}
-              stuck={stuckPeerIds.has(peerId)}
-              stuckReason={stuckVerdicts.has(peerId) ? STUCK_PEER_USER_COPY[stuckVerdicts.get(peerId)!] ?? null : null}
-            />
-          ))}
-        </Box>
-      )}
+            {/* Persistent roster — the same <ThumbnailTile> instances survive every mode
+                switch above; only rosterContainerSx and each tile's own props change. */}
+            <Box ref={galleryRef} sx={rosterContainerSx}>
+              {rosterIds.map(renderRosterTile)}
+            </Box>
+          </Box>
+        );
+      })()}
 
       {/* ── Controls bar ───────────────────────────────────────── */}
       <ControlsHost container={controlsContainer}>
