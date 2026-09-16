@@ -1253,6 +1253,30 @@ const VideoChat: React.FC<VideoChatProps> = ({
       dspLog.error("rnnoise: LOST — context could not be resumed");
       const raw = rawStreamRef.current;
       const restored = raw ? await enableNativeNoiseSuppressionFallback(raw) : false;
+
+      // A concurrent reapplyAudioDsp could have already committed a newer, healthy chain
+      // during the two awaits above (ctx.resume() and the fallback's applyConstraints+poll) —
+      // don't clobber it.
+      if (ctx !== dspContextRef.current) return;
+
+      // Retire the dead context now rather than leaving it dangling: without this it can fire
+      // onstatechange again later (e.g. suspended -> closed) and re-enter this whole handler.
+      teardownDspChain();
+
+      // The fix: peers were still holding the track from this now-dead context's destination
+      // node, which only outputs silence. Get audio back to them regardless of whether native
+      // suppression could be restored on top -- that's a bonus, not a precondition.
+      const rawAudioTrack = raw?.getAudioTracks()[0] ?? null;
+      replaceAudioTrackInPeers(rawAudioTrack);
+      if (rawAudioTrack) {
+        localStreamRef.current = new MediaStream([
+          ...(localStreamRef.current?.getVideoTracks() ?? []),
+          rawAudioTrack,
+        ]);
+        attachSpeakerAnalyser("__local__", localStreamRef.current);
+        refreshLocalRecordingSource();
+      }
+
       setAudioDspStatus({
         rnnoise: restored ? "fallback-native" : "failed",
         nativeSuppression: restored,
@@ -1479,22 +1503,49 @@ const buildDspChain = async (
         `eq=${prefs.voiceEnhancement ? "on" : "off"} — rebuilding from retained raw stream`,
     );
 
-    teardownDspChain();
+    // Build-before-break: capture the OLD chain's teardown ingredients now, before anything
+    // overwrites the refs, so the currently-live track keeps feeding peers for the whole time
+    // the replacement is being built. Do NOT call teardownDspChain() here — that would silence
+    // the still-live old chain before the new one exists, which is exactly the audible-gap bug
+    // this rewrite fixes. Retiring these only happens after a new chain is safely swapped in
+    // (see the `retireOldChain()` calls below).
+    const previousStream = localStreamRef.current;
+    const oldCtx = dspContextRef.current;
+    const oldRnnoiseCleanup = rnnoiseCleanupRef.current;
+    const oldEnhanceCleanup = enhanceCleanupRef.current;
+    const oldSignalTimer = signalCheckTimerRef.current;
+    const retireOldChain = () => {
+      if (oldSignalTimer !== null) window.clearTimeout(oldSignalTimer);
+      oldRnnoiseCleanup?.();
+      oldEnhanceCleanup?.();
+      oldCtx?.close().catch(() => {});
+    };
 
     // Turning RNNoise off leaves this stream with no suppression at all, because it was
     // acquired with native suppression off on the assumption RNNoise would carry it.
     // Try to restore it live first — Chrome ignores that, so fall back to a full
-    // re-acquire, which is the only thing Chrome honours. Accepts a brief mic re-grab as
-    // the cost of not leaving the user unprotected.
+    // re-acquire, which is the only thing Chrome honours.
     if (!prefs.noiseCancellation && !readsNativeNoiseSuppression(raw)) {
       const restored = await enableNativeNoiseSuppressionFallback(raw);
       if (!restored) {
         dspLog.warn("toggle: live restore refused — re-acquiring mic to regain suppression");
-        raw.getTracks().forEach((t) => t.stop());
-        const reacquired = await navigator.mediaDevices.getUserMedia({
-          video: false,
-          audio: buildAudioConstraint({ micDeviceId, forceNativeSuppression: true }),
-        });
+        let reacquired: MediaStream;
+        try {
+          // Try the replacement mic while `raw` is still live and still feeding peers — some
+          // devices/drivers allow two concurrent opens of the same physical microphone.
+          reacquired = await navigator.mediaDevices.getUserMedia({
+            video: false,
+            audio: buildAudioConstraint({ micDeviceId, forceNativeSuppression: true }),
+          });
+        } catch (err: unknown) {
+          const reason = err instanceof Error ? err.name : String(err);
+          dspLog.warn(`toggle: concurrent re-acquire refused (${reason}) — falling back to stop-then-reacquire`);
+          raw.getTracks().forEach((t) => t.stop());
+          reacquired = await navigator.mediaDevices.getUserMedia({
+            video: false,
+            audio: buildAudioConstraint({ micDeviceId, forceNativeSuppression: true }),
+          });
+        }
         if (runId !== dspRunIdRef.current) {
           reacquired.getTracks().forEach((t) => t.stop());
           return;
@@ -1503,41 +1554,57 @@ const buildDspChain = async (
         // is untouched and must not be dropped from the outgoing stream.
         const video = localStreamRef.current?.getVideoTracks() ?? [];
         const merged = new MediaStream([...video, ...reacquired.getAudioTracks()]);
-        rawStreamRef.current = merged;
         const rebuilt = await buildDspChain(merged, prefs);
         if (runId !== dspRunIdRef.current) {
           discardStaleDspChain(rebuilt);
+          // rebuilt.stream's audio track is a different object than reacquired's raw track
+          // when DSP is active — discardStaleDspChain only stops the former, so the newly
+          // opened hardware mic would otherwise leak open.
+          reacquired.getTracks().forEach((t) => t.stop());
           return;
         }
-        commitDspChain(rebuilt, merged);
-        localStreamRef.current = rebuilt.stream;
         replaceAudioTrackInPeers(rebuilt.stream.getAudioTracks()[0] ?? null);
+        rawStreamRef.current = merged;
+        localStreamRef.current = rebuilt.stream;
         attachSpeakerAnalyser("__local__", rebuilt.stream);
+        refreshLocalRecordingSource();
+        commitDspChain(rebuilt, merged);
+        retireOldChain();
+        // Only safe to release the original mic tracks now that nothing references them.
+        raw.getTracks().forEach((t) => t.stop());
         dspLog.info("toggle: re-acquired with native suppression on");
         return;
       }
     }
 
-    const built = await buildDspChain(raw, prefs);
+    let built: DspChainResult;
+    try {
+      built = await buildDspChain(raw, prefs);
+    } catch (err: unknown) {
+      // The old chain is still live and correctly attached to peers — nothing to redo, and
+      // its status already truthfully describes what's currently being heard.
+      const reason = err instanceof Error ? err.message : String(err);
+      dspLog.error(`toggle: failed to build replacement chain, keeping current audio (${reason})`);
+      return;
+    }
 
     if (runId !== dspRunIdRef.current) {
       discardStaleDspChain(built);
       return;
     }
-    commitDspChain(built, raw);
-    const stream = built.stream;
 
-    const previous = localStreamRef.current;
-    localStreamRef.current = stream;
-
-    const audioTrack = stream.getAudioTracks()[0] ?? null;
+    const audioTrack = built.stream.getAudioTracks()[0] ?? null;
     replaceAudioTrackInPeers(audioTrack);
-    attachSpeakerAnalyser("__local__", stream);
+    localStreamRef.current = built.stream;
+    attachSpeakerAnalyser("__local__", built.stream);
+    refreshLocalRecordingSource();
+    commitDspChain(built, raw);
 
+    retireOldChain();
     // Stop only the superseded processed tracks — never the raw capture, which the
     // next rebuild still needs.
-    if (previous && previous !== stream && previous !== raw) {
-      previous.getAudioTracks().forEach((t) => { if (t !== audioTrack) t.stop(); });
+    if (previousStream && previousStream !== built.stream && previousStream !== raw) {
+      previousStream.getAudioTracks().forEach((t) => { if (t !== audioTrack) t.stop(); });
     }
 
     const senderCount = Object.values(peerRef.current?.connections ?? {})
