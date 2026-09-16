@@ -376,6 +376,10 @@ and devices — it's coordination-limited, not effort-limited, and worth schedul
 
 ## Related documentation
 
+- [`gcp-video-field-test-guide.md`](gcp-video-field-test-guide.md) — the complete operating
+  guide for this deployment once it exists: architecture, how a call actually connects,
+  deploying updates, and diagnosing a failed call. Start there for day-to-day work; this doc is
+  the one-time decision record.
 - [`video-connection-diagnostics.md`](video-connection-diagnostics.md) — how the diagnostics
   recorder works and how to read its output
 - [`lan-access-mobile-pc.md`](lan-access-mobile-pc.md) — current LAN testing procedure and its

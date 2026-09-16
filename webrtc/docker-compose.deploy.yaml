@@ -1,7 +1,9 @@
 # Deployment compose file — wires the frontend/Caddy image, backend, Yjs, PeerJS, and
 # Postgres together for the GCP video field-test deployment. See
 # docs/networking/gcp-video-deployment-proposal.md (Option A) and the Docker Build Guide /
-# VM Memory Diagnostic artifacts from that same planning session.
+# VM Memory Diagnostic artifacts from that same planning session. For the complete operating
+# guide -- architecture, deploying an update, how a call connects, diagnosing a failure -- see
+# docs/networking/gcp-video-field-test-guide.md.
 #
 # This is DIFFERENT from docker-compose.yaml, which is test/CI-only (db + backend + newman,
 # no frontend, no Caddy, no Yjs/PeerJS).
