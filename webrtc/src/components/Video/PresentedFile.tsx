@@ -2,6 +2,11 @@ import { useEffect, useState } from "react";
 import { Alert, Box, CircularProgress, Typography } from "@mui/material";
 
 import api, { extractApiError } from "../Utils/apiClient";
+import { PARCHMENT } from "./SessionDocuments";
+import { resolvePresentLane } from "./presentableFile";
+
+/** Just enough edge to read as a sheet of paper once the page shares the panel's colour. */
+const PAGE_EDGE = "rgba(16, 45, 55, 0.14)";
 
 /**
  * A stored document on the room's stage.
@@ -14,6 +19,9 @@ import api, { extractApiError } from "../Utils/apiClient";
  * The backend allows this fetch for any room participant, but only for the document currently
  * being presented to them. Everything else in the room stays lawyer-only, so a viewer can see
  * what is on the stage and still cannot enumerate what is not.
+ *
+ * Because every viewer already holds the bytes, a `.docx` is rendered in each browser rather
+ * than converted once and shared — which is what keeps it clear of the frame cap entirely.
  */
 interface Props {
   room: string;
@@ -23,13 +31,16 @@ interface Props {
 }
 
 export default function PresentedFile({ room, documentId, title, mimeType }: Props) {
+  const [blob, setBlob] = useState<Blob | null>(null);
   const [objectUrl, setObjectUrl] = useState<string | null>(null);
+  const [docxHost, setDocxHost] = useState<HTMLDivElement | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  const lane = resolvePresentLane(mimeType, title);
 
   useEffect(() => {
     let cancelled = false;
-    let created: string | null = null;
-    setObjectUrl(null);
+    setBlob(null);
     setError(null);
 
     (async () => {
@@ -38,9 +49,7 @@ export default function PresentedFile({ room, documentId, title, mimeType }: Pro
           `/api/session_documents/${room}/${documentId}/content`,
           { responseType: "blob" },
         );
-        if (cancelled) return;
-        created = URL.createObjectURL(data);
-        setObjectUrl(created);
+        if (!cancelled) setBlob(data);
       } catch (err) {
         // `responseType: "blob"` applies to the error body too, so the server's JSON envelope
         // arrives as a Blob and `extractApiError` cannot see into it — it would report
@@ -62,26 +71,97 @@ export default function PresentedFile({ room, documentId, title, mimeType }: Pro
 
     return () => {
       cancelled = true;
-      // Revoked on teardown, not after rendering: the element is still reading from it, and
-      // presenting can be stopped and restarted repeatedly in one session.
-      if (created) URL.revokeObjectURL(created);
     };
   }, [room, documentId]);
+
+  // Only the lanes that hand a URL to an element need one, and the URL must outlive the render
+  // that uses it — presenting can be stopped and restarted repeatedly in one session, so this
+  // revokes on teardown rather than after painting.
+  useEffect(() => {
+    if (!blob || lane === "docx") return;
+    const url = URL.createObjectURL(blob);
+    setObjectUrl(url);
+    return () => {
+      URL.revokeObjectURL(url);
+      setObjectUrl(null);
+    };
+  }, [blob, lane]);
+
+  useEffect(() => {
+    if (lane !== "docx" || !blob || !docxHost) return;
+    let cancelled = false;
+    docxHost.replaceChildren();
+
+    (async () => {
+      try {
+        // Loaded on demand: the renderer pulls in a ZIP reader and a stylesheet generator, and
+        // most sessions never present a `.docx` at all.
+        const { renderAsync } = await import("docx-preview");
+        if (cancelled) return;
+        await renderAsync(blob, docxHost, undefined, {
+          className: "docx",
+          inWrapper: true,
+          // The parts that make it a legal document rather than prose. Read-only display can
+          // keep all of them, which is why presenting is not subject to the fidelity loss that
+          // rules out editing a DOCX through Quill.
+          renderHeaders: true,
+          renderFooters: true,
+          renderFootnotes: true,
+          renderEndnotes: true,
+          renderChanges: true,
+          renderComments: true,
+          breakPages: true,
+        });
+      } catch (err) {
+        if (!cancelled) {
+          setError(
+            err instanceof Error
+              ? `This document could not be displayed: ${err.message}`
+              : "This document could not be displayed.",
+          );
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [lane, blob, docxHost]);
 
   if (error) {
     return <Alert severity="warning" sx={{ mt: 2 }}>{error}</Alert>;
   }
-  if (!objectUrl) {
+
+  if (lane === "docx") {
     return (
-      <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, py: 4, justifyContent: "center" }}>
-        <CircularProgress size={20} />
-        <Typography variant="body2">Loading {title}…</Typography>
+      <Box
+        // Scrolls on its own: the renderer lays the file out as real pages at their real width,
+        // which will not fit the stage on any layout.
+        sx={{
+          height: "100%",
+          overflow: "auto",
+          // The renderer's own chrome is a grey tray under white pages, which reads as a
+          // foreign window dropped onto the parchment. Both are dissolved into the panel and
+          // the page is carried on a hairline and a soft shadow instead.
+          "& .docx-wrapper": { background: "transparent", padding: 0 },
+          "& .docx-wrapper > section.docx": {
+            mx: "auto",
+            my: 1.5,
+            bgcolor: PARCHMENT,
+            border: `1px solid ${PAGE_EDGE}`,
+            boxShadow: "0 1px 10px rgba(16, 45, 55, 0.08)",
+          },
+        }}
+      >
+        <div ref={setDocxHost} />
+        {!blob && <Loading title={title} />}
       </Box>
     );
   }
 
-  const isImage = (mimeType ?? "").startsWith("image/");
-  if (isImage) {
+  if (!objectUrl) return <Loading title={title} />;
+
+  if (lane === "image") {
     return (
       <Box
         component="img"
@@ -105,6 +185,15 @@ export default function PresentedFile({ room, documentId, title, mimeType }: Pro
       <Typography variant="body2" sx={{ py: 2 }}>
         This file cannot be shown inline. Share your screen to present it instead.
       </Typography>
+    </Box>
+  );
+}
+
+function Loading({ title }: { title: string }) {
+  return (
+    <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, py: 4, justifyContent: "center" }}>
+      <CircularProgress size={20} />
+      <Typography variant="body2">Loading {title}…</Typography>
     </Box>
   );
 }

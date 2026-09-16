@@ -144,14 +144,32 @@ function SessionPage() {
    * one case the automatic rule cannot resolve on its own: a shared screen and a document
    * that have to be read against each other.
    */
-  const stageLayoutControl = (
+  const stageLayoutControl = (onParchment: boolean) => (
     <ToggleButtonGroup
       size="small"
       exclusive
       value={stageLayout}
       onChange={(_e, next) => { if (next) setStageLayout(next); }}
       aria-label="Stage layout"
-      sx={{ "& .MuiToggleButton-root": { textTransform: "none", py: 0.25, px: 1 } }}
+      sx={{
+        // The parchment panel is beige in both themes, so the theme's own button colour is
+        // near-invisible on it in dark mode. Take the panel's ink instead of the theme's.
+        "& .MuiToggleButton-root": {
+          textTransform: "none",
+          py: 0.25,
+          px: 1,
+          ...(onParchment && {
+            color: PARCHMENT_INK,
+            borderColor: "rgba(16, 45, 55, 0.3)",
+            "&:hover": { bgcolor: "rgba(16, 45, 55, 0.08)" },
+            "&.Mui-selected": {
+              color: PARCHMENT_INK,
+              bgcolor: "rgba(16, 45, 55, 0.14)",
+              "&:hover": { bgcolor: "rgba(16, 45, 55, 0.2)" },
+            },
+          }),
+        },
+      }}
     >
       <Tooltip title="Let the room decide — whatever is being shown takes the stage">
         <ToggleButton value="auto" aria-label="Automatic layout">Auto</ToggleButton>
@@ -828,7 +846,7 @@ function SessionPage() {
                     <Typography variant="caption" sx={{ flex: 1, letterSpacing: "0.18em", opacity: 0.7 }}>
                       AUTODRAFTER · PRIVILEGED &amp; CONFIDENTIAL
                     </Typography>
-                    {stageLayoutControl}
+                    {stageLayoutControl(true)}
                     <Button size="small" onClick={() => presentDocument(null)} sx={{ color: PARCHMENT_INK, textTransform: "none" }}>
                       Stop presenting
                     </Button>
@@ -863,7 +881,7 @@ function SessionPage() {
                     <Typography variant="caption" sx={{ flex: 1, color: "text.secondary", letterSpacing: "0.12em" }}>
                       SHARED DOCUMENT
                     </Typography>
-                    {stageLayoutControl}
+                    {stageLayoutControl(false)}
                     <Button
                       size="small"
                       onClick={() => setSharedEditor(false)}
