@@ -67,6 +67,7 @@ import { applyVoiceEnhancementToStream } from "../Utils/VoiceEnhancement";
 import { acquireWithRecovery, MediaUnrecoverableError } from "../Utils/MediaRecovery";
 import type { RecoverySnapshot } from "../Utils/SessionRecovery";
 import { getInitials } from "./participantVisuals";
+import { presenceLinkNotice, stateAfterDrop, type PresenceLinkState } from "./presenceLink";
 
 interface VideoChatProps {
   displayName: string;
@@ -518,6 +519,11 @@ const VideoChat: React.FC<VideoChatProps> = ({
   // distinct from cameraError, since audio/video devices can be fine while the
   // signaling channel to the other peer is not.
   const [mediaLinkError, setMediaLinkError] = useState<string | null>(null);
+  /** Presence-socket health, surfaced to the user. Distinct from `mediaLinkError`, which is
+   *  the PeerJS media link — the two fail independently and mean different things. */
+  const [linkState, setLinkState] = useState<PresenceLinkState>("online");
+  /** Set by the presence effect so the banner's Retry can restart it from outside. */
+  const retryPresenceRef = useRef<(() => void) | null>(null);
   const [showSettings, setShowSettings] = useState(false);
 
   // Recovery state — shown only when MediaRecovery exhausts all five tiers.
@@ -1664,6 +1670,11 @@ const VideoChat: React.FC<VideoChatProps> = ({
     const scheduleReconnect = () => {
       if (intentionalCloseRef.current) return;
       if (presenceReconnectAttemptsRef.current >= MAX_PRESENCE_RECONNECT_ATTEMPTS) {
+        // Backoff caps at 8s, so the five attempts are spent inside ~25 seconds. Anyone
+        // already in the room was then left here silently and permanently: nothing retried
+        // unless the tab was backgrounded and refocused. Say so, and offer the retry — the
+        // `online` listener below also restarts this on its own when the network returns.
+        setLinkState("lost");
         if (lobbyStateRef.current === "joining") {
           // The socket now requires a token, so "gave up connecting" has two very
           // different causes that the browser cannot tell apart — a failed WebSocket
@@ -1700,6 +1711,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
       ws.onopen = () => {
         wsReadyRef.current = true;
         presenceReconnectAttemptsRef.current = 0;
+        setLinkState("online");
         if (role === "admin") {
           trySendJoin();
           if (joinRetryTimerRef.current) window.clearInterval(joinRetryTimerRef.current);
@@ -1737,7 +1749,9 @@ const VideoChat: React.FC<VideoChatProps> = ({
       ws.onerror = (e) => console.error("🛑 WS error", e);
       ws.onclose = () => {
         wsReadyRef.current = false;
-        if (!intentionalCloseRef.current) scheduleReconnect();
+        if (intentionalCloseRef.current) return;
+        setLinkState(stateAfterDrop(navigator.onLine));
+        scheduleReconnect();
       };
       ws.onmessage = handlePresenceMessage;
     }
@@ -1755,6 +1769,27 @@ const VideoChat: React.FC<VideoChatProps> = ({
       }
     };
     document.addEventListener("visibilitychange", onVisibilityChange);
+
+    /**
+     * Restart the attempt budget the moment the network comes back.
+     *
+     * Without this a drop longer than the backoff window (~25s) was terminal for a
+     * foregrounded tab: the five attempts burned through while there was no network to
+     * connect to, and nothing reset them afterwards. The browser knows exactly when to try
+     * again, so retrying then costs one attempt instead of wasting all five.
+     */
+    const retryPresenceNow = () => {
+      presenceReconnectAttemptsRef.current = 0;
+      setLinkState("reconnecting");
+      const current = socketRef.current;
+      if (!current || current.readyState === WebSocket.CLOSED || current.readyState === WebSocket.CLOSING) {
+        connectPresenceRef.current?.();
+      }
+    };
+    retryPresenceRef.current = retryPresenceNow;
+    const onOffline = () => setLinkState("offline");
+    window.addEventListener("online", retryPresenceNow);
+    window.addEventListener("offline", onOffline);
 
     // Logged once per Peer so a report of the banner below identifies its own
     // cause: nearly every signaling failure here is the peer server being down or
@@ -2026,6 +2061,9 @@ const VideoChat: React.FC<VideoChatProps> = ({
 
     return () => {
       document.removeEventListener("visibilitychange", onVisibilityChange);
+      window.removeEventListener("online", retryPresenceNow);
+      window.removeEventListener("offline", onOffline);
+      retryPresenceRef.current = null;
       connectPresenceRef.current = null;
       intentionalCloseRef.current = true;
       // Before destroying the peer: destroy() emits "disconnected", and without
@@ -2280,6 +2318,31 @@ const VideoChat: React.FC<VideoChatProps> = ({
       {/* ── Main session UI — only shown when admitted ─────────── */}
       {(lobbyState === "admitted" || lobbyState === "joining") && (        <>
       {cameraError && !showRecoveryFallback && <Alert severity="error" sx={{ mb: 1 }}>{cameraError}</Alert>}
+      {/* Above the media banner: if the presence socket is down the media link is down too,
+          and "you are offline" explains that, where "reconnecting video" does not.
+          Deliberately not dismissable while it is recovering on its own — there is nothing to
+          acknowledge, and it clears itself the moment the socket is back. */}
+      {(() => {
+        const notice = presenceLinkNotice(linkState);
+        if (!notice) return null;
+        return (
+          <Alert
+            severity={notice.severity}
+            sx={{ mb: 1 }}
+            icon={notice.showRetry ? undefined : <CircularProgress size={18} color="inherit" />}
+            action={
+              notice.showRetry ? (
+                <Button color="inherit" size="small" onClick={() => retryPresenceRef.current?.()}>
+                  Retry
+                </Button>
+              ) : undefined
+            }
+          >
+            {notice.message}
+          </Alert>
+        );
+      })()}
+
       {/* Dismissal alone left the user with nothing to do about it; Retry rebuilds
           the PeerJS peer from scratch, which is what actually clears this state. */}
       {mediaLinkError && (

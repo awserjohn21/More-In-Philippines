@@ -1,6 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from "react";
 import { useParams, useNavigate } from "react-router-dom";
-import DOMPurify from "dompurify";
 import {
   Box,
   Button,
@@ -32,6 +31,8 @@ import QuillEditor from "./Quill/QuillEditor";
 import VideoConference, { type RoomRosterState } from "./Video/VideoConference";
 import AdminSidebar from "./Admin/Sidebar/Sidebar";
 import SessionDocuments, { type SessionDoc, PARCHMENT, PARCHMENT_INK } from "./Video/SessionDocuments";
+import PresentedDocument from "./Video/PresentedDocument";
+import { bodyDocName } from "./Video/docNames";
 import { documentExitWarning, type RoomDocumentExposure } from "./Video/exitWarnings";
 import ChatSidebar from "./Chat/Chat";
 import RoomPanel, { type RoomPanelTab } from "./Video/RoomPanel";
@@ -880,11 +881,14 @@ function SessionPage() {
                       />
                     </Box>
                   ) : (
-                    <Box
-                      sx={{ fontFamily: '"Cormorant Garamond", serif', fontSize: "1.05rem", mt: 2, color: PARCHMENT_INK }}
-                      dangerouslySetInnerHTML={{
-                        __html: DOMPurify.sanitize(presentedDoc.body || "<p>This document is empty.</p>"),
-                      }}
+                    // Live on the same Yjs document the Docs panel edits, rather than the
+                    // snapshot taken when Present was pressed — so the lawyer can correct it
+                    // while talking through it and the room sees the correction. Mounted here
+                    // and nowhere else: stopping the presentation unmounts this whole branch,
+                    // taking the editor and its socket with it.
+                    <PresentedDocument
+                      docName={bodyDocName(room ?? "", sessionEpoch, presentedDoc)}
+                      editable={role === "admin"}
                     />
                   )}
                 </Box>

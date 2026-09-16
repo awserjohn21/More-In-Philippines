@@ -8,6 +8,9 @@ import type Delta from "quill-delta";
 
 import { downloadBlob, safeFileName } from "../Utils/downloadFile";
 import type { RoomDocumentExposure } from "./exitWarnings";
+import { bodyDocName } from "./docNames";
+import { mountParchmentQuill } from "./parchmentQuill";
+import { PARCHMENT, PARCHMENT_INK } from "./sessionPalette";
 import { renderDeltaToPdf } from "../Utils/deltaToPdf";
 import { createPdfDoc, pdfToBlob } from "../Utils/pdfDocument";
 import { deltaToDocx } from "../Utils/deltaToDocx";
@@ -126,8 +129,7 @@ interface SessionDocumentsProps {
   onExposureChange?: (exposure: RoomDocumentExposure, isOwningLawyer: boolean) => void;
 }
 
-export const PARCHMENT = "#F7EDE4";
-export const PARCHMENT_INK = "#102D37";
+export { PARCHMENT, PARCHMENT_INK } from "./sessionPalette";
 
 const parchmentFieldSx = {
   "& .MuiInputBase-input": { color: PARCHMENT_INK },
@@ -169,8 +171,6 @@ const downloadDoc = (doc: SessionDoc) => {
  * a genuinely blank document, which previously turned every slow handshake — and, once
  * the socket is authenticated, every access denial — into a blank export.
  */
-const bodyDocName = (room: string, sessionEpoch: number, doc: Pick<SessionDocMeta, "id" | "kind">) =>
-  `${room}-${sessionEpoch}-${doc.kind === "upload" ? "updoc" : "doc"}-${doc.id}`;
 
 /** HTML for presenting, Delta for PDF/DOCX. Both come off one throwaway Quill. */
 const getDocBody = (
@@ -433,44 +433,10 @@ export default function SessionDocuments({
 
     const ytext = ydoc.getText("body");
 
-    // Clear container and create editor
-    editorHost.innerHTML = "";
-    const editorElement = document.createElement("div");
-    editorHost.appendChild(editorElement);
-
-    const quill = new Quill(editorElement, {
-      theme: "snow",
+    const quill = mountParchmentQuill(editorHost, {
+      editable: canAuthor,
       placeholder: "Start typing — meeting notes, engagement memo, terms agreed…",
-      modules: {
-        toolbar: canAuthor
-          ? [
-              [{ header: [1, 2, false] }],
-              ["bold", "italic", "underline"],
-              [{ list: "ordered" }, { list: "bullet" }],
-              ["blockquote", "code-block"],
-              ["link"],
-              ["clean"],
-            ]
-          : false,
-      },
-      readOnly: !canAuthor,
     });
-
-    // Apply parchment styling
-    (editorElement.parentElement as HTMLElement).style.backgroundColor = PARCHMENT;
-    editorElement.style.color = PARCHMENT_INK;
-    editorElement.style.fontFamily = '"Cormorant Garamond", serif';
-    editorElement.style.fontSize = "1.05rem";
-    const toolbar = editorHost.querySelector(".ql-toolbar");
-    if (toolbar) {
-      (toolbar as HTMLElement).style.backgroundColor = alpha(PARCHMENT, 0.9);
-      (toolbar as HTMLElement).style.borderColor = alpha(PARCHMENT_INK, 0.2);
-      const icons = toolbar.querySelectorAll(".ql-stroke, .ql-fill");
-      icons.forEach((icon) => {
-        (icon as SVGElement).setAttribute("stroke", PARCHMENT_INK);
-        (icon as SVGElement).setAttribute("fill", PARCHMENT_INK);
-      });
-    }
 
     // Bind to Yjs
     const binding = new QuillBinding(ytext, quill, canAuthor ? provider.awareness : undefined);
