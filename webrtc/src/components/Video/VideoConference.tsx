@@ -151,6 +151,9 @@ export interface PresentedDoc {
   title: string;
   body: string;
   author: string;
+  /** `"file"` means the body is empty and the bytes are fetched by each viewer. */
+  kind?: "authored" | "upload" | "file";
+  mimeType?: string;
 }
 
 export interface RoomRosterState {

@@ -95,6 +95,13 @@ export interface SessionDoc {
   title: string;
   body: string;
   author: string;
+  /**
+   * Present when the document is stored bytes rather than CRDT text. The stage fetches those
+   * bytes itself instead of receiving them — see `handlePresent` for why they cannot travel
+   * in the broadcast.
+   */
+  kind?: SessionDocMeta["kind"];
+  mimeType?: string;
 }
 
 interface SessionDocumentsProps {
@@ -656,7 +663,16 @@ export default function SessionDocuments({
     }
     if (!room) return;
     try {
-      onPresentChange?.({ ...doc, body: await getDocBodyHtml(room, sessionEpoch, doc) });
+      if (doc.kind === "file") {
+        // A stored binary is presented **by reference**, never by value. The broadcast goes
+        // over the presence socket, which caps a frame at 64 KiB and keeps the payload in
+        // server memory for late joiners — so a file embedded as a data URI would be dropped
+        // and would sit there. Recipients fetch the bytes themselves, which the backend now
+        // permits for exactly the document on their room's stage.
+        onPresentChange?.({ ...doc, body: "" });
+      } else {
+        onPresentChange?.({ ...doc, body: await getDocBodyHtml(room, sessionEpoch, doc) });
+      }
       logSessionEvent(room, "session.document_presented", doc.id);
     } catch {
       showAlert("Could not read that document. Check your connection and try again.", "danger");
@@ -765,7 +781,7 @@ export default function SessionDocuments({
         <Box sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
           {docs.map((doc) => {
             const isFile = doc.kind === "file";
-            const isPresented = !isFile && presentedId === doc.id;
+            const isPresented = presentedId === doc.id;
             // Their own upload stays available from memory; everyone else needs the server,
             // which serves the owning lawyer alone. Computed so no button is rendered that 403s.
             const canDownloadFile = isOwningLawyer || ownBytesRef.current.has(doc.id);
@@ -822,9 +838,9 @@ export default function SessionDocuments({
                     </IconButton>
                   </span>
                 </Tooltip>
-                {/* A stored binary has no HTML to put on the stage. */}
-                {!isFile && (
-                  <Button
+                {/* Binaries present too now: the stage fetches the bytes rather than
+                    receiving them, so there is no HTML to need. */}
+                <Button
                     size="small"
                     variant={isPresented ? "contained" : "outlined"}
                     color={isPresented ? "success" : "primary"}
@@ -832,8 +848,7 @@ export default function SessionDocuments({
                     sx={{ textTransform: "none", flexShrink: 0 }}
                   >
                     {isPresented ? "Stop" : "Present"}
-                  </Button>
-                )}
+                </Button>
               </Box>
             );
           })}

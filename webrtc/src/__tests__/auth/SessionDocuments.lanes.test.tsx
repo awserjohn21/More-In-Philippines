@@ -76,13 +76,17 @@ describe('SessionDocuments lanes', () => {
     expect(screen.getByLabelText(/download as/i)).toBeInTheDocument();
   });
 
-  it('gives a stored binary no Present button — there is no HTML to put on the stage', async () => {
+  it('gives a stored binary a Present button too — the stage fetches the bytes', async () => {
     seedSessionDocs(ROOM_DOC, [
       { id: 3, title: 'contract.pdf', author: 'Shared file', kind: 'file', sizeBytes: 2048 },
     ]);
     renderPanel();
     await waitFor(() => expect(screen.getByText('contract.pdf')).toBeInTheDocument());
-    expect(screen.queryByRole('button', { name: /present/i })).not.toBeInTheDocument();
+    // This previously asserted the opposite, on the grounds that a binary has no HTML to put
+    // on the stage. True, and beside the point: it is now presented by reference, and each
+    // viewer fetches the bytes — which the broadcast could never have carried anyway, since
+    // the presence socket caps a frame at 64 KiB.
+    expect(screen.getByRole('button', { name: /present/i })).toBeInTheDocument();
   });
 
   it('shows a file row its size, so the two lanes are distinguishable without a badge', async () => {

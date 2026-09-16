@@ -20,6 +20,7 @@ import {
 } from "@mui/material";
 import { roomTheme } from "../theme";
 import { resolveStageSizing } from "./Video/stageSizing";
+import PresentedFile from "./Video/PresentedFile";
 import SettingsIcon from "@mui/icons-material/Settings";
 import LockOutlinedIcon from "@mui/icons-material/LockOutlined";
 import CheckCircleOutlinedIcon from "@mui/icons-material/CheckCircleOutlined";
@@ -836,12 +837,25 @@ function SessionPage() {
                     {presentedDoc.title}
                   </Typography>
                   <Typography variant="caption" sx={{ opacity: 0.7 }}>{presentedDoc.author}</Typography>
-                  <Box
-                    sx={{ fontFamily: '"Cormorant Garamond", serif', fontSize: "1.05rem", mt: 2, color: PARCHMENT_INK }}
-                    dangerouslySetInnerHTML={{
-                      __html: DOMPurify.sanitize(presentedDoc.body || "<p>This document is empty.</p>"),
-                    }}
-                  />
+                  {presentedDoc.kind === "file" ? (
+                    // Stored bytes: fetched by each viewer rather than carried in the
+                    // broadcast, which cannot hold them.
+                    <Box sx={{ flex: 1, minHeight: 0, mt: 2 }}>
+                      <PresentedFile
+                        room={room ?? ""}
+                        documentId={presentedDoc.id}
+                        title={presentedDoc.title}
+                        mimeType={presentedDoc.mimeType}
+                      />
+                    </Box>
+                  ) : (
+                    <Box
+                      sx={{ fontFamily: '"Cormorant Garamond", serif', fontSize: "1.05rem", mt: 2, color: PARCHMENT_INK }}
+                      dangerouslySetInnerHTML={{
+                        __html: DOMPurify.sanitize(presentedDoc.body || "<p>This document is empty.</p>"),
+                      }}
+                    />
+                  )}
                 </Box>
               ) : (
                 <>

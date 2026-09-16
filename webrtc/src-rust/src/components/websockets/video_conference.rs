@@ -1773,6 +1773,45 @@ impl Handler<WebRTCMessage> for WebSocketSession {
     }
 }
 
+/// Actix message: is this document the one currently on the room's stage?
+///
+/// Exists so the download handler can answer "may this participant fetch these bytes?" without
+/// widening access generally. Presenting a document already shows it to everyone in the room,
+/// so fetching *that* document is not a new disclosure — fetching any other still is.
+///
+/// Read from the same `presented_docs` map the socket maintains, which is authoritative: it is
+/// what a late joiner is replayed, so it is exactly what the room can currently see.
+#[derive(Message)]
+#[rtype(result = "bool")]
+pub struct IsDocumentPresented {
+    pub room_id: String,
+    pub document_id: i64,
+}
+
+impl Handler<IsDocumentPresented> for WebSocketManager {
+    type Result = bool;
+
+    fn handle(&mut self, msg: IsDocumentPresented, _: &mut Self::Context) -> bool {
+        let presented = self
+            .presented_docs
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        let Some(raw) = presented.get(&msg.room_id) else {
+            return false;
+        };
+        // The map holds the raw broadcast payload, so the id is read back out of it rather
+        // than tracked separately — one source, nothing to fall out of step.
+        serde_json::from_str::<serde_json::Value>(raw)
+            .ok()
+            .and_then(|v| {
+                v.get("doc")
+                    .and_then(|d| d.get("id"))
+                    .and_then(|i| i.as_i64())
+            })
+            .is_some_and(|id| id == msg.document_id)
+    }
+}
+
 /// Actix message: HTTP handler queries in-memory room occupancy (bypasses stale DB count).
 #[derive(Message)]
 #[rtype(result = "usize")]

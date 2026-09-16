@@ -12,12 +12,14 @@ use chrono::{DateTime, Utc};
 use futures_util::StreamExt;
 use serde::Serialize;
 use sqlx::PgPool;
+use tracing::error;
 use uuid::Uuid;
 
 use crate::components::authentication::room_auth::room_access;
 use crate::components::errors::ApiError;
 use crate::components::services::session_doc_store;
 use crate::components::structs::auth::Claims;
+use crate::components::websockets::video_conference::{IsDocumentPresented, WebSocketManager};
 
 /// 25 MB, or 50 MB for video — mirrors `attachmentPolicy.ts` so the UI and the server agree.
 const MAX_BYTES: usize = 25 * 1024 * 1024;
@@ -288,10 +290,37 @@ pub async fn list_session_documents(
 pub async fn download_session_document(
     path: web::Path<(i32, i64)>,
     pool: web::Data<PgPool>,
+    manager: web::Data<actix::Addr<WebSocketManager>>,
     claims: Claims,
 ) -> Result<HttpResponse, ApiError> {
     let (room_id, id) = path.into_inner();
-    require_owning_lawyer(&claims, room_id)?;
+
+    // The room's lawyer may always fetch. Anyone else may fetch exactly one thing: the
+    // document currently on the room's stage.
+    //
+    // That is not a widening of access — presenting already shows the document to everyone in
+    // the room, so serving those same bytes discloses nothing new. It is deliberately scoped
+    // to the *presented* document rather than to room membership: a participant still cannot
+    // enumerate or fetch anything else that was uploaded, which is what `require_owning_lawyer`
+    // was protecting.
+    if require_owning_lawyer(&claims, room_id).is_err() {
+        require_participant(pool.get_ref(), &claims, room_id).await?;
+        let presented = manager
+            .send(IsDocumentPresented {
+                room_id: room_id.to_string(),
+                document_id: id,
+            })
+            .await
+            .map_err(|e| {
+                error!(error = ?e, "[session-docs] presented-document check failed");
+                ApiError::Internal("Could not check what is being presented.".into())
+            })?;
+        if !presented {
+            return Err(ApiError::Forbidden(
+                "Only the lawyer for this consultation can open its files.".into(),
+            ));
+        }
+    }
 
     let row = sqlx::query_as::<_, SessionDocumentRow>(&format!(
         "SELECT {COLUMNS} FROM public.session_documents
