@@ -28,6 +28,7 @@ import { rankRelays } from "../Utils/relayScoring";
 import { getAiDisplayCompact } from "./aiClassificationDisplay";
 import { extractApiError } from "../Utils/apiClient";
 import { createScreeningSubmission, fetchLawyers, listScreeningSubmissions, uploadScreeningImage } from "./screeningApi";
+import { displayNameFromMetadata, shortNpub } from "../Utils/npubDisplay";
 import QualifiedBeneficiaryForm from "./QualifiedBeneficiaryForm";
 import {
   buildFormData,
@@ -60,10 +61,9 @@ function nameToInitials(name: string): string {
 
 /** Display label for a lawyer — resolved name or truncated npub. */
 function lawyerLabel(lawyer: { name?: string; npub: string }): string {
-  if (lawyer.name) return lawyer.name;
-  return lawyer.npub.length > 16
-    ? `${lawyer.npub.slice(0, 10)}...${lawyer.npub.slice(-6)}`
-    : lawyer.npub;
+  // Shared fallback: this used to carry its own third copy of the truncation, with different
+  // lengths and an ASCII "..." where everywhere else uses "…".
+  return lawyer.name || shortNpub(lawyer.npub);
 }
 
 /** Maps Bootstrap badge variant string (from getAiDisplayCompact) to MUI Chip color. */
@@ -179,7 +179,10 @@ export default function CertificateScreeningPage() {
                       if (lawyer.id === matchingLawyer.id) {
                         return {
                           ...lawyer,
-                          name: meta.displayName || meta.name || meta.username,
+                          // Was `meta.displayName || ...`, which misses `display_name` and
+                          // `DisplayName` — so every extension-signed profile fell through to
+                          // the npub fallback below.
+                          name: displayNameFromMetadata(meta) ?? undefined,
                           picture: meta.picture || undefined,
                         };
                       }
