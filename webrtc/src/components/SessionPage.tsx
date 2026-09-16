@@ -11,6 +11,9 @@ import {
   DialogContent,
   DialogTitle,
   TextField,
+  ToggleButton,
+  ToggleButtonGroup,
+  Tooltip,
   Typography,
   ThemeProvider,
   CssBaseline,
@@ -81,6 +84,17 @@ function SessionPage() {
   // socket carries no document signal yet, so "Present" swaps this viewer's stage
   // rather than the room's. Flagged in the progress log, not silently implied.
   const [presentedDoc, setPresentedDoc] = useState<SessionDoc | null>(null);
+  /**
+   * How the stage divides between the document column and the video column.
+   *
+   * `auto` follows what is happening: a screen share is the thing people are looking at, so
+   * video dominates; a presented document is, so it does — and the participants drop to a
+   * narrow rail beside it, the same move spotlight mode already makes when someone shares.
+   * `split` is for the case the automatic rule cannot guess: a screen share AND a document
+   * that need to be read against each other. `document` hands the stage over entirely.
+   */
+  const [stageLayout, setStageLayout] = useState<"auto" | "split" | "document">("auto");
+
   // Sender is owned by VideoConference (it holds the presence socket); this ref
   // is how the panel reaches it without opening a second connection.
   const presentSenderRef = useRef<((doc: SessionDoc | null) => void) | null>(null);
@@ -117,6 +131,46 @@ function SessionPage() {
   // any participant's share sets, so one person sharing was forcing the panel open on
   // everyone's screen — covering the very thing they had just been shown.
   const [isScreenSharing, setIsScreenSharing] = useState(false);
+
+  // Resolved once so both columns read from the same rule rather than each re-deriving it.
+  // `videoRail` is what puts participants to the side of a presented document: the column
+  // stops competing for the stage and becomes a fixed strip, which stacks under the document
+  // on phones because the body band is already a column there.
+  /**
+   * Stage split control. Rendered in whichever header owns the stage, so it appears exactly
+   * when there is something to divide — and, critically, while screen sharing, which is the
+   * one case the automatic rule cannot resolve on its own: a shared screen and a document
+   * that have to be read against each other.
+   */
+  const stageLayoutControl = (
+    <ToggleButtonGroup
+      size="small"
+      exclusive
+      value={stageLayout}
+      onChange={(_e, next) => { if (next) setStageLayout(next); }}
+      aria-label="Stage layout"
+      sx={{ "& .MuiToggleButton-root": { textTransform: "none", py: 0.25, px: 1 } }}
+    >
+      <Tooltip title="Let the room decide — whatever is being shown takes the stage">
+        <ToggleButton value="auto" aria-label="Automatic layout">Auto</ToggleButton>
+      </Tooltip>
+      <Tooltip title="Side by side — screen share and document at equal size">
+        <ToggleButton value="split" aria-label="Split the stage">Split</ToggleButton>
+      </Tooltip>
+      <Tooltip title="Document only — participants drop to a side rail">
+        <ToggleButton value="document" aria-label="Document takes the stage">Document</ToggleButton>
+      </Tooltip>
+    </ToggleButtonGroup>
+  );
+
+  const stageSizing = (() => {
+    if (stageLayout === "document") return { doc: 1, video: 0, videoRail: true };
+    if (stageLayout === "split") return { doc: 1, video: 1, videoRail: false };
+    // auto
+    return isScreenSharing
+      ? { doc: 1, video: 3, videoRail: false }
+      : { doc: 3, video: 1, videoRail: true };
+  })();
   const [isRecording, setIsRecording] = useState(false);
   const [recordedBlob, setRecordedBlob] = useState<Blob | null>(null);
   /** Bumped whenever the recording is downloaded or discarded, so the room stops warning
@@ -765,7 +819,7 @@ function SessionPage() {
                 on that directly is what previously hid the co-edited editor from every
                 client. */}
             {(presentedDoc || sharedEditorOpen) && (
-            <Box sx={{ flexGrow: isScreenSharing ? 1 : 2, flexShrink: 1, flexBasis: 0, minWidth: 0, display: "flex", flexDirection: "column", minHeight: 0, transition: "flex-grow 0.35s ease" }}>
+            <Box sx={{ flexGrow: stageSizing.doc, flexShrink: 1, flexBasis: 0, minWidth: 0, display: "flex", flexDirection: "column", minHeight: 0, transition: "flex-grow 0.35s ease" }}>
               {presentedDoc ? (
                 // Fills the stage rather than claiming a fixed slice of the viewport. The
                 // body band is already 100vh minus the 52px header and 82px control bar, so a
@@ -776,6 +830,7 @@ function SessionPage() {
                     <Typography variant="caption" sx={{ flex: 1, letterSpacing: "0.18em", opacity: 0.7 }}>
                       AUTODRAFTER · PRIVILEGED &amp; CONFIDENTIAL
                     </Typography>
+                    {stageLayoutControl}
                     <Button size="small" onClick={() => presentDocument(null)} sx={{ color: PARCHMENT_INK, textTransform: "none" }}>
                       Stop presenting
                     </Button>
@@ -797,6 +852,7 @@ function SessionPage() {
                     <Typography variant="caption" sx={{ flex: 1, color: "text.secondary", letterSpacing: "0.12em" }}>
                       SHARED DOCUMENT
                     </Typography>
+                    {stageLayoutControl}
                     <Button
                       size="small"
                       onClick={() => setSharedEditor(false)}
@@ -813,7 +869,17 @@ function SessionPage() {
 
             {/* Video column — shares the stage with the editor column. */}
             {/* Takes the whole stage when no document is open — which is the default. */}
-            <Box sx={{ flexGrow: isScreenSharing ? 3 : 1, flexShrink: 1, flexBasis: 0, minWidth: { xs: 0, lg: 320 }, minHeight: 0, transition: "flex-grow 0.35s ease" }}>
+            <Box sx={{
+              flexGrow: stageSizing.video,
+              flexShrink: 1,
+              flexBasis: 0,
+              // As a rail it stops claiming a third of the stage: a fixed strip on lg, and
+              // full width below that, where the band stacks and "beside" does not exist.
+              minWidth: stageSizing.videoRail ? { xs: 0, lg: 240 } : { xs: 0, lg: 320 },
+              maxWidth: stageSizing.videoRail ? { xs: "100%", lg: 300 } : "none",
+              minHeight: 0,
+              transition: "flex-grow 0.35s ease, max-width 0.35s ease",
+            }}>
               <VideoConference
                 key={sessionRetryKey}
                 displayName={username}
