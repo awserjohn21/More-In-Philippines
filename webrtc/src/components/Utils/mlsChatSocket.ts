@@ -94,6 +94,11 @@ const RESENT_OF_TAG = "resent-of";
  */
 const ACK_OF_TAG = "ack-of";
 
+/** Thrown by {@link MlsChatSocket.encryptForUpload}/{@link MlsChatSocket.decryptDownload} when
+ * the group handshake hasn't completed yet -- callers can match on this instead of duplicating
+ * the message string. */
+export const MLS_GROUP_NOT_READY_MESSAGE = "MLS group is not ready yet";
+
 const delay = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 const log = (...args: unknown[]) => console.debug("[mls]", ...args);
@@ -1121,7 +1126,7 @@ export class MlsChatSocket {
     maxSizeBytes: number,
   ): Promise<{ attachment: EncryptedAttachment; buildImetaTag: (url: string) => Promise<string> }> {
     if (!this.session || !this.groupId) {
-      throw new Error("MLS group is not ready yet");
+      throw new Error(MLS_GROUP_NOT_READY_MESSAGE);
     }
     const session = this.session;
     const groupId = this.groupId;
@@ -1136,7 +1141,7 @@ export class MlsChatSocket {
    */
   async decryptDownload(imetaTagJson: string, ciphertext: Uint8Array): Promise<Uint8Array> {
     if (!this.session || !this.groupId) {
-      throw new Error("MLS group is not ready yet");
+      throw new Error(MLS_GROUP_NOT_READY_MESSAGE);
     }
     return this.session.decryptAttachment(this.groupId, imetaTagJson, ciphertext);
   }

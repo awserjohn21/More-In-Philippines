@@ -15,6 +15,7 @@ import { formatBytes, isOfficeExtension } from "../Utils/attachmentPolicy";
 import { useAttachmentRestore } from "./useAttachmentRestore";
 import { isAttachmentSaved, markAttachmentSaved } from "../Utils/attachmentSaveLog";
 import { daysUntil, type BlobStatus } from "../Utils/attachmentArchive";
+import { MLS_GROUP_NOT_READY_MESSAGE } from "../Utils/mlsChatSocket";
 
 /** `withdrawn` is distinct from `failed` -- it's a self-service-recoverable state (AD-101
  * Phase 6/M5's lifecycle withdrawal), not an error. Only reached when the server's `GET`
@@ -47,7 +48,6 @@ const FETCH_RETRY_DELAY_MS = 1_500;
  */
 const DECRYPT_RETRY_ATTEMPTS = 6;
 const DECRYPT_RETRY_BASE_DELAY_MS = 500;
-const MLS_GROUP_NOT_READY_MESSAGE = "MLS group is not ready yet";
 
 const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
