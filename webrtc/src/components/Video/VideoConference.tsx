@@ -32,6 +32,7 @@ import VideocamIcon from "@mui/icons-material/Videocam";
 import VideocamOffIcon from "@mui/icons-material/VideocamOff";
 import CallEndIcon from "@mui/icons-material/CallEnd";
 import SettingsIcon from "@mui/icons-material/Settings";
+import DescriptionOutlinedIcon from "@mui/icons-material/DescriptionOutlined";
 import ScreenShareIcon from "@mui/icons-material/ScreenShare";
 import StopScreenShareIcon from "@mui/icons-material/StopScreenShare";
 import FiberManualRecordIcon from "@mui/icons-material/FiberManualRecord";
@@ -107,6 +108,15 @@ interface VideoChatProps {
   onSharedEditorChange?: (open: boolean) => void;
   /** A peer started or stopped presenting a document. */
   onRemoteDocPresented?: (doc: PresentedDoc | null) => void;
+  /**
+   * Asked for when someone picks "Present a document" from the share control.
+   *
+   * The control bar cannot present on its own — the document list lives in the side panel,
+   * and which document to show is a choice only that list can offer. So this raises the
+   * request and the room opens the Docs tab, where every document already has its own
+   * Present button. One place decides what presenting means.
+   */
+  onPresentDocumentRequest?: () => void;
   /** Control-bar buttons for the room panel, owned by SessionPage. */
   onOpenPanel?: (tab: "chat" | "people") => void;
   panelUnreadCount?: number;
@@ -447,6 +457,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
   sharedEditorSenderRef,
   onSharedEditorChange,
   onRemoteDocPresented,
+  onPresentDocumentRequest,
   onOpenPanel,
   panelUnreadCount = 0,
   controlsContainer,
@@ -529,6 +540,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
   const [layoutMode, setLayoutMode] = useState<"gallery" | "speaker">("gallery");
   const [pinnedPeerId, setPinnedPeerId] = useState<string | null>(null);
   const [activeSpeakers, setActiveSpeakers] = useState<Set<string>>(new Set());
+  const [shareMenuAnchor, setShareMenuAnchor] = useState<HTMLElement | null>(null);
   const [showAudioPrompt, setShowAudioPrompt] = useState(false);
   // Raise hand (Stage 6 phase 5) — relayed room-wide via the presence socket
   // (RoomBroadcast on the backend), same pattern as screen-share start/stop.
@@ -2699,15 +2711,42 @@ const VideoChat: React.FC<VideoChatProps> = ({
             </IconButton>
           </Tooltip>
 
-          <Tooltip title={isSharingScreen ? "Stop sharing" : "Share screen"}>
+          <Tooltip title={isSharingScreen ? "Stop sharing" : "Share screen or present"}>
             <IconButton
-              onClick={isSharingScreen ? confirmStopScreenShare : () => setShowAudioPrompt(true)}
+              // Stopping is unambiguous, so it stays a single press. Starting now offers the
+              // choice, because "show everyone this thing" is the same intent whether the
+              // thing is a window or a document, and presenting was previously reachable only
+              // by hunting through the side panel.
+              onClick={(e) =>
+                isSharingScreen
+                  ? confirmStopScreenShare()
+                  : setShareMenuAnchor(e.currentTarget)
+              }
               size="medium"
+              aria-label={isSharingScreen ? "Stop sharing" : "Share screen or present a document"}
               sx={{ color: isSharingScreen ? "primary.main" : "text.primary", bgcolor: isSharingScreen ? "primary.light" : "action.hover", p: { xs: 1.5, sm: 1 }, "&:hover": { bgcolor: isSharingScreen ? "primary.light" : "action.selected" } }}
             >
               {isSharingScreen ? <StopScreenShareIcon /> : <ScreenShareIcon />}
             </IconButton>
           </Tooltip>
+          <Menu
+            anchorEl={shareMenuAnchor}
+            open={Boolean(shareMenuAnchor)}
+            onClose={() => setShareMenuAnchor(null)}
+          >
+            <MenuItem
+              onClick={() => { setShareMenuAnchor(null); setShowAudioPrompt(true); }}
+            >
+              <ScreenShareIcon fontSize="small" sx={{ mr: 1.5 }} />
+              Share your screen
+            </MenuItem>
+            <MenuItem
+              onClick={() => { setShareMenuAnchor(null); onPresentDocumentRequest?.(); }}
+            >
+              <DescriptionOutlinedIcon fontSize="small" sx={{ mr: 1.5 }} />
+              Present a document
+            </MenuItem>
+          </Menu>
 
           {/* Sits next to Share screen: both capture and broadcast the session, so they
               group naturally, and it stays clear of the destructive exit buttons on the

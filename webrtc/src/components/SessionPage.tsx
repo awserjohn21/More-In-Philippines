@@ -894,6 +894,12 @@ function SessionPage() {
                   setIsRecording(recording);
                   showAlert(recording ? "Recording started" : "Recording stopped");
                 }}
+                // The control bar raises the intent; the Docs panel owns the choice of which
+                // document, so this opens it rather than duplicating a picker in the toolbar.
+                onPresentDocumentRequest={() => {
+                  setPanelTab("docs");
+                  setIsChatOpen(true);
+                }}
                 onRecordingReady={(blob) => setRecordedBlob(blob)}
                 recordingResolvedTick={recordingResolvedTick}
                 onLobbyStateChange={role !== "admin" ? (state) => {
