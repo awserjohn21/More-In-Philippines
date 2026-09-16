@@ -21,13 +21,11 @@ import MyLocationIcon from '@mui/icons-material/MyLocation';
 import PlaceOutlinedIcon from '@mui/icons-material/PlaceOutlined';
 import ChevronLeftIcon from '@mui/icons-material/ChevronLeft';
 import ChevronRightIcon from '@mui/icons-material/ChevronRight';
-import { SimplePool, nip19 } from 'nostr-tools';
 import * as geohash from 'ngeohash';
 import api from '../Utils/apiClient';
 import { useGeolocation } from '../Utils/useGeolocation';
-import { DEFAULT_RELAYS } from '../Utils/NostrUtilsGlobal';
-import { shortNpub } from '../Utils/npubDisplay';
-import { rankRelays } from '../Utils/relayScoring';
+import { convertToHex, fetchMetadata } from '../Utils/NostrUtilsGlobal';
+import { displayNameFromMetadata, shortNpub } from '../Utils/npubDisplay';
 import JoinSessionPreview from '../Video/JoinSessionPreview';
 import { useMyConsultations } from './useMyConsultations';
 import RescheduleDialog from './RescheduleDialog';
@@ -739,57 +737,43 @@ function CHome() {
         setLawyers(initial);
         setIsLawyersLoading(false);
 
-        const authors = initial
-          .map(l => {
+        // Resolved through the shared cached reader rather than a pool opened here.
+        //
+        // Two things that fixes. It read `meta.displayName || meta.name || meta.username` and
+        // never `display_name`/`DisplayName`, so any lawyer who published through a Nostr
+        // extension stayed a raw npub — on the first screen every client sees. And it queried
+        // DEFAULT_RELAYS directly, bypassing the profile cache, so each visit re-resolved
+        // names the app already had.
+        //
+        // Because this is the most-visited surface, routing it through the cache also warms it
+        // for everywhere else: booking, the screening picker and chat now start with the names
+        // already in hand instead of resolving them again.
+        await Promise.all(
+          initial.map(async (l) => {
+            const hex = convertToHex(l.npub!);
+            if (!hex) return;
             try {
-              const { type, data } = nip19.decode(l.npub!);
-              return type === 'npub' ? (data as string) : null;
+              const meta = await fetchMetadata(hex);
+              if (cancelled || !meta) return;
+              setLawyers(prev =>
+                prev.map(entry =>
+                  entry.npub === l.npub
+                    ? {
+                        ...entry,
+                        name: displayNameFromMetadata(meta) ?? entry.name,
+                        image: meta.picture || entry.image,
+                        about: meta.about || entry.about,
+                        address: meta.address || entry.address,
+                        geohash: meta.geohash || entry.geohash,
+                      }
+                    : entry
+                )
+              );
             } catch {
-              return null;
+              // One unreachable profile leaves its fallback; it is not a roster failure.
             }
           })
-          .filter((pk): pk is string => pk !== null);
-
-        if (authors.length === 0) return;
-
-        const pool = new SimplePool();
-        const relays = await rankRelays(pool, DEFAULT_RELAYS);
-        const sub = pool.subscribeMany(
-          relays,
-          { kinds: [0], authors },
-          {
-            onevent: event => {
-              if (cancelled) return;
-              try {
-                const meta = JSON.parse(event.content);
-                setLawyers(prev =>
-                  prev.map(l => {
-                    try {
-                      if ((nip19.decode(l.npub!).data as string) !== event.pubkey) return l;
-                    } catch {
-                      return l;
-                    }
-                    return {
-                      ...l,
-                      name: meta.displayName || meta.name || meta.username || l.name,
-                      image: meta.picture || meta.profileUrl || l.image,
-                      about: meta.about || meta.bio || l.about,
-                      address: meta.address || l.address,
-                      geohash: meta.geohash || l.geohash,
-                    };
-                  })
-                );
-              } catch {
-                // malformed metadata — skip
-              }
-            },
-            oneose: () => sub.close(),
-          }
         );
-        setTimeout(() => {
-          sub.close();
-          pool.close(relays);
-        }, 8000);
       } catch {
         if (!cancelled) {
           if (!hadCache) {

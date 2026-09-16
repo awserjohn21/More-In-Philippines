@@ -56,8 +56,10 @@ jest.mock('../../components/Video/JoinSessionPreview', () => ({
   default: () => null,
 }));
 
-// SimplePool captures onevent/oneose so tests can drive the Nostr profile feed,
-// same pattern as lawyers.near-you.test.tsx. nip19.decode maps 'npub1<id>' -> 'pk_<id>'.
+// The dashboard resolves profiles through `fetchMetadata` (cached, user-configured relays)
+// rather than opening its own SimplePool, so that is what is mocked for the roster. The
+// nostr-tools mock below stays for `useMyConsultations`, which still subscribes directly.
+// nip19.decode maps 'npub1<id>' -> 'pk_<id>', and convertToHex mirrors it.
 type NostrHandlers = {
   onevent: (ev: { pubkey: string; content: string }) => void;
   oneose: () => void;
@@ -93,22 +95,18 @@ const FIXTURE_LAWYERS = [
   { id: 4, npub: 'npub1robert', name: 'Robert Johnson' },
 ];
 
-const mockedApi = api as unknown as { get: jest.Mock };
+jest.mock('../../components/Utils/NostrUtilsGlobal', () => ({
+  DEFAULT_RELAYS: [],
+  convertToHex: (npub: string) => npub.replace('npub1', 'pk_'),
+  fetchMetadata: (hex: string) => {
+    const match = FIXTURE_LAWYERS.find((l) => l.npub.replace('npub1', 'pk_') === hex);
+    // `display_name`, the key both publish paths actually write — the dashboard used to read
+    // only `displayName` and so showed a raw npub for every extension-signed profile.
+    return Promise.resolve(match ? { display_name: match.name } : null);
+  },
+}));
 
-// Fire kind-0 profile events for every fixture lawyer, then signal oneose.
-async function fireAllLawyerProfiles() {
-  for (const l of FIXTURE_LAWYERS) {
-    act(() => {
-      capturedHandlers!.onevent({
-        pubkey: l.npub.replace('npub1', 'pk_'),
-        content: JSON.stringify({ displayName: l.name }),
-      });
-    });
-  }
-  await act(async () => {
-    capturedHandlers!.oneose();
-  });
-}
+const mockedApi = api as unknown as { get: jest.Mock };
 
 describe('Client home dashboard', () => {
   beforeEach(() => {
@@ -170,8 +168,6 @@ describe('Client home dashboard', () => {
     renderHome();
 
     const roster = await screen.findByTestId('lawyer-roster');
-    await waitFor(() => expect(capturedHandlers).not.toBeNull());
-    await fireAllLawyerProfiles();
 
     expect(await within(roster).findByText('Atty. Sarah Martinez')).toBeInTheDocument();
     expect(within(roster).getByText('Atty. James Chen')).toBeInTheDocument();
@@ -377,8 +373,6 @@ describe('Client home dashboard', () => {
       renderHome();
 
       const roster = await screen.findByTestId('lawyer-roster');
-      await waitFor(() => expect(capturedHandlers).not.toBeNull());
-      await fireAllLawyerProfiles();
       await within(roster).findByText('Atty. Sarah Martinez');
 
       const cached = JSON.parse(sessionStorage.getItem('clientDashboardLawyers') ?? '[]');

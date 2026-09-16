@@ -1,7 +1,5 @@
 import { ChangeEvent, FormEvent, useEffect, useMemo, useState } from "react";
 import { useNavigate, useLocation } from "react-router-dom";
-import { SimplePool } from "nostr-tools";
-import { nip19 } from "nostr-tools";
 import {
   Alert,
   Avatar,
@@ -24,10 +22,10 @@ import {
 import ArrowBackOutlinedIcon from "@mui/icons-material/ArrowBackOutlined";
 import CloudUploadOutlinedIcon from "@mui/icons-material/CloudUploadOutlined";
 import { showAlert } from "../Utils/AlertContext";
-import { rankRelays } from "../Utils/relayScoring";
 import { getAiDisplayCompact } from "./aiClassificationDisplay";
 import { extractApiError } from "../Utils/apiClient";
 import { createScreeningSubmission, fetchLawyers, listScreeningSubmissions, uploadScreeningImage } from "./screeningApi";
+import { convertToHex, fetchMetadata } from "../Utils/NostrUtilsGlobal";
 import { displayNameFromMetadata, shortNpub } from "../Utils/npubDisplay";
 import QualifiedBeneficiaryForm from "./QualifiedBeneficiaryForm";
 import {
@@ -122,92 +120,37 @@ export default function CertificateScreeningPage() {
         setLawyers(data);
         setLoadingLawyers(false);
 
-        // Phase B: Enrich with Nostr kind-0 metadata progressively
-        const pool = new SimplePool();
-        const relays = [
-          "wss://relay.damus.io",
-          "wss://eden.nostr.land",
-          "wss://nos.lol",
-          "wss://nostr.wine",
-          "wss://nostr.bitcoiner.social",
-          "wss://feeds.nostr.band",
-          "wss://relay.snort.social",
-          "wss://nostr.oxtr.dev",
-          "wss://purplerelay.com",
-        ];
-
-        try {
-          // Convert npubs to hex pubkeys for querying
-          const authors = data
-            .map((lawyer) => {
-              try {
-                const { type, data: pubkey } = nip19.decode(lawyer.npub);
-                return type === "npub" ? pubkey : null;
-              } catch (error) {
-                console.error("[CertificateScreeningPage] Error decoding npub:", lawyer.npub, error);
-                return null;
-              }
-            })
-            .filter((pubkey) => pubkey !== null) as string[];
-
-          if (authors.length === 0) {
-            pool.close(relays);
-            return;
-          }
-
-          // Query all user profiles at once, from the fastest reachable relays
-          // (a dead relay in `relays` scores Infinity and is dropped).
-          const rankedRelays = await rankRelays(pool, relays);
-          const sub = pool.subscribeMany(rankedRelays, { kinds: [0], authors }, {
-            onevent: (metaEvent) => {
-              try {
-                const meta = JSON.parse(metaEvent.content);
-
-                // Find the corresponding lawyer by matching pubkey
-                const matchingLawyer = data.find((lawyer) => {
-                  try {
-                    const { data: pubkey } = nip19.decode(lawyer.npub);
-                    return pubkey === metaEvent.pubkey;
-                  } catch {
-                    return false;
-                  }
-                });
-
-                if (matchingLawyer) {
-                  setLawyers((prevLawyers) =>
-                    prevLawyers.map((lawyer) => {
-                      if (lawyer.id === matchingLawyer.id) {
-                        return {
-                          ...lawyer,
-                          // Was `meta.displayName || ...`, which misses `display_name` and
-                          // `DisplayName` — so every extension-signed profile fell through to
-                          // the npub fallback below.
-                          name: displayNameFromMetadata(meta) ?? undefined,
-                          picture: meta.picture || undefined,
-                        };
-                      }
-                      return lawyer;
-                    })
-                  );
-                }
-              } catch (error) {
-                console.error("[CertificateScreeningPage] Error parsing metadata:", error);
-              }
-            },
-            oneose: () => {
-              sub.close();
-            },
-          });
-
-          // Auto-close subscription and pool after timeout
-          setTimeout(() => {
-            sub.close();
-            pool.close(rankedRelays);
-          }, 10000);
-        } catch (error) {
-          console.error("[CertificateScreeningPage] Error fetching Nostr profiles:", error);
-          pool.close(relays);
-        }
+        // Phase B: resolve display names through the shared cached reader.
+        //
+        // This used to open its own SimplePool against nine hardcoded relays. Two problems
+        // with that: the list had no overlap guarantee with the relays the app actually
+        // publishes to, which is the documented cause of "profile updated but didn't show";
+        // and it bypassed the profile cache, so every visit paid a fresh relay round trip and
+        // showed raw npubs until it landed.
+        //
+        // `fetchMetadata` uses the user's configured relays and caches per pubkey, so a name
+        // resolved anywhere in the app — dashboard, booking, chat — is already here. Still
+        // per-lawyer and progressive, so one slow profile never holds up the rest.
+        await Promise.all(
+          data.map(async (lawyer) => {
+            const hex = convertToHex(lawyer.npub);
+            if (!hex) return;
+            try {
+              const meta = await fetchMetadata(hex);
+              const resolved = displayNameFromMetadata(meta);
+              if (!resolved && !meta?.picture) return;
+              setLawyers((prev) =>
+                prev.map((l) =>
+                  l.id === lawyer.id
+                    ? { ...l, name: resolved ?? l.name, picture: meta?.picture || l.picture }
+                    : l,
+                ),
+              );
+            } catch {
+              // Leave the npub fallback in place; one unreachable profile is not an error.
+            }
+          }),
+        );
       } catch (err) {
         console.error("[CertificateScreeningPage] failed to load lawyers:", err);
         setLoadingLawyers(false);
