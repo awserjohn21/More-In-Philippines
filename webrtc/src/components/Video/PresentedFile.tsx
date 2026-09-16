@@ -42,7 +42,21 @@ export default function PresentedFile({ room, documentId, title, mimeType }: Pro
         created = URL.createObjectURL(data);
         setObjectUrl(created);
       } catch (err) {
-        if (!cancelled) setError(extractApiError(err));
+        // `responseType: "blob"` applies to the error body too, so the server's JSON envelope
+        // arrives as a Blob and `extractApiError` cannot see into it — it would report
+        // "Request failed with status code 403" instead of what actually went wrong. Read the
+        // blob back before giving up on it.
+        let message = extractApiError(err);
+        const body = (err as { response?: { data?: unknown } })?.response?.data;
+        if (body instanceof Blob) {
+          try {
+            const parsed = JSON.parse(await body.text()) as { error?: string };
+            if (parsed.error) message = parsed.error;
+          } catch {
+            // Not the JSON envelope; keep the generic message.
+          }
+        }
+        if (!cancelled) setError(message);
       }
     })();
 
