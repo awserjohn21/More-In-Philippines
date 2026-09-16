@@ -94,6 +94,9 @@ interface VideoChatProps {
    *  explicitly discarded — so leaving the room stops warning about losing it. A counter
    *  rather than a boolean because two successive recordings can both be saved. */
   recordingResolvedTick?: number;
+  /** Appended to every exit confirmation: what leaving costs this viewer in documents.
+   *  Composed by the parent, which owns the list — see `documentExitWarning`. */
+  documentExitNote?: string;
   /** Roster state lifted to SessionPage so the room panel's People tab can render
    *  it. Media/presence state stays owned here; this only mirrors it outward. */
   onRosterChange?: (roster: RoomRosterState) => void;
@@ -455,6 +458,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
   onRecordingChange,
   onRecordingReady,
   recordingResolvedTick,
+  documentExitNote,
   onRosterChange,
   presentSenderRef,
   sharedEditorSenderRef,
@@ -1180,7 +1184,9 @@ const VideoChat: React.FC<VideoChatProps> = ({
     const warning = hasUnsavedRecordingRef.current
       ? " You have a recording that has not been downloaded yet — leaving discards it, and it cannot be recovered."
       : "";
-    return showConfirm(title, `${body}${warning}`, confirmLabel, "Cancel");
+    // Composed in the parent, which is where the document list is. Empty for the room's own
+    // lawyer and for an empty room, so this adds nothing when there is nothing to lose.
+    return showConfirm(title, `${body}${warning}${documentExitNote ?? ""}`, confirmLabel, "Cancel");
   };
 
   const stopRecording = () => {

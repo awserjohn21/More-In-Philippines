@@ -7,6 +7,7 @@ import DOMPurify from "dompurify";
 import type Delta from "quill-delta";
 
 import { downloadBlob, safeFileName } from "../Utils/downloadFile";
+import type { RoomDocumentExposure } from "./exitWarnings";
 import { renderDeltaToPdf } from "../Utils/deltaToPdf";
 import { createPdfDoc, pdfToBlob } from "../Utils/pdfDocument";
 import { deltaToDocx } from "../Utils/deltaToDocx";
@@ -119,6 +120,10 @@ interface SessionDocumentsProps {
   onRecordingSaved?: () => void;
   /** Fired when the lawyer explicitly discards the recording. */
   onRecordingDiscarded?: () => void;
+  /** How much of the room's contents this viewer stands to lose by leaving, so the exit
+   *  confirmation can say so. Reported from here because this is where both the list and the
+   *  ownership test live. */
+  onExposureChange?: (exposure: RoomDocumentExposure, isOwningLawyer: boolean) => void;
 }
 
 export const PARCHMENT = "#F7EDE4";
@@ -299,6 +304,7 @@ export default function SessionDocuments({
   recordedBlob,
   onRecordingSaved,
   onRecordingDiscarded,
+  onExposureChange,
 }: SessionDocumentsProps) {
   const { room } = useParams();
   const theme = useTheme();
@@ -330,6 +336,26 @@ export default function SessionDocuments({
       return true;
     });
   }, [yjsDocs, fileDocs]);
+
+  /**
+   * Mirrors the per-row download rule below exactly — a document counts as savable only if
+   * this viewer would get an enabled button for it. Anything else is reported as the lawyer's,
+   * so the exit warning never sends someone to a control that is greyed out.
+   */
+  useEffect(() => {
+    if (!onExposureChange) return;
+    let draftsToSave = 0;
+    let lawyerOnly = 0;
+    for (const doc of docs) {
+      const savable =
+        doc.kind === "file"
+          ? isOwningLawyer || ownBytesRef.current.has(doc.id)
+          : true; // CRDT-backed text exports locally; no server fetch to be refused.
+      if (savable) draftsToSave += 1;
+      else lawyerOnly += 1;
+    }
+    onExposureChange({ draftsToSave, lawyerOnly }, isOwningLawyer);
+  }, [docs, isOwningLawyer, onExposureChange]);
 
   const refreshFileDocs = useCallback(async () => {
     if (!room) return;

@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, useCallback } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import DOMPurify from "dompurify";
 import {
@@ -32,6 +32,7 @@ import QuillEditor from "./Quill/QuillEditor";
 import VideoConference, { type RoomRosterState } from "./Video/VideoConference";
 import AdminSidebar from "./Admin/Sidebar/Sidebar";
 import SessionDocuments, { type SessionDoc, PARCHMENT, PARCHMENT_INK } from "./Video/SessionDocuments";
+import { documentExitWarning, type RoomDocumentExposure } from "./Video/exitWarnings";
 import ChatSidebar from "./Chat/Chat";
 import RoomPanel, { type RoomPanelTab } from "./Video/RoomPanel";
 
@@ -188,6 +189,17 @@ function SessionPage() {
   const docOnStage = Boolean(presentedDoc || sharedEditorOpen);
   const stageSizing = resolveStageSizing({ docOnStage, stageLayout, isScreenSharing });
   const [isRecording, setIsRecording] = useState(false);
+  /**
+   * What leaving would cost this person, phrased for them. Held here rather than in either
+   * component because the Docs panel knows the documents and the conference owns the exit
+   * confirmation, and neither can see the other.
+   */
+  const [documentExitNote, setDocumentExitNote] = useState("");
+  const handleExposureChange = useCallback(
+    (exposure: RoomDocumentExposure, isOwningLawyer: boolean) =>
+      setDocumentExitNote(documentExitWarning(exposure, isOwningLawyer)),
+    [],
+  );
   const [recordedBlob, setRecordedBlob] = useState<Blob | null>(null);
   /** Bumped whenever the recording is downloaded or discarded, so the room stops warning
    *  that leaving would lose it. */
@@ -748,6 +760,7 @@ function SessionPage() {
                   setRecordingResolvedTick((t) => t + 1);
                   showAlert("Recording discarded", "info");
                 }}
+                onExposureChange={handleExposureChange}
               />
             }
             roster={{
@@ -931,6 +944,7 @@ function SessionPage() {
                 }}
                 onRecordingReady={(blob) => setRecordedBlob(blob)}
                 recordingResolvedTick={recordingResolvedTick}
+                documentExitNote={documentExitNote}
                 onLobbyStateChange={role !== "admin" ? (state) => {
                   setClientLobbyState(state);
                   if (state === "full") setRoomUserCount(5);
