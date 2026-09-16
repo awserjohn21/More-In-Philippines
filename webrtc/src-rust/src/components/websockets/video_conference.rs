@@ -231,6 +231,13 @@ impl WebSocketManager {
             recordings.remove(room_id);
             let mut hands = self.raised_hands.lock().unwrap_or_else(|p| p.into_inner());
             hands.remove(room_id);
+            // Every other piece of replayed room state was cleared here and this one was not,
+            // so ending a session while sharing left the entry behind. It is replayed to
+            // whoever joins next, who then enters spotlight mode for a peer that no longer
+            // exists: a blank tile where the shared screen should be, with their own camera
+            // pushed down into the thumbnail strip beneath it.
+            let mut shares = self.screen_shares.lock().unwrap_or_else(|p| p.into_inner());
+            shares.remove(room_id);
         }
 
         let recipients: Vec<(String, _)> = {
@@ -1012,6 +1019,45 @@ impl Handler<UnregisterSession> for WebSocketManager {
                 false
             }
         };
+
+        // Same hazard as the recorder above, with a worse symptom: a sharer who drops without
+        // sending `screen-share-stop` leaves the entry behind, and it is replayed to whoever
+        // joins next — who then spotlights a peer that no longer exists and sees a blank tile
+        // with their own camera pushed into the strip beneath it.
+        let sharer_left = {
+            let mut shares = self.screen_shares.lock().unwrap_or_else(|p| p.into_inner());
+            let is_sharer = shares.get(&msg.room_id).is_some_and(|content| {
+                serde_json::from_str::<serde_json::Value>(content)
+                    .ok()
+                    .and_then(|v| v.get("from").and_then(|f| f.as_str().map(str::to_owned)))
+                    .is_some_and(|from| from == msg.id)
+            });
+            if is_sharer {
+                shares.remove(&msg.room_id);
+            }
+            is_sharer
+        };
+
+        if sharer_left {
+            let stop = json!({ "type": "screen-share-stop", "from": msg.id }).to_string();
+            let sessions = self.sessions.lock().unwrap_or_else(|p| p.into_inner());
+            let rooms = self.rooms.lock().unwrap_or_else(|p| p.into_inner());
+            if let Some(room_peers) = rooms.get(&msg.room_id) {
+                for peer_id in room_peers.keys() {
+                    if *peer_id == msg.id {
+                        continue;
+                    }
+                    if let Some(addr) = sessions.get(peer_id) {
+                        let _ = addr.try_send(WebRTCMessage {
+                            from: msg.id.clone(),
+                            to: Some(peer_id.clone()),
+                            room_id: msg.room_id.clone(),
+                            content: stop.clone(),
+                        });
+                    }
+                }
+            }
+        }
 
         // Clearing the server's copy is not enough: everyone already in the room is
         // holding the banner in their own state and would keep it for the rest of the
