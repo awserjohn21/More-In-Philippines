@@ -16,11 +16,11 @@
 /// union (`webrtc/src/components/Utils/notificationsApi.ts`) -- changing one means
 /// changing the other.
 ///
-/// `onchain_success` is deliberately absent: it's emitted only by the `paywall` crate,
-/// which is a separate workspace member with no dependency on this one and so passes the
-/// literal directly (see `paywall/src/services/notifications.rs`). The `notif_type`
-/// allowlist assertion in `postman/collections/notifications.json` is the drift guard for
-/// that one site.
+/// `onchain_success` and `refund_settled` are deliberately absent: they're emitted only by
+/// the `paywall` crate, which is a separate workspace member with no dependency on this one
+/// and so passes the literals directly (see `paywall/src/services/notifications.rs`, and
+/// `paywall/src/handlers/refund.rs` for the refund one). Keep them in the frontend's
+/// `NOTIFICATION_TYPES` union by hand — nothing checks that for you.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NotifType {
     ProBonoApproved,
@@ -31,6 +31,20 @@ pub enum NotifType {
     PaymentVerified,
     ManualVerified,
     ManualRejected,
+    /// A client proposed a new time for an existing booking.
+    RescheduleRequested,
+    /// The lawyer accepted a pending reschedule request; the booking's actual time changed.
+    RescheduleAccepted,
+    /// The lawyer declined a pending reschedule request; the booking is untouched.
+    RescheduleDeclined,
+    /// A booking was cancelled (by either party).
+    BookingCancelled,
+    /// A refund_requests row was opened for a cancelled paid booking.
+    RefundPending,
+    /// A client successfully booked a slot (any tier — pro-bono, manual-review, or
+    /// auto-verified). Distinct from `PaymentVerified`, which tells the CLIENT their
+    /// payment cleared; this tells the LAWYER a new booking exists at all.
+    BookingCreated,
 }
 
 impl NotifType {
@@ -42,6 +56,12 @@ impl NotifType {
             Self::PaymentVerified => "payment_verified",
             Self::ManualVerified => "manual_verified",
             Self::ManualRejected => "manual_rejected",
+            Self::RescheduleRequested => "reschedule_requested",
+            Self::RescheduleAccepted => "reschedule_accepted",
+            Self::RescheduleDeclined => "reschedule_declined",
+            Self::BookingCancelled => "booking_cancelled",
+            Self::RefundPending => "refund_pending",
+            Self::BookingCreated => "booking_created",
         }
     }
 
@@ -55,6 +75,12 @@ impl NotifType {
             Self::ProBonoRejected => "Pro bono request declined",
             Self::PaymentVerified | Self::ManualVerified => "Payment verified",
             Self::ManualRejected => "Payment could not be verified",
+            Self::RescheduleRequested => "Reschedule requested",
+            Self::RescheduleAccepted => "Reschedule accepted",
+            Self::RescheduleDeclined => "Reschedule declined",
+            Self::BookingCancelled => "Booking cancelled",
+            Self::RefundPending => "Refund pending",
+            Self::BookingCreated => "New booking",
         }
     }
 }

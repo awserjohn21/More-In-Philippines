@@ -53,6 +53,9 @@ export default function NotificationBody({
 }) {
   const parsed = parseNotificationBody(n.body);
   const lawyerName = useLawyerDisplayName(parsed?.lawyer_npub);
+  // Same lookup, just keyed off the client's npub — used by the reverse-direction
+  // notifications (a lawyer being told about something a client did).
+  const clientName = useLawyerDisplayName(parsed?.client_npub);
 
   if (!parsed) {
     return <Caption>{n.body}</Caption>;
@@ -112,6 +115,80 @@ export default function NotificationBody({
             {lawyerName
               ? `Your payment to Atty. ${lawyerName} has been confirmed`
               : 'Your onchain payment has been confirmed.'}
+          </Caption>
+          {typeof parsed.amount_sats === 'number' ? (
+            <Typography
+              variant="caption"
+              color="text.secondary"
+              sx={{ display: 'block', mt: 0.25, opacity: 0.6, ...NO_OVERFLOW_SX }}
+            >
+              {parsed.amount_sats.toLocaleString()} sats
+            </Typography>
+          ) : null}
+        </Box>
+      );
+
+    case 'reschedule_requested':
+      return (
+        <Caption>
+          {clientName
+            ? `${clientName} requested a new time for their booking.`
+            : 'A client requested a new time for their booking.'}
+        </Caption>
+      );
+
+    case 'reschedule_accepted':
+      return (
+        <Caption>
+          {lawyerName
+            ? `Atty. ${lawyerName} accepted your reschedule request.`
+            : 'Your reschedule request was accepted.'}
+        </Caption>
+      );
+
+    case 'reschedule_declined':
+      return (
+        <Caption>
+          {lawyerName
+            ? `Atty. ${lawyerName} declined your reschedule request.`
+            : 'Your reschedule request was declined.'}
+        </Caption>
+      );
+
+    case 'booking_cancelled':
+      return (
+        <Caption>
+          {clientName
+            ? `${clientName} cancelled their booking.`
+            : 'A client cancelled their booking.'}
+        </Caption>
+      );
+
+    case 'refund_pending':
+      return (
+        <Caption>
+          {clientName
+            ? `A refund is owed to ${clientName} for their cancelled booking.`
+            : 'A refund is owed for a cancelled booking.'}
+        </Caption>
+      );
+
+    case 'booking_created':
+      return (
+        <Caption>
+          {clientName
+            ? `${clientName} booked a consultation with you.`
+            : 'A client booked a consultation with you.'}
+        </Caption>
+      );
+
+    case 'refund_settled':
+      return (
+        <Box>
+          <Caption>
+            {lawyerName
+              ? `Atty. ${lawyerName} sent your refund.`
+              : 'Your refund has been sent.'}
           </Caption>
           {typeof parsed.amount_sats === 'number' ? (
             <Typography
