@@ -576,6 +576,11 @@ async fn main() -> std::io::Result<()> {
                             .wrap(from_fn(bearer_auth_middleware))
                             .route(web::get().to(get_room_access)),
                     )
+                    // Short-lived TURN relay credentials. Registered via `.configure()` rather
+                    // than another `.service()` link: this chain is long enough that one more
+                    // level of generic nesting crashes rustc's macro expander outright. See
+                    // api/turn.rs::configure for the full explanation.
+                    .configure(crate::components::api::turn::configure)
                     // Client-reported room activity (recording + document actions). Bearer
                     // only: every role that can be in a room is a legitimate caller, and the
                     // handler authorization-checks the room itself.

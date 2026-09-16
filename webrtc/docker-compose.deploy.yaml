@@ -61,6 +61,23 @@ services:
       # main.rs's hardcoded CORS fallback list is old dev-LAN IPs — useless here, must be
       # set explicitly to wherever Caddy is actually serving the frontend from.
       CORS_ALLOWED_ORIGINS: https://${DEPLOY_DOMAIN}
+      # TURN. The backend mints short-lived relay credentials from this secret — it must be the
+      # same value the coturn service below is started with, or every allocation is rejected
+      # with a 401 that looks exactly like an unreachable server.
+      #
+      # TURN_URIS is deliberately a backend variable, NOT a VITE_ one: the browser learns the
+      # relay's address at runtime from GET /api/turn_credentials, so it is never compiled into
+      # the JS bundle. That is what makes moving the relay to another region later a config
+      # change and a restart rather than a full frontend rebuild and redeploy. Keep it that way.
+      TURN_SHARED_SECRET: ${TURN_SHARED_SECRET}
+      TURN_URIS: turn:${TURN_PUBLIC_IP}:3478?transport=udp,turn:${TURN_PUBLIC_IP}:3478?transport=tcp
+      # Optional. Lifetime of a minted credential; the backend defaults to 3600 when unset. The
+      # frontend renews 5 minutes before expiry, so anything under ~10 minutes just means the
+      # client re-fetches constantly for no benefit.
+      # TURN_TTL_SECS: 3600
+      #
+      # No TURN_REALM here on purpose: the realm is coturn's own, passed to it as --realm below.
+      # The backend never reads one -- it signs credentials with the shared secret alone.
     healthcheck:
       test: ["CMD-SHELL", "curl -f http://localhost:6969/health || exit 1"]
       interval: 5s
@@ -94,6 +111,53 @@ services:
     command: npx peerjs --port 9000 --path /peerjs
     depends_on:
       - backend
+
+  # TURN relay. Lets two participants who can't reach each other directly — most often one on
+  # mobile data behind Carrier-Grade NAT — connect by relaying through this server instead.
+  # See docs/networking/turn-server.md; policy/hardening lives in coturn/turnserver.conf.
+  #
+  # Not built or pushed: this is the stock upstream image, so there's no `build:` block and it
+  # isn't one of the four images the deploy flow tags into Artifact Registry.
+  coturn:
+    image: coturn/coturn:4.6
+    restart: unless-stopped
+    # Host networking, not a bridge with published ports. Two reasons, both hard:
+    #   1. coturn hands out a relay port per allocation from a range of ~1000. Publishing that
+    #      through Docker's userland proxy spawns a process per port. Upstream's own Docker
+    #      README recommends --network=host "as Docker performs badly with large port ranges".
+    #   2. Bridge NAT would rewrite the source address coturn sees, and coturn advertises what it
+    #      believes its address to be. It would advertise a private one, and every relayed call
+    #      would fail while looking like a client bug.
+    # Cost: no service-name DNS for this container. coturn doesn't talk to the others, so this
+    # doesn't matter — but it's why there's no `depends_on` here either.
+    network_mode: host
+    volumes:
+      - ./coturn/turnserver.conf:/etc/coturn/turnserver.conf:ro
+    # Flags are appended after the config file and win over it. Only environment-specific values
+    # belong here — the config file holds everything that's identical across environments.
+    #
+    # --external-ip is the one that silently breaks everything if wrong. GCP gives the VM a
+    # private address behind 1:1 NAT, so coturn cannot discover its own public IP; without this
+    # it advertises the private one and no relay candidate is ever reachable. The two halves are
+    # kept as separate variables rather than one PUBLIC/PRIVATE string because the backend's
+    # TURN_URIS above needs the public half on its own.
+    #
+    # Get both with:
+    #   gcloud compute instances describe autodrafter-video-test --zone=us-west1-b \
+    #     --format='value(networkInterfaces[0].accessConfigs[0].natIP,networkInterfaces[0].networkIP)'
+    # --listening-ip / --relay-ip are set explicitly rather than left to coturn's auto-discovery.
+    # Under host networking, auto-discovery binds every interface it finds — loopback and the
+    # Docker bridge included — which is surface we don't need and warns about at every start.
+    # --pidfile is redirected only because /var/run isn't writable by the image's non-root user;
+    # Docker owns the process lifecycle, so the file is vestigial, but the warning isn't worth
+    # leaving in the logs where it competes with real ones.
+    command: >-
+      --external-ip=${TURN_PUBLIC_IP}/${TURN_INTERNAL_IP}
+      --listening-ip=${TURN_INTERNAL_IP}
+      --relay-ip=${TURN_INTERNAL_IP}
+      --realm=${DEPLOY_DOMAIN}
+      --static-auth-secret=${TURN_SHARED_SECRET}
+      --pidfile=/var/tmp/turnserver.pid
 
   web:
     image: ${AR_HOST}/web:latest

@@ -100,8 +100,16 @@ export type FailureVerdict =
   /** Connected, but both peers are behind the same NAT and still went out through reflexive
    *  addresses — media is leaving the building and coming back. Works; costs latency. */
   | "connected-hairpinned"
-  /** A relay carried it. Should not occur — this build ships no TURN entry. */
+  /** A relay carried it. Works, at the cost of routing all media through the TURN server —
+   *  expected for a peer on a network that permits nothing better (CGNAT/symmetric NAT). */
   | "connected-relay"
+  /** A relay candidate was gathered and the pair still never bound. Rules TURN provisioning
+   *  *out* as the cause — the relay did its job, so look elsewhere. */
+  | "relay-allocated-still-failed"
+  /** TURN was provisioned for this session but no relay candidate ever gathered: the allocation
+   *  itself failed. Points at coturn reachability, the shared secret, or the firewall — not at
+   *  either participant's network. */
+  | "relay-never-allocated"
   /** Too early to judge; the handshake is still plausibly in flight. */
   | "connecting"
   /** The far side never sent a single candidate. That's a signaling failure — their
@@ -112,11 +120,13 @@ export type FailureVerdict =
    *  blocking mDNS resolution, so same-LAN peers cannot resolve each other's host candidates. */
   | "mdns-blocked"
   /** Neither side obtained a reflexive candidate — STUN itself was unreachable (UDP blocked
-   *  outright, or every configured STUN server failed). Check the `ice-config` and
+   *  outright, or every configured STUN server failed). Outranks the relay verdicts below:
+   *  "both transports dead" says more than "relay dead". Check the `ice-config` and
    *  `candidate-error` events in the same export. */
   | "no-stun-reflexive"
-  /** Both sides gathered reflexive candidates and still could not pair. Symmetric NAT or a
-   *  router that won't hairpin — the case with no STUN-only remedy. */
+  /** Both sides gathered reflexive candidates and still could not pair — symmetric NAT or a
+   *  router that won't hairpin — *and* no relay tier was available to rescue it. With TURN
+   *  provisioned this case resolves to `relay-never-allocated` instead. */
   | "symmetric-nat-or-hairpin"
   /** Inventory doesn't match any known pattern. */
   | "unknown";
@@ -127,12 +137,17 @@ export const VERDICT_TEXT: Record<FailureVerdict, string> = {
   "connected-lan": "Direct on the local network",
   "connected-stun": "Direct across networks via STUN",
   "connected-hairpinned": "Same network, but routed out and back — adds latency",
-  "connected-relay": "Relayed (unexpected — no TURN is configured)",
+  "connected-relay": "Relayed via TURN — connected, but all media traverses the relay",
+  "relay-allocated-still-failed":
+    "Relay allocated and the pair still never bound — not a TURN provisioning problem",
+  "relay-never-allocated":
+    "TURN was provisioned but no relay candidate ever gathered — allocation failed (check coturn reachability, shared secret, firewall)",
   connecting: "Still negotiating",
   "no-remote-candidates": "Far side sent no candidates — a signaling failure, not a NAT one",
   "mdns-blocked": "Network blocks mDNS, so local host candidates never resolved",
   "no-stun-reflexive": "No reflexive candidate on either side — STUN unreachable",
-  "symmetric-nat-or-hairpin": "Both sides had reflexive candidates and still couldn't pair",
+  "symmetric-nat-or-hairpin":
+    "Both sides had reflexive candidates and still couldn't pair, with no relay available",
   unknown: "Inventory doesn't match a known pattern",
 };
 
@@ -140,21 +155,41 @@ export const VERDICT_TEXT: Record<FailureVerdict, string> = {
  *  network limitation (as opposed to "still connecting" or already-healthy). Written for the
  *  stuck-tile caption and the one-shot room toast in VideoConference.tsx — contrast with
  *  VERDICT_TEXT above, which is developer-toned for the diagnostics panel. Deliberately a
- *  Partial: it covers only the four verdicts worth a better explanation, so a future addition to
+ *  Partial: it covers only the verdicts worth a better explanation, so a future addition to
  *  FailureVerdict doesn't force copy to be invented for e.g. "connected-lan". Callers must fall
- *  back to their own generic copy for every key not present here. */
+ *  back to their own generic copy for every key not present here.
+ *
+ *  These stay static strings even though TURN is now optional, because the provisioning split is
+ *  carried by the *verdict* rather than by the copy: "symmetric-nat-or-hairpin" is only reachable
+ *  when no relay was provisioned, so its "no relay server" wording is always true when shown. */
 export const STUCK_PEER_USER_COPY: Partial<Record<FailureVerdict, string>> = {
   "no-stun-reflexive": "Their network (or yours) may be blocking the kind of connection this call needs.",
   "symmetric-nat-or-hairpin":
-    "Couldn't find a direct path between you two — this call doesn't use a relay server, so a restrictive network on either side can block it entirely.",
+    "Couldn't find a direct path between you two, and this call has no relay server to fall back on, so a restrictive network on either side can block it entirely.",
   "mdns-blocked": "Their network appears to be blocking local device discovery, which is preventing the connection.",
   "no-remote-candidates": "We haven't heard back from their device at all — this is usually a network or firewall issue on their end.",
+  "relay-never-allocated":
+    "We couldn't reach the relay server this call uses to get around restrictive networks. This one is likely on our side — please report it if it keeps happening.",
+  "relay-allocated-still-failed":
+    "We routed this call through our relay server and still couldn't reach their device. Their network may be blocking video calls entirely.",
 };
 
-/** Room-level, one-shot toast shown the first time any peer in the session resolves to one of
- *  the STUCK_PEER_USER_COPY verdicts — see VideoConference.tsx's reconciliation sweep. */
-export const STUCK_PEER_ROOM_TOAST_TEXT =
-  "Having trouble reaching one or more participants. This call connects directly between devices with no relay server, so a restrictive network on either side can block it.";
+/**
+ * Room-level, one-shot toast shown the first time any peer in the session resolves to one of the
+ * STUCK_PEER_USER_COPY verdicts — see VideoConference.tsx's reconciliation sweep.
+ *
+ * A function rather than a constant because it fires before any per-peer nuance exists, so it is
+ * the one piece of copy that cannot know from a verdict whether a relay is in play — and it must
+ * never promise a relay that isn't there. Defaults to the live session's provisioning state so
+ * the common call site stays a bare `stuckPeerRoomToastText()`.
+ */
+export function stuckPeerRoomToastText(
+  turnProvisioned: boolean = isTurnKnownProvisioned() === true,
+): string {
+  return turnProvisioned
+    ? "Having trouble reaching one or more participants. We're falling back to a relay server, but a very restrictive network on either side can still block the call."
+    : "Having trouble reaching one or more participants. This call connects directly between devices with no relay server, so a restrictive network on either side can block it.";
+}
 
 export interface PeerDiagSummary {
   peerId: string;
@@ -201,6 +236,9 @@ let sessionMeta: { roomId: string; ownPeerId: string | null; startedAt: string }
 /** Set by `endDiagSession` when the user actually leaves. Distinguishes a peer rebuild (same
  *  session continues) from a leave-and-rejoin of the same room in one tab (new session). */
 let sessionEnded = false;
+/** Tri-state on purpose: `undefined` means nobody has told us yet, which is NOT the same as
+ *  "TURN is absent" and must never be reported as a provisioning failure. */
+let turnProvisioned: boolean | undefined;
 
 const emptyTally = (): CandidateTally => ({
   host: 0,
@@ -252,6 +290,19 @@ const behindSameNat = (a: CandidateTally, b: CandidateTally): boolean => {
 export const REMOTE_CANDIDATE_GRACE_MS = 6_000;
 
 /**
+ * Records whether this session was actually handed TURN servers, so a failed pair can be told
+ * apart from one that never had a relay to begin with. Called once the ICE config is resolved.
+ */
+export function recordTurnProvisioning(provisioned: boolean): void {
+  turnProvisioned = provisioned;
+}
+
+/** `undefined` until the ICE config resolves — see the tri-state note on the backing field. */
+export function isTurnKnownProvisioned(): boolean | undefined {
+  return turnProvisioned;
+}
+
+/**
  * Names the failure (or success) mode for one pair from its candidate inventory.
  *
  * Pure and side-effect free (the clock is injected), so it is directly unit-testable and can be
@@ -260,7 +311,18 @@ export const REMOTE_CANDIDATE_GRACE_MS = 6_000;
  * confidently wrong diagnosis costs more than an honest "don't know" — it sends someone off
  * fixing the wrong layer.
  */
-export function classifyVerdict(s: PeerDiagSummary, now: number = Date.now()): FailureVerdict {
+export interface VerdictOptions {
+  /** Whether TURN servers were actually offered to this session. Tri-state by omission: leaving
+   *  it undefined means "unknown", which never yields a relay-provisioning verdict. An export
+   *  recorded before TURN existed therefore classifies exactly as it always did. */
+  turnProvisioned?: boolean;
+}
+
+export function classifyVerdict(
+  s: PeerDiagSummary,
+  now: number = Date.now(),
+  opts?: VerdictOptions,
+): FailureVerdict {
   if (s.tier === "lan") return "connected-lan";
   if (s.tier === "relay") return "connected-relay";
   if (s.tier === "stun") {
@@ -280,6 +342,12 @@ export function classifyVerdict(s: PeerDiagSummary, now: number = Date.now()): F
     return "no-remote-candidates";
   }
 
+  // A gathered relay candidate is the most decisive fact available, so it is read before the
+  // NAT-shaped patterns below: once the relay allocated, "mdns-blocked" and
+  // "symmetric-nat-or-hairpin" are both wrong-layer answers. Inferred from the tally rather than
+  // taken from `opts` — it is self-evidencing, and old exports carry relay: 0 either way.
+  if (s.local.relay > 0 || s.remote.relay > 0) return "relay-allocated-still-failed";
+
   const localHostAllMdns = s.local.host > 0 && s.local.mdns === s.local.host;
   if (localHostAllMdns && s.local.srflx === 0 && s.remote.srflx === 0) return "mdns-blocked";
   // prflx counts as proof STUN worked: a peer-reflexive candidate is *derived from* a successful
@@ -287,7 +355,18 @@ export function classifyVerdict(s: PeerDiagSummary, now: number = Date.now()): F
   const localReflexive = s.local.srflx + s.local.prflx;
   const remoteReflexive = s.remote.srflx + s.remote.prflx;
   if (localReflexive === 0 && remoteReflexive === 0) return "no-stun-reflexive";
-  if (localReflexive > 0 && remoteReflexive > 0) return "symmetric-nat-or-hairpin";
+  if (localReflexive > 0 && remoteReflexive > 0) {
+    // Without a relay on offer this is the classic symmetric-NAT dead end. With one, the same
+    // inventory means the relay never allocated -- a server-side fault, not a network verdict.
+    if (opts?.turnProvisioned !== true) return "symmetric-nat-or-hairpin";
+    // TURN allocation lags srflx by an auth round-trip, so a young pair has not failed yet;
+    // without this gate a one-second-old pair gets accused of a coturn outage.
+    const ageMs = now - Date.parse(s.firstSeenAt);
+    if (s.tier !== "failed" && Number.isFinite(ageMs) && ageMs < REMOTE_CANDIDATE_GRACE_MS) {
+      return "connecting";
+    }
+    return "relay-never-allocated";
+  }
   return s.tier === "connecting" ? "connecting" : "unknown";
 }
 
@@ -624,6 +703,9 @@ export interface DiagnosticsExport {
     exportedAt: string;
     userAgent: string;
     appVersion: string;
+    /** Whether TURN was offered this session; absent in exports written before TURN existed,
+     *  which is exactly the "unknown" that keeps them classifying as they always did. */
+    turnProvisioned?: boolean;
   };
   /** Each carries a computed `verdict` — see classifyVerdict. */
   peers: Array<PeerDiagSummary & { verdict: FailureVerdict }>;
@@ -641,10 +723,14 @@ export function exportDiagnostics(): DiagnosticsExport {
       exportedAt: new Date().toISOString(),
       userAgent: typeof navigator !== "undefined" ? navigator.userAgent : "unknown",
       appVersion: getAppVersion(),
+      turnProvisioned,
     },
     // Verdict is computed at export rather than stored, so a re-read of an old export can be
     // re-classified by newer rules without the original session.
-    peers: getPeerSummaries().map((s) => ({ ...s, verdict: classifyVerdict(s) })),
+    peers: getPeerSummaries().map((s) => ({
+      ...s,
+      verdict: classifyVerdict(s, Date.now(), { turnProvisioned }),
+    })),
     events: getDiagEvents(),
   };
 }
@@ -657,7 +743,7 @@ export function formatPeerSummaries(summaries: PeerDiagSummary[] = getPeerSummar
       const pair = s.selectedPair ? `${s.selectedPair.local}/${s.selectedPair.remote}` : "—";
       const t = s.timeToConnectMs !== null ? `${s.timeToConnectMs}ms` : "—";
       const mdns = s.local.mdns > 0 || s.remote.mdns > 0 ? " mdns" : "";
-      const verdict = classifyVerdict(s);
+      const verdict = classifyVerdict(s, Date.now(), { turnProvisioned });
       return (
         `${s.peerId}  tier=${s.tier}  pair=${pair}  connect=${t}  dials=${s.dialAttempts}` +
         `  local[h${s.local.host} s${s.local.srflx}${mdns}]` +
@@ -681,7 +767,7 @@ export function toEscalationDigest(budget = 8_000): string {
     const stripped = getPeerSummaries().map((s) => ({
       peerId: s.peerId,
       tier: s.tier,
-      verdict: classifyVerdict(s),
+      verdict: classifyVerdict(s, Date.now(), { turnProvisioned }),
       selectedPair: s.selectedPair,
       timeToConnectMs: s.timeToConnectMs,
       dialAttempts: s.dialAttempts,
@@ -732,4 +818,5 @@ export function clearDiagnostics(): void {
   sessionEnded = false;
   sessionStart = 0;
   sessionMeta = null;
+  turnProvisioned = undefined;
 }

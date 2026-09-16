@@ -16,7 +16,11 @@ import {
   toEscalationDigest,
   clearDiagnostics,
   classifyVerdict,
+  recordTurnProvisioning,
+  isTurnKnownProvisioned,
+  stuckPeerRoomToastText,
   MAX_DIAG_EVENTS,
+  REMOTE_CANDIDATE_GRACE_MS,
   STUCK_PEER_USER_COPY,
   type PeerDiagSummary,
   type CandidateTally,
@@ -510,6 +514,76 @@ describe("classifyVerdict", () => {
       expect(classifyVerdict(s)).toBe("symmetric-nat-or-hairpin");
     });
 
+    it("blames the relay layer only once a relay candidate actually gathered", () => {
+      // A gathered relay candidate outranks every NAT-shaped pattern: the relay did its job, so
+      // the fix is not a TURN-provisioning one.
+      const s = summary({
+        tier: "failed",
+        local: tally({ host: 1, srflx: 1, relay: 1 }),
+        remote: tally({ host: 1, srflx: 1 }),
+      });
+      expect(classifyVerdict(s)).toBe("relay-allocated-still-failed");
+      // Inferred from the tally, never from opts — so it holds either way.
+      expect(classifyVerdict(s, Date.now(), { turnProvisioned: true })).toBe("relay-allocated-still-failed");
+      expect(classifyVerdict(s, Date.now(), { turnProvisioned: false })).toBe("relay-allocated-still-failed");
+    });
+
+    it("prefers the relay verdict over mDNS blocking when both patterns match", () => {
+      const s = summary({
+        tier: "failed",
+        local: tally({ host: 3, mdns: 3, srflx: 0, relay: 1 }),
+        remote: tally({ host: 1, mdns: 1 }),
+      });
+      expect(classifyVerdict(s)).toBe("relay-allocated-still-failed");
+    });
+
+    it("calls out a failed TURN allocation when a relay was provisioned but never gathered", () => {
+      const now = Date.now();
+      const s = summary({
+        tier: "failed",
+        firstSeenAt: new Date(now - REMOTE_CANDIDATE_GRACE_MS - 1_000).toISOString(),
+        local: tally({ host: 1, srflx: 2 }),
+        remote: tally({ host: 1, srflx: 2 }),
+      });
+      expect(classifyVerdict(s, now, { turnProvisioned: true })).toBe("relay-never-allocated");
+    });
+
+    it("keeps classifying pre-TURN exports as symmetric NAT when provisioning is unknown", () => {
+      // REGRESSION GUARD. An export recorded before TURN existed carries no provisioning flag;
+      // `undefined` must mean "unknown", never "a relay was there and failed".
+      const now = Date.now();
+      const s = summary({
+        tier: "failed",
+        firstSeenAt: new Date(now - REMOTE_CANDIDATE_GRACE_MS - 1_000).toISOString(),
+        local: tally({ host: 1, srflx: 2 }),
+        remote: tally({ host: 1, srflx: 2 }),
+      });
+      expect(classifyVerdict(s, now)).toBe("symmetric-nat-or-hairpin");
+      expect(classifyVerdict(s, now, {})).toBe("symmetric-nat-or-hairpin");
+      expect(classifyVerdict(s, now, { turnProvisioned: false })).toBe("symmetric-nat-or-hairpin");
+    });
+
+    it("does not accuse coturn of an outage while the allocation is still plausibly in flight", () => {
+      // TURN allocation lags srflx by an auth round-trip, so a young pair has not failed yet.
+      const now = Date.now();
+      const s = summary({
+        tier: "connecting",
+        firstSeenAt: new Date(now - 1_000).toISOString(),
+        local: tally({ host: 1, srflx: 2 }),
+        remote: tally({ host: 1, srflx: 2 }),
+      });
+      expect(classifyVerdict(s, now, { turnProvisioned: true })).toBe("connecting");
+    });
+
+    it("keeps 'STUN unreachable' ahead of the relay verdict — both transports dead says more", () => {
+      const s = summary({
+        tier: "failed",
+        local: tally({ host: 2, srflx: 0 }),
+        remote: tally({ host: 2, srflx: 0 }),
+      });
+      expect(classifyVerdict(s, Date.now(), { turnProvisioned: true })).toBe("no-stun-reflexive");
+    });
+
     it("returns unknown rather than guessing on an unrecognized inventory", () => {
       // Local has reflexive, remote has host only — matches no rule above.
       const s = summary({
@@ -538,9 +612,11 @@ describe("classifyVerdict", () => {
       "no-stun-reflexive",
       "symmetric-nat-or-hairpin",
       "no-remote-candidates",
+      "relay-never-allocated",
+      "relay-allocated-still-failed",
     ];
 
-    it("has non-empty copy for exactly the four genuine-limitation verdicts", () => {
+    it("has non-empty copy for exactly the six genuine-limitation verdicts", () => {
       expect(Object.keys(STUCK_PEER_USER_COPY).sort()).toEqual([...genuineLimitationVerdicts].sort());
       for (const verdict of genuineLimitationVerdicts) {
         expect(STUCK_PEER_USER_COPY[verdict]).toEqual(expect.any(String));
@@ -585,6 +661,72 @@ describe("classifyVerdict", () => {
         expect(genuineLimitationVerdicts).toContain(verdict);
         expect(STUCK_PEER_USER_COPY[verdict]).toEqual(expect.any(String));
       }
+
+      // The two relay verdicts need provisioning context, so they are exercised separately.
+      const now = Date.now();
+      const relayAllocated = summary({
+        tier: "failed",
+        local: tally({ host: 1, srflx: 1, relay: 1 }),
+        remote: tally({ host: 1, srflx: 1 }),
+      });
+      const relayNeverAllocated = summary({
+        tier: "failed",
+        firstSeenAt: new Date(now - REMOTE_CANDIDATE_GRACE_MS - 1_000).toISOString(),
+        local: tally({ host: 1, srflx: 2 }),
+        remote: tally({ host: 1, srflx: 2 }),
+      });
+      for (const s of [relayAllocated, relayNeverAllocated]) {
+        const verdict = classifyVerdict(s, now, { turnProvisioned: true });
+        expect(genuineLimitationVerdicts).toContain(verdict);
+        expect(STUCK_PEER_USER_COPY[verdict]).toEqual(expect.any(String));
+      }
+    });
+  });
+
+  describe("TURN provisioning state", () => {
+    afterEach(() => clearDiagnostics());
+
+    it("is unknown until something reports it, and round-trips into the export", () => {
+      clearDiagnostics();
+      expect(isTurnKnownProvisioned()).toBeUndefined();
+
+      startDiagSession("room-turn", "peer-self");
+      recordTurnProvisioning(true);
+      expect(isTurnKnownProvisioned()).toBe(true);
+      expect(exportDiagnostics().session.turnProvisioned).toBe(true);
+
+      clearDiagnostics();
+      expect(isTurnKnownProvisioned()).toBeUndefined();
+    });
+
+    it("carries a STUN-only session through as an explicit false, not a silent gap", () => {
+      clearDiagnostics();
+      startDiagSession("room-turn", "peer-self");
+      recordTurnProvisioning(false);
+      expect(exportDiagnostics().session.turnProvisioned).toBe(false);
+    });
+  });
+
+  describe("stuckPeerRoomToastText", () => {
+    it("never promises a relay when none was provisioned", () => {
+      const noRelay = stuckPeerRoomToastText(false);
+      expect(noRelay).toContain("no relay server");
+      expect(noRelay.length).toBeGreaterThan(0);
+    });
+
+    it("says a relay is in play when one was provisioned", () => {
+      const withRelay = stuckPeerRoomToastText(true);
+      expect(withRelay).toContain("relay server");
+      expect(withRelay).not.toContain("no relay server");
+      expect(withRelay).not.toEqual(stuckPeerRoomToastText(false));
+    });
+
+    it("defaults to the live session state", () => {
+      clearDiagnostics();
+      expect(stuckPeerRoomToastText()).toEqual(stuckPeerRoomToastText(false));
+      recordTurnProvisioning(true);
+      expect(stuckPeerRoomToastText()).toEqual(stuckPeerRoomToastText(true));
+      clearDiagnostics();
     });
   });
 });

@@ -35,6 +35,7 @@ import {
   getPeerSummaries,
   downloadDiagnosticsFile,
   classifyVerdict,
+  isTurnKnownProvisioned,
   VERDICT_TEXT,
   type PeerDiagSummary,
   type ConnectionTier,
@@ -270,7 +271,9 @@ export default function VideoDiagPanel() {
             const tier = TIER_META[p.tier];
             const pairLabel = p.selectedPair ? `${p.selectedPair.local}/${p.selectedPair.remote}` : "—";
             const connectLabel = p.timeToConnectMs !== null ? `${(p.timeToConnectMs / 1000).toFixed(1)}s` : "—";
-            const verdict = classifyVerdict(p);
+            const verdict = classifyVerdict(p, Date.now(), {
+              turnProvisioned: isTurnKnownProvisioned(),
+            });
             // A plain healthy verdict ("connected-lan"/"connected-stun") and "connecting" say
             // nothing the tier chip and pair label haven't already, so showing them is noise.
             // Hairpinning is the exception: it reads as success everywhere else in this row,

@@ -16,22 +16,30 @@ export const PRESENCE_WS_URL = "ws://localhost:6969";
 export const CHAT_WS_URL = "ws://localhost:6969";
 export const CHAT_TRANSPORT: "websocket" | "nostr" | "mls" = "websocket";
 export const CHAT_BLOSSOM_URL = "http://localhost:6969";
+/**
+ * The STUN baseline. `iceServers.ts` spreads this to build its live config, so it must be a real
+ * array here — a missing export would surface as `[...undefined]` throwing at module load rather
+ * than as a type error, since the mapping happens in Jest rather than in TypeScript.
+ */
+export const STUN_ICE_SERVERS: RTCIceServer[] = [
+  { urls: "stun:stun.l.google.com:19302" },
+  { urls: "stun:stun1.l.google.com:19302" },
+  { urls: "stun:stun.cloudflare.com:3478" },
+  { urls: "stun:global.stun.twilio.com:3478" },
+];
+
 export const PEER_CONFIG = {
   host: "localhost",
   port: 9000,
   path: "/peerjs",
   secure: false,
   // Mirrors the real module's `config` block, which this mock used to omit entirely — so no
-  // test exercised the ICE configuration at all. The default is STUN-only (no TURN entry);
-  // see `src/config/api.ts` for why that override is total rather than additive, and why the
-  // default spans two operators and two ports.
+  // test exercised the ICE configuration at all. STUN-only and never mutated, exactly as in the
+  // real module: TURN is appended at runtime by `iceServers.ts`, not baked in here. See
+  // `src/config/api.ts` for why passing `config` overrides PeerJS's defaults totally rather
+  // than additively, and why the STUN default spans two operators and two ports.
   config: {
-    iceServers: [
-      { urls: "stun:stun.l.google.com:19302" },
-      { urls: "stun:stun1.l.google.com:19302" },
-      { urls: "stun:stun.cloudflare.com:3478" },
-      { urls: "stun:global.stun.twilio.com:3478" },
-    ],
+    iceServers: STUN_ICE_SERVERS,
     iceCandidatePoolSize: 1,
   },
 };

@@ -61,6 +61,31 @@ shouldn't need to redo this, but if you ever do (a new field test, a rebuilt VM)
 prerequisites and setup steps are in
 [`gcp-video-deployment-proposal.md`, section 7](gcp-video-deployment-proposal.md#7-prerequisites--engineering-work-required-before-deploying).
 
+### The TURN ports are the exception — these are NOT yet open
+
+The relay (part 7) needs its own ingress, and nothing else in this setup opens it. Run these
+once per VM/project. **Do this before deploying coturn**: without the rules the relay is simply
+unreachable from the internet, and every downstream symptom looks like an application bug
+instead of a closed port.
+
+```bash
+# Signalling/allocation port. Both transports: UDP is the normal path, TCP is the fallback for
+# networks that block UDP outright — which is exactly the restrictive kind of network TURN is
+# being added for, so dropping the TCP half would defeat much of the point.
+gcloud compute firewall-rules create allow-turn-3478 \
+  --allow=udp:3478,tcp:3478 --direction=INGRESS \
+  --description="coturn TURN signalling/allocation"
+
+# Relay media range. Must match min-port/max-port in coturn/turnserver.conf — that range is
+# deliberately narrowed to ~1000 ports (from coturn's 16k default) to keep this rule small.
+gcloud compute firewall-rules create allow-turn-relay-range \
+  --allow=udp:49152-50175 --direction=INGRESS \
+  --description="coturn relay media range"
+```
+
+Both rules apply to every instance in the network by default. Add `--target-tags` and tag the
+instance if you would rather scope them to this VM alone.
+
 What you *do* need on your own machine to operate the existing deployment:
 
 - `gcloud` CLI, authenticated against the project (`white-list-504802-c8`)
@@ -121,7 +146,12 @@ SSH session step 3 opens.
 ```bash
 cd webrtc
 gcloud compute scp docker-compose.deploy.yaml .env.deploy autodrafter-video-test:~/ --zone=us-west1-b
+gcloud compute scp --recurse coturn autodrafter-video-test:~/ --zone=us-west1-b
 ```
+
+The second command is easy to forget and fails loudly when you do: `coturn/turnserver.conf` is
+**bind-mounted**, not baked into an image, so unlike the other services its config has to
+physically exist on the VM. Without it the coturn container will not start.
 
 Do this **every time**, even on a repeat deploy. `.env.deploy` is gitignored so it never
 reaches the VM through git, and local edits to `docker-compose.deploy.yaml` are just as
@@ -163,8 +193,8 @@ Only recreates containers whose image actually changed.
 
 ### Step 5 — verify
 
-- `docker compose -f docker-compose.deploy.yaml --env-file .env.deploy ps` — all five services
-  `Running`/`Healthy`.
+- `docker compose -f docker-compose.deploy.yaml --env-file .env.deploy ps` — all six services
+  (`db`, `backend`, `yjs`, `peerjs`, `coturn`, `web`) `Running`/`Healthy`.
 - `docker compose -f docker-compose.deploy.yaml --env-file .env.deploy logs --tail=50 backend web`
   — quiet, no restart loops.
 - Open `https://<DEPLOY_DOMAIN>` and confirm your actual change is visible — container health
@@ -200,13 +230,23 @@ to directly (an ordinary, trusted connection, same shape as step 1 in part 4) in
 to reach each other directly. It sidesteps the whole address-mismatch problem instead of trying
 to work around it.
 
-**Status: investigated, not yet approved.** Self-hosting `coturn` (open-source, free — a real,
-[actively maintained](https://github.com/coturn/coturn) project) on this same VM was estimated
-at **$0 extra compute** (reusing the existing VM, since TURN relaying is lightweight) plus
-**roughly $0–25/month in bandwidth**, scaling only with how many calls actually need the relay
-— WiFi-to-WiFi calls stay free, unaffected either way. This is pending sign-off before any code
-or infrastructure change happens. Do not add TURN configuration without checking this has been
-approved.
+**Status: approved and implemented; not yet deployed or field-verified.** Self-hosting `coturn`
+(open-source, free — a real, [actively maintained](https://github.com/coturn/coturn) project) on
+this same VM was estimated at **$0 extra compute** (reusing the existing VM, since TURN relaying
+is lightweight) plus **roughly $0–25/month in bandwidth**, scaling only with how many calls
+actually need the relay — WiFi-to-WiFi calls stay free, unaffected either way.
+
+The relay is now a `coturn` service in `docker-compose.deploy.yaml`, with its policy in
+`coturn/turnserver.conf` and short-lived credentials minted per user by the backend at
+`GET /api/turn_credentials`. To stand it up: open the firewall rules in part 3, set
+`TURN_SHARED_SECRET` / `TURN_PUBLIC_IP` / `TURN_INTERNAL_IP` in `.env.deploy` (see
+`.env.deploy.example`), then deploy as in part 5.
+
+What has **not** happened yet is the field test itself — the CGNAT failure in part 4 has not
+been re-run against the relay, so treat "TURN fixes it" as expected rather than proven until a
+cellular participant has actually connected. The diagnostics verdicts to look for are
+`connected-relay` (working), `relay-never-allocated` (coturn/firewall/secret problem) and
+`relay-allocated-still-failed` (the relay was fine; look elsewhere).
 
 ## 8. Quick reference
 
@@ -222,7 +262,7 @@ approved.
 | Signaling (presence/rooms) | your Rust backend, port 6969, `/ws/{room}` |
 | Signaling (call handshake) | your PeerJS server, port 9000 |
 | STUN | external, not self-hosted — `VITE_STUN_URLS` in `src/config/api.ts` |
-| TURN | not deployed — see part 7 |
+| TURN | self-hosted `coturn` on this VM, port 3478 — implemented, not yet deployed; see part 7 |
 
 ## 9. Related documentation
 

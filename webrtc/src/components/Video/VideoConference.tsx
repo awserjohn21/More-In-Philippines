@@ -85,6 +85,7 @@ import { useCallTypes } from "../States/GlobalTypes";
 import type { PeerConnections } from "../States/GlobalStates";
 import { useTokenState } from "../States/AuthStates";
 import { PEER_CONFIG, PRESENCE_WS_URL } from "../../config/api";
+import { describeIceServers, getIceConfig, primeIceServers } from "../Utils/iceServers";
 import api from "../Utils/apiClient";
 import {
   startDiagSession,
@@ -105,7 +106,9 @@ import {
   classifyVerdict,
   type FailureVerdict,
   STUCK_PEER_USER_COPY,
-  STUCK_PEER_ROOM_TOAST_TEXT,
+  stuckPeerRoomToastText,
+  recordTurnProvisioning,
+  isTurnKnownProvisioned,
 } from "./sessionDiagnostics";
 import VideoDiagPanel from "./VideoDiagPanel";
 import { useDiagPanelToggle } from "./videoDiagVisibility";
@@ -822,6 +825,8 @@ const VideoChat: React.FC<VideoChatProps> = ({
   // otherwise leaving the room could leave an orphan Peer connected.
   const peerRetriesRef = useRef(0);
   const peerRebuildTimerRef = useRef<number | null>(null);
+  /** Keeps the TURN credential fresh across a long call — see the interval in the Peer effect. */
+  const iceRefreshTimerRef = useRef<number | null>(null);
   const teardownRef = useRef(false);
   const retryMediaLinkRef = useRef<(() => void) | null>(null);
 
@@ -1078,13 +1083,17 @@ const VideoChat: React.FC<VideoChatProps> = ({
         console.info(
           `[video-stats] total↑ ${mesh.totalOutKbps}kbps | headroom ${mesh.minAvailOutKbps}kbps | ` +
             `worst jitter ${mesh.worstJitterMs}ms | worst rtt ${mesh.worstRttMs}ms | ` +
-            `limits [${mesh.limits.join(",") || "none"}]${mesh.anyRelayed ? " | ⚠ RELAYED (TURN)" : ""}`,
+            `limits [${mesh.limits.join(",") || "none"}]${mesh.anyRelayed ? " | relayed (TURN)" : ""}`,
         );
+        // A relayed pair used to be flagged as impossible, because the build shipped no TURN
+        // entry. It is now the expected outcome for a pair that can't find a direct path — the
+        // whole reason the relay exists — so this is an observation, not a warning. It still
+        // matters: relaying costs latency and metered egress, so a call where it appears
+        // unexpectedly (both sides on the same WiFi, say) is worth a look.
         if (mesh.anyRelayed) {
-          console.warn(
-            "[video-stats] ⚠ at least one pair is relayed through TURN, but PEER_CONFIG is " +
-              "STUN-only (config/api.ts) with no TURN entry — this candidate type shouldn't be " +
-              "reachable and points at a stale/cached RTCPeerConnection config.",
+          console.info(
+            "[video-stats] at least one pair is relayed through TURN — working as designed for a " +
+              "pair with no direct path, but it adds latency and uses relay bandwidth.",
           );
         }
       }
@@ -2557,12 +2566,14 @@ const buildDspChain = async (
         // the generic fallback forever. Retry cadence above is completely unaffected either way.
         if (attempt >= STUCK_PEER_ATTEMPT_THRESHOLD) {
           const summary = getPeerSummaries().find((s) => s.peerId === peerId);
-          const verdict = summary ? classifyVerdict(summary) : null;
+          const verdict = summary
+            ? classifyVerdict(summary, Date.now(), { turnProvisioned: isTurnKnownProvisioned() })
+            : null;
           if (verdict && STUCK_PEER_USER_COPY[verdict]) {
             setStuckVerdicts((prev) => (prev.get(peerId) === verdict ? prev : new Map(prev).set(peerId, verdict)));
             if (!stuckNetworkToastShownRef.current) {
               stuckNetworkToastShownRef.current = true;
-              showAlert(STUCK_PEER_ROOM_TOAST_TEXT, "warning");
+              showAlert(stuckPeerRoomToastText(), "warning");
             }
           }
         }
@@ -3039,17 +3050,22 @@ const buildDspChain = async (
     // cause: nearly every signaling failure here is the peer server being down or
     // addressed wrongly, and the resolved host/port/secure triple settles that
     // immediately (VITE_WS_URL_PEER is easy to point at the wrong scheme or host).
-    console.info("🔗 PeerJS signaling target", { ...PEER_CONFIG });
-
-    // Idempotent per room, so StrictMode's double-mount doesn't discard the first mount's
-    // events. Records the ICE server list too — "which STUN servers was this session actually
-    // given" is the first question to ask of any export that shows no srflx candidates.
-    startDiagSession(room ?? "unknown");
-    recordDiag("signal", "ice-config", undefined, {
-      iceServers: PEER_CONFIG.config?.iceServers?.map((s) => s.urls) ?? [],
+    // An explicit allowlist, never a spread of PEER_CONFIG. The live ICE config can carry a TURN
+    // username/credential, and `redact()` does not match a coturn credential (bare base64 under
+    // the key `credential`), so the only defence is never handing the object to a log call. An
+    // allowlist also means a field added to PEER_CONFIG later can't silently appear here.
+    console.info("🔗 PeerJS signaling target", {
       host: PEER_CONFIG.host,
+      port: PEER_CONFIG.port,
+      path: PEER_CONFIG.path,
       secure: PEER_CONFIG.secure,
     });
+
+    // Idempotent per room, so StrictMode's double-mount doesn't discard the first mount's
+    // events. The ICE server list is recorded below, once the relay credentials have been
+    // primed — "which servers was this session actually given, and did it get a relay" is the
+    // first question to ask of any export showing a pair that never connected.
+    startDiagSession(room ?? "unknown");
 
     // Raised from 3. The backoff is 1s/2s/4s/8s/16s, so 3 attempts gave up after ~7 seconds --
     // premature on exactly the link this matters for. Rebuilding the whole Peer means tearing
@@ -3058,6 +3074,22 @@ const buildDspChain = async (
     // and the user is not left guessing meanwhile: each retry updates the "retrying (n/5)"
     // message, and the Retry button forces an immediate attempt at any point.
     const MAX_PEER_REBUILDS = 5;
+
+    /**
+     * How long the first Peer waits on the relay credential. Deliberately short: a dead
+     * credentials endpoint must cost a couple of seconds and a STUN-only call, never a failed
+     * join. The request keeps running past this and warms the cache for the first rebuild.
+     */
+    const ICE_PRIME_BUDGET_MS = 2_000;
+
+    // Scoped to THIS effect run rather than using teardownRef: the effect body resets
+    // teardownRef.current to false at its top, so under StrictMode's double-mount the second
+    // mount clears the first mount's teardown flag. A prime started by the discarded first mount
+    // would then sail past a teardownRef check, build a second Peer, and clobber peerRef.current
+    // — orphaning the live Peer with nothing left holding a reference to destroy it.
+    let cancelled = false;
+    // Guards against the Retry handler and the bootstrap below both building a Peer.
+    let peerBootstrapped = false;
     // createPeer and rebuildPeer are mutually recursive — a peer's error handler
     // triggers a rebuild, and a rebuild creates a peer — so both are function
     // declarations, which hoist, rather than const arrows that would not.
@@ -3085,7 +3117,13 @@ const buildDspChain = async (
       // main keys pairwise MLS chat lines on, so a fresh peer must re-assert it.
       upsertParticipantNpub(myPeerId, npubRef.current);
 
-      const peer = new Peer(myPeerId, { ...PEER_CONFIG, debug: 0 });
+      // `config` is the live holder from iceServers.ts, NOT PEER_CONFIG.config. peerjs reads it
+      // per RTCPeerConnection and keeps our object by reference, so rotating the relay credential
+      // in place reaches every connection made afterwards without rebuilding this Peer.
+      //
+      // debug: 0 now matters for more than noise — peerjs logs its entire options bag, TURN
+      // credential included, at debug >= 2. Don't raise it, even temporarily.
+      const peer = new Peer(myPeerId, { ...PEER_CONFIG, config: getIceConfig(), debug: 0 });
       peerRef.current = peer;
 
       peer.on("open", (id) => {
@@ -3095,6 +3133,15 @@ const buildDspChain = async (
         peerRetriesRef.current = 0;
         setMediaLinkError(null);
         trySendJoin();
+        // The presence socket can now open *before* the Peer does, because createPeer waits on
+        // the relay-credential prime. Both trySendJoin and trySendKnock bail when
+        // openPeerIdRef is still null, so ws.onopen's first attempt can be wasted. trySendJoin is
+        // re-driven on the line above; the knock needs the same treatment, and needs it more:
+        // its only other recovery is a 1.5s retry interval, charged against a fixed 10s "joining"
+        // timeout that started when the socket opened.
+        if (role !== "admin" && lobbyStateRef.current === "joining" && wsReadyRef.current) {
+          trySendKnock();
+        }
         const readyStream = localStreamRef.current;
         if (readyStream) {
           drainPendingPeers(readyStream);
@@ -3292,6 +3339,12 @@ const buildDspChain = async (
       );
       try { peerRef.current?.destroy(); } catch (e) { console.debug("peer already destroyed", e); }
       peerRef.current = null;
+      // Refresh the relay credential while the backoff runs, so the timer's createPeer() finds a
+      // warm cache. Not awaited and not forced: primeIceServers is a synchronous no-op while the
+      // cached credential is outside its expiry skew, so the common rebuild costs nothing, and a
+      // rebuild that *waited* on a dead credentials endpoint would turn a recoverable signaling
+      // blip into a stalled reconnect.
+      void primeIceServers();
       window.clearTimeout(peerRebuildTimerRef.current ?? undefined);
       peerRebuildTimerRef.current = window.setTimeout(() => {
         if (teardownRef.current) return;
@@ -3305,10 +3358,65 @@ const buildDspChain = async (
       try { peerRef.current?.destroy(); } catch (e) { console.debug("peer already destroyed", e); }
       peerRef.current = null;
       setMediaLinkError("Reconnecting video…");
+      // Retry is the user's escape hatch from a wedged link, and a missing or expired relay
+      // credential is one thing that can wedge it. Force a refresh, but don't block the click on
+      // the network: createPeer uses whatever the cache holds now, and the refreshed credential
+      // lands in the live config in time for the next connection.
+      void primeIceServers({ force: true });
+      peerBootstrapped = true;
       createPeer();
     };
 
-    createPeer();
+    // Credentials are primed *before* the first createPeer(), never inside it. createPeer and
+    // rebuildPeer are mutually recursive hoisted function declarations; making either async would
+    // turn every rebuild into a floating promise and every error handler into a race. Priming a
+    // synchronous cache leaves both exactly as they are.
+    //
+    // A useEffect cleanup must be returned synchronously, hence a void'd async IIFE rather than
+    // an async effect body.
+    void (async () => {
+      const outcome = await primeIceServers({ budgetMs: ICE_PRIME_BUDGET_MS });
+      if (cancelled || peerBootstrapped) return;
+      peerBootstrapped = true;
+
+      // Lets the diagnostics classifier tell "no relay was ever offered" apart from "a relay was
+      // offered and the allocation failed" — the same candidate inventory, opposite fixes.
+      recordTurnProvisioning(outcome.source === "turn");
+
+      recordDiag("signal", "ice-config", undefined, {
+        source: outcome.source,
+        // URLs only — never the RTCIceServer objects, which carry the credential.
+        iceServers: describeIceServers(),
+        ...(outcome.source === "turn"
+          ? { turnUriCount: outcome.turnUriCount, ttlSeconds: outcome.ttlSeconds }
+          : { fallbackReason: outcome.reason, status: outcome.status }),
+        host: PEER_CONFIG.host,
+        secure: PEER_CONFIG.secure,
+      });
+
+      // "not-configured" is the backend saying it has no relay, which is normal in dev and CI —
+      // not worth a warning. Anything else means a relay exists and we failed to get at it, which
+      // is worth surfacing: console.warn is captured into the escalation log buffer, so this
+      // reaches a support ticket. Reason and status only, never the credential.
+      if (outcome.source === "stun-only" && outcome.reason !== "not-configured") {
+        console.warn(
+          `[ice] TURN unavailable (${outcome.reason}${outcome.status ? ` ${outcome.status}` : ""}) — continuing STUN-only`
+        );
+      }
+
+      createPeer();
+    })();
+
+    // A healthy Peer is never rebuilt, so nothing else would ever refresh the credential — and
+    // the fifth participant joining a call at T+90min would be handed an expired one and fail to
+    // connect for no visible reason. Cheap to run unconditionally: primeIceServers no-ops while
+    // the cache is outside its expiry skew, so against a 1h TTL this is ~6 real requests an hour.
+    // Rotation reaches connections made afterwards without disturbing the ones already up.
+    const ICE_REFRESH_INTERVAL_MS = 10 * 60_000;
+    iceRefreshTimerRef.current = window.setInterval(() => {
+      if (teardownRef.current) return;
+      void primeIceServers();
+    }, ICE_REFRESH_INTERVAL_MS);
 
     // No-media mode: user opted out of camera+mic via RecoveryFallback. Skip acquisition.
     if (noMediaMode) {
@@ -3501,6 +3609,11 @@ const buildDspChain = async (
     }
 
     return () => {
+      // First thing: stop an in-flight credential prime from building a Peer (or recording a diag
+      // event into an already-ended session) after this mount is gone. The request itself is
+      // deliberately NOT aborted — letting it finish warms the module-level cache, so a
+      // StrictMode remount or a SessionPage retry finds it ready and skips the wait entirely.
+      cancelled = true;
       console.log("[rejoin] VideoConference unmount, url=", window.location.href);
       document.removeEventListener("visibilitychange", onVisibilityChange);
       connectPresenceRef.current = null;
@@ -3522,6 +3635,7 @@ const buildDspChain = async (
       endDiagSession();
       retryMediaLinkRef.current = null;
       if (peerRebuildTimerRef.current) { window.clearTimeout(peerRebuildTimerRef.current); peerRebuildTimerRef.current = null; }
+      if (iceRefreshTimerRef.current) { window.clearInterval(iceRefreshTimerRef.current); iceRefreshTimerRef.current = null; }
       peerRetriesRef.current = 0;
       screenTrackRef.current?.stop(); screenTrackRef.current = null;
       cameraStreamRef.current = null;

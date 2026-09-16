@@ -100,21 +100,27 @@ export const ROOM_CHAT_TRANSPORT: "yjs" | "mls" = ((): "yjs" | "mls" => {
 const parsedPeerUrl = new URL(readEnv(import.meta.env.VITE_WS_URL_PEER, "ws://localhost:9000/peerjs"));
 
 /**
- * STUN-only ICE server list (from VITE_STUN_URLS, comma-separated `stun:host:port` entries).
- * Deliberately no TURN entry — see PEER_CONFIG below.
+ * STUN server list (from VITE_STUN_URLS, comma-separated `stun:host:port` entries).
  *
- * The default spans two operators and two ports on purpose. With no relay tier, a reflexive
- * candidate is the *only* thing standing between a cross-network pair and outright failure, so
- * a single operator's outage — or one network blocking one host — would take the entire STUN
- * tier down for everyone. Port diversity matters for the same reason: 3478 is the registered
- * STUN port and the likelier of the two to survive a restrictive corporate egress filter, while
- * Google's servers answer on 19302.
+ * This is the *baseline* tier, always present. TURN, when the backend has a relay configured, is
+ * fetched at runtime and appended on top of this — see `components/Utils/iceServers.ts`. It is
+ * never substituted for STUN, so a relay that is missing, unreachable or unauthorized degrades to
+ * exactly the behaviour this build shipped with rather than breaking a call.
+ *
+ * The default spans two operators and two ports on purpose. A reflexive candidate is what stands
+ * between a cross-network pair and falling back to the relay (or, where no relay is configured,
+ * to outright failure), so a single operator's outage — or one network blocking one host — should
+ * not take the whole STUN tier down. Port diversity matters for the same reason: 3478 is the
+ * registered STUN port and the likelier of the two to survive a restrictive corporate egress
+ * filter, while Google's servers answer on 19302.
  *
  * Privacy note, since this is a legal platform: a STUN server learns the client's public IP and
  * nothing else — no media, no signaling, no call content ever traverses it. That was already
  * true of the Google-only default; adding operators widens who can observe that one fact, which
  * is the trade being made for not having the whole tier depend on one provider. Set
- * VITE_STUN_URLS to pin this to a self-hosted STUN server if that trade isn't acceptable.
+ * VITE_STUN_URLS to pin this to a self-hosted STUN server if that trade isn't acceptable —
+ * coturn answers STUN binding requests on the same port it serves TURN on, so a deployment
+ * running its own relay can point this at it and drop the third-party operators entirely.
  */
 const STUN_URLS = readEnv(
 	import.meta.env.VITE_STUN_URLS,
@@ -130,15 +136,30 @@ const STUN_URLS = readEnv(
 	.filter(Boolean);
 
 /**
+ * The STUN baseline as `RTCIceServer[]`, ready to hand to an RTCPeerConnection.
+ *
+ * Typed explicitly rather than left to inference: the inferred `{ urls: string }[]` cannot express
+ * the `username`/`credential` fields a TURN entry needs, so `iceServers.ts` could not build on it.
+ *
+ * Treat this array as immutable. `iceServers.ts` copies it rather than mutating, precisely so that
+ * a relay credential can never leak into the static config below — which is logged and exported.
+ */
+export const STUN_ICE_SERVERS: RTCIceServer[] = STUN_URLS.map((url) => ({ urls: url }));
+
+/**
  * PeerJS connection settings derived from VITE_WS_URL_PEER.
  *
- * `config.iceServers` pins the underlying RTCPeerConnection to STUN only. Passing this
- * overrides PeerJS's built-in defaults entirely (Google STUN + its free shared
- * turn:eu-0/us-0.turn.peerjs.com) rather than adding to them — so there is no TURN fallback.
- * A peer pair that can't find a direct/STUN-reflexive path (symmetric NAT, restrictive
- * firewall) will fail to connect instead of relaying, which is the accepted tradeoff of
- * going STUN-only. See videoStats.ts's candidateType discussion for how this shows up in
- * the per-call telemetry.
+ * **`config` here is the STUN-only baseline, and nothing at runtime mutates it.** The live
+ * configuration actually handed to `new Peer(...)` comes from `iceServers.ts`'s `getIceConfig()`,
+ * which starts from `STUN_ICE_SERVERS` and appends a TURN entry when the backend provides one.
+ *
+ * Keeping this object credential-free is deliberate and load-bearing: `VideoConference.tsx` logs
+ * the signaling target at startup and records the server list into the diagnostics export that
+ * gets attached to support tickets. A relay username/password must never be reachable from here.
+ *
+ * Note that passing `config` at all overrides PeerJS's built-in defaults entirely (Google STUN
+ * plus its free shared `turn:eu-0/us-0.turn.peerjs.com`) rather than extending them — so the
+ * relay tier is whatever `iceServers.ts` supplies, and nothing else.
  */
 export const PEER_CONFIG = {
 	host: parsedPeerUrl.hostname,
@@ -151,7 +172,7 @@ export const PEER_CONFIG = {
 	path: getDefaultPeerPath(parsedPeerUrl.pathname),
 	secure: parsedPeerUrl.protocol === "https:" || parsedPeerUrl.protocol === "wss:",
 	config: {
-		iceServers: STUN_URLS.map((url) => ({ urls: url })),
+		iceServers: STUN_ICE_SERVERS,
 		// Start gathering as soon as the RTCPeerConnection exists rather than waiting for
 		// setLocalDescription. Kept at 1 deliberately: the room is a mesh, so this cost is paid
 		// once per peer connection, and a larger pool would re-create exactly the simultaneous
@@ -159,8 +180,14 @@ export const PEER_CONFIG = {
 		// Modest by nature — peerjs creates the connection and the offer back to back, so the
 		// head start is small — but free, and it compounds against the redial backoff whenever
 		// a gather is slow.
+		//
+		// This is no longer free once a TURN entry is present: a pre-gathered pool entry makes a
+		// real *allocation* on the relay for every RTCPeerConnection, used or not — up to ~4 per
+		// participant, ~20 per full room, counting against coturn's user-quota/total-quota. Kept
+		// at 1 for now because the gathering head start matters most on exactly the slow links
+		// that need a relay, but watch the relay's allocation count during the field test.
 		iceCandidatePoolSize: 1,
-	},
+	} satisfies RTCConfiguration,
 };
 /** Paywall / Lightning server URL (from VITE_PAYWALL_SERVER_URL). */
 export const PAYWALL_SERVER_URL = trimTrailingSlash(
