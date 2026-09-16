@@ -87,6 +87,12 @@ pub async fn request_reschedule(
         ));
     }
 
+    if body.start_time <= Utc::now() {
+        return Err(ApiError::BadRequest(
+            "start_time must be in the future".into(),
+        ));
+    }
+
     let mut tx = pool.begin().await.map_err(|e| {
         error!(error = ?e, "failed to begin reschedule request tx");
         ApiError::Db(e)
