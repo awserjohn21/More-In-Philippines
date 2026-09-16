@@ -101,7 +101,19 @@ export function hasClaimedGround(draft: DeclarationDraft): boolean {
  * typed — notably the grounds stay `false` rather than being stripped, since that `false` is
  * the answer, not the absence of one.
  */
-export function buildFormData(draft: DeclarationDraft): Record<string, unknown> {
+export function buildFormData(
+  draft: DeclarationDraft,
+  /**
+   * Storage key of the signed, printed declaration, when one was uploaded.
+   *
+   * Lives inside the blob rather than in a column of its own. Migration 059 added no second
+   * document column on the grounds that the upload was singular and none should be invented
+   * ahead of a need — and it is explicit that anything later needing an index or constraint
+   * can be promoted to a real column then. This needs neither, so it stays here and costs no
+   * migration or cross-branch number claim.
+   */
+  signedDeclarationKey?: string,
+): Record<string, unknown> {
   return {
     city: draft.city.trim(),
     full_name: draft.full_name.trim(),
@@ -117,5 +129,9 @@ export function buildFormData(draft: DeclarationDraft): Record<string, unknown> 
     supporting_documents: draft.supporting_documents
       .map((entry) => entry.trim())
       .filter((entry) => entry.length > 0),
+    // Last, so it reads as an attachment to the declaration rather than one of its answers.
+    // Omitted entirely when absent: the reviewer's renderer shows a present-but-empty field
+    // as "not answered", which would misreport "no signed copy yet" as an unanswered question.
+    ...(signedDeclarationKey ? { signed_declaration_key: signedDeclarationKey } : {}),
   };
 }

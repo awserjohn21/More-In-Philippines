@@ -39,6 +39,8 @@ import {
 import { LawyerOption, ScreeningSubmission } from "./types";
 
 const ALLOWED_TYPES = ["image/png", "image/jpeg"];
+/** The signed declaration comes back from a scanner as often as from a phone camera. */
+const SIGNED_DECLARATION_TYPES = ["application/pdf", "image/png", "image/jpeg"];
 const MAX_FILE_BYTES = 10 * 1024 * 1024;
 
 // ── Lawyer Avatar helpers ─────────────────────────────────────────────────────
@@ -80,6 +82,8 @@ export default function CertificateScreeningPage() {
   const [note, setNote] = useState<string>("");
   const [file, setFile] = useState<File | null>(null);
   const [declaration, setDeclaration] = useState<DeclarationDraft>(EMPTY_DECLARATION);
+  /** The printed declaration, signed (and notarised where required), scanned back. */
+  const [signedDeclaration, setSignedDeclaration] = useState<File | null>(null);
   const [uploading, setUploading] = useState<boolean>(false);
   const [loadingList, setLoadingList] = useState<boolean>(true);
   const [submissions, setSubmissions] = useState<ScreeningSubmission[]>([]);
@@ -246,11 +250,14 @@ export default function CertificateScreeningPage() {
       setError(null);
 
       const certificateKey = await uploadScreeningImage(file);
+      // Uploaded only if they have one: the signed copy legitimately lags the application by
+      // however long printing, signing and notarising takes.
+      const signedKey = signedDeclaration ? await uploadScreeningImage(signedDeclaration) : undefined;
       const created = await createScreeningSubmission({
         lawyer_id: parsedLawyerId,
         certificate_key: certificateKey,
         note: note.trim() || undefined,
-        form_data: buildFormData(declaration),
+        form_data: buildFormData(declaration, signedKey),
       });
 
       setSubmissions((prev) => [created, ...prev]);
@@ -258,6 +265,7 @@ export default function CertificateScreeningPage() {
       setNote("");
       setLawyerId("");
       setDeclaration(EMPTY_DECLARATION);
+      setSignedDeclaration(null);
       showAlert("Certificate submitted. Status is now Pending review.", "success");
     } catch (err) {
       const message = extractApiError(err);
@@ -333,6 +341,58 @@ export default function CertificateScreeningPage() {
                 onChange={setDeclaration}
                 disabled={uploading}
               />
+
+              <Divider sx={{ my: 3 }} />
+
+              {/* Print-and-sign step. The form above captures the substance; §6 is a
+                  signature and §7 a notary's jurat, neither of which a web form can execute.
+                  So the answers are typed once, printed already filled in, signed by hand and
+                  scanned back — rather than deciding here whether an in-app declaration
+                  stands in for the notarised instrument. */}
+              <Typography variant="subtitle2" sx={{ fontWeight: 700 }}>
+                Sign your declaration
+              </Typography>
+              <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
+                Download your declaration with the answers above already filled in, print and
+                sign it, have it notarised if you are in the Philippines, then upload the
+                signed copy. You can submit without it and add it later.
+              </Typography>
+              <Box sx={{ display: "flex", flexWrap: "wrap", gap: 1.5, alignItems: "center", mb: 3 }}>
+                <Button
+                  variant="outlined"
+                  disabled={uploading}
+                  onClick={() => void downloadDeclaration(buildFormData(declaration))}
+                >
+                  Download to sign
+                </Button>
+                <Button component="label" variant="outlined" disabled={uploading}>
+                  {signedDeclaration ? "Change signed copy" : "Upload signed copy"}
+                  <input
+                    type="file"
+                    hidden
+                    accept="application/pdf,image/png,image/jpeg"
+                    onChange={(e) => {
+                      const picked = e.target.files?.[0] ?? null;
+                      e.target.value = "";
+                      if (!picked) return;
+                      if (!SIGNED_DECLARATION_TYPES.includes(picked.type)) {
+                        showAlert("Upload the signed declaration as a PDF, PNG or JPEG.", "warning");
+                        return;
+                      }
+                      if (picked.size > MAX_FILE_BYTES) {
+                        showAlert("That file is too large. The limit is 10 MB.", "warning");
+                        return;
+                      }
+                      setSignedDeclaration(picked);
+                    }}
+                  />
+                </Button>
+                {signedDeclaration && (
+                  <Typography variant="caption" color="text.secondary">
+                    {signedDeclaration.name}
+                  </Typography>
+                )}
+              </Box>
 
               <Divider sx={{ my: 3 }} />
 

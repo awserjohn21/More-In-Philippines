@@ -97,3 +97,19 @@ describe("declaration form → form_data", () => {
     ).toBe(true);
   });
 });
+
+describe("signed declaration attachment", () => {
+  it("omits the key entirely when no signed copy was uploaded", () => {
+    const data = buildFormData(filled());
+    // Present-but-empty would render as "not answered" on the reviewer side, misreporting
+    // "not signed yet" as an unanswered question.
+    expect("signed_declaration_key" in data).toBe(false);
+  });
+
+  it("carries the key last, after the declaration's own answers", () => {
+    const keys = Object.keys(buildFormData(filled(), "pro-bono-uploads/abc.bin"));
+    expect(keys[keys.length - 1]).toBe("signed_declaration_key");
+    expect(buildFormData(filled(), "pro-bono-uploads/abc.bin").signed_declaration_key)
+      .toBe("pro-bono-uploads/abc.bin");
+  });
+});
