@@ -39,6 +39,8 @@ import {
 } from "./screeningApi";
 import { getAiDisplay, getAiDisplayCompact } from "./aiClassificationDisplay";
 import SubmittedFormDialog from "./SubmittedFormDialog";
+import { renderAnnexB1, annexB1FileName } from "./annexB1";
+import { downloadBlob } from "../Utils/downloadFile";
 import { buildQueue, QueueRow } from "./queueRows";
 import { ScreeningStatus } from "./types";
 
@@ -312,6 +314,31 @@ export default function LawyerScreeningQueuePage() {
     } finally {
       setOpeningKey(null);
     }
+  };
+
+  /**
+   * Annex "B-1" — the lawyer's own certification, produced once they have accepted the
+   * application. A download to print and sign, not an in-app form: it needs their Bar Roll
+   * Number, which the app does not hold, and it is their signature on it either way.
+   *
+   * Pre-filled from what the submission already carries, so only the Roll Number, signature
+   * and date are left in pen.
+   */
+  const downloadAnnexB1 = async (row: QueueRow) => {
+    const form = (row.formData ?? {}) as Record<string, unknown>;
+    const applicantName = typeof form.full_name === "string" ? form.full_name : "";
+    // Imported on demand: `pdfDocument` is the only module that loads jspdf, which is ESM and
+    // large. A top-level import pulls it into this page's test module graph, where Jest cannot
+    // parse it, and into the initial bundle for a button most reviews never press.
+    const { createPdfDoc, pdfToBlob } = await import("../Utils/pdfDocument");
+    const doc = renderAnnexB1(createPdfDoc(), {
+      lawyerName: "",
+      applicantName,
+      interviewDate: new Date().toLocaleDateString(undefined, {
+        year: "numeric", month: "long", day: "numeric",
+      }),
+    });
+    downloadBlob(pdfToBlob(doc), annexB1FileName(applicantName));
   };
 
   const decide = async (row: QueueRow, status: "approved" | "rejected", reviewerNotes: string) => {
@@ -604,6 +631,16 @@ export default function LawyerScreeningQueuePage() {
                   aria-label={`View application form for request #${row.id}`}
                 >
                   Form
+                </Button>
+              )}
+              {row.hasForm && row.status === "approved" && (
+                <Button
+                  size="small"
+                  variant="outlined"
+                  onClick={() => void downloadAnnexB1(row)}
+                  aria-label={`Download Annex B-1 certification for request #${row.id}`}
+                >
+                  Annex B-1
                 </Button>
               )}
               {row.status === "pending" ? (
