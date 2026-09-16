@@ -121,7 +121,7 @@ const ChatSidebar = ({ userName, isActive, onUnreadChange, role }: ChatSidebarPr
     yArray.observeDeep(updateMessages);
 
     return () => {
-      yArray.unobserve(updateMessages);
+      yArray.unobserveDeep(updateMessages);
       provider.disconnect();
       yArrayRef.current = null;
     };
