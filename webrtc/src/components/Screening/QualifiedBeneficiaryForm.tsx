@@ -4,6 +4,7 @@ import DeleteOutlineIcon from "@mui/icons-material/DeleteOutlined";
 
 import {
   GROUND_LABELS,
+  REQUIRED_FIELDS,
   type DeclarationDraft,
   type DeclarationGrounds,
 } from "./declarationForm";
@@ -24,6 +25,12 @@ interface Props {
   value: DeclarationDraft;
   onChange: (next: DeclarationDraft) => void;
   disabled?: boolean;
+  /**
+   * Which required fields to mark as missing. Empty until the first submit attempt, so the
+   * form does not open covered in errors for answers nobody has had a chance to give — the
+   * required marks are visible from the start, the red is earned.
+   */
+  missing?: readonly (keyof DeclarationDraft)[];
 }
 
 /** Section heading with its number, matching the boxed numerals on the paper form. */
@@ -42,7 +49,10 @@ function SectionHeading({ number, en, tl }: { number: number; en: string; tl?: s
   );
 }
 
-export default function QualifiedBeneficiaryForm({ value, onChange, disabled = false }: Props) {
+const REQUIRED_KEYS = new Set(REQUIRED_FIELDS.map((f) => f.key));
+
+export default function QualifiedBeneficiaryForm({ value, onChange, disabled = false, missing = [] }: Props) {
+  const missingSet = new Set(missing);
   const setField = <K extends keyof DeclarationDraft>(key: K, next: DeclarationDraft[K]) =>
     onChange({ ...value, [key]: next });
 
@@ -68,19 +78,25 @@ export default function QualifiedBeneficiaryForm({ value, onChange, disabled = f
     en: string,
     tl: string,
     opts: { multiline?: boolean; rows?: number } = {},
-  ) => (
-    <TextField
-      fullWidth
-      size="small"
-      disabled={disabled}
-      label={bilingual(en, tl)}
-      value={value[key] as string}
-      onChange={(e) => setField(key, e.target.value as DeclarationDraft[typeof key])}
-      multiline={opts.multiline}
-      minRows={opts.rows}
-      sx={{ mb: 2 }}
-    />
-  );
+  ) => {
+    const isMissing = missingSet.has(key);
+    return (
+      <TextField
+        fullWidth
+        size="small"
+        disabled={disabled}
+        required={REQUIRED_KEYS.has(key)}
+        error={isMissing}
+        helperText={isMissing ? "Required" : undefined}
+        label={bilingual(en, tl)}
+        value={value[key] as string}
+        onChange={(e) => setField(key, e.target.value as DeclarationDraft[typeof key])}
+        multiline={opts.multiline}
+        minRows={opts.rows}
+        sx={{ mb: 2 }}
+      />
+    );
+  };
 
   return (
     <Box>
@@ -133,6 +149,11 @@ export default function QualifiedBeneficiaryForm({ value, onChange, disabled = f
       </Typography>
       {/* Multi-select: the paper allows any combination, and each box's answer is recorded
           either way — an unticked ground is a declined one, not an unanswered one. */}
+      {missingSet.has("grounds") && (
+        <Typography variant="caption" color="error" sx={{ display: "block", mb: 1 }}>
+          Select at least one ground.
+        </Typography>
+      )}
       <Box sx={{ display: "flex", flexDirection: "column", gap: 1.5, mb: 1 }}>
         {GROUND_LABELS.map((ground) => (
           <FormControlLabel

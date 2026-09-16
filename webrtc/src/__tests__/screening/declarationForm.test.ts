@@ -1,6 +1,8 @@
 import {
   buildFormData,
   hasClaimedGround,
+  missingRequiredFields,
+  REQUIRED_FIELDS,
   EMPTY_DECLARATION,
   GROUND_LABELS,
   type DeclarationDraft,
@@ -111,5 +113,34 @@ describe("signed declaration attachment", () => {
     expect(keys[keys.length - 1]).toBe("signed_declaration_key");
     expect(buildFormData(filled(), "pro-bono-uploads/abc.bin").signed_declaration_key)
       .toBe("pro-bono-uploads/abc.bin");
+  });
+});
+
+describe("required fields", () => {
+  it("reports every blank required field on an empty declaration", () => {
+    const missing = missingRequiredFields(EMPTY_DECLARATION);
+    expect(missing).toEqual(REQUIRED_FIELDS.map((f) => f.key));
+  });
+
+  it("reports none once they are answered", () => {
+    expect(missingRequiredFields(filled())).toEqual([]);
+  });
+
+  it("treats whitespace as unanswered", () => {
+    expect(missingRequiredFields(filled({ city: "   " }))).toEqual(["city"]);
+  });
+
+  it("leaves the form's own 'if any' fields optional", () => {
+    // employer/position say "if any" on the paper, and §5 says "if any" too — requiring them
+    // would be stricter than the instrument.
+    const missing = missingRequiredFields(
+      filled({ employer_name: "", position_in_employment: "", supporting_documents: [] }),
+    );
+    expect(missing).toEqual([]);
+  });
+
+  it("requires the §4 explanation, since it exists only to support §3", () => {
+    expect(missingRequiredFields(filled({ explanation_of_applicable_ground: "" })))
+      .toEqual(["explanation_of_applicable_ground"]);
   });
 });

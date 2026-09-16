@@ -33,6 +33,8 @@ import { downloadBlob } from "../Utils/downloadFile";
 import {
   buildFormData,
   hasClaimedGround,
+  missingRequiredFields,
+  REQUIRED_FIELDS,
   EMPTY_DECLARATION,
   type DeclarationDraft,
 } from "./declarationForm";
@@ -84,6 +86,8 @@ export default function CertificateScreeningPage() {
   const [declaration, setDeclaration] = useState<DeclarationDraft>(EMPTY_DECLARATION);
   /** The printed declaration, signed (and notarised where required), scanned back. */
   const [signedDeclaration, setSignedDeclaration] = useState<File | null>(null);
+  /** Populated on the first blocked submit — the form is not pre-reddened on open. */
+  const [missingFields, setMissingFields] = useState<(keyof DeclarationDraft | "grounds")[]>([]);
   const [uploading, setUploading] = useState<boolean>(false);
   const [loadingList, setLoadingList] = useState<boolean>(true);
   const [submissions, setSubmissions] = useState<ScreeningSubmission[]>([]);
@@ -233,17 +237,21 @@ export default function CertificateScreeningPage() {
       return;
     }
 
-    if (!declaration.full_name.trim()) {
-      showAlert("Please give your full name on the declaration.", "warning");
-      return;
-    }
     // §3 is the whole point of the instrument: it is the ground being applied for. A
     // declaration with every box unticked claims nothing, so it is rejected here rather than
     // reaching a reviewer who would have to decline it for the same reason.
-    if (!hasClaimedGround(declaration)) {
-      showAlert("Select at least one ground in section 3.", "warning");
+    const missing: (keyof DeclarationDraft | "grounds")[] = [...missingRequiredFields(declaration)];
+    if (!hasClaimedGround(declaration)) missing.push("grounds");
+    if (missing.length > 0) {
+      setMissingFields(missing);
+      // Named, not counted: "8 fields are required" makes the client hunt for them, and the
+      // form is long enough that the marked fields may be off screen.
+      const labels = REQUIRED_FIELDS.filter((f) => missing.includes(f.key)).map((f) => f.label);
+      if (missing.includes("grounds")) labels.push("at least one ground in section 3");
+      showAlert(`Your declaration still needs: ${labels.join(", ")}.`, "warning");
       return;
     }
+    setMissingFields([]);
 
     try {
       setUploading(true);
@@ -340,6 +348,7 @@ export default function CertificateScreeningPage() {
                 value={declaration}
                 onChange={setDeclaration}
                 disabled={uploading}
+                missing={missingFields as (keyof DeclarationDraft)[]}
               />
 
               <Divider sx={{ my: 3 }} />

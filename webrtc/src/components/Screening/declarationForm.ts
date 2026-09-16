@@ -88,6 +88,33 @@ export const GROUND_LABELS: { key: keyof DeclarationGrounds; en: string; tl: str
   },
 ];
 
+/**
+ * Fields the declaration cannot stand without, and why each one.
+ *
+ * Drawn from the instrument, not chosen for convenience. §1 instructs "put N/A if not
+ * applicable", so a blank there is an unanswered question rather than a negative answer — but
+ * two of its rows say "if any" on the paper (employer, position) and §5 says "if any" too, so
+ * those stay genuinely optional. §4 is required because it exists solely to support §3: a
+ * ground claimed with no explanation gives the reviewer nothing to assess.
+ */
+export const REQUIRED_FIELDS: { key: keyof DeclarationDraft; label: string }[] = [
+  { key: "city", label: "City" },
+  { key: "full_name", label: "Full name" },
+  { key: "residence", label: "Residence" },
+  { key: "contact_number", label: "Contact no." },
+  { key: "sources_of_income", label: "Source/s of income" },
+  { key: "combined_monthly_family_income", label: "Combined monthly family income" },
+  { key: "legal_aid_services_sought", label: "Legal aid sought" },
+  { key: "explanation_of_applicable_ground", label: "Explanation of the applicable ground" },
+];
+
+/** Keys of every required field left blank. Empty means the declaration is complete. */
+export function missingRequiredFields(draft: DeclarationDraft): (keyof DeclarationDraft)[] {
+  return REQUIRED_FIELDS
+    .filter(({ key }) => !String(draft[key] ?? "").trim())
+    .map(({ key }) => key);
+}
+
 /** True once at least one §3 ground is claimed — the declaration has no meaning without one. */
 export function hasClaimedGround(draft: DeclarationDraft): boolean {
   return Object.values(draft.grounds).some(Boolean);
