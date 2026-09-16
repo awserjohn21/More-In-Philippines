@@ -75,7 +75,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .map(|url| vec![(UncheckedUrl::from(url), Some(ImageDimensions::new(254, 254)))])
         .unwrap_or_default();
     let definition = EventBuilder::define_badge(
-        "verified-lawyer",
+        "certified-milawyer",
         Some(name.as_str()),
         Some(description.as_str()),
         Some(UncheckedUrl::from(image_url)),
@@ -85,7 +85,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     .to_event(&keys)?;
     client.send_event(definition.clone()).await?;
     let badge_coordinate =
-        Coordinate::new(Kind::BadgeDefinition, keys.public_key()).identifier("verified-lawyer").to_string();
+        Coordinate::new(Kind::BadgeDefinition, keys.public_key()).identifier("certified-milawyer").to_string();
     println!("Published Badge Definition: {badge_coordinate}");
 
     let mut succeeded = 0usize;

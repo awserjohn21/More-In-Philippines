@@ -161,7 +161,7 @@ Current event → NIP-58 equivalent:
 | Today (kind 30777) | Under NIP-58 |
 |---|---|
 | one addressable event per *(Host, lawyer)* | one 30009 definition per Host + one kind-8 award per lawyer |
-| `["d", <lawyer hex>]` — the per-lawyer slot | award has no `d`; the definition's `d` is a constant slug (`verified-lawyer`) |
+| `["d", <lawyer hex>]` — the per-lawyer slot | award has no `d`; the definition's `d` is a constant slug (`certified-milawyer`) |
 | `["p", <lawyer hex>]` | unchanged, carried on the kind-8 award |
 | `["attr","role","lawyer"]` | folded into the definition's identity / name |
 | `["status","active"\|"revoked"]` | **no equivalent — NIP-58 specifies no revocation** |
