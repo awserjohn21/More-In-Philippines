@@ -344,7 +344,18 @@ export default function SessionDocuments({
   const composingId = composing?.meta.id ?? null;
 
   const yArrayRef = useRef<Y.Array<SessionDocMeta> | null>(null);
-  const editorContainerRef = useRef<HTMLDivElement | null>(null);
+  /**
+   * The compose sheet's editor host, held as state rather than a ref.
+   *
+   * A ref cannot be a dependency, so the effect below guarded on `editorContainerRef.current`
+   * and bailed whenever it ran before the Dialog's portal had attached its children — and
+   * nothing in its dependency array changed afterwards, so it never retried and the document
+   * opened with a title field and no body. Whether that happened came down to whether the
+   * portal committed before effects, which is exactly the kind of thing that differs between
+   * a browser and a test environment. A callback ref re-renders when the node attaches, so
+   * the effect runs when there is genuinely somewhere to mount.
+   */
+  const [editorHost, setEditorHost] = useState<HTMLDivElement | null>(null);
 
   // Room-level metadata array (stores SessionDocMeta items only)
   useEffect(() => {
@@ -382,7 +393,7 @@ export default function SessionDocuments({
 
   // Per-document Yjs connection (opened when composing)
   useEffect(() => {
-    if (!room || composing === null || !editorContainerRef.current) return;
+    if (!room || composing === null || !editorHost) return;
 
     const ydoc = new Y.Doc();
     const provider = createAuthedProvider(bodyDocName(room, sessionEpoch, composing.meta), ydoc);
@@ -390,9 +401,9 @@ export default function SessionDocuments({
     const ytext = ydoc.getText("body");
 
     // Clear container and create editor
-    editorContainerRef.current.innerHTML = "";
+    editorHost.innerHTML = "";
     const editorElement = document.createElement("div");
-    editorContainerRef.current.appendChild(editorElement);
+    editorHost.appendChild(editorElement);
 
     const quill = new Quill(editorElement, {
       theme: "snow",
@@ -417,7 +428,7 @@ export default function SessionDocuments({
     editorElement.style.color = PARCHMENT_INK;
     editorElement.style.fontFamily = '"Cormorant Garamond", serif';
     editorElement.style.fontSize = "1.05rem";
-    const toolbar = editorContainerRef.current.querySelector(".ql-toolbar");
+    const toolbar = editorHost.querySelector(".ql-toolbar");
     if (toolbar) {
       (toolbar as HTMLElement).style.backgroundColor = alpha(PARCHMENT, 0.9);
       (toolbar as HTMLElement).style.borderColor = alpha(PARCHMENT_INK, 0.2);
@@ -439,7 +450,7 @@ export default function SessionDocuments({
     // `composing.meta` is read for the doc name; `composingId` is the identity that
     // decides whether to rebuild, so the deps stay on the id.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [room, sessionEpoch, composingId, canAuthor]);
+  }, [room, sessionEpoch, composingId, canAuthor, editorHost]);
 
   const openCompose = (doc: SessionDocMeta | "new") => {
     if (doc === "new") {
@@ -868,7 +879,7 @@ export default function SessionDocuments({
               slotProps={{ htmlInput: { style: { fontFamily: '"Cormorant Garamond", serif', fontSize: "1.6rem" } } }}
               sx={{ mb: 2, ...parchmentFieldSx }}
             />
-            <Box ref={editorContainerRef} sx={{ minHeight: "400px" }} />
+            <Box ref={setEditorHost} sx={{ minHeight: "400px" }} />
           </DialogContent>
           <DialogActions sx={{ px: 3, pb: 2 }}>
             <Button onClick={() => setComposing(null)} sx={{ color: PARCHMENT_INK, textTransform: "none" }}>

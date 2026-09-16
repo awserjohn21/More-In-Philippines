@@ -18,7 +18,19 @@ export interface MockProvider {
   off: (event: string, handler: SyncHandler) => void;
   destroy: () => void;
   disconnect: () => void;
-  awareness: Record<string, unknown>;
+  /**
+   * Enough of a y-protocols Awareness for `QuillBinding` to attach and, crucially, detach.
+   * `{}` was enough to construct the binding and threw `awareness.off is not a function` on
+   * destroy — which surfaces at unmount, so a test could pass its assertions and still fail.
+   */
+  awareness: {
+    on: (event: string, handler: (...args: unknown[]) => void) => void;
+    off: (event: string, handler: (...args: unknown[]) => void) => void;
+    getStates: () => Map<number, unknown>;
+    getLocalState: () => Record<string, unknown> | null;
+    setLocalStateField: (field: string, value: unknown) => void;
+    clientID: number;
+  };
   url: string;
 }
 
@@ -97,7 +109,14 @@ export function createAuthedProvider(room: string, doc: Y.Doc): MockProvider {
     },
     destroy: () => {},
     disconnect: () => {},
-    awareness: {},
+    awareness: {
+      on: () => {},
+      off: () => {},
+      getStates: () => new Map(),
+      getLocalState: () => null,
+      setLocalStateField: () => {},
+      clientID: 1,
+    },
     url: `ws://mock/${room}`,
   };
 }
