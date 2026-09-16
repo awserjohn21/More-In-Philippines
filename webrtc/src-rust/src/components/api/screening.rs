@@ -89,11 +89,20 @@ pub async fn check_pro_bono_availability(
     })))
 }
 
-/// Column list shared by every endpoint that hydrates a full [`ScreeningSubmission`].
-/// `pub(crate)` because `api::superadmin_screening::get_screening` deserializes into the
-/// same struct — a SELECT there that omits `pro_bono_code`/`client_npub` fails at runtime
-/// with a `FromRow` ColumnNotFound, so the two must never drift apart.
-pub(crate) const SUBMISSION_COLUMNS: &str = "
+/// Every column the queries below return, aliased `s` for the submission.
+///
+/// One constant rather than an inline list per query: they had already drifted apart once, and
+/// a column added to the INSERT's RETURNING but not to the list query is the kind of gap that
+/// only shows up as a missing field in the UI. The failure mode is worse than cosmetic — every
+/// query decoding into [`ScreeningSubmission`] must return each field by name, or `try_get`
+/// fails at *runtime* with a `FromRow` ColumnNotFound. `superadmin_screening::get_screening`
+/// 500'd on exactly that before it was deleted.
+///
+/// `cu.npub` is an inner join, so it can never actually be NULL — the struct field stays
+/// `Option` anyway because that costs nothing and keeps the type stable if the join is ever
+/// relaxed to a LEFT JOIN for deleted accounts. `pbc.code` genuinely can be NULL: the join is
+/// LEFT because a submission has no reserved code until it is approved.
+const SUBMISSION_COLUMNS: &str = "
     s.id,
     s.client_id,
     s.lawyer_id,
@@ -105,6 +114,7 @@ pub(crate) const SUBMISSION_COLUMNS: &str = "
     s.classification_label,
     s.classification_confidence,
     s.processing_state,
+    s.form_data,
     pbc.code AS pro_bono_code,
     cu.npub AS client_npub
     ";
@@ -145,6 +155,10 @@ pub async fn create_screening_submission(
     // Client note is accepted for API compatibility but not persisted in this phase.
     let _client_note = payload.note.as_deref();
 
+    // Insert, then re-select through the joins. RETURNING only sees the inserted table's own
+    // columns, so it cannot produce `cu.npub` or `pbc.code` — and every query decoding into
+    // `ScreeningSubmission` must return each of its fields by name or `try_get` fails at
+    // runtime with ColumnNotFound.
     let query = format!(
         "WITH inserted AS (
             INSERT INTO screening_submissions (
@@ -367,7 +381,16 @@ pub async fn update_screening_decision(
     // query needed since they're the caller (non-lawyers are rejected at the top).
     if status == "approved" {
         let code = submission.pro_bono_code.as_deref().unwrap_or("");
-        let body = serde_json::json!({ "code": code, "lawyer_npub": claims.sub }).to_string();
+        // `lawyer_id` rides along purely so the client's tap can open /book/{id} for this
+        // lawyer -- that route keys off the numeric id, and resolving one from the npub
+        // client-side would mean an extra lookup on every tap. The npub stays for the
+        // display-name fetch above.
+        let body = serde_json::json!({
+            "code": code,
+            "lawyer_npub": claims.sub,
+            "lawyer_id": lawyer_id,
+        })
+        .to_string();
         create_notification(
             &mut *tx,
             CreateNotificationParams {

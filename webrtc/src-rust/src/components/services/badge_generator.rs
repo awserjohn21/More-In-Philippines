@@ -1,19 +1,63 @@
 use chrono::{DateTime, Utc};
 use image::{ImageBuffer, Rgb, RgbImage};
-use imageproc::drawing::{draw_filled_rect_mut, draw_hollow_rect_mut, draw_text_mut};
+use imageproc::drawing::{draw_filled_rect_mut, draw_hollow_rect_mut, draw_text_mut, text_size};
 use imageproc::rect::Rect;
 use rusttype::{Font, Scale};
 
 const FONT_REGULAR: &[u8] = include_bytes!("../../../assets/fonts/LiberationSans-Regular.ttf");
 const FONT_BOLD: &[u8] = include_bytes!("../../../assets/fonts/LiberationSans-Bold.ttf");
 
-const NAVY: Rgb<u8> = Rgb([26, 35, 126]);
-const WHITE: Rgb<u8> = Rgb([255, 255, 255]);
-const GOLD: Rgb<u8> = Rgb([255, 215, 0]);
-const LIGHT: Rgb<u8> = Rgb([176, 190, 197]);
+// The badge is generated server-side, where the MUI theme does not reach, so these mirror
+// its tokens by hand. Keep them in step with `src/theme.ts` if that palette moves.
+//
+// Was Material indigo on pure white with `#FFD700` gold — a palette from nowhere in this
+// product, which made the badge the one artifact that did not look like MIL - Online.
+
+/// Badge ground — the Host Dashboard brief's `--badge-bg`, a deeper teal than the app's ink.
+const GROUND: Rgb<u8> = Rgb([23, 65, 79]); // #17414F
+/// Primary text: theme `brand.onDark`, the ivory used on every dark surface in the app.
+const INK: Rgb<u8> = Rgb([247, 237, 228]); // #F7EDE4
+/// Borders and rules: theme `brand.goldBright`, documented as gold ON dark surfaces.
+const GOLD: Rgb<u8> = Rgb([231, 184, 79]); // #E7B84F
+/// Secondary text: the brief's dark-mode `--text-secondary`.
+const MUTED: Rgb<u8> = Rgb([157, 178, 184]); // #9DB2B8
 
 const W: u32 = 800;
 const H: u32 = 500;
+
+/// Left inset for every drawn string, and the width they must fit inside. 800 - 50 - 700
+/// leaves the same 50px on the right, so the gold border keeps a margin on both sides.
+const TEXT_X: i32 = 50;
+const TEXT_MAX_W: i32 = 700;
+
+/// Longest prefix of `text` that fits `max_width`, with an ellipsis when it had to be cut.
+///
+/// `draw_text_mut` takes no width and does not wrap: it draws from `x` until the string
+/// ends and is then silently clipped by the image edge. A long name therefore ran straight
+/// through the gold border and off the card, which read as the badge having no right margin.
+///
+/// Steps by CHARACTER, never byte offset — names carry multi-byte characters and slicing
+/// `&str` by byte would panic on one.
+fn fit_text(text: &str, font: &Font, scale: Scale, max_width: i32) -> String {
+    if text_size(scale, font, text).0 <= max_width {
+        return text.to_string();
+    }
+    // Three dots rather than U+2026: the bundled font is guaranteed to have them, and a
+    // missing glyph would render as a silent gap.
+    const ELLIPSIS: &str = "...";
+    let chars: Vec<char> = text.chars().collect();
+    for take in (0..chars.len()).rev() {
+        let candidate = format!(
+            "{}{ELLIPSIS}",
+            chars[..take].iter().collect::<String>().trim_end()
+        );
+        if text_size(scale, font, &candidate).0 <= max_width {
+            return candidate;
+        }
+    }
+    // Not even the ellipsis fits; there is nothing sensible to draw.
+    String::new()
+}
 
 fn abbrev_npub(npub: &str) -> String {
     if npub.len() <= 20 {
@@ -31,8 +75,10 @@ fn abbrev_npub(npub: &str) -> String {
 fn label_and_accent(badge_type: &str) -> (String, Rgb<u8>) {
     match badge_type {
         "lawyer" => ("VERIFIED LAWYER".to_string(), GOLD),
-        "paralegal" => ("PARALEGAL".to_string(), Rgb([176, 190, 197])), // steel
-        "super_admin" => ("SUPER ADMIN".to_string(), Rgb([255, 179, 0])), // amber
+        // Sage and clay, matching the roles' colours in the dashboard's own permission
+        // cards — but the dark-mode variants, since this sits on a dark ground.
+        "paralegal" => ("PARALEGAL".to_string(), Rgb([95, 160, 133])), // #5FA085 sage
+        "super_admin" => ("SUPER ADMIN".to_string(), Rgb([206, 129, 99])), // #CE8163 clay
         other => (other.to_uppercase().replace('_', " "), GOLD),
     }
 }
@@ -59,8 +105,8 @@ fn label_and_accent(badge_type: &str) -> (String, Rgb<u8>) {
 // │  Auto Drafter                                    white regular 18 pt     │
 // └──────────────────────────────────────────────────────────────────────────┘
 //
-//  Background: navy #1A237E  │  Text: white #FFFFFF  │  Accents: gold #FFD700
-//  Secondary text: light grey #B0BEC5  │  Font: Liberation Sans (bundled)
+//  Ground: deep teal #17414F  │  Text: ivory #F7EDE4  │  Accents: gold #E7B84F
+//  Secondary text: #9DB2B8  │  Font: Liberation Sans (bundled)
 pub fn generate_badge_image(
     full_name: &str,
     npub: &str,
@@ -72,7 +118,7 @@ pub fn generate_badge_image(
 
     let (header, accent) = label_and_accent(badge_type);
 
-    let mut img: RgbImage = ImageBuffer::from_pixel(W, H, NAVY);
+    let mut img: RgbImage = ImageBuffer::from_pixel(W, H, GROUND);
 
     // Double gold border
     draw_hollow_rect_mut(&mut img, Rect::at(8, 8).of_size(W - 16, H - 16), GOLD);
@@ -81,12 +127,12 @@ pub fn generate_badge_image(
     // Per-role header (e.g. "VERIFIED LAWYER", "TECH ADMIN")
     draw_text_mut(
         &mut img,
-        WHITE,
-        50,
+        INK,
+        TEXT_X,
         60,
         Scale::uniform(52.0),
         &bold,
-        &header,
+        &fit_text(&header, &bold, Scale::uniform(52.0), TEXT_MAX_W),
     );
 
     // Per-role accent line under title
@@ -95,35 +141,40 @@ pub fn generate_badge_image(
     // Lawyer name
     draw_text_mut(
         &mut img,
-        WHITE,
-        50,
+        INK,
+        TEXT_X,
         160,
         Scale::uniform(38.0),
         &bold,
-        full_name,
+        &fit_text(full_name, &bold, Scale::uniform(38.0), TEXT_MAX_W),
     );
 
     // Abbreviated NPub
     draw_text_mut(
         &mut img,
-        LIGHT,
-        50,
+        MUTED,
+        TEXT_X,
         230,
         Scale::uniform(20.0),
         &regular,
-        &abbrev_npub(npub),
+        &fit_text(
+            &abbrev_npub(npub),
+            &regular,
+            Scale::uniform(20.0),
+            TEXT_MAX_W,
+        ),
     );
 
     // Issued date
     let issued_str = format!("Issued: {}", issued_at.format("%Y-%m-%d"));
     draw_text_mut(
         &mut img,
-        LIGHT,
-        50,
+        MUTED,
+        TEXT_X,
         270,
         Scale::uniform(20.0),
         &regular,
-        &issued_str,
+        &fit_text(&issued_str, &regular, Scale::uniform(20.0), TEXT_MAX_W),
     );
 
     // Footer separator
@@ -132,7 +183,7 @@ pub fn generate_badge_image(
     // Footer
     draw_text_mut(
         &mut img,
-        WHITE,
+        INK,
         50,
         420,
         Scale::uniform(18.0),
@@ -168,5 +219,57 @@ mod tests {
                 "bad JPEG header for {badge_type}"
             );
         }
+    }
+
+    #[test]
+    fn fit_text_leaves_a_string_that_already_fits_alone() {
+        let bold = Font::try_from_bytes(FONT_BOLD).unwrap();
+        let scale = Scale::uniform(38.0);
+        assert_eq!(
+            fit_text("Juan dela Cruz", &bold, scale, TEXT_MAX_W),
+            "Juan dela Cruz"
+        );
+    }
+
+    #[test]
+    fn fit_text_truncates_an_overlong_name_to_within_the_margin() {
+        let bold = Font::try_from_bytes(FONT_BOLD).unwrap();
+        let scale = Scale::uniform(38.0);
+        let long = "Bartholomew Featherstonehaugh-Villanueva de los Santos y Montenegro III";
+
+        // Guard the premise: this must genuinely overflow, or the test proves nothing.
+        assert!(text_size(scale, &bold, long).0 > TEXT_MAX_W);
+
+        let fitted = fit_text(long, &bold, scale, TEXT_MAX_W);
+        assert!(
+            fitted.ends_with("..."),
+            "expected an ellipsis, got {fitted:?}"
+        );
+        assert!(
+            text_size(scale, &bold, &fitted).0 <= TEXT_MAX_W,
+            "still overflows the card at {}px",
+            text_size(scale, &bold, &fitted).0
+        );
+    }
+
+    #[test]
+    fn fit_text_steps_by_character_not_byte() {
+        let bold = Font::try_from_bytes(FONT_BOLD).unwrap();
+        let scale = Scale::uniform(38.0);
+        // Slicing this by byte offset would panic mid-character.
+        let name = "Ñoño Güéçvárez-Ångström ".repeat(6);
+        let fitted = fit_text(&name, &bold, scale, TEXT_MAX_W);
+        assert!(text_size(scale, &bold, &fitted).0 <= TEXT_MAX_W);
+    }
+
+    #[test]
+    fn badge_with_an_overlong_name_still_encodes() {
+        let bytes = generate_badge_image(
+            &"Extremely Long Attorney Name ".repeat(8),
+            "npub1qexampleexampleexampleexampleexampleexample",
+            Utc::now(),
+            "lawyer",
+        );
+        assert_eq!(&bytes[..3], &[0xFF, 0xD8, 0xFF]);
     }
 }

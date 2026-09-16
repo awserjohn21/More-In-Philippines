@@ -1,0 +1,122 @@
+import { ScreeningStatus, ScreeningSubmission } from "./types";
+
+/**
+ * Normalises the two eligibility tables into one queue row.
+ *
+ * `screening_submissions` = certificate of indigency, AI-screened, has a client_id.
+ * `approval` = legacy pro bono, two documents, no AI, no applicant column.
+ * Both ask the lawyer the same approve/reject question, so they share one inbox.
+ */
+
+export type QueueRowSource = "submission" | "legacy_approval";
+
+export interface QueueRow {
+  /**
+   * The DataGrid's row id. Must be source-prefixed: the two tables have independent id
+   * sequences, so a bare id would collapse `approval` 7 and `screening_submissions` 7 into one row.
+   */
+  key: string;
+  source: QueueRowSource;
+  /** Id within this row's own table — what the decision endpoints take. */
+  id: number;
+  status: ScreeningStatus;
+  createdAt: string | null;
+  /** Always null for legacy rows: `approval` has no client column. */
+  clientId: number | null;
+  /** Joined from `users`. Null for legacy rows, and for a backend predating the join. */
+  clientNpub: string | null;
+  /**
+   * The submission carries a filled-in pro-bono form (`form_data IS NOT NULL`) rather than
+   * being a bare certificate upload. Derived from presence alone — there is deliberately no
+   * `kind` column that could disagree with the data it describes.
+   */
+  hasForm: boolean;
+  /**
+   * The form's contents, carried through unread. A reviewer cannot verify an application they
+   * cannot see, so the row keeps the whole blob rather than just the `hasForm` flag derived
+   * from it; `unknown` because the shape is the submission flow's to define and change.
+   */
+  formData: unknown;
+  /** One key for a submission, up to two for a legacy approval. */
+  documentKeys: string[];
+  aiLabel: string | null;
+  aiConfidence: number | null;
+  processingState: string | null;
+  reviewerNotes: string | null;
+}
+
+/** A legacy `approval` row as `GET /db_api/approvals` returns it. */
+export interface LegacyApproval {
+  id: number;
+  lawyer_id: number;
+  document1?: string | null;
+  document2?: string | null;
+  status: string;
+  created_at: string | null;
+  updated_at: string | null;
+}
+
+/**
+ * `approval.status` is an unconstrained varchar(255), so anything unrecognised falls back to
+ * pending — an undecided row must stay visible rather than be filtered out of the queue.
+ */
+export function normaliseStatus(status: string | null | undefined): ScreeningStatus {
+  const value = (status ?? "").trim().toLowerCase();
+  if (value === "approved") return "approved";
+  if (value === "rejected") return "rejected";
+  return "pending";
+}
+
+export function submissionRow(item: ScreeningSubmission): QueueRow {
+  return {
+    key: `sub-${item.id}`,
+    source: "submission",
+    id: item.id,
+    status: normaliseStatus(item.status),
+    createdAt: item.created_at ?? null,
+    clientId: item.client_id ?? null,
+    clientNpub: item.client_npub ?? null,
+    // Presence, not truthiness: `{}` is a form the client submitted, `null`/absent is not.
+    hasForm: item.form_data !== null && item.form_data !== undefined,
+    formData: item.form_data ?? null,
+    documentKeys: item.certificate_key ? [item.certificate_key] : [],
+    aiLabel: item.classification_label ?? null,
+    aiConfidence: item.classification_confidence ?? null,
+    processingState: item.processing_state ?? null,
+    reviewerNotes: item.reviewer_notes ?? null,
+  };
+}
+
+export function legacyRow(item: LegacyApproval): QueueRow {
+  return {
+    key: `appr-${item.id}`,
+    source: "legacy_approval",
+    id: item.id,
+    status: normaliseStatus(item.status),
+    createdAt: item.created_at ?? null,
+    // No client_id exists on `approval`, so the applicant genuinely cannot be named here.
+    clientId: null,
+    clientNpub: null,
+    hasForm: false,
+    // `approval` predates the form entirely — it holds two loose documents and nothing else.
+    formData: null,
+    documentKeys: [item.document1, item.document2].filter(
+      (key): key is string => typeof key === "string" && key.length > 0,
+    ),
+    // Never AI-screened. Null lets the UI say "not screened" rather than "no result".
+    aiLabel: null,
+    aiConfidence: null,
+    processingState: null,
+    reviewerNotes: null,
+  };
+}
+
+/** Newest first. Undated rows sort last rather than to the top, matching the notification bell. */
+export function buildQueue(submissions: ScreeningSubmission[], approvals: LegacyApproval[]): QueueRow[] {
+  const rows = [...submissions.map(submissionRow), ...approvals.map(legacyRow)];
+  return rows.sort((a, b) => {
+    const at = a.createdAt ? new Date(a.createdAt).getTime() : 0;
+    const bt = b.createdAt ? new Date(b.createdAt).getTime() : 0;
+    return bt - at;
+  });
+}

@@ -238,8 +238,16 @@ export default function RoomPanel({
         </Box>
       )}
 
-      {activeTab === "docs" && (
-        <Box sx={{ flex: 1, minHeight: 0, overflowY: "auto", p: 1.5, display: "flex", flexDirection: "column", gap: 2 }}>
+      {/* Docs stays mounted for the same reason as chat, and one more: its Yjs connection to
+          the room's document list is what keeps that list alive server-side. Unmounting on a
+          tab switch dropped the last connection, and the document server holds documents in
+          memory only — so switching to Chat and back could return an empty list. */}
+      <Box
+        sx={{
+          flex: 1, minHeight: 0, overflowY: "auto", p: 1.5, gap: 2,
+          display: activeTab === "docs" ? "flex" : "none", flexDirection: "column",
+        }}
+      >
           {docsContent}
           <Box sx={{ borderTop: docsContent ? "1px solid" : "none", borderColor: "divider", pt: docsContent ? 2 : 0 }}>
             <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 600, textTransform: "uppercase", letterSpacing: 0.5, display: "block", mb: 1 }}>
@@ -247,8 +255,7 @@ export default function RoomPanel({
             </Typography>
             {sessionDocs}
           </Box>
-        </Box>
-      )}
+      </Box>
     </Box>
     </>
   );

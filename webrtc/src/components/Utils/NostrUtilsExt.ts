@@ -230,6 +230,9 @@ export const uploadBlossomExt = async (file: File) => {
     showAlert("nos2x extension (NIP-07) not detected.", "warning");
     return;
   }
+  // Held in a local: `window.nostr` is a mutable global, so the guard above stops narrowing
+  // it the moment an await intervenes, and every use below is after one.
+  const signer = window.nostr;
 
   if (!file) {
     showAlert("Please select a file first.", "warning");
@@ -244,10 +247,10 @@ export const uploadBlossomExt = async (file: File) => {
     const shaHex = sha256Hex(fileBytes);
 
     // Get Nostr pubkey via NIP-07
-    const pubkey = await window.nostr.getPublicKey();
+    const pubkey = await signer.getPublicKey();
 
     const authHeader = await buildBlossomAuth("upload", shaHex, blossomUrl, pubkey, (draft) =>
-      window.nostr.signEvent(draft),
+      signer.signEvent(draft),
     );
 
     // Upload to Blossom endpoint

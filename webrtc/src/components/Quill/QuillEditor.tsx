@@ -3,19 +3,30 @@ import { useMediaQuery, useTheme } from "@mui/material";
 import Quill from "quill";
 import { QuillBinding } from "y-quill";
 import * as Y from "yjs";
-import { WebsocketProvider } from "y-websocket";
+import { createAuthedProvider } from "../Utils/yjsProvider";
 import { useParams } from "react-router-dom";
 import { useQuillState } from "../States/QuillStates";
 import { htmlToDelta } from "../Utils/QuilltoDelta"
-import { WS_URL_YJS } from "../../config/api";
 import { generateWord } from "quill-to-word";
 
 
 import "quill/dist/quill.snow.css"; // Import Quill styles
 import { registerClearYjsContent } from "../Utils/RoomUtils";
 
+interface QuillEditorProps {
+  /** Scopes the shared document to one session. Without it every consultation in this
+   *  room would reuse one Yjs doc, so the previous client's draft would still be on
+   *  screen for the next one. */
+  sessionEpoch: number;
+  /** Fill the parent instead of claiming a fixed slice of the viewport. The room's body
+   *  band is already `100vh` minus the 52px header and 82px control bar, so a `75vh`
+   *  editor plus its toolbar and status line overflowed it and put a scrollbar on the
+   *  band. Callers outside the room keep the viewport-relative sizing. */
+  fillHeight?: boolean;
+}
+
 /** Collaborative Quill editor bound to Yjs over WebSocket; supports selected doc delta and Word export. */
-const QuillEditor: React.FC = () => {
+const QuillEditor: React.FC<QuillEditorProps> = ({ sessionEpoch, fillHeight = false }) => {
   const { room } = useParams(); // Get session key from URL
   const editorContainerRef = useRef<HTMLDivElement | null>(null);
   const quillInstance = useRef<Quill | null>(null);
@@ -38,10 +49,14 @@ const QuillEditor: React.FC = () => {
   /** Creates Yjs doc, WebSocket provider, Quill instance, QuillBinding; registers clearYjsContent; cleanup on unmount. */
   useEffect(() => {
     if (!editorContainerRef.current || quillInstance.current) return;
+    // Was `room || "default"`. The document server only accepts numeric room names now, so
+    // that fallback would 403 on every reconnect instead of failing visibly — and it masked
+    // the real precondition, which is that this component only makes sense inside a room.
+    if (!room) return;
 
     // Create a Yjs document
     const ydoc = new Y.Doc();
-    const provider = new WebsocketProvider(`${WS_URL_YJS}`, room || "default", ydoc);
+    const provider = createAuthedProvider(`${room}-${sessionEpoch}`, ydoc);
     const ytext = ydoc.getText("quill");
     ytextRef.current = ytext;
 
@@ -87,7 +102,7 @@ const QuillEditor: React.FC = () => {
       ydoc.destroy();
       quillInstance.current = null;
     };
-  }, [room]);
+  }, [room, sessionEpoch]);
 
   /** When selectedQuill changes, applies its HTML-as-delta to Yjs text. */
   useEffect(() => {
@@ -149,7 +164,13 @@ const QuillEditor: React.FC = () => {
   }
 
   return (
-    <div style={{ width: "100%" }}>
+    <div
+      style={
+        fillHeight
+          ? { width: "100%", height: "100%", display: "flex", flexDirection: "column", minHeight: 0 }
+          : { width: "100%" }
+      }
+    >
       {syncStatus === "disconnected" && (
         <div
           style={{
@@ -172,7 +193,11 @@ const QuillEditor: React.FC = () => {
 
       <div
         ref={editorContainerRef}
-        style={{ height: isStackedLayout ? "50vh" : "75vh", width: "100%" }}
+        style={
+          fillHeight
+            ? { flex: 1, minHeight: 0, width: "100%", display: "flex", flexDirection: "column" }
+            : { height: isStackedLayout ? "50vh" : "75vh", width: "100%" }
+        }
       />
     </div>
   );

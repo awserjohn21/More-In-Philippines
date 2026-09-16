@@ -9,6 +9,7 @@ import axios from "axios";
 import api from "../../Utils/apiClient";
 import styles from "./Calendar.module.css";
 import type { UnavailableSlotsWithNpub, UnavailableSlot } from "./NostrCalendar";
+import type { LawyerBookingSlot } from "./PaymentReturnView";
 import { fetchLawyerNostrCalendarEvents } from "./NostrCalendar";
 import PaymentModal from "./PaymentModal";
 import { readPendingPayment, clearPendingPayment, isPendingPaymentStale, isLightningResumable, type PendingPayment } from "./pendingPayment";
@@ -145,7 +146,7 @@ export default function Calendar() {
   // -- data state
   const [unavailableSlots, setUnavailableSlots] = useState<UnavailableSlot[]>([]);
   const [lawyerNpub, setLawyerNpub] = useState<string | null>(null);
-  const [myBookings, setMyBookings] = useState<any[]>([]);
+  const [myBookings, setMyBookings] = useState<LawyerBookingSlot[]>([]);
   const { holidays, onVisibleRangeChange } = useHolidays(detectUserCountry() ?? "PH");
 
   // -- loading / error
@@ -215,12 +216,12 @@ export default function Calendar() {
     setBookingsNeedsLogin(false);
 
     try {
-      const response = await api.get(`/db_api/get_my_bookings/${lawyerId}`);
+      const response = await api.get<LawyerBookingSlot[]>(`/db_api/get_my_bookings/${lawyerId}`);
       const data = response.data;
 
-      const upcoming = (data || []).filter((b: any) => new Date(b.start_time) >= new Date());
+      const upcoming = (data || []).filter((b) => new Date(b.start_time) >= new Date());
       upcoming.sort(
-        (a: any, b: any) =>
+        (a, b) =>
           new Date(a.start_time).getTime() - new Date(b.start_time).getTime()
       );
 

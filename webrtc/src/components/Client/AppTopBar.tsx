@@ -169,9 +169,21 @@ export default function AppTopBar({ activeTab }: { activeTab: ClientTab }) {
     }
     switch (n.notif_type) {
       case 'probono_approved': {
-        // Copying on a tap anywhere on the row (rather than a small nested button) is what
-        // makes this usable on mobile — a precise tap on a tiny icon is unreliable there.
-        const code = parseNotificationBody(n.body)?.code ?? n.body;
+        const payload = parseNotificationBody(n.body);
+        const code = payload?.code ?? n.body;
+        // The tap takes the client to booking with the code already applied, so the only
+        // thing left to do is pick a time — BookingPage reads `proBonoCode` off
+        // location.state and redeems it on Continue, skipping the payment step and the
+        // code input entirely.
+        if (code && payload?.lawyer_id) {
+          setNotifAnchor(null);
+          navigate(`/book/${payload.lawyer_id}`, { state: { proBonoCode: code } });
+          break;
+        }
+        // No lawyer to route to (a body from before `lawyer_id` was included, or an
+        // unparseable one), so fall back to handing over the code itself. Copying on a tap
+        // anywhere on the row rather than a small nested button is what makes that usable
+        // on mobile — a precise tap on a tiny icon is unreliable there.
         if (code) {
           const ok = await copyTextToClipboard(code);
           setCopiedNotificationId(n.id);
@@ -232,7 +244,7 @@ export default function AppTopBar({ activeTab }: { activeTab: ClientTab }) {
     <>
       <AppBar
         position="sticky"
-        sx={{ bgcolor: '#102D37', color: '#F7EDE4', height: 74, justifyContent: 'center', zIndex: (t) => t.zIndex.drawer + 1 }}
+        sx={{ bgcolor: 'brand.sidebar', color: 'brand.onDark', height: 74, justifyContent: 'center', zIndex: (t) => t.zIndex.drawer + 1 }}
       >
         <Toolbar sx={{ height: 74, minHeight: '74px !important', gap: 1.5 }}>
           <BalanceIcon sx={{ fontSize: 22, flexShrink: 0 }} />
@@ -289,7 +301,7 @@ export default function AppTopBar({ activeTab }: { activeTab: ClientTab }) {
                       whiteSpace: 'nowrap',
                       color: isActive ? 'text.primary' : 'rgba(247,237,228,0.72)',
                       bgcolor: 'transparent',
-                      '&:hover': { color: '#F7EDE4', bgcolor: isActive ? 'transparent' : 'rgba(255,255,255,0.06)' },
+                      '&:hover': { color: 'brand.onDark', bgcolor: isActive ? 'transparent' : 'rgba(255,255,255,0.06)' },
                     }}
                   >
                     {tab === 'messages' && unreadMessages > 0 ? (
@@ -306,7 +318,7 @@ export default function AppTopBar({ activeTab }: { activeTab: ClientTab }) {
           {isMobile && <Box sx={{ flex: 1 }} />}
 
           {isMobile && (
-            <IconButton sx={{ color: '#F7EDE4' }} onClick={() => setDrawerOpen(true)}>
+            <IconButton sx={{ color: 'brand.onDark' }} onClick={() => setDrawerOpen(true)}>
               <MenuIcon />
             </IconButton>
           )}
@@ -324,7 +336,7 @@ export default function AppTopBar({ activeTab }: { activeTab: ClientTab }) {
           {!isMobile && (
             <Button
               onClick={(e) => setAvatarAnchor(e.currentTarget)}
-              sx={{ ml: 1, textTransform: 'none', color: '#F7EDE4' }}
+              sx={{ ml: 1, textTransform: 'none', color: 'brand.onDark' }}
               startIcon={
                 <Avatar
                   data-testid="user-avatar"

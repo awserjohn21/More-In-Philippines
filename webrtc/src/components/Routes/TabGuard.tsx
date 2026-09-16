@@ -18,6 +18,12 @@ interface TabGuardProps {
  * logged in but lack a grant" — folding the two into one component with one remedy is exactly
  * how a denied tab used to read as a forced logout.
  *
+ * CURRENTLY UNUSED, deliberately kept. Its two consumers were `/superadmin/screenings/:id`
+ * (gone with the certifications tab) and `/superadmin/lawyers/:npub` (now rendered through
+ * `SuperAdminMain`, which makes the same check inline). Every `/superadmin/*` route goes
+ * through the shell today, so nothing is left outside it to guard — but the moment one is
+ * added back, this is the tested piece that gates it.
+ *
  * Nest INSIDE `ProtectedRoute`, never outside: `ProtectedRoute` renders `null` until auth
  * (including its silent re-auth path) has resolved, so this component can't mount, fetch, or
  * decide before a valid bearer token exists — eliminating the loading race for free.

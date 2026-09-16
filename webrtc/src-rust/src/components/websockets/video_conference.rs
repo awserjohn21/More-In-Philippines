@@ -11,6 +11,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tracing::{error, info, warn};
 
+use crate::components::authentication::global_auth::decode_access_token;
+use crate::components::authentication::room_auth::{account_is_active, record_admission};
 use crate::components::errors::ApiError;
 
 // Top-level imports and actor declarations stay the same
@@ -30,17 +32,37 @@ pub struct RoomParticipant {
 ///
 /// It maintains a map of peer IDs to their message recipients and tracks
 /// which peers are in which rooms to facilitate WebRTC signaling.
+/// A peer waiting in the lobby for the host to admit or deny them.
+///
+/// Was a bare `(Recipient, String, String)` tuple; promoted to a struct when `user_id`
+/// joined it, because the admit path needs a durable identity to write a `room_admissions`
+/// row against and a four-field tuple of two same-typed strings is a bug waiting to happen.
+struct PendingPeer {
+    addr: Recipient<WebRTCMessage>,
+    display_name: String,
+    room_id: String,
+    /// Authenticated account behind this peer, from the socket's access token. Unlike the
+    /// peer id (ephemeral, client-supplied) this survives a reconnect, so an admission
+    /// recorded against it still applies when the client comes back.
+    user_id: i32,
+}
+
 pub struct WebSocketManager {
     /// Active WebSocket sessions mapped by peer ID.
     sessions: Arc<Mutex<HashMap<String, Recipient<WebRTCMessage>>>>,
     /// Room memberships mapped by room ID, keyed by peer ID.
     rooms: Arc<Mutex<HashMap<String, HashMap<String, RoomParticipant>>>>,
-    /// Peers waiting in the lobby: peerId → (addr, displayName, room_id).
-    pending: Arc<Mutex<HashMap<String, (Recipient<WebRTCMessage>, String, String)>>>,
+    /// Peers waiting in the lobby, keyed by peer id.
+    pending: Arc<Mutex<HashMap<String, PendingPeer>>>,
     /// Host (admin/lawyer) peer ID per room. Used to detect host absence and authorize end-session.
     host_peers: Arc<Mutex<HashMap<String, String>>>,
     /// Active screen shares per room: room_id → raw screen-share-start JSON. Cleared on stop.
     screen_shares: Arc<Mutex<HashMap<String, String>>>,
+    /// Rooms with a recording in progress: room_id → (recorder peer id, raw start JSON).
+    /// Retained so a late joiner is told they are being recorded, and keyed by peer so a
+    /// recorder who drops without sending `recording-stop` does not leave a phantom
+    /// indicator on everyone else's screen.
+    recordings: Arc<Mutex<HashMap<String, (String, String)>>>,
     /// When the host went absent, per room. Set on host departure (explicit Leave, tab
     /// close, crash — all land in UnregisterSession), cleared when the host rejoins.
     /// A room lingering here past HOST_ABSENCE_GRACE has its session ended by the sweep.
@@ -49,6 +71,11 @@ pub struct WebSocketManager {
     /// Retained so a late joiner is shown what is already on the room's stage,
     /// mirroring `screen_shares`. Cleared on stop-present-doc and session end.
     presented_docs: Arc<Mutex<HashMap<String, String>>>,
+    /// Rooms whose shared document editor is open: room_id → raw editor-open JSON.
+    /// Broadcast rather than local, because opening the editor has to open it for
+    /// everyone — `selectedQuill` is the lawyer's own Zustand state and reaches nobody
+    /// else, which is why gating the editor column on it alone hid it from every client.
+    shared_editor: Arc<Mutex<HashMap<String, String>>>,
     /// Peers with a raised hand, per room. Same reason: without this a joiner
     /// sees every hand as lowered. Entries are dropped when the peer leaves.
     raised_hands: Arc<Mutex<HashMap<String, HashSet<String>>>>,
@@ -65,8 +92,10 @@ impl WebSocketManager {
             pending: Arc::new(Mutex::new(HashMap::new())),
             host_peers: Arc::new(Mutex::new(HashMap::new())),
             screen_shares: Arc::new(Mutex::new(HashMap::new())),
+            recordings: Arc::new(Mutex::new(HashMap::new())),
             host_absent_since: Arc::new(Mutex::new(HashMap::new())),
             presented_docs: Arc::new(Mutex::new(HashMap::new())),
+            shared_editor: Arc::new(Mutex::new(HashMap::new())),
             raised_hands: Arc::new(Mutex::new(HashMap::new())),
             db_pool,
         }
@@ -196,25 +225,58 @@ impl WebSocketManager {
                 .lock()
                 .unwrap_or_else(|p| p.into_inner());
             presented.remove(room_id);
+            let mut editor = self.shared_editor.lock().unwrap_or_else(|p| p.into_inner());
+            editor.remove(room_id);
+            let mut recordings = self.recordings.lock().unwrap_or_else(|p| p.into_inner());
+            recordings.remove(room_id);
             let mut hands = self.raised_hands.lock().unwrap_or_else(|p| p.into_inner());
             hands.remove(room_id);
         }
 
-        let sessions = self.sessions.lock().unwrap_or_else(|p| p.into_inner());
-        let session_ended_content = json!({ "type": "session-ended" }).to_string();
+        let recipients: Vec<(String, _)> = {
+            let sessions = self.sessions.lock().unwrap_or_else(|p| p.into_inner());
+            peer_ids_in_room
+                .iter()
+                .filter_map(|id| sessions.get(id).map(|addr| (id.clone(), addr.clone())))
+                .collect()
+        };
 
-        for peer_id in &peer_ids_in_room {
-            if let Some(addr) = sessions.get(peer_id) {
+        // Hand the next session a clean Yjs namespace. Done here rather than in the
+        // EndSession handler because the absent-host sweep ends sessions through this same
+        // function — bumping in the handler alone would give an expired session's
+        // successor the previous client's documents and chat.
+        //
+        // The bump must land BEFORE anyone is told the session ended: `session-ended` is
+        // what sends a client back to rejoin, and rejoining reads the epoch. So the
+        // broadcast rides inside this future rather than racing it, and a failed bump
+        // still ends the session — leaving everyone stuck in a dead room would be worse
+        // than a shared namespace.
+        let room_id_i32 = parse_room_id(room_id);
+        let pool = self.db_pool.clone();
+        let room_id_owned = room_id.to_string();
+        actix::spawn(async move {
+            if let Some(id) = room_id_i32 {
+                if let Err(e) = sqlx::query!(
+                    "UPDATE rooms SET session_epoch = session_epoch + 1 WHERE room_id = $1",
+                    id
+                )
+                .execute(&pool)
+                .await
+                {
+                    error!(error = ?e, room_id = id, "[session] failed to bump session epoch");
+                }
+            }
+
+            let session_ended_content = json!({ "type": "session-ended" }).to_string();
+            for (peer_id, addr) in recipients {
                 let _ = addr.try_send(WebRTCMessage {
                     from: "server".to_string(),
-                    to: Some(peer_id.clone()),
-                    room_id: room_id.to_string(),
+                    to: Some(peer_id),
+                    room_id: room_id_owned.clone(),
                     content: session_ended_content.clone(),
                 });
             }
-        }
-
-        drop(sessions);
+        });
 
         // Decrement DB count for each peer that was removed from the room.
         let peer_count = peer_ids_in_room.len() as i32;
@@ -229,7 +291,7 @@ impl WebSocketManager {
 
         info!(
             room_id,
-            peer_count, source, "[session] session-ended broadcast complete"
+            peer_count, source, "[session] room torn down; session-ended queued"
         );
     }
 
@@ -328,6 +390,9 @@ pub struct WebSocketSession {
     room_id: String,
     /// Last heartbeat received — used to detect dead connections.
     hb: Instant,
+    /// Authenticated account behind this socket, bound from the access token at upgrade
+    /// time in [`ws_index`]. Never client-supplied over the wire.
+    user_id: i32,
 }
 
 impl Actor for WebSocketSession {
@@ -401,6 +466,10 @@ pub struct KnockSession {
     pub addr: Recipient<WebRTCMessage>,
     pub room_id: String,
     pub display_name: String,
+    /// Authenticated account behind the knocking peer, carried so the admit path can write
+    /// a durable `room_admissions` row against a real identity rather than an ephemeral
+    /// peer id.
+    pub user_id: i32,
 }
 
 /// Actix message: lawyer admits or denies a knocking peer.
@@ -431,6 +500,20 @@ pub struct WebRTCMessage {
 #[derive(Message, Clone)]
 #[rtype(result = "()")]
 pub struct ScreenShareBroadcast {
+    pub room_id: String,
+    pub from_peer_id: String,
+    pub content: String,
+}
+
+/// Actix message: a participant started or stopped recording the room.
+///
+/// Separate from `ScreenShareBroadcast` rather than folded into it because the two retain
+/// different shapes — recording tracks the recorder's peer id so a mid-recording
+/// disconnect can clear it — and because conflating them would put screen share one
+/// refactor away from breaking.
+#[derive(Message)]
+#[rtype(result = "()")]
+pub struct RecordingBroadcast {
     pub room_id: String,
     pub from_peer_id: String,
     pub content: String,
@@ -647,8 +730,8 @@ impl Handler<RegisterSession> for WebSocketManager {
                 let mut pending = self.pending.lock().unwrap_or_else(|p| p.into_inner());
                 let to_reject: Vec<(String, Recipient<WebRTCMessage>)> = pending
                     .iter()
-                    .filter(|(_, (_, _, r))| r == &msg.room_id)
-                    .map(|(id, (addr, _, _))| (id.clone(), addr.clone()))
+                    .filter(|(_, p)| p.room_id == msg.room_id)
+                    .map(|(id, p)| (id.clone(), p.addr.clone()))
                     .collect();
                 for (id, _) in &to_reject {
                     pending.remove(id);
@@ -768,7 +851,21 @@ impl Handler<RegisterSession> for WebSocketManager {
             });
         }
 
-        // 2c. Replay the presented document and any raised hands, for the same
+        // 2c. Replay the shared editor's open state — a joiner who missed the
+        // editor-open would otherwise sit looking at video while everyone else edits.
+        {
+            let editor = self.shared_editor.lock().unwrap_or_else(|p| p.into_inner());
+            if let Some(content) = editor.get(&msg.room_id) {
+                let _ = msg.addr.try_send(WebRTCMessage {
+                    from: "server".to_string(),
+                    to: Some(msg.id.clone()),
+                    room_id: msg.room_id.clone(),
+                    content: content.clone(),
+                });
+            }
+        }
+
+        // 2d. Replay the presented document and any raised hands, for the same
         // reason as the screen share below: these are room state, and a joiner
         // that only ever receives *changes* would render them as absent.
         {
@@ -812,6 +909,20 @@ impl Handler<RegisterSession> for WebSocketManager {
             }
         }
 
+        // 2c. Tell a new joiner if the room is already being recorded. Without this someone
+        //     who joins mid-recording is recorded with no indication at all.
+        {
+            let recordings = self.recordings.lock().unwrap_or_else(|p| p.into_inner());
+            if let Some((_, content)) = recordings.get(&msg.room_id) {
+                let _ = msg.addr.try_send(WebRTCMessage {
+                    from: "server".to_string(),
+                    to: Some(msg.id.clone()),
+                    room_id: msg.room_id.clone(),
+                    content: content.clone(),
+                });
+            }
+        }
+
         // 3. Send authoritative room snapshot to every member to self-heal missed incremental events.
         let (snapshot_names, snapshot_npubs) = split_snapshot(&room_snapshot);
         for peer_id in room_snapshot.keys() {
@@ -840,8 +951,8 @@ impl Handler<RegisterSession> for WebSocketManager {
                 let pending = self.pending.lock().unwrap_or_else(|p| p.into_inner());
                 pending
                     .iter()
-                    .filter(|(_, (_, _, r))| r == &msg.room_id)
-                    .map(|(id, (_, display_name, _))| (id.clone(), display_name.clone()))
+                    .filter(|(_, p)| p.room_id == msg.room_id)
+                    .map(|(id, p)| (id.clone(), p.display_name.clone()))
                     .collect()
             };
             for (pending_peer_id, pending_display_name) in &pending_in_room {
@@ -884,6 +995,45 @@ impl Handler<UnregisterSession> for WebSocketManager {
             let mut hands = self.raised_hands.lock().unwrap_or_else(|p| p.into_inner());
             if let Some(set) = hands.get_mut(&msg.room_id) {
                 set.remove(&msg.id);
+            }
+        }
+
+        // A recorder that drops without sending `recording-stop` (tab crash, network loss)
+        // would otherwise leave every future joiner told they are being recorded.
+        let recorder_left = {
+            let mut recordings = self.recordings.lock().unwrap_or_else(|p| p.into_inner());
+            if recordings
+                .get(&msg.room_id)
+                .is_some_and(|(peer, _)| peer == &msg.id)
+            {
+                recordings.remove(&msg.room_id);
+                true
+            } else {
+                false
+            }
+        };
+
+        // Clearing the server's copy is not enough: everyone already in the room is
+        // holding the banner in their own state and would keep it for the rest of the
+        // session. Tell them the recording ended.
+        if recorder_left {
+            let stop = json!({ "type": "recording-stop", "from": msg.id }).to_string();
+            let sessions = self.sessions.lock().unwrap_or_else(|p| p.into_inner());
+            let rooms = self.rooms.lock().unwrap_or_else(|p| p.into_inner());
+            if let Some(room_peers) = rooms.get(&msg.room_id) {
+                for peer_id in room_peers.keys() {
+                    if *peer_id == msg.id {
+                        continue;
+                    }
+                    if let Some(addr) = sessions.get(peer_id) {
+                        let _ = addr.try_send(WebRTCMessage {
+                            from: msg.id.clone(),
+                            to: Some(peer_id.clone()),
+                            room_id: msg.room_id.clone(),
+                            content: stop.clone(),
+                        });
+                    }
+                }
             }
         }
 
@@ -1086,11 +1236,12 @@ impl Handler<KnockSession> for WebSocketManager {
             let mut pending = self.pending.lock().unwrap_or_else(|p| p.into_inner());
             pending.insert(
                 msg.id.clone(),
-                (
-                    msg.addr.clone(),
-                    msg.display_name.clone(),
-                    msg.room_id.clone(),
-                ),
+                PendingPeer {
+                    addr: msg.addr.clone(),
+                    display_name: msg.display_name.clone(),
+                    room_id: msg.room_id.clone(),
+                    user_id: msg.user_id,
+                },
             );
         }
 
@@ -1139,13 +1290,34 @@ impl Handler<AdmitOrDeny> for WebSocketManager {
             pending.remove(&msg.target_id)
         };
 
-        let Some((addr, _, _)) = entry else {
+        let Some(peer) = entry else {
             warn!(
                 target_id = msg.target_id,
                 "[lobby] admit/deny for unknown pending peer, ignoring"
             );
             return;
         };
+        let addr = peer.addr;
+
+        // Persist the host's decision. This is what lets an admitted walk-in — someone with
+        // no booking at all — reach the room's Yjs documents, which are authorized out of
+        // process by yjs-server.cjs and so cannot see this actor's in-memory lobby state.
+        // It also survives a reconnect, so a client whose call outlives the booking grace
+        // window is not dropped on the next network flip.
+        //
+        // Best-effort: a failure here degrades to "they must knock again", which is
+        // recoverable, whereas failing the admit signal would strand them in the lobby.
+        if msg.admit {
+            if let Some(room_id_i32) = parse_room_id(&msg.room_id) {
+                let pool = self.db_pool.clone();
+                let user_id = peer.user_id;
+                actix::spawn(async move {
+                    if let Err(e) = record_admission(&pool, room_id_i32, user_id).await {
+                        error!(error = ?e, room_id = room_id_i32, user_id, "[lobby] failed to record admission");
+                    }
+                });
+            }
+        }
 
         // Only signal the client. Registration happens when they send `join` afterward.
         let response_type = if msg.admit { "admitted" } else { "denied" };
@@ -1227,6 +1399,62 @@ impl Handler<WebRTCMessage> for WebSocketManager {
     }
 }
 
+impl Handler<RecordingBroadcast> for WebSocketManager {
+    type Result = ();
+
+    fn handle(&mut self, msg: RecordingBroadcast, _: &mut Self::Context) {
+        {
+            let mut recordings = self.recordings.lock().unwrap_or_else(|p| p.into_inner());
+            if msg.content.contains("\"recording-start\"") {
+                recordings.insert(
+                    msg.room_id.clone(),
+                    (msg.from_peer_id.clone(), msg.content.clone()),
+                );
+            } else {
+                // Only the peer that started it may stop it. Removing unconditionally let
+                // any participant suppress the "you are being recorded" indicator for the
+                // whole room, including everyone who joined later.
+                let owned_by_sender = recordings
+                    .get(&msg.room_id)
+                    .is_some_and(|(peer, _)| peer == &msg.from_peer_id);
+                if !owned_by_sender {
+                    warn!(
+                        room_id = msg.room_id,
+                        from = msg.from_peer_id,
+                        "[ws] ignoring recording-stop from a peer that is not the recorder"
+                    );
+                    return;
+                }
+                recordings.remove(&msg.room_id);
+            }
+        }
+
+        let sessions = self.sessions.lock().unwrap_or_else(|p| p.into_inner());
+        let rooms = self.rooms.lock().unwrap_or_else(|p| p.into_inner());
+        let Some(room_peers) = rooms.get(&msg.room_id) else {
+            return;
+        };
+        info!(
+            room_id = msg.room_id,
+            from = msg.from_peer_id,
+            "[ws] broadcasting recording signal to room"
+        );
+        for peer_id in room_peers.keys() {
+            if *peer_id == msg.from_peer_id {
+                continue;
+            }
+            if let Some(addr) = sessions.get(peer_id) {
+                let _ = addr.try_send(WebRTCMessage {
+                    from: msg.from_peer_id.clone(),
+                    to: Some(peer_id.clone()),
+                    room_id: msg.room_id.clone(),
+                    content: msg.content.clone(),
+                });
+            }
+        }
+    }
+}
+
 impl Handler<ScreenShareBroadcast> for WebSocketManager {
     type Result = ();
 
@@ -1283,6 +1511,12 @@ impl Handler<RoomBroadcast> for WebSocketManager {
                 .lock()
                 .unwrap_or_else(|p| p.into_inner());
             presented.remove(&msg.room_id);
+        } else if msg.content.contains("\"editor-open\"") {
+            let mut editor = self.shared_editor.lock().unwrap_or_else(|p| p.into_inner());
+            editor.insert(msg.room_id.clone(), msg.content.clone());
+        } else if msg.content.contains("\"editor-close\"") {
+            let mut editor = self.shared_editor.lock().unwrap_or_else(|p| p.into_inner());
+            editor.remove(&msg.room_id);
         } else if msg.content.contains("\"raise-hand\"") {
             let mut hands = self.raised_hands.lock().unwrap_or_else(|p| p.into_inner());
             hands
@@ -1451,6 +1685,7 @@ impl StreamHandler<Result<ws::Message, ws::ProtocolError>> for WebSocketSession 
                                 addr: ctx.address().recipient(),
                                 room_id: self.room_id.clone(),
                                 display_name,
+                                user_id: self.user_id,
                             });
                         }
                     }
@@ -1469,6 +1704,20 @@ impl StreamHandler<Result<ws::Message, ws::ProtocolError>> for WebSocketSession 
                             });
                         }
                     }
+                    "recording-start" | "recording-stop" => {
+                        let from_peer_id = self.id.clone().unwrap_or_default();
+                        info!(
+                            peer_id = from_peer_id,
+                            room_id = self.room_id,
+                            msg_type = msg_type.as_str(),
+                            "[ws] recording signal received, broadcasting to room"
+                        );
+                        self.manager.do_send(RecordingBroadcast {
+                            room_id: self.room_id.clone(),
+                            from_peer_id,
+                            content: text.to_string(),
+                        });
+                    }
                     "screen-share-start" | "screen-share-stop" => {
                         let from_peer_id = self.id.clone().unwrap_or_default();
                         info!(
@@ -1483,7 +1732,8 @@ impl StreamHandler<Result<ws::Message, ws::ProtocolError>> for WebSocketSession 
                             content: text.to_string(),
                         });
                     }
-                    "raise-hand" | "lower-hand" | "present-doc" | "stop-present-doc" => {
+                    "raise-hand" | "lower-hand" | "present-doc" | "stop-present-doc"
+                    | "editor-open" | "editor-close" => {
                         let from_peer_id = self.id.clone().unwrap_or_default();
                         info!(
                             peer_id = from_peer_id,
@@ -1546,8 +1796,10 @@ impl Handler<GetRoomOccupancy> for WebSocketManager {
 pub async fn get_room_occupancy(
     path: web::Path<(String,)>,
     manager: web::Data<actix::Addr<WebSocketManager>>,
+    pool: web::Data<PgPool>,
 ) -> Result<HttpResponse, ApiError> {
     let (room_id,) = path.into_inner();
+    let room_id_for_epoch = room_id.clone();
     let count = manager
         .send(GetRoomOccupancy { room_id })
         .await
@@ -1556,16 +1808,52 @@ pub async fn get_room_occupancy(
             ApiError::Internal("Could not read room occupancy".into())
         })?;
 
-    Ok(HttpResponse::Ok().json(serde_json::json!({ "count": count })))
+    // Session epoch rides along on the occupancy fetch the room already performs before
+    // rendering, so isolating sessions costs no extra round trip. Read here rather than
+    // from the actor because the actor holds no DB pool and occupancy is answered from
+    // memory — see adjust_room_presence for the same split.
+    let session_epoch = match parse_room_id(&room_id_for_epoch) {
+        Some(id) => sqlx::query_scalar!("SELECT session_epoch FROM rooms WHERE room_id = $1", id)
+            .fetch_optional(pool.get_ref())
+            .await
+            .map_err(|e| {
+                error!(error = %e, room_id = id, "[presence] session epoch lookup failed");
+                ApiError::Db(e)
+            })?,
+        None => None,
+    };
+
+    // No epoch means no room. Answering with a usable default would let the caller fall
+    // back to a bare room-id doc name, silently reinstating the cross-session leak the
+    // epoch exists to close — so this fails closed instead.
+    let Some(session_epoch) = session_epoch else {
+        return Err(ApiError::NotFound("Room not found".into()));
+    };
+
+    Ok(HttpResponse::Ok().json(serde_json::json!({
+        "count": count,
+        "session_epoch": session_epoch,
+    })))
 }
 
 /// Actix-web handler for upgrading HTTP requests to WebSockets.
 ///
 /// Mounts at `/ws/{room_id}` and initializes a `WebSocketSession`.
+/// Access token as a query param — browsers cannot set headers on `new WebSocket(...)`.
+///
+/// Deliberately not imported from `websockets::chat`: that module's `TokenQuery` has a
+/// private field and is unreadable from here. `Option` so a token-less connect returns the
+/// `{error, code, details}` contract rather than actix's default query-extractor 400.
+#[derive(Deserialize)]
+pub struct TokenQuery {
+    token: Option<String>,
+}
+
 pub async fn ws_index(
     req: HttpRequest,
     stream: web::Payload,
     path: web::Path<(String,)>,
+    query: web::Query<TokenQuery>,
     manager: web::Data<Addr<WebSocketManager>>,
     pool: web::Data<PgPool>,
 ) -> Result<HttpResponse, ApiError> {
@@ -1577,6 +1865,35 @@ pub async fn ws_index(
         );
         return Err(ApiError::BadRequest("Invalid room ID".into()));
     };
+
+    // This socket was entirely unauthenticated until now: room ids are sequential integers
+    // (rooms.room_id is a FK to users.id), so anyone who could reach the port could join
+    // any room's presence, signalling and lobby by guessing a number.
+    let Some(token) = query.token.as_deref() else {
+        warn!(room_id = room_id_i32, "[ws] websocket rejected: no token");
+        return Err(ApiError::Unauthorized("Access token required.".into()));
+    };
+    let claims = decode_access_token(token).map_err(|e| {
+        warn!(error = ?e, room_id = room_id_i32, "[ws] websocket rejected: invalid token");
+        ApiError::Unauthorized("Invalid or expired token.".into())
+    })?;
+    if claims.token_type != "access" {
+        return Err(ApiError::Unauthorized("Access token required.".into()));
+    }
+
+    // Authentication only, NOT `room_access`. This socket carries the knock/admit lobby, so
+    // an unbooked client must be able to connect in order to knock at all — gating here on a
+    // booking would mean the host's Admit button could only confirm what the calendar
+    // already allowed, silently killing walk-in consultations. Confidentiality is enforced
+    // one layer in, on the Yjs document socket, which does consult `room_access`.
+    if !account_is_active(pool.get_ref(), claims.user_id).await? {
+        warn!(
+            user_id = claims.user_id,
+            room_id = room_id_i32,
+            "[ws] websocket rejected: inactive or unknown account"
+        );
+        return Err(ApiError::Forbidden("Account is not active.".into()));
+    }
 
     let room_exists = sqlx::query!("SELECT room_id FROM rooms WHERE room_id = $1", room_id_i32)
         .fetch_optional(pool.get_ref())
@@ -1605,6 +1922,7 @@ pub async fn ws_index(
             manager: manager.get_ref().clone(),
             room_id,
             hb: Instant::now(),
+            user_id: claims.user_id,
         },
         &req,
         stream,

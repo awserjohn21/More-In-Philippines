@@ -196,8 +196,8 @@ export const AttachmentPicker = forwardRef<AttachmentPickerHandle, AttachmentPic
 								key={q.id}
 								direction="row"
 								spacing={1}
-								alignItems="center"
 								sx={{
+									alignItems: "center",
 									px: 1,
 									py: 0.5,
 									borderRadius: 1.5,

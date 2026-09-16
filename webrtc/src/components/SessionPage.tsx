@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from "react";
 import { useParams, useNavigate } from "react-router-dom";
+import DOMPurify from "dompurify";
 import {
   Box,
   Button,
@@ -28,7 +29,7 @@ import SessionDocuments, { type SessionDoc, PARCHMENT, PARCHMENT_INK } from "./V
 import ChatSidebar from "./Chat/Chat";
 import RoomPanel, { type RoomPanelTab } from "./Video/RoomPanel";
 
-import { useEndCall, leaveRoomBeacon, leaveRoom, joinRoom, fetchRoomUserCount } from "./Utils/RoomUtils";
+import { useEndCall, leaveRoomBeacon, leaveRoom, joinRoom, fetchRoomUserCount, fetchRoomSession } from "./Utils/RoomUtils";
 import { useQuillState } from "./States/QuillStates";
 import { useTokenState } from "./States/AuthStates";
 import { consumeSnapshot } from "./Utils/SessionRecovery";
@@ -72,20 +73,54 @@ function SessionPage() {
   // Sender is owned by VideoConference (it holds the presence socket); this ref
   // is how the panel reaches it without opening a second connection.
   const presentSenderRef = useRef<((doc: SessionDoc | null) => void) | null>(null);
+  const clearQuill = useQuillState((state) => state.clearQuill);
+  // The lawyer's Docs tab sets this when a case file is opened. Local to them, so it is
+  // the *trigger* for opening the shared editor, never the condition for showing it.
+  const selectedQuill = useQuillState((state) => state.selectedQuill);
+  /** Whether the room's shared Quill editor is on the stage. Room state, not local:
+   *  opening it has to open it for everyone, so it rides the presence socket the same
+   *  way a presented document does. The stage is video-only until something opens it. */
+  const [sharedEditorOpen, setSharedEditorOpen] = useState(false);
+  const sharedEditorSenderRef = useRef<((open: boolean) => void) | null>(null);
+
+  /** Open or close the shared editor for the whole room. */
+  const setSharedEditor = (open: boolean) => {
+    setSharedEditorOpen(open);
+    sharedEditorSenderRef.current?.(open);
+    if (!open) clearQuill();
+  };
 
   /** Present locally and tell the room, so "Present" means the same thing for everyone. */
   const presentDocument = (doc: SessionDoc | null) => {
     setPresentedDoc(doc);
     presentSenderRef.current?.(doc);
   };
+  // Opening a case file from the Docs tab is one of the two ways the editor reaches the
+  // stage; the other is a presented document. Broadcasts so the client sees it too.
+  useEffect(() => {
+    if (selectedQuill) setSharedEditor(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedQuill]);
+
   const [isScreenSharing, setIsScreenSharing] = useState(false);
+  const [isRecording, setIsRecording] = useState(false);
+  const [recordedBlob, setRecordedBlob] = useState<Blob | null>(null);
+  /** Bumped whenever the recording is downloaded or discarded, so the room stops warning
+   *  that leaving would lose it. */
+  const [recordingResolvedTick, setRecordingResolvedTick] = useState(0);
   const [selectedCameraId, setSelectedCameraId] = useState("");
   const [selectedMicId, setSelectedMicId] = useState("");
   const [noiseCancellation, setNoiseCancellation] = useState(true);
   const [voiceEnhancement, setVoiceEnhancement] = useState(true);
   const [showDeviceSettings, setShowDeviceSettings] = useState(false);
-  const [clientLobbyState, setClientLobbyState] = useState<"joining" | "waiting" | "admitted" | "denied" | "full" | "unreachable">("joining");
+  const [clientLobbyState, setClientLobbyState] = useState<
+    "joining" | "waiting" | "admitted" | "denied" | "full" | "unreachable" | "unauthorized"
+  >("joining");
   const [roomUserCount, setRoomUserCount] = useState(0);
+  /** Namespaces every Yjs document in this room to the current session. `null` until
+   *  fetched; the room does not open until it resolves. */
+  const [sessionEpoch, setSessionEpoch] = useState<number | null>(null);
+  const [sessionEpochFailed, setSessionEpochFailed] = useState(false);
   // Bumped by the "unreachable" overlay's Retry button to force a full remount of
   // VideoConference — a clean presence/PeerJS reconnect rather than reusing whatever
   // half-dead state got it into "unreachable" in the first place.
@@ -113,7 +148,14 @@ function SessionPage() {
     !showModal &&
     !isCheckingCapacity &&
     clientAuthStatus !== "unauthenticated" &&
-    (role === "admin" || (clientLobbyState !== "waiting" && clientLobbyState !== "denied" && clientLobbyState !== "full"));
+    // "unauthorized" belongs with denied/full rather than with unreachable: it is terminal,
+    // so the control band should not keep claiming space (and the timer should not keep
+    // running) behind an overlay the user can only leave.
+    (role === "admin" ||
+      (clientLobbyState !== "waiting" &&
+        clientLobbyState !== "denied" &&
+        clientLobbyState !== "full" &&
+        clientLobbyState !== "unauthorized"));
 
   useEffect(() => {
     if (!isInCall) {
@@ -211,6 +253,26 @@ function SessionPage() {
   // authContext is checked as a fast-path; hasVerifiedAuth ref prevents duplicate API calls.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [authContext, role]);
+
+  /**
+   * Fetch the session epoch before anything opens a Yjs document.
+   *
+   * Deliberately its own effect rather than folded into the capacity check below: that one
+   * returns early for `role === "admin"`, so a lawyer would never get an epoch and the
+   * room would never open for them. Both roles need it — the epoch is what stops one
+   * consultation's documents and chat appearing in the next.
+   */
+  useEffect(() => {
+    if (!room) return;
+    let cancelled = false;
+    fetchRoomSession(room)
+      .then(({ sessionEpoch: epoch }) => { if (!cancelled) setSessionEpoch(epoch); })
+      .catch((err) => {
+        console.error("[session] could not resolve session epoch", err);
+        if (!cancelled) setSessionEpochFailed(true);
+      });
+    return () => { cancelled = true; };
+  }, [room]);
 
   // Pre-check room capacity for authenticated clients before showing the name dialog.
   useEffect(() => {
@@ -354,6 +416,50 @@ function SessionPage() {
       window.removeEventListener("popstate", handlePopState);
     };
   }, [room]);
+
+  // Fail closed. Falling back to a bare room-id doc name would silently reinstate the
+  // cross-session leak the epoch exists to close, so the room refuses to open instead.
+  if (sessionEpochFailed || sessionEpoch === null) {
+    return (
+      <ThemeProvider theme={roomTheme}>
+        <CssBaseline />
+        <Box sx={{
+          minHeight: "100vh", bgcolor: "background.default",
+          display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center",
+          gap: 3, p: 4,
+        }}>
+          {sessionEpochFailed ? (
+            <>
+              <Typography variant="h5" sx={{ color: "error.main", fontWeight: 700 }}>
+                Couldn't start this session
+              </Typography>
+              <Typography variant="body1" sx={{ color: "text.secondary", textAlign: "center" }}>
+                The session could not be prepared securely, so the room was not opened.
+                Check your connection and try again.
+              </Typography>
+              <Box sx={{ display: "flex", gap: 1.5 }}>
+                <Button variant="contained" onClick={() => window.location.reload()}>Retry</Button>
+                <Button
+                  variant="outlined" color="inherit"
+                  sx={{ color: "grey.400", borderColor: "grey.600" }}
+                  onClick={() => navigate(role === "admin" ? "/admin/dashboard" : "/home", { replace: true })}
+                >
+                  Go Back
+                </Button>
+              </Box>
+            </>
+          ) : (
+            <>
+              <LinearProgress sx={{ width: "50%", borderRadius: 1, mb: 1 }} />
+              <Typography variant="h5" sx={{ color: "text.primary", fontWeight: 700 }}>
+                Preparing session…
+              </Typography>
+            </>
+          )}
+        </Box>
+      </ThemeProvider>
+    );
+  }
 
   return (
     <ThemeProvider theme={roomTheme}>
@@ -506,12 +612,23 @@ function SessionPage() {
             sessionDocs={
               <SessionDocuments
                 userName={username}
+                sessionEpoch={sessionEpoch}
                 presentedId={presentedDoc?.id ?? null}
                 onPresentChange={presentDocument}
                 // Lawyer authors the session record; the client can download and
                 // present what exists but not create or edit it. UI-level only —
                 // see the prop's own note on why this isn't enforcement.
                 canAuthor={role === "admin"}
+                recordedBlob={recordedBlob}
+                onRecordingSaved={() => {
+                  setRecordingResolvedTick((t) => t + 1);
+                  showAlert("Recording downloaded", "success");
+                }}
+                onRecordingDiscarded={() => {
+                  setRecordedBlob(null);
+                  setRecordingResolvedTick((t) => t + 1);
+                  showAlert("Recording discarded", "info");
+                }}
               />
             }
             roster={{
@@ -576,13 +693,23 @@ function SessionPage() {
               p: { xs: 2, sm: 3 },
             }}
           >
-            {/* Editor column — always rendered. The shared Yjs editor is the fallback,
-                not an opt-in: `selectedQuill` is local Zustand state only the lawyer's
-                sidebar sets and it is never broadcast, so gating this column on it hid
-                the co-edited editor from every client. */}
-            <Box sx={{ flexGrow: isScreenSharing ? 1 : 2, flexShrink: 1, flexBasis: 0, minWidth: 0, transition: "flex-grow 0.35s ease" }}>
+            {/* Document column — only on stage when there is a document to show: one
+                presented, or the shared editor opened from the Docs tab. The room is a
+                video call first; an always-present empty editor took half the stage and
+                overflowed the body band.
+
+                Gated on `sharedEditorOpen`, which is broadcast, NOT on `selectedQuill`,
+                which is the lawyer's own Zustand state and reaches nobody else — gating
+                on that directly is what previously hid the co-edited editor from every
+                client. */}
+            {(presentedDoc || sharedEditorOpen) && (
+            <Box sx={{ flexGrow: isScreenSharing ? 1 : 2, flexShrink: 1, flexBasis: 0, minWidth: 0, display: "flex", flexDirection: "column", minHeight: 0, transition: "flex-grow 0.35s ease" }}>
               {presentedDoc ? (
-                <Box sx={{ bgcolor: PARCHMENT, color: PARCHMENT_INK, borderRadius: 2, p: 4, height: { xs: "50vh", lg: "75vh" }, overflowY: "auto" }}>
+                // Fills the stage rather than claiming a fixed slice of the viewport. The
+                // body band is already 100vh minus the 52px header and 82px control bar, so a
+                // 75vh document plus padding overflowed it on shorter screens and put a
+                // scrollbar on the band — the same bug `fillHeight` fixed for the editor.
+                <Box sx={{ bgcolor: PARCHMENT, color: PARCHMENT_INK, borderRadius: 2, p: 4, flex: 1, minHeight: 0, overflowY: "auto" }}>
                   <Box sx={{ display: "flex", alignItems: "flex-start", gap: 1 }}>
                     <Typography variant="caption" sx={{ flex: 1, letterSpacing: "0.18em", opacity: 0.7 }}>
                       main-dev LAW · PRIVILEGED &amp; CONFIDENTIAL
@@ -595,17 +722,36 @@ function SessionPage() {
                     {presentedDoc.title}
                   </Typography>
                   <Typography variant="caption" sx={{ opacity: 0.7 }}>{presentedDoc.author}</Typography>
-                  <Typography sx={{ fontFamily: '"Cormorant Garamond", serif', fontSize: "1.05rem", mt: 2, whiteSpace: "pre-wrap" }}>
-                    {presentedDoc.body || "This document is empty."}
-                  </Typography>
+                  <Box
+                    sx={{ fontFamily: '"Cormorant Garamond", serif', fontSize: "1.05rem", mt: 2, color: PARCHMENT_INK }}
+                    dangerouslySetInnerHTML={{
+                      __html: DOMPurify.sanitize(presentedDoc.body || "<p>This document is empty.</p>"),
+                    }}
+                  />
                 </Box>
               ) : (
-                <QuillEditor />
+                <>
+                  <Box sx={{ display: "flex", alignItems: "center", gap: 1, mb: 1 }}>
+                    <Typography variant="caption" sx={{ flex: 1, color: "text.secondary", letterSpacing: "0.12em" }}>
+                      SHARED DOCUMENT
+                    </Typography>
+                    <Button
+                      size="small"
+                      onClick={() => setSharedEditor(false)}
+                      sx={{ textTransform: "none" }}
+                    >
+                      Close for everyone
+                    </Button>
+                  </Box>
+                  <QuillEditor sessionEpoch={sessionEpoch} fillHeight />
+                </>
               )}
             </Box>
+            )}
 
             {/* Video column — shares the stage with the editor column. */}
-            <Box sx={{ flexGrow: isScreenSharing ? 3 : 1, flexShrink: 1, flexBasis: 0, minWidth: { xs: 0, lg: 320 }, transition: "flex-grow 0.35s ease" }}>
+            {/* Takes the whole stage when no document is open — which is the default. */}
+            <Box sx={{ flexGrow: isScreenSharing ? 3 : 1, flexShrink: 1, flexBasis: 0, minWidth: { xs: 0, lg: 320 }, minHeight: 0, transition: "flex-grow 0.35s ease" }}>
               <VideoConference
                 key={sessionRetryKey}
                 displayName={username}
@@ -615,6 +761,13 @@ function SessionPage() {
                 voiceEnhancement={voiceEnhancement}
                 role={role}
                 elapsedSeconds={elapsedSeconds}
+                isRecording={isRecording}
+                onRecordingChange={(recording) => {
+                  setIsRecording(recording);
+                  showAlert(recording ? "Recording started" : "Recording stopped");
+                }}
+                onRecordingReady={(blob) => setRecordedBlob(blob)}
+                recordingResolvedTick={recordingResolvedTick}
                 onLobbyStateChange={role !== "admin" ? (state) => {
                   setClientLobbyState(state);
                   if (state === "full") setRoomUserCount(5);
@@ -625,6 +778,8 @@ function SessionPage() {
                 onScreenShareChange={(sharing) => { if (sharing) setIsChatOpen(true); setIsScreenSharing(sharing); }}
                 onRosterChange={setRoster}
                 presentSenderRef={presentSenderRef}
+                sharedEditorSenderRef={sharedEditorSenderRef}
+                onSharedEditorChange={setSharedEditorOpen}
                 onRemoteDocPresented={setPresentedDoc}
                 panelUnreadCount={chatUnread}
                 onOpenPanel={(tab) => { setPanelTab(tab); setIsChatOpen(true); }}
@@ -710,6 +865,34 @@ function SessionPage() {
               >
                 Go Back
               </Button>
+            </>
+          ) : clientLobbyState === "unauthorized" ? (
+            <>
+              <Typography variant="h5" sx={{ color: "error.main", fontWeight: 700 }}>
+                Your session has expired
+              </Typography>
+              <Typography variant="body1" sx={{ color: "text.secondary", textAlign: "center" }}>
+                Sign in again to rejoin this conference. Retrying won't help until you do.
+              </Typography>
+              <Box sx={{ display: "flex", gap: 1.5 }}>
+                <Button
+                  variant="contained"
+                  color="primary"
+                  size="large"
+                  onClick={() => navigate("/login", { replace: true })}
+                >
+                  Sign in
+                </Button>
+                <Button
+                  variant="outlined"
+                  color="inherit"
+                  size="large"
+                  sx={{ color: "grey.400", borderColor: "grey.600" }}
+                  onClick={() => navigate("/home", { replace: true })}
+                >
+                  Go Back
+                </Button>
+              </Box>
             </>
           ) : clientLobbyState === "unreachable" ? (
             <>

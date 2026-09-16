@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
 import {
-  Alert, Box, Button, Chip, CircularProgress, Stack, TextField, Typography,
+  Alert, Box, Button, Card, CircularProgress, Stack, TextField, Typography,
 } from "@mui/material";
 import api, { extractApiError } from "../../Utils/apiClient";
 import { showAlert } from "../../Utils/AlertContext";
+import { HostPageHeader, SoftChip } from "../hostChrome";
 
 interface HostGithubConfigResponse {
   repo_url: string | null;
@@ -71,16 +72,17 @@ function HostGithubConfigPanel() {
     );
   }
 
+  const fieldSx = { "& .MuiInputBase-root": { height: 42 } };
+
   return (
-    <Box>
-      <Typography variant="h5" sx={{ fontWeight: 700, mb: 2 }}>
-        GitHub Integration
+    <Box sx={{ maxWidth: 1000 }}>
+      <HostPageHeader title="GitHub integration" eyebrow="Integrations" inline={false} />
+      <Typography variant="body2" color="text.secondary" sx={{ mb: 3, mt: -2 }}>
+        Operational issues reported by staff and users — the database or payments being down —
+        are filed as GitHub issues to this deployment's own repo. Software and security bugs
+        always go to the MIL - Online maintainers' repo instead.
       </Typography>
-      <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-        Operational issues reported by staff and users (e.g. the database or payments being
-        down) are filed as GitHub issues to this deployment's own repo — distinct from
-        software/security bugs, which always go to the MIL - Online maintainers' repo.
-      </Typography>
+
       {error ? (
         <Alert
           severity="error"
@@ -94,43 +96,53 @@ function HostGithubConfigPanel() {
           {error}
         </Alert>
       ) : (
-        <Stack spacing={2} sx={{ maxWidth: 480 }}>
-          <Box>
-            <Typography variant="body2" sx={{ mb: 0.5 }}>
-              Token status:{" "}
-              <Chip
-                size="small"
-                label={configured ? "Configured" : "Not configured"}
-                color={configured ? "success" : "default"}
-              />
+        <Card sx={{ p: 2.5, maxWidth: 560 }}>
+          <Box sx={{ display: "flex", alignItems: "center", gap: 1, mb: 2 }}>
+            <Typography sx={{ fontSize: "0.55rem", letterSpacing: "0.16em", textTransform: "uppercase", color: "text.secondary" }}>
+              Token
             </Typography>
+            <SoftChip
+              label={configured ? "Configured" : "Not configured"}
+              tone={configured ? "sage" : "caution"}
+            />
           </Box>
-          <TextField
-            label="Repo URL"
-            placeholder="owner/repo or https://github.com/owner/repo"
-            value={repoUrl}
-            onChange={(e) => setRepoUrl(e.target.value)}
-            fullWidth
-          />
-          <TextField
-            label="GitHub API token"
-            type="password"
-            placeholder="Leave blank to keep the current token"
-            value={apiToken}
-            onChange={(e) => setApiToken(e.target.value)}
-            fullWidth
-          />
-        </Stack>
+
+          <Stack spacing={2}>
+            <TextField
+              label="Repo URL"
+              size="small"
+              placeholder="owner/repo or https://github.com/owner/repo"
+              value={repoUrl}
+              onChange={(e) => setRepoUrl(e.target.value)}
+              fullWidth
+              sx={fieldSx}
+            />
+            <TextField
+              label="GitHub API token"
+              size="small"
+              type="password"
+              placeholder="Leave blank to keep the current token"
+              value={apiToken}
+              onChange={(e) => setApiToken(e.target.value)}
+              fullWidth
+              sx={fieldSx}
+              // The token is write-only: GET never returns it, so an empty field means
+              // "unchanged", not "clear it".
+              helperText="Stored write-only — it is never sent back to this page."
+            />
+          </Stack>
+
+          <Button
+            variant="contained"
+            onClick={handleSave}
+            disabled={saving}
+            startIcon={saving ? <CircularProgress size={16} color="inherit" /> : undefined}
+            sx={{ mt: 2.5, textTransform: "none", px: 3 }}
+          >
+            {saving ? "Saving…" : "Save changes"}
+          </Button>
+        </Card>
       )}
-      <Button
-        variant="contained"
-        sx={{ mt: 2 }}
-        onClick={handleSave}
-        disabled={saving || !!error}
-        startIcon={saving ? <CircularProgress size={18} color="inherit" /> : undefined}
-      >
-        {saving ? "Saving…" : "Save"}
-      </Button>
     </Box>
   );
 }

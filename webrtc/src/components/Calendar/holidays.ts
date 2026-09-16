@@ -120,7 +120,8 @@ export function holidaysToBackgroundEvents(holidays: PublicHoliday[]): AppCalend
     end: nextDateString(h.date),
     allDay: true,
     display: "background",
-    backgroundColor: "#ffebee",
+    // Resolved from the palette by AppCalendar's wrapper, so the band follows the theme.
+    backgroundColor: "var(--cal-holiday-bg)",
     title: h.localName,
     extendedProps: { isHoliday: true, holidayName: h.localName },
   }));

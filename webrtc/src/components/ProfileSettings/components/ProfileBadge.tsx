@@ -1,9 +1,11 @@
 import { useEffect, useState } from "react";
-import { Box, Typography, Button, CircularProgress, Chip, Stack, Alert } from "@mui/material";
+import { Box, Typography, Button, Card, CircularProgress, Alert } from "@mui/material";
 import DownloadIcon from "@mui/icons-material/Download";
+import ContentCopyIcon from "@mui/icons-material/ContentCopy";
 import axios from "axios";
 import api, { extractApiError } from "../../Utils/apiClient";
 import { showAlert } from "../../Utils/AlertContext";
+import { useTokenState } from "../../States/AuthStates";
 import { BADGE_LABELS, pendingBadgeMessage } from "../../Badge/badgeCopy";
 import { getActiveAuthContext } from "../../Utils/AuthContext";
 import { publishProfileBadges } from "../../Utils/NostrUtilsMan";
@@ -45,6 +47,7 @@ type BadgeRequestState =
  */
 export default function ProfileBadge() {
     const [state, setState] = useState<LoadState>({ status: "loading" });
+    const npub = useTokenState((s) => s.npub);
     const isLawyer = getActiveAuthContext() === "lawyer";
     const [requestState, setRequestState] = useState<BadgeRequestState | null>(null);
     const [requesting, setRequesting] = useState(false);
@@ -203,29 +206,102 @@ export default function ProfileBadge() {
     }
 
     const { badge } = state;
+    const label = BADGE_LABELS[badge.badge_type] ?? badge.badge_type;
+    const meta: [string, string][] = [
+        ["Issued", new Date(badge.issued_at).toLocaleDateString()],
+        ["Version", String(badge.badge_version)],
+        ["Role", label],
+    ];
+
     return (
-        <Box sx={{ textAlign: "center" }}>
-            <Box
-                component="img"
-                src={badge.badge_image}
-                alt={`${BADGE_LABELS[badge.badge_type] ?? badge.badge_type} badge`}
-                sx={{ maxWidth: "100%", height: "auto", borderRadius: 2, mb: 2 }}
-            />
-            <Stack
-                direction="row"
-                spacing={1}
-                useFlexGap
-                // justifyContent/flexWrap moved into sx: MUI v9's Stack overloads don't
-                // accept them as top-level props, and sx applies the identical CSS.
-                sx={{ mb: 2, justifyContent: "center", flexWrap: "wrap" }}
+        <Box sx={{ maxWidth: 820 }}>
+            <Card
+                elevation={0}
+                sx={{
+                    p: { xs: 2, sm: 3 },
+                    border: "1px solid",
+                    borderColor: "divider",
+                    borderRadius: 2,
+                }}
             >
-                <Chip size="small" label={BADGE_LABELS[badge.badge_type] ?? badge.badge_type} color="primary" />
-                <Chip size="small" variant="outlined" label={`Issued ${new Date(badge.issued_at).toLocaleDateString()}`} />
-                <Chip size="small" variant="outlined" label={`Version ${badge.badge_version}`} />
-            </Stack>
-            <Button variant="contained" startIcon={<DownloadIcon />} onClick={() => handleSave(badge)}>
-                Save to device
-            </Button>
+                {/* The image IS the badge: it is generated and signed server-side, so it is
+                    shown rather than re-drawn in HTML, which could drift from what was
+                    actually issued. Everything around it is chrome. */}
+                <Box
+                    component="img"
+                    src={badge.badge_image}
+                    alt={`${label} badge`}
+                    sx={{ display: "block", width: "100%", height: "auto", borderRadius: 1.5 }}
+                />
+
+                <Box
+                    sx={{
+                        display: "flex", flexWrap: "wrap", gap: 4, mt: 2.5, pt: 2.5,
+                        borderTop: "1px solid", borderColor: "divider",
+                    }}
+                >
+                    {meta.map(([k, v]) => (
+                        <Box key={k}>
+                            <Typography
+                                sx={{
+                                    fontSize: "0.55rem", letterSpacing: "0.16em",
+                                    textTransform: "uppercase", color: "text.secondary",
+                                }}
+                            >
+                                {k}
+                            </Typography>
+                            <Typography sx={{ fontSize: "0.82rem", fontVariantNumeric: "tabular-nums" }}>
+                                {v}
+                            </Typography>
+                        </Box>
+                    ))}
+                </Box>
+
+                {npub && (
+                    <Box sx={{ mt: 2.5 }}>
+                        <Typography
+                            sx={{
+                                fontSize: "0.55rem", letterSpacing: "0.16em",
+                                textTransform: "uppercase", color: "text.secondary",
+                            }}
+                        >
+                            Public key
+                        </Typography>
+                        <Typography
+                            sx={{
+                                fontSize: "0.82rem", fontVariantNumeric: "tabular-nums",
+                                wordBreak: "break-all",
+                            }}
+                        >
+                            {npub}
+                        </Typography>
+                    </Box>
+                )}
+            </Card>
+
+            <Box sx={{ display: "flex", gap: 1.25, mt: 2, flexWrap: "wrap" }}>
+                <Button
+                    variant="contained"
+                    startIcon={<DownloadIcon />}
+                    onClick={() => handleSave(badge)}
+                    sx={{ textTransform: "none", px: 3 }}
+                >
+                    Save to device
+                </Button>
+                {npub && (
+                    <Button
+                        variant="outlined"
+                        startIcon={<ContentCopyIcon />}
+                        onClick={() => {
+                            navigator.clipboard.writeText(npub);
+                            showAlert("Public key copied", "success");
+                        }}
+                        sx={{ textTransform: "none", px: 3 }}
+                    >
+                        Copy npub
+                    </Button>
+                )}
+            </Box>
 
             {badge.badge_type === "lawyer" && badge.nip58_badge_coordinate && (
                 <Box sx={{ mt: 2 }}>
@@ -238,6 +314,7 @@ export default function ProfileBadge() {
                         variant="outlined"
                         onClick={() => handleAcceptNip58(badge)}
                         disabled={nip58Publishing}
+                        sx={{ textTransform: "none", px: 3 }}
                     >
                         {nip58Publishing ? "Publishing…" : "Accept & Publish to Nostr"}
                     </Button>

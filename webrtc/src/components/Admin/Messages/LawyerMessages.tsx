@@ -780,10 +780,15 @@ export default function LawyerMessages() {
   // ─── main layout ─────────────────────────────────────────────────────────────
 
   return (
-    <Box sx={{ minHeight: "100dvh", bgcolor: "background.paper", display: "flex", flexDirection: "column" }}>
+    // The 74px LawyerTopBar above this page is `position: sticky`, so it still
+    // occupies flow height. A `minHeight: 100dvh` here therefore made the document
+    // 74px taller than the viewport — the page scrolled down into a band of empty
+    // paper below the composer. Subtract the bar instead, and pin the height rather
+    // than leaving it a minimum, so the two panes own all the scrolling.
+    <Box sx={{ height: "calc(100dvh - 74px)", overflow: "hidden", bgcolor: "background.paper", display: "flex", flexDirection: "column" }}>
       {/* 100dvh (not 100vh) so mobile browser chrome showing/hiding the address
           bar doesn't clip or overflow the fixed two-pane/push-nav layout. */}
-      <Box sx={{ flex: 1, display: "flex", overflow: "hidden", maxHeight: "calc(100dvh - 74px)" }}>
+      <Box sx={{ flex: 1, minHeight: 0, display: "flex", overflow: "hidden" }}>
         {(!isMobile || mobileView === "list") && renderConversationList()}
         {(!isMobile || mobileView === "thread") && renderThread()}
       </Box>

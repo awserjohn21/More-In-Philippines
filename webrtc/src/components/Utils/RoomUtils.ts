@@ -11,19 +11,42 @@ import { clearReloadHistory } from "./SessionRecovery";
 
 // Only utility, no React hook
 
+/** One `rooms` row as `GET /db_api/rooms` returns it — Rust `RoomInfo`, every column NOT NULL. */
+export interface RoomRow {
+  room_id: number;
+  room_name: string;
+  user_count: number;
+  active: boolean;
+}
+
+/** A room as `generateRooms` hands it to a caller: the DB row plus a resolved host name. */
+export interface RoomListEntry {
+  id: number;
+  /**
+   * Holds `room_id`, not `room_name` — almost certainly a bug, but typing it as `number`
+   * documents the behaviour instead of silently changing it. Fixing it belongs in a change
+   * that can verify whatever renders this.
+   */
+  roomName: number;
+  /** Nostr kind-0 display name for the host, falling back to the raw npub held in `room_name`. */
+  host: string;
+  isActive: boolean;
+  userCount: number;
+}
+
 /** Fetches rooms from the API and enriches them with Nostr metadata. */
 export const generateRooms = async (
-  setRooms: React.Dispatch<React.SetStateAction<any[]>>
+  setRooms: React.Dispatch<React.SetStateAction<RoomListEntry[]>>
 ) => {
 
   // const navigate = useNavigate();
   try {
-    const db_result = await api.get(`/db_api/rooms`);
+    const db_result = await api.get<RoomRow[]>(`/db_api/rooms`);
     const roomsFromDB = db_result.data;
     console.log("roomsFromDB", roomsFromDB);
 
     const roomsWithMetadata = await Promise.all(
-      roomsFromDB.map(async (room: any) => {
+      roomsFromDB.map(async (room) => {
         const npub = room.room_name.toString();
         const hex = convertToHex(npub);
         let metadata = null;
@@ -59,6 +82,31 @@ export const fetchRoomUserCount = async (roomId: string): Promise<number> => {
   } catch {
     return 0;
   }
+};
+
+/** One room's live occupancy and its current session epoch. */
+export interface RoomSession {
+  count: number;
+  sessionEpoch: number;
+}
+
+/**
+ * Reads occupancy and session epoch together.
+ *
+ * Deliberately **throws** rather than returning a default, unlike `fetchRoomUserCount`
+ * above. The epoch namespaces every Yjs document in the room, so a caller that silently
+ * fell back to a bare room id would reinstate exactly the cross-session leak the epoch
+ * exists to close — a previous client's documents and chat showing up in the next
+ * consultation. This is a confidentiality control, so it fails closed and the room
+ * refuses to open.
+ */
+export const fetchRoomSession = async (roomId: string): Promise<RoomSession> => {
+  const result = await api.get(`/ws/rooms/${roomId}/occupancy`);
+  const sessionEpoch = result.data?.session_epoch;
+  if (typeof sessionEpoch !== "number") {
+    throw new Error("Room session epoch missing from occupancy response");
+  }
+  return { count: result.data.count ?? 0, sessionEpoch };
 };
 /** Notifies the backend that the current user joined a room. */
 export const joinRoom = async (
