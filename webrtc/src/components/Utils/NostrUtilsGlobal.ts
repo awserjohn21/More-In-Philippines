@@ -117,6 +117,22 @@ const fetchMetadataFromRelays = async (pubkey: string): Promise<Metadata | null>
 };
 
 /**
+ * Relay fetches currently in flight, so concurrent callers for the same pubkey share one
+ * round trip instead of racing duplicates. The dashboard, the booking page and the screening
+ * picker all resolve overlapping sets of lawyers, and on a cold cache they mount close enough
+ * together to issue the same query several times over.
+ */
+const inFlight = new Map<string, Promise<Metadata | null>>();
+
+function fetchOnce(pubkey: string): Promise<Metadata | null> {
+  const existing = inFlight.get(pubkey);
+  if (existing) return existing;
+  const p = fetchMetadataFromRelays(pubkey).finally(() => inFlight.delete(pubkey));
+  inFlight.set(pubkey, p);
+  return p;
+}
+
+/**
  * Cached kind-0 lookup. Same signature as before, so all eighteen call sites get this for
  * free — the round trip was being repeated on every mount of every screen that shows a name.
  *
@@ -131,7 +147,7 @@ export const fetchMetadata = async (pubkey: string): Promise<Metadata | null> =>
   const cached = readProfile(pubkey);
   if (cached) {
     if (cached.stale) {
-      void fetchMetadataFromRelays(pubkey)
+      void fetchOnce(pubkey)
         .then((fresh) => {
           if (fresh) writeProfile(pubkey, fresh);
         })
@@ -142,7 +158,7 @@ export const fetchMetadata = async (pubkey: string): Promise<Metadata | null> =>
     return cached.meta;
   }
 
-  const meta = await fetchMetadataFromRelays(pubkey);
+  const meta = await fetchOnce(pubkey);
   if (meta) writeProfile(pubkey, meta);
   return meta;
 };

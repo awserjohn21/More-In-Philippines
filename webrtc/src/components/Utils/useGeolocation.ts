@@ -61,12 +61,17 @@ function writeCachedFix(geohash: string, accuracyMeters: number): void {
  * (e.g. behind a "detect my location" button) instead of firing on mount.
  */
 export function useGeolocation(enabled: boolean = true): GeolocationResult {
-  // Seeded from the session cache so returning to a page that sorts by distance applies that
-  // sort on the first render, rather than showing an unsorted roster for up to MAX_WAIT_MS.
-  const cached = readCachedFix();
-  const [status, setStatus] = useState<GeolocationStatus>(cached ? "granted" : "idle");
-  const [hash, setHash] = useState<string | null>(cached?.geohash ?? null);
-  const [accuracyMeters, setAccuracyMeters] = useState<number | null>(cached?.accuracyMeters ?? null);
+  // Seeded from the cache so returning to a page that sorts by distance applies that sort on
+  // the first render, rather than showing an unsorted roster for up to MAX_WAIT_MS.
+  //
+  // Lazy initialisers, not a value computed in the body: the latter re-read and re-parsed
+  // localStorage on every render of every component using this hook, for a value only the
+  // first render can use.
+  const [status, setStatus] = useState<GeolocationStatus>(() => (readCachedFix() ? "granted" : "idle"));
+  const [hash, setHash] = useState<string | null>(() => readCachedFix()?.geohash ?? null);
+  const [accuracyMeters, setAccuracyMeters] = useState<number | null>(
+    () => readCachedFix()?.accuracyMeters ?? null,
+  );
   const requestId = useRef(0);
 
   useEffect(() => {
