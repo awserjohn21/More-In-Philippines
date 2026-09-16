@@ -42,6 +42,7 @@ import CloseIcon from "@mui/icons-material/Close";
 import FullscreenIcon from "@mui/icons-material/Fullscreen";
 import FullscreenExitIcon from "@mui/icons-material/FullscreenExit";
 import MeetingRoomIcon from "@mui/icons-material/MeetingRoom";
+import AccessTimeIcon from "@mui/icons-material/AccessTime";
 import GavelIcon from "@mui/icons-material/Gavel";
 import PushPinIcon from "@mui/icons-material/PushPin";
 import PushPinOutlinedIcon from "@mui/icons-material/PushPinOutlined";
@@ -236,6 +237,11 @@ interface PresenceMessage {
   /** Parallel to `participants` on the "room-participants" snapshot message. */
   participantNpubs?: Record<string, string | null>;
   doc?: PresentedDoc | null;
+  /** On "session-time-warning": how long the session has left, and its full length. */
+  remainingSeconds?: number;
+  totalSeconds?: number;
+  /** On "session-ended": why. Absent from older servers, so callers must tolerate undefined. */
+  reason?: string;
 }
 
 type LobbyState =
@@ -671,6 +677,12 @@ const VideoChat: React.FC<VideoChatProps> = ({
   const [knockRequests, setKnockRequests] = useState<{ peerId: string; displayName: string }[]>([]);
   const [isHostAbsent, setIsHostAbsent] = useState(false);
   const [sessionEnded, setSessionEnded] = useState(false);
+  /** Why the session ended, straight from the server. Drives the overlay's wording — a session
+   *  that ran out of time should not be announced the same way as one the lawyer closed. */
+  const [sessionEndReason, setSessionEndReason] = useState<string | null>(null);
+  /** Seconds left when the server last warned us, or null if it hasn't. Stored as the number the
+   *  server sent rather than a rendered string, so a live countdown can reuse it later. */
+  const [timeWarningSeconds, setTimeWarningSeconds] = useState<number | null>(null);
 
   // Ref so WS/PeerJS closures can read current lobby state without stale captures.
   const lobbyStateRef = useRef<LobbyState>(role === "admin" ? "admitted" : "joining");
@@ -2847,8 +2859,14 @@ const buildDspChain = async (
         return;
       }
 
+      if (type === "session-time-warning") {
+        if (typeof msg.remainingSeconds === "number") setTimeWarningSeconds(msg.remainingSeconds);
+        return;
+      }
+
       if (type === "session-ended") {
         setSessionEnded(true);
+        setSessionEndReason(msg.reason ?? null);
         setTimeout(() => onEndCall(), 4000);
         return;
       }
@@ -3969,7 +3987,11 @@ const buildDspChain = async (
         }}>
           <GavelIcon sx={{ fontSize: 56, color: "warning.light" }} />
           <Typography variant="h5" sx={{ color: "text.primary", fontWeight: 700, textAlign: "center" }}>
-            This session has been officially ended.
+            {/* Any unrecognised reason keeps the original wording, so a new server-side source
+                string degrades to the generic message rather than to nothing. */}
+            {sessionEndReason === "session-time-limit"
+              ? "Time's up — this session has reached its limit."
+              : "This session has been officially ended."}
           </Typography>
           <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
             <CircularProgress size={18} sx={{ color: "text.secondary" }} />
@@ -4038,6 +4060,27 @@ const buildDspChain = async (
           onAudioOnly={handleRecoveryAudioOnly}
           onNoMedia={handleRecoveryNoMedia}
         />
+      )}
+
+      {/* ── Session time limit — shown to everyone, admin included ── */}
+      {timeWarningSeconds !== null && !sessionEnded && (
+        <Box sx={{
+          display: "flex", alignItems: "center", gap: 1.5,
+          px: 2, py: 1.25, mb: 1,
+          bgcolor: "warning.main", borderRadius: 1.5,
+          animation: "pulse-border 1.8s ease-in-out infinite",
+          "@keyframes pulse-border": {
+            "0%, 100%": { boxShadow: `0 0 0 0 ${alpha(theme.palette.warning.main, 0.4)}` },
+            "50%": { boxShadow: `0 0 0 6px ${alpha(theme.palette.warning.main, 0)}` },
+          },
+        }}>
+          <AccessTimeIcon sx={{ color: "warning.contrastText", flexShrink: 0 }} />
+          <Typography variant="body2" sx={{ color: "warning.contrastText", fontWeight: 600 }}>
+            About {Math.max(1, Math.round(timeWarningSeconds / 60))} minute
+            {Math.max(1, Math.round(timeWarningSeconds / 60)) === 1 ? "" : "s"} left in this
+            session — it will end automatically for everyone.
+          </Typography>
+        </Box>
       )}
 
       {/* ── Host absent banner — shown to clients only ─────────── */}

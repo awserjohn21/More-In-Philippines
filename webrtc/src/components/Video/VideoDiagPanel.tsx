@@ -189,6 +189,21 @@ export default function VideoDiagPanel() {
   const connectedCount = peers.filter((p) => p.tier === "lan" || p.tier === "stun").length;
   const failedCount = peers.filter((p) => p.tier === "failed").length;
 
+  // Answers "was the relay involved at all?", which the per-peer tier alone cannot: a direct
+  // connection reads as "stun" whether or not a relay was ever offered, and those are very
+  // different situations to be looking at when a call misbehaves. Note that a relay being
+  // available and unused is the *better* outcome — it means a direct path was found anyway.
+  const relayedCount = peers.filter((p) => p.tier === "relay").length;
+  const turnProvisioned = isTurnKnownProvisioned();
+  const relayStatus =
+    turnProvisioned === undefined
+      ? { label: "Relay: checking…", color: "text.disabled" }
+      : !turnProvisioned
+        ? { label: "Relay: not configured", color: "text.disabled" }
+        : relayedCount > 0
+          ? { label: `Relay: carrying ${relayedCount} of ${peers.length}`, color: "warning.main" }
+          : { label: "Relay: available, not needed", color: "success.main" };
+
   return (
     <Box
       ref={panelRef}
@@ -262,6 +277,12 @@ export default function VideoDiagPanel() {
 
       <Collapse in={!collapsed}>
         <Box sx={{ px: 1, py: 0.75, display: "flex", flexDirection: "column", gap: 0.5 }}>
+          <Typography
+            variant="caption"
+            sx={{ color: relayStatus.color, fontWeight: 600, letterSpacing: 0.2 }}
+          >
+            {relayStatus.label}
+          </Typography>
           {peers.length === 0 && (
             <Typography variant="caption" sx={{ color: "text.secondary", fontStyle: "italic" }}>
               No peers yet — waiting to connect…
