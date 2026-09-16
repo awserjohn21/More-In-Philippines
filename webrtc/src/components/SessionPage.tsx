@@ -19,6 +19,7 @@ import {
   CssBaseline,
 } from "@mui/material";
 import { roomTheme } from "../theme";
+import { resolveStageSizing } from "./Video/stageSizing";
 import SettingsIcon from "@mui/icons-material/Settings";
 import LockOutlinedIcon from "@mui/icons-material/LockOutlined";
 import CheckCircleOutlinedIcon from "@mui/icons-material/CheckCircleOutlined";
@@ -163,14 +164,10 @@ function SessionPage() {
     </ToggleButtonGroup>
   );
 
-  const stageSizing = (() => {
-    if (stageLayout === "document") return { doc: 1, video: 0, videoRail: true };
-    if (stageLayout === "split") return { doc: 1, video: 1, videoRail: false };
-    // auto
-    return isScreenSharing
-      ? { doc: 1, video: 3, videoRail: false }
-      : { doc: 3, video: 1, videoRail: true };
-  })();
+  /** Whether the document column renders at all — the JSX below gates on this same value,
+   *  so the sizing rule and the render condition cannot drift apart. */
+  const docOnStage = Boolean(presentedDoc || sharedEditorOpen);
+  const stageSizing = resolveStageSizing({ docOnStage, stageLayout, isScreenSharing });
   const [isRecording, setIsRecording] = useState(false);
   const [recordedBlob, setRecordedBlob] = useState<Blob | null>(null);
   /** Bumped whenever the recording is downloaded or discarded, so the room stops warning
@@ -818,7 +815,7 @@ function SessionPage() {
                 which is the lawyer's own Zustand state and reaches nobody else — gating
                 on that directly is what previously hid the co-edited editor from every
                 client. */}
-            {(presentedDoc || sharedEditorOpen) && (
+            {docOnStage && (
             <Box sx={{ flexGrow: stageSizing.doc, flexShrink: 1, flexBasis: 0, minWidth: 0, display: "flex", flexDirection: "column", minHeight: 0, transition: "flex-grow 0.35s ease" }}>
               {presentedDoc ? (
                 // Fills the stage rather than claiming a fixed slice of the viewport. The
