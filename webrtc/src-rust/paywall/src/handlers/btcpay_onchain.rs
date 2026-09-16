@@ -1,6 +1,6 @@
 // src/handlers/btcpay_onchain.rs  (replaces handlers/ldk_onchain.rs)
 use actix_web::{get, post, web, HttpRequest, HttpResponse, Responder, ResponseError};
-//use qrcode::{render::svg, QrCode};
+use qrcode::{render::svg, QrCode};
 use serde_json::json;
 use sqlx::Row;
 
@@ -183,10 +183,23 @@ pub async fn generate_onchain_payment(
         }
     };
 
+    // The client renders this straight into the modal. It was never sent — the response
+    // carried no `qr_svg` at all — so `paymentData.qr_svg` was always undefined and the
+    // on-chain QR silently rendered nothing.
+    //
+    // BIP21 rather than a bare address, matching the Lightning path: a wallet scanning this
+    // gets the amount too, instead of the payer typing it and getting it wrong.
+    let amount_btc = consultation_fee_sats as f64 / 100_000_000.0;
+    let uri = format!("bitcoin:{}?amount={:.8}", address, amount_btc);
+    let qr_svg = QrCode::new(uri.as_bytes())
+        .map(|c| c.render::<svg::Color>().min_dimensions(220, 220).build())
+        .unwrap_or_default();
+
     HttpResponse::Ok().json(json!({
         "id": payment_id,
         "address": address,
-         "checkout_url": checkout_link,
+        "qr_svg": qr_svg,
+        "checkout_url": checkout_link,
         "message": "Complete your payment in the secure checkout.",
         "expires_at": expires_at,
     }))
@@ -384,6 +397,14 @@ pub async fn get_user_onchain_payments(
     // Scoped to the caller's OWN payments to this lawyer — previously this returned the
     // lawyer's 5 most recent payments from ANY client (address/amount/txid included),
     // a cross-client leak. See migration 046_btcpay_onchain_client_binding.sql.
+    // `limit` was read from the query string by the caller and ignored here — the modal asks
+    // for 1000 and always received 5. Clamped rather than trusted: this is client input.
+    let limit: i64 = query
+        .get("limit")
+        .and_then(|v| v.parse::<i64>().ok())
+        .unwrap_or(5)
+        .clamp(1, 1000);
+
     let payments = sqlx::query_as::<_, BtcPayOnchainPayment>(
         r#"
         SELECT id, lawyer_id, client_id, btcpay_invoice_id, address, txid,
@@ -394,11 +415,12 @@ pub async fn get_user_onchain_payments(
         FROM btcpay_onchain_payments
         WHERE lawyer_id = $1 AND client_id = $2
         ORDER BY created_at DESC
-        LIMIT 5
+        LIMIT $3
         "#,
     )
     .bind(lawyer_id)
     .bind(client_id)
+    .bind(limit)
     .fetch_all(&db.pool)
     .await;
 
