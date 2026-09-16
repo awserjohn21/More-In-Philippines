@@ -28,11 +28,38 @@ jest.mock('../../components/Utils/pdfDocument', () => ({
   pdfToBlob: () => new Blob(),
 }));
 
+const mockPost = jest.fn();
 jest.mock('../../components/Utils/apiClient', () => ({
   __esModule: true,
-  default: { get: jest.fn().mockResolvedValue({ data: [] }), post: jest.fn() },
+  default: {
+    get: jest.fn().mockResolvedValue({ data: [] }),
+    post: (...args: unknown[]) => mockPost(...args),
+  },
   extractApiError: () => 'error',
 }));
+
+jest.mock('../../components/Utils/AlertContext', () => ({
+  __esModule: true,
+  showAlert: jest.fn(),
+  showConfirm: jest.fn().mockResolvedValue(true),
+}));
+
+// jsdom ships no Blob.prototype.arrayBuffer, and the binary path reads the first 16 bytes to
+// check the file's magic number against its extension. Without this the upload dies inside
+// `handleBinaryUpload` — which does prove the routing, but stops short of the assertion.
+if (!Blob.prototype.arrayBuffer) {
+  Object.defineProperty(Blob.prototype, 'arrayBuffer', {
+    configurable: true,
+    value(this: Blob) {
+      return new Promise<ArrayBuffer>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result as ArrayBuffer);
+        reader.onerror = () => reject(reader.error);
+        reader.readAsArrayBuffer(this);
+      });
+    },
+  });
+}
 
 const ROOM = '42';
 const EPOCH = 1;
@@ -112,6 +139,53 @@ describe('SessionDocuments editing', () => {
     renderPanel(true);
 
     await waitFor(() => expect(screen.getByText('scan.pdf')).toBeInTheDocument());
+    expect(screen.queryByRole('button', { name: /edit/i })).toBeNull();
+  });
+});
+
+
+/**
+ * The question people keep asking: a .docx is an editable document everywhere else, so why not
+ * here. Because the text lane is `.txt .md .markdown .html .htm` — a .docx is bytes, stored
+ * and served back as uploaded, with no CRDT body to open. This pins that, so the day someone
+ * adds DOCX import the test says plainly what changed.
+ */
+describe('SessionDocuments — an uploaded .docx', () => {
+  it('takes the binary lane, so it is stored rather than parsed into the editor', async () => {
+    const user = userEvent.setup();
+    mockPost.mockResolvedValue({
+      data: {
+        id: 77, uploader_user_id: 5, filename: 'contract.docx',
+        mime_type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        size_bytes: 4096,
+      },
+    });
+    renderPanel(true);
+
+    // Magic bytes matter: the picker validates the signature, and a .docx is a ZIP (PK\x03\x04).
+    const docx = new File([new Uint8Array([0x50, 0x4b, 0x03, 0x04, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])], 'contract.docx', {
+      type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    });
+    const input = document.querySelector('input[type="file"]') as HTMLInputElement;
+    await user.upload(input, docx);
+
+    // The binary endpoint, not the CRDT: routed by extension before the file is ever read.
+    await waitFor(() =>
+      expect(mockPost).toHaveBeenCalledWith(
+        expect.stringContaining('/api/session_documents/'),
+        expect.anything(),
+        expect.anything(),
+      )
+    );
+  });
+
+  it('gets no Edit button once stored — there is no body to open', async () => {
+    seedSessionDocs(ROOM_DOC, [
+      { id: 77, title: 'contract.docx', author: 'Shared file', kind: 'file', sizeBytes: 4096, uploaderId: 5 },
+    ]);
+    renderPanel(true);
+
+    await waitFor(() => expect(screen.getByText('contract.docx')).toBeInTheDocument());
     expect(screen.queryByRole('button', { name: /edit/i })).toBeNull();
   });
 });
