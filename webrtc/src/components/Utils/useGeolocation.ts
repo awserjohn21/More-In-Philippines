@@ -38,9 +38,25 @@ function readCachedFix(): CachedFix | null {
     const raw = localStorage.getItem(GEO_CACHE_KEY);
     if (!raw) return null;
     const fix = JSON.parse(raw) as CachedFix;
-    return Date.now() - fix.at < GEO_CACHE_TTL_MS ? fix : null;
+    if (Date.now() - fix.at < GEO_CACHE_TTL_MS) return fix;
+    // Deleted rather than left to linger — past its TTL it is location data nothing will use.
+    localStorage.removeItem(GEO_CACHE_KEY);
+    return null;
   } catch {
     return null;
+  }
+}
+
+/**
+ * Drops the cached fix. Called from `clearNamespacedAccountInfo` on logout: this is the
+ * viewer's own approximate location, and on a shared browser it must not outlive their
+ * session — nothing else clears it, since it is not account info.
+ */
+export function clearCachedFix(): void {
+  try {
+    localStorage.removeItem(GEO_CACHE_KEY);
+  } catch {
+    // Nothing to do; an unavailable store has nothing to clear.
   }
 }
 
