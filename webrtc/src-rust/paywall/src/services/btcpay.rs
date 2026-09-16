@@ -953,13 +953,17 @@ pub async fn forward_onchain_to_lawyer(
             .map_err(|_| format!("Lawyer #{} has no onchain_address column", lawyer_id))?,
         None => {
             let _ = tx.rollback().await;
-            return Err(format!("Lawyer #{} not found", lawyer_id));
+            let err = format!("Lawyer #{} not found", lawyer_id);
+            let _ = record_btcpay_forward_error(db, payment_id, &err).await;
+            return Err(err);
         }
     };
 
     if lawyer_address.is_empty() {
         let _ = tx.rollback().await;
-        return Err(format!("Lawyer #{} has no onchain_address set", lawyer_id));
+        let err = format!("Lawyer #{} has no onchain_address set", lawyer_id);
+        let _ = record_btcpay_forward_error(db, payment_id, &err).await;
+        return Err(err);
     }
 
     let already_forwarded =
@@ -973,7 +977,9 @@ pub async fn forward_onchain_to_lawyer(
 
     if already_forwarded {
         let _ = tx.rollback().await;
-        return Err(format!("Payment #{} already forwarded", payment_id));
+        let err = format!("Payment #{} already forwarded", payment_id);
+        let _ = record_btcpay_forward_error(db, payment_id, &err).await;
+        return Err(err);
     }
 
     let _ = tx.rollback().await; // release locks before network call

@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE refund_requests SET status = 'settled', settled_at = now(), updated_at = now() WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "4554f13e0bcbde98ae7a73a7c66e3846fbce456cb7692c365f6cf67e05321e6f"
+}
