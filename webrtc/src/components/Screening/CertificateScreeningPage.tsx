@@ -28,6 +28,8 @@ import { createScreeningSubmission, fetchLawyers, listScreeningSubmissions, uplo
 import { convertToHex, fetchMetadata } from "../Utils/NostrUtilsGlobal";
 import { displayNameFromMetadata, shortNpub } from "../Utils/npubDisplay";
 import QualifiedBeneficiaryForm from "./QualifiedBeneficiaryForm";
+import { renderAnnexB, annexBFileName } from "./annexB";
+import { downloadBlob } from "../Utils/downloadFile";
 import {
   buildFormData,
   hasClaimedGround,
@@ -191,6 +193,26 @@ export default function CertificateScreeningPage() {
     }
 
     setFile(selected);
+  };
+
+  /**
+   * The declaration as the paper instrument, pre-filled from what was submitted.
+   *
+   * §6 is a signature and §7 a notary's jurat — neither can be executed in a web form. Rather
+   * than deciding whether an in-app declaration stands in for the notarised one, this hands
+   * back the form already filled, so whatever notarisation turns out to be required can still
+   * happen to it. Only the signing is left in pen.
+   *
+   * `EMPTY_DECLARATION` as the base so a submission made before a field existed still renders
+   * every row, as a blank rather than as a gap.
+   */
+  const downloadDeclaration = async (formData: unknown) => {
+    const draft = { ...EMPTY_DECLARATION, ...(formData as Partial<DeclarationDraft> ?? {}) };
+    // Loaded on demand: pdfDocument is the only module that pulls in jspdf, which is ESM and
+    // large, and this page must not carry it just to render a list.
+    const { createPdfDoc, pdfToBlob } = await import("../Utils/pdfDocument");
+    const doc = renderAnnexB(createPdfDoc(), draft);
+    downloadBlob(pdfToBlob(doc), annexBFileName(draft.full_name));
   };
 
   const onSubmit = async (event: FormEvent<HTMLFormElement>) => {
@@ -560,6 +582,18 @@ export default function CertificateScreeningPage() {
                           sx={{ textTransform: "capitalize", fontWeight: 600 }}
                         />
                       </Box>
+
+                      {submission.form_data != null && (
+                        <Button
+                          size="small"
+                          variant="outlined"
+                          sx={{ mb: 1 }}
+                          onClick={() => void downloadDeclaration(submission.form_data)}
+                          aria-label={`Download the signed declaration form for submission #${submission.id}`}
+                        >
+                          Download to sign
+                        </Button>
+                      )}
 
                       {/* Secondary metadata — less prominent (Serial Position Effect) */}
                       <Typography variant="caption" color="text.secondary" sx={{ display: "block" }}>
