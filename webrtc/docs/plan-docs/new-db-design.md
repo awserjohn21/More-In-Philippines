@@ -260,16 +260,34 @@ tag out from under them.
 | payment_session_id | integer | | |
 | attorney_confirmed | boolean | NOT NULL | false |
 | reserved_until | timestamptz | | |
+
+- PRIMARY KEY (id)
+- CHECK: status IN ('booked','unavailable','cancelled','pending')
+- CHECK: end_time > start_time
+
+> Note: payment-rail settlement fields (`payment_tier`, `lightning_payment_hash`,
+> `payment_proof_key`, `invoice_id`, `onchain_payment_id`) moved to `slot_payments` below —
+> they were mutually exclusive per row (only one or two ever non-NULL depending on the payment
+> rail used) and grew a new nullable column with every rail added, mixing payment-settlement
+> concerns into a table whose job is booking/scheduling. This is a **proposed target-design
+> change**; the live schema still has all five columns directly on `lawyer_time_slots`.
+
+## **`slot_payments`** — 1:1 payment-settlement detail for a booking, split out of
+`lawyer_time_slots` so a new payment rail doesn't mean another nullable column on the core
+scheduling table.
+
+| Column | Type | Nullable | Default |
+|---|---|---|---|
+| slot_id | bigint | NOT NULL | |
 | payment_tier | character varying(32) | | |
 | lightning_payment_hash | text | | |
 | payment_proof_key | text | | |
 | invoice_id | integer | | |
 | onchain_payment_id | integer | | |
 
-- PRIMARY KEY (id)
-- CHECK: status IN ('booked','unavailable','cancelled','pending')
-- CHECK: end_time > start_time
-- UNIQUE INDEX `ux_lawyer_time_slots_onchain_payment_id` ON (onchain_payment_id) WHERE onchain_payment_id IS NOT NULL
+- PRIMARY KEY (slot_id)
+- FOREIGN KEY (slot_id) → lawyer_time_slots(id) ON DELETE CASCADE
+- UNIQUE INDEX `ux_slot_payments_onchain_payment_id` ON (onchain_payment_id) WHERE onchain_payment_id IS NOT NULL
 
 ## **`booking_reschedule_requests`** — client-proposed reschedule of an existing booking; the
 booking's actual `start_time`/`end_time` only change once the lawyer accepts.
@@ -333,6 +351,32 @@ intentionally get no row here — there is no automated verification for that ra
 - FOREIGN KEY (slot_id) → lawyer_time_slots(id) ON DELETE CASCADE
 - FOREIGN KEY (client_id) → users(id) ON DELETE SET NULL
 - FOREIGN KEY (lawyer_id) → users(id) ON DELETE SET NULL
+
+## **`referrals`** — lawyer-to-lawyer matter referral, backing the Counsel tab's "Refer a
+matter" button. Models a referral as (referring lawyer, referred-to lawyer, one of the
+referring lawyer's own bookings, note) — the booking stands in for "the matter", since no
+case-file entity exists in the schema yet (deliberately not invented for this button alone).
+
+| Column | Type | Nullable | Default |
+|---|---|---|---|
+| id | bigint | NOT NULL | |
+| referring_lawyer_id | integer | NOT NULL | |
+| referred_to_lawyer_id | integer | NOT NULL | |
+| booking_id | bigint | NOT NULL | |
+| note | text | | |
+| status | character varying(20) | NOT NULL | 'pending' |
+| created_at | timestamptz | NOT NULL | CURRENT_TIMESTAMP |
+| responded_at | timestamptz | | |
+
+- PRIMARY KEY (id)
+- CHECK: status IN ('pending','accepted','declined')
+- CHECK: referring_lawyer_id <> referred_to_lawyer_id (no self-referral)
+- UNIQUE (booking_id, referred_to_lawyer_id) — the same matter can't be referred to the same
+  colleague twice; re-referring to a *different* colleague after a decline stays allowed
+- FOREIGN KEY (referring_lawyer_id) → users(id) — RESTRICT (default), not CASCADE, so an
+  account with referral history can't be silently erased out from under one
+- FOREIGN KEY (referred_to_lawyer_id) → users(id) — RESTRICT (default)
+- FOREIGN KEY (booking_id) → lawyer_time_slots(id) ON DELETE CASCADE
 
 ## **`screening_submissions`** — certificate-of-indigency ML screening.
 
@@ -430,7 +474,7 @@ backend authorization source.
 | details | jsonb | | |
 
 - PRIMARY KEY (id)
-- CHECK: category IN ('auth','account_admin','ticket','sla','badge','attachment','other')
+- CHECK: category IN ('auth','account_admin','ticket','sla','badge','session','attachment','other')
 - CHECK: severity IN ('debug','info','warning','error','critical')
 - FOREIGN KEY (actor_user_id) → users(id) ON DELETE SET NULL
 
@@ -447,11 +491,18 @@ backend authorization source.
 | badge_version | smallint | NOT NULL | 1 |
 | nostr_event_id | character varying(64) | | |
 | revoked_at | timestamptz | | |
+| nip58_award_event_id | character varying(64) | | |
+| nip58_badge_coordinate | character varying(128) | | |
 
 - PRIMARY KEY (id)
 - CHECK: badge_type IN ('lawyer','paralegal','super_admin')
 - FOREIGN KEY (npub) → users(npub) ON DELETE CASCADE
 - UNIQUE INDEX `uq_account_badges_active` ON (npub) WHERE revoked_at IS NULL
+
+> Note: `nip58_award_event_id`/`nip58_badge_coordinate` are additive, best-effort NIP-58
+> dual-publish support (kind-8 Badge Award id + the Host's kind-30009 Badge Definition
+> coordinate) alongside the existing authoritative kind-30777 badge — both nullable, set once
+> per lawyer.
 
 ## **`lawyer_cleanup_worker_config`** / **`lawyer_cleanup_breaker_episode`** — singleton
 config/circuit-breaker rows for a background lawyer-cleanup worker.
