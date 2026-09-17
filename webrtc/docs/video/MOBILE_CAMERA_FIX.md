@@ -6,7 +6,7 @@ On mobile Chrome, the local camera tile displayed a black screen in the video co
 
 ## Why Previous Fixes Failed
 
-Five attempts were made before identifying the structural root cause:
+Four attempts were made before identifying the structural root cause:
 
 1. **`loadedmetadata` guard** — waited for the event before calling `play()`. The event never fired because `srcObject` wasn't set yet.
 2. **Moved `srcObject` assignment before audio processing** — changed ordering so the raw stream was assigned before `applyRnnoiseToStream`. Still black.

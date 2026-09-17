@@ -2696,17 +2696,19 @@ const VideoChat: React.FC<VideoChatProps> = ({
                 </NameBar>
               </>
             ) : (
-              // Remote peer is sharing — show their stream full-size
+              // Remote peer is sharing — show their stream full-size.
+              //
+              // Deliberately NOT gated on `isCameraLoading`: that is this device's own camera
+              // acquisition, which has nothing to do with someone else's screen. Gating on it
+              // meant the <video> was never mounted while the local camera came up, so
+              // `spotlightVideoRef` never fired and the already-arrived share could not
+              // attach at all — the viewer sat on a skeleton while attachStream retried.
               <>
-                {isCameraLoading ? (
-                  <Skeleton variant="rectangular" sx={{ width: "100%", height: "100%", bgcolor: "brand.surfaceRaise" }} />
-                ) : (
-                  <video
-                    ref={spotlightVideoRef}
-                    autoPlay playsInline muted={remoteAudioMuted}
-                    style={{ width: "100%", height: "100%", objectFit: "contain", display: "block" }}
-                  />
-                )}
+                <video
+                  ref={spotlightVideoRef}
+                  autoPlay playsInline muted={remoteAudioMuted}
+                  style={{ width: "100%", height: "100%", objectFit: "contain", display: "block" }}
+                />
                 <NameBar>
                   <Typography variant="body2" sx={{ color: "text.primary", fontWeight: 700, textShadow: "0 1px 4px rgba(0,0,0,0.9)", lineHeight: 1.2 }}>
                     {participants[spotlightPeerId] || "Participant"}'s screen
