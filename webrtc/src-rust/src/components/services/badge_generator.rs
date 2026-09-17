@@ -21,6 +21,11 @@ const INK: Rgb<u8> = Rgb([247, 237, 228]); // #F7EDE4
 const GOLD: Rgb<u8> = Rgb([231, 184, 79]); // #E7B84F
 /// Secondary text: the brief's dark-mode `--text-secondary`.
 const MUTED: Rgb<u8> = Rgb([157, 178, 184]); // #9DB2B8
+/// Paralegal accent — sage, matching that role's colour in the dashboard's own
+/// permission cards (dark-mode variant, since this sits on a dark ground).
+const SAGE: Rgb<u8> = Rgb([95, 160, 133]); // #5FA085
+/// Super Admin accent — clay, same source as `SAGE` above.
+const CLAY: Rgb<u8> = Rgb([206, 129, 99]); // #CE8163
 
 const W: u32 = 800;
 const H: u32 = 500;
@@ -74,11 +79,12 @@ fn abbrev_npub(npub: &str) -> String {
 /// so the function stays total.
 fn label_and_accent(badge_type: &str) -> (String, Rgb<u8>) {
     match badge_type {
-        "lawyer" => ("VERIFIED LAWYER".to_string(), GOLD),
-        // Sage and clay, matching the roles' colours in the dashboard's own permission
-        // cards — but the dark-mode variants, since this sits on a dark ground.
-        "paralegal" => ("PARALEGAL".to_string(), Rgb([95, 160, 133])), // #5FA085 sage
-        "super_admin" => ("SUPER ADMIN".to_string(), Rgb([206, 129, 99])), // #CE8163 clay
+        // Exact casing, not auto-uppercased like every other role below: "miLawyer" is a
+        // brand term (lowercase "mi", capital "L"), matching the "certified-milawyer" NIP-58
+        // definition slug and the "Certified miLawyer" alt text used elsewhere in the app.
+        "lawyer" => ("CERTIFIED miLawyer".to_string(), GOLD),
+        "paralegal" => ("PARALEGAL".to_string(), SAGE),
+        "super_admin" => ("SUPER ADMIN".to_string(), CLAY),
         other => (other.to_uppercase().replace('_', " "), GOLD),
     }
 }
@@ -88,7 +94,7 @@ fn label_and_accent(badge_type: &str) -> (String, Rgb<u8>) {
 // ┌──────────────────────────────────────────────────────────────────────────┐
 // │ (double gold border, 2 px lines at offset 8 and 10)                     │
 // │                                                                          │
-// │  VERIFIED LAWYER                                 bold white 52 pt        │
+// │  CERTIFIED miLawyer                              bold white 52 pt        │
 // │                                                                          │
 // │  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━  gold accent line 3 px  │
 // │                                                                          │
@@ -102,7 +108,7 @@ fn label_and_accent(badge_type: &str) -> (String, Rgb<u8>) {
 // │                                                                          │
 // │                                                                          │
 // │  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━  gold separator 2 px    │
-// │  Auto Drafter                                    white regular 18 pt     │
+// │  MoreInLaw                                       white regular 18 pt     │
 // └──────────────────────────────────────────────────────────────────────────┘
 //
 //  Ground: deep teal #17414F  │  Text: ivory #F7EDE4  │  Accents: gold #E7B84F
@@ -188,7 +194,7 @@ pub fn generate_badge_image(
         420,
         Scale::uniform(18.0),
         &regular,
-        "Auto Drafter",
+        "MoreInLaw",
     );
 
     let mut buf = std::io::Cursor::new(Vec::new());

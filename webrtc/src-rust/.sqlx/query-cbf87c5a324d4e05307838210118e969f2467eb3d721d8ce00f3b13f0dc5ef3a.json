@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE account_badges SET nostr_delivery_status = 'pending'\n         WHERE nostr_delivery_status = 'in_flight'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "cbf87c5a324d4e05307838210118e969f2467eb3d721d8ce00f3b13f0dc5ef3a"
+}

@@ -125,6 +125,7 @@ use crate::components::services::approval_cache::ApprovalCache;
 use crate::components::services::attachment_lifecycle::start_attachment_lifecycle_worker;
 use crate::components::services::challenge_sweeper::start_challenge_sweeper;
 use crate::components::services::github_issue_outbox::start_github_issue_outbox_worker;
+use crate::components::services::nostr_badge_outbox::start_nostr_badge_outbox_worker;
 use crate::components::services::host_github_config_cache::{
     start_host_github_config_refresher, HostGithubConfigCache,
 };
@@ -364,6 +365,12 @@ async fn main() -> std::io::Result<()> {
     // needs to service Host-targeted tickets either way; each row resolves its own config at
     // delivery time and stays `pending` if that one isn't configured yet.
     start_github_issue_outbox_worker(pool.clone(), host_github_config_cache.clone());
+
+    // Nostr badge outbox worker: publishes the kind-30777 lawyer badge to Nostr relays in the
+    // background with retry/backoff (same shape as the GitHub outbox above). Runs
+    // unconditionally -- resolves whether HOST_OPERATOR_NSEC/HOST_BADGE_RELAYS are configured
+    // per attempt and reverts to `pending` (no wasted attempts) when they aren't.
+    start_nostr_badge_outbox_worker(pool.clone());
 
     // Chat attachment lifecycle sweeper (AD-101 Phase 6): withdraws unaccessed attachments,
     // then permanently erases long-withdrawn ones. Always runs -- unlike the screening workers,

@@ -28,6 +28,8 @@ interface Counsel {
   image: string;
   location: string;
   isPlaceholder?: boolean;
+  /** Whether this lawyer has an active (non-revoked) verified-lawyer badge (`account_badges`). */
+  hasBadge?: boolean;
 }
 
 type Phase = "loading" | "fallback" | "loaded";
@@ -91,7 +93,7 @@ export default function CounselCarousel() {
         const resp = await api.get("/db_api/lawyers");
         if (cancelled) return;
 
-        const raw: { id: number; npub: string }[] = resp.data ?? [];
+        const raw: { id: number; npub: string; has_badge?: boolean }[] = resp.data ?? [];
         if (raw.length === 0) {
           setCounsel(PLACEHOLDERS);
           setPhase("fallback");
@@ -104,6 +106,7 @@ export default function CounselCarousel() {
           name: l.npub.length > 12 ? `${l.npub.slice(0, 8)}…${l.npub.slice(-4)}` : l.npub,
           image: "",
           location: "",
+          hasBadge: l.has_badge,
         }));
         setCounsel(initial);
         setPhase("loaded");
@@ -238,8 +241,22 @@ export default function CounselCarousel() {
         >
           {c.isPlaceholder ? <AccountCircleIcon /> : c.name.charAt(0).toUpperCase()}
         </Avatar>
-        <Typography variant="h6" sx={{ fontWeight: 600, lineHeight: 1.2, wordBreak: "break-word" }}>
+        <Typography
+          variant="h6"
+          sx={{
+            fontWeight: 600, lineHeight: 1.2, wordBreak: "break-word",
+            display: "flex", alignItems: "center", gap: 0.5,
+          }}
+        >
           {c.name}
+          {c.hasBadge && (
+            <Box
+              component="img"
+              src="/badges/badge.svg"
+              alt="Certified miLawyer"
+              sx={{ width: 20, height: 20, flexShrink: 0 }}
+            />
+          )}
         </Typography>
       </Box>
 

@@ -46,10 +46,21 @@
 //! privacy assessment) — both are permanent once published, so dropped fields
 //! never accidentally leak.
 //!
-//! Best-effort and non-fatal: any failure (unconfigured key/relays, network) is
-//! logged and swallowed so it never affects the approval outcome. The platform
-//! badge (DB row + image) is issued independently and remains authoritative for
-//! gating; the Nostr layer is the portable, publicly-verifiable copy.
+//! The platform badge (DB row + image) is issued independently and remains
+//! authoritative for gating; the Nostr layer is the portable, publicly-verifiable
+//! copy.
+//!
+//! **Delivery is retried, not fire-and-forget.** `approve_lawyer`/`badge_request`
+//! no longer call this module's publish function directly and inline with
+//! approval — that used to mean a misconfigured key/relay set, or a transient
+//! relay failure at that exact moment, silently and permanently lost the Nostr
+//! publish with no retry. `attempt_account_badge` now only creates the
+//! `account_badges` row (`nostr_delivery_status` defaults to `'pending'`), and
+//! `services::nostr_badge_outbox` is the sole caller of [`try_publish_badge`],
+//! polling for pending/failed rows and retrying with exponential backoff —
+//! exactly the pattern `services::github_issue_outbox` already uses for ticket
+//! filing. This module still never blocks or fails the approval request itself;
+//! it just no longer needs to swallow the *retry* problem too.
 //!
 //! ## Additive NIP-58 dual-publish (decided, not a replacement for kind 30777)
 //!
@@ -174,18 +185,41 @@ fn build_badge_award(keys: &Keys, definition: &Event, lawyer_pubkey: PublicKey) 
     }
 }
 
-/// Publish (or supersede) the Host-authored, addressable lawyer badge for
-/// `lawyer_npub` with `status`, and write the resulting event id back onto the
-/// active `account_badges` row.
-///
-/// Never returns an error — this is a best-effort side effect of approval.
-async fn publish_lawyer_badge_with_status(pool: &PgPool, lawyer_npub: &str, status: &str) {
-    // Per-Host operator key. Absent in dev / unconfigured Hosts → skip publishing
-    // (the platform badge still exists); do not fall back to any other key.
-    let keys = match host_operator_keys() {
-        Some(k) => k,
-        None => return,
-    };
+/// Why a delivery attempt didn't produce a published badge, and what the caller
+/// (the outbox worker) should do about it.
+pub enum BadgeError {
+    /// `HOST_OPERATOR_NSEC` or `HOST_BADGE_RELAYS` isn't configured. Not a
+    /// delivery failure — there's nowhere to publish yet — so the outbox
+    /// reverts the row to `pending` without burning an attempt or backing off.
+    Unconfigured,
+    /// Will never succeed on retry (e.g. a malformed npub, or event
+    /// build/signing failure — both deterministic). The outbox abandons
+    /// immediately rather than retrying something that can't change.
+    Permanent(String),
+    /// Transient — a relay/network failure. The outbox retries with backoff.
+    Retryable(String),
+}
+
+/// Result of a successful publish, for the caller to persist.
+pub struct PublishedBadge {
+    pub event_id: String,
+    pub nip58_award_event_id: Option<String>,
+    pub nip58_badge_coordinate: Option<String>,
+}
+
+/// Build, sign, and publish (or supersede) the Host-authored, addressable
+/// lawyer badge for `lawyer_npub` with `status`. Does not touch the database
+/// except to check whether a NIP-58 award was already sent — callers persist
+/// the result via [`record_publish_success`].
+pub async fn try_publish_badge(
+    pool: &PgPool,
+    lawyer_npub: &str,
+    status: &str,
+) -> Result<PublishedBadge, BadgeError> {
+    // Per-Host operator key. Absent in dev / unconfigured Hosts → nowhere to
+    // publish yet (the platform badge still exists); do not fall back to any
+    // other key.
+    let keys = host_operator_keys().ok_or(BadgeError::Unconfigured)?;
 
     // Relay set must overlap the frontend's reading relays (exact URLs, incl.
     // trailing slash) or published badges won't appear after refresh. Comma-
@@ -197,17 +231,11 @@ async fn publish_lawyer_badge_with_status(pool: &PgPool, lawyer_npub: &str, stat
         .filter(|s| !s.is_empty())
         .collect();
     if relays.is_empty() {
-        warn!("HOST_BADGE_RELAYS not set — skipping Nostr badge publish");
-        return;
+        return Err(BadgeError::Unconfigured);
     }
 
-    let lawyer_pubkey = match PublicKey::from_bech32(lawyer_npub) {
-        Ok(pk) => pk,
-        Err(e) => {
-            error!(error = %e, npub = lawyer_npub, "invalid lawyer npub — skipping publish");
-            return;
-        }
-    };
+    let lawyer_pubkey = PublicKey::from_bech32(lawyer_npub)
+        .map_err(|e| BadgeError::Permanent(format!("invalid lawyer npub: {e}")))?;
 
     // Build the Host-authored attestation tags. The event is signed by the Host
     // operator key below (that signature is the attestation — no separate
@@ -217,32 +245,20 @@ async fn publish_lawyer_badge_with_status(pool: &PgPool, lawyer_npub: &str, stat
     // `#d`/`#p` relay-filter lookups. This is the tag that makes the event
     // addressable — see the module doc for why that matters.
     let lawyer_hex = lawyer_pubkey.to_hex();
+    let role_tag = Tag::parse(&["attr", "role", "lawyer"])
+        .map_err(|e| BadgeError::Permanent(format!("failed to build role tag: {e}")))?;
+    let status_tag = Tag::parse(&["status", status])
+        .map_err(|e| BadgeError::Permanent(format!("failed to build status tag: {e}")))?;
     let tags = vec![
         Tag::identifier(lawyer_hex.clone()), // ["d", <lawyer hex>] — per-(Host,lawyer) slot
         Tag::public_key(lawyer_pubkey),      // ["p", <lawyer hex>] — subject, standard lookup
-        match Tag::parse(&["attr", "role", "lawyer"]) {
-            Ok(t) => t,
-            Err(e) => {
-                error!(error = %e, "failed to build role tag");
-                return;
-            }
-        },
-        match Tag::parse(&["status", status]) {
-            Ok(t) => t,
-            Err(e) => {
-                error!(error = %e, "failed to build status tag");
-                return;
-            }
-        },
+        role_tag,
+        status_tag,
     ];
 
-    let event = match EventBuilder::new(Kind::Custom(BADGE_KIND), "", tags).to_event(&keys) {
-        Ok(ev) => ev,
-        Err(e) => {
-            error!(error = %e, "failed to build/sign badge event");
-            return;
-        }
-    };
+    let event = EventBuilder::new(Kind::Custom(BADGE_KIND), "", tags)
+        .to_event(&keys)
+        .map_err(|e| BadgeError::Permanent(format!("failed to build/sign badge event: {e}")))?;
     let event_id_hex = event.id.to_hex();
 
     // Publish to the configured relays.
@@ -253,17 +269,19 @@ async fn publish_lawyer_badge_with_status(pool: &PgPool, lawyer_npub: &str, stat
         }
     }
     client.connect().await;
-    let publish_result = client.send_event(event).await;
 
-    if let Err(e) = publish_result {
-        error!(error = %e, npub = lawyer_npub, "failed to publish badge event to relays");
+    if let Err(e) = client.send_event(event).await {
         client.disconnect().await.ok();
-        return;
+        return Err(BadgeError::Retryable(format!(
+            "failed to publish badge event to relays: {e}"
+        )));
     }
 
     // NIP-58 dual-publish, additive to the kind-30777 event above — see the
     // module doc. Only attempted on the "active" path: a kind-8 award cannot
-    // be un-awarded, so there is nothing to (re)send on "revoked".
+    // be un-awarded, so there is nothing to (re)send on "revoked". Failures
+    // here are logged but don't fail the overall publish — kind 30777 above
+    // already succeeded and is what gates everything.
     let mut nip58_award_event_id: Option<String> = None;
     let mut nip58_badge_coordinate: Option<String> = None;
     if status == "active" {
@@ -302,43 +320,63 @@ async fn publish_lawyer_badge_with_status(pool: &PgPool, lawyer_npub: &str, stat
 
     client.disconnect().await.ok();
 
-    // Link the layers: persist event ids on the active platform badge row.
-    // COALESCE preserves nip58_award_event_id/nip58_badge_coordinate already
-    // set from a prior approval (e.g. this call is a "revoked" republish, or
-    // NIP-58 env vars are unset this time but were set previously).
-    if let Err(e) = sqlx::query!(
+    info!(npub = lawyer_npub, event_id = %event_id_hex, status, "published lawyer badge to Nostr");
+    Ok(PublishedBadge {
+        event_id: event_id_hex,
+        nip58_award_event_id,
+        nip58_badge_coordinate,
+    })
+}
+
+/// Persists a successful [`try_publish_badge`] result onto the active
+/// `account_badges` row and marks it delivered. COALESCE preserves
+/// `nip58_award_event_id`/`nip58_badge_coordinate` already set from a prior
+/// attempt (e.g. this call is a "revoked" republish, or NIP-58 env vars are
+/// unset this time but were set previously).
+pub async fn record_publish_success(
+    pool: &PgPool,
+    lawyer_npub: &str,
+    published: &PublishedBadge,
+) -> Result<(), sqlx::Error> {
+    sqlx::query!(
         "UPDATE account_badges
          SET nostr_event_id = $1,
              nip58_award_event_id = COALESCE($3, nip58_award_event_id),
-             nip58_badge_coordinate = COALESCE($4, nip58_badge_coordinate)
+             nip58_badge_coordinate = COALESCE($4, nip58_badge_coordinate),
+             nostr_delivery_status = 'delivered',
+             nostr_last_error = NULL
          WHERE npub = $2 AND badge_type = 'lawyer' AND revoked_at IS NULL",
-        event_id_hex,
+        published.event_id,
         lawyer_npub,
-        nip58_award_event_id,
-        nip58_badge_coordinate,
+        published.nip58_award_event_id,
+        published.nip58_badge_coordinate,
     )
     .execute(pool)
-    .await
-    {
-        error!(error = ?e, npub = lawyer_npub, "failed to write back nostr_event_id");
-        return;
-    }
-
-    info!(npub = lawyer_npub, event_id = %event_id_hex, status, "published lawyer badge to Nostr");
-}
-
-/// Publish the lawyer badge as `status: active`. Called from the `approve_lawyer`
-/// success arm alongside the platform-layer `attempt_account_badge`.
-pub async fn publish_lawyer_badge(pool: &PgPool, lawyer_npub: &str) {
-    publish_lawyer_badge_with_status(pool, lawyer_npub, "active").await;
+    .await?;
+    Ok(())
 }
 
 /// Re-publish the same addressable event with `status: revoked`, superseding the
 /// active-status event on every conforming relay. Not yet wired to a caller —
 /// there is no lawyer badge revocation entrypoint today — but the addressable
 /// kind exists specifically so this becomes possible without any further schema
-/// or event-shape change once one is added.
+/// or event-shape change once one is added. Unlike the `active` path, this is
+/// still a direct best-effort call (never returns an error) rather than routed
+/// through `services::nostr_badge_outbox` — nothing calls it yet, so there's no
+/// real reliability requirement to build for.
 #[allow(dead_code)]
 pub async fn revoke_lawyer_badge(pool: &PgPool, lawyer_npub: &str) {
-    publish_lawyer_badge_with_status(pool, lawyer_npub, "revoked").await;
+    match try_publish_badge(pool, lawyer_npub, "revoked").await {
+        Ok(published) => {
+            if let Err(e) = record_publish_success(pool, lawyer_npub, &published).await {
+                error!(error = ?e, npub = lawyer_npub, "failed to write back revoked badge event id");
+            }
+        }
+        Err(BadgeError::Unconfigured) => {
+            warn!(npub = lawyer_npub, "Nostr badge revoke skipped: not configured");
+        }
+        Err(BadgeError::Permanent(msg)) | Err(BadgeError::Retryable(msg)) => {
+            error!(npub = lawyer_npub, error = %msg, "failed to publish revoked badge to Nostr");
+        }
+    }
 }

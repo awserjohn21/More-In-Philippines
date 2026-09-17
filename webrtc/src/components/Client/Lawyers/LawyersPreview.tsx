@@ -25,6 +25,8 @@ interface Lawyer {
   npub: string;
   isPlaceholder?: boolean;
   specialization?: string[];
+  /** Whether this lawyer has an active (non-revoked) verified-lawyer badge (`account_badges`). */
+  hasBadge?: boolean;
 }
 
 type Phase = "loading" | "fallback" | "loaded";
@@ -88,7 +90,7 @@ export default function LawyersPreview() {
         const resp = await api.get("/db_api/lawyers");
         if (cancelled) return;
 
-        const raw: { id: number; npub: string; specialization?: string[] }[] = resp.data ?? [];
+        const raw: { id: number; npub: string; specialization?: string[]; has_badge?: boolean }[] = resp.data ?? [];
         if (raw.length === 0) {
           setLawyers(PLACEHOLDERS);
           setPhase("fallback");
@@ -103,6 +105,7 @@ export default function LawyersPreview() {
           about: "",
           location: "",
           specialization: l.specialization,
+          hasBadge: l.has_badge,
         }));
 
         setLawyers(initial);
@@ -218,8 +221,19 @@ export default function LawyersPreview() {
                   : lawyer.name.charAt(0).toUpperCase()}
               </Avatar>
 
-              <Typography variant="h6" sx={{ fontWeight: 700, lineHeight: 1.25 }}>
+              <Typography
+                variant="h6"
+                sx={{ fontWeight: 700, lineHeight: 1.25, display: "flex", alignItems: "center", gap: 0.5 }}
+              >
                 {lawyer.name}
+                {lawyer.hasBadge && (
+                  <Box
+                    component="img"
+                    src="/badges/badge.svg"
+                    alt="Certified miLawyer"
+                    sx={{ width: 20, height: 20, flexShrink: 0 }}
+                  />
+                )}
               </Typography>
 
               {lawyer.about && (

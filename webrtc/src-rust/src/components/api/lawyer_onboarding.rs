@@ -9,7 +9,6 @@ use crate::components::services::account_lifecycle::{check_removal_guards, hard_
 use crate::components::services::approval_cache::ApprovalCache;
 use crate::components::services::badge_issuance::{attempt_account_badge, has_active_badge};
 use crate::components::services::badge_request;
-use crate::components::services::nostr_badge::publish_lawyer_badge;
 use crate::components::services::storage;
 use crate::components::structs::auth::{
     AffidavitSubmissionHistoryItem, PendingLawyerItem, ReviewLawyerRequest,
@@ -319,11 +318,12 @@ pub async fn approve_lawyer(
 
     // Issue the platform badge from this approval chokepoint (best-effort,
     // non-fatal). Both Super Admin and Paralegal approvals reach here, so both
-    // issue the lawyer badge (the route's role guard is the gate).
+    // issue the lawyer badge (the route's role guard is the gate). The new row
+    // starts `nostr_delivery_status = 'pending'` — services::nostr_badge_outbox
+    // picks it up and publishes it to Nostr with retry/backoff, so a relay
+    // failure or unconfigured Host key at this exact moment doesn't
+    // permanently lose the publish the way a single inline attempt would.
     attempt_account_badge(pool.get_ref(), &npub, "lawyer").await;
-    // Publish the Nostr layer server-side (Host-authored) and write back the
-    // event id. Also best-effort — a relay/publish failure never fails approval.
-    publish_lawyer_badge(pool.get_ref(), &npub).await;
     // Approval/rejection is surfaced to the lawyer via the existing
     // GET /api/lawyers/approval-status polling. The former Nostr NIP-04
     // DM notification was removed with the relay-based chat.

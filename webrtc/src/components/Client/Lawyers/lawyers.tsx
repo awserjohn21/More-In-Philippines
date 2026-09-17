@@ -53,6 +53,8 @@ interface Lawyer {
   geohash?: string;
   distance?: number;
   specialization?: string[];
+  /** Whether this lawyer has an active (non-revoked) verified-lawyer badge (`account_badges`). */
+  hasBadge?: boolean;
 }
 
 const lawyerCardEnter = keyframes`
@@ -267,7 +269,7 @@ const LawyersPage: React.FC = () => {
       try {
         const response = await api.get('/db_api/lawyers');
         if (response.status === 200) {
-          const data: { npub: string; id: number; specialization?: string[] }[] = response.data ?? [];
+          const data: { npub: string; id: number; specialization?: string[]; has_badge?: boolean }[] = response.data ?? [];
           setLawyers(data.map(l => ({
             id: l.id.toString(),
             name: l.npub.length > 12 ? `${l.npub.slice(0, 8)}…${l.npub.slice(-5)}` : l.npub,
@@ -275,6 +277,7 @@ const LawyersPage: React.FC = () => {
             about: '',
             npub: l.npub,
             specialization: l.specialization,
+            hasBadge: l.has_badge,
           })));
           await fetchNostrProfiles(data);
         } else {
@@ -363,9 +366,20 @@ const LawyersPage: React.FC = () => {
 
         <Typography
           variant="h6"
-          sx={{ fontWeight: 700, lineHeight: 1.3, wordBreak: "break-word", width: "100%" }}
+          sx={{
+            fontWeight: 700, lineHeight: 1.3, wordBreak: "break-word", width: "100%",
+            display: "flex", alignItems: "center", gap: 0.5,
+          }}
         >
           {lawyer.name}
+          {lawyer.hasBadge && (
+            <Box
+              component="img"
+              src="/badges/badge.svg"
+              alt="Certified miLawyer"
+              sx={{ width: 20, height: 20, flexShrink: 0 }}
+            />
+          )}
         </Typography>
 
         {lawyer.distance !== undefined && isFinite(lawyer.distance) && lawyer.distance < 50 && (

@@ -11,7 +11,7 @@ import { getActiveAuthContext } from "../Utils/AuthContext";
  * removed in issue #272 / AD-100).
  */
 export const BADGE_LABELS: Record<string, string> = {
-    lawyer: "Verified Lawyer",
+    lawyer: "Certified miLawyer",
     paralegal: "Paralegal",
     super_admin: "Super Admin",
 };
