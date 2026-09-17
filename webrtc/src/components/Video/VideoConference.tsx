@@ -120,6 +120,13 @@ import { showAlert, showConfirm } from "../Utils/AlertContext";
 import { applyRnnoiseToStream } from "../Utils/NoiseSuppression";
 import { applyVoiceEnhancementToStream } from "../Utils/VoiceEnhancement";
 import { buildAudioConstraint } from "../Utils/buildAudioConstraint";
+import {
+  buildVideoConstraint,
+  describeCaptureSettings,
+  CAPTURE_WIDTH,
+  CAPTURE_HEIGHT,
+  CAPTURE_FRAME_RATE,
+} from "../Utils/buildVideoConstraint";
 import { DspStatus, dspLog, logPipelineSummary } from "../Utils/AudioDspTypes";
 import {
   dropNativeNoiseSuppression,
@@ -3449,17 +3456,8 @@ const buildDspChain = async (
     } else {
       // Resolution/frame-rate requested up front, capped at a size the mesh can sustain with
       // several simultaneous outbound connections -- see applyVideoQualityCap's bitrate cap for
-      // the other half of this. Without a cap here, Chrome is left to silently and unevenly
-      // throttle resolution mid-call once the encoder falls behind (observed dropping from 480p
-      // to 240p in production), instead of starting from a size it can actually sustain.
-      const videoConstraint = audioOnlyMode
-        ? false
-        : {
-            ...(cameraDeviceId ? { deviceId: { ideal: cameraDeviceId } } : {}),
-            width: { ideal: 640 },
-            height: { ideal: 360 },
-            frameRate: { ideal: 24 },
-          };
+      // the other half of this, and buildVideoConstraint for why these numbers.
+      const videoConstraint = audioOnlyMode ? false : buildVideoConstraint({ cameraDeviceId });
       // Native suppression is requested OFF when RNNoise is wanted and the environment
       // looks capable — Chrome only honours this constraint at acquisition time, and
       // leaving it on meant both suppressors stacked (audibly worse voice). If RNNoise
@@ -3553,6 +3551,19 @@ const buildDspChain = async (
           // on the normal path, the RNNoise retry above, and every MediaRecovery fallback tier.
           // Per spec an unrecognized value is a no-op, so this cannot throw.
           stream.getVideoTracks().forEach((t) => { t.contentHint = "motion"; });
+
+          // What the camera actually gave us, which is not necessarily what was asked for: the
+          // constraint uses `ideal`, so a device with no matching mode returns its nearest format
+          // and succeeds silently. Nothing else can answer this — videoStats' outRes/inRes come
+          // from the RTP sender, after scaleResolutionDownBy, and so describe the encoder rather
+          // than the camera.
+          const captureSettings = describeCaptureSettings(stream);
+          if (captureSettings) {
+            recordDiag("media", "capture-settings", undefined, {
+              ...captureSettings,
+              requested: `${CAPTURE_WIDTH}x${CAPTURE_HEIGHT}@${CAPTURE_FRAME_RATE}`,
+            });
+          }
 
           const existing = localStreamRef.current;
           if (existing && existing !== stream) existing.getTracks().forEach((t) => t.stop());

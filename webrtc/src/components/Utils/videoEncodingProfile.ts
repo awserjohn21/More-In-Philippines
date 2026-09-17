@@ -54,8 +54,13 @@ export interface VideoEncodingProfile {
   /**
    * Scales the **encoder's input only**. Deliberately not `applyConstraints()` on the live track:
    * changing resolution on a live track renegotiates the camera's hardware format on many
-   * devices, which on mobile Chrome produces a freeze or a black frame. See
-   * docs/video/MOBILE_CAMERA_FIX.md, where five attempts were already burned on exactly that.
+   * devices, which can produce a freeze or a black frame on mobile.
+   *
+   * Note this is a caution, not a finding from this codebase — an earlier version of this comment
+   * cited docs/video/MOBILE_CAMERA_FIX.md as evidence, but that document is about a black
+   * self-view tile caused by rendering the <video> element before a stream existed, and its five
+   * failed attempts were all srcObject/play() ordering. It contains no constraint experiment.
+   * The capture format is instead requested once at acquisition — see buildVideoConstraint.ts.
    */
   scaleResolutionDownBy: number;
   degradationPreference: RTCDegradationPreference;

@@ -25,6 +25,7 @@ import VolumeUpIcon from "@mui/icons-material/VolumeUp";
 import { applyRnnoiseToStream } from "../Utils/NoiseSuppression";
 import { applyVoiceEnhancementToStream } from "../Utils/VoiceEnhancement";
 import { buildAudioConstraint } from "../Utils/buildAudioConstraint";
+import { buildVideoConstraint } from "../Utils/buildVideoConstraint";
 import { DspStatus } from "../Utils/AudioDspTypes";
 import { dropNativeNoiseSuppression, readsNativeNoiseSuppression } from "../Utils/AudioDspFallback";
 import { useCallTypes } from "../States/GlobalTypes";
@@ -199,7 +200,9 @@ const DeviceSettingsDialog: React.FC<DeviceSettingsDialogProps> = ({
     }
 
     try {
-      const videoConstraint = cameraId ? { deviceId: { ideal: cameraId } } : true;
+      // Shared builder, same as the call — a preview running the camera at a different format
+      // from the session it is previewing is misleading as well as wasteful.
+      const videoConstraint = buildVideoConstraint({ cameraDeviceId: cameraId });
       // Shared builder: native suppression is requested ON and only dropped once
       // RNNoise confirms it is running (below), matching the live call's ordering.
       const audioConstraint = buildAudioConstraint({ micDeviceId: micId });
@@ -463,7 +466,13 @@ const DeviceSettingsDialog: React.FC<DeviceSettingsDialogProps> = ({
       for (let attempt = 0; attempt <= 1; attempt++) {
         try {
           if (attempt > 0) await new Promise<void>((r) => setTimeout(r, 400));
-          permStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+          // Constrained even though this stream is discarded immediately: on a phone, opening the
+          // camera at its default size costs a real hardware reconfiguration before we throw it
+          // away, and the next acquisition then has to reconfigure it back.
+          permStream = await navigator.mediaDevices.getUserMedia({
+            video: buildVideoConstraint(),
+            audio: true,
+          });
           break;
         } catch (err) {
           if (attempt === 1) {
