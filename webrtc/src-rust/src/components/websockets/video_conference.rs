@@ -402,6 +402,26 @@ pub struct WebSocketSession {
     user_id: i32,
 }
 
+/// Whether an authenticated account owns the room it is connected to.
+///
+/// Free function so the rule can be tested without standing up an actor. `rooms.room_id` IS
+/// the owning lawyer's `users.id` — the same identity `room_auth::room_access` uses for its
+/// host path — so this needs nothing but the token's `user_id` and the room name off the URL.
+///
+/// A room id that will not parse is not this user's room: the upgrade handler already rejected
+/// anything non-numeric, so reaching here with one means something is wrong, and the safe
+/// answer to "are you the host" is no.
+fn owns_room(user_id: i32, room_id: &str) -> bool {
+    room_id.parse::<i32>().is_ok_and(|id| id == user_id)
+}
+
+impl WebSocketSession {
+    /// This socket's account is the lawyer whose room this is.
+    fn is_owning_lawyer(&self) -> bool {
+        owns_room(self.user_id, &self.room_id)
+    }
+}
+
 impl Actor for WebSocketSession {
     type Context = ws::WebsocketContext<Self>;
 
@@ -1752,6 +1772,33 @@ impl StreamHandler<Result<ws::Message, ws::ProtocolError>> for WebSocketSession 
                     }
                     "recording-start" | "recording-stop" => {
                         let from_peer_id = self.id.clone().unwrap_or_default();
+                        // Only the room's own lawyer may announce a recording.
+                        //
+                        // `recording-stop` was already guarded downstream, but through the
+                        // unguarded start any participant could plant themselves as the
+                        // recorder and then legitimately stop it — clearing the "you are
+                        // being recorded" banner for the whole room while the lawyer was
+                        // still recording. Since recording itself happens on the recorder's
+                        // own machine and no server can prevent it, that banner is the
+                        // entire disclosure, and one any participant can switch off is not
+                        // a disclosure at all.
+                        //
+                        // Checked against the JWT's `user_id`, not the `role` the client
+                        // sent with its join: `rooms.room_id` IS the owning lawyer's
+                        // `users.id`, so host-ness is provable from the token alone. That is
+                        // the same test `room_auth::room_access` makes, and it does not
+                        // depend on `host_peers`, which is seeded from a client-supplied
+                        // field.
+                        if !self.is_owning_lawyer() {
+                            warn!(
+                                peer_id = from_peer_id,
+                                room_id = self.room_id,
+                                user_id = self.user_id,
+                                msg_type = msg_type.as_str(),
+                                "[ws] ignoring recording signal from a peer that is not the room's lawyer"
+                            );
+                            return;
+                        }
                         info!(
                             peer_id = from_peer_id,
                             room_id = self.room_id,
@@ -2018,6 +2065,63 @@ pub async fn ws_index(
             Err(ApiError::Internal(
                 "Could not establish WebSocket connection".into(),
             ))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The rule behind the recording guard.
+    ///
+    /// These are about the *bypass*, not about parsing: before the guard existed, any
+    /// participant could send `recording-start`, plant themselves in `recordings` as the
+    /// recorder, then send `recording-stop` — which passed the ownership check, because they
+    /// now owned the entry they had just planted — and the "you are being recorded" banner
+    /// cleared for everyone while the lawyer was still recording.
+    mod owns_room {
+        use super::*;
+
+        #[test]
+        fn the_room_id_is_the_owning_lawyers_user_id() {
+            assert!(owns_room(42, "42"));
+        }
+
+        #[test]
+        fn a_participant_in_someone_elses_room_does_not_own_it() {
+            // The client in room 42 — exactly the account that could clear the banner.
+            assert!(!owns_room(7, "42"));
+        }
+
+        #[test]
+        fn another_lawyer_does_not_own_this_room() {
+            // Being a lawyer is not the test; being *this* room's lawyer is.
+            assert!(!owns_room(43, "42"));
+        }
+
+        #[test]
+        fn a_room_id_that_is_not_a_number_is_never_owned() {
+            // Fails closed. The upgrade handler rejects non-numeric rooms, so reaching here
+            // with one means something is wrong and "yes, you are the host" is the one answer
+            // that must not come back.
+            for room in ["", "abc", "42abc", " 42", "42 ", "9999999999999999999999"] {
+                assert!(!owns_room(42, room), "{room:?} must not read as owned");
+            }
+        }
+
+        #[test]
+        fn an_explicitly_signed_room_id_is_still_that_room() {
+            // Rust's integer parser accepts a leading `+`, and so does the room lookup in
+            // `ws_index` — so "+42" and "42" are the same room, and answering differently
+            // here would make the guard disagree with the room the socket is actually in.
+            assert!(owns_room(42, "+42"));
+        }
+
+        #[test]
+        fn negative_and_zero_ids_still_have_to_match() {
+            assert!(owns_room(-1, "-1"));
+            assert!(!owns_room(0, "42"));
         }
     }
 }
