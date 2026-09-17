@@ -1,7 +1,7 @@
 import { useEffect, useState, useRef } from "react"
 import {
   Box, Card, CardContent, Typography,
-  Button, Skeleton, Alert, Container,
+  Button, Skeleton, Alert, Container, Chip,
 } from "@mui/material"
 import { useNavigate } from "react-router-dom"
 // The axios module, not the `api` instance below: `isAxiosError` is a static on the default
@@ -16,6 +16,7 @@ import { showAlert } from "../Utils/AlertContext"
 import { AccentCard, StatusChip } from "../Utils/LawyerPrimitives"
 import JoinSessionPreview, { readAlwaysShowPreference } from "../Video/JoinSessionPreview"
 import BookingActionButtons from "./Calendar/BookingActionButtons"
+import RescheduleActionButtons from "./Calendar/RescheduleActionButtons"
 // Type-only imports (erased at compile time, no runtime dependency added). Both endpoints below
 // are already modelled elsewhere, and this payload is copied in four files as it is — reusing
 // beats adding a fifth partial copy.
@@ -33,7 +34,27 @@ interface LawyerBooking {
   status: string;
   reason: string | null;
   attorney_confirmed: boolean;
+  created_at: string | null;
 }
+
+interface RescheduleRequest {
+  id: number;
+  slot_id: number;
+  client_id: number | null;
+  client_npub: string | null;
+  current_start_time: string;
+  current_end_time: string;
+  requested_start_time: string;
+  requested_end_time: string;
+  reason: string | null;
+  created_at: string;
+}
+
+/** Tagged union merging booking-confirmation and reschedule requests into one
+ *  chronologically-sorted queue for the Requests rail — see RequestsRail below. */
+type RequestItem =
+  | { kind: 'booking'; data: LawyerBooking }
+  | { kind: 'reschedule'; data: RescheduleRequest };
 
 /**
  * The room this lawyer hosts, from `GET /db_api/user_room`. `host` is not on the wire — the
@@ -82,6 +103,7 @@ const AdminMain = () => {
     const [now, setNow] = useState(() => new Date())
     const [requests, setRequests] = useState<LawyerBooking[]>([])
     const [requestsLoading, setRequestsLoading] = useState(true)
+    const [rescheduleRequests, setRescheduleRequests] = useState<RescheduleRequest[]>([])
     const [clientNames, setClientNames] = useState<Record<number, string>>({})
     // Set by handleCriticalFetchError but not rendered: the Phase D Home-tab rebuild
     // replaced the inline error banner main used to show. Kept so the handler's
@@ -155,8 +177,28 @@ const AdminMain = () => {
                 if (mounted) setRequestsLoading(false)
             }
         }
+        const fetchRescheduleRequests = async () => {
+            try {
+                const { data: list } = await api.get<RescheduleRequest[]>('/db_api/lawyer_bookings/reschedule_requests')
+                if (mounted) setRescheduleRequests(Array.isArray(list) ? list : [])
+                for (const r of Array.isArray(list) ? list : []) {
+                    if (r.client_id != null && r.client_npub) {
+                        fetchMetadata(convertToHex(r.client_npub) as string)
+                            .then((meta: any) => {
+                                const clientName = meta?.display_name || meta?.name || r.client_npub
+                                if (mounted) setClientNames((prev) => ({ ...prev, [r.client_id as number]: clientName }))
+                            })
+                            .catch(() => {})
+                    }
+                }
+            } catch (err) {
+                console.warn("Could not fetch reschedule requests", err)
+            }
+        }
+
         fetchRequests()
-        const interval = setInterval(fetchRequests, 30000)
+        fetchRescheduleRequests()
+        const interval = setInterval(() => { fetchRequests(); fetchRescheduleRequests() }, 30000)
 
         const fetchUser = async () => {
             try {
@@ -222,11 +264,16 @@ const AdminMain = () => {
         fetchUser()
         fetchWeekEvents()
         const roomInterval = setInterval(fetchUserRoom, 5000)
+        // Without this, a booking cancelled by the client after the Home tab loaded stays
+        // stuck showing "Upcoming" here forever — weekEvents was only ever fetched once on
+        // mount. Same 30s cadence as fetchRequests/fetchRescheduleRequests below.
+        const weekEventsInterval = setInterval(fetchWeekEvents, 30000)
 
         return () => {
             mounted = false
             clearInterval(interval)
             clearInterval(roomInterval)
+            clearInterval(weekEventsInterval)
         }
     }, [])
 
@@ -402,46 +449,84 @@ const AdminMain = () => {
                             )}
                         </Box>
 
-                        {/* Right — Requests */}
+                        {/* Right — Requests: booking confirmations and reschedule requests
+                            merged into one chronological (oldest-first) queue, so a lawyer
+                            never has to check two separate lists for "what needs my
+                            attention." */}
                         <Box>
                             <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, mb: 1.75 }}>
                                 <Typography sx={{ fontFamily: '"Cormorant Garamond", serif', fontSize: "1.3rem", fontWeight: 500 }}>Requests</Typography>
                                 <Box sx={{ flex: 1, height: "1px", bgcolor: "divider" }} />
-                                <Typography variant="caption" color="text.disabled">{requests.length}</Typography>
+                                <Typography variant="caption" color="text.disabled">{requests.length + rescheduleRequests.length}</Typography>
                             </Box>
 
                             {requestsLoading ? (
                                 <Skeleton variant="rectangular" height={100} sx={{ borderRadius: 1 }} />
-                            ) : requests.length === 0 ? (
+                            ) : requests.length === 0 && rescheduleRequests.length === 0 ? (
                                 <Typography variant="body2" color="text.disabled">You&apos;re all caught up.</Typography>
                             ) : (
                                 <Box sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}>
-                                    {requests.map((b) => (
-                                        <AccentCard key={b.id} accentPosition="left">
+                                    {([
+                                        ...requests.map((b): RequestItem => ({ kind: 'booking', data: b })),
+                                        ...rescheduleRequests.map((r): RequestItem => ({ kind: 'reschedule', data: r })),
+                                    ]
+                                        .sort((a, b) => new Date(a.data.created_at ?? 0).getTime() - new Date(b.data.created_at ?? 0).getTime())
+                                    ).map((item) => item.kind === 'booking' ? (
+                                        <AccentCard key={`booking-${item.data.id}`} accentPosition="left">
                                             <CardContent>
-                                                {b.client_id != null && clientNames[b.client_id] && (
+                                                {item.data.client_id != null && clientNames[item.data.client_id] && (
                                                     <Typography variant="body2" sx={{ fontWeight: 700, mb: 0.25 }}>
-                                                        {clientNames[b.client_id]}
+                                                        {clientNames[item.data.client_id]}
                                                     </Typography>
                                                 )}
-                                                <Typography variant="body2" sx={{ fontWeight: 600 }}>{fmtDateTime(b.start_time)}</Typography>
-                                                <Typography variant="caption" color="text.secondary">to {fmtDateTime(b.end_time)}</Typography>
-                                                {b.reason && (
-                                                    <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 0.5 }}>{b.reason}</Typography>
+                                                <Typography variant="body2" sx={{ fontWeight: 600 }}>{fmtDateTime(item.data.start_time)}</Typography>
+                                                <Typography variant="caption" color="text.secondary">to {fmtDateTime(item.data.end_time)}</Typography>
+                                                {item.data.reason && (
+                                                    <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 0.5 }}>{item.data.reason}</Typography>
                                                 )}
                                                 <Box sx={{ mt: 1.25, display: "flex", gap: 1, alignItems: "center", flexWrap: "wrap" }}>
                                                   <BookingActionButtons
-                                                      bookingId={b.id}
-                                                      onActed={() => setRequests((prev) => prev.filter((x) => x.id !== b.id))}
+                                                      bookingId={item.data.id}
+                                                      onActed={() => setRequests((prev) => prev.filter((x) => x.id !== item.data.id))}
                                                   />
                                                     <Button
                                                         size="small"
                                                         variant="text"
-                                                        onClick={() => navigate(`/admin/bookings/${b.id}`)}
+                                                        onClick={() => navigate(`/admin/bookings/${item.data.id}`)}
                                                         sx={{ textTransform: "none" }}
                                                     >
                                                         View submission
                                                     </Button>
+                                                </Box>
+                                            </CardContent>
+                                        </AccentCard>
+                                    ) : (
+                                        <AccentCard key={`reschedule-${item.data.id}`} accentPosition="left">
+                                            <CardContent>
+                                                <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", mb: 0.25 }}>
+                                                    {item.data.client_id != null && clientNames[item.data.client_id] ? (
+                                                        <Typography variant="body2" sx={{ fontWeight: 700 }}>
+                                                            {clientNames[item.data.client_id]}
+                                                        </Typography>
+                                                    ) : <span />}
+                                                    <Chip size="small" label="Reschedule" color="warning" variant="outlined" />
+                                                </Box>
+                                                <Typography variant="caption" color="text.secondary">Current time</Typography>
+                                                <Typography variant="body2" sx={{ fontWeight: 600, mb: 0.5 }}>
+                                                    {fmtDateTime(item.data.current_start_time)} → {fmtDateTime(item.data.current_end_time)}
+                                                </Typography>
+                                                <Typography variant="caption" color="text.secondary">Requested time</Typography>
+                                                <Typography variant="body2" sx={{ fontWeight: 600 }}>
+                                                    {fmtDateTime(item.data.requested_start_time)} → {fmtDateTime(item.data.requested_end_time)}
+                                                </Typography>
+                                                {item.data.reason && (
+                                                    <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 0.5 }}>{item.data.reason}</Typography>
+                                                )}
+                                                <Box sx={{ mt: 1.25 }}>
+                                                    <RescheduleActionButtons
+                                                        requestId={item.data.id}
+                                                        onActed={() => setRescheduleRequests((prev) => prev.filter((x) => x.id !== item.data.id))}
+                                                    />
                                                 </Box>
                                             </CardContent>
                                         </AccentCard>

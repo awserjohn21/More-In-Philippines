@@ -38,7 +38,7 @@ import api from '../Utils/apiClient';
 import { convertToHex, fetchMetadata } from '../Utils/NostrUtilsGlobal';
 import { showAlert } from '../Utils/AlertContext';
 import { useThemeState } from '../States/ThemeState';
-import { useLawyerNotifications } from './useLawyerNotifications';
+import { useLawyerNotifications, type LawyerNotification } from './useLawyerNotifications';
 import { useLoginState, useTokenState } from '../States/AuthStates';
 import { clearNamespacedAccountInfo } from '../Utils/AuthContext';
 import { clearChatCache } from '../Utils/chatCache';
@@ -164,6 +164,16 @@ export default function LawyerTopBar({ activeTab }: { activeTab: LawyerTab | nul
     })();
     return () => { mounted = false; };
   }, []);
+
+  const openNotifications = (e: React.MouseEvent<HTMLElement>) => {
+    setNotifAnchor(e.currentTarget);
+  };
+
+  const handleNotificationClick = (n: LawyerNotification) => {
+    setNotifAnchor(null);
+    void notifications.dismiss(n);
+    navigate(n.href);
+  };
 
   const handleLogout = async () => {
     const npub = useTokenState.getState().npub;
@@ -301,7 +311,8 @@ export default function LawyerTopBar({ activeTab }: { activeTab: LawyerTab | nul
 
           <IconButton
             sx={{ color: 'brand.onDark', border: '1px solid rgba(255,255,255,0.2)', borderRadius: '10px' }}
-            onClick={(e) => setNotifAnchor(e.currentTarget)}
+            onClick={openNotifications}
+            aria-label="Notifications"
           >
             <Badge badgeContent={notifications.total} color="error" invisible={notifications.total === 0}>
               <NotificationsOutlinedIcon sx={{ fontSize: 20 }} />
@@ -350,7 +361,7 @@ export default function LawyerTopBar({ activeTab }: { activeTab: LawyerTab | nul
             notifications.items.map((n) => (
               <Box
                 key={n.id}
-                onClick={() => { setNotifAnchor(null); navigate(n.href); }}
+                onClick={() => handleNotificationClick(n)}
                 sx={{
                   display: 'flex', gap: 1.25, px: 2, py: 1.5, cursor: 'pointer',
                   minHeight: { xs: 56, md: 0 },
@@ -363,6 +374,8 @@ export default function LawyerTopBar({ activeTab }: { activeTab: LawyerTab | nul
                     width: 8, height: 8, borderRadius: '50%', mt: 0.9, flexShrink: 0,
                     bgcolor: n.kind === 'booking' ? 'primary.main'
                       : n.kind === 'referral' ? 'warning.main'
+                      : n.kind === 'cancellation' || n.kind === 'refund' ? 'error.main'
+                      : n.kind === 'reschedule' ? 'info.main'
                       : 'success.main',
                   }}
                 />

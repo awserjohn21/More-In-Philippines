@@ -2,7 +2,6 @@ import { useMemo, useState } from 'react';
 import { Box, Container, Typography, Button, Card, CardContent, Chip, CircularProgress, Alert } from '@mui/material';
 import { ConsultationCard, type Consultation } from './Home';
 import { useMyConsultations } from './useMyConsultations';
-import RescheduleDialog from './RescheduleDialog';
 import { CollapsibleSection } from '../Utils/LawyerPrimitives';
 import JoinSessionPreview from '../Video/JoinSessionPreview';
 
@@ -15,7 +14,6 @@ import JoinSessionPreview from '../Video/JoinSessionPreview';
  */
 export default function ConsultationsPage() {
   const { consultations, loading, error, refetch } = useMyConsultations();
-  const [rescheduling, setRescheduling] = useState<Consultation | null>(null);
 
   const upNext = useMemo(
     () => consultations.find(c => c.status === 'ready'),
@@ -35,6 +33,10 @@ export default function ConsultationsPage() {
   );
   const past = useMemo(
     () => consultations.filter(c => c.status === 'completed'),
+    [consultations]
+  );
+  const cancelled = useMemo(
+    () => consultations.filter(c => c.status === 'cancelled'),
     [consultations]
   );
   const consultHours = useMemo(
@@ -98,7 +100,7 @@ export default function ConsultationsPage() {
                 <Typography variant="body2" color="text.secondary">Nothing here yet.</Typography>
               ) : (
                 <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: 'repeat(auto-fill, minmax(262px, 1fr))' }, gap: 2 }}>
-                  {pendingVerification.map(c => <ConsultationCard key={c.id} consultation={c} />)}
+                  {pendingVerification.map(c => <ConsultationCard key={c.id} consultation={c} onChanged={refetch} />)}
                 </Box>
               )}
             </Box>
@@ -112,9 +114,7 @@ export default function ConsultationsPage() {
                 <Typography variant="body2" color="text.secondary">Nothing here yet.</Typography>
               ) : (
                 <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: 'repeat(auto-fill, minmax(262px, 1fr))' }, gap: 2 }}>
-                  {scheduled.map(c => (
-                    <ConsultationCard key={c.id} consultation={c} onReschedule={setRescheduling} />
-                  ))}
+                  {scheduled.map(c => <ConsultationCard key={c.id} consultation={c} onChanged={refetch} />)}
                 </Box>
               )}
             </Box>
@@ -128,10 +128,22 @@ export default function ConsultationsPage() {
                 <Typography variant="body2" color="text.secondary">Nothing here yet.</Typography>
               ) : (
                 <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: 'repeat(auto-fill, minmax(262px, 1fr))' }, gap: 2 }}>
-                  {past.map(c => <ConsultationCard key={c.id} consultation={c} />)}
+                  {past.map(c => <ConsultationCard key={c.id} consultation={c} onChanged={refetch} />)}
                 </Box>
               )}
             </Box>
+
+            {/* Cancelled section */}
+            {cancelled.length > 0 && (
+              <Box data-testid="cancelled-section" sx={{ mb: 4 }}>
+                <Typography variant="h6" sx={{ mb: 2 }}>
+                  Cancelled <Typography component="span" variant="body2" color="text.secondary">· {cancelled.length}</Typography>
+                </Typography>
+                <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: 'repeat(auto-fill, minmax(262px, 1fr))' }, gap: 2 }}>
+                  {cancelled.map(c => <ConsultationCard key={c.id} consultation={c} onChanged={refetch} />)}
+                </Box>
+              </Box>
+            )}
           </>
         )}
 
@@ -186,15 +198,6 @@ export default function ConsultationsPage() {
           )}
         </CollapsibleSection>
       </Container>
-
-      {rescheduling && (
-        <RescheduleDialog
-          consultation={rescheduling}
-          open
-          onClose={() => setRescheduling(null)}
-          onRescheduled={refetch}
-        />
-      )}
     </Box>
   );
 }

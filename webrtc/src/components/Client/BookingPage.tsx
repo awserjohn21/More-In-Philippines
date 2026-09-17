@@ -20,7 +20,7 @@ import ChevronRightIcon from '@mui/icons-material/ChevronRight';
 import CardGiftcardIcon from '@mui/icons-material/CardGiftcard';
 import ChatBubbleOutlineIcon from '@mui/icons-material/ChatBubbleOutlined';
 import SendIcon from '@mui/icons-material/Send';
-import api from '../Utils/apiClient';
+import api, { extractApiError } from '../Utils/apiClient';
 import { getActiveAuthContext } from '../Utils/AuthContext';
 import { showAlert } from '../Utils/AlertContext';
 import { CHAT_TRANSPORT } from '../../config/api';
@@ -276,7 +276,10 @@ export default function BookingPage() {
         if (res.data?.available) setAttentionKey((k) => k + 1);
         setLawyerBadged(Boolean(res.data?.lawyer_badged));
       })
-      .catch(() => {});
+      .catch((err) => {
+        if (!isMounted) return;
+        console.error('Failed to check pro bono availability:', extractApiError(err));
+      });
     return () => {
       isMounted = false;
     };

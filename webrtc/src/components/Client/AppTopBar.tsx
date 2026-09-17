@@ -206,9 +206,11 @@ export default function AppTopBar({ activeTab }: { activeTab: ClientTab }) {
       case 'manual_verified':
       case 'onchain_success':
       case 'manual_rejected':
-        // Rejections land here too: the booking is now cancelled, and /consultations is
-        // where the client sees that and can rebook. Deliberately no clipboard write —
-        // there's nothing actionable to copy, and a silent copy on a rejection is baffling.
+      case 'reschedule_accepted':
+      case 'reschedule_declined':
+        // Rejections/reschedule decisions land here too: /consultations is where the
+        // client sees the booking's current state (new time, or that it's unchanged) and
+        // can act further. Deliberately no clipboard write — nothing actionable to copy.
         setNotifAnchor(null);
         navigate('/consultations');
         break;
@@ -218,6 +220,16 @@ export default function AppTopBar({ activeTab }: { activeTab: ClientTab }) {
         // only screening route is the blank submission form, and dumping a just-rejected
         // client back into it reads as the app not having registered the rejection.
         break;
+      case 'refund_pending':
+      case 'refund_settled': {
+        // Unlike the other booking-status types, a refund is something the lawyer may
+        // follow up on in chat — route there (deep-linked to that lawyer's thread when
+        // the notification names one) instead of the read-only /consultations page.
+        setNotifAnchor(null);
+        const peerNpub = parseNotificationBody(n.body)?.lawyer_npub;
+        navigate(peerNpub ? `/messages?peer=${encodeURIComponent(peerNpub)}` : '/messages');
+        break;
+      }
     }
   };
 

@@ -239,10 +239,10 @@ describe('Client home dashboard', () => {
     expect(within(ribbon).getByRole('button', { name: 'Join now' })).toBeInTheDocument();
   });
 
-  // Regression test: the "My Consultations" strip previews what's coming up,
-  // not history — a completed seed consultation (added for the Bookings page's
-  // stat tiles) briefly leaked into this strip unfiltered before being fixed.
-  it('excludes completed consultations from the "My Consultations" preview strip', async () => {
+  // Regression test: the "My Consultations" strip previews what's coming up, not
+  // history — a completed booking must not leak into this strip unfiltered. Uses real
+  // /db_api/my_client_bookings data (the strip no longer renders any mock/sample rows).
+  it('excludes completed and cancelled consultations from the "My Consultations" preview strip', async () => {
     // Real bookings now, not seed data. Times are relative so useMyConsultations'
     // classifier resolves the same way whenever the suite runs; names are the
     // pre-enrichment npub placeholders, since Nostr enrichment is async and this test
@@ -262,15 +262,23 @@ describe('Client home dashboard', () => {
             // ready — started a minute ago, still running
             { id: 1, lawyer_id: 11, lawyer_npub: 'npub1alpha00000000000alpha',
               start_time: iso(-60_000), end_time: iso(59 * 60_000),
-              status: 'booked', reason: null, attorney_confirmed: true },
+              status: 'booked', reason: null, attorney_confirmed: true,
+              pending_reschedule: null, pending_refund: null },
             // upcoming
             { id: 2, lawyer_id: 12, lawyer_npub: 'npub1bravo00000000000bravo',
               start_time: iso(2 * 3_600_000), end_time: iso(3 * 3_600_000),
-              status: 'booked', reason: null, attorney_confirmed: true },
+              status: 'booked', reason: null, attorney_confirmed: true,
+              pending_reschedule: null, pending_refund: null },
             // completed — must NOT reach the strip
             { id: 3, lawyer_id: 13, lawyer_npub: 'npub1delta00000000000delta',
               start_time: iso(-3 * 3_600_000), end_time: iso(-2 * 3_600_000),
-              status: 'booked', reason: null, attorney_confirmed: true },
+              status: 'booked', reason: null, attorney_confirmed: true,
+              pending_reschedule: null, pending_refund: null },
+            // cancelled — must NOT reach the strip either, regardless of timing
+            { id: 4, lawyer_id: 14, lawyer_npub: 'npub1cancelcancelcancelcancel',
+              start_time: iso(2 * 3_600_000), end_time: iso(3 * 3_600_000),
+              status: 'cancelled', reason: null, attorney_confirmed: true,
+              pending_reschedule: null, pending_refund: null },
           ],
         });
       }
@@ -285,6 +293,7 @@ describe('Client home dashboard', () => {
     });
     expect(within(strip).getByText('npub1bra…bravo')).toBeInTheDocument();
     expect(within(strip).queryByText('npub1del…delta')).not.toBeInTheDocument();
+    expect(within(strip).queryByText('npub1can…ancel')).not.toBeInTheDocument();
   });
 
   describe('roster session cache', () => {
