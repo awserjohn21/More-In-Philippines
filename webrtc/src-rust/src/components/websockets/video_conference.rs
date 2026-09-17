@@ -755,6 +755,11 @@ impl Handler<RegisterSession> for WebSocketManager {
             display_name = msg.display_name,
             "[presence] register session request"
         );
+        // NOTE: both guards below are held for the **entire** body of this handler — there is no
+        // early release. So anything called from here must not lock `sessions` or `rooms` again:
+        // std Mutex is not reentrant, and re-locking deadlocks this thread against itself while it
+        // still holds them, freezing all presence traffic for every room. Send inline using these
+        // guards instead of reaching for a broadcast helper.
         let mut sessions = self
             .sessions
             .lock()
@@ -1000,14 +1005,53 @@ impl Handler<RegisterSession> for WebSocketManager {
             // begins. `or_insert_with` makes every later arrival a no-op: a reload, a PeerJS
             // reconnect under a fresh peer id, or the lawyer stepping out and back all re-enter
             // here, and none of them may hand the session another 30 minutes.
-            self.session_clocks
-                .lock()
-                .unwrap_or_else(|p| p.into_inner())
-                .entry(msg.room_id.clone())
-                .or_insert_with(|| SessionClock {
-                    started: Instant::now(),
-                    warned: false,
-                });
+            let clock_is_new = {
+                let mut clocks = self
+                    .session_clocks
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner());
+                let is_new = !clocks.contains_key(&msg.room_id);
+                clocks
+                    .entry(msg.room_id.clone())
+                    .or_insert_with(|| SessionClock {
+                        started: Instant::now(),
+                        warned: false,
+                    });
+                is_new
+            };
+
+            // Anyone already waiting in the room has been showing a timer counting from their own
+            // arrival, because there was no clock to tell them about until now. Tell them the
+            // session has actually started. Only on creation — every later host rejoin hits
+            // `or_insert_with` as a no-op and must not re-announce.
+            //
+            // Sent inline, using the `rooms`/`sessions` guards this handler already holds, rather
+            // than through a helper. A helper would re-lock both, and std Mutex is not reentrant:
+            // that deadlocks this thread against itself while it still holds them, which stops all
+            // presence traffic dead — no joins, no leaves, no knocks. It was written that way
+            // first and did exactly that.
+            //
+            // `elapsedSeconds` is 0 by construction: the clock was created on the line above.
+            if clock_is_new {
+                if let Some(room) = rooms.get(&msg.room_id) {
+                    let content = json!({
+                        "type": "session-time",
+                        "elapsedSeconds": 0,
+                        "totalSeconds": session_max_duration().as_secs(),
+                    })
+                    .to_string();
+                    for peer_id in room.keys() {
+                        if let Some(addr) = sessions.get(peer_id) {
+                            let _ = addr.try_send(WebRTCMessage {
+                                from: "server".to_string(),
+                                to: Some(peer_id.clone()),
+                                room_id: msg.room_id.clone(),
+                                content: content.clone(),
+                            });
+                        }
+                    }
+                }
+            }
         }
 
         if is_new_peer {
@@ -1140,9 +1184,17 @@ impl Handler<RegisterSession> for WebSocketManager {
             }
         }
 
-        // Replay the time-limit warning if this session is already inside the final stretch.
-        // The warning is broadcast once, so without this someone joining at minute 26 would be
-        // disconnected four minutes later having never been told a limit existed.
+        // Tell the joiner how long this session has already been running, and replay the
+        // time-limit warning if it is already inside the final stretch.
+        //
+        // The elapsed figure is what the on-screen timer reads. Without it each client counted
+        // from its own admit time, so the number reset on refresh and disagreed between
+        // participants — while the actual cap, enforced from this clock, did neither. A timer
+        // that contradicts the rule it is displaying is worse than no timer.
+        //
+        // The warning needs replaying for a different reason: it is broadcast once, so someone
+        // joining at minute 26 would otherwise be disconnected four minutes later having never
+        // been told a limit existed.
         {
             let clocks = self
                 .session_clocks
@@ -1150,7 +1202,21 @@ impl Handler<RegisterSession> for WebSocketManager {
                 .unwrap_or_else(|p| p.into_inner());
             if let Some(clock) = clocks.get(&msg.room_id) {
                 let max = session_max_duration();
-                let remaining = max.saturating_sub(clock.started.elapsed());
+                let elapsed = clock.started.elapsed();
+                let remaining = max.saturating_sub(elapsed);
+
+                let _ = msg.addr.try_send(WebRTCMessage {
+                    from: "server".to_string(),
+                    to: Some(msg.id.clone()),
+                    room_id: msg.room_id.clone(),
+                    content: json!({
+                        "type": "session-time",
+                        "elapsedSeconds": elapsed.as_secs(),
+                        "totalSeconds": max.as_secs(),
+                    })
+                    .to_string(),
+                });
+
                 if !remaining.is_zero() && remaining <= session_warning_lead() {
                     let _ = msg.addr.try_send(WebRTCMessage {
                         from: "server".to_string(),

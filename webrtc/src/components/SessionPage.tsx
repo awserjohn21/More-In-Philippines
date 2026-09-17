@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, useCallback } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import DOMPurify from "dompurify";
 import {
@@ -161,9 +161,39 @@ function SessionPage() {
         clientLobbyState !== "full" &&
         clientLobbyState !== "unauthorized"));
 
+  /** The room's real start once the server has reported it, so the effect below knows not to
+   *  overwrite it with a local guess. Held in a ref because the effect must read the current
+   *  value without re-running when it changes. */
+  const serverSessionStartRef = useRef<number | null>(null);
+
   useEffect(() => {
-    setCallStartedAt(isInCall ? Date.now() : null);
+    if (!isInCall) {
+      serverSessionStartRef.current = null;
+      setCallStartedAt(null);
+      return;
+    }
+    // Falls back to a local stamp only when the server has not already told us, because this
+    // effect can run *after* the socket's "session-time" arrives — `isInCall` flips on the lobby
+    // settling, which for a joiner happens later than the message. Stamping unconditionally here
+    // is what made every joiner's timer restart from zero while refresh looked fine.
+    setCallStartedAt(serverSessionStartRef.current ?? Date.now());
   }, [isInCall]);
+
+  /**
+   * Adopts the room's real start, measured on the server.
+   *
+   * Arrives on join, and again for everyone already present at the moment the lawyer starts the
+   * session — a client waiting in the room before that has nothing truthful to count from.
+   *
+   * The timer used to count from whenever *this tab* was admitted, so it reset on refresh and
+   * participants disagreed. The 30-minute cap never had that problem — it is enforced from a
+   * per-room clock on the server — which made the displayed number contradict the rule it was
+   * supposed to be showing.
+   */
+  const applyServerSessionStart = useCallback((startedAt: number) => {
+    serverSessionStartRef.current = startedAt;
+    setCallStartedAt((prev) => (prev === startedAt ? prev : startedAt));
+  }, []);
 
   /** Joins a room once and marks refs used by leave flows. */
   const joinSessionOnce = async (roomId: string) => {
@@ -796,6 +826,7 @@ function SessionPage() {
                 presentSenderRef={presentSenderRef}
                 sharedEditorSenderRef={sharedEditorSenderRef}
                 onSharedEditorChange={setSharedEditorOpen}
+                onSessionStartedAt={applyServerSessionStart}
                 onRemoteDocPresented={setPresentedDoc}
                 panelUnreadCount={chatUnread}
                 onOpenPanel={(tab) => { setPanelTab(tab); setIsChatOpen(true); }}

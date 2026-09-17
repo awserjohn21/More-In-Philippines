@@ -185,6 +185,10 @@ interface VideoChatProps {
   sharedEditorSenderRef?: React.MutableRefObject<((open: boolean) => void) | null>;
   /** A peer opened or closed the shared document editor. */
   onSharedEditorChange?: (open: boolean) => void;
+  /** Reports the room's true session start, as derived from the server's elapsed count. Lets the
+   *  displayed timer survive a refresh and agree between participants, which a locally-stamped
+   *  start time cannot. */
+  onSessionStartedAt?: (startedAt: number) => void;
   /** A peer started or stopped presenting a document. */
   onRemoteDocPresented?: (doc: PresentedDoc | null) => void;
   /** Control-bar buttons for the room panel, owned by SessionPage. */
@@ -247,6 +251,8 @@ interface PresenceMessage {
   /** On "session-time-warning": how long the session has left, and its full length. */
   remainingSeconds?: number;
   totalSeconds?: number;
+  /** On "session-time": how long the room's session has already been running, server-measured. */
+  elapsedSeconds?: number;
   /** On "session-ended": why. Absent from older servers, so callers must tolerate undefined. */
   reason?: string;
 }
@@ -562,6 +568,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
   presentSenderRef,
   sharedEditorSenderRef,
   onSharedEditorChange,
+  onSessionStartedAt,
   onRemoteDocPresented,
   onOpenPanel,
   panelUnreadCount = 0,
@@ -2863,6 +2870,17 @@ const buildDspChain = async (
 
       if (type === "host-joined") {
         setIsHostAbsent(false);
+        return;
+      }
+
+      if (type === "session-time") {
+        // Translate the server's elapsed time into the wall-clock instant the session began, so
+        // CallTimer keeps taking a plain `startedAt` and needs no knowledge of any of this.
+        // Derived from *our* clock, so a device with a wrong system time still counts correctly —
+        // only the offset comes from the server.
+        if (typeof msg.elapsedSeconds === "number") {
+          onSessionStartedAt?.(Date.now() - msg.elapsedSeconds * 1000);
+        }
         return;
       }
 
