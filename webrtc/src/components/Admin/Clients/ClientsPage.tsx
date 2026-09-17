@@ -1,33 +1,46 @@
 import { useEffect, useState } from "react";
-import { Box, Container, Typography, CardContent, Button, Skeleton } from "@mui/material";
+import { Box, Chip, Container, Typography, CardContent, Skeleton } from "@mui/material";
 import api from "../../Utils/apiClient";
 import { convertToHex, fetchMetadata } from "../../Utils/NostrUtilsGlobal";
-import { showAlert } from "../../Utils/AlertContext";
 import { AccentCard, InitialsAvatar } from "../../Utils/LawyerPrimitives";
+import {
+  summariseClients,
+  byRecentActivity,
+  type ClientSummary,
+  type LawyerBooking,
+} from "./clientRoster";
 
-interface LawyerBooking {
-  id: number;
-  client_id: number | null;
-  client_npub: string | null;
-  start_time: string;
-  end_time: string;
-  status: string;
-}
-
-interface ClientRoster {
-  clientId: number;
-  npub: string;
+interface ClientRow extends ClientSummary {
   name: string;
 }
 
+const dateFmt = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short", year: "numeric" });
+const fmt = (iso: string | null) => (iso ? dateFmt.format(new Date(iso)) : "—");
+
+/** One derived fact about a client. Label above value, so the column reads as a table. */
+function Stat({ label, value }: { label: string; value: string }) {
+  return (
+    <Box>
+      <Typography variant="caption" color="text.disabled" sx={{ display: "block", textTransform: "uppercase", letterSpacing: "0.1em", fontSize: "0.65rem" }}>
+        {label}
+      </Typography>
+      <Typography variant="body2" sx={{ fontWeight: 500 }}>{value}</Typography>
+    </Box>
+  );
+}
+
 /**
- * Roster of clients derived from real booking history (grouped by client_id
- * from /db_api/lawyer_bookings). Per the brief's §0 rule, city/since/consults
- * counts have no backing data source yet — the whole footer stat row is
- * dropped rather than rendered empty.
+ * Roster of clients derived from real booking history (`/db_api/lawyer_bookings`).
+ *
+ * The consultation counts and dates below come from that same response — an earlier comment
+ * here said they had no backing data source, but status, `attorney_confirmed` and both
+ * timestamps were always in it and were simply discarded.
+ *
+ * The card previously ended in an "Open file" button whose only effect was an alert reading
+ * "Opening file · <name>". It opened nothing, so it is gone rather than left to look live.
  */
 export default function ClientsPage() {
-  const [clients, setClients] = useState<ClientRoster[]>([]);
+  const [clients, setClients] = useState<ClientRow[]>([]);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
@@ -35,17 +48,12 @@ export default function ClientsPage() {
     (async () => {
       try {
         const { data: bookings } = await api.get<LawyerBooking[]>("/db_api/lawyer_bookings");
-        const byId = new Map<number, string>();
-        for (const b of bookings) {
-          if (b.client_id != null && b.client_npub && !byId.has(b.client_id)) {
-            byId.set(b.client_id, b.client_npub);
-          }
-        }
+        const summaries = summariseClients(bookings).sort(byRecentActivity);
         const resolved = await Promise.all(
-          Array.from(byId.entries()).map(async ([clientId, npub]) => {
-            const meta = await fetchMetadata(convertToHex(npub) as string).catch(() => null) as
+          summaries.map(async (s) => {
+            const meta = await fetchMetadata(convertToHex(s.npub) as string).catch(() => null) as
               { display_name?: string; name?: string } | null;
-            return { clientId, npub, name: meta?.display_name || meta?.name || npub };
+            return { ...s, name: meta?.display_name || meta?.name || s.npub };
           })
         );
         if (mounted) setClients(resolved);
@@ -58,6 +66,8 @@ export default function ClientsPage() {
     return () => { mounted = false; };
   }, []);
 
+  const awaiting = clients.reduce((n, c) => n + c.awaitingConfirmation, 0);
+
   return (
     <Box sx={{ minHeight: "100vh", bgcolor: "background.default", display: "flex", flexDirection: "column" }}>
       <Box sx={{ flex: 1, overflowY: "auto" }}>
@@ -69,17 +79,24 @@ export default function ClientsPage() {
             Clients
           </Typography>
 
-          <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, mt: 3, mb: 2 }}>
+          <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, mt: 3, mb: 2, flexWrap: "wrap" }}>
             <Typography sx={{ fontFamily: '"Cormorant Garamond", serif', fontSize: "1.5rem", fontWeight: 500 }}>
               Active matters
             </Typography>
-            <Box sx={{ flex: 1, height: "1px", bgcolor: "divider" }} />
+            {awaiting > 0 && (
+              <Chip
+                size="small"
+                color="warning"
+                label={`${awaiting} awaiting your confirmation`}
+              />
+            )}
+            <Box sx={{ flex: 1, height: "1px", bgcolor: "divider", minWidth: 24 }} />
             {!loading && <Typography variant="caption" color="text.disabled">{clients.length} clients</Typography>}
           </Box>
 
           {loading ? (
             <Box sx={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(min(300px, 100%),1fr))", gap: 2 }}>
-              {[0, 1, 2].map((i) => <Skeleton key={i} variant="rectangular" height={140} sx={{ borderRadius: 1 }} />)}
+              {[0, 1, 2].map((i) => <Skeleton key={i} variant="rectangular" height={160} sx={{ borderRadius: 1 }} />)}
             </Box>
           ) : clients.length === 0 ? (
             <Typography variant="body2" color="text.disabled" sx={{ py: 5, textAlign: "center" }}>
@@ -92,18 +109,35 @@ export default function ClientsPage() {
                   <CardContent sx={{ display: "flex", flexDirection: "column", gap: 1.75, flex: 1 }}>
                     <Box sx={{ display: "flex", alignItems: "center", gap: 1.5 }}>
                       <InitialsAvatar name={c.name} size={48} />
-                      <Typography sx={{ fontFamily: '"Cormorant Garamond", serif', fontSize: "1.3rem", fontWeight: 500 }}>
-                        {c.name}
-                      </Typography>
+                      <Box sx={{ minWidth: 0 }}>
+                        <Typography noWrap sx={{ fontFamily: '"Cormorant Garamond", serif', fontSize: "1.3rem", fontWeight: 500 }}>
+                          {c.name}
+                        </Typography>
+                        <Typography variant="caption" color="text.disabled">
+                          Client since {fmt(c.since)}
+                        </Typography>
+                      </Box>
                     </Box>
-                    <Button
-                      size="small"
-                      variant="outlined"
-                      sx={{ mt: "auto" }}
-                      onClick={() => showAlert(`Opening file · ${c.name}`, "info")}
-                    >
-                      Open file
-                    </Button>
+
+                    {c.awaitingConfirmation > 0 && (
+                      <Chip
+                        size="small"
+                        color="warning"
+                        variant="outlined"
+                        sx={{ alignSelf: "flex-start" }}
+                        label={
+                          c.awaitingConfirmation === 1
+                            ? "1 booking awaiting confirmation"
+                            : `${c.awaitingConfirmation} bookings awaiting confirmation`
+                        }
+                      />
+                    )}
+
+                    <Box sx={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 1.25, mt: "auto" }}>
+                      <Stat label="Consults" value={String(c.consultations)} />
+                      <Stat label="Last" value={fmt(c.lastConsultation)} />
+                      <Stat label="Next" value={fmt(c.nextConsultation)} />
+                    </Box>
                   </CardContent>
                 </AccentCard>
               ))}
