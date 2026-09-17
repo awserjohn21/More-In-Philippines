@@ -150,7 +150,25 @@ const DeviceSettingsDialog: React.FC<DeviceSettingsDialogProps> = ({
   };
 
   /** Stops preview stream tracks, cancels the audio analysis loop, and tears down RNNoise. */
+  /**
+   * Bumped by every stop or restart, so an acquisition still in flight can tell it has been
+   * superseded. `startPreview` awaits four times before assigning the stream; closing the
+   * dialog in that window ran the teardown first and the assignment landed after it, leaving
+   * a second live camera and mic capturing for the rest of the call. `JoinSessionPreview`
+   * guards this with a `cancelled` flag; this dialog had nothing.
+   */
+  const previewGenRef = useRef(0);
+  /**
+   * The unprocessed capture behind the preview.
+   *
+   * With DSP on, `previewStreamRef` holds a destination-node track, not the microphone — so
+   * stopping it left the real mic capturing. Every camera change, mic change and DSP toggle
+   * leaked one, and the OS recording indicator stayed lit after the dialog closed.
+   */
+  const rawPreviewStreamRef = useRef<MediaStream | null>(null);
+
   const stopPreview = () => {
+    previewGenRef.current += 1;
     if (rafRef.current !== null) {
       cancelAnimationFrame(rafRef.current);
       rafRef.current = null;
@@ -162,6 +180,10 @@ const DeviceSettingsDialog: React.FC<DeviceSettingsDialogProps> = ({
     if (previewStreamRef.current) {
       previewStreamRef.current.getTracks().forEach((t) => t.stop());
       previewStreamRef.current = null;
+    }
+    if (rawPreviewStreamRef.current) {
+      rawPreviewStreamRef.current.getTracks().forEach((t) => t.stop());
+      rawPreviewStreamRef.current = null;
     }
     if (rnnoiseCleanupRef.current) {
       rnnoiseCleanupRef.current();
@@ -188,6 +210,8 @@ const DeviceSettingsDialog: React.FC<DeviceSettingsDialogProps> = ({
     // AbortError / NotReadableError on the new acquisition.
     const hadExistingPreview = previewStreamRef.current !== null;
     stopPreview();
+    const generation = previewGenRef.current;
+    const superseded = () => previewGenRef.current !== generation;
     setIsPreviewLoading(true);
     setPreviewError(null);
     setAudioLevel(0);
@@ -212,6 +236,10 @@ const DeviceSettingsDialog: React.FC<DeviceSettingsDialogProps> = ({
         video: videoConstraint,
         audio: audioConstraint,
       });
+      if (superseded()) {
+        rawStream.getTracks().forEach((t) => t.stop());
+        return;
+      }
 
       let stream = rawStream;
       if (noiseSuppress) {
@@ -225,7 +253,18 @@ const DeviceSettingsDialog: React.FC<DeviceSettingsDialogProps> = ({
         enhanceCleanupRef.current = cleanup;
       }
 
+      if (superseded()) {
+        // Stop the processed stream *and* the raw capture behind it — the DSP chain hands
+        // back a destination-node track, so stopping only `stream` leaves the mic live.
+        stream.getTracks().forEach((t) => t.stop());
+        rawStream.getTracks().forEach((t) => t.stop());
+        rnnoiseCleanupRef.current?.(); rnnoiseCleanupRef.current = null;
+        enhanceCleanupRef.current?.(); enhanceCleanupRef.current = null;
+        return;
+      }
+
       previewStreamRef.current = stream;
+      rawPreviewStreamRef.current = rawStream;
 
       if (previewVideoRef.current) {
         previewVideoRef.current.srcObject = stream;

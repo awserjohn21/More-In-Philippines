@@ -606,6 +606,9 @@ const VideoChat: React.FC<VideoChatProps> = ({
   const rawStreamRef = useRef<MediaStream | null>(null);
   const cameraPreviewRef = useRef<HTMLVideoElement | null>(null);
   const screenShareAudioActiveRef = useRef(false);
+  /** The display stream's audio track while sharing with audio. Held so it can be stopped:
+   *  only the video track was, so system-audio capture continued after the share ended. */
+  const screenAudioTrackRef = useRef<MediaStreamTrack | null>(null);
   const spotlightPeerIdRef = useRef<string | null>(null);
 
   // Recording refs (lawyer-only full-room capture via getDisplayMedia)
@@ -742,6 +745,10 @@ const VideoChat: React.FC<VideoChatProps> = ({
   /** Rebuilds this session, never reset — `peerRetriesRef` is zeroed by `peer.on("open")`
    *  and so bounds only consecutive failures, not a peer server that flaps. */
   const peerRebuildTotalRef = useRef(0);
+  /** Live participant count for callbacks bound once at mount. The admin join-retry interval
+   *  read the render-scoped `participants`, frozen empty, so it never stopped early. */
+  const participantCountRef = useRef(0);
+  participantCountRef.current = Object.keys(participants).length;
   const peerRebuildTimerRef = useRef<number | null>(null);
   const teardownRef = useRef(false);
   const retryMediaLinkRef = useRef<(() => void) | null>(null);
@@ -955,6 +962,9 @@ const VideoChat: React.FC<VideoChatProps> = ({
   const toggleMute = () => {
     const muted = !isMuted;
     localStreamRef.current?.getAudioTracks().forEach((t) => { t.enabled = !muted; });
+    // While sharing with audio the mic is not the track peers receive, so muting only the
+    // mic left the button doing nothing audible to anyone.
+    if (screenAudioTrackRef.current) screenAudioTrackRef.current.enabled = !muted;
     setIsMuted(muted);
   };
 
@@ -1015,6 +1025,10 @@ const VideoChat: React.FC<VideoChatProps> = ({
       const screenAudioTrack = withAudio ? displayStream.getAudioTracks()[0] : undefined;
       if (screenAudioTrack) {
         replaceAudioTrackInPeers(screenAudioTrack);
+        screenAudioTrackRef.current = screenAudioTrack;
+        // Carry the current mute state onto the track that is now actually being sent,
+        // or sharing would un-mute the user without them touching anything.
+        screenAudioTrack.enabled = !isMuted;
         screenShareAudioActiveRef.current = true;
       }
 
@@ -1063,6 +1077,8 @@ const VideoChat: React.FC<VideoChatProps> = ({
     if (screenShareAudioActiveRef.current) {
       replaceAudioTrackInPeers(localStreamRef.current?.getAudioTracks()[0] ?? null);
       screenShareAudioActiveRef.current = false;
+      screenAudioTrackRef.current?.stop();
+      screenAudioTrackRef.current = null;
     }
 
     screenTrack?.stop();
@@ -1402,6 +1418,10 @@ const VideoChat: React.FC<VideoChatProps> = ({
       };
       tone(784, ctx.currentTime, 0.35);        // G5
       tone(523.25, ctx.currentTime + 0.28, 0.5); // C5
+      // Closed once the tones have finished. Nothing closed it before, and browsers cap
+      // concurrent AudioContexts (~6 in Chrome) — so after a handful of knocks the
+      // constructor started throwing and the host's doorbell went silent for the session.
+      window.setTimeout(() => { ctx.close().catch(() => {}); }, 1200);
     } catch {
       // AudioContext blocked in some environments — silently skip.
     }
@@ -1461,6 +1481,10 @@ const VideoChat: React.FC<VideoChatProps> = ({
     });
     call.on("error", (err: Error) => console.error("🛑 outgoing call err", err));
     call.on("close", () => {
+      // Detached here too, not just on `user-left`: a media connection can die without a
+      // departure, and the analyser then stayed wired to a dead stream while the 100 ms
+      // poller kept reading it.
+      removeSpeakerAnalyser(peerId);
       setRemotePeerIds((ids) => ids.filter((id) => id !== peerId));
       setPeers((prev) => { const next = { ...prev }; delete next[peerId]; return next; });
       removeParticipant(peerId);
@@ -1616,6 +1640,11 @@ const VideoChat: React.FC<VideoChatProps> = ({
         // arrived while our peer was down) got a roster row and no tile at all. Dial
         // them the same way new-user does; callPeerIfReady parks them if we aren't
         // ready yet, and no-ops when a live connection already exists.
+        // Prune as well as add. `participants` is rebuilt from the snapshot above, but this
+        // list was only ever unioned into — so a peer whose `user-left` we missed kept a
+        // tile stuck on "Connecting…" while the People list correctly showed them gone.
+        const snapshotIds = new Set(Object.keys(snapshot).filter((id) => id !== openPeerIdRef.current));
+        setRemotePeerIds((ids) => ids.filter((id) => snapshotIds.has(id)));
         Object.keys(snapshot).forEach((peerId) => {
           if (peerId === openPeerIdRef.current) return;
           setRemotePeerIds((ids) => Array.from(new Set([...ids, peerId])));
@@ -1824,7 +1853,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
           if (joinRetryTimerRef.current) window.clearInterval(joinRetryTimerRef.current);
           joinRetryCountRef.current = 0;
           joinRetryTimerRef.current = window.setInterval(() => {
-            if (Object.keys(participants).length > 1 || joinRetryCountRef.current >= 5) {
+            if (participantCountRef.current > 1 || joinRetryCountRef.current >= 5) {
               if (joinRetryTimerRef.current) { window.clearInterval(joinRetryTimerRef.current); joinRetryTimerRef.current = null; }
               return;
             }
@@ -2220,6 +2249,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
       if (peerRebuildTimerRef.current) { window.clearTimeout(peerRebuildTimerRef.current); peerRebuildTimerRef.current = null; }
       peerRetriesRef.current = 0;
       screenTrackRef.current?.stop(); screenTrackRef.current = null;
+      screenAudioTrackRef.current?.stop(); screenAudioTrackRef.current = null;
       cameraStreamRef.current = null;
       enhanceCleanupRef.current?.(); enhanceCleanupRef.current = null;
       rnnoiseCleanupRef.current?.(); rnnoiseCleanupRef.current = null;
@@ -2259,6 +2289,9 @@ const VideoChat: React.FC<VideoChatProps> = ({
     setShowRecoveryFallback(false);
     setCameraError(null);
     setIsCameraLoading(true);
+    // Clears audio-only: without this, "Retry" after choosing audio-only re-ran acquisition
+    // with video constraint false, so video could never come back without rejoining.
+    setAudioOnlyMode(false);
     setAcquireNonce((n) => n + 1);
   };
   const handleRecoveryAudioOnly = () => {
