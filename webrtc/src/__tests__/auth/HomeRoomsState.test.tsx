@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within, act, fireEvent } from '@testing-library/react';
+import { render, screen, waitFor, within, fireEvent } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { ThemeProvider } from '@mui/material';
 
@@ -60,16 +60,11 @@ jest.mock('../../components/Video/JoinSessionPreview', () => ({
 // rather than opening its own SimplePool, so that is what is mocked for the roster. The
 // nostr-tools mock below stays for `useMyConsultations`, which still subscribes directly.
 // nip19.decode maps 'npub1<id>' -> 'pk_<id>', and convertToHex mirrors it.
-type NostrHandlers = {
-  onevent: (ev: { pubkey: string; content: string }) => void;
-  oneose: () => void;
-};
-let capturedHandlers: NostrHandlers | null = null;
-
 jest.mock('nostr-tools', () => ({
   SimplePool: jest.fn().mockImplementation(() => ({
-    subscribeMany: jest.fn().mockImplementation((_relays: unknown, _filter: unknown, handlers: NostrHandlers) => {
-      capturedHandlers = handlers;
+    // Takes no parameters on purpose: nothing here drives the subscription. The roster now
+    // resolves through the cached reader, so this mock only has to exist and be closeable.
+    subscribeMany: jest.fn().mockImplementation(() => {
       return { close: jest.fn() };
     }),
     close: jest.fn(),
@@ -111,7 +106,6 @@ const mockedApi = api as unknown as { get: jest.Mock };
 describe('Client home dashboard', () => {
   beforeEach(() => {
     mockNavigate.mockReset();
-    capturedHandlers = null;
     // Home.tsx caches the roster in sessionStorage across mounts — clear it so
     // tests don't leak cached data between each other (jsdom doesn't reset
     // storage between tests within the same file).
