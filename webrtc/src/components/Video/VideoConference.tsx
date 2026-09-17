@@ -802,10 +802,14 @@ const VideoChat: React.FC<VideoChatProps> = ({
   // toggles. mediaAcquiredRef/initialCameraStateSentRef gate that single send
   // until both the media acquisition and the presence join have completed;
   // isCameraOffRef mirrors isCameraOff for read access inside async closures,
-  // the same pattern spotlightPeerIdRef uses below.
+  // the same pattern spotlightPeerIdRef uses below. isMutedRef mirrors isMuted for the
+  // same reason -- the DSP rebuild and the AudioContext watchdog both install fresh
+  // audio tracks from async callbacks outside React's render cycle, and both need the
+  // user's current mute choice re-applied before the new track ever reaches a peer.
   const mediaAcquiredRef = useRef(false);
   const initialCameraStateSentRef = useRef(false);
   const isCameraOffRef = useRef(isCameraOff);
+  const isMutedRef = useRef(isMuted);
   // `npub` itself can't be read directly inside connectPresence's ws.onopen/interval
   // closures — those are bound once when the presence effect (re)runs and never see
   // a later render's updated `npub` (e.g. once the post-reload token refresh resolves
@@ -881,6 +885,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
   // Keep spotlight ref in sync for use inside ws closure.
   useEffect(() => { spotlightPeerIdRef.current = spotlightPeerId; }, [spotlightPeerId]);
   useEffect(() => { isCameraOffRef.current = isCameraOff; }, [isCameraOff]);
+  useEffect(() => { isMutedRef.current = isMuted; }, [isMuted]);
 
   // `spotlightPeerId` is set only by screen sharing — pinning has its own `pinnedPeerId` —
   // so it is the one source of truth for "a screen share is on the stage", local or remote.
@@ -1237,6 +1242,16 @@ const VideoChat: React.FC<VideoChatProps> = ({
     });
   };
 
+  /** Freshly installed tracks (DSP rebuild, re-acquire, watchdog fallback) are always
+   * born enabled=true regardless of the user's current mute choice -- getUserMedia and
+   * MediaStreamAudioDestinationNode both ignore it. Call this on every track about to
+   * replace a live sender so a muted participant is never silently un-muted by an
+   * unrelated audio-pipeline event. Reads isMutedRef rather than isMuted directly since
+   * every caller here is an async closure outside React's render cycle. */
+  const applyMuteState = (track: MediaStreamTrack | null) => {
+    if (track) track.enabled = !isMutedRef.current;
+  };
+
   const replaceAudioTrackInPeers = (track: MediaStreamTrack | null) => {
     Object.values(peerConnections()).forEach((conns) => {
       conns.forEach((conn) => {
@@ -1302,6 +1317,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
       // node, which only outputs silence. Get audio back to them regardless of whether native
       // suppression could be restored on top -- that's a bonus, not a precondition.
       const rawAudioTrack = raw?.getAudioTracks()[0] ?? null;
+      applyMuteState(rawAudioTrack);
       replaceAudioTrackInPeers(rawAudioTrack);
       if (rawAudioTrack) {
         localStreamRef.current = new MediaStream([
@@ -1598,7 +1614,9 @@ const buildDspChain = async (
           reacquired.getTracks().forEach((t) => t.stop());
           return;
         }
-        replaceAudioTrackInPeers(rebuilt.stream.getAudioTracks()[0] ?? null);
+        const newAudioTrack = rebuilt.stream.getAudioTracks()[0] ?? null;
+        applyMuteState(newAudioTrack);
+        replaceAudioTrackInPeers(newAudioTrack);
         rawStreamRef.current = merged;
         localStreamRef.current = rebuilt.stream;
         attachSpeakerAnalyser("__local__", rebuilt.stream);
@@ -1629,6 +1647,7 @@ const buildDspChain = async (
     }
 
     const audioTrack = built.stream.getAudioTracks()[0] ?? null;
+    applyMuteState(audioTrack);
     replaceAudioTrackInPeers(audioTrack);
     localStreamRef.current = built.stream;
     attachSpeakerAnalyser("__local__", built.stream);
