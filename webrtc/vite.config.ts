@@ -1,6 +1,8 @@
 import { defineConfig, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
 import fs from 'fs'
+import path from 'path'
+import { execFileSync } from 'child_process'
 
 // https://vite.dev/config/
 const tlsOptions = {
@@ -30,8 +32,40 @@ const surviveWatcherErrors = (): Plugin => ({
   },
 })
 
+/**
+ * Empties `dist/` before a build, falling back to `rm -rf` where Node cannot.
+ *
+ * On this repo's NFS mount `fs.rmSync` fails with EIO on a directory it has no trouble
+ * reading, while `rm -rf` on the same path succeeds — so this is Node's recursive remove, not
+ * Vite and not the output. Vite empties the out dir through that same call, which made **every
+ * build after the first one fail**: the first found no `dist/assets`, the second could not
+ * delete it. `npm run build` is the only typecheck this project has (`tsc --noEmit` checks
+ * nothing — the root tsconfig is `files: []`), so a build that only works from clean is worse
+ * than the missed hot reload above.
+ *
+ * `enforce: 'pre'` to land ahead of Vite's own `prepare-out-dir`, which then finds nothing to
+ * do. On a filesystem where `rmSync` works this changes nothing — the fallback never runs.
+ */
+const emptyOutDirDespiteNfs = (outDir = 'dist'): Plugin => ({
+  name: 'empty-out-dir-despite-nfs',
+  enforce: 'pre',
+  apply: 'build',
+  buildStart() {
+    if (!fs.existsSync(outDir)) return
+    for (const entry of fs.readdirSync(outDir)) {
+      const target = path.join(outDir, entry)
+      try {
+        fs.rmSync(target, { recursive: true, force: true })
+      } catch (err) {
+        execFileSync('rm', ['-rf', '--', target])
+        this.warn(`[out-dir] ${target}: fs.rmSync failed (${(err as Error).message}), used rm -rf`)
+      }
+    }
+  },
+})
+
 export default defineConfig({
-  plugins: [react(), surviveWatcherErrors()],
+  plugins: [react(), surviveWatcherErrors(), emptyOutDirDespiteNfs()],
   server: {
     host: true,
     https: tlsOptions,
