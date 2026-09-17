@@ -1252,12 +1252,25 @@ const VideoChat: React.FC<VideoChatProps> = ({
     if (track) track.enabled = !isMutedRef.current;
   };
 
+  /** Finds a peer connection's sender for a given media kind without depending on that
+   * sender's CURRENT track -- `pc.getSenders().find(s => s.track?.kind === kind)` is a
+   * one-way door: once replaceTrack(null) runs, sender.track is null, s.track?.kind can
+   * never match "audio"/"video" again, and every later swap silently no-ops for that
+   * peer forever (reachable from the DSP watchdog, the noise-cancellation re-acquire
+   * fallback, and screen-share stop). A transceiver's receiver.track is a different
+   * object that replaceTrack never touches and is fixed at transceiver creation, so its
+   * kind is a stable anchor for the paired sender regardless of what's been swapped
+   * through it since. Same technique webrtc-adapter (vendored inside peerjs, this app's
+   * signaling layer) uses for the identical problem. */
+  const findSenderByKind = (pc: RTCPeerConnection, kind: "audio" | "video"): RTCRtpSender | undefined =>
+    pc.getTransceivers().find((t) => t.receiver.track.kind === kind)?.sender;
+
   const replaceAudioTrackInPeers = (track: MediaStreamTrack | null) => {
     Object.values(peerConnections()).forEach((conns) => {
       conns.forEach((conn) => {
         const pc: RTCPeerConnection | undefined = conn.peerConnection;
         if (!pc) return;
-        pc.getSenders().find((s) => s.track?.kind === "audio")?.replaceTrack(track).catch(console.warn);
+        findSenderByKind(pc, "audio")?.replaceTrack(track).catch(console.warn);
       });
     });
   };
@@ -1580,23 +1593,64 @@ const buildDspChain = async (
       const restored = await enableNativeNoiseSuppressionFallback(raw);
       if (!restored) {
         dspLog.warn("toggle: live restore refused — re-acquiring mic to regain suppression");
-        let reacquired: MediaStream;
-        try {
-          // Try the replacement mic while `raw` is still live and still feeding peers — some
-          // devices/drivers allow two concurrent opens of the same physical microphone.
-          reacquired = await navigator.mediaDevices.getUserMedia({
-            video: false,
-            audio: buildAudioConstraint({ micDeviceId, forceNativeSuppression: true }),
-          });
-        } catch (err: unknown) {
-          const reason = err instanceof Error ? err.name : String(err);
-          dspLog.warn(`toggle: concurrent re-acquire refused (${reason}) — falling back to stop-then-reacquire`);
-          raw.getTracks().forEach((t) => t.stop());
-          reacquired = await navigator.mediaDevices.getUserMedia({
-            video: false,
-            audio: buildAudioConstraint({ micDeviceId, forceNativeSuppression: true }),
-          });
+        // Bounded retry: the first attempt assumes two concurrent opens of the same physical
+        // mic are possible. If the device refuses that, the second attempt stops the old
+        // handle first and waits out Chrome's ~200ms exclusive device-close lock (the same
+        // 300ms convention DeviceSettingsDialog already uses for this exact browser behavior)
+        // before trying again -- retrying immediately would just reproduce the same race. Both
+        // attempts are guarded: an earlier version left the second one unguarded, so a device
+        // that was simply busy (not gone) turned into an unhandled rejection and permanent,
+        // unsignaled silence for every peer.
+        let reacquired: MediaStream | null = null;
+        let lastErr: unknown;
+        for (let attempt = 0; attempt < 2; attempt++) {
+          try {
+            if (attempt === 1) {
+              raw.getTracks().forEach((t) => t.stop());
+              await new Promise<void>((resolve) => setTimeout(resolve, 300));
+              dspLog.warn("toggle: concurrent re-acquire refused — retrying after stop + 300ms settle");
+            }
+            reacquired = await navigator.mediaDevices.getUserMedia({
+              video: false,
+              audio: buildAudioConstraint({ micDeviceId, forceNativeSuppression: true }),
+            });
+          } catch (err: unknown) {
+            lastErr = err;
+          }
         }
+
+        if (!reacquired) {
+          // `raw` is already stopped above -- there is no live source left anywhere. The
+          // previously-committed chain's destination-node output track is still attached to
+          // every peer's sender but is now permanently silent, since its Web Audio source read
+          // from `raw`. Nothing left to recover here; make sure the user actually finds out.
+          if (runId !== dspRunIdRef.current) {
+            // A newer run already started (or finished) while we were retrying -- let it own
+            // the outcome instead of clobbering its state with our stale failure.
+            dspLog.warn("toggle: mic re-acquire failed on a superseded run — discarding silently");
+            return;
+          }
+
+          const reason = lastErr instanceof Error ? lastErr.name : String(lastErr);
+          dspLog.error(`toggle: mic re-acquire failed twice (${reason}) — outgoing audio is now silent`);
+
+          teardownDspChain();
+          replaceAudioTrackInPeers(null);
+          rawStreamRef.current = null;
+          localStreamRef.current = new MediaStream(localStreamRef.current?.getVideoTracks() ?? []);
+          attachSpeakerAnalyser("__local__", localStreamRef.current);
+          refreshLocalRecordingSource();
+
+          setAudioDspStatus({ rnnoise: "failed", voiceEnhancement: "failed", nativeSuppression: false });
+
+          showAlert(
+            "Your microphone could not be reconnected and you are no longer sending audio to " +
+              "other participants. Rejoin the call to restore your microphone.",
+            "danger",
+          );
+          return;
+        }
+
         if (runId !== dspRunIdRef.current) {
           reacquired.getTracks().forEach((t) => t.stop());
           return;
@@ -4743,9 +4797,15 @@ const buildDspChain = async (
             noiseCancellation: selected.noiseCancel,
             voiceEnhancement: selected.voiceEnhance,
           });
-          void reapplyAudioDsp({
+          // Backstop only -- every awaited step inside reapplyAudioDsp is now guarded and
+          // resolves normally on its own known failure paths. This exists so a future edit
+          // that adds a new unguarded await here doesn't go silent again the same way.
+          reapplyAudioDsp({
             noiseCancellation: selected.noiseCancel,
             voiceEnhancement: selected.voiceEnhance,
+          }).catch((err: unknown) => {
+            dspLog.error(`toggle: reapplyAudioDsp threw unexpectedly (${err instanceof Error ? err.message : String(err)})`);
+            showAlert("Failed to apply audio settings. Your previous audio settings are still active.", "warning");
           });
         }}
       />
