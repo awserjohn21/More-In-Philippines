@@ -561,16 +561,24 @@ async fn main() -> std::io::Result<()> {
             // API routes
             .service(
                 web::scope("/api")
-                    // No Authorization and Authentication middleware (as of the moment)
+                    // Open by necessity: both are reached during signup, before a token
+                    // exists. Handler docs state what that leaves exposed.
                     .route("/upload", web::post().to(get_upload_url))
-                    .route("/pro_bono_upload", web::post().to(get_pro_bono_upload_url))
                     .route(
                         "/identity_upload_url",
                         web::post().to(get_identity_upload_url),
                     )
-                    .route(
-                        "/payment_proof_upload",
-                        web::post().to(get_payment_proof_upload_url),
+                    // Logged-in callers only. Each previously gave any anonymous caller a
+                    // write capability into the documents bucket.
+                    .service(
+                        web::resource("/pro_bono_upload")
+                            .wrap(from_fn(bearer_auth_middleware))
+                            .route(web::post().to(get_pro_bono_upload_url)),
+                    )
+                    .service(
+                        web::resource("/payment_proof_upload")
+                            .wrap(from_fn(bearer_auth_middleware))
+                            .route(web::post().to(get_payment_proof_upload_url)),
                     )
                     // Presigns a GET for a caller-supplied S3 key with no ownership check —
                     // bearer auth alone doesn't fully close that (any authenticated caller can
