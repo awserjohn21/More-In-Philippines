@@ -100,6 +100,8 @@ use nostr_sdk::prelude::*;
 use sqlx::PgPool;
 use tracing::{error, info, warn};
 
+use super::nostr_keys::host_operator_keys;
+
 /// Proprietary MIL - Online attestation kind (not part of any NIP). Parameterized
 /// replaceable (30000-39999) — see the module doc for why this replaced 10777.
 const BADGE_KIND: u16 = 30777;
@@ -180,12 +182,9 @@ fn build_badge_award(keys: &Keys, definition: &Event, lawyer_pubkey: PublicKey) 
 async fn publish_lawyer_badge_with_status(pool: &PgPool, lawyer_npub: &str, status: &str) {
     // Per-Host operator key. Absent in dev / unconfigured Hosts → skip publishing
     // (the platform badge still exists); do not fall back to any other key.
-    let operator_nsec = match std::env::var("HOST_OPERATOR_NSEC") {
-        Ok(v) if !v.trim().is_empty() => v,
-        _ => {
-            warn!("HOST_OPERATOR_NSEC not set — skipping Nostr badge publish");
-            return;
-        }
+    let keys = match host_operator_keys() {
+        Some(k) => k,
+        None => return,
     };
 
     // Relay set must overlap the frontend's reading relays (exact URLs, incl.
@@ -201,14 +200,6 @@ async fn publish_lawyer_badge_with_status(pool: &PgPool, lawyer_npub: &str, stat
         warn!("HOST_BADGE_RELAYS not set — skipping Nostr badge publish");
         return;
     }
-
-    let keys = match Keys::parse(&operator_nsec) {
-        Ok(k) => k,
-        Err(e) => {
-            error!(error = %e, "HOST_OPERATOR_NSEC is not a valid key — skipping publish");
-            return;
-        }
-    };
 
     let lawyer_pubkey = match PublicKey::from_bech32(lawyer_npub) {
         Ok(pk) => pk,

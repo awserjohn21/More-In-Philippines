@@ -8,6 +8,7 @@ pub mod auth;
 pub mod aws;
 pub mod database;
 pub mod host_github_config;
+pub mod host_group_roster;
 pub mod notifications;
 pub mod referrals;
 pub mod screening;

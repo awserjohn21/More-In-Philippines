@@ -104,6 +104,7 @@ jobs:
           - chat.json
           - db_api.json
           - host_github_config.json
+          - host_group_roster.json
           - invites.json
           - notifications.json
           - pro_bono.json

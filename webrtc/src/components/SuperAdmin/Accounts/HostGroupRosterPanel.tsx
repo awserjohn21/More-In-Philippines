@@ -1,0 +1,101 @@
+import { useCallback, useEffect, useState } from "react";
+import { Box, Button, CircularProgress, Stack, Typography } from "@mui/material";
+import api, { extractApiError } from "../../Utils/apiClient";
+import { showAlert } from "../../Utils/AlertContext";
+import { SectionRule, SoftChip } from "../hostChrome";
+
+/** One member of the host-group roster, from `GET /api/superadmin/host_group/roster`. */
+interface HostGroupRosterMember {
+  user_id: number;
+  npub: string;
+}
+
+interface HostGroupRosterResponse {
+  members: HostGroupRosterMember[];
+  last_event_id: string | null;
+  last_published_at: string | null;
+  member_count: number;
+}
+
+/**
+ * Super-Admin panel for the NIP-51 kind-30000 host-group roster (see
+ * `src-rust/src/components/services/nostr_roster.rs`) -- a Host-signed, publicly-readable list
+ * of every non-deactivated account on this Host, published as discovery/membership metadata for
+ * a future MLS-based host-group chat feature (not built yet; this panel only covers the
+ * roster). Membership is derived automatically from Postgres -- there is nothing to add/remove
+ * here, only a "Republish to Nostr" action to push the current membership to relays.
+ */
+function HostGroupRosterPanel() {
+  const [data, setData] = useState<HostGroupRosterResponse | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [publishing, setPublishing] = useState(false);
+
+  const fetchRoster = useCallback(async () => {
+    setLoading(true);
+    try {
+      const resp = await api.get<HostGroupRosterResponse>("/api/superadmin/host_group/roster");
+      setData(resp.data);
+    } catch (err) {
+      showAlert(extractApiError(err), "danger");
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => { fetchRoster(); }, [fetchRoster]);
+
+  const republish = useCallback(async () => {
+    setPublishing(true);
+    try {
+      await api.post("/api/superadmin/host_group/roster/republish");
+      showAlert("Host group roster republished to Nostr", "success");
+      fetchRoster();
+    } catch (err) {
+      showAlert(extractApiError(err), "danger");
+    } finally {
+      setPublishing(false);
+    }
+  }, [fetchRoster]);
+
+  return (
+    <Box sx={{ maxWidth: 1180, mt: 4 }}>
+      <SectionRule label="Host Group Roster" />
+      <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+        Every non-deactivated account on this Host, published as a Nostr NIP-51 kind-30000
+        Follow Set signed by the Host operator key. Membership updates automatically as accounts
+        are added or deactivated -- use Republish to push the current list to relays.
+      </Typography>
+
+      {loading && <CircularProgress size={20} />}
+
+      {!loading && data && (
+        <Stack spacing={1.5}>
+          <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap">
+            <SoftChip label={`${data.member_count} member${data.member_count === 1 ? "" : "s"}`} tone="sage" />
+            {data.last_published_at ? (
+              <Typography variant="body2" color="text.secondary">
+                Last published {new Date(data.last_published_at).toLocaleString()}
+                {data.last_event_id && ` (event ${data.last_event_id.slice(0, 12)}…)`}
+              </Typography>
+            ) : (
+              <Typography variant="body2" color="text.secondary">Never published.</Typography>
+            )}
+          </Stack>
+
+          <Box>
+            <Button
+              variant="contained"
+              onClick={republish}
+              disabled={publishing}
+              sx={{ textTransform: "uppercase", fontSize: "0.72rem", letterSpacing: "0.06em" }}
+            >
+              {publishing ? "Publishing…" : "Republish to Nostr"}
+            </Button>
+          </Box>
+        </Stack>
+      )}
+    </Box>
+  );
+}
+
+export default HostGroupRosterPanel;

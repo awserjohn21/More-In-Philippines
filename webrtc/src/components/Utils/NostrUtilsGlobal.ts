@@ -115,6 +115,31 @@ export const fetchMetadata = async (pubkey: string): Promise<Metadata | null> =>
   }
 };
 
+/** Fixed `d` tag on the Host's kind-30000 host-group roster (NIP-51 Follow Set) -- the Host
+ * operator's own pubkey already scopes it to "this instance", so no per-roster id is needed.
+ * Must match `ROSTER_D_TAG` in `src-rust/src/components/services/nostr_roster.rs`. */
+const HOST_GROUP_ROSTER_D_TAG = "host-group";
+
+/**
+ * Fetches the member pubkeys (hex) currently published in the Host's kind-30000 host-group
+ * roster, straight from relays. This is a "verify what's actually live" check, not the primary
+ * data source -- the admin panel reads current membership from
+ * `GET /api/superadmin/host_group/roster` (Postgres, no relay round-trip) and only calls this
+ * to confirm the last republish actually reached relays.
+ */
+export const fetchHostGroupRoster = async (hostPubkeyHex: string): Promise<string[]> => {
+  const relays = await rankRelays(pool, getRelays());
+  const event = await pool.get(relays, {
+    kinds: [30000],
+    authors: [hostPubkeyHex],
+    "#d": [HOST_GROUP_ROSTER_D_TAG],
+    limit: 1,
+  });
+
+  if (!event) return [];
+  return event.tags.filter((t) => t[0] === "p").map((t) => t[1]);
+};
+
 /**
  * Fetches the `r`-tag values from a pubkey's most recent event of the given kind.
  *

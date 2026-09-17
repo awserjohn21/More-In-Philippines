@@ -115,6 +115,9 @@ use crate::components::api::blossom::{
 use crate::components::api::host_github_config::{
     get_host_github_config, update_host_github_config,
 };
+use crate::components::api::host_group_roster::{
+    get_host_group_roster, republish_host_group_roster,
+};
 use crate::components::services::affidavit_processor::{
     reconcile_stuck_affidavit_submissions, start_affidavit_worker,
 };
@@ -728,6 +731,17 @@ async fn main() -> std::io::Result<()> {
                             .wrap(from_fn(bearer_auth_middleware))
                             .route("", web::get().to(get_host_github_config))
                             .route("", web::put().to(update_host_github_config)),
+                    )
+                    // NIP-51 kind-30000 host-group roster -- see services::nostr_roster.
+                    .service(
+                        web::scope("/superadmin/host_group")
+                            .wrap(from_fn(require_super_admin_role))
+                            .wrap(from_fn(bearer_auth_middleware))
+                            .route("/roster", web::get().to(get_host_group_roster))
+                            .route(
+                                "/roster/republish",
+                                web::post().to(republish_host_group_roster),
+                            ),
                     )
                     .service(
                         web::resource("/tab_permissions/me")
