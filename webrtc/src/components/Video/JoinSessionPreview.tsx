@@ -192,6 +192,11 @@ export default function JoinSessionPreview({ open, room, counterpartName, date, 
 
     return () => {
       cancelled = true;
+      // Releases on unmount too, not just when `open` flips false. This effect used to
+      // rely on re-running with `open === false` to call `stopStream`, which never happens
+      // if the component unmounts while open — so dismissing the preview left the webcam
+      // light on until the tab closed.
+      stopStream();
     };
   // Re-runs when the dialog opens, Device Settings closes (deviceRefreshTick), or a
   // device selection changes; enabled-toggles are applied directly to existing tracks

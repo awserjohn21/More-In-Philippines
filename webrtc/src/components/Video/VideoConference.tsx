@@ -74,6 +74,8 @@ interface VideoChatProps {
   onEndCall: () => void;
   cameraDeviceId?: string;
   micDeviceId?: string;
+  /** Chosen audio output, applied to every remote element. Empty means system default. */
+  speakerDeviceId?: string;
   noiseCancellation?: boolean;
   voiceEnhancement?: boolean;
   onScreenShareChange?: (isSharing: boolean) => void;
@@ -449,6 +451,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
   onEndCall,
   cameraDeviceId,
   micDeviceId,
+  speakerDeviceId,
   noiseCancellation = true,
   voiceEnhancement = true,
   onScreenShareChange,
@@ -629,6 +632,28 @@ const VideoChat: React.FC<VideoChatProps> = ({
   // Holds the MediaStream for each remote peer so it can be re-attached when
   // video elements remount during layout switches (grid ↔ spotlight).
   const streamRegistryRef = useRef<Map<string, MediaStream>>(new Map());
+  /** Pending `attachStream` retries, so unmount can cancel them instead of letting each
+   *  hold a MediaStream and its closure alive. */
+  const attachTimersRef = useRef<Set<number>>(new Set());
+
+  /**
+   * Routes one media element to the chosen output device.
+   *
+   * `setSinkId` is Chromium-only and rejects for a device the page has no permission for, so
+   * failure is logged and ignored — the element keeps playing on the default, which is the
+   * behaviour before any of this existed.
+   */
+  // Read through a ref so this is stable: `attachVideoRef` is a useCallback, and a new
+  // identity each render would defeat its memoization.
+  const speakerIdRef = useRef(speakerDeviceId);
+  speakerIdRef.current = speakerDeviceId;
+  const applySink = useCallback((el: HTMLMediaElement | null) => {
+    const deviceId = speakerIdRef.current;
+    if (!el || !deviceId) return;
+    const withSink = el as HTMLMediaElement & { setSinkId?: (id: string) => Promise<void> };
+    if (typeof withSink.setSinkId !== "function") return;
+    withSink.setSinkId(deviceId).catch((e) => console.debug("[audio] setSinkId refused", e));
+  }, []);
   // Render-visible mirror of streamRegistryRef's keys — see attachStream.
   const [streamedPeerIds, setStreamedPeerIds] = useState<Set<string>>(new Set());
   const spotlightContainerRef = useRef<HTMLDivElement | null>(null);
@@ -636,6 +661,33 @@ const VideoChat: React.FC<VideoChatProps> = ({
   // Quality polling
   const qualityTimerRef = useRef<number | null>(null);
   const lastPacketsRef = useRef<{ lost: number; received: number } | null>(null);
+
+  /**
+   * Sends one presence-socket message, or drops it if the socket cannot take it.
+   *
+   * `WebSocket.send` throws `InvalidStateError` in any state but OPEN, and twelve call sites
+   * here used to send unguarded. A presence drop leaves the socket CONNECTING while the
+   * reconnect runs, so anything the user clicked in that window threw out of a click handler
+   * — after the component had already committed the state change, leaving the UI claiming
+   * something the room never heard about.
+   *
+   * Dropping is right rather than queueing: these are all current-state announcements, and the
+   * reconnect re-announces on open. Returns whether it went out, for callers that care.
+   */
+  const sendSignal = useCallback((payload: Record<string, unknown>): boolean => {
+    const ws = socketRef.current;
+    if (!ws || ws.readyState !== WebSocket.OPEN) {
+      console.debug("[presence] dropped while socket not open", payload.type);
+      return false;
+    }
+    try {
+      ws.send(JSON.stringify(payload));
+      return true;
+    } catch (e) {
+      console.warn("[presence] send failed", e);
+      return false;
+    }
+  }, []);
 
   // Signaling / PeerJS state
   const wsReadyRef = useRef(false);
@@ -700,6 +752,16 @@ const VideoChat: React.FC<VideoChatProps> = ({
   useEffect(() => {
     onScreenShareChangeRef.current?.(spotlightPeerId !== null);
   }, [spotlightPeerId]);
+  // Unmount only — a cleanup on the effect above would emit a transient `false` on every
+  // spotlight change. Without this the parent's `isScreenSharing` stayed true across a
+  // recovery remount, and `resolveStageSizing` split the stage for a share that had ended.
+  useEffect(() => () => onScreenShareChangeRef.current?.(false), []);
+
+  // Re-route already-playing tiles when the choice changes, so switching headsets mid-call
+  // works without rejoining. Attach-time application only covers peers who arrive after.
+  useEffect(() => {
+    Object.values(videoRefs.current ?? {}).forEach((el) => applySink(el));
+  }, [speakerDeviceId, applySink, videoRefs]);
 
   // The parent saved or discarded the recording; nothing left to warn about on exit.
   useEffect(() => {
@@ -875,35 +937,59 @@ const VideoChat: React.FC<VideoChatProps> = ({
     }
   };
 
+  // Both assign from one decision rather than flipping each track against its own value:
+  // per-track `!t.enabled` drifts out of step with the indicator as soon as the tracks
+  // disagree, which they do whenever a track is added after the toggle (re-acquire, DSP swap).
   const toggleMute = () => {
-    localStreamRef.current?.getAudioTracks().forEach((t) => { t.enabled = !t.enabled; });
-    setIsMuted((m) => !m);
+    const muted = !isMuted;
+    localStreamRef.current?.getAudioTracks().forEach((t) => { t.enabled = !muted; });
+    setIsMuted(muted);
   };
 
   const toggleCamera = () => {
-    localStreamRef.current?.getVideoTracks().forEach((t) => { t.enabled = !t.enabled; });
-    setIsCameraOff((c) => !c);
+    const off = !isCameraOff;
+    localStreamRef.current?.getVideoTracks().forEach((t) => { t.enabled = !off; });
+    setIsCameraOff(off);
   };
 
-  const replaceVideoTrackInPeers = (track: MediaStreamTrack) => {
+  /**
+   * Swaps one media kind across every peer connection.
+   *
+   * The sender is found by its transceiver's declared kind, not by `sender.track.kind`. That
+   * was a one-way door: `replaceTrack(null)` leaves `sender.track` null, so the next lookup
+   * matched nothing and the sender could never be refilled — stopping a screen share with no
+   * microphone silenced the user to every peer for the rest of the session.
+   *
+   * A transceiver's `mid` is fixed at negotiation, so this identifies the same m-line whether
+   * it currently carries a track or not.
+   */
+  const replaceTrackInPeers = (kind: "audio" | "video", track: MediaStreamTrack | null) => {
     Object.values(peerConnections()).forEach((conns) => {
       conns.forEach((conn) => {
         const pc: RTCPeerConnection | undefined = conn.peerConnection;
         if (!pc) return;
-        pc.getSenders().find((s) => s.track?.kind === "video")?.replaceTrack(track).catch(console.warn);
+        const transceiver = pc
+          .getTransceivers()
+          .find((t) => (t.sender.track?.kind ?? t.receiver.track?.kind) === kind);
+        const sender = transceiver?.sender ?? pc.getSenders().find((s) => s.track?.kind === kind);
+        if (!sender) return;
+        // Surfaced, not swallowed: a failed swap leaves this peer seeing the wrong thing while
+        // the UI says otherwise, which is exactly what needs to be visible.
+        sender.replaceTrack(track).catch((e) => {
+          console.error(`[media] ${kind} track swap failed for a peer`, e);
+          setMediaLinkError(
+            `Could not switch your ${kind} for everyone — some participants may still see the previous source. Use Retry.`,
+          );
+        });
       });
     });
   };
 
-  const replaceAudioTrackInPeers = (track: MediaStreamTrack | null) => {
-    Object.values(peerConnections()).forEach((conns) => {
-      conns.forEach((conn) => {
-        const pc: RTCPeerConnection | undefined = conn.peerConnection;
-        if (!pc) return;
-        pc.getSenders().find((s) => s.track?.kind === "audio")?.replaceTrack(track).catch(console.warn);
-      });
-    });
-  };
+  const replaceVideoTrackInPeers = (track: MediaStreamTrack | null) =>
+    replaceTrackInPeers("video", track);
+
+  const replaceAudioTrackInPeers = (track: MediaStreamTrack | null) =>
+    replaceTrackInPeers("audio", track);
 
   const startScreenShare = async (withAudio: boolean) => {
     try {
@@ -924,12 +1010,12 @@ const VideoChat: React.FC<VideoChatProps> = ({
       setSpotlightPeerId(openPeerIdRef.current);
       setShowSharePreview(true);
 
-      socketRef.current?.send(JSON.stringify({
+      sendSignal({
         type: "screen-share-start",
         room,
         from: openPeerIdRef.current,
         displayName,
-      }));
+      });
       screenTrack.onended = () => stopScreenShare();
     } catch (err: unknown) {
       if (err instanceof Error && err.name !== "NotAllowedError") {
@@ -949,26 +1035,35 @@ const VideoChat: React.FC<VideoChatProps> = ({
   };
 
   const stopScreenShare = () => {
-    screenTrackRef.current?.stop();
+    const screenTrack = screenTrackRef.current;
     screenTrackRef.current = null;
 
-    const cameraTrack = localStreamRef.current?.getVideoTracks()[0];
-    if (cameraTrack) replaceVideoTrackInPeers(cameraTrack);
+    // Replace before stopping, and replace unconditionally.
+    //
+    // Stopping first left every sender holding an ended track for the duration of the async
+    // `replaceTrack`, which receivers render as a freeze. Worse, the swap used to be skipped
+    // when there was no camera to go back to — so senders kept the *stopped* screen track and
+    // the last frame of a shared document stayed frozen on every participant's tile for the
+    // rest of the call, while this client's UI reported "not sharing". Passing null instead
+    // ends the video properly; peers show the camera-off state, which is the truth.
+    replaceVideoTrackInPeers(localStreamRef.current?.getVideoTracks()[0] ?? null);
 
     if (screenShareAudioActiveRef.current) {
       replaceAudioTrackInPeers(localStreamRef.current?.getAudioTracks()[0] ?? null);
       screenShareAudioActiveRef.current = false;
     }
 
+    screenTrack?.stop();
+
     cameraStreamRef.current = null;
     setIsSharingScreen(false);
     setSpotlightPeerId(null);
 
-    socketRef.current?.send(JSON.stringify({
+    sendSignal({
       type: "screen-share-stop",
       room,
       from: openPeerIdRef.current,
-    }));
+    });
   };
 
   /** Key for the local mic inside the recording mix, namespaced away from peer ids. */
@@ -1144,11 +1239,11 @@ const VideoChat: React.FC<VideoChatProps> = ({
       logSessionEvent(room, "session.recording_started");
       // Tell the room. Cooperative by nature — a modified client could record silently and
       // nothing can stop screen capture anyway — so this is disclosure, never a guarantee.
-      socketRef.current?.send(JSON.stringify({
+      sendSignal({
         type: "recording-start",
         room,
         from: openPeerIdRef.current,
-      }));
+      });
 
       displayStream.getVideoTracks()[0].onended = stopRecording;
     } catch (err: unknown) {
@@ -1202,11 +1297,11 @@ const VideoChat: React.FC<VideoChatProps> = ({
       // Logged here rather than in `onstop` so a teardown that never fires onstop still
       // leaves a record that recording ended.
       logSessionEvent(room, "session.recording_stopped");
-      socketRef.current?.send(JSON.stringify({
+      sendSignal({
         type: "recording-stop",
         room,
         from: openPeerIdRef.current,
-      }));
+      });
     }
 
     recordingDisplayStreamRef.current?.getTracks().forEach((t) => t.stop());
@@ -1234,46 +1329,46 @@ const VideoChat: React.FC<VideoChatProps> = ({
   useEffect(() => {
     if (!presentSenderRef) return;
     presentSenderRef.current = (doc: PresentedDoc | null) => {
-      socketRef.current?.send(JSON.stringify(
+      sendSignal(
         doc
           ? { type: "present-doc", room, from: openPeerIdRef.current, doc }
           : { type: "stop-present-doc", room, from: openPeerIdRef.current }
-      ));
+      );
     };
     return () => { presentSenderRef.current = null; };
-  }, [presentSenderRef, room, socketRef]);
+  }, [presentSenderRef, room, sendSignal]);
 
   // Same presence socket as present-doc, so opening the editor is room state rather
   // than one participant's local view.
   useEffect(() => {
     if (!sharedEditorSenderRef) return;
     sharedEditorSenderRef.current = (open: boolean) => {
-      socketRef.current?.send(JSON.stringify({
+      sendSignal({
         type: open ? "editor-open" : "editor-close",
         room,
         from: openPeerIdRef.current,
-      }));
+      });
     };
     return () => { sharedEditorSenderRef.current = null; };
-  }, [sharedEditorSenderRef, room, socketRef]);
+  }, [sharedEditorSenderRef, room, sendSignal]);
 
   const toggleRaiseHand = () => {
     const next = !handRaised;
     setHandRaised(next);
-    socketRef.current?.send(JSON.stringify({
+    sendSignal({
       type: next ? "raise-hand" : "lower-hand",
       room,
       from: openPeerIdRef.current,
-    }));
+    });
   };
 
   const admitPeer = (peerId: string) => {
-    socketRef.current?.send(JSON.stringify({ type: "admit", room, to: peerId }));
+    sendSignal({ type: "admit", room, to: peerId });
     setKnockRequests((prev) => prev.filter((r) => r.peerId !== peerId));
   };
 
   const denyPeer = (peerId: string) => {
-    socketRef.current?.send(JSON.stringify({ type: "deny", room, to: peerId }));
+    sendSignal({ type: "deny", room, to: peerId });
     setKnockRequests((prev) => prev.filter((r) => r.peerId !== peerId));
   };
 
@@ -1638,12 +1733,12 @@ const VideoChat: React.FC<VideoChatProps> = ({
       callPeerIfReady(from, stream);
 
       if (screenTrackRef.current) {
-        socketRef.current?.send(JSON.stringify({
+        sendSignal({
           type: "screen-share-start",
           room,
           from: openPeerIdRef.current,
           displayName,
-        }));
+        });
       }
     };
 
@@ -2071,6 +2166,8 @@ const VideoChat: React.FC<VideoChatProps> = ({
       // the way out, leaving an orphan Peer behind after the user left the room.
       teardownRef.current = true;
       retryMediaLinkRef.current = null;
+      attachTimersRef.current.forEach((t) => window.clearTimeout(t));
+      attachTimersRef.current.clear();
       if (peerRebuildTimerRef.current) { window.clearTimeout(peerRebuildTimerRef.current); peerRebuildTimerRef.current = null; }
       peerRetriesRef.current = 0;
       screenTrackRef.current?.stop(); screenTrackRef.current = null;
@@ -2209,13 +2306,28 @@ const VideoChat: React.FC<VideoChatProps> = ({
     // The registry is a ref, so tiles can't react to it — mirror membership into
     // state so a tile can drop its "Connecting…" overlay the moment media lands.
     setStreamedPeerIds((prev) => (prev.has(peerId) ? prev : new Set(prev).add(peerId)));
+    // Bounded and cancellable. This used to recurse at 5 Hz with no cap and no teardown
+    // check, so a peer whose tile never mounted (spotlight hidden behind a skeleton, say)
+    // left a timer holding its MediaStream and this closure alive past unmount, one per peer.
+    // Ten seconds is far longer than a tile takes to mount; `attachVideoRef` is the real
+    // backstop, re-attaching from the registry whenever an element does appear.
+    let attempts = 0;
     const tryAttach = () => {
+      if (teardownRef.current) return;
       const videoEl = videoRefs.current?.[peerId];
       if (videoEl) {
         videoEl.srcObject = stream;
+        applySink(videoEl);
         videoEl.play().catch(console.warn);
         attachSpeakerAnalyser(peerId, stream);
-      } else { setTimeout(tryAttach, 200); }
+        return;
+      }
+      if (attempts++ >= 50) {
+        console.warn(`[media] gave up attaching ${peerId} after ${attempts} tries; ref callback will retry`);
+        return;
+      }
+      const handle = window.setTimeout(tryAttach, 200);
+      attachTimersRef.current.add(handle);
     };
     tryAttach();
   };
@@ -2227,6 +2339,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
     videoRefs.current = videoRefs.current || {};
     videoRefs.current[peerId] = el;
     if (el) {
+      applySink(el);
       const stream = streamRegistryRef.current.get(peerId);
       if (stream) {
         el.srcObject = stream;
@@ -2238,7 +2351,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
     // the orphaned object while attachStream (a plain function) reads the new one —
     // remote video would silently never attach. Benign only while reset() is
     // immediately followed by unmount; a rejoin-in-place would expose it.
-  }, [videoRefs]);
+  }, [videoRefs, applySink]);
 
   const spotlightVideoRef = useCallback(
     (el: HTMLVideoElement | null) => { if (spotlightPeerId) attachVideoRef(spotlightPeerId, el); },
@@ -2975,7 +3088,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
                       "End Session",
                     );
                     if (confirmed) {
-                      socketRef.current?.send(JSON.stringify({ type: "end-session", room, peerId: localPeerId }));
+                      sendSignal({ type: "end-session", room, peerId: localPeerId });
                       onEndCall();
                     }
                   }}
@@ -3009,7 +3122,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
                     "End Session",
                   );
                   if (confirmed) {
-                    socketRef.current?.send(JSON.stringify({ type: "end-session", room, peerId: localPeerId }));
+                    sendSignal({ type: "end-session", room, peerId: localPeerId });
                     onEndCall();
                   }
                 }}

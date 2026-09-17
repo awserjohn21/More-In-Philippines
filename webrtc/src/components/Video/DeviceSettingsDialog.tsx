@@ -35,6 +35,9 @@ interface DeviceSettingsDialogProps {
   onClose: (selected: {
     cameraId: string;
     micId: string;
+    /** Empty when unsupported or unchanged. Was missing entirely, so a chosen speaker
+     *  never left this dialog and only its own test tone honoured it. */
+    speakerId: string;
     noiseCancel: boolean;
     voiceEnhance: boolean;
   }) => void;
@@ -543,7 +546,7 @@ const DeviceSettingsDialog: React.FC<DeviceSettingsDialogProps> = ({
     abortRecording();
     clearRecording();
     stopPreview();
-    onClose({ cameraId: selectedCamera, micId: selectedMic, noiseCancel, voiceEnhance });
+    onClose({ cameraId: selectedCamera, micId: selectedMic, speakerId: selectedSpeaker, noiseCancel, voiceEnhance });
   };
 
   return (

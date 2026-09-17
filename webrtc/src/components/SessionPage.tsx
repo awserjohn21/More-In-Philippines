@@ -207,6 +207,9 @@ function SessionPage() {
   const [recordingResolvedTick, setRecordingResolvedTick] = useState(0);
   const [selectedCameraId, setSelectedCameraId] = useState("");
   const [selectedMicId, setSelectedMicId] = useState("");
+  /** Chosen audio output. Applied to every remote element in the room — picking a
+   *  headset used to change only the settings dialog's own test tone. */
+  const [selectedSpeakerId, setSelectedSpeakerId] = useState("");
   const [noiseCancellation, setNoiseCancellation] = useState(true);
   const [voiceEnhancement, setVoiceEnhancement] = useState(true);
   const [showDeviceSettings, setShowDeviceSettings] = useState(false);
@@ -710,9 +713,10 @@ function SessionPage() {
         initialMicId={selectedMicId}
         initialNoiseCancel={noiseCancellation}
         initialVoiceEnhance={voiceEnhancement}
-        onClose={({ cameraId, micId, noiseCancel, voiceEnhance }) => {
+        onClose={({ cameraId, micId, speakerId, noiseCancel, voiceEnhance }) => {
           setSelectedCameraId(cameraId);
           setSelectedMicId(micId);
+          setSelectedSpeakerId(speakerId);
           setNoiseCancellation(noiseCancel);
           setVoiceEnhancement(voiceEnhance);
           setShowDeviceSettings(false);
@@ -931,6 +935,7 @@ function SessionPage() {
                 displayName={username}
                 cameraDeviceId={selectedCameraId}
                 micDeviceId={selectedMicId}
+                speakerDeviceId={selectedSpeakerId}
                 noiseCancellation={noiseCancellation}
                 voiceEnhancement={voiceEnhancement}
                 role={role}
