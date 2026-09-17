@@ -12,7 +12,6 @@ import { bodyDocName } from "./docNames";
 import { mountParchmentQuill } from "./parchmentQuill";
 import { PARCHMENT, PARCHMENT_INK } from "./sessionPalette";
 import { renderDeltaToPdf } from "../Utils/deltaToPdf";
-import { createPdfDoc, pdfToBlob } from "../Utils/pdfDocument";
 import { deltaToDocx } from "../Utils/deltaToDocx";
 import {
   Box,
@@ -609,6 +608,10 @@ export default function SessionDocuments({
       const { html, delta } = await getDocBody(room, sessionEpoch, doc);
       const name = safeFileName(doc.title);
       if (format === "pdf") {
+        // On demand, matching the two screening pages. `pdfDocument` is the only module that
+        // pulls in jspdf; importing it statically here put jspdf in the main bundle anyway and
+        // made both of their dynamic imports ineffective — the bundler says so outright.
+        const { createPdfDoc, pdfToBlob } = await import("../Utils/pdfDocument");
         const rendered = renderDeltaToPdf(delta, createPdfDoc(), { title: doc.title, author: doc.author });
         downloadBlob(pdfToBlob(rendered), `${name}.pdf`);
       } else if (format === "docx") {

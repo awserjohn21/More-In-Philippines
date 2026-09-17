@@ -1,4 +1,4 @@
-import { openDB, type IDBPDatabase } from "idb";
+import { openDB, deleteDB, type IDBPDatabase } from "idb";
 import type { ChatMessage } from "./chatSocket";
 import { idCompare } from "./chatMessageOrder";
 
@@ -141,7 +141,9 @@ export async function clearChatCache(npub: string): Promise<void> {
 		return;
 	}
 	try {
-		const { deleteDB } = await import("idb");
+		// Imported statically above: this module already loads idb at the top level, so a
+		// dynamic import here bought no code splitting and the bundler flagged it as
+		// ineffective.
 		await deleteDB(dbName(npub));
 	} catch {
 		// Best-effort; nothing else to do if the delete itself fails.
