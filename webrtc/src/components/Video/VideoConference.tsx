@@ -635,6 +635,15 @@ const VideoChat: React.FC<VideoChatProps> = ({
   /** Pending `attachStream` retries, so unmount can cancel them instead of letting each
    *  hold a MediaStream and its closure alive. */
   const attachTimersRef = useRef<Set<number>>(new Set());
+  /**
+   * Peers answered before local media existed.
+   *
+   * Answering with an empty MediaStream creates a connection with no senders at all, so
+   * nothing can be replaced into it later — those peers heard silence for the whole call.
+   * They are recorded here and re-dialled once media arrives, which builds a connection
+   * that actually carries tracks.
+   */
+  const answeredWithoutMediaRef = useRef<Set<string>>(new Set());
 
   /**
    * Routes one media element to the chosen output device.
@@ -730,6 +739,9 @@ const VideoChat: React.FC<VideoChatProps> = ({
   // resurrecting a peer after the effect has already torn everything down —
   // otherwise leaving the room could leave an orphan Peer connected.
   const peerRetriesRef = useRef(0);
+  /** Rebuilds this session, never reset — `peerRetriesRef` is zeroed by `peer.on("open")`
+   *  and so bounds only consecutive failures, not a peer server that flaps. */
+  const peerRebuildTotalRef = useRef(0);
   const peerRebuildTimerRef = useRef<number | null>(null);
   const teardownRef = useRef(false);
   const retryMediaLinkRef = useRef<(() => void) | null>(null);
@@ -1894,6 +1906,9 @@ const VideoChat: React.FC<VideoChatProps> = ({
 
 
     const MAX_PEER_REBUILDS = 3;
+    // Generous against a genuinely flaky network, but finite: each rebuild mints a new peer
+    // id, so an unbounded loop also churns roster entries.
+    const MAX_PEER_REBUILDS_PER_SESSION = 12;
     // createPeer and rebuildPeer are mutually recursive — a peer's error handler
     // triggers a rebuild, and a rebuild creates a peer — so both are function
     // declarations, which hoist, rather than const arrows that would not.
@@ -2002,7 +2017,10 @@ const VideoChat: React.FC<VideoChatProps> = ({
           waitAttempts++;
           setTimeout(waitForLocalStream, 200);
         } else {
-          // Camera unavailable — answer without local stream so we can still receive remote video.
+          // Camera unavailable — answer without local stream so we can still receive remote
+          // video. Note this leaves the connection with no senders of our own, so it cannot
+          // be repaired in place; record the peer and re-dial once media arrives.
+          if (!screenTrackRef.current) answeredWithoutMediaRef.current.add(call.peer);
           answered(() => call.answer(screenTrackRef.current ? new MediaStream([screenTrackRef.current]) : new MediaStream()));
           call.on("stream", (remoteStream: MediaStream) => { attachStream(call.peer, remoteStream); });
           setPeers((prev) => ({ ...prev, [call.peer]: call }));
@@ -2013,23 +2031,37 @@ const VideoChat: React.FC<VideoChatProps> = ({
       });
     }
 
-    // Replace a dead Peer with a new one, bounded so a peer server that is simply
-    // down doesn't spin. The abandoned peerId is left for the presence server's
-    // liveness reap to clear (see RegisterSession) — it is already built for
-    // exactly this, since PeerJS mints a new id per rejoin anyway.
+    /**
+     * Replace a dead Peer with a new one.
+     *
+     * Two bounds, because `peerRetriesRef` is reset by `peer.on("open")` and so only ever
+     * counted *consecutive* failures — a peer server that accepts a socket and then drops it
+     * rebuilt forever, minting a fresh id every time. `peerRebuildTotalRef` never resets, so
+     * the session has a real ceiling.
+     *
+     * The abandoned id is announced rather than left to the presence server's liveness reap.
+     * That reap skips ids whose socket is still connected, and on an in-place rebuild it is —
+     * the old comment here assumed a full rejoin, where the socket drops too.
+     */
     function rebuildPeer(reason: string) {
       if (teardownRef.current) return;
-      if (peerRetriesRef.current >= MAX_PEER_REBUILDS) {
+      if (
+        peerRetriesRef.current >= MAX_PEER_REBUILDS ||
+        peerRebuildTotalRef.current >= MAX_PEER_REBUILDS_PER_SESSION
+      ) {
         setMediaLinkError(
           `Video connection unavailable (${reason}) — reconnecting failed ${MAX_PEER_REBUILDS} times. Use Retry, or rejoin the session.`
         );
         return;
       }
       const attempt = (peerRetriesRef.current += 1);
+      peerRebuildTotalRef.current += 1;
       const delay = 1000 * 2 ** (attempt - 1);
       setMediaLinkError(
         `Video connection unavailable (${reason}) — retrying (${attempt}/${MAX_PEER_REBUILDS})…`
       );
+      const abandoned = openPeerIdRef.current;
+      if (abandoned) sendSignal({ type: "peer-replaced", room, oldPeerId: abandoned });
       try { peerRef.current?.destroy(); } catch (e) { console.debug("peer already destroyed", e); }
       peerRef.current = null;
       window.clearTimeout(peerRebuildTimerRef.current ?? undefined);
@@ -2108,6 +2140,23 @@ const VideoChat: React.FC<VideoChatProps> = ({
           // localStreamRef (e.g. rebuilding the audio pipeline mid-call) must call this too.
           refreshLocalRecordingSource();
           setLocalStreamReady(true);
+
+          // Repair anyone answered before media existed. Their connection carries no senders
+          // of ours, so replacing a track into it is impossible — the call has to be rebuilt.
+          // Closing first avoids two live connections to the same peer.
+          if (answeredWithoutMediaRef.current.size > 0) {
+            const toRepair = [...answeredWithoutMediaRef.current];
+            answeredWithoutMediaRef.current.clear();
+            toRepair.forEach((peerId) => {
+              (peerConnections()[peerId] ?? []).forEach((conn) => {
+                // Drop listeners first, or the close handler strips the peer from the roster
+                // — right for a departure, wrong when re-dialling the same person.
+                conn.removeAllListeners?.();
+                try { conn.close(); } catch { /* already gone */ }
+              });
+              callPeerIfReady(peerId, stream);
+            });
+          }
           attachSpeakerAnalyser("__local__", stream);
 
           if (localVideoRef.current && stream.getVideoTracks().length > 0) {

@@ -1654,6 +1654,13 @@ struct EndSessionMessage {
     peer_id: String,
 }
 
+/// A rebuilt PeerJS peer announcing the id it just abandoned.
+#[derive(Deserialize)]
+struct PeerReplacedMessage {
+    #[serde(rename = "oldPeerId")]
+    old_peer_id: String,
+}
+
 #[derive(Deserialize)]
 struct KnockMessage {
     r#type: String,
@@ -1732,6 +1739,37 @@ impl StreamHandler<Result<ws::Message, ws::ProtocolError>> for WebSocketSession 
                                 from_peer_id: Some(es.peer_id),
                                 room_id: self.room_id.clone(),
                             });
+                        }
+                    }
+                    // The client rebuilt its PeerJS peer over this same socket, so it now has
+                    // a new peer id and the old one is dead. Nothing else can clear it: the
+                    // stale-peer reap skips ids whose socket is still connected, and this one
+                    // is — so without this the abandoned id sat in the roster consuming a room
+                    // slot and being re-dialled forever.
+                    //
+                    // Only the caller's own current id may be dropped, or a participant could
+                    // evict anyone from the roster by naming their peer id.
+                    "peer-replaced" => {
+                        if let Ok(pr) = serde_json::from_str::<PeerReplacedMessage>(&text) {
+                            if self.id.as_deref() == Some(pr.old_peer_id.as_str()) {
+                                info!(
+                                    peer_id = pr.old_peer_id,
+                                    room_id = self.room_id,
+                                    "[presence] dropping peer id replaced by a rebuild"
+                                );
+                                self.manager.do_send(UnregisterSession {
+                                    id: pr.old_peer_id,
+                                    room_id: self.room_id.clone(),
+                                });
+                                self.id = None;
+                            } else {
+                                warn!(
+                                    claimed = pr.old_peer_id,
+                                    actual = ?self.id,
+                                    room_id = self.room_id,
+                                    "[presence] ignoring peer-replaced for an id the sender does not hold"
+                                );
+                            }
                         }
                     }
                     "knock" => {
