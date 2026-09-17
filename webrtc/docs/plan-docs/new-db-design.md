@@ -6,7 +6,7 @@
 | id | integer | NOT NULL | |
 | npub | text | NOT NULL | |
 | geohash | character varying | | |
-| role | enum('client', 'lawyer', 'paralegal', 'tech_admin','super_admin') | NOT NULL | |
+| role | enum('client', 'lawyer', 'paralegal', 'tech','host') | NOT NULL | |
 | profile_pic_url | text | | |
 | lightning_contact | text | | |
 | created_at | timestamptz | NOT NULL | now() |
@@ -17,7 +17,7 @@
 - PRIMARY KEY (id); UNIQUE (npub)
 - FOREIGN KEY (deactivated_by_user_id) → users(id) ON DELETE SET NULL
 
-> Notes: `tech_admin` role is preserved just in case.
+> Notes: `tech` role is preserved just in case.
 
 ## **`lawyer_payment_methods`** - payment information available for lawyer
 | Column | Type | Nullable | Default |
@@ -111,7 +111,7 @@ tag out from under them.
 | created_at | timestamptz | NOT NULL | CURRENT_TIMESTAMP |
 
 - PRIMARY KEY (id)
-- CHECK: role IN ('paralegal', 'tech_admin')
+- CHECK: role IN ('paralegal', 'tech')
 - FOREIGN KEY (user_id) → users(id) ON DELETE CASCADE
 
 ## **`user_invites`** — invite-link based Paralegal account creation.
@@ -130,7 +130,7 @@ tag out from under them.
 | created_at | timestamptz | NOT NULL | CURRENT_TIMESTAMP |
 
 - PRIMARY KEY (id)
-- CHECK: invited_role IN ('paralegal', 'tech_admin')
+- CHECK: invited_role IN ('paralegal', 'tech')
 - CHECK: status IN ('pending','used','expired','revoked')
 - FOREIGN KEY (created_by_user_id) → users(id) ON DELETE SET NULL
 
@@ -223,7 +223,7 @@ tag out from under them.
 
 - PRIMARY KEY (id)
 - CHECK: attached_logs NULL, or object with mode IN ('latest_error','last_20')
-- CHECK: reporter_role IN ('client','lawyer','paralegal','tech_admin','super_admin')
+- CHECK: reporter_role IN ('client','lawyer','paralegal','tech','host')
 - CHECK: severity IN ('critical','grave','serious','normal','minor','wishlist')
 - CHECK: target_repo IN ('maintainer','host')
 - FOREIGN KEY (reporter_user_id) → users(id) ON DELETE SET NULL
@@ -454,8 +454,8 @@ backend authorization source.
 | updated_at | timestamptz | NOT NULL | CURRENT_TIMESTAMP |
 
 - PRIMARY KEY (id)
-- CHECK: role IN ('super_admin','paralegal', 'tech_admin')
-- CHECK: role <> 'super_admin' OR enabled (anti-lockout)
+- CHECK: role IN ('host','paralegal', 'tech')
+- CHECK: role <> 'host' OR enabled (anti-lockout)
 - FOREIGN KEY (updated_by_user_id) → users(id) ON DELETE SET NULL
 
 **`audit_logs`** — structured security/compliance event log.
@@ -495,7 +495,7 @@ backend authorization source.
 | nip58_badge_coordinate | character varying(128) | | |
 
 - PRIMARY KEY (id)
-- CHECK: badge_type IN ('lawyer','paralegal','super_admin')
+- CHECK: badge_type IN ('lawyer','paralegal','host')
 - FOREIGN KEY (npub) → users(npub) ON DELETE CASCADE
 - UNIQUE INDEX `uq_account_badges_active` ON (npub) WHERE revoked_at IS NULL
 
