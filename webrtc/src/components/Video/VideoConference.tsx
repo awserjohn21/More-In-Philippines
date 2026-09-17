@@ -2155,7 +2155,7 @@ const buildDspChain = async (
   const callMetaRef = useRef<WeakMap<MediaConnection, CallMeta>>(new WeakMap());
 
   const noteCall = (call: MediaConnection, dir: CallDirection): CallMeta => {
-    const meta: CallMeta = { dir, createdAt: Date.now(), negotiated: false, disconnectedSince: null };
+    const meta: CallMeta = { dir, createdAt: Date.now(), negotiated: false, disconnectedSince: null, answeredWithoutMedia: false };
     callMetaRef.current.set(call, meta);
     return meta;
   };
@@ -2586,6 +2586,31 @@ const buildDspChain = async (
     const ids = Array.from(pendingPeerIdsRef.current);
     pendingPeerIdsRef.current.clear();
     staggerDials(ids, stream, "drain-pending");
+  };
+
+  /**
+   * Fixes up any inbound call this device had to answer without local media (see
+   * waitForLocalStream's 6s budget and answeredWithoutMedia above) now that real media is
+   * finally ready. This only ever needs to run once, right after the first successful
+   * acquisition -- localStreamRef never goes back to empty after that, so no later call can
+   * hit the empty-answer branch again.
+   *
+   * Discarding first, then re-dialing through callPeerIfReady (via staggerDials) rather than
+   * dialing directly, matters: classifyCallHealth reads pure ICE/connectionState, which these
+   * connections already satisfy, so healthTo would still report "connected" and callPeerIfReady
+   * would refuse to redial if the stale connection were still open. Once it's discarded there's
+   * nothing left for healthTo to see, and the existing deterministic-initiator/glare logic in
+   * callPeerIfReady takes over exactly as it does for any other reconnect.
+   */
+  const reconnectPeersAnsweredWithoutMedia = (stream: MediaStream) => {
+    const idsToFix: string[] = [];
+    Object.keys(peerConnections()).forEach((peerId) => {
+      const staleCalls = connectionsTo(peerId).filter((c) => metaFor(c).answeredWithoutMedia);
+      if (staleCalls.length === 0) return;
+      idsToFix.push(peerId);
+      staleCalls.forEach((c) => discardCall(c, "local media ready after empty answer — redialing with full media"));
+    });
+    staggerDials(idsToFix, stream, "empty-media-recovery");
   };
 
   /**
@@ -3423,7 +3448,16 @@ const buildDspChain = async (
             pace(() => {
               if (teardownRef.current) return;
               const ok = answered(() => call.answer(screenTrackRef.current ? new MediaStream([screenTrackRef.current]) : new MediaStream()));
-              if (ok) registerCall(peerId, call, "in");
+              if (ok) {
+                registerCall(peerId, call, "in");
+                // No audio/video sender exists on this connection at all -- ICE will still
+                // reach "connected" once it comes up (ICE has no concept of "but is either
+                // side sending anything"), so classifyCallHealth alone can never tell this
+                // apart from a genuinely healthy link, and the sweep would skip it forever.
+                // See reconnectPeersAnsweredWithoutMedia, which is what actually fixes this
+                // once local media is finally ready.
+                metaFor(call).answeredWithoutMedia = true;
+              }
             });
           }
         };
@@ -3672,6 +3706,12 @@ const buildDspChain = async (
             if (!initialDevicePreferenceRef.current.videoEnabled) {
               stream.getVideoTracks().forEach((t) => { t.enabled = false; });
             }
+            // Also exactly-once, and exactly here: this is the first moment localStreamRef
+            // has ever held real media, which is the only moment an earlier empty-answer
+            // (waitForLocalStream giving up while this acquisition was still in flight) can
+            // be fixed. See reconnectPeersAnsweredWithoutMedia -- it no-ops when there's
+            // nothing to fix, so this is free on the ordinary fast-join path.
+            reconnectPeersAnsweredWithoutMedia(stream);
           }
           // The line above just stopped the tracks an in-progress recording may be holding.
           // See refreshLocalRecordingSource's INVARIANT — any future code that reassigns

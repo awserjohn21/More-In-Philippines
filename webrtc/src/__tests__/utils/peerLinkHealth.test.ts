@@ -21,6 +21,7 @@ const meta = (over: Partial<CallMeta> = {}): CallMeta => ({
   createdAt: NOW,
   negotiated: false,
   disconnectedSince: null,
+  answeredWithoutMedia: false,
   ...over,
 });
 
