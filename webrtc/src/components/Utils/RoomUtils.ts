@@ -1,6 +1,5 @@
 import { useQuillState } from "../States/QuillStates";
 import { useCallTypes } from "../States/GlobalTypes";
-import * as Y from "yjs";
 import { NavigateFunction } from "react-router-dom";
 import { fetchMetadata, convertToHex } from './NostrUtilsGlobal';
 import api from "../Utils/apiClient";
@@ -156,14 +155,22 @@ export const leaveRoom = async (
   }
 };
 
-/** Registers a global clear function for Yjs and local Quill state. */
-export const registerClearYjsContent = (ytext: Y.Text | null) => {
+/**
+ * Registers the room's "forget what I was looking at" function.
+ *
+ * It used to also do `ytext.delete(0, ytext.length)` on the room's shared document. A CRDT
+ * delete is not local — it replicates — and `handleEndCall` runs this on every leave, for
+ * every role, while the provider is still connected. So a client pressing Leave erased the
+ * shared document out from under the lawyer still sitting in the room.
+ *
+ * Nothing needed that delete. Consultations are isolated by `session_epoch`, which
+ * `end_session_for_room` bumps and every document name embeds — the next consultation opens a
+ * different Yjs document, already empty. The delete bought no isolation and destroyed live work.
+ */
+export const registerClearLocalDocState = () => {
   useQuillState.setState({
-    clearYjsContent: () => {
-      if (ytext) {
-        ytext.delete(0, ytext.length);
-      }
-      useQuillState.getState().clearQuill(); // also clear local state
+    clearLocalDocState: () => {
+      useQuillState.getState().clearQuill();
     },
   });
 };
@@ -247,7 +254,7 @@ export function useEndCall() {
     room: string | undefined,
     role: string | null,
     navigate: NavigateFunction,
-    clearYjsContent: () => void,
+    clearLocalDocState: () => void,
     leaveRoomFn: (room: string, cb: () => void) => void
   ) => {
 
@@ -291,9 +298,9 @@ export function useEndCall() {
     /** Clears Yjs content and navigates to admin dashboard or home. */
     const doNavigate = () => {
       try {
-        clearYjsContent(); // Clear shared Yjs and local state
+        clearLocalDocState(); // Clear shared Yjs and local state
       } catch (e) {
-        console.warn("clearYjsContent error (continuing to leave):", e);
+        console.warn("clearLocalDocState error (continuing to leave):", e);
       }
       const path = role === "admin" ? "/admin/dashboard" : "/home";
       navigate(path, { replace: true });

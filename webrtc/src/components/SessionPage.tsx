@@ -235,7 +235,7 @@ function SessionPage() {
   const hasCheckedCapacity = useRef(false);
 
   const { handleEndCall } = useEndCall();
-  const clearYjsContent = useQuillState((state) => state.clearYjsContent);
+  const clearLocalDocState = useQuillState((state) => state.clearLocalDocState);
 
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   /** Band 3 of the shell. Held in state (not a ref) so VideoConference re-renders
@@ -954,7 +954,7 @@ function SessionPage() {
                   if (state === "full") setRoomUserCount(5);
                 } : undefined}
                 onEndCall={() =>
-                  handleEndCall(room, role, navigate, clearYjsContent, leaveRoomOnce)
+                  handleEndCall(room, role, navigate, clearLocalDocState, leaveRoomOnce)
                 }
                 onScreenShareChange={setIsScreenSharing}
                 onRosterChange={setRoster}

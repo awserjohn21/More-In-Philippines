@@ -11,7 +11,7 @@ import { generateWord } from "quill-to-word";
 
 
 import "quill/dist/quill.snow.css"; // Import Quill styles
-import { registerClearYjsContent } from "../Utils/RoomUtils";
+import { registerClearLocalDocState } from "../Utils/RoomUtils";
 
 interface QuillEditorProps {
   /** Scopes the shared document to one session. Without it every consultation in this
@@ -46,7 +46,7 @@ const QuillEditor: React.FC<QuillEditorProps> = ({ sessionEpoch, fillHeight = fa
   const theme = useTheme();
   const isStackedLayout = useMediaQuery(theme.breakpoints.down("lg"));
 
-  /** Creates Yjs doc, WebSocket provider, Quill instance, QuillBinding; registers clearYjsContent; cleanup on unmount. */
+  /** Creates Yjs doc, WebSocket provider, Quill instance, QuillBinding; registers clearLocalDocState; cleanup on unmount. */
   useEffect(() => {
     if (!editorContainerRef.current || quillInstance.current) return;
     // Was `room || "default"`. The document server only accepts numeric room names now, so
@@ -69,8 +69,8 @@ const QuillEditor: React.FC<QuillEditorProps> = ({ sessionEpoch, fillHeight = fa
       setSyncStatus("disconnected");
     });
 
-    registerClearYjsContent(ytext);
-    useQuillState.getState().clearYjsContent(); // also clear local state
+    registerClearLocalDocState();
+    useQuillState.getState().clearLocalDocState(); // also clear local state
 
     // Create a new editor only if not already initialized
     const editorElement = document.createElement("div");

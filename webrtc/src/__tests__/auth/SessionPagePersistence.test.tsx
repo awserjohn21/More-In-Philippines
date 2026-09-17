@@ -13,7 +13,7 @@ const mockHandleEndCall = jest.fn(
     room: string | undefined,
     _role: string | null,
     _navigate: unknown,
-    _clearYjsContent: () => void,
+    _clearLocalDocState: () => void,
     leaveRoomFn: (roomId: string, cb: () => void) => void
   ) => {
     if (room) {
@@ -49,8 +49,8 @@ jest.mock("../../components/Chat/Chat", () => ({
 }));
 
 jest.mock("../../components/States/QuillStates", () => ({
-  useQuillState: (selector: (state: { clearYjsContent: () => void }) => () => void) =>
-    selector({ clearYjsContent: jest.fn() }),
+  useQuillState: (selector: (state: { clearLocalDocState: () => void }) => () => void) =>
+    selector({ clearLocalDocState: jest.fn() }),
 }));
 
 jest.mock("../../components/Utils/RoomUtils", () => ({
