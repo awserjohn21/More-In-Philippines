@@ -16,6 +16,10 @@ export interface LawyerBooking {
   end_time: string;
   status: string;
   attorney_confirmed?: boolean;
+  /** Client-submitted payment screenshot, for the manual-verification tier. */
+  payment_proof_key?: string | null;
+  payment_tier?: string | null;
+  reason?: string | null;
 }
 
 export interface ClientSummary {
@@ -37,6 +41,8 @@ export interface ClientSummary {
    * place a lawyer can even see that someone is waiting.
    */
   awaitingConfirmation: number;
+  /** The actual rows behind `awaitingConfirmation`, soonest first, so they can be acted on. */
+  pending: LawyerBooking[];
 }
 
 const COUNTED = new Set(["booked", "completed"]);
@@ -62,6 +68,10 @@ export function summariseClients(
     const times = (list: LawyerBooking[], field: "start_time" | "end_time") =>
       list.map((r) => Date.parse(r[field])).filter((t) => Number.isFinite(t));
 
+    const pending = rows
+      .filter((r) => r.status === "booked" && r.attorney_confirmed === false)
+      .sort((x, y) => Date.parse(x.start_time) - Date.parse(y.start_time));
+
     const starts = times(rows, "start_time");
     const past = times(counted, "end_time").filter((t) => t <= nowMs);
     const future = times(counted, "start_time").filter((t) => t > nowMs);
@@ -73,9 +83,8 @@ export function summariseClients(
       since: starts.length ? new Date(Math.min(...starts)).toISOString() : null,
       lastConsultation: past.length ? new Date(Math.max(...past)).toISOString() : null,
       nextConsultation: future.length ? new Date(Math.min(...future)).toISOString() : null,
-      awaitingConfirmation: rows.filter(
-        (r) => r.status === "booked" && r.attorney_confirmed === false,
-      ).length,
+      awaitingConfirmation: pending.length,
+      pending,
     };
   });
 }

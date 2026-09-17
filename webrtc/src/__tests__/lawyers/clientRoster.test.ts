@@ -85,7 +85,7 @@ describe("summarising a lawyer's clients from their bookings", () => {
 });
 
 describe("ordering the roster", () => {
-  const base = { npub: "n", consultations: 0, since: null, lastConsultation: null, nextConsultation: null };
+  const base = { npub: "n", consultations: 0, since: null, lastConsultation: null, nextConsultation: null, pending: [] };
 
   it("puts anyone awaiting confirmation first", () => {
     const waiting = { ...base, clientId: 1, awaitingConfirmation: 1 };

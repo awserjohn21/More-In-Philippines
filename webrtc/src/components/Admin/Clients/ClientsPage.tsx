@@ -1,8 +1,11 @@
 import { useEffect, useState } from "react";
-import { Box, Chip, Container, Typography, CardContent, Skeleton } from "@mui/material";
+import { Alert, Box, Button, Chip, Container, Typography, CardContent, Skeleton } from "@mui/material";
 import api from "../../Utils/apiClient";
 import { convertToHex, fetchMetadata } from "../../Utils/NostrUtilsGlobal";
 import { AccentCard, InitialsAvatar } from "../../Utils/LawyerPrimitives";
+import { showAlert } from "../../Utils/AlertContext";
+import { resolveDocumentUrl } from "../../Utils/documentViewer";
+import { confirmBooking, declineBooking, bookingActionError } from "./bookingActions";
 import {
   summariseClients,
   byRecentActivity,
@@ -16,6 +19,86 @@ interface ClientRow extends ClientSummary {
 
 const dateFmt = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short", year: "numeric" });
 const fmt = (iso: string | null) => (iso ? dateFmt.format(new Date(iso)) : "—");
+
+const timeFmt = new Intl.DateTimeFormat(undefined, {
+  day: "numeric", month: "short", hour: "numeric", minute: "2-digit",
+});
+
+/**
+ * One booking waiting on the lawyer, with the controls to answer it.
+ *
+ * Payment proof is shown inline rather than linked: `confirm_booking`'s own comment describes
+ * this tier as "a lawyer reviewing payment proof by hand", and until now nothing rendered the
+ * screenshot — so the lawyer was confirming blind. `resolveDocumentUrl` fetches the bytes and
+ * wraps them in a blob: URL, keeping the presigned URL's credential out of browser history.
+ */
+function PendingRequest({
+  booking, busy, onDecide,
+}: {
+  booking: LawyerBooking;
+  busy: boolean;
+  onDecide: (id: number, action: "confirm" | "decline") => void;
+}) {
+  const [proofUrl, setProofUrl] = useState<string | null>(null);
+  const [proofError, setProofError] = useState<string | null>(null);
+  const [loadingProof, setLoadingProof] = useState(false);
+
+  // Revoked on unmount — a blob: URL holds its bytes until it is.
+  useEffect(() => () => { if (proofUrl) URL.revokeObjectURL(proofUrl); }, [proofUrl]);
+
+  const showProof = async () => {
+    if (!booking.payment_proof_key) return;
+    setLoadingProof(true);
+    setProofError(null);
+    try {
+      const url = await resolveDocumentUrl(booking.payment_proof_key);
+      setProofUrl(url ?? null);
+      if (!url) setProofError("That proof is no longer stored.");
+    } catch (err) {
+      setProofError(bookingActionError(err));
+    } finally {
+      setLoadingProof(false);
+    }
+  };
+
+  return (
+    <Box sx={{ border: "1px solid", borderColor: "warning.main", borderRadius: 1, p: 1.5, display: "flex", flexDirection: "column", gap: 1 }}>
+      <Box>
+        <Typography variant="caption" color="warning.main" sx={{ display: "block", textTransform: "uppercase", letterSpacing: "0.1em", fontSize: "0.65rem", fontWeight: 600 }}>
+          Awaiting your confirmation
+        </Typography>
+        <Typography variant="body2" sx={{ fontWeight: 500 }}>
+          {timeFmt.format(new Date(booking.start_time))}
+          {booking.payment_tier ? ` · ${booking.payment_tier}` : ""}
+        </Typography>
+        {booking.reason && (
+          <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 0.25 }}>
+            {booking.reason}
+          </Typography>
+        )}
+      </Box>
+
+      {booking.payment_proof_key && !proofUrl && (
+        <Button size="small" onClick={showProof} disabled={loadingProof} sx={{ alignSelf: "flex-start", textTransform: "none" }}>
+          {loadingProof ? "Loading proof…" : "View payment proof"}
+        </Button>
+      )}
+      {proofUrl && (
+        <Box component="img" src={proofUrl} alt="Payment proof" sx={{ maxWidth: "100%", borderRadius: 1, border: "1px solid", borderColor: "divider" }} />
+      )}
+      {proofError && <Alert severity="warning" sx={{ py: 0 }}>{proofError}</Alert>}
+
+      <Box sx={{ display: "flex", gap: 1 }}>
+        <Button size="small" variant="contained" disabled={busy} onClick={() => onDecide(booking.id, "confirm")} sx={{ textTransform: "none" }}>
+          Confirm
+        </Button>
+        <Button size="small" variant="outlined" color="error" disabled={busy} onClick={() => onDecide(booking.id, "decline")} sx={{ textTransform: "none" }}>
+          Decline
+        </Button>
+      </Box>
+    </Box>
+  );
+}
 
 /** One derived fact about a client. Label above value, so the column reads as a table. */
 function Stat({ label, value }: { label: string; value: string }) {
@@ -42,6 +125,35 @@ function Stat({ label, value }: { label: string; value: string }) {
 export default function ClientsPage() {
   const [clients, setClients] = useState<ClientRow[]>([]);
   const [loading, setLoading] = useState(true);
+  /** The slot currently being decided, so only its own buttons disable. */
+  const [busyId, setBusyId] = useState<number | null>(null);
+
+  /**
+   * Answer a booking request, then drop it from the list.
+   *
+   * Removed locally rather than refetched: the server has already moved the row, and a refetch
+   * would re-resolve every client's Nostr profile for one decision.
+   */
+  const decide = async (slotId: number, action: "confirm" | "decline") => {
+    setBusyId(slotId);
+    try {
+      if (action === "confirm") await confirmBooking(slotId);
+      else await declineBooking(slotId);
+      setClients((prev) =>
+        prev.map((c) => {
+          const pending = c.pending.filter((b) => b.id !== slotId);
+          return pending.length === c.pending.length
+            ? c
+            : { ...c, pending, awaitingConfirmation: pending.length };
+        }),
+      );
+      showAlert(action === "confirm" ? "Booking confirmed" : "Booking declined", "success");
+    } catch (err) {
+      showAlert(bookingActionError(err), "danger");
+    } finally {
+      setBusyId(null);
+    }
+  };
 
   useEffect(() => {
     let mounted = true;
@@ -119,19 +231,14 @@ export default function ClientsPage() {
                       </Box>
                     </Box>
 
-                    {c.awaitingConfirmation > 0 && (
-                      <Chip
-                        size="small"
-                        color="warning"
-                        variant="outlined"
-                        sx={{ alignSelf: "flex-start" }}
-                        label={
-                          c.awaitingConfirmation === 1
-                            ? "1 booking awaiting confirmation"
-                            : `${c.awaitingConfirmation} bookings awaiting confirmation`
-                        }
+                    {c.pending.map((b) => (
+                      <PendingRequest
+                        key={b.id}
+                        booking={b}
+                        busy={busyId === b.id}
+                        onDecide={decide}
                       />
-                    )}
+                    ))}
 
                     <Box sx={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 1.25, mt: "auto" }}>
                       <Stat label="Consults" value={String(c.consultations)} />
