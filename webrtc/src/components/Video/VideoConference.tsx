@@ -82,11 +82,6 @@ interface VideoChatProps {
   onScreenShareChange?: (isSharing: boolean) => void;
   role?: string | null;
   onLobbyStateChange?: (state: LobbyState) => void;
-  /** Elapsed call time, owned by SessionPage. Passed in rather than counted here:
-   *  this component previously ran its own interval from mount, which drifted from
-   *  the header's (that one starts on isInCall and resets), so the room showed two
-   *  different times. One source, shown in both places. */
-  elapsedSeconds?: number;
   /** Recording state — UI only, no actual recording. Owned by SessionPage. */
   isRecording?: boolean;
   /** Called when user clicks the Record button to toggle recording state. */
@@ -199,14 +194,6 @@ type LobbyState =
   | "unauthorized";
 
 type ConnectionQuality = "good" | "fair" | "poor" | "none";
-
-const formatElapsed = (s: number) => {
-  const h = Math.floor(s / 3600);
-  const m = Math.floor((s % 3600) / 60);
-  const sec = s % 60;
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return h > 0 ? `${pad(h)}:${pad(m)}:${pad(sec)}` : `${pad(m)}:${pad(sec)}`;
-};
 
 const NameBar = ({ children, small }: { children: React.ReactNode; small?: boolean }) => (
   <Box sx={{
@@ -458,7 +445,6 @@ const VideoChat: React.FC<VideoChatProps> = ({
   onScreenShareChange,
   role,
   onLobbyStateChange,
-  elapsedSeconds,
   isRecording = false,
   onRecordingChange,
   onRecordingReady,
@@ -2959,23 +2945,12 @@ const VideoChat: React.FC<VideoChatProps> = ({
             bar reading identically to the client's despite the extra End Session
             button. Previously the icons were pushed left by whatever sat to their
             right, so the two roles saw visibly different control layouts. */}
-        <Box sx={{ display: "flex", alignItems: "center", flex: { sm: 1 }, minWidth: 0 }}>
-          {/* Elapsed time. The value comes from SessionPage so this and the header
-              band can never disagree. */}
-          {elapsedSeconds !== undefined && (
-            <Typography
-              variant="caption"
-              sx={{
-                color: "text.secondary", fontWeight: 600,
-                fontVariantNumeric: "tabular-nums", minWidth: "3ch",
-              }}
-            >
-              {formatElapsed(elapsedSeconds)}
-            </Typography>
-          )}
-        </Box>
+        {/* Empty by design. The elapsed time lived here until it proved to be the
+            header band's chip a second time, same value and same source. The zone
+            stays: its flex:1 is half of what centres the control group. */}
+        <Box sx={{ display: "flex", alignItems: "center", flex: { sm: 1 }, minWidth: 0 }} />
 
-        {/* Icon buttons + quality dot — flex:1 on mobile spreads them evenly (Fitts's Law). */}
+        {/* Icon buttons — flex:1 on mobile spreads them evenly (Fitts's Law). */}
         <Box sx={{ display: "flex", gap: 1, alignItems: "center", flex: { xs: 1, sm: "0 0 auto" }, justifyContent: { xs: "space-around", sm: "center" } }}>
           <Tooltip title={isMuted ? "Unmute" : "Mute"}>
             <IconButton onClick={toggleMute} size="medium" sx={{ color: isMuted ? "error.main" : "text.primary", bgcolor: isMuted ? "error.light" : "action.hover", p: { xs: 1.5, sm: 1 }, "&:hover": { bgcolor: isMuted ? "error.light" : "action.selected" } }}>
@@ -3067,22 +3042,11 @@ const VideoChat: React.FC<VideoChatProps> = ({
 
           {onOpenPanel && (
             <>
-              {/* Chat survives on the phone bar, People demotes — the spec's reduced
-                  set names Chat specifically, and both open the same panel. */}
-              {!isPhone && (
-                <Tooltip title="People">
-                  <IconButton
-                    onClick={() => onOpenPanel("people")}
-                    size="medium"
-                    sx={{ color: "text.primary", bgcolor: "action.hover", p: { xs: 1.5, sm: 1 }, "&:hover": { bgcolor: "action.selected" } }}
-                  >
-                    <Badge badgeContent={participantList.length} color="primary" max={99}>
-                      <PeopleOutlinedIcon />
-                    </Badge>
-                  </IconButton>
-                </Tooltip>
-              )}
-
+              {/* One button, not two: Chat and People opened the same panel a tab
+                  apart, so the second bought a preselected tab at the price of a bar
+                  slot. Chat is kept as the one carrying an unread count; People stays
+                  reachable from the panel's own tabs, the header's raised-hand chip,
+                  and the phone's More menu. */}
               <Tooltip title="Chat">
                 <IconButton
                   onClick={() => onOpenPanel("chat")}
@@ -3098,8 +3062,11 @@ const VideoChat: React.FC<VideoChatProps> = ({
           )}
 
           {/* Gallery/speaker toggle — disabled while screen sharing, since that
-              already forces its own spotlight layout regardless of this state. */}
-          {!isPhone && !isSharingScreen && remotePeerIds.length > 0 && (
+              already forces its own spotlight layout regardless of this state.
+              Needs two remote peers to mean anything: with one, "gallery" and
+              "speaker" differ only in which of the two tiles is larger, so the
+              1:1 consultation carried a button whose effect barely registered. */}
+          {!isPhone && !isSharingScreen && remotePeerIds.length >= 2 && (
             <Tooltip title={layoutMode === "gallery" ? "Switch to speaker view" : "Switch to gallery view"}>
               <IconButton
                 onClick={() => setLayoutMode((m) => (m === "gallery" ? "speaker" : "gallery"))}
@@ -3239,7 +3206,8 @@ const VideoChat: React.FC<VideoChatProps> = ({
           </MenuItem>
         )}
 
-        {!isSharingScreen && remotePeerIds.length > 0 && (
+        {/* Same two-remote threshold the bar's toggle uses. */}
+        {!isSharingScreen && remotePeerIds.length >= 2 && (
           <MenuItem onClick={() => { setMoreAnchor(null); setLayoutMode((m) => (m === "gallery" ? "speaker" : "gallery")); }}>
             <ListItemIcon>
               {layoutMode === "gallery" ? <ViewSidebarIcon fontSize="small" /> : <GridViewIcon fontSize="small" />}

@@ -939,7 +939,6 @@ function SessionPage() {
                 noiseCancellation={noiseCancellation}
                 voiceEnhancement={voiceEnhancement}
                 role={role}
-                elapsedSeconds={elapsedSeconds}
                 isRecording={isRecording}
                 onRecordingChange={(recording) => {
                   setIsRecording(recording);
