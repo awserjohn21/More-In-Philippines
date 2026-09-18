@@ -97,6 +97,12 @@ const DeviceSettingsDialog: React.FC<DeviceSettingsDialogProps> = ({
 
   const previewVideoRef = useRef<HTMLVideoElement>(null);
   const previewStreamRef = useRef<MediaStream | null>(null);
+  // The raw getUserMedia result, tracked separately from previewStreamRef: when RNNoise/
+  // voice enhancement is on, previewStreamRef ends up holding a MediaStreamAudioDestinationNode
+  // track instead, and that track's own cleanup never stops this one -- without a separate
+  // ref nothing ever releases the real hardware mic. Same split VideoConference.tsx uses
+  // (rawStreamRef vs. localStreamRef) for the identical reason.
+  const rawPreviewStreamRef = useRef<MediaStream | null>(null);
   const micCtxRef = useRef<AudioContext | null>(null);
   const rafRef = useRef<number | null>(null);
 
@@ -164,6 +170,14 @@ const DeviceSettingsDialog: React.FC<DeviceSettingsDialogProps> = ({
       previewStreamRef.current.getTracks().forEach((t) => t.stop());
       previewStreamRef.current = null;
     }
+    // Stops the real hardware track even when previewStreamRef holds a different,
+    // DSP-processed stream (see rawPreviewStreamRef's declaration). When no DSP stage
+    // ran, this is the same object as previewStreamRef and .stop() is just called
+    // twice -- harmless, MediaStreamTrack.stop() is idempotent.
+    if (rawPreviewStreamRef.current) {
+      rawPreviewStreamRef.current.getTracks().forEach((t) => t.stop());
+      rawPreviewStreamRef.current = null;
+    }
     if (rnnoiseCleanupRef.current) {
       rnnoiseCleanupRef.current();
       rnnoiseCleanupRef.current = null;
@@ -211,6 +225,9 @@ const DeviceSettingsDialog: React.FC<DeviceSettingsDialogProps> = ({
         video: videoConstraint,
         audio: audioConstraint,
       });
+      // Tracked immediately, before any DSP step below that could throw -- stopPreview's
+      // catch-path cleanup (below) needs this set to release the mic on a failed attempt.
+      rawPreviewStreamRef.current = rawStream;
 
       let stream = rawStream;
       let rnnoiseStatus: DspStatus = "disabled";
@@ -267,6 +284,12 @@ const DeviceSettingsDialog: React.FC<DeviceSettingsDialogProps> = ({
       rafRef.current = requestAnimationFrame(tick);
     } catch (err) {
       console.error("🎥 startPreview failed:", err);
+      // Releases whatever this failed attempt already acquired (raw mic, and the
+      // processed stream/analyser/DSP nodes if the throw happened after they were set
+      // up) -- without this, a mid-setup failure leaked hardware just like the bug this
+      // whole ref split exists to fix. Every ref stopPreview touches is null-guarded, so
+      // it's safe to call regardless of how far setup got.
+      stopPreview();
       setIsPreviewLoading(false);
       const name = err instanceof Error ? err.name : "";
       setPreviewError(
