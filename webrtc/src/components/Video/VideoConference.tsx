@@ -1434,9 +1434,16 @@ const VideoChat: React.FC<VideoChatProps> = ({
     // voiceEnhancement was torn down by teardownDspChain() above too -- report it
     // failed rather than leaving the store's last-known "active" value in place
     // (setAudioDspStatus/the store only ever shallow-merges partial updates).
+    //
+    // Only report a stage as fallback-native/failed if it was actually requested --
+    // this context/watchdog exists whenever EITHER stage is on, so a user running with
+    // only voice enhancement (noise cancellation off) would otherwise see "enhanced
+    // noise suppression stopped" for a feature they never enabled, and vice versa. The
+    // staleness guard above already confirms this is still the current chain, so the
+    // live prefs refs correctly describe what THIS context was built for.
     setAudioDspStatus({
-      rnnoise: restored ? "fallback-native" : "failed",
-      voiceEnhancement: "failed",
+      rnnoise: noiseCancellationRef.current ? (restored ? "fallback-native" : "failed") : "disabled",
+      voiceEnhancement: voiceEnhancementRef.current ? "failed" : "disabled",
       nativeSuppression: restored,
     });
   };
