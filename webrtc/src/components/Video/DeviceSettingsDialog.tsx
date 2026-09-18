@@ -28,6 +28,7 @@ import { buildAudioConstraint } from "../Utils/buildAudioConstraint";
 import { buildVideoConstraint } from "../Utils/buildVideoConstraint";
 import { AudioDspStatus, DspStatus } from "../Utils/AudioDspTypes";
 import { dropNativeNoiseSuppression, readsNativeNoiseSuppression } from "../Utils/AudioDspFallback";
+import { sinkIdSupported, trySetSinkId } from "../Utils/audioOutput";
 import { useCallTypes } from "../States/GlobalTypes";
 
 interface DeviceSettingsDialogProps {
@@ -36,25 +37,15 @@ interface DeviceSettingsDialogProps {
   initialMicId?: string;
   initialNoiseCancel?: boolean;
   initialVoiceEnhance?: boolean;
+  initialSpeakerId?: string;
   onClose: (selected: {
     cameraId: string;
     micId: string;
     noiseCancel: boolean;
     voiceEnhance: boolean;
+    speakerId: string;
   }) => void;
 }
-
-const sinkIdSupported = "setSinkId" in HTMLAudioElement.prototype;
-
-/** Routes an HTMLAudioElement to a specific output device when supported (Chrome). */
-const trySetSinkId = async (audio: HTMLAudioElement, deviceId: string) => {
-  if (!sinkIdSupported || !deviceId) return;
-  try {
-    await (audio as HTMLAudioElement & { setSinkId: (id: string) => Promise<void> }).setSinkId(deviceId);
-  } catch {
-    // Ignore — falls back to system default.
-  }
-};
 
 /**
  * Device settings dialog: camera preview, live mic level meter, voice record & playback,
@@ -67,6 +58,7 @@ const DeviceSettingsDialog: React.FC<DeviceSettingsDialogProps> = ({
   initialMicId,
   initialNoiseCancel = true,
   initialVoiceEnhance = true,
+  initialSpeakerId,
   onClose,
 }) => {
   const [videoDevices, setVideoDevices] = useState<MediaDeviceInfo[]>([]);
@@ -484,7 +476,7 @@ const DeviceSettingsDialog: React.FC<DeviceSettingsDialogProps> = ({
 
         const camId = initialCameraId || cameras[0]?.deviceId || "";
         const micId = initialMicId    || mics[0]?.deviceId    || "";
-        const spkId = speakers[0]?.deviceId || "";
+        const spkId = initialSpeakerId || speakers[0]?.deviceId || "";
 
         setSelectedCamera(camId);
         setSelectedMic(micId);
@@ -555,7 +547,7 @@ const DeviceSettingsDialog: React.FC<DeviceSettingsDialogProps> = ({
 
       const camId = initialCameraId || cameras[0]?.deviceId || "";
       const micId = initialMicId    || mics[0]?.deviceId    || "";
-      const spkId = speakers[0]?.deviceId || "";
+      const spkId = initialSpeakerId || speakers[0]?.deviceId || "";
 
       setSelectedCamera(camId);
       setSelectedMic(micId);
@@ -618,7 +610,13 @@ const DeviceSettingsDialog: React.FC<DeviceSettingsDialogProps> = ({
         nativeSuppression: snapshot.nativeSuppression,
       });
     }
-    onClose({ cameraId: selectedCamera, micId: selectedMic, noiseCancel, voiceEnhance });
+    onClose({
+      cameraId: selectedCamera,
+      micId: selectedMic,
+      noiseCancel,
+      voiceEnhance,
+      speakerId: selectedSpeaker,
+    });
   };
 
   return (

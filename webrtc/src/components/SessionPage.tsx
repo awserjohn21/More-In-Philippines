@@ -111,6 +111,7 @@ function SessionPage() {
   const [recordingResolvedTick, setRecordingResolvedTick] = useState(0);
   const [selectedCameraId, setSelectedCameraId] = useState("");
   const [selectedMicId, setSelectedMicId] = useState("");
+  const [selectedSpeakerId, setSelectedSpeakerId] = useState("");
   const [noiseCancellation, setNoiseCancellation] = useState(true);
   const [voiceEnhancement, setVoiceEnhancement] = useState(true);
   const [showDeviceSettings, setShowDeviceSettings] = useState(false);
@@ -614,11 +615,13 @@ function SessionPage() {
         initialMicId={selectedMicId}
         initialNoiseCancel={noiseCancellation}
         initialVoiceEnhance={voiceEnhancement}
-        onClose={({ cameraId, micId, noiseCancel, voiceEnhance }) => {
+        initialSpeakerId={selectedSpeakerId}
+        onClose={({ cameraId, micId, noiseCancel, voiceEnhance, speakerId }) => {
           setSelectedCameraId(cameraId);
           setSelectedMicId(micId);
           setNoiseCancellation(noiseCancel);
           setVoiceEnhancement(voiceEnhance);
+          setSelectedSpeakerId(speakerId);
           setShowDeviceSettings(false);
         }}
       />
@@ -802,6 +805,8 @@ function SessionPage() {
                   setNoiseCancellation(nc);
                   setVoiceEnhancement(ve);
                 }}
+                speakerDeviceId={selectedSpeakerId}
+                onSpeakerDeviceChange={setSelectedSpeakerId}
                 role={role}
                 callStartedAt={callStartedAt}
                 isRecording={isRecording}

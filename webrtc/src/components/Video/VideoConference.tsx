@@ -133,6 +133,7 @@ import {
   enableNativeNoiseSuppressionFallback,
   readsNativeNoiseSuppression,
 } from "../Utils/AudioDspFallback";
+import { trySetSinkId } from "../Utils/audioOutput";
 import { acquireWithRecovery, MediaUnrecoverableError } from "../Utils/MediaRecovery";
 import type { RecoverySnapshot } from "../Utils/SessionRecovery";
 import { readStoredDevicePreference } from "../Utils/SessionDevicePreference";
@@ -154,6 +155,10 @@ interface VideoChatProps {
   /** Reports a mid-call change to the audio prefs back to the owner (SessionPage),
    * which holds this state — the dialog's toggles used to be discarded entirely. */
   onAudioPrefsChange?: (prefs: { noiseCancellation: boolean; voiceEnhancement: boolean }) => void;
+  speakerDeviceId?: string;
+  /** Reports a mid-call speaker change back to the owner (SessionPage), same reasoning
+   * as onAudioPrefsChange above. */
+  onSpeakerDeviceChange?: (speakerDeviceId: string) => void;
   onScreenShareChange?: (isSharing: boolean) => void;
   role?: string | null;
   onLobbyStateChange?: (state: LobbyState) => void;
@@ -556,6 +561,8 @@ const VideoChat: React.FC<VideoChatProps> = ({
   noiseCancellation = true,
   voiceEnhancement = true,
   onAudioPrefsChange,
+  speakerDeviceId,
+  onSpeakerDeviceChange,
   onScreenShareChange,
   role,
   onLobbyStateChange,
@@ -824,6 +831,10 @@ const VideoChat: React.FC<VideoChatProps> = ({
   // effect (see dspLostRef above) -- same staleness problem as isCameraOffRef/isMutedRef.
   const noiseCancellationRef = useRef(noiseCancellation);
   const voiceEnhancementRef = useRef(voiceEnhancement);
+  // Chosen audio output device, readable from attachStream/attachVideoRef -- same
+  // staleness problem as the DSP prefs above, since both are long-lived closures set up
+  // once rather than re-created on every render.
+  const speakerDeviceIdRef = useRef(speakerDeviceId ?? "");
   // `npub` itself can't be read directly inside connectPresence's ws.onopen/interval
   // closures — those are bound once when the presence effect (re)runs and never see
   // a later render's updated `npub` (e.g. once the post-reload token refresh resolves
@@ -906,6 +917,16 @@ const VideoChat: React.FC<VideoChatProps> = ({
   // not whatever was in scope when they were set up.
   useEffect(() => { noiseCancellationRef.current = noiseCancellation; }, [noiseCancellation]);
   useEffect(() => { voiceEnhancementRef.current = voiceEnhancement; }, [voiceEnhancement]);
+  // Mirrors the ref for attachStream/attachVideoRef (both long-lived closures) AND
+  // re-applies the new device to every peer already on the call -- otherwise a mid-call
+  // speaker change would only take effect for peers who join or remount afterward.
+  useEffect(() => {
+    speakerDeviceIdRef.current = speakerDeviceId ?? "";
+    if (!speakerDeviceId) return;
+    Object.values(videoRefs.current ?? {}).forEach((el) => {
+      if (el) trySetSinkId(el, speakerDeviceId);
+    });
+  }, [speakerDeviceId, videoRefs]);
 
   // Re-arms the DSP chain (RNNoise/EQ) after attachDspContextWatchdog tears it down.
   // The watchdog's one resume() attempt can't take effect on a hidden tab, so it gives
@@ -4103,6 +4124,7 @@ const buildDspChain = async (
       if (videoEl) {
         videoEl.srcObject = stream;
         videoEl.play().catch(console.warn);
+        trySetSinkId(videoEl, speakerDeviceIdRef.current);
         attachSpeakerAnalyser(peerId, stream);
       } else { setTimeout(tryAttach, 200); }
     };
@@ -4120,6 +4142,7 @@ const buildDspChain = async (
       if (stream) {
         el.srcObject = stream;
         el.play().catch(console.warn);
+        trySetSinkId(el, speakerDeviceIdRef.current);
       }
     }
     // videoRefs must be a real dependency: useCallTypes' reset() swaps in a fresh
@@ -4965,8 +4988,13 @@ const buildDspChain = async (
         // both stages as enabled regardless of how the call was actually running.
         initialNoiseCancel={noiseCancellation}
         initialVoiceEnhance={voiceEnhancement}
+        initialSpeakerId={speakerDeviceId}
         onClose={(selected) => {
           setShowSettings(false);
+          // Independent of the DSP "changed" gate below -- reapplying the same sink id
+          // is a harmless no-op, and a real change must always propagate regardless of
+          // whether noise cancellation/voice enhancement were also touched.
+          onSpeakerDeviceChange?.(selected.speakerId);
           const changed =
             selected.noiseCancel !== noiseCancellation ||
             selected.voiceEnhance !== voiceEnhancement;
