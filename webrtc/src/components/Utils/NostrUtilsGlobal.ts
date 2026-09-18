@@ -96,6 +96,22 @@ export interface Metadata {
   specialization?: string[];
 }
 
+/** Matches a bio/`about` value that is *entirely* an image reference (a base64 data URI, or a
+ * URL ending in a common image extension) rather than real bio text — the signature of a
+ * historical bug (fixed in `d9440e27`) where a positional-argument `publishMetadata` call put
+ * the uploaded picture URL into `about` instead of `picture`. Anchored to the whole string, not
+ * a substring match, so a bio that merely mentions a URL in passing isn't flagged. */
+const IMAGE_REFERENCE_PATTERN =
+  /^(?:data:image\/[a-zA-Z0-9.+-]+;base64,[A-Za-z0-9+/=]+|https?:\/\/\S+\.(?:jpe?g|png|gif|webp|svg|bmp)(?:\?\S*)?)$/i;
+
+export const looksLikeImageReference = (value?: string): boolean =>
+  Boolean(value && IMAGE_REFERENCE_PATTERN.test(value.trim()));
+
+/** Returns `value` unless it looks like a stray image reference (see above), in which case it
+ * returns `""` — use wherever a Nostr `about`/bio field is loaded into UI state. */
+export const sanitizeBio = (value?: string): string =>
+  looksLikeImageReference(value) ? "" : (value ?? "");
+
 /** Fetches kind-0 metadata for pubkey across all relays; returns the newest event's content by created_at, or null. */
 export const fetchMetadata = async (pubkey: string): Promise<Metadata | null> => {
   const relays = await rankRelays(pool, getRelays());

@@ -30,6 +30,7 @@ import * as geohash from 'ngeohash';
 import api from '../../Utils/apiClient';
 import { useGeolocation } from '../../Utils/useGeolocation';
 import { rankRelays } from '../../Utils/relayScoring';
+import { sanitizeBio } from '../../Utils/NostrUtilsGlobal';
 import PublicNav from '../../Misc/PublicNav';
 
 
@@ -247,7 +248,7 @@ const LawyersPage: React.FC = () => {
                       ...l,
                       name: meta.displayName || meta.name || meta.username || l.name,
                       image: meta.picture || meta.profileUrl || l.image,
-                      about: meta.about || meta.bio || l.about,
+                      about: sanitizeBio(meta.about || meta.bio || l.about),
                       address: meta.address || undefined,
                       geohash: meta.geohash || undefined,
                       label: meta.label || undefined,
