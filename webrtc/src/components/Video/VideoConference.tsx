@@ -21,6 +21,7 @@ import {
   MenuItem,
   ListItemIcon,
   ListItemText,
+  Divider,
   useTheme,
   useMediaQuery,
 } from "@mui/material";
@@ -479,6 +480,12 @@ const VideoChat: React.FC<VideoChatProps> = ({
   const isPhone = useMediaQuery("(max-width:640px)");
   // Overflow menu for the controls the phone bar demotes. Desktop never opens it.
   const [moreAnchor, setMoreAnchor] = useState<HTMLElement | null>(null);
+  // Rotating a phone to landscape crosses 640px and unmounts the More button while
+  // its menu is open, leaving the menu anchored to a detached node — it floats in
+  // the top-left corner and its items now duplicate buttons visible on the bar.
+  useEffect(() => {
+    if (!isPhone) setMoreAnchor(null);
+  }, [isPhone]);
   const { room } = useParams();
 
   const {
@@ -2940,7 +2947,9 @@ const VideoChat: React.FC<VideoChatProps> = ({
         // In the shell band it fills the band and lets the band own the chrome;
         // standalone it keeps the original card so the lobby view is unchanged.
         ...(controlsContainer
-          ? { width: "100%", height: "100%", px: { xs: 2, sm: 3 } }
+          // xs padding is 8px, not 16: the bar is nowrap inside a shell that clips
+          // overflow, so every horizontal pixel here is one the exit button loses.
+          ? { width: "100%", height: "100%", px: { xs: 1, sm: 3 } }
           : { bgcolor: "background.paper", borderRadius: 2, py: { xs: 1.5, sm: 1 }, px: { xs: 2, sm: 1.5 }, boxShadow: "0 2px 12px rgba(0,0,0,0.06)" }),
         "@media (prefers-reduced-motion: reduce)": { transition: "none" },
       }}>
@@ -3127,62 +3136,45 @@ const VideoChat: React.FC<VideoChatProps> = ({
             </Tooltip>
           )}
 
-          {remotePeerIds.length > 0 && (
+          {/* Desktop only. Its meaning lives entirely in a hover tooltip, which a
+              touch device cannot show, so on a phone it was a 10px dot that said
+              nothing — it reads as a labelled row in the More menu instead. */}
+          {!isPhone && remotePeerIds.length > 0 && (
             <Tooltip title={qualityLabel[connQuality]}>
               <Box sx={{ width: 10, height: 10, borderRadius: "50%", bgcolor: qualityColor[connQuality], flexShrink: 0 }} />
             </Tooltip>
           )}
         </Box>
 
-        {/* Right zone — session-exit actions. flex:1 mirrors the left zone so the
-            centre group stays centred; both actions keep their own handlers. */}
+        {/* Right zone — session exit. flex:1 mirrors the left zone so the centre
+            group stays centred. Desktop carries Leave and, for the lawyer, End
+            Session; the phone bar carries Leave alone (see below). */}
         <Box sx={{
           display: "flex", alignItems: "center", gap: 1,
           flex: { sm: 1 }, justifyContent: { sm: "flex-end" },
         }}>
-        {/* On phones these become circular icons matching the rest of the bar. As
-            full-width text buttons they wrapped onto their own row, which is what
-            made the phone bar read as two stacked strips rather than one control
-            bar. Same handlers and same confirm dialogs either way — only the
-            presentation differs, and the dialogs still carry the wording, so the
-            destructive action is never a bare unlabelled tap. */}
+        {/* On phones Leave becomes a circular icon matching the rest of the bar. As
+            a full-width text button it wrapped onto its own row, which is what made
+            the phone bar read as two stacked strips rather than one control bar.
+            Same handler and same confirm dialog either way — only the presentation
+            differs, and the dialog still carries the wording, so the destructive
+            action is never a bare unlabelled tap. */}
         {isPhone ? (
-          <>
-            <Tooltip title="Leave call">
-              <IconButton
-                aria-label="Leave call"
-                onClick={async () => {
-                  const confirmed = await confirmExit("Leave call?", "This will disconnect you from the session.", "Leave Call");
-                  if (confirmed) onEndCall();
-                }}
-                sx={{ p: 1.5, flexShrink: 0, bgcolor: "error.main", color: "error.contrastText", "&:hover": { bgcolor: "error.dark" } }}
-              >
-                <CallEndIcon />
-              </IconButton>
-            </Tooltip>
-
-            {role === "admin" && (
-              <Tooltip title="End session for all">
-                <IconButton
-                  aria-label="End session for all"
-                  onClick={async () => {
-                    const confirmed = await confirmExit(
-                      "End session for all?",
-                      "This will immediately end the session for every participant. This cannot be undone.",
-                      "End Session",
-                    );
-                    if (confirmed) {
-                      sendSignal({ type: "end-session", room, peerId: localPeerId });
-                      onEndCall();
-                    }
-                  }}
-                  sx={{ p: 1.5, flexShrink: 0, color: "error.main", border: "1px solid", borderColor: "error.main", "&:hover": { bgcolor: "error.light" } }}
-                >
-                  <GavelIcon />
-                </IconButton>
-              </Tooltip>
-            )}
-          </>
+          // Leave is the only exit on the bar. End Session moved into More: two
+          // adjacent red targets 8px apart is a misfire on the one action that
+          // cannot be undone, and dropping it is what brings the bar inside 360px.
+          <Tooltip title="Leave call">
+            <IconButton
+              aria-label="Leave call"
+              onClick={async () => {
+                const confirmed = await confirmExit("Leave call?", "This will disconnect you from the session.", "Leave Call");
+                if (confirmed) onEndCall();
+              }}
+              sx={{ p: 1.5, flexShrink: 0, bgcolor: "error.main", color: "error.contrastText", "&:hover": { bgcolor: "error.dark" } }}
+            >
+              <CallEndIcon />
+            </IconButton>
+          </Tooltip>
         ) : (
           <>
             <Button
@@ -3271,6 +3263,47 @@ const VideoChat: React.FC<VideoChatProps> = ({
           <ListItemIcon><SettingsIcon fontSize="small" /></ListItemIcon>
           <ListItemText>Device settings</ListItemText>
         </MenuItem>
+
+        {/* Not a command — the bar's quality dot, restated as something a touch
+            device can actually read. `disabled` blocks the click, so keep it
+            legible rather than letting it grey out to the disabled colour. */}
+        {remotePeerIds.length > 0 && (
+          <MenuItem disabled sx={{ "&.Mui-disabled": { opacity: 1 } }}>
+            <ListItemIcon>
+              <Box sx={{ width: 10, height: 10, borderRadius: "50%", bgcolor: qualityColor[connQuality] }} />
+            </ListItemIcon>
+            <ListItemText
+              slotProps={{ primary: { variant: "body2", color: "text.secondary" } }}
+            >
+              {qualityLabel[connQuality]}
+            </ListItemText>
+          </MenuItem>
+        )}
+
+        {role === "admin" && [
+          <Divider key="end-session-divider" />,
+          // Same handler and same confirm dialog as the desktop button; only the
+          // position differs, so the irreversible action still cannot be a bare tap.
+          <MenuItem
+            key="end-session"
+            onClick={async () => {
+              setMoreAnchor(null);
+              const confirmed = await confirmExit(
+                "End session for all?",
+                "This will immediately end the session for every participant. This cannot be undone.",
+                "End Session",
+              );
+              if (confirmed) {
+                sendSignal({ type: "end-session", room, peerId: localPeerId });
+                onEndCall();
+              }
+            }}
+            sx={{ color: "error.main" }}
+          >
+            <ListItemIcon><GavelIcon fontSize="small" sx={{ color: "error.main" }} /></ListItemIcon>
+            <ListItemText>End session for all</ListItemText>
+          </MenuItem>,
+        ]}
       </Menu>
 
       {/* Participant roster now lives in the room panel's People tab
