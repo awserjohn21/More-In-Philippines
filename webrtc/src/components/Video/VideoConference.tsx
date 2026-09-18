@@ -69,6 +69,7 @@ import { acquireWithRecovery, MediaUnrecoverableError } from "../Utils/MediaReco
 import type { RecoverySnapshot } from "../Utils/SessionRecovery";
 import { getInitials } from "./participantVisuals";
 import { presenceLinkNotice, stateAfterDrop, type PresenceLinkState } from "./presenceLink";
+import { STAGE_GUTTER_PX, fitTiles, fitPhoneTileHeight } from "./tileGeometry";
 
 interface VideoChatProps {
   displayName: string;
@@ -222,28 +223,18 @@ interface ThumbnailTileProps {
   remoteMuted?: boolean;
 }
 
-// Tile geometry for the gallery grid. Tiles used to be sized by width alone
-// (flex-basis + aspect-ratio), so their height was whatever the aspect ratio
-// implied and nothing bounded it: alone in a room the single tile grew to the
-// full column width and overflowed the stage band vertically, while with several
-// participants they split the row by width and left the band's spare height
-// unused. Fitting to both dimensions fixes the two symptoms at once.
-const TILE_GAP_PX = 8;      // theme.spacing(1), matching the container's gap
-const STAGE_GUTTER_PX = 24; // the stage band's own bottom padding (p: 3)
-const MIN_TILE_WIDTH_PX = 200;
-const TILE_ASPECT = 16 / 9;
-
-/** Widest tile that lets `count` 16:9 tiles fit inside availW × availH. */
-const fitTiles = (count: number, availW: number, availH: number) => {
-  let tileWidth = 0;
-  for (let cols = 1; cols <= count; cols++) {
-    const rows = Math.ceil(count / cols);
-    const byWidth = (availW - TILE_GAP_PX * (cols - 1)) / cols;
-    const byHeight = ((availH - TILE_GAP_PX * (rows - 1)) / rows) * TILE_ASPECT;
-    tileWidth = Math.max(tileWidth, Math.min(byWidth, byHeight));
-  }
-  // Never shrink below legibility; the container scrolls instead.
-  return Math.max(Math.floor(tileWidth), MIN_TILE_WIDTH_PX);
+/**
+ * Sizing for one gallery tile. Shared so the local tile and `RemoteGridTile` cannot
+ * drift — they held a verbatim copy each. At most one fitted value is ever set:
+ * desktop fits by width across a grid, phones by height down a column.
+ */
+const galleryTileSx = (tileWidth: number | null, tileHeight: number | null) => {
+  // No aspect-ratio alongside a fitted height: it would re-derive one from the
+  // full-column width and undo the fit. `object-fit: cover` absorbs the difference.
+  if (tileHeight) return { flex: "0 0 auto", width: "100%", height: `${tileHeight}px` };
+  if (tileWidth) return { flex: `0 0 ${tileWidth}px`, aspectRatio: "16/9" };
+  // First paint, before the space has been measured.
+  return { flex: { xs: "1 1 100%", sm: "1 1 160px" }, aspectRatio: "16/9" };
 };
 
 /**
@@ -297,12 +288,14 @@ interface RemoteGridTileProps {
   // cases render identically as a black rectangle, and a broken link is
   // indistinguishable from a slow one.
   hasStream: boolean;
-  // Explicit fitted width in px (see fitTiles). Null on phones, where the mobile
-  // spec keeps one full-width tile per row.
+  // Explicit fitted width in px (see fitTiles). Null on phones, which fit by
+  // height instead — exactly one of the two is ever set.
   tileWidth: number | null;
+  /** Explicit fitted height in px (see fitPhoneTileHeight). Phones only. */
+  tileHeight: number | null;
 }
 
-const RemoteGridTile = React.memo(({ peerId, attachVideoRef, displayName, isActiveSpeaker, isPinned, onTogglePin, remoteMuted, hasStream, tileWidth }: RemoteGridTileProps) => {
+const RemoteGridTile = React.memo(({ peerId, attachVideoRef, displayName, isActiveSpeaker, isPinned, onTogglePin, remoteMuted, hasStream, tileWidth, tileHeight }: RemoteGridTileProps) => {
   const videoRef = useCallback(
     (el: HTMLVideoElement | null) => attachVideoRef(peerId, el),
     [peerId, attachVideoRef],
@@ -310,11 +303,9 @@ const RemoteGridTile = React.memo(({ peerId, attachVideoRef, displayName, isActi
   return (
     <Box sx={{
       position: "relative",
-      // Single-column gallery below 640px per the mobile spec — a 160px basis
-      // otherwise packs two tiles per row on a phone and neither is legible.
-      ...(tileWidth ? { flex: `0 0 ${tileWidth}px` } : { flex: { xs: "1 1 100%", sm: "1 1 160px" } }),
+      ...galleryTileSx(tileWidth, tileHeight),
       minWidth: 0,
-      aspectRatio: "16/9", bgcolor: "brand.surface2", borderRadius: 2, overflow: "hidden",
+      bgcolor: "brand.surface2", borderRadius: 2, overflow: "hidden",
       animation: "tile-enter 320ms cubic-bezier(0.34,1.56,0.64,1)",
       "@keyframes tile-enter": {
         from: { opacity: 0, transform: "scale(0.94) translateY(6px)" },
@@ -2455,10 +2446,17 @@ const VideoChat: React.FC<VideoChatProps> = ({
     [galleryTileCount, isPhone],
     controlsContainer ?? null,
   );
+  const galleryMeasured = gallerySpace.width > 0 && gallerySpace.height > 0;
   const galleryTileWidth =
-    isPhone || gallerySpace.width <= 0 || gallerySpace.height <= 0
+    isPhone || !galleryMeasured
       ? null
       : fitTiles(galleryTileCount, gallerySpace.width, gallerySpace.height);
+  // The phone counterpart: same measurement, fitted down one column instead of
+  // across a grid. Null off phones, so only ever one of the two is set.
+  const galleryTileHeight =
+    isPhone && galleryMeasured
+      ? fitPhoneTileHeight(galleryTileCount, gallerySpace.width, gallerySpace.height)
+      : null;
 
   const togglePinFromRoster = useCallback((peerId: string) => {
     setPinnedPeerId((prev) => (prev === peerId ? null : peerId));
@@ -2844,25 +2842,26 @@ const VideoChat: React.FC<VideoChatProps> = ({
           ref={galleryRef}
           sx={{
             display: "flex", flexWrap: "wrap", gap: 1,
-            // Centring is what turns spare space into breathing room around the
-            // tiles instead of a dead band underneath them.
-            justifyContent: "center", alignContent: "center",
+            // Centring turns spare space into breathing room around the tiles rather
+            // than a dead band under them. Phones top-align: they are the layout that
+            // actually overflows, and centred overflow strands the first tile above
+            // the scroll origin where it cannot be reached.
+            justifyContent: "center",
+            alignContent: isPhone ? "flex-start" : "center",
             flex: 1, minHeight: 0,
-            // Phones keep the scrolling single column of the mobile spec. Wider
-            // layouts fit the grid to the space, so this rarely engages — but
-            // tiles bottom out at MIN_TILE_WIDTH_PX, and a scrollbar beats
-            // clipping a participant when even that can't fit.
-            ...(isPhone ? {} : { overflowY: "auto" }),
+            // Rarely engages now that both layouts fit their tiles to the measured
+            // space — but tiles bottom out at a legibility floor, and scrolling beats
+            // clipping a participant. Phones had no overflow here at all, so the
+            // excess escaped into the body band and scrolled the whole room.
+            overflowY: "auto",
           }}
         >
           {/* Local tile */}
           <Box sx={{
             position: "relative",
-      // Single-column gallery below 640px per the mobile spec — a 160px basis
-      // otherwise packs two tiles per row on a phone and neither is legible.
-      ...(galleryTileWidth ? { flex: `0 0 ${galleryTileWidth}px` } : { flex: { xs: "1 1 100%", sm: "1 1 160px" } }),
-      minWidth: 0,
-            aspectRatio: "16/9", bgcolor: "brand.surface2", borderRadius: 2, overflow: "hidden",
+            ...galleryTileSx(galleryTileWidth, galleryTileHeight),
+            minWidth: 0,
+            bgcolor: "brand.surface2", borderRadius: 2, overflow: "hidden",
             outline: "2px solid", outlineColor: "primary.main", outlineOffset: "2px",
           }}>
             {isCameraLoading && (
@@ -2918,6 +2917,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
               remoteMuted={remoteAudioMuted}
               hasStream={streamedPeerIds.has(peerId)}
               tileWidth={galleryTileWidth}
+              tileHeight={galleryTileHeight}
             />
           ))}
         </Box>
