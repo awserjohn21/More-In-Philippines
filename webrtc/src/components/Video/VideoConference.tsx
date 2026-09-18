@@ -1546,7 +1546,13 @@ const buildDspChain = async (
   if (rnnoise === "active" && readsNativeNoiseSuppression(rawStream)) {
     await dropNativeNoiseSuppression(rawStream);
   } else if (rnnoise !== "active" && prefs.noiseCancellation) {
-    dspLog.warn("native-ns: kept on — rnnoise never confirmed");
+    // Reaching here with native suppression already off (e.g. a mid-call rebuild after
+    // RNNoise previously succeeded and dropped it) would otherwise leave the stream with
+    // NEITHER suppressor running -- the exact state buildAudioConstraint.ts documents as
+    // unreachable. A bare warning isn't enough; actually try to restore it live before
+    // returning. The caller (reapplyAudioDsp) re-acquires as a last resort if this fails.
+    const restored = await enableNativeNoiseSuppressionFallback(rawStream);
+    rnnoise = restored ? "fallback-native" : "failed";
   }
 
   if (prefs.voiceEnhancement && ctx) {
@@ -1760,6 +1766,67 @@ const buildDspChain = async (
 
     if (runId !== dspRunIdRef.current) {
       discardStaleDspChain(built);
+      return;
+    }
+
+    // buildDspChain already tried a live restore and lost -- last resort before this
+    // rebuild would otherwise commit with NEITHER suppressor running. Mirrors the
+    // initial-acquisition rescue (the .then() above) but without ever exposing the
+    // unprotected `built` chain: the OLD chain (still live, still attached to peers)
+    // is left completely untouched until this rescue either succeeds or gives up.
+    if (prefs.noiseCancellation && built.rnnoise !== "active" && !built.nativeSuppression) {
+      dspLog.warn("toggle: rnnoise unrecoverable live — re-acquiring mic with suppression forced on");
+      discardStaleDspChain(built);
+
+      const retryId = ++dspRunIdRef.current;
+      let reacquired: MediaStream | null = null;
+      try {
+        reacquired = await navigator.mediaDevices.getUserMedia({
+          video: false,
+          audio: buildAudioConstraint({ micDeviceId, forceNativeSuppression: true }),
+        });
+      } catch (err: unknown) {
+        dspLog.error(
+          `toggle: rescue re-acquire failed (${err instanceof Error ? err.name : String(err)}) ` +
+            "— keeping current (still-protected) audio",
+        );
+      }
+      if (!reacquired || retryId !== dspRunIdRef.current) {
+        reacquired?.getTracks().forEach((t) => t.stop());
+        // Old chain is left running exactly as it was -- nothing was ever exposed unprotected.
+        return;
+      }
+
+      const video = localStreamRef.current?.getVideoTracks() ?? [];
+      const merged = new MediaStream([...video, ...reacquired.getAudioTracks()]);
+      // rnnoise is known broken for this raw stream -- retrying it would just fail again.
+      const rebuilt = await buildDspChain(merged, {
+        noiseCancellation: false,
+        voiceEnhancement: prefs.voiceEnhancement,
+      });
+      if (retryId !== dspRunIdRef.current) {
+        discardStaleDspChain(rebuilt);
+        reacquired.getTracks().forEach((t) => t.stop());
+        return;
+      }
+      // buildDspChain reports "disabled" for a stage it was never asked to run, which is
+      // right for a genuine user preference but wrong here -- this rebuild forced RNNoise
+      // off only because it just failed. Reporting the real reason keeps the on-screen
+      // indicator honest (amber "running on browser suppression" instead of no badge at
+      // all), matching the AudioContext watchdog's own convention for the same situation.
+      rebuilt.rnnoise = "fallback-native";
+
+      const rescuedTrack = rebuilt.stream.getAudioTracks()[0] ?? null;
+      applyMuteState(rescuedTrack);
+      replaceAudioTrackInPeers(rescuedTrack);
+      rawStreamRef.current = merged;
+      localStreamRef.current = rebuilt.stream;
+      attachSpeakerAnalyser("__local__", rebuilt.stream);
+      refreshLocalRecordingSource();
+      commitDspChain(rebuilt, merged);
+      retireOldChain();
+      raw.getTracks().forEach((t) => t.stop());
+      dspLog.info("toggle: rescued with native suppression forced on");
       return;
     }
 

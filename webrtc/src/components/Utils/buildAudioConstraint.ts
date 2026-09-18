@@ -25,10 +25,13 @@ import { dspLog } from "./AudioDspTypes";
  * The safety property the old ordering existed to protect is preserved a different
  * way: `isRnnoiseLikelyAvailable()` gates the decision on a synchronous capability
  * check, and the caller re-acquires with suppression ON if RNNoise still fails to
- * come up (`AudioDspFallback.reacquireWithNativeSuppression`). So the unsafe state —
- * neither suppressor running, silently — is still unreachable; it just costs a rare
- * mic re-grab on the failure path instead of permanent double processing on the
- * success path.
+ * come up. So the unsafe state — neither suppressor running, silently — is still
+ * unreachable; it just costs a rare mic re-grab on the failure path instead of
+ * permanent double processing on the success path. Three call sites enforce this,
+ * all in VideoConference.tsx: the initial acquisition, `reapplyAudioDsp`'s explicit
+ * "turn RNNoise off" branch, and — for RNNoise failing on a mid-call rebuild that
+ * still wants it on (e.g. toggling voice enhancement alone) — `buildDspChain`'s live
+ * restore attempt, with `reapplyAudioDsp` re-acquiring as the last resort if that fails.
  *
  * Echo cancellation and AGC are unconditional: RNNoise replaces neither, and AEC in
  * particular can only be done by the browser, which has access to the speaker output.
