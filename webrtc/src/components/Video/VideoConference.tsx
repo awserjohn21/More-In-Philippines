@@ -71,6 +71,18 @@ import { getInitials } from "./participantVisuals";
 import { presenceLinkNotice, stateAfterDrop, type PresenceLinkState } from "./presenceLink";
 import { STAGE_GUTTER_PX, fitTiles, fitPhoneTileHeight } from "./tileGeometry";
 
+/**
+ * `getDisplayMedia` is absent outright on iOS Safari and Android Chrome, so calling
+ * it throws a TypeError rather than rejecting — which reached the generic catch and
+ * told phone users to "check browser permissions" for something no permission grants.
+ *
+ * Probed rather than inferred from the viewport: a narrow desktop window is capable,
+ * a wide tablet is not.
+ */
+const canCaptureDisplay = () =>
+  typeof navigator !== "undefined" &&
+  typeof navigator.mediaDevices?.getDisplayMedia === "function";
+
 interface VideoChatProps {
   displayName: string;
   onEndCall: () => void;
@@ -455,6 +467,8 @@ const VideoChat: React.FC<VideoChatProps> = ({
   // Phone breakpoint from the mobile spec (≤640px), matching the CSS media queries
   // in Chat.css so the sheet, the hidden rail and this bar all switch together.
   const isPhone = useMediaQuery("(max-width:640px)");
+  // Drives which share/record affordances exist at all — see canCaptureDisplay.
+  const canShareDisplay = canCaptureDisplay();
   // Overflow menu for the controls the phone bar demotes. Desktop never opens it.
   const [moreAnchor, setMoreAnchor] = useState<HTMLElement | null>(null);
   // Rotating a phone to landscape crosses 640px and unmounts the More button while
@@ -998,6 +1012,10 @@ const VideoChat: React.FC<VideoChatProps> = ({
     replaceTrackInPeers("audio", track);
 
   const startScreenShare = async (withAudio: boolean) => {
+    if (!canCaptureDisplay()) {
+      showAlert("This browser cannot share a screen. Present a document instead.", "warning");
+      return;
+    }
     try {
       const displayStream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: withAudio });
       const screenTrack = displayStream.getVideoTracks()[0];
@@ -1151,6 +1169,13 @@ const VideoChat: React.FC<VideoChatProps> = ({
   };
 
   const startRecording = async () => {
+    // Recording is screen capture of the room, so it inherits getDisplayMedia's
+    // desktop-only support. The button is hidden where this is false; this catches
+    // any other caller.
+    if (!canCaptureDisplay()) {
+      showAlert("This browser cannot record — recording needs a desktop browser.", "warning");
+      return;
+    }
     try {
       onRecordingReady?.(null);
       recordingChunksRef.current = [];
@@ -2964,24 +2989,32 @@ const VideoChat: React.FC<VideoChatProps> = ({
             </IconButton>
           </Tooltip>
 
-          <Tooltip title={isSharingScreen ? "Stop sharing" : "Share screen or present"}>
-            <IconButton
-              // Stopping is unambiguous, so it stays a single press. Starting now offers the
-              // choice, because "show everyone this thing" is the same intent whether the
-              // thing is a window or a document, and presenting was previously reachable only
-              // by hunting through the side panel.
-              onClick={(e) =>
-                isSharingScreen
-                  ? confirmStopScreenShare()
-                  : setShareMenuAnchor(e.currentTarget)
-              }
-              size="medium"
-              aria-label={isSharingScreen ? "Stop sharing" : "Share screen or present a document"}
-              sx={{ color: isSharingScreen ? "primary.main" : "text.primary", bgcolor: isSharingScreen ? "primary.light" : "action.hover", p: { xs: 1.5, sm: 1 }, "&:hover": { bgcolor: isSharingScreen ? "primary.light" : "action.selected" } }}
-            >
-              {isSharingScreen ? <StopScreenShareIcon /> : <ScreenShareIcon />}
-            </IconButton>
-          </Tooltip>
+          {/* On a browser that cannot capture a screen the menu would offer one live
+              item and one that always fails, so the button drops the menu and becomes
+              Present outright. The outer guard covers the optional prop: with neither
+              half available there is nothing for the button to do. */}
+          {(canShareDisplay || onPresentDocumentRequest) && (
+            <Tooltip title={isSharingScreen ? "Stop sharing" : canShareDisplay ? "Share screen or present" : "Present a document"}>
+              <IconButton
+                // Stopping is unambiguous, so it stays a single press. Starting offers the
+                // choice, because "show everyone this thing" is the same intent whether the
+                // thing is a window or a document, and presenting was previously reachable
+                // only by hunting through the side panel.
+                onClick={(e) =>
+                  isSharingScreen
+                    ? confirmStopScreenShare()
+                    : canShareDisplay
+                      ? setShareMenuAnchor(e.currentTarget)
+                      : onPresentDocumentRequest?.()
+                }
+                size="medium"
+                aria-label={isSharingScreen ? "Stop sharing" : canShareDisplay ? "Share screen or present a document" : "Present a document"}
+                sx={{ color: isSharingScreen ? "primary.main" : "text.primary", bgcolor: isSharingScreen ? "primary.light" : "action.hover", p: { xs: 1.5, sm: 1 }, "&:hover": { bgcolor: isSharingScreen ? "primary.light" : "action.selected" } }}
+              >
+                {isSharingScreen ? <StopScreenShareIcon /> : canShareDisplay ? <ScreenShareIcon /> : <DescriptionOutlinedIcon />}
+              </IconButton>
+            </Tooltip>
+          )}
           <Menu
             anchorEl={shareMenuAnchor}
             open={Boolean(shareMenuAnchor)}
@@ -3005,7 +3038,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
               group naturally, and it stays clear of the destructive exit buttons on the
               right. Sized like every other control — it was a 10px Box dot against 24px
               icons, which read as a rendering glitch rather than a button. */}
-          {!isPhone && role === "admin" && (
+          {!isPhone && role === "admin" && canShareDisplay && (
             <Tooltip title={isRecording ? "Stop recording" : "Start recording"}>
               <IconButton
                 onClick={() => (isRecording ? stopRecording() : startRecording())}
@@ -3216,7 +3249,9 @@ const VideoChat: React.FC<VideoChatProps> = ({
           </MenuItem>
         )}
 
-        {role === "admin" && (
+        {/* Recording is screen capture, so it is absent on the phones this menu is
+            for — but the same menu serves a small tablet, which may be capable. */}
+        {role === "admin" && canShareDisplay && (
           <MenuItem onClick={() => { setMoreAnchor(null); if (isRecording) stopRecording(); else startRecording(); }}>
             <ListItemIcon>
               {isRecording
