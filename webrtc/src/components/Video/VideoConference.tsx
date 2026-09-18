@@ -727,6 +727,16 @@ const VideoChat: React.FC<VideoChatProps> = ({
   // state. Needed because StrictMode double-invokes the acquisition effect in dev,
   // so two builds can genuinely be in flight at once.
   const dspRunIdRef = useRef(0);
+  // Set when attachDspContextWatchdog gives up and tears the chain down (see there),
+  // cleared the moment any chain (initial or rebuilt) successfully commits. Lets the
+  // visibilitychange re-arm effect below tell "lost, worth retrying" apart from "never
+  // had a chain" (unsupported / user disabled both stages) or "raw stream already gone".
+  const dspLostRef = useRef(false);
+  // Always points at the current render's reapplyAudioDsp -- see the assignment right
+  // after that function's definition below.
+  const reapplyAudioDspRef = useRef<
+    (prefs: { noiseCancellation: boolean; voiceEnhancement: boolean }) => Promise<void>
+  >(async () => {});
 
   // Screen share refs
   const screenTrackRef = useRef<MediaStreamTrack | null>(null);
@@ -810,6 +820,10 @@ const VideoChat: React.FC<VideoChatProps> = ({
   const initialCameraStateSentRef = useRef(false);
   const isCameraOffRef = useRef(isCameraOff);
   const isMutedRef = useRef(isMuted);
+  // Current desired DSP prefs, readable from the watchdog and the visibility re-arm
+  // effect (see dspLostRef above) -- same staleness problem as isCameraOffRef/isMutedRef.
+  const noiseCancellationRef = useRef(noiseCancellation);
+  const voiceEnhancementRef = useRef(voiceEnhancement);
   // `npub` itself can't be read directly inside connectPresence's ws.onopen/interval
   // closures — those are bound once when the presence effect (re)runs and never see
   // a later render's updated `npub` (e.g. once the post-reload token refresh resolves
@@ -886,6 +900,43 @@ const VideoChat: React.FC<VideoChatProps> = ({
   useEffect(() => { spotlightPeerIdRef.current = spotlightPeerId; }, [spotlightPeerId]);
   useEffect(() => { isCameraOffRef.current = isCameraOff; }, [isCameraOff]);
   useEffect(() => { isMutedRef.current = isMuted; }, [isMuted]);
+  // Mirrors for the DSP visibility re-arm effect below -- same staleness problem as
+  // isMutedRef/isCameraOffRef: the watchdog and the re-arm listener are long-lived
+  // closures that outlive any single render and must read the CURRENT desired prefs,
+  // not whatever was in scope when they were set up.
+  useEffect(() => { noiseCancellationRef.current = noiseCancellation; }, [noiseCancellation]);
+  useEffect(() => { voiceEnhancementRef.current = voiceEnhancement; }, [voiceEnhancement]);
+
+  // Re-arms the DSP chain (RNNoise/EQ) after attachDspContextWatchdog tears it down.
+  // The watchdog's one resume() attempt can't take effect on a hidden tab, so it gives
+  // up and swaps in the raw mic track -- without this, backgrounding the call tab once
+  // silently drops noise cancellation/EQ for the rest of the call, even after returning.
+  // Distinct from the presence-socket visibilitychange handler elsewhere in this file:
+  // same event, unrelated concern, kept separate rather than folded into that effect.
+  useEffect(() => {
+    const onVisibilityChange = () => {
+      if (document.visibilityState !== "visible") return;
+      if (teardownRef.current) return;
+      if (!dspLostRef.current) return;
+      if (!rawStreamRef.current) return;
+      const prefs = {
+        noiseCancellation: noiseCancellationRef.current,
+        voiceEnhancement: voiceEnhancementRef.current,
+      };
+      if (!prefs.noiseCancellation && !prefs.voiceEnhancement) return;
+      // Clear before the async rebuild so a flapping tab (visible/hidden in quick
+      // succession) can't fire this twice for the same loss.
+      dspLostRef.current = false;
+      dspLog.warn("visibility: tab foregrounded after DSP loss — rebuilding chain");
+      reapplyAudioDspRef.current(prefs).catch((err: unknown) => {
+        dspLog.error(
+          `visibility: DSP re-arm failed (${err instanceof Error ? err.message : String(err)})`,
+        );
+      });
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => document.removeEventListener("visibilitychange", onVisibilityChange);
+  }, []);
 
   // `spotlightPeerId` is set only by screen sharing — pinning has its own `pinnedPeerId` —
   // so it is the one source of truth for "a screen share is on the stage", local or remote.
@@ -1325,6 +1376,10 @@ const VideoChat: React.FC<VideoChatProps> = ({
       // Retire the dead context now rather than leaving it dangling: without this it can fire
       // onstatechange again later (e.g. suspended -> closed) and re-enter this whole handler.
       teardownDspChain();
+      // Flag the loss so the visibilitychange effect below rebuilds the chain once this
+      // (likely backgrounded) tab comes back to the foreground -- otherwise this is
+      // permanent for the rest of the call. Cleared by commitDspChain on the next build.
+      dspLostRef.current = true;
 
       // The fix: peers were still holding the track from this now-dead context's destination
       // node, which only outputs silence. Get audio back to them regardless of whether native
@@ -1341,8 +1396,12 @@ const VideoChat: React.FC<VideoChatProps> = ({
         refreshLocalRecordingSource();
       }
 
+      // voiceEnhancement was torn down by teardownDspChain() above too -- report it
+      // failed rather than leaving the store's last-known "active" value in place
+      // (setAudioDspStatus/the store only ever shallow-merges partial updates).
       setAudioDspStatus({
         rnnoise: restored ? "fallback-native" : "failed",
+        voiceEnhancement: "failed",
         nativeSuppression: restored,
       });
     };
@@ -1526,6 +1585,10 @@ const buildDspChain = async (
     dspContextRef.current = built.ctx;
     rnnoiseCleanupRef.current = built.cleanupRnnoise;
     enhanceCleanupRef.current = built.cleanupVoice;
+    // Every successful build, initial or rebuilt, commits through here -- this is the
+    // one place that can confidently say the chain is no longer in the "lost" state
+    // the watchdog may have flagged.
+    dspLostRef.current = false;
     if (built.ctx) attachDspContextWatchdog(built.ctx);
 
     setAudioDspStatus({
@@ -1719,6 +1782,10 @@ const buildDspChain = async (
       .reduce<number>((n, conns) => n + (conns as unknown[]).length, 0);
     dspLog.info(`toggle: track swapped in ${senderCount} peer sender(s), analyser reattached`);
   };
+  // Re-assigned every render so the long-lived visibilitychange listener below always
+  // calls the CURRENT closure -- reapplyAudioDsp itself captures render-scoped values
+  // (e.g. micDeviceId) and is redefined every render, unlike the refs above it closes over.
+  reapplyAudioDspRef.current = reapplyAudioDsp;
 
   const startScreenShare = async (withAudio: boolean) => {
     try {
