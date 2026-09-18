@@ -6,7 +6,7 @@ import { dspLog } from "./AudioDspTypes";
  * Why this exists: the RNNoise-vs-native-suppression invariant used to be duplicated
  * at every `getUserMedia` call site, and the copies disagreed about *when* native
  * suppression may be switched off. That drift is what allowed a call to end up with
- * neither suppressor running (see docs/AUDIO_DSP_HARDENING_PLAN.md).
+ * neither suppressor running.
  *
  * The rule, in one place:
  *
