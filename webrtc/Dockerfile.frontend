@@ -1,0 +1,51 @@
+# syntax=docker/dockerfile:1
+
+# ---------- Build stage: Node + Rust + wasm-pack ----------
+# Needs both toolchains because `npm run build` = build:mls (compiles the mls-wasm Rust
+# crate to WebAssembly via wasm-pack) && tsc -b && vite build. This image is built here —
+# never on the deploy VM — because that compile step can peak well over a gigabyte of RAM,
+# more than the target e2-small VM (2GB total) should have to survive mid-deploy, and much
+# slower on its shared vCPUs than on a real dev machine or CI runner. See
+# docs/networking/gcp-video-deployment-proposal.md section 6.
+FROM node:22-bookworm-slim AS build
+WORKDIR /app
+
+RUN apt-get update && \
+    apt-get install -y curl pkg-config libssl-dev gcc clang && \
+    rm -rf /var/lib/apt/lists/*
+
+# Rust + wasm-pack — only needed for the build:mls step below, never at runtime.
+RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain stable
+ENV PATH="/root/.cargo/bin:${PATH}"
+RUN rustup target add wasm32-unknown-unknown && \
+    curl https://rustwasm.github.io/wasm-pack/installer/init.sh -sSf | sh
+
+# Dependencies in their own layer so an ordinary source edit doesn't reinstall them.
+COPY package.json package-lock.json ./
+RUN npm ci
+
+COPY . .
+
+# These are baked into the static JS at build time by Vite (import.meta.env.VITE_*) — a
+# docker-compose `environment:` entry on the running container can't change them after the
+# fact, only rebuilding with different build args can. ARG alone isn't visible to RUN
+# commands as an env var, hence the explicit ENV promotion below. Defaults match local dev
+# so a plain `docker build` with no --build-arg still produces a working (if localhost-
+# pointed) image. docker-compose.deploy.yaml passes the real values as build.args.
+ARG VITE_API_URL=http://localhost:6969
+ARG VITE_WS_URL_QUILL=ws://localhost:1234
+ARG VITE_WS_URL_PEER=ws://localhost:9000/peerjs
+ENV VITE_API_URL=$VITE_API_URL
+ENV VITE_WS_URL_QUILL=$VITE_WS_URL_QUILL
+ENV VITE_WS_URL_PEER=$VITE_WS_URL_PEER
+
+RUN npm run build
+
+# ---------- Final stage: Caddy serves the static build + proxies everything else ----------
+# One combined image so the deploy VM only ever runs it, never builds anything. Caddy here
+# does double duty as the static file server AND the reverse-proxy/TLS-terminator described
+# in the deployment proposal (section 3) — avoids needing a shared volume just to hand a
+# separately-built Caddy container the static files.
+FROM caddy:2-alpine
+COPY --from=build /app/dist /usr/share/caddy
+COPY Caddyfile /etc/caddy/Caddyfile

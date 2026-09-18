@@ -46,7 +46,7 @@ The app is built for legal practitioners who need to draft letters, affidavits, 
 
 | Category        | Technology |
 |----------------|------------|
-| **Video / WebRTC** | Simple-Peer, PeerJS, `peer` (signaling) |
+| **Video / WebRTC** | PeerJS (full-mesh peer connections), `peer` (the `peerjs` signaling-server CLI) |
 | **Collaborative editor** | Quill, Quill Delta, Quill Cursors, y-quill |
 | **CRDT sync**  | Yjs, y-websocket, y-websocket-server |
 | **Export**     | quill-to-word |
@@ -248,7 +248,7 @@ webrtc/
 
 - **Session page** (`/session/:room`) — Name modal, Quill editor, VideoConference, Chat, End Call. Admin skips name modal.
 - **Rooms** — `join_room` / `leave_room` (and leave beacon on unload) via backend API.
-- **Video** — WebRTC with Simple-Peer/PeerJS; camera/mic cleanup on end call (see `docs/video/CAMERA_MIC_CLEANUP.md`).
+- **Video** — WebRTC full mesh over PeerJS; camera/mic cleanup on end call (see `docs/video/CAMERA_MIC_CLEANUP.md`). Connection diagnostics and how to read a failed pair: `docs/networking/video-connection-diagnostics.md`.
 - **Collaborative editing** — Quill + Yjs over WebSocket; cursors and sync per room.
 - **Auth** — Login/signup, JWT refresh, protected routes for admin/dashboard/profile/approvals.
 - **Lawyers & booking** — Public lawyers list, calendar, booking, Lightning payment modal.

@@ -82,6 +82,40 @@ said in a chat is ever written there.
 5. Every state change (sent, received, joined a group) re-saves the snapshot,
    so the next reload is just as complete.
 
+**Logout, relogin, and abandoned groups:**
+
+Logout deletes the snapshot (`clearMlsStateCache`), which is what keeps MLS
+private keys off a shared device — but it also destroys the private keys
+backing the key package that user last published to the relays. That package
+stays fetchable for `STALE_KEY_PACKAGE_MAX_AGE_S` (180s) afterwards, so a peer
+who messages them in that window builds a group they can **never join**, and
+every message published into it collects a relay accept while reaching nobody.
+When they do come back they find no group of their own, create a fresh one and
+welcome the other side into it, which supersedes the dead one. Two consequences
+the code deals with explicitly:
+
+- **A relay accept alone is not delivery for a group the peer may never have
+  joined.** `collectUndeliveredOwnMessages` only distrusts a confirmed relay
+  accept when the peer has **never posted a single message** in the abandoned
+  group — the tell that they may never have joined it at all — and in that
+  case redelivers every one of our own messages there. If the peer posted
+  *anything*, ever, that proves the group once worked, and a relay accept is
+  trusted as delivered same as always; only messages that never even got that
+  (still in flight, rejected, or the publish threw) get redelivered. This
+  distinction matters: a normal conversation where one side sends the last few
+  messages and the other simply hadn't replied yet before logging out is the
+  common case, not evidence of a delivery failure — treating "no reply yet" as
+  "not delivered" would flood the peer with everything they already received
+  the moment they reconnect. Redeliveries carry a `resent-of` tag naming the
+  original event id, and `toChatMessage` surfaces them under that id, so every
+  id-keyed dedup treats a redelivery as the same message instead of a second
+  copy.
+- **Abandoned groups are never cleaned up**, so one peer accumulates several
+  groups with the identical two members, and `getGroups()` cannot order them
+  (a snapshot round-trip rebuilds its LRU out of a `HashMap`). Which one is
+  live is therefore recorded explicitly, per peer, next to the snapshot
+  (`putCachedActiveGroupId`) rather than guessed on each reload.
+
 ## 3. Security
 
 **Protected:**
@@ -104,3 +138,12 @@ said in a chat is ever written there.
 - No multi-device or multi-tab support for one account.
 - Old key packages and invites pile up forever on public relays (Nostr has no
   delete). Filtered by age on the client, not actually removed.
+- A message sent into a group the peer can never join (see "Logout, relogin,
+  and abandoned groups" above) is *recovered*, not *prevented*: the redelivery
+  needs the sender's socket to still be around when the peer comes back and
+  welcomes them into a new group — reopening the chat within 24h is enough,
+  since the welcome replays from the relay backlog, but logging out first wipes
+  the sender's own copy and loses it for good. Preventing it needs either a
+  join acknowledgement from the peer (so a sender queues instead of publishing
+  into an unconfirmed group) or NIP-09 deletes of one's own key packages on
+  logout, which depends on relays honoring them.

@@ -48,9 +48,12 @@ jest.mock('../../components/Utils/apiClient', () => ({
   extractApiErrorCode: jest.fn(() => undefined),
 }));
 
-// Home.tsx imports DEFAULT_RELAYS from this module for lawyer-profile enrichment.
+// Home.tsx imports DEFAULT_RELAYS from this module for lawyer-profile enrichment;
+// AppTopBar's display-name fetch also calls convertToHex/fetchMetadata.
 jest.mock('../../components/Utils/NostrUtilsGlobal', () => ({
   DEFAULT_RELAYS: [],
+  fetchMetadata: jest.fn().mockResolvedValue(null),
+  convertToHex: jest.fn().mockReturnValue('pubkey-hex'),
 }));
 
 // config/api.ts reads import.meta.env (Vite-only syntax) at module scope, which

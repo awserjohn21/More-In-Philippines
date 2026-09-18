@@ -25,6 +25,7 @@ import { useNostrState } from "../../States/NostrStates";
 import { showAlert } from "../../Utils/AlertContext";
 import { clearChatCache } from "../../Utils/chatCache";
 import { clearMlsStateCache } from "../../Utils/mlsStateCache";
+import { clearLastReadCache } from "../../Utils/chatLastRead";
 import { resetSharedMlsEngine } from "../../Utils/mlsEngineShared";
 import { PRACTICE_AREAS } from "../../../constants/practiceAreas";
 
@@ -109,6 +110,7 @@ export default function AccountSettings({
       localStorage.removeItem("accountInfo");
       if (loggedOutNpub) void clearChatCache(loggedOutNpub);
       if (loggedOutNpub) void clearMlsStateCache(loggedOutNpub);
+      if (loggedOutNpub) void clearLastReadCache(loggedOutNpub);
       resetSharedMlsEngine();
       navigate("/admin");
     }

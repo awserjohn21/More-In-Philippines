@@ -2,9 +2,10 @@ import { nip19 } from "nostr-tools";
 import { parseImetaTag, type ChatAttachment, type ChatMessage, type ChatSocketHandlers } from "./chatSocket";
 import { convertToHex, fetchDmRelays, DEFAULT_RELAYS } from "./NostrUtilsGlobal";
 import { getNamespacedAccountInfo } from "./AuthContext";
-import type { EncryptedAttachment, MlsSession } from "./mlsEngine";
+import type { EncryptedAttachment, MlsMessage, MlsSession } from "./mlsEngine";
 import { getSharedMlsSession, ensureOwnKeyPackagePublished, KEY_PACKAGE_REFRESH_MS } from "./mlsEngineShared";
 import { getSharedInbox, type SharedInbox } from "./mlsInboxShared";
+import { getCachedActiveGroupId, putCachedActiveGroupId } from "./mlsStateCache";
 import {
   fetchPeerKeyPackage,
   sendWelcome,
@@ -58,6 +59,45 @@ const STALE_KEY_PACKAGE_MAX_AGE_S = 180;
  * trying"), unrelated to how fast this retry loop actually converges.
  */
 const SELF_PROMOTION_DELAY_MS = 3 * KEY_PACKAGE_RETRY_MS;
+/** Spacing between each auto-resent message in `resendUndelivered`, so a
+ * conversation with many carried-over messages doesn't fire them all as one
+ * burst and trip the same relay rate-limiting a rapid manual resend would. */
+const RESEND_THROTTLE_MS = 400;
+/**
+ * Ceiling on how many of an abandoned group's messages a single group switch
+ * redelivers. The set is normally tiny (what we sent while the peer was away),
+ * but a group the peer never joined at all can accumulate arbitrarily many
+ * one-sided messages — without a cap, one switch could turn into a
+ * minutes-long publish storm (`RESEND_THROTTLE_MS` apart) of messages so old
+ * they're no longer worth redelivering. The newest ones are kept.
+ */
+const MAX_ABANDONED_RESEND = 50;
+/**
+ * Tag naming the original event id a resent message is a redelivery of (see
+ * `resendUndelivered`). A resend is necessarily a *new* Nostr event with a new
+ * id, but it is not a new message — `toChatMessage` surfaces it under the id
+ * this tag names, so every id-keyed dedup downstream (`useChat`'s
+ * `mergeMessage` and `onHistory`, `chatCache`) collapses it onto the original
+ * instead of rendering the sender's own message twice. Carried in the MLS
+ * message's tags rather than tracked in memory so it survives a reload, and
+ * so it works when read back out of the engine by `getMessages`.
+ */
+const RESENT_OF_TAG = "resent-of";
+/**
+ * Tag naming the id of the message this (otherwise-empty) event acknowledges
+ * receipt of. Sent automatically, live, the moment a peer-authored message is
+ * decrypted and surfaced (see markReady()'s group listener) -- never replayed
+ * from loadHistory as a chat entry, and never sent for our own echoed-back
+ * messages. Intercepted before toChatMessage/onMessage/onHistory ever see it:
+ * unlike RESENT_OF_TAG this is not a real message under a different identity,
+ * it carries no content and must never render as a bubble.
+ */
+const ACK_OF_TAG = "ack-of";
+
+/** Thrown by {@link MlsChatSocket.encryptForUpload}/{@link MlsChatSocket.decryptDownload} when
+ * the group handshake hasn't completed yet -- callers can match on this instead of duplicating
+ * the message string. */
+export const MLS_GROUP_NOT_READY_MESSAGE = "MLS group is not ready yet";
 
 const delay = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -68,6 +108,11 @@ export class MlsChatSocket {
   private peerPubkeyHex: string | null;
   private ownSk: Uint8Array | null = null;
   private ownPubkeyHex: string | null = null;
+  /** Own npub — the key `mlsStateCache` stores this identity's MLS state
+   * under. Derived from `ownPubkeyHex` (the engine's own key) rather than read
+   * from localStorage, so it always names the same database as the snapshot
+   * that engine was restored from. */
+  private ownNpub: string | null = null;
   private session: MlsSession | null = null;
   private sharedInbox: SharedInbox | null = null;
   private unregisterWelcome: (() => void) | null = null;
@@ -81,12 +126,30 @@ export class MlsChatSocket {
    * staleness check in `ensureOwnKeyPackagePublished`. Started once the first
    * publish succeeds in `setup()`, cleared in `close()`. */
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
-  private pending: Array<{ text: string; attachments?: ChatAttachment[] }> = [];
+  /** Forces an immediate key-package refresh check when the tab regains
+   * foreground — see the registration site in `setup()` for why this exists
+   * alongside the interval-based heartbeat. Cleared in `close()`. */
+  private visibilityHandler: (() => void) | null = null;
+  private pending: Array<{ text: string; attachments?: ChatAttachment[]; sentAtSecs: number }> = [];
   /** When false (room-chat lines), never resume a prior conversation with
    * this peer and never replay its history — every join starts a genuinely
    * fresh, empty conversation. Defaults to true (the 1:1 DM chat's existing,
    * intended behavior: resume across reloads). */
   private resumeExisting: boolean;
+  /** Nostr event ids of our own messages that were created but never got a confirmed relay
+   * accept -- still in flight, or the publish failed/was rejected/threw. Populated and cleared
+   * in `publish()`. Purely a local relay-accept/in-flight tracker now -- consulted only by
+   * `loadHistory`'s own-echo dedup-race guard, to avoid rendering a not-yet-confirmed own send
+   * as an untracked duplicate before its real echo arrives. Has nothing to do with whether the
+   * peer ever received a message -- see `deliveredMessageIds` for that. */
+  private unconfirmedMessageIds: Set<string> = new Set();
+  /** Canonical ids (RESENT_OF_TAG already resolved, same as `toChatMessage`/`canonicalId`) of
+   * our own sent messages the peer has acknowledged. Ground truth for "delivered" -- populated
+   * from a live ack (markReady's listener) or discovered retroactively by scanning a group's
+   * message log (loadHistory), both writing through here so it's authoritative regardless of
+   * which path saw it first. Consulted by `collectUndeliveredOwnMessages` in place of the old
+   * peer-ever-posted-anything proxy. */
+  private deliveredMessageIds: Set<string> = new Set();
 
   constructor(peerNpub: string, handlers: ChatSocketHandlers, options: { resumeExisting?: boolean } = {}) {
     this.handlers = handlers;
@@ -144,6 +207,13 @@ export class MlsChatSocket {
         log("getting shared engine (loading wasm on first call)…");
         this.session = await getSharedMlsSession(nsec);
         this.ownPubkeyHex = await this.session.publicKeyHex();
+        try {
+          this.ownNpub = nip19.npubEncode(this.ownPubkeyHex);
+        } catch (e) {
+          // Non-fatal: only costs the persisted active-group pointer, which
+          // `resolveResumableGroup` already treats as optional.
+          log("could not derive own npub from engine pubkey:", e);
+        }
         log("engine ready, own pubkey", this.ownPubkeyHex);
       } catch (e) {
         log("engine creation failed, retrying:", e);
@@ -180,8 +250,29 @@ export class MlsChatSocket {
       return;
     }
     this.heartbeatTimer = setInterval(() => {
-      void ensureOwnKeyPackagePublished(nsec, this.relays);
+      log("heartbeat: refreshing own key package");
+      void ensureOwnKeyPackagePublished(nsec, this.relays)
+        .then(() => log("heartbeat: key package refresh check done"))
+        .catch((e) => log("heartbeat: key package refresh check threw:", e));
     }, KEY_PACKAGE_REFRESH_MS);
+
+    // A backgrounded tab's timers (this heartbeat included) can be throttled
+    // by the browser to well under KEY_PACKAGE_REFRESH_MS, so relying on the
+    // interval alone means a tab that was hidden for a while doesn't catch up
+    // until its next (possibly delayed) tick. Forcing a check the moment the
+    // tab is foregrounded again closes that gap immediately instead of
+    // waiting on the throttled interval. The underlying relay connection
+    // itself no longer needs a manual kick here -- `defaultPool()`'s
+    // `enableReconnect`/`enablePing` (mlsTransport.ts) already detects a dead
+    // connection and re-fires every open subscription on reconnect.
+    this.visibilityHandler = () => {
+      if (document.visibilityState !== "visible") return;
+      log("tab foregrounded -- forcing key package refresh check");
+      void ensureOwnKeyPackagePublished(nsec, this.relays)
+        .then(() => log("foreground refresh check done"))
+        .catch((e) => log("foreground refresh check threw:", e));
+    };
+    document.addEventListener("visibilitychange", this.visibilityHandler);
 
     this.sharedInbox = getSharedInbox(session, ownPubkeyHex, this.ownSk as Uint8Array, this.relays);
     // Every welcome this user's shared inbox sees is broadcast to every open
@@ -212,7 +303,7 @@ export class MlsChatSocket {
     // back up whatever this pair last had — `establishGroup()` below will
     // unconditionally create/join a brand new group instead.
     if (this.resumeExisting) {
-      const existingGroupId = await this.findExistingGroupWithPeer(session, ownPubkeyHex);
+      const existingGroupId = await this.resolveResumableGroup(session, ownPubkeyHex);
       if (existingGroupId) {
         log("found existing group with this peer from restored session", existingGroupId);
         this.markReady(existingGroupId);
@@ -225,21 +316,95 @@ export class MlsChatSocket {
   /**
    * Every group this app creates is a 1:1 direct message with both parties
    * passed as admins (see `MlsEngine::create_group`), so a group's admin set
-   * being exactly `{own, peer}` reliably identifies "the group with this
-   * peer" -- there is no dedicated membership field to check instead.
+   * being exactly `{own, peer}` reliably identifies "a group with this peer"
+   * -- there is no dedicated membership field to check instead.
+   *
+   * There can be SEVERAL, though: every time this peer logs back in with wiped
+   * local state they create a brand-new group and abandon the previous one,
+   * and the abandoned one stays in our engine forever with the identical
+   * member set. So this returns all candidates and lets
+   * `resolveResumableGroup` decide which is live.
    */
-  private async findExistingGroupWithPeer(session: MlsSession, ownPubkeyHex: string): Promise<string | null> {
+  private async candidateGroupsWithPeer(session: MlsSession, ownPubkeyHex: string): Promise<string[]> {
     const groups = await session.getGroups();
-    const match = groups.find((g) => {
-      const members = new Set(g.memberPubkeys);
-      return members.size === 2 && members.has(ownPubkeyHex) && members.has(this.peerPubkeyHex as string);
-    });
-    return match?.mlsGroupId ?? null;
+    return groups
+      .filter((g) => {
+        const members = new Set(g.memberPubkeys);
+        return members.size === 2 && members.has(ownPubkeyHex) && members.has(this.peerPubkeyHex as string);
+      })
+      .map((g) => g.mlsGroupId);
+  }
+
+  /**
+   * Which of this peer's groups to resume on startup.
+   *
+   * Picking arbitrarily (what a plain `find` over `getGroups()` does) is not
+   * safe once more than one candidate exists: `getGroups()`' order comes from
+   * an LRU cache that a snapshot round-trip rebuilds out of a `HashMap`
+   * (`mls-wasm/src/storage/snapshot.rs`), so after a reload it is effectively
+   * random. Resuming an abandoned group yields a chat that reports itself
+   * open while silently delivering nothing in either direction: incoming
+   * messages arrive on the live group and are dropped for having no listener
+   * (`mlsInboxShared`), and outgoing ones are published to a group the peer
+   * isn't reading (and may never have joined) yet still collect a relay
+   * accept. It self-heals only when the peer next welcomes us into a newer
+   * group, and gets likelier with every abandoned group that accumulates.
+   *
+   * So: trust the pointer we persisted the last time a group was actually
+   * resolved for this peer, and fall back to "the candidate with the most
+   * recent message" only when there's no usable pointer (a conversation from
+   * before this pointer existed). A tie there (same `lastActivityAt`, down to
+   * the millisecond) is still arbitrary -- `sort` is stable, so it resolves to
+   * whatever order `candidates` happened to come back in, i.e. the same
+   * effectively-random `getGroups()` order described above -- but that can
+   * only be as bad as the old behavior, never worse, and an exact-millisecond
+   * tie between two genuinely distinct abandoned groups should be rare.
+   */
+  private async resolveResumableGroup(session: MlsSession, ownPubkeyHex: string): Promise<string | null> {
+    const candidates = await this.candidateGroupsWithPeer(session, ownPubkeyHex);
+    if (candidates.length <= 1) {
+      return candidates[0] ?? null;
+    }
+    log(`${candidates.length} groups exist with this peer; resolving which one is live`);
+
+    if (this.ownNpub) {
+      const pinned = await getCachedActiveGroupId(this.ownNpub, this.peerPubkeyHex as string);
+      if (pinned && candidates.includes(pinned)) {
+        log("resuming the group last recorded as active for this peer", pinned);
+        return pinned;
+      }
+      if (pinned) {
+        // Pointer names a group this engine no longer has -- e.g. the snapshot
+        // it described was lost/replaced. Fall through rather than trust it.
+        log("recorded active group is not among the candidates, ignoring it", pinned);
+      }
+    }
+
+    const byActivity = await Promise.all(
+      candidates.map(async (mlsGroupId) => ({
+        mlsGroupId,
+        lastActivityAt: await this.lastActivityAt(session, mlsGroupId),
+      })),
+    );
+    byActivity.sort((a, b) => b.lastActivityAt - a.lastActivityAt);
+    log("no usable pointer; resuming the most recently active candidate", byActivity[0].mlsGroupId);
+    return byActivity[0].mlsGroupId;
+  }
+
+  /** Newest message `createdAt` in a group, or `-Infinity` if it has none. */
+  private async lastActivityAt(session: MlsSession, mlsGroupId: string): Promise<number> {
+    try {
+      const messages = await session.getMessages(mlsGroupId);
+      return messages.reduce((latest, m) => Math.max(latest, m.createdAt), Number.NEGATIVE_INFINITY);
+    } catch (e) {
+      log("could not read messages while ranking candidate group", mlsGroupId, e);
+      return Number.NEGATIVE_INFINITY;
+    }
   }
 
   /**
    * Checks a SPECIFIC group id's membership, rather than searching every
-   * group for "any" match like `findExistingGroupWithPeer` does. That
+   * group for "any" match like `candidateGroupsWithPeer` does. That
    * distinction matters once a peer can have more than one past group (which
    * is exactly what room-chat's "always start fresh" behavior produces on
    * repeat joins) — a member-set search would find whichever one happens to
@@ -323,14 +488,36 @@ export class MlsChatSocket {
    * the whole handshake. (Per-purpose relay routing is a later refinement.)
    */
   private async resolveRelays(): Promise<string[]> {
-    // Room-chat lines skip the per-party NIP-17 relay discovery entirely. It
-    // costs ~6s (two sequential lookups against a single hardcoded relay with
-    // no connect timeout, so it can hang), and its result is only unioned into
-    // DEFAULT_RELAYS anyway — pure overhead on the join path.
-    const pubkeyHexes = this.resumeExisting
-      ? [this.ownPubkeyHex as string, this.peerPubkeyHex as string]
-      : [];
-    return resolveMlsRelays(pubkeyHexes, { fetchDmRelays, defaultRelays: DEFAULT_RELAYS });
+    if (!this.resumeExisting) {
+      // Room-chat lines: every participant must resolve to the exact same
+      // relay set, or the initiator's publish (key package/welcome) and the
+      // receiver's inbox subscription can land on non-overlapping relays and
+      // the handshake hangs forever. `resolveMlsRelays`'s ranking picks
+      // per-session by live latency -- exactly the kind of independent,
+      // non-deterministic choice that causes that divergence -- so room-chat
+      // lines use the static pool directly instead of ranking it. Also skips
+      // the per-party NIP-17 relay discovery (fetchDmRelays), which costs ~6s
+      // (two sequential lookups against a single hardcoded relay with no
+      // connect timeout, so it can hang) and would only be unioned into
+      // DEFAULT_RELAYS anyway.
+      //
+      // Trade-off worth knowing when debugging a delivery complaint: because
+      // this list is never latency-ranked, a room-chat line can end up
+      // routing through a slow/flaky relay for the whole session in a way a
+      // 1:1 DM line (ranked below) would have dropped in favor of a faster
+      // one -- so "messages are slower in room chat than in 1:1 DMs" can be
+      // this, not a regression.
+      return [...DEFAULT_RELAYS];
+    }
+    // 1:1 DM lines: discover each party's published DM relays, unioned with
+    // the defaults, then rank to the fastest reachable ones. A dead relay
+    // (e.g. an unreachable LAN relay) scores Infinity and is dropped;
+    // rankRelays falls back to the full list if fewer than 2 relays probe
+    // reachable, so this never starves the handshake of relays.
+    return resolveMlsRelays([this.ownPubkeyHex as string, this.peerPubkeyHex as string], {
+      fetchDmRelays,
+      defaultRelays: DEFAULT_RELAYS,
+    });
   }
 
   /**
@@ -423,6 +610,7 @@ export class MlsChatSocket {
     if (this.closed || this.groupId === groupId) {
       return;
     }
+    const previousGroupId = this.groupId;
     // Switching away from a previously-resolved group (peer restarted and
     // welcomed us into a new one) — drop the stale listener first, or the
     // guard below would see `unregisterGroup` already set and skip
@@ -436,8 +624,31 @@ export class MlsChatSocket {
     if (this.sharedInbox && !this.unregisterGroup) {
       this.unregisterGroup = this.sharedInbox.registerGroupListener(groupId, {
         onMessage: (m) => {
-          log("group message received", m);
-          this.handlers.onMessage?.(this.toChatMessage(m));
+          log(
+            `group message received: "${m.content}", createdAt=${m.createdAt} (${new Date(m.createdAt * 1000).toLocaleTimeString()})`,
+            m,
+          );
+          // Ack markers are never real chat entries -- see ACK_OF_TAG. Gated on
+          // resumeExisting since this listener is shared with room-chat lines
+          // (registered unconditionally by markReady), which must never send or
+          // react to acks at all.
+          if (this.resumeExisting && this.isAckMessage(m)) {
+            if (m.sender === this.peerPubkeyHex) {
+              const target = (m.tags ?? []).find((t) => t[0] === ACK_OF_TAG)?.[1];
+              if (target) {
+                this.deliveredMessageIds.add(target);
+                this.handlers.onAck?.(target);
+              }
+            }
+            return;
+          }
+          const chatMessage = this.toChatMessage(m);
+          this.handlers.onMessage?.(chatMessage);
+          if (this.resumeExisting && m.sender === this.peerPubkeyHex) {
+            // Canonical id -- resent-of is already resolved by toChatMessage, so a
+            // redelivery's ack still names the ORIGINAL sender's own bookkeeping id.
+            this.sendAck(String(chatMessage.id));
+          }
         },
         onError: (code) => {
           log("inbox error", code);
@@ -453,13 +664,230 @@ export class MlsChatSocket {
     if (this.pending.length > 0) {
       const queued = this.pending;
       this.pending = [];
-      queued.forEach(({ text, attachments }) => this.publish(text, attachments));
+      queued.forEach(({ text, attachments, sentAtSecs }) => this.publish(text, attachments, sentAtSecs));
     }
     // Room-chat lines (resumeExisting: false) never replay history — this
     // conversation is meant to start genuinely empty every join, not surface
-    // whatever an abandoned prior group happened to contain.
+    // whatever an abandoned prior group happened to contain. They also never
+    // record an active-group pointer: a room line deliberately starts a fresh
+    // group every join, so a pointer would only ever name a group it will
+    // never resume (and would fight the DM line's own pointer for this peer).
     if (this.resumeExisting) {
-      void this.loadHistory(groupId);
+      if (this.ownNpub) {
+        void putCachedActiveGroupId(this.ownNpub, this.peerPubkeyHex as string, groupId);
+      }
+      void this.replayAndRecover(groupId, previousGroupId);
+    }
+  }
+
+  /**
+   * Replay this group's history, then redeliver anything the peer never got
+   * from the group we just switched away from.
+   *
+   * Sequential, not concurrent: the replay is what the user is waiting to see,
+   * and running it first means it reads the new group's store *before* any
+   * resend commits a copy into it — so the two can't race over the same
+   * message the way they used to (that race is what `loadHistory`'s
+   * unconfirmed-own-message filter exists to absorb).
+   */
+  private async replayAndRecover(groupId: string, previousGroupId: string | null): Promise<void> {
+    const abandonedGroupId = previousGroupId && previousGroupId !== groupId ? previousGroupId : null;
+    let undelivered: MlsMessage[] = [];
+    if (abandonedGroupId) {
+      try {
+        undelivered = await this.collectUndeliveredOwnMessages(abandonedGroupId);
+      } catch (e) {
+        log("failed to inspect abandoned group for undelivered messages", abandonedGroupId, e);
+      }
+    }
+    await this.loadHistory(groupId, abandonedGroupId);
+    await this.resendUndelivered(undelivered);
+  }
+
+  /** RESENT_OF_TAG-resolved id: a message's original identity, whether or not it is
+   * itself a redelivery. Shared by `resendUndelivered` and the ack bookkeeping below,
+   * instead of duplicating the tag lookup in both places. */
+  private canonicalId(m: { id: string; tags?: string[][] }): string {
+    return m.tags?.find((t) => t[0] === RESENT_OF_TAG)?.[1] || m.id;
+  }
+
+  /** Ack-of tag targets found in messages from `sender` within one array -- i.e.
+   * which of `sender`'s own messages does THIS side's ack log claim to have
+   * acknowledged. */
+  private extractAckTargets(messages: { sender: string; tags?: string[][] }[], sender: string): Set<string> {
+    const ids = new Set<string>();
+    for (const m of messages) {
+      if (m.sender !== sender) continue;
+      const target = (m.tags ?? []).find((t) => t[0] === ACK_OF_TAG)?.[1];
+      if (target) ids.add(target);
+    }
+    return ids;
+  }
+
+  /** True if `m` is an ack marker -- never a real chat entry; must be stripped
+   * before toChatMessage/onHistory/onMessage ever sees it. */
+  private isAckMessage(m: { tags?: string[][] }): boolean {
+    return (m.tags ?? []).some((t) => t[0] === ACK_OF_TAG);
+  }
+
+  /**
+   * Acknowledges a peer-authored message so their client can flip it to
+   * "delivered" (see `deliveredMessageIds`, `ACK_OF_TAG`). Deliberately NOT built
+   * on `publish()`: a failed/rejected ack must never call `handlers.onError` --
+   * `useChat.ts`'s error handler blindly fails the FIRST "sending" message in the
+   * whole conversation, and a hiccup acking the PEER's message must not fail our
+   * OWN unrelated in-flight send. Fire-and-forget, no retry loop of its own --
+   * but the ack event's id is tracked in `unconfirmedMessageIds` exactly like a
+   * real message's (added here, deleted on relay accept), so a rejected ack is
+   * NOT treated as delivered by `loadHistory`'s retroactive-ack scan (see the
+   * `isUnconfirmedOwnMessage` filter there) -- if this socket gets another
+   * chance to run that scan later in the same session (e.g. the peer restarts
+   * and we switch groups), the ack is retried instead of being silently lost.
+   * This does not survive a full page reload -- a fresh socket's
+   * `unconfirmedMessageIds` starts empty, the same limitation real messages
+   * already have -- since there's no relay-visible ground truth for "was my
+   * ack itself received" to reconstruct after that.
+   */
+  private sendAck(originalId: string): void {
+    if (!this.session || !this.groupId) {
+      return;
+    }
+    const tagsJson = JSON.stringify([[ACK_OF_TAG, originalId]]);
+    this.session
+      .createMessage(this.groupId, "", tagsJson, undefined)
+      .then((eventJson) => {
+        let eventId: string | null = null;
+        try {
+          eventId = (JSON.parse(eventJson) as { id?: string }).id ?? null;
+        } catch {
+          // Ignored -- see the analogous parse in publish(); this only costs
+          // the confirmation-tracking for this one ack, not the ack itself.
+        }
+        if (eventId) this.unconfirmedMessageIds.add(eventId);
+        return sendGroupMessage(eventJson, this.relays).then((ok) => ({ ok, eventId }));
+      })
+      .then(({ ok, eventId }) => {
+        if (!ok) {
+          log("ack publish rejected by all relays for", originalId);
+        } else if (eventId) {
+          this.unconfirmedMessageIds.delete(eventId);
+        }
+      })
+      .catch((e) => log("ack publish threw for", originalId, e));
+  }
+
+  /**
+   * Our own messages in an abandoned group the peer never acknowledged, so
+   * `resendUndelivered` can redeliver them into the group that superseded it.
+   *
+   * Delivery is decided per message, from ground truth: an own message counts as
+   * delivered iff the peer sent back a matching `ack-of` for its canonical id (see
+   * `canonicalId` -- a resend's ack always targets the original id, so a resend
+   * that itself gets abandoned again is still tracked correctly). No group-level
+   * trust decision is needed:
+   *
+   *  - A group the peer never actually joined (dead key material after both sides
+   *    wipe local state) never produces a single ack for anything in it, regardless
+   *    of how many relay accepts its messages collected -- every message in it is,
+   *    correctly, undelivered.
+   *  - A group that worked fine but the peer just hadn't replied yet: every message
+   *    they actually received got acked automatically (`markReady`'s live listener,
+   *    or `loadHistory`'s retroactive scan) the moment their client saw it, whether
+   *    or not they ever typed a reply -- so nothing here gets resent.
+   *  - This is strictly MORE precise than the old peer-ever-posted-anything
+   *    heuristic this method used to use: a peer who acked most messages then went
+   *    offline right before one more arrived is now correctly identified as having
+   *    that ONE message undelivered -- the old heuristic would have trusted the
+   *    group-wide relay-accept signal for all of them the moment it saw ANY peer
+   *    activity, silently losing this one.
+   *
+   * Being wrong in the redelivering direction is cheap: a resend preserves the
+   * original message's identity (`RESENT_OF_TAG`), so a peer who already has the
+   * message dedups the copy away rather than showing it twice. But it is not FREE
+   * -- an unnecessary resend still visibly re-flashes/reorders a message the peer
+   * already read, so this is a real design goal here, not an afterthought excused
+   * by the dedup safety net.
+   *
+   * Text only, not attachments: an attachment's `imeta` tag is encrypted against
+   * the OLD group's exporter secret and can't just be copied into a new group's
+   * message -- doing that correctly needs the original plaintext bytes, which this
+   * socket doesn't hold onto. Skipped rather than resent wrong. Only messages WE
+   * sent -- resending something the peer sent US back to them is pointless, they
+   * already have it.
+   */
+  private async collectUndeliveredOwnMessages(abandonedGroupId: string): Promise<MlsMessage[]> {
+    if (!this.session || this.closed || !this.ownPubkeyHex) {
+      return [];
+    }
+    const messages = await this.session.getMessages(abandonedGroupId);
+    this.extractAckTargets(messages, this.peerPubkeyHex as string).forEach((id) =>
+      this.deliveredMessageIds.add(id),
+    );
+    // Checks specifically for an `imeta` tag, not "any tag" -- a bare RESENT_OF_TAG must not
+    // disqualify a message from being resent again (a redelivery can itself land in a group
+    // that later gets abandoned).
+    const hasAttachment = (m: MlsMessage) => (m.tags ?? []).some((t) => t[0] === "imeta");
+    const ownUnacked = messages.filter(
+      (m) =>
+        m.sender === this.ownPubkeyHex &&
+        m.content.trim().length > 0 &&
+        !this.isAckMessage(m) &&
+        !this.deliveredMessageIds.has(this.canonicalId(m)),
+    );
+    // Attachment-carrying messages are silently unresendable (see the doc comment above) --
+    // console.warn, not the module's console.debug `log`, so this actually reaches
+    // clientLogBuffer.ts's ring buffer (and hence a support ticket's attached logs): without
+    // it there is otherwise NO trace anywhere that one of the user's own attachments never
+    // reached the peer.
+    const strandedAttachments = ownUnacked.filter(hasAttachment);
+    if (strandedAttachments.length > 0) {
+      console.warn(
+        `[mls] ${strandedAttachments.length} own attachment message(s) in abandoned group ${abandonedGroupId} were never acknowledged by the peer and cannot be resent (attachment ciphertext is bound to the old group) -- will not reach the peer`,
+      );
+    }
+    const undelivered = ownUnacked
+      .filter((m) => !hasAttachment(m))
+      // getMessages returns newest-first; resend oldest-first so publishing order
+      // matches the original send order too (each one also carries its own
+      // original createdAt -- see resendUndelivered -- so this ordering is
+      // belt-and-suspenders, not the only thing preserving it).
+      .sort((a, b) => a.createdAt - b.createdAt)
+      .slice(-MAX_ABANDONED_RESEND);
+    if (undelivered.length > 0) {
+      log(`${undelivered.length} own message(s) in abandoned group ${abandonedGroupId} were never acknowledged by the peer`);
+    }
+    return undelivered;
+  }
+
+  /**
+   * Republish `messages` into the current group, each tagged as a redelivery
+   * of its original event (see `RESENT_OF_TAG`) and carrying its ORIGINAL send
+   * time -- a resend is a delivery-recovery mechanism, not a new message, so
+   * it should neither look newly-sent nor read as a second message.
+   *
+   * Spaced out with a short delay between each publish so a burst of
+   * genuinely-undelivered messages doesn't trigger the same relay
+   * rate-limiting a rapid manual resend would.
+   */
+  private async resendUndelivered(messages: MlsMessage[]): Promise<void> {
+    if (messages.length === 0 || this.closed) {
+      return;
+    }
+    log(`resending ${messages.length} undelivered own message(s) into group`, this.groupId);
+    for (const m of messages) {
+      if (this.closed) {
+        return;
+      }
+      // A message that is itself already a redelivery keeps pointing at the
+      // FIRST event id, so repeated recoveries all collapse onto one message
+      // rather than forming a chain of near-duplicates. The eventual ack for
+      // THIS resend (once the peer actually receives it) will also name
+      // `originalId`, not the resend's own new event id -- toChatMessage
+      // resolves resent-of back to originalId before the recipient's sendAck
+      // ever runs, so this needs no special-casing beyond canonicalId.
+      const originalId = this.canonicalId(m);
+      this.publish(m.content, undefined, m.createdAt, originalId);
+      await delay(RESEND_THROTTLE_MS);
     }
   }
 
@@ -473,27 +901,120 @@ export class MlsChatSocket {
    * rejoin via welcome): an empty history is harmless, and `onHistory`'s
    * handler in useChat.ts does a full-replace, not an append, so repeat
    * calls don't accumulate duplicates.
+   *
+   * `previousGroupId`, when given, is the group we were just switched away
+   * from (see `markReady`'s "peer restarted" path). That switch almost
+   * always means the PEER's local state was lost -- a different browser/
+   * device, or its own snapshot got cleared -- not that this conversation's
+   * actual history is gone; the old group and everything sent into it still
+   * exists right here, in our own engine, it's just no longer the one new
+   * traffic flows through. Folding its messages in here means a reload-mid-
+   * conversation-history bug on the OTHER side doesn't erase what WE can see.
    */
-  private async loadHistory(groupId: string): Promise<void> {
+  private async loadHistory(groupId: string, previousGroupId: string | null = null): Promise<void> {
     if (!this.session || this.closed) {
       return;
     }
     try {
-      const messages = await this.session.getMessages(groupId);
-      log(`loaded ${messages.length} message(s) of history for group`, groupId);
-      this.handlers.onHistory?.(messages.map((m) => this.toChatMessage(m)));
+      // Skip our own messages that are still unconfirmed (never got a relay accept) -- most
+      // importantly for `rawMessages` (this GROUP's own messages, not just the abandoned one
+      // below): a resend commits into this group's local store the instant it calls
+      // createMessage, well before that publish's relay confirmation (if any) resolves. If this
+      // read lands in that window, it would surface the resend as a plain, untracked message
+      // BEFORE its real echo arrives. useChat.ts's onMessage dedup then sees that id already
+      // present and skips reconciling the still-"failed" optimistic bubble away, leaving both
+      // permanently: one stuck "failed", one untracked "successful" copy of the same message.
+      // `replayAndRecover` now runs this before any resend rather than concurrently with them,
+      // which closes that window for the resends it drives itself -- but a plain send racing
+      // this read can hit it just the same, so the filter stays. Leaving such a message out
+      // costs nothing: it shows up once either a later loadHistory call finds it confirmed, or
+      // its own relay echo arrives and reconciles normally.
+      const isUnconfirmedOwnMessage = (m: { sender: string; id: string }) =>
+        m.sender === this.ownPubkeyHex && this.unconfirmedMessageIds.has(m.id);
+      // Ack markers are never real chat entries (see ACK_OF_TAG) -- must be stripped
+      // before toChatMessage sees them, same reasoning as the live listener.
+      const shouldExclude = (m: { sender: string; id: string; tags?: string[][] }) =>
+        this.isAckMessage(m) || isUnconfirmedOwnMessage(m);
+
+      const rawMessages = await this.session.getMessages(groupId);
+      let merged = rawMessages.filter((m) => !shouldExclude(m));
+      let abandonedMessages: MlsMessage[] = [];
+      if (previousGroupId && previousGroupId !== groupId) {
+        try {
+          abandonedMessages = await this.session.getMessages(previousGroupId);
+          // Same filter here: `resendUndelivered` redelivers these into the new group, where
+          // their own echo will show up as a proper, tracked message once confirmed. Carrying
+          // them over here too would duplicate them a second way.
+          const carriedOver = abandonedMessages.filter((m) => !shouldExclude(m));
+          log(`carrying over ${carriedOver.length} message(s) from abandoned group`, previousGroupId);
+          merged = [...carriedOver, ...merged];
+        } catch (e) {
+          log("failed to load abandoned group's history for carryover", previousGroupId, e);
+        }
+      }
+      // Dedup by the id `toChatMessage` resolves, not by raw event id: a
+      // redelivered message (RESENT_OF_TAG) deliberately reports its
+      // original's id, so the carryover and the current group can legitimately
+      // hold the same logical message under one id -- exactly what makes it a
+      // duplicate to render, and what makes it safe to collapse here.
+      const chatMessages = merged.map((m) => this.toChatMessage(m));
+      const deduped = chatMessages.filter((m, i) => chatMessages.findIndex((x) => x.id === m.id) === i);
+
+      // Retroactively reconcile acks in both directions -- this closes the "recipient's
+      // socket wasn't running yet when the message first arrived" gap: MLS state persists
+      // across a reload, loadHistory runs on every markReady, and this scan guarantees
+      // every previously-unacknowledged peer message eventually gets acked without any new
+      // persisted bookkeeping (the ack events are already part of the durable message log).
+      const allSeen = [...rawMessages, ...abandonedMessages];
+      this.extractAckTargets(allSeen, this.peerPubkeyHex as string).forEach((id) =>
+        this.deliveredMessageIds.add(id),
+      );
+      const withDeliveredStatus = deduped.map((m) =>
+        m.sender_user_id === this.ownPubkeyHex && this.deliveredMessageIds.has(String(m.id))
+          ? { ...m, status: "delivered" as const }
+          : m,
+      );
+      log(`loaded ${withDeliveredStatus.length} message(s) of history for group`, groupId);
+      this.handlers.onHistory?.(withDeliveredStatus);
+
+      if (this.resumeExisting) {
+        // Exclude our own not-yet-relay-confirmed ack events here: a rejected ack must not
+        // count as "already acked" or it would never get a chance to retry -- see sendAck's
+        // unconfirmedMessageIds tracking. Doesn't affect deliveredMessageIds above (the
+        // PEER's acks of OUR messages), only this scan of OUR acks of the peer's messages.
+        const alreadyAckedByUs = this.extractAckTargets(
+          allSeen.filter((m) => !isUnconfirmedOwnMessage(m)),
+          this.ownPubkeyHex as string,
+        );
+        withDeliveredStatus
+          .filter((m) => m.sender_user_id === this.peerPubkeyHex && !alreadyAckedByUs.has(String(m.id)))
+          .forEach((m) => this.sendAck(String(m.id)));
+      }
     } catch (e) {
       log("failed to load message history", e);
     }
   }
 
-  private toChatMessage(m: { id: string; sender: string; content: string; tags: string[][]; createdAt: number }): ChatMessage {
-    const attachments = m.tags
+  private toChatMessage(m: { id: string; sender: string; content: string; tags?: string[][]; createdAt: number }): ChatMessage {
+    // `tags` is typed as always present, but a live-arrived message from the
+    // wasm engine can hand back an object with the key omitted entirely (not
+    // even `[]`) when there are no tags -- observed crashing every plain
+    // text-only message received live (no crash from `loadHistory`'s
+    // `getMessages` results, which apparently always include the key).
+    // Default rather than assume, since the wasm JSON shape isn't ours to
+    // guarantee at this boundary.
+    const tags = m.tags ?? [];
+    const attachments = tags
       .filter((t) => t[0] === "imeta")
       .map(parseImetaTag)
       .filter((a): a is ChatAttachment => a !== null);
+    // A redelivery reports the id of the message it redelivers, so every
+    // id-keyed dedup downstream (useChat's mergeMessage/onHistory, chatCache,
+    // loadHistory above) treats it as the same message rather than a second
+    // copy -- see RESENT_OF_TAG.
+    const resentOf = tags.find((t) => t[0] === RESENT_OF_TAG)?.[1];
     return {
-      id: m.id,
+      id: resentOf && resentOf.length > 0 ? resentOf : m.id,
       conversation_id: -1,
       sender_user_id: m.sender,
       body: m.content,
@@ -506,23 +1027,63 @@ export class MlsChatSocket {
    * `tagsJson` wraps each attachment's already-built `imeta` tag (itself a JSON array of
    * strings, `imetaTagJson`) into the outer JSON-array-of-tags `createMessage` expects --
    * `imetaTag()` returns one tag's worth of values, not the outer wrapper.
+   *
+   * `resentOfEventId` marks this publish as a redelivery of an earlier message
+   * rather than a new one -- see `RESENT_OF_TAG` and `resendUndelivered`.
    */
-  private publish(text: string, attachments?: ChatAttachment[]): void {
+  private publish(
+    text: string,
+    attachments?: ChatAttachment[],
+    sentAtSecs?: number,
+    resentOfEventId?: string,
+  ): void {
     if (!this.session || !this.groupId) {
+      log("publish no-op: socket not ready (session:", !!this.session, "groupId:", !!this.groupId, ")");
       return;
     }
-    const tagsJson = attachments?.length
-      ? JSON.stringify(attachments.map((a) => JSON.parse(a.imetaTagJson)))
-      : "[]";
+    const tags: string[][] = attachments?.length
+      ? attachments.map((a) => JSON.parse(a.imetaTagJson) as string[])
+      : [];
+    if (resentOfEventId) {
+      tags.push([RESENT_OF_TAG, resentOfEventId]);
+    }
+    const tagsJson = JSON.stringify(tags);
+    log(
+      sentAtSecs !== undefined
+        ? `creating message, sentAtSecs=${sentAtSecs} (${new Date(sentAtSecs * 1000).toLocaleTimeString()})`
+        : "creating message, no sentAtSecs given (event will use wall-clock now)",
+    );
     this.session
-      .createMessage(this.groupId, text, tagsJson)
-      .then((event) => sendGroupMessage(event, this.relays))
-      .then((ok) => {
+      .createMessage(this.groupId, text, tagsJson, sentAtSecs)
+      .then((eventJson) => {
+        // Best-effort: if this doesn't parse (or has no `id`), we simply can't track this
+        // message's confirmation state -- the recovery pass only loses its confirmed-relay-
+        // accept signal for it, which only matters for a group the peer has already joined
+        // (see `collectUndeliveredOwnMessages`); a group they never joined resends regardless.
+        let eventId: string | null = null;
+        try {
+          eventId = (JSON.parse(eventJson) as { id?: string }).id ?? null;
+        } catch {
+          // Ignored -- see comment above.
+        }
+        if (eventId) this.unconfirmedMessageIds.add(eventId);
+        return sendGroupMessage(eventJson, this.relays).then((ok) => ({ ok, eventId }));
+      })
+      .then(({ ok, eventId }) => {
         if (!ok) {
+          // console.warn so this reaches clientLogBuffer.ts's ring buffer (and
+          // hence a support ticket) -- the console.debug `log` helper never does.
+          console.warn("[mls] message publish rejected by all relays");
           this.handlers.onError?.("PUBLISH_FAILED");
+        } else {
+          log("publish accepted");
+          if (eventId) this.unconfirmedMessageIds.delete(eventId);
         }
       })
-      .catch(() => this.handlers.onError?.("PUBLISH_FAILED"));
+      .catch((e) => {
+        console.warn("[mls] message publish threw:", e);
+        this.handlers.onError?.("PUBLISH_FAILED");
+      });
   }
 
   /**
@@ -536,11 +1097,17 @@ export class MlsChatSocket {
     if ((!text && !attachments?.length) || !this.session) {
       return false;
     }
+    // Captured now, at the moment the user actually hit send -- not when this
+    // eventually gets flushed/published, which can be much later if the group
+    // handshake is still in progress (see the `!this.groupId` branch below).
+    // Threaded through to `createMessage` so the resulting event's own
+    // `created_at` reflects this instant, not whenever publish() finally runs.
+    const sentAtSecs = Math.floor(Date.now() / 1000);
     if (!this.groupId) {
-      this.pending.push({ text, attachments });
+      this.pending.push({ text, attachments, sentAtSecs });
       return true;
     }
-    this.publish(text, attachments);
+    this.publish(text, attachments, sentAtSecs);
     return true;
   }
 
@@ -559,7 +1126,7 @@ export class MlsChatSocket {
     maxSizeBytes: number,
   ): Promise<{ attachment: EncryptedAttachment; buildImetaTag: (url: string) => Promise<string> }> {
     if (!this.session || !this.groupId) {
-      throw new Error("MLS group is not ready yet");
+      throw new Error(MLS_GROUP_NOT_READY_MESSAGE);
     }
     const session = this.session;
     const groupId = this.groupId;
@@ -574,16 +1141,21 @@ export class MlsChatSocket {
    */
   async decryptDownload(imetaTagJson: string, ciphertext: Uint8Array): Promise<Uint8Array> {
     if (!this.session || !this.groupId) {
-      throw new Error("MLS group is not ready yet");
+      throw new Error(MLS_GROUP_NOT_READY_MESSAGE);
     }
     return this.session.decryptAttachment(this.groupId, imetaTagJson, ciphertext);
   }
 
   close(): void {
+    log("closing socket");
     this.closed = true;
     if (this.heartbeatTimer) {
       clearInterval(this.heartbeatTimer);
       this.heartbeatTimer = null;
+    }
+    if (this.visibilityHandler) {
+      document.removeEventListener("visibilitychange", this.visibilityHandler);
+      this.visibilityHandler = null;
     }
     this.unregisterWelcome?.();
     this.unregisterGroup?.();

@@ -1,5 +1,6 @@
 import { RefObject, MutableRefObject } from "react";
 import Peer, { MediaConnection } from "peerjs";
+import { AudioDspStatus } from "../Utils/AudioDspTypes";
 
 /**
  * A peer's open media connections, keyed by remote peer id — the runtime shape of
@@ -30,6 +31,10 @@ export interface CallState {
   /** Stable Nostr identity (npub) per peer, parallel to `participants` — populated
    * from the presence WS join payload, used to key pairwise room-chat MLS lines. */
   participantNpubs: Record<string, string | null>;
+  /** Live state of the outgoing audio DSP chain — what is *actually* running, not
+   * what the user's toggles requested. Written by VideoConference during acquisition
+   * and on every mid-call change; read by the mic-bar indicator and DeviceSettingsDialog. */
+  audioDspStatus: AudioDspStatus;
 
   setPeers: (
     peers: Record<string, MediaConnection> |
@@ -41,5 +46,7 @@ export interface CallState {
   removeParticipant: (peerId: string) => void;
   clearParticipants: () => void;
   upsertParticipantNpub: (peerId: string, npub: string | null) => void;
+  /** Merge a partial DSP status update; stamps `updatedAt`. */
+  setAudioDspStatus: (next: Partial<Omit<AudioDspStatus, "updatedAt">>) => void;
   reset: () => void;
 }

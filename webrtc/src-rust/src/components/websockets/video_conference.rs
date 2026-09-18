@@ -56,8 +56,12 @@ pub struct WebSocketManager {
     pending: Arc<Mutex<HashMap<String, PendingPeer>>>,
     /// Host (admin/lawyer) peer ID per room. Used to detect host absence and authorize end-session.
     host_peers: Arc<Mutex<HashMap<String, String>>>,
-    /// Active screen shares per room: room_id → raw screen-share-start JSON. Cleared on stop.
-    screen_shares: Arc<Mutex<HashMap<String, String>>>,
+    /// Active screen shares per room: room_id → (sharer peer id, raw screen-share-start JSON).
+    /// Keyed by peer for the same reason as `recordings` below: a sharer who drops without
+    /// sending `screen-share-stop` (tab close, crash, or the host ending the session) would
+    /// otherwise leave the share retained here and replayed to every future joiner as a
+    /// spotlight on someone who is no longer in the room.
+    screen_shares: Arc<Mutex<HashMap<String, (String, String)>>>,
     /// Rooms with a recording in progress: room_id → (recorder peer id, raw start JSON).
     /// Retained so a late joiner is told they are being recorded, and keyed by peer so a
     /// recorder who drops without sending `recording-stop` does not leave a phantom
@@ -79,8 +83,31 @@ pub struct WebSocketManager {
     /// Peers with a raised hand, per room. Same reason: without this a joiner
     /// sees every hand as lowered. Entries are dropped when the peer leaves.
     raised_hands: Arc<Mutex<HashMap<String, HashSet<String>>>>,
+    /// Peers whose camera is currently off, per room. Same replay need as
+    /// `raised_hands` — without this, a joiner who arrives after someone has
+    /// already turned their camera off never learns that peer's camera state,
+    /// since "camera-off"/"camera-on" are otherwise one-shot broadcasts to
+    /// whoever happens to already be connected. Entries are dropped when the
+    /// peer leaves.
+    cameras_off: Arc<Mutex<HashMap<String, HashSet<String>>>>,
+    /// When each room's session started, keyed by room id. Set when the host takes the room
+    /// (see RegisterSession), cleared only by `end_session_for_room`.
+    ///
+    /// Deliberately keyed off the *host* arriving rather than the first participant: a client
+    /// sitting in the room before their lawyer shows up has not started anything, and starting
+    /// the clock then would spend their time waiting.
+    session_clocks: Arc<Mutex<HashMap<String, SessionClock>>>,
     /// Shared database pool used to persist denormalized live occupancy.
     db_pool: PgPool,
+}
+
+/// One room's session timer. `Instant` rather than `SystemTime` so a clock step (NTP correction,
+/// a suspended VM resuming) can't shorten or extend a live session.
+struct SessionClock {
+    started: Instant,
+    /// Whether the "5 minutes remaining" warning has already gone out. Without this the sweep
+    /// would re-send it on every tick for the whole final stretch.
+    warned: bool,
 }
 
 impl WebSocketManager {
@@ -97,6 +124,8 @@ impl WebSocketManager {
             presented_docs: Arc::new(Mutex::new(HashMap::new())),
             shared_editor: Arc::new(Mutex::new(HashMap::new())),
             raised_hands: Arc::new(Mutex::new(HashMap::new())),
+            cameras_off: Arc::new(Mutex::new(HashMap::new())),
+            session_clocks: Arc::new(Mutex::new(HashMap::new())),
             db_pool,
         }
     }
@@ -118,6 +147,82 @@ fn host_absence_grace() -> Duration {
             .unwrap_or(3600),
     )
 }
+
+/// Hard ceiling on how long one session may run, measured from the host taking the room.
+///
+/// Unlike `host_absence_grace`, nothing resets or pauses this: a lawyer stepping out burns
+/// session time, because a pausable cap is an extension mechanism by another name. Only an
+/// explicit "End Session" stops it early.
+///
+/// `SESSION_MAX_DURATION_SECS` exists to make the flow testable in a minute rather than half an
+/// hour. Deliberately **not** wired into `docker-compose.deploy.yaml` — the cap is policy, and a
+/// deployed override would be a hole in it.
+fn session_max_duration() -> Duration {
+    Duration::from_secs(
+        std::env::var("SESSION_MAX_DURATION_SECS")
+            .ok()
+            .and_then(|v| v.parse::<u64>().ok())
+            .filter(|v| *v > 0)
+            .unwrap_or(1800),
+    )
+}
+
+/// How long before the cap participants are warned. Clamped below the cap itself: a lead equal to
+/// or longer than the session would make the warning threshold zero or negative, firing it at t=0
+/// for every session.
+fn session_warning_lead() -> Duration {
+    let max = session_max_duration();
+    let lead = Duration::from_secs(
+        std::env::var("SESSION_WARNING_LEAD_SECS")
+            .ok()
+            .and_then(|v| v.parse::<u64>().ok())
+            .filter(|v| *v > 0)
+            .unwrap_or(300),
+    );
+    if lead >= max {
+        // Half the session is a sane fallback: still a real warning, still strictly inside.
+        max / 2
+    } else {
+        lead
+    }
+}
+
+/// What the sweep should do with one room's clock this tick.
+#[derive(Debug, PartialEq, Eq)]
+enum ClockAction {
+    /// Nothing to do — either too early, or the warning has already gone out.
+    Idle,
+    /// Send the "N minutes remaining" warning, once.
+    Warn,
+    /// The cap is reached; end the session.
+    End,
+}
+
+/// Pure decision for one clock, split out from the sweep so it is testable without an actor,
+/// a room, or a running runtime.
+///
+/// `End` is checked before `Warn` so that a tick delayed past the cap (a busy server, a suspended
+/// process) still ends the session rather than emitting a pointless warning and waiting another
+/// interval.
+fn session_clock_action(
+    clock: &SessionClock,
+    now: Instant,
+    max: Duration,
+    lead: Duration,
+) -> ClockAction {
+    let elapsed = now.saturating_duration_since(clock.started);
+    if elapsed >= max {
+        return ClockAction::End;
+    }
+    if !clock.warned && elapsed >= max.saturating_sub(lead) {
+        return ClockAction::Warn;
+    }
+    ClockAction::Idle
+}
+
+/// How often the session-cap sweep runs. Sets the worst-case lateness of both the warning and the
+/// end, so it is deliberately much shorter than either threshold.
+const SESSION_LIMIT_SWEEP_INTERVAL: Duration = Duration::from_secs(15);
 
 /// Server-to-client ping cadence. Browser WebSocket responds to Ping frames automatically.
 const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(20);
@@ -220,6 +325,17 @@ impl WebSocketManager {
         }
 
         {
+            // The only place a session clock is ever cleared. Room ids are the lawyer's own id and
+            // so are reused across back-to-back bookings — without this the next session would
+            // inherit the previous one's elapsed time and be cut short.
+            let mut clocks = self
+                .session_clocks
+                .lock()
+                .unwrap_or_else(|p| p.into_inner());
+            clocks.remove(room_id);
+        }
+
+        {
             let mut presented = self
                 .presented_docs
                 .lock()
@@ -229,8 +345,12 @@ impl WebSocketManager {
             editor.remove(room_id);
             let mut recordings = self.recordings.lock().unwrap_or_else(|p| p.into_inner());
             recordings.remove(room_id);
+            let mut screen_shares = self.screen_shares.lock().unwrap_or_else(|p| p.into_inner());
+            screen_shares.remove(room_id);
             let mut hands = self.raised_hands.lock().unwrap_or_else(|p| p.into_inner());
             hands.remove(room_id);
+            let mut cameras_off = self.cameras_off.lock().unwrap_or_else(|p| p.into_inner());
+            cameras_off.remove(room_id);
         }
 
         let recipients: Vec<(String, _)> = {
@@ -254,6 +374,14 @@ impl WebSocketManager {
         let room_id_i32 = parse_room_id(room_id);
         let pool = self.db_pool.clone();
         let room_id_owned = room_id.to_string();
+        // Built here rather than inside the future: `source` is a borrow that does not outlive
+        // this method, and the future has to be 'static.
+        //
+        // Carrying the reason lets the client explain itself — "the 30 minutes are up" and "your
+        // lawyer ended the session" warrant different copy, and the overlay said the latter for
+        // both until this was added.
+        let session_ended_content =
+            json!({ "type": "session-ended", "reason": source }).to_string();
         actix::spawn(async move {
             if let Some(id) = room_id_i32 {
                 if let Err(e) = sqlx::query!(
@@ -267,7 +395,6 @@ impl WebSocketManager {
                 }
             }
 
-            let session_ended_content = json!({ "type": "session-ended" }).to_string();
             for (peer_id, addr) in recipients {
                 let _ = addr.try_send(WebRTCMessage {
                     from: "server".to_string(),
@@ -325,6 +452,85 @@ impl WebSocketManager {
         }
     }
 
+    /// Warns rooms approaching the session cap, and ends the ones that have reached it.
+    ///
+    /// One pass handles both thresholds on purpose: splitting them would take the same lock twice
+    /// and let the warn and end decisions disagree about a room that crossed both between ticks.
+    /// `warned` is flipped inside the collecting lock, so the warning goes out exactly once even
+    /// if a later tick overlaps.
+    fn enforce_session_time_limit(&self) {
+        let max = session_max_duration();
+        let lead = session_warning_lead();
+        let now = Instant::now();
+
+        let mut to_warn: Vec<(String, u64)> = Vec::new();
+        let mut to_end: Vec<String> = Vec::new();
+
+        {
+            let mut clocks = self
+                .session_clocks
+                .lock()
+                .unwrap_or_else(|p| p.into_inner());
+            for (room_id, clock) in clocks.iter_mut() {
+                match session_clock_action(clock, now, max, lead) {
+                    ClockAction::End => to_end.push(room_id.clone()),
+                    ClockAction::Warn => {
+                        clock.warned = true;
+                        let remaining = max
+                            .saturating_sub(now.saturating_duration_since(clock.started))
+                            .as_secs();
+                        to_warn.push((room_id.clone(), remaining));
+                    }
+                    ClockAction::Idle => {}
+                }
+            }
+        }
+
+        for (room_id, remaining) in to_warn {
+            info!(
+                room_id,
+                remaining_secs = remaining,
+                "[session] approaching time limit — warning participants"
+            );
+            self.broadcast_time_warning(&room_id, remaining, max.as_secs());
+        }
+
+        for room_id in to_end {
+            info!(
+                room_id,
+                max_secs = max.as_secs(),
+                "[session] time limit reached — ending session"
+            );
+            self.end_session_for_room(&room_id, "session-time-limit");
+        }
+    }
+
+    /// Tells everyone in a room how long they have left. Carries the number rather than a rendered
+    /// string so the client can phrase it (or count down) without a wire change.
+    fn broadcast_time_warning(&self, room_id: &str, remaining_secs: u64, total_secs: u64) {
+        let rooms = self.rooms.lock().unwrap_or_else(|p| p.into_inner());
+        let sessions = self.sessions.lock().unwrap_or_else(|p| p.into_inner());
+        let Some(room) = rooms.get(room_id) else {
+            return;
+        };
+        let content = json!({
+            "type": "session-time-warning",
+            "remainingSeconds": remaining_secs,
+            "totalSeconds": total_secs,
+        })
+        .to_string();
+        for peer_id in room.keys() {
+            if let Some(addr) = sessions.get(peer_id) {
+                let _ = addr.try_send(WebRTCMessage {
+                    from: "server".to_string(),
+                    to: Some(peer_id.clone()),
+                    room_id: room_id.to_string(),
+                    content: content.clone(),
+                });
+            }
+        }
+    }
+
     /// Zeroes out DB `user_count` for any room that has no active in-memory sessions.
     ///
     /// Called on startup and every 60 s to heal counts left behind by crashes,
@@ -373,6 +579,13 @@ impl Actor for WebSocketManager {
         ctx.run_interval(Duration::from_secs(60), |act, _| {
             act.reconcile_stale_counts();
             act.expire_absent_host_sessions();
+        });
+
+        // Its own, faster interval rather than riding the 60 s one: a warning promised for the
+        // 25-minute mark shouldn't land up to a minute late, and the DB reconcile above has no
+        // reason to run four times as often.
+        ctx.run_interval(SESSION_LIMIT_SWEEP_INTERVAL, |act, _| {
+            act.enforce_session_time_limit();
         });
     }
 }
@@ -542,6 +755,11 @@ impl Handler<RegisterSession> for WebSocketManager {
             display_name = msg.display_name,
             "[presence] register session request"
         );
+        // NOTE: both guards below are held for the **entire** body of this handler — there is no
+        // early release. So anything called from here must not lock `sessions` or `rooms` again:
+        // std Mutex is not reentrant, and re-locking deadlocks this thread against itself while it
+        // still holds them, freezing all presence traffic for every room. Send inline using these
+        // guards instead of reaching for a broadcast helper.
         let mut sessions = self
             .sessions
             .lock()
@@ -782,6 +1000,58 @@ impl Handler<RegisterSession> for WebSocketManager {
                 .lock()
                 .unwrap_or_else(|p| p.into_inner())
                 .remove(&msg.room_id);
+
+            // The host taking the room IS the session starting, so this is where the cap's clock
+            // begins. `or_insert_with` makes every later arrival a no-op: a reload, a PeerJS
+            // reconnect under a fresh peer id, or the lawyer stepping out and back all re-enter
+            // here, and none of them may hand the session another 30 minutes.
+            let clock_is_new = {
+                let mut clocks = self
+                    .session_clocks
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner());
+                let is_new = !clocks.contains_key(&msg.room_id);
+                clocks
+                    .entry(msg.room_id.clone())
+                    .or_insert_with(|| SessionClock {
+                        started: Instant::now(),
+                        warned: false,
+                    });
+                is_new
+            };
+
+            // Anyone already waiting in the room has been showing a timer counting from their own
+            // arrival, because there was no clock to tell them about until now. Tell them the
+            // session has actually started. Only on creation — every later host rejoin hits
+            // `or_insert_with` as a no-op and must not re-announce.
+            //
+            // Sent inline, using the `rooms`/`sessions` guards this handler already holds, rather
+            // than through a helper. A helper would re-lock both, and std Mutex is not reentrant:
+            // that deadlocks this thread against itself while it still holds them, which stops all
+            // presence traffic dead — no joins, no leaves, no knocks. It was written that way
+            // first and did exactly that.
+            //
+            // `elapsedSeconds` is 0 by construction: the clock was created on the line above.
+            if clock_is_new {
+                if let Some(room) = rooms.get(&msg.room_id) {
+                    let content = json!({
+                        "type": "session-time",
+                        "elapsedSeconds": 0,
+                        "totalSeconds": session_max_duration().as_secs(),
+                    })
+                    .to_string();
+                    for peer_id in room.keys() {
+                        if let Some(addr) = sessions.get(peer_id) {
+                            let _ = addr.try_send(WebRTCMessage {
+                                from: "server".to_string(),
+                                to: Some(peer_id.clone()),
+                                room_id: msg.room_id.clone(),
+                                content: content.clone(),
+                            });
+                        }
+                    }
+                }
+            }
         }
 
         if is_new_peer {
@@ -896,10 +1166,77 @@ impl Handler<RegisterSession> for WebSocketManager {
             }
         }
 
+        // Replay current camera-off state, same reason as raised hands above:
+        // a peer who joins after someone already turned their camera off would
+        // otherwise never learn that peer's camera is off, since camera-off/on
+        // are one-shot broadcasts to whoever is already connected at send time.
+        {
+            let cameras_off = self.cameras_off.lock().unwrap_or_else(|p| p.into_inner());
+            if let Some(set) = cameras_off.get(&msg.room_id) {
+                for peer_id in set.iter() {
+                    let _ = msg.addr.try_send(WebRTCMessage {
+                        from: peer_id.clone(),
+                        to: Some(msg.id.clone()),
+                        room_id: msg.room_id.clone(),
+                        content: json!({ "type": "camera-off", "from": peer_id }).to_string(),
+                    });
+                }
+            }
+        }
+
+        // Tell the joiner how long this session has already been running, and replay the
+        // time-limit warning if it is already inside the final stretch.
+        //
+        // The elapsed figure is what the on-screen timer reads. Without it each client counted
+        // from its own admit time, so the number reset on refresh and disagreed between
+        // participants — while the actual cap, enforced from this clock, did neither. A timer
+        // that contradicts the rule it is displaying is worse than no timer.
+        //
+        // The warning needs replaying for a different reason: it is broadcast once, so someone
+        // joining at minute 26 would otherwise be disconnected four minutes later having never
+        // been told a limit existed.
+        {
+            let clocks = self
+                .session_clocks
+                .lock()
+                .unwrap_or_else(|p| p.into_inner());
+            if let Some(clock) = clocks.get(&msg.room_id) {
+                let max = session_max_duration();
+                let elapsed = clock.started.elapsed();
+                let remaining = max.saturating_sub(elapsed);
+
+                let _ = msg.addr.try_send(WebRTCMessage {
+                    from: "server".to_string(),
+                    to: Some(msg.id.clone()),
+                    room_id: msg.room_id.clone(),
+                    content: json!({
+                        "type": "session-time",
+                        "elapsedSeconds": elapsed.as_secs(),
+                        "totalSeconds": max.as_secs(),
+                    })
+                    .to_string(),
+                });
+
+                if !remaining.is_zero() && remaining <= session_warning_lead() {
+                    let _ = msg.addr.try_send(WebRTCMessage {
+                        from: "server".to_string(),
+                        to: Some(msg.id.clone()),
+                        room_id: msg.room_id.clone(),
+                        content: json!({
+                            "type": "session-time-warning",
+                            "remainingSeconds": remaining.as_secs(),
+                            "totalSeconds": max.as_secs(),
+                        })
+                        .to_string(),
+                    });
+                }
+            }
+        }
+
         // 2b. Replay active screen share to the new joiner if one is in progress.
         {
             let screen_shares = self.screen_shares.lock().unwrap_or_else(|p| p.into_inner());
-            if let Some(content) = screen_shares.get(&msg.room_id) {
+            if let Some((_, content)) = screen_shares.get(&msg.room_id) {
                 let _ = msg.addr.try_send(WebRTCMessage {
                     from: "server".to_string(),
                     to: Some(msg.id.clone()),
@@ -995,6 +1332,28 @@ impl Handler<UnregisterSession> for WebSocketManager {
             let mut hands = self.raised_hands.lock().unwrap_or_else(|p| p.into_inner());
             if let Some(set) = hands.get_mut(&msg.room_id) {
                 set.remove(&msg.id);
+            }
+        }
+        // Same idea for camera-off: a peer that leaves with their camera off would
+        // otherwise be replayed to every future joiner as still off.
+        {
+            let mut cameras_off = self.cameras_off.lock().unwrap_or_else(|p| p.into_inner());
+            if let Some(set) = cameras_off.get_mut(&msg.room_id) {
+                set.remove(&msg.id);
+            }
+        }
+
+        // Same for a sharer that drops without sending `screen-share-stop`: the share would
+        // stay retained and be replayed to every future joiner as a spotlight on a peer who
+        // is no longer here. Unlike the recording below, no extra signal is needed for peers
+        // still in the room -- they clear their own spotlight when they see `user-left`.
+        {
+            let mut screen_shares = self.screen_shares.lock().unwrap_or_else(|p| p.into_inner());
+            if screen_shares
+                .get(&msg.room_id)
+                .is_some_and(|(peer, _)| peer == &msg.id)
+            {
+                screen_shares.remove(&msg.room_id);
             }
         }
 
@@ -1462,7 +1821,10 @@ impl Handler<ScreenShareBroadcast> for WebSocketManager {
         {
             let mut screen_shares = self.screen_shares.lock().unwrap_or_else(|p| p.into_inner());
             if msg.content.contains("\"screen-share-start\"") {
-                screen_shares.insert(msg.room_id.clone(), msg.content.clone());
+                screen_shares.insert(
+                    msg.room_id.clone(),
+                    (msg.from_peer_id.clone(), msg.content.clone()),
+                );
             } else {
                 screen_shares.remove(&msg.room_id);
             }
@@ -1526,6 +1888,17 @@ impl Handler<RoomBroadcast> for WebSocketManager {
         } else if msg.content.contains("\"lower-hand\"") {
             let mut hands = self.raised_hands.lock().unwrap_or_else(|p| p.into_inner());
             if let Some(set) = hands.get_mut(&msg.room_id) {
+                set.remove(&msg.from_peer_id);
+            }
+        } else if msg.content.contains("\"camera-off\"") {
+            let mut cameras_off = self.cameras_off.lock().unwrap_or_else(|p| p.into_inner());
+            cameras_off
+                .entry(msg.room_id.clone())
+                .or_default()
+                .insert(msg.from_peer_id.clone());
+        } else if msg.content.contains("\"camera-on\"") {
+            let mut cameras_off = self.cameras_off.lock().unwrap_or_else(|p| p.into_inner());
+            if let Some(set) = cameras_off.get_mut(&msg.room_id) {
                 set.remove(&msg.from_peer_id);
             }
         }
@@ -1733,7 +2106,7 @@ impl StreamHandler<Result<ws::Message, ws::ProtocolError>> for WebSocketSession 
                         });
                     }
                     "raise-hand" | "lower-hand" | "present-doc" | "stop-present-doc"
-                    | "editor-open" | "editor-close" => {
+                    | "camera-off" | "camera-on" | "editor-open" | "editor-close" => {
                         let from_peer_id = self.id.clone().unwrap_or_default();
                         info!(
                             peer_id = from_peer_id,
@@ -1933,6 +2306,89 @@ pub async fn ws_index(
             Err(ApiError::Internal(
                 "Could not establish WebSocket connection".into(),
             ))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn clock(age: Duration, warned: bool) -> (SessionClock, Instant) {
+        let now = Instant::now();
+        // Subtracting from `now` rather than sleeping keeps these tests instant and
+        // deterministic; `started` is only ever read through `duration_since`.
+        let started = now.checked_sub(age).expect("test age fits before now");
+        (SessionClock { started, warned }, now)
+    }
+
+    const MAX: Duration = Duration::from_secs(1800);
+    const LEAD: Duration = Duration::from_secs(300);
+
+    #[test]
+    fn stays_idle_well_before_either_threshold() {
+        let (c, now) = clock(Duration::from_secs(60), false);
+        assert_eq!(session_clock_action(&c, now, MAX, LEAD), ClockAction::Idle);
+    }
+
+    #[test]
+    fn warns_once_the_lead_window_opens() {
+        let (c, now) = clock(Duration::from_secs(1500), false);
+        assert_eq!(session_clock_action(&c, now, MAX, LEAD), ClockAction::Warn);
+    }
+
+    #[test]
+    fn does_not_warn_twice() {
+        // The no-repeat guard: without it every sweep tick for the last five minutes
+        // would re-send the warning.
+        let (c, now) = clock(Duration::from_secs(1500), true);
+        assert_eq!(session_clock_action(&c, now, MAX, LEAD), ClockAction::Idle);
+    }
+
+    #[test]
+    fn ends_at_the_cap_even_if_the_warning_never_went_out() {
+        // A tick delayed past the cap (busy server, suspended process) must end the
+        // session rather than emit a late warning and wait another interval.
+        let (c, now) = clock(Duration::from_secs(1800), false);
+        assert_eq!(session_clock_action(&c, now, MAX, LEAD), ClockAction::End);
+    }
+
+    #[test]
+    fn ends_after_the_cap_when_already_warned() {
+        let (c, now) = clock(Duration::from_secs(2400), true);
+        assert_eq!(session_clock_action(&c, now, MAX, LEAD), ClockAction::End);
+    }
+
+    #[test]
+    fn warning_lead_is_clamped_below_the_cap() {
+        // A lead >= the cap would put the warning threshold at or before zero, firing it
+        // for every session at t=0. Guard against a misconfigured env var.
+        temp_env_var("SESSION_MAX_DURATION_SECS", "100", || {
+            temp_env_var("SESSION_WARNING_LEAD_SECS", "500", || {
+                assert!(session_warning_lead() < session_max_duration());
+            });
+        });
+    }
+
+    #[test]
+    fn config_falls_back_on_absent_or_nonsense_values() {
+        temp_env_var("SESSION_MAX_DURATION_SECS", "not-a-number", || {
+            assert_eq!(session_max_duration(), Duration::from_secs(1800));
+        });
+        temp_env_var("SESSION_MAX_DURATION_SECS", "0", || {
+            assert_eq!(session_max_duration(), Duration::from_secs(1800));
+        });
+    }
+
+    /// Sets an env var for the duration of `body`, restoring whatever was there before.
+    /// Rust's test harness is threaded, so these must not leak into sibling tests.
+    fn temp_env_var(key: &str, value: &str, body: impl FnOnce()) {
+        let previous = std::env::var(key).ok();
+        std::env::set_var(key, value);
+        body();
+        match previous {
+            Some(v) => std::env::set_var(key, v),
+            None => std::env::remove_var(key),
         }
     }
 }

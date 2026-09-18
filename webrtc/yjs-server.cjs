@@ -13,6 +13,7 @@
 // exactly one implementation shared with the presence socket. This process only verifies
 // the token signature locally and asks.
 const https = require('https');
+const http = require('http');
 const fs = require('fs');
 const crypto = require('crypto');
 const WebSocket = require('ws');
@@ -22,9 +23,16 @@ const { setupWSConnection, docs } = require('y-websocket/bin/utils');
 
 const host = process.env.HOST || '0.0.0.0';
 const port = parseInt(process.env.PORT || '1234', 10);
+const apiUrl = (process.env.API_URL || 'https://localhost:6969').replace(/\/+$/, '');
+
+// Mirrors the Rust backend's USE_HTTPS toggle: local dev terminates TLS itself (default,
+// unchanged behavior), but behind a reverse proxy that already terminates TLS (e.g. Caddy),
+// this process should speak plain HTTP/WS on its internal port instead. Only read the cert
+// files when they're actually needed, same fix as vite.config.ts -- a deploy that sets
+// USE_HTTPS=false must never depend on local mkcert files being present.
+const useHttps = (process.env.USE_HTTPS ?? 'true') !== 'false';
 const certFile = process.env.SSL_CERT || './localhost+2.pem';
 const keyFile = process.env.SSL_KEY || './localhost+2-key.pem';
-const apiUrl = (process.env.API_URL || 'https://localhost:6969').replace(/\/+$/, '');
 
 const jwtSecret = process.env.JWT_SECRET;
 if (!jwtSecret) {
@@ -224,10 +232,12 @@ const EVICT_GRACE_MS = Number(process.env.YJS_EVICT_GRACE_MS ?? 8 * 60 * 60_000)
 const evictionTimers = new Map();
 
 // ── Server ───────────────────────────────────────────────────────────────────
-const server = https.createServer({
-  cert: fs.readFileSync(certFile),
-  key: fs.readFileSync(keyFile),
-});
+const server = useHttps
+  ? https.createServer({
+      cert: fs.readFileSync(certFile),
+      key: fs.readFileSync(keyFile),
+    })
+  : http.createServer();
 
 const wss = new WebSocket.Server({ noServer: true });
 
@@ -303,6 +313,7 @@ server.on('upgrade', async (req, socket, head) => {
 });
 
 server.listen(port, host, () => {
-  console.log(`Yjs WSS server running at wss://${host}:${port}`);
+  const scheme = useHttps ? 'wss' : 'ws';
+  console.log(`Yjs ${scheme.toUpperCase()} server running at ${scheme}://${host}:${port}`);
   console.log(`[yjs] auth enabled; policy backend: ${apiUrl} (must be running)`);
 });

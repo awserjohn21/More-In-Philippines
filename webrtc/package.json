@@ -64,7 +64,6 @@
     "react-dom": "18.3.1",
     "react-icons": "^5.5.0",
     "react-router-dom": "^7.2.0",
-    "simple-peer": "^9.11.1",
     "uuid": "^11.1.0",
     "ws": "^8.18.3",
     "y-quill": "^1.0.0",

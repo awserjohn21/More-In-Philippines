@@ -1,4 +1,4 @@
-import { measureRelayLatency, rankRelays } from "../../components/Utils/relayScoring";
+import { measureRelayLatency, rankRelays, checkRelayHealth } from "../../components/Utils/relayScoring";
 
 describe("relayScoring", () => {
 	// Fake timers make the relative ordering of simulated latencies deterministic —
@@ -46,6 +46,40 @@ describe("relayScoring", () => {
 			const pool = mockPool({ "wss://broken.relay": "error" });
 			const latency = await measureRelayLatency(pool, "wss://broken.relay");
 			expect(latency).toBe(Infinity);
+		});
+	});
+
+	describe("checkRelayHealth", () => {
+		it("reports all relays as reachable when every probe succeeds", async () => {
+			const pool = mockPool({ "wss://health-good1.relay": 5, "wss://health-good2.relay": 10 });
+			const resultPromise = checkRelayHealth(pool, ["wss://health-good1.relay", "wss://health-good2.relay"]);
+			await jest.advanceTimersByTimeAsync(10);
+			expect(await resultPromise).toEqual({
+				reachable: ["wss://health-good1.relay", "wss://health-good2.relay"],
+				unreachable: [],
+			});
+		});
+
+		it("reports all relays as unreachable when every probe fails", async () => {
+			const pool = mockPool({ "wss://health-bad1.relay": "error", "wss://health-bad2.relay": "error" });
+			const result = await checkRelayHealth(pool, ["wss://health-bad1.relay", "wss://health-bad2.relay"]);
+			expect(result).toEqual({
+				reachable: [],
+				unreachable: ["wss://health-bad1.relay", "wss://health-bad2.relay"],
+			});
+		});
+
+		it("splits a mixed list into reachable and unreachable buckets", async () => {
+			const pool = mockPool({
+				"wss://health-mixed-good.relay": 5,
+				"wss://health-mixed-bad.relay": "error",
+			});
+			const resultPromise = checkRelayHealth(pool, ["wss://health-mixed-good.relay", "wss://health-mixed-bad.relay"]);
+			await jest.advanceTimersByTimeAsync(5);
+			expect(await resultPromise).toEqual({
+				reachable: ["wss://health-mixed-good.relay"],
+				unreachable: ["wss://health-mixed-bad.relay"],
+			});
 		});
 	});
 

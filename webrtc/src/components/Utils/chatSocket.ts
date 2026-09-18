@@ -51,8 +51,11 @@ export interface ChatMessage {
 	created_at: string;
 	delivered_at?: string | null;
 	read_at?: string | null;
-	/** Optimistic-UI only. Absent for real, server-confirmed messages. */
-	status?: "sending" | "sent" | "failed";
+	/** Optimistic-UI only for "sending"/"failed" -- absent for a real, confirmed message.
+	 * "delivered" is different: it's set directly on an already-real, already-confirmed
+	 * message (MLS transport only, once the peer acks it -- see MlsChatSocket's ACK_OF_TAG),
+	 * so it has no `clientId` and isn't part of the optimistic-send bookkeeping at all. */
+	status?: "sending" | "sent" | "failed" | "delivered";
 	/** Optimistic-UI only. Stable id for React keys + retry correlation while status is set. */
 	clientId?: string;
 	/** Present only on the MLS transport when the message carries file attachments (AD-101). */
@@ -128,6 +131,12 @@ export interface ChatSocketHandlers {
 	onError?: (code: string) => void;
 	/** Fired on a disconnect->reconnect transition (T3). ChatSocket never calls this — the WS transport has its own pre-existing reconnect path. */
 	onReconnected?: () => void;
+	/** Fires when one of our OWN sent messages is acknowledged as received/decrypted by the
+	 * peer. MLS transport only, and only for resumeExisting (1:1 DM) conversations — ChatSocket
+	 * and NostrDmSocket never call this. Typed as `ChatMessage["id"]` (string | number) even
+	 * though the MLS transport only ever passes a string, so callers can match it against any
+	 * transport's message ids without a cast. */
+	onAck?: (originalMessageId: ChatMessage["id"]) => void;
 }
 
 /**

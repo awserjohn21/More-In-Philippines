@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within, act } from '@testing-library/react';
+import { render, screen, waitFor, within, act, fireEvent } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { ThemeProvider } from '@mui/material';
 
@@ -84,6 +84,16 @@ jest.mock('../../components/Utils/apiClient', () => ({
   __esModule: true,
   default: { get: jest.fn(), post: jest.fn() },
   extractApiErrorCode: jest.fn(() => undefined),
+}));
+
+// AppTopBar's display-name effect calls fetchMetadata/convertToHex; stub just those
+// (keeping every other real export, e.g. DEFAULT_RELAYS used by the lawyer-roster
+// fetch below) so the DB-display_name / truncated-npub / 'User' fallback assertions
+// stay deliberate rather than relying on the real module's relay-call failure mode.
+jest.mock('../../components/Utils/NostrUtilsGlobal', () => ({
+  ...jest.requireActual('../../components/Utils/NostrUtilsGlobal'),
+  fetchMetadata: jest.fn().mockResolvedValue(null),
+  convertToHex: jest.fn().mockReturnValue('pubkey-hex'),
 }));
 
 const FIXTURE_LAWYERS = [
@@ -192,12 +202,33 @@ describe('Client home dashboard', () => {
     expect(await screen.findByText('No lawyers available right now.')).toBeInTheDocument();
   });
 
-  it('disables practice-area filter chips other than "All" (no backend data to filter by)', async () => {
+  it('enables every practice-area filter chip, since the backend can filter by specialization', async () => {
+    // This used to assert the opposite. The chips were disabled while there was nothing to
+    // filter on, and the assertion outlived that: practice-area filtering is now backed by
+    // GET /db_api/lawyers?specialization= against the lawyer_practice_areas table, and
+    // FilterBar deliberately renders every chip without a `disabled` prop.
     renderHome();
 
     expect(await screen.findByRole('button', { name: 'All Attorneys' })).toBeEnabled();
-    expect(screen.getByRole('button', { name: 'Litigation' })).toBeDisabled();
-    expect(screen.getByRole('button', { name: 'Corporate & M&A' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Litigation' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Corporate & M&A' })).toBeEnabled();
+  });
+
+  it('re-queries the roster by specialization when a practice area is picked', async () => {
+    // The behaviour the enabled chips are *for* — without this, re-enabling them would pass
+    // the test above while doing nothing.
+    renderHome();
+
+    await screen.findByRole('button', { name: 'All Attorneys' });
+    fireEvent.click(screen.getByRole('button', { name: 'Litigation' }));
+
+    // The slug is mapped through PRACTICE_AREA_LABELS to the label Postgres actually
+    // stores, so the request carries 'Litigation', not 'litigation'.
+    await waitFor(() => {
+      expect(mockedApi.get).toHaveBeenCalledWith('/db_api/lawyers', {
+        params: { specialization: 'Litigation' },
+      });
+    });
   });
 
   it('shows the upcoming consultation ribbon when a ready consultation exists', async () => {

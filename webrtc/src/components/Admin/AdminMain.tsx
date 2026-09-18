@@ -109,10 +109,9 @@ const AdminMain = () => {
     // replaced the inline error banner main used to show. Kept so the handler's
     // non-auth error path still has somewhere to go; surfacing it again is a follow-up.
     const [, setFetchError] = useState<string | null>(null)
-    // Ported from main: null while /db_api/user loads; an explicit false blocks the
-    // dashboard below, covering an unverified lawyer (is_lawyer=false) who reaches this
-    // route directly — ProtectedRoute's approval check alone can't tell them apart from
-    // an approved one.
+    // null while /db_api/user is loading; false blocks dashboard content below with a notice
+    // instead — covers an unverified lawyer (is_lawyer=false) who reaches this route directly,
+    // since ProtectedRoute's approval check alone can't tell them apart from an approved one.
     const [isLawyer, setIsLawyer] = useState<boolean | null>(null)
     const redirectedRef = useRef(false)
     const [previewOpen, setPreviewOpen] = useState(false)

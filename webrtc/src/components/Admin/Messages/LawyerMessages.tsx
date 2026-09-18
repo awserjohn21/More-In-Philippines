@@ -3,7 +3,7 @@ import { useSearchParams } from "react-router-dom";
 import { format, isToday, isYesterday } from "date-fns";
 import {
   Box, Typography, Stack, Avatar, Chip, Button, IconButton,
-  TextField, CircularProgress, Alert, Skeleton,
+  TextField, Alert, Skeleton,
   useTheme, useMediaQuery, Tooltip, Badge,
 } from "@mui/material";
 import ArrowBackIcon from "@mui/icons-material/ArrowBack";
@@ -20,7 +20,8 @@ import { convertToHex, fetchMetadata } from "../../Utils/NostrUtilsGlobal";
 import { showAlert } from "../../Utils/AlertContext";
 import { useChat } from "../../../hooks/useChat";
 import type { ChatAttachment } from "../../Utils/chatSocket";
-import { getLatestCachedMessageAtByPeer } from "../../Utils/chatCache";
+import { getCachedPeerActivity } from "../../Utils/chatCache";
+import { getLastReadByPeer, markPeerReadAt, unreadCountsFromActivity } from "../../Utils/chatLastRead";
 import { ciphertextHashFromUrl } from "../../Utils/blossomBlob";
 import { AttachmentPicker, type AttachmentPickerHandle } from "../../Chat/AttachmentPicker";
 import { AttachmentBubble } from "../../Chat/AttachmentBubble";
@@ -50,7 +51,7 @@ interface Conversation {
   displayName: string;
   lastMessageAt: string | null;
   lastBody: string | null;
-  lastSenderUserId: number | null;
+  lastMessageIsMine: boolean;
   unread: number;
 }
 
@@ -108,7 +109,7 @@ function mapConversation(row: ConversationApiRow): Conversation {
     displayName: shortNpub(row.peer_npub),
     lastMessageAt: row.last_message_at,
     lastBody: row.last_message_body,
-    lastSenderUserId: row.last_message_sender_user_id,
+    lastMessageIsMine: row.last_message_sender_user_id !== null && row.last_message_sender_user_id !== row.peer_user_id,
     unread: row.unread_count,
   };
 }
@@ -167,22 +168,42 @@ export default function LawyerMessages() {
       const resp = await api.get<{ conversations: ConversationApiRow[] }>("/api/chat/conversations");
       let convs = resp.data.conversations.map(mapConversation);
 
-      // Merge in the locally-cached last-MLS-message time per peer (see chatCache.ts's doc
-      // comment): under the MLS transport, no message ever reaches the backend, so the server's
-      // last_message_at can be months stale for an actively-chatting conversation. Take the
-      // later of the two, then re-sort -- the server's own ORDER BY is now unreliable for the
-      // same reason. Per-device only: a second device sees only what it received there.
+      // Merge in the locally-cached activity per peer (see chatCache.ts's doc comment): under
+      // the MLS transport, no message ever reaches the backend, so the server's
+      // last_message_at/last_message_body/unread_count can be months stale (or always empty)
+      // for an actively-chatting conversation. Take the later of the two for the
+      // timestamp/body/sender together (never mix a cache timestamp with a stale server body),
+      // then re-sort -- the server's own ORDER BY is now unreliable for the same reason. Unread
+      // is the max of the two sources, defensively correct for the WebSocket transport too
+      // (should be a no-op there, since both sources track the same live messages). Per-device
+      // only: a second device sees only what it received there.
       const ownNpub = useTokenState.getState().npub;
       if (ownNpub) {
-        const cached = await getLatestCachedMessageAtByPeer(ownNpub);
+        const activity = await getCachedPeerActivity(ownNpub);
+        const lastReadByPeer = getLastReadByPeer(ownNpub);
+        const unreadCounts = unreadCountsFromActivity(
+          activity,
+          lastReadByPeer,
+          convs.map((c) => ({ peerNpub: c.peerNpub, peerUserId: c.peerUserId })),
+        );
+
         convs = convs.map((c) => {
-          const cachedAt = cached.get(c.peerNpub);
-          if (!cachedAt) return c;
-          if (!c.lastMessageAt || new Date(cachedAt) > new Date(c.lastMessageAt)) {
-            return { ...c, lastMessageAt: cachedAt };
+          const peerActivity = activity.get(c.peerNpub);
+          let next = c;
+          if (peerActivity && (!c.lastMessageAt || new Date(peerActivity.latest.createdAt) > new Date(c.lastMessageAt))) {
+            const peerIdentifiers = [c.peerUserId, convertToHex(c.peerNpub)].filter(
+              (v): v is string | number => v !== null,
+            );
+            next = {
+              ...next,
+              lastMessageAt: peerActivity.latest.createdAt,
+              lastBody: peerActivity.latest.body,
+              lastMessageIsMine: !peerIdentifiers.includes(peerActivity.latest.senderUserId),
+            };
           }
-          return c;
+          return { ...next, unread: Math.max(next.unread, unreadCounts.get(c.peerNpub) ?? 0) };
         });
+
         convs = [...convs].sort((a, b) => {
           if (!a.lastMessageAt) return 1;
           if (!b.lastMessageAt) return -1;
@@ -200,6 +221,9 @@ export default function LawyerMessages() {
         });
       });
       setLoadPhase(convs.length === 0 ? "empty" : "loaded");
+
+      const totalUnread = convs.reduce((sum, c) => sum + c.unread, 0);
+      localStorage.setItem("lawyer_unread_messages", totalUnread.toString());
     } catch (err) {
       // Background polls should not blow away a working view.
       if (showSpinner) {
@@ -248,14 +272,25 @@ export default function LawyerMessages() {
 
   // Bump the active conversation's sidebar row from the live thread the instant a message
   // arrives, rather than waiting up to CONVERSATIONS_POLL_MS for the next background poll to
-  // re-read the IndexedDB cache. Only ever moves the timestamp forward.
+  // re-read the IndexedDB cache. Carries the preview text and its "You: " attribution across
+  // too, not just the timestamp -- otherwise the open conversation's own row sat there showing
+  // stale text (or "No messages") next to a freshly-bumped time for up to a full poll cycle.
+  // Only ever moves the timestamp forward.
   useEffect(() => {
     if (!selectedNpub || messages.length === 0) return;
-    const latest = messages.reduce((max, m) => (new Date(m.created_at) > new Date(max) ? m.created_at : max), messages[0].created_at);
+    const latest = messages.reduce((newest, m) => (new Date(m.created_at) > new Date(newest.created_at) ? m : newest), messages[0]);
+    // An attachment-only message has an empty body; without a stand-in the row would fall back
+    // to its "No messages" placeholder, which reads as though nothing was ever sent.
+    const preview = latest.body || (latest.attachments?.length ? "Attachment" : "");
     setConversations((prev) => {
       const updated = prev.map((c) =>
-        c.peerNpub === selectedNpub && (!c.lastMessageAt || new Date(latest) > new Date(c.lastMessageAt))
-          ? { ...c, lastMessageAt: latest }
+        c.peerNpub === selectedNpub && (!c.lastMessageAt || new Date(latest.created_at) > new Date(c.lastMessageAt))
+          ? {
+              ...c,
+              lastMessageAt: latest.created_at,
+              lastBody: preview,
+              lastMessageIsMine: resolvedPeerId !== null ? latest.sender_user_id !== resolvedPeerId : true,
+            }
           : c,
       );
       return [...updated].sort((a, b) => {
@@ -264,7 +299,20 @@ export default function LawyerMessages() {
         return new Date(b.lastMessageAt).getTime() - new Date(a.lastMessageAt).getTime();
       });
     });
-  }, [selectedNpub, messages]);
+  }, [selectedNpub, messages, resolvedPeerId]);
+
+  // Advances this device's local last-read marker as new messages arrive while the thread stays
+  // open -- not just once on select -- otherwise a message that arrives while open would show as
+  // unread again the moment the user leaves. Guarded to the thread actually being visible (not
+  // just selected) on mobile, mirroring ClientMessages.tsx (a no-op safety net here, since this
+  // component's back button already clears `selectedNpub` on the way out).
+  useEffect(() => {
+    if (!selectedNpub || messages.length === 0) return;
+    if (isMobile && mobileView !== "thread") return;
+    const latest = messages.reduce((max, m) => (new Date(m.created_at) > new Date(max) ? m.created_at : max), messages[0].created_at);
+    const ownNpub = useTokenState.getState().npub;
+    if (ownNpub) markPeerReadAt(ownNpub, selectedNpub, latest);
+  }, [selectedNpub, messages, isMobile, mobileView]);
 
   // Switching conversations must not carry attachments encrypted against the previous peer's
   // MLS group over to this one.
@@ -279,10 +327,20 @@ export default function LawyerMessages() {
     setSelectedNpub(conv.peerNpub);
     setMobileView("thread");
 
+    const ownNpub = useTokenState.getState().npub;
+    if (ownNpub) markPeerReadAt(ownNpub, conv.peerNpub, new Date().toISOString());
+
     // Clear unread locally and persist on the server.
-    setConversations((prev) =>
-      prev.map((c) => (c.conversationId === conv.conversationId ? { ...c, unread: 0 } : c))
-    );
+    setConversations((prev) => {
+      const updated = prev.map((c) =>
+        c.conversationId === conv.conversationId ? { ...c, unread: 0 } : c
+      );
+      localStorage.setItem(
+        "lawyer_unread_messages",
+        updated.reduce((s, c) => s + c.unread, 0).toString()
+      );
+      return updated;
+    });
 
     try {
       await api.post(`/api/chat/conversations/${conv.conversationId}/read`, {});
@@ -318,7 +376,12 @@ export default function LawyerMessages() {
 
   const handleSend = () => {
     const text = replyText.trim();
-    if ((!text && pendingAttachments.length === 0) || status !== "open") return;
+    // Not "!== open": the MLS transport queues a send while the handshake is
+    // still in flight (MlsChatSocket.send()) and flushes it once the peer's
+    // key package is fresh, so blocking on "open" here would contradict the
+    // "still trying to reach the other party" banner shown below, which
+    // promises exactly that queue-and-deliver-later behavior.
+    if ((!text && pendingAttachments.length === 0) || status === "unavailable") return;
     if (attachmentPickerRef.current?.hasPending()) return;
     if (sendMessage(text, pendingAttachments.length > 0 ? pendingAttachments : undefined)) {
       setReplyText("");
@@ -390,7 +453,7 @@ export default function LawyerMessages() {
           conversations.map((conv) => {
             const isActive = selectedNpub === conv.peerNpub;
             const preview = conv.lastBody
-              ? `${conv.lastSenderUserId !== null && conv.lastSenderUserId !== conv.peerUserId ? "You: " : ""}${conv.lastBody}`
+              ? `${conv.lastMessageIsMine ? "You: " : ""}${conv.lastBody}`
               : "No messages";
 
             return (
@@ -698,6 +761,34 @@ export default function LawyerMessages() {
                         Failed — tap to retry
                       </Typography>
                     )}
+                    {msg.status === "sent" && (
+                      <Typography
+                        variant="caption"
+                        sx={{
+                          display: "block",
+                          mt: 0.25,
+                          textAlign: "right",
+                          color: "text.disabled",
+                          fontSize: "0.68rem",
+                        }}
+                      >
+                        Sent
+                      </Typography>
+                    )}
+                    {msg.status === "delivered" && (
+                      <Typography
+                        variant="caption"
+                        sx={{
+                          display: "block",
+                          mt: 0.25,
+                          textAlign: "right",
+                          color: "text.disabled",
+                          fontSize: "0.68rem",
+                        }}
+                      >
+                        Delivered
+                      </Typography>
+                    )}
                   </Box>
                 </Box>
               </Box>
@@ -790,12 +881,12 @@ export default function LawyerMessages() {
               onClick={handleSend}
               disabled={
                 (!replyText.trim() && pendingAttachments.length === 0) ||
-                status !== "open" ||
+                status === "unavailable" ||
                 (attachmentPickerRef.current?.hasPending() ?? false)
               }
               sx={{ mb: 0.25 }}
             >
-              {status === "connecting" ? <CircularProgress size={20} /> : <SendIcon />}
+              <SendIcon />
             </IconButton>
           </Stack>
         </Box>

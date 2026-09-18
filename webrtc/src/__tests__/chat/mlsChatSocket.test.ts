@@ -49,6 +49,18 @@ jest.mock("../../components/Utils/mlsInboxShared", () => ({
 jest.mock("../../components/Utils/AuthContext", () => ({
 	getNamespacedAccountInfo: jest.fn(),
 }));
+// Mocked whole rather than left to jsdom's missing `indexedDB` (which the real
+// module degrades to "no cache" for): the active-group pointer is a real
+// behavior under test here, not just incidental caching. The snapshot
+// functions are part of the same module and are used by the (real)
+// mlsEngineShared this file exercises, so they have to be stubbed too.
+jest.mock("../../components/Utils/mlsStateCache", () => ({
+	getCachedMlsSnapshot: jest.fn(async () => null),
+	putCachedMlsSnapshot: jest.fn(async () => {}),
+	getCachedActiveGroupId: jest.fn(async () => null),
+	putCachedActiveGroupId: jest.fn(async () => {}),
+	clearMlsStateCache: jest.fn(async () => {}),
+}));
 jest.mock("../../components/Utils/NostrUtilsGlobal", () => ({
 	convertToHex: jest.fn((npub: string) => npub.replace("npub", "hex")),
 	fetchDmRelays: jest.fn(async () => ["wss://relay.one"]),
@@ -72,6 +84,7 @@ import {
 	sendGroupMessage,
 } from "../../components/Utils/mlsTransport";
 import { getSharedInbox } from "../../components/Utils/mlsInboxShared";
+import { getCachedActiveGroupId, putCachedActiveGroupId } from "../../components/Utils/mlsStateCache";
 import { getNamespacedAccountInfo } from "../../components/Utils/AuthContext";
 import { fetchDmRelays } from "../../components/Utils/NostrUtilsGlobal";
 import type { GroupListenerHandlers, WelcomeListenerHandlers } from "../../components/Utils/mlsInboxShared";
@@ -96,14 +109,21 @@ const makeSession = (ownHex: string) => ({
 	createKeyPackage: jest.fn(async () => "{}"),
 	createGroup: jest.fn(async () => ({ mlsGroupId: "group-1", welcomeRumors: ["welcome-json"] })),
 	joinGroup: jest.fn(async () => ({ mlsGroupId: "group-1" })),
-	createMessage: jest.fn(async () => "message-event-json"),
+	// Typed with the real MlsSession param lists (not just `()`), even though the
+	// bodies ignore their arguments -- otherwise TS infers each mock's call
+	// signature as zero-arity from the initial implementation, and a later
+	// `mockImplementation((mlsGroupId: string) => ...)` or a `.mock.calls`
+	// destructure that expects real arguments fails to typecheck against that
+	// narrower inferred signature.
+	createMessage: jest.fn<Promise<string>, [string, string, string?, number?]>(async () => "message-event-json"),
 	processMessage: jest.fn(),
 	getGroups: jest.fn(
 		async (): Promise<{ mlsGroupId: string; nostrGroupId: string; name: string; memberPubkeys: string[] }[]> => [],
 	),
-	getMessages: jest.fn(
-		async (): Promise<{ id: string; sender: string; content: string; tags: string[][]; createdAt: number }[]> => [],
-	),
+	getMessages: jest.fn<
+		Promise<{ id: string; sender: string; content: string; tags: string[][]; createdAt: number }[]>,
+		[string]
+	>(async () => []),
 	exportSnapshot: jest.fn(async () => "snapshot-hex"),
 });
 
@@ -113,6 +133,7 @@ const makeHandlers = (): ChatSocketHandlers => ({
 	onHistory: jest.fn(),
 	onMessage: jest.fn(),
 	onError: jest.fn(),
+	onAck: jest.fn(),
 });
 
 // Captured from whatever the socket under test registers with the (mocked)
@@ -149,6 +170,10 @@ beforeEach(() => {
 	});
 
 	(getNamespacedAccountInfo as jest.Mock).mockReturnValue({ signerType: "nsec", nsec: "nsec1xxx" });
+	// Explicit, not just the module factory's default: `clearAllMocks` clears
+	// recorded calls but NOT a `mockResolvedValue`, so a pointer set by one test
+	// would otherwise leak into every test after it.
+	(getCachedActiveGroupId as jest.Mock).mockResolvedValue(null);
 });
 
 test("rejects NIP-07 signers without setup", () => {
@@ -408,6 +433,171 @@ test("maps an incoming MLS message to a ChatMessage", async () => {
 	});
 });
 
+test("automatically acks a peer-authored message it just surfaced", async () => {
+	const session = makeSession("zzz");
+	session.getGroups.mockResolvedValue([
+		{ mlsGroupId: "group-1", nostrGroupId: "ng1", name: "x", memberPubkeys: ["zzz", "hexPEER"] },
+	]);
+	(createEngine as jest.Mock).mockResolvedValue(session);
+	const handlers = makeHandlers();
+	new MlsChatSocket("npubPEER", handlers);
+	await flush();
+
+	const groupHandlers = groupHandlersByGroupId.get("group-1");
+	groupHandlers!.onMessage?.({ id: "evt1", sender: "hexPEER", content: "hi", tags: [], createdAt: 1 });
+	await flush();
+
+	expect(session.createMessage).toHaveBeenCalledWith("group-1", "", JSON.stringify([["ack-of", "evt1"]]), undefined);
+	expect(sendGroupMessage).toHaveBeenCalledTimes(1);
+});
+
+test("never acks its own echoed-back message", async () => {
+	const session = makeSession("zzz");
+	session.getGroups.mockResolvedValue([
+		{ mlsGroupId: "group-1", nostrGroupId: "ng1", name: "x", memberPubkeys: ["zzz", "hexPEER"] },
+	]);
+	(createEngine as jest.Mock).mockResolvedValue(session);
+	const handlers = makeHandlers();
+	new MlsChatSocket("npubPEER", handlers);
+	await flush();
+
+	const groupHandlers = groupHandlersByGroupId.get("group-1");
+	// Own hex is "zzz" -- this is our own message coming back as a live echo, not a peer message.
+	groupHandlers!.onMessage?.({ id: "evt-own", sender: "zzz", content: "my own message", tags: [], createdAt: 1 });
+	await flush();
+
+	expect(session.createMessage).not.toHaveBeenCalled();
+	expect(sendGroupMessage).not.toHaveBeenCalled();
+});
+
+test("an ack marker never surfaces via onMessage and instead fires onAck", async () => {
+	const session = makeSession("zzz");
+	session.getGroups.mockResolvedValue([
+		{ mlsGroupId: "group-1", nostrGroupId: "ng1", name: "x", memberPubkeys: ["zzz", "hexPEER"] },
+	]);
+	(createEngine as jest.Mock).mockResolvedValue(session);
+	const handlers = makeHandlers();
+	new MlsChatSocket("npubPEER", handlers);
+	await flush();
+
+	const groupHandlers = groupHandlersByGroupId.get("group-1");
+	groupHandlers!.onMessage?.({
+		id: "evt-ack",
+		sender: "hexPEER",
+		content: "",
+		tags: [["ack-of", "evt-original"]],
+		createdAt: 1,
+	});
+
+	expect(handlers.onMessage).not.toHaveBeenCalled();
+	expect(handlers.onAck).toHaveBeenCalledWith("evt-original");
+	// And it must not itself be re-acked -- an ack-of-ack loop would never terminate.
+	expect(session.createMessage).not.toHaveBeenCalled();
+});
+
+test("retries an ack whose relay publish was rejected, the next time loadHistory runs", async () => {
+	// The bug: sendAck's local createMessage() commits the ack event to the group's message
+	// log regardless of whether sendGroupMessage ever reached a relay -- so a plain rejection
+	// used to look identical to a successful ack to loadHistory's "already acked" scan, and the
+	// peer's message would never get re-acked even though they never actually got the ack.
+	const session = makeSession("aaa");
+	session.getGroups.mockResolvedValue([
+		{ mlsGroupId: "grp-1", nostrGroupId: "ng1", name: "x", memberPubkeys: ["aaa", "hexPEER"] },
+	]);
+	session.getMessages.mockImplementation(async (groupId: string) =>
+		groupId === "grp-1" ? [{ id: "evt1", sender: "hexPEER", content: "hi", tags: [], createdAt: 1 }] : [],
+	);
+	(createEngine as jest.Mock).mockResolvedValue(session);
+	session.createMessage.mockResolvedValueOnce(JSON.stringify({ id: "evt-ack1" }));
+	(sendGroupMessage as jest.Mock).mockResolvedValueOnce(false); // ack publish rejected by every relay
+	const handlers = makeHandlers();
+	new MlsChatSocket("npubPEER", handlers);
+	await flush();
+
+	expect(session.createMessage).toHaveBeenCalledWith("grp-1", "", JSON.stringify([["ack-of", "evt1"]]), undefined);
+	expect(session.createMessage).toHaveBeenCalledTimes(1);
+
+	// The peer restarts and welcomes us into a fresh group -- the rejected ack (still sitting,
+	// unconfirmed, in grp-1's local log) is carried over as part of the abandoned group's history.
+	session.getGroups.mockResolvedValue([
+		{ mlsGroupId: "grp-1", nostrGroupId: "ng1", name: "x", memberPubkeys: ["aaa", "hexPEER"] },
+		{ mlsGroupId: "grp-2", nostrGroupId: "ng2", name: "x", memberPubkeys: ["aaa", "hexPEER"] },
+	]);
+	session.getMessages.mockImplementation(async (groupId: string) =>
+		groupId === "grp-1"
+			? [
+					{ id: "evt1", sender: "hexPEER", content: "hi", tags: [], createdAt: 1 },
+					{ id: "evt-ack1", sender: "aaa", content: "", tags: [["ack-of", "evt1"]], createdAt: 2 },
+				]
+			: [],
+	);
+	welcomeHandlers?.onGroupJoined?.({ mlsGroupId: "grp-2" });
+	await flush();
+
+	// The ack is retried into the new group instead of being treated as already delivered.
+	expect(session.createMessage).toHaveBeenCalledWith("grp-2", "", JSON.stringify([["ack-of", "evt1"]]), undefined);
+	expect(session.createMessage).toHaveBeenCalledTimes(2);
+});
+
+test("does not re-retry an ack once its relay publish actually succeeded", async () => {
+	// Regression guard for the fix above: a genuinely-accepted ack must not start looking
+	// unconfirmed and get resent on every later loadHistory pass.
+	const session = makeSession("aaa");
+	session.getGroups.mockResolvedValue([
+		{ mlsGroupId: "grp-1", nostrGroupId: "ng1", name: "x", memberPubkeys: ["aaa", "hexPEER"] },
+	]);
+	session.getMessages.mockImplementation(async (groupId: string) =>
+		groupId === "grp-1" ? [{ id: "evt1", sender: "hexPEER", content: "hi", tags: [], createdAt: 1 }] : [],
+	);
+	(createEngine as jest.Mock).mockResolvedValue(session);
+	session.createMessage.mockResolvedValueOnce(JSON.stringify({ id: "evt-ack1" }));
+	// sendGroupMessage's default mock resolves true -- the ack publish succeeds.
+	const handlers = makeHandlers();
+	new MlsChatSocket("npubPEER", handlers);
+	await flush();
+
+	expect(session.createMessage).toHaveBeenCalledTimes(1);
+
+	session.getGroups.mockResolvedValue([
+		{ mlsGroupId: "grp-1", nostrGroupId: "ng1", name: "x", memberPubkeys: ["aaa", "hexPEER"] },
+		{ mlsGroupId: "grp-2", nostrGroupId: "ng2", name: "x", memberPubkeys: ["aaa", "hexPEER"] },
+	]);
+	session.getMessages.mockImplementation(async (groupId: string) =>
+		groupId === "grp-1"
+			? [
+					{ id: "evt1", sender: "hexPEER", content: "hi", tags: [], createdAt: 1 },
+					{ id: "evt-ack1", sender: "aaa", content: "", tags: [["ack-of", "evt1"]], createdAt: 2 },
+				]
+			: [],
+	);
+	welcomeHandlers?.onGroupJoined?.({ mlsGroupId: "grp-2" });
+	await flush();
+
+	// No second ack -- the first one already reached a relay.
+	expect(session.createMessage).toHaveBeenCalledTimes(1);
+});
+
+test("resumeExisting: false (room-chat) never sends or reacts to acks", async () => {
+	const session = makeSession("zzz");
+	(createEngine as jest.Mock).mockResolvedValue(session);
+	const handlers = makeHandlers();
+	new MlsChatSocket("npubPEER", handlers, { resumeExisting: false });
+	await flush();
+
+	session.getGroups.mockResolvedValue([
+		{ mlsGroupId: "room-group", nostrGroupId: "ng-room", name: "x", memberPubkeys: ["zzz", "hexPEER"] },
+	]);
+	welcomeHandlers?.onGroupJoined?.({ mlsGroupId: "room-group" });
+	await flush();
+
+	const groupHandlers = groupHandlersByGroupId.get("room-group");
+	groupHandlers!.onMessage?.({ id: "evt1", sender: "hexPEER", content: "hi", tags: [], createdAt: 1 });
+	await flush();
+
+	expect(handlers.onMessage).toHaveBeenCalled(); // the real message still surfaces
+	expect(session.createMessage).not.toHaveBeenCalled(); // but no ack is ever sent
+});
+
 test("send before the group is ready queues, then flushes on ready", async () => {
 	const session = makeSession("aaa"); // initiator ("aaa" < "hexPEER")
 	(createEngine as jest.Mock).mockResolvedValue(session);
@@ -428,7 +618,8 @@ test("send before the group is ready queues, then flushes on ready", async () =>
 	welcomeHandlers?.onGroupJoined?.({ mlsGroupId: "group-1" });
 	await flush();
 
-	expect(session.createMessage).toHaveBeenCalledWith("group-1", "queued", "[]");
+	// 4th arg is the real send-time captured in send(), not a fixed value.
+	expect(session.createMessage).toHaveBeenCalledWith("group-1", "queued", "[]", expect.any(Number));
 	expect(sendGroupMessage).toHaveBeenCalled();
 });
 
@@ -673,6 +864,84 @@ test("recognizes a group with this peer already restored from a snapshot, instea
 	expect(handlers.onOpen).toHaveBeenCalledTimes(1);
 	expect(fetchPeerKeyPackage).not.toHaveBeenCalled();
 	expect(session.createGroup).not.toHaveBeenCalled();
+	// Recorded so the next reload resumes THIS group rather than re-deciding -- see below.
+	expect(putCachedActiveGroupId).toHaveBeenCalledWith("npubOWN", "hexPEER", "restored-group-1");
+});
+
+test("resumes the group recorded as active when several groups share this peer's exact membership", async () => {
+	// The silent split-brain bug: every time a peer logs back in with wiped state they create a
+	// new group and abandon the old one, and the abandoned one stays in our engine forever with
+	// the identical two members. getGroups() can't be used to tell them apart -- its order comes
+	// from an LRU cache that a snapshot round-trip rebuilds out of a HashMap, so after a reload
+	// it's arbitrary -- and picking an abandoned one yields a chat that reports itself open while
+	// incoming messages route to no listener and outgoing ones go where the peer isn't reading.
+	const session = makeSession("aaa");
+	session.getGroups.mockResolvedValue([
+		{ mlsGroupId: "abandoned-group", nostrGroupId: "ng-old", name: "x", memberPubkeys: ["aaa", "hexPEER"] },
+		{ mlsGroupId: "live-group", nostrGroupId: "ng-live", name: "x", memberPubkeys: ["aaa", "hexPEER"] },
+	]);
+	// The abandoned one deliberately holds the newer traffic, so a "most recent activity" guess
+	// would get this wrong -- only the recorded pointer gets it right.
+	session.getMessages.mockImplementation(async (groupId: string) =>
+		groupId === "abandoned-group"
+			? [{ id: "evt-old", sender: "aaa", content: "older group, newer message", tags: [], createdAt: 2000 }]
+			: [],
+	);
+	(getCachedActiveGroupId as jest.Mock).mockResolvedValue("live-group");
+	(createEngine as jest.Mock).mockResolvedValue(session);
+	const handlers = makeHandlers();
+	new MlsChatSocket("npubPEER", handlers);
+	await flush();
+
+	expect(getCachedActiveGroupId).toHaveBeenCalledWith("npubOWN", "hexPEER");
+	expect(registerGroupListener).toHaveBeenCalledWith("live-group", expect.any(Object));
+	expect(registerGroupListener).not.toHaveBeenCalledWith("abandoned-group", expect.any(Object));
+});
+
+test("falls back to the most recently active group when no active-group pointer was recorded", async () => {
+	// Conversations that predate the pointer have none, so the tie still has to be broken
+	// somehow -- by real activity rather than getGroups()' arbitrary order.
+	const session = makeSession("aaa");
+	session.getGroups.mockResolvedValue([
+		{ mlsGroupId: "stale-group", nostrGroupId: "ng-stale", name: "x", memberPubkeys: ["aaa", "hexPEER"] },
+		{ mlsGroupId: "recent-group", nostrGroupId: "ng-recent", name: "x", memberPubkeys: ["aaa", "hexPEER"] },
+	]);
+	session.getMessages.mockImplementation(async (groupId: string) =>
+		groupId === "stale-group"
+			? [{ id: "evt-a", sender: "hexPEER", content: "long ago", tags: [], createdAt: 1000 }]
+			: [{ id: "evt-b", sender: "hexPEER", content: "just now", tags: [], createdAt: 9000 }],
+	);
+	(getCachedActiveGroupId as jest.Mock).mockResolvedValue(null);
+	(createEngine as jest.Mock).mockResolvedValue(session);
+	const handlers = makeHandlers();
+	new MlsChatSocket("npubPEER", handlers);
+	await flush();
+
+	expect(registerGroupListener).toHaveBeenCalledWith("recent-group", expect.any(Object));
+	expect(registerGroupListener).not.toHaveBeenCalledWith("stale-group", expect.any(Object));
+});
+
+test("ignores an active-group pointer naming a group this engine no longer has", async () => {
+	// A pointer can outlive what it describes (e.g. the snapshot it was written against was
+	// lost or replaced). Trusting it blindly would resume a group that doesn't exist.
+	const session = makeSession("aaa");
+	session.getGroups.mockResolvedValue([
+		{ mlsGroupId: "group-a", nostrGroupId: "ng-a", name: "x", memberPubkeys: ["aaa", "hexPEER"] },
+		{ mlsGroupId: "group-b", nostrGroupId: "ng-b", name: "x", memberPubkeys: ["aaa", "hexPEER"] },
+	]);
+	session.getMessages.mockImplementation(async (groupId: string) =>
+		groupId === "group-b"
+			? [{ id: "evt-b", sender: "hexPEER", content: "hi", tags: [], createdAt: 9000 }]
+			: [],
+	);
+	(getCachedActiveGroupId as jest.Mock).mockResolvedValue("group-that-vanished");
+	(createEngine as jest.Mock).mockResolvedValue(session);
+	const handlers = makeHandlers();
+	new MlsChatSocket("npubPEER", handlers);
+	await flush();
+
+	expect(handlers.onOpen).toHaveBeenCalledTimes(1);
+	expect(registerGroupListener).toHaveBeenCalledWith("group-b", expect.any(Object)); // activity fallback
 });
 
 test("replays message history via onHistory when a restored group is recognized (reload bug)", async () => {
@@ -703,6 +972,52 @@ test("replays message history via onHistory when a restored group is recognized 
 	]);
 });
 
+test("loadHistory retroactively acks a replayed peer message we never got the chance to ack live", async () => {
+	// Closes the "recipient's socket wasn't running yet when the message first arrived" gap:
+	// MLS state persists across a reload, so a fresh markReady replaying history is the only
+	// chance to ack a message that was never live-received by an open socket.
+	const session = makeSession("aaa");
+	session.getGroups.mockResolvedValue([
+		{ mlsGroupId: "restored-group-1", nostrGroupId: "ng1", name: "x", memberPubkeys: ["aaa", "hexPEER"] },
+	]);
+	session.getMessages.mockResolvedValue([
+		{ id: "evt1", sender: "hexPEER", content: "before reload", tags: [], createdAt: 1 },
+	]);
+	(createEngine as jest.Mock).mockResolvedValue(session);
+	const handlers = makeHandlers();
+	new MlsChatSocket("npubPEER", handlers);
+	await flush();
+
+	expect(session.createMessage).toHaveBeenCalledWith("restored-group-1", "", JSON.stringify([["ack-of", "evt1"]]), undefined);
+});
+
+test("loadHistory does not re-ack a replayed peer message that was already acked", async () => {
+	const session = makeSession("aaa");
+	session.getGroups.mockResolvedValue([
+		{ mlsGroupId: "restored-group-1", nostrGroupId: "ng1", name: "x", memberPubkeys: ["aaa", "hexPEER"] },
+	]);
+	session.getMessages.mockResolvedValue([
+		{ id: "evt1", sender: "hexPEER", content: "before reload", tags: [], createdAt: 1 },
+		{ id: "evt1-ack", sender: "aaa", content: "", tags: [["ack-of", "evt1"]], createdAt: 2 },
+	]);
+	(createEngine as jest.Mock).mockResolvedValue(session);
+	const handlers = makeHandlers();
+	new MlsChatSocket("npubPEER", handlers);
+	await flush();
+
+	expect(session.createMessage).not.toHaveBeenCalled();
+	// And the ack marker itself is never surfaced as a chat entry.
+	expect(handlers.onHistory).toHaveBeenCalledWith([
+		{
+			id: "evt1",
+			conversation_id: -1,
+			sender_user_id: "hexPEER",
+			body: "before reload",
+			created_at: new Date(1 * 1000).toISOString(),
+		},
+	]);
+});
+
 test("resumeExisting: false (room-chat lines) ignores a prior group with this peer and starts a genuinely fresh one", async () => {
 	// The actual bug this covers: a room-chat line reused whatever conversation
 	// this pair last had (e.g. from an earlier, unrelated session), showing the
@@ -720,6 +1035,10 @@ test("resumeExisting: false (room-chat lines) ignores a prior group with this pe
 	expect(session.createGroup).toHaveBeenCalled(); // a brand new group was created, not skipped
 	expect(session.getMessages).not.toHaveBeenCalled(); // no history replay at all
 	expect(handlers.onHistory).not.toHaveBeenCalled();
+	// And no active-group pointer either: a room line deliberately starts fresh every join, so
+	// a pointer could only ever name a group it will never resume -- and would fight the 1:1 DM
+	// line's own pointer for this same peer.
+	expect(putCachedActiveGroupId).not.toHaveBeenCalled();
 });
 
 test("resumeExisting: false non-initiator still accepts a genuinely new welcome (doesn't just refuse everything)", async () => {
@@ -768,3 +1087,449 @@ test("welcome matching checks the SPECIFIC incoming group id, not just any group
 	// mismatched or rejected.
 	expect(registerGroupListener).toHaveBeenCalledWith("genuinely-new-group", expect.any(Object));
 });
+
+test("does not resend a confirmed message once the peer has acked it", async () => {
+	// The abandoned-group flood bug: resends used to blindly re-publish the ENTIRE group's
+	// history whenever a peer reconnected fresh (e.g. after a normal logout wiped their own
+	// cache) -- flooding them with everything already delivered. A matching ack from the peer is
+	// real proof they received and decrypted it, so it must not be redelivered.
+	const session = makeSession("aaa");
+	session.getGroups.mockResolvedValue([
+		{ mlsGroupId: "old-group", nostrGroupId: "ng-old", name: "x", memberPubkeys: ["aaa", "hexPEER"] },
+	]);
+	(createEngine as jest.Mock).mockResolvedValue(session);
+	const handlers = makeHandlers();
+	const socket = new MlsChatSocket("npubPEER", handlers);
+	await flush();
+	expect(handlers.onOpen).toHaveBeenCalledTimes(1);
+
+	session.createMessage.mockResolvedValueOnce(JSON.stringify({ id: "evt-delivered" }));
+	socket.send("already delivered");
+	await flush();
+	expect(sendGroupMessage).toHaveBeenCalledTimes(1); // confirmed accept (default mock resolves true)
+
+	// The abandoned group's cache still has this message, followed by the peer's ack for it --
+	// real proof they received and decrypted it, not just a relay accept.
+	session.getMessages.mockResolvedValue([
+		{ id: "evt-ack", sender: "hexPEER", content: "", tags: [["ack-of", "evt-delivered"]], createdAt: 1000 },
+		{ id: "evt-delivered", sender: "aaa", content: "already delivered", tags: [], createdAt: 1 },
+	]);
+
+	// Peer reconnects fresh -- a welcome for a different group id supersedes the old one.
+	session.getGroups.mockResolvedValue([
+		{ mlsGroupId: "new-group", nostrGroupId: "ng-new", name: "x", memberPubkeys: ["aaa", "hexPEER"] },
+	]);
+	welcomeHandlers?.onGroupJoined?.({ mlsGroupId: "new-group" });
+	await flush();
+
+	expect(session.getMessages).toHaveBeenCalledWith("old-group"); // the recovery pass did look
+	expect(sendGroupMessage).toHaveBeenCalledTimes(1); // but nothing new was published
+});
+
+test("does not flood-resend an established conversation's trailing messages once the peer has acked them", async () => {
+	// The exact regression this covers: an already-working, back-and-forth lawyer<->client
+	// conversation, where the client actually received (and acked) the lawyer's last few
+	// messages before logging out -- a real ack is proof of delivery regardless of whether the
+	// client ever typed a reply back. The client's own logout wipes THEIR local state and forces
+	// them onto a fresh group on relogin, abandoning this perfectly-functional one, but every
+	// acked message here really was delivered and must not be redelivered.
+	const session = makeSession("aaa");
+	session.getGroups.mockResolvedValue([
+		{ mlsGroupId: "old-group", nostrGroupId: "ng-old", name: "x", memberPubkeys: ["aaa", "hexPEER"] },
+	]);
+	(createEngine as jest.Mock).mockResolvedValue(session);
+	const handlers = makeHandlers();
+	const socket = new MlsChatSocket("npubPEER", handlers);
+	await flush();
+
+	// A real exchange: peer opens, we reply, peer asks a question, then we send several
+	// follow-ups -- all confirmed by a relay AND, per the fixture below, all acked live by the
+	// peer before they logged out.
+	session.createMessage
+		.mockResolvedValueOnce(JSON.stringify({ id: "evt-reply" }))
+		.mockResolvedValueOnce(JSON.stringify({ id: "evt-a" }))
+		.mockResolvedValueOnce(JSON.stringify({ id: "evt-b" }))
+		.mockResolvedValueOnce(JSON.stringify({ id: "evt-c" }));
+	socket.send("hello, how can I help");
+	socket.send("here's advice on X");
+	socket.send("also consider Y");
+	socket.send("let me know if you have more questions");
+	await flush();
+	expect(sendGroupMessage).toHaveBeenCalledTimes(4); // every one got a confirmed relay accept
+
+	session.getMessages.mockResolvedValue([
+		{ id: "evt-c", sender: "aaa", content: "let me know if you have more questions", tags: [], createdAt: 40 },
+		{ id: "evt-b", sender: "aaa", content: "also consider Y", tags: [], createdAt: 30 },
+		{ id: "evt-a", sender: "aaa", content: "here's advice on X", tags: [], createdAt: 20 },
+		{ id: "evt-reply", sender: "aaa", content: "hello, how can I help", tags: [], createdAt: 10 },
+		{ id: "evt-open", sender: "hexPEER", content: "I need help with X", tags: [], createdAt: 5 },
+		// Our own ack for the client's opening message (as if sent live when it first arrived),
+		// and the client's own acks for every one of our replies -- a fully-acknowledged, genuinely
+		// functional conversation.
+		{ id: "evt-open-ack", sender: "aaa", content: "", tags: [["ack-of", "evt-open"]], createdAt: 6 },
+		{ id: "evt-ack-reply", sender: "hexPEER", content: "", tags: [["ack-of", "evt-reply"]], createdAt: 11 },
+		{ id: "evt-ack-a", sender: "hexPEER", content: "", tags: [["ack-of", "evt-a"]], createdAt: 21 },
+		{ id: "evt-ack-b", sender: "hexPEER", content: "", tags: [["ack-of", "evt-b"]], createdAt: 31 },
+		{ id: "evt-ack-c", sender: "hexPEER", content: "", tags: [["ack-of", "evt-c"]], createdAt: 41 },
+	]);
+
+	// Client relogins with wiped state and welcomes us into a brand new group.
+	session.getGroups.mockResolvedValue([
+		{ mlsGroupId: "new-group", nostrGroupId: "ng-new", name: "x", memberPubkeys: ["aaa", "hexPEER"] },
+	]);
+	welcomeHandlers?.onGroupJoined?.({ mlsGroupId: "new-group" });
+	await flush();
+
+	expect(session.getMessages).toHaveBeenCalledWith("old-group"); // the recovery pass did look
+	expect(sendGroupMessage).toHaveBeenCalledTimes(4); // nothing new was published -- no flood
+});
+
+test("resends only the specific trailing message the peer never acked, not the whole conversation", async () => {
+	// The precision improvement over the old peer-ever-posted-anything heuristic: a peer who
+	// acked most messages then went offline right before one more arrived is now correctly
+	// identified as having exactly THAT message undelivered, not every message in the group --
+	// the old group-wide heuristic would have trusted ALL of them the moment it saw ANY peer
+	// activity, silently losing this one.
+	const session = makeSession("aaa");
+	session.getGroups.mockResolvedValue([
+		{ mlsGroupId: "old-group", nostrGroupId: "ng-old", name: "x", memberPubkeys: ["aaa", "hexPEER"] },
+	]);
+	(createEngine as jest.Mock).mockResolvedValue(session);
+	const handlers = makeHandlers();
+	const socket = new MlsChatSocket("npubPEER", handlers);
+	await flush();
+
+	session.createMessage
+		.mockResolvedValueOnce(JSON.stringify({ id: "evt-a" }))
+		.mockResolvedValueOnce(JSON.stringify({ id: "evt-b" }));
+	socket.send("acked one");
+	socket.send("never acked");
+	await flush();
+	expect(sendGroupMessage).toHaveBeenCalledTimes(2);
+
+	session.getMessages.mockResolvedValue([
+		{ id: "evt-b", sender: "aaa", content: "never acked", tags: [], createdAt: 20 },
+		{ id: "evt-a", sender: "aaa", content: "acked one", tags: [], createdAt: 10 },
+		{ id: "evt-ack-a", sender: "hexPEER", content: "", tags: [["ack-of", "evt-a"]], createdAt: 11 },
+	]);
+
+	session.getGroups.mockResolvedValue([
+		{ mlsGroupId: "new-group", nostrGroupId: "ng-new", name: "x", memberPubkeys: ["aaa", "hexPEER"] },
+	]);
+	session.createMessage.mockResolvedValue(JSON.stringify({ id: "evt-resend" }));
+	welcomeHandlers?.onGroupJoined?.({ mlsGroupId: "new-group" });
+	await flush();
+	await flush(); // resend loop's RESEND_THROTTLE_MS setTimeout
+
+	const resendCalls = session.createMessage.mock.calls.filter(([groupId]) => groupId === "new-group");
+	expect(resendCalls).toHaveLength(1);
+	expect(resendCalls[0][1]).toBe("never acked");
+});
+
+test("resends a relay-confirmed message when the peer never acknowledged the abandoned group at all", async () => {
+	// The reported bug: after both sides log out, the sender can relogin and build a group
+	// against the peer's pre-logout key package -- whose private keys the peer's own logout
+	// wiped, so the peer can NEVER join it. Every message published there collects a relay
+	// accept and reaches nobody. Relay acceptance was the only delivery signal the resend
+	// logic consulted, so the peer's first message back re-established a fresh group and this
+	// one was silently skipped forever: "the recipient can't see the message sent while they
+	// were offline, but everything after it works."
+	const session = makeSession("aaa");
+	session.getGroups.mockResolvedValue([
+		{ mlsGroupId: "doomed-group", nostrGroupId: "ng-doomed", name: "x", memberPubkeys: ["aaa", "hexPEER"] },
+	]);
+	(createEngine as jest.Mock).mockResolvedValue(session);
+	const handlers = makeHandlers();
+	const socket = new MlsChatSocket("npubPEER", handlers);
+	await flush();
+
+	session.createMessage.mockResolvedValueOnce(JSON.stringify({ id: "evt-stranded" }));
+	socket.send("sent while you were offline");
+	await flush();
+	expect(sendGroupMessage).toHaveBeenCalledTimes(1); // relay accepted it (default mock: true)
+
+	// The group holds only our own side of the "conversation" -- the peer never joined, so
+	// nothing here was ever delivered, relay accept or not.
+	session.getMessages.mockResolvedValue([
+		{ id: "evt-stranded", sender: "aaa", content: "sent while you were offline", tags: [], createdAt: 1 },
+	]);
+
+	// The peer logs back in, finds no group of their own, and welcomes us into a fresh one.
+	session.getGroups.mockResolvedValue([
+		{ mlsGroupId: "live-group", nostrGroupId: "ng-live", name: "x", memberPubkeys: ["aaa", "hexPEER"] },
+	]);
+	welcomeHandlers?.onGroupJoined?.({ mlsGroupId: "live-group" });
+	await flush();
+	await flush(); // the resend loop still needs a tick past RESEND_THROTTLE_MS's setTimeout
+
+	// Redelivered into the group the peer can actually read, keeping its original send time
+	// and pointing at the original event id so neither side renders it twice.
+	expect(session.createMessage).toHaveBeenCalledWith(
+		"live-group",
+		"sent while you were offline",
+		JSON.stringify([["resent-of", "evt-stranded"]]),
+		1,
+	);
+});
+
+test("skips resending an abandoned group's own attachment message and warns instead of silently dropping it", async () => {
+	// Attachment ciphertext is bound to the OLD group's exporter secret and can't be
+	// re-encrypted without the original plaintext (which this socket never holds onto) --
+	// so unlike a plain text message, an unacknowledged attachment is NOT redelivered. Without
+	// a log line, that's a totally silent loss: the sender sees nothing wrong.
+	const warnSpy = jest.spyOn(console, "warn").mockImplementation(() => {});
+	const session = makeSession("aaa");
+	session.getGroups.mockResolvedValue([
+		{ mlsGroupId: "doomed-group", nostrGroupId: "ng-doomed", name: "x", memberPubkeys: ["aaa", "hexPEER"] },
+	]);
+	session.getMessages.mockResolvedValue([
+		{ id: "evt-text", sender: "aaa", content: "plain message", tags: [], createdAt: 1 },
+		{
+			id: "evt-attach",
+			sender: "aaa",
+			content: "check this file out",
+			tags: [["imeta", "url https://blossom.example/blob"]],
+			createdAt: 2,
+		},
+	]);
+	(createEngine as jest.Mock).mockResolvedValue(session);
+	const handlers = makeHandlers();
+	new MlsChatSocket("npubPEER", handlers);
+	await flush();
+
+	session.getGroups.mockResolvedValue([
+		{ mlsGroupId: "live-group", nostrGroupId: "ng-live", name: "x", memberPubkeys: ["aaa", "hexPEER"] },
+	]);
+	welcomeHandlers?.onGroupJoined?.({ mlsGroupId: "live-group" });
+	await flush();
+	await flush(); // resend loop's RESEND_THROTTLE_MS tick
+
+	// The plain text message still resends normally...
+	expect(session.createMessage).toHaveBeenCalledWith(
+		"live-group",
+		"plain message",
+		JSON.stringify([["resent-of", "evt-text"]]),
+		1,
+	);
+	// ...but the attachment message is never redelivered under any content/tag combination.
+	expect(session.createMessage).not.toHaveBeenCalledWith(
+		"live-group",
+		"check this file out",
+		expect.anything(),
+		expect.anything(),
+	);
+	// And the drop is actually logged, not silent.
+	expect(warnSpy).toHaveBeenCalledTimes(1);
+	expect(warnSpy.mock.calls[0][0]).toContain("1 own attachment message");
+	warnSpy.mockRestore();
+});
+
+test("a redelivered message reports the original event's id, so it dedups instead of duplicating", async () => {
+	// Identity is what keeps the resend above from showing the SENDER their own message twice:
+	// the redelivery is necessarily a new Nostr event with a new id, while the sender's UI and
+	// chatCache still hold the original under its old id, and every dedup downstream is
+	// id-keyed. Carried in the message's tags (not in memory) so it survives a reload.
+	const session = makeSession("aaa");
+	session.getGroups.mockResolvedValue([
+		{ mlsGroupId: "live-group", nostrGroupId: "ng-live", name: "x", memberPubkeys: ["aaa", "hexPEER"] },
+	]);
+	(createEngine as jest.Mock).mockResolvedValue(session);
+	const handlers = makeHandlers();
+	new MlsChatSocket("npubPEER", handlers);
+	await flush();
+
+	groupHandlersByGroupId.get("live-group")?.onMessage?.({
+		id: "evt-the-redelivery",
+		sender: "aaa",
+		content: "sent while you were offline",
+		tags: [["resent-of", "evt-stranded"]],
+		createdAt: 1,
+	});
+
+	expect(handlers.onMessage).toHaveBeenCalledWith(
+		expect.objectContaining({ id: "evt-stranded", body: "sent while you were offline" }),
+	);
+});
+
+test("resends a message whose publish was rejected by all relays when its group is later abandoned", async () => {
+	const session = makeSession("aaa");
+	session.getGroups.mockResolvedValue([
+		{ mlsGroupId: "old-group", nostrGroupId: "ng-old", name: "x", memberPubkeys: ["aaa", "hexPEER"] },
+	]);
+	(createEngine as jest.Mock).mockResolvedValue(session);
+	const handlers = makeHandlers();
+	const socket = new MlsChatSocket("npubPEER", handlers);
+	await flush();
+
+	session.createMessage.mockResolvedValueOnce(JSON.stringify({ id: "evt-lost" }));
+	(sendGroupMessage as jest.Mock).mockResolvedValueOnce(false); // rejected by every relay
+	socket.send("never got out");
+	await flush();
+	expect(handlers.onError).toHaveBeenCalledWith("PUBLISH_FAILED");
+
+	session.getMessages.mockResolvedValue([
+		{ id: "evt-lost", sender: "aaa", content: "never got out", tags: [], createdAt: 1 },
+	]);
+
+	session.getGroups.mockResolvedValue([
+		{ mlsGroupId: "new-group", nostrGroupId: "ng-new", name: "x", memberPubkeys: ["aaa", "hexPEER"] },
+	]);
+	welcomeHandlers?.onGroupJoined?.({ mlsGroupId: "new-group" });
+	await flush();
+	await flush(); // the resend loop still needs a tick past RESEND_THROTTLE_MS's setTimeout
+
+	// The resend carries the message's ORIGINAL createdAt (1, from the fixture above), not the
+	// resend time.
+	expect(session.createMessage).toHaveBeenCalledWith(
+		"new-group",
+		"never got out",
+		JSON.stringify([["resent-of", "evt-lost"]]),
+		1,
+	);
+});
+
+test("loadHistory's carryover excludes an unconfirmed own message that the resend pass already handles", async () => {
+	// The duplicate-message bug: loadHistory used to carry over an abandoned group's messages
+	// unfiltered, so an own message that never actually reached a relay would show up BOTH as
+	// this untracked history copy AND as the resend pass's real, successfully-resent
+	// one. Only the peer's own message (never subject to unconfirmed-tracking) should carry over.
+	const session = makeSession("aaa");
+	session.getGroups.mockResolvedValue([
+		{ mlsGroupId: "old-group", nostrGroupId: "ng-old", name: "x", memberPubkeys: ["aaa", "hexPEER"] },
+	]);
+	session.getMessages.mockImplementation(async (groupId: string) =>
+		groupId === "old-group"
+			? [
+					{ id: "evt-lost", sender: "aaa", content: "never got out", tags: [], createdAt: 1 },
+					{ id: "evt-peer", sender: "hexPEER", content: "hi from peer", tags: [], createdAt: 2 },
+				]
+			: [],
+	);
+	(createEngine as jest.Mock).mockResolvedValue(session);
+	const handlers = makeHandlers();
+	const socket = new MlsChatSocket("npubPEER", handlers);
+	await flush();
+
+	session.createMessage.mockResolvedValueOnce(JSON.stringify({ id: "evt-lost" }));
+	(sendGroupMessage as jest.Mock).mockResolvedValueOnce(false); // rejected by every relay
+	socket.send("never got out");
+	await flush();
+
+	session.getGroups.mockResolvedValue([
+		{ mlsGroupId: "new-group", nostrGroupId: "ng-new", name: "x", memberPubkeys: ["aaa", "hexPEER"] },
+	]);
+	welcomeHandlers?.onGroupJoined?.({ mlsGroupId: "new-group" });
+	await flush();
+	await flush(); // the resend loop still needs a tick past RESEND_THROTTLE_MS's setTimeout
+
+	// The resend still happens (unaffected by this fix), carrying its original createdAt (1)...
+	expect(session.createMessage).toHaveBeenCalledWith(
+		"new-group",
+		"never got out",
+		JSON.stringify([["resent-of", "evt-lost"]]),
+		1,
+	);
+	// ...but the history carryover only surfaces the peer's message, not a second, untracked
+	// copy of the same one already being resent.
+	expect(handlers.onHistory).toHaveBeenLastCalledWith([
+		{
+			id: "evt-peer",
+			conversation_id: -1,
+			sender_user_id: "hexPEER",
+			body: "hi from peer",
+			created_at: new Date(2 * 1000).toISOString(),
+		},
+	]);
+});
+
+test("loadHistory excludes an unconfirmed own message even when it's already sitting in the CURRENT group (resend race)", async () => {
+	// The permanent-duplicate bug: a resend commits its message into the
+	// NEW group's local store the instant createMessage runs, well before any relay
+	// confirmation. loadHistory and the resends used to fire concurrently and unawaited
+	// from the same markReady call -- if loadHistory's own read of the CURRENT group lands in
+	// that window, it used to surface the resend as an untracked, unconfirmed "history" entry.
+	// useChat.ts's dedup then sees that id already present when the real echo later arrives and
+	// never reconciles the still-"failed" optimistic bubble -- one permanently-stuck failed
+	// bubble, plus a separate untracked "successful" one.
+	const session = makeSession("aaa");
+	session.getGroups.mockResolvedValue([
+		{ mlsGroupId: "old-group", nostrGroupId: "ng-old", name: "x", memberPubkeys: ["aaa", "hexPEER"] },
+	]);
+	(createEngine as jest.Mock).mockResolvedValue(session);
+	const handlers = makeHandlers();
+	const socket = new MlsChatSocket("npubPEER", handlers);
+	await flush();
+
+	session.createMessage.mockResolvedValueOnce(JSON.stringify({ id: "evt-race" }));
+	(sendGroupMessage as jest.Mock).mockResolvedValueOnce(false); // rejected -- still unconfirmed
+	socket.send("still in flight");
+	await flush();
+
+	// Simulate the race: by the time loadHistory reads the NEW group, the not-yet-confirmed
+	// resend is already sitting there locally, same as the old group's own record of it.
+	session.getMessages.mockImplementation(async (groupId: string) =>
+		groupId === "old-group" || groupId === "new-group"
+			? [{ id: "evt-race", sender: "aaa", content: "still in flight", tags: [], createdAt: 1 }]
+			: [],
+	);
+
+	session.getGroups.mockResolvedValue([
+		{ mlsGroupId: "new-group", nostrGroupId: "ng-new", name: "x", memberPubkeys: ["aaa", "hexPEER"] },
+	]);
+	welcomeHandlers?.onGroupJoined?.({ mlsGroupId: "new-group" });
+	await flush();
+	await flush();
+
+	// It's still correctly resent, carrying its original createdAt (1)...
+	expect(session.createMessage).toHaveBeenCalledWith(
+		"new-group",
+		"still in flight",
+		JSON.stringify([["resent-of", "evt-race"]]),
+		1,
+	);
+	// ...but loadHistory never surfaced it from either bucket while unconfirmed.
+	expect(handlers.onHistory).toHaveBeenLastCalledWith([]);
+});
+
+test("resends multiple unconfirmed messages in their original order, not getMessages' own (newest-first) order", async () => {
+	// The reversed-order bug: the real engine's getMessages returns newest-first, but
+	// the recovery pass used to republish in that same order -- landing the resent
+	// copies in reverse of how the user actually sent them.
+	const session = makeSession("aaa");
+	session.getGroups.mockResolvedValue([
+		{ mlsGroupId: "old-group", nostrGroupId: "ng-old", name: "x", memberPubkeys: ["aaa", "hexPEER"] },
+	]);
+	(createEngine as jest.Mock).mockResolvedValue(session);
+	const handlers = makeHandlers();
+	const socket = new MlsChatSocket("npubPEER", handlers);
+	await flush();
+
+	(sendGroupMessage as jest.Mock).mockResolvedValue(false); // every original send fails
+	session.createMessage
+		.mockResolvedValueOnce(JSON.stringify({ id: "evt-1" }))
+		.mockResolvedValueOnce(JSON.stringify({ id: "evt-2" }))
+		.mockResolvedValueOnce(JSON.stringify({ id: "evt-3" }));
+	socket.send("first");
+	socket.send("second");
+	socket.send("third");
+	await flush();
+
+	// Newest-first, as the real engine returns them -- the reverse of send order.
+	session.getMessages.mockResolvedValue([
+		{ id: "evt-3", sender: "aaa", content: "third", tags: [], createdAt: 3 },
+		{ id: "evt-2", sender: "aaa", content: "second", tags: [], createdAt: 2 },
+		{ id: "evt-1", sender: "aaa", content: "first", tags: [], createdAt: 1 },
+	]);
+	session.createMessage.mockResolvedValue(JSON.stringify({ id: "evt-resend" }));
+	(sendGroupMessage as jest.Mock).mockResolvedValue(true); // resends succeed
+
+	session.getGroups.mockResolvedValue([
+		{ mlsGroupId: "new-group", nostrGroupId: "ng-new", name: "x", memberPubkeys: ["aaa", "hexPEER"] },
+	]);
+	welcomeHandlers?.onGroupJoined?.({ mlsGroupId: "new-group" });
+	// Real timers: the resend loop awaits RESEND_THROTTLE_MS (400ms) between each of 3 sends.
+	await new Promise((r) => setTimeout(r, 1_400));
+
+	const resendCalls = session.createMessage.mock.calls.filter(([groupId]) => groupId === "new-group");
+	expect(resendCalls.map(([, text]) => text)).toEqual(["first", "second", "third"]);
+}, 10_000);

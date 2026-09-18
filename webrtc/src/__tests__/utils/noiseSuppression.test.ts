@@ -1,0 +1,115 @@
+/**
+ * @sapphi-red/web-noise-suppressor's worklet-node module references `AudioWorkletNode`
+ * at module load time, which throws under jsdom before this file ever gets to assert
+ * anything. Mocked narrowly here — not a general Web Audio polyfill — so each test can
+ * still control what "loading" and "registering" do.
+ */
+jest.mock("@sapphi-red/web-noise-suppressor", () => ({
+  loadRnnoise: jest.fn(),
+  RnnoiseWorkletNode: jest.fn(),
+  NoiseGateWorkletNode: jest.fn(),
+}));
+
+import { loadRnnoise, RnnoiseWorkletNode, NoiseGateWorkletNode } from "@sapphi-red/web-noise-suppressor";
+import { applyRnnoiseToStream, __resetRnnoiseWasmCache } from "../../components/Utils/NoiseSuppression";
+
+const mockedLoadRnnoise = loadRnnoise as jest.Mock;
+const mockedRnnoiseNode = RnnoiseWorkletNode as jest.Mock;
+const mockedGateNode = NoiseGateWorkletNode as jest.Mock;
+
+const fakeTrack = () => ({ kind: "audio" }) as unknown as MediaStreamTrack;
+const streamWithAudio = () =>
+  ({ getAudioTracks: () => [fakeTrack()], getVideoTracks: () => [] }) as unknown as MediaStream;
+const streamWithoutAudio = () =>
+  ({ getAudioTracks: () => [], getVideoTracks: () => [] }) as unknown as MediaStream;
+
+const nodeStub = () => ({ connect: jest.fn(), disconnect: jest.fn(), destroy: jest.fn() });
+
+const fakeAudioContext = (overrides: Partial<AudioContext> = {}): AudioContext =>
+  ({
+    resume: jest.fn().mockResolvedValue(undefined),
+    close: jest.fn().mockResolvedValue(undefined),
+    audioWorklet: { addModule: jest.fn().mockResolvedValue(undefined) },
+    createMediaStreamSource: jest.fn().mockReturnValue(nodeStub()),
+    createMediaStreamDestination: jest.fn().mockReturnValue({
+      stream: { getTracks: () => [], getAudioTracks: () => [] },
+    }),
+    state: "running",
+    ...overrides,
+  }) as unknown as AudioContext;
+
+const originalAudioWorkletNode = (globalThis as { AudioWorkletNode?: unknown }).AudioWorkletNode;
+const originalMediaStream = (globalThis as { MediaStream?: unknown }).MediaStream;
+
+// jsdom has no MediaStream constructor; the module only uses it to bundle tracks,
+// so a bare stand-in is enough for these tests.
+class FakeMediaStream {
+  private tracks: MediaStreamTrack[];
+  constructor(tracks: MediaStreamTrack[] = []) { this.tracks = tracks; }
+  getTracks() { return this.tracks; }
+  getAudioTracks() { return this.tracks; }
+}
+
+beforeEach(() => {
+  (globalThis as { MediaStream?: unknown }).MediaStream = FakeMediaStream;
+  __resetRnnoiseWasmCache();
+  jest.clearAllMocks();
+  mockedLoadRnnoise.mockResolvedValue(new ArrayBuffer(0));
+  mockedRnnoiseNode.mockImplementation(() => nodeStub());
+  mockedGateNode.mockImplementation(() => nodeStub());
+  (globalThis as { AudioWorkletNode?: unknown }).AudioWorkletNode = function () {};
+});
+
+afterAll(() => {
+  (globalThis as { AudioWorkletNode?: unknown }).AudioWorkletNode = originalAudioWorkletNode;
+  (globalThis as { MediaStream?: unknown }).MediaStream = originalMediaStream;
+});
+
+describe("applyRnnoiseToStream", () => {
+  it("reports unsupported, not active, when AudioWorkletNode is unavailable", async () => {
+    (globalThis as { AudioWorkletNode?: unknown }).AudioWorkletNode = undefined;
+    const input = streamWithAudio();
+    const result = await applyRnnoiseToStream(input);
+    expect(result.status).toBe("unsupported");
+    expect(result.stream).toBe(input); // untouched passthrough, not a rebuilt stream
+  });
+
+  it("reports unsupported when the stream has no audio track", async () => {
+    const result = await applyRnnoiseToStream(streamWithoutAudio());
+    expect(result.status).toBe("unsupported");
+  });
+
+  it("reports failed when the worklet fails to register", async () => {
+    const ctx = fakeAudioContext({
+      audioWorklet: { addModule: jest.fn().mockRejectedValue(new Error("404")) } as unknown as AudioWorklet,
+    });
+    const result = await applyRnnoiseToStream(streamWithAudio(), ctx);
+    expect(result.status).toBe("failed");
+    expect(result.reason).toContain("404");
+  });
+
+  it("reports failed when the wasm load rejects, and does not retry on the next call", async () => {
+    mockedLoadRnnoise.mockRejectedValue(new Error("wasm fetch rejected"));
+    const first = await applyRnnoiseToStream(streamWithAudio(), fakeAudioContext());
+    expect(first.status).toBe("failed");
+    expect(mockedLoadRnnoise).toHaveBeenCalledTimes(1);
+
+    // Tri-state cache: a second call must not retry a load that already failed.
+    const second = await applyRnnoiseToStream(streamWithAudio(), fakeAudioContext());
+    expect(second.status).toBe("failed");
+    expect(mockedLoadRnnoise).toHaveBeenCalledTimes(1);
+  });
+
+  it("reports active on a healthy setup", async () => {
+    const result = await applyRnnoiseToStream(streamWithAudio(), fakeAudioContext());
+    expect(result.status).toBe("active");
+    expect(typeof result.cleanup).toBe("function");
+  });
+
+  it("does not close a caller-supplied context on cleanup or failure", async () => {
+    const ctx = fakeAudioContext();
+    const result = await applyRnnoiseToStream(streamWithAudio(), ctx);
+    result.cleanup();
+    expect(ctx.close).not.toHaveBeenCalled();
+  });
+});

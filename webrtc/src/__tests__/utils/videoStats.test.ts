@@ -1,0 +1,208 @@
+/**
+ * Tests for the mesh telemetry reducers.
+ *
+ * The point of this module is that a tuning decision gets made from its output, so the
+ * arithmetic has to be right — a mis-derived bitrate or jitter figure would send the next round
+ * of encoder tuning in the wrong direction, which is exactly the failure mode it exists to end.
+ */
+import {
+  sampleFromReport,
+  summarize,
+  worstQuality,
+  type PeerSample,
+  type StatsBaseline,
+} from "../../components/Utils/videoStats";
+
+/** Minimal RTCStatsReport stand-in: getStats() returns a Map-like with forEach. */
+const makeReport = (entries: Record<string, unknown>[]): RTCStatsReport => {
+  const map = new Map<string, Record<string, unknown>>();
+  entries.forEach((e) => map.set(e.id as string, e));
+  return map as unknown as RTCStatsReport;
+};
+
+const report = (over: {
+  bytesSent?: number;
+  bytesReceived?: number;
+  framesEncoded?: number;
+  totalEncodeTime?: number;
+  jitterBufferDelay?: number;
+  jitterBufferEmittedCount?: number;
+  packetsLost?: number;
+  packetsReceived?: number;
+  limit?: string;
+  localType?: string;
+  remoteType?: string;
+} = {}) =>
+  makeReport([
+    {
+      id: "out1", type: "outbound-rtp", kind: "video",
+      bytesSent: over.bytesSent ?? 0,
+      framesEncoded: over.framesEncoded ?? 0,
+      framesSent: over.framesEncoded ?? 0,
+      totalEncodeTime: over.totalEncodeTime ?? 0,
+      retransmittedBytesSent: 0,
+      frameWidth: 426, frameHeight: 240,
+      qualityLimitationReason: over.limit ?? "none",
+      qualityLimitationDurations: { none: 1, cpu: 0, bandwidth: 0 },
+      keyFramesEncoded: 3,
+    },
+    {
+      id: "in1", type: "inbound-rtp", kind: "video",
+      bytesReceived: over.bytesReceived ?? 0,
+      packetsLost: over.packetsLost ?? 0,
+      packetsReceived: over.packetsReceived ?? 0,
+      jitterBufferDelay: over.jitterBufferDelay ?? 0,
+      jitterBufferEmittedCount: over.jitterBufferEmittedCount ?? 0,
+      framesPerSecond: 24, frameWidth: 426, frameHeight: 240, freezeCount: 0,
+    },
+    { id: "rin1", type: "remote-inbound-rtp", kind: "video", roundTripTime: 0.042, fractionLost: 0.01 },
+    {
+      id: "cp1", type: "candidate-pair", state: "succeeded", nominated: true,
+      localCandidateId: "lc1", remoteCandidateId: "rc1",
+      availableOutgoingBitrate: 1_500_000, currentRoundTripTime: 0.05,
+    },
+    { id: "lc1", type: "local-candidate", candidateType: over.localType ?? "host", protocol: "udp" },
+    { id: "rc1", type: "remote-candidate", candidateType: over.remoteType ?? "host" },
+  ]);
+
+describe("sampleFromReport", () => {
+  it("returns null on the first call, having recorded a baseline to diff against", () => {
+    const baselines = new Map<string, StatsBaseline>();
+    expect(sampleFromReport("p1", report(), baselines, 1000)).toBeNull();
+    expect(baselines.has("p1")).toBe(true);
+  });
+
+  it("derives outbound and inbound bitrate from the byte delta over the interval", () => {
+    const baselines = new Map<string, StatsBaseline>();
+    sampleFromReport("p1", report({ bytesSent: 0, bytesReceived: 0 }), baselines, 0);
+    // 125_000 bytes over 2s = 1_000_000 bits/s = 500 kbps.
+    const s = sampleFromReport(
+      "p1",
+      report({ bytesSent: 125_000, bytesReceived: 250_000 }),
+      baselines,
+      2000,
+    );
+    expect(s!.outKbps).toBe(500);
+    expect(s!.inKbps).toBe(1000);
+  });
+
+  it("derives playout latency in ms from the jitter-buffer delta, not the cumulative total", () => {
+    // This is the field that quantifies "the delay is obvious", so the ratio must be per-frame
+    // over the interval rather than lifetime-average.
+    const baselines = new Map<string, StatsBaseline>();
+    sampleFromReport("p1", report({ jitterBufferDelay: 100, jitterBufferEmittedCount: 1000 }), baselines, 0);
+    // 4.8s of added delay over 48 newly emitted frames = 100ms each.
+    const s = sampleFromReport(
+      "p1",
+      report({ jitterBufferDelay: 104.8, jitterBufferEmittedCount: 1048 }),
+      baselines,
+      2000,
+    );
+    expect(s!.jitterMs).toBe(100);
+  });
+
+  it("derives per-frame encode cost in ms, the direct CPU signal", () => {
+    const baselines = new Map<string, StatsBaseline>();
+    sampleFromReport("p1", report({ framesEncoded: 0, totalEncodeTime: 0 }), baselines, 0);
+    // 0.48s of encode time across 48 frames = 10ms/frame.
+    const s = sampleFromReport(
+      "p1",
+      report({ framesEncoded: 48, totalEncodeTime: 0.48 }),
+      baselines,
+      2000,
+    );
+    expect(s!.encodeMsPerFrame).toBe(10);
+    expect(s!.encodeFps).toBe(24);
+  });
+
+  it("computes inbound loss as a share of the interval's packets, not lifetime", () => {
+    const baselines = new Map<string, StatsBaseline>();
+    sampleFromReport("p1", report({ packetsLost: 500, packetsReceived: 500 }), baselines, 0);
+    const s = sampleFromReport(
+      "p1",
+      report({ packetsLost: 505, packetsReceived: 595 }),
+      baselines,
+      2000,
+    );
+    // 5 lost of 100 in this interval = 5%, despite a much worse lifetime ratio.
+    expect(s!.inLossPct).toBe(5);
+  });
+
+  it("surfaces the candidate types, so a relayed pair is visible", () => {
+    const baselines = new Map<string, StatsBaseline>();
+    sampleFromReport("p1", report({ localType: "relay", remoteType: "srflx" }), baselines, 0);
+    const s = sampleFromReport("p1", report({ localType: "relay", remoteType: "srflx" }), baselines, 2000);
+    expect(s!.candType).toBe("relay/srflx");
+    expect(s!.availOutKbps).toBe(1500);
+  });
+
+  it("carries qualityLimitationReason through verbatim", () => {
+    const baselines = new Map<string, StatsBaseline>();
+    sampleFromReport("p1", report({ limit: "bandwidth" }), baselines, 0);
+    expect(sampleFromReport("p1", report({ limit: "bandwidth" }), baselines, 2000)!.limit).toBe("bandwidth");
+  });
+
+  it("keeps baselines per peer, so one peer's readings never contaminate another's", () => {
+    const baselines = new Map<string, StatsBaseline>();
+    sampleFromReport("a", report({ bytesSent: 0 }), baselines, 0);
+    sampleFromReport("b", report({ bytesSent: 1_000_000 }), baselines, 0);
+    const a = sampleFromReport("a", report({ bytesSent: 125_000 }), baselines, 2000);
+    expect(a!.outKbps).toBe(500);
+  });
+});
+
+const peer = (over: Partial<PeerSample> = {}): PeerSample => ({
+  peerId: "p", outKbps: 450, encodeFps: 24, sentFps: 24, outRes: "426x240",
+  limit: "none", limitDurations: {}, encodeMsPerFrame: 8, retransKbps: 0, keyFrames: 1,
+  rttMs: 20, remoteLossPct: 0, inKbps: 450, decodeFps: 24, inRes: "426x240",
+  jitterMs: 40, inLossPct: 0, freezeCount: 0, candType: "host/host", candProto: "udp",
+  availOutKbps: 2000, pairRttMs: 20,
+  ...over,
+});
+
+describe("summarize", () => {
+  it("totals outbound across peers — the aggregate uplink demand a budget would cap", () => {
+    const mesh = summarize([peer(), peer(), peer(), peer()]);
+    expect(mesh.totalOutKbps).toBe(1800);
+  });
+
+  it("reports the tightest headroom, ignoring peers that reported none", () => {
+    const mesh = summarize([peer({ availOutKbps: 2000 }), peer({ availOutKbps: 900 }), peer({ availOutKbps: 0 })]);
+    expect(mesh.minAvailOutKbps).toBe(900);
+  });
+
+  it("reports worst-case jitter and rtt rather than an average", () => {
+    // An average would hide the one peer actually experiencing the delay.
+    const mesh = summarize([peer({ jitterMs: 30, rttMs: 10 }), peer({ jitterMs: 400, rttMs: 350 })]);
+    expect(mesh.worstJitterMs).toBe(400);
+    expect(mesh.worstRttMs).toBe(350);
+  });
+
+  it("collects the distinct limitation reasons, dropping 'none'", () => {
+    const mesh = summarize([peer({ limit: "none" }), peer({ limit: "cpu" }), peer({ limit: "cpu" }), peer({ limit: "bandwidth" })]);
+    expect(mesh.limits.sort()).toEqual(["bandwidth", "cpu"]);
+  });
+
+  it("flags a relayed mesh when ANY single pair is relayed", () => {
+    expect(summarize([peer(), peer({ candType: "relay/host" })]).anyRelayed).toBe(true);
+    expect(summarize([peer(), peer({ candType: "srflx/srflx" })]).anyRelayed).toBe(false);
+  });
+});
+
+describe("worstQuality", () => {
+  it("reports the worst peer, not an arbitrary one", () => {
+    // The old poller read allConns[0] only, so a single healthy peer could mask a broken mesh.
+    expect(worstQuality([peer({ inLossPct: 0 }), peer({ inLossPct: 20 })])).toBe("poor");
+  });
+
+  it("keeps the original 2%/8% thresholds so the dot's meaning is unchanged", () => {
+    expect(worstQuality([peer({ inLossPct: 1.9 })])).toBe("good");
+    expect(worstQuality([peer({ inLossPct: 2.1 })])).toBe("fair");
+    expect(worstQuality([peer({ inLossPct: 7.9 })])).toBe("fair");
+    expect(worstQuality([peer({ inLossPct: 8.1 })])).toBe("poor");
+  });
+
+  it("reports none with no peers", () => {
+    expect(worstQuality([])).toBe("none");
+  });
+});

@@ -1,0 +1,195 @@
+# Deployment compose file — wires the frontend/Caddy image, backend, Yjs, PeerJS, and
+# Postgres together for the GCP video field-test deployment. See
+# docs/networking/gcp-video-deployment-proposal.md (Option A) and the Docker Build Guide /
+# VM Memory Diagnostic artifacts from that same planning session. For the complete operating
+# guide -- architecture, deploying an update, how a call connects, diagnosing a failure -- see
+# docs/networking/gcp-video-field-test-guide.md.
+#
+# This is DIFFERENT from docker-compose.yaml, which is test/CI-only (db + backend + newman,
+# no frontend, no Caddy, no Yjs/PeerJS).
+#
+# LOCAL build + run (verification only — builds with whatever DEPLOY_DOMAIN is set, normally
+# the example.com placeholder until the real VM/domain exist):
+#   docker compose -f docker-compose.deploy.yaml --env-file .env.deploy build
+#   docker compose -f docker-compose.deploy.yaml --env-file .env.deploy up -d
+#
+# REAL deploy, once the VM and its sslip.io domain exist (see AR_HOST below): build and push
+# from here, then pull and run on the VM itself — the VM never builds anything:
+#   docker compose -f docker-compose.deploy.yaml --env-file .env.deploy build
+#   docker compose -f docker-compose.deploy.yaml --env-file .env.deploy push
+#   # ...on the VM, with just this file + .env.deploy copied over:
+#   docker compose -f docker-compose.deploy.yaml --env-file .env.deploy pull
+#   docker compose -f docker-compose.deploy.yaml --env-file .env.deploy up -d
+#
+# Copy .env.deploy.example to .env.deploy and fill in real values before running — see that
+# file for what's required. No top-level `networks:` block, same convention as
+# docker-compose.yaml — every service reaches the others by name on the default bridge network.
+
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: autodrafter
+      # MUST be test_user, not a made-up name: db/dump.sql is a pg_dump snapshot whose 275
+      # `ALTER TABLE ... OWNER TO test_user;` statements hardcode this exact role name —
+      # see scripts/setup-docker.sh for the identical issue this fixed for .env.test.
+      POSTGRES_USER: test_user
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - ./db/dump.sql:/docker-entrypoint-initdb.d/01_schema.sql
+      - db_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U test_user -d autodrafter"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  backend:
+    image: ${AR_HOST}/backend:latest
+    build:
+      context: .
+      dockerfile: Dockerfile.backend
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://test_user:${POSTGRES_PASSWORD}@db:5432/autodrafter
+      USE_HTTPS: "false" # Caddy is the only thing terminating TLS in this deployment
+      JWT_SECRET: ${JWT_SECRET}
+      AUTODRAFTER_SECRET: ${AUTODRAFTER_SECRET}
+      CHAT_ENCRYPTION_KEY: ${CHAT_ENCRYPTION_KEY}
+      # main.rs's hardcoded CORS fallback list is old dev-LAN IPs — useless here, must be
+      # set explicitly to wherever Caddy is actually serving the frontend from.
+      CORS_ALLOWED_ORIGINS: https://${DEPLOY_DOMAIN}
+      # TURN. The backend mints short-lived relay credentials from this secret — it must be the
+      # same value the coturn service below is started with, or every allocation is rejected
+      # with a 401 that looks exactly like an unreachable server.
+      #
+      # TURN_URIS is deliberately a backend variable, NOT a VITE_ one: the browser learns the
+      # relay's address at runtime from GET /api/turn_credentials, so it is never compiled into
+      # the JS bundle. That is what makes moving the relay to another region later a config
+      # change and a restart rather than a full frontend rebuild and redeploy. Keep it that way.
+      TURN_SHARED_SECRET: ${TURN_SHARED_SECRET}
+      TURN_URIS: turn:${TURN_PUBLIC_IP}:3478?transport=udp,turn:${TURN_PUBLIC_IP}:3478?transport=tcp
+      # Optional. Lifetime of a minted credential; the backend defaults to 3600 when unset. The
+      # frontend renews 5 minutes before expiry, so anything under ~10 minutes just means the
+      # client re-fetches constantly for no benefit.
+      # TURN_TTL_SECS: 3600
+      #
+      # No TURN_REALM here on purpose: the realm is coturn's own, passed to it as --realm below.
+      # The backend never reads one -- it signs credentials with the shared secret alone.
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost:6969/health || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+
+  yjs:
+    image: ${AR_HOST}/yjs:latest
+    build:
+      context: .
+      dockerfile: Dockerfile.node-services
+    command: node yjs-server.cjs
+    depends_on:
+      - backend
+    environment:
+      HOST: "0.0.0.0"
+      PORT: "1234"
+      JWT_SECRET: ${JWT_SECRET}
+      API_URL: http://backend:6969 # plain HTTP internally, matching backend's USE_HTTPS=false
+      USE_HTTPS: "false" # Caddy terminates TLS externally; see yjs-server.cjs's USE_HTTPS toggle
+
+  peerjs:
+    image: ${AR_HOST}/peerjs:latest
+    build:
+      context: .
+      dockerfile: Dockerfile.node-services
+    # No --sslkey/--sslcert: dropping both cleanly falls through to plain HTTP internally
+    # (verified against the installed peerjs CLI's own source — providing only ONE of the
+    # two flags is a hard error, so it's important these stay both-absent, not one-absent).
+    command: npx peerjs --port 9000 --path /peerjs
+    depends_on:
+      - backend
+
+  # TURN relay. Lets two participants who can't reach each other directly — most often one on
+  # mobile data behind Carrier-Grade NAT — connect by relaying through this server instead.
+  # See docs/networking/turn-server.md; policy/hardening lives in coturn/turnserver.conf.
+  #
+  # Not built or pushed: this is the stock upstream image, so there's no `build:` block and it
+  # isn't one of the four images the deploy flow tags into Artifact Registry.
+  coturn:
+    image: coturn/coturn:4.6
+    restart: unless-stopped
+    # Host networking, not a bridge with published ports. Two reasons, both hard:
+    #   1. coturn hands out a relay port per allocation from a range of ~1000. Publishing that
+    #      through Docker's userland proxy spawns a process per port. Upstream's own Docker
+    #      README recommends --network=host "as Docker performs badly with large port ranges".
+    #   2. Bridge NAT would rewrite the source address coturn sees, and coturn advertises what it
+    #      believes its address to be. It would advertise a private one, and every relayed call
+    #      would fail while looking like a client bug.
+    # Cost: no service-name DNS for this container. coturn doesn't talk to the others, so this
+    # doesn't matter — but it's why there's no `depends_on` here either.
+    network_mode: host
+    volumes:
+      - ./coturn/turnserver.conf:/etc/coturn/turnserver.conf:ro
+    # Flags are appended after the config file and win over it. Only environment-specific values
+    # belong here — the config file holds everything that's identical across environments.
+    #
+    # --external-ip is the one that silently breaks everything if wrong. GCP gives the VM a
+    # private address behind 1:1 NAT, so coturn cannot discover its own public IP; without this
+    # it advertises the private one and no relay candidate is ever reachable. The two halves are
+    # kept as separate variables rather than one PUBLIC/PRIVATE string because the backend's
+    # TURN_URIS above needs the public half on its own.
+    #
+    # Get both with:
+    #   gcloud compute instances describe autodrafter-video-test --zone=us-west1-b \
+    #     --format='value(networkInterfaces[0].accessConfigs[0].natIP,networkInterfaces[0].networkIP)'
+    # --listening-ip / --relay-ip are set explicitly rather than left to coturn's auto-discovery.
+    # Under host networking, auto-discovery binds every interface it finds — loopback and the
+    # Docker bridge included — which is surface we don't need and warns about at every start.
+    # --pidfile is redirected only because /var/run isn't writable by the image's non-root user;
+    # Docker owns the process lifecycle, so the file is vestigial, but the warning isn't worth
+    # leaving in the logs where it competes with real ones.
+    command: >-
+      --external-ip=${TURN_PUBLIC_IP}/${TURN_INTERNAL_IP}
+      --listening-ip=${TURN_INTERNAL_IP}
+      --relay-ip=${TURN_INTERNAL_IP}
+      --realm=${DEPLOY_DOMAIN}
+      --static-auth-secret=${TURN_SHARED_SECRET}
+      --pidfile=/var/tmp/turnserver.pid
+
+  web:
+    image: ${AR_HOST}/web:latest
+    build:
+      context: .
+      dockerfile: Dockerfile.frontend
+      args:
+        VITE_API_URL: https://${DEPLOY_DOMAIN}:6969
+        VITE_WS_URL_QUILL: https://${DEPLOY_DOMAIN}:1234
+        VITE_WS_URL_PEER: https://${DEPLOY_DOMAIN}:9000/peerjs
+    depends_on:
+      - backend
+      - yjs
+      - peerjs
+    environment:
+      # Caddy's own runtime substitution — see Caddyfile's {$DEPLOY_DOMAIN}. Independent of
+      # the VITE_* build args above: those are baked into the JS at build time and can't
+      # change without a rebuild; this one Caddy re-reads at container start.
+      DEPLOY_DOMAIN: ${DEPLOY_DOMAIN}
+    ports:
+      - "80:80"
+      - "443:443"
+      # Caddy fronts backend/Yjs/PeerJS on their own ports too (see Caddyfile) — each needs
+      # its own host port mapping, not just 80/443.
+      - "6969:6969"
+      - "1234:1234"
+      - "9000:9000"
+    volumes:
+      # Persists Let's Encrypt certificates across container restarts — without this, every
+      # restart re-requests a certificate, which risks hitting Let's Encrypt's rate limits.
+      - caddy_data:/data
+
+volumes:
+  db_data:
+  caddy_data:

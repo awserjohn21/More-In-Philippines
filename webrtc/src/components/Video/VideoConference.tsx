@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useParams } from "react-router-dom";
 import Peer, { type MediaConnection } from "peerjs";
@@ -25,6 +25,7 @@ import {
   useMediaQuery,
 } from "@mui/material";
 import { alpha } from "@mui/material/styles";
+import type { SxProps, Theme } from "@mui/material/styles";
 import MoreHorizIcon from "@mui/icons-material/MoreHoriz";
 import MicIcon from "@mui/icons-material/Mic";
 import MicOffIcon from "@mui/icons-material/MicOff";
@@ -32,6 +33,7 @@ import VideocamIcon from "@mui/icons-material/Videocam";
 import VideocamOffIcon from "@mui/icons-material/VideocamOff";
 import CallEndIcon from "@mui/icons-material/CallEnd";
 import SettingsIcon from "@mui/icons-material/Settings";
+import NetworkCheckIcon from "@mui/icons-material/NetworkCheck";
 import ScreenShareIcon from "@mui/icons-material/ScreenShare";
 import StopScreenShareIcon from "@mui/icons-material/StopScreenShare";
 import FiberManualRecordIcon from "@mui/icons-material/FiberManualRecord";
@@ -40,6 +42,7 @@ import CloseIcon from "@mui/icons-material/Close";
 import FullscreenIcon from "@mui/icons-material/Fullscreen";
 import FullscreenExitIcon from "@mui/icons-material/FullscreenExit";
 import MeetingRoomIcon from "@mui/icons-material/MeetingRoom";
+import AccessTimeIcon from "@mui/icons-material/AccessTime";
 import GavelIcon from "@mui/icons-material/Gavel";
 import PushPinIcon from "@mui/icons-material/PushPin";
 import PushPinOutlinedIcon from "@mui/icons-material/PushPinOutlined";
@@ -52,36 +55,113 @@ import ChatBubbleOutlineIcon from "@mui/icons-material/ChatBubbleOutlined";
 import Badge from "@mui/material/Badge";
 import CircularProgress from "@mui/material/CircularProgress";
 import DeviceSettingsDialog from "./DeviceSettingsDialog";
+import AudioDspStatusIndicator from "./AudioDspStatusIndicator";
 import RecoveryFallback from "./RecoveryFallback";
+import CallTimer from "./CallTimer";
+import { computeVideoEncodingProfile, computeScreenShareEncodingProfile, encodingParamsKey } from "../Utils/videoEncodingProfile";
+import {
+  useSpeakingState,
+  useIsSpeaking,
+  useFirstSpeaking,
+  LOCAL_SPEAKER_ID,
+} from "../States/SpeakingStates";
+import {
+  sampleFromReport,
+  summarize,
+  worstQuality,
+  videoStatsEnabled,
+  type PeerSample,
+  type MeshSample,
+  type StatsBaseline,
+} from "../Utils/videoStats";
+import {
+  classifyCallHealth,
+  DISCONNECT_GRACE_MS,
+  weOwnTheOffer,
+  type CallDirection,
+  type CallHealth,
+  type CallMeta,
+} from "../Utils/peerLinkHealth";
 import { useCallTypes } from "../States/GlobalTypes";
 import type { PeerConnections } from "../States/GlobalStates";
 import { useTokenState } from "../States/AuthStates";
 import { PEER_CONFIG, PRESENCE_WS_URL } from "../../config/api";
+import { describeIceServers, getIceConfig, primeIceServers } from "../Utils/iceServers";
 import api from "../Utils/apiClient";
+import {
+  startDiagSession,
+  endDiagSession,
+  setOwnPeerId as setDiagOwnPeerId,
+  recordDiag,
+  recordDial,
+  recordIceCandidate,
+  recordCandidateFields,
+  recordIceState,
+  recordSelectedPair,
+  recordPeerError,
+  forgetPeer as forgetDiagPeer,
+  formatPeerSummaries,
+  exportDiagnostics,
+  downloadDiagnosticsFile,
+  getPeerSummaries,
+  classifyVerdict,
+  type FailureVerdict,
+  STUCK_PEER_USER_COPY,
+  stuckPeerRoomToastText,
+  recordTurnProvisioning,
+  isTurnKnownProvisioned,
+} from "./sessionDiagnostics";
+import VideoDiagPanel from "./VideoDiagPanel";
+import { useDiagPanelToggle } from "./videoDiagVisibility";
+import { createSignalPacer, type SignalPacer } from "../Utils/signalPacer";
 import { stopAllLocalMediaTracks } from "../Utils/MediaTrackUtils";
 import { logSessionEvent } from "../Utils/sessionEvents";
 import { showAlert, showConfirm } from "../Utils/AlertContext";
 import { applyRnnoiseToStream } from "../Utils/NoiseSuppression";
 import { applyVoiceEnhancementToStream } from "../Utils/VoiceEnhancement";
+import { buildAudioConstraint } from "../Utils/buildAudioConstraint";
+import {
+  buildVideoConstraint,
+  describeCaptureSettings,
+  CAPTURE_WIDTH,
+  CAPTURE_HEIGHT,
+  CAPTURE_FRAME_RATE,
+} from "../Utils/buildVideoConstraint";
+import { DspStatus, dspLog, logPipelineSummary } from "../Utils/AudioDspTypes";
+import {
+  dropNativeNoiseSuppression,
+  enableNativeNoiseSuppressionFallback,
+  readsNativeNoiseSuppression,
+} from "../Utils/AudioDspFallback";
 import { acquireWithRecovery, MediaUnrecoverableError } from "../Utils/MediaRecovery";
 import type { RecoverySnapshot } from "../Utils/SessionRecovery";
+import { readStoredDevicePreference } from "../Utils/SessionDevicePreference";
 import { getInitials } from "./participantVisuals";
 
 interface VideoChatProps {
   displayName: string;
+  /** "End Session for all" (lawyer only) — ends the session for every
+   * participant and, for the lawyer, clears their persisted room chat. */
   onEndCall: () => void;
+  /** "Leave Call" — disconnects just this participant. Same teardown as
+   * onEndCall, but for the lawyer it leaves persisted room chat intact so
+   * it's there on rejoin. Falls back to onEndCall if not provided. */
+  onLeaveCall?: () => void;
   cameraDeviceId?: string;
   micDeviceId?: string;
   noiseCancellation?: boolean;
   voiceEnhancement?: boolean;
+  /** Reports a mid-call change to the audio prefs back to the owner (SessionPage),
+   * which holds this state — the dialog's toggles used to be discarded entirely. */
+  onAudioPrefsChange?: (prefs: { noiseCancellation: boolean; voiceEnhancement: boolean }) => void;
   onScreenShareChange?: (isSharing: boolean) => void;
   role?: string | null;
   onLobbyStateChange?: (state: LobbyState) => void;
-  /** Elapsed call time, owned by SessionPage. Passed in rather than counted here:
+  /** Wall-clock ms the call started at, owned by SessionPage. Passed in rather than counted here:
    *  this component previously ran its own interval from mount, which drifted from
    *  the header's (that one starts on isInCall and resets), so the room showed two
    *  different times. One source, shown in both places. */
-  elapsedSeconds?: number;
+  callStartedAt?: number | null;
   /** Recording state — UI only, no actual recording. Owned by SessionPage. */
   isRecording?: boolean;
   /** Called when user clicks the Record button to toggle recording state. */
@@ -105,6 +185,10 @@ interface VideoChatProps {
   sharedEditorSenderRef?: React.MutableRefObject<((open: boolean) => void) | null>;
   /** A peer opened or closed the shared document editor. */
   onSharedEditorChange?: (open: boolean) => void;
+  /** Reports the room's true session start, as derived from the server's elapsed count. Lets the
+   *  displayed timer survive a refresh and agree between participants, which a locally-stamped
+   *  start time cannot. */
+  onSessionStartedAt?: (startedAt: number) => void;
   /** A peer started or stopped presenting a document. */
   onRemoteDocPresented?: (doc: PresentedDoc | null) => void;
   /** Control-bar buttons for the room panel, owned by SessionPage. */
@@ -146,7 +230,6 @@ export interface PresentedDoc {
 export interface RoomRosterState {
   participants: [string, string][];
   localPeerId: string;
-  activeSpeakers: Set<string>;
   pinnedPeerId: string | null;
   raisedHands: Set<string>;
   handRaised: boolean;
@@ -165,6 +248,13 @@ interface PresenceMessage {
   /** Parallel to `participants` on the "room-participants" snapshot message. */
   participantNpubs?: Record<string, string | null>;
   doc?: PresentedDoc | null;
+  /** On "session-time-warning": how long the session has left, and its full length. */
+  remainingSeconds?: number;
+  totalSeconds?: number;
+  /** On "session-time": how long the room's session has already been running, server-measured. */
+  elapsedSeconds?: number;
+  /** On "session-ended": why. Absent from older servers, so callers must tolerate undefined. */
+  reason?: string;
 }
 
 type LobbyState =
@@ -180,13 +270,12 @@ type LobbyState =
 
 type ConnectionQuality = "good" | "fair" | "poor" | "none";
 
-const formatElapsed = (s: number) => {
-  const h = Math.floor(s / 3600);
-  const m = Math.floor((s % 3600) / 60);
-  const sec = s % 60;
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return h > 0 ? `${pad(h)}:${pad(m)}:${pad(sec)}` : `${pad(m)}:${pad(sec)}`;
-};
+/** Identifies which synchronized dial fan-out a call belongs to, purely for diagnostics — see
+ *  staggerDials. Not consulted for any connection-establishment decision. */
+interface DialBatchInfo {
+  batchId: string;
+  batchSize: number;
+}
 
 const NameBar = ({ children, small }: { children: React.ReactNode; small?: boolean }) => (
   <Box sx={{
@@ -202,9 +291,16 @@ const NameBar = ({ children, small }: { children: React.ReactNode; small?: boole
 interface ThumbnailTileProps {
   id: string;
   isLocal?: boolean;
+  // "focused"/"thumbnail" are the same tile, sized/positioned as the speaker-mode spotlight or
+  // strip instead of a different render branch, so a peer moving between roles never remounts
+  // (see the speaker-mode layout below, which relies on exactly that). "grid" extends the same
+  // guarantee to gallery mode — it absorbs what used to be the separate RemoteGridTile/local
+  // <Box>, so a gallery↔speaker layout switch is also just a prop change, not a remount.
+  role?: "focused" | "thumbnail" | "grid";
+  // Positioning override (e.g. CSS Grid placement) merged over this tile's own base sizing.
+  sx?: SxProps<Theme>;
   attachVideoRef?: (id: string, el: HTMLVideoElement | null) => void;
   displayName?: string;
-  isActiveSpeaker?: boolean;
   localStreamReady?: boolean;
   attachLocalVideo?: (el: HTMLVideoElement | null) => void;
   isCameraOff?: boolean;
@@ -213,6 +309,21 @@ interface ThumbnailTileProps {
   // unmuted autoplay; attaching muted lets the picture render, then a single user
   // gesture (see the "Tap to enable sound" affordance) flips this to false.
   remoteMuted?: boolean;
+  // Local-only, and only rendered while role === "focused" — matches what the old
+  // speaker-mode focused slot showed before this tile absorbed it.
+  isCameraLoading?: boolean;
+  // Only meaningful while role === "focused": shows the Unpin button.
+  isPinned?: boolean;
+  onUnpin?: () => void;
+  // role === "grid" only, ported from the retired RemoteGridTile — see that component's prior
+  // prop docs for the exact meaning of each of these.
+  hasStream?: boolean;
+  stuck?: boolean;
+  stuckReason?: string | null;
+  tileWidth?: number | null;
+  onTogglePin?: (id: string) => void;
+  // role === "grid" local tile only — shown next to "You · {displayName}".
+  isHost?: boolean;
 }
 
 // Tile geometry for the gallery grid. Tiles used to be sized by width alone
@@ -276,107 +387,86 @@ const useAvailableTileSpace = (deps: unknown[], bottomBoundary: HTMLElement | nu
   return [ref, space] as const;
 };
 
-interface RemoteGridTileProps {
-  peerId: string;
-  attachVideoRef: (id: string, el: HTMLVideoElement | null) => void;
-  displayName: string;
-  isActiveSpeaker: boolean;
-  isPinned: boolean;
-  onTogglePin: (peerId: string) => void;
-  remoteMuted: boolean;
-  // False until a MediaConnection actually delivers a stream for this peer. A tile
-  // is created the moment the presence server announces someone, which is well
-  // before (and sometimes instead of) any media arriving — without this the two
-  // cases render identically as a black rectangle, and a broken link is
-  // indistinguishable from a slow one.
-  hasStream: boolean;
-  // Explicit fitted width in px (see fitTiles). Null on phones, where the mobile
-  // spec keeps one full-width tile per row.
-  tileWidth: number | null;
-}
-
-const RemoteGridTile = React.memo(({ peerId, attachVideoRef, displayName, isActiveSpeaker, isPinned, onTogglePin, remoteMuted, hasStream, tileWidth }: RemoteGridTileProps) => {
-  const videoRef = useCallback(
-    (el: HTMLVideoElement | null) => attachVideoRef(peerId, el),
-    [peerId, attachVideoRef],
-  );
+/**
+ * The green "is speaking" outline, as its own subscribed leaf.
+ *
+ * It subscribes to just its own peer's boolean, so a speech transition re-renders this one
+ * absolutely-positioned overlay instead of the enclosing tile. That matters because the tiles
+ * are React.memo'd but were receiving `isActiveSpeaker` as a prop, so every speech transition
+ * anywhere in the room invalidated the memo on every tile at once — and, before the speaking
+ * store existed, re-rendered SessionPage and the Quill editor too.
+ */
+const SpeakingRing = React.memo(({ peerId, thick = true }: { peerId: string; thick?: boolean }) => {
+  const isSpeaking = useIsSpeaking(peerId);
   return (
     <Box sx={{
-      position: "relative",
-      // Single-column gallery below 640px per the mobile spec — a 160px basis
-      // otherwise packs two tiles per row on a phone and neither is legible.
-      ...(tileWidth ? { flex: `0 0 ${tileWidth}px` } : { flex: { xs: "1 1 100%", sm: "1 1 160px" } }),
-      minWidth: 0,
-      aspectRatio: "16/9", bgcolor: "brand.surface2", borderRadius: 2, overflow: "hidden",
-      animation: "tile-enter 320ms cubic-bezier(0.34,1.56,0.64,1)",
-      "@keyframes tile-enter": {
-        from: { opacity: 0, transform: "scale(0.94) translateY(6px)" },
-        to:   { opacity: 1, transform: "scale(1) translateY(0)" },
-      },
-      "@media (prefers-reduced-motion: reduce)": { animation: "none" },
-    }}>
-      <video
-        ref={videoRef}
-        autoPlay playsInline muted={remoteMuted}
-        style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
-      />
-      {!hasStream && (
-        <Box sx={{
-          position: "absolute", inset: 0, display: "flex", gap: 1,
-          flexDirection: "column", alignItems: "center", justifyContent: "center",
-          bgcolor: "brand.surface2",
-        }}>
-          <CircularProgress size={22} thickness={5} sx={{ color: "text.disabled" }} />
-          <Typography variant="caption" sx={{ color: "text.secondary" }}>
-            Connecting…
-          </Typography>
-        </Box>
-      )}
-      <NameBar>
-        <Typography variant="body2" sx={{ color: "text.primary", fontWeight: 700, textShadow: "0 1px 4px rgba(0,0,0,0.9)", lineHeight: 1.2 }}>
-          {displayName}
-        </Typography>
-      </NameBar>
-      <Box sx={{
-        position: "absolute", inset: 0, borderRadius: "inherit",
-        border: "2.5px solid", borderColor: "success.main",
-        pointerEvents: "none", zIndex: 2,
-        opacity: isActiveSpeaker ? 1 : 0,
-        transition: "opacity 150ms ease",
-      }} />
-      <Tooltip title={isPinned ? "Unpin" : "Pin to speaker view"}>
-        <IconButton
-          size="small"
-          onClick={() => onTogglePin(peerId)}
-          sx={{ position: "absolute", top: 8, right: 8, zIndex: 3, bgcolor: "rgba(0,0,0,0.45)", "@media (max-width: 640px)": { width: 44, height: 44 }, color: isPinned ? "primary.light" : "text.primary", "&:hover": { bgcolor: "rgba(0,0,0,0.7)" } }}
-        >
-          {isPinned ? <PushPinIcon fontSize="small" /> : <PushPinOutlinedIcon fontSize="small" />}
-        </IconButton>
-      </Tooltip>
-    </Box>
+      position: "absolute", inset: 0, borderRadius: "inherit",
+      border: thick ? "2.5px solid" : "2px solid", borderColor: "success.main",
+      pointerEvents: "none", zIndex: 2,
+      opacity: isSpeaking ? 1 : 0,
+      transition: "opacity 150ms ease",
+    }} />
   );
 });
+SpeakingRing.displayName = "SpeakingRing";
 
 const ThumbnailTile = React.memo(({
-  id, isLocal,
-  attachVideoRef, displayName, isActiveSpeaker,
+  id, isLocal, role = "thumbnail", sx,
+  attachVideoRef, displayName,
   localStreamReady, attachLocalVideo, isCameraOff, isMuted, remoteMuted,
+  isCameraLoading, isPinned, onUnpin,
+  hasStream, stuck, stuckReason, tileWidth, onTogglePin, isHost,
 }: ThumbnailTileProps) => {
   const videoRef = useCallback(
     (el: HTMLVideoElement | null) => attachVideoRef?.(id, el),
     [id, attachVideoRef],
   );
+  const isFocused = role === "focused";
+  const isGrid = role === "grid";
+  // "focused" and "grid" both get the large-tile treatment (full name, bigger icons,
+  // non-small NameBar) that a small filmstrip thumbnail doesn't.
+  const isLargeTile = isFocused || isGrid;
+  const unpinButton = isFocused && isPinned && (
+    <Tooltip title="Unpin">
+      <IconButton
+        size="small"
+        onClick={onUnpin}
+        sx={{ position: "absolute", top: 8, right: 8, zIndex: 3, bgcolor: "rgba(0,0,0,0.45)", "@media (max-width: 640px)": { width: 44, height: 44 }, color: "text.primary", "&:hover": { bgcolor: "rgba(0,0,0,0.7)" } }}
+      >
+        <PushPinIcon fontSize="small" />
+      </IconButton>
+    </Tooltip>
+  );
+  // Ported from the retired RemoteGridTile: grid role always shows a two-state
+  // pin/unpin toggle (not just an unpin affordance), for both local and remote tiles.
+  const gridPinButton = isGrid && onTogglePin && (
+    <Tooltip title={isPinned ? "Unpin" : "Pin to speaker view"}>
+      <IconButton
+        size="small"
+        onClick={() => onTogglePin(id)}
+        sx={{ position: "absolute", top: 8, right: 8, zIndex: 3, bgcolor: "rgba(0,0,0,0.45)", "@media (max-width: 640px)": { width: 44, height: 44 }, color: isPinned ? "primary.light" : "text.primary", "&:hover": { bgcolor: "rgba(0,0,0,0.7)" } }}
+      >
+        {isPinned ? <PushPinIcon fontSize="small" /> : <PushPinOutlinedIcon fontSize="small" />}
+      </IconButton>
+    </Tooltip>
+  );
+  const pinControl = isGrid ? gridPinButton : unpinButton;
   return (
     <Box sx={{
       position: "relative",
+      minWidth: 0,
       // 96px filmstrip tiles on phones, per the mobile spec; the fluid clamp keeps
       // its existing behaviour above that width (13vw would collapse to ~47px on a
       // phone and clamp to 90px, so this is a small, deliberate bump to spec).
-      flex: "0 0 clamp(90px, 13vw, 150px)",
-      "@media (max-width: 640px)": { flex: "0 0 96px" },
+      // Grid role has its own fitted/full-width phone behavior (see tileWidth and
+      // GRID MODE's flex fallback below), so it opts out of the thumbnail sizing.
+      flex: isGrid
+        ? (tileWidth ? `0 0 ${tileWidth}px` : { xs: "1 1 100%", sm: "1 1 160px" })
+        : (isFocused ? 1 : "0 0 clamp(90px, 13vw, 150px)"),
+      ...(!isFocused && !isGrid ? { "@media (max-width: 640px)": { flex: "0 0 96px" } } : {}),
       aspectRatio: "16/9",
-      bgcolor: "brand.surface2", borderRadius: 1.5, overflow: "hidden",
-      ...(isLocal ? { outline: "2px solid", outlineColor: "primary.main", outlineOffset: "1px" } : {}),
+      bgcolor: "brand.surface2", borderRadius: isLargeTile ? 2 : 1.5, overflow: "hidden",
+      ...(isLocal && !isFocused ? { outline: "2px solid", outlineColor: "primary.main", outlineOffset: isGrid ? "2px" : "1px" } : {}),
       transition: "opacity 240ms ease",
       ...(!isLocal ? {
         animation: "tile-enter 320ms cubic-bezier(0.34,1.56,0.64,1)",
@@ -386,21 +476,34 @@ const ThumbnailTile = React.memo(({
         },
         "@media (prefers-reduced-motion: reduce)": { animation: "none" },
       } : {}),
+      ...sx,
     }}>
       {isLocal ? (
         <>
+          {isLargeTile && isCameraLoading && (
+            <Skeleton variant="rectangular" sx={{ position: "absolute", inset: 0, bgcolor: "brand.surfaceRaise", zIndex: 1 }} />
+          )}
           {localStreamReady && (
-            <video ref={attachLocalVideo} autoPlay playsInline muted style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} />
+            <video ref={attachLocalVideo} autoPlay playsInline muted style={{ width: "100%", height: "100%", objectFit: "cover", display: "block", transform: "scaleX(-1)" }} />
           )}
           {isCameraOff && (
             <Box sx={{ position: "absolute", inset: 0, bgcolor: "brand.surface2", display: "flex", alignItems: "center", justifyContent: "center" }}>
-              <VideocamOffIcon sx={{ color: "text.disabled", fontSize: 20 }} />
+              <VideocamOffIcon sx={{ color: "text.disabled", fontSize: isLargeTile ? 32 : 20 }} />
             </Box>
           )}
-          <NameBar small>
-            {isMuted && <MicOffIcon sx={{ color: "error.main", fontSize: 12 }} />}
-            <Typography variant="caption" sx={{ color: "text.primary", fontWeight: 700, fontSize: "0.72rem", textShadow: "0 1px 3px rgba(0,0,0,0.9)", lineHeight: 1.2 }}>You</Typography>
+          <NameBar small={!isLargeTile}>
+            {isMuted && <MicOffIcon sx={{ color: "error.main", fontSize: isLargeTile ? 14 : 12 }} />}
+            <Typography variant={isLargeTile ? "body2" : "caption"} sx={{ color: "text.primary", fontWeight: 700, fontSize: isLargeTile ? undefined : "0.72rem", textShadow: "0 1px 3px rgba(0,0,0,0.9)", lineHeight: 1.2 }}>
+              {isLargeTile ? `You · ${displayName}` : "You"}
+            </Typography>
+            {isGrid && isHost && (
+              <Typography variant="caption" sx={{ color: "warning.main", fontWeight: 700, ml: 0.25 }}>
+                HOST
+              </Typography>
+            )}
           </NameBar>
+          {isLargeTile && <SpeakingRing peerId={LOCAL_SPEAKER_ID} />}
+          {pinControl}
         </>
       ) : (
         <>
@@ -409,18 +512,35 @@ const ThumbnailTile = React.memo(({
             autoPlay playsInline muted={remoteMuted}
             style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
           />
-          <NameBar small>
-            <Typography variant="caption" sx={{ color: "text.primary", fontWeight: 700, fontSize: "0.72rem", textShadow: "0 1px 3px rgba(0,0,0,0.9)", lineHeight: 1.2 }}>
+          {isGrid && !hasStream && (
+            <Box sx={{
+              position: "absolute", inset: 0, display: "flex", gap: 0.5, px: 1,
+              flexDirection: "column", alignItems: "center", justifyContent: "center",
+              bgcolor: "brand.surface2",
+            }}>
+              <CircularProgress size={22} thickness={5} sx={{ color: stuck ? "warning.main" : "text.disabled" }} />
+              <Typography variant="caption" sx={{ color: stuck ? "warning.main" : "text.secondary" }}>
+                {stuck ? "Still trying to connect…" : "Connecting…"}
+              </Typography>
+              {stuck && (
+                <Typography variant="caption" sx={{ color: "text.secondary", fontSize: 10.5, textAlign: "center" }}>
+                  {stuckReason ?? "May be a network issue on their end — try a different network if it continues."}
+                </Typography>
+              )}
+            </Box>
+          )}
+          {(isGrid ? hasStream && isCameraOff : !isFocused && isCameraOff) && (
+            <Box sx={{ position: "absolute", inset: 0, bgcolor: "brand.surface2", display: "flex", alignItems: "center", justifyContent: "center" }}>
+              <VideocamOffIcon sx={{ color: "text.disabled", fontSize: isGrid ? 32 : 20 }} />
+            </Box>
+          )}
+          <NameBar small={!isLargeTile}>
+            <Typography variant={isLargeTile ? "body2" : "caption"} sx={{ color: "text.primary", fontWeight: 700, fontSize: isLargeTile ? undefined : "0.72rem", textShadow: "0 1px 3px rgba(0,0,0,0.9)", lineHeight: 1.2 }}>
               {displayName}
             </Typography>
           </NameBar>
-          <Box sx={{
-            position: "absolute", inset: 0, borderRadius: "inherit",
-            border: "2px solid", borderColor: "success.main",
-            pointerEvents: "none", zIndex: 2,
-            opacity: isActiveSpeaker ? 1 : 0,
-            transition: "opacity 150ms ease",
-          }} />
+          <SpeakingRing peerId={id} thick={isLargeTile} />
+          {pinControl}
         </>
       )}
     </Box>
@@ -430,14 +550,16 @@ const ThumbnailTile = React.memo(({
 const VideoChat: React.FC<VideoChatProps> = ({
   displayName,
   onEndCall,
+  onLeaveCall = onEndCall,
   cameraDeviceId,
   micDeviceId,
   noiseCancellation = true,
   voiceEnhancement = true,
+  onAudioPrefsChange,
   onScreenShareChange,
   role,
   onLobbyStateChange,
-  elapsedSeconds,
+  callStartedAt,
   isRecording = false,
   onRecordingChange,
   onRecordingReady,
@@ -446,6 +568,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
   presentSenderRef,
   sharedEditorSenderRef,
   onSharedEditorChange,
+  onSessionStartedAt,
   onRemoteDocPresented,
   onOpenPanel,
   panelUnreadCount = 0,
@@ -475,6 +598,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
     removeParticipant,
     clearParticipants,
     upsertParticipantNpub,
+    setAudioDspStatus,
   } = useCallTypes();
 
   /**
@@ -491,8 +615,19 @@ const VideoChat: React.FC<VideoChatProps> = ({
   // simply carry npub: null in that case (same trust model as displayName today).
   const npub = useTokenState((state) => state.npub);
 
-  const [isMuted, setIsMuted] = useState(false);
-  const [isCameraOff, setIsCameraOff] = useState(false);
+  // Reflects whatever the pre-join preview's mic/camera toggles were set to
+  // when Start was clicked (see JoinSessionPreview.tsx + SessionDevicePreference.ts) —
+  // read once at mount so the mute/camera buttons show the right icon
+  // immediately, before the stream even finishes acquiring. Falls back to
+  // both-on if no preference was stored (e.g. reached this page directly).
+  const initialDevicePreferenceRef = useRef(readStoredDevicePreference(room));
+  const [isMuted, setIsMuted] = useState(() => !initialDevicePreferenceRef.current.micEnabled);
+  const [isCameraOff, setIsCameraOff] = useState(() => !initialDevicePreferenceRef.current.videoEnabled);
+  // The acquire effect below also reruns for mid-session recovery/reconnect
+  // (acquireNonce). The pre-join preference must only apply to that first
+  // acquisition — reapplying it on every reconnect would silently revert a
+  // mute/camera toggle the user changed live during the call.
+  const hasAppliedInitialDevicePreferenceRef = useRef(false);
   const [isCameraLoading, setIsCameraLoading] = useState(true);
   const [localStreamReady, setLocalStreamReady] = useState(false);
   const [cameraError, setCameraError] = useState<string | null>(null);
@@ -501,6 +636,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
   // signaling channel to the other peer is not.
   const [mediaLinkError, setMediaLinkError] = useState<string | null>(null);
   const [showSettings, setShowSettings] = useState(false);
+  const { visible: diagPanelVisible, toggle: toggleDiagPanel } = useDiagPanelToggle();
 
   // Recovery state — shown only when MediaRecovery exhausts all five tiers.
   const [showRecoveryFallback, setShowRecoveryFallback] = useState(false);
@@ -528,12 +664,15 @@ const VideoChat: React.FC<VideoChatProps> = ({
   // new render branch it drives can only ever run while nobody is sharing.
   const [layoutMode, setLayoutMode] = useState<"gallery" | "speaker">("gallery");
   const [pinnedPeerId, setPinnedPeerId] = useState<string | null>(null);
-  const [activeSpeakers, setActiveSpeakers] = useState<Set<string>>(new Set());
   const [showAudioPrompt, setShowAudioPrompt] = useState(false);
   // Raise hand (Stage 6 phase 5) — relayed room-wide via the presence socket
   // (RoomBroadcast on the backend), same pattern as screen-share start/stop.
   const [raisedHands, setRaisedHands] = useState<Set<string>>(new Set());
   const [handRaised, setHandRaised] = useState(false);
+  // Remote camera-off state, relayed room-wide via the presence socket, same
+  // pattern as raise-hand above — without this, other participants have no
+  // signal a peer's camera is off and just see a black/frozen tile.
+  const [camerasOff, setCamerasOff] = useState<Set<string>>(new Set());
   // Remote video elements start muted so mobile browsers allow autoplay to render
   // the picture at all (they block unmuted autoplay without a prior user gesture).
   // Flipped to false by the "Tap to enable sound" banner below — moving an
@@ -552,6 +691,12 @@ const VideoChat: React.FC<VideoChatProps> = ({
   const [knockRequests, setKnockRequests] = useState<{ peerId: string; displayName: string }[]>([]);
   const [isHostAbsent, setIsHostAbsent] = useState(false);
   const [sessionEnded, setSessionEnded] = useState(false);
+  /** Why the session ended, straight from the server. Drives the overlay's wording — a session
+   *  that ran out of time should not be announced the same way as one the lawyer closed. */
+  const [sessionEndReason, setSessionEndReason] = useState<string | null>(null);
+  /** Seconds left when the server last warned us, or null if it hasn't. Stored as the number the
+   *  server sent rather than a rendered string, so a live countdown can reuse it later. */
+  const [timeWarningSeconds, setTimeWarningSeconds] = useState<number | null>(null);
 
   // Ref so WS/PeerJS closures can read current lobby state without stale captures.
   const lobbyStateRef = useRef<LobbyState>(role === "admin" ? "admitted" : "joining");
@@ -564,10 +709,24 @@ const VideoChat: React.FC<VideoChatProps> = ({
   // Quality. (Elapsed time is owned by SessionPage's header band — this
   // component deliberately keeps no timer of its own, so the two can't drift.)
   const [connQuality, setConnQuality] = useState<ConnectionQuality>("none");
+  /** Latest telemetry, only populated when stats are enabled — see the diagnostics overlay. */
+  const [meshStats, setMeshStats] = useState<MeshSample | null>(null);
 
   // Audio pipeline cleanup
   const rnnoiseCleanupRef = useRef<(() => void) | null>(null);
   const enhanceCleanupRef = useRef<(() => void) | null>(null);
+  // One AudioContext shared by both DSP stages. Previously each stage built its own and
+  // they ran chained — two graphs and two lots of buffer latency for one pipeline.
+  const dspContextRef = useRef<AudioContext | null>(null);
+  // Cancels the pending 5s "is audio actually flowing?" check on teardown/rebuild.
+  const signalCheckTimerRef = useRef<number | null>(null);
+  // Generation counter for DSP chain builds. Bumped at the start of every acquisition
+  // and every mid-call toggle; a build only commits its result to shared refs if this
+  // counter still matches the value it captured when it started — otherwise a newer
+  // build has already superseded it and it self-cleans instead of stomping fresher
+  // state. Needed because StrictMode double-invokes the acquisition effect in dev,
+  // so two builds can genuinely be in flight at once.
+  const dspRunIdRef = useRef(0);
 
   // Screen share refs
   const screenTrackRef = useRef<MediaStreamTrack | null>(null);
@@ -606,17 +765,47 @@ const VideoChat: React.FC<VideoChatProps> = ({
   const streamRegistryRef = useRef<Map<string, MediaStream>>(new Map());
   // Render-visible mirror of streamRegistryRef's keys — see attachStream.
   const [streamedPeerIds, setStreamedPeerIds] = useState<Set<string>>(new Set());
+  // A peer the reconciliation sweep has redialed at least STUCK_PEER_ATTEMPT_THRESHOLD times
+  // with no connection yet. The sweep's own backoff is deliberately uncapped (see its comment),
+  // and correctly so -- this doesn't change that. It only stops the tile from looking identical
+  // to a connection that's about to succeed, which was the entire "stuck forever, no feedback"
+  // complaint from the office retest.
+  const [stuckPeerIds, setStuckPeerIds] = useState<Set<string>>(new Set());
+  // Populated only for peers already in stuckPeerIds, once diagnostics classify their failure as
+  // a genuine, durable network limitation (see STUCK_PEER_USER_COPY) rather than "still trying".
+  // Drives the tile's specific caption instead of the generic one -- cleared at every site that
+  // clears stuckPeerIds so the two never drift out of sync.
+  const [stuckVerdicts, setStuckVerdicts] = useState<Map<string, FailureVerdict>>(new Map());
   const spotlightContainerRef = useRef<HTMLDivElement | null>(null);
 
   // Quality polling
-  const qualityTimerRef = useRef<number | null>(null);
-  const lastPacketsRef = useRef<{ lost: number; received: number } | null>(null);
+  /** Per-peer cumulative counters, diffed each tick to derive rates. Keyed by peerId so one
+   *  peer's join/leave can't invalidate everyone else's baseline (the old single shared counter
+   *  did exactly that). */
+  const statsBaselinesRef = useRef<Map<string, StatsBaseline>>(new Map());
+  /** Rolling history, exposed via window.__videoStats() for a tester to paste back. */
+  const statsHistoryRef = useRef<MeshSample[]>([]);
+  /** Read once at mount, then togglable at runtime via window.__videoStatsOn(). Lazily
+   *  initialised because useRef evaluates its argument on every render, and this one parses the
+   *  query string and touches localStorage. */
+  const statsEnabledRef = useRef<boolean | null>(null);
+  if (statsEnabledRef.current === null) statsEnabledRef.current = videoStatsEnabled();
 
   // Signaling / PeerJS state
   const wsReadyRef = useRef(false);
   const openPeerIdRef = useRef<string | null>(null);
   const peerReadyRef = useRef(false);
   const hasSentJoinRef = useRef(false);
+  // Camera-off initial-state broadcast: a late joiner's true starting camera
+  // state (which may already be off — pre-join preference, audioOnlyMode, or
+  // noMediaMode) has to reach existing participants once, not just future
+  // toggles. mediaAcquiredRef/initialCameraStateSentRef gate that single send
+  // until both the media acquisition and the presence join have completed;
+  // isCameraOffRef mirrors isCameraOff for read access inside async closures,
+  // the same pattern spotlightPeerIdRef uses below.
+  const mediaAcquiredRef = useRef(false);
+  const initialCameraStateSentRef = useRef(false);
+  const isCameraOffRef = useRef(isCameraOff);
   // `npub` itself can't be read directly inside connectPresence's ws.onopen/interval
   // closures — those are bound once when the presence effect (re)runs and never see
   // a later render's updated `npub` (e.g. once the post-reload token refresh resolves
@@ -631,8 +820,16 @@ const VideoChat: React.FC<VideoChatProps> = ({
   // "Admin" as the sender name instead of the lawyer's real display name.
   const displayNameRef = useRef<string | undefined>(displayName);
   const pendingPeerIdsRef = useRef<Set<string>>(new Set());
+  // Pending glare-recovery timers -- see callPeerIfReady's deterministic tie-break. Keyed by
+  // peerId so a real incoming call arriving first can cancel the fallback before it fires a
+  // second, redundant dial to someone we're already connected to.
+  const selfPromotionTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
   const joinRetryTimerRef = useRef<number | null>(null);
-  const speakerAnalysersRef = useRef<Map<string, { analyser: AnalyserNode; ctx: AudioContext; data: Uint8Array<ArrayBuffer> }>>(new Map());
+  // Shared across every peer's speaking-indicator tap, so the room doesn't spend one
+  // real-time AudioContext thread per peer — see attachSpeakerAnalyser/removeSpeakerAnalyser,
+  // which disconnect just their own node rather than closing this out from under everyone else.
+  const speakerCtxRef = useRef<AudioContext | null>(null);
+  const speakerAnalysersRef = useRef<Map<string, { analyser: AnalyserNode; source: MediaStreamAudioSourceNode; data: Uint8Array<ArrayBuffer> }>>(new Map());
   const silenceCountersRef = useRef<Map<string, number>>(new Map());
   const speakerPollerRef = useRef<number | null>(null);
   const joinRetryCountRef = useRef(0);
@@ -654,11 +851,36 @@ const VideoChat: React.FC<VideoChatProps> = ({
   // otherwise leaving the room could leave an orphan Peer connected.
   const peerRetriesRef = useRef(0);
   const peerRebuildTimerRef = useRef<number | null>(null);
+  /** Keeps the TURN credential fresh across a long call — see the interval in the Peer effect. */
+  const iceRefreshTimerRef = useRef<number | null>(null);
   const teardownRef = useRef(false);
   const retryMediaLinkRef = useRef<(() => void) | null>(null);
 
+  // The encoding parameters actually written to each sender, so a roster change that doesn't
+  // change them is a true no-op instead of re-stamping every existing connection's live encoder
+  // for no reason. WeakMap needs no manual cleanup -- entries fall away with the sender once its
+  // connection closes.
+  //
+  // Keyed on the parameter VALUES, not profile.label: the camera labels embed the peer count
+  // ("mesh-3-reduced" vs "mesh-4-reduced"), but 3 and 4 peers resolve to byte-identical
+  // encodings, so keying on the label re-stamped every live sender in the room the moment a 4th
+  // participant joined -- a simultaneous encoder reset on every peer, for no change at all. That
+  // is the visible hitch reported at the 4th join, and it also violated videoEncodingProfile.ts's
+  // own contract that `label` is "Logging and tests only. Never read for behaviour."
+  const appliedStampRef = useRef<WeakMap<RTCRtpSender, string>>(new WeakMap());
+
+  /**
+   * The presence roster, readable from long-lived closures. The presence-message handler and the
+   * reconciliation sweep both need "who should I be connected to", but the handler is defined
+   * inside an effect that does not depend on the roster, so reading `participants` directly there
+   * captured a stale (usually empty) snapshot.
+   */
+  const participantsRef = useRef<Record<string, string>>(participants);
+  useEffect(() => { participantsRef.current = participants; }, [participants]);
+
   // Keep spotlight ref in sync for use inside ws closure.
   useEffect(() => { spotlightPeerIdRef.current = spotlightPeerId; }, [spotlightPeerId]);
+  useEffect(() => { isCameraOffRef.current = isCameraOff; }, [isCameraOff]);
 
   // `spotlightPeerId` is set only by screen sharing — pinning has its own `pinnedPeerId` —
   // so it is the one source of truth for "a screen share is on the stage", local or remote.
@@ -785,45 +1007,158 @@ const VideoChat: React.FC<VideoChatProps> = ({
     cameraPreviewRef.current.play().catch(console.warn);
   }, [isSharingScreen, showSharePreview]);
 
-  // Connection quality polling.
+  /**
+   * Mesh-wide connection telemetry, and the source for the connection-quality dot.
+   *
+   * Replaces a poller that sampled inbound packet loss from `allConns[0]` only — one arbitrary
+   * peer standing in for the whole mesh — and collected nothing at all about what this device was
+   * *sending*. That left the repeated "video is laggy at 4-5 people" reports undiagnosable, so
+   * the outbound encoding settings were tuned by guesswork instead. See Utils/videoStats.ts for
+   * which fields answer which question.
+   *
+   * Two structural fixes over the old one:
+   *   - **Empty deps.** The old effect keyed on [remotePeerIds], so every join and leave tore it
+   *     down and reset its delta baseline — meaning it produced no reading at all across exactly
+   *     the roster transitions being investigated. Everything here reads through refs.
+   *   - **Every peer, both directions**, with a per-peer baseline rather than one shared counter.
+   */
   useEffect(() => {
-    if (qualityTimerRef.current) window.clearInterval(qualityTimerRef.current);
-    lastPacketsRef.current = null;
+    const SAMPLE_INTERVAL_MS = 2000;
+    const HISTORY_LIMIT = 90; // ~3 minutes, enough to cover a join-by-join walkthrough
 
-    qualityTimerRef.current = window.setInterval(async () => {
-      const allConns = Object.values(peerConnections()).flat();
-      // `peerConnection`, not `_pc`: the private `_pc` exists only in peerjs's
-      // legacy UMD build, and Vite resolves the package via `module` ->
-      // dist/bundler.mjs, where it does not exist at all. So this was always
-      // undefined, the guard below always tripped, and the quality dot reported
-      // "good" for any connected peer without ever measuring packet loss.
-      // Matches how replaceVideoTrackInPeers already reads it below.
-      const pc: RTCPeerConnection | undefined = allConns[0]?.peerConnection;
+    const timer = window.setInterval(async () => {
+      const grouped = peerRef.current?.connections ?? {};
+      const pcs: Array<{ peerId: string; pc: RTCPeerConnection }> = [];
+      for (const [peerId, conns] of Object.entries(grouped)) {
+        // `peerConnection`, not `_pc`: the private `_pc` exists only in peerjs's legacy UMD
+        // build, and Vite resolves the package via `module` -> dist/bundler.mjs, where it does
+        // not exist at all — so reading `_pc` was always undefined and the dot reported "good"
+        // for any connected peer without ever measuring anything.
+        const pc = (conns as MediaConnection[]).find((c) => c.peerConnection)?.peerConnection;
+        if (pc) pcs.push({ peerId, pc });
+      }
 
-      if (!pc) { setConnQuality(remotePeerIds.length === 0 ? "none" : "good"); return; }
+      // Prune baselines for peers that have gone, so a rejoin doesn't diff against stale counters.
+      const liveIds = new Set(pcs.map((p) => p.peerId));
+      for (const id of Array.from(statsBaselinesRef.current.keys())) {
+        if (!liveIds.has(id)) statsBaselinesRef.current.delete(id);
+      }
 
-      try {
-        const stats = await pc.getStats();
-        let lost = 0, received = 0;
-        stats.forEach((r: RTCStats & Record<string, unknown>) => {
-          if (r.type === "inbound-rtp" && r["kind"] === "video") {
-            lost += (r["packetsLost"] as number) ?? 0;
-            received += (r["packetsReceived"] as number) ?? 0;
+      if (pcs.length === 0) {
+        setConnQuality("none");
+        return;
+      }
+
+      const samples: PeerSample[] = [];
+      for (const { peerId, pc } of pcs) {
+        try {
+          const report = await pc.getStats();
+          const sample = sampleFromReport(peerId, report, statsBaselinesRef.current);
+          if (sample) samples.push(sample);
+
+          // Diagnostics: the stats report is the only place the *remote* side's candidates are
+          // visible — peerjs owns the signaling channel and never surfaces the candidates it
+          // applies, so there is no event to listen to. recordCandidateFields de-dupes, which
+          // is what makes it safe to re-harvest the same report every tick.
+          report.forEach((raw) => {
+            const r = raw as unknown as Record<string, unknown>;
+            const t = r.type as string;
+            if (t !== "local-candidate" && t !== "remote-candidate") return;
+            recordCandidateFields(peerId, t === "local-candidate" ? "local" : "remote", {
+              type: (r.candidateType as string) ?? "unknown",
+              protocol: ((r.protocol as string) ?? "unknown").toLowerCase(),
+              address: (r.address as string) ?? (r.ip as string) ?? "",
+              port: r.port != null ? String(r.port) : undefined,
+            });
+          });
+
+          // candType is "<local>/<remote>" by construction (videoStats.ts) — "?" while no pair
+          // has been selected yet, which is exactly when there is nothing to record.
+          if (sample && sample.candType.includes("/") && !sample.candType.includes("?")) {
+            const [localType, remoteType] = sample.candType.split("/");
+            recordSelectedPair(peerId, localType, remoteType, sample.candProto);
           }
-        });
-        const prev = lastPacketsRef.current;
-        lastPacketsRef.current = { lost, received };
-        if (!prev) return;
-        const total = (lost - prev.lost) + (received - prev.received);
-        const lossRatio = total > 0 ? (lost - prev.lost) / total : 0;
-        if (lossRatio < 0.02) setConnQuality("good");
-        else if (lossRatio < 0.08) setConnQuality("fair");
-        else setConnQuality("poor");
-      } catch { /* stats not yet available */ }
-    }, 5000);
+        } catch { /* stats not yet available for this peer */ }
+      }
+      if (samples.length === 0) return;
 
-    return () => { if (qualityTimerRef.current) window.clearInterval(qualityTimerRef.current); };
-  }, [remotePeerIds]);
+      setConnQuality(worstQuality(samples));
+
+      const mesh = summarize(samples);
+      statsHistoryRef.current.push(mesh);
+      if (statsHistoryRef.current.length > HISTORY_LIMIT) statsHistoryRef.current.shift();
+
+      if (statsEnabledRef.current) {
+        setMeshStats(mesh);
+        console.table(
+          samples.map((s) => ({
+            peer: s.peerId.slice(0, 8),
+            "↑kbps": s.outKbps,
+            "↓kbps": s.inKbps,
+            limit: s.limit,
+            outRes: s.outRes,
+            encFps: s.encodeFps,
+            "encMs/f": s.encodeMsPerFrame,
+            jitterMs: s.jitterMs,
+            rttMs: Math.max(s.rttMs, s.pairRttMs),
+            "loss%": s.inLossPct,
+            cand: s.candType,
+            availKbps: s.availOutKbps,
+          })),
+        );
+        console.info(
+          `[video-stats] total↑ ${mesh.totalOutKbps}kbps | headroom ${mesh.minAvailOutKbps}kbps | ` +
+            `worst jitter ${mesh.worstJitterMs}ms | worst rtt ${mesh.worstRttMs}ms | ` +
+            `limits [${mesh.limits.join(",") || "none"}]${mesh.anyRelayed ? " | relayed (TURN)" : ""}`,
+        );
+        // A relayed pair used to be flagged as impossible, because the build shipped no TURN
+        // entry. It is now the expected outcome for a pair that can't find a direct path — the
+        // whole reason the relay exists — so this is an observation, not a warning. It still
+        // matters: relaying costs latency and metered egress, so a call where it appears
+        // unexpectedly (both sides on the same WiFi, say) is worth a look.
+        if (mesh.anyRelayed) {
+          console.info(
+            "[video-stats] at least one pair is relayed through TURN — working as designed for a " +
+              "pair with no direct path, but it adds latency and uses relay bandwidth.",
+          );
+        }
+      }
+    }, SAMPLE_INTERVAL_MS);
+
+    return () => window.clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  /**
+   * Console handle for a tester who is not the developer: `__videoStats()` returns the whole
+   * ring buffer as JSON so one person in the call can paste a single blob covering the last few
+   * minutes, rather than everyone needing DevTools open at the right instant.
+   */
+  useEffect(() => {
+    const w = window as unknown as Record<string, unknown>;
+    w.__videoStats = () => JSON.stringify(statsHistoryRef.current, null, 2);
+    w.__videoStatsOn = () => {
+      try { window.localStorage.setItem("adVideoStats", "1"); } catch { /* blocked storage */ }
+      statsEnabledRef.current = true;
+      return "video stats on (persists across reloads)";
+    };
+
+    // Session diagnostics (sessionDiagnostics.ts). `__videoDiag()` is the one to reach for
+    // first: one line per peer saying which tier it reached and what it gathered.
+    // `__videoDiagSave()` writes the full export to a file — the point being that every
+    // participant runs it and the files are compared side by side, which is the thing
+    // chrome://webrtc-internals structurally cannot do.
+    w.__videoDiag = () => formatPeerSummaries();
+    w.__videoDiagJson = () => JSON.stringify(exportDiagnostics(), null, 2);
+    w.__videoDiagSave = () => downloadDiagnosticsFile();
+    return () => {
+      delete w.__videoStats;
+      delete w.__videoStatsOn;
+      delete w.__videoDiag;
+      delete w.__videoDiagJson;
+      delete w.__videoDiagSave;
+    };
+  }, []);
 
   // Attach camera preview stream whenever share preview becomes visible.
   useEffect(() => {
@@ -856,8 +1191,25 @@ const VideoChat: React.FC<VideoChatProps> = ({
   };
 
   const toggleCamera = () => {
+    const next = !isCameraOff;
     localStreamRef.current?.getVideoTracks().forEach((t) => { t.enabled = !t.enabled; });
-    setIsCameraOff((c) => !c);
+    setIsCameraOff(next);
+    socketRef.current?.send(JSON.stringify({
+      type: next ? "camera-off" : "camera-on",
+      room, from: openPeerIdRef.current,
+    }));
+  };
+
+  /** Fires once, as soon as both media acquisition and the presence join have
+   * completed, so existing participants learn this device's true starting
+   * camera state — not just future toggles. See mediaAcquiredRef above. */
+  const maybeSendInitialCameraState = (cameraOffNow: boolean) => {
+    if (initialCameraStateSentRef.current) return;
+    if (!mediaAcquiredRef.current || !hasSentJoinRef.current) return;
+    const ws = socketRef.current;
+    if (!ws || ws.readyState !== WebSocket.OPEN) return;
+    ws.send(JSON.stringify({ type: cameraOffNow ? "camera-off" : "camera-on", room, from: openPeerIdRef.current }));
+    initialCameraStateSentRef.current = true;
   };
 
   const replaceVideoTrackInPeers = (track: MediaStreamTrack) => {
@@ -865,7 +1217,22 @@ const VideoChat: React.FC<VideoChatProps> = ({
       conns.forEach((conn) => {
         const pc: RTCPeerConnection | undefined = conn.peerConnection;
         if (!pc) return;
-        pc.getSenders().find((s) => s.track?.kind === "video")?.replaceTrack(track).catch(console.warn);
+        const sender = pc.getSenders().find((s) => s.track?.kind === "video");
+        if (!sender) return;
+        // Re-assert the cap after the swap. applyVideoQualityCap otherwise only ever runs from
+        // the call.on("stream") handlers, i.e. once per connection at setup -- so every later
+        // track swap (screen share start/stop, camera device change) left the new track running
+        // on whatever the browser defaulted to.
+        sender
+          .replaceTrack(track)
+          // Drop the cached stamp first: replaceTrack keeps the SAME sender object, so the
+          // skip-if-unchanged check in applyVideoQualityCapToPc would otherwise treat this as a
+          // no-op and never re-assert the cap on the swapped-in track.
+          .then(() => {
+            appliedStampRef.current.delete(sender);
+            return applyVideoQualityCapToPc(pc);
+          })
+          .catch(console.warn);
       });
     });
   };
@@ -880,10 +1247,421 @@ const VideoChat: React.FC<VideoChatProps> = ({
     });
   };
 
+  /** Tears down both DSP stages and the shared context. Safe to call repeatedly. */
+  const teardownDspChain = () => {
+    if (signalCheckTimerRef.current !== null) {
+      window.clearTimeout(signalCheckTimerRef.current);
+      signalCheckTimerRef.current = null;
+    }
+    // Stage cleanups disconnect their nodes; the context is ours to close afterwards.
+    rnnoiseCleanupRef.current?.(); rnnoiseCleanupRef.current = null;
+    enhanceCleanupRef.current?.(); enhanceCleanupRef.current = null;
+    dspContextRef.current?.close().catch(() => {});
+    dspContextRef.current = null;
+  };
+
+  /**
+   * Late-failure watchdog. Ordering protects us at setup time, but an AudioContext can
+   * be suspended *after* it was running (backgrounded tab, autoplay policy, device
+   * change) — and by then native suppression has already been dropped. This is the one
+   * case ordering cannot cover, so it is where the fallback genuinely earns its place.
+   */
+  const attachDspContextWatchdog = (ctx: AudioContext) => {
+    // Read through a function so TypeScript doesn't narrow `state` across the await —
+    // `resume()` mutates it, which narrowing can't see.
+    const stateOf = (): AudioContextState => ctx.state;
+
+    ctx.onstatechange = async () => {
+      if (ctx !== dspContextRef.current) return;   // stale context from a previous chain
+      if (stateOf() === "running") return;
+      if (stateOf() === "closed") return;          // ordinary teardown
+
+      dspLog.warn(`rnnoise: context ${stateOf()} — attempting resume`);
+      try {
+        await ctx.resume();
+        if (stateOf() === "running") {
+          dspLog.info("rnnoise: context resumed, chain intact");
+          return;
+        }
+      } catch { /* fall through to the fallback */ }
+
+      dspLog.error("rnnoise: LOST — context could not be resumed");
+      const raw = rawStreamRef.current;
+      const restored = raw ? await enableNativeNoiseSuppressionFallback(raw) : false;
+
+      // A concurrent reapplyAudioDsp could have already committed a newer, healthy chain
+      // during the two awaits above (ctx.resume() and the fallback's applyConstraints+poll) —
+      // don't clobber it.
+      if (ctx !== dspContextRef.current) return;
+
+      // Retire the dead context now rather than leaving it dangling: without this it can fire
+      // onstatechange again later (e.g. suspended -> closed) and re-enter this whole handler.
+      teardownDspChain();
+
+      // The fix: peers were still holding the track from this now-dead context's destination
+      // node, which only outputs silence. Get audio back to them regardless of whether native
+      // suppression could be restored on top -- that's a bonus, not a precondition.
+      const rawAudioTrack = raw?.getAudioTracks()[0] ?? null;
+      replaceAudioTrackInPeers(rawAudioTrack);
+      if (rawAudioTrack) {
+        localStreamRef.current = new MediaStream([
+          ...(localStreamRef.current?.getVideoTracks() ?? []),
+          rawAudioTrack,
+        ]);
+        attachSpeakerAnalyser("__local__", localStreamRef.current);
+        refreshLocalRecordingSource();
+      }
+
+      setAudioDspStatus({
+        rnnoise: restored ? "fallback-native" : "failed",
+        nativeSuppression: restored,
+      });
+    };
+  };
+
+  /**
+   * Samples input vs output peak once, a few seconds in. This is the only signal that
+   * proves audio is *flowing* rather than merely wired up — a silent chain and a
+   * healthy one are indistinguishable in every other log line.
+   *
+   * Deliberately uses its own throwaway AudioContext per stream rather than tapping
+   * `dspContextRef.current` — the same pattern `attachSpeakerAnalyser` already uses
+   * for the speaking indicator below. A first version reused the live DSP context to
+   * add a second `MediaStreamAudioSourceNode` onto a track already wired into that
+   * context's graph, which read as permanent silence — Chromium does not reliably fan
+   * a track out to a source node created after the fact in the same context. A fresh,
+   * dedicated context per tap sidesteps that entirely and matches the codebase's own
+   * proven approach instead of inventing a second, less reliable one.
+   */
+  const scheduleSignalCheck = (rawStream: MediaStream, processedStream: MediaStream) => {
+    signalCheckTimerRef.current = window.setTimeout(async () => {
+      signalCheckTimerRef.current = null;
+
+      // An AnalyserNode reads all-zero if sampled the instant it's connected — its
+      // internal buffer needs at least one real processing block of audio to have
+      // flowed through it first. Sampling repeatedly over a short window and taking
+      // the max avoids reporting a false "-inf" on a perfectly healthy, just-quiet
+      // moment of speech.
+      // Reports *why* a side reads silent, not just that it does — a muted track, a
+      // dead track, and genuine silence on a live track all look identical as a bare
+      // number, and told apart it's the difference between "as expected" and "a bug."
+      const peakOf = async (
+        stream: MediaStream,
+      ): Promise<{ peak: number; state: string }> => {
+        const track = stream.getAudioTracks()[0];
+        if (!track) return { peak: 0, state: "no-track" };
+        if (!track.enabled) return { peak: 0, state: "disabled(muted)" };
+        if (track.readyState !== "live") return { peak: 0, state: track.readyState };
+
+        const tapCtx = new AudioContext();
+        try {
+          if (tapCtx.state === "suspended") await tapCtx.resume();
+          const node = tapCtx.createMediaStreamSource(stream);
+          const analyser = tapCtx.createAnalyser();
+          analyser.fftSize = 512;
+          node.connect(analyser);
+          const buf = new Uint8Array(analyser.fftSize);
+
+          // Time-domain, not frequency-domain: this mirrors `attachSpeakerAnalyser`'s
+          // speaking-detector below (the one proven analyser tap in this file) exactly.
+          // getByteFrequencyData depends on the analyser's minDecibels/maxDecibels
+          // range and heavier default smoothing; two independent attempts using it
+          // here both read permanent silence on a genuinely live, speaking mic.
+          // getByteTimeDomainData is a direct waveform read, immune to both.
+          let peak = 0;
+          for (let sample = 0; sample < 4; sample++) {
+            await new Promise((r) => window.setTimeout(r, 50));
+            analyser.getByteTimeDomainData(buf);
+            for (const v of buf) {
+              const amplitude = Math.abs(v - 128) / 128;
+              if (amplitude > peak) peak = amplitude;
+            }
+          }
+          return { peak, state: "live" };
+        } finally {
+          tapCtx.close().catch(() => {});
+        }
+      };
+
+      // `peak` is already a 0..1 amplitude ratio (time-domain), not a 0..255 byte
+      // magnitude — no /255 normalization needed here, unlike a frequency-domain read.
+      const toDb = (peak: number) => (peak === 0 ? "-inf" : `${Math.round(20 * Math.log10(peak))}`);
+      const [input, output] = await Promise.all([peakOf(rawStream), peakOf(processedStream)]);
+      dspLog.info(
+        `signal check (5s) — input ${toDb(input.peak)}dB [${input.state}], ` +
+          `output ${toDb(output.peak)}dB [${output.state}]`,
+      );
+    }, 5000);
+  };
+
+interface DspChainResult {
+  stream: MediaStream;
+  ctx: AudioContext | null;
+  cleanupRnnoise: (() => void) | null;
+  cleanupVoice: (() => void) | null;
+  rnnoise: DspStatus;
+  voiceEnhancement: DspStatus;
+  nativeSuppression: boolean;
+  sampleRate: number;
+  channelCount: number;
+}
+
+/**
+ * Builds the outgoing audio chain on top of `rawStream`. Deliberately writes to NO
+ * shared ref or store — it only constructs local resources and reports what it built.
+ *
+ * Why: React StrictMode double-invokes the acquisition effect in dev, so two calls to
+ * this function can be in flight at once. If this function committed straight to
+ * `dspContextRef`/the cleanup refs/`audioDspStatus` as it went, whichever run finished
+ * first would have its live AudioContext closed out from under it by the second run's
+ * `teardownDspChain()`, and whichever finished last would win regardless of which one
+ * was actually still wanted — exactly the "wasm loaded twice, context closed mid-setup,
+ * wrong final status" failure this comment is here to prevent a regression of. The
+ * caller commits the result via `commitDspChain` only after confirming, via the
+ * generation counter, that no newer call has started since.
+ */
+const buildDspChain = async (
+  rawStream: MediaStream,
+  prefs: { noiseCancellation: boolean; voiceEnhancement: boolean },
+): Promise<DspChainResult> => {
+  const settings = rawStream.getAudioTracks()[0]?.getSettings();
+  dspLog.info(
+    `mic granted — ${settings?.sampleRate ?? "?"}Hz ${settings?.channelCount ?? "?"}ch ` +
+      `native-ns=${settings?.noiseSuppression ?? "?"} aec=${settings?.echoCancellation ?? "?"} ` +
+      `agc=${settings?.autoGainControl ?? "?"}`,
+  );
+
+  let stream = rawStream;
+  let rnnoise: DspStatus = "disabled";
+  let eq: DspStatus = "disabled";
+  let cleanupRnnoise: (() => void) | null = null;
+  let cleanupVoice: (() => void) | null = null;
+
+  const ctx = (prefs.noiseCancellation || prefs.voiceEnhancement)
+    ? new AudioContext({ sampleRate: 48000 })
+    : null;
+
+  if (prefs.noiseCancellation && ctx) {
+    const result = await applyRnnoiseToStream(stream, ctx);
+    stream = result.stream;
+    cleanupRnnoise = result.cleanup;
+    rnnoise = result.status;
+  }
+
+  // Normally the acquisition constraint already turned native suppression off (that is
+  // the only point Chrome honours it), so there is nothing to do here — checking first
+  // avoids a redundant applyConstraints call that Chrome ignores and that would log a
+  // misleading "KEPT ON" warning about a state that was never on.
+  //
+  // The live drop below still matters for the mid-call toggle turning RNNoise back ON,
+  // where re-acquiring would drop the mic, and for browsers that do honour live changes.
+  if (rnnoise === "active" && readsNativeNoiseSuppression(rawStream)) {
+    await dropNativeNoiseSuppression(rawStream);
+  } else if (rnnoise !== "active" && prefs.noiseCancellation) {
+    dspLog.warn("native-ns: kept on — rnnoise never confirmed");
+  }
+
+  if (prefs.voiceEnhancement && ctx) {
+    const result = await applyVoiceEnhancementToStream(stream, ctx);
+    stream = result.stream;
+    cleanupVoice = result.cleanup;
+    eq = result.status;
+  }
+
+  return {
+    stream,
+    ctx,
+    cleanupRnnoise,
+    cleanupVoice,
+    rnnoise,
+    voiceEnhancement: eq,
+    nativeSuppression: readsNativeNoiseSuppression(rawStream),
+    sampleRate: settings?.sampleRate ?? 48000,
+    channelCount: settings?.channelCount ?? 1,
+  };
+};
+
+  /** Discards a build that lost the race — releases only what it created itself, never
+   * touching a shared ref, since a newer build may already own them. */
+  const discardStaleDspChain = (built: DspChainResult) => {
+    dspLog.warn("toggle/acquire: superseded by a newer run — discarding");
+    built.cleanupRnnoise?.();
+    built.cleanupVoice?.();
+    built.ctx?.close().catch(() => {});
+    built.stream.getAudioTracks().forEach((t) => t.stop());
+  };
+
+  /** Writes a winning build's result into the shared refs and status store. Only ever
+   * called after confirming, via `dspRunIdRef`, that no newer build has started since. */
+  const commitDspChain = (built: DspChainResult, rawStream: MediaStream) => {
+    dspContextRef.current = built.ctx;
+    rnnoiseCleanupRef.current = built.cleanupRnnoise;
+    enhanceCleanupRef.current = built.cleanupVoice;
+    if (built.ctx) attachDspContextWatchdog(built.ctx);
+
+    setAudioDspStatus({
+      rnnoise: built.rnnoise,
+      voiceEnhancement: built.voiceEnhancement,
+      nativeSuppression: built.nativeSuppression,
+    });
+    logPipelineSummary(
+      {
+        rnnoise: built.rnnoise,
+        voiceEnhancement: built.voiceEnhancement,
+        nativeSuppression: built.nativeSuppression,
+        updatedAt: Date.now(),
+      },
+      built.sampleRate,
+      built.channelCount,
+    );
+    scheduleSignalCheck(rawStream, built.stream);
+  };
+
+  /**
+   * Rebuilds the DSP chain mid-call from the retained raw stream — no second
+   * `getUserMedia`, so the mic never drops and no permission prompt reappears.
+   *
+   * Before this existed the in-session settings dialog discarded its result entirely,
+   * so toggling noise cancellation during a call did nothing at all.
+   */
+  const reapplyAudioDsp = async (prefs: {
+    noiseCancellation: boolean;
+    voiceEnhancement: boolean;
+  }) => {
+    const raw = rawStreamRef.current;
+    if (!raw) return;
+
+    const runId = ++dspRunIdRef.current;
+
+    dspLog.info(
+      `toggle: rnnoise=${prefs.noiseCancellation ? "on" : "off"} ` +
+        `eq=${prefs.voiceEnhancement ? "on" : "off"} — rebuilding from retained raw stream`,
+    );
+
+    // Build-before-break: capture the OLD chain's teardown ingredients now, before anything
+    // overwrites the refs, so the currently-live track keeps feeding peers for the whole time
+    // the replacement is being built. Do NOT call teardownDspChain() here — that would silence
+    // the still-live old chain before the new one exists, which is exactly the audible-gap bug
+    // this rewrite fixes. Retiring these only happens after a new chain is safely swapped in
+    // (see the `retireOldChain()` calls below).
+    const previousStream = localStreamRef.current;
+    const oldCtx = dspContextRef.current;
+    const oldRnnoiseCleanup = rnnoiseCleanupRef.current;
+    const oldEnhanceCleanup = enhanceCleanupRef.current;
+    const oldSignalTimer = signalCheckTimerRef.current;
+    const retireOldChain = () => {
+      if (oldSignalTimer !== null) window.clearTimeout(oldSignalTimer);
+      oldRnnoiseCleanup?.();
+      oldEnhanceCleanup?.();
+      oldCtx?.close().catch(() => {});
+    };
+
+    // Turning RNNoise off leaves this stream with no suppression at all, because it was
+    // acquired with native suppression off on the assumption RNNoise would carry it.
+    // Try to restore it live first — Chrome ignores that, so fall back to a full
+    // re-acquire, which is the only thing Chrome honours.
+    if (!prefs.noiseCancellation && !readsNativeNoiseSuppression(raw)) {
+      const restored = await enableNativeNoiseSuppressionFallback(raw);
+      if (!restored) {
+        dspLog.warn("toggle: live restore refused — re-acquiring mic to regain suppression");
+        let reacquired: MediaStream;
+        try {
+          // Try the replacement mic while `raw` is still live and still feeding peers — some
+          // devices/drivers allow two concurrent opens of the same physical microphone.
+          reacquired = await navigator.mediaDevices.getUserMedia({
+            video: false,
+            audio: buildAudioConstraint({ micDeviceId, forceNativeSuppression: true }),
+          });
+        } catch (err: unknown) {
+          const reason = err instanceof Error ? err.name : String(err);
+          dspLog.warn(`toggle: concurrent re-acquire refused (${reason}) — falling back to stop-then-reacquire`);
+          raw.getTracks().forEach((t) => t.stop());
+          reacquired = await navigator.mediaDevices.getUserMedia({
+            video: false,
+            audio: buildAudioConstraint({ micDeviceId, forceNativeSuppression: true }),
+          });
+        }
+        if (runId !== dspRunIdRef.current) {
+          reacquired.getTracks().forEach((t) => t.stop());
+          return;
+        }
+        // Preserve the existing video track — this re-grab is audio-only, so the camera
+        // is untouched and must not be dropped from the outgoing stream.
+        const video = localStreamRef.current?.getVideoTracks() ?? [];
+        const merged = new MediaStream([...video, ...reacquired.getAudioTracks()]);
+        const rebuilt = await buildDspChain(merged, prefs);
+        if (runId !== dspRunIdRef.current) {
+          discardStaleDspChain(rebuilt);
+          // rebuilt.stream's audio track is a different object than reacquired's raw track
+          // when DSP is active — discardStaleDspChain only stops the former, so the newly
+          // opened hardware mic would otherwise leak open.
+          reacquired.getTracks().forEach((t) => t.stop());
+          return;
+        }
+        replaceAudioTrackInPeers(rebuilt.stream.getAudioTracks()[0] ?? null);
+        rawStreamRef.current = merged;
+        localStreamRef.current = rebuilt.stream;
+        attachSpeakerAnalyser("__local__", rebuilt.stream);
+        refreshLocalRecordingSource();
+        commitDspChain(rebuilt, merged);
+        retireOldChain();
+        // Only safe to release the original mic tracks now that nothing references them.
+        raw.getTracks().forEach((t) => t.stop());
+        dspLog.info("toggle: re-acquired with native suppression on");
+        return;
+      }
+    }
+
+    let built: DspChainResult;
+    try {
+      built = await buildDspChain(raw, prefs);
+    } catch (err: unknown) {
+      // The old chain is still live and correctly attached to peers — nothing to redo, and
+      // its status already truthfully describes what's currently being heard.
+      const reason = err instanceof Error ? err.message : String(err);
+      dspLog.error(`toggle: failed to build replacement chain, keeping current audio (${reason})`);
+      return;
+    }
+
+    if (runId !== dspRunIdRef.current) {
+      discardStaleDspChain(built);
+      return;
+    }
+
+    const audioTrack = built.stream.getAudioTracks()[0] ?? null;
+    replaceAudioTrackInPeers(audioTrack);
+    localStreamRef.current = built.stream;
+    attachSpeakerAnalyser("__local__", built.stream);
+    refreshLocalRecordingSource();
+    commitDspChain(built, raw);
+
+    retireOldChain();
+    // Stop only the superseded processed tracks — never the raw capture, which the
+    // next rebuild still needs.
+    if (previousStream && previousStream !== built.stream && previousStream !== raw) {
+      previousStream.getAudioTracks().forEach((t) => { if (t !== audioTrack) t.stop(); });
+    }
+
+    const senderCount = Object.values(peerRef.current?.connections ?? {})
+      .reduce<number>((n, conns) => n + (conns as unknown[]).length, 0);
+    dspLog.info(`toggle: track swapped in ${senderCount} peer sender(s), analyser reattached`);
+  };
+
   const startScreenShare = async (withAudio: boolean) => {
     try {
-      const displayStream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: withAudio });
+      const displayStream = await navigator.mediaDevices.getDisplayMedia({
+        video: {
+          width: { ideal: 1920, max: 1920 },
+          height: { ideal: 1080, max: 1080 },
+          frameRate: { ideal: 5, max: 10 },
+        },
+        audio: withAudio,
+      });
       const screenTrack = displayStream.getVideoTracks()[0];
+      // Tells the encoder this is a still document, not a moving face — the opposite hint from
+      // the camera's "motion" (see applyVideoQualityCapToPc for the matching bitrate/degradation
+      // profile switch).
+      screenTrack.contentHint = "text";
       screenTrackRef.current = screenTrack;
       cameraStreamRef.current = localStreamRef.current;
 
@@ -1265,9 +2043,14 @@ const VideoChat: React.FC<VideoChatProps> = ({
         gain.gain.exponentialRampToValueAtTime(0.001, start + dur);
         osc.start(start);
         osc.stop(start + dur);
+        return osc;
       };
       tone(784, ctx.currentTime, 0.35);        // G5
-      tone(523.25, ctx.currentTime + 0.28, 0.5); // C5
+      const lastTone = tone(523.25, ctx.currentTime + 0.28, 0.5); // C5
+      // Without this, each knock leaves its AudioContext's real-time thread running forever.
+      lastTone.onended = () => {
+        try { ctx.close(); } catch { /* already closed */ }
+      };
     } catch {
       // AudioContext blocked in some environments — silently skip.
     }
@@ -1287,54 +2070,550 @@ const VideoChat: React.FC<VideoChatProps> = ({
   // what left a remote tile permanently black — the presence server re-announced
   // the peer (new-user), but the dedupe below skipped the re-dial. Reap the dead
   // ones and report whether any usable connection remains.
-  const DEAD_ICE_STATES = ["failed", "closed", "disconnected"];
-  const hasLiveConnectionTo = (peerId: string): boolean => {
-    const existing: MediaConnection[] = peerConnections()[peerId] ?? [];
-    let live = false;
-    for (const conn of existing) {
-      const pc = conn.peerConnection;
-      // Judge only on the RTCPeerConnection's own state. `conn.open` is NOT a
-      // liveness signal: an incoming call stays open === false until we answer
-      // it, and answering can take up to 6s while waitForLocalStream polls for
-      // the camera. Reaping on `open` therefore closed pending inbound calls,
-      // and the pending answer() then threw on a dead connection.
-      const dead =
-        !!pc &&
-        (DEAD_ICE_STATES.includes(pc.connectionState) ||
-          DEAD_ICE_STATES.includes(pc.iceConnectionState));
-      if (!dead) live = true;
-      else {
-        // Drop its listeners first: the close handler removes the peer from the
-        // roster and tile list, which is right for a departure but wrong here —
-        // we are discarding a corpse and re-dialing the same person immediately.
-        conn.removeAllListeners?.();
-        conn.close();
-      }
-    }
-    return live;
+  /**
+   * Connection health, direction and negotiation bookkeeping.
+   *
+   * The classification rule itself lives in Utils/peerLinkHealth.ts as a pure function so it can
+   * be unit-tested -- it is the logic whose previous two-state version wedged a mesh pair
+   * permanently, and that rule should not only be exercisable by assembling five people. See that
+   * module's header for the full account of the bug.
+   */
+  // WeakMap: entries fall away with the connection, so there is nothing to clean up.
+  const callMetaRef = useRef<WeakMap<MediaConnection, CallMeta>>(new WeakMap());
+
+  const noteCall = (call: MediaConnection, dir: CallDirection): CallMeta => {
+    const meta: CallMeta = { dir, createdAt: Date.now(), negotiated: false, disconnectedSince: null };
+    callMetaRef.current.set(call, meta);
+    return meta;
   };
 
-  const callPeerIfReady = (peerId: string, stream: MediaStream) => {
-    if (!peerRef.current || !peerReadyRef.current) { pendingPeerIdsRef.current.add(peerId); return; }
-    if (hasLiveConnectionTo(peerId)) return;
+  /** Metadata for a connection, defaulting an unstamped one to a fresh inbound rather than
+   *  instantly-dead, so it still gets a fair negotiation window. */
+  const metaFor = (call: MediaConnection): CallMeta =>
+    callMetaRef.current.get(call) ?? noteCall(call, "in");
 
+  const classifyCall = (call: MediaConnection, now = Date.now()): CallHealth =>
+    classifyCallHealth(call.peerConnection, metaFor(call), now);
+
+  /** Media connections to a peer. Filtered to media so a data connection can't be mistaken
+   *  for a call. */
+  const connectionsTo = (peerId: string): MediaConnection[] =>
+    (peerConnections()[peerId] ?? []).filter((c) => c.type === "media");
+
+  /**
+   * Close a connection without letting its teardown touch the roster or the tiles.
+   *
+   * Safe even for an established one: removeAllListeners drops our handlers first. And for the
+   * un-negotiated case peerjs is safe by construction -- MediaConnection.close() returns early
+   * when `!this.open`, and `_open` only becomes true in answer() or on receiving ANSWER, so an
+   * unanswered inbound and an unanswered outbound both close SILENTLY, emitting nothing.
+   */
+  const discardCall = (call: MediaConnection, why: string) => {
+    console.info(`[peer] discard ${metaFor(call).dir}bound → ${call.peer}: ${why}`);
+    try { call.removeAllListeners?.(); } catch { /* already detached */ }
+    try { call.close(); } catch (e) { console.debug("call already closed", e); }
+  };
+
+  const reapDeadConnectionsTo = (peerId: string) => {
+    for (const call of connectionsTo(peerId)) {
+      if (classifyCall(call) === "dead") discardCall(call, "dead");
+    }
+  };
+
+  /** Best health across every connection to this peer. `excluding` matters for the incoming-call
+   *  glare guard: peerjs registers a just-arrived MediaConnection into peer.connections BEFORE
+   *  emitting "call", so without excluding it, every incoming call would see itself. */
+  const healthTo = (peerId: string, excluding?: MediaConnection): CallHealth | "none" => {
+    let connecting = false;
+    for (const call of connectionsTo(peerId)) {
+      if (call === excluding) continue;
+      const h = classifyCall(call);
+      if (h === "connected") return "connected";
+      if (h === "connecting") connecting = true;
+    }
+    return connecting ? "connecting" : "none";
+  };
+
+  /**
+   * Live outbound senders sharing this device's uplink and CPU. Counted from real peer
+   * connections rather than the roster, which can list participants whose connection isn't up.
+   *
+   * Counts "connecting" alongside "connected": a handshake in flight is about to become a
+   * sender, and flapping the encoding tier as each peer completes would re-stamp every encoder
+   * mid-join. Shares classifyCall with the dial logic, so the encoder's peer count and the dial
+   * decisions can never disagree.
+   */
+  const liveVideoPeerCount = () =>
+    Object.keys(peerRef.current?.connections ?? {}).filter((id) => healthTo(id) !== "none").length;
+
+  /**
+   * Proactively caps outgoing video quality instead of leaving it entirely to Chrome's internal
+   * bandwidth/CPU governor, which we watched throttle resolution unevenly and unpredictably once
+   * several simultaneous mesh connections were active. `degradationPreference:
+   * "maintain-framerate"` favors staying smooth over staying sharp -- the actual complaint was
+   * choppiness, not softness.
+   *
+   * This is the ONLY place that writes sender encoding parameters. setParameters replaces the
+   * whole encodings object rather than merging into it, so a second writer elsewhere would
+   * silently drop whatever this one set.
+   */
+  const applyVideoQualityCapToPc = async (pc: RTCPeerConnection | null | undefined) => {
+    if (!pc) return;
+    const peerCount = liveVideoPeerCount();
+    const cameraProfile = computeVideoEncodingProfile({ peerCount });
+    const screenProfile = computeScreenShareEncodingProfile({ peerCount });
+    // Serialized, not Promise.all: each getParameters() hands back a single-use transaction id,
+    // and concurrent writes to the same sender make all but one of them stale.
+    for (const sender of pc.getSenders().filter((s) => s.track?.kind === "video")) {
+      // A sender currently carrying the screen-share track gets the screen profile instead of
+      // the camera one -- screenTrackRef's set/null ordering around every replaceTrack call
+      // (see startScreenShare/stopScreenShare) already guarantees this is correct at the exact
+      // moment a track swap resolves, with no extra state needed.
+      const isScreenShare = screenTrackRef.current !== null && sender.track === screenTrackRef.current;
+      const profile = isScreenShare ? screenProfile : cameraProfile;
+      // Skip a sender that's already running these exact parameters. Without this, the
+      // roster-change effect below re-stamps EVERY existing connection's live encoder on every
+      // join or leave in the room, even when nothing about the encoding actually changed -- a
+      // real, unnecessary risk on a live connection (setParameters resolving cleanly doesn't
+      // guarantee the browser's encoder recovers cleanly from the reconfiguration; a receiver can
+      // go silently black with no error on either side). Only a genuine parameter change should
+      // ever touch an existing sender.
+      //
+      // Compared on values rather than profile.label on purpose -- see appliedStampRef's comment:
+      // 3-peer and 4-peer camera profiles carry different labels but identical parameters, so a
+      // label comparison reconfigured every encoder in the room when the 4th participant joined.
+      const stamp = encodingParamsKey(profile);
+      const previousStamp = appliedStampRef.current.get(sender);
+      if (previousStamp === stamp) continue;
+      console.info(`[video-profile] re-stamping sender for a live connection: ${previousStamp ?? "(none)"} → ${stamp} (${profile.label})`);
+
+      // Casts needed: a stray legacy `@types/webrtc` package in node_modules redeclares
+      // RTCRtpSender.getParameters() with an older signature that lacks `encodings`, and its
+      // stricter RTCRtpEncodingParameters (requiring `rid`, optional in the real spec) merges
+      // with the correct lib.dom.d.ts one, so a plain `{}` no longer satisfies it either.
+      const params = sender.getParameters() as RTCRtpSendParameters;
+      params.encodings = params.encodings?.length ? params.encodings : ([{}] as RTCRtpEncodingParameters[]);
+      params.encodings[0].maxBitrate = profile.maxBitrateBps;
+      params.encodings[0].scaleResolutionDownBy = profile.scaleResolutionDownBy;
+      params.degradationPreference = profile.degradationPreference;
+      try {
+        await sender.setParameters(params);
+        appliedStampRef.current.set(sender, stamp);
+      } catch (e) {
+        console.warn("⚠️ could not apply video quality cap", e);
+      }
+    }
+  };
+
+  /** Called once a call's RTCPeerConnection is guaranteed to have senders attached (right when
+   *  its remote stream arrives). */
+  const applyVideoQualityCap = (call: MediaConnection) => {
+    void applyVideoQualityCapToPc(call.peerConnection);
+  };
+
+  // Peer count is an input to the profile, so every join and leave has to restamp the senders
+  // that were already up. Without this a 1:1 call that grows to four keeps every pre-existing
+  // connection encoding at the 1:1 profile, and only the newly-dialed ones get the reduced one.
+  useEffect(() => {
+    Object.values(peerRef.current?.connections ?? {}).forEach((conns) => {
+      (conns as MediaConnection[]).forEach((conn) => {
+        void applyVideoQualityCapToPc(conn.peerConnection);
+      });
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [remotePeerIds]);
+
+  /**
+   * How long the non-initiating side of a pair waits for the deterministic initiator's call
+   * before dialing anyway.
+   *
+   * Raised from 3000ms. That value assumed a bare ~1s PeerJS LAN handshake, but the initiator's
+   * dial is gated behind getUserMedia plus the RNNoise WASM DSP chain, which routinely exceeds
+   * 3s -- the answering path's own waitForLocalStream budgets 6s (30 x 200ms) for exactly that.
+   * So the non-initiator self-promoted *while the initiator was still acquiring its camera*, on
+   * essentially every late join, which is what produced the glare collisions in the first place.
+   *
+   * The value is no longer load-bearing now that peer.on("call") resolves collisions
+   * deterministically -- a lost race costs one wasted offer rather than a wedged pair -- but
+   * there is no reason to keep provoking it.
+   */
+  const GLARE_SELF_PROMOTION_MS = 7000;
+
+  /** Floor between dials to one peer, so the sweep, new-user, room-participants and
+   *  peer.on("open") can all call callPeerIfReady freely without stacking offers. */
+  const REDIAL_MIN_INTERVAL_MS = 2500;
+
+  /** Gap between successive signaling actions — dials AND answers alike. One client's single
+   *  PeerJS socket carries every mesh peer's handshake, so firing them in the same tick is what
+   *  turns a lossy link into a synchronized multi-peer stall instead of one isolated slow
+   *  connection. See `signalPacer.ts` for why both directions share one clock. */
+  const DIAL_STAGGER_MS = 200;
+
+  /**
+   * The one clock every signaling-initiating action passes through: outgoing dials, the
+   * reconciliation sweep's re-dials, and inbound answers. Created once per mount; `cancelAll`
+   * on teardown guarantees nothing fires into a destroyed peer.
+   */
+  const signalPacerRef = useRef<SignalPacer | null>(null);
+  if (signalPacerRef.current === null) {
+    signalPacerRef.current = createSignalPacer({ spacingMs: DIAL_STAGGER_MS });
+  }
+  const pace = (fn: () => void) => signalPacerRef.current?.pace(fn);
+  const lastDialAtRef = useRef<Map<string, number>>(new Map());
+  /** Peer ids this client has itself used. A fresh uuid is minted per peer rebuild, so without
+   *  this the reconciliation sweep would happily dial a former self that the presence server
+   *  hasn't reaped yet. */
+  const ownPeerIdsRef = useRef<Set<string>>(new Set());
+  /** The connection currently representing each peer, for identity-guarded teardown. */
+  const activeCallRef = useRef<Map<string, MediaConnection>>(new Map());
+  /** Re-dial bookkeeping for the reconciliation sweep: attempt counts and per-peer backoff. */
+  const redialAttemptsRef = useRef<Map<string, number>>(new Map());
+  const redialNotBeforeRef = useRef<Map<string, number>>(new Map());
+  // Set the first time this session shows the "having trouble connecting" toast, so a second or
+  // third stuck peer in the same call doesn't repeat it. Resets naturally on remount -- a new
+  // call session always gets a fresh sessionRetryKey from SessionPage, same invariant stuckPeerIds
+  // itself already relies on.
+  const stuckNetworkToastShownRef = useRef(false);
+  /** Receive-only stand-in, so a peer can still be dialed when local media failed entirely. */
+  const emptyStreamRef = useRef<MediaStream>(new MediaStream());
+
+  const cancelSelfPromotion = (peerId: string) => {
+    const t = selfPromotionTimersRef.current.get(peerId);
+    if (t) { clearTimeout(t); selfPromotionTimersRef.current.delete(peerId); }
+  };
+
+  /**
+   * Our own ICE state listeners. There were previously ZERO of these in the app --
+   * connectionState was read only from edge-triggered roster handlers, so a connection that
+   * died between roster events died silently and permanently.
+   *
+   * addEventListener, not the on* properties: peerjs's Negotiator owns
+   * pc.oniceconnectionstatechange and reassigns those properties during cleanup, which would
+   * clobber a property handler. Listeners registered this way survive that and die with the pc,
+   * so there is nothing to unsubscribe.
+   */
+  const attachPcWatchdog = (peerId: string, call: MediaConnection) => {
+    const pc = call.peerConnection;
+    if (!pc) return;
+
+    // Candidate-level diagnostics. The stats poller can only read the *selected* pair, which by
+    // definition exists only once a pair has already succeeded -- so without this, every failed
+    // pair (the exact thing we need to explain) is invisible. Recording each candidate as it is
+    // gathered is what distinguishes "we never gathered a reflexive candidate" from "we gathered
+    // one and the pair still failed", and surfaces mDNS `.local` host candidates, which is the
+    // signature of a same-office pair whose network blocks mDNS resolution.
+    pc.addEventListener("icecandidate", (ev) => {
+      recordIceCandidate(peerId, ev.candidate, "local");
+    });
+    pc.addEventListener("icecandidateerror", (ev) => {
+      const e = ev as RTCPeerConnectionIceErrorEvent;
+      // Fires per STUN server that failed to respond -- directly diagnostic for the STUN tier,
+      // and silent in the UI today.
+      recordDiag("ice", "candidate-error", peerId, {
+        url: e.url,
+        errorCode: e.errorCode,
+        errorText: e.errorText,
+      });
+    });
+
+    const onChange = () => {
+      const meta = metaFor(call);
+      const cs = pc.connectionState;
+      const ice = pc.iceConnectionState;
+      recordIceState(peerId, cs, ice);
+      if (cs === "connected" || ice === "connected" || ice === "completed") {
+        meta.negotiated = true;
+        meta.disconnectedSince = null;
+        redialAttemptsRef.current.delete(peerId);
+        redialNotBeforeRef.current.delete(peerId);
+        setStuckPeerIds((prev) => (prev.has(peerId) ? new Set([...prev].filter((id) => id !== peerId)) : prev));
+        setStuckVerdicts((prev) => (prev.has(peerId) ? new Map([...prev].filter(([id]) => id !== peerId)) : prev));
+        return;
+      }
+      if (cs === "disconnected" || ice === "disconnected") {
+        // Start the grace clock. classifyCall keeps this "connecting" for DISCONNECT_GRACE_MS so
+        // a routine mobile blip self-heals untouched.
+        meta.disconnectedSince ??= Date.now();
+        console.info(`[peer] ${peerId} ICE disconnected — ${DISCONNECT_GRACE_MS}ms grace before re-dial`);
+        // NOTE: pc.restartIce() is deliberately NOT called. peerjs installs no
+        // onnegotiationneeded handler at all, so restartIce sets the needs-negotiation flag and
+        // nothing ever creates the replacement offer -- a silent no-op. And hand-rolling a
+        // re-offer is worse: Peer._handleMessage closes the connection outright on a second
+        // OFFER carrying the same connectionId. Renegotiation is unsupported in this stack, so
+        // recovery is close-and-fresh-dial, which the sweep performs once the grace expires.
+        return;
+      }
+      if (cs === "failed" || ice === "failed") {
+        // peerjs closes the call itself here, which fires our identity-guarded cleanup. The
+        // roster row now survives that (see makeCleanupFor), so the sweep sees a gap on its next
+        // tick and re-dials -- instead of the old behaviour where removeParticipant deleted the
+        // row and the tile vanished with nothing left to reconnect it.
+        console.warn(`[peer] ${peerId} ICE failed — sweep will re-dial`);
+      }
+    };
+    pc.addEventListener("connectionstatechange", onChange);
+    pc.addEventListener("iceconnectionstatechange", onChange);
+  };
+
+  /**
+   * Teardown for one call, guarded on that call still being the peer's current one.
+   *
+   * Two things this deliberately does NOT do, both of which it used to:
+   *
+   * 1. It doesn't fire for a superseded connection. Closing a glare loser, or reaping a corpse,
+   *    used to delete the tile of a peer we were in the middle of connecting to.
+   * 2. It doesn't removeParticipant. The presence server owns the roster; a media failure is not
+   *    a departure. peerjs closes the call itself on ICE "failed", so the old handler deleted the
+   *    roster row on every transient failure and left nothing to re-dial from -- the tile simply
+   *    vanished for the rest of the session. "user-left" and "room-participants" are now the only
+   *    roster writers, which is what lets the reconciliation sweep find the gap and heal it.
+   */
+  const makeCleanupFor = (peerId: string, call: MediaConnection) => () => {
+    if (activeCallRef.current.get(peerId) !== call) return;
+    activeCallRef.current.delete(peerId);
+    setRemotePeerIds((ids) => ids.filter((id) => id !== peerId));
+    setPeers((prev) => { const next = { ...prev }; delete next[peerId]; return next; });
+    pendingPeerIdsRef.current.delete(peerId);
+    removePeerFromRecordingMix(peerId);
+    streamRegistryRef.current.delete(peerId);
+    setStreamedPeerIds((prev) => {
+      if (!prev.has(peerId)) return prev;
+      const next = new Set(prev);
+      next.delete(peerId);
+      return next;
+    });
+  };
+
+  /** Wire our own state listeners onto a peer connection. See attachPcWatchdog below. */
+  const registerCall = (peerId: string, call: MediaConnection, dir: CallDirection) => {
+    noteCall(call, dir);
+    activeCallRef.current.set(peerId, call);
+    attachPcWatchdog(peerId, call);
+    call.on("stream", (remoteStream: MediaStream) => {
+      metaFor(call).negotiated = true;
+      redialAttemptsRef.current.delete(peerId);
+      redialNotBeforeRef.current.delete(peerId);
+      setStuckPeerIds((prev) => (prev.has(peerId) ? new Set([...prev].filter((id) => id !== peerId)) : prev));
+      setStuckVerdicts((prev) => (prev.has(peerId) ? new Map([...prev].filter(([id]) => id !== peerId)) : prev));
+      applyVideoQualityCap(call);
+      attachStream(peerId, remoteStream);
+    });
+    call.on("close", makeCleanupFor(peerId, call));
+    setPeers((prev) => ({ ...prev, [peerId]: call }));
+    setRemotePeerIds((ids) => Array.from(new Set([...ids, peerId])));
+  };
+
+  const dial = (peerId: string, stream: MediaStream, batchInfo?: DialBatchInfo) => {
+    if (!peerRef.current) return; // torn down/rebuilt while a self-promotion timer was pending
     const callStream = screenTrackRef.current
       ? new MediaStream([screenTrackRef.current, ...stream.getAudioTracks()])
       : stream;
     const call = peerRef.current.call(peerId, callStream);
-    call.on("stream", (remoteStream: MediaStream) => {
-      attachStream(peerId, remoteStream);
+    if (!call) return; // peerjs returns undefined while its signaling socket is down
+    lastDialAtRef.current.set(peerId, Date.now());
+    recordDial(peerId, "outgoing", {
+      screenShare: !!screenTrackRef.current,
+      ...(batchInfo ? { batchId: batchInfo.batchId, batchSize: batchInfo.batchSize } : {}),
     });
-    call.on("error", (err: Error) => console.error("🛑 outgoing call err", err));
-    call.on("close", () => {
-      setRemotePeerIds((ids) => ids.filter((id) => id !== peerId));
-      setPeers((prev) => { const next = { ...prev }; delete next[peerId]; return next; });
-      removeParticipant(peerId);
-      pendingPeerIdsRef.current.delete(peerId);
+    call.on("error", (err: Error) => {
+      console.error("🛑 outgoing call err", peerId, err);
+      recordPeerError(peerId, `outgoing call: ${err.message}`);
     });
-    setPeers((prev) => ({ ...prev, [peerId]: call }));
-    setRemotePeerIds((ids) => Array.from(new Set([...ids, peerId])));
+    registerCall(peerId, call, "out");
   };
+
+  /**
+   * Deterministic initiator, same pattern as mlsChatSocket.ts's establishGroup(): only the
+   * lexicographically smaller peer id dials, the other side waits to receive the call instead.
+   * Without this, both sides can independently decide to call each other in the same narrow
+   * window before either one's connection is visible to the other -- confirmed in production via
+   * chrome://webrtc-internals, where a single browser ended up with two separate, simultaneous,
+   * live connections to the SAME peer (one dialed out, one received) for every other participant
+   * in a 3-person call, roughly doubling real mesh encode/bandwidth load.
+   *
+   * The waiting side isn't left stuck if the initiator never calls: after
+   * GLARE_SELF_PROMOTION_MS with nothing connected, it dials anyway, and peer.on("call") now
+   * resolves the resulting collision deterministically rather than deadlocking on it.
+   *
+   * The health check here is the load-bearing change. It used to be `hasLiveConnectionTo`, which
+   * counted never-negotiated connections as live forever -- so once a pair glared, every
+   * subsequent trigger (new-user, room-participants, the sweep) no-oped and the tile stayed
+   * black for the whole session. "connecting" is now time-bounded, so waiting is always finite.
+   */
+  const callPeerIfReady = (peerId: string, stream: MediaStream, batchInfo?: DialBatchInfo) => {
+    if (!peerId || peerId === openPeerIdRef.current || ownPeerIdsRef.current.has(peerId)) return;
+    if (!peerRef.current || !peerReadyRef.current) { pendingPeerIdsRef.current.add(peerId); return; }
+
+    reapDeadConnectionsTo(peerId);
+    const health = healthTo(peerId);
+    if (health === "connected" || health === "connecting") return;
+    if (selfPromotionTimersRef.current.has(peerId)) return; // already waiting on this one
+
+    const last = lastDialAtRef.current.get(peerId) ?? 0;
+    if (Date.now() - last < REDIAL_MIN_INTERVAL_MS) return;
+
+    // Note the deliberately opposite default from peer.on("call"): with no id of our own yet we
+    // dial anyway, because the safe fallback is whichever action makes progress. On the answer
+    // side that is "answer"; here it is "dial". Both err toward a connection existing.
+    if (!openPeerIdRef.current || weOwnTheOffer(openPeerIdRef.current, peerId)) {
+      // Who wins the offer is a purely app-level decision, invisible to webrtc-internals — and
+      // a standoff here (both sides waiting) is a failure mode that looks identical to a NAT
+      // problem from the transport layer alone. Recording both sides of the branch is what
+      // makes the two distinguishable after the fact.
+      recordDiag("signal", "glare-won", peerId, { ownId: openPeerIdRef.current });
+      dial(peerId, stream, batchInfo);
+      return;
+    }
+    recordDiag("signal", "glare-deferred", peerId, {
+      ownId: openPeerIdRef.current,
+      selfPromoteInMs: GLARE_SELF_PROMOTION_MS,
+    });
+    const timer = setTimeout(() => {
+      selfPromotionTimersRef.current.delete(peerId);
+      if (healthTo(peerId) === "none") {
+        recordDiag("signal", "glare-self-promoted", peerId);
+        dial(peerId, stream, batchInfo);
+      }
+    }, GLARE_SELF_PROMOTION_MS);
+    selfPromotionTimersRef.current.set(peerId, timer);
+  };
+
+  /**
+   * Spaces a batch of dials out instead of firing them all in the same tick.
+   *
+   * PeerJS opens exactly one signaling WebSocket per client, and every OFFER/CANDIDATE for
+   * every mesh peer that client dials is serialized onto that single TCP stream. Joining a room
+   * with N existing peers used to fire all N dials synchronously -- fine on a good link, but on
+   * a weak/distant one, TCP head-of-line blocking means one lost segment can stall every queued
+   * message, not just one peer's -- producing exactly the reported symptom (several connections
+   * stuck on "Connecting..." together, worse the more people are already in the room). Spacing
+   * dials by DIAL_STAGGER_MS costs a few hundred ms of total spread, negligible next to
+   * GLARE_SELF_PROMOTION_MS (7s), and touches nothing about the tie-break or backoff logic.
+   *
+   * `batchId`/`batchSize` are recorded on each dial (see `dial()` -> `recordDial`) purely for
+   * diagnostics: the next retest's export can show whether staggering actually reduced
+   * clustered `disconnected` events, rather than staying a plausible-but-unmeasured guess.
+   */
+  const staggerDials = (ids: string[], stream: MediaStream, source: string) => {
+    if (ids.length === 0) return;
+    const batchInfo: DialBatchInfo = { batchId: `${source}-${Date.now()}`, batchSize: ids.length };
+    ids.forEach((peerId) => {
+      pace(() => {
+        // Re-checked at run time, not schedule time: a peer can leave, connect by another path,
+        // or the room can tear down entirely while this action sits in the queue.
+        if (teardownRef.current) return;
+        callPeerIfReady(peerId, stream, batchInfo);
+      });
+    });
+  };
+
+  /** Snapshot-then-clear, so an id that callPeerIfReady legitimately re-adds (because
+   *  peerReadyRef was still false) survives instead of being discarded by the clear. */
+  const drainPendingPeers = (stream: MediaStream) => {
+    const ids = Array.from(pendingPeerIdsRef.current);
+    pendingPeerIdsRef.current.clear();
+    staggerDials(ids, stream, "drain-pending");
+  };
+
+  /**
+   * Reconciliation sweep: compare the presence server's authoritative roster against the
+   * connections that are actually up, and close any gap.
+   *
+   * Every dial path in this component is edge-triggered (new-user, room-participants, the
+   * pending drains), so anything that goes wrong between two roster events used to stay wrong
+   * forever. This is the level trigger that makes the room self-healing -- it recovers a pair
+   * even from a race nobody has anticipated, which is the real answer to "sometimes the 4th
+   * person just can't connect".
+   *
+   * Three rules keep it from fighting the existing machinery:
+   *   1. It never calls dial() directly, only callPeerIfReady, so the min(peerId) tie-break and
+   *      the REDIAL_MIN_INTERVAL_MS floor stay authoritative regardless of what triggered a dial.
+   *   2. It skips "connecting" and any peer with a live self-promotion timer, so it never piles a
+   *      second offer onto a handshake in flight -- that is how duplicates get manufactured.
+   *      Both of those are time-bounded now, so skipping can never mean waiting forever.
+   *   3. Per-peer exponential backoff, so a genuinely unreachable peer is retried rarely.
+   */
+  useEffect(() => {
+    // Empty deps on purpose: everything is read through refs, so this interval lives for the
+    // whole call instead of being torn down and rebuilt on every join and leave.
+    const RECONCILE_INTERVAL_MS = 3000;
+    // 2s+4s+8s+16s of backoff before the 5th attempt fires -- ~30s of genuinely unreachable
+    // before a user sees anything beyond a spinner. Matches the plan's own estimate; tune here
+    // if the next retest shows this firing too eagerly on routine slow joins.
+    const STUCK_PEER_ATTEMPT_THRESHOLD = 5;
+    const timer = window.setInterval(() => {
+      if (teardownRef.current) return;
+      if (!peerRef.current || !peerReadyRef.current) return;
+      const myId = openPeerIdRef.current;
+      if (!myId) return;
+
+      const roster = participantsRef.current;
+      const stream = localStreamRef.current ?? emptyStreamRef.current;
+      const now = Date.now();
+
+      for (const peerId of Object.keys(roster)) {
+        if (peerId === myId || ownPeerIdsRef.current.has(peerId)) continue;
+
+        reapDeadConnectionsTo(peerId);
+        const health = healthTo(peerId);
+        if (health === "connected") {
+          redialAttemptsRef.current.delete(peerId);
+          redialNotBeforeRef.current.delete(peerId);
+          setStuckPeerIds((prev) => (prev.has(peerId) ? new Set([...prev].filter((id) => id !== peerId)) : prev));
+          setStuckVerdicts((prev) => (prev.has(peerId) ? new Map([...prev].filter(([id]) => id !== peerId)) : prev));
+          continue;
+        }
+        if (health === "connecting") continue;
+        if (selfPromotionTimersRef.current.has(peerId)) continue;
+
+        if (now < (redialNotBeforeRef.current.get(peerId) ?? 0)) continue;
+
+        const attempt = (redialAttemptsRef.current.get(peerId) ?? 0) + 1;
+        redialAttemptsRef.current.set(peerId, attempt);
+        // 2s, 4s, 8s, 16s, then 30s forever. Deliberately not attempt-capped: the room holds at
+        // most 5 people, so a 30s retry costs nothing, whereas giving up leaves a permanently
+        // dead tile -- the exact symptom this exists to end.
+        //
+        // ±15% jitter matters as much as the backoff itself. Peers that died together -- one
+        // peer rebuild, one network blip, one expired NEGOTIATION_BUDGET_MS cohort -- share an
+        // attempt count, so an exact backoff makes them eligible on the same sweep tick forever,
+        // re-dialing the whole room as one burst. Jitter breaks that lockstep.
+        const backoff = Math.min(2000 * 2 ** (attempt - 1), 30_000);
+        redialNotBeforeRef.current.set(peerId, now + backoff * (0.85 + Math.random() * 0.3));
+        console.warn(`[reconcile] gap to ${peerId} (roster says present, nothing connected) — re-dial attempt ${attempt}`);
+        if (attempt === STUCK_PEER_ATTEMPT_THRESHOLD) {
+          recordDiag("error", "peer-stuck-threshold", peerId, { attempt });
+          setStuckPeerIds((prev) => (prev.has(peerId) ? prev : new Set(prev).add(peerId)));
+        }
+        // Re-checked every tick (not just once at the threshold instant) because the diagnostics
+        // recorder can still read "connecting"/"unknown" right at the 5th attempt if the stats
+        // poller hasn't sampled fresh remote-candidate data yet (REMOTE_CANDIDATE_GRACE_MS) --
+        // this lets the tile's caption upgrade once real evidence resolves, instead of locking in
+        // the generic fallback forever. Retry cadence above is completely unaffected either way.
+        if (attempt >= STUCK_PEER_ATTEMPT_THRESHOLD) {
+          const summary = getPeerSummaries().find((s) => s.peerId === peerId);
+          const verdict = summary
+            ? classifyVerdict(summary, Date.now(), { turnProvisioned: isTurnKnownProvisioned() })
+            : null;
+          if (verdict && STUCK_PEER_USER_COPY[verdict]) {
+            setStuckVerdicts((prev) => (prev.get(peerId) === verdict ? prev : new Map(prev).set(peerId, verdict)));
+            if (!stuckNetworkToastShownRef.current) {
+              stuckNetworkToastShownRef.current = true;
+              showAlert(stuckPeerRoomToastText(), "warning");
+            }
+          }
+        }
+        // Paced, not inline: this loop walks the whole roster, so a cohort that failed together
+        // would otherwise re-dial together -- the same burst this sweep is meant to heal.
+        pace(() => {
+          if (teardownRef.current) return;
+          callPeerIfReady(peerId, stream);
+        });
+      }
+    }, RECONCILE_INTERVAL_MS);
+    return () => window.clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const trySendJoin = () => {
     // Clients must be admitted before registering with the server.
@@ -1344,6 +2623,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
     if (!ws || ws.readyState !== WebSocket.OPEN) return;
     ws.send(JSON.stringify({ type: "join", room, peerId: openPeerIdRef.current, displayName: displayNameRef.current || "Participant", role: role || undefined, npub: npubRef.current }));
     hasSentJoinRef.current = true;
+    maybeSendInitialCameraState(isCameraOffRef.current);
   };
 
   const forceSendJoin = () => {
@@ -1375,6 +2655,9 @@ const VideoChat: React.FC<VideoChatProps> = ({
     console.log("[rejoin] VideoConference mount, room=", room, "role=", role, "url=", window.location.href);
     stopAllLocalMediaTracks();
     clearParticipants();
+    // Same reason as clearParticipants: the speaking store is module-scoped and survives a
+    // remount (e.g. SessionPage's key={sessionRetryKey} retry), so stale ids must go too.
+    useSpeakingState.getState().clear();
     // peers/remotePeerIds live in the same Zustand store, not component state, so
     // they survive a remount (e.g. SessionPage's key={sessionRetryKey} retry) unless
     // explicitly cleared here too. Left alone, a stale peer id from the previous
@@ -1386,7 +2669,12 @@ const VideoChat: React.FC<VideoChatProps> = ({
     intentionalCloseRef.current = false;
     presenceReconnectAttemptsRef.current = 0;
     teardownRef.current = false;
+    // Re-arm the pacer alongside teardownRef: this effect re-runs on acquireNonce bumps (media
+    // recovery), and a pacer left cancelled would silently swallow every dial thereafter.
+    signalPacerRef.current?.reset();
     peerRetriesRef.current = 0;
+    mediaAcquiredRef.current = false;
+    initialCameraStateSentRef.current = false;
 
     // Non-admins start in "joining" with no server response yet. If nothing arrives
     // within a reasonable window (dead presence socket, unreachable backend), stop
@@ -1483,13 +2771,21 @@ const VideoChat: React.FC<VideoChatProps> = ({
         // arrived while our peer was down) got a roster row and no tile at all. Dial
         // them the same way new-user does; callPeerIfReady parks them if we aren't
         // ready yet, and no-ops when a live connection already exists.
+        //
+        // Collected rather than dialed inline: joining a room with several existing peers
+        // otherwise dials all of them in this one synchronous forEach. staggerDials spaces
+        // them out instead — see its own comment for why that matters on a weak link.
+        const toDial: string[] = [];
         Object.keys(snapshot).forEach((peerId) => {
           if (peerId === openPeerIdRef.current) return;
           setRemotePeerIds((ids) => Array.from(new Set([...ids, peerId])));
           const stream = localStreamRef.current;
           if (!stream || !peerReadyRef.current) { pendingPeerIdsRef.current.add(peerId); return; }
-          callPeerIfReady(peerId, stream);
+          toDial.push(peerId);
         });
+        if (toDial.length > 0 && localStreamRef.current) {
+          staggerDials(toDial, localStreamRef.current, "room-participants");
+        }
         if (joinRetryTimerRef.current && Object.keys(snapshot).length > 1) {
           window.clearInterval(joinRetryTimerRef.current);
           joinRetryTimerRef.current = null;
@@ -1542,6 +2838,21 @@ const VideoChat: React.FC<VideoChatProps> = ({
         return;
       }
 
+      if (type === "camera-off" && from) {
+        setCamerasOff((prev) => new Set(prev).add(from));
+        return;
+      }
+
+      if (type === "camera-on" && from) {
+        setCamerasOff((prev) => {
+          if (!prev.has(from)) return prev;
+          const next = new Set(prev);
+          next.delete(from);
+          return next;
+        });
+        return;
+      }
+
       if (type === "present-doc" && from && from !== openPeerIdRef.current) {
         onRemoteDocPresented?.(msg.doc ?? null);
         return;
@@ -1562,13 +2873,33 @@ const VideoChat: React.FC<VideoChatProps> = ({
         return;
       }
 
+      if (type === "session-time") {
+        // Translate the server's elapsed time into the wall-clock instant the session began, so
+        // CallTimer keeps taking a plain `startedAt` and needs no knowledge of any of this.
+        // Derived from *our* clock, so a device with a wrong system time still counts correctly —
+        // only the offset comes from the server.
+        if (typeof msg.elapsedSeconds === "number") {
+          onSessionStartedAt?.(Date.now() - msg.elapsedSeconds * 1000);
+        }
+        return;
+      }
+
+      if (type === "session-time-warning") {
+        if (typeof msg.remainingSeconds === "number") setTimeWarningSeconds(msg.remainingSeconds);
+        return;
+      }
+
       if (type === "session-ended") {
         setSessionEnded(true);
+        setSessionEndReason(msg.reason ?? null);
         setTimeout(() => onEndCall(), 4000);
         return;
       }
 
       if (type === "user-left" && from) {
+        // Only a real departure clears the peer's diagnostics. A media failure deliberately
+        // does not (see makeCleanupFor) — that summary is the record of what went wrong.
+        forgetDiagPeer(from);
         if (spotlightPeerIdRef.current === from) setSpotlightPeerId(null);
         setRaisedHands((prev) => {
           if (!prev.has(from)) return prev;
@@ -1576,7 +2907,16 @@ const VideoChat: React.FC<VideoChatProps> = ({
           next.delete(from);
           return next;
         });
-        const leftName = participants[from] || "Participant";
+        setCamerasOff((prev) => {
+          if (!prev.has(from)) return prev;
+          const next = new Set(prev);
+          next.delete(from);
+          return next;
+        });
+        // participantsRef, not `participants`: this handler is defined inside an effect whose
+        // deps don't include the roster, so the captured value is almost always the initial
+        // empty object -- the toast said "Participant left the session" nearly every time.
+        const leftName = participantsRef.current[from] || "Participant";
         showAlert(`${leftName} left the session`, "info");
         removeParticipant(from);
         setRemotePeerIds((ids) => ids.filter((id) => id !== from));
@@ -1588,6 +2928,15 @@ const VideoChat: React.FC<VideoChatProps> = ({
           return nextPeers;
         });
         pendingPeerIdsRef.current.delete(from);
+        cancelSelfPromotion(from);
+        // Real departure: drop the sweep's bookkeeping so a rejoin under a new peerId starts
+        // from a clean backoff, and this id stops being re-dialed.
+        activeCallRef.current.delete(from);
+        lastDialAtRef.current.delete(from);
+        redialAttemptsRef.current.delete(from);
+        redialNotBeforeRef.current.delete(from);
+        setStuckPeerIds((prev) => (prev.has(from) ? new Set([...prev].filter((id) => id !== from)) : prev));
+        setStuckVerdicts((prev) => (prev.has(from) ? new Map([...prev].filter(([id]) => id !== from)) : prev));
         removePeerFromRecordingMix(from);
         streamRegistryRef.current.delete(from);
         setStreamedPeerIds((prev) => {
@@ -1696,6 +3045,10 @@ const VideoChat: React.FC<VideoChatProps> = ({
           // Reconnecting after having already been admitted (e.g. socket dropped
           // mid-session) — the actor lost our registration, so re-join.
           hasSentJoinRef.current = false;
+          // Re-announce current camera state too — peers may have missed the
+          // drop and still show whatever state they last saw. Hardware itself
+          // didn't change, so mediaAcquiredRef stays as-is.
+          initialCameraStateSentRef.current = false;
           trySendJoin();
         } else {
           trySendKnock();
@@ -1740,10 +3093,46 @@ const VideoChat: React.FC<VideoChatProps> = ({
     // cause: nearly every signaling failure here is the peer server being down or
     // addressed wrongly, and the resolved host/port/secure triple settles that
     // immediately (VITE_WS_URL_PEER is easy to point at the wrong scheme or host).
-    console.info("🔗 PeerJS signaling target", { ...PEER_CONFIG });
+    // An explicit allowlist, never a spread of PEER_CONFIG. The live ICE config can carry a TURN
+    // username/credential, and `redact()` does not match a coturn credential (bare base64 under
+    // the key `credential`), so the only defence is never handing the object to a log call. An
+    // allowlist also means a field added to PEER_CONFIG later can't silently appear here.
+    console.info("🔗 PeerJS signaling target", {
+      host: PEER_CONFIG.host,
+      port: PEER_CONFIG.port,
+      path: PEER_CONFIG.path,
+      secure: PEER_CONFIG.secure,
+    });
 
+    // Idempotent per room, so StrictMode's double-mount doesn't discard the first mount's
+    // events. The ICE server list is recorded below, once the relay credentials have been
+    // primed — "which servers was this session actually given, and did it get a relay" is the
+    // first question to ask of any export showing a pair that never connected.
+    startDiagSession(room ?? "unknown");
 
-    const MAX_PEER_REBUILDS = 3;
+    // Raised from 3. The backoff is 1s/2s/4s/8s/16s, so 3 attempts gave up after ~7 seconds --
+    // premature on exactly the link this matters for. Rebuilding the whole Peer means tearing
+    // down and re-establishing the one signaling socket, and a weak/lossy connection can easily
+    // need longer than 7s to get that back. 5 attempts spans ~31s before the terminal banner,
+    // and the user is not left guessing meanwhile: each retry updates the "retrying (n/5)"
+    // message, and the Retry button forces an immediate attempt at any point.
+    const MAX_PEER_REBUILDS = 5;
+
+    /**
+     * How long the first Peer waits on the relay credential. Deliberately short: a dead
+     * credentials endpoint must cost a couple of seconds and a STUN-only call, never a failed
+     * join. The request keeps running past this and warms the cache for the first rebuild.
+     */
+    const ICE_PRIME_BUDGET_MS = 2_000;
+
+    // Scoped to THIS effect run rather than using teardownRef: the effect body resets
+    // teardownRef.current to false at its top, so under StrictMode's double-mount the second
+    // mount clears the first mount's teardown flag. A prime started by the discarded first mount
+    // would then sail past a teardownRef check, build a second Peer, and clobber peerRef.current
+    // — orphaning the live Peer with nothing left holding a reference to destroy it.
+    let cancelled = false;
+    // Guards against the Retry handler and the bootstrap below both building a Peer.
+    let peerBootstrapped = false;
     // createPeer and rebuildPeer are mutually recursive — a peer's error handler
     // triggers a rebuild, and a rebuild creates a peer — so both are function
     // declarations, which hoist, rather than const arrows that would not.
@@ -1758,24 +3147,47 @@ const VideoChat: React.FC<VideoChatProps> = ({
       const myPeerId = uuidv4();
       setLocalPeerId(myPeerId);
       openPeerIdRef.current = myPeerId;
+      // A fresh uuid means the presence server has never heard this peerId. Without resetting
+      // these, trySendJoin's own guard blocks the re-announce, so every other participant's
+      // roster keeps a ghost row for the abandoned id and never dials the new one.
+      hasSentJoinRef.current = false;
+      initialCameraStateSentRef.current = false;
+      // Remember it so the reconciliation sweep never dials a former self that the presence
+      // server hasn't reaped yet.
+      ownPeerIdsRef.current.add(myPeerId);
       upsertParticipant(myPeerId, displayName || "Participant");
       // Re-announced per rebuild: peerId is ephemeral, npub is the stable identity
       // main keys pairwise MLS chat lines on, so a fresh peer must re-assert it.
       upsertParticipantNpub(myPeerId, npubRef.current);
 
-      const peer = new Peer(myPeerId, { ...PEER_CONFIG, debug: 0 });
+      // `config` is the live holder from iceServers.ts, NOT PEER_CONFIG.config. peerjs reads it
+      // per RTCPeerConnection and keeps our object by reference, so rotating the relay credential
+      // in place reaches every connection made afterwards without rebuilding this Peer.
+      //
+      // debug: 0 now matters for more than noise — peerjs logs its entire options bag, TURN
+      // credential included, at debug >= 2. Don't raise it, even temporarily.
+      const peer = new Peer(myPeerId, { ...PEER_CONFIG, config: getIceConfig(), debug: 0 });
       peerRef.current = peer;
 
       peer.on("open", (id) => {
         if (id !== myPeerId) console.warn("⚠️ PeerJS id mismatch", { expected: myPeerId, actual: id });
+        setDiagOwnPeerId(id);
         peerReadyRef.current = true;
         peerRetriesRef.current = 0;
         setMediaLinkError(null);
         trySendJoin();
+        // The presence socket can now open *before* the Peer does, because createPeer waits on
+        // the relay-credential prime. Both trySendJoin and trySendKnock bail when
+        // openPeerIdRef is still null, so ws.onopen's first attempt can be wasted. trySendJoin is
+        // re-driven on the line above; the knock needs the same treatment, and needs it more:
+        // its only other recovery is a 1.5s retry interval, charged against a fixed 10s "joining"
+        // timeout that started when the socket opened.
+        if (role !== "admin" && lobbyStateRef.current === "joining" && wsReadyRef.current) {
+          trySendKnock();
+        }
         const readyStream = localStreamRef.current;
         if (readyStream) {
-          pendingPeerIdsRef.current.forEach((peerId) => callPeerIfReady(peerId, readyStream));
-          pendingPeerIdsRef.current.clear();
+          drainPendingPeers(readyStream);
         }
       });
 
@@ -1788,6 +3200,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
       peer.on("error", (err: Error & { type?: string }) => {
         console.error("🛑 PeerJS error", err);
         const type = err.type ?? "unknown";
+        recordDiag("error", "peerjs-error", undefined, { type, message: err.message });
         // `network` is the recoverable one: peerjs only disconnects, keeping
         // _lastServerId, so the `disconnected` handler's reconnect() genuinely
         // restores this same peer and re-emits "open". Everything else here is
@@ -1806,6 +3219,14 @@ const VideoChat: React.FC<VideoChatProps> = ({
       });
       peer.on("disconnected", () => {
         peerReadyRef.current = false;
+        // The signaling-socket signature to watch for on a weak link: this fires when the
+        // PeerJS WebSocket itself drops, which -- per the office retest finding -- is exactly
+        // what a lossy connection does to the one socket carrying every mesh peer's handshake.
+        // pendingPeerIdsRef's size at this moment is how many dials just got parked, about to
+        // be released as a synchronized batch by drainPendingPeers once reconnect() succeeds.
+        recordDiag("signal", "peerjs-disconnected", undefined, {
+          parkedPeerCount: pendingPeerIdsRef.current.size,
+        });
         // PeerJS's own signaling reconnect — distinct from our presence-socket
         // reconnect above. Both guards are load-bearing: destroy() emits
         // "disconnected" on its way out (before setting _destroyed), and
@@ -1820,46 +3241,120 @@ const VideoChat: React.FC<VideoChatProps> = ({
       });
       peer.on("close", () => { peerReadyRef.current = false; });
 
+      /**
+       * Deterministic glare resolution.
+       *
+       * Rule: for a pair, the connection *initiated by* min(peerId) wins. Both sides evaluate it
+       * independently from data they already have, so exactly one connection survives per pair
+       * with zero extra signalling -- and, critically, **no branch returns without either
+       * keeping a viable connection or answering this one**. That last property is what the old
+       * code lacked: it bailed on `hasLiveConnectionTo(call.peer, call)`, which counted its own
+       * never-negotiated outgoing call as live, so both sides refused to answer and both kept an
+       * immortal corpse. One pair, permanently "Connecting…", for the rest of the session.
+       *
+       * Walk the failure it fixes -- X self-promotes and dials D while D's media is still
+       * acquiring, then D dials X:
+       *   - X receives D's inbound. D's id is smaller, so D owns the offer: X cancels its
+       *     self-promotion, discards its own unanswered outbound (silent -- peerjs emits no
+       *     "close" for a connection that never opened) and answers D.
+       *   - D receives X's inbound. D owns the offer and its outbound is viable, so D discards
+       *     X's inbound and keeps its own.
+       * One connection, D→X, answered by X. Both sides got there alone.
+       *
+       * And if D's own outbound had also wedged, classifyCall reports it dead after
+       * NEGOTIATION_BUDGET_MS, so D answers X's inbound instead of stranding them.
+       */
       peer.on("call", (call) => {
-      const cleanupCall = () => {
-        removePeerFromRecordingMix(call.peer);
-        setRemotePeerIds((ids) => ids.filter((id) => id !== call.peer));
-        setPeers((prev) => { const next = { ...prev }; delete next[call.peer]; return next; });
-        removeParticipant(call.peer);
-        pendingPeerIdsRef.current.delete(call.peer);
-      };
-      call.on("close", cleanupCall);
-      call.on("error", (err) => console.error("🛑 incoming call err", err));
+        const peerId = call.peer;
+        noteCall(call, "in");
+        // Shared with callPeerIfReady's tie-break, so the dial side and the answer side can
+        // never drift apart on who is supposed to initiate.
+        const theyOwnTheOffer = !weOwnTheOffer(openPeerIdRef.current, peerId);
+        const others = connectionsTo(peerId).filter((c) => c !== call);
 
-      let waitAttempts = 0;
-      const answered = (fn: () => void) => {
-        // peerjs throws (reading 'startConnection' of null) when answer() lands on
-        // a connection that was torn down while we waited for the camera.
-        try { fn(); } catch (e) { console.warn("⚠️ could not answer call, peer gone", e); }
-      };
-      const waitForLocalStream = () => {
-        const localStream = localStreamRef?.current;
-        if (localStream) {
-          answered(() => call.answer(
-            screenTrackRef.current
-              ? new MediaStream([screenTrackRef.current, ...localStream.getAudioTracks()])
-              : localStream
-          ));
-          call.on("stream", (remoteStream: MediaStream) => { attachStream(call.peer, remoteStream); });
-          setPeers((prev) => ({ ...prev, [call.peer]: call }));
-          setRemotePeerIds((ids) => Array.from(new Set([...ids, call.peer])));
-        } else if (waitAttempts < 30) {
-          waitAttempts++;
-          setTimeout(waitForLocalStream, 200);
+        if (!theyOwnTheOffer) {
+          // We own the offer for this pair. Keep our own outbound iff it is genuinely still
+          // viable; this inbound is then the redundant half of a collision and is closed HERE
+          // rather than left to rot in peer.connections as a permanently-live corpse.
+          const ourOutbound = others.find(
+            (c) => metaFor(c).dir === "out" && classifyCall(c) !== "dead",
+          );
+          if (ourOutbound) {
+            discardCall(call, "glare loser: we own the offer for this pair");
+            return;
+          }
+          // No viable outbound of ours -- never dialled (our stream is still coming up), wedged,
+          // or failed. Accept theirs rather than strand them.
+          console.info(`[peer] accepting inbound from ${peerId} despite owning the offer: no viable outbound`);
         } else {
-          // Camera unavailable — answer without local stream so we can still receive remote video.
-          answered(() => call.answer(screenTrackRef.current ? new MediaStream([screenTrackRef.current]) : new MediaStream()));
-          call.on("stream", (remoteStream: MediaStream) => { attachStream(call.peer, remoteStream); });
-          setPeers((prev) => ({ ...prev, [call.peer]: call }));
-          setRemotePeerIds((ids) => Array.from(new Set([...ids, call.peer])));
+          cancelSelfPromotion(peerId);
         }
-      };
-      waitForLocalStream();
+
+        // Their call wins. Drop every other connection to this peer so exactly one survives:
+        // our self-promoted outbound, any corpse, and any older inbound.
+        //
+        // This deliberately supersedes even a connection we currently believe is CONNECTED.
+        // The remote only dials when it has nothing at all (callPeerIfReady returns early on
+        // both "connected" and "connecting", and the sweep skips those too), so an inbound offer
+        // is positive evidence that our end of that pair is a zombie — one side's pc reporting
+        // "connected" while the other has already torn down. Refusing the offer to protect the
+        // zombie is what leaves a permanently one-way tile, since the remote would keep dialing
+        // into a wall. Warned rather than logged quietly, so genuine churn would be visible.
+        const supersededLive = others.some((c) => classifyCall(c) === "connected");
+        if (supersededLive) {
+          console.warn(`[peer] replacing an apparently-connected link to ${peerId}: they re-dialed, so our end is stale`);
+        }
+        others.forEach((c) => discardCall(c, "superseded by inbound"));
+
+        call.on("error", (err) => console.error("🛑 incoming call err", peerId, err));
+
+        let waitAttempts = 0;
+        const answered = (fn: () => void) => {
+          // peerjs throws (reading 'startConnection' of null) when answer() lands on
+          // a connection that was torn down while we waited for the camera.
+          try { fn(); return true; } catch (e) { console.warn("⚠️ could not answer call, peer gone", e); return false; }
+        };
+        const waitForLocalStream = () => {
+          const localStream = localStreamRef?.current;
+          if (localStream) {
+            // Paced. This is the larger half of the burst for someone joining a busy room: glare
+            // means they are DIALED BY roughly half the room, so several inbound calls land at
+            // once and each answer pushes an ANSWER plus trickled candidates onto the one
+            // signaling socket. Sharing the pacer with the dial side is the point -- both write
+            // to the same socket, so spacing them separately would still let them collide.
+            pace(() => {
+              if (teardownRef.current) return;
+              const fresh = localStreamRef?.current ?? localStream;
+              const ok = answered(() => call.answer(
+                screenTrackRef.current
+                  ? new MediaStream([screenTrackRef.current, ...fresh.getAudioTracks()])
+                  : fresh
+              ));
+              // registerCall AFTER answer(): peerjs only builds the RTCPeerConnection inside
+              // answer(), so attaching the watchdog any earlier would find no pc to listen on.
+              if (ok) registerCall(peerId, call, "in");
+            });
+          } else if (waitAttempts < 30) {
+            waitAttempts++;
+            // Jittered. A flat 200ms poll phase-locks every inbound call still waiting on local
+            // media: they all retry on the same cadence and all answer on the very tick the
+            // stream lands. The pacer would serialize them anyway, but arriving spread out keeps
+            // the queue short rather than deep.
+            //
+            // Centred on the original 200ms rather than widened around it: this wait is a term in
+            // NEGOTIATION_BUDGET_MS (see peerLinkHealth.ts), so a bigger spread would eat the ICE
+            // window. 170-230ms de-phases fine and holds the worst case near where it was.
+            setTimeout(waitForLocalStream, 170 + Math.random() * 60);
+          } else {
+            // Camera unavailable — answer without local stream so we can still receive remote video.
+            pace(() => {
+              if (teardownRef.current) return;
+              const ok = answered(() => call.answer(screenTrackRef.current ? new MediaStream([screenTrackRef.current]) : new MediaStream()));
+              if (ok) registerCall(peerId, call, "in");
+            });
+          }
+        };
+        waitForLocalStream();
       });
     }
 
@@ -1869,6 +3364,11 @@ const VideoChat: React.FC<VideoChatProps> = ({
     // exactly this, since PeerJS mints a new id per rejoin anyway.
     function rebuildPeer(reason: string) {
       if (teardownRef.current) return;
+      recordDiag("signal", "peer-rebuild", undefined, {
+        reason,
+        attempt: peerRetriesRef.current + 1,
+        max: MAX_PEER_REBUILDS,
+      });
       if (peerRetriesRef.current >= MAX_PEER_REBUILDS) {
         setMediaLinkError(
           `Video connection unavailable (${reason}) — reconnecting failed ${MAX_PEER_REBUILDS} times. Use Retry, or rejoin the session.`
@@ -1882,6 +3382,12 @@ const VideoChat: React.FC<VideoChatProps> = ({
       );
       try { peerRef.current?.destroy(); } catch (e) { console.debug("peer already destroyed", e); }
       peerRef.current = null;
+      // Refresh the relay credential while the backoff runs, so the timer's createPeer() finds a
+      // warm cache. Not awaited and not forced: primeIceServers is a synchronous no-op while the
+      // cached credential is outside its expiry skew, so the common rebuild costs nothing, and a
+      // rebuild that *waited* on a dead credentials endpoint would turn a recoverable signaling
+      // blip into a stalled reconnect.
+      void primeIceServers();
       window.clearTimeout(peerRebuildTimerRef.current ?? undefined);
       peerRebuildTimerRef.current = window.setTimeout(() => {
         if (teardownRef.current) return;
@@ -1895,35 +3401,92 @@ const VideoChat: React.FC<VideoChatProps> = ({
       try { peerRef.current?.destroy(); } catch (e) { console.debug("peer already destroyed", e); }
       peerRef.current = null;
       setMediaLinkError("Reconnecting video…");
+      // Retry is the user's escape hatch from a wedged link, and a missing or expired relay
+      // credential is one thing that can wedge it. Force a refresh, but don't block the click on
+      // the network: createPeer uses whatever the cache holds now, and the refreshed credential
+      // lands in the live config in time for the next connection.
+      void primeIceServers({ force: true });
+      peerBootstrapped = true;
       createPeer();
     };
 
-    createPeer();
+    // Credentials are primed *before* the first createPeer(), never inside it. createPeer and
+    // rebuildPeer are mutually recursive hoisted function declarations; making either async would
+    // turn every rebuild into a floating promise and every error handler into a race. Priming a
+    // synchronous cache leaves both exactly as they are.
+    //
+    // A useEffect cleanup must be returned synchronously, hence a void'd async IIFE rather than
+    // an async effect body.
+    void (async () => {
+      const outcome = await primeIceServers({ budgetMs: ICE_PRIME_BUDGET_MS });
+      if (cancelled || peerBootstrapped) return;
+      peerBootstrapped = true;
+
+      // Lets the diagnostics classifier tell "no relay was ever offered" apart from "a relay was
+      // offered and the allocation failed" — the same candidate inventory, opposite fixes.
+      recordTurnProvisioning(outcome.source === "turn");
+
+      recordDiag("signal", "ice-config", undefined, {
+        source: outcome.source,
+        // URLs only — never the RTCIceServer objects, which carry the credential.
+        iceServers: describeIceServers(),
+        ...(outcome.source === "turn"
+          ? { turnUriCount: outcome.turnUriCount, ttlSeconds: outcome.ttlSeconds }
+          : { fallbackReason: outcome.reason, status: outcome.status }),
+        host: PEER_CONFIG.host,
+        secure: PEER_CONFIG.secure,
+      });
+
+      // "not-configured" is the backend saying it has no relay, which is normal in dev and CI —
+      // not worth a warning. Anything else means a relay exists and we failed to get at it, which
+      // is worth surfacing: console.warn is captured into the escalation log buffer, so this
+      // reaches a support ticket. Reason and status only, never the credential.
+      if (outcome.source === "stun-only" && outcome.reason !== "not-configured") {
+        console.warn(
+          `[ice] TURN unavailable (${outcome.reason}${outcome.status ? ` ${outcome.status}` : ""}) — continuing STUN-only`
+        );
+      }
+
+      createPeer();
+    })();
+
+    // A healthy Peer is never rebuilt, so nothing else would ever refresh the credential — and
+    // the fifth participant joining a call at T+90min would be handed an expired one and fail to
+    // connect for no visible reason. Cheap to run unconditionally: primeIceServers no-ops while
+    // the cache is outside its expiry skew, so against a 1h TTL this is ~6 real requests an hour.
+    // Rotation reaches connections made afterwards without disturbing the ones already up.
+    const ICE_REFRESH_INTERVAL_MS = 10 * 60_000;
+    iceRefreshTimerRef.current = window.setInterval(() => {
+      if (teardownRef.current) return;
+      void primeIceServers();
+    }, ICE_REFRESH_INTERVAL_MS);
 
     // No-media mode: user opted out of camera+mic via RecoveryFallback. Skip acquisition.
     if (noMediaMode) {
       setIsCameraLoading(false);
       setIsCameraOff(true);
       setIsMuted(true);
+      mediaAcquiredRef.current = true;
+      maybeSendInitialCameraState(true);
     } else if (!navigator.mediaDevices?.getUserMedia) {
       setIsCameraLoading(false);
       setCameraError("Camera/microphone access requires HTTPS or a local network connection.");
     } else {
-      const videoConstraint = audioOnlyMode
-        ? false
-        : cameraDeviceId ? { deviceId: { ideal: cameraDeviceId } } : true;
-      const audioConstraint: MediaTrackConstraints = {
-        ...(micDeviceId ? { deviceId: { ideal: micDeviceId } } : {}),
-        echoCancellation: true,
-        autoGainControl: true,
-        noiseSuppression: !noiseCancellation,
-      };
+      // Resolution/frame-rate requested up front, capped at a size the mesh can sustain with
+      // several simultaneous outbound connections -- see applyVideoQualityCap's bitrate cap for
+      // the other half of this, and buildVideoConstraint for why these numbers.
+      const videoConstraint = audioOnlyMode ? false : buildVideoConstraint({ cameraDeviceId });
+      // Native suppression is requested OFF when RNNoise is wanted and the environment
+      // looks capable — Chrome only honours this constraint at acquisition time, and
+      // leaving it on meant both suppressors stacked (audibly worse voice). If RNNoise
+      // then fails anyway, the .then() below re-acquires with suppression forced on, so
+      // "neither suppressor running" is still unreachable. See buildAudioConstraint.
+      const audioConstraint = buildAudioConstraint({ micDeviceId, noiseCancellation });
 
       acquireWithRecovery({
         constraints: { video: videoConstraint, audio: audioConstraint },
         closeAudioContexts: () => {
-          rnnoiseCleanupRef.current?.(); rnnoiseCleanupRef.current = null;
-          enhanceCleanupRef.current?.(); enhanceCleanupRef.current = null;
+          teardownDspChain();
         },
         buildSnapshot: (): RecoverySnapshot => ({
           version: 1,
@@ -1936,23 +3499,107 @@ const VideoChat: React.FC<VideoChatProps> = ({
         }),
       })
         .then(async (rawStream) => {
+          // Generation guard: React StrictMode double-invokes this effect in dev, so
+          // two acquisitions can be in flight together. Whichever finishes last wins;
+          // the other discards its own work below instead of corrupting shared state.
+          const runId = ++dspRunIdRef.current;
           rawStreamRef.current = rawStream;
-          rnnoiseCleanupRef.current?.(); rnnoiseCleanupRef.current = null;
-          enhanceCleanupRef.current?.(); enhanceCleanupRef.current = null;
+          teardownDspChain();
 
-          let stream = rawStream;
-          if (noiseCancellation) {
-            const { stream: processed, cleanup } = await applyRnnoiseToStream(rawStream);
-            stream = processed; rnnoiseCleanupRef.current = cleanup;
+          const built = await buildDspChain(rawStream, {
+            noiseCancellation,
+            voiceEnhancement,
+          });
+
+          if (runId !== dspRunIdRef.current) {
+            discardStaleDspChain(built);
+            // This run's own camera/mic grab is orphaned once a newer run has taken
+            // over rawStreamRef — release the hardware rather than leak it.
+            if (rawStreamRef.current !== rawStream) {
+              rawStream.getTracks().forEach((t) => t.stop());
+            }
+            return;
           }
-          if (voiceEnhancement) {
-            const { stream: enhanced, cleanup } = await applyVoiceEnhancementToStream(stream);
-            stream = enhanced; enhanceCleanupRef.current = cleanup;
+          // We acquired with native suppression OFF betting RNNoise would start. If that
+          // bet lost, this stream has no suppression of any kind — the exact unsafe state
+          // this whole ticket exists to prevent. Chrome won't let us switch it back on a
+          // live track, so re-acquire with it forced on. Rare path: the capability check
+          // already passed, so this only fires on a genuine runtime failure (blocked
+          // worklet fetch, WASM error).
+          let active = built;
+          let activeRaw = rawStream;
+
+          if (noiseCancellation && built.rnnoise !== "active" && !built.nativeSuppression) {
+            dspLog.warn("re-acquiring mic with native suppression forced on — rnnoise failed");
+            discardStaleDspChain(built);
+            rawStream.getTracks().forEach((t) => t.stop());
+            const retryId = ++dspRunIdRef.current;
+            const retryStream = await navigator.mediaDevices.getUserMedia({
+              video: videoConstraint,
+              audio: buildAudioConstraint({ micDeviceId, forceNativeSuppression: true }),
+            });
+            if (retryId !== dspRunIdRef.current) {
+              retryStream.getTracks().forEach((t) => t.stop());
+              return;
+            }
+            rawStreamRef.current = retryStream;
+            // voiceEnhancement only — RNNoise is known broken in this session, and
+            // retrying it would just fail again and re-enter this branch.
+            const retryBuilt = await buildDspChain(retryStream, {
+              noiseCancellation: false,
+              voiceEnhancement,
+            });
+            if (retryId !== dspRunIdRef.current) {
+              discardStaleDspChain(retryBuilt);
+              return;
+            }
+            active = retryBuilt;
+            activeRaw = retryStream;
+          }
+
+          commitDspChain(active, activeRaw);
+          const stream = active.stream;
+
+          // Tells the encoder to sacrifice sharpness before framerate -- the same intent as the
+          // "maintain-framerate" degradationPreference set in applyVideoQualityCapToPc, but it
+          // applies from the moment the track exists, whereas that one only runs once a remote
+          // stream has arrived. Also covers browsers whose setParameters ignores
+          // degradationPreference. One assignment here reaches every acquisition path: the DSP
+          // chain only rebuilds audio, so this is the same track object getUserMedia returned,
+          // on the normal path, the RNNoise retry above, and every MediaRecovery fallback tier.
+          // Per spec an unrecognized value is a no-op, so this cannot throw.
+          stream.getVideoTracks().forEach((t) => { t.contentHint = "motion"; });
+
+          // What the camera actually gave us, which is not necessarily what was asked for: the
+          // constraint uses `ideal`, so a device with no matching mode returns its nearest format
+          // and succeeds silently. Nothing else can answer this — videoStats' outRes/inRes come
+          // from the RTP sender, after scaleResolutionDownBy, and so describe the encoder rather
+          // than the camera.
+          const captureSettings = describeCaptureSettings(stream);
+          if (captureSettings) {
+            recordDiag("media", "capture-settings", undefined, {
+              ...captureSettings,
+              requested: `${CAPTURE_WIDTH}x${CAPTURE_HEIGHT}@${CAPTURE_FRAME_RATE}`,
+            });
           }
 
           const existing = localStreamRef.current;
           if (existing && existing !== stream) existing.getTracks().forEach((t) => t.stop());
           localStreamRef.current = stream;
+          // Apply whatever mic/camera state was chosen in the pre-join preview —
+          // getUserMedia always acquires tracks enabled regardless of that choice,
+          // so without this the room ignores a lawyer/client who muted before
+          // clicking Start and joins them live anyway. Only on the first
+          // acquisition — see hasAppliedInitialDevicePreferenceRef above.
+          if (!hasAppliedInitialDevicePreferenceRef.current) {
+            hasAppliedInitialDevicePreferenceRef.current = true;
+            if (!initialDevicePreferenceRef.current.micEnabled) {
+              stream.getAudioTracks().forEach((t) => { t.enabled = false; });
+            }
+            if (!initialDevicePreferenceRef.current.videoEnabled) {
+              stream.getVideoTracks().forEach((t) => { t.enabled = false; });
+            }
+          }
           // The line above just stopped the tracks an in-progress recording may be holding.
           // See refreshLocalRecordingSource's INVARIANT — any future code that reassigns
           // localStreamRef (e.g. rebuilding the audio pipeline mid-call) must call this too.
@@ -1967,10 +3614,16 @@ const VideoChat: React.FC<VideoChatProps> = ({
           }
           if (audioOnlyMode) setIsCameraOff(true);
 
+          // Ground truth from the actual acquired tracks — covers audioOnlyMode
+          // (no video track at all), the pre-join preference (track disabled
+          // above), and the ordinary both-on case, in one check.
+          const cameraOffNow = stream.getVideoTracks().length === 0 || stream.getVideoTracks().every((t) => !t.enabled);
+          mediaAcquiredRef.current = true;
+          maybeSendInitialCameraState(cameraOffNow);
+
           setIsCameraLoading(false);
           setShowRecoveryFallback(false);
-          pendingPeerIdsRef.current.forEach((peerId) => callPeerIfReady(peerId, stream));
-          pendingPeerIdsRef.current.clear();
+          drainPendingPeers(stream);
         })
         .catch(async (err) => {
           console.warn("[media] acquire failed, name=", err?.name, err);
@@ -1980,9 +3633,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
           // parked in pendingPeerIdsRef must not be silently dropped — connect to them
           // with an empty stream so the user can still *receive* remote video, mirroring
           // the no-local-stream branch of the incoming-call handler above.
-          const emptyStream = new MediaStream();
-          pendingPeerIdsRef.current.forEach((peerId) => callPeerIfReady(peerId, emptyStream));
-          pendingPeerIdsRef.current.clear();
+          drainPendingPeers(emptyStreamRef.current);
           if (err instanceof MediaUnrecoverableError) {
             const devices = await navigator.mediaDevices.enumerateDevices().catch(() => [] as MediaDeviceInfo[]);
             setRecoveryDiag({
@@ -2005,21 +3656,39 @@ const VideoChat: React.FC<VideoChatProps> = ({
     }
 
     return () => {
+      // First thing: stop an in-flight credential prime from building a Peer (or recording a diag
+      // event into an already-ended session) after this mount is gone. The request itself is
+      // deliberately NOT aborted — letting it finish warms the module-level cache, so a
+      // StrictMode remount or a SessionPage retry finds it ready and skips the wait entirely.
+      cancelled = true;
       console.log("[rejoin] VideoConference unmount, url=", window.location.href);
       document.removeEventListener("visibilitychange", onVisibilityChange);
       connectPresenceRef.current = null;
       intentionalCloseRef.current = true;
+      // Invalidates any acquisition/toggle still in flight (StrictMode's phantom
+      // remount or a genuine unmount) so it self-cleans on resolution instead of
+      // committing to refs belonging to a torn-down (or already-replaced) instance.
+      dspRunIdRef.current += 1;
       // Before destroying the peer: destroy() emits "disconnected", and without
       // this flag that handler would try to reconnect (or schedule a rebuild) on
       // the way out, leaving an orphan Peer behind after the user left the room.
       teardownRef.current = true;
+      // Drop every queued dial/answer. The individual actions re-check teardownRef anyway, but
+      // clearing the timers means nothing is left holding a reference to a torn-down peer.
+      signalPacerRef.current?.cancelAll();
+      // Marks the diagnostics session finished without clearing it — the export stays available
+      // after the call, which is usually when someone thinks to grab it. What this prevents is a
+      // rejoin of the same room resuming the old session and carrying its stale peers forward.
+      endDiagSession();
       retryMediaLinkRef.current = null;
       if (peerRebuildTimerRef.current) { window.clearTimeout(peerRebuildTimerRef.current); peerRebuildTimerRef.current = null; }
+      if (iceRefreshTimerRef.current) { window.clearInterval(iceRefreshTimerRef.current); iceRefreshTimerRef.current = null; }
       peerRetriesRef.current = 0;
       screenTrackRef.current?.stop(); screenTrackRef.current = null;
       cameraStreamRef.current = null;
-      enhanceCleanupRef.current?.(); enhanceCleanupRef.current = null;
-      rnnoiseCleanupRef.current?.(); rnnoiseCleanupRef.current = null;
+      // Routes through the shared teardown so the DSP AudioContext is closed too —
+      // calling the stage cleanups alone would leak it now that both stages share one.
+      teardownDspChain();
       rawStreamRef.current?.getTracks().forEach((t) => t.stop());
       rawStreamRef.current = null;
       stopAllLocalMediaTracks();
@@ -2077,25 +3746,39 @@ const VideoChat: React.FC<VideoChatProps> = ({
 
   const attachSpeakerAnalyser = (peerId: string, stream: MediaStream) => {
     const existing = speakerAnalysersRef.current.get(peerId);
-    if (existing) { try { existing.ctx.close(); } catch { /* already closed */ } speakerAnalysersRef.current.delete(peerId); }
+    // Disconnect just this peer's node — never close the shared context, or every other
+    // peer's speaking indicator dies the moment this one peer reattaches.
+    if (existing) { try { existing.source.disconnect(); } catch { /* already disconnected */ } speakerAnalysersRef.current.delete(peerId); }
     if (!stream.getAudioTracks().some(t => t.readyState === "live")) return;
     try {
-      const ctx = new AudioContext();
+      if (!speakerCtxRef.current || speakerCtxRef.current.state === "closed") {
+        speakerCtxRef.current = new AudioContext();
+      }
+      const ctx = speakerCtxRef.current;
       if (ctx.state === "suspended") ctx.resume().catch(() => {});
       const source = ctx.createMediaStreamSource(stream);
       const analyser = ctx.createAnalyser();
       analyser.fftSize = 512;
       analyser.smoothingTimeConstant = 0.5;
       source.connect(analyser);
-      speakerAnalysersRef.current.set(peerId, { analyser, ctx, data: new Uint8Array(new ArrayBuffer(analyser.fftSize)) });
+      speakerAnalysersRef.current.set(peerId, { analyser, source, data: new Uint8Array(new ArrayBuffer(analyser.fftSize)) });
     } catch { /* non-fatal — some environments block AudioContext */ }
   };
 
   const removeSpeakerAnalyser = (peerId: string) => {
     const entry = speakerAnalysersRef.current.get(peerId);
-    if (entry) { try { entry.ctx.close(); } catch { /* already closed */ } speakerAnalysersRef.current.delete(peerId); }
+    // Same rule as above: disconnect this peer's node only. The shared context is closed in
+    // exactly one place — the speaker-poller's unmount cleanup — once everyone is really gone.
+    if (entry) { try { entry.source.disconnect(); } catch { /* already disconnected */ } speakerAnalysersRef.current.delete(peerId); }
     silenceCountersRef.current.delete(peerId);
-    setActiveSpeakers(prev => { if (!prev.has(peerId)) return prev; const next = new Set(prev); next.delete(peerId); return next; });
+    // Store, not component state — and the store outlives this component, so a departing peer
+    // must be dropped explicitly or their ring would linger on a recycled tile.
+    const speaking = useSpeakingState.getState().ids;
+    if (speaking.has(peerId)) {
+      const next = new Set(speaking);
+      next.delete(peerId);
+      useSpeakingState.getState().setSpeaking(next);
+    }
   };
 
   const attachLocalVideo = useCallback((el: HTMLVideoElement | null) => {
@@ -2119,28 +3802,38 @@ const VideoChat: React.FC<VideoChatProps> = ({
         if (Math.sqrt(sum / data.length) > THRESHOLD) speaking.add(peerId);
       }
 
-      setActiveSpeakers(prev => {
-        let changed = false;
-        const next = new Set(prev);
-        for (const id of speaking) {
-          if (!next.has(id)) { next.add(id); changed = true; }
-          silenceCountersRef.current.delete(id);
+      // Publish to the speaking store, not component state: this fires several times a second
+      // in a real conversation, and routing it through onRosterChange used to re-render
+      // SessionPage and the Quill editor every time. See States/SpeakingStates.ts.
+      // The unchanged-bail is preserved exactly — nothing is published when nothing changed.
+      const prev = useSpeakingState.getState().ids;
+      let changed = false;
+      const next = new Set(prev);
+      for (const id of speaking) {
+        if (!next.has(id)) { next.add(id); changed = true; }
+        silenceCountersRef.current.delete(id);
+      }
+      for (const id of prev) {
+        if (!speaking.has(id)) {
+          const count = (silenceCountersRef.current.get(id) ?? 0) + 1;
+          silenceCountersRef.current.set(id, count);
+          if (count >= SILENCE_FRAMES) { next.delete(id); silenceCountersRef.current.delete(id); changed = true; }
         }
-        for (const id of prev) {
-          if (!speaking.has(id)) {
-            const count = (silenceCountersRef.current.get(id) ?? 0) + 1;
-            silenceCountersRef.current.set(id, count);
-            if (count >= SILENCE_FRAMES) { next.delete(id); silenceCountersRef.current.delete(id); changed = true; }
-          }
-        }
-        return changed ? next : prev;
-      });
+      }
+      if (changed) useSpeakingState.getState().setSpeaking(next);
     }, 100);
 
     return () => {
       if (speakerPollerRef.current) window.clearInterval(speakerPollerRef.current);
-      for (const { ctx } of speakerAnalysersRef.current.values()) { try { ctx.close(); } catch { /* already closed */ } }
+      // The speaking store outlives this component, so stale ids would survive a rejoin and
+      // light up rings on whoever inherited those peer ids.
+      useSpeakingState.getState().clear();
+      // Everyone's really gone at this point (unmount), so this is the one place allowed to
+      // close the shared context — per-peer attach/remove only ever disconnect their own node.
+      for (const { source } of speakerAnalysersRef.current.values()) { try { source.disconnect(); } catch { /* already disconnected */ } }
       speakerAnalysersRef.current.clear();
+      try { speakerCtxRef.current?.close(); } catch { /* already closed */ }
+      speakerCtxRef.current = null;
     };
   }, []);
 
@@ -2192,13 +3885,10 @@ const VideoChat: React.FC<VideoChatProps> = ({
   // speaking participant"). Only ever consulted when spotlightPeerId is falsy —
   // screen sharing already forces its own layout via spotlightPeerId above, so
   // this can't run at the same time as that path.
-  const remoteActiveSpeakerId = remotePeerIds.find((id) => activeSpeakers.has(id));
+  // Narrow selector: yields a peer id, so this component re-renders only when the focused
+  // speaker actually changes (a real layout change) rather than on every speech transition.
+  const remoteActiveSpeakerId = useFirstSpeaking(remotePeerIds);
   const focusedPeerId = pinnedPeerId ?? remoteActiveSpeakerId ?? remotePeerIds[0] ?? localPeerId;
-  const isFocusedLocal = focusedPeerId === localPeerId;
-  const focusedVideoRef = useCallback(
-    (el: HTMLVideoElement | null) => { if (!isFocusedLocal && focusedPeerId) attachVideoRef(focusedPeerId, el); },
-    [focusedPeerId, isFocusedLocal, attachVideoRef],
-  );
 
   const participantList = Object.entries(participants);
   const isLocalSpotlighted = spotlightPeerId === localPeerId;
@@ -2220,24 +3910,101 @@ const VideoChat: React.FC<VideoChatProps> = ({
     setLayoutMode("speaker");
   }, []);
 
+  const clearPin = useCallback(() => setPinnedPeerId(null), []);
+
+  // Distinct from togglePinFromRoster: this one must NOT force speaker mode, since it's the
+  // tile's own pin button in grid mode, not a roster action that should jump the layout.
+  const togglePinFromTile = useCallback((peerId: string) => {
+    setPinnedPeerId((prev) => (prev === peerId ? null : peerId));
+  }, []);
+
+  /**
+   * Speaker-mode grid placement per tile.
+   *
+   * Memoized because these `sx` objects are props on React.memo'd tiles: built inline they were
+   * a fresh object per tile on every parent render, so the memo never held and all n tiles
+   * re-rendered together. Keyed on the joined id list rather than the array identity, since
+   * remotePeerIds is rebuilt on every roster update even when its contents are unchanged.
+   */
+  const speakerIds = useMemo<string[]>(() => [localPeerId, ...remotePeerIds], [localPeerId, remotePeerIds]);
+  const tilePlacement = useMemo(() => {
+    const thumbs = speakerIds.filter((sid) => sid !== focusedPeerId);
+    const map = new Map<string, SxProps<Theme>>();
+    speakerIds.forEach((sid) => {
+      const i = thumbs.indexOf(sid);
+      map.set(
+        sid,
+        sid === focusedPeerId
+          ? { gridColumn: "1", gridRow: { xs: "1", sm: "1 / -1" } }
+          : { gridColumn: { xs: i + 1, sm: "2" }, gridRow: { xs: "2", sm: i + 1 } },
+      );
+    });
+    return map;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focusedPeerId, speakerIds.join("|")]);
+
   // Mirror roster state out to SessionPage, which renders the People tab.
   useEffect(() => {
     onRosterChange?.({
       participants: Object.entries(participants),
       localPeerId,
-      activeSpeakers,
       pinnedPeerId,
       raisedHands,
       handRaised,
       togglePin: togglePinFromRoster,
     });
-  }, [participants, localPeerId, activeSpeakers, pinnedPeerId, raisedHands, handRaised, togglePinFromRoster, onRosterChange]);
+    // activeSpeakers is deliberately NOT in this payload or these deps. It transitions several
+    // times a second, and routing it through here re-rendered SessionPage, QuillEditor, RoomPanel
+    // and this whole component on every transition. Consumers read it from the speaking store via
+    // a per-peer selector instead. This effect now fires only on genuine roster changes.
+  }, [participants, localPeerId, pinnedPeerId, raisedHands, handRaised, togglePinFromRoster, onRosterChange]);
 
   const qualityColor: Record<ConnectionQuality, string> = { good: "success.main", fair: "warning.main", poor: "error.main", none: "text.disabled" };
   const qualityLabel: Record<ConnectionQuality, string> = { good: "Connection: Good", fair: "Connection: Fair", poor: "Connection: Poor", none: "No remote peers" };
 
   return (
     <Box sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}>
+
+      {/* ── Live connection-tier panel (VideoDiagPanel) ──
+          Visible by default -- unlike meshStats below, this needs no flag or URL param. Built
+          for the LAN/STUN retest: every participant sees their own tier (LAN/STUN/failed) at a
+          glance, draggable out of the way, dismissible per-session via its own X button. This is
+          deliberately temporary scaffolding for that test, not a permanent fixture. */}
+      <VideoDiagPanel />
+
+      {/* ── Diagnostics overlay (opt-in: ?videostats=1, or window.__videoStatsOn()) ──
+          Deliberately on-screen rather than console-only: the person experiencing the lag is
+          usually not the person with DevTools open, so this lets any tester read or screenshot
+          their own device's numbers at the moment someone says "you're delayed". `limit` is the
+          headline field — "cpu" vs "bandwidth" vs "none" — and `cand` containing "relay" means
+          TURN is carrying the media, which no encoder setting can compensate for. */}
+      {meshStats && (
+        <Box
+          component="pre"
+          sx={{
+            position: "fixed", bottom: 8, left: 8, zIndex: 3000, m: 0, p: 1,
+            font: "11px/1.35 ui-monospace, SFMono-Regular, Menlo, monospace",
+            bgcolor: "rgba(0,0,0,0.82)", color: "#b6f7c1", borderRadius: 1,
+            maxWidth: "min(92vw, 560px)", overflowX: "auto", pointerEvents: "none",
+            whiteSpace: "pre",
+          }}
+        >
+          {[
+            `total↑ ${meshStats.totalOutKbps}kbps  headroom ${
+              Number.isFinite(meshStats.minAvailOutKbps) ? meshStats.minAvailOutKbps : "?"
+            }kbps  limits[${meshStats.limits.join(",") || "none"}]${
+              meshStats.anyRelayed ? "  ⚠RELAY" : ""
+            }`,
+            ...meshStats.peers.map(
+              (p) =>
+                `${p.peerId.slice(0, 6)} ↑${p.outKbps} ↓${p.inKbps} ${p.outRes} ` +
+                `fps${p.encodeFps} enc${p.encodeMsPerFrame}ms jit${p.jitterMs}ms ` +
+                `rtt${Math.max(p.rttMs, p.pairRttMs)}ms loss${p.inLossPct}% ` +
+                `${p.limit} ${p.candType}`,
+            ),
+          ].join("\n")}
+        </Box>
+      )}
 
       {/* ── Session ended overlay — shown to all when lawyer officially ends session ── */}
       {sessionEnded && (
@@ -2249,7 +4016,11 @@ const VideoChat: React.FC<VideoChatProps> = ({
         }}>
           <GavelIcon sx={{ fontSize: 56, color: "warning.light" }} />
           <Typography variant="h5" sx={{ color: "text.primary", fontWeight: 700, textAlign: "center" }}>
-            This session has been officially ended.
+            {/* Any unrecognised reason keeps the original wording, so a new server-side source
+                string degrades to the generic message rather than to nothing. */}
+            {sessionEndReason === "session-time-limit"
+              ? "Time's up — this session has reached its limit."
+              : "This session has been officially ended."}
           </Typography>
           <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
             <CircularProgress size={18} sx={{ color: "text.secondary" }} />
@@ -2320,6 +4091,27 @@ const VideoChat: React.FC<VideoChatProps> = ({
         />
       )}
 
+      {/* ── Session time limit — shown to everyone, admin included ── */}
+      {timeWarningSeconds !== null && !sessionEnded && (
+        <Box sx={{
+          display: "flex", alignItems: "center", gap: 1.5,
+          px: 2, py: 1.25, mb: 1,
+          bgcolor: "warning.main", borderRadius: 1.5,
+          animation: "pulse-border 1.8s ease-in-out infinite",
+          "@keyframes pulse-border": {
+            "0%, 100%": { boxShadow: `0 0 0 0 ${alpha(theme.palette.warning.main, 0.4)}` },
+            "50%": { boxShadow: `0 0 0 6px ${alpha(theme.palette.warning.main, 0)}` },
+          },
+        }}>
+          <AccessTimeIcon sx={{ color: "warning.contrastText", flexShrink: 0 }} />
+          <Typography variant="body2" sx={{ color: "warning.contrastText", fontWeight: 600 }}>
+            About {Math.max(1, Math.round(timeWarningSeconds / 60))} minute
+            {Math.max(1, Math.round(timeWarningSeconds / 60)) === 1 ? "" : "s"} left in this
+            session — it will end automatically for everyone.
+          </Typography>
+        </Box>
+      )}
+
       {/* ── Host absent banner — shown to clients only ─────────── */}
       {isHostAbsent && role !== "admin" && (
         <Box sx={{
@@ -2340,316 +4132,211 @@ const VideoChat: React.FC<VideoChatProps> = ({
       )}
 
       {/* ── Video area ─────────────────────────────────────────── */}
-      {spotlightPeerId ? (
-        // SPOTLIGHT MODE — capped to 1000px and centered rather than filling the
-        // video column at whatever width it happens to have. The column used to
-        // share the stage with the editor column (max ~75% of it while sharing),
-        // which incidentally kept this reasonably sized; on a wide stage this
-        // tile would otherwise stretch a screen-share capture — fixed source
-        // resolution — well past it, reading as oversized and soft/blurry.
-        <Box sx={{ display: "flex", flexDirection: "column", gap: 1, width: "100%", maxWidth: 1000, mx: "auto" }}>
-          {/* Main spotlight tile */}
-          <Box ref={spotlightContainerRef} sx={{
-            position: "relative", width: "100%", aspectRatio: "16/9",
-            bgcolor: "brand.surface2", borderRadius: 2, overflow: "hidden",
-            transition: "all 240ms ease",
-          }}>
-            <Tooltip title={isFullscreen ? "Exit fullscreen" : "Fullscreen"}>
-              <IconButton
-                size="small"
-                onClick={toggleFullscreen}
-                sx={{
-                  position: "absolute", top: "8px", right: "8px", zIndex: 3,
-                  bgcolor: "rgba(0,0,0,0.45)", color: "text.primary",
-                  "&:hover": { bgcolor: "rgba(0,0,0,0.7)" },
-                }}
-              >
-                {isFullscreen ? <FullscreenExitIcon fontSize="small" /> : <FullscreenIcon fontSize="small" />}
-              </IconButton>
-            </Tooltip>
-            {isLocalSpotlighted ? (
-              // Local is sharing — show screen share + camera preview bubble
-              <>
-                <video
-                  ref={localVideoRef}
-                  autoPlay playsInline muted
-                  style={{ width: "100%", height: "100%", objectFit: "contain", display: "block" }}
-                />
+      {(() => {
+        // Unified tile identity across grid/speaker/spotlight (ticket 04): every mode renders
+        // the SAME persistent roster of <ThumbnailTile> instances, one per participant, keyed
+        // by peer id — only which props (role/sx/tileWidth/...) each tile gets differs by mode.
+        // That's what stops a gallery↔speaker toggle or a screen-share start/stop from
+        // unmounting every <video> in the room: React only reuses a DOM node when the element
+        // *type* at a tree position matches across renders, so three different component types
+        // for the same peer (the old RemoteGridTile / ThumbnailTile / hand-rolled local <Box>)
+        // guaranteed a remount on every mode change, regardless of `key`. Speaker mode's
+        // internal focus changes already relied on exactly this trick (see below); this
+        // extends it to cover gallery mode and screen-share too.
+        //
+        // The one remaining exception is the screen-share presenter's own bespoke tile (the
+        // large spotlight view) — it's still a separate render, so it still remounts on
+        // entering/exiting spotlight. Accepted gap, same as gallery mode's remount used to be:
+        // everyone else in the room no longer remounts when someone starts or stops sharing,
+        // which is the part that actually affects the whole room.
+        const effectiveMode: "spotlight-strip" | "speaker" | "grid" =
+          spotlightPeerId ? "spotlight-strip" : layoutMode === "speaker" ? "speaker" : "grid";
+        const rosterIds = spotlightPeerId ? speakerIds.filter((sid) => sid !== spotlightPeerId) : speakerIds;
+        const thumbIds = speakerIds.filter((sid) => sid !== focusedPeerId);
 
-                {/* Camera preview bubble */}
-                {showSharePreview ? (
-                  <Box sx={{
-                    position: "absolute", bottom: 8, right: 8,
-                    width: 130, aspectRatio: "16/9",
-                    bgcolor: "brand.surfaceRaise", borderRadius: 1, overflow: "hidden",
-                    boxShadow: "0 4px 12px rgba(0,0,0,0.5)",
-                  }}>
+        const rosterContainerSx: SxProps<Theme> =
+          effectiveMode === "spotlight-strip"
+            ? { display: "flex", gap: 1, overflowX: "auto", pb: 0.5 }
+            : effectiveMode === "speaker"
+              ? {
+                  display: "grid",
+                  gridTemplateColumns: { xs: `repeat(${Math.max(thumbIds.length, 1)}, 1fr)`, sm: "1fr 200px" },
+                  gridTemplateRows: { xs: "auto auto", sm: `repeat(${Math.max(thumbIds.length, 1)}, 1fr)` },
+                  gap: 1, flex: 1, minHeight: 0,
+                }
+              : {
+                  display: "flex", flexWrap: "wrap", gap: 1,
+                  // Centring is what turns spare space into breathing room around the
+                  // tiles instead of a dead band underneath them.
+                  justifyContent: "center", alignContent: "center",
+                  flex: 1, minHeight: 0,
+                  // Phones keep the scrolling single column of the mobile spec. Wider
+                  // layouts fit the grid to the space, so this rarely engages — but
+                  // tiles bottom out at MIN_TILE_WIDTH_PX, and a scrollbar beats
+                  // clipping a participant when even that can't fit.
+                  ...(isPhone ? {} : { overflowY: "auto" }),
+                };
+
+        const renderRosterTile = (sid: string) => {
+          const isLocalTile = sid === localPeerId;
+          const commonProps = {
+            id: sid,
+            isLocal: isLocalTile,
+            attachVideoRef: isLocalTile ? undefined : attachVideoRef,
+            attachLocalVideo: isLocalTile ? attachLocalVideo : undefined,
+            localStreamReady: isLocalTile ? localStreamReady : undefined,
+            isCameraLoading: isLocalTile ? isCameraLoading : undefined,
+            displayName: isLocalTile ? displayName : (participants[sid] || "Participant"),
+            isCameraOff: isLocalTile ? isCameraOff : camerasOff.has(sid),
+            isMuted: isLocalTile ? isMuted : undefined,
+            remoteMuted: remoteAudioMuted,
+          };
+          if (effectiveMode === "speaker") {
+            const isFocusedTile = sid === focusedPeerId;
+            return (
+              <ThumbnailTile
+                key={sid}
+                {...commonProps}
+                role={isFocusedTile ? "focused" : "thumbnail"}
+                sx={tilePlacement.get(sid)}
+                isPinned={isFocusedTile && pinnedPeerId === sid}
+                onUnpin={clearPin}
+              />
+            );
+          }
+          if (effectiveMode === "grid") {
+            return (
+              <ThumbnailTile
+                key={sid}
+                {...commonProps}
+                role="grid"
+                tileWidth={galleryTileWidth}
+                hasStream={isLocalTile ? undefined : streamedPeerIds.has(sid)}
+                stuck={isLocalTile ? undefined : stuckPeerIds.has(sid)}
+                stuckReason={isLocalTile || !stuckVerdicts.has(sid) ? null : (STUCK_PEER_USER_COPY[stuckVerdicts.get(sid)!] ?? null)}
+                isHost={isLocalTile ? role === "admin" : undefined}
+                isPinned={pinnedPeerId === sid}
+                onTogglePin={togglePinFromTile}
+              />
+            );
+          }
+          // "spotlight-strip" — plain thumbnail, same as the old thumbnail-strip tiles.
+          return <ThumbnailTile key={sid} {...commonProps} />;
+        };
+
+        return (
+          <Box sx={{
+            display: "flex", flexDirection: "column", gap: 1,
+            ...(effectiveMode === "spotlight-strip"
+              // SPOTLIGHT MODE — capped to 1000px and centered rather than filling the video
+              // column at whatever width it happens to have. The column used to share the
+              // stage with the editor column (max ~75% of it while sharing), which incidentally
+              // kept this reasonably sized; on a wide stage this tile would otherwise stretch a
+              // screen-share capture — fixed source resolution — well past it, reading as
+              // oversized and soft/blurry.
+              ? { width: "100%", maxWidth: 1000, mx: "auto" }
+              : { flex: 1, minHeight: 0 }),
+          }}>
+            {spotlightPeerId && (
+              <Box ref={spotlightContainerRef} sx={{
+                position: "relative", width: "100%", aspectRatio: "16/9",
+                bgcolor: "brand.surface2", borderRadius: 2, overflow: "hidden",
+                transition: "all 240ms ease",
+              }}>
+                <Tooltip title={isFullscreen ? "Exit fullscreen" : "Fullscreen"}>
+                  <IconButton
+                    size="small"
+                    onClick={toggleFullscreen}
+                    sx={{
+                      position: "absolute", top: "8px", right: "8px", zIndex: 3,
+                      bgcolor: "rgba(0,0,0,0.45)", color: "text.primary",
+                      "&:hover": { bgcolor: "rgba(0,0,0,0.7)" },
+                    }}
+                  >
+                    {isFullscreen ? <FullscreenExitIcon fontSize="small" /> : <FullscreenIcon fontSize="small" />}
+                  </IconButton>
+                </Tooltip>
+                {isLocalSpotlighted ? (
+                  // Local is sharing — show screen share + camera preview bubble
+                  <>
                     <video
-                      ref={cameraPreviewRef}
+                      ref={localVideoRef}
                       autoPlay playsInline muted
-                      style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
+                      style={{ width: "100%", height: "100%", objectFit: "contain", display: "block" }}
                     />
-                    <Tooltip title="Hide camera preview">
-                      <IconButton
-                        size="small"
-                        onClick={() => setShowSharePreview(false)}
-                        sx={{ position: "absolute", top: 2, right: 2, bgcolor: "rgba(0,0,0,0.5)", color: "text.primary", p: 0.25, "&:hover": { bgcolor: "rgba(0,0,0,0.7)" } }}
-                      >
-                        <CloseIcon sx={{ fontSize: 12 }} />
-                      </IconButton>
-                    </Tooltip>
-                  </Box>
+
+                    {/* Camera preview bubble */}
+                    {showSharePreview ? (
+                      <Box sx={{
+                        position: "absolute", bottom: 8, right: 8,
+                        width: 130, aspectRatio: "16/9",
+                        bgcolor: "brand.surfaceRaise", borderRadius: 1, overflow: "hidden",
+                        boxShadow: "0 4px 12px rgba(0,0,0,0.5)",
+                      }}>
+                        <video
+                          ref={cameraPreviewRef}
+                          autoPlay playsInline muted
+                          style={{ width: "100%", height: "100%", objectFit: "cover", display: "block", transform: "scaleX(-1)" }}
+                        />
+                        <Tooltip title="Hide camera preview">
+                          <IconButton
+                            size="small"
+                            onClick={() => setShowSharePreview(false)}
+                            sx={{ position: "absolute", top: 2, right: 2, bgcolor: "rgba(0,0,0,0.5)", color: "text.primary", p: 0.25, "&:hover": { bgcolor: "rgba(0,0,0,0.7)" } }}
+                          >
+                            <CloseIcon sx={{ fontSize: 12 }} />
+                          </IconButton>
+                        </Tooltip>
+                      </Box>
+                    ) : (
+                      <Tooltip title="Show camera preview">
+                        <IconButton
+                          size="small"
+                          onClick={() => setShowSharePreview(true)}
+                          sx={{ position: "absolute", bottom: 8, right: 8, bgcolor: "rgba(0,0,0,0.45)", color: "text.primary", "&:hover": { bgcolor: "rgba(0,0,0,0.7)" } }}
+                        >
+                          <VideocamIcon fontSize="small" />
+                        </IconButton>
+                      </Tooltip>
+                    )}
+
+                    <NameBar>
+                      {isMuted && <MicOffIcon sx={{ color: "error.main", fontSize: 14 }} />}
+                      <Typography variant="body2" sx={{ color: "text.primary", fontWeight: 700, textShadow: "0 1px 4px rgba(0,0,0,0.9)", lineHeight: 1.2 }}>
+                        Sharing screen · {displayName}
+                      </Typography>
+                    </NameBar>
+                  </>
                 ) : (
-                  <Tooltip title="Show camera preview">
-                    <IconButton
-                      size="small"
-                      onClick={() => setShowSharePreview(true)}
-                      sx={{ position: "absolute", bottom: 8, right: 8, bgcolor: "rgba(0,0,0,0.45)", color: "text.primary", "&:hover": { bgcolor: "rgba(0,0,0,0.7)" } }}
-                    >
-                      <VideocamIcon fontSize="small" />
-                    </IconButton>
-                  </Tooltip>
+                  // Remote peer is sharing — show their stream full-size
+                  <>
+                    {isCameraLoading ? (
+                      <Skeleton variant="rectangular" sx={{ width: "100%", height: "100%", bgcolor: "brand.surfaceRaise" }} />
+                    ) : (
+                      <video
+                        ref={spotlightVideoRef}
+                        autoPlay playsInline muted={remoteAudioMuted}
+                        style={{ width: "100%", height: "100%", objectFit: "contain", display: "block" }}
+                      />
+                    )}
+                    <NameBar>
+                      <Typography variant="body2" sx={{ color: "text.primary", fontWeight: 700, textShadow: "0 1px 4px rgba(0,0,0,0.9)", lineHeight: 1.2 }}>
+                        {participants[spotlightPeerId] || "Participant"}'s screen
+                      </Typography>
+                    </NameBar>
+                  </>
                 )}
-
-                <NameBar>
-                  {isMuted && <MicOffIcon sx={{ color: "error.main", fontSize: 14 }} />}
-                  <Typography variant="body2" sx={{ color: "text.primary", fontWeight: 700, textShadow: "0 1px 4px rgba(0,0,0,0.9)", lineHeight: 1.2 }}>
-                    Sharing screen · {displayName}
-                  </Typography>
-                </NameBar>
-              </>
-            ) : (
-              // Remote peer is sharing — show their stream full-size
-              <>
-                {isCameraLoading ? (
-                  <Skeleton variant="rectangular" sx={{ width: "100%", height: "100%", bgcolor: "brand.surfaceRaise" }} />
-                ) : (
-                  <video
-                    ref={spotlightVideoRef}
-                    autoPlay playsInline muted={remoteAudioMuted}
-                    style={{ width: "100%", height: "100%", objectFit: "contain", display: "block" }}
-                  />
-                )}
-                <NameBar>
-                  <Typography variant="body2" sx={{ color: "text.primary", fontWeight: 700, textShadow: "0 1px 4px rgba(0,0,0,0.9)", lineHeight: 1.2 }}>
-                    {participants[spotlightPeerId] || "Participant"}'s screen
-                  </Typography>
-                </NameBar>
-              </>
-            )}
-          </Box>
-
-          {/* Thumbnail strip */}
-          <Box sx={{ display: "flex", gap: 1, overflowX: "auto", pb: 0.5 }}>
-            {/* Local thumbnail — only when someone else is spotlighted */}
-            {!isLocalSpotlighted && (
-              <ThumbnailTile
-                id={localPeerId} isLocal
-                localStreamReady={localStreamReady}
-                attachLocalVideo={attachLocalVideo}
-                isCameraOff={isCameraOff}
-                isMuted={isMuted}
-              />
-            )}
-
-            {/* Remote thumbnails — all except the spotlighted one */}
-            {remotePeerIds
-              .filter((id) => id !== spotlightPeerId)
-              .map((id) => (
-                <ThumbnailTile
-                  key={id} id={id}
-                  attachVideoRef={attachVideoRef}
-                  displayName={participants[id] || "Participant"}
-                  isActiveSpeaker={activeSpeakers.has(id)}
-                  remoteMuted={remoteAudioMuted}
-                />
-              ))}
-          </Box>
-        </Box>
-      ) : layoutMode === "speaker" ? (
-        // SPEAKER MODE (design brief §3) — focused tile (pinned, else the active
-        // speaker) + a column of everyone else. Only reachable when nobody is
-        // screen sharing, so it can never interact with the block above.
-        // Stacks on phones so the side column becomes a horizontal filmstrip under
-        // the focused tile — a 200px column would take over half a 360px screen.
-        // sx-only: the render tree is identical at every width, so this is not the
-        // conditional-render class of change that produced the f7d8203 regression.
-        <Box sx={{ display: "flex", flexDirection: { xs: "column", sm: "row" }, gap: 1 }}>
-          <Box sx={{
-            position: "relative", flex: 1, minWidth: 0, aspectRatio: "16/9",
-            bgcolor: "brand.surface2", borderRadius: 2, overflow: "hidden",
-          }}>
-            {isFocusedLocal ? (
-              <>
-                {isCameraLoading && (
-                  <Skeleton variant="rectangular" sx={{ position: "absolute", inset: 0, bgcolor: "brand.surfaceRaise", zIndex: 1 }} />
-                )}
-                {localStreamReady && (
-                  <video ref={attachLocalVideo} autoPlay playsInline muted style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} />
-                )}
-                {isCameraOff && (
-                  <Box sx={{ position: "absolute", inset: 0, bgcolor: "brand.surface2", display: "flex", alignItems: "center", justifyContent: "center" }}>
-                    <VideocamOffIcon sx={{ color: "text.disabled", fontSize: 32 }} />
-                  </Box>
-                )}
-                <NameBar>
-                  {isMuted && <MicOffIcon sx={{ color: "error.main", fontSize: 14 }} />}
-                  <Typography variant="body2" sx={{ color: "text.primary", fontWeight: 700, textShadow: "0 1px 4px rgba(0,0,0,0.9)", lineHeight: 1.2 }}>
-                    You · {displayName}
-                  </Typography>
-                </NameBar>
-              </>
-            ) : (
-              <>
-                <video
-                  ref={focusedVideoRef}
-                  autoPlay playsInline
-                  style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
-                />
-                <NameBar>
-                  <Typography variant="body2" sx={{ color: "text.primary", fontWeight: 700, textShadow: "0 1px 4px rgba(0,0,0,0.9)", lineHeight: 1.2 }}>
-                    {participants[focusedPeerId] || "Participant"}
-                  </Typography>
-                </NameBar>
-              </>
-            )}
-            <Box sx={{
-              position: "absolute", inset: 0, borderRadius: "inherit",
-              border: "2.5px solid", borderColor: "success.main",
-              pointerEvents: "none", zIndex: 2,
-              opacity: activeSpeakers.has(isFocusedLocal ? "__local__" : focusedPeerId) ? 1 : 0,
-              transition: "opacity 150ms ease",
-            }} />
-            {pinnedPeerId === focusedPeerId && (
-              <Tooltip title="Unpin">
-                <IconButton
-                  size="small"
-                  onClick={() => setPinnedPeerId(null)}
-                  sx={{ position: "absolute", top: 8, right: 8, zIndex: 3, bgcolor: "rgba(0,0,0,0.45)", "@media (max-width: 640px)": { width: 44, height: 44 }, color: "text.primary", "&:hover": { bgcolor: "rgba(0,0,0,0.7)" } }}
-                >
-                  <PushPinIcon fontSize="small" />
-                </IconButton>
-              </Tooltip>
-            )}
-          </Box>
-
-          {/* Right column — everyone except whoever is focused. Reuses the same
-              ThumbnailTile the sharing layout already relies on. */}
-          <Box sx={{
-            width: { xs: "100%", sm: 200 },
-            flexShrink: 0,
-            display: "flex",
-            flexDirection: { xs: "row", sm: "column" },
-            gap: 1,
-            overflowY: { xs: "visible", sm: "auto" },
-            overflowX: { xs: "auto", sm: "visible" },
-            pb: { xs: 0.5, sm: 0 },
-          }}>
-            {!isFocusedLocal && (
-              <ThumbnailTile
-                id={localPeerId} isLocal
-                localStreamReady={localStreamReady}
-                attachLocalVideo={attachLocalVideo}
-                isCameraOff={isCameraOff}
-                isMuted={isMuted}
-              />
-            )}
-            {remotePeerIds
-              .filter((id) => id !== focusedPeerId)
-              .map((id) => (
-                <ThumbnailTile
-                  key={id} id={id}
-                  attachVideoRef={attachVideoRef}
-                  displayName={participants[id] || "Participant"}
-                  isActiveSpeaker={activeSpeakers.has(id)}
-                />
-              ))}
-          </Box>
-        </Box>
-      ) : (
-        // GRID MODE
-        <Box
-          ref={galleryRef}
-          sx={{
-            display: "flex", flexWrap: "wrap", gap: 1,
-            // Centring is what turns spare space into breathing room around the
-            // tiles instead of a dead band underneath them.
-            justifyContent: "center", alignContent: "center",
-            flex: 1, minHeight: 0,
-            // Phones keep the scrolling single column of the mobile spec. Wider
-            // layouts fit the grid to the space, so this rarely engages — but
-            // tiles bottom out at MIN_TILE_WIDTH_PX, and a scrollbar beats
-            // clipping a participant when even that can't fit.
-            ...(isPhone ? {} : { overflowY: "auto" }),
-          }}
-        >
-          {/* Local tile */}
-          <Box sx={{
-            position: "relative",
-      // Single-column gallery below 640px per the mobile spec — a 160px basis
-      // otherwise packs two tiles per row on a phone and neither is legible.
-      ...(galleryTileWidth ? { flex: `0 0 ${galleryTileWidth}px` } : { flex: { xs: "1 1 100%", sm: "1 1 160px" } }),
-      minWidth: 0,
-            aspectRatio: "16/9", bgcolor: "brand.surface2", borderRadius: 2, overflow: "hidden",
-            outline: "2px solid", outlineColor: "primary.main", outlineOffset: "2px",
-          }}>
-            {isCameraLoading && (
-              <Skeleton variant="rectangular" sx={{ position: "absolute", inset: 0, bgcolor: "brand.surfaceRaise", zIndex: 1 }} />
-            )}
-            {localStreamReady && (
-              <video ref={attachLocalVideo} autoPlay playsInline muted style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} />
-            )}
-            {isCameraOff && (
-              <Box sx={{ position: "absolute", inset: 0, bgcolor: "brand.surface2", display: "flex", alignItems: "center", justifyContent: "center" }}>
-                <VideocamOffIcon sx={{ color: "text.disabled", fontSize: 32 }} />
               </Box>
             )}
-            <NameBar>
-              {isMuted && <MicOffIcon sx={{ color: "error.main", fontSize: 14 }} />}
-              <Typography variant="body2" sx={{ color: "text.primary", fontWeight: 700, textShadow: "0 1px 4px rgba(0,0,0,0.9)", lineHeight: 1.2 }}>
-                You · {displayName}
-              </Typography>
-              {role === "admin" && (
-                <Typography variant="caption" sx={{ color: "warning.main", fontWeight: 700, ml: 0.25 }}>
-                  HOST
-                </Typography>
-              )}
-            </NameBar>
-            <Box sx={{
-              position: "absolute", inset: 0, borderRadius: "inherit",
-              border: "2.5px solid", borderColor: "success.main",
-              pointerEvents: "none", zIndex: 2,
-              opacity: activeSpeakers.has("__local__") ? 1 : 0,
-              transition: "opacity 150ms ease",
-            }} />
-            <Tooltip title={pinnedPeerId === localPeerId ? "Unpin" : "Pin to speaker view"}>
-              <IconButton
-                size="small"
-                onClick={() => setPinnedPeerId((prev) => (prev === localPeerId ? null : localPeerId))}
-                sx={{ position: "absolute", top: 8, right: 8, zIndex: 3, bgcolor: "rgba(0,0,0,0.45)", "@media (max-width: 640px)": { width: 44, height: 44 }, color: pinnedPeerId === localPeerId ? "primary.light" : "text.primary", "&:hover": { bgcolor: "rgba(0,0,0,0.7)" } }}
-              >
-                {pinnedPeerId === localPeerId ? <PushPinIcon fontSize="small" /> : <PushPinOutlinedIcon fontSize="small" />}
-              </IconButton>
-            </Tooltip>
-          </Box>
 
-          {/* Remote tiles */}
-          {remotePeerIds.map((peerId) => (
-            <RemoteGridTile
-              key={peerId}
-              peerId={peerId}
-              attachVideoRef={attachVideoRef}
-              displayName={participants[peerId] || "Participant"}
-              isActiveSpeaker={activeSpeakers.has(peerId)}
-              isPinned={pinnedPeerId === peerId}
-              onTogglePin={(id) => setPinnedPeerId((prev) => (prev === id ? null : id))}
-              remoteMuted={remoteAudioMuted}
-              hasStream={streamedPeerIds.has(peerId)}
-              tileWidth={galleryTileWidth}
-            />
-          ))}
-        </Box>
-      )}
+            {/* Persistent roster — the same <ThumbnailTile> instances survive every mode
+                switch above; only rosterContainerSx and each tile's own props change. */}
+            <Box ref={galleryRef} sx={rosterContainerSx}>
+              {rosterIds.map(renderRosterTile)}
+            </Box>
+          </Box>
+        );
+      })()}
 
       {/* ── Controls bar ───────────────────────────────────────── */}
       <ControlsHost container={controlsContainer}>
@@ -2674,16 +4361,8 @@ const VideoChat: React.FC<VideoChatProps> = ({
         <Box sx={{ display: "flex", alignItems: "center", flex: { sm: 1 }, minWidth: 0 }}>
           {/* Elapsed time. The value comes from SessionPage so this and the header
               band can never disagree. */}
-          {elapsedSeconds !== undefined && (
-            <Typography
-              variant="caption"
-              sx={{
-                color: "text.secondary", fontWeight: 600,
-                fontVariantNumeric: "tabular-nums", minWidth: "3ch",
-              }}
-            >
-              {formatElapsed(elapsedSeconds)}
-            </Typography>
+          {callStartedAt !== undefined && (
+            <CallTimer startedAt={callStartedAt} variant="plain" />
           )}
         </Box>
 
@@ -2694,6 +4373,9 @@ const VideoChat: React.FC<VideoChatProps> = ({
               {isMuted ? <MicOffIcon /> : <MicIcon />}
             </IconButton>
           </Tooltip>
+
+          {/* Only renders when the audio chain is degraded — see the component. */}
+          <AudioDspStatusIndicator />
 
           <Tooltip title={isCameraOff ? "Turn camera on" : "Turn camera off"}>
             <IconButton onClick={toggleCamera} size="medium" sx={{ color: isCameraOff ? "error.main" : "text.primary", bgcolor: isCameraOff ? "error.light" : "action.hover", p: { xs: 1.5, sm: 1 }, "&:hover": { bgcolor: isCameraOff ? "error.light" : "action.selected" } }}>
@@ -2805,6 +4487,27 @@ const VideoChat: React.FC<VideoChatProps> = ({
             </Tooltip>
           )}
 
+          {/* Connection diagnostics — the only way back once the panel's X has persisted a
+              dismissal, which previously stranded anyone without DevTools. */}
+          {!isPhone && (
+            <Tooltip title={diagPanelVisible ? "Hide connection diagnostics" : "Show connection diagnostics"}>
+              <IconButton
+                onClick={toggleDiagPanel}
+                size="medium"
+                aria-label={diagPanelVisible ? "Hide connection diagnostics" : "Show connection diagnostics"}
+                aria-pressed={diagPanelVisible}
+                sx={{
+                  color: diagPanelVisible ? "primary.contrastText" : "text.primary",
+                  bgcolor: diagPanelVisible ? "primary.main" : "action.hover",
+                  p: { xs: 1.5, sm: 1 },
+                  "&:hover": { bgcolor: diagPanelVisible ? "primary.dark" : "action.selected" },
+                }}
+              >
+                <NetworkCheckIcon />
+              </IconButton>
+            </Tooltip>
+          )}
+
           {/* More — phone-only overflow holding everything the reduced bar demotes.
               Rendered inside the same centre zone so the bar stays balanced. */}
           {isPhone && (
@@ -2847,7 +4550,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
                 aria-label="Leave call"
                 onClick={async () => {
                   const confirmed = await confirmExit("Leave call?", "This will disconnect you from the session.", "Leave Call");
-                  if (confirmed) onEndCall();
+                  if (confirmed) onLeaveCall();
                 }}
                 sx={{ p: 1.5, flexShrink: 0, bgcolor: "error.main", color: "error.contrastText", "&:hover": { bgcolor: "error.dark" } }}
               >
@@ -2883,7 +4586,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
               variant="contained" color="error" size="large" startIcon={<CallEndIcon />}
               onClick={async () => {
                 const confirmed = await confirmExit("Leave call?", "This will disconnect you from the session.", "Leave Call");
-                if (confirmed) onEndCall();
+                if (confirmed) onLeaveCall();
               }}
               sx={{ flexShrink: 0 }}
             >
@@ -2965,6 +4668,11 @@ const VideoChat: React.FC<VideoChatProps> = ({
           <ListItemIcon><SettingsIcon fontSize="small" /></ListItemIcon>
           <ListItemText>Device settings</ListItemText>
         </MenuItem>
+
+        <MenuItem onClick={() => { setMoreAnchor(null); toggleDiagPanel(); }}>
+          <ListItemIcon><NetworkCheckIcon fontSize="small" /></ListItemIcon>
+          <ListItemText>{diagPanelVisible ? "Hide connection diagnostics" : "Show connection diagnostics"}</ListItemText>
+        </MenuItem>
       </Menu>
 
       {/* Participant roster now lives in the room panel's People tab
@@ -3000,7 +4708,27 @@ const VideoChat: React.FC<VideoChatProps> = ({
         open={showSettings}
         initialCameraId={cameraDeviceId}
         initialMicId={micDeviceId}
-        onClose={() => setShowSettings(false)}
+        // Seeded from the live prefs — previously omitted, so the dialog always showed
+        // both stages as enabled regardless of how the call was actually running.
+        initialNoiseCancel={noiseCancellation}
+        initialVoiceEnhance={voiceEnhancement}
+        onClose={(selected) => {
+          setShowSettings(false);
+          const changed =
+            selected.noiseCancel !== noiseCancellation ||
+            selected.voiceEnhance !== voiceEnhancement;
+          if (!changed) return;
+          // SessionPage owns these prefs; report up rather than shadowing in local
+          // state, which would desync on the `key={sessionRetryKey}` remount.
+          onAudioPrefsChange?.({
+            noiseCancellation: selected.noiseCancel,
+            voiceEnhancement: selected.voiceEnhance,
+          });
+          void reapplyAudioDsp({
+            noiseCancellation: selected.noiseCancel,
+            voiceEnhancement: selected.voiceEnhance,
+          });
+        }}
       />
         </>
       )}

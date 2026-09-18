@@ -1,6 +1,7 @@
 import { MlsChatSocket } from "./mlsChatSocket";
 import type { ChatSocketHandlers, ChatMessage } from "./chatSocket";
 import { idCompare } from "./chatMessageOrder";
+import { getRoomChatHistory, appendRoomChatMessage } from "./roomChatCache";
 
 /**
  * roomMlsManager — pairwise MLS fan-out for video-room chat (AD-100-ish room
@@ -76,9 +77,37 @@ export class RoomMlsManager {
   private nextTempId = -1;
   private handlers: RoomMlsManagerHandlers;
   private closed = false;
+  /** Set only for the lawyer role (gated by the caller) — when present, every
+   * confirmed message is written to local SQLite storage for this room, and
+   * prior history for this room is loaded and shown immediately on
+   * construction, independent of any line's handshake. */
+  private persistRoomId: string | undefined;
 
-  constructor(handlers: RoomMlsManagerHandlers) {
+  constructor(handlers: RoomMlsManagerHandlers, persistRoomId?: string) {
     this.handlers = handlers;
+    this.persistRoomId = persistRoomId;
+    if (persistRoomId) {
+      log(`lawyer session — loading persisted history for room ${persistRoomId}`);
+      getRoomChatHistory(persistRoomId).then((history) => {
+        if (this.closed || history.length === 0) {
+          return;
+        }
+        log(`restored ${history.length} persisted message(s) into UI before any line opened`);
+        // Seeded as a synthetic "restored" bucket alongside archivedMessages
+        // (both are folded into emitMessages() the same way) so it renders
+        // immediately, before any line opens or the MLS handshake completes.
+        this.archivedMessages.set("__restored__", sortMessages(history));
+        this.emitMessages();
+      });
+    }
+  }
+
+  /** Best-effort local persistence for this room's confirmed messages. No-op
+   * unless this manager was constructed for the lawyer role. */
+  private persistIfEnabled(message: RoomChatMessage): void {
+    if (this.persistRoomId) {
+      void appendRoomChatMessage(this.persistRoomId, message);
+    }
   }
 
   /** Opens a private line to `peerNpub` if one isn't already open. No-op past the 4-line cap. */
@@ -184,6 +213,9 @@ export class RoomMlsManager {
 
     if (!hasLines) {
       log("message shown locally only — no other participant in the room yet");
+      // No echo will ever arrive to reconcile this via mergeMessage (there's
+      // no one to send it to), so persist it here directly.
+      this.persistIfEnabled(optimistic);
       return true;
     }
 
@@ -228,6 +260,7 @@ export class RoomMlsManager {
       this.optimistic.splice(optimisticIdx, 1);
       this.recentOwnBodies.set(incoming.body, Date.now());
       line.messages = sortMessages([...line.messages, incoming]);
+      this.persistIfEnabled(incoming);
       this.emitMessages();
       return;
     }
@@ -239,6 +272,7 @@ export class RoomMlsManager {
       return;
     }
     line.messages = sortMessages([...line.messages, incoming]);
+    this.persistIfEnabled(incoming);
     this.emitMessages();
   }
 

@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import api, { extractApiErrorCode } from '../components/Utils/apiClient';
+import { useTokenState } from '../components/States/AuthStates';
+import { computeCacheUnreadCounts } from '../components/Utils/chatLastRead';
 
 const POLL_MS = 30_000;
 
@@ -13,9 +15,12 @@ export function triggerUnreadRefresh(): void {
   window.dispatchEvent(new CustomEvent(UNREAD_REFRESH_EVENT));
 }
 
-/** Only `unread_count` matters here; the message pages map the full row. */
+/** `peer_user_id`/`peer_npub` are needed to cross-reference the local chat cache for the
+ * MLS-transport unread fix below; the message pages map the rest of the full row. */
 interface UnreadRow {
   unread_count: number;
+  peer_user_id: number;
+  peer_npub: string;
 }
 
 function readCache(cacheKey: string): number {
@@ -48,7 +53,16 @@ export function useUnreadMessages(cacheKey: string) {
       try {
         const { data } = await api.get<{ conversations: UnreadRow[] }>('/api/chat/conversations');
         if (!active) return;
-        const total = (data.conversations ?? []).reduce((sum, c) => sum + (c.unread_count || 0), 0);
+        const rows = data.conversations ?? [];
+        // Same MLS blind spot chatCache.ts/chatLastRead.ts fix for the sidebars: the server's
+        // unread_count is always 0 for a conversation whose messages never reach the backend.
+        // Take the max of the server's count and what this device's local cache knows.
+        const ownNpub = useTokenState.getState().npub;
+        const cacheCounts = ownNpub
+          ? await computeCacheUnreadCounts(ownNpub, rows.map((r) => ({ peerNpub: r.peer_npub, peerUserId: r.peer_user_id })))
+          : new Map<string, number>();
+        if (!active) return;
+        const total = rows.reduce((sum, c) => sum + Math.max(c.unread_count || 0, cacheCounts.get(c.peer_npub) ?? 0), 0);
         setUnread(total);
         localStorage.setItem(cacheKey, total.toString());
       } catch (err) {
