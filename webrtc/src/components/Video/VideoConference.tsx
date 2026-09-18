@@ -1375,6 +1375,53 @@ const VideoChat: React.FC<VideoChatProps> = ({
   };
 
   /**
+   * Shared "DSP graph is dead, get real audio back to peers" recovery. Used by both the
+   * AudioContext watchdog below (context state genuinely lost) and the signal check
+   * further down (context still reports "running" but the graph inside is silently
+   * producing nothing -- something the watchdog structurally cannot detect on its own).
+   */
+  const fallBackToRawAudio = async (deadCtx: AudioContext, raw: MediaStream | null, reason: string) => {
+    dspLog.error(`${reason} — falling back to unprocessed audio`);
+    const restored = raw ? await enableNativeNoiseSuppressionFallback(raw) : false;
+
+    // A concurrent reapplyAudioDsp could have already committed a newer, healthy chain
+    // during the await above (the fallback's applyConstraints+poll) -- don't clobber it.
+    if (deadCtx !== dspContextRef.current) return;
+
+    // Retire the dead context now rather than leaving it dangling: without this it can fire
+    // onstatechange again later (e.g. suspended -> closed) and re-enter the watchdog.
+    teardownDspChain();
+    // Flag the loss so the visibilitychange effect below rebuilds the chain once this
+    // (likely backgrounded) tab comes back to the foreground -- otherwise this is
+    // permanent for the rest of the call. Cleared by commitDspChain on the next build.
+    dspLostRef.current = true;
+
+    // The fix: peers were still holding the track from this now-dead context's destination
+    // node, which only outputs silence. Get audio back to them regardless of whether native
+    // suppression could be restored on top -- that's a bonus, not a precondition.
+    const rawAudioTrack = raw?.getAudioTracks()[0] ?? null;
+    applyMuteState(rawAudioTrack);
+    replaceAudioTrackInPeers(rawAudioTrack);
+    if (rawAudioTrack) {
+      localStreamRef.current = new MediaStream([
+        ...(localStreamRef.current?.getVideoTracks() ?? []),
+        rawAudioTrack,
+      ]);
+      attachSpeakerAnalyser("__local__", localStreamRef.current);
+      refreshLocalRecordingSource();
+    }
+
+    // voiceEnhancement was torn down by teardownDspChain() above too -- report it
+    // failed rather than leaving the store's last-known "active" value in place
+    // (setAudioDspStatus/the store only ever shallow-merges partial updates).
+    setAudioDspStatus({
+      rnnoise: restored ? "fallback-native" : "failed",
+      voiceEnhancement: "failed",
+      nativeSuppression: restored,
+    });
+  };
+
+  /**
    * Late-failure watchdog. Ordering protects us at setup time, but an AudioContext can
    * be suspended *after* it was running (backgrounded tab, autoplay policy, device
    * change) — and by then native suppression has already been dropped. This is the one
@@ -1399,46 +1446,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
         }
       } catch { /* fall through to the fallback */ }
 
-      dspLog.error("rnnoise: LOST — context could not be resumed");
-      const raw = rawStreamRef.current;
-      const restored = raw ? await enableNativeNoiseSuppressionFallback(raw) : false;
-
-      // A concurrent reapplyAudioDsp could have already committed a newer, healthy chain
-      // during the two awaits above (ctx.resume() and the fallback's applyConstraints+poll) —
-      // don't clobber it.
-      if (ctx !== dspContextRef.current) return;
-
-      // Retire the dead context now rather than leaving it dangling: without this it can fire
-      // onstatechange again later (e.g. suspended -> closed) and re-enter this whole handler.
-      teardownDspChain();
-      // Flag the loss so the visibilitychange effect below rebuilds the chain once this
-      // (likely backgrounded) tab comes back to the foreground -- otherwise this is
-      // permanent for the rest of the call. Cleared by commitDspChain on the next build.
-      dspLostRef.current = true;
-
-      // The fix: peers were still holding the track from this now-dead context's destination
-      // node, which only outputs silence. Get audio back to them regardless of whether native
-      // suppression could be restored on top -- that's a bonus, not a precondition.
-      const rawAudioTrack = raw?.getAudioTracks()[0] ?? null;
-      applyMuteState(rawAudioTrack);
-      replaceAudioTrackInPeers(rawAudioTrack);
-      if (rawAudioTrack) {
-        localStreamRef.current = new MediaStream([
-          ...(localStreamRef.current?.getVideoTracks() ?? []),
-          rawAudioTrack,
-        ]);
-        attachSpeakerAnalyser("__local__", localStreamRef.current);
-        refreshLocalRecordingSource();
-      }
-
-      // voiceEnhancement was torn down by teardownDspChain() above too -- report it
-      // failed rather than leaving the store's last-known "active" value in place
-      // (setAudioDspStatus/the store only ever shallow-merges partial updates).
-      setAudioDspStatus({
-        rnnoise: restored ? "fallback-native" : "failed",
-        voiceEnhancement: "failed",
-        nativeSuppression: restored,
-      });
+      await fallBackToRawAudio(ctx, rawStreamRef.current, "rnnoise: LOST — context could not be resumed");
     };
   };
 
@@ -1456,7 +1464,11 @@ const VideoChat: React.FC<VideoChatProps> = ({
    * dedicated context per tap sidesteps that entirely and matches the codebase's own
    * proven approach instead of inventing a second, less reliable one.
    */
-  const scheduleSignalCheck = (rawStream: MediaStream, processedStream: MediaStream) => {
+  const scheduleSignalCheck = (
+    rawStream: MediaStream,
+    processedStream: MediaStream,
+    ctx: AudioContext | null,
+  ) => {
     signalCheckTimerRef.current = window.setTimeout(async () => {
       signalCheckTimerRef.current = null;
 
@@ -1514,6 +1526,21 @@ const VideoChat: React.FC<VideoChatProps> = ({
         `signal check (5s) — input ${toDb(input.peak)}dB [${input.state}], ` +
           `output ${toDb(output.peak)}dB [${output.state}]`,
       );
+
+      // A dead graph outputs literal digital silence -- peak exactly 0 across the whole
+      // multi-sample window -- which real speech/ambient noise essentially never does.
+      // Live input with dead output is a strong, low-false-positive signature that the
+      // RNNoise/EQ graph disconnected or crashed while the AudioContext itself stayed
+      // "running", which attachDspContextWatchdog structurally cannot detect on its own.
+      const inputHasSignal = input.state === "live" && input.peak > 0;
+      const outputIsDead = output.state === "live" && output.peak === 0;
+      if (ctx && inputHasSignal && outputIsDead) {
+        await fallBackToRawAudio(
+          ctx,
+          rawStream,
+          "signal check: live input but the DSP graph is producing silence",
+        );
+      }
     }, 5000);
   };
 
@@ -1682,7 +1709,7 @@ const buildDspChainSafe = async (
       built.sampleRate,
       built.channelCount,
     );
-    scheduleSignalCheck(rawStream, built.stream);
+    scheduleSignalCheck(rawStream, built.stream, built.ctx);
   };
 
   /**
