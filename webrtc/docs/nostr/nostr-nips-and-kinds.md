@@ -102,6 +102,7 @@ for the full transport comparison table.
 | Kind | Spec | Role | Location |
 |---|---|---|---|
 | **30777** | Proprietary (addressable) | Host-signed verified-lawyer badge. `d` = lawyer hex, `p` = lawyer, `["status","active"\|"revoked"]` | `BADGE_KIND` [nostr_badge.rs:107](../../src-rust/src/components/services/nostr_badge.rs#L107), published from [nostr_badge.rs:182](../../src-rust/src/components/services/nostr_badge.rs#L182), fired from `approve_lawyer()` |
+| **30778** | Proprietary (addressable) | **Maintainer-signed** org/Host directory entry — completes the two-tier signing model. `d` = `HOST_ORG_SLUG`, `p` = Host operator pubkey, `name`/`url` tags + JSON content mirror | `ORG_DIRECTORY_KIND` [nostr_org_directory.rs](../../src-rust/src/components/services/nostr_org_directory.rs), admin-triggered via `POST /api/superadmin/host_group/directory/republish` |
 | **30009** | NIP-58 (Badge Definition, additive) | One per Host, describes the badge type so third-party clients (Damus, Amethyst) can render it | [nostr_badge.rs](../../src-rust/src/components/services/nostr_badge.rs) `build_badge_definition` |
 | **8** | NIP-58 (Badge Award, additive) | One per lawyer, not addressable — sent once, ever | [nostr_badge.rs](../../src-rust/src/components/services/nostr_badge.rs) `build_badge_award` |
 | **30008** | NIP-58 (Profile Badges) | The lawyer's own acceptance, client-signed | [NostrUtilsMan.ts:136-170](../../src/components/Utils/NostrUtilsMan.ts#L136-L170) `publishProfileBadges` |
@@ -115,6 +116,14 @@ Signing/key logic (`HOST_OPERATOR_NSEC`) is now shared with the roster feature b
 **NIP-58 is deliberately not the primary badge mechanism** — the proprietary kind stays
 authoritative; NIP-58 is an additive visibility layer only, with an accepted revocation gap (a
 kind-8 award can't be un-awarded). See `docs/badges/nip58-migration-feasibility.md`.
+
+**30778 completes the two-tier signing decision** in
+[lawyer-badge-architecture.md](../badges/lawyer-badge-architecture.md#nostr-badge-layer):
+per-lawyer badges (30777) are Host-signed; this directory entry is signed by the maintainer key
+(`AUTODRAFTER_SECRET`) instead, so a verifier can chain "maintainer vouches for this Host
+pubkey" → "this Host vouches for this lawyer." Reuses `HOST_BADGE_RELAYS` — no separate relay
+list. See [host-setup.md](../badges/host-setup.md) for the env vars a new Host sets to publish
+one.
 
 ## 5. Calendar
 

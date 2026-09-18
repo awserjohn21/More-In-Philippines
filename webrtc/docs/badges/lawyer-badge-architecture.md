@@ -517,6 +517,32 @@ Who vouches? The pros/cons are recorded rationale; the outcome is approved.
 npub is a legitimate Host"). This gives a global trust *root for Hosts* — what a
 verifier needs to bootstrap — without the forge-the-whole-federation risk.
 
+**SHIPPED kind 30778 — the Host-level directory announcement.** Closes out the
+"future Global Server Directory" placeholder referenced above and in
+`nostr_badge.rs`'s module doc — this is now a concrete, implemented event
+(`services::nostr_org_directory`), not just reserved intent:
+
+```
+kind: 30778                             # addressable/parameterized-replaceable
+pubkey: <maintainer hex>                 # AUTODRAFTER_SECRET — the global trust root
+tags:
+  ["d", "<HOST_ORG_SLUG>"]              # one slot per org, e.g. "gaming-firm"
+  ["p", "<Host operator hex pubkey>"]   # links to this Host's kind-30777 badges
+  ["name", "<HOST_ORG_NAME>"]
+  ["url", "<HOST_ORG_URL>"]
+content: {"name": "<HOST_ORG_NAME>", "url": "<HOST_ORG_URL>"}   # human-readable mirror
+```
+
+A verifier resolves trust by chaining: fetch the 30778 event for a claimed org
+slug (maintainer-signed, so its mere existence is the vouch) → read its `p` tag
+→ that's the Host operator pubkey → fetch that pubkey's kind-30777 events →
+those are the Host's vouched-for lawyers. `HOST_ORG_SLUG`/`_NAME`/`_URL` are
+per-Host env vars (see [host-setup.md](host-setup.md)); signing reuses
+`AUTODRAFTER_SECRET` and `HOST_BADGE_RELAYS` — no new secret or relay list.
+Publishing is admin-triggered only (`POST
+/api/superadmin/host_group/directory/republish`), same pattern as the
+kind-30000 host-group roster — never auto-published at boot.
+
 **SHIPPED kind 30777 payload** (`services/nostr_badge.rs`):
 ```
 kind: 30777                             # addressable/parameterized-replaceable

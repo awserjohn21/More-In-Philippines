@@ -118,6 +118,7 @@ use crate::components::api::host_github_config::{
 use crate::components::api::host_group_roster::{
     get_host_group_roster, republish_host_group_roster,
 };
+use crate::components::api::host_org_directory::republish_host_org_directory;
 use crate::components::services::affidavit_processor::{
     reconcile_stuck_affidavit_submissions, start_affidavit_worker,
 };
@@ -748,6 +749,10 @@ async fn main() -> std::io::Result<()> {
                             .route(
                                 "/roster/republish",
                                 web::post().to(republish_host_group_roster),
+                            )
+                            .route(
+                                "/directory/republish",
+                                web::post().to(republish_host_org_directory),
                             ),
                     )
                     .service(
