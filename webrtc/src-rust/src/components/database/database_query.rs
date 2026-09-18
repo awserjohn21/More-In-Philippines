@@ -1,4 +1,5 @@
 use actix_web::{web, HttpRequest, HttpResponse, Responder};
+use sqlx::types::Json;
 
 use crate::components::authentication::calendar_task_guard::{
     authorize_calendar_event_edit, validate_assignee_is_paralegal, CalendarEventOwnership,
@@ -9,22 +10,18 @@ use crate::components::services::audit_log::{log_event, LogEventParams};
 use crate::components::services::notifications::{
     create_notification, CreateNotificationParams, NotifType,
 };
+use crate::components::services::refunds;
 use crate::components::structs::auth::{Claims, LawyerInfo, LawyerWithSpecialization, UserInfo};
 use crate::components::structs::database::{
     AdminCalendarEvent, AdminCalendarEventsQuery, ClientBookingWithLawyerNpub,
     DeclineBookingRequest, LawyerNpub, LawyerTimeSlot, LawyerTimeSlotWithClientNpub,
     LawyerTimeSlotWithNpub, NewAdminEventRequest, NewBookedSlot, NewTaskAssignmentRequest,
-    NewUnavailableSlot, ProBonoDocs, RescheduleBookingRequest, RoomInfo, TaskStatusUpdateRequest,
-    UpdateSlotRequest,
+    NewUnavailableSlot, PendingRefundPreview, PendingReschedulePreview, ProBonoDocs, RoomInfo,
+    TaskStatusUpdateRequest, UpdateSlotRequest,
 };
 // use crate::components::authentication::global_auth::check_auth;
 
 use tracing::{debug, error, info, warn};
-
-/// `classid` for this module's `pg_advisory_xact_lock(classid, objid)` calls, with `objid` a
-/// `lawyer_id`. Advisory keys share one database-wide namespace, so every feature claims its
-/// ow n classid — 4_100 is `ADVISORY_LOCK_CLASS_AFFIDAVIT_CAP` in `api::affidavit_screening`.
-const ADVISORY_LOCK_CLASS_LAWYER_SLOTS: i32 = 4_200;
 
 // pub async fn get_data(
 //     pool: web::Data<sqlx::PgPool>
@@ -767,6 +764,34 @@ pub async fn add_booked_slot(
         None => (None, None),
     };
 
+    // Same validation contract as invoice_id above, against the separate on-chain table
+    // (on-chain payments were never linked to `invoices`). Never trust amounts from the
+    // body -- the row itself is the source of truth, this just proves ownership.
+    if let Some(onchain_payment_id) = slot.onchain_payment_id {
+        let payment = sqlx::query!(
+            "SELECT lawyer_id, client_id FROM btcpay_onchain_payments WHERE id = $1",
+            onchain_payment_id
+        )
+        .fetch_optional(pool.get_ref())
+        .await
+        .map_err(|e| {
+            error!(error = ?e, "failed to look up onchain payment");
+            ApiError::Db(e)
+        })?
+        .ok_or_else(|| ApiError::NotFound("On-chain payment not found".into()))?;
+
+        if payment.lawyer_id != slot.lawyer_id {
+            return Err(ApiError::Forbidden(
+                "On-chain payment does not belong to this lawyer".into(),
+            ));
+        }
+        if payment.client_id != Some(client_id) {
+            return Err(ApiError::Forbidden(
+                "On-chain payment does not belong to this caller".into(),
+            ));
+        }
+    }
+
     // Allowlist, not a blocklist: only tiers the server independently verified itself
     // land as attorney_confirmed = true. Everything else — including a missing tier —
     // defaults to requiring the lawyer's explicit review. A payment_proof_key always
@@ -795,7 +820,7 @@ pub async fn add_booked_slot(
         "UPDATE public.lawyer_time_slots
          SET status = 'booked', reserved_until = NULL, updated_at = now(),
              attorney_confirmed = $5, payment_tier = $6, lightning_payment_hash = $7,
-             payment_proof_key = $8, invoice_id = $9
+             payment_proof_key = $8, invoice_id = $9, onchain_payment_id = $10
          WHERE lawyer_id = $1 AND start_time = $2 AND end_time = $3
            AND client_id = $4 AND status = 'pending'
          RETURNING id",
@@ -807,7 +832,8 @@ pub async fn add_booked_slot(
         payment_tier,
         lightning_payment_hash,
         slot.payment_proof_key,
-        slot.invoice_id
+        slot.invoice_id,
+        slot.onchain_payment_id
     )
     .fetch_optional(&mut *tx)
     .await
@@ -838,6 +864,21 @@ pub async fn add_booked_slot(
                 ApiError::Db(e)
             })?;
         }
+        let lawyer_body = serde_json::json!({ "client_npub": claims.sub }).to_string();
+        create_notification(
+            &mut *tx,
+            CreateNotificationParams {
+                recipient_user_id: slot.lawyer_id as i32,
+                notif_type: NotifType::BookingCreated,
+                body: Some(&lawyer_body),
+                reference_id: Some(row.id),
+            },
+        )
+        .await
+        .map_err(|e| {
+            error!(error = ?e, "failed to write booking_created notification");
+            ApiError::Db(e)
+        })?;
         tx.commit().await.map_err(|e| {
             error!(error = ?e, "booking commit failed");
             ApiError::Db(e)
@@ -890,14 +931,14 @@ pub async fn add_booked_slot(
     let inserted = sqlx::query!(
         "INSERT INTO public.lawyer_time_slots
             (lawyer_id, client_id, start_time, end_time, status, attorney_confirmed,
-             payment_tier, lightning_payment_hash, payment_proof_key, invoice_id, created_at, updated_at)
-         VALUES ($1, $2, $3, $4, 'booked', $5, $6, $7, $8, $9, now(), now())
+             payment_tier, lightning_payment_hash, payment_proof_key, invoice_id, onchain_payment_id, created_at, updated_at)
+         VALUES ($1, $2, $3, $4, 'booked', $5, $6, $7, $8, $9, $10, now(), now())
          ON CONFLICT (lawyer_id, start_time, end_time) WHERE status IN ('booked', 'pending')
          DO NOTHING
          RETURNING id",
         slot.lawyer_id as i64, client_id, slot.start_time, slot.end_time,
         auto_confirmed, payment_tier, lightning_payment_hash, slot.payment_proof_key,
-        slot.invoice_id
+        slot.invoice_id, slot.onchain_payment_id
     )
     .fetch_optional(&mut *tx)
     .await
@@ -925,6 +966,21 @@ pub async fn add_booked_slot(
                 ApiError::Db(e)
             })?;
         }
+        let lawyer_body = serde_json::json!({ "client_npub": claims.sub }).to_string();
+        create_notification(
+            &mut *tx,
+            CreateNotificationParams {
+                recipient_user_id: slot.lawyer_id as i32,
+                notif_type: NotifType::BookingCreated,
+                body: Some(&lawyer_body),
+                reference_id: Some(row.id),
+            },
+        )
+        .await
+        .map_err(|e| {
+            error!(error = ?e, "failed to write booking_created notification");
+            ApiError::Db(e)
+        })?;
     }
 
     tx.commit().await.map_err(|e| {
@@ -1000,10 +1056,25 @@ pub async fn get_my_client_bookings(
     let bookings = sqlx::query_as!(
         ClientBookingWithLawyerNpub,
         r#"SELECT s.id, s.lawyer_id, u.npub AS lawyer_npub, s.start_time, s.end_time,
-                  s.status, s.reason, s.attorney_confirmed
+                  s.status, s.reason, s.attorney_confirmed,
+                  (SELECT jsonb_build_object(
+                       'id', r.id,
+                       'requested_start_time', r.requested_start_time,
+                       'requested_end_time', r.requested_end_time
+                   ) FROM public.booking_reschedule_requests r
+                    WHERE r.slot_id = s.id AND r.status = 'pending'
+                    LIMIT 1) AS "pending_reschedule: Json<PendingReschedulePreview>",
+                  (SELECT jsonb_build_object(
+                       'id', rf.id,
+                       'status', rf.status,
+                       'amount_sats', rf.amount_sats,
+                       'original_rail', rf.original_rail
+                   ) FROM public.refund_requests rf
+                    WHERE rf.slot_id = s.id AND rf.status <> 'cancelled'
+                    LIMIT 1) AS "pending_refund: Json<PendingRefundPreview>"
            FROM public.lawyer_time_slots s
            LEFT JOIN public.users u ON u.id = s.lawyer_id
-           WHERE s.client_id = $1 AND s.status = 'booked'
+           WHERE s.client_id = $1 AND s.status IN ('booked', 'cancelled')
            ORDER BY s.start_time ASC"#,
         client_id
     )
@@ -1171,7 +1242,7 @@ pub async fn get_my_bookings(
     // feature, since both consume this same list endpoint.
     let result = sqlx::query_as!(
         LawyerTimeSlotWithClientNpub,
-        r#"SELECT s.id, s.lawyer_id, s.client_id, u.npub AS "client_npub?", s.start_time, s.end_time, s.status, s.reason, s.attorney_confirmed, s.payment_tier, s.lightning_payment_hash, s.payment_proof_key
+        r#"SELECT s.id, s.lawyer_id, s.client_id, u.npub AS "client_npub?", s.start_time, s.end_time, s.status, s.reason, s.attorney_confirmed, s.payment_tier, s.lightning_payment_hash, s.payment_proof_key, s.created_at
          FROM public.lawyer_time_slots s
          LEFT JOIN public.users u ON u.id = s.client_id
          WHERE s.lawyer_id = $1 AND s.status = 'booked'
@@ -1289,209 +1360,6 @@ pub async fn confirm_booking(
     Ok(HttpResponse::Ok().json(serde_json::json!({"message": "Booking confirmed"})))
 }
 
-/// Moves an existing booking to a new time. Client-initiated; the lawyer must re-confirm.
-///
-/// In place rather than cancel-and-rebook, deliberately: `ux_lawyer_time_slots_invoice_id`
-/// is unique, so a replacement row cannot carry `invoice_id` across without first nulling
-/// it on the old one. Updating the same row preserves `invoice_id`, `payment_tier`,
-/// `lightning_payment_hash` and `payment_proof_key` untouched — those are settled facts
-/// about a payment that already happened, and moving the appointment does not change them.
-///
-/// `attorney_confirmed` is reset, and that is the point of the feature. Confirmation is
-/// otherwise derived from the *payment tier* at booking time (see `add_booked_slot`), never
-/// from the time itself, so a moved booking would keep asserting the lawyer had agreed to a
-/// slot they never saw. Resetting it returns the booking to their Requests rail, which is
-/// also the only notification available — no booking event notifies anyone server-side.
-pub async fn reschedule_booking(
-    claims: Claims,
-    pool: web::Data<sqlx::PgPool>,
-    slot_id: web::Path<i64>,
-    body: web::Json<RescheduleBookingRequest>,
-) -> Result<HttpResponse, ApiError> {
-    let client_id = i64::from(claims.user_id);
-    let id = slot_id.into_inner();
-    let (start, end) = (body.start_time, body.end_time);
-
-    if end <= start {
-        return Err(ApiError::BadRequest(
-            "end_time must be after start_time".into(),
-        ));
-    }
-    if start <= chrono::Utc::now() {
-        return Err(ApiError::BadRequest(
-            "Cannot reschedule to a time in the past".into(),
-        ));
-    }
-
-    let mut tx = pool.get_ref().begin().await.map_err(ApiError::Db)?;
-
-    // Locked so a concurrent reschedule of the same booking cannot both pass the overlap
-    // check below and then both write.
-    let slot = sqlx::query!(
-        "SELECT lawyer_id, start_time, end_time FROM public.lawyer_time_slots
-         WHERE id = $1 AND client_id = $2 AND status = 'booked'
-         FOR UPDATE",
-        id,
-        client_id
-    )
-    .fetch_optional(&mut *tx)
-    .await
-    .map_err(ApiError::Db)?;
-
-    // One message for "not yours" and "not found" alike — distinguishing them would confirm
-    // the existence of other clients' booking ids to anyone who can guess a number.
-    let Some(slot) = slot else {
-        tx.rollback().await.ok();
-        return Err(ApiError::NotFound("Booking not found".into()));
-    };
-
-    // Nothing ever moves a finished consultation out of 'booked' — the hold sweeper only
-    // touches 'pending' and decline is the lawyer's action — so a booking from months ago
-    // is still selectable here. Without this a client could move a completed consultation
-    // to next week, resetting attorney_confirmed and re-listing it as a live request.
-    if slot.end_time <= chrono::Utc::now() {
-        tx.rollback().await.ok();
-        return Err(ApiError::ConflictWithCode(
-            "That consultation has already taken place and cannot be moved.".into(),
-            "BOOKING_ALREADY_ELAPSED",
-        ));
-    }
-
-    // Pro-bono quota is accounted per calendar month in `pro_bono_monthly_usage`, which has
-    // no foreign key to the booking and is never updated after insert. Moving a pro-bono
-    // booking across a month boundary would therefore either burn the client's allowance for
-    // a month they are no longer booked in, or free them to redeem a second code. Refusing
-    // is the only option that does not write to quota accounting from a second place.
-    //
-    // Stays below the ownership check on purpose: this query is keyed by booking_id alone, so
-    // hoisting it above would tell anyone guessing ids which bookings are pro-bono.
-    let probono = sqlx::query!(
-        "SELECT booking_month, booking_year FROM public.pro_bono_monthly_usage
-         WHERE booking_id = $1",
-        id as i32
-    )
-    .fetch_optional(&mut *tx)
-    .await
-    .map_err(ApiError::Db)?;
-
-    if let Some(usage) = probono {
-        use chrono::Datelike;
-        let same_month =
-            start.month() as i32 == usage.booking_month && start.year() == usage.booking_year;
-        if !same_month {
-            tx.rollback().await.ok();
-            return Err(ApiError::ConflictWithCode(
-                "A pro bono consultation can only be moved within the same month. \
-                 Cancel and book again to use a different month."
-                    .into(),
-                "PROBONO_CROSS_MONTH",
-            ));
-        }
-    }
-
-    // Serialize reschedules per lawyer for the rest of this transaction. The `FOR UPDATE`
-    // above locks only the row being moved, so without this two moves of *different* bookings
-    // for the same lawyer both pass the overlap check below before either writes. Identical
-    // target times are still caught by `ux_lawyer_slot_active`, but a partial overlap
-    // (10:00-11:00 against 10:15-11:15) is not — that is the exact non-grid case the check
-    // below exists for, so it has to hold under concurrency too.
-    //
-    // The column is `bigint` while `users.id` it references is `integer`, so this converts
-    // rather than casts — a truncating cast would silently share one lock between two lawyers.
-    let lock_key = i32::try_from(slot.lawyer_id)
-        .map_err(|_| ApiError::Internal("Lawyer id out of range.".into()))?;
-    sqlx::query!(
-        "SELECT pg_advisory_xact_lock($1, $2)",
-        ADVISORY_LOCK_CLASS_LAWYER_SLOTS,
-        lock_key
-    )
-    .execute(&mut *tx)
-    .await
-    .map_err(ApiError::Db)?;
-
-    // `ux_lawyer_slot_active` is a UNIQUE index on the exact (lawyer_id, start_time,
-    // end_time) tuple, not an exclusion constraint — it would happily accept a move to
-    // 10:15 while 10:00-11:00 is booked. The frontend's fixed slot grid is what keeps that
-    // from happening today, and a server endpoint cannot assume it, so overlap is checked
-    // explicitly here against both booked/held slots and the lawyer's unavailable events.
-    let conflict = sqlx::query_scalar!(
-        r#"SELECT EXISTS(
-             SELECT 1 FROM public.lawyer_time_slots
-             WHERE lawyer_id = $1 AND id <> $2
-               AND (status = 'booked' OR (status = 'pending' AND reserved_until > now()))
-               AND start_time < $4 AND end_time > $3
-             UNION ALL
-             SELECT 1 FROM public.calendar_events
-             WHERE owner_user_id = $1 AND status = 'active' AND event_type = 'unavailable'
-               AND start_time < $4 AND end_time > $3
-           ) AS "conflict!""#,
-        slot.lawyer_id,
-        id,
-        start,
-        end
-    )
-    .fetch_one(&mut *tx)
-    .await
-    .map_err(ApiError::Db)?;
-
-    if conflict {
-        tx.rollback().await.ok();
-        return Err(ApiError::ConflictWithCode(
-            "That time is no longer available. Please choose another.".into(),
-            "SLOT_UNAVAILABLE",
-        ));
-    }
-
-    let updated = sqlx::query!(
-        "UPDATE public.lawyer_time_slots
-         SET start_time = $3, end_time = $4, attorney_confirmed = false, updated_at = now()
-         WHERE id = $1 AND client_id = $2 AND status = 'booked'
-         RETURNING id, lawyer_id, start_time, end_time, attorney_confirmed",
-        id,
-        client_id,
-        start,
-        end
-    )
-    .fetch_optional(&mut *tx)
-    .await
-    .map_err(|e| {
-        // 23505 here is the exact-tuple `ux_lawyer_slot_active` collision, not the invoice
-        // replay that `is_unique_violation` names — so it gets its own message.
-        if is_unique_violation(&e) {
-            ApiError::ConflictWithCode(
-                "That time is no longer available. Please choose another.".into(),
-                "SLOT_UNAVAILABLE",
-            )
-        } else {
-            error!(client_id, slot_id = id, error = %e, "reschedule_booking update failed");
-            ApiError::Db(e)
-        }
-    })?;
-
-    let Some(updated) = updated else {
-        tx.rollback().await.ok();
-        return Err(ApiError::NotFound("Booking not found".into()));
-    };
-
-    tx.commit().await.map_err(ApiError::Db)?;
-
-    info!(
-        client_id,
-        slot_id = id,
-        from = %slot.start_time,
-        to = %start,
-        "booking rescheduled; awaiting lawyer re-confirmation"
-    );
-
-    Ok(HttpResponse::Ok().json(serde_json::json!({
-        "id": updated.id,
-        "lawyer_id": updated.lawyer_id,
-        "start_time": updated.start_time,
-        "end_time": updated.end_time,
-        "attorney_confirmed": updated.attorney_confirmed,
-    })))
-}
-
 /// Declines a booking by the attorney (marks as cancelled).
 pub async fn decline_booking(
     req: HttpRequest,
@@ -1548,6 +1416,16 @@ pub async fn decline_booking(
         }
     };
 
+    // Lawyer-initiated cancellation of a paid booking is refunded the same way a
+    // client-initiated one is -- see services::refunds. Manual-proof payments and
+    // pro-bono bookings open no record, per that module's rail eligibility rules.
+    let refund_id = refunds::open_refund_for_slot(&mut tx, id, "lawyer")
+        .await
+        .map_err(|e| {
+            error!(error = ?e, "failed to open refund for declined booking");
+            ApiError::Db(e)
+        })?;
+
     if let Some(client_id) = row.client_id {
         // The reason lives only here, deliberately not in lawyer_time_slots.reason: that
         // column is already SELECTed by the booking-list endpoints, so writing it would
@@ -1571,6 +1449,23 @@ pub async fn decline_booking(
             error!(error = ?e, "failed to write manual_rejected notification");
             ApiError::Db(e)
         })?;
+
+        if refund_id.is_some() {
+            create_notification(
+                &mut *tx,
+                CreateNotificationParams {
+                    recipient_user_id: client_id as i32,
+                    notif_type: NotifType::RefundPending,
+                    body: Some(&body),
+                    reference_id: Some(id),
+                },
+            )
+            .await
+            .map_err(|e| {
+                error!(error = ?e, "failed to write refund_pending notification");
+                ApiError::Db(e)
+            })?;
+        }
     }
 
     tx.commit().await.map_err(|e| {

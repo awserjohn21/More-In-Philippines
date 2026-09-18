@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE public.booking_reschedule_requests SET status = 'accepted', decided_at = now(), updated_at = now()\n         WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "ce1485b2ab899fa75d8836b74909a3a63e83a73c63e8a04bae2bd43025385927"
+}

@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from "react";
+import { useSearchParams } from "react-router-dom";
 import { format, isToday, isYesterday } from "date-fns";
 import {
   Box, Typography, Stack, Avatar, Chip, Button, IconButton,
@@ -9,9 +10,14 @@ import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import SendIcon from "@mui/icons-material/Send";
 import LockOutlinedIcon from "@mui/icons-material/LockOutlined";
 import ForumOutlinedIcon from "@mui/icons-material/ForumOutlined";
+import CurrencyBitcoinIcon from "@mui/icons-material/CurrencyBitcoin";
+import DrawOutlinedIcon from "@mui/icons-material/DrawOutlined";
+import ReplayIcon from "@mui/icons-material/Replay";
+import AutoAwesomeIcon from "@mui/icons-material/AutoAwesome";
 import FolderOutlinedIcon from "@mui/icons-material/FolderOutlined";
 import api, { extractApiError } from "../../Utils/apiClient";
 import { convertToHex, fetchMetadata } from "../../Utils/NostrUtilsGlobal";
+import { showAlert } from "../../Utils/AlertContext";
 import { useChat } from "../../../hooks/useChat";
 import type { ChatAttachment } from "../../Utils/chatSocket";
 import { getLatestCachedMessageAtByPeer } from "../../Utils/chatCache";
@@ -22,9 +28,14 @@ import { AttachmentArchivePanel } from "../../Chat/AttachmentArchivePanel";
 import { useConversationAttachments } from "../../Chat/useConversationAttachments";
 import { buildArchiveRows } from "../../Utils/attachmentArchive";
 import { useTokenState } from "../../States/AuthStates";
+import RefundModal from "./RefundModal";
 
 /** Background poll cadence so unread counts / new conversations stay fresh. */
 const CONVERSATIONS_POLL_MS = 15_000;
+
+function notWiredUp(feature: string) {
+  showAlert(`${feature} isn't wired up yet.`, "info");
+}
 
 // ─── types ──────────────────────────────────────────────────────────────────
 
@@ -113,6 +124,7 @@ export default function LawyerMessages() {
   const [mobileView, setMobileView] = useState<"list" | "thread">("list");
 
   const [replyText, setReplyText] = useState("");
+  const [refundOpen, setRefundOpen] = useState(false);
   const [pendingAttachments, setPendingAttachments] = useState<ChatAttachment[]>([]);
   const attachmentPickerRef = useRef<AttachmentPickerHandle>(null);
 
@@ -275,6 +287,29 @@ export default function LawyerMessages() {
       // Non-fatal: unread will reconcile on the next poll.
     }
   }, []);
+
+  // ── deep-link from a notification (e.g. "refund pending" → this client's thread) ──────
+
+  const [searchParams, setSearchParams] = useSearchParams();
+
+  useEffect(() => {
+    const peer = searchParams.get("peer");
+    if (!peer || peer === selectedNpub || loadPhase === "loading") return;
+    const conv = conversations.find((c) => c.peerNpub === peer);
+    if (conv) {
+      selectConversation(conv);
+    } else {
+      // No conversation row yet (e.g. this cancellation's auto-message hasn't landed
+      // server-side yet) — open the thread directly so useChat can still load/send.
+      setSelectedNpub(peer);
+      setMobileView("thread");
+    }
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev);
+      next.delete("peer");
+      return next;
+    }, { replace: true });
+  }, [searchParams, conversations, loadPhase, selectedNpub, selectConversation, setSearchParams]);
 
   // ── send reply ──────────────────────────────────────────────────────────────
 
@@ -615,7 +650,7 @@ export default function LawyerMessages() {
                         ))}
                       </Stack>
                     )}
-                    {msg.body && <Typography variant="body2">{msg.body}</Typography>}
+                    {msg.body && <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap' }}>{msg.body}</Typography>}
                     <Typography
                       variant="caption"
                       sx={{
@@ -691,9 +726,36 @@ export default function LawyerMessages() {
             bgcolor: "background.paper",
           }}
         >
-          {/* Invoice / Contract / Refund pills lived here and only ever raised a
-              "not wired up" toast. Removed rather than kept as placeholders — the
-              real attachment control is the AttachmentPicker below. */}
+          {/* Action pills. "Refund" is real — it opens RefundModal against this
+              conversation's client. The other three have no backend yet (no amount
+              entry, no upload, no AI model), so clicking shows an honest "not wired
+              up" toast rather than inserting a fabricated invoice/contract card or a
+              canned AI reply. "Attach" isn't here — that's the AttachmentPicker below. */}
+          <Stack direction="row" spacing={1} sx={{ mb: 1.25, flexWrap: "wrap", gap: 1 }}>
+            {[
+              { label: "Invoice", icon: <CurrencyBitcoinIcon sx={{ fontSize: 14 }} />, color: "warning.main" },
+              { label: "Contract", icon: <DrawOutlinedIcon sx={{ fontSize: 14 }} />, color: "primary.main" },
+              { label: "Refund", icon: <ReplayIcon sx={{ fontSize: 14 }} />, color: "info.main" },
+              { label: "AI assist", icon: <AutoAwesomeIcon sx={{ fontSize: 14 }} />, color: "success.main" },
+            ].map((pill) => (
+              <Chip
+                key={pill.label}
+                icon={pill.icon}
+                label={pill.label}
+                size="small"
+                onClick={() => (pill.label === "Refund" ? setRefundOpen(true) : notWiredUp(pill.label))}
+                sx={{
+                  bgcolor: "action.hover",
+                  border: "1px solid",
+                  borderColor: "divider",
+                  color: pill.color,
+                  fontSize: "0.68rem",
+                  "& .MuiChip-icon": { color: pill.color },
+                }}
+              />
+            ))}
+          </Stack>
+
           <Stack direction="row" sx={{ alignItems: "flex-end", gap: 1 }}>
             <AttachmentPicker
               ref={attachmentPickerRef}
@@ -764,6 +826,15 @@ export default function LawyerMessages() {
           error={attachmentsError}
           onRefresh={refreshAttachments}
           decryptAttachment={decryptAttachment}
+        />
+      )}
+
+      {activeConv && (
+        <RefundModal
+          open={refundOpen}
+          onClose={() => setRefundOpen(false)}
+          peerNpub={activeConv.peerNpub}
+          clientName={activeConv.displayName}
         />
       )}
     </Box>

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import api from "../Utils/apiClient";
+import { fetchNotifications, markNotificationRead, type NotificationItem } from "../Utils/notificationsApi";
 
 /**
  * The lawyer's actionable inbox: things waiting on a decision from them.
@@ -10,11 +11,30 @@ import api from "../Utils/apiClient";
  * Approvals and screening submissions are both `pro_bono` because they share one review queue
  * (/lawyer/screening), so the badge counts them together.
  *
- * Deliberately narrow: an item appears here ONLY if the lawyer has to accept or decline it.
- * A confirmed booking or a settled approval is not a notification, it is history.
+ * Deliberately narrow: an item appears here ONLY if the lawyer has to accept or decline it,
+ * or at minimum be told about it. A confirmed booking or a settled approval is not a
+ * notification, it is history — which is also why the `reschedule`/`cancellation`/`refund`
+ * items below are sourced only from the caller's *unread* rows in the real notifications
+ * table (`/api/notifications`): reading one (via `dismiss`) is what retires it, the same
+ * "gone once handled" rule the other sources get for free from their own queries.
  */
 
-export type LawyerNotificationKind = "booking" | "pro_bono" | "referral";
+export type LawyerNotificationKind = "booking" | "pro_bono" | "referral" | "reschedule" | "cancellation" | "refund";
+
+/** Notification-table types surfaced in this bell — see notificationsApi.ts's NOTIFICATION_TYPES
+ *  for the full wire contract. The two `reschedule_*` outcome types are excluded because they're
+ *  sent to the client, not the lawyer. `booking_created` IS included, but only conditionally: a
+ *  booking still awaiting the lawyer's decision is already shown as a `booking` item sourced from
+ *  `/db_api/lawyer_bookings` above, so that case is skipped below to avoid a duplicate. An
+ *  auto-confirmed (already paid) booking never appears in that list — `attorney_confirmed` is
+ *  `true` from the moment it's inserted — so for those, this is the only thing that tells the
+ *  lawyer anything landed on their calendar at all. */
+const RELEVANT_NOTIF_TYPES = new Set([
+  "reschedule_requested",
+  "booking_cancelled",
+  "refund_pending",
+  "booking_created",
+]);
 
 export interface LawyerNotification {
   id: string;
@@ -25,6 +45,9 @@ export interface LawyerNotification {
   at: Date | null;
   /** Where acting on it happens. */
   href: string;
+  /** Set only for `reschedule`/`cancellation`/`refund` items — the real notifications-table
+   *  row id, needed to mark it read (see `dismiss`) once the lawyer has seen it. */
+  sourceNotificationId?: number;
 }
 
 interface LawyerBookingRow {
@@ -67,16 +90,21 @@ export function useLawyerNotifications() {
 
   const load = useCallback(async () => {
     // Settled, not all-or-nothing: one endpoint failing must not blank the other's items.
-    const [bookingsResult, approvalsResult, screeningResult, referralsResult] = await Promise.allSettled([
-      api.get<LawyerBookingRow[]>("/db_api/lawyer_bookings"),
-      api.get("/db_api/approvals"),
-      api.get<ScreeningRow[]>("/screening/submissions", { params: { role: "lawyer" } }),
-      // Only referrals *to* me: one I sent is waiting on somebody else, so by this hook's own
-      // rule it is not my notification.
-      api.get<ReferralRow[]>("/api/referrals", { params: { role: "received", status: "pending" } }),
-    ]);
+    const [bookingsResult, approvalsResult, screeningResult, referralsResult, notificationsResult] =
+      await Promise.allSettled([
+        api.get<LawyerBookingRow[]>("/db_api/lawyer_bookings"),
+        api.get("/db_api/approvals"),
+        api.get<ScreeningRow[]>("/screening/submissions", { params: { role: "lawyer" } }),
+        // Only referrals *to* me: one I sent is waiting on somebody else, so by this hook's own
+        // rule it is not my notification.
+        api.get<ReferralRow[]>("/api/referrals", { params: { role: "received", status: "pending" } }),
+        fetchNotifications(50),
+      ]);
 
     const next: LawyerNotification[] = [];
+    // Booking ids already represented by a pending "New booking request" item below —
+    // a `booking_created` row for one of these would be a duplicate, so it's skipped.
+    const pendingBookingIds = new Set<number>();
 
     if (bookingsResult.status === "fulfilled") {
       const rows = Array.isArray(bookingsResult.value.data) ? bookingsResult.value.data : [];
@@ -85,6 +113,7 @@ export function useLawyerNotifications() {
         // false whenever a client reschedules — so this is the same flag the Requests rail
         // uses, and a moved booking correctly reappears as something to decide on.
         if (b.status !== "booked" || b.attorney_confirmed) continue;
+        pendingBookingIds.add(b.id);
         const start = asDate(b.start_time);
         next.push({
           id: `booking-${b.id}`,
@@ -148,11 +177,66 @@ export function useLawyerNotifications() {
       }
     }
 
+    if (notificationsResult.status === "fulfilled") {
+      const rows: NotificationItem[] = Array.isArray(notificationsResult.value)
+        ? notificationsResult.value
+        : [];
+      for (const n of rows) {
+        // Unread only, and only the types this bell decides about — see
+        // RELEVANT_NOTIF_TYPES above. A booking_created row for a booking that's still
+        // awaiting the lawyer's decision is already shown as a pending "booking" item.
+        if (n.read_at || !RELEVANT_NOTIF_TYPES.has(n.notif_type)) continue;
+        if (n.notif_type === "booking_created" && n.reference_id != null && pendingBookingIds.has(n.reference_id)) {
+          continue;
+        }
+        const clientNpub = (() => {
+          try {
+            return n.body ? (JSON.parse(n.body) as { client_npub?: string }).client_npub : undefined;
+          } catch { return undefined; }
+        })();
+        const [kind, title, detail, href]: [LawyerNotificationKind, string, string, string] =
+          n.notif_type === "reschedule_requested"
+            ? ["reschedule", "Reschedule requested", "A client requested a new time for their booking.", "/admin"]
+            : n.notif_type === "booking_cancelled"
+              ? ["cancellation", "Booking cancelled", "A client cancelled their booking.", "/admin"]
+              : n.notif_type === "booking_created"
+                ? ["booking", "New booking confirmed", "A client booked and paid — no action needed.", "/admin/dashboard"]
+                : [
+                    "refund",
+                    "Refund pending",
+                    "A refund is owed for a cancelled booking.",
+                    clientNpub ? `/admin/messages?peer=${encodeURIComponent(clientNpub)}` : "/admin/messages",
+                  ];
+        next.push({
+          id: `notification-${n.id}`,
+          kind,
+          title,
+          detail,
+          at: asDate(n.created_at),
+          href,
+          sourceNotificationId: n.id,
+        });
+      }
+    }
+
     // Newest first; anything undated sorts last rather than to the top.
     next.sort((x, y) => (y.at?.getTime() ?? 0) - (x.at?.getTime() ?? 0));
     setItems(next);
     setLoading(false);
   }, []);
+
+  /** Marks the underlying notifications-table row read (no-op for items sourced elsewhere,
+   *  which have nothing to mark) and refreshes — this is what retires a
+   *  reschedule/cancellation/refund item from the list, per the "gone once handled" rule. */
+  const dismiss = useCallback(async (item: LawyerNotification) => {
+    if (item.sourceNotificationId == null) return;
+    try {
+      await markNotificationRead(item.sourceNotificationId);
+    } catch (err) {
+      console.warn("Could not mark notification read", err);
+    }
+    void load();
+  }, [load]);
 
   useEffect(() => {
     let alive = true;
@@ -173,5 +257,6 @@ export function useLawyerNotifications() {
     proBono: items.filter((i) => i.kind === "pro_bono").length,
     referrals: items.filter((i) => i.kind === "referral").length,
     refresh: load,
+    dismiss,
   };
 }

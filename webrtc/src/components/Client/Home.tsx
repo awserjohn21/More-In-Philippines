@@ -15,6 +15,7 @@ import {
   LinearProgress,
   IconButton,
   useMediaQuery,
+  Chip,
 } from '@mui/material';
 import { alpha, useTheme } from '@mui/material/styles';
 import MyLocationIcon from '@mui/icons-material/MyLocation';
@@ -28,7 +29,8 @@ import { convertToHex, fetchMetadata } from '../Utils/NostrUtilsGlobal';
 import { displayNameFromMetadata, shortNpub } from '../Utils/npubDisplay';
 import JoinSessionPreview from '../Video/JoinSessionPreview';
 import { useMyConsultations } from './useMyConsultations';
-import RescheduleDialog from './RescheduleDialog';
+import RescheduleDialog from './Calendar/RescheduleDialog';
+import CancelBookingDialog from './Calendar/CancelBookingDialog';
 
 // ── Types (Client View data contracts) ────────────────────────────────────
 // Practice-area filtering is UI-only for now — the backend has no per-lawyer
@@ -53,15 +55,22 @@ interface Lawyer {
 
 export interface Consultation {
   id: string;
+  /** The real lawyer_time_slots.id — needed for reschedule/cancel calls. */
+  slotId: number;
   lawyerId: string;
+  lawyerNpub: string | null;
   lawyerName: string;
   date: string;
   time: string;
   duration: number;
-  status: 'pending_verification' | 'ready' | 'upcoming' | 'completed';
+  status: 'pending_verification' | 'ready' | 'upcoming' | 'completed' | 'cancelled';
   matter?: string;
   /** Real /session/:room id — same conferencing connection the old Home.tsx used. */
   room?: string;
+  /** A pending reschedule request against this booking, if any. */
+  pendingReschedule?: { id: number; requestedStartTime: string; requestedEndTime: string };
+  /** An open (non-cancelled) refund record against this booking, if any. */
+  pendingRefund?: { id: number; status: string; amountSats: number; originalRail: string };
 }
 
 /** Above this many lawyers the carousel shows a counter instead of one dot each —
@@ -444,20 +453,24 @@ export const STATUS_META: Record<Consultation['status'], { label: string; color:
   ready: { label: 'Ready to join', color: 'primary' },
   upcoming: { label: 'Upcoming', color: 'success' },
   completed: { label: 'Completed', color: 'default' },
+  cancelled: { label: 'Cancelled', color: 'default' },
 };
 
-/** Consultation card — solid accent top-bar keyed to status, status chip, avatar medallion. */
+/** Consultation card — solid accent top-bar keyed to status, status chip, avatar medallion.
+ *  `onChanged` is called after a reschedule request or cancellation succeeds, so the caller
+ *  can refetch the real list (see useMyConsultations' `refetch`). */
 export function ConsultationCard({
   consultation,
-  onReschedule,
+  onChanged,
 }: {
   consultation: Consultation;
-  /** Omitted where rescheduling has nowhere to go — the button disables rather than
-   *  sitting there doing nothing when clicked. */
-  onReschedule?: (consultation: Consultation) => void;
+  onChanged?: () => void;
 }) {
   const [previewOpen, setPreviewOpen] = useState(false);
+  const [rescheduleOpen, setRescheduleOpen] = useState(false);
+  const [cancelOpen, setCancelOpen] = useState(false);
   const meta = STATUS_META[consultation.status];
+  const canManage = consultation.status === 'ready' || consultation.status === 'upcoming';
   const accentSx = meta.color === 'default'
     ? { borderTopColor: 'text.disabled' }
     : { borderTopColor: `${meta.color}.main` };
@@ -515,6 +528,17 @@ export function ConsultationCard({
           </Typography>
         )}
 
+        {(consultation.pendingReschedule || consultation.pendingRefund) && (
+          <Box sx={{ display: 'flex', gap: 0.75, flexWrap: 'wrap', mb: 1.5 }}>
+            {consultation.pendingReschedule && (
+              <Chip size="small" color="warning" label="Reschedule requested" />
+            )}
+            {consultation.pendingRefund && (
+              <Chip size="small" color="info" label="Refund pending" />
+            )}
+          </Box>
+        )}
+
         <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 1, mb: 2 }}>
           <Box>
             <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>Time · Duration</Typography>
@@ -526,14 +550,16 @@ export function ConsultationCard({
           </Box>
         </Box>
 
-        {/* A finished consultation gets no actions. "View summary" had no destination and
-            "Receipt" was permanently disabled — two dead controls on every past booking. The
-            card still carries the date, lawyer and matter, which is the whole record there is. */}
-        <Box sx={{ display: consultation.status === 'completed' ? 'none' : 'flex', gap: 1 }}>
+        {/* A finished consultation gets no actions. "View summary" is not in the disabled
+            list, so it renders live and does nothing, and `canManage` already keeps
+            Reschedule and Cancel off a completed booking — so the row would hold one dead
+            control and nothing else. The card still carries the date, lawyer and matter,
+            which is the whole record there is. */}
+        <Box sx={{ display: consultation.status === 'completed' ? 'none' : 'flex', gap: 1, flexWrap: 'wrap' }}>
           <Button
             variant="contained"
             size="small"
-            disabled={consultation.status === 'upcoming' || consultation.status === 'pending_verification' || (consultation.status === 'ready' && !consultation.room)}
+            disabled={consultation.status === 'upcoming' || consultation.status === 'pending_verification' || consultation.status === 'cancelled' || (consultation.status === 'ready' && !consultation.room)}
             sx={{ textTransform: 'none', fontWeight: 600 }}
             onClick={() => {
               if (consultation.status === 'ready' && consultation.room) {
@@ -545,26 +571,30 @@ export function ConsultationCard({
             {consultation.status === 'upcoming' && 'Not yet time'}
             {consultation.status === 'pending_verification' && 'Awaiting confirmation'}
             {consultation.status === 'completed' && 'View summary'}
+            {consultation.status === 'cancelled' && 'Cancelled'}
           </Button>
-          <Button
-            variant="outlined"
-            size="small"
-            // "Receipt" and "Awaiting lawyer" both have no destination — disabled rather than
-            // inert, so neither reads as a broken control.
-            disabled={
-              consultation.status === 'completed'
-              || consultation.status === 'pending_verification'
-              || !onReschedule
-            }
-            onClick={() => onReschedule?.(consultation)}
-            sx={{ textTransform: 'none' }}
-          >
-            {consultation.status === 'completed'
-              ? 'Receipt'
-              : consultation.status === 'pending_verification'
-                ? 'Awaiting lawyer'
-                : 'Reschedule'}
-          </Button>
+          {canManage && (
+            <>
+              <Button
+                variant="outlined"
+                size="small"
+                sx={{ textTransform: 'none' }}
+                disabled={!!consultation.pendingReschedule}
+                onClick={() => setRescheduleOpen(true)}
+              >
+                {consultation.pendingReschedule ? 'Reschedule pending' : 'Reschedule'}
+              </Button>
+              <Button
+                variant="outlined"
+                color="error"
+                size="small"
+                sx={{ textTransform: 'none' }}
+                onClick={() => setCancelOpen(true)}
+              >
+                Cancel
+              </Button>
+            </>
+          )}
         </Box>
       </CardContent>
       {consultation.room && (
@@ -575,6 +605,26 @@ export function ConsultationCard({
           date={consultation.date}
           time={consultation.time}
           onClose={() => setPreviewOpen(false)}
+        />
+      )}
+      {rescheduleOpen && (
+        <RescheduleDialog
+          open={rescheduleOpen}
+          onClose={() => setRescheduleOpen(false)}
+          slotId={consultation.slotId}
+          lawyerId={Number(consultation.lawyerId)}
+          onSubmitted={() => onChanged?.()}
+        />
+      )}
+      {cancelOpen && (
+        <CancelBookingDialog
+          open={cancelOpen}
+          onClose={() => setCancelOpen(false)}
+          slotId={consultation.slotId}
+          lawyerNpub={consultation.lawyerNpub}
+          dateDisplay={consultation.date}
+          timeDisplay={consultation.time}
+          onCancelled={() => onChanged?.()}
         />
       )}
     </Card>
@@ -699,7 +749,6 @@ function CHome() {
   // Real bookings for the ribbon below — same source and shape the full
   // Consultations page uses, so "ready to join" agrees in both places.
   const { consultations: myConsultations, refetch: refetchConsultations } = useMyConsultations();
-  const [reschedulingConsultation, setReschedulingConsultation] = useState<Consultation | null>(null);
   const upNextConsultation = useMemo(
     () => myConsultations.find((c) => c.status === 'ready') ?? null,
     [myConsultations]
@@ -1093,11 +1142,11 @@ function CHome() {
             <Typography variant="h6">My Consultations</Typography>
             <Button onClick={() => navigate('/consultations')}>See all →</Button>
           </Box>
-          {/* Preview upcoming sessions only — past/completed ones belong on the
-              Bookings page's "Past rooms" section, not this "what's next" strip.
-              Same hook the ribbon above already uses, so both read one source. */}
+          {/* Preview upcoming sessions only — completed and cancelled ones belong on the
+              Bookings page's "Past rooms" section, not this "what's next" strip. Same hook
+              the ribbon above already uses, so both read one source. */}
           {(() => {
-            const upcoming = myConsultations.filter(c => c.status !== 'completed');
+            const upcoming = myConsultations.filter(c => c.status !== 'completed' && c.status !== 'cancelled');
             const shown = upcoming.slice(0, DASHBOARD_CONSULTATIONS);
             const hidden = upcoming.length - shown.length;
             return (
@@ -1111,7 +1160,7 @@ function CHome() {
                 gap: 2,
               }}>
                 {shown.map(cons => (
-                  <ConsultationCard key={cons.id} consultation={cons} onReschedule={setReschedulingConsultation} />
+                  <ConsultationCard key={cons.id} consultation={cons} onChanged={refetchConsultations} />
                 ))}
                 {/* Only when there is genuinely a remainder. With an empty list the tile
                     was inviting you to "See all consultations" with nothing behind it. */}
@@ -1136,15 +1185,6 @@ function CHome() {
             );
           })()}
         </Box>
-
-        {reschedulingConsultation && (
-          <RescheduleDialog
-            consultation={reschedulingConsultation}
-            open
-            onClose={() => setReschedulingConsultation(null)}
-            onRescheduled={refetchConsultations}
-          />
-        )}
 
         {/* Preview dialog for joining available lawyer rooms */}
         {previewLawyer && (

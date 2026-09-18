@@ -19,6 +19,7 @@ pub mod log_ring_buffer;
 pub mod message_crypto;
 pub mod nostr_badge;
 pub mod notifications;
+pub mod refunds;
 pub mod screening_inference;
 pub mod screening_processor;
 pub mod session_doc_store;

@@ -321,7 +321,10 @@ export default function BookingPage() {
         if (res.data?.available) setAttentionKey((k) => k + 1);
         setLawyerBadged(Boolean(res.data?.lawyer_badged));
       })
-      .catch(() => {});
+      .catch((err) => {
+        if (!isMounted) return;
+        console.error('Failed to check pro bono availability:', extractApiError(err));
+      });
     return () => {
       isMounted = false;
     };
