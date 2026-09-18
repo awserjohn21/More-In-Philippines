@@ -646,6 +646,7 @@ function SessionPage() {
                 isActive={isChatOpen && panelTab === "chat"}
                 onUnreadChange={setChatUnread}
                 role={role}
+                sessionEpoch={sessionEpoch}
               />
             }
             docsContent={role === "admin" ? <AdminSidebar /> : undefined}

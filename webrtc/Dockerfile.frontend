@@ -35,9 +35,14 @@ COPY . .
 ARG VITE_API_URL=http://localhost:6969
 ARG VITE_WS_URL_QUILL=ws://localhost:1234
 ARG VITE_WS_URL_PEER=ws://localhost:9000/peerjs
+# Defaults to the firm's actual policy (mls) rather than left to the code's own fallback --
+# an image built with no --build-arg should still come out encrypted, not silently
+# downgraded to the legacy yjs transport. See src/config/api.ts's ROOM_CHAT_TRANSPORT.
+ARG VITE_ROOM_CHAT_TRANSPORT=mls
 ENV VITE_API_URL=$VITE_API_URL
 ENV VITE_WS_URL_QUILL=$VITE_WS_URL_QUILL
 ENV VITE_WS_URL_PEER=$VITE_WS_URL_PEER
+ENV VITE_ROOM_CHAT_TRANSPORT=$VITE_ROOM_CHAT_TRANSPORT
 
 RUN npm run build
 

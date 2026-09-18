@@ -168,6 +168,10 @@ services:
         VITE_API_URL: https://${DEPLOY_DOMAIN}:6969
         VITE_WS_URL_QUILL: https://${DEPLOY_DOMAIN}:1234
         VITE_WS_URL_PEER: https://${DEPLOY_DOMAIN}:9000/peerjs
+        # Spelled out explicitly rather than relying on the Dockerfile/code default --
+        # the firm's policy is MLS for room chat; this is belt-and-suspenders so the
+        # deploy config says what it means instead of depending on an implicit fallback.
+        VITE_ROOM_CHAT_TRANSPORT: mls
     depends_on:
       - backend
       - yjs

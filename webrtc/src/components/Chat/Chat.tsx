@@ -1,8 +1,7 @@
 import { useState, useEffect, useRef, useMemo } from "react";
 import { useParams } from "react-router-dom";
 import * as Y from "yjs";
-import { WebsocketProvider } from "y-websocket";
-import { WS_URL_YJS, ROOM_CHAT_TRANSPORT } from "../../config/api";
+import { ROOM_CHAT_TRANSPORT } from "../../config/api";
 import { Box, IconButton, InputBase, Stack, Typography } from "@mui/material";
 import SendIcon from "@mui/icons-material/Send";
 import LockOutlinedIcon from "@mui/icons-material/LockOutlined";
@@ -15,6 +14,7 @@ import { RoomMlsManager, type RoomChatMessage, type LineStatus } from "../Utils/
 import { checkRelayHealth } from "../Utils/relayScoring";
 import { defaultPool } from "../Utils/mlsTransport";
 import { showAlert } from "../Utils/AlertContext";
+import { createAuthedProvider } from "../Utils/yjsProvider";
 import type { SimplePool } from "nostr-tools";
 
 interface Message {
@@ -33,6 +33,10 @@ interface ChatSidebarProps {
    *  Only the lawyer's chat is persisted locally across reloads — see
    *  RoomMlsManager's `persistRoomId`. */
   role?: string | null;
+  /** Namespaces the Yjs doc to one session, same as QuillEditor's identical prop --
+   *  the "yjs" transport connects to the room's shared `<room>-<epoch>` doc, which the
+   *  server bumps on session end so a new consultation doesn't inherit stale chat. */
+  sessionEpoch: number;
 }
 
 type EncryptionBadgeStatus = "connecting" | "encrypted" | "degraded" | "unavailable" | "none";
@@ -51,7 +55,7 @@ type EncryptionBadgeStatus = "connecting" | "encrypted" | "degraded" | "unavaila
  *    client↔lawyer chat. Genuinely end-to-end encrypted — the backend never
  *    sees plaintext or ciphertext.
  */
-const ChatSidebar = ({ userName, isActive, onUnreadChange, role }: ChatSidebarProps) => {
+const ChatSidebar = ({ userName, isActive, onUnreadChange, role, sessionEpoch }: ChatSidebarProps) => {
   const { room } = useParams(); // Get session key from URL
   /** State for the list of chat messages (Yjs transport only). */
   const [messages, setMessages] = useState<Message[]>([]);
@@ -105,7 +109,12 @@ const ChatSidebar = ({ userName, isActive, onUnreadChange, role }: ChatSidebarPr
     if (ROOM_CHAT_TRANSPORT !== "yjs" || !room) return;
 
     const ydoc = new Y.Doc();
-    const provider = new WebsocketProvider(WS_URL_YJS, room ?? "default-room", ydoc);
+    // Same room doc QuillEditor connects to (`<room>-<epoch>`) -- the server's own docs
+    // describe it as intentionally shared: chat, the document list, and the editor all
+    // live in one Yjs doc, under different keys ("chat" here). Connecting with the bare
+    // room id (as this used to) doesn't match the server's required `<roomId>-<epoch>`
+    // doc-name format and gets rejected before authentication is even checked.
+    const provider = createAuthedProvider(`${room}-${sessionEpoch}`, ydoc);
     const yArray = ydoc.getArray<Message>("chat");
     yArrayRef.current = yArray;
 
@@ -125,7 +134,7 @@ const ChatSidebar = ({ userName, isActive, onUnreadChange, role }: ChatSidebarPr
       provider.disconnect();
       yArrayRef.current = null;
     };
-  }, [room]);
+  }, [room, sessionEpoch]);
 
   // --- MLS transport: manager lifecycle ---
   useEffect(() => {
