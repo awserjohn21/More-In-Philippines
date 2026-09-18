@@ -2727,6 +2727,12 @@ const buildDspChainSafe = async (
       next.delete(peerId);
       return next;
     });
+    // This fires on ANY connection close (ICE failure, ungraceful drop, sweep-discard),
+    // not just a real departure -- the "user-left" presence path already does this, but
+    // a peer whose connection dies without a matching presence message otherwise left
+    // this node wired to a now-dead stream forever. Idempotent: safe even if a real
+    // departure message later calls this again for the same peerId.
+    removeSpeakerAnalyser(peerId);
   };
 
   /** Wire our own state listeners onto a peer connection. See attachPcWatchdog below. */
