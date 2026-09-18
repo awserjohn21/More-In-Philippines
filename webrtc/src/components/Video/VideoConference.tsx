@@ -1610,6 +1610,41 @@ const buildDspChain = async (
   };
 };
 
+/**
+ * Wraps buildDspChain for the one call site that can't just keep the old chain on
+ * failure (initial acquisition -- there is no old chain yet). `new AudioContext(...)`
+ * inside buildDspChain can throw synchronously (unsupported sample rate, an exhausted
+ * context quota -- see AudioContextPool), and an unwrapped throw here used to reject the
+ * whole acquisition promise, landing in the generic catch and reporting "Could not
+ * access camera or microphone" even though both were already granted -- the call then
+ * proceeded with no local media at all, everyone connected receive-only.
+ *
+ * Falls back to both stages off, which skips AudioContext creation entirely inside
+ * buildDspChain, so this cannot fail for the same reason -- joining with unprocessed
+ * audio beats not joining with any local media. Reports "failed" (not "disabled") for
+ * whichever stage(s) were actually requested, so the status/badge stay honest and so
+ * the caller's own "neither suppressor running" rescue (checking `rnnoise !== "active"`)
+ * still fires when noise cancellation specifically was requested.
+ */
+const buildDspChainSafe = async (
+  stream: MediaStream,
+  prefs: { noiseCancellation: boolean; voiceEnhancement: boolean },
+  context: string,
+): Promise<DspChainResult> => {
+  try {
+    return await buildDspChain(stream, prefs);
+  } catch (err: unknown) {
+    const reason = err instanceof Error ? err.message : String(err);
+    dspLog.error(
+      `${context}: DSP chain setup failed (${reason}) — joining with unprocessed audio`,
+    );
+    const fallback = await buildDspChain(stream, { noiseCancellation: false, voiceEnhancement: false });
+    if (prefs.noiseCancellation) fallback.rnnoise = "failed";
+    if (prefs.voiceEnhancement) fallback.voiceEnhancement = "failed";
+    return fallback;
+  }
+};
+
   /** Discards a build that lost the race — releases only what it created itself, never
    * touching a shared ref, since a newer build may already own them. */
   const discardStaleDspChain = (built: DspChainResult) => {
@@ -3826,10 +3861,10 @@ const buildDspChain = async (
           rawStreamRef.current = rawStream;
           teardownDspChain();
 
-          const built = await buildDspChain(rawStream, {
+          const built = await buildDspChainSafe(rawStream, {
             noiseCancellation,
             voiceEnhancement,
-          });
+          }, "acquire");
 
           if (runId !== dspRunIdRef.current) {
             discardStaleDspChain(built);
@@ -3865,10 +3900,10 @@ const buildDspChain = async (
             rawStreamRef.current = retryStream;
             // voiceEnhancement only — RNNoise is known broken in this session, and
             // retrying it would just fail again and re-enter this branch.
-            const retryBuilt = await buildDspChain(retryStream, {
+            const retryBuilt = await buildDspChainSafe(retryStream, {
               noiseCancellation: false,
               voiceEnhancement,
-            });
+            }, "acquire-retry");
             if (retryId !== dspRunIdRef.current) {
               discardStaleDspChain(retryBuilt);
               return;
