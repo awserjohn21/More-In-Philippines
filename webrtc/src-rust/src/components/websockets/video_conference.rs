@@ -90,6 +90,11 @@ pub struct WebSocketManager {
     /// whoever happens to already be connected. Entries are dropped when the
     /// peer leaves.
     cameras_off: Arc<Mutex<HashMap<String, HashSet<String>>>>,
+    /// Peers whose mic is currently muted, per room. Same replay need as `cameras_off` —
+    /// without this, a joiner who arrives after someone has already muted never learns
+    /// that peer's mute state, since "mute"/"unmute" are otherwise one-shot broadcasts to
+    /// whoever happens to already be connected. Entries are dropped when the peer leaves.
+    muted: Arc<Mutex<HashMap<String, HashSet<String>>>>,
     /// When each room's session started, keyed by room id. Set when the host takes the room
     /// (see RegisterSession), cleared only by `end_session_for_room`.
     ///
@@ -125,6 +130,7 @@ impl WebSocketManager {
             shared_editor: Arc::new(Mutex::new(HashMap::new())),
             raised_hands: Arc::new(Mutex::new(HashMap::new())),
             cameras_off: Arc::new(Mutex::new(HashMap::new())),
+            muted: Arc::new(Mutex::new(HashMap::new())),
             session_clocks: Arc::new(Mutex::new(HashMap::new())),
             db_pool,
         }
@@ -1184,6 +1190,21 @@ impl Handler<RegisterSession> for WebSocketManager {
             }
         }
 
+        // Replay current mute state, same reason as camera-off above.
+        {
+            let muted = self.muted.lock().unwrap_or_else(|p| p.into_inner());
+            if let Some(set) = muted.get(&msg.room_id) {
+                for peer_id in set.iter() {
+                    let _ = msg.addr.try_send(WebRTCMessage {
+                        from: peer_id.clone(),
+                        to: Some(msg.id.clone()),
+                        room_id: msg.room_id.clone(),
+                        content: json!({ "type": "mute", "from": peer_id }).to_string(),
+                    });
+                }
+            }
+        }
+
         // Tell the joiner how long this session has already been running, and replay the
         // time-limit warning if it is already inside the final stretch.
         //
@@ -1339,6 +1360,14 @@ impl Handler<UnregisterSession> for WebSocketManager {
         {
             let mut cameras_off = self.cameras_off.lock().unwrap_or_else(|p| p.into_inner());
             if let Some(set) = cameras_off.get_mut(&msg.room_id) {
+                set.remove(&msg.id);
+            }
+        }
+        // Same idea for mute: a peer that leaves muted would otherwise be replayed to
+        // every future joiner as still muted.
+        {
+            let mut muted = self.muted.lock().unwrap_or_else(|p| p.into_inner());
+            if let Some(set) = muted.get_mut(&msg.room_id) {
                 set.remove(&msg.id);
             }
         }
@@ -1901,6 +1930,17 @@ impl Handler<RoomBroadcast> for WebSocketManager {
             if let Some(set) = cameras_off.get_mut(&msg.room_id) {
                 set.remove(&msg.from_peer_id);
             }
+        } else if msg.content.contains("\"mute\"") {
+            let mut muted = self.muted.lock().unwrap_or_else(|p| p.into_inner());
+            muted
+                .entry(msg.room_id.clone())
+                .or_default()
+                .insert(msg.from_peer_id.clone());
+        } else if msg.content.contains("\"unmute\"") {
+            let mut muted = self.muted.lock().unwrap_or_else(|p| p.into_inner());
+            if let Some(set) = muted.get_mut(&msg.room_id) {
+                set.remove(&msg.from_peer_id);
+            }
         }
 
         let sessions = self.sessions.lock().unwrap_or_else(|p| p.into_inner());
@@ -2106,7 +2146,8 @@ impl StreamHandler<Result<ws::Message, ws::ProtocolError>> for WebSocketSession 
                         });
                     }
                     "raise-hand" | "lower-hand" | "present-doc" | "stop-present-doc"
-                    | "camera-off" | "camera-on" | "editor-open" | "editor-close" => {
+                    | "camera-off" | "camera-on" | "editor-open" | "editor-close" | "mute"
+                    | "unmute" => {
                         let from_peer_id = self.id.clone().unwrap_or_default();
                         info!(
                             peer_id = from_peer_id,

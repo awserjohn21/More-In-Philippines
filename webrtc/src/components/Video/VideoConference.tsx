@@ -680,6 +680,10 @@ const VideoChat: React.FC<VideoChatProps> = ({
   // pattern as raise-hand above — without this, other participants have no
   // signal a peer's camera is off and just see a black/frozen tile.
   const [camerasOff, setCamerasOff] = useState<Set<string>>(new Set());
+  // Remote mute state, relayed room-wide via the presence socket, same pattern as
+  // camerasOff above -- without this, a muted participant looks identical to one whose
+  // audio is silently broken.
+  const [mutedPeers, setMutedPeers] = useState<Set<string>>(new Set());
   // Remote video elements start muted so mobile browsers allow autoplay to render
   // the picture at all (they block unmuted autoplay without a prior user gesture).
   // Flipped to false by the "Tap to enable sound" banner below — moving an
@@ -839,6 +843,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
   // user's current mute choice re-applied before the new track ever reaches a peer.
   const mediaAcquiredRef = useRef(false);
   const initialCameraStateSentRef = useRef(false);
+  const initialMuteStateSentRef = useRef(false);
   const isCameraOffRef = useRef(isCameraOff);
   const isMutedRef = useRef(isMuted);
   // Current desired DSP prefs, readable from the watchdog and the visibility re-arm
@@ -1277,8 +1282,13 @@ const VideoChat: React.FC<VideoChatProps> = ({
   };
 
   const toggleMute = () => {
+    const next = !isMuted;
     localStreamRef.current?.getAudioTracks().forEach((t) => { t.enabled = !t.enabled; });
-    setIsMuted((m) => !m);
+    setIsMuted(next);
+    socketRef.current?.send(JSON.stringify({
+      type: next ? "mute" : "unmute",
+      room, from: openPeerIdRef.current,
+    }));
   };
 
   const toggleCamera = () => {
@@ -1301,6 +1311,16 @@ const VideoChat: React.FC<VideoChatProps> = ({
     if (!ws || ws.readyState !== WebSocket.OPEN) return;
     ws.send(JSON.stringify({ type: cameraOffNow ? "camera-off" : "camera-on", room, from: openPeerIdRef.current }));
     initialCameraStateSentRef.current = true;
+  };
+
+  /** Same as maybeSendInitialCameraState above, for mute. */
+  const maybeSendInitialMuteState = (mutedNow: boolean) => {
+    if (initialMuteStateSentRef.current) return;
+    if (!mediaAcquiredRef.current || !hasSentJoinRef.current) return;
+    const ws = socketRef.current;
+    if (!ws || ws.readyState !== WebSocket.OPEN) return;
+    ws.send(JSON.stringify({ type: mutedNow ? "mute" : "unmute", room, from: openPeerIdRef.current }));
+    initialMuteStateSentRef.current = true;
   };
 
   const replaceVideoTrackInPeers = (track: MediaStreamTrack) => {
@@ -3007,6 +3027,7 @@ const buildDspChainSafe = async (
     ws.send(JSON.stringify({ type: "join", room, peerId: openPeerIdRef.current, displayName: displayNameRef.current || "Participant", role: role || undefined, npub: npubRef.current }));
     hasSentJoinRef.current = true;
     maybeSendInitialCameraState(isCameraOffRef.current);
+    maybeSendInitialMuteState(isMutedRef.current);
   };
 
   const forceSendJoin = () => {
@@ -3058,6 +3079,7 @@ const buildDspChainSafe = async (
     peerRetriesRef.current = 0;
     mediaAcquiredRef.current = false;
     initialCameraStateSentRef.current = false;
+    initialMuteStateSentRef.current = false;
 
     // Non-admins start in "joining" with no server response yet. If nothing arrives
     // within a reasonable window (dead presence socket, unreachable backend), stop
@@ -3228,6 +3250,21 @@ const buildDspChainSafe = async (
 
       if (type === "camera-on" && from) {
         setCamerasOff((prev) => {
+          if (!prev.has(from)) return prev;
+          const next = new Set(prev);
+          next.delete(from);
+          return next;
+        });
+        return;
+      }
+
+      if (type === "mute" && from) {
+        setMutedPeers((prev) => new Set(prev).add(from));
+        return;
+      }
+
+      if (type === "unmute" && from) {
+        setMutedPeers((prev) => {
           if (!prev.has(from)) return prev;
           const next = new Set(prev);
           next.delete(from);
@@ -3428,10 +3465,11 @@ const buildDspChainSafe = async (
           // Reconnecting after having already been admitted (e.g. socket dropped
           // mid-session) — the actor lost our registration, so re-join.
           hasSentJoinRef.current = false;
-          // Re-announce current camera state too — peers may have missed the
+          // Re-announce current camera/mute state too — peers may have missed the
           // drop and still show whatever state they last saw. Hardware itself
           // didn't change, so mediaAcquiredRef stays as-is.
           initialCameraStateSentRef.current = false;
+          initialMuteStateSentRef.current = false;
           trySendJoin();
         } else {
           trySendKnock();
@@ -3535,6 +3573,7 @@ const buildDspChainSafe = async (
       // roster keeps a ghost row for the abandoned id and never dials the new one.
       hasSentJoinRef.current = false;
       initialCameraStateSentRef.current = false;
+      initialMuteStateSentRef.current = false;
       // Remember it so the reconciliation sweep never dials a former self that the presence
       // server hasn't reaped yet.
       ownPeerIdsRef.current.add(myPeerId);
@@ -3865,6 +3904,7 @@ const buildDspChainSafe = async (
       setIsMuted(true);
       mediaAcquiredRef.current = true;
       maybeSendInitialCameraState(true);
+      maybeSendInitialMuteState(true);
     } else if (!navigator.mediaDevices?.getUserMedia) {
       setIsCameraLoading(false);
       setCameraError("Camera/microphone access requires HTTPS or a local network connection.");
@@ -4027,8 +4067,10 @@ const buildDspChainSafe = async (
           // (no video track at all), the pre-join preference (track disabled
           // above), and the ordinary both-on case, in one check.
           const cameraOffNow = stream.getVideoTracks().length === 0 || stream.getVideoTracks().every((t) => !t.enabled);
+          const mutedNow = stream.getAudioTracks().length === 0 || stream.getAudioTracks().every((t) => !t.enabled);
           mediaAcquiredRef.current = true;
           maybeSendInitialCameraState(cameraOffNow);
+          maybeSendInitialMuteState(mutedNow);
 
           setIsCameraLoading(false);
           setShowRecoveryFallback(false);
@@ -4599,7 +4641,7 @@ const buildDspChainSafe = async (
             isCameraLoading: isLocalTile ? isCameraLoading : undefined,
             displayName: isLocalTile ? displayName : (participants[sid] || "Participant"),
             isCameraOff: isLocalTile ? isCameraOff : camerasOff.has(sid),
-            isMuted: isLocalTile ? isMuted : undefined,
+            isMuted: isLocalTile ? isMuted : mutedPeers.has(sid),
             remoteMuted: remoteAudioMuted,
           };
           if (effectiveMode === "speaker") {
