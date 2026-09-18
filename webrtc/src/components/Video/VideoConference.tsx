@@ -2368,6 +2368,10 @@ const buildDspChainSafe = async (
   const playKnockSound = () => {
     try {
       const ctx = new AudioContext();
+      // Best-effort: gives the tone a chance to actually play when autoplay would
+      // otherwise leave the context suspended. Not required for cleanup below --
+      // the timeout closes the context either way.
+      ctx.resume().catch(() => {});
       const tone = (freq: number, start: number, dur: number) => {
         const osc = ctx.createOscillator();
         const gain = ctx.createGain();
@@ -2382,11 +2386,16 @@ const buildDspChainSafe = async (
         return osc;
       };
       tone(784, ctx.currentTime, 0.35);        // G5
-      const lastTone = tone(523.25, ctx.currentTime + 0.28, 0.5); // C5
-      // Without this, each knock leaves its AudioContext's real-time thread running forever.
-      lastTone.onended = () => {
-        try { ctx.close(); } catch { /* already closed */ }
-      };
+      tone(523.25, ctx.currentTime + 0.28, 0.5); // C5, ends ~0.78s after creation
+      // Fixed timeout instead of the last tone's onended: onended only fires once the
+      // context's own clock reaches the scheduled stop time, which never happens on a
+      // suspended (autoplay-blocked) context -- that silently leaked one AudioContext
+      // per knock forever. A plain setTimeout runs on the JS event loop regardless of
+      // the AudioContext's state, so this always closes it. Same pattern
+      // DeviceSettingsDialog's playTestTone already uses for the identical problem.
+      setTimeout(() => {
+        ctx.close().catch(() => {});
+      }, 1000);
     } catch {
       // AudioContext blocked in some environments — silently skip.
     }
