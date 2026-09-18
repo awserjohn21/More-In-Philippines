@@ -3794,6 +3794,12 @@ const buildDspChain = async (
               discardStaleDspChain(retryBuilt);
               return;
             }
+            // Same fix as reapplyAudioDsp's rescue: "disabled" is right for a genuine
+            // user preference, wrong here -- RNNoise was forced off because it just
+            // failed, not by choice. Report the real reason so AudioDspStatusIndicator
+            // shows the amber "running on browser suppression" warning instead of no
+            // badge at all.
+            retryBuilt.rnnoise = "fallback-native";
             active = retryBuilt;
             activeRaw = retryStream;
           }
