@@ -748,6 +748,20 @@ const VideoChat: React.FC<VideoChatProps> = ({
   // Screen share refs
   const screenTrackRef = useRef<MediaStreamTrack | null>(null);
   const cameraStreamRef = useRef<MediaStream | null>(null);
+  // Raw system-audio track from getDisplayMedia -- kept so stopScreenShare can actually
+  // stop it. Previously this was a function-local variable in startScreenShare, so
+  // nothing outside that call could ever release the capture.
+  const screenAudioTrackRef = useRef<MediaStreamTrack | null>(null);
+  // AudioContext/cleanup for mixing mic + system audio into one track during a
+  // with-audio share (see startScreenShare) -- a dedicated context, independent of the
+  // DSP chain's and the recording feature's own mixers.
+  const screenShareMixCtxRef = useRef<AudioContext | null>(null);
+  const screenShareMixCleanupRef = useRef<(() => void) | null>(null);
+  // The mixed track currently being sent, or null when not audio-sharing. dial() and
+  // the answer path both consult this -- the same way they already special-case
+  // screenTrackRef for video -- so a peer who joins mid-share gets the same audio
+  // everyone else already hears instead of raw mic.
+  const screenShareOutgoingAudioTrackRef = useRef<MediaStreamTrack | null>(null);
   // Retains the pristine getUserMedia stream so its hardware tracks can be stopped on unmount.
   // The audio pipeline (RNNoise + voice enhancement) wraps this stream and only the final
   // processed stream ends up in localStreamRef — leaving the raw capture alive (LED stays on).
@@ -1897,7 +1911,28 @@ const buildDspChain = async (
 
       const screenAudioTrack = withAudio ? displayStream.getAudioTracks()[0] : undefined;
       if (screenAudioTrack) {
-        replaceAudioTrackInPeers(screenAudioTrack);
+        // Mix system audio with the presenter's own mic rather than replacing it --
+        // replacing left peers unable to hear the presenter speak over the share at all.
+        screenAudioTrackRef.current = screenAudioTrack;
+        const micTrack = localStreamRef.current?.getAudioTracks()[0];
+        const ctx = new AudioContext();
+        const destination = ctx.createMediaStreamDestination();
+        // Built from the SAME live mic track object toggleMute flips .enabled on --
+        // muting still silences this side of the mix with no changes needed there.
+        const micSource = micTrack
+          ? ctx.createMediaStreamSource(new MediaStream([micTrack]))
+          : null;
+        const sysSource = ctx.createMediaStreamSource(new MediaStream([screenAudioTrack]));
+        micSource?.connect(destination);
+        sysSource.connect(destination);
+        screenShareMixCtxRef.current = ctx;
+        screenShareMixCleanupRef.current = () => {
+          try { micSource?.disconnect(); } catch { /* already disconnected */ }
+          try { sysSource.disconnect(); } catch { /* already disconnected */ }
+        };
+        const mixedTrack = destination.stream.getAudioTracks()[0];
+        screenShareOutgoingAudioTrackRef.current = mixedTrack;
+        replaceAudioTrackInPeers(mixedTrack);
         screenShareAudioActiveRef.current = true;
       }
 
@@ -1937,6 +1972,17 @@ const buildDspChain = async (
     if (cameraTrack) replaceVideoTrackInPeers(cameraTrack);
 
     if (screenShareAudioActiveRef.current) {
+      // Stops the raw system-audio capture -- previously nothing held a reference to it
+      // at all, so it leaked (OS capture indicator stayed lit) until the whole call ended.
+      screenAudioTrackRef.current?.stop();
+      screenAudioTrackRef.current = null;
+      screenShareMixCleanupRef.current?.();
+      screenShareMixCleanupRef.current = null;
+      screenShareMixCtxRef.current?.close().catch(() => {});
+      screenShareMixCtxRef.current = null;
+      // Cleared so dial()/the answer path fall back to the ordinary mic track for
+      // anyone who joins after the share ends.
+      screenShareOutgoingAudioTrackRef.current = null;
       replaceAudioTrackInPeers(localStreamRef.current?.getAudioTracks()[0] ?? null);
       screenShareAudioActiveRef.current = false;
     }
@@ -2633,8 +2679,15 @@ const buildDspChain = async (
 
   const dial = (peerId: string, stream: MediaStream, batchInfo?: DialBatchInfo) => {
     if (!peerRef.current) return; // torn down/rebuilt while a self-promotion timer was pending
+    // Mirrors the screenTrackRef special case below for video: during a with-audio
+    // share, everyone already connected is hearing the mixed track (see
+    // startScreenShare), not the raw mic -- without this, anyone freshly dialed here
+    // would diverge and hear only the presenter's mic instead.
+    const audioTracks = screenShareOutgoingAudioTrackRef.current
+      ? [screenShareOutgoingAudioTrackRef.current]
+      : stream.getAudioTracks();
     const callStream = screenTrackRef.current
-      ? new MediaStream([screenTrackRef.current, ...stream.getAudioTracks()])
+      ? new MediaStream([screenTrackRef.current, ...audioTracks])
       : stream;
     const call = peerRef.current.call(peerId, callStream);
     if (!call) return; // peerjs returns undefined while its signaling socket is down
@@ -3578,9 +3631,14 @@ const buildDspChain = async (
             pace(() => {
               if (teardownRef.current) return;
               const fresh = localStreamRef?.current ?? localStream;
+              // Same reconciliation as dial() -- see screenShareOutgoingAudioTrackRef's
+              // declaration.
+              const audioTracks = screenShareOutgoingAudioTrackRef.current
+                ? [screenShareOutgoingAudioTrackRef.current]
+                : fresh.getAudioTracks();
               const ok = answered(() => call.answer(
                 screenTrackRef.current
-                  ? new MediaStream([screenTrackRef.current, ...fresh.getAudioTracks()])
+                  ? new MediaStream([screenTrackRef.current, ...audioTracks])
                   : fresh
               ));
               // registerCall AFTER answer(): peerjs only builds the RTCPeerConnection inside
