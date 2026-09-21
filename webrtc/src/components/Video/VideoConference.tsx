@@ -229,10 +229,14 @@ function ControlsHost({ container, children }: { container?: HTMLElement | null;
  *  layer from importing the panel.
  *
  *  `body` is **HTML**, not plain text — it is extracted from Quill via
- *  `getSemanticHTML()` at present time and travels as JSON over the presence socket. Any
- *  consumer must sanitize before rendering (SessionPage does, via DOMPurify): it is
- *  peer-authored content arriving over a CRDT with no server-side validation. This
- *  component only relays it and never inspects it. */
+ *  `getSemanticHTML()` at present time and travels as JSON over the presence socket. It is
+ *  peer-authored content arriving over a CRDT with no server-side validation, so every
+ *  consumer owes it a sanitizing step; this component only relays it and never inspects it.
+ *
+ *  The two that exist today both do, by different means: the stage mounts
+ *  `PresentedDocument`, which binds the Yjs text to Quill and so never renders raw HTML at
+ *  all, and the Docs panel runs it through DOMPurify. An earlier revision sanitized a
+ *  snapshot in SessionPage — that path is gone, so do not go looking for it there. */
 export interface PresentedDoc {
   id: number;
   title: string;
