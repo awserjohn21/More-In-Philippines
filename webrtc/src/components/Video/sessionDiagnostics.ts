@@ -634,6 +634,12 @@ export function recordIceState(
     }
     if (connectionState === "failed" || iceState === "failed") {
       s.tier = "failed";
+    } else if (connectionState === "disconnected" || iceState === "disconnected") {
+      // Unlike "failed", this pair may still self-heal within the sweep's grace window -- but a
+      // stale "connected-*" tier from a prior selected pair must not keep reporting healthy while
+      // it's actually sitting dead in the redial loop. recordSelectedPair restores the real tier
+      // once (and if) a fresh pair is selected.
+      s.tier = "connecting";
     }
     push("ice", "state", peerId, { connectionState, iceState });
   } catch {
