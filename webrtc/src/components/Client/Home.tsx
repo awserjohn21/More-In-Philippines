@@ -26,7 +26,7 @@ import { SimplePool, nip19 } from 'nostr-tools';
 import * as geohash from 'ngeohash';
 import api from '../Utils/apiClient';
 import { useGeolocation } from '../Utils/useGeolocation';
-import { DEFAULT_RELAYS } from '../Utils/NostrUtilsGlobal';
+import { DEFAULT_RELAYS, sanitizeBio } from '../Utils/NostrUtilsGlobal';
 import { rankRelays } from '../Utils/relayScoring';
 import JoinSessionPreview from '../Video/JoinSessionPreview';
 import { useMyConsultations } from './useMyConsultations';
@@ -52,6 +52,8 @@ interface Lawyer {
   address?: string;
   geohash?: string;
   distance?: number;
+  /** Whether this lawyer has an active (non-revoked) verified-lawyer badge (`account_badges`). */
+  hasBadge?: boolean;
 }
 
 export interface Consultation {
@@ -325,8 +327,20 @@ function LawyerCard({
             {lawyer.name.charAt(0).toUpperCase()}
           </Avatar>
         </Box>
-        <Typography variant="h6" noWrap sx={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
+        <Typography
+          variant="h6"
+          noWrap
+          sx={{ overflow: 'hidden', textOverflow: 'ellipsis', display: 'flex', alignItems: 'center', gap: 0.5 }}
+        >
           Atty. {lawyer.name}
+          {lawyer.hasBadge && (
+            <Box
+              component="img"
+              src="/badges/badge.svg"
+              alt="Certified miLawyer"
+              sx={{ width: 20, height: 20, flexShrink: 0 }}
+            />
+          )}
         </Typography>
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, mt: 0.5, minHeight: 20, minWidth: 0 }}>
           <PlaceOutlinedIcon sx={{ fontSize: 16, color: 'text.secondary', flexShrink: 0 }} />
@@ -729,13 +743,14 @@ function CHome() {
       try {
         const resp = await api.get('/db_api/lawyers');
         if (cancelled) return;
-        const raw: { id: number; npub: string }[] = resp.data ?? [];
+        const raw: { id: number; npub: string; has_badge?: boolean }[] = resp.data ?? [];
 
         const initial: Lawyer[] = raw.map(l => ({
           id: String(l.id),
           npub: l.npub,
           name: l.npub.length > 12 ? `${l.npub.slice(0, 8)}…${l.npub.slice(-5)}` : l.npub,
           image: '',
+          hasBadge: l.has_badge,
         }));
         setLawyers(initial);
         setIsLawyersLoading(false);
@@ -774,7 +789,7 @@ function CHome() {
                       ...l,
                       name: meta.displayName || meta.name || meta.username || l.name,
                       image: meta.picture || meta.profileUrl || l.image,
-                      about: meta.about || meta.bio || l.about,
+                      about: sanitizeBio(meta.about || meta.bio || l.about),
                       address: meta.address || l.address,
                       geohash: meta.geohash || l.geohash,
                     };
