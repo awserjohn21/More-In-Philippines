@@ -2649,8 +2649,12 @@ const buildDspChainSafe = async (
   // call session always gets a fresh sessionRetryKey from SessionPage, same invariant stuckPeerIds
   // itself already relies on.
   const stuckNetworkToastShownRef = useRef(false);
-  /** Receive-only stand-in, so a peer can still be dialed when local media failed entirely. */
-  const emptyStreamRef = useRef<MediaStream>(new MediaStream());
+  /** Receive-only stand-in, so a peer can still be dialed when local media failed entirely.
+   *  Lazily initialised because useRef evaluates its argument on every render -- same pattern
+   *  as statsEnabledRef above -- and a discarded MediaStream is otherwise allocated every time
+   *  this component re-renders. */
+  const emptyStreamRef = useRef<MediaStream | null>(null);
+  if (emptyStreamRef.current === null) emptyStreamRef.current = new MediaStream();
 
   const cancelSelfPromotion = (peerId: string) => {
     const t = selfPromotionTimersRef.current.get(peerId);
@@ -2978,7 +2982,7 @@ const buildDspChainSafe = async (
       if (!myId) return;
 
       const roster = participantsRef.current;
-      const stream = localStreamRef.current ?? emptyStreamRef.current;
+      const stream = localStreamRef.current ?? emptyStreamRef.current!;
       const now = Date.now();
 
       for (const peerId of Object.keys(roster)) {
@@ -4144,7 +4148,7 @@ const buildDspChainSafe = async (
           // parked in pendingPeerIdsRef must not be silently dropped — connect to them
           // with an empty stream so the user can still *receive* remote video, mirroring
           // the no-local-stream branch of the incoming-call handler above.
-          drainPendingPeers(emptyStreamRef.current);
+          drainPendingPeers(emptyStreamRef.current!);
           if (err instanceof MediaUnrecoverableError) {
             const devices = await navigator.mediaDevices.enumerateDevices().catch(() => [] as MediaDeviceInfo[]);
             setRecoveryDiag({
