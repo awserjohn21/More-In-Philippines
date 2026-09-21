@@ -3882,7 +3882,20 @@ const buildDspChainSafe = async (
 
       // Lets the diagnostics classifier tell "no relay was ever offered" apart from "a relay was
       // offered and the allocation failed" — the same candidate inventory, opposite fixes.
-      recordTurnProvisioning(outcome.source === "turn");
+      if (outcome.source === "turn") {
+        recordTurnProvisioning(true);
+      } else if (outcome.reason === "timeout") {
+        // The budget elapsed but primeIceServers' own request is still in flight and can still
+        // mutate the live ICE config with a relay entry -- asserting a terminal "no relay" here
+        // would be permanently wrong once it lands. Reconcile once it actually settles, reusing
+        // the same in-flight request (no budgetMs -> no duplicate fetch) instead of guessing.
+        void primeIceServers().then((finalOutcome) => {
+          if (cancelled) return;
+          recordTurnProvisioning(finalOutcome.source === "turn");
+        });
+      } else {
+        recordTurnProvisioning(false);
+      }
 
       recordDiag("signal", "ice-config", undefined, {
         source: outcome.source,
