@@ -1288,7 +1288,24 @@ const VideoChat: React.FC<VideoChatProps> = ({
       conns.forEach((conn) => {
         const pc: RTCPeerConnection | undefined = conn.peerConnection;
         if (!pc) return;
-        pc.getSenders().find((s) => s.track?.kind === "audio")?.replaceTrack(track).catch(console.warn);
+        // Matched on the transceiver, not the sender's current track. This is the path that
+        // actually passes null — the DSP watchdog, the rebuild and screen-share stop all do —
+        // and after replaceTrack(null) the sender's track is null, so `s.track?.kind` never
+        // matches it again and every later audio swap silently no-ops for that peer, for
+        // ever. That is a permanently muted participant with nothing reporting it (A4).
+        const transceiver = pc
+          .getTransceivers()
+          .find((t) => (t.sender.track?.kind ?? t.receiver.track?.kind) === "audio");
+        const sender = transceiver?.sender ?? pc.getSenders().find((s) => s.track?.kind === "audio");
+        if (!sender) return;
+        // Surfaced, not swallowed: a failed swap leaves this peer hearing the wrong source
+        // while the UI says otherwise, which is exactly what needs to be visible (V6).
+        sender.replaceTrack(track).catch((e) => {
+          console.error("[media] audio track swap failed for a peer", e);
+          setMediaLinkError(
+            "Could not switch your microphone for everyone — some participants may still hear the previous source. Use Retry.",
+          );
+        });
       });
     });
   };
@@ -4483,8 +4500,12 @@ const buildDspChain = async (
             zone stays: its flex:1 is half of what centres the control group. */}
         <Box sx={{ display: "flex", alignItems: "center", flex: { sm: 1 }, minWidth: 0 }} />
 
-        {/* Icon buttons + quality dot — flex:1 on mobile spreads them evenly (Fitts's Law). */}
-        <Box sx={{ display: "flex", gap: 1, alignItems: "center", flex: { xs: 1, sm: "0 0 auto" }, justifyContent: { xs: "space-around", sm: "center" } }}>
+        {/* Icon buttons — flex:1 on mobile spreads them evenly (Fitts's Law).
+            4px gaps on a phone, not 8: the DSP status indicator joins this row whenever the
+            audio pipeline is degraded, and at 8px that pushed the bar to 376px — back over a
+            360px screen, clipping Leave off the edge again. The indicator earns its place
+            (it appears exactly when something is wrong), so the spacing gives way instead. */}
+        <Box sx={{ display: "flex", gap: { xs: 0.5, sm: 1 }, alignItems: "center", flex: { xs: 1, sm: "0 0 auto" }, justifyContent: { xs: "space-around", sm: "center" } }}>
           <Tooltip title={isMuted ? "Unmute" : "Mute"}>
             <IconButton onClick={toggleMute} size="medium" sx={{ color: isMuted ? "error.main" : "text.primary", bgcolor: isMuted ? "error.light" : "action.hover", p: { xs: 1.5, sm: 1 }, "&:hover": { bgcolor: isMuted ? "error.light" : "action.selected" } }}>
               {isMuted ? <MicOffIcon /> : <MicIcon />}
