@@ -1582,11 +1582,32 @@ impl Handler<KnockSession> for WebSocketManager {
             "[lobby] knock received"
         );
 
+        // Counted by liveness, not by map size. PeerJS mints a fresh id on every reconnect, so
+        // a room accumulates entries whose socket is long closed; `RegisterSession` reaps them,
+        // but nothing had until someone registered. A knock arriving first was measured against
+        // the corpses and rejected as full while the room stood half empty — and since a
+        // rejected knock never reaches the register path, nothing would clear them.
+        //
+        // Filtered rather than reaped here on purpose: the reap broadcasts `user-left` and
+        // moves the occupancy counter, and a knock — which may yet be denied — is the wrong
+        // place to do either. This only declines to count the dead; the next register still
+        // removes them.
         let existing_peers: Vec<(String, RoomParticipant)> = {
+            let sessions = self.sessions.lock().unwrap_or_else(|p| p.into_inner());
             let rooms = self.rooms.lock().unwrap_or_else(|p| p.into_inner());
             rooms
                 .get(&msg.room_id)
-                .map(|r| r.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
+                .map(|r| {
+                    r.iter()
+                        .filter(|(peer_id, _)| {
+                            sessions
+                                .get(*peer_id)
+                                .map(|addr| addr.connected())
+                                .unwrap_or(false)
+                        })
+                        .map(|(k, v)| (k.clone(), v.clone()))
+                        .collect()
+                })
                 .unwrap_or_default()
         };
 
@@ -1846,6 +1867,24 @@ impl Handler<ScreenShareBroadcast> for WebSocketManager {
                     (msg.from_peer_id.clone(), msg.content.clone()),
                 );
             } else {
+                // Only the peer that started it may stop it, the same rule RecordingBroadcast
+                // applies just above. Removing unconditionally let a stray or duplicate stop —
+                // a reconnect race, a replayed frame, a client bug — clear the retained share
+                // while the sharer was still streaming. Peers already in the room are fine
+                // (they ignore a stop from anyone but the peer they are spotlighting), so the
+                // damage lands entirely on whoever joins next: registration replays nothing and
+                // they sit on a blank stage while everyone else watches the share.
+                let owned_by_sender = screen_shares
+                    .get(&msg.room_id)
+                    .is_some_and(|(peer, _)| peer == &msg.from_peer_id);
+                if !owned_by_sender {
+                    warn!(
+                        room_id = msg.room_id,
+                        from = msg.from_peer_id,
+                        "[ws] ignoring screen-share-stop from a peer that is not the sharer"
+                    );
+                    return;
+                }
                 screen_shares.remove(&msg.room_id);
             }
         }
