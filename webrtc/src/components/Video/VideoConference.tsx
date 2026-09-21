@@ -2870,7 +2870,7 @@ const buildDspChainSafe = async (
       // problem from the transport layer alone. Recording both sides of the branch is what
       // makes the two distinguishable after the fact.
       recordDiag("signal", "glare-won", peerId, { ownId: openPeerIdRef.current });
-      dial(peerId, stream, batchInfo);
+      pace(() => dial(peerId, stream, batchInfo));
       return;
     }
     recordDiag("signal", "glare-deferred", peerId, {
@@ -2881,7 +2881,7 @@ const buildDspChainSafe = async (
       selfPromotionTimersRef.current.delete(peerId);
       if (healthTo(peerId) === "none") {
         recordDiag("signal", "glare-self-promoted", peerId);
-        dial(peerId, stream, batchInfo);
+        pace(() => dial(peerId, stream, batchInfo));
       }
     }, GLARE_SELF_PROMOTION_MS);
     selfPromotionTimersRef.current.set(peerId, timer);
@@ -3424,7 +3424,10 @@ const buildDspChainSafe = async (
 
       const stream = localStreamRef.current;
       if (!stream || !peerReadyRef.current) { pendingPeerIdsRef.current.add(from); return; }
-      callPeerIfReady(from, stream);
+      pace(() => {
+        if (teardownRef.current) return;
+        callPeerIfReady(from, stream);
+      });
 
       if (screenTrackRef.current) {
         socketRef.current?.send(JSON.stringify({
