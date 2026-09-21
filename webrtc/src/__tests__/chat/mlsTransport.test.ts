@@ -1,7 +1,13 @@
 /**
  * mlsTransport tests for the handshake-speed fixes:
- *  - fetchPeerKeyPackage short-circuits the moment a fresh-enough key package
- *    arrives instead of always waiting out EOSE_TIMEOUT_MS.
+ *  - fetchPeerKeyPackage resolves shortly after a fresh-enough key package
+ *    arrives instead of always waiting out EOSE_TIMEOUT_MS, but waits out a
+ *    short settle window first (KEY_PACKAGE_SETTLE_MS) rather than trusting
+ *    the very first arrival — a genuinely newer package still in flight on
+ *    another relay gets a chance to overtake it within that window. This
+ *    matters most right after a peer's logout/relogin: their stale
+ *    pre-logout package can still be "fresh enough" and arrive first, even
+ *    though its private key material no longer exists on their new engine.
  *  - the publish helpers cap each per-relay publish so one never-settling
  *    (dead) relay can't stall the whole fan-out.
  *
@@ -24,7 +30,7 @@ const kpEvent = (createdAtSec: number, id = "kp"): NostrEvent =>
 describe("fetchPeerKeyPackage short-circuit", () => {
 	afterEach(() => jest.useRealTimers());
 
-	test("resolves immediately when a fresh-enough package arrives, without waiting the EOSE timeout", async () => {
+	test("resolves after the settle window once a fresh-enough package arrives, without waiting the full EOSE timeout", async () => {
 		jest.useFakeTimers();
 		const nowSec = Math.floor(Date.now() / 1000);
 		let deliver: (e: NostrEvent) => void = () => {};
@@ -40,11 +46,45 @@ describe("fetchPeerKeyPackage short-circuit", () => {
 		const p = fetchPeerKeyPackage("peerhex", ["wss://r"], pool, nowSec - 60);
 		deliver(kpEvent(nowSec)); // fresh (>= minCreatedAtSec)
 
-		// No timer advance: if it only resolved via the 4s EOSE fallback this
-		// would hang. It resolves off the fresh event instead.
+		let resolved = false;
+		void p.then(() => {
+			resolved = true;
+		});
+		await Promise.resolve();
+		expect(resolved).toBe(false); // doesn't trust the very first arrival immediately
+
+		await jest.advanceTimersByTimeAsync(700); // KEY_PACKAGE_SETTLE_MS, well under the 4s EOSE fallback
 		const result = await p;
 		expect(result).not.toBeNull();
 		expect(result?.createdAt).toBe(nowSec);
+	});
+
+	test("a genuinely newer package arriving during the settle window overrides an earlier fresh-enough one", async () => {
+		// This is the exact logout/relogin race: a peer's stale pre-logout key
+		// package can still pass the freshness bar and arrive first, while their
+		// brand-new post-relogin package is still propagating. The settle window
+		// must let the newer one win instead of committing to whichever arrived
+		// first.
+		jest.useFakeTimers();
+		const nowSec = Math.floor(Date.now() / 1000);
+		let deliver: (e: NostrEvent) => void = () => {};
+		const pool: RelayPool = {
+			publish: () => [],
+			subscribeMany: (_relays, _filter, handlers) => {
+				deliver = handlers.onevent;
+				return { close: jest.fn() };
+			},
+		};
+
+		const p = fetchPeerKeyPackage("peerhex", ["wss://r"], pool, nowSec - 60);
+		deliver(kpEvent(nowSec - 30, "stale-pre-logout")); // fresh enough, arrives first
+		await jest.advanceTimersByTimeAsync(300); // still inside the settle window
+		deliver(kpEvent(nowSec, "fresh-post-relogin")); // the genuinely newest one lands late
+
+		await jest.advanceTimersByTimeAsync(700); // KEY_PACKAGE_SETTLE_MS, re-armed by the newer event
+		const result = await p;
+		expect(result?.createdAt).toBe(nowSec);
+		expect(result?.eventJson).toContain("fresh-post-relogin");
 	});
 
 	test("does NOT short-circuit on a stale package — waits out the timeout and still returns the newest seen", async () => {

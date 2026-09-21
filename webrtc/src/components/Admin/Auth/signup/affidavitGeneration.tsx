@@ -12,6 +12,8 @@ import DescriptionIcon from "@mui/icons-material/Description";
 import CheckCircleIcon from "@mui/icons-material/CheckCircle";
 import PersonIcon from "@mui/icons-material/Person";
 import VideocamIcon from "@mui/icons-material/Videocam";
+import FlashOnIcon from "@mui/icons-material/FlashOn";
+import Brightness7Icon from "@mui/icons-material/Brightness7";
 import { keyframes } from "@mui/system";
 import axios from "axios";
 import { API_URL } from "../../../../config/api";
@@ -20,8 +22,6 @@ import { SignupProps } from "../../../Props/SignupProps";
 
 import { COUNTRIES, CountryOption } from "../../../Utils/countries";
 import { useAffidavitState, useIdState } from "../../../States/AuthStates";
-import { uploadAffidavitFile } from "../../../Screening/affidavitApi";
-import { extractApiError } from "../../../Utils/apiClient";
 import { compressImage, IMAGE_LIMITS } from "../../../Utils/imageUtils";
 import { useLivenessChallenge, cameraErrorMessages } from "../../../Utils/livenessChallenge";
 import LivenessFlashOverlay from "../../../Utils/LivenessFlashOverlay";
@@ -116,13 +116,17 @@ const AffidavitGeneration = ({ onNext, onPrev, mode = "submit", onFinish }: Affi
 
     // Liveness photo captured — compress, keep it in client state for the Step 4
     // face-match, persist it server-side (npub is already known by this point from
-    // account creation), then hand off to the outer flow — this is the last
-    // internal phase for submit mode, reached only after the scan has already
-    // been uploaded and the submission created.
+    // account creation). The affidavit scan and ID card are NOT uploaded here: they
+    // stay as data URLs in the affidavit/id stores (uploadedAffidavit / id) and only
+    // actually go to GCS once the Step 4 face match against this same photo passes
+    // (faceVerification.tsx's submitAffidavit). Uploading right after liveness (as
+    // this used to) meant a lawyer who passed liveness but then failed the face
+    // match still had real documents land in storage with nothing ever attached.
     useEffect(() => {
         if (!liveness.image || phase !== "liveness") return;
 
         const saveLiveCheck = async () => {
+            setPhase("submitting");
             try {
                 const compressed = await compressImage(liveness.image, IMAGE_LIMITS.selfie.maxWidthPx, IMAGE_LIMITS.selfie.quality);
                 setIdFormData("liveCheckPhoto", compressed);
@@ -141,9 +145,9 @@ const AffidavitGeneration = ({ onNext, onPrev, mode = "submit", onFinish }: Affi
                 // already in client state, which is all Step 4 actually needs this
                 // session. Flag it so the lawyer knows the durable copy may be missing.
                 setLiveCheckSaveError(true);
-            } finally {
-                onNext();
             }
+
+            onNext();
         };
 
         saveLiveCheck();
@@ -366,7 +370,7 @@ const AffidavitGeneration = ({ onNext, onPrev, mode = "submit", onFinish }: Affi
         }
     };
 
-    const handleSubmit = async (e: React.FormEvent) => {
+    const handleSubmit = (e: React.FormEvent) => {
         e.preventDefault();
         if (!uploadFile) {
             setError("Please upload your signed, notarized, and apostilled affidavit scan.");
@@ -381,46 +385,11 @@ const AffidavitGeneration = ({ onNext, onPrev, mode = "submit", onFinish }: Affi
         if (npub && npub !== formData.npub) setFormData("npub", npub);
 
         setError("");
-        setPhase("submitting");
 
-        try {
-            let affidavitKey: string;
-            try {
-                affidavitKey = await uploadAffidavitFile(uploadFile);
-            } catch (err) {
-                throw new Error(`Affidavit scan upload failed: ${extractApiError(err)}`);
-            }
-
-            // This phase is only ever reached in submit mode (generate-only mode
-            // terminates at "preview"), so the ID photo comes from idVerification.tsx's
-            // step (IBP-sourced or self-uploaded), not a form phase that never ran here.
-            let idCardKey: string;
-            try {
-                const idImage = useIdState.getState().formData.id;
-                const idBlob = await fetch(idImage).then(r => r.blob());
-                const idFile = new File([idBlob], "id_card.jpg", { type: "image/jpeg" });
-                idCardKey = await uploadAffidavitFile(idFile, "idCard");
-            } catch (err) {
-                throw new Error(`ID card upload failed: ${extractApiError(err)}`);
-            }
-
-            // Deliberately does NOT create the submission yet — only stashes the
-            // uploaded keys for faceVerification.tsx to submit once the face match
-            // passes. Creating it here (as this used to) meant failing liveness left
-            // behind a real row that started AI screening, showed "being reviewed" on
-            // the Verification tab, and burned one of the three allowed attempts.
-            setFormData("affidavitKey", affidavitKey);
-            setFormData("idCardKey", idCardKey);
-
-            // Files are uploaded — now capture the liveness/face-match photo. The
-            // submission is created at the end of face verification.
-            setPhase("liveness");
-        } catch (err: unknown) {
-            console.error("Affidavit submission failed:", err);
-            const msg = extractApiError(err);
-            setError(msg);
-            setPhase("upload");
-        }
+        // The scan and ID card are NOT uploaded yet — that only happens once the
+        // liveness challenge below actually succeeds (see the liveness effect),
+        // so a lawyer who never completes it never has documents land in GCS.
+        setPhase("liveness");
     };
 
     // ── Shared upload zone ────────────────────────────────────────────────
@@ -476,7 +445,7 @@ const AffidavitGeneration = ({ onNext, onPrev, mode = "submit", onFinish }: Affi
         preview:    "Your affidavit is generated. Print, sign, notarize, and apostille it — then upload the scan.",
         liveness:   "A quick liveness check — this confirms you're the one who submitted the scan.",
         upload:     "Upload a clear scan of your signed, notarized, and apostilled affidavit.",
-        submitting: "Uploading and submitting your affidavit for AI screening...",
+        submitting: "Saving your verification photo...",
     };
 
     return (
@@ -677,11 +646,79 @@ const AffidavitGeneration = ({ onNext, onPrev, mode = "submit", onFinish }: Affi
                                 <PersonIcon sx={{ fontSize: 100, color: "primary.light" }} />
                             </Box>
                         </Box>
-                        <Alert severity="info" sx={{ mb: 2, width: "100%" }}>
-                            <strong>Before you begin:</strong> this step briefly flashes colors on your screen
-                            to confirm you're physically present. If you're sensitive to flashing lights,
-                            please use "Report an Issue" to request an alternative verification method.
-                        </Alert>
+                        <Box
+                            sx={{
+                                display: "flex",
+                                alignItems: "flex-start",
+                                gap: 1.75,
+                                width: "100%",
+                                p: 2,
+                                mb: 2,
+                                borderRadius: 2,
+                                bgcolor: "#fff3e0",
+                            }}
+                        >
+                            <Box
+                                sx={{
+                                    width: 40,
+                                    height: 40,
+                                    borderRadius: "50%",
+                                    bgcolor: "white",
+                                    display: "flex",
+                                    alignItems: "center",
+                                    justifyContent: "center",
+                                    flexShrink: 0,
+                                }}
+                            >
+                                <FlashOnIcon sx={{ fontSize: 22, color: "#e65100" }} />
+                            </Box>
+                            <Box sx={{ textAlign: "left" }}>
+                                <Typography variant="body2" sx={{ fontWeight: 600, mb: 0.25 }}>
+                                    Before you begin
+                                </Typography>
+                                <Typography variant="caption" color="text.secondary" sx={{ lineHeight: 1.5, display: "block" }}>
+                                    This step briefly flashes colors on your screen to confirm you're
+                                    physically present. If you're sensitive to flashing lights, use
+                                    "Report an Issue" to request an alternative verification method.
+                                </Typography>
+                            </Box>
+                        </Box>
+                        <Box
+                            sx={{
+                                display: "flex",
+                                alignItems: "flex-start",
+                                gap: 1.75,
+                                width: "100%",
+                                p: 2,
+                                mb: 3,
+                                borderRadius: 2,
+                                bgcolor: "#e3f2fd",
+                            }}
+                        >
+                            <Box
+                                sx={{
+                                    width: 40,
+                                    height: 40,
+                                    borderRadius: "50%",
+                                    bgcolor: "white",
+                                    display: "flex",
+                                    alignItems: "center",
+                                    justifyContent: "center",
+                                    flexShrink: 0,
+                                }}
+                            >
+                                <Brightness7Icon sx={{ fontSize: 22, color: "#1565c0" }} />
+                            </Box>
+                            <Box sx={{ textAlign: "left" }}>
+                                <Typography variant="body2" sx={{ fontWeight: 600, mb: 0.25 }}>
+                                    Turn up your screen brightness
+                                </Typography>
+                                <Typography variant="caption" color="text.secondary" sx={{ lineHeight: 1.5, display: "block" }}>
+                                    This check relies on your screen's light reflecting off your face —
+                                    80–100% brightness gives the most reliable result.
+                                </Typography>
+                            </Box>
+                        </Box>
                         <Button fullWidth variant="contained" size="large" onClick={liveness.start} sx={{ py: 1.5 }}>
                             I'm Ready — Start Verification
                         </Button>
@@ -693,7 +730,44 @@ const AffidavitGeneration = ({ onNext, onPrev, mode = "submit", onFinish }: Affi
                         <CardContent sx={{ p: 4 }}>
                             <VideocamIcon sx={{ fontSize: 72, color: "success.main", mb: 2 }} />
                             <Typography variant="h6" sx={{ fontWeight: "bold", mb: 1 }}>Let's try another take</Typography>
-                            <Typography variant="body2" color="text.secondary" sx={{ mb: 3 }}>We could not capture clearly. Please retry.</Typography>
+                            <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>We could not capture clearly. Please retry.</Typography>
+                            <Box
+                                sx={{
+                                    display: "flex",
+                                    alignItems: "flex-start",
+                                    gap: 1.75,
+                                    width: "100%",
+                                    p: 2,
+                                    mb: 3,
+                                    borderRadius: 2,
+                                    bgcolor: "#e3f2fd",
+                                    textAlign: "left",
+                                }}
+                            >
+                                <Box
+                                    sx={{
+                                        width: 40,
+                                        height: 40,
+                                        borderRadius: "50%",
+                                        bgcolor: "white",
+                                        display: "flex",
+                                        alignItems: "center",
+                                        justifyContent: "center",
+                                        flexShrink: 0,
+                                    }}
+                                >
+                                    <Brightness7Icon sx={{ fontSize: 22, color: "#1565c0" }} />
+                                </Box>
+                                <Box>
+                                    <Typography variant="body2" sx={{ fontWeight: 600, mb: 0.25 }}>
+                                        Turn up your screen brightness
+                                    </Typography>
+                                    <Typography variant="caption" color="text.secondary" sx={{ lineHeight: 1.5, display: "block" }}>
+                                        This check relies on your screen's light reflecting off your face —
+                                        80–100% brightness is the most common fix when this doesn't clear.
+                                    </Typography>
+                                </Box>
+                            </Box>
                             <Button fullWidth variant="contained" onClick={liveness.reset}>Retry Capture</Button>
                         </CardContent>
                     </Card>
@@ -770,8 +844,8 @@ const AffidavitGeneration = ({ onNext, onPrev, mode = "submit", onFinish }: Affi
                 {phase === "submitting" && (
                     <Box sx={{ py: 6, display: "flex", flexDirection: "column", alignItems: "center", gap: 2 }}>
                         <CircularProgress size={48} />
-                        <Typography variant="body1">Uploading your affidavit...</Typography>
-                        <Typography variant="body2" color="text.secondary">This may take a moment.</Typography>
+                        <Typography variant="body1">Saving your verification photo...</Typography>
+                        <Typography variant="body2" color="text.secondary">One moment.</Typography>
                     </Box>
                 )}
             </Box>

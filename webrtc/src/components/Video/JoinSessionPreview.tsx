@@ -22,8 +22,10 @@ import SettingsIcon from "@mui/icons-material/Settings";
 import VideocamIcon from "@mui/icons-material/Videocam";
 import VideocamOffIcon from "@mui/icons-material/VideocamOff";
 import { readStoredUserName, writeStoredUserName } from "../Utils/SessionUserName";
+import { writeStoredDevicePreference } from "../Utils/SessionDevicePreference";
 import { fetchMetadata } from "../Utils/NostrUtilsGlobal";
 import { getNamespacedAccountInfo } from "../Utils/AuthContext";
+import { buildVideoConstraint } from "../Utils/buildVideoConstraint";
 import DeviceSettingsDialog from "./DeviceSettingsDialog";
 
 interface JoinSessionPreviewProps {
@@ -164,7 +166,10 @@ export default function JoinSessionPreview({ open, room, counterpartName, date, 
 
     navigator.mediaDevices
       .getUserMedia({
-        video: selectedCameraId ? { deviceId: { ideal: selectedCameraId } } : true,
+        // Same constraint the call itself will use, so the camera isn't opened at one format here
+        // and reopened at another seconds later — which on a phone is wasted work at exactly the
+        // moment the user is deciding whether this app feels responsive.
+        video: buildVideoConstraint({ cameraDeviceId: selectedCameraId }),
         audio: selectedMicId ? { deviceId: { ideal: selectedMicId } } : true,
       })
       .then(async (stream) => {
@@ -298,6 +303,7 @@ export default function JoinSessionPreview({ open, room, counterpartName, date, 
 
   const handleStart = () => {
     writeAlwaysShowPreference(alwaysShow);
+    writeStoredDevicePreference(room, { micEnabled, videoEnabled });
     stopStream();
     navigate(`/session/${room}${viewerRole === 'lawyer' ? '?role=admin' : ''}`);
   };

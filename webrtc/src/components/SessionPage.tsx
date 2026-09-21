@@ -29,6 +29,7 @@ import DeviceSettingsDialog from "./Video/DeviceSettingsDialog";
 
 import QuillEditor from "./Quill/QuillEditor";
 import VideoConference, { type RoomRosterState } from "./Video/VideoConference";
+import CallTimer from "./Video/CallTimer";
 import AdminSidebar from "./Admin/Sidebar/Sidebar";
 import SessionDocuments, { type SessionDoc, PARCHMENT, PARCHMENT_INK } from "./Video/SessionDocuments";
 import PresentedDocument from "./Video/PresentedDocument";
@@ -235,12 +236,18 @@ function SessionPage() {
   const hasCalledJoinApi = useRef(false);
   const hasLeftRoom = useRef(false);
   const hasVerifiedAuth = useRef(false);
+  const hasVerifiedAdminAuth = useRef(false);
   const hasCheckedCapacity = useRef(false);
 
-  const { handleEndCall } = useEndCall();
+  const { handleEndCall, handleLeaveCall } = useEndCall();
+  // Deliberately NOT clearYjsContent, which main still calls here: that deletes the shared
+  // CRDT for every participant on any leave (682e3bc). Consultations are already isolated by
+  // session_epoch, so the wipe bought nothing and cost the document.
   const clearLocalDocState = useQuillState((state) => state.clearLocalDocState);
 
-  const [elapsedSeconds, setElapsedSeconds] = useState(0);
+  /** Wall-clock ms the call started at. A stable value rather than a ticking counter, so the
+   *  elapsed display re-renders only CallTimer instead of this whole tree every second. */
+  const [callStartedAt, setCallStartedAt] = useState<number | null>(null);
   /** Band 3 of the shell. Held in state (not a ref) so VideoConference re-renders
    *  once the node exists and its portal can target it. */
   const [controlsBand, setControlsBand] = useState<HTMLElement | null>(null);
@@ -257,22 +264,39 @@ function SessionPage() {
         clientLobbyState !== "full" &&
         clientLobbyState !== "unauthorized"));
 
+  /** The room's real start once the server has reported it, so the effect below knows not to
+   *  overwrite it with a local guess. Held in a ref because the effect must read the current
+   *  value without re-running when it changes. */
+  const serverSessionStartRef = useRef<number | null>(null);
+
   useEffect(() => {
     if (!isInCall) {
-      setElapsedSeconds(0);
+      serverSessionStartRef.current = null;
+      setCallStartedAt(null);
       return;
     }
-    const intervalId = setInterval(() => setElapsedSeconds((s) => s + 1), 1000);
-    return () => clearInterval(intervalId);
+    // Falls back to a local stamp only when the server has not already told us, because this
+    // effect can run *after* the socket's "session-time" arrives — `isInCall` flips on the lobby
+    // settling, which for a joiner happens later than the message. Stamping unconditionally here
+    // is what made every joiner's timer restart from zero while refresh looked fine.
+    setCallStartedAt(serverSessionStartRef.current ?? Date.now());
   }, [isInCall]);
 
-  const formatElapsed = (totalSeconds: number) => {
-    const h = Math.floor(totalSeconds / 3600);
-    const m = Math.floor((totalSeconds % 3600) / 60);
-    const s = totalSeconds % 60;
-    const pad = (n: number) => String(n).padStart(2, "0");
-    return h > 0 ? `${pad(h)}:${pad(m)}:${pad(s)}` : `${pad(m)}:${pad(s)}`;
-  };
+  /**
+   * Adopts the room's real start, measured on the server.
+   *
+   * Arrives on join, and again for everyone already present at the moment the lawyer starts the
+   * session — a client waiting in the room before that has nothing truthful to count from.
+   *
+   * The timer used to count from whenever *this tab* was admitted, so it reset on refresh and
+   * participants disagreed. The 30-minute cap never had that problem — it is enforced from a
+   * per-room clock on the server — which made the displayed number contradict the rule it was
+   * supposed to be showing.
+   */
+  const applyServerSessionStart = useCallback((startedAt: number) => {
+    serverSessionStartRef.current = startedAt;
+    setCallStartedAt((prev) => (prev === startedAt ? prev : startedAt));
+  }, []);
 
   /** Joins a room once and marks refs used by leave flows. */
   const joinSessionOnce = async (roomId: string) => {
@@ -350,6 +374,21 @@ function SessionPage() {
   // authContext is checked as a fast-path; hasVerifiedAuth ref prevents duplicate API calls.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [authContext, role]);
+
+  // Verify lawyer authentication on mount — same reload gap as the client effect
+  // above, for the admin/lawyer side. `role === "admin"` short-circuits every
+  // other authenticated call on this page (join/leave room are unauthenticated
+  // no-ops, video/Quill run over WebSocket, not Bearer auth), so after a hard
+  // reload wipes the in-memory access token, nothing ever 401s to trigger the
+  // silent refresh that re-derives `npub` (AuthStates.tsx) — leaving the chat
+  // encryption badge stuck on "Unavailable" for the rest of the session.
+  useEffect(() => {
+    if (role !== "admin" || npub || hasVerifiedAdminAuth.current) return;
+    hasVerifiedAdminAuth.current = true;
+    api.get("/api/verify_bearer", { headers: { "X-Auth-Context": "lawyer" } }).catch(() => {
+      // Non-fatal: video/chat continue without npub; the badge just stays "Unavailable".
+    });
+  }, [role, npub]);
 
   /**
    * Fetch the session epoch before anything opens a Yjs document.
@@ -742,6 +781,7 @@ function SessionPage() {
                 userName={username}
                 isActive={isChatOpen && panelTab === "chat"}
                 onUnreadChange={setChatUnread}
+                role={role}
               />
             }
             docsContent={role === "admin" ? <AdminSidebar /> : undefined}
@@ -771,7 +811,9 @@ function SessionPage() {
             roster={{
               participants: roster?.participants ?? [],
               localPeerId: roster?.localPeerId ?? "",
-              activeSpeakers: roster?.activeSpeakers ?? new Set<string>(),
+              // No activeSpeakers here on purpose: it transitions several times a second, and
+              // threading it through this state re-rendered this page and the Quill editor every
+              // time. ParticipantRoster's rows subscribe to the speaking store per peer instead.
               pinnedPeerId: roster?.pinnedPeerId ?? null,
               raisedHands: roster?.raisedHands ?? new Set<string>(),
               handRaised: roster?.handRaised ?? false,
@@ -801,9 +843,7 @@ function SessionPage() {
               AUTODRAFTER
             </Typography>
             <Chip label={`Room ${room}`} size="small" />
-            {isInCall && (
-              <Chip label={formatElapsed(elapsedSeconds)} size="small" color="primary" variant="outlined" />
-            )}
+            {isInCall && <CallTimer startedAt={callStartedAt} variant="chip" />}
             {/* A raised hand was only visible inside the People tab, so nobody saw it unless
                 they happened to have that panel open — which defeats the point of raising it.
                 This puts it on the stage itself, where the room is already looking. */}
@@ -938,6 +978,12 @@ function SessionPage() {
                 speakerDeviceId={selectedSpeakerId}
                 noiseCancellation={noiseCancellation}
                 voiceEnhancement={voiceEnhancement}
+                // Keeps this component the single owner of the audio prefs when they
+                // are changed from the in-call settings dialog.
+                onAudioPrefsChange={({ noiseCancellation: nc, voiceEnhancement: ve }) => {
+                  setNoiseCancellation(nc);
+                  setVoiceEnhancement(ve);
+                }}
                 role={role}
                 isRecording={isRecording}
                 onRecordingChange={(recording) => {
@@ -960,11 +1006,15 @@ function SessionPage() {
                 onEndCall={() =>
                   handleEndCall(room, role, navigate, clearLocalDocState, leaveRoomOnce)
                 }
+                onLeaveCall={() =>
+                  handleLeaveCall(room, role, navigate, clearLocalDocState, leaveRoomOnce)
+                }
                 onScreenShareChange={setIsScreenSharing}
                 onRosterChange={setRoster}
                 presentSenderRef={presentSenderRef}
                 sharedEditorSenderRef={sharedEditorSenderRef}
                 onSharedEditorChange={setSharedEditorOpen}
+                onSessionStartedAt={applyServerSessionStart}
                 onRemoteDocPresented={setPresentedDoc}
                 panelUnreadCount={chatUnread}
                 onOpenPanel={(tab) => { setPanelTab(tab); setIsChatOpen(true); }}

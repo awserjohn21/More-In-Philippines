@@ -50,12 +50,20 @@ jest.mock('../../components/Utils/FaceMatch', () => ({
   verifyFaces: (...args: unknown[]) => mockedVerifyFaces(...args),
 }));
 
-// This step now creates the affidavit submission itself, once the face match passes —
-// it used to only PATCH a selfie onto a row created earlier during upload.
+// This step now uploads the scan/ID and creates the affidavit submission itself,
+// once the face match passes — both used to happen earlier, right after liveness.
 const mockedCreateAffidavitSubmission = jest.fn();
+const mockedUploadAffidavitFile = jest.fn();
 jest.mock('../../components/Screening/affidavitApi', () => ({
   createAffidavitSubmission: (...args: unknown[]) => mockedCreateAffidavitSubmission(...args),
+  uploadAffidavitFile: (...args: unknown[]) => mockedUploadAffidavitFile(...args),
 }));
+
+// Reconstructs the scan/ID File objects from their data-URL strings — jsdom has no
+// real fetch, so this stands in for "fetch a data: URL and get its bytes back".
+global.fetch = jest.fn(() =>
+  Promise.resolve({ blob: () => Promise.resolve(new Blob(['x'], { type: 'image/jpeg' })) })
+) as unknown as typeof fetch;
 
 function renderStep(props: Partial<React.ComponentProps<typeof FaceVerification>> = {}) {
   return render(
@@ -73,10 +81,10 @@ describe('FaceVerification (Step3)', () => {
         npub: 'npub1testlawyer', submissionId: null, fullName: 'Juan Dela Cruz',
         country: 'Japan', address: 'Somewhere', idCardImage: '',
         lawyerRegistryWebsite: '', verifiedRegistryUrl: '', generatedPdfBlob: null,
-        uploadedAffidavit: '',
-        // Uploaded during the preceding step and carried here through the store,
-        // since the submission is only created once the face match passes.
-        affidavitKey: 'affidavit-key', idCardKey: 'id-card-key',
+        // Left over as data URLs from the upload phase — actually uploaded here,
+        // for the first time, once the face match below passes.
+        uploadedAffidavit: 'data:image/jpeg;base64,SCAN',
+        affidavitKey: '', idCardKey: '',
       },
       flow: { open: false, step: 'id', mode: 'submit' },
     });
@@ -84,6 +92,7 @@ describe('FaceVerification (Step3)', () => {
     mockedAxiosPost.mockReset().mockResolvedValue({ data: {} });
     mockedApiPost.mockReset().mockResolvedValue({ data: {} });
     mockedCreateAffidavitSubmission.mockReset().mockResolvedValue({ id: 42 });
+    mockedUploadAffidavitFile.mockReset().mockResolvedValue('mock-storage-key');
     mockedPublishBadge.mockReset();
     localStorage.clear();
   });
@@ -94,12 +103,17 @@ describe('FaceVerification (Step3)', () => {
 
     renderStep({ onComplete: jest.fn() });
 
+    // Both documents are uploaded here, for the first time, since the face
+    // match just passed — never earlier in the flow.
+    await waitFor(() => expect(mockedUploadAffidavitFile).toHaveBeenCalledWith(expect.any(File)));
+    expect(mockedUploadAffidavitFile).toHaveBeenCalledWith(expect.any(File), 'idCard');
+
     await waitFor(() => expect(mockedCreateAffidavitSubmission).toHaveBeenCalled());
     expect(mockedCreateAffidavitSubmission).toHaveBeenCalledWith(
       expect.objectContaining({
         npub: 'npub1testlawyer',
-        affidavit_key: 'affidavit-key',
-        id_card_key: 'id-card-key',
+        affidavit_key: 'mock-storage-key',
+        id_card_key: 'mock-storage-key',
         selfie_key: 'data:image/jpeg;base64,LIVE',
         face_match_distance: 0.2,
       })
@@ -114,9 +128,11 @@ describe('FaceVerification (Step3)', () => {
 
     renderStep({ onComplete: jest.fn() });
 
-    // A failed identity check must leave no row behind: creating one used to start AI
-    // screening and consume one of the three allowed attempts.
+    // A failed identity check must leave no trace at all: no GCS upload, and no row
+    // (creating one used to start AI screening and consume one of the three
+    // allowed attempts).
     expect(await screen.findByText('Face Authentication Failed')).toBeInTheDocument();
+    expect(mockedUploadAffidavitFile).not.toHaveBeenCalled();
     expect(mockedCreateAffidavitSubmission).not.toHaveBeenCalled();
     expect(useAffidavitState.getState().formData.submissionId).toBeNull();
   });

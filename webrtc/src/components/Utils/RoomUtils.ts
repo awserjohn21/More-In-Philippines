@@ -7,6 +7,7 @@ import { useTokenState } from "../States/AuthStates";
 import { useRef } from "react";
 import { API_URL } from "../../config/api";
 import { clearReloadHistory } from "./SessionRecovery";
+import { clearRoomChatHistory } from "./roomChatCache";
 
 // Only utility, no React hook
 
@@ -249,8 +250,15 @@ export function useEndCall() {
     }
   };
 
-  /** Full end-call flow: stop media, clean UI, close peers/WS, and navigate. */
-  const handleEndCall = (
+  /**
+   * Shared teardown for both exit paths below: stop media, clean UI, close
+   * peers/WS, and navigate. The only behavioral difference between "End
+   * Session" and "Leave Call" is whether the lawyer's persisted room chat
+   * gets wiped — everything else (media/peer/socket teardown, Yjs clearing,
+   * navigation target) is identical either way.
+   */
+  const performEndCall = (
+    clearChatHistory: boolean,
     room: string | undefined,
     role: string | null,
     navigate: NavigateFunction,
@@ -302,6 +310,15 @@ export function useEndCall() {
       } catch (e) {
         console.warn("clearLocalDocState error (continuing to leave):", e);
       }
+      // Lawyer's persisted room chat only survives while the session is
+      // active — explicit "End Session for all" wipes it; "Leave Call"
+      // (this same flow with clearChatHistory=false) does not, so the
+      // lawyer can rejoin and see it restored. A reload/tab-close never
+      // reaches here either (that path is the beforeunload beacon below,
+      // which intentionally leaves persisted chat untouched).
+      if (clearChatHistory && role === "admin" && room) {
+        void clearRoomChatHistory(room);
+      }
       const path = role === "admin" ? "/admin/dashboard" : "/home";
       navigate(path, { replace: true });
     };
@@ -313,5 +330,24 @@ export function useEndCall() {
     doNavigate();
   };
 
-  return { handleEndCall };
+  /** "End Session for all" — clears the lawyer's persisted room chat. */
+  const handleEndCall = (
+    room: string | undefined,
+    role: string | null,
+    navigate: NavigateFunction,
+    clearYjsContent: () => void,
+    leaveRoomFn: (room: string, cb: () => void) => void
+  ) => performEndCall(true, room, role, navigate, clearYjsContent, leaveRoomFn);
+
+  /** "Leave Call" — same teardown as handleEndCall, but leaves the lawyer's
+   * persisted room chat intact so it's there when they rejoin. */
+  const handleLeaveCall = (
+    room: string | undefined,
+    role: string | null,
+    navigate: NavigateFunction,
+    clearYjsContent: () => void,
+    leaveRoomFn: (room: string, cb: () => void) => void
+  ) => performEndCall(false, room, role, navigate, clearYjsContent, leaveRoomFn);
+
+  return { handleEndCall, handleLeaveCall };
 }

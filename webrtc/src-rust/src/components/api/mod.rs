@@ -20,5 +20,6 @@ pub mod session_documents;
 pub mod session_events;
 pub mod support_tickets;
 pub mod tab_permissions;
+pub mod turn;
 pub mod user_deletion;
 pub mod user_invites;

@@ -54,6 +54,29 @@ async function getScore(pool: SimplePool, url: string): Promise<number> {
 	return latencyMs;
 }
 
+export interface RelayHealthResult {
+	reachable: string[];
+	unreachable: string[];
+}
+
+/**
+ * Probes every url in `urls` in parallel via {@link measureRelayLatency} and
+ * splits them into reachable/unreachable. Purely a report — callers decide
+ * what (if anything) to do with the split; this never re-orders or drops
+ * urls the way {@link rankRelays} does, since some callers (e.g. a fixed
+ * relay list every participant must share) need the exact same list back
+ * regardless of health.
+ */
+export async function checkRelayHealth(pool: SimplePool, urls: string[]): Promise<RelayHealthResult> {
+	const results = await Promise.all(
+		urls.map(async (url) => ({ url, latencyMs: await getScore(pool, url) })),
+	);
+	return {
+		reachable: results.filter((r) => r.latencyMs !== Infinity).map((r) => r.url),
+		unreachable: results.filter((r) => r.latencyMs === Infinity).map((r) => r.url),
+	};
+}
+
 /**
  * Picks the `maxCount` fastest reachable relays out of `urls`, falling back
  * to the full original list if fewer than `minReachable` turn out

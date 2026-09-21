@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { CallState } from "./GlobalStates";
 import { createRef } from "react";
+import { initialAudioDspStatus } from "../Utils/AudioDspTypes";
 
 /** Zustand store for managing WebRTC call lifecycle, media refs, and peer connections. */
 export const useCallTypes = create<CallState>((set) => ({
@@ -14,6 +15,7 @@ export const useCallTypes = create<CallState>((set) => ({
   localPeerId: "",
   participants: {},
   participantNpubs: {},
+  audioDspStatus: initialAudioDspStatus,
 
 
   /** Set or update the peers map. */
@@ -61,6 +63,12 @@ export const useCallTypes = create<CallState>((set) => ({
         [peerId]: npub,
       },
     })),
+  /** Merge a partial DSP status update; stamps `updatedAt` so subscribers can tell
+   * a genuine re-report from an unchanged one. */
+  setAudioDspStatus: (next) =>
+    set((state) => ({
+      audioDspStatus: { ...state.audioDspStatus, ...next, updatedAt: Date.now() },
+    })),
   /** Reset all call state and refs. */
   reset: () =>
     set({
@@ -69,6 +77,8 @@ export const useCallTypes = create<CallState>((set) => ({
       localPeerId: "",
       participants: {},
       participantNpubs: {},
+      // Cleared so a rejoin can't inherit a stale badge from the previous call.
+      audioDspStatus: initialAudioDspStatus,
       peerRef: { current: null },
       socketRef: { current: null },
       localStreamRef: { current: null },

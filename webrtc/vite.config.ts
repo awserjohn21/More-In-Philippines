@@ -4,12 +4,6 @@ import fs from 'fs'
 import path from 'path'
 import { execFileSync } from 'child_process'
 
-// https://vite.dev/config/
-const tlsOptions = {
-  key: fs.readFileSync('./localhost+2-key.pem'),
-  cert: fs.readFileSync('./localhost+2.pem'),
-}
-
 /**
  * Stops a file-watcher error from taking the dev server down with it.
  *
@@ -64,22 +58,35 @@ const emptyOutDirDespiteNfs = (outDir = 'dist'): Plugin => ({
   },
 })
 
-export default defineConfig({
-  plugins: [react(), surviveWatcherErrors(), emptyOutDirDespiteNfs()],
-  server: {
-    host: true,
-    https: tlsOptions,
-    watch: {
-      // Nothing under these is imported by the frontend, so watching them is pure cost.
-      // `target/**` was already listed for that reason; the EIO that actually killed the
-      // dev server came from `src-rust/.sqlx`, a sibling of `target` rather than inside it.
-      ignored: ['**/src-rust/**', '**/mls-wasm/target/**'],
-    },
-  },
-  preview: {
-    host: true,
-    https: tlsOptions,
-    port: 5173,
-  },
-})
+// https://vite.dev/config/
+export default defineConfig(({ command }) => {
+  const keyPath = './localhost+2-key.pem'
+  const certPath = './localhost+2.pem'
+  const hasCerts = fs.existsSync(keyPath) && fs.existsSync(certPath)
 
+  // `vite build` just writes static files and never serves HTTPS itself, so
+  // it must never depend on these local dev certs existing (a deployment
+  // build server won't have them). Only `dev`/`preview` need them.
+  const https = command !== 'build' && hasCerts
+    ? { key: fs.readFileSync(keyPath), cert: fs.readFileSync(certPath) }
+    : undefined
+
+  return {
+    plugins: [react(), surviveWatcherErrors(), emptyOutDirDespiteNfs()],
+    server: {
+      host: true,
+      https,
+      watch: {
+        // Nothing under these is imported by the frontend, so watching them is pure cost.
+        // `target/**` was already listed for that reason; the EIO that actually killed the
+        // dev server came from `src-rust/.sqlx`, a sibling of `target` rather than inside it.
+        ignored: ['**/src-rust/**', '**/mls-wasm/target/**'],
+      },
+    },
+    preview: {
+      host: true,
+      https,
+      port: 5173,
+    },
+  }
+})

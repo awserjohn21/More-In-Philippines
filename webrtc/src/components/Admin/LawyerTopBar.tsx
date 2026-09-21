@@ -43,6 +43,7 @@ import { useLoginState, useTokenState } from '../States/AuthStates';
 import { clearNamespacedAccountInfo } from '../Utils/AuthContext';
 import { clearChatCache } from '../Utils/chatCache';
 import { clearMlsStateCache } from '../Utils/mlsStateCache';
+import { clearLastReadCache } from '../Utils/chatLastRead';
 import { resetSharedMlsEngine } from '../Utils/mlsEngineShared';
 import { InitialsAvatar } from '../Utils/LawyerPrimitives';
 import { useUnreadMessages } from '../../hooks/useUnreadMessages';
@@ -187,6 +188,7 @@ export default function LawyerTopBar({ activeTab }: { activeTab: LawyerTab | nul
       localStorage.removeItem('accountInfo');
       if (npub) void clearChatCache(npub);
       if (npub) void clearMlsStateCache(npub);
+      if (npub) void clearLastReadCache(npub);
       resetSharedMlsEngine();
       navigate('/admin');
     }
