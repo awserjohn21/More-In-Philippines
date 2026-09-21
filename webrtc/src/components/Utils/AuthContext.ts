@@ -1,4 +1,5 @@
 import { jwtDecode } from "jwt-decode";
+import { clearCachedFix } from "./useGeolocation";
 
 // `super_admin` here is the wire role value, not a display label -- the product/UI term is
 // "Host" (see CLAUDE.md, the Host Dashboard, and `__tests__/hostdashboard/`), but the literal
@@ -95,6 +96,10 @@ export const getNamespacedAccountInfo = (role?: AuthContextRole | null): Record<
 
 export const clearNamespacedAccountInfo = (role: AuthContextRole) => {
   localStorage.removeItem(getAccountInfoKey(role));
+  // The cached geolocation fix is not account info, so nothing else would remove it — but it
+  // is the viewer's own location, and leaving it readable to whoever signs in next on a
+  // shared browser is exactly the leak this clears.
+  clearCachedFix();
 };
 
 /**

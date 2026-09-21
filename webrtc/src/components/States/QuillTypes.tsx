@@ -9,5 +9,5 @@ export type DocType = {
     /** Clears the selected document ID. */
     clearQuill: () => void;
     /** Resets the Yjs collaborative content (typically assigned by RoomUtils). */
-    clearYjsContent: () => void;
+    clearLocalDocState: () => void;
 };

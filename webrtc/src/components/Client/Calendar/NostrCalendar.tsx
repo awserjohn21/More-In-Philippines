@@ -54,7 +54,6 @@ export async function fetchLawyerNostrCalendarEvents(
     // scores Infinity and is dropped instead of stalling this query.
     rankedRelays = await rankRelays(pool, relays);
     const events = await pool.querySync(rankedRelays, filter);
-    console.log(`Fetched ${events.length} Nostr events for lawyer ID ${lawyerId}`);
 
     // Transform Nostr events to UnavailableSlot format
     for (const event of events) {
@@ -68,7 +67,6 @@ export async function fetchLawyerNostrCalendarEvents(
       }
     }
 
-    // console.log(`Fetched ${unavailableSlots.length} Nostr calendar events for lawyer ID ${lawyerId}`);
     return unavailableSlots;
   } catch (error) {
     console.error('Error fetching lawyer Nostr calendar events:', error);

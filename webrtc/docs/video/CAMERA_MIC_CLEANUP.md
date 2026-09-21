@@ -56,7 +56,12 @@ Stopping the stream was spread across RoomUtils and VideoConference, and the sto
   - Stops every track on that stream: `stream.getTracks().forEach(track => track.stop())`.
   - Clears the store ref: `localStreamRef.current = null`.
 
-This is the **only** place that stops local camera/mic and clears the store ref. Both End Call and VideoConference cleanup use it.
+This is the **canonical** path for stopping local camera/mic and clearing the store ref, and
+both End Call and VideoConference cleanup use it. It is **not the only** place tracks get
+stopped — `VideoConference.tsx` alone holds a dozen direct `track.stop()` calls for things
+this helper does not know about: the raw pre-DSP capture, the screen-share video and audio
+tracks, and superseded streams during re-acquisition. Treat this as "where the store's
+stream is released", not as an inventory of every stop.
 
 ### 3. VideoConference: stop before starting, and on unmount
 

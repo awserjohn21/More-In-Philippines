@@ -332,8 +332,8 @@ git clone https://github.com/main-dev-gh/MIL-Online.git
 cd MIL-Online/webrtc
 ```
 
-Almost all work happens in `webrtc/`. The `letter_backend/`, `letter_frontend/`, and `webrtc2/`
-folders are empty stubs — ignore them.
+Almost all work happens in `webrtc/`. The only other top-level folders are `db/migrations/`
+(numbered SQL migrations), `docs/`, and `db_backups/`.
 
 ### 2. Create your `.env`
 

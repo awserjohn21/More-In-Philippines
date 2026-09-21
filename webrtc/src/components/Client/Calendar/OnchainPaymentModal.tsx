@@ -5,6 +5,7 @@ import {
   Dialog, DialogTitle, DialogContent, IconButton, Box, Typography, Card, CardContent,
   CardActionArea, Button, Stack, Alert, TextField, Checkbox, FormControlLabel,
   CircularProgress, LinearProgress, Link, InputAdornment,
+  useMediaQuery, useTheme,
 } from '@mui/material';
 import CloseIcon from '@mui/icons-material/Close';
 import CurrencyBitcoinIcon from '@mui/icons-material/CurrencyBitcoin';
@@ -73,6 +74,8 @@ export default function OnchainPaymentModal({
   onPaymentSuccess,
   onOpenChat,
 }: OnchainPaymentModalProps) {
+  const theme = useTheme();
+  const isNarrow = useMediaQuery(theme.breakpoints.down('sm'));
   const [step, setStep] = useState<Step>('agreement');
   const [agreed, setAgreed] = useState(false);
   const [paymentData, setPaymentData] = useState<OnchainPaymentResponse | null>(null);
@@ -412,8 +415,10 @@ export default function OnchainPaymentModal({
   const HISTORY_PREVIEW = 3;
   const historyMaxHeight = CARD_HEIGHT * HISTORY_PREVIEW + CARD_GAP * (HISTORY_PREVIEW - 1) + CARD_HEIGHT * 0.5;
 
+  // Full screen on a phone — an on-chain address and its QR are unusable once a dialog is
+  // margined down to ~296px.
   return (
-    <Dialog open={isOpen} onClose={() => { if (canClose) handleClose(); }} maxWidth="sm" fullWidth>
+    <Dialog open={isOpen} onClose={() => { if (canClose) handleClose(); }} maxWidth="sm" fullWidth fullScreen={isNarrow}>
       <DialogTitle sx={{ fontWeight: 700, pr: 6 }}>
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
           <CurrencyBitcoinIcon color="warning" />

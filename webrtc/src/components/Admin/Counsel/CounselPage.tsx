@@ -224,6 +224,23 @@ export default function CounselPage() {
     }
   };
 
+  /**
+   * npub -> display name, built from the directory this page already loaded. The referring
+   * lawyer is by definition an approved lawyer, so they are always in `colleagues` — which
+   * means a referral can show a real name for no extra fetch. Falls back to a shortened npub
+   * when the name hasn't resolved (unreachable relay, no kind-0 profile).
+   */
+  const nameByNpub = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const c of colleagues) if (c.name !== c.npub) map.set(c.npub, c.name);
+    return map;
+  }, [colleagues]);
+
+  const lawyerLabel = (npub: string | null) => {
+    if (!npub) return "a colleague";
+    return nameByNpub.get(npub) ?? `${npub.slice(0, 12)}…`;
+  };
+
   /** Referrals I have already sent, by colleague, so a card can show its real state. */
   const sentByLawyer = useMemo(() => {
     const map = new Map<number, Referral>();
@@ -245,8 +262,9 @@ export default function CounselPage() {
                 Counsel network
               </Typography>
               <Typography variant="body2" color="text.secondary" sx={{ mt: 1, maxWidth: 560 }}>
-                Hand off matters to specialists in other practice areas. Referral fees are split per your
-                engagement letter — the platform does not take a cut on attorney-to-attorney referrals.
+                Hand off matters to specialists in other practice areas. The client&apos;s payment stays
+                with you; you and the colleague agree any fee between yourselves in chat. The platform
+                moves nothing and takes no cut on attorney-to-attorney referrals.
               </Typography>
             </Box>
             {!loading && (
@@ -297,7 +315,7 @@ export default function CounselPage() {
           )}
 
           {loading ? (
-            <Box sx={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(340px,1fr))", gap: 3.5 }}>
+            <Box sx={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(min(340px, 100%),1fr))", gap: 3.5 }}>
               {[0, 1, 2].map((i) => <Skeleton key={i} variant="rectangular" height={312} sx={{ borderRadius: 1 }} />)}
             </Box>
           ) : null}
@@ -315,9 +333,7 @@ export default function CounselPage() {
                     <CardContent sx={{ display: "flex", gap: 2, flexWrap: "wrap", alignItems: "center" }}>
                       <Box sx={{ flex: 1, minWidth: 0 }}>
                         <Typography variant="body2" sx={{ fontWeight: 600 }}>
-                          {r.referring_lawyer_npub
-                            ? `From ${r.referring_lawyer_npub.slice(0, 12)}…`
-                            : "From a colleague"}
+                          From {lawyerLabel(r.referring_lawyer_npub)}
                         </Typography>
                         <Typography variant="caption" color="text.secondary" sx={{ display: "block" }}>
                           {r.booking_start_time
@@ -373,7 +389,7 @@ export default function CounselPage() {
                   : "No colleagues match that search."}
             </Typography>
           ) : (
-            <Box sx={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(340px,1fr))", gap: 3.5 }}>
+            <Box sx={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(min(340px, 100%),1fr))", gap: 3.5 }}>
               {filtered.map((c) => (
                 <AccentCard key={c.id} hoverLift sx={{ minHeight: 330 }}>
                   <CardContent sx={{ display: "flex", flexDirection: "column", gap: 2, flex: 1, p: 2.75 }}>

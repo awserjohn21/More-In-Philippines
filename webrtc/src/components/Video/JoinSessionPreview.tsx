@@ -12,6 +12,8 @@ import {
   MenuItem,
   Select,
   Typography,
+  useMediaQuery,
+  useTheme,
 } from "@mui/material";
 import CloseIcon from "@mui/icons-material/Close";
 import MicIcon from "@mui/icons-material/Mic";
@@ -63,6 +65,36 @@ const writeAlwaysShowPreference = (value: boolean) => {
 };
 
 /**
+ * The self-view tile, shared by the camera-on and camera-off branches so they can't drift.
+ *
+ * Sized from its **height**, with the width derived by `aspect-ratio` — the reverse of the
+ * usual `width: 100%` tile. This column is a flex container, so a width-driven box was the
+ * one item that could absorb every overflow: it kept its width and collapsed vertically into
+ * a letterbox strip whenever the dialog's chrome didn't fit a short viewport. Driving from
+ * height means shrinking scales both axes together, so the preview stays in proportion at
+ * every size and only gets smaller, never flatter.
+ *
+ * `minHeight` is the floor past which the content area scrolls instead — a scrollbar is the
+ * right answer once the viewport genuinely cannot show a usable preview.
+ *
+ * The `height` is an ambition, not a promise: it is deliberately larger than a short viewport
+ * can grant, and `flexShrink` brings it down to whatever the fixed chrome leaves over. That is
+ * why overflow is structurally impossible here — the tile can only ever take up the slack.
+ * 16/9 rather than 16/10 because it is the shape most webcams actually produce, so it buys
+ * width at no cost in height and crops less of the frame.
+ */
+const previewTileSx = {
+  flexShrink: 1,
+  height: { xs: "44vh", sm: "min(600px, 60vh)" },
+  minHeight: { xs: 180, sm: 260 },
+  aspectRatio: { xs: "4 / 3", sm: "16 / 9" },
+  maxWidth: "100%",
+  borderRadius: 3,
+  // Without this the tile bleeds past its rounded corners and adds to the scroll height.
+  overflow: "hidden",
+} as const;
+
+/**
  * Client-side pre-join preview — opens in place on whatever page ("Join now" on
  * the Dashboard, Bookings, etc.) without navigating away. Confirming here writes
  * the display name to the same sessionStorage key SessionPage.tsx reads, so the
@@ -70,6 +102,10 @@ const writeAlwaysShowPreference = (value: boolean) => {
  */
 export default function JoinSessionPreview({ open, room, counterpartName, date, time, onClose, viewerRole = 'client' }: JoinSessionPreviewProps) {
   const navigate = useNavigate();
+  const theme = useTheme();
+  // Below sm the dialog's own 32px margins plus 32px of content padding left roughly 230px
+  // for the preview, so the camera showed as a small letterbox. Full screen at this width.
+  const isNarrow = useMediaQuery(theme.breakpoints.down("sm"));
   const videoRef = useRef<HTMLVideoElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
@@ -161,6 +197,11 @@ export default function JoinSessionPreview({ open, room, counterpartName, date, 
 
     return () => {
       cancelled = true;
+      // Releases on unmount too, not just when `open` flips false. This effect used to
+      // rely on re-running with `open === false` to call `stopStream`, which never happens
+      // if the component unmounts while open — so dismissing the preview left the webcam
+      // light on until the tab closed.
+      stopStream();
     };
   // Re-runs when the dialog opens, Device Settings closes (deviceRefreshTick), or a
   // device selection changes; enabled-toggles are applied directly to existing tracks
@@ -272,6 +313,7 @@ export default function JoinSessionPreview({ open, room, counterpartName, date, 
       open={open}
       maxWidth="md"
       fullWidth
+      fullScreen={isNarrow}
       onClose={onClose}
       slotProps={{
         paper: {
@@ -279,12 +321,24 @@ export default function JoinSessionPreview({ open, room, counterpartName, date, 
           // only the middle content area scrolls when it doesn't fit — header and the
           // Start button stay pinned. Previously unbounded, so MUI's default overflow
           // on the whole Paper scrolled the header/CTA along with everything else.
-          sx: { bgcolor: "#102D37", color: "#FBF3EA", borderRadius: 3, display: "flex", flexDirection: "column", maxHeight: "90vh" },
+          //
+          // `overflowX: hidden` is the guard against the sideways swipe: nothing in a
+          // dialog this size should ever scroll horizontally, so clip it at the boundary
+          // rather than chasing whichever child overshoots.
+          sx: {
+            bgcolor: "#102D37",
+            color: "#FBF3EA",
+            borderRadius: isNarrow ? 0 : 3,
+            display: "flex",
+            flexDirection: "column",
+            maxHeight: isNarrow ? "100%" : "95vh",
+            overflowX: "hidden",
+          },
         },
       }}
     >
       <>
-          <Box sx={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 1, px: 4, pt: 3, flexShrink: 0 }}>
+          <Box sx={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 1, px: { xs: 2, sm: 4 }, pt: 3, flexShrink: 0 }}>
         <Typography variant="h6" sx={{ fontWeight: 600, flex: 1, minWidth: 0 }}>
           Virtual Consultation{counterpartName ? ` · ${viewerRole === 'lawyer' ? '' : 'Atty. '}${counterpartName}` : ""}
         </Typography>
@@ -293,18 +347,12 @@ export default function JoinSessionPreview({ open, room, counterpartName, date, 
         </IconButton>
       </Box>
 
-      <Box sx={{ px: 4, py: 4, display: "flex", flexDirection: "column", alignItems: "center", gap: 2, overflowY: "auto", flex: 1, minHeight: 0 }}>
+      {/* Every child but the preview tile is pinned with `flexShrink: 0`, so the tile is the
+          one thing that gives when the viewport is short — otherwise a 52px control button
+          can be squeezed and clipped before the preview has given up any of its own height. */}
+      <Box sx={{ px: { xs: 2, sm: 4 }, py: { xs: 2, sm: 3 }, display: "flex", flexDirection: "column", alignItems: "center", gap: 1.5, overflowY: "auto", overflowX: "hidden", flex: 1, minHeight: 0 }}>
         {videoEnabled && streamReady && !permissionError ? (
-          <Box
-            sx={{
-              width: "100%",
-              maxWidth: 640,
-              aspectRatio: "16 / 10",
-              borderRadius: 3,
-              overflow: "hidden",
-              bgcolor: "rgba(251,243,234,0.12)",
-            }}
-          >
+          <Box sx={{ ...previewTileSx, bgcolor: "rgba(251,243,234,0.12)" }}>
             <Box
               component="video"
               ref={videoRef}
@@ -317,20 +365,14 @@ export default function JoinSessionPreview({ open, room, counterpartName, date, 
         ) : (
           <Box
             sx={{
-              width: "100%",
-              maxWidth: 640,
-              aspectRatio: "16 / 10",
-              borderRadius: 3,
-              // Matches the camera-on tile; without it the tile can bleed past its
-              // rounded corners and add to the dialog's scroll height.
-              overflow: "hidden",
+              ...previewTileSx,
               bgcolor: "rgba(251,243,234,0.08)",
               display: "flex",
               alignItems: "center",
               justifyContent: "center",
             }}
           >
-            <Avatar sx={{ width: 160, height: 160, bgcolor: "rgba(251,243,234,0.16)", color: "#FBF3EA", fontSize: "2rem" }}>
+            <Avatar sx={{ width: { xs: 96, sm: 128 }, height: { xs: 96, sm: 128 }, bgcolor: "rgba(251,243,234,0.16)", color: "#FBF3EA", fontSize: "2rem" }}>
               You
             </Avatar>
           </Box>
@@ -342,7 +384,7 @@ export default function JoinSessionPreview({ open, room, counterpartName, date, 
         <Typography
           variant="caption"
           aria-hidden={videoEnabled}
-          sx={{ color: "rgba(251,243,234,0.6)", visibility: videoEnabled ? "hidden" : "visible" }}
+          sx={{ color: "rgba(251,243,234,0.6)", visibility: videoEnabled ? "hidden" : "visible", flexShrink: 0 }}
         >
           Camera is off
         </Typography>
@@ -352,7 +394,9 @@ export default function JoinSessionPreview({ open, room, counterpartName, date, 
           </Typography>
         )}
 
-        <Box sx={{ display: "flex", gap: 4, mt: 1 }}>
+        {/* gap 4 plus three 52px buttons runs to ~220px, which is most of a 320px phone once
+            padding is taken out. Tighter below sm so it cannot be the thing that overflows. */}
+        <Box sx={{ display: "flex", gap: { xs: 2.5, sm: 4 }, mt: 1, maxWidth: "100%", flexShrink: 0 }}>
           <Box sx={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 0.75 }}>
             <IconButton
               onClick={() => setMicEnabled((v) => !v)}
@@ -402,7 +446,9 @@ export default function JoinSessionPreview({ open, room, counterpartName, date, 
           </Typography>
         )}
 
-        <Box sx={{ display: "flex", gap: 2, width: "100%", maxWidth: 640, mt: 1.5 }}>
+        {/* Stacked below sm: two device pickers side by side leaves each too narrow to read a
+            device name in, and long labels are what push a row like this past the viewport. */}
+        <Box sx={{ display: "flex", flexDirection: { xs: "column", sm: "row" }, gap: 2, width: "100%", maxWidth: 640, mt: 1.5, flexShrink: 0 }}>
           <FormControl fullWidth sx={{ "& .MuiOutlinedInput-notchedOutline": { borderColor: "rgba(251,243,234,0.25)" } }}>
             <Select
               value={selectedMicId}
@@ -433,8 +479,14 @@ export default function JoinSessionPreview({ open, room, counterpartName, date, 
           </FormControl>
         </Box>
 
+      </Box>
+
+      {/* The checkbox lives in the footer rather than the scrolling column above: it was
+          costing ~54px of height that the preview could use, and the footer row had spare
+          width. Wraps on a phone rather than squeezing the Start button. */}
+      <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", px: { xs: 2, sm: 4 }, pb: { xs: 2, sm: 3 }, gap: 1.5, flexShrink: 0 }}>
         <FormControlLabel
-          sx={{ alignSelf: "flex-start", mt: 0.5, color: "rgba(251,243,234,0.8)" }}
+          sx={{ m: 0, color: "rgba(251,243,234,0.8)", flexShrink: 1, minWidth: 0 }}
           control={
             <Checkbox
               size="small"
@@ -445,9 +497,6 @@ export default function JoinSessionPreview({ open, room, counterpartName, date, 
           }
           label={<Typography variant="caption">Always show this preview when joining consultations</Typography>}
         />
-      </Box>
-
-      <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", px: 4, pb: 4, gap: 2, flexShrink: 0 }}>
         <Typography variant="caption" sx={{ color: "rgba(251,243,234,0.6)", minWidth: 0 }}>
           {[date, time].filter(Boolean).join(" · ")}{(date || time) ? " · " : ""}privileged &amp; confidential
         </Typography>

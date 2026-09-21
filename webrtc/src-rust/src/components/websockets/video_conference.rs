@@ -614,6 +614,26 @@ pub struct WebSocketSession {
     user_id: i32,
 }
 
+/// Whether an authenticated account owns the room it is connected to.
+///
+/// Free function so the rule can be tested without standing up an actor. `rooms.room_id` IS
+/// the owning lawyer's `users.id` — the same identity `room_auth::room_access` uses for its
+/// host path — so this needs nothing but the token's `user_id` and the room name off the URL.
+///
+/// A room id that will not parse is not this user's room: the upgrade handler already rejected
+/// anything non-numeric, so reaching here with one means something is wrong, and the safe
+/// answer to "are you the host" is no.
+fn owns_room(user_id: i32, room_id: &str) -> bool {
+    room_id.parse::<i32>().is_ok_and(|id| id == user_id)
+}
+
+impl WebSocketSession {
+    /// This socket's account is the lawyer whose room this is.
+    fn is_owning_lawyer(&self) -> bool {
+        owns_room(self.user_id, &self.room_id)
+    }
+}
+
 impl Actor for WebSocketSession {
     type Context = ws::WebsocketContext<Self>;
 
@@ -1591,11 +1611,32 @@ impl Handler<KnockSession> for WebSocketManager {
             "[lobby] knock received"
         );
 
+        // Counted by liveness, not by map size. PeerJS mints a fresh id on every reconnect, so
+        // a room accumulates entries whose socket is long closed; `RegisterSession` reaps them,
+        // but nothing had until someone registered. A knock arriving first was measured against
+        // the corpses and rejected as full while the room stood half empty — and since a
+        // rejected knock never reaches the register path, nothing would clear them.
+        //
+        // Filtered rather than reaped here on purpose: the reap broadcasts `user-left` and
+        // moves the occupancy counter, and a knock — which may yet be denied — is the wrong
+        // place to do either. This only declines to count the dead; the next register still
+        // removes them.
         let existing_peers: Vec<(String, RoomParticipant)> = {
+            let sessions = self.sessions.lock().unwrap_or_else(|p| p.into_inner());
             let rooms = self.rooms.lock().unwrap_or_else(|p| p.into_inner());
             rooms
                 .get(&msg.room_id)
-                .map(|r| r.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
+                .map(|r| {
+                    r.iter()
+                        .filter(|(peer_id, _)| {
+                            sessions
+                                .get(*peer_id)
+                                .map(|addr| addr.connected())
+                                .unwrap_or(false)
+                        })
+                        .map(|(k, v)| (k.clone(), v.clone()))
+                        .collect()
+                })
                 .unwrap_or_default()
         };
 
@@ -1855,6 +1896,24 @@ impl Handler<ScreenShareBroadcast> for WebSocketManager {
                     (msg.from_peer_id.clone(), msg.content.clone()),
                 );
             } else {
+                // Only the peer that started it may stop it, the same rule RecordingBroadcast
+                // applies just above. Removing unconditionally let a stray or duplicate stop —
+                // a reconnect race, a replayed frame, a client bug — clear the retained share
+                // while the sharer was still streaming. Peers already in the room are fine
+                // (they ignore a stop from anyone but the peer they are spotlighting), so the
+                // damage lands entirely on whoever joins next: registration replays nothing and
+                // they sit on a blank stage while everyone else watches the share.
+                let owned_by_sender = screen_shares
+                    .get(&msg.room_id)
+                    .is_some_and(|(peer, _)| peer == &msg.from_peer_id);
+                if !owned_by_sender {
+                    warn!(
+                        room_id = msg.room_id,
+                        from = msg.from_peer_id,
+                        "[ws] ignoring screen-share-stop from a peer that is not the sharer"
+                    );
+                    return;
+                }
                 screen_shares.remove(&msg.room_id);
             }
         }
@@ -2001,6 +2060,13 @@ struct EndSessionMessage {
     peer_id: String,
 }
 
+/// A rebuilt PeerJS peer announcing the id it just abandoned.
+#[derive(Deserialize)]
+struct PeerReplacedMessage {
+    #[serde(rename = "oldPeerId")]
+    old_peer_id: String,
+}
+
 #[derive(Deserialize)]
 struct KnockMessage {
     r#type: String,
@@ -2081,6 +2147,37 @@ impl StreamHandler<Result<ws::Message, ws::ProtocolError>> for WebSocketSession 
                             });
                         }
                     }
+                    // The client rebuilt its PeerJS peer over this same socket, so it now has
+                    // a new peer id and the old one is dead. Nothing else can clear it: the
+                    // stale-peer reap skips ids whose socket is still connected, and this one
+                    // is — so without this the abandoned id sat in the roster consuming a room
+                    // slot and being re-dialled forever.
+                    //
+                    // Only the caller's own current id may be dropped, or a participant could
+                    // evict anyone from the roster by naming their peer id.
+                    "peer-replaced" => {
+                        if let Ok(pr) = serde_json::from_str::<PeerReplacedMessage>(&text) {
+                            if self.id.as_deref() == Some(pr.old_peer_id.as_str()) {
+                                info!(
+                                    peer_id = pr.old_peer_id,
+                                    room_id = self.room_id,
+                                    "[presence] dropping peer id replaced by a rebuild"
+                                );
+                                self.manager.do_send(UnregisterSession {
+                                    id: pr.old_peer_id,
+                                    room_id: self.room_id.clone(),
+                                });
+                                self.id = None;
+                            } else {
+                                warn!(
+                                    claimed = pr.old_peer_id,
+                                    actual = ?self.id,
+                                    room_id = self.room_id,
+                                    "[presence] ignoring peer-replaced for an id the sender does not hold"
+                                );
+                            }
+                        }
+                    }
                     "knock" => {
                         if let Ok(knock) = serde_json::from_str::<KnockMessage>(&text) {
                             let display_name = knock
@@ -2119,6 +2216,33 @@ impl StreamHandler<Result<ws::Message, ws::ProtocolError>> for WebSocketSession 
                     }
                     "recording-start" | "recording-stop" => {
                         let from_peer_id = self.id.clone().unwrap_or_default();
+                        // Only the room's own lawyer may announce a recording.
+                        //
+                        // `recording-stop` was already guarded downstream, but through the
+                        // unguarded start any participant could plant themselves as the
+                        // recorder and then legitimately stop it — clearing the "you are
+                        // being recorded" banner for the whole room while the lawyer was
+                        // still recording. Since recording itself happens on the recorder's
+                        // own machine and no server can prevent it, that banner is the
+                        // entire disclosure, and one any participant can switch off is not
+                        // a disclosure at all.
+                        //
+                        // Checked against the JWT's `user_id`, not the `role` the client
+                        // sent with its join: `rooms.room_id` IS the owning lawyer's
+                        // `users.id`, so host-ness is provable from the token alone. That is
+                        // the same test `room_auth::room_access` makes, and it does not
+                        // depend on `host_peers`, which is seeded from a client-supplied
+                        // field.
+                        if !self.is_owning_lawyer() {
+                            warn!(
+                                peer_id = from_peer_id,
+                                room_id = self.room_id,
+                                user_id = self.user_id,
+                                msg_type = msg_type.as_str(),
+                                "[ws] ignoring recording signal from a peer that is not the room's lawyer"
+                            );
+                            return;
+                        }
                         info!(
                             peer_id = from_peer_id,
                             room_id = self.room_id,
@@ -2184,6 +2308,45 @@ impl Handler<WebRTCMessage> for WebSocketSession {
     fn handle(&mut self, msg: WebRTCMessage, ctx: &mut ws::WebsocketContext<Self>) {
         info!(session_id = ?self.id, payload = msg.content, "[ws] sending message to session");
         ctx.text(msg.content);
+    }
+}
+
+/// Actix message: is this document the one currently on the room's stage?
+///
+/// Exists so the download handler can answer "may this participant fetch these bytes?" without
+/// widening access generally. Presenting a document already shows it to everyone in the room,
+/// so fetching *that* document is not a new disclosure — fetching any other still is.
+///
+/// Read from the same `presented_docs` map the socket maintains, which is authoritative: it is
+/// what a late joiner is replayed, so it is exactly what the room can currently see.
+#[derive(Message)]
+#[rtype(result = "bool")]
+pub struct IsDocumentPresented {
+    pub room_id: String,
+    pub document_id: i64,
+}
+
+impl Handler<IsDocumentPresented> for WebSocketManager {
+    type Result = bool;
+
+    fn handle(&mut self, msg: IsDocumentPresented, _: &mut Self::Context) -> bool {
+        let presented = self
+            .presented_docs
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        let Some(raw) = presented.get(&msg.room_id) else {
+            return false;
+        };
+        // The map holds the raw broadcast payload, so the id is read back out of it rather
+        // than tracked separately — one source, nothing to fall out of step.
+        serde_json::from_str::<serde_json::Value>(raw)
+            .ok()
+            .and_then(|v| {
+                v.get("doc")
+                    .and_then(|d| d.get("id"))
+                    .and_then(|i| i.as_i64())
+            })
+            .is_some_and(|id| id == msg.document_id)
     }
 }
 
@@ -2354,6 +2517,58 @@ pub async fn ws_index(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The rule behind the recording guard.
+    ///
+    /// These are about the *bypass*, not about parsing: before the guard existed, any
+    /// participant could send `recording-start`, plant themselves in `recordings` as the
+    /// recorder, then send `recording-stop` — which passed the ownership check, because they
+    /// now owned the entry they had just planted — and the "you are being recorded" banner
+    /// cleared for everyone while the lawyer was still recording.
+    mod owns_room {
+        use super::*;
+
+        #[test]
+        fn the_room_id_is_the_owning_lawyers_user_id() {
+            assert!(owns_room(42, "42"));
+        }
+
+        #[test]
+        fn a_participant_in_someone_elses_room_does_not_own_it() {
+            // The client in room 42 — exactly the account that could clear the banner.
+            assert!(!owns_room(7, "42"));
+        }
+
+        #[test]
+        fn another_lawyer_does_not_own_this_room() {
+            // Being a lawyer is not the test; being *this* room's lawyer is.
+            assert!(!owns_room(43, "42"));
+        }
+
+        #[test]
+        fn a_room_id_that_is_not_a_number_is_never_owned() {
+            // Fails closed. The upgrade handler rejects non-numeric rooms, so reaching here
+            // with one means something is wrong and "yes, you are the host" is the one answer
+            // that must not come back.
+            for room in ["", "abc", "42abc", " 42", "42 ", "9999999999999999999999"] {
+                assert!(!owns_room(42, room), "{room:?} must not read as owned");
+            }
+        }
+
+        #[test]
+        fn an_explicitly_signed_room_id_is_still_that_room() {
+            // Rust's integer parser accepts a leading `+`, and so does the room lookup in
+            // `ws_index` — so "+42" and "42" are the same room, and answering differently
+            // here would make the guard disagree with the room the socket is actually in.
+            assert!(owns_room(42, "+42"));
+        }
+
+        #[test]
+        fn negative_and_zero_ids_still_have_to_match() {
+            assert!(owns_room(-1, "-1"));
+            assert!(!owns_room(0, "42"));
+        }
+    }
 
     fn clock(age: Duration, warned: bool) -> (SessionClock, Instant) {
         let now = Instant::now();

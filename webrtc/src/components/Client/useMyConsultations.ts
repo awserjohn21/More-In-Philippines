@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { SimplePool, nip19 } from 'nostr-tools';
 import api from '../Utils/apiClient';
 import { rankRelays } from '../Utils/relayScoring';
+import { shortNpub } from '../Utils/npubDisplay';
 import type { Consultation } from './Home';
 
 /** Real shape of a row from GET /db_api/my_client_bookings — mirrors the backend's
@@ -65,7 +66,7 @@ function toConsultation(b: ClientBooking, now: Date): Consultation {
     lawyerNpub: b.lawyer_npub,
     // Placeholder until Nostr enrichment resolves — never left as a raw npub if a
     // display name is available, but never fabricated if one isn't.
-    lawyerName: b.lawyer_npub ? `${b.lawyer_npub.slice(0, 8)}…${b.lawyer_npub.slice(-5)}` : 'Unknown lawyer',
+    lawyerName: b.lawyer_npub ? shortNpub(b.lawyer_npub) : 'Unknown lawyer',
     date: formatDate(start),
     time: formatTime(start),
     duration: Math.max(0, Math.round((end.getTime() - start.getTime()) / 60000)),

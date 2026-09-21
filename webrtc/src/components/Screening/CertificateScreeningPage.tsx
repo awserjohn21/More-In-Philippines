@@ -1,7 +1,5 @@
 import { ChangeEvent, FormEvent, useEffect, useMemo, useState } from "react";
 import { useNavigate, useLocation } from "react-router-dom";
-import { SimplePool } from "nostr-tools";
-import { nip19 } from "nostr-tools";
 import {
   Alert,
   Avatar,
@@ -11,6 +9,7 @@ import {
   CardContent,
   Chip,
   CircularProgress,
+  Divider,
   FormControl,
   InputLabel,
   LinearProgress,
@@ -23,13 +22,27 @@ import {
 import ArrowBackOutlinedIcon from "@mui/icons-material/ArrowBackOutlined";
 import CloudUploadOutlinedIcon from "@mui/icons-material/CloudUploadOutlined";
 import { showAlert } from "../Utils/AlertContext";
-import { rankRelays } from "../Utils/relayScoring";
 import { getAiDisplayCompact } from "./aiClassificationDisplay";
 import { extractApiError } from "../Utils/apiClient";
 import { createScreeningSubmission, fetchLawyers, listScreeningSubmissions, uploadScreeningImage } from "./screeningApi";
+import { convertToHex, fetchMetadata } from "../Utils/NostrUtilsGlobal";
+import { displayNameFromMetadata, shortNpub } from "../Utils/npubDisplay";
+import QualifiedBeneficiaryForm from "./QualifiedBeneficiaryForm";
+import { renderAnnexB, annexBFileName } from "./annexB";
+import { downloadBlob } from "../Utils/downloadFile";
+import {
+  buildFormData,
+  hasClaimedGround,
+  missingRequiredFields,
+  REQUIRED_FIELDS,
+  EMPTY_DECLARATION,
+  type DeclarationDraft,
+} from "./declarationForm";
 import { LawyerOption, ScreeningSubmission } from "./types";
 
 const ALLOWED_TYPES = ["image/png", "image/jpeg"];
+/** The signed declaration comes back from a scanner as often as from a phone camera. */
+const SIGNED_DECLARATION_TYPES = ["application/pdf", "image/png", "image/jpeg"];
 const MAX_FILE_BYTES = 10 * 1024 * 1024;
 
 // ── Lawyer Avatar helpers ─────────────────────────────────────────────────────
@@ -52,10 +65,9 @@ function nameToInitials(name: string): string {
 
 /** Display label for a lawyer — resolved name or truncated npub. */
 function lawyerLabel(lawyer: { name?: string; npub: string }): string {
-  if (lawyer.name) return lawyer.name;
-  return lawyer.npub.length > 16
-    ? `${lawyer.npub.slice(0, 10)}...${lawyer.npub.slice(-6)}`
-    : lawyer.npub;
+  // Shared fallback: this used to carry its own third copy of the truncation, with different
+  // lengths and an ASCII "..." where everywhere else uses "…".
+  return lawyer.name || shortNpub(lawyer.npub);
 }
 
 /** Maps Bootstrap badge variant string (from getAiDisplayCompact) to MUI Chip color. */
@@ -71,6 +83,11 @@ export default function CertificateScreeningPage() {
   const [lawyerId, setLawyerId] = useState<string>("");
   const [note, setNote] = useState<string>("");
   const [file, setFile] = useState<File | null>(null);
+  const [declaration, setDeclaration] = useState<DeclarationDraft>(EMPTY_DECLARATION);
+  /** The printed declaration, signed (and notarised where required), scanned back. */
+  const [signedDeclaration, setSignedDeclaration] = useState<File | null>(null);
+  /** Populated on the first blocked submit — the form is not pre-reddened on open. */
+  const [missingFields, setMissingFields] = useState<(keyof DeclarationDraft | "grounds")[]>([]);
   const [uploading, setUploading] = useState<boolean>(false);
   const [loadingList, setLoadingList] = useState<boolean>(true);
   const [submissions, setSubmissions] = useState<ScreeningSubmission[]>([]);
@@ -113,91 +130,37 @@ export default function CertificateScreeningPage() {
         setLawyers(data);
         setLoadingLawyers(false);
 
-        // Phase B: Enrich with Nostr kind-0 metadata progressively
-        const pool = new SimplePool();
-        const relays = [
-          "wss://relay.damus.io",
-          "wss://eden.nostr.land",
-          "wss://nos.lol",
-          "wss://nostr.wine",
-          "wss://nostr.bitcoiner.social",
-          "wss://feeds.nostr.band",
-          "wss://relay.snort.social",
-          "wss://nostr.oxtr.dev",
-          "wss://purplerelay.com",
-        ];
-
-        try {
-          // Convert npubs to hex pubkeys for querying
-          const authors = data
-            .map((lawyer) => {
-              try {
-                const { type, data: pubkey } = nip19.decode(lawyer.npub);
-                return type === "npub" ? pubkey : null;
-              } catch (error) {
-                console.error("[CertificateScreeningPage] Error decoding npub:", lawyer.npub, error);
-                return null;
-              }
-            })
-            .filter((pubkey) => pubkey !== null) as string[];
-
-          if (authors.length === 0) {
-            console.log("[CertificateScreeningPage] No valid npubs to query");
-            pool.close(relays);
-            return;
-          }
-
-          // Query all user profiles at once, from the fastest reachable relays
-          // (a dead relay in `relays` scores Infinity and is dropped).
-          const rankedRelays = await rankRelays(pool, relays);
-          const sub = pool.subscribeMany(rankedRelays, { kinds: [0], authors }, {
-            onevent: (metaEvent) => {
-              try {
-                const meta = JSON.parse(metaEvent.content);
-
-                // Find the corresponding lawyer by matching pubkey
-                const matchingLawyer = data.find((lawyer) => {
-                  try {
-                    const { data: pubkey } = nip19.decode(lawyer.npub);
-                    return pubkey === metaEvent.pubkey;
-                  } catch {
-                    return false;
-                  }
-                });
-
-                if (matchingLawyer) {
-                  setLawyers((prevLawyers) =>
-                    prevLawyers.map((lawyer) => {
-                      if (lawyer.id === matchingLawyer.id) {
-                        return {
-                          ...lawyer,
-                          name: meta.displayName || meta.name || meta.username,
-                          picture: meta.picture || undefined,
-                        };
-                      }
-                      return lawyer;
-                    })
-                  );
-                }
-              } catch (error) {
-                console.error("[CertificateScreeningPage] Error parsing metadata:", error);
-              }
-            },
-            oneose: () => {
-              console.log("[CertificateScreeningPage] Profile metadata fetch completed");
-              sub.close();
-            },
-          });
-
-          // Auto-close subscription and pool after timeout
-          setTimeout(() => {
-            sub.close();
-            pool.close(rankedRelays);
-          }, 10000);
-        } catch (error) {
-          console.error("[CertificateScreeningPage] Error fetching Nostr profiles:", error);
-          pool.close(relays);
-        }
+        // Phase B: resolve display names through the shared cached reader.
+        //
+        // This used to open its own SimplePool against nine hardcoded relays. Two problems
+        // with that: the list had no overlap guarantee with the relays the app actually
+        // publishes to, which is the documented cause of "profile updated but didn't show";
+        // and it bypassed the profile cache, so every visit paid a fresh relay round trip and
+        // showed raw npubs until it landed.
+        //
+        // `fetchMetadata` uses the user's configured relays and caches per pubkey, so a name
+        // resolved anywhere in the app — dashboard, booking, chat — is already here. Still
+        // per-lawyer and progressive, so one slow profile never holds up the rest.
+        await Promise.all(
+          data.map(async (lawyer) => {
+            const hex = convertToHex(lawyer.npub);
+            if (!hex) return;
+            try {
+              const meta = await fetchMetadata(hex);
+              const resolved = displayNameFromMetadata(meta);
+              if (!resolved && !meta?.picture) return;
+              setLawyers((prev) =>
+                prev.map((l) =>
+                  l.id === lawyer.id
+                    ? { ...l, name: resolved ?? l.name, picture: meta?.picture || l.picture }
+                    : l,
+                ),
+              );
+            } catch {
+              // Leave the npub fallback in place; one unreachable profile is not an error.
+            }
+          }),
+        );
       } catch (err) {
         console.error("[CertificateScreeningPage] failed to load lawyers:", err);
         setLoadingLawyers(false);
@@ -240,6 +203,26 @@ export default function CertificateScreeningPage() {
     setFile(selected);
   };
 
+  /**
+   * The declaration as the paper instrument, pre-filled from what was submitted.
+   *
+   * §6 is a signature and §7 a notary's jurat — neither can be executed in a web form. Rather
+   * than deciding whether an in-app declaration stands in for the notarised one, this hands
+   * back the form already filled, so whatever notarisation turns out to be required can still
+   * happen to it. Only the signing is left in pen.
+   *
+   * `EMPTY_DECLARATION` as the base so a submission made before a field existed still renders
+   * every row, as a blank rather than as a gap.
+   */
+  const downloadDeclaration = async (formData: unknown) => {
+    const draft = { ...EMPTY_DECLARATION, ...(formData as Partial<DeclarationDraft> ?? {}) };
+    // Loaded on demand: pdfDocument is the only module that pulls in jspdf, which is ESM and
+    // large, and this page must not carry it just to render a list.
+    const { createPdfDoc, pdfToBlob } = await import("../Utils/pdfDocument");
+    const doc = renderAnnexB(createPdfDoc(), draft);
+    downloadBlob(pdfToBlob(doc), annexBFileName(draft.full_name));
+  };
+
   const onSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
 
@@ -254,21 +237,43 @@ export default function CertificateScreeningPage() {
       return;
     }
 
+    // §3 is the whole point of the instrument: it is the ground being applied for. A
+    // declaration with every box unticked claims nothing, so it is rejected here rather than
+    // reaching a reviewer who would have to decline it for the same reason.
+    const missing: (keyof DeclarationDraft | "grounds")[] = [...missingRequiredFields(declaration)];
+    if (!hasClaimedGround(declaration)) missing.push("grounds");
+    if (missing.length > 0) {
+      setMissingFields(missing);
+      // Named, not counted: "8 fields are required" makes the client hunt for them, and the
+      // form is long enough that the marked fields may be off screen.
+      const labels = REQUIRED_FIELDS.filter((f) => missing.includes(f.key)).map((f) => f.label);
+      if (missing.includes("grounds")) labels.push("at least one ground in section 3");
+      showAlert(`Your declaration still needs: ${labels.join(", ")}.`, "warning");
+      return;
+    }
+    setMissingFields([]);
+
     try {
       setUploading(true);
       setError(null);
 
       const certificateKey = await uploadScreeningImage(file);
+      // Uploaded only if they have one: the signed copy legitimately lags the application by
+      // however long printing, signing and notarising takes.
+      const signedKey = signedDeclaration ? await uploadScreeningImage(signedDeclaration) : undefined;
       const created = await createScreeningSubmission({
         lawyer_id: parsedLawyerId,
         certificate_key: certificateKey,
         note: note.trim() || undefined,
+        form_data: buildFormData(declaration, signedKey),
       });
 
       setSubmissions((prev) => [created, ...prev]);
       setFile(null);
       setNote("");
       setLawyerId("");
+      setDeclaration(EMPTY_DECLARATION);
+      setSignedDeclaration(null);
       showAlert("Certificate submitted. Status is now Pending review.", "success");
     } catch (err) {
       const message = extractApiError(err);
@@ -336,6 +341,70 @@ export default function CertificateScreeningPage() {
             </Typography>
 
             <form onSubmit={onSubmit}>
+              {/* The declaration comes first: it is the substance of the application, and the
+                  certificate below is the evidence supporting it. Filling it in-app replaces
+                  the download/notarise/scan round trip the pro-bono modal still asks for. */}
+              <QualifiedBeneficiaryForm
+                value={declaration}
+                onChange={setDeclaration}
+                disabled={uploading}
+                missing={missingFields as (keyof DeclarationDraft)[]}
+              />
+
+              <Divider sx={{ my: 3 }} />
+
+              {/* Print-and-sign step. The form above captures the substance; §6 is a
+                  signature and §7 a notary's jurat, neither of which a web form can execute.
+                  So the answers are typed once, printed already filled in, signed by hand and
+                  scanned back — rather than deciding here whether an in-app declaration
+                  stands in for the notarised instrument. */}
+              <Typography variant="subtitle2" sx={{ fontWeight: 700 }}>
+                Sign your declaration
+              </Typography>
+              <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
+                Download your declaration with the answers above already filled in, print and
+                sign it, have it notarised if you are in the Philippines, then upload the
+                signed copy. You can submit without it and add it later.
+              </Typography>
+              <Box sx={{ display: "flex", flexWrap: "wrap", gap: 1.5, alignItems: "center", mb: 3 }}>
+                <Button
+                  variant="outlined"
+                  disabled={uploading}
+                  onClick={() => void downloadDeclaration(buildFormData(declaration))}
+                >
+                  Download to sign
+                </Button>
+                <Button component="label" variant="outlined" disabled={uploading}>
+                  {signedDeclaration ? "Change signed copy" : "Upload signed copy"}
+                  <input
+                    type="file"
+                    hidden
+                    accept="application/pdf,image/png,image/jpeg"
+                    onChange={(e) => {
+                      const picked = e.target.files?.[0] ?? null;
+                      e.target.value = "";
+                      if (!picked) return;
+                      if (!SIGNED_DECLARATION_TYPES.includes(picked.type)) {
+                        showAlert("Upload the signed declaration as a PDF, PNG or JPEG.", "warning");
+                        return;
+                      }
+                      if (picked.size > MAX_FILE_BYTES) {
+                        showAlert("That file is too large. The limit is 10 MB.", "warning");
+                        return;
+                      }
+                      setSignedDeclaration(picked);
+                    }}
+                  />
+                </Button>
+                {signedDeclaration && (
+                  <Typography variant="caption" color="text.secondary">
+                    {signedDeclaration.name}
+                  </Typography>
+                )}
+              </Box>
+
+              <Divider sx={{ my: 3 }} />
+
               {/* Group 1: Lawyer assignment (Hick's Law — one decision at a time) */}
               <FormControl fullWidth sx={{ mb: 3 }} disabled={uploading}>
                 <InputLabel id="lawyer-select-label">Assign to Lawyer</InputLabel>
@@ -582,6 +651,18 @@ export default function CertificateScreeningPage() {
                           sx={{ textTransform: "capitalize", fontWeight: 600 }}
                         />
                       </Box>
+
+                      {submission.form_data != null && (
+                        <Button
+                          size="small"
+                          variant="outlined"
+                          sx={{ mb: 1 }}
+                          onClick={() => void downloadDeclaration(submission.form_data)}
+                          aria-label={`Download the signed declaration form for submission #${submission.id}`}
+                        >
+                          Download to sign
+                        </Button>
+                      )}
 
                       {/* Secondary metadata — less prominent (Serial Position Effect) */}
                       <Typography variant="caption" color="text.secondary" sx={{ display: "block" }}>

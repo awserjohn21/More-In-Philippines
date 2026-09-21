@@ -203,7 +203,9 @@ function EscalationWidget() {
         color="primary"
         size="medium"
         onClick={() => setOpen(true)}
-        sx={{ position: "fixed", bottom: 24, left: 24, zIndex: 1300 }}
+        // Raised on phones so it clears a bottom-anchored message composer, which it was
+        // sitting directly on top of in the chat pages.
+        sx={{ position: "fixed", bottom: { xs: 92, sm: 24 }, left: 24, zIndex: 1300 }}
         aria-label="Report an issue"
       >
         <ReportProblemIcon />

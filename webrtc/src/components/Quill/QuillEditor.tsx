@@ -11,7 +11,7 @@ import { generateWord } from "quill-to-word";
 
 
 import "quill/dist/quill.snow.css"; // Import Quill styles
-import { registerClearYjsContent } from "../Utils/RoomUtils";
+import { registerClearLocalDocState } from "../Utils/RoomUtils";
 
 interface QuillEditorProps {
   /** Scopes the shared document to one session. Without it every consultation in this
@@ -46,7 +46,7 @@ const QuillEditor: React.FC<QuillEditorProps> = ({ sessionEpoch, fillHeight = fa
   const theme = useTheme();
   const isStackedLayout = useMediaQuery(theme.breakpoints.down("lg"));
 
-  /** Creates Yjs doc, WebSocket provider, Quill instance, QuillBinding; registers clearYjsContent; cleanup on unmount. */
+  /** Creates Yjs doc, WebSocket provider, Quill instance, QuillBinding; registers clearLocalDocState; cleanup on unmount. */
   useEffect(() => {
     if (!editorContainerRef.current || quillInstance.current) return;
     // Was `room || "default"`. The document server only accepts numeric room names now, so
@@ -69,8 +69,8 @@ const QuillEditor: React.FC<QuillEditorProps> = ({ sessionEpoch, fillHeight = fa
       setSyncStatus("disconnected");
     });
 
-    registerClearYjsContent(ytext);
-    useQuillState.getState().clearYjsContent(); // also clear local state
+    registerClearLocalDocState();
+    useQuillState.getState().clearLocalDocState(); // also clear local state
 
     // Create a new editor only if not already initialized
     const editorElement = document.createElement("div");
@@ -94,9 +94,6 @@ const QuillEditor: React.FC<QuillEditorProps> = ({ sessionEpoch, fillHeight = fa
 
     new QuillBinding(ytext, quillInstance.current, provider.awareness);
     isQuillReady.current = true;
-    if (isQuillReady.current) {
-      console.log("Quill is ready");
-    }
     return () => {
       provider.destroy();
       ydoc.destroy();
@@ -108,7 +105,6 @@ const QuillEditor: React.FC<QuillEditorProps> = ({ sessionEpoch, fillHeight = fa
   useEffect(() => {
     const ytext = ytextRef.current;
     if (!isQuillReady.current || !ytext || !selectedQuill) {
-      console.log("Skipping delta apply: Not ready or no selectedQuill");
       return;
     }
 
@@ -123,7 +119,6 @@ const QuillEditor: React.FC<QuillEditorProps> = ({ sessionEpoch, fillHeight = fa
       // Apply new Delta ops to Yjs text
       ytext.applyDelta(delta.ops);
 
-      console.log("✅ Delta applied from HTML in selectedQuill");
     } catch (err) {
       console.error("❌ Error applying delta:", err);
     }
@@ -157,7 +152,6 @@ const QuillEditor: React.FC<QuillEditorProps> = ({ sessionEpoch, fillHeight = fa
       document.body.removeChild(link);
       URL.revokeObjectURL(url);
 
-      console.log("✅ Document downloaded successfully");
     } catch (error) {
       console.error("❌ Error downloading document:", error);
     }

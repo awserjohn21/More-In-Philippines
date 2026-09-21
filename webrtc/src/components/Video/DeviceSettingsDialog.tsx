@@ -41,9 +41,11 @@ interface DeviceSettingsDialogProps {
   onClose: (selected: {
     cameraId: string;
     micId: string;
+    /** Empty when unsupported or unchanged. Was missing entirely, so a chosen speaker
+     *  never left this dialog and only its own test tone honoured it. */
+    speakerId: string;
     noiseCancel: boolean;
     voiceEnhance: boolean;
-    speakerId: string;
   }) => void;
 }
 
@@ -89,12 +91,6 @@ const DeviceSettingsDialog: React.FC<DeviceSettingsDialogProps> = ({
 
   const previewVideoRef = useRef<HTMLVideoElement>(null);
   const previewStreamRef = useRef<MediaStream | null>(null);
-  // The raw getUserMedia result, tracked separately from previewStreamRef: when RNNoise/
-  // voice enhancement is on, previewStreamRef ends up holding a MediaStreamAudioDestinationNode
-  // track instead, and that track's own cleanup never stops this one -- without a separate
-  // ref nothing ever releases the real hardware mic. Same split VideoConference.tsx uses
-  // (rawStreamRef vs. localStreamRef) for the identical reason.
-  const rawPreviewStreamRef = useRef<MediaStream | null>(null);
   // The live call's true audioDspStatus, captured right before the first preview build
   // overwrites the shared store (see the mount effect's Branch A) -- restored in
   // handleClose if the user closes without net-changing a DSP toggle, since in that case
@@ -156,7 +152,29 @@ const DeviceSettingsDialog: React.FC<DeviceSettingsDialogProps> = ({
   };
 
   /** Stops preview stream tracks, cancels the audio analysis loop, and tears down RNNoise. */
+  /**
+   * Bumped by every stop or restart, so an acquisition still in flight can tell it has been
+   * superseded. `startPreview` awaits four times before assigning the stream; closing the
+   * dialog in that window ran the teardown first and the assignment landed after it, leaving
+   * a second live camera and mic capturing for the rest of the call. `JoinSessionPreview`
+   * guards this with a `cancelled` flag; this dialog had nothing.
+   */
+  const previewGenRef = useRef(0);
+  /**
+   * The raw getUserMedia result, tracked separately from previewStreamRef: when RNNoise/
+   * voice enhancement is on, previewStreamRef ends up holding a MediaStreamAudioDestinationNode
+   * track instead, and that track's own cleanup never stops this one -- without a separate
+   * ref nothing ever releases the real hardware mic. Same split VideoConference.tsx uses
+   * (rawStreamRef vs. localStreamRef) for the identical reason.
+   *
+   * With DSP on, `previewStreamRef` holds a destination-node track, not the microphone — so
+   * stopping it left the real mic capturing. Every camera change, mic change and DSP toggle
+   * leaked one, and the OS recording indicator stayed lit after the dialog closed.
+   */
+  const rawPreviewStreamRef = useRef<MediaStream | null>(null);
+
   const stopPreview = () => {
+    previewGenRef.current += 1;
     if (rafRef.current !== null) {
       cancelAnimationFrame(rafRef.current);
       rafRef.current = null;
@@ -202,6 +220,8 @@ const DeviceSettingsDialog: React.FC<DeviceSettingsDialogProps> = ({
     // AbortError / NotReadableError on the new acquisition.
     const hadExistingPreview = previewStreamRef.current !== null;
     stopPreview();
+    const generation = previewGenRef.current;
+    const superseded = () => previewGenRef.current !== generation;
     setIsPreviewLoading(true);
     setPreviewError(null);
     setAudioLevel(0);
@@ -224,6 +244,10 @@ const DeviceSettingsDialog: React.FC<DeviceSettingsDialogProps> = ({
         video: videoConstraint,
         audio: audioConstraint,
       });
+      if (superseded()) {
+        rawStream.getTracks().forEach((t) => t.stop());
+        return;
+      }
       // Tracked immediately, before any DSP step below that could throw -- stopPreview's
       // catch-path cleanup (below) needs this set to release the mic on a failed attempt.
       rawPreviewStreamRef.current = rawStream;
@@ -256,7 +280,18 @@ const DeviceSettingsDialog: React.FC<DeviceSettingsDialogProps> = ({
         nativeSuppression: readsNativeNoiseSuppression(rawStream),
       });
 
+      if (superseded()) {
+        // Stop the processed stream *and* the raw capture behind it — the DSP chain hands
+        // back a destination-node track, so stopping only `stream` leaves the mic live.
+        stream.getTracks().forEach((t) => t.stop());
+        rawStream.getTracks().forEach((t) => t.stop());
+        rnnoiseCleanupRef.current?.(); rnnoiseCleanupRef.current = null;
+        enhanceCleanupRef.current?.(); enhanceCleanupRef.current = null;
+        return;
+      }
+
       previewStreamRef.current = stream;
+      rawPreviewStreamRef.current = rawStream;
 
       if (previewVideoRef.current) {
         previewVideoRef.current.srcObject = stream;

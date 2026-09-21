@@ -16,6 +16,7 @@ pub mod notifications;
 pub mod referrals;
 pub mod rooms;
 pub mod screening;
+pub mod session_documents;
 pub mod session_events;
 pub mod support_tickets;
 pub mod tab_permissions;

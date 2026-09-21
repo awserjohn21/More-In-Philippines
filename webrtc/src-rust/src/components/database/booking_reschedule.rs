@@ -20,6 +20,11 @@ use crate::components::structs::database::{OwedRefund, RescheduleSlotRequest};
 
 use tracing::error;
 
+/// `classid` for this module's `pg_advisory_xact_lock(classid, objid)` calls, with `objid` a
+/// `lawyer_id`. Advisory keys share one database-wide namespace, so every feature claims its
+/// own classid — 4_100 is `ADVISORY_LOCK_CLASS_AFFIDAVIT_CAP` in `api::affidavit_screening`.
+const ADVISORY_LOCK_CLASS_LAWYER_SLOTS: i32 = 4_200;
+
 /// True if `[start, end)` overlaps any other active booking/hold for this lawyer, or any of
 /// the lawyer's own active `unavailable` calendar blocks. Half-open interval: a booking
 /// ending exactly when another starts is not a conflict. `exclude_slot_id` lets
@@ -304,6 +309,25 @@ pub async fn accept_reschedule(
         ApiError::Db(e)
     })?
     .ok_or_else(|| ApiError::NotFound("Reschedule request not found".into()))?;
+
+    // Serialize slot moves per lawyer for the rest of this transaction. `FOR UPDATE OF r`
+    // above locks the request row only, so without this two accepts of *different* requests
+    // for the same lawyer both clear `slot_conflicts` before either writes. Identical target
+    // times are still caught by the unique index below, but that index is on the exact
+    // (lawyer_id, start_time, end_time) tuple — a partial overlap (10:00-11:00 against
+    // 10:15-11:15) passes it, and a partial overlap is the whole reason slot_conflicts
+    // exists. It therefore has to hold under concurrency too.
+    sqlx::query!(
+        "SELECT pg_advisory_xact_lock($1, $2)",
+        ADVISORY_LOCK_CLASS_LAWYER_SLOTS,
+        claims.user_id
+    )
+    .execute(&mut *tx)
+    .await
+    .map_err(|e| {
+        error!(error = ?e, "failed to take lawyer slot lock on reschedule accept");
+        ApiError::Db(e)
+    })?;
 
     if slot_conflicts(
         &mut tx,

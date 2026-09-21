@@ -85,20 +85,14 @@ function CGenerateKey() {
                         fileUrl = await uploadBlossom(profileData.profilePic, newNsec);
                     }
                 }
-
-                console.log("✅ Uploaded successfully! Public URL:", fileUrl);
-            } else {
-                console.log("ℹ️ No profile pic uploaded — using default.");
             }
-    
+
             // Save user in DB
-            const userinfo = await axios.post(`${API_URL}/api/signup`, {
+            await axios.post(`${API_URL}/api/signup`, {
                 npub: newNpub,
                 is_lawyer: false,
             });
-    
-            console.log(userinfo.data);
-    
+
             // Publish metadata to Nostr with the correct profile pic URL. A pending nip-07
             // key has no private key here to sign with directly — sign through the same
             // extension the user logged in with instead (window.nostr.signEvent), same as

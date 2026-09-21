@@ -16,7 +16,7 @@ import DescriptionIcon from "@mui/icons-material/Description";
 import CloseIcon from "@mui/icons-material/Close";
 import ZoomInIcon from "@mui/icons-material/ZoomIn";
 import ZoomOutIcon from "@mui/icons-material/ZoomOut";
-import api from "../../Utils/apiClient";
+import api, { extractApiError } from "../../Utils/apiClient";
 import { showAlert } from "../../Utils/AlertContext";
 import { lastActiveLabel } from "./lastActive";
 import { HostPageHeader } from "../hostChrome";
@@ -188,7 +188,9 @@ function ImageCard({
             sx={{
               width: "100%",
               aspectRatio: "4/3",
-              bgcolor: "grey.100",
+              // grey.* is a fixed light ramp that does not flip with the theme, so this
+              // read as a near-white block in dark mode.
+              bgcolor: "brand.surface2",
               borderRadius: 1,
               display: "flex",
               flexDirection: "column",
@@ -293,7 +295,7 @@ function LawyerReviewDetail() {
     api
       .get(`/api/superadmin/lawyers/${encodeURIComponent(npub)}`)
       .then((r) => setLawyer(r.data))
-      .catch((e) => setFetchError(e.response?.data?.error || "Failed to load lawyer"))
+      .catch((e) => setFetchError(extractApiError(e)))
       .finally(() => setLoading(false));
   }, [npub]);
 
@@ -307,8 +309,7 @@ function LawyerReviewDetail() {
       showAlert(`${lawyer.full_name ?? npub} approved successfully.`, "success");
       navigate("/superadmin/lawyers");
     } catch (e: unknown) {
-      const err = e as { response?: { data?: { error?: string } } };
-      showAlert(err.response?.data?.error || "Approval failed", "danger");
+      showAlert(extractApiError(e), "danger");
     } finally {
       setActing(false);
     }
@@ -329,8 +330,7 @@ function LawyerReviewDetail() {
       showAlert(`${lawyer.full_name ?? npub} rejected.`, "warning");
       navigate("/superadmin/lawyers");
     } catch (e: unknown) {
-      const err = e as { response?: { data?: { error?: string } } };
-      showAlert(err.response?.data?.error || "Rejection failed", "danger");
+      showAlert(extractApiError(e), "danger");
     } finally {
       setActing(false);
     }
@@ -385,7 +385,7 @@ function LawyerReviewDetail() {
                   onClick={() => setLightbox(lawyer.profile_pic_url!)}
                 />
               ) : (
-                <Box sx={{ width: 160, height: 160, bgcolor: "grey.100", borderRadius: "50%", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", color: "text.disabled", gap: 0.5 }}>
+                <Box sx={{ width: 160, height: 160, bgcolor: "brand.surface2", borderRadius: "50%", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", color: "text.disabled", gap: 0.5 }}>
                   <PersonIcon sx={{ fontSize: 48 }} />
                   <Typography variant="caption">Not provided</Typography>
                 </Box>

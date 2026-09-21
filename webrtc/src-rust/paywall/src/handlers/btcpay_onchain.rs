@@ -1,6 +1,6 @@
 // src/handlers/btcpay_onchain.rs  (replaces handlers/ldk_onchain.rs)
 use actix_web::{get, post, web, HttpRequest, HttpResponse, Responder, ResponseError};
-//use qrcode::{render::svg, QrCode};
+use qrcode::{render::svg, QrCode};
 use serde_json::json;
 use sqlx::Row;
 
@@ -183,10 +183,23 @@ pub async fn generate_onchain_payment(
         }
     };
 
+    // The client renders this straight into the modal. It was never sent — the response
+    // carried no `qr_svg` at all — so `paymentData.qr_svg` was always undefined and the
+    // on-chain QR silently rendered nothing.
+    //
+    // BIP21 rather than a bare address, matching the Lightning path: a wallet scanning this
+    // gets the amount too, instead of the payer typing it and getting it wrong.
+    let amount_btc = consultation_fee_sats as f64 / 100_000_000.0;
+    let uri = format!("bitcoin:{}?amount={:.8}", address, amount_btc);
+    let qr_svg = QrCode::new(uri.as_bytes())
+        .map(|c| c.render::<svg::Color>().min_dimensions(220, 220).build())
+        .unwrap_or_default();
+
     HttpResponse::Ok().json(json!({
         "id": payment_id,
         "address": address,
-         "checkout_url": checkout_link,
+        "qr_svg": qr_svg,
+        "checkout_url": checkout_link,
         "message": "Complete your payment in the secure checkout.",
         "expires_at": expires_at,
     }))
@@ -384,6 +397,14 @@ pub async fn get_user_onchain_payments(
     // Scoped to the caller's OWN payments to this lawyer — previously this returned the
     // lawyer's 5 most recent payments from ANY client (address/amount/txid included),
     // a cross-client leak. See migration 046_btcpay_onchain_client_binding.sql.
+    // `limit` was read from the query string by the caller and ignored here — the modal asks
+    // for 1000 and always received 5. Clamped rather than trusted: this is client input.
+    let limit: i64 = query
+        .get("limit")
+        .and_then(|v| v.parse::<i64>().ok())
+        .unwrap_or(5)
+        .clamp(1, 1000);
+
     let payments = sqlx::query_as::<_, BtcPayOnchainPayment>(
         r#"
         SELECT id, lawyer_id, client_id, btcpay_invoice_id, address, txid,
@@ -394,11 +415,12 @@ pub async fn get_user_onchain_payments(
         FROM btcpay_onchain_payments
         WHERE lawyer_id = $1 AND client_id = $2
         ORDER BY created_at DESC
-        LIMIT 5
+        LIMIT $3
         "#,
     )
     .bind(lawyer_id)
     .bind(client_id)
+    .bind(limit)
     .fetch_all(&db.pool)
     .await;
 
@@ -492,5 +514,76 @@ pub async fn probe_btcpay(req: HttpRequest, body: web::Json<serde_json::Value>) 
     match client.test_connection().await {
         Ok(()) => HttpResponse::Ok().json(json!({ "reachable": true })),
         Err(reason) => HttpResponse::Ok().json(json!({ "reachable": false, "reason": reason })),
+    }
+}
+
+/// `GET /client-payments` — every payment the CALLING CLIENT has made, both rails.
+///
+/// The Consultations page carried a "Payment History" section hardcoded to an empty array
+/// with a TODO for an endpoint that was never built, so it could only ever say "None yet".
+/// The data was there the whole time: `btcpay_onchain_payments` and `invoices` both carry
+/// `client_id`, `lawyer_id`, an amount and timestamps.
+///
+/// Deliberately a new endpoint rather than relaxing `/user-onchain-payments`: that one is the
+/// on-chain modal's poller, capped at 5 rows and scoped to one lawyer, and widening it would
+/// change what the modal renders. This is also the only view that spans BOTH rails — an
+/// on-chain-only history would silently omit every Lightning payment.
+///
+/// Scoped to `claims.user_id` with no client-supplied id anywhere, so there is no IDOR
+/// surface — the same stance migration 046 established for the handler above after it was
+/// found returning other clients' payments.
+#[get("/client-payments")]
+pub async fn get_client_payments(req: HttpRequest, db: web::Data<Database>) -> impl Responder {
+    let claims = match crate::auth::check_auth_bearer(&req) {
+        Ok(c) => c,
+        Err(e) => return e.error_response(),
+    };
+    let client_id = claims.user_id as i64;
+
+    // `total_amount_sats` is `integer` where the on-chain column is `bigint`, so the cast is
+    // what lets the two legs union at all.
+    let rows = sqlx::query(
+        r#"
+        SELECT 'onchain' AS rail, id, lawyer_id,
+               amount_received_sats AS amount_sats, paid, created_at, paid_at
+        FROM btcpay_onchain_payments
+        WHERE client_id = $1
+        UNION ALL
+        SELECT 'lightning' AS rail, id, lawyer_id,
+               total_amount_sats::bigint AS amount_sats, paid, created_at, paid_at
+        FROM invoices
+        WHERE client_id = $1
+        ORDER BY created_at DESC
+        LIMIT 200
+        "#,
+    )
+    .bind(client_id)
+    .fetch_all(&db.pool)
+    .await;
+
+    match rows {
+        Ok(rows) => {
+            let payments: Vec<serde_json::Value> = rows
+                .into_iter()
+                .map(|r| {
+                    let paid: bool = r.get("paid");
+                    json!({
+                        "id": format!("{}-{}", r.get::<&str, _>("rail"), r.get::<i32, _>("id")),
+                        "rail": r.get::<&str, _>("rail"),
+                        "lawyer_id": r.get::<i32, _>("lawyer_id"),
+                        "amount_sats": r.get::<i64, _>("amount_sats"),
+                        "status": if paid { "paid" } else { "unpaid" },
+                        "created_at": r.get::<chrono::DateTime<chrono::Utc>, _>("created_at"),
+                        "paid_at": r.get::<Option<chrono::DateTime<chrono::Utc>>, _>("paid_at"),
+                    })
+                })
+                .collect();
+            HttpResponse::Ok().json(payments)
+        }
+        Err(e) => {
+            eprintln!("DB error fetching client payments: {:?}", e);
+            HttpResponse::InternalServerError()
+                .json(json!({"error": "Failed to fetch payment history"}))
+        }
     }
 }

@@ -4,6 +4,7 @@ import { Relay, Filter } from 'nostr-tools';
 import { useNostrState, isRetiredRelay } from "../States/NostrStates";
 import { getNamespacedAccountInfo } from "./AuthContext";
 import { rankRelays } from "./relayScoring";
+import { readProfile, writeProfile } from "./nostrProfileCache";
 
 const pool = new SimplePool();
 export const DEFAULT_RELAYS = [
@@ -97,7 +98,7 @@ export interface Metadata {
 }
 
 /** Fetches kind-0 metadata for pubkey across all relays; returns the newest event's content by created_at, or null. */
-export const fetchMetadata = async (pubkey: string): Promise<Metadata | null> => {
+const fetchMetadataFromRelays = async (pubkey: string): Promise<Metadata | null> => {
   const relays = await rankRelays(pool, getRelays());
   const event = await pool.get(relays, {
     kinds: [kinds.Metadata],
@@ -113,6 +114,53 @@ export const fetchMetadata = async (pubkey: string): Promise<Metadata | null> =>
     console.error("Failed to parse metadata", err);
     return null;
   }
+};
+
+/**
+ * Relay fetches currently in flight, so concurrent callers for the same pubkey share one
+ * round trip instead of racing duplicates. The dashboard, the booking page and the screening
+ * picker all resolve overlapping sets of lawyers, and on a cold cache they mount close enough
+ * together to issue the same query several times over.
+ */
+const inFlight = new Map<string, Promise<Metadata | null>>();
+
+function fetchOnce(pubkey: string): Promise<Metadata | null> {
+  const existing = inFlight.get(pubkey);
+  if (existing) return existing;
+  const p = fetchMetadataFromRelays(pubkey).finally(() => inFlight.delete(pubkey));
+  inFlight.set(pubkey, p);
+  return p;
+}
+
+/**
+ * Cached kind-0 lookup. Same signature as before, so all eighteen call sites get this for
+ * free — the round trip was being repeated on every mount of every screen that shows a name.
+ *
+ * Stale-while-revalidate: a fresh hit returns immediately, a stale one returns immediately
+ * *and* refreshes in the background, so a stale name is shown for at most one render rather
+ * than until its TTL expires. Only a genuine miss waits on the relays.
+ *
+ * A miss is not cached. "No kind-0 published yet" is a state that changes the moment the user
+ * saves a profile, and caching it would keep showing a shortened npub long after they had.
+ */
+export const fetchMetadata = async (pubkey: string): Promise<Metadata | null> => {
+  const cached = readProfile(pubkey);
+  if (cached) {
+    if (cached.stale) {
+      void fetchOnce(pubkey)
+        .then((fresh) => {
+          if (fresh) writeProfile(pubkey, fresh);
+        })
+        .catch(() => {
+          // Keep serving the cached copy; the next call retries.
+        });
+    }
+    return cached.meta;
+  }
+
+  const meta = await fetchOnce(pubkey);
+  if (meta) writeProfile(pubkey, meta);
+  return meta;
 };
 
 /**

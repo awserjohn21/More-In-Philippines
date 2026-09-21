@@ -21,6 +21,7 @@ import {
   MenuItem,
   ListItemIcon,
   ListItemText,
+  Divider,
   useTheme,
   useMediaQuery,
 } from "@mui/material";
@@ -34,6 +35,7 @@ import VideocamOffIcon from "@mui/icons-material/VideocamOff";
 import CallEndIcon from "@mui/icons-material/CallEnd";
 import SettingsIcon from "@mui/icons-material/Settings";
 import NetworkCheckIcon from "@mui/icons-material/NetworkCheck";
+import DescriptionOutlinedIcon from "@mui/icons-material/DescriptionOutlined";
 import ScreenShareIcon from "@mui/icons-material/ScreenShare";
 import StopScreenShareIcon from "@mui/icons-material/StopScreenShare";
 import FiberManualRecordIcon from "@mui/icons-material/FiberManualRecord";
@@ -57,7 +59,6 @@ import CircularProgress from "@mui/material/CircularProgress";
 import DeviceSettingsDialog from "./DeviceSettingsDialog";
 import AudioDspStatusIndicator from "./AudioDspStatusIndicator";
 import RecoveryFallback from "./RecoveryFallback";
-import CallTimer from "./CallTimer";
 import { computeVideoEncodingProfile, computeScreenShareEncodingProfile, encodingParamsKey } from "../Utils/videoEncodingProfile";
 import {
   useSpeakingState,
@@ -139,6 +140,9 @@ import { acquireWithRecovery, MediaUnrecoverableError } from "../Utils/MediaReco
 import type { RecoverySnapshot } from "../Utils/SessionRecovery";
 import { readStoredDevicePreference } from "../Utils/SessionDevicePreference";
 import { getInitials } from "./participantVisuals";
+// Tile geometry lives in its own module so it can be asserted directly — it is pure
+// arithmetic whose mistakes look like a slightly odd layout rather than an error.
+import { STAGE_GUTTER_PX, fitTiles, fitPhoneTileHeight } from "./tileGeometry";
 
 interface VideoChatProps {
   displayName: string;
@@ -151,12 +155,21 @@ interface VideoChatProps {
   onLeaveCall?: () => void;
   cameraDeviceId?: string;
   micDeviceId?: string;
+  /** Chosen output device. Applied with setSinkId to every element that plays peer audio —
+   *  without this the picker moved only the test tone and the conference stayed on the
+   *  laptop speakers (A11). */
+  speakerDeviceId?: string;
+  /** Warning copy shown on exit when documents are on the stage. */
+  documentExitNote?: string;
+  /** Raised when someone picks "Present a document" from the share control. The control bar
+   *  cannot present on its own — the document list lives in the side panel — so this opens
+   *  that panel rather than duplicating a picker in the toolbar. */
+  onPresentDocumentRequest?: () => void;
   noiseCancellation?: boolean;
   voiceEnhancement?: boolean;
   /** Reports a mid-call change to the audio prefs back to the owner (SessionPage),
    * which holds this state — the dialog's toggles used to be discarded entirely. */
   onAudioPrefsChange?: (prefs: { noiseCancellation: boolean; voiceEnhancement: boolean }) => void;
-  speakerDeviceId?: string;
   /** Reports a mid-call speaker change back to the owner (SessionPage), same reasoning
    * as onAudioPrefsChange above. */
   onSpeakerDeviceChange?: (speakerDeviceId: string) => void;
@@ -167,7 +180,6 @@ interface VideoChatProps {
    *  this component previously ran its own interval from mount, which drifted from
    *  the header's (that one starts on isInCall and resets), so the room showed two
    *  different times. One source, shown in both places. */
-  callStartedAt?: number | null;
   /** Recording state — UI only, no actual recording. Owned by SessionPage. */
   isRecording?: boolean;
   /** Called when user clicks the Record button to toggle recording state. */
@@ -222,10 +234,14 @@ function ControlsHost({ container, children }: { container?: HTMLElement | null;
  *  layer from importing the panel.
  *
  *  `body` is **HTML**, not plain text — it is extracted from Quill via
- *  `getSemanticHTML()` at present time and travels as JSON over the presence socket. Any
- *  consumer must sanitize before rendering (SessionPage does, via DOMPurify): it is
- *  peer-authored content arriving over a CRDT with no server-side validation. This
- *  component only relays it and never inspects it. */
+ *  `getSemanticHTML()` at present time and travels as JSON over the presence socket. It is
+ *  peer-authored content arriving over a CRDT with no server-side validation, so every
+ *  consumer owes it a sanitizing step; this component only relays it and never inspects it.
+ *
+ *  The two that exist today both do, by different means: the stage mounts
+ *  `PresentedDocument`, which binds the Yjs text to Quill and so never renders raw HTML at
+ *  all, and the Docs panel runs it through DOMPurify. An earlier revision sanitized a
+ *  snapshot in SessionPage — that path is gone, so do not go looking for it there. */
 export interface PresentedDoc {
   id: number;
   title: string;
@@ -283,6 +299,23 @@ interface DialBatchInfo {
   batchSize: number;
 }
 
+/**
+ * `getDisplayMedia` is absent outright on iOS Safari and Android Chrome, so calling it throws
+ * a TypeError rather than rejecting — which reached the generic catch and told phone users to
+ * "check browser permissions" for something no permission grants.
+ *
+ * Probed rather than inferred from the viewport: a narrow desktop window is capable, a wide
+ * tablet is not.
+ */
+/** ~6s of retries at 200ms. Long enough for a tile that is merely slow to mount, short
+ *  enough that one which never mounts stops holding a MediaStream. */
+const ATTACH_MAX_ATTEMPTS = 30;
+const ATTACH_RETRY_MS = 200;
+
+const canCaptureDisplay = () =>
+  typeof navigator !== "undefined" &&
+  typeof navigator.mediaDevices?.getDisplayMedia === "function";
+
 const NameBar = ({ children, small }: { children: React.ReactNode; small?: boolean }) => (
   <Box sx={{
     position: "absolute", bottom: 0, left: 0, right: 0,
@@ -327,34 +360,13 @@ interface ThumbnailTileProps {
   stuck?: boolean;
   stuckReason?: string | null;
   tileWidth?: number | null;
+  /** Explicit fitted height in px (see fitPhoneTileHeight). Phones only — exactly one of
+   *  tileWidth/tileHeight is ever set. */
+  tileHeight?: number | null;
   onTogglePin?: (id: string) => void;
   // role === "grid" local tile only — shown next to "You · {displayName}".
   isHost?: boolean;
 }
-
-// Tile geometry for the gallery grid. Tiles used to be sized by width alone
-// (flex-basis + aspect-ratio), so their height was whatever the aspect ratio
-// implied and nothing bounded it: alone in a room the single tile grew to the
-// full column width and overflowed the stage band vertically, while with several
-// participants they split the row by width and left the band's spare height
-// unused. Fitting to both dimensions fixes the two symptoms at once.
-const TILE_GAP_PX = 8;      // theme.spacing(1), matching the container's gap
-const STAGE_GUTTER_PX = 24; // the stage band's own bottom padding (p: 3)
-const MIN_TILE_WIDTH_PX = 200;
-const TILE_ASPECT = 16 / 9;
-
-/** Widest tile that lets `count` 16:9 tiles fit inside availW × availH. */
-const fitTiles = (count: number, availW: number, availH: number) => {
-  let tileWidth = 0;
-  for (let cols = 1; cols <= count; cols++) {
-    const rows = Math.ceil(count / cols);
-    const byWidth = (availW - TILE_GAP_PX * (cols - 1)) / cols;
-    const byHeight = ((availH - TILE_GAP_PX * (rows - 1)) / rows) * TILE_ASPECT;
-    tileWidth = Math.max(tileWidth, Math.min(byWidth, byHeight));
-  }
-  // Never shrink below legibility; the container scrolls instead.
-  return Math.max(Math.floor(tileWidth), MIN_TILE_WIDTH_PX);
-};
 
 /**
  * Space the gallery may occupy. Width comes from the element (it never depends on
@@ -421,7 +433,7 @@ const ThumbnailTile = React.memo(({
   attachVideoRef, displayName,
   localStreamReady, attachLocalVideo, isCameraOff, isMuted, remoteMuted,
   isCameraLoading, isPinned, onUnpin,
-  hasStream, stuck, stuckReason, tileWidth, onTogglePin, isHost,
+  hasStream, stuck, stuckReason, tileWidth, tileHeight, onTogglePin, isHost,
 }: ThumbnailTileProps) => {
   const videoRef = useCallback(
     (el: HTMLVideoElement | null) => attachVideoRef?.(id, el),
@@ -467,10 +479,15 @@ const ThumbnailTile = React.memo(({
       // Grid role has its own fitted/full-width phone behavior (see tileWidth and
       // GRID MODE's flex fallback below), so it opts out of the thumbnail sizing.
       flex: isGrid
-        ? (tileWidth ? `0 0 ${tileWidth}px` : { xs: "1 1 100%", sm: "1 1 160px" })
+        ? (tileHeight ? "0 0 auto" : tileWidth ? `0 0 ${tileWidth}px` : { xs: "1 1 100%", sm: "1 1 160px" })
         : (isFocused ? 1 : "0 0 clamp(90px, 13vw, 150px)"),
       ...(!isFocused && !isGrid ? { "@media (max-width: 640px)": { flex: "0 0 96px" } } : {}),
-      aspectRatio: "16/9",
+      // A fitted height is authoritative and replaces the aspect ratio, which would otherwise
+      // re-derive a height from the full-column width and undo the fit. `object-fit: cover`
+      // on the video absorbs the difference.
+      ...(isGrid && tileHeight
+        ? { width: "100%", height: `${tileHeight}px` }
+        : { aspectRatio: "16/9" }),
       bgcolor: "brand.surface2", borderRadius: isLargeTile ? 2 : 1.5, overflow: "hidden",
       ...(isLocal && !isFocused ? { outline: "2px solid", outlineColor: "primary.main", outlineOffset: isGrid ? "2px" : "1px" } : {}),
       transition: "opacity 240ms ease",
@@ -559,15 +576,16 @@ const VideoChat: React.FC<VideoChatProps> = ({
   onLeaveCall = onEndCall,
   cameraDeviceId,
   micDeviceId,
+  speakerDeviceId,
+  documentExitNote,
+  onPresentDocumentRequest,
   noiseCancellation = true,
   voiceEnhancement = true,
   onAudioPrefsChange,
-  speakerDeviceId,
   onSpeakerDeviceChange,
   onScreenShareChange,
   role,
   onLobbyStateChange,
-  callStartedAt,
   isRecording = false,
   onRecordingChange,
   onRecordingReady,
@@ -630,6 +648,13 @@ const VideoChat: React.FC<VideoChatProps> = ({
   // both-on if no preference was stored (e.g. reached this page directly).
   const initialDevicePreferenceRef = useRef(readStoredDevicePreference(room));
   const [isMuted, setIsMuted] = useState(() => !initialDevicePreferenceRef.current.micEnabled);
+  /** Mute, readable from callbacks that outlive the render that set it. Every audio path
+   *  here runs from a watchdog, a socket event or a promise, so React state alone cannot be
+   *  consulted at the moment a track is installed. */
+  const isMutedRef = useRef(isMuted);
+  /** The audio track peers are actually receiving. Not always the mic: the DSP chain sends a
+   *  destination-node track, and a "Screen + audio" share sends the display's own track. */
+  const outgoingAudioTrackRef = useRef<MediaStreamTrack | null>(null);
   const [isCameraOff, setIsCameraOff] = useState(() => !initialDevicePreferenceRef.current.videoEnabled);
   // The acquire effect below also reruns for mid-session recovery/reconnect
   // (acquireNonce). The pre-join preference must only apply to that first
@@ -672,7 +697,10 @@ const VideoChat: React.FC<VideoChatProps> = ({
   // new render branch it drives can only ever run while nobody is sharing.
   const [layoutMode, setLayoutMode] = useState<"gallery" | "speaker">("gallery");
   const [pinnedPeerId, setPinnedPeerId] = useState<string | null>(null);
+  // Drives which share/record affordances exist at all — see canCaptureDisplay.
+  const canShareDisplay = canCaptureDisplay();
   const [showAudioPrompt, setShowAudioPrompt] = useState(false);
+  const [shareMenuAnchor, setShareMenuAnchor] = useState<HTMLElement | null>(null);
   // Raise hand (Stage 6 phase 5) — relayed room-wide via the presence socket
   // (RoomBroadcast on the backend), same pattern as screen-share start/stop.
   const [raisedHands, setRaisedHands] = useState<Set<string>>(new Set());
@@ -751,12 +779,15 @@ const VideoChat: React.FC<VideoChatProps> = ({
   >(async () => {});
 
   // Screen share refs
+  /** Pending attachStream retries, keyed by peer, so unmount can cancel them (M2). */
+  const attachTimersRef = useRef<Map<string, number>>(new Map());
   const screenTrackRef = useRef<MediaStreamTrack | null>(null);
-  const cameraStreamRef = useRef<MediaStream | null>(null);
-  // Raw system-audio track from getDisplayMedia -- kept so stopScreenShare can actually
-  // stop it. Previously this was a function-local variable in startScreenShare, so
-  // nothing outside that call could ever release the capture.
+  /** The display stream's *audio* track. Held so stopping the share can stop it: nothing did,
+   *  so system-audio capture carried on after the user believed sharing had ended. Previously
+   *  this was a function-local variable in startScreenShare, so nothing outside that call
+   *  could ever release the capture. */
   const screenAudioTrackRef = useRef<MediaStreamTrack | null>(null);
+  const cameraStreamRef = useRef<MediaStream | null>(null);
   // AudioContext/cleanup for mixing mic + system audio into one track during a
   // with-audio share (see startScreenShare) -- a dedicated context, independent of the
   // DSP chain's and the recording feature's own mixers.
@@ -800,6 +831,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
   // video elements remount during layout switches (grid ↔ spotlight).
   const streamRegistryRef = useRef<Map<string, MediaStream>>(new Map());
   // Render-visible mirror of streamRegistryRef's keys — see attachStream.
+
   const [streamedPeerIds, setStreamedPeerIds] = useState<Set<string>>(new Set());
   // A peer the reconciliation sweep has redialed at least STUCK_PEER_ATTEMPT_THRESHOLD times
   // with no connection yet. The sweep's own backoff is deliberately uncapped (see its comment),
@@ -846,7 +878,6 @@ const VideoChat: React.FC<VideoChatProps> = ({
   const initialCameraStateSentRef = useRef(false);
   const initialMuteStateSentRef = useRef(false);
   const isCameraOffRef = useRef(isCameraOff);
-  const isMutedRef = useRef(isMuted);
   const handRaisedRef = useRef(handRaised);
   // Current desired DSP prefs, readable from the watchdog and the visibility re-arm
   // effect (see dspLostRef above) -- same staleness problem as isCameraOffRef/isMutedRef.
@@ -870,6 +901,10 @@ const VideoChat: React.FC<VideoChatProps> = ({
   // "Admin" as the sender name instead of the lawyer's real display name.
   const displayNameRef = useRef<string | undefined>(displayName);
   const pendingPeerIdsRef = useRef<Set<string>>(new Set());
+  /** Peers we answered with an empty MediaStream because local media had not arrived in time.
+   *  Those connections carry no senders of our own, so no later track swap can attach audio to
+   *  them — they can only be repaired by re-dialling once media exists (A5). */
+  const answeredWithoutMediaRef = useRef<Set<string>>(new Set());
   // Pending glare-recovery timers -- see callPeerIfReady's deterministic tie-break. Keyed by
   // peerId so a real incoming call arriving first can cancel the fallback before it fires a
   // second, redundant dial to someone we're already connected to.
@@ -900,6 +935,9 @@ const VideoChat: React.FC<VideoChatProps> = ({
   // resurrecting a peer after the effect has already torn everything down —
   // otherwise leaving the room could leave an orphan Peer connected.
   const peerRetriesRef = useRef(0);
+  /** Rebuilds this session, never reset. peerRetriesRef only counts *consecutive* failures
+   *  and is cleared by a successful open — see MAX_PEER_REBUILDS_PER_SESSION (M13). */
+  const peerRebuildTotalRef = useRef(0);
   const peerRebuildTimerRef = useRef<number | null>(null);
   /** Keeps the TURN credential fresh across a long call — see the interval in the Peer effect. */
   const iceRefreshTimerRef = useRef<number | null>(null);
@@ -1284,9 +1322,38 @@ const VideoChat: React.FC<VideoChatProps> = ({
     }
   };
 
+  /**
+   * Presence-socket send that tolerates a closed or reconnecting socket.
+   *
+   * `send()` on a CONNECTING socket throws InvalidStateError, and these are called straight
+   * from click handlers — camera toggle, both share paths, raise hand — so during a presence
+   * reconnect the throw escaped uncaught, after the state update had already committed. The
+   * state self-heals on reopen; the exception did not (V11).
+   */
+  const sendSignal = useCallback((payload: Record<string, unknown>) => {
+    const ws = socketRef.current;
+    if (!ws || ws.readyState !== WebSocket.OPEN) return false;
+    try {
+      ws.send(JSON.stringify(payload));
+      return true;
+    } catch (e) {
+      console.warn("[presence] send failed", e);
+      return false;
+    }
+  }, [socketRef]);
+
   const toggleMute = () => {
     const next = !isMuted;
-    localStreamRef.current?.getAudioTracks().forEach((t) => { t.enabled = !t.enabled; });
+    // Assigned from `next`, never flipped relative to each track: a swapped-in track is born
+    // enabled, so the tracks and `isMuted` can already disagree and a relative flip inverts
+    // them. Local tracks first — the recording mix reads these, and a muted stretch has to
+    // record as silence rather than disappear.
+    localStreamRef.current?.getAudioTracks().forEach((t) => { t.enabled = !next; });
+    // The track peers hold is not always one of those. During a "Screen + audio" share it is
+    // the display's audio track, so muting the mic alone changed the icon and nothing else
+    // while system audio kept streaming (A12).
+    const outgoing = outgoingAudioTrackRef.current;
+    if (outgoing) outgoing.enabled = !next;
     setIsMuted(next);
     socketRef.current?.send(JSON.stringify({
       type: next ? "mute" : "unmute",
@@ -1296,12 +1363,15 @@ const VideoChat: React.FC<VideoChatProps> = ({
 
   const toggleCamera = () => {
     const next = !isCameraOff;
-    localStreamRef.current?.getVideoTracks().forEach((t) => { t.enabled = !t.enabled; });
+    // Assigned from `next`, never flipped relative to itself: audio-only and no-media mode
+    // have zero video tracks, so `!t.enabled` lets the tracks and isCameraOff diverge and the
+    // button starts broadcasting camera-on over a permanently blank tile (V1).
+    localStreamRef.current?.getVideoTracks().forEach((t) => { t.enabled = !next; });
     setIsCameraOff(next);
-    socketRef.current?.send(JSON.stringify({
+    sendSignal({
       type: next ? "camera-off" : "camera-on",
       room, from: openPeerIdRef.current,
-    }));
+    });
   };
 
   /** Fires once, as soon as both media acquisition and the presence join have
@@ -1326,12 +1396,18 @@ const VideoChat: React.FC<VideoChatProps> = ({
     initialMuteStateSentRef.current = true;
   };
 
-  const replaceVideoTrackInPeers = (track: MediaStreamTrack) => {
+  const replaceVideoTrackInPeers = (track: MediaStreamTrack | null) => {
     Object.values(peerConnections()).forEach((conns) => {
       conns.forEach((conn) => {
         const pc: RTCPeerConnection | undefined = conn.peerConnection;
         if (!pc) return;
-        const sender = pc.getSenders().find((s) => s.track?.kind === "video");
+        // Matched on the transceiver, not the sender's current track: after
+        // replaceTrack(null) the sender's track is null, so `s.track?.kind` never matches it
+        // again and every later swap silently no-ops for that peer, for ever (A4).
+        const transceiver = pc
+          .getTransceivers()
+          .find((t) => (t.sender.track?.kind ?? t.receiver.track?.kind) === "video");
+        const sender = transceiver?.sender ?? pc.getSenders().find((s) => s.track?.kind === "video");
         if (!sender) return;
         // Re-assert the cap after the swap. applyVideoQualityCap otherwise only ever runs from
         // the call.on("stream") handlers, i.e. once per connection at setup -- so every later
@@ -1343,10 +1419,20 @@ const VideoChat: React.FC<VideoChatProps> = ({
           // skip-if-unchanged check in applyVideoQualityCapToPc would otherwise treat this as a
           // no-op and never re-assert the cap on the swapped-in track.
           .then(() => {
+            // Nothing to cap on a cleared sender — this is the screen-share-stop-with-no-camera
+            // path, where the track is deliberately null.
+            if (!track) return;
             appliedStampRef.current.delete(sender);
             return applyVideoQualityCapToPc(pc);
           })
-          .catch(console.warn);
+          // Surfaced, not swallowed: a failed swap leaves this peer seeing the wrong thing
+          // while the UI says otherwise, which is exactly what needs to be visible (V6).
+          .catch((e) => {
+            console.error("[media] video track swap failed for a peer", e);
+            setMediaLinkError(
+              "Could not switch your camera for everyone — some participants may still see the previous source. Use Retry.",
+            );
+          });
       });
     });
   };
@@ -1375,11 +1461,32 @@ const VideoChat: React.FC<VideoChatProps> = ({
     pc.getTransceivers().find((t) => t.receiver.track.kind === kind)?.sender;
 
   const replaceAudioTrackInPeers = (track: MediaStreamTrack | null) => {
+    // Every audio track peers receive passes through here, which makes this the one place
+    // that can guarantee a fresh one arrives muted when the user is muted. Tracks are born
+    // enabled, and the DSP rebuild, the AudioContext watchdog and screen-share audio each
+    // install one with no user action and no change in the toolbar — which is precisely how
+    // mute failed open while the icon still showed the mic crossed out (A1, A2, A12).
+    if (track) track.enabled = !isMutedRef.current;
+    outgoingAudioTrackRef.current = track;
     Object.values(peerConnections()).forEach((conns) => {
       conns.forEach((conn) => {
         const pc: RTCPeerConnection | undefined = conn.peerConnection;
         if (!pc) return;
-        findSenderByKind(pc, "audio")?.replaceTrack(track).catch(console.warn);
+        // findSenderByKind is anchored on the receiver's track, not the sender's current one —
+        // the same A4 problem replaceVideoTrackInPeers guards against: after replaceTrack(null)
+        // the sender's track is null, so matching on it would silently no-op every later swap
+        // for that peer, forever, which is a permanently muted participant with nothing
+        // reporting it.
+        const sender = findSenderByKind(pc, "audio");
+        if (!sender) return;
+        // Surfaced, not swallowed: a failed swap leaves this peer hearing the wrong source
+        // while the UI says otherwise, which is exactly what needs to be visible (V6).
+        sender.replaceTrack(track).catch((e) => {
+          console.error("[media] audio track swap failed for a peer", e);
+          setMediaLinkError(
+            "Could not switch your microphone for everyone — some participants may still hear the previous source. Use Retry.",
+          );
+        });
       });
     });
   };
@@ -1991,6 +2098,10 @@ const buildDspChainSafe = async (
   reapplyAudioDspRef.current = reapplyAudioDsp;
 
   const startScreenShare = async (withAudio: boolean) => {
+    if (!canCaptureDisplay()) {
+      showAlert("This browser cannot share a screen. Present a document instead.", "warning");
+      return;
+    }
     try {
       const displayStream = await navigator.mediaDevices.getDisplayMedia({
         // Same capture budget as the camera (see buildVideoConstraint.ts) -- lowered from
@@ -2044,12 +2155,12 @@ const buildDspChainSafe = async (
       setSpotlightPeerId(openPeerIdRef.current);
       setShowSharePreview(true);
 
-      socketRef.current?.send(JSON.stringify({
+      sendSignal({
         type: "screen-share-start",
         room,
         from: openPeerIdRef.current,
         displayName,
-      }));
+      });
       screenTrack.onended = () => stopScreenShare();
     } catch (err: unknown) {
       if (err instanceof Error && err.name !== "NotAllowedError") {
@@ -2069,11 +2180,20 @@ const buildDspChainSafe = async (
   };
 
   const stopScreenShare = () => {
-    screenTrackRef.current?.stop();
+    const screenTrack = screenTrackRef.current;
     screenTrackRef.current = null;
 
-    const cameraTrack = localStreamRef.current?.getVideoTracks()[0];
-    if (cameraTrack) replaceVideoTrackInPeers(cameraTrack);
+    // Replace before stopping, and replace unconditionally.
+    //
+    // Stopping first left every sender holding an ended track for the duration of the async
+    // replaceTrack — a visible freeze or black on receivers (V5). And the restore used to be
+    // gated on `if (cameraTrack)`, so with no camera at all — audio-only, no-media, or a
+    // session where acquisition failed and the user continued — the branch was skipped and
+    // every peer kept the *stopped screen track*: the frozen last frame of a privileged
+    // consultation, for the rest of the session, while the app showed "not sharing" (V4).
+    // Passing null clears the sender instead, which is why the helper accepts it.
+    replaceVideoTrackInPeers(localStreamRef.current?.getVideoTracks()[0] ?? null);
+    screenTrack?.stop();
 
     if (screenShareAudioActiveRef.current) {
       // Stops the raw system-audio capture -- previously nothing held a reference to it
@@ -2090,16 +2210,21 @@ const buildDspChainSafe = async (
       replaceAudioTrackInPeers(localStreamRef.current?.getAudioTracks()[0] ?? null);
       screenShareAudioActiveRef.current = false;
     }
+    // The display stream's own audio track. Nothing stopped it, so "Screen + audio" kept
+    // capturing system audio after the share ended — the capture indicator stayed on and the
+    // user had no way to tell.
+    screenAudioTrackRef.current?.stop();
+    screenAudioTrackRef.current = null;
 
     cameraStreamRef.current = null;
     setIsSharingScreen(false);
     setSpotlightPeerId(null);
 
-    socketRef.current?.send(JSON.stringify({
+    sendSignal({
       type: "screen-share-stop",
       room,
       from: openPeerIdRef.current,
-    }));
+    });
   };
 
   /** Key for the local mic inside the recording mix, namespaced away from peer ids. */
@@ -2175,6 +2300,12 @@ const buildDspChainSafe = async (
   };
 
   const startRecording = async () => {
+    // Recording is screen capture of the room, so it inherits getDisplayMedia's desktop-only
+    // support. The button is hidden where this is false; this catches any other caller.
+    if (!canCaptureDisplay()) {
+      showAlert("This browser cannot record — recording needs a desktop browser.", "warning");
+      return;
+    }
     try {
       onRecordingReady?.(null);
       recordingChunksRef.current = [];
@@ -2275,11 +2406,11 @@ const buildDspChainSafe = async (
       logSessionEvent(room, "session.recording_started");
       // Tell the room. Cooperative by nature — a modified client could record silently and
       // nothing can stop screen capture anyway — so this is disclosure, never a guarantee.
-      socketRef.current?.send(JSON.stringify({
+      sendSignal({
         type: "recording-start",
         room,
         from: openPeerIdRef.current,
-      }));
+      });
 
       displayStream.getVideoTracks()[0].onended = stopRecording;
     } catch (err: unknown) {
@@ -2321,7 +2452,9 @@ const buildDspChainSafe = async (
     const warning = hasUnsavedRecordingRef.current
       ? " You have a recording that has not been downloaded yet — leaving discards it, and it cannot be recovered."
       : "";
-    return showConfirm(title, `${body}${warning}`, confirmLabel, "Cancel");
+    // Composed in the parent, which is where the document list is. Empty for the room's own
+    // lawyer and for an empty room, so this adds nothing when there is nothing to lose.
+    return showConfirm(title, `${body}${warning}${documentExitNote ?? ""}`, confirmLabel, "Cancel");
   };
 
   const stopRecording = () => {
@@ -2331,11 +2464,11 @@ const buildDspChainSafe = async (
       // Logged here rather than in `onstop` so a teardown that never fires onstop still
       // leaves a record that recording ended.
       logSessionEvent(room, "session.recording_stopped");
-      socketRef.current?.send(JSON.stringify({
+      sendSignal({
         type: "recording-stop",
         room,
         from: openPeerIdRef.current,
-      }));
+      });
     }
 
     recordingDisplayStreamRef.current?.getTracks().forEach((t) => t.stop());
@@ -2363,46 +2496,46 @@ const buildDspChainSafe = async (
   useEffect(() => {
     if (!presentSenderRef) return;
     presentSenderRef.current = (doc: PresentedDoc | null) => {
-      socketRef.current?.send(JSON.stringify(
+      sendSignal(
         doc
           ? { type: "present-doc", room, from: openPeerIdRef.current, doc }
           : { type: "stop-present-doc", room, from: openPeerIdRef.current }
-      ));
+      );
     };
     return () => { presentSenderRef.current = null; };
-  }, [presentSenderRef, room, socketRef]);
+  }, [presentSenderRef, room, socketRef, sendSignal]);
 
   // Same presence socket as present-doc, so opening the editor is room state rather
   // than one participant's local view.
   useEffect(() => {
     if (!sharedEditorSenderRef) return;
     sharedEditorSenderRef.current = (open: boolean) => {
-      socketRef.current?.send(JSON.stringify({
+      sendSignal({
         type: open ? "editor-open" : "editor-close",
         room,
         from: openPeerIdRef.current,
-      }));
+      });
     };
     return () => { sharedEditorSenderRef.current = null; };
-  }, [sharedEditorSenderRef, room, socketRef]);
+  }, [sharedEditorSenderRef, room, socketRef, sendSignal]);
 
   const toggleRaiseHand = () => {
     const next = !handRaised;
     setHandRaised(next);
-    socketRef.current?.send(JSON.stringify({
+    sendSignal({
       type: next ? "raise-hand" : "lower-hand",
       room,
       from: openPeerIdRef.current,
-    }));
+    });
   };
 
   const admitPeer = (peerId: string) => {
-    socketRef.current?.send(JSON.stringify({ type: "admit", room, to: peerId }));
+    sendSignal({ type: "admit", room, to: peerId });
     setKnockRequests((prev) => prev.filter((r) => r.peerId !== peerId));
   };
 
   const denyPeer = (peerId: string) => {
-    socketRef.current?.send(JSON.stringify({ type: "deny", room, to: peerId }));
+    sendSignal({ type: "deny", room, to: peerId });
     setKnockRequests((prev) => prev.filter((r) => r.peerId !== peerId));
   };
 
@@ -2429,15 +2562,11 @@ const buildDspChainSafe = async (
       };
       tone(784, ctx.currentTime, 0.35);        // G5
       tone(523.25, ctx.currentTime + 0.28, 0.5); // C5, ends ~0.78s after creation
-      // Fixed timeout instead of the last tone's onended: onended only fires once the
-      // context's own clock reaches the scheduled stop time, which never happens on a
-      // suspended (autoplay-blocked) context -- that silently leaked one AudioContext
-      // per knock forever. A plain setTimeout runs on the JS event loop regardless of
-      // the AudioContext's state, so this always closes it. Same pattern
-      // DeviceSettingsDialog's playTestTone already uses for the identical problem.
-      setTimeout(() => {
-        ctx.close().catch(() => {});
-      }, 1000);
+      // Closed on a timer, not from `onended`: on a context the browser suspended (autoplay
+      // policy) the oscillator never runs, so onended never fires and the context is never
+      // closed. Browsers cap concurrent AudioContexts (~6 in Chrome), so after a handful of
+      // knocks the constructor throws and the host's doorbell goes silent for the session (A15).
+      window.setTimeout(() => { ctx.close().catch(() => {}); }, 1200);
     } catch {
       // AudioContext blocked in some environments — silently skip.
     }
@@ -2774,6 +2903,10 @@ const buildDspChainSafe = async (
   const makeCleanupFor = (peerId: string, call: MediaConnection) => () => {
     if (activeCallRef.current.get(peerId) !== call) return;
     activeCallRef.current.delete(peerId);
+    // Detached here too, not just on `user-left`: a media connection can die without a
+    // departure, and the analyser then stayed wired to a dead stream while the 100ms poller
+    // kept reading it, once per abandoned peer id (A16).
+    removeSpeakerAnalyser(peerId);
     setRemotePeerIds((ids) => ids.filter((id) => id !== peerId));
     setPeers((prev) => { const next = { ...prev }; delete next[peerId]; return next; });
     pendingPeerIdsRef.current.delete(peerId);
@@ -2931,6 +3064,24 @@ const buildDspChainSafe = async (
   /** Snapshot-then-clear, so an id that callPeerIfReady legitimately re-adds (because
    *  peerReadyRef was still false) survives instead of being discarded by the clear. */
   const drainPendingPeers = (stream: MediaStream) => {
+    // Media-less answers first: these are not merely undialled, they are wired up wrong and
+    // stay silent for ever unless the connection is torn down and rebuilt (A5).
+    //
+    // Only worth doing once we actually have media to offer. This function is also called
+    // from the acquisition-FAILURE path with an empty stream, where re-dialling would tear
+    // down a working receive-only connection and rebuild one just as senderless — costing
+    // the remote video that was flowing and gaining nothing.
+    if (stream.getTracks().length > 0 && answeredWithoutMediaRef.current.size > 0) {
+      const toRepair = [...answeredWithoutMediaRef.current];
+      answeredWithoutMediaRef.current.clear();
+      toRepair.forEach((peerId) => {
+        // discardCall, not a hand-rolled close: it detaches the listeners first, so the close
+        // handler does not strip the peer from the roster — right for a departure, wrong when
+        // re-dialling the same person. callPeerIfReady then reaps the corpse and sees "none".
+        connectionsTo(peerId).forEach((conn) => discardCall(conn, "answered without media; re-dialling now that media exists"));
+        callPeerIfReady(peerId, stream);
+      });
+    }
     const ids = Array.from(pendingPeerIdsRef.current);
     pendingPeerIdsRef.current.clear();
     staggerDials(ids, stream, "drain-pending");
@@ -3115,6 +3266,8 @@ const buildDspChainSafe = async (
 
   useEffect(() => {
     console.log("[rejoin] VideoConference mount, room=", room, "role=", role, "url=", window.location.href);
+    // Captured once so the cleanup below clears the same map this run populated.
+    const attachTimers = attachTimersRef.current;
     stopAllLocalMediaTracks();
     clearParticipants();
     // Same reason as clearParticipants: the speaking store is module-scoped and survives a
@@ -3229,6 +3382,12 @@ const buildDspChainSafe = async (
           upsertParticipant(peerId, name || "Participant");
           upsertParticipantNpub(peerId, npubSnapshot[peerId] ?? null);
         });
+        // Prune as well as add. `participants` is rebuilt from the snapshot above, but
+        // `remotePeerIds` was only ever unioned into — so a peer whose `user-left` we missed
+        // kept a tile stuck on "Connecting…" while the People list correctly showed them
+        // gone, which is exactly when the snapshot is supposed to self-heal (M5).
+        const snapshotIds = new Set(Object.keys(snapshot).filter((id) => id !== openPeerIdRef.current));
+        setRemotePeerIds((ids) => ids.filter((id) => snapshotIds.has(id)));
         // The snapshot is the only authoritative roster we get, but it used to feed
         // participants alone — so anyone it named whose `new-user` we missed (or who
         // arrived while our peer was down) got a roster row and no tile at all. Dial
@@ -3442,12 +3601,12 @@ const buildDspChainSafe = async (
       });
 
       if (screenTrackRef.current) {
-        socketRef.current?.send(JSON.stringify({
+        sendSignal({
           type: "screen-share-start",
           room,
           from: openPeerIdRef.current,
           displayName,
-        }));
+        });
       }
     };
 
@@ -3599,6 +3758,11 @@ const buildDspChainSafe = async (
     // and the user is not left guessing meanwhile: each retry updates the "retrying (n/5)"
     // message, and the Retry button forces an immediate attempt at any point.
     const MAX_PEER_REBUILDS = 5;
+    // A session ceiling on top of the consecutive one. `peer.on("open")` resets the
+    // consecutive counter, so a peer server that accepts then drops the socket rebuilds for
+    // ever and never reaches the terminal banner — each iteration minting a fresh peer id and
+    // stranding another roster entry (M13).
+    const MAX_PEER_REBUILDS_PER_SESSION = 12;
 
     /**
      * How long the first Peer waits on the relay credential. Deliberately short: a dead
@@ -3834,7 +3998,11 @@ const buildDspChainSafe = async (
             // window. 170-230ms de-phases fine and holds the worst case near where it was.
             setTimeout(waitForLocalStream, 170 + Math.random() * 60);
           } else {
-            // Camera unavailable — answer without local stream so we can still receive remote video.
+            // Camera unavailable — answer without local stream so we can still receive remote
+            // video. That leaves the connection with no senders of our own, so record the peer:
+            // drainPendingPeers rebuilds it once media arrives, because no later track swap can
+            // attach audio to a connection that never had a sender (A5).
+            if (!screenTrackRef.current) answeredWithoutMediaRef.current.add(peerId);
             pace(() => {
               if (teardownRef.current) return;
               const ok = answered(() => call.answer(screenTrackRef.current ? new MediaStream([screenTrackRef.current]) : new MediaStream()));
@@ -3866,13 +4034,17 @@ const buildDspChainSafe = async (
         attempt: peerRetriesRef.current + 1,
         max: MAX_PEER_REBUILDS,
       });
-      if (peerRetriesRef.current >= MAX_PEER_REBUILDS) {
+      if (
+        peerRetriesRef.current >= MAX_PEER_REBUILDS ||
+        peerRebuildTotalRef.current >= MAX_PEER_REBUILDS_PER_SESSION
+      ) {
         setMediaLinkError(
           `Video connection unavailable (${reason}) — reconnecting failed ${MAX_PEER_REBUILDS} times. Use Retry, or rejoin the session.`
         );
         return;
       }
       const attempt = (peerRetriesRef.current += 1);
+      peerRebuildTotalRef.current += 1;
       const delay = 1000 * 2 ** (attempt - 1);
       setMediaLinkError(
         `Video connection unavailable (${reason}) — retrying (${attempt}/${MAX_PEER_REBUILDS})…`
@@ -4203,6 +4375,12 @@ const buildDspChainSafe = async (
       // this flag that handler would try to reconnect (or schedule a rebuild) on
       // the way out, leaving an orphan Peer behind after the user left the room.
       teardownRef.current = true;
+      // Cancel any in-flight attach retries: each holds a remote MediaStream and this
+      // component's closure, and nothing else would ever stop them (M2). Read through the
+      // captured map rather than the ref, which the lint rule cannot prove is still the
+      // same object by the time this cleanup runs.
+      attachTimers.forEach((id) => window.clearTimeout(id));
+      attachTimers.clear();
       // Drop every queued dial/answer. The individual actions re-check teardownRef anyway, but
       // clearing the timers means nothing is left holding a reference to a torn-down peer.
       signalPacerRef.current?.cancelAll();
@@ -4256,6 +4434,11 @@ const buildDspChainSafe = async (
     setShowRecoveryFallback(false);
     setCameraError(null);
     setIsCameraLoading(true);
+    // Both flags cleared, or Retry is not a retry. After "Continue with audio only" the video
+    // constraint is false, so a later Retry re-ran the same audio-only acquisition and video
+    // could never come back for that session — with nothing said about why (V7).
+    setAudioOnlyMode(false);
+    setNoMediaMode(false);
     setAcquireNonce((n) => n + 1);
   };
   const handleRecoveryAudioOnly = () => {
@@ -4376,14 +4559,33 @@ const buildDspChainSafe = async (
     // The registry is a ref, so tiles can't react to it — mirror membership into
     // state so a tile can drop its "Connecting…" overlay the moment media lands.
     setStreamedPeerIds((prev) => (prev.has(peerId) ? prev : new Set(prev).add(peerId)));
+    // Bounded, cancellable, and dropped on teardown. This used to recurse at 5Hz for ever
+    // with no cap, no teardown check and no stored handle — so a tile that never appeared
+    // held the remote MediaStream and this whole closure indefinitely, and because unmount
+    // swaps `videoRefs` for a fresh object the loop could never see the new one. Every
+    // leaked loop survived the remount and accumulated (M2).
+    const existing = attachTimersRef.current.get(peerId);
+    if (existing !== undefined) window.clearTimeout(existing);
+    attachTimersRef.current.delete(peerId);
+    let attempts = 0;
     const tryAttach = () => {
+      if (teardownRef.current) return;
       const videoEl = videoRefs.current?.[peerId];
       if (videoEl) {
+        attachTimersRef.current.delete(peerId);
         videoEl.srcObject = stream;
         videoEl.play().catch(console.warn);
         trySetSinkId(videoEl, speakerDeviceIdRef.current);
         attachSpeakerAnalyser(peerId, stream);
-      } else { setTimeout(tryAttach, 200); }
+        return;
+      }
+      if (attempts >= ATTACH_MAX_ATTEMPTS) {
+        attachTimersRef.current.delete(peerId);
+        console.warn(`[media] gave up attaching ${peerId} after ${ATTACH_MAX_ATTEMPTS} attempts`);
+        return;
+      }
+      attempts += 1;
+      attachTimersRef.current.set(peerId, window.setTimeout(tryAttach, ATTACH_RETRY_MS));
     };
     tryAttach();
   };
@@ -4433,10 +4635,17 @@ const buildDspChainSafe = async (
     [galleryTileCount, isPhone],
     controlsContainer ?? null,
   );
+  const galleryMeasured = gallerySpace.width > 0 && gallerySpace.height > 0;
   const galleryTileWidth =
-    isPhone || gallerySpace.width <= 0 || gallerySpace.height <= 0
+    isPhone || !galleryMeasured
       ? null
       : fitTiles(galleryTileCount, gallerySpace.width, gallerySpace.height);
+  // The phone counterpart: same measurement, fitted down one column instead of across a grid.
+  // Null off phones, so only ever one of the two is set.
+  const galleryTileHeight =
+    isPhone && galleryMeasured
+      ? fitPhoneTileHeight(galleryTileCount, gallerySpace.width, gallerySpace.height)
+      : null;
 
   const togglePinFromRoster = useCallback((peerId: string) => {
     setPinnedPeerId((prev) => (prev === peerId ? null : peerId));
@@ -4701,13 +4910,16 @@ const buildDspChainSafe = async (
                   display: "flex", flexWrap: "wrap", gap: 1,
                   // Centring is what turns spare space into breathing room around the
                   // tiles instead of a dead band underneath them.
-                  justifyContent: "center", alignContent: "center",
+                  // Phones top-align: they are the layout that actually overflows, and centred
+                  // overflow strands the first tile above the scroll origin, unreachable.
+                  justifyContent: "center",
+                  alignContent: isPhone ? "flex-start" : "center",
                   flex: 1, minHeight: 0,
-                  // Phones keep the scrolling single column of the mobile spec. Wider
-                  // layouts fit the grid to the space, so this rarely engages — but
-                  // tiles bottom out at MIN_TILE_WIDTH_PX, and a scrollbar beats
-                  // clipping a participant when even that can't fit.
-                  ...(isPhone ? {} : { overflowY: "auto" }),
+                  // Rarely engages now that both layouts fit their tiles to the measured space
+                  // — but tiles bottom out at a legibility floor, and scrolling beats clipping
+                  // a participant. Phones had no overflow here at all, so the excess escaped
+                  // into the body band and scrolled the whole room, control bar included.
+                  overflowY: "auto",
                 };
 
         const renderRosterTile = (sid: string) => {
@@ -4744,6 +4956,7 @@ const buildDspChainSafe = async (
                 {...commonProps}
                 role="grid"
                 tileWidth={galleryTileWidth}
+                tileHeight={galleryTileHeight}
                 hasStream={isLocalTile ? undefined : streamedPeerIds.has(sid)}
                 stuck={isLocalTile ? undefined : stuckPeerIds.has(sid)}
                 stuckReason={isLocalTile || !stuckVerdicts.has(sid) ? null : (STUCK_PEER_USER_COPY[stuckVerdicts.get(sid)!] ?? null)}
@@ -4841,17 +5054,20 @@ const buildDspChainSafe = async (
                     </NameBar>
                   </>
                 ) : (
-                  // Remote peer is sharing — show their stream full-size
+                  // Remote peer is sharing — show their stream full-size.
+                  //
+                  // Deliberately NOT gated on `isCameraLoading`: that is this device's own
+                  // camera acquisition, which has nothing to do with someone else's screen.
+                  // Gating on it meant the <video> was never mounted while the local camera
+                  // came up, so spotlightVideoRef never fired and the already-arrived share
+                  // could not attach at all — the viewer sat on a skeleton while the attach
+                  // retry spun (V9).
                   <>
-                    {isCameraLoading ? (
-                      <Skeleton variant="rectangular" sx={{ width: "100%", height: "100%", bgcolor: "brand.surfaceRaise" }} />
-                    ) : (
-                      <video
-                        ref={spotlightVideoRef}
-                        autoPlay playsInline muted={remoteAudioMuted}
-                        style={{ width: "100%", height: "100%", objectFit: "contain", display: "block" }}
-                      />
-                    )}
+                    <video
+                      ref={spotlightVideoRef}
+                      autoPlay playsInline muted={remoteAudioMuted}
+                      style={{ width: "100%", height: "100%", objectFit: "contain", display: "block" }}
+                    />
                     <NameBar>
                       <Typography variant="body2" sx={{ color: "text.primary", fontWeight: 700, textShadow: "0 1px 4px rgba(0,0,0,0.9)", lineHeight: 1.2 }}>
                         {participants[spotlightPeerId] || "Participant"}'s screen
@@ -4881,7 +5097,9 @@ const buildDspChainSafe = async (
         // In the shell band it fills the band and lets the band own the chrome;
         // standalone it keeps the original card so the lobby view is unchanged.
         ...(controlsContainer
-          ? { width: "100%", height: "100%", px: { xs: 2, sm: 3 } }
+          // xs padding is 8px, not 16: the bar is nowrap inside a shell that clips overflow,
+          // so every horizontal pixel here is one the exit button loses.
+          ? { width: "100%", height: "100%", px: { xs: 1, sm: 3 } }
           : { bgcolor: "background.paper", borderRadius: 2, py: { xs: 1.5, sm: 1 }, px: { xs: 2, sm: 1.5 }, boxShadow: "0 2px 12px rgba(0,0,0,0.06)" }),
         "@media (prefers-reduced-motion: reduce)": { transition: "none" },
       }}>
@@ -4891,16 +5109,17 @@ const buildDspChainSafe = async (
             bar reading identically to the client's despite the extra End Session
             button. Previously the icons were pushed left by whatever sat to their
             right, so the two roles saw visibly different control layouts. */}
-        <Box sx={{ display: "flex", alignItems: "center", flex: { sm: 1 }, minWidth: 0 }}>
-          {/* Elapsed time. The value comes from SessionPage so this and the header
-              band can never disagree. */}
-          {callStartedAt !== undefined && (
-            <CallTimer startedAt={callStartedAt} variant="plain" />
-          )}
-        </Box>
+        {/* Empty by design. The elapsed time lived here until it proved to be the header
+            band's chip a second time — same value, same source, two places to read it. The
+            zone stays: its flex:1 is half of what centres the control group. */}
+        <Box sx={{ display: "flex", alignItems: "center", flex: { sm: 1 }, minWidth: 0 }} />
 
-        {/* Icon buttons + quality dot — flex:1 on mobile spreads them evenly (Fitts's Law). */}
-        <Box sx={{ display: "flex", gap: 1, alignItems: "center", flex: { xs: 1, sm: "0 0 auto" }, justifyContent: { xs: "space-around", sm: "center" } }}>
+        {/* Icon buttons — flex:1 on mobile spreads them evenly (Fitts's Law).
+            4px gaps on a phone, not 8: the DSP status indicator joins this row whenever the
+            audio pipeline is degraded, and at 8px that pushed the bar to 376px — back over a
+            360px screen, clipping Leave off the edge again. The indicator earns its place
+            (it appears exactly when something is wrong), so the spacing gives way instead. */}
+        <Box sx={{ display: "flex", gap: { xs: 0.5, sm: 1 }, alignItems: "center", flex: { xs: 1, sm: "0 0 auto" }, justifyContent: { xs: "space-around", sm: "center" } }}>
           <Tooltip title={isMuted ? "Unmute" : "Mute"}>
             <IconButton onClick={toggleMute} size="medium" sx={{ color: isMuted ? "error.main" : "text.primary", bgcolor: isMuted ? "error.light" : "action.hover", p: { xs: 1.5, sm: 1 }, "&:hover": { bgcolor: isMuted ? "error.light" : "action.selected" } }}>
               {isMuted ? <MicOffIcon /> : <MicIcon />}
@@ -4916,21 +5135,50 @@ const buildDspChainSafe = async (
             </IconButton>
           </Tooltip>
 
-          <Tooltip title={isSharingScreen ? "Stop sharing" : "Share screen"}>
-            <IconButton
-              onClick={isSharingScreen ? confirmStopScreenShare : () => setShowAudioPrompt(true)}
-              size="medium"
-              sx={{ color: isSharingScreen ? "primary.main" : "text.primary", bgcolor: isSharingScreen ? "primary.light" : "action.hover", p: { xs: 1.5, sm: 1 }, "&:hover": { bgcolor: isSharingScreen ? "primary.light" : "action.selected" } }}
-            >
-              {isSharingScreen ? <StopScreenShareIcon /> : <ScreenShareIcon />}
-            </IconButton>
-          </Tooltip>
+          {/* Stopping is unambiguous, so it stays a single press. Starting offers the choice,
+              because "show everyone this thing" is the same intent whether the thing is a
+              window or a document, and presenting was otherwise reachable only by hunting
+              through the side panel. Where the browser cannot capture a screen — every phone —
+              the menu would hold one live item and one that always fails, so the button drops
+              the menu and becomes Present outright. */}
+          {(canShareDisplay || onPresentDocumentRequest) && (
+            <Tooltip title={isSharingScreen ? "Stop sharing" : canShareDisplay ? "Share screen or present" : "Present a document"}>
+              <IconButton
+                onClick={(e) =>
+                  isSharingScreen
+                    ? confirmStopScreenShare()
+                    : canShareDisplay
+                      ? (onPresentDocumentRequest ? setShareMenuAnchor(e.currentTarget) : setShowAudioPrompt(true))
+                      : onPresentDocumentRequest?.()
+                }
+                size="medium"
+                aria-label={isSharingScreen ? "Stop sharing" : canShareDisplay ? "Share screen or present a document" : "Present a document"}
+                sx={{ color: isSharingScreen ? "primary.main" : "text.primary", bgcolor: isSharingScreen ? "primary.light" : "action.hover", p: { xs: 1.5, sm: 1 }, "&:hover": { bgcolor: isSharingScreen ? "primary.light" : "action.selected" } }}
+              >
+                {isSharingScreen ? <StopScreenShareIcon /> : canShareDisplay ? <ScreenShareIcon /> : <DescriptionOutlinedIcon />}
+              </IconButton>
+            </Tooltip>
+          )}
+          <Menu
+            anchorEl={shareMenuAnchor}
+            open={Boolean(shareMenuAnchor)}
+            onClose={() => setShareMenuAnchor(null)}
+          >
+            <MenuItem onClick={() => { setShareMenuAnchor(null); setShowAudioPrompt(true); }}>
+              <ScreenShareIcon fontSize="small" sx={{ mr: 1.5 }} />
+              Share your screen
+            </MenuItem>
+            <MenuItem onClick={() => { setShareMenuAnchor(null); onPresentDocumentRequest?.(); }}>
+              <DescriptionOutlinedIcon fontSize="small" sx={{ mr: 1.5 }} />
+              Present a document
+            </MenuItem>
+          </Menu>
 
           {/* Sits next to Share screen: both capture and broadcast the session, so they
               group naturally, and it stays clear of the destructive exit buttons on the
               right. Sized like every other control — it was a 10px Box dot against 24px
               icons, which read as a rendering glitch rather than a button. */}
-          {!isPhone && role === "admin" && (
+          {!isPhone && role === "admin" && canShareDisplay && (
             <Tooltip title={isRecording ? "Stop recording" : "Start recording"}>
               <IconButton
                 onClick={() => (isRecording ? stopRecording() : startRecording())}
@@ -4967,22 +5215,11 @@ const buildDspChainSafe = async (
 
           {onOpenPanel && (
             <>
-              {/* Chat survives on the phone bar, People demotes — the spec's reduced
-                  set names Chat specifically, and both open the same panel. */}
-              {!isPhone && (
-                <Tooltip title="People">
-                  <IconButton
-                    onClick={() => onOpenPanel("people")}
-                    size="medium"
-                    sx={{ color: "text.primary", bgcolor: "action.hover", p: { xs: 1.5, sm: 1 }, "&:hover": { bgcolor: "action.selected" } }}
-                  >
-                    <Badge badgeContent={participantList.length} color="primary" max={99}>
-                      <PeopleOutlinedIcon />
-                    </Badge>
-                  </IconButton>
-                </Tooltip>
-              )}
-
+              {/* One button, not two: Chat and People opened the same panel a tab apart, and
+                  the panel carries its own tab strip, so the second bought a preselected tab
+                  at the price of a bar slot. Chat is kept as the one with an unread count;
+                  People stays reachable from the panel's tabs, the header's raised-hand chip
+                  and the phone's More menu. */}
               <Tooltip title="Chat">
                 <IconButton
                   onClick={() => onOpenPanel("chat")}
@@ -4999,7 +5236,10 @@ const buildDspChainSafe = async (
 
           {/* Gallery/speaker toggle — disabled while screen sharing, since that
               already forces its own spotlight layout regardless of this state. */}
-          {!isPhone && !isSharingScreen && remotePeerIds.length > 0 && (
+          {/* Two remote peers before this means anything: with one, gallery and speaker
+              differ only in which of the two tiles is larger, so the 1:1 consultation carried
+              a button whose effect barely registered. */}
+          {!isPhone && !isSharingScreen && remotePeerIds.length >= 2 && (
             <Tooltip title={layoutMode === "gallery" ? "Switch to speaker view" : "Switch to gallery view"}>
               <IconButton
                 onClick={() => setLayoutMode((m) => (m === "gallery" ? "speaker" : "gallery"))}
@@ -5057,62 +5297,43 @@ const buildDspChainSafe = async (
             </Tooltip>
           )}
 
-          {remotePeerIds.length > 0 && (
+          {/* Desktop only. Its meaning lives entirely in a hover tooltip, which a touch
+              device cannot show, so on a phone it was a 10px dot that said nothing — it
+              reads as a labelled row in the More menu instead. */}
+          {!isPhone && remotePeerIds.length > 0 && (
             <Tooltip title={qualityLabel[connQuality]}>
               <Box sx={{ width: 10, height: 10, borderRadius: "50%", bgcolor: qualityColor[connQuality], flexShrink: 0 }} />
             </Tooltip>
           )}
         </Box>
 
-        {/* Right zone — session-exit actions. flex:1 mirrors the left zone so the
-            centre group stays centred; both actions keep their own handlers. */}
+        {/* Right zone — session exit. flex:1 mirrors the left zone so the centre group stays
+            centred. Desktop carries Leave and, for the lawyer, End Session; the phone bar
+            carries Leave alone (see below). */}
         <Box sx={{
           display: "flex", alignItems: "center", gap: 1,
           flex: { sm: 1 }, justifyContent: { sm: "flex-end" },
         }}>
-        {/* On phones these become circular icons matching the rest of the bar. As
-            full-width text buttons they wrapped onto their own row, which is what
-            made the phone bar read as two stacked strips rather than one control
-            bar. Same handlers and same confirm dialogs either way — only the
-            presentation differs, and the dialogs still carry the wording, so the
-            destructive action is never a bare unlabelled tap. */}
+        {/* On phones Leave becomes a circular icon matching the rest of the bar. As a
+            full-width text button it wrapped onto its own row, which is what made the phone
+            bar read as two stacked strips rather than one control bar. Same handler and same
+            confirm dialog either way, so the destructive action is never a bare tap. */}
         {isPhone ? (
-          <>
-            <Tooltip title="Leave call">
-              <IconButton
-                aria-label="Leave call"
-                onClick={async () => {
-                  const confirmed = await confirmExit("Leave call?", "This will disconnect you from the session.", "Leave Call");
-                  if (confirmed) onLeaveCall();
-                }}
-                sx={{ p: 1.5, flexShrink: 0, bgcolor: "error.main", color: "error.contrastText", "&:hover": { bgcolor: "error.dark" } }}
-              >
-                <CallEndIcon />
-              </IconButton>
-            </Tooltip>
-
-            {role === "admin" && (
-              <Tooltip title="End session for all">
-                <IconButton
-                  aria-label="End session for all"
-                  onClick={async () => {
-                    const confirmed = await confirmExit(
-                      "End session for all?",
-                      "This will immediately end the session for every participant. This cannot be undone.",
-                      "End Session",
-                    );
-                    if (confirmed) {
-                      socketRef.current?.send(JSON.stringify({ type: "end-session", room, peerId: localPeerId }));
-                      onEndCall();
-                    }
-                  }}
-                  sx={{ p: 1.5, flexShrink: 0, color: "error.main", border: "1px solid", borderColor: "error.main", "&:hover": { bgcolor: "error.light" } }}
-                >
-                  <GavelIcon />
-                </IconButton>
-              </Tooltip>
-            )}
-          </>
+          // Leave is the only exit on the bar. End Session moved into More: two adjacent red
+          // targets 8px apart is a misfire on the one action that cannot be undone, and
+          // dropping it is what brings the bar inside 360px.
+          <Tooltip title="Leave call">
+            <IconButton
+              aria-label="Leave call"
+              onClick={async () => {
+                const confirmed = await confirmExit("Leave call?", "This will disconnect you from the session.", "Leave Call");
+                if (confirmed) onLeaveCall();
+              }}
+              sx={{ p: 1.5, flexShrink: 0, bgcolor: "error.main", color: "error.contrastText", "&:hover": { bgcolor: "error.dark" } }}
+            >
+              <CallEndIcon />
+            </IconButton>
+          </Tooltip>
         ) : (
           <>
             <Button
@@ -5136,7 +5357,7 @@ const buildDspChainSafe = async (
                     "End Session",
                   );
                   if (confirmed) {
-                    socketRef.current?.send(JSON.stringify({ type: "end-session", room, peerId: localPeerId }));
+                    sendSignal({ type: "end-session", room, peerId: localPeerId });
                     onEndCall();
                   }
                 }}
@@ -5177,7 +5398,8 @@ const buildDspChainSafe = async (
           </MenuItem>
         )}
 
-        {!isSharingScreen && remotePeerIds.length > 0 && (
+        {/* Same two-remote threshold the bar's toggle uses. */}
+        {!isSharingScreen && remotePeerIds.length >= 2 && (
           <MenuItem onClick={() => { setMoreAnchor(null); setLayoutMode((m) => (m === "gallery" ? "speaker" : "gallery")); }}>
             <ListItemIcon>
               {layoutMode === "gallery" ? <ViewSidebarIcon fontSize="small" /> : <GridViewIcon fontSize="small" />}
@@ -5186,7 +5408,9 @@ const buildDspChainSafe = async (
           </MenuItem>
         )}
 
-        {role === "admin" && (
+        {/* Recording is screen capture, so it is absent on the phones this menu is for — but
+            the same menu serves a small tablet, which may be capable. */}
+        {role === "admin" && canShareDisplay && (
           <MenuItem onClick={() => { setMoreAnchor(null); if (isRecording) stopRecording(); else startRecording(); }}>
             <ListItemIcon>
               {isRecording
@@ -5206,6 +5430,45 @@ const buildDspChainSafe = async (
           <ListItemIcon><NetworkCheckIcon fontSize="small" /></ListItemIcon>
           <ListItemText>{diagPanelVisible ? "Hide connection diagnostics" : "Show connection diagnostics"}</ListItemText>
         </MenuItem>
+
+        {/* Not a command — the bar's quality dot, restated as something a touch device can
+            actually read. `disabled` blocks the click, so keep it legible rather than letting
+            it grey out to the disabled colour. */}
+        {remotePeerIds.length > 0 && (
+          <MenuItem disabled sx={{ "&.Mui-disabled": { opacity: 1 } }}>
+            <ListItemIcon>
+              <Box sx={{ width: 10, height: 10, borderRadius: "50%", bgcolor: qualityColor[connQuality] }} />
+            </ListItemIcon>
+            <ListItemText slotProps={{ primary: { variant: "body2", color: "text.secondary" } }}>
+              {qualityLabel[connQuality]}
+            </ListItemText>
+          </MenuItem>
+        )}
+
+        {role === "admin" && [
+          <Divider key="end-session-divider" />,
+          // Same handler and same confirm dialog as the desktop button; only the position
+          // differs, so the irreversible action still cannot be a bare tap.
+          <MenuItem
+            key="end-session"
+            onClick={async () => {
+              setMoreAnchor(null);
+              const confirmed = await confirmExit(
+                "End session for all?",
+                "This will immediately end the session for every participant. This cannot be undone.",
+                "End Session",
+              );
+              if (confirmed) {
+                sendSignal({ type: "end-session", room, peerId: localPeerId });
+                onEndCall();
+              }
+            }}
+            sx={{ color: "error.main" }}
+          >
+            <ListItemIcon><GavelIcon fontSize="small" sx={{ color: "error.main" }} /></ListItemIcon>
+            <ListItemText>End session for all</ListItemText>
+          </MenuItem>,
+        ]}
       </Menu>
 
       {/* Participant roster now lives in the room panel's People tab
