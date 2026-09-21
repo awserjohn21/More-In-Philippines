@@ -535,7 +535,7 @@ const ThumbnailTile = React.memo(({
               )}
             </Box>
           )}
-          {(isGrid ? hasStream && isCameraOff : !isFocused && isCameraOff) && (
+          {(isGrid ? hasStream && isCameraOff : isCameraOff) && (
             <Box sx={{ position: "absolute", inset: 0, bgcolor: "brand.surface2", display: "flex", alignItems: "center", justifyContent: "center" }}>
               <VideocamOffIcon sx={{ color: "text.disabled", fontSize: isGrid ? 32 : 20 }} />
             </Box>
