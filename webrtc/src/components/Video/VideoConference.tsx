@@ -847,6 +847,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
   const initialMuteStateSentRef = useRef(false);
   const isCameraOffRef = useRef(isCameraOff);
   const isMutedRef = useRef(isMuted);
+  const handRaisedRef = useRef(handRaised);
   // Current desired DSP prefs, readable from the watchdog and the visibility re-arm
   // effect (see dspLostRef above) -- same staleness problem as isCameraOffRef/isMutedRef.
   const noiseCancellationRef = useRef(noiseCancellation);
@@ -931,6 +932,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
   useEffect(() => { spotlightPeerIdRef.current = spotlightPeerId; }, [spotlightPeerId]);
   useEffect(() => { isCameraOffRef.current = isCameraOff; }, [isCameraOff]);
   useEffect(() => { isMutedRef.current = isMuted; }, [isMuted]);
+  useEffect(() => { handRaisedRef.current = handRaised; }, [handRaised]);
   // Mirrors for the DSP visibility re-arm effect below -- same staleness problem as
   // isMutedRef/isCameraOffRef: the watchdog and the re-arm listener are long-lived
   // closures that outlive any single render and must read the CURRENT desired prefs,
@@ -3053,6 +3055,21 @@ const buildDspChainSafe = async (
     hasSentJoinRef.current = true;
     maybeSendInitialCameraState(isCameraOffRef.current);
     maybeSendInitialMuteState(isMutedRef.current);
+    // Same reasoning as the camera/mute re-arm above: a rebuild mints a fresh peerId, and the
+    // server's raised_hands/screen_shares maps are keyed by peer id with no transfer on rejoin --
+    // without re-announcing under the new id, a raised hand or spotlight tile stays pointed at
+    // the abandoned id after the reap clears it.
+    if (handRaisedRef.current) {
+      ws.send(JSON.stringify({ type: "raise-hand", room, from: openPeerIdRef.current }));
+    }
+    if (screenTrackRef.current) {
+      ws.send(JSON.stringify({
+        type: "screen-share-start",
+        room,
+        from: openPeerIdRef.current,
+        displayName: displayNameRef.current || "Participant",
+      }));
+    }
   };
 
   const forceSendJoin = () => {
