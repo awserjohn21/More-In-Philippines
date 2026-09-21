@@ -2654,6 +2654,14 @@ const buildDspChainSafe = async (
     if (t) { clearTimeout(t); selfPromotionTimersRef.current.delete(peerId); }
   };
 
+  /** Unlike cancelSelfPromotion, clears every pending glare timer -- for unmount and peer
+   *  rebuild, where the glare-ownership decision baked into each one (frozen at schedule time
+   *  under the old peer identity) is no longer valid and must not fire blind. */
+  const cancelAllSelfPromotions = () => {
+    selfPromotionTimersRef.current.forEach((t) => clearTimeout(t));
+    selfPromotionTimersRef.current.clear();
+  };
+
   /**
    * Our own ICE state listeners. There were previously ZERO of these in the app --
    * connectionState was read only from edge-triggered roster handlers, so a connection that
@@ -3830,6 +3838,7 @@ const buildDspChainSafe = async (
       );
       try { peerRef.current?.destroy(); } catch (e) { console.debug("peer already destroyed", e); }
       peerRef.current = null;
+      cancelAllSelfPromotions();
       // Refresh the relay credential while the backoff runs, so the timer's createPeer() finds a
       // warm cache. Not awaited and not forced: primeIceServers is a synchronous no-op while the
       // cached credential is outside its expiry skew, so the common rebuild costs nothing, and a
@@ -3848,6 +3857,7 @@ const buildDspChainSafe = async (
       window.clearTimeout(peerRebuildTimerRef.current ?? undefined);
       try { peerRef.current?.destroy(); } catch (e) { console.debug("peer already destroyed", e); }
       peerRef.current = null;
+      cancelAllSelfPromotions();
       setMediaLinkError("Reconnecting video…");
       // Retry is the user's escape hatch from a wedged link, and a missing or expired relay
       // credential is one thing that can wedge it. Force a refresh, but don't block the click on
@@ -4146,6 +4156,7 @@ const buildDspChainSafe = async (
       retryMediaLinkRef.current = null;
       if (peerRebuildTimerRef.current) { window.clearTimeout(peerRebuildTimerRef.current); peerRebuildTimerRef.current = null; }
       if (iceRefreshTimerRef.current) { window.clearInterval(iceRefreshTimerRef.current); iceRefreshTimerRef.current = null; }
+      cancelAllSelfPromotions();
       peerRetriesRef.current = 0;
       screenTrackRef.current?.stop(); screenTrackRef.current = null;
       cameraStreamRef.current = null;
