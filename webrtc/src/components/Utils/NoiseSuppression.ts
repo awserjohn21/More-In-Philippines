@@ -3,6 +3,7 @@ import rnnoiseWasmUrl from "@sapphi-red/web-noise-suppressor/rnnoise.wasm?url";
 import rnnoiseSimdWasmUrl from "@sapphi-red/web-noise-suppressor/rnnoise_simd.wasm?url";
 import rnnoiseWorkletUrl from "@sapphi-red/web-noise-suppressor/rnnoiseWorklet.js?url";
 import noiseGateWorkletUrl from "@sapphi-red/web-noise-suppressor/noiseGateWorklet.js?url";
+import { DspResult, dspLog } from "./AudioDspTypes";
 
 /**
  * RNNoise — open-source ML-based noise suppression model (Xiph.org / Mozilla).
@@ -10,60 +11,113 @@ import noiseGateWorkletUrl from "@sapphi-red/web-noise-suppressor/noiseGateWorkl
  * fans, music, background voices) far better than browser-native `noiseSuppression`.
  *
  * Sample rate must be 48 kHz — the model was trained on 48 kHz audio.
+ *
+ * Every exit path returns a `DspResult` with a status and logs why. Returning the raw
+ * stream silently — which this file used to do on three separate paths — is what let a
+ * call run with no suppression at all while the UI reported it enabled.
  */
 
-let cachedWasm: ArrayBuffer | null = null;
+const GATE_OPEN_DB = -45;
+const GATE_CLOSE_DB = -55;
+const GATE_HOLD_MS = 150;
 
-interface NoiseSuppressionResult {
-  stream: MediaStream;
-  cleanup: () => void;
-}
+/**
+ * Tri-state WASM cache. Previously a plain `ArrayBuffer | null`, which meant a failed
+ * load looked identical to "not loaded yet" and was retried from scratch on every
+ * subsequent call in the same tab.
+ */
+type WasmCache =
+  | { state: "unloaded" }
+  | { state: "loaded"; binary: ArrayBuffer }
+  | { state: "failed"; reason: string };
+
+let wasmCache: WasmCache = { state: "unloaded" };
+
+/** Exposed for tests — module state otherwise persists across cases. */
+export const __resetRnnoiseWasmCache = () => {
+  wasmCache = { state: "unloaded" };
+};
+
+const passthrough = (
+  stream: MediaStream,
+  status: DspResult["status"],
+  reason?: string,
+): DspResult => ({ stream, cleanup: () => {}, status, reason });
 
 /**
  * Applies RNNoise to the audio track of `inputStream`.
- * Returns a new MediaStream combining the original video track(s) with a processed audio track.
- * On unsupported browsers (no AudioWorklet / WebAssembly) returns the original stream untouched.
+ *
+ * Returns a new MediaStream combining the original video track(s) with a processed
+ * audio track when `status === "active"`; otherwise returns `inputStream` untouched
+ * with a status explaining why.
+ *
+ * `sharedContext` lets the caller run this and `VoiceEnhancement` in one AudioContext
+ * instead of two chained graphs. When omitted, a 48 kHz context is created and owned
+ * by the returned `cleanup`.
  */
 export const applyRnnoiseToStream = async (
-  inputStream: MediaStream
-): Promise<NoiseSuppressionResult> => {
+  inputStream: MediaStream,
+  sharedContext?: AudioContext,
+): Promise<DspResult> => {
   if (typeof AudioWorkletNode === "undefined" || typeof WebAssembly === "undefined") {
-    return { stream: inputStream, cleanup: () => {} };
+    const reason = "AudioWorklet or WebAssembly unavailable in this browser";
+    dspLog.warn(`rnnoise: UNAVAILABLE — ${reason}`);
+    return passthrough(inputStream, "unsupported", reason);
   }
 
   const audioTracks = inputStream.getAudioTracks();
   if (audioTracks.length === 0) {
-    return { stream: inputStream, cleanup: () => {} };
+    const reason = "stream carries no audio track";
+    dspLog.warn(`rnnoise: UNAVAILABLE — ${reason}`);
+    return passthrough(inputStream, "unsupported", reason);
   }
+
+  if (wasmCache.state === "failed") {
+    dspLog.warn(`rnnoise: FAILED — wasm load previously failed (${wasmCache.reason}), not retrying`);
+    return passthrough(inputStream, "failed", wasmCache.reason);
+  }
+
+  let ctx: AudioContext | undefined;
+  const ownsContext = !sharedContext;
 
   try {
     // RNNoise requires 48 kHz sample rate.
-    const ctx = new AudioContext({ sampleRate: 48000 });
+    ctx = sharedContext ?? new AudioContext({ sampleRate: 48000 });
     // AudioContext may start suspended in async callbacks — resume before processing.
     await ctx.resume();
 
-    if (!cachedWasm) {
-      cachedWasm = await loadRnnoise({
-        url: rnnoiseWasmUrl,
-        simdUrl: rnnoiseSimdWasmUrl,
-      });
+    if (wasmCache.state === "unloaded") {
+      const startedAt = performance.now();
+      try {
+        const binary = await loadRnnoise({
+          url: rnnoiseWasmUrl,
+          simdUrl: rnnoiseSimdWasmUrl,
+        });
+        wasmCache = { state: "loaded", binary };
+        dspLog.info(`rnnoise: wasm loaded in ${Math.round(performance.now() - startedAt)}ms`);
+      } catch (err) {
+        const reason = err instanceof Error ? err.message : "wasm fetch rejected";
+        wasmCache = { state: "failed", reason };
+        throw err;
+      }
     }
 
     await ctx.audioWorklet.addModule(noiseGateWorkletUrl);
     await ctx.audioWorklet.addModule(rnnoiseWorkletUrl);
+    dspLog.info("rnnoise: worklets registered — rnnoise, noise-gate");
 
     const audioOnlyStream = new MediaStream(audioTracks);
     const source = ctx.createMediaStreamSource(audioOnlyStream);
 
     const gate = new NoiseGateWorkletNode(ctx, {
-      openThreshold: -45,
-      closeThreshold: -55,
-      holdMs: 150,
+      openThreshold: GATE_OPEN_DB,
+      closeThreshold: GATE_CLOSE_DB,
+      holdMs: GATE_HOLD_MS,
       maxChannels: 2,
     });
 
     const rnnoiseNode = new RnnoiseWorkletNode(ctx, {
-      wasmBinary: cachedWasm,
+      wasmBinary: (wasmCache as { state: "loaded"; binary: ArrayBuffer }).binary,
       maxChannels: 2,
     });
     const dest = ctx.createMediaStreamDestination();
@@ -83,13 +137,19 @@ export const applyRnnoiseToStream = async (
       try { rnnoiseNode.disconnect(); } catch { /* noop */ }
       try { source.disconnect(); } catch { /* noop */ }
       try { rnnoiseNode.destroy(); } catch { /* noop */ }
-      ctx.close().catch(() => {});
+      // Only tear down a context we created — a shared one outlives this stage.
+      if (ownsContext) ctx?.close().catch(() => {});
       dest.stream.getTracks().forEach((t) => t.stop());
     };
 
-    return { stream: processedStream, cleanup };
+    dspLog.info(
+      `rnnoise: active — gate open=${GATE_OPEN_DB}dB close=${GATE_CLOSE_DB}dB hold=${GATE_HOLD_MS}ms`,
+    );
+    return { stream: processedStream, cleanup, status: "active" };
   } catch (err) {
-    console.warn("RNNoise setup failed, falling back to raw stream:", err);
-    return { stream: inputStream, cleanup: () => {} };
+    const reason = err instanceof Error ? err.message : String(err);
+    dspLog.error(`rnnoise: FAILED — ${reason}`);
+    if (ownsContext) ctx?.close().catch(() => {});
+    return passthrough(inputStream, "failed", reason);
   }
 };

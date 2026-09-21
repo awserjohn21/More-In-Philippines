@@ -65,6 +65,24 @@ const PUBLISH_RELAY_TIMEOUT_MS = 4_500;
  * relay filter.
  */
 const STALE_WELCOME_MAX_AGE_S = 24 * 60 * 60;
+/** How often the inbox re-logs its relay connection status while open — see
+ * the recurring `logConnectionStatus` call in `openInbox`. */
+const CONNECTION_STATUS_LOG_INTERVAL_MS = 5 * 60_000;
+/**
+ * How long `fetchPeerKeyPackage` keeps listening after seeing a key package
+ * that clears `minCreatedAtSec`, in case a genuinely newer one from another
+ * relay is still in flight. Without this, the fetch resolved on the FIRST
+ * event to pass the freshness bar, and relay delivery order is not
+ * newest-first — so right after a peer's logout/relogin, their stale
+ * pre-logout package (still under the freshness threshold) could win the
+ * race against their brand-new one simply by arriving first, even though the
+ * old package's private key material no longer exists on the peer's fresh
+ * engine. Re-armed on every improving candidate, so this only adds latency
+ * while a race is actually in progress — a single relay with one matching
+ * package still resolves as soon as it arrives plus this window's worth of
+ * quiet.
+ */
+const KEY_PACKAGE_SETTLE_MS = 700;
 
 /** The slice of SimplePool this module uses — lets tests inject a fake relay. */
 export interface RelayPool {
@@ -77,10 +95,27 @@ export interface RelayPool {
 }
 
 let sharedPool: RelayPool | null = null;
-/** Process-wide SimplePool (default); tests pass their own {@link RelayPool}. */
+/**
+ * Process-wide SimplePool (default); tests pass their own {@link RelayPool}.
+ *
+ * `enableReconnect`/`enablePing` turn on the library's own exponential-backoff
+ * reconnection and ping/pong health-checks for every relay this pool touches
+ * — matches `nostrDmSocket.ts`'s pool (T3). Without this, a relay connection
+ * that goes idle-dead (e.g. a NAT/mobile-carrier silently dropping a long-idle
+ * WebSocket with no close frame) never gets detected or redialed: the pool
+ * still thinks it's live, subscriptions on it never fire again, and publishes
+ * against it silently hang/fail. Since the gift-wrap inbox subscription
+ * (`mlsInboxShared.ts`) is opened once per login and never re-issued on its
+ * own, a message that only ever landed on that one dropped relay would
+ * otherwise sit there unread for the rest of the session, even after that
+ * relay becomes reachable again. This was the root cause of a real report — a
+ * client's backgrounded tab going silent after ~20-30min idle while the
+ * lawyer's actively-used tab kept working, because only the backgrounded
+ * side's connection ever went idle long enough to hit this.
+ */
 export function defaultPool(): RelayPool {
   if (!sharedPool) {
-    sharedPool = new SimplePool() as unknown as RelayPool;
+    sharedPool = new SimplePool({ enableReconnect: true, enablePing: true }) as unknown as RelayPool;
   }
   return sharedPool;
 }
@@ -200,6 +235,23 @@ export async function publishKeyPackage(
   pool: RelayPool = defaultPool(),
 ): Promise<boolean> {
   const event = JSON.parse(await session.createKeyPackage(relays)) as NostrEvent;
+  // Temporary inspection log — the signed Nostr event wrapping this key
+  // package. `content` is the raw, wasm-serialized MLS KeyPackage (base64/
+  // binary-ish text) produced inside mdk-core/openmls; it won't read as
+  // separate labeled fields (encryption key, signature key, credential, etc.)
+  // the way the RFC 9420 spec describes them — that structure is encoded
+  // inside these bytes, not visible from the outside without deserializing
+  // them the same way openmls does internally.
+  console.debug("[mls] own key package event", {
+    id: event.id,
+    pubkey: event.pubkey,
+    kind: event.kind,
+    created_at: event.created_at,
+    tags: event.tags,
+    contentLength: event.content?.length,
+    contentPreview: event.content?.slice(0, 120),
+    sig: event.sig,
+  });
   const results = await Promise.all(settleWithTimeout(pool.publish(relays, event), PUBLISH_RELAY_TIMEOUT_MS));
   logPerRelayPublishResult("key package publish", relays, results);
   return anyAccepted(results);
@@ -226,11 +278,13 @@ export function fetchPeerKeyPackage(
   return new Promise((resolve) => {
     let newest: NostrEvent | null = null;
     let done = false;
+    let settleTimer: ReturnType<typeof setTimeout> | null = null;
     // Deferred so it runs after `subscribeMany` returns (a fast/in-memory relay
     // can fire `oneose` synchronously, before `sub` is assigned).
     const finish = () => {
       if (done) return;
       done = true;
+      if (settleTimer) clearTimeout(settleTimer);
       queueMicrotask(() => sub.close());
       resolve(newest ? { eventJson: JSON.stringify(newest), createdAt: newest.created_at } : null);
     };
@@ -242,16 +296,24 @@ export function fetchPeerKeyPackage(
       { kinds: [KIND_KEY_PACKAGE], authors: [peerPubkeyHex], limit: 5 },
       {
         onevent: (e) => {
-          if (!newest || e.created_at > newest.created_at) newest = e;
-          // Short-circuit: the moment a fresh-enough package arrives, resolve
-          // immediately instead of waiting out EOSE_TIMEOUT_MS for every relay
-          // to EOSE (one dead relay otherwise pins this to the full 4s each
-          // attempt). The 4s ceiling then only applies while nothing fresh has
-          // shown up yet, which is the legitimate "still waiting" case.
-          if (minCreatedAtSec !== undefined && e.created_at >= minCreatedAtSec) {
-            finish();
+          const improved = !newest || e.created_at > newest.created_at;
+          if (improved) newest = e;
+          // Once a fresh-enough package has arrived, don't resolve on it
+          // immediately (see KEY_PACKAGE_SETTLE_MS) — arm/re-arm a short
+          // settle window instead, so a genuinely newer package still in
+          // flight on another relay gets a chance to overtake it. This still
+          // avoids waiting out the full EOSE_TIMEOUT_MS once nothing more is
+          // coming (a dead relay no longer pins every attempt to 4s), it just
+          // no longer trusts the very first arrival as the final answer.
+          if (minCreatedAtSec !== undefined && e.created_at >= minCreatedAtSec && improved) {
+            if (settleTimer) clearTimeout(settleTimer);
+            settleTimer = setTimeout(finish, KEY_PACKAGE_SETTLE_MS);
           }
         },
+        // Fires once, after every relay in the group has reached EOSE — at
+        // that point no relay has more backlog to send, so there is nothing
+        // left for a pending settle window to wait for; resolving right away
+        // is correct, not a shortcut.
         oneose: finish,
       },
     );
@@ -271,7 +333,32 @@ export async function sendWelcome(
   pool: RelayPool = defaultPool(),
 ): Promise<boolean> {
   const rumor = JSON.parse(welcomeRumorJson);
+  // Temporary inspection log — shows both layers of the envelope. `rumor` is
+  // the INNER kind-444 welcome, unsigned and unwrapped (this is literally
+  // what's "inside" before any locking happens — its `content` is the raw
+  // MLS welcome data from mdk-core, same caveat as the key package log: it
+  // won't read as separate labeled fields, just an opaque blob). `wrap` is
+  // the OUTER kind-1059 gift wrap actually published — note its `pubkey` is
+  // a random one-time key, never `ownSecretKey`'s real pubkey, which is the
+  // whole anti-correlation trick.
+  console.debug("[mls] envelope — inner rumor (kind 444, before wrapping)", {
+    kind: rumor.kind,
+    created_at: rumor.created_at,
+    contentLength: rumor.content?.length,
+    contentPreview: rumor.content?.slice(0, 120),
+    tags: rumor.tags,
+  });
   const wrap = nip59.wrapEvent(rumor, ownSecretKey, peerPubkeyHex);
+  console.debug("[mls] envelope — outer gift wrap (kind 1059, what actually gets sent)", {
+    id: wrap.id,
+    pubkey: wrap.pubkey,
+    kind: wrap.kind,
+    created_at: wrap.created_at,
+    tags: wrap.tags,
+    contentLength: wrap.content?.length,
+    contentPreview: wrap.content?.slice(0, 120),
+    sig: wrap.sig,
+  });
   const results = await Promise.all(settleWithTimeout(pool.publish(relays, wrap), PUBLISH_RELAY_TIMEOUT_MS));
   logPerRelayPublishResult("welcome publish", relays, results);
   return anyAccepted(results);
@@ -284,6 +371,20 @@ export async function sendGroupMessage(
   pool: RelayPool = defaultPool(),
 ): Promise<boolean> {
   const event = JSON.parse(messageEventJson) as NostrEvent;
+  // Temporary inspection log — this is the ratchet step made visible. `event`
+  // is already MLS-ciphertext by the time it reaches this function (mdk
+  // encrypted it with the current, one-time message key before we ever saw
+  // it) — so `content` here is opaque ciphertext, not plaintext. The `h` tag
+  // identifies which pairwise line/group this message belongs to.
+  console.debug("[mls] message — ciphertext being published (kind 445, ratchet already advanced)", {
+    id: event.id,
+    pubkey: event.pubkey,
+    kind: event.kind,
+    created_at: event.created_at,
+    groupTag: event.tags?.find((t) => t[0] === "h")?.[1],
+    contentLength: event.content?.length,
+    contentPreview: event.content?.slice(0, 120),
+  });
   const results = await Promise.all(settleWithTimeout(pool.publish(relays, event), PUBLISH_RELAY_TIMEOUT_MS));
   logPerRelayPublishResult("group message publish", relays, results);
   return anyAccepted(results);
@@ -294,7 +395,7 @@ export interface InboxHandlers {
    * callers that multiplex several groups (see mlsInboxShared.ts) use it to
    * route to the right conversation without needing a second lookup. */
   onMessage?: (
-    msg: { id: string; sender: string; content: string; tags: string[][]; createdAt: number },
+    msg: { id: string; sender: string; content: string; tags?: string[][]; createdAt: number },
     nostrGroupId: string,
   ) => void;
   onGroupJoined?: (info: { mlsGroupId: string }) => void;
@@ -334,10 +435,25 @@ export function openInbox(
     const nostrGroupId = e.tags.find((t) => t[0] === "h")?.[1] ?? "";
     try {
       const res = await session.processMessage(JSON.stringify(e));
-      console.debug("[mls] group message event processed", res.type);
+      // Temporary inspection log — the payoff moment: ciphertext (kind 445,
+      // logged as opaque bytes over in sendGroupMessage) went in, and the
+      // ratchet's current key decrypted it back into readable plaintext here.
+      if (res.type === "message") {
+        console.debug("[mls] message — decrypted plaintext (ratchet key consumed)", {
+          sender: res.sender,
+          content: res.content,
+          createdAt: res.createdAt,
+          groupId: nostrGroupId,
+        });
+      } else {
+        console.debug("[mls] group message event processed", res.type);
+      }
       if (res.type === "message") handlers.onMessage?.(res, nostrGroupId);
-    } catch {
-      console.debug("[mls] group message event failed to process", e.id);
+    } catch (err) {
+      // console.warn so this reaches clientLogBuffer.ts's ring buffer -- a
+      // message that arrived but couldn't be decrypted is a real failure, not
+      // routine noise (unlike the "not addressed to us" gift-wrap case below).
+      console.warn("[mls] group message event failed to process", e.id, err);
       handlers.onError?.("PROCESS_FAILED");
     }
   };
@@ -365,21 +481,23 @@ export function openInbox(
         onevent: async (e) => {
           if (seen.has(e.id)) return;
           seen.add(e.id);
-          console.debug("[mls] gift wrap received", e.id);
 
           // Unwrap on its own: failure here is expected steady-state noise
-          // (someone else's DM / not addressed to us).
+          // (someone else's DM / not addressed to us). Not logged — a fresh
+          // inbox subscription replays every gift wrap relays have ever seen
+          // for this pubkey (no `since` bound; see the comment on
+          // STALE_WELCOME_MAX_AGE_S for why), so most of what arrives here is
+          // backlog that was never meant for MLS in the first place.
           let rumor: { kind: number } & Record<string, unknown>;
           try {
             rumor = nip59.unwrapEvent(e, ownSecretKey);
           } catch {
-            console.debug("[mls] gift wrap not decryptable by us (expected noise)");
             return;
           }
-          console.debug("[mls] gift wrap unwrapped, rumor kind", rumor.kind);
           if (rumor.kind !== KIND_WELCOME) {
             return; // e.g. a NIP-17 kind-14 DM sharing the 1059 gift-wrap kind
           }
+          console.debug("[mls] gift wrap unwrapped — welcome", e.id);
 
           // Reject stale welcomes BEFORE attempting to join: mdk-core caches a
           // failed join ("previously failed to process") forever, so a dead
@@ -405,7 +523,9 @@ export function openInbox(
             console.debug("[mls] joined group via welcome", res.mlsGroupId);
             handlers.onGroupJoined?.(res);
           } catch (err) {
-            console.debug("[mls] welcome received but joinGroup FAILED", err);
+            // console.warn so this reaches clientLogBuffer.ts's ring buffer --
+            // a welcome addressed to us that fails to join is a real error.
+            console.warn("[mls] welcome received but joinGroup FAILED", err);
             handlers.onError?.("MLS_JOIN_FAILED");
           }
         },
@@ -423,9 +543,18 @@ export function openInbox(
   // same relay, which silently looks identical to "the welcome never arrived."
   logConnectionStatus("inbox subscribed", pool);
   setTimeout(() => logConnectionStatus("inbox subscribed (+3s)", pool), 3000);
+  // Recurring, not just at open: a connection that dies hours into an idle
+  // conversation (the original motivation for this whole diagnostic) is
+  // invisible to a one-time check at startup. This is pure introspection of
+  // the pool's own bookkeeping (no network calls of its own), so it's cheap
+  // enough to run indefinitely for as long as the inbox is open.
+  const statusInterval = setInterval(() => logConnectionStatus("inbox periodic check", pool), CONNECTION_STATUS_LOG_INTERVAL_MS);
 
   return {
     refresh,
-    close: () => subs.forEach((s) => s.close()),
+    close: () => {
+      clearInterval(statusInterval);
+      subs.forEach((s) => s.close());
+    },
   };
 }

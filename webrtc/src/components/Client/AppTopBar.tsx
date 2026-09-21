@@ -32,10 +32,12 @@ import LightModeOutlinedIcon from '@mui/icons-material/LightModeOutlined';
 import DarkModeOutlinedIcon from '@mui/icons-material/DarkModeOutlined';
 import LogoutIcon from '@mui/icons-material/Logout';
 import api from '../Utils/apiClient';
+import { convertToHex, fetchMetadata } from '../Utils/NostrUtilsGlobal';
 import { useTokenState } from '../States/AuthStates';
 import { clearNamespacedAccountInfo } from '../Utils/AuthContext';
 import { clearChatCache } from '../Utils/chatCache';
 import { clearMlsStateCache } from '../Utils/mlsStateCache';
+import { clearLastReadCache } from '../Utils/chatLastRead';
 import { resetSharedMlsEngine } from '../Utils/mlsEngineShared';
 import { useThemeState } from '../States/ThemeState';
 import { useUnreadMessages } from '../../hooks/useUnreadMessages';
@@ -120,16 +122,24 @@ export default function AppTopBar({ activeTab }: { activeTab: ClientTab }) {
   }, [activeTab]);
 
   useEffect(() => {
-    const fetchUser = async () => {
+    let mounted = true;
+    (async () => {
       try {
         const res = await api.get('/db_api/user');
-        const name = res.data.user?.display_name || res.data.user?.npub?.slice(0, 8) || 'User';
-        setDisplayName(name);
+        const npub = res.data.user?.npub;
+        let name = res.data.user?.display_name || npub?.slice(0, 8) || 'User';
+        if (npub) {
+          const meta = await fetchMetadata(convertToHex(npub) as string).catch(() => null);
+          const metaName = (meta as { display_name?: string; name?: string } | null)?.display_name
+            || (meta as { display_name?: string; name?: string } | null)?.name;
+          if (metaName) name = metaName;
+        }
+        if (mounted) setDisplayName(name);
       } catch {
-        setDisplayName('User');
+        if (mounted) setDisplayName('User');
       }
-    };
-    fetchUser();
+    })();
+    return () => { mounted = false; };
   }, []);
 
   useEffect(() => {
@@ -234,6 +244,7 @@ export default function AppTopBar({ activeTab }: { activeTab: ClientTab }) {
       localStorage.removeItem('accountInfo');
       if (npub) void clearChatCache(npub);
       if (npub) void clearMlsStateCache(npub);
+      if (npub) void clearLastReadCache(npub);
       resetSharedMlsEngine();
       navigate('/login');
     };

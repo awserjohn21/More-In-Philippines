@@ -74,6 +74,10 @@ secp256k1 = { version = "0.28", features = ["rand", "serde", "hashes", "std"] }
 hex = "0.4"
 bech32 = "0.11.0"
 sha2 = "0.10"
+# TURN REST credentials (api/turn.rs). SHA1 specifically — coturn's use-auth-secret scheme is
+# HMAC-SHA1, not SHA256, verified against coturn 4.6.3. Not a general-purpose hash choice.
+hmac = "0.12"
+sha1 = "0.10"
 
 openssl = "0.10"
 watch = "0.2.3"

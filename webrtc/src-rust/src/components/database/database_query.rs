@@ -167,21 +167,62 @@ pub async fn leave_room(
     }
 }
 
-pub async fn get_lawyers(pool: web::Data<sqlx::PgPool>) -> Result<HttpResponse, ApiError> {
-    let result = sqlx::query_as!(
-        LawyerWithSpecialization,
-        r#"SELECT u.id, u.npub,
-                  COALESCE(array_agg(pa.practice_area) FILTER (WHERE pa.practice_area IS NOT NULL), '{}') AS "specialization!",
-                  bool_or(ab.id IS NOT NULL) AS "has_badge!"
-           FROM users u
-           LEFT JOIN lawyer_practice_areas pa ON pa.lawyer_id = u.id
-           LEFT JOIN account_badges ab
-                  ON ab.npub = u.npub AND ab.badge_type = 'lawyer' AND ab.revoked_at IS NULL
-           WHERE u.is_lawyer = true AND u.approval_status = 'approved'
-           GROUP BY u.id, u.npub"#
-    )
-    .fetch_all(pool.get_ref())
-    .await;
+#[derive(serde::Deserialize)]
+pub struct LawyersFilterQuery {
+    /// Comma-separated practice areas, e.g. "Litigation,Immigration".
+    pub specialization: Option<String>,
+}
+
+pub async fn get_lawyers(
+    pool: web::Data<sqlx::PgPool>,
+    query: web::Query<LawyersFilterQuery>,
+) -> Result<HttpResponse, ApiError> {
+    let areas: Vec<String> = query
+        .specialization
+        .as_deref()
+        .unwrap_or("")
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from)
+        .collect();
+
+    let result = if areas.is_empty() {
+        sqlx::query_as!(
+            LawyerWithSpecialization,
+            r#"SELECT u.id, u.npub,
+                      COALESCE(array_agg(pa.practice_area) FILTER (WHERE pa.practice_area IS NOT NULL), '{}') AS "specialization!",
+                      bool_or(ab.id IS NOT NULL) AS "has_badge!"
+               FROM users u
+               LEFT JOIN lawyer_practice_areas pa ON pa.lawyer_id = u.id
+               LEFT JOIN account_badges ab
+                      ON ab.npub = u.npub AND ab.badge_type = 'lawyer' AND ab.revoked_at IS NULL
+               WHERE u.is_lawyer = true AND u.approval_status = 'approved'
+               GROUP BY u.id, u.npub"#
+        )
+        .fetch_all(pool.get_ref())
+        .await
+    } else {
+        sqlx::query_as!(
+            LawyerWithSpecialization,
+            r#"SELECT u.id, u.npub,
+                      COALESCE(array_agg(pa.practice_area) FILTER (WHERE pa.practice_area IS NOT NULL), '{}') AS "specialization!",
+                      bool_or(ab.id IS NOT NULL) AS "has_badge!"
+               FROM users u
+               LEFT JOIN lawyer_practice_areas pa ON pa.lawyer_id = u.id
+               LEFT JOIN account_badges ab
+                      ON ab.npub = u.npub AND ab.badge_type = 'lawyer' AND ab.revoked_at IS NULL
+               WHERE u.is_lawyer = true AND u.approval_status = 'approved'
+                 AND EXISTS (
+                   SELECT 1 FROM lawyer_practice_areas pa2
+                   WHERE pa2.lawyer_id = u.id AND pa2.practice_area = ANY($1)
+                 )
+               GROUP BY u.id, u.npub"#,
+            &areas
+        )
+        .fetch_all(pool.get_ref())
+        .await
+    };
 
     let lawyers = result.map_err(|e| {
         error!(error = ?e, "database query failed while fetching lawyers");

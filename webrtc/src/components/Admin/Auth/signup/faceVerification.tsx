@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { compressImage, IMAGE_LIMITS } from '../../../Utils/imageUtils';
 import { verifyFaces } from '../../../Utils/FaceMatch';
 import { useIdState, useAffidavitState } from '../../../States/AuthStates';
-import { createAffidavitSubmission } from '../../../Screening/affidavitApi';
+import { createAffidavitSubmission, uploadAffidavitFile } from '../../../Screening/affidavitApi';
 import api, { extractApiError } from '../../../Utils/apiClient';
 import { SignupFaceProps } from '../../../Props/SignupProps';
 import { showAlert } from "../../../Utils/AlertContext";
@@ -62,18 +62,21 @@ const Step3: React.FC<SignupFaceProps> = ({ isExisting, onPrev, onComplete }) =>
     }, []);
 
     /**
-     * Creates the affidavit screening submission, now that identity is established.
+     * Uploads the affidavit scan and ID card, then creates the affidavit screening
+     * submission — now that identity is established.
      *
-     * This is deliberately the first point at which anything is persisted. The
-     * submission used to be created back in affidavitGeneration's upload step, which
-     * meant a lawyer who failed liveness or the face match still left behind a real
-     * row — one that immediately entered the Gemma screening queue, rendered as
-     * "being reviewed" on the Verification tab, and counted against the three
-     * allowed attempts (the server's cap query counts every row, unfiltered). Three
-     * failed liveness attempts locked them out of self-service entirely.
+     * This is deliberately the first point at which anything is persisted, in GCS
+     * or the database. Both the uploads and the submission used to happen back in
+     * affidavitGeneration's upload step, right after the liveness capture — which
+     * meant a lawyer who then failed *this* face-match comparison still had real
+     * documents land in storage, and (for the submission specifically) a row that
+     * immediately entered the Gemma screening queue, rendered as "being reviewed"
+     * on the Verification tab, and counted against the three allowed attempts (the
+     * server's cap query counts every row, unfiltered).
      *
-     * A failed match therefore writes nothing at all: no row, no screening, no
-     * attempt consumed. The uploaded scan/ID keys just stay in client state.
+     * A failed match therefore writes/uploads nothing at all: no GCS objects, no
+     * row, no screening, no attempt consumed. The scan/ID/live-check photo just
+     * stay as data URLs in client state until a passing match reaches this point.
      *
      * Never blocks the verdict — that is already known from the comparison itself —
      * but a failure here is surfaced with a retry (see handleRetrySave), because
@@ -84,10 +87,30 @@ const Step3: React.FC<SignupFaceProps> = ({ isExisting, onPrev, onComplete }) =>
         try {
             const { maxWidthPx, quality } = IMAGE_LIMITS.selfie;
             const selfieKey = await compressImage(formData.liveCheckPhoto, maxWidthPx, quality);
+
+            let affidavitKey: string;
+            try {
+                const scanBlob = await fetch(affidavitData.uploadedAffidavit).then(r => r.blob());
+                const scanExt = scanBlob.type === "image/png" ? "png" : "jpg";
+                const scanFile = new File([scanBlob], `affidavit_scan.${scanExt}`, { type: scanBlob.type || "image/jpeg" });
+                affidavitKey = await uploadAffidavitFile(scanFile);
+            } catch (err) {
+                throw new Error(`Affidavit scan upload failed: ${extractApiError(err)}`);
+            }
+
+            let idCardKey: string;
+            try {
+                const idBlob = await fetch(formData.id).then(r => r.blob());
+                const idFile = new File([idBlob], "id_card.jpg", { type: "image/jpeg" });
+                idCardKey = await uploadAffidavitFile(idFile, "idCard");
+            } catch (err) {
+                throw new Error(`ID card upload failed: ${extractApiError(err)}`);
+            }
+
             const submission = await createAffidavitSubmission({
                 npub: affidavitData.npub || undefined,
-                affidavit_key: affidavitData.affidavitKey,
-                id_card_key: affidavitData.idCardKey,
+                affidavit_key: affidavitKey,
+                id_card_key: idCardKey,
                 full_name: affidavitData.fullName,
                 country: affidavitData.country,
                 address: affidavitData.address,
@@ -96,10 +119,12 @@ const Step3: React.FC<SignupFaceProps> = ({ isExisting, onPrev, onComplete }) =>
                 selfie_key: selfieKey,
                 face_match_distance: distance,
             });
+            setAffidavitFormData("affidavitKey", affidavitKey);
+            setAffidavitFormData("idCardKey", idCardKey);
             setAffidavitFormData("submissionId", submission.id);
         } catch (err) {
-            console.error("[FaceVerification] failed to create submission:", err);
-            setSelfieSaveError(extractApiError(err));
+            console.error("[FaceVerification] failed to upload documents / create submission:", err);
+            setSelfieSaveError(err instanceof Error ? err.message : extractApiError(err));
         }
     };
 

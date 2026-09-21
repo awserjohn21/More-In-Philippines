@@ -8,6 +8,8 @@
  * errors, rejections, and render-boundary catches — the escalation widget's own copy always
  * claimed "recent console errors are attached automatically", which wasn't previously true. */
 
+import { redact, trimToByteBudget } from "./logRedaction";
+
 export type ClientLogLevel = "log" | "info" | "warn" | "error" | "fatal";
 
 /** One buffered client-side log line. This is the wire shape: it goes straight into
@@ -65,18 +67,6 @@ function nowIso(): string {
 function push(entry: ClientLogEntry) {
   buffer.push(entry);
   if (buffer.length > MAX_CLIENT_LOG_ENTRIES) buffer.shift();
-}
-
-/** Replaces credential-shaped substrings before anything is stored. Escalation ships these
- * lines to a GitHub issue — this is a mitigation, not a guarantee; it catches structured
- * secrets, not arbitrary free-text leakage. Mirrors the backend's redaction posture. */
-function redact(message: string): string {
-  return message
-    .replace(/Bearer\s+[A-Za-z0-9._~+/=-]{8,}/g, "Bearer [redacted]")
-    .replace(/nsec1[02-9ac-hj-np-z]{20,}/g, "[redacted-nsec]")
-    .replace(/eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/g, "[redacted-jwt]")
-    .replace(/data:(?:image|application)\/[a-z0-9+.-]+;base64,[A-Za-z0-9+/=]{40,}/gi, "data:[redacted-data-url]")
-    .replace(/("(?:password|secret|token|private_key)"\s*:\s*")[^"]*(")/gi, "$1[redacted]$2");
 }
 
 function truncate(message: string): string {
@@ -266,11 +256,8 @@ export function formatLogEntries(entries: ClientLogEntry[]): string {
 }
 
 /** Drops oldest entries until `JSON.stringify(entries).length <= budget`. Pure — used by the
- * escalation widget to keep the payload under the server's size cap. */
+ * escalation widget to keep the payload under the server's size cap. Thin alias over the
+ * shared `trimToByteBudget` in `logRedaction.ts`, kept so existing callers/tests are unmoved. */
 export function trimLogsToByteBudget(entries: ClientLogEntry[], budget: number): ClientLogEntry[] {
-  let trimmed = entries;
-  while (trimmed.length > 1 && JSON.stringify(trimmed).length > budget) {
-    trimmed = trimmed.slice(1);
-  }
-  return trimmed;
+  return trimToByteBudget(entries, budget);
 }

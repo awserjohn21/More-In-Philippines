@@ -8,8 +8,9 @@ jest.mock("../../config/api", () => ({ CHAT_WS_URL: "wss://test.invalid", CHAT_T
 
 import {
 	clearChatCache,
+	countUnreadSince,
 	getCachedMessages,
-	getLatestCachedMessageAtByPeer,
+	getCachedPeerActivity,
 	putCachedMessages,
 } from "../../components/Utils/chatCache";
 import type { ChatMessage } from "../../components/Utils/chatSocket";
@@ -72,34 +73,74 @@ describe("chatCache", () => {
 		expect((await getCachedMessages("npubE2", "npubPeer")).map((m) => m.body)).toEqual(["keep me"]);
 	});
 
-	// getLatestCachedMessageAtByPeer backs the conversation-list stale-date fix (AD-101 Phase 6
-	// §8): under the MLS transport no message reaches the backend, so this cache is the only
-	// place the true last-message time per peer exists.
-	describe("getLatestCachedMessageAtByPeer", () => {
-		it("returns the max created_at per peer, across multiple peers in one account", async () => {
+	// getCachedPeerActivity backs the conversation-list stale-date/stale-preview/stale-unread fix
+	// (AD-101 Phase 6 §8, extended for message preview + unread count): under the MLS transport
+	// no message reaches the backend, so this cache is the only place the true last-message
+	// time/body/sender per peer exists.
+	describe("getCachedPeerActivity", () => {
+		it("returns the newest cached message per peer, across multiple peers in one account", async () => {
 			await putCachedMessages("npubF", "npubPeer1", [
 				msg(1, "older", "2026-01-01T00:00:00.000Z"),
 				msg(2, "newer", "2026-01-03T00:00:00.000Z"),
 			]);
 			await putCachedMessages("npubF", "npubPeer2", [msg(1, "peer2 only", "2026-01-02T00:00:00.000Z")]);
 
-			const latest = await getLatestCachedMessageAtByPeer("npubF");
-			expect(latest.get("npubPeer1")).toBe("2026-01-03T00:00:00.000Z");
-			expect(latest.get("npubPeer2")).toBe("2026-01-02T00:00:00.000Z");
-			expect(latest.size).toBe(2);
+			const activity = await getCachedPeerActivity("npubF");
+			expect(activity.get("npubPeer1")?.latest).toEqual({
+				createdAt: "2026-01-03T00:00:00.000Z",
+				body: "newer",
+				senderUserId: 7,
+			});
+			expect(activity.get("npubPeer2")?.latest.createdAt).toBe("2026-01-02T00:00:00.000Z");
+			expect(activity.size).toBe(2);
 		});
 
 		it("returns an empty map for an account with no cached messages", async () => {
-			const latest = await getLatestCachedMessageAtByPeer("npubG-never-cached");
-			expect(latest.size).toBe(0);
+			const activity = await getCachedPeerActivity("npubG-never-cached");
+			expect(activity.size).toBe(0);
 		});
 
 		it("does not mix another account's cache into the result", async () => {
 			await putCachedMessages("npubH1", "npubPeer", [msg(1, "h1", "2026-01-01T00:00:00.000Z")]);
 			await putCachedMessages("npubH2", "npubPeer", [msg(1, "h2", "2026-01-05T00:00:00.000Z")]);
 
-			const latest = await getLatestCachedMessageAtByPeer("npubH1");
-			expect(latest.get("npubPeer")).toBe("2026-01-01T00:00:00.000Z");
+			const activity = await getCachedPeerActivity("npubH1");
+			expect(activity.get("npubPeer")?.latest.createdAt).toBe("2026-01-01T00:00:00.000Z");
+		});
+
+		it("collects every cached message for a peer, not just the newest", async () => {
+			await putCachedMessages("npubI", "npubPeer", [
+				msg(1, "one", "2026-01-01T00:00:00.000Z"),
+				msg(2, "two", "2026-01-02T00:00:00.000Z"),
+				msg(3, "three", "2026-01-03T00:00:00.000Z"),
+			]);
+
+			const activity = await getCachedPeerActivity("npubI");
+			expect(activity.get("npubPeer")?.messages).toHaveLength(3);
+		});
+	});
+
+	describe("countUnreadSince", () => {
+		const messages = [
+			{ createdAt: "2026-01-01T00:00:00.000Z", senderUserId: 7 }, // peer, old
+			{ createdAt: "2026-01-02T00:00:00.000Z", senderUserId: 7 }, // peer, new
+			{ createdAt: "2026-01-03T00:00:00.000Z", senderUserId: 42 }, // me, new
+		];
+
+		it("counts only messages from the peer, newer than lastReadAt", () => {
+			expect(countUnreadSince(messages, [7], "2026-01-01T12:00:00.000Z")).toBe(1);
+		});
+
+		it("counts every peer message when lastReadAt is null", () => {
+			expect(countUnreadSince(messages, [7], null)).toBe(2);
+		});
+
+		it("never counts messages from the peer's own identifiers as unread from someone else", () => {
+			expect(countUnreadSince(messages, [42], null)).toBe(1);
+		});
+
+		it("returns 0 when there are no peer identifiers to match", () => {
+			expect(countUnreadSince(messages, [], null)).toBe(0);
 		});
 	});
 });
