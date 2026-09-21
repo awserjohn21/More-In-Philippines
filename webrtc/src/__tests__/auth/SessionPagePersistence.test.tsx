@@ -13,7 +13,7 @@ const mockHandleEndCall = jest.fn(
     room: string | undefined,
     _role: string | null,
     _navigate: unknown,
-    _clearYjsContent: () => void,
+    _clearLocalDocState: () => void,
     leaveRoomFn: (roomId: string, cb: () => void) => void
   ) => {
     if (room) {
@@ -49,8 +49,8 @@ jest.mock("../../components/Chat/Chat", () => ({
 }));
 
 jest.mock("../../components/States/QuillStates", () => ({
-  useQuillState: (selector: (state: { clearYjsContent: () => void }) => () => void) =>
-    selector({ clearYjsContent: jest.fn() }),
+  useQuillState: (selector: (state: { clearLocalDocState: () => void }) => () => void) =>
+    selector({ clearLocalDocState: jest.fn() }),
 }));
 
 jest.mock("../../components/Utils/RoomUtils", () => ({
@@ -74,6 +74,14 @@ jest.mock("../../components/Utils/apiClient", () => ({
   // The docs panel holds a Yjs connection for the whole session, and that provider's
   // close handler reaches for this. Omitting it made a socket close throw.
   refreshAccessToken: () => Promise.resolve(null),
+}));
+
+// jspdf is ESM-only and unparseable by Jest; pdfDocument is the only module that loads it,
+// so stubbing that boundary keeps this suite off the whole graph.
+jest.mock("../../components/Utils/pdfDocument", () => ({
+	__esModule: true,
+	createPdfDoc: () => ({}),
+	pdfToBlob: () => new Blob(),
 }));
 
 describe("SessionPage participant name persistence", () => {

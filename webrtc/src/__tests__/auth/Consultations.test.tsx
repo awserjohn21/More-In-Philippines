@@ -87,17 +87,17 @@ function makeBookings() {
   const iso = (ms: number) => new Date(ms).toISOString();
   return [
     {
-      id: 1, lawyer_id: 1, lawyer_npub: 'npub1sarah',
+      id: 1, lawyer_id: 1, lawyer_npub: 'npub1sarah00000000000sarah',
       start_time: iso(now - 2 * 60_000), end_time: iso(now + 40 * 60_000),
       status: 'booked', reason: null, attorney_confirmed: true,
     },
     {
-      id: 2, lawyer_id: 3, lawyer_npub: 'npub1michelle',
+      id: 2, lawyer_id: 3, lawyer_npub: 'npub1michelle00000000helle',
       start_time: iso(now + 2 * 86_400_000), end_time: iso(now + 2 * 86_400_000 + 30 * 60_000),
       status: 'booked', reason: null, attorney_confirmed: true,
     },
     {
-      id: 3, lawyer_id: 2, lawyer_npub: 'npub1james',
+      id: 3, lawyer_id: 2, lawyer_npub: 'npub1james00000000000james',
       start_time: iso(now - 5 * 86_400_000), end_time: iso(now - 5 * 86_400_000 + 45 * 60_000),
       // Confirmed, so it classifies by clock and reads as completed. An unconfirmed past
       // booking deliberately does not — see the pending_verification case below.
@@ -152,7 +152,7 @@ describe('Consultations (Bookings) page', () => {
 
     expect(capturedHandlers).not.toBeNull();
     capturedHandlers!.onevent?.({
-      pubkey: 'pk-npub1sarah',
+      pubkey: 'pk-npub1sarah00000000000sarah',
       content: JSON.stringify({ display_name: 'Sarah Martinez' }),
     });
 
@@ -188,7 +188,7 @@ describe('Consultations (Bookings) page', () => {
       if (url === '/db_api/my_client_bookings') {
         return Promise.resolve({
           data: [{
-            id: 9, lawyer_id: 2, lawyer_npub: 'npub1james',
+            id: 9, lawyer_id: 2, lawyer_npub: 'npub1james00000000000james',
             start_time: iso(now - 5 * 86_400_000), end_time: iso(now - 5 * 86_400_000 + 45 * 60_000),
             status: 'booked', reason: null, attorney_confirmed: false,
           }],

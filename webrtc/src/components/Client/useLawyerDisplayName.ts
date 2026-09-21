@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { convertToHex, fetchMetadata } from '../Utils/NostrUtilsGlobal';
+import { displayNameFromMetadata } from '../Utils/npubDisplay';
 
 /**
  * Resolves a lawyer's display name from their npub via Nostr kind-0 metadata — the same
@@ -22,7 +23,7 @@ export function useLawyerDisplayName(npub?: string): string | null {
     fetchMetadata(hex)
       .then((meta) => {
         if (!mounted) return;
-        const name = meta?.display_name || meta?.name;
+        const name = displayNameFromMetadata(meta);
         if (name) setLawyerName(name);
       })
       .catch(() => {});

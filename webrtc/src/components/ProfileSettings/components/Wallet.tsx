@@ -263,7 +263,9 @@ export default function WalletSettings({
           borderColor: "primary.light",
           pl: 1.5,
           py: 0.75,
-          bgcolor: "grey.50",
+          // `grey.50` is #fafafa in BOTH themes — it never flips, so text.secondary on it was
+          // unreadable in dark mode. brand.surface2 is a real theme token.
+          bgcolor: "brand.surface2",
           borderRadius: "0 4px 4px 0",
           mb: 3,
         }}

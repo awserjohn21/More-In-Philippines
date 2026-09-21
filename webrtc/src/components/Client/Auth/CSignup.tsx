@@ -45,7 +45,6 @@ const CSignup = () => {
                 showAlert('Please fill in all fields', 'warning')
                 return;
             }
-            console.log("Moving to next step...")
             navigate(redirect ? `/generatekey?redirect=${encodeURIComponent(redirect)}` : '/generatekey');
         }catch{
             showAlert('Signup failed', 'danger')

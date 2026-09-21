@@ -1,6 +1,5 @@
 import { useQuillState } from "../States/QuillStates";
 import { useCallTypes } from "../States/GlobalTypes";
-import * as Y from "yjs";
 import { NavigateFunction } from "react-router-dom";
 import { fetchMetadata, convertToHex } from './NostrUtilsGlobal';
 import api from "../Utils/apiClient";
@@ -44,7 +43,6 @@ export const generateRooms = async (
   try {
     const db_result = await api.get<RoomRow[]>(`/db_api/rooms`);
     const roomsFromDB = db_result.data;
-    console.log("roomsFromDB", roomsFromDB);
 
     const roomsWithMetadata = await Promise.all(
       roomsFromDB.map(async (room) => {
@@ -125,8 +123,6 @@ export const leaveRoomBeacon = (roomId: string) => {
   const url = `${API_URL}/db_api/leave_room/${roomId}`;
   const blob = new Blob([JSON.stringify({})], { type: "application/json" }); // empty JSON payload
 
-  console.log("🔹 Sending leaveRoomBeacon", { url });
-
   const success = navigator.sendBeacon(url, blob);
 
   if (!success) {
@@ -141,8 +137,6 @@ export const leaveRoomBeacon = (roomId: string) => {
       body: JSON.stringify({}),
       keepalive: true, // Ensures request completes even if page unloads
     }).catch(err => console.error("❌ Fetch keepalive also failed:", err));
-  } else {
-    console.log("✅ Beacon sent successfully");
   }
 };
 
@@ -162,14 +156,22 @@ export const leaveRoom = async (
   }
 };
 
-/** Registers a global clear function for Yjs and local Quill state. */
-export const registerClearYjsContent = (ytext: Y.Text | null) => {
+/**
+ * Registers the room's "forget what I was looking at" function.
+ *
+ * It used to also do `ytext.delete(0, ytext.length)` on the room's shared document. A CRDT
+ * delete is not local — it replicates — and `handleEndCall` runs this on every leave, for
+ * every role, while the provider is still connected. So a client pressing Leave erased the
+ * shared document out from under the lawyer still sitting in the room.
+ *
+ * Nothing needed that delete. Consultations are isolated by `session_epoch`, which
+ * `end_session_for_room` bumps and every document name embeds — the next consultation opens a
+ * different Yjs document, already empty. The delete bought no isolation and destroyed live work.
+ */
+export const registerClearLocalDocState = () => {
   useQuillState.setState({
-    clearYjsContent: () => {
-      if (ytext) {
-        ytext.delete(0, ytext.length);
-      }
-      useQuillState.getState().clearQuill(); // also clear local state
+    clearLocalDocState: () => {
+      useQuillState.getState().clearQuill();
     },
   });
 };
@@ -260,14 +262,12 @@ export function useEndCall() {
     room: string | undefined,
     role: string | null,
     navigate: NavigateFunction,
-    clearYjsContent: () => void,
+    clearLocalDocState: () => void,
     leaveRoomFn: (room: string, cb: () => void) => void
   ) => {
 
     if (hasEndedCall.current) return;
     hasEndedCall.current = true;
-    console.log("[rejoin] handleEndCall called from role=", role, "stack=", new Error().stack);
-    console.log("🔚 Ending call...");
 
     // Media teardown (including the raw getUserMedia stream held by the audio pipeline)
     // happens in VideoConference's unmount cleanup. Calling stopAllLocalMediaTracks() here
@@ -306,9 +306,9 @@ export function useEndCall() {
     /** Clears Yjs content and navigates to admin dashboard or home. */
     const doNavigate = () => {
       try {
-        clearYjsContent(); // Clear shared Yjs and local state
+        clearLocalDocState(); // Clear shared Yjs and local state
       } catch (e) {
-        console.warn("clearYjsContent error (continuing to leave):", e);
+        console.warn("clearLocalDocState error (continuing to leave):", e);
       }
       // Lawyer's persisted room chat only survives while the session is
       // active — explicit "End Session for all" wipes it; "Leave Call"

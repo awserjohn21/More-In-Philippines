@@ -271,11 +271,14 @@ export default function AppTopBar({ activeTab }: { activeTab: ClientTab }) {
       >
         <Toolbar sx={{ height: 74, minHeight: '74px !important', gap: 1.5 }}>
           <BalanceIcon sx={{ fontSize: 22, flexShrink: 0 }} />
-          <Box sx={{ flexShrink: 0, lineHeight: 1 }}>
-            <Typography sx={{ fontFamily: '"Cormorant Garamond", serif', fontWeight: 500, fontSize: '1.05rem', letterSpacing: '0.12em' }}>
-              main-dev LAW
+          {/* Shrinkable, unlike the tab row and the icon buttons either side of it. An
+              unshrinkable brand block plus two icon buttons does not fit a 320px phone, and
+              nothing clips horizontal overflow globally, so the whole page scrolled sideways. */}
+          <Box sx={{ minWidth: 0, lineHeight: 1 }}>
+            <Typography noWrap sx={{ fontFamily: '"Cormorant Garamond", serif', fontWeight: 500, fontSize: '1.05rem', letterSpacing: '0.12em' }}>
+              AUTODRAFTER
             </Typography>
-            <Typography sx={{ fontSize: '0.58rem', letterSpacing: '0.22em', color: 'rgba(247,237,228,0.55)', mt: 0.3 }}>
+            <Typography noWrap sx={{ fontSize: '0.58rem', letterSpacing: '0.22em', color: 'rgba(247,237,228,0.55)', mt: 0.3 }}>
               CLIENT PORTAL
             </Typography>
           </Box>
@@ -432,18 +435,42 @@ export default function AppTopBar({ activeTab }: { activeTab: ClientTab }) {
         </Box>
       </Popover>
 
-      <Drawer anchor="left" open={drawerOpen} onClose={() => setDrawerOpen(false)}>
+      {/* Above the AppBar, not under it. The AppBar sits at `drawer + 1` — right for a
+          permanent drawer, wrong for this temporary one, which was rendering beneath it so
+          its first 74px were covered: the brand never showed and the first tabs looked
+          cropped against the top edge. */}
+      <Drawer
+        anchor="left"
+        open={drawerOpen}
+        onClose={() => setDrawerOpen(false)}
+        sx={{ zIndex: (t) => t.zIndex.drawer + 2 }}
+      >
         <List sx={{ width: 250 }}>
+          {/* Same mark and wordmark as the AppBar, so the drawer reads as the same product
+              rather than an unlabelled list of links. */}
+          <ListItem sx={{ gap: 1.5, bgcolor: 'brand.sidebar', color: 'brand.onDark', py: 2 }}>
+            <BalanceIcon sx={{ fontSize: 22, flexShrink: 0 }} />
+            <Box sx={{ minWidth: 0, lineHeight: 1 }}>
+              <Typography noWrap sx={{ fontFamily: '"Cormorant Garamond", serif', fontWeight: 500, fontSize: '1.05rem', letterSpacing: '0.12em' }}>
+                AUTODRAFTER
+              </Typography>
+              <Typography noWrap sx={{ fontSize: '0.58rem', letterSpacing: '0.22em', color: 'rgba(247,237,228,0.55)', mt: 0.3 }}>
+                CLIENT PORTAL
+              </Typography>
+            </Box>
+          </ListItem>
           <ListItem>
             <ListItemText primary={`Hi, ${displayName}`} />
           </ListItem>
           <Divider />
-          {TAB_ITEMS.map(({ tab, label }) => (
+          {TAB_ITEMS.map(({ tab, label, icon }) => (
             <ListItemButton
               key={tab}
               selected={activeTab === tab}
               onClick={() => goToTab(tab)}
             >
+              {/* The tab icons the top bar shows; the drawer was text-only. */}
+              <ListItemIcon sx={{ minWidth: 36, color: 'inherit' }}>{icon}</ListItemIcon>
               <ListItemText
                 primary={
                   tab === 'messages' && unreadMessages > 0 ? (
@@ -457,7 +484,13 @@ export default function AppTopBar({ activeTab }: { activeTab: ClientTab }) {
               />
             </ListItemButton>
           ))}
+          <Divider />
+          <ListItemButton onClick={() => { setDrawerOpen(false); navigate('/profile'); }}>
+            <ListItemIcon sx={{ minWidth: 36, color: 'inherit' }}><PersonOutlineIcon fontSize="small" /></ListItemIcon>
+            <ListItemText primary="Profile" />
+          </ListItemButton>
           <ListItemButton onClick={handleLogout}>
+            <ListItemIcon sx={{ minWidth: 36, color: 'inherit' }}><LogoutIcon fontSize="small" /></ListItemIcon>
             <ListItemText primary="Logout" />
           </ListItemButton>
         </List>
@@ -472,7 +505,9 @@ export default function AppTopBar({ activeTab }: { activeTab: ClientTab }) {
         aria-label={mode === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
         sx={{
           position: 'fixed',
-          bottom: 24,
+          // Clears a bottom-anchored message composer on phones, where this sat directly on
+          // top of the chat input.
+          bottom: { xs: 92, sm: 24 },
           right: 24,
           zIndex: (t) => t.zIndex.speedDial,
           bgcolor: 'background.paper',

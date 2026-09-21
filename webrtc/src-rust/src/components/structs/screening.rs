@@ -7,6 +7,15 @@ pub struct CreateSubmissionRequest {
     pub lawyer_id: i32,
     pub certificate_key: String,
     pub note: Option<String>,
+    /// Filled-out Qualified Beneficiary Declaration, or `None` for a plain
+    /// certificate-of-indigency submission — which is exactly how the reviewer tells the two
+    /// apart (`form_data IS NOT NULL`), so there is no `kind` discriminator to keep in step.
+    ///
+    /// Held as an opaque `Value` on purpose: migration 059 is explicit that the shape belongs
+    /// to the submission flow and will churn while the form is built. Giving it a Rust struct
+    /// here would put every field revision through a backend change for no gain — nothing on
+    /// this side reads it, and the reviewer renders it structurally.
+    pub form_data: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Deserialize)]

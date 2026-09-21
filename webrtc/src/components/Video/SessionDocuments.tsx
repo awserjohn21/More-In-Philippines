@@ -1,13 +1,24 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useParams } from "react-router-dom";
 import * as Y from "yjs";
 import Quill from "quill";
 import { QuillBinding } from "y-quill";
 import DOMPurify from "dompurify";
+import type Delta from "quill-delta";
+
+import { downloadBlob, safeFileName } from "../Utils/downloadFile";
+import type { RoomDocumentExposure } from "./exitWarnings";
+import { bodyDocName } from "./docNames";
+import { mountParchmentQuill } from "./parchmentQuill";
+import { PARCHMENT, PARCHMENT_INK } from "./sessionPalette";
+import { renderDeltaToPdf } from "../Utils/deltaToPdf";
+import { deltaToDocx } from "../Utils/deltaToDocx";
 import {
   Box,
   Button,
   CircularProgress,
+  Menu,
+  MenuItem,
   Dialog,
   DialogActions,
   DialogContent,
@@ -15,6 +26,8 @@ import {
   TextField,
   Typography,
   Tooltip,
+  useMediaQuery,
+  useTheme,
 } from "@mui/material";
 import { alpha } from "@mui/material/styles";
 import AddIcon from "@mui/icons-material/Add";
@@ -25,6 +38,10 @@ import CloseIcon from "@mui/icons-material/Close";
 import { showAlert, showConfirm } from "../Utils/AlertContext";
 import { createAuthedProvider } from "../Utils/yjsProvider";
 import { logSessionEvent } from "../Utils/sessionEvents";
+import api, { extractApiError } from "../Utils/apiClient";
+import { ATTACHMENT_ACCEPT, formatBytes, resolveAttachmentType } from "../Utils/attachmentPolicy";
+import { getCurrentUserId } from "../Utils/AuthContext";
+import { useTokenState } from "../States/AuthStates";
 
 export interface SessionDocMeta {
   id: number;
@@ -32,15 +49,62 @@ export interface SessionDocMeta {
   author: string;
   /** `upload` bodies live under a doc name participants are allowed to write, so a client
    *  can add a file without being able to write the lawyer's authored documents. Absent on
-   *  rows created before uploads existed, which are all authored. */
-  kind?: "authored" | "upload";
+   *  rows created before uploads existed, which are all authored.
+   *
+   *  `file` is the binary lane: bytes live in storage behind a `session_documents` row, never
+   *  in the CRDT. It has no body, so it cannot be edited, presented or format-converted. */
+  kind?: "authored" | "upload" | "file";
+  /** `file` only — from the database row. */
+  mimeType?: string;
+  sizeBytes?: number;
+  uploaderId?: number;
 }
+
+/** A `session_documents` row as the backend serves it. */
+interface SessionDocumentRow {
+  id: number;
+  uploader_user_id: number;
+  filename: string;
+  mime_type: string;
+  size_bytes: number;
+}
+
+/**
+ * Identity for merging the two lists. Authored/text ids are `Date.now()` and file ids are
+ * database identities, so a bare id can collide across lanes and silently drop a document.
+ */
+const docKey = (doc: Pick<SessionDocMeta, "id" | "kind">) => `${doc.kind ?? "authored"}:${doc.id}`;
+
+const rowToMeta = (row: SessionDocumentRow): SessionDocMeta => ({
+  id: row.id,
+  title: row.filename,
+  author: "Shared file",
+  kind: "file",
+  mimeType: row.mime_type,
+  sizeBytes: row.size_bytes,
+  uploaderId: row.uploader_user_id,
+});
+
+export type ExportFormat = "pdf" | "docx" | "html";
+
+const EXPORT_FORMATS: { format: ExportFormat; label: string }[] = [
+  { format: "pdf", label: "PDF" },
+  { format: "docx", label: "Word (.docx)" },
+  { format: "html", label: "Web page (.html)" },
+];
 
 export interface SessionDoc {
   id: number;
   title: string;
   body: string;
   author: string;
+  /**
+   * Present when the document is stored bytes rather than CRDT text. The stage fetches those
+   * bytes itself instead of receiving them — see `handlePresent` for why they cannot travel
+   * in the broadcast.
+   */
+  kind?: SessionDocMeta["kind"];
+  mimeType?: string;
 }
 
 interface SessionDocumentsProps {
@@ -58,10 +122,13 @@ interface SessionDocumentsProps {
   onRecordingSaved?: () => void;
   /** Fired when the lawyer explicitly discards the recording. */
   onRecordingDiscarded?: () => void;
+  /** How much of the room's contents this viewer stands to lose by leaving, so the exit
+   *  confirmation can say so. Reported from here because this is where both the list and the
+   *  ownership test live. */
+  onExposureChange?: (exposure: RoomDocumentExposure, isOwningLawyer: boolean) => void;
 }
 
-export const PARCHMENT = "#F7EDE4";
-export const PARCHMENT_INK = "#102D37";
+export { PARCHMENT, PARCHMENT_INK } from "./sessionPalette";
 
 const parchmentFieldSx = {
   "& .MuiInputBase-input": { color: PARCHMENT_INK },
@@ -85,10 +152,6 @@ const ESCAPES: Record<string, string> = {
 /** Escapes plain text (title, author) for interpolation into the export shell. */
 const escapeText = (text: string) => text.replace(/[&<>"']/g, (c) => ESCAPES[c]);
 
-/** Strips path separators and characters browsers/OSes reject in a download name. */
-const safeFileName = (title: string) =>
-  title.trim().replace(/[/\\?%*:|"<>]/g, "-").slice(0, 80) || "document";
-
 const downloadDoc = (doc: SessionDoc) => {
   const title = escapeText(doc.title);
   // The body is peer-authored and reaches us over an unauthenticated CRDT, so it is
@@ -96,15 +159,7 @@ const downloadDoc = (doc: SessionDoc) => {
   // whatever opens it.
   const body = DOMPurify.sanitize(doc.body || "<p>This document is empty.</p>");
   const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${title}</title><style>body { font-family: "Cormorant Garamond", serif; color: ${PARCHMENT_INK}; background: ${PARCHMENT}; padding: 2rem; } h1, h2, h3 { font-family: "Cormorant Garamond", serif; } strong { font-weight: 600; }</style></head><body><h1>${title}</h1><p style="opacity: 0.7;">${escapeText(doc.author)}</p>${body}</body></html>`;
-  const blob = new Blob([html], { type: "text/html;charset=utf-8" });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = `${safeFileName(doc.title)}.html`;
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-  URL.revokeObjectURL(url);
+  downloadBlob(new Blob([html], { type: "text/html;charset=utf-8" }), `${safeFileName(doc.title)}.html`);
 };
 
 /**
@@ -115,14 +170,13 @@ const downloadDoc = (doc: SessionDoc) => {
  * a genuinely blank document, which previously turned every slow handshake — and, once
  * the socket is authenticated, every access denial — into a blank export.
  */
-const bodyDocName = (room: string, sessionEpoch: number, doc: Pick<SessionDocMeta, "id" | "kind">) =>
-  `${room}-${sessionEpoch}-${doc.kind === "upload" ? "updoc" : "doc"}-${doc.id}`;
 
-const getDocBodyHtml = (
+/** HTML for presenting, Delta for PDF/DOCX. Both come off one throwaway Quill. */
+const getDocBody = (
   room: string,
   sessionEpoch: number,
   doc: Pick<SessionDocMeta, "id" | "kind">,
-): Promise<string> =>
+): Promise<{ html: string; delta: Delta }> =>
   new Promise((resolve, reject) => {
     const ydoc = new Y.Doc();
     const provider = createAuthedProvider(bodyDocName(room, sessionEpoch, doc), ydoc);
@@ -149,16 +203,32 @@ const getDocBodyHtml = (
       const host = document.createElement("div");
       const quill = new Quill(host, { modules: { toolbar: false } });
       const binding = new QuillBinding(ydoc.getText("body"), quill);
+      // Valid immediately: QuillBinding applies the Yjs state in its constructor.
       const html = quill.getSemanticHTML(0, quill.getLength());
+      const delta = quill.getContents();
       binding.destroy();
-      settle(() => resolve(html));
+      settle(() => resolve({ html, delta }));
     });
   });
 
-/** Uploads are held in the same CRDT as authored documents and sync to every participant,
- *  so they are text-shaped and small by design. Anything else belongs in real storage. */
-const UPLOAD_ACCEPT = ".txt,.md,.markdown,.html,.htm";
+const getDocBodyHtml = async (
+  room: string,
+  sessionEpoch: number,
+  doc: Pick<SessionDocMeta, "id" | "kind">,
+): Promise<string> => (await getDocBody(room, sessionEpoch, doc)).html;
+
+/** Text uploads are held in the same CRDT as authored documents and sync to every
+ *  participant, so they stay text-shaped and small. Everything else takes the binary lane. */
+const TEXT_EXTENSIONS = ["txt", "md", "markdown", "html", "htm"];
 const MAX_UPLOAD_BYTES = 512 * 1024;
+
+/** Text extensions win the overlap: `.txt` is in both lists and must stay editable. */
+const UPLOAD_ACCEPT = [...TEXT_EXTENSIONS.map((e) => `.${e}`), ...ATTACHMENT_ACCEPT.split(",")]
+  .filter((ext, i, all) => all.indexOf(ext) === i)
+  .join(",");
+
+const isTextLane = (filename: string) =>
+  TEXT_EXTENSIONS.includes(filename.slice(filename.lastIndexOf(".") + 1).toLowerCase());
 
 /** Plain text to HTML: blank lines separate paragraphs, single newlines stay line breaks. */
 const textToHtml = (text: string) =>
@@ -233,9 +303,68 @@ export default function SessionDocuments({
   recordedBlob,
   onRecordingSaved,
   onRecordingDiscarded,
+  onExposureChange,
 }: SessionDocumentsProps) {
   const { room } = useParams();
-  const [docs, setDocs] = useState<SessionDocMeta[]>([]);
+  const theme = useTheme();
+  const isNarrow = useMediaQuery(theme.breakpoints.down("sm"));
+  const [yjsDocs, setYjsDocs] = useState<SessionDocMeta[]>([]);
+  const [fileDocs, setFileDocs] = useState<SessionDocMeta[]>([]);
+
+  const accessToken = useTokenState((state) => state.accessToken);
+  const myUserId = useMemo(() => getCurrentUserId(accessToken), [accessToken]);
+  /** `rooms.room_id` IS the owning lawyer's `users.id`, so this is the whole ownership test.
+   *  A UI hint only — the backend refuses the bytes either way. */
+  const isOwningLawyer = myUserId !== null && Number(room) === myUserId;
+
+  /**
+   * The uploader's own bytes, kept for this tab's lifetime so a client who hands over a file
+   * is not locked out of the thing they just picked off their own disk. Dies on reload, and
+   * is never presented as retrieval from the server.
+   */
+  const ownBytesRef = useRef<Map<number, File>>(new Map());
+
+  /** The CRDT owns authored and text-uploaded documents; the database owns binaries. Merged
+   *  on a composite key because the two id spaces are unrelated. */
+  const docs = useMemo(() => {
+    const seen = new Set<string>();
+    return [...yjsDocs, ...fileDocs].filter((doc) => {
+      const key = docKey(doc);
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+  }, [yjsDocs, fileDocs]);
+
+  /**
+   * Mirrors the per-row download rule below exactly — a document counts as savable only if
+   * this viewer would get an enabled button for it. Anything else is reported as the lawyer's,
+   * so the exit warning never sends someone to a control that is greyed out.
+   */
+  useEffect(() => {
+    if (!onExposureChange) return;
+    let draftsToSave = 0;
+    let lawyerOnly = 0;
+    for (const doc of docs) {
+      const savable =
+        doc.kind === "file"
+          ? isOwningLawyer || ownBytesRef.current.has(doc.id)
+          : true; // CRDT-backed text exports locally; no server fetch to be refused.
+      if (savable) draftsToSave += 1;
+      else lawyerOnly += 1;
+    }
+    onExposureChange({ draftsToSave, lawyerOnly }, isOwningLawyer);
+  }, [docs, isOwningLawyer, onExposureChange]);
+
+  const refreshFileDocs = useCallback(async () => {
+    if (!room) return;
+    try {
+      const { data } = await api.get<SessionDocumentRow[]>(`/api/session_documents/${room}`);
+      setFileDocs(data.map(rowToMeta));
+    } catch {
+      // Non-fatal: the Yjs list still renders, and the next sync retries.
+    }
+  }, [room]);
   /**
    * The document open in the compose sheet. `meta.id` is generated once, at open time,
    * and is the single source for both the Yjs doc name and the metadata row — they were
@@ -247,7 +376,18 @@ export default function SessionDocuments({
   const composingId = composing?.meta.id ?? null;
 
   const yArrayRef = useRef<Y.Array<SessionDocMeta> | null>(null);
-  const editorContainerRef = useRef<HTMLDivElement | null>(null);
+  /**
+   * The compose sheet's editor host, held as state rather than a ref.
+   *
+   * A ref cannot be a dependency, so the effect below guarded on `editorContainerRef.current`
+   * and bailed whenever it ran before the Dialog's portal had attached its children — and
+   * nothing in its dependency array changed afterwards, so it never retried and the document
+   * opened with a title field and no body. Whether that happened came down to whether the
+   * portal committed before effects, which is exactly the kind of thing that differs between
+   * a browser and a test environment. A callback ref re-renders when the node attaches, so
+   * the effect runs when there is genuinely somewhere to mount.
+   */
+  const [editorHost, setEditorHost] = useState<HTMLDivElement | null>(null);
 
   // Room-level metadata array (stores SessionDocMeta items only)
   useEffect(() => {
@@ -257,11 +397,20 @@ export default function SessionDocuments({
     const yArray = ydoc.getArray<SessionDocMeta>("sessionDocs");
     yArrayRef.current = yArray;
 
-    const sync = () => setDocs([...yArray.toArray()]);
+    const sync = () => setYjsDocs([...yArray.toArray()]);
     yArray.observeDeep(sync);
     sync();
 
+    // The Yjs server holds no persistence, so a restart empties the list mid-session. The
+    // database rows survive that, and this transition is exactly when to re-read them.
+    const onProviderSync = (isSynced: boolean) => {
+      if (isSynced) void refreshFileDocs();
+    };
+    provider.on("sync", onProviderSync);
+    void refreshFileDocs();
+
     return () => {
+      provider.off("sync", onProviderSync);
       // `observeDeep` registers on a different handler list than `observe`, so the
       // `unobserve` this used to call never detached anything: every epoch change left a
       // live observer writing state into an unmounted component.
@@ -272,55 +421,21 @@ export default function SessionDocuments({
       ydoc.destroy();
       yArrayRef.current = null;
     };
-  }, [room, sessionEpoch]);
+  }, [room, sessionEpoch, refreshFileDocs]);
 
   // Per-document Yjs connection (opened when composing)
   useEffect(() => {
-    if (!room || composing === null || !editorContainerRef.current) return;
+    if (!room || composing === null || !editorHost) return;
 
     const ydoc = new Y.Doc();
     const provider = createAuthedProvider(bodyDocName(room, sessionEpoch, composing.meta), ydoc);
 
     const ytext = ydoc.getText("body");
 
-    // Clear container and create editor
-    editorContainerRef.current.innerHTML = "";
-    const editorElement = document.createElement("div");
-    editorContainerRef.current.appendChild(editorElement);
-
-    const quill = new Quill(editorElement, {
-      theme: "snow",
+    const quill = mountParchmentQuill(editorHost, {
+      editable: canAuthor,
       placeholder: "Start typing — meeting notes, engagement memo, terms agreed…",
-      modules: {
-        toolbar: canAuthor
-          ? [
-              [{ header: [1, 2, false] }],
-              ["bold", "italic", "underline"],
-              [{ list: "ordered" }, { list: "bullet" }],
-              ["blockquote", "code-block"],
-              ["link"],
-              ["clean"],
-            ]
-          : false,
-      },
-      readOnly: !canAuthor,
     });
-
-    // Apply parchment styling
-    (editorElement.parentElement as HTMLElement).style.backgroundColor = PARCHMENT;
-    editorElement.style.color = PARCHMENT_INK;
-    editorElement.style.fontFamily = '"Cormorant Garamond", serif';
-    editorElement.style.fontSize = "1.05rem";
-    const toolbar = editorContainerRef.current.querySelector(".ql-toolbar");
-    if (toolbar) {
-      (toolbar as HTMLElement).style.backgroundColor = alpha(PARCHMENT, 0.9);
-      (toolbar as HTMLElement).style.borderColor = alpha(PARCHMENT_INK, 0.2);
-      const icons = toolbar.querySelectorAll(".ql-stroke, .ql-fill");
-      icons.forEach((icon) => {
-        (icon as SVGElement).setAttribute("stroke", PARCHMENT_INK);
-        (icon as SVGElement).setAttribute("fill", PARCHMENT_INK);
-      });
-    }
 
     // Bind to Yjs
     const binding = new QuillBinding(ytext, quill, canAuthor ? provider.awareness : undefined);
@@ -333,7 +448,7 @@ export default function SessionDocuments({
     // `composing.meta` is read for the doc name; `composingId` is the identity that
     // decides whether to rebuild, so the deps stay on the id.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [room, sessionEpoch, composingId, canAuthor]);
+  }, [room, sessionEpoch, composingId, canAuthor, editorHost]);
 
   const openCompose = (doc: SessionDocMeta | "new") => {
     if (doc === "new") {
@@ -365,6 +480,8 @@ export default function SessionDocuments({
   };
 
   const [uploading, setUploading] = useState(false);
+  const [exportingId, setExportingId] = useState<number | null>(null);
+  const [exportMenu, setExportMenu] = useState<{ el: HTMLElement; doc: SessionDocMeta } | null>(null);
 
   /**
    * Adds a file to the session's documents. Open to the client as well as the lawyer — a
@@ -374,8 +491,73 @@ export default function SessionDocuments({
    * the one document body that did not come from our own editor, and it reaches every other
    * participant, so it is never stored as raw markup.
    */
+  /**
+   * The binary lane. Bytes go to storage behind a `session_documents` row and never enter the
+   * CRDT, so unlike the text lane they survive a Yjs restart and an 8-hour eviction.
+   *
+   * The client-side type check is UX only — the server sniffs the magic bytes again, since
+   * nothing reaching it over the wire is trustworthy.
+   */
+  const handleBinaryUpload = async (file: File) => {
+    if (!room) return;
+
+    const check = resolveAttachmentType(file.name, new Uint8Array(await file.slice(0, 16).arrayBuffer()));
+    if (!check.ok) {
+      showAlert(check.reason, "warning");
+      return;
+    }
+    if (file.size > check.maxBytes) {
+      showAlert(`That file is too large. The limit is ${Math.round(check.maxBytes / (1024 * 1024))} MB.`, "warning");
+      return;
+    }
+
+    // Said before the upload, not discovered after it: the bytes are the lawyer's alone.
+    if (!isOwningLawyer) {
+      const confirmed = await showConfirm(
+        `Share “${file.name}” with your lawyer?`,
+        "Your lawyer will be able to open it. You won't be able to download it back here later, so keep your own copy.",
+        "Share",
+        "Cancel",
+      );
+      if (!confirmed) return;
+    }
+
+    setUploading(true);
+    try {
+      const { data } = await api.post<SessionDocumentRow>(`/api/session_documents/${room}`, file, {
+        // Encoded because header values are latin-1 — a raw "ñ" makes the browser throw.
+        headers: {
+          "Content-Type": "application/octet-stream",
+          "X-Filename": encodeURIComponent(file.name),
+        },
+      });
+      const meta = rowToMeta(data);
+      ownBytesRef.current.set(data.id, file);
+      setFileDocs((prev) => [...prev.filter((d) => d.id !== meta.id), meta]);
+
+      // The row is what makes the file real, so a disconnected CRDT is a missed live update,
+      // not a lost file — the other participant sees it on their next list refresh. This is
+      // why it warns where the text lane, whose only record IS the CRDT, throws.
+      const arr = yArrayRef.current;
+      if (arr) arr.push([meta]);
+      else console.warn("[session-docs] uploaded, but the live list is disconnected");
+
+      logSessionEvent(room, "session.document_uploaded", meta.id);
+      showAlert(`Shared “${meta.title}”.`, "success");
+    } catch (err) {
+      showAlert(extractApiError(err), "danger");
+    } finally {
+      setUploading(false);
+    }
+  };
+
   const handleUpload = async (file: File | undefined) => {
     if (!file || !room) return;
+    // Routed on extension before the file is read, so a 40 MB video is never `file.text()`'d.
+    if (!isTextLane(file.name)) {
+      await handleBinaryUpload(file);
+      return;
+    }
     if (file.size > MAX_UPLOAD_BYTES) {
       showAlert(`That file is too large. The limit is ${Math.round(MAX_UPLOAD_BYTES / 1024)} KB.`, "warning");
       return;
@@ -419,13 +601,53 @@ export default function SessionDocuments({
 
   /** Both actions read the body on demand, so both can fail — surface it rather than
    *  exporting or presenting a blank page. */
-  const handleDownload = async (doc: SessionDocMeta) => {
+  const handleDownload = async (doc: SessionDocMeta, format: ExportFormat) => {
     if (!room) return;
+    setExportingId(doc.id);
     try {
-      downloadDoc({ ...doc, body: await getDocBodyHtml(room, sessionEpoch, doc) });
+      const { html, delta } = await getDocBody(room, sessionEpoch, doc);
+      const name = safeFileName(doc.title);
+      if (format === "pdf") {
+        // On demand, matching the two screening pages. `pdfDocument` is the only module that
+        // pulls in jspdf; importing it statically here put jspdf in the main bundle anyway and
+        // made both of their dynamic imports ineffective — the bundler says so outright.
+        const { createPdfDoc, pdfToBlob } = await import("../Utils/pdfDocument");
+        const rendered = renderDeltaToPdf(delta, createPdfDoc(), { title: doc.title, author: doc.author });
+        downloadBlob(pdfToBlob(rendered), `${name}.pdf`);
+      } else if (format === "docx") {
+        downloadBlob(await deltaToDocx(delta), `${name}.docx`);
+      } else {
+        downloadDoc({ ...doc, body: html });
+      }
       logSessionEvent(room, "session.document_downloaded", doc.id);
     } catch {
       showAlert("Could not read that document. Check your connection and try again.", "danger");
+    } finally {
+      setExportingId(null);
+      setExportMenu(null);
+    }
+  };
+
+  /** Stored bytes come back as they were uploaded — there is no body to convert. */
+  const handleFileDownload = async (doc: SessionDocMeta) => {
+    if (!room) return;
+    const own = ownBytesRef.current.get(doc.id);
+    if (own) {
+      // Their own file, still in this tab. Not a fetch from the server.
+      downloadBlob(own, doc.title);
+      return;
+    }
+    setExportingId(doc.id);
+    try {
+      const { data } = await api.get<Blob>(`/api/session_documents/${room}/${doc.id}/content`, {
+        responseType: "blob",
+      });
+      downloadBlob(data, doc.title);
+      logSessionEvent(room, "session.document_downloaded", doc.id);
+    } catch {
+      showAlert("Could not download that file. Check your connection and try again.", "danger");
+    } finally {
+      setExportingId(null);
     }
   };
 
@@ -436,7 +658,16 @@ export default function SessionDocuments({
     }
     if (!room) return;
     try {
-      onPresentChange?.({ ...doc, body: await getDocBodyHtml(room, sessionEpoch, doc) });
+      if (doc.kind === "file") {
+        // A stored binary is presented **by reference**, never by value. The broadcast goes
+        // over the presence socket, which caps a frame at 64 KiB and keeps the payload in
+        // server memory for late joiners — so a file embedded as a data URI would be dropped
+        // and would sit there. Recipients fetch the bytes themselves, which the backend now
+        // permits for exactly the document on their room's stage.
+        onPresentChange?.({ ...doc, body: "" });
+      } else {
+        onPresentChange?.({ ...doc, body: await getDocBodyHtml(room, sessionEpoch, doc) });
+      }
       logSessionEvent(room, "session.document_presented", doc.id);
     } catch {
       showAlert("Could not read that document. Check your connection and try again.", "danger");
@@ -445,18 +676,11 @@ export default function SessionDocuments({
 
   const downloadRecording = () => {
     if (!recordedBlob) return;
-    const url = URL.createObjectURL(recordedBlob);
-    const link = document.createElement("a");
-    link.href = url;
     const timestamp = new Date().toISOString().slice(0, 19).replace(/:/g, "-");
     // Extension follows the Blob's actual type rather than a hardcoded .webm, so a browser
     // that negotiated a different container doesn't produce a mislabelled file.
     const ext = recordedBlob.type.includes("mp4") ? "mp4" : "webm";
-    link.download = `recording-${room}-${timestamp}.${ext}`;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(url);
+    downloadBlob(recordedBlob, `recording-${room}-${timestamp}.${ext}`);
     logSessionEvent(room, "session.recording_downloaded");
     onRecordingSaved?.();
   };
@@ -551,10 +775,14 @@ export default function SessionDocuments({
       ) : (
         <Box sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
           {docs.map((doc) => {
+            const isFile = doc.kind === "file";
             const isPresented = presentedId === doc.id;
+            // Their own upload stays available from memory; everyone else needs the server,
+            // which serves the owning lawyer alone. Computed so no button is rendered that 403s.
+            const canDownloadFile = isOwningLawyer || ownBytesRef.current.has(doc.id);
             return (
               <Box
-                key={doc.id}
+                key={docKey(doc)}
                 sx={{
                   border: "1px solid",
                   borderColor: isPresented ? "success.main" : "divider",
@@ -571,28 +799,50 @@ export default function SessionDocuments({
                   </Typography>
                   <Typography variant="caption" color="text.secondary">
                     {isPresented ? "Presenting" : doc.author}
+                    {isFile && doc.sizeBytes ? ` · ${formatBytes(doc.sizeBytes)}` : ""}
                   </Typography>
                 </Box>
-                {canAuthor && (
+                {canAuthor && !isFile && (
                   <Tooltip title="Edit">
                     <IconButton size="small" onClick={() => openCompose(doc)}>
                       <EditOutlinedIcon sx={{ fontSize: 16 }} />
                     </IconButton>
                   </Tooltip>
                 )}
-                <Tooltip title="Download">
-                  <IconButton size="small" onClick={() => handleDownload(doc)}>
-                    <DownloadIcon sx={{ fontSize: 16 }} />
-                  </IconButton>
-                </Tooltip>
-                <Button
-                  size="small"
-                  variant={isPresented ? "contained" : "outlined"}
-                  color={isPresented ? "success" : "primary"}
-                  onClick={() => handlePresent(doc, isPresented)}
-                  sx={{ textTransform: "none", flexShrink: 0 }}
+                <Tooltip
+                  title={
+                    isFile
+                      ? canDownloadFile
+                        ? "Download"
+                        : "Only your lawyer can open this file"
+                      : "Download as…"
+                  }
                 >
-                  {isPresented ? "Stop" : "Present"}
+                  {/* Span so the tooltip still fires on the disabled button. */}
+                  <span>
+                    <IconButton
+                      size="small"
+                      disabled={exportingId === doc.id || (isFile && !canDownloadFile)}
+                      onClick={(e) =>
+                        isFile ? handleFileDownload(doc) : setExportMenu({ el: e.currentTarget, doc })
+                      }
+                    >
+                      {exportingId === doc.id
+                        ? <CircularProgress size={16} />
+                        : <DownloadIcon sx={{ fontSize: 16 }} />}
+                    </IconButton>
+                  </span>
+                </Tooltip>
+                {/* Binaries present too now: the stage fetches the bytes rather than
+                    receiving them, so there is no HTML to need. */}
+                <Button
+                    size="small"
+                    variant={isPresented ? "contained" : "outlined"}
+                    color={isPresented ? "success" : "primary"}
+                    onClick={() => handlePresent(doc, isPresented)}
+                    sx={{ textTransform: "none", flexShrink: 0 }}
+                  >
+                    {isPresented ? "Stop" : "Present"}
                 </Button>
               </Box>
             );
@@ -600,12 +850,29 @@ export default function SessionDocuments({
         </Box>
       )}
 
+      <Menu
+        anchorEl={exportMenu?.el ?? null}
+        open={Boolean(exportMenu)}
+        onClose={() => setExportMenu(null)}
+      >
+        {EXPORT_FORMATS.map(({ format, label }) => (
+          <MenuItem
+            key={format}
+            onClick={() => exportMenu && handleDownload(exportMenu.doc, format)}
+          >
+            {label}
+          </MenuItem>
+        ))}
+      </Menu>
+
       {/* Compose sheet — light parchment island */}
-      <Dialog open={composing !== null} onClose={() => setComposing(null)} maxWidth="sm" fullWidth>
+      {/* Full screen on a phone: the editor asks for 400px of height inside a dialog that MUI
+          margins down to roughly 296px wide, which is not a surface anyone can draft in. */}
+      <Dialog open={composing !== null} onClose={() => setComposing(null)} maxWidth="sm" fullWidth fullScreen={isNarrow}>
         <Box sx={{ bgcolor: PARCHMENT, color: PARCHMENT_INK }}>
           <Box sx={{ display: "flex", alignItems: "center", px: 3, pt: 2 }}>
             <Typography variant="caption" sx={{ flex: 1, letterSpacing: "0.18em", opacity: 0.7 }}>
-              main-dev LAW · PRIVILEGED &amp; CONFIDENTIAL
+              AUTODRAFTER · PRIVILEGED &amp; CONFIDENTIAL
             </Typography>
             <IconButton size="small" onClick={() => setComposing(null)} sx={{ color: PARCHMENT_INK }}>
               <CloseIcon fontSize="small" />
@@ -622,7 +889,7 @@ export default function SessionDocuments({
               slotProps={{ htmlInput: { style: { fontFamily: '"Cormorant Garamond", serif', fontSize: "1.6rem" } } }}
               sx={{ mb: 2, ...parchmentFieldSx }}
             />
-            <Box ref={editorContainerRef} sx={{ minHeight: "400px" }} />
+            <Box ref={setEditorHost} sx={{ minHeight: "400px" }} />
           </DialogContent>
           <DialogActions sx={{ px: 3, pb: 2 }}>
             <Button onClick={() => setComposing(null)} sx={{ color: PARCHMENT_INK, textTransform: "none" }}>

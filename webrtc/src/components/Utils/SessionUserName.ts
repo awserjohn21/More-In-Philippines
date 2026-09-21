@@ -19,6 +19,20 @@ export const writeStoredUserName = (roomId: string, name: string) => {
   }
 };
 
+/**
+ * Stand-in for a client whose account is a keypair and nothing else. Derived from the key so
+ * it is stable — the same person reads the same way in every consultation — and suffixed
+ * because two unnamed clients would otherwise be indistinguishable in the roster.
+ *
+ * The key is public, so showing six characters of it discloses nothing; it is short for
+ * legibility, the way a git hash is.
+ */
+export const placeholderNameFor = (identifier: string | null | undefined): string => {
+  const trimmed = identifier?.trim();
+  if (!trimmed) return "";
+  return `Client ${trimmed.slice(-6)}`;
+};
+
 export const clearStoredUserName = (roomId?: string) => {
   if (!roomId) return;
   try {

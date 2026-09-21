@@ -316,6 +316,10 @@
   display: flex;
   justify-content: center;
   align-items: center;
+  /* Padding, and scrollable, so a form taller than the viewport can still be reached. The
+     overlay used to centre an unbounded modal, which cut it off at both ends on a phone. */
+  padding: 1rem;
+  overflow-y: auto;
   z-index: 1000;
 }
 
@@ -325,6 +329,10 @@
   padding: 2rem;
   max-width: 28rem;
   width: 90%;
+  /* Bounded and scrollable in its own right: the create-event form is taller than a phone
+     in landscape, and without this its buttons sat off-screen with no way to scroll to them. */
+  max-height: calc(100vh - 2rem);
+  overflow-y: auto;
   box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.1), 0 10px 10px -5px rgba(0, 0, 0, 0.04);
 }
 

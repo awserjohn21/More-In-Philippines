@@ -1,1 +1,16 @@
 # ORT_LIB_PATH is not needed with load-dynamic (linking is handled at runtime via ORT_DYLIB_PATH in .env).
+
+[env]
+# Build against the checked-in .sqlx/ cache, never a live database.
+#
+# Without this, a shell with DATABASE_URL set — which every dev shell has, since .env must be
+# sourced for the Yjs server — makes sqlx connect to the LAN database at compile time to verify
+# all 176 query! macros. When that link stalls or drops, every macro fails to resolve at once and
+# the build dies in a wall of "cannot infer type", with the real cause nowhere in the output.
+# Compilation should not depend on another machine being up. Dockerfile.backend already sets this;
+# local builds now agree with it.
+#
+# `force` is left off on purpose, so `SQLX_OFFLINE=false cargo check` still does a live check
+# when you actually want one. After adding or changing a query, refresh the cache with
+# `cargo sqlx prepare` (that step does need DATABASE_URL) or the build will fail on the new query.
+SQLX_OFFLINE = "true"

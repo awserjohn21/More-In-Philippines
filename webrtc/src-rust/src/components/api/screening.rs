@@ -167,9 +167,10 @@ pub async fn create_screening_submission(
                 certificate_key,
                 status,
                 ml_model_version,
-                processing_state
+                processing_state,
+                form_data
             )
-            VALUES ($1, $2, $3, 'pending', $4, 'queued')
+            VALUES ($1, $2, $3, 'pending', $4, 'queued', $5)
             RETURNING *
         )
         SELECT {SUBMISSION_COLUMNS}
@@ -183,6 +184,8 @@ pub async fn create_screening_submission(
         .bind(payload.lawyer_id)
         .bind(payload.certificate_key.trim())
         .bind("gemma-4-e2b-it")
+        // Passed straight through, never deserialised — see CreateSubmissionRequest.
+        .bind(payload.form_data.clone())
         .fetch_one(pool.get_ref())
         .await;
 

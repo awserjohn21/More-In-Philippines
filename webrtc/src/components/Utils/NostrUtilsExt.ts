@@ -7,6 +7,7 @@ import { useNostrState } from "../States/NostrStates";
 import { PublishMetadataOptions } from "./NostrUtilsMan";
 import { DEFAULT_RELAYS } from "./NostrUtilsGlobal";
 import { rankRelays } from "./relayScoring";
+import { invalidateProfile } from "./nostrProfileCache";
 
 const pool = new SimplePool();
 
@@ -49,8 +50,6 @@ export const publishMetadataExtension = async (options: PublishMetadataOptions) 
       return;
     }
 
-    console.log("Nostr extension found");
-
     // Get the public key from the extension
     const pubkey = await nostrExtension.getPublicKey();
 
@@ -83,11 +82,11 @@ export const publishMetadataExtension = async (options: PublishMetadataOptions) 
     // Sign the event
     const signedEvent = await nostrExtension.signEvent(event);
 
-    console.log("Signed metadata event:", signedEvent);
-
     const relays = getRelays();
 
     assertPublished(await Promise.allSettled(pool.publish(relays, signedEvent)))
+    // Same reason as the nsec path: drop the stale copy the author just replaced.
+    invalidateProfile(pubkey);
 
   } catch (err) {
     console.error("Error publishing metadata:", err);
@@ -138,7 +137,6 @@ export const publishRelayListExt = async (relays: string[]) => {
   // ✅ Save relays to localStorage after publish attempt
   try {
     localStorage.setItem("relays", JSON.stringify(relays));
-    console.log("📦 Saved relay list to localStorage:", relays);
   } catch (err) {
     console.error("Failed to save relays to localStorage:", err);
   }
@@ -211,7 +209,6 @@ export const publishServerListExt = async (servers: string[]) => {
   // ✅ Save relays to localStorage after publish attempt
   try {
     localStorage.setItem("servers", JSON.stringify(servers));
-    console.log("📦 Saved relay list to localStorage:", servers);
   } catch (err) {
     console.error("Failed to save relays to localStorage:", err);
   }

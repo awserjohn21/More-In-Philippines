@@ -2,8 +2,9 @@
 //!
 //! Wraps `services::storage` with a local-filesystem fallback for CI/dev environments that have
 //! no S3-shaped credentials configured at all -- see `storage::use_local_fs_store`. Every path
-//! here operates on the messaging bucket only; `media_bucket()`/`document_bucket()` still go
-//! through the existing presign flow in `api/aws.rs`, untouched.
+//! here operates on the messaging bucket only; `media_bucket()` still goes through the existing
+//! presign flow in `api/aws.rs`, untouched. `session_doc_store` is the same shape against the
+//! documents bucket -- worth converging with this module once someone can exercise storage.
 
 use super::storage::{build_client, local_fs_store_root, messaging_bucket, use_local_fs_store};
 use aws_sdk_s3::primitives::ByteStream;

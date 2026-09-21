@@ -1,6 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from "react";
 import { useParams, useNavigate } from "react-router-dom";
-import DOMPurify from "dompurify";
 import {
   Box,
   Button,
@@ -11,15 +10,21 @@ import {
   DialogContent,
   DialogTitle,
   TextField,
+  ToggleButton,
+  ToggleButtonGroup,
+  Tooltip,
   Typography,
   ThemeProvider,
   CssBaseline,
 } from "@mui/material";
 import { roomTheme } from "../theme";
+import { resolveStageSizing } from "./Video/stageSizing";
+import PresentedFile from "./Video/PresentedFile";
 import SettingsIcon from "@mui/icons-material/Settings";
 import LockOutlinedIcon from "@mui/icons-material/LockOutlined";
 import CheckCircleOutlinedIcon from "@mui/icons-material/CheckCircleOutlined";
 import BalanceIcon from "@mui/icons-material/Balance";
+import PanToolOutlinedIcon from "@mui/icons-material/PanToolOutlined";
 import DeviceSettingsDialog from "./Video/DeviceSettingsDialog";
 
 import QuillEditor from "./Quill/QuillEditor";
@@ -27,6 +32,9 @@ import VideoConference, { type RoomRosterState } from "./Video/VideoConference";
 import CallTimer from "./Video/CallTimer";
 import AdminSidebar from "./Admin/Sidebar/Sidebar";
 import SessionDocuments, { type SessionDoc, PARCHMENT, PARCHMENT_INK } from "./Video/SessionDocuments";
+import PresentedDocument from "./Video/PresentedDocument";
+import { bodyDocName } from "./Video/docNames";
+import { documentExitWarning, type RoomDocumentExposure } from "./Video/exitWarnings";
 import ChatSidebar from "./Chat/Chat";
 import RoomPanel, { type RoomPanelTab } from "./Video/RoomPanel";
 
@@ -38,15 +46,20 @@ import { showAlert } from "./Utils/AlertContext";
 import { fetchMetadata, convertToHex } from "./Utils/NostrUtilsGlobal";
 import api from "./Utils/apiClient";
 import { getNamespacedAccountInfo } from "./Utils/AuthContext";
-import { readStoredUserName, writeStoredUserName, clearStoredUserName } from "./Utils/SessionUserName";
+import { readStoredUserName, writeStoredUserName, clearStoredUserName, placeholderNameFor } from "./Utils/SessionUserName";
 // Owns the room shell's layout stylesheet. Chat.tsx used to import this, but it no
 // longer uses any of these classes after its MUI restyle — the live consumers are
 // this file (.session-shell), RoomPanel (.chat-sidebar) and VideoConference
 // (.knock-panel), so the room root is where it belongs.
 import "./css/Chat.css";
 
+/** How long to wait for the profile name before falling back to asking for one. */
+const PROFILE_NAME_TIMEOUT_MS = 6000;
+
+
 /**
- * Main session page: name entry dialog, collaborative Quill editor, video conference, and chat.
+ * Main session page: collaborative Quill editor, video conference, and chat. The display name
+ * comes from the user's profile; the name dialog only appears if that cannot be resolved.
  * Handles join/leave room lifecycle and admin vs participant behavior.
  */
 function SessionPage() {
@@ -59,7 +72,10 @@ function SessionPage() {
   const setAuthContext = useTokenState((state) => state.setAuthContext);
   const initialUsername = role === "admin" ? "Admin" : readStoredUserName(room);
 
-  const [showModal, setShowModal] = useState(role !== "admin" && !initialUsername);
+  // The name dialog is a fallback, not a step. It opens only once the profile lookup has run
+  // and come back with nothing — opening it at mount is what made every client retype a name
+  // their profile already had.
+  const [showModal, setShowModal] = useState(false);
   const [username, setUsername] = useState(initialUsername);
   // Room panel (Chat / People / Docs). `isChatOpen` keeps its name because the
   // shell and knock-panel CSS still key off session-shell--chat-open.
@@ -67,10 +83,23 @@ function SessionPage() {
   const [panelTab, setPanelTab] = useState<RoomPanelTab>("chat");
   const [chatUnread, setChatUnread] = useState(0);
   const [roster, setRoster] = useState<RoomRosterState | null>(null);
+  /** Remote hands plus your own, so the stage indicator matches the People tab's count. */
+  const raisedHandCount = (roster?.raisedHands?.size ?? 0) + (roster?.handRaised ? 1 : 0);
   // Presented session document. Local to this participant for now: the presence
   // socket carries no document signal yet, so "Present" swaps this viewer's stage
   // rather than the room's. Flagged in the progress log, not silently implied.
   const [presentedDoc, setPresentedDoc] = useState<SessionDoc | null>(null);
+  /**
+   * How the stage divides between the document column and the video column.
+   *
+   * `auto` follows what is happening: a screen share is the thing people are looking at, so
+   * video dominates; a presented document is, so it does — and the participants drop to a
+   * narrow rail beside it, the same move spotlight mode already makes when someone shares.
+   * `split` is for the case the automatic rule cannot guess: a screen share AND a document
+   * that need to be read against each other. `document` hands the stage over entirely.
+   */
+  const [stageLayout, setStageLayout] = useState<"auto" | "split" | "document">("auto");
+
   // Sender is owned by VideoConference (it holds the presence socket); this ref
   // is how the panel reaches it without opening a second connection.
   const presentSenderRef = useRef<((doc: SessionDoc | null) => void) | null>(null);
@@ -103,14 +132,85 @@ function SessionPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedQuill]);
 
+  // Screen sharing must NOT open the chat panel. The change fires on `spotlightPeerId`, which
+  // any participant's share sets, so one person sharing was forcing the panel open on
+  // everyone's screen — covering the very thing they had just been shown.
   const [isScreenSharing, setIsScreenSharing] = useState(false);
+
+  // Resolved once so both columns read from the same rule rather than each re-deriving it.
+  // `videoRail` is what puts participants to the side of a presented document: the column
+  // stops competing for the stage and becomes a fixed strip, which stacks under the document
+  // on phones because the body band is already a column there.
+  /**
+   * Stage split control. Rendered in whichever header owns the stage, so it appears exactly
+   * when there is something to divide — and, critically, while screen sharing, which is the
+   * one case the automatic rule cannot resolve on its own: a shared screen and a document
+   * that have to be read against each other.
+   */
+  const stageLayoutControl = (onParchment: boolean) => (
+    <ToggleButtonGroup
+      size="small"
+      exclusive
+      value={stageLayout}
+      onChange={(_e, next) => { if (next) setStageLayout(next); }}
+      aria-label="Stage layout"
+      sx={{
+        // The parchment panel is beige in both themes, so the theme's own button colour is
+        // near-invisible on it in dark mode. Take the panel's ink instead of the theme's.
+        "& .MuiToggleButton-root": {
+          textTransform: "none",
+          py: 0.25,
+          px: 1,
+          ...(onParchment && {
+            color: PARCHMENT_INK,
+            borderColor: "rgba(16, 45, 55, 0.3)",
+            "&:hover": { bgcolor: "rgba(16, 45, 55, 0.08)" },
+            "&.Mui-selected": {
+              color: PARCHMENT_INK,
+              bgcolor: "rgba(16, 45, 55, 0.14)",
+              "&:hover": { bgcolor: "rgba(16, 45, 55, 0.2)" },
+            },
+          }),
+        },
+      }}
+    >
+      <Tooltip title="Let the room decide — whatever is being shown takes the stage">
+        <ToggleButton value="auto" aria-label="Automatic layout">Auto</ToggleButton>
+      </Tooltip>
+      <Tooltip title="Side by side — screen share and document at equal size">
+        <ToggleButton value="split" aria-label="Split the stage">Split</ToggleButton>
+      </Tooltip>
+      <Tooltip title="Document only — participants drop to a side rail">
+        <ToggleButton value="document" aria-label="Document takes the stage">Document</ToggleButton>
+      </Tooltip>
+    </ToggleButtonGroup>
+  );
+
+  /** Whether the document column renders at all — the JSX below gates on this same value,
+   *  so the sizing rule and the render condition cannot drift apart. */
+  const docOnStage = Boolean(presentedDoc || sharedEditorOpen);
+  const stageSizing = resolveStageSizing({ docOnStage, stageLayout, isScreenSharing });
   const [isRecording, setIsRecording] = useState(false);
+  /**
+   * What leaving would cost this person, phrased for them. Held here rather than in either
+   * component because the Docs panel knows the documents and the conference owns the exit
+   * confirmation, and neither can see the other.
+   */
+  const [documentExitNote, setDocumentExitNote] = useState("");
+  const handleExposureChange = useCallback(
+    (exposure: RoomDocumentExposure, isOwningLawyer: boolean) =>
+      setDocumentExitNote(documentExitWarning(exposure, isOwningLawyer)),
+    [],
+  );
   const [recordedBlob, setRecordedBlob] = useState<Blob | null>(null);
   /** Bumped whenever the recording is downloaded or discarded, so the room stops warning
    *  that leaving would lose it. */
   const [recordingResolvedTick, setRecordingResolvedTick] = useState(0);
   const [selectedCameraId, setSelectedCameraId] = useState("");
   const [selectedMicId, setSelectedMicId] = useState("");
+  /** Chosen audio output. Applied to every remote element in the room — picking a
+   *  headset used to change only the settings dialog's own test tone. */
+  const [selectedSpeakerId, setSelectedSpeakerId] = useState("");
   const [noiseCancellation, setNoiseCancellation] = useState(true);
   const [voiceEnhancement, setVoiceEnhancement] = useState(true);
   const [showDeviceSettings, setShowDeviceSettings] = useState(false);
@@ -140,7 +240,10 @@ function SessionPage() {
   const hasCheckedCapacity = useRef(false);
 
   const { handleEndCall, handleLeaveCall } = useEndCall();
-  const clearYjsContent = useQuillState((state) => state.clearYjsContent);
+  // Deliberately NOT clearYjsContent, which main still calls here: that deletes the shared
+  // CRDT for every participant on any leave (682e3bc). Consultations are already isolated by
+  // session_epoch, so the wipe bought nothing and cost the document.
+  const clearLocalDocState = useQuillState((state) => state.clearLocalDocState);
 
   /** Wall-clock ms the call started at. A stable value rather than a ticking counter, so the
    *  elapsed display re-renders only CallTimer instead of this whole tree every second. */
@@ -220,17 +323,14 @@ function SessionPage() {
   };
 
   useEffect(() => {
-    console.log("[rejoin] SessionPage auth-effect", { authContext, role });
     if (!authContext) return;
 
     if (role === "admin" && authContext !== "lawyer") {
-      console.log("[rejoin] auth-effect bouncing admin → /home (authContext was not 'lawyer')");
       navigate("/home", { replace: true });
       return;
     }
 
     if (role !== "admin" && authContext !== "client") {
-      console.log("[rejoin] auth-effect bouncing non-admin → /admin/dashboard (authContext was not 'client')");
       navigate("/admin/dashboard", { replace: true });
       return;
     }
@@ -346,17 +446,53 @@ function SessionPage() {
     loadName();
   }, [role, npub]);
 
-  // Pre-fill display name from Nostr profile for authenticated clients.
+  // Take the client's display name from their profile instead of asking for it. The dialog
+  // only appears if this yields nothing, so a user who has set a name in Profile Settings
+  // never sees it. The name is the Nostr kind-0 `display_name`/`name` that `Account.tsx`
+  // publishes, which is also what every other surface renders them as.
   useEffect(() => {
     if (role === "admin" || clientAuthStatus !== "authenticated") return;
-    if (readStoredUserName(room)) return; // Respect a name already set for this room.
-    const accountInfo = getNamespacedAccountInfo("client");
-    const hexPubkey = accountInfo?.pubkey as string | undefined;
-    if (!hexPubkey) return;
-    fetchMetadata(hexPubkey).then((meta) => {
-      const name = meta?.display_name || meta?.name;
-      if (name?.trim()) setUsername(name.trim());
-    }).catch(() => { /* silent fallback — user can type their name manually */ });
+    if (readStoredUserName(room)) return; // Already resolved for this room.
+
+    let cancelled = false;
+    const askInstead = () => { if (!cancelled) setShowModal(true); };
+    const adopt = (name: string) => {
+      if (cancelled || !room) return;
+      setUsername(name);
+      writeStoredUserName(room, name);
+      // Also closes the dialog. Without this a slow first pass could open it (no account info
+      // yet, or a timeout) and a later successful resolve would fill the field but leave the
+      // dialog up — asking the user to confirm a name we had just read for them.
+      setShowModal(false);
+    };
+
+    const hexPubkey = getNamespacedAccountInfo("client")?.pubkey as string | undefined;
+    if (!hexPubkey) { askInstead(); return; }
+
+    // Relays can stall without ever rejecting, and an unresolved promise would leave the user
+    // staring at a room they never joined. Falling back to the dialog is the failure mode.
+    const timeout = new Promise<"timeout">((resolve) =>
+      window.setTimeout(() => resolve("timeout"), PROFILE_NAME_TIMEOUT_MS),
+    );
+    Promise.race([fetchMetadata(hexPubkey).then((meta) => ({ meta })), timeout])
+      .then((result) => {
+        if (cancelled) return;
+        // A timeout is not the same as an empty profile: the name may well exist and simply be
+        // unreachable, so standing in for it would show the wrong thing to the lawyer. Ask.
+        if (result === "timeout") { askInstead(); return; }
+
+        const name = result.meta?.display_name || result.meta?.name;
+        if (name?.trim()) { adopt(name.trim()); return; }
+
+        // Profile read fine and carries no name — a key-only account. Stand in rather than
+        // interrupting, since there is nothing for them to remember and nothing to wait for.
+        const placeholder = placeholderNameFor(npub || hexPubkey);
+        if (placeholder) adopt(placeholder);
+        else askInstead();
+      })
+      .catch(askInstead);
+
+    return () => { cancelled = true; };
   // Runs once when auth is confirmed; room and role are stable for the session lifetime.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [clientAuthStatus]);
@@ -567,7 +703,9 @@ function SessionPage() {
           </DialogTitle>
           <DialogContent>
             <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-              Your name will be visible to all participants.
+              We couldn&apos;t read a name from your profile. Enter one for this consultation —
+              it will be visible to all participants. Set a name in Profile Settings to skip
+              this next time.
             </Typography>
             <TextField
               fullWidth
@@ -614,9 +752,10 @@ function SessionPage() {
         initialMicId={selectedMicId}
         initialNoiseCancel={noiseCancellation}
         initialVoiceEnhance={voiceEnhancement}
-        onClose={({ cameraId, micId, noiseCancel, voiceEnhance }) => {
+        onClose={({ cameraId, micId, speakerId, noiseCancel, voiceEnhance }) => {
           setSelectedCameraId(cameraId);
           setSelectedMicId(micId);
+          setSelectedSpeakerId(speakerId);
           setNoiseCancellation(noiseCancel);
           setVoiceEnhancement(voiceEnhance);
           setShowDeviceSettings(false);
@@ -666,6 +805,7 @@ function SessionPage() {
                   setRecordingResolvedTick((t) => t + 1);
                   showAlert("Recording discarded", "info");
                 }}
+                onExposureChange={handleExposureChange}
               />
             }
             roster={{
@@ -700,10 +840,23 @@ function SessionPage() {
             <Typography
               sx={{ fontFamily: '"Cormorant Garamond", serif', fontWeight: 500, fontSize: "0.85rem", letterSpacing: "0.1em", flexShrink: 0, display: { xs: "none", sm: "block" } }}
             >
-              main-dev LAW
+              AUTODRAFTER
             </Typography>
             <Chip label={`Room ${room}`} size="small" />
             {isInCall && <CallTimer startedAt={callStartedAt} variant="chip" />}
+            {/* A raised hand was only visible inside the People tab, so nobody saw it unless
+                they happened to have that panel open — which defeats the point of raising it.
+                This puts it on the stage itself, where the room is already looking. */}
+            {raisedHandCount > 0 && (
+              <Chip
+                icon={<PanToolOutlinedIcon sx={{ fontSize: 15 }} />}
+                label={raisedHandCount === 1 ? "1 hand raised" : `${raisedHandCount} hands raised`}
+                size="small"
+                color="warning"
+                onClick={() => { setPanelTab("people"); setIsChatOpen(true); }}
+                sx={{ flexShrink: 0, cursor: "pointer" }}
+              />
+            )}
 
             <Box sx={{ ml: "auto", display: "flex", alignItems: "center", gap: 2 }}>
               <Box sx={{ display: { xs: "none", sm: "flex" }, alignItems: "center", gap: 0.75 }}>
@@ -739,8 +892,8 @@ function SessionPage() {
                 which is the lawyer's own Zustand state and reaches nobody else — gating
                 on that directly is what previously hid the co-edited editor from every
                 client. */}
-            {(presentedDoc || sharedEditorOpen) && (
-            <Box sx={{ flexGrow: isScreenSharing ? 1 : 2, flexShrink: 1, flexBasis: 0, minWidth: 0, display: "flex", flexDirection: "column", minHeight: 0, transition: "flex-grow 0.35s ease" }}>
+            {docOnStage && (
+            <Box sx={{ flexGrow: stageSizing.doc, flexShrink: 1, flexBasis: 0, minWidth: 0, display: "flex", flexDirection: "column", minHeight: 0, transition: "flex-grow 0.35s ease" }}>
               {presentedDoc ? (
                 // Fills the stage rather than claiming a fixed slice of the viewport. The
                 // body band is already 100vh minus the 52px header and 82px control bar, so a
@@ -749,8 +902,9 @@ function SessionPage() {
                 <Box sx={{ bgcolor: PARCHMENT, color: PARCHMENT_INK, borderRadius: 2, p: 4, flex: 1, minHeight: 0, overflowY: "auto" }}>
                   <Box sx={{ display: "flex", alignItems: "flex-start", gap: 1 }}>
                     <Typography variant="caption" sx={{ flex: 1, letterSpacing: "0.18em", opacity: 0.7 }}>
-                      main-dev LAW · PRIVILEGED &amp; CONFIDENTIAL
+                      AUTODRAFTER · PRIVILEGED &amp; CONFIDENTIAL
                     </Typography>
+                    {stageLayoutControl(true)}
                     <Button size="small" onClick={() => presentDocument(null)} sx={{ color: PARCHMENT_INK, textTransform: "none" }}>
                       Stop presenting
                     </Button>
@@ -759,12 +913,28 @@ function SessionPage() {
                     {presentedDoc.title}
                   </Typography>
                   <Typography variant="caption" sx={{ opacity: 0.7 }}>{presentedDoc.author}</Typography>
-                  <Box
-                    sx={{ fontFamily: '"Cormorant Garamond", serif', fontSize: "1.05rem", mt: 2, color: PARCHMENT_INK }}
-                    dangerouslySetInnerHTML={{
-                      __html: DOMPurify.sanitize(presentedDoc.body || "<p>This document is empty.</p>"),
-                    }}
-                  />
+                  {presentedDoc.kind === "file" ? (
+                    // Stored bytes: fetched by each viewer rather than carried in the
+                    // broadcast, which cannot hold them.
+                    <Box sx={{ flex: 1, minHeight: 0, mt: 2 }}>
+                      <PresentedFile
+                        room={room ?? ""}
+                        documentId={presentedDoc.id}
+                        title={presentedDoc.title}
+                        mimeType={presentedDoc.mimeType}
+                      />
+                    </Box>
+                  ) : (
+                    // Live on the same Yjs document the Docs panel edits, rather than the
+                    // snapshot taken when Present was pressed — so the lawyer can correct it
+                    // while talking through it and the room sees the correction. Mounted here
+                    // and nowhere else: stopping the presentation unmounts this whole branch,
+                    // taking the editor and its socket with it.
+                    <PresentedDocument
+                      docName={bodyDocName(room ?? "", sessionEpoch, presentedDoc)}
+                      editable={role === "admin"}
+                    />
+                  )}
                 </Box>
               ) : (
                 <>
@@ -772,6 +942,7 @@ function SessionPage() {
                     <Typography variant="caption" sx={{ flex: 1, color: "text.secondary", letterSpacing: "0.12em" }}>
                       SHARED DOCUMENT
                     </Typography>
+                    {stageLayoutControl(false)}
                     <Button
                       size="small"
                       onClick={() => setSharedEditor(false)}
@@ -788,12 +959,23 @@ function SessionPage() {
 
             {/* Video column — shares the stage with the editor column. */}
             {/* Takes the whole stage when no document is open — which is the default. */}
-            <Box sx={{ flexGrow: isScreenSharing ? 3 : 1, flexShrink: 1, flexBasis: 0, minWidth: { xs: 0, lg: 320 }, minHeight: 0, transition: "flex-grow 0.35s ease" }}>
+            <Box sx={{
+              flexGrow: stageSizing.video,
+              flexShrink: 1,
+              flexBasis: 0,
+              // As a rail it stops claiming a third of the stage: a fixed strip on lg, and
+              // full width below that, where the band stacks and "beside" does not exist.
+              minWidth: stageSizing.videoRail ? { xs: 0, lg: 240 } : { xs: 0, lg: 320 },
+              maxWidth: stageSizing.videoRail ? { xs: "100%", lg: 300 } : "none",
+              minHeight: 0,
+              transition: "flex-grow 0.35s ease, max-width 0.35s ease",
+            }}>
               <VideoConference
                 key={sessionRetryKey}
                 displayName={username}
                 cameraDeviceId={selectedCameraId}
                 micDeviceId={selectedMicId}
+                speakerDeviceId={selectedSpeakerId}
                 noiseCancellation={noiseCancellation}
                 voiceEnhancement={voiceEnhancement}
                 // Keeps this component the single owner of the audio prefs when they
@@ -803,25 +985,31 @@ function SessionPage() {
                   setVoiceEnhancement(ve);
                 }}
                 role={role}
-                callStartedAt={callStartedAt}
                 isRecording={isRecording}
                 onRecordingChange={(recording) => {
                   setIsRecording(recording);
                   showAlert(recording ? "Recording started" : "Recording stopped");
                 }}
+                // The control bar raises the intent; the Docs panel owns the choice of which
+                // document, so this opens it rather than duplicating a picker in the toolbar.
+                onPresentDocumentRequest={() => {
+                  setPanelTab("docs");
+                  setIsChatOpen(true);
+                }}
                 onRecordingReady={(blob) => setRecordedBlob(blob)}
                 recordingResolvedTick={recordingResolvedTick}
+                documentExitNote={documentExitNote}
                 onLobbyStateChange={role !== "admin" ? (state) => {
                   setClientLobbyState(state);
                   if (state === "full") setRoomUserCount(5);
                 } : undefined}
                 onEndCall={() =>
-                  handleEndCall(room, role, navigate, clearYjsContent, leaveRoomOnce)
+                  handleEndCall(room, role, navigate, clearLocalDocState, leaveRoomOnce)
                 }
                 onLeaveCall={() =>
-                  handleLeaveCall(room, role, navigate, clearYjsContent, leaveRoomOnce)
+                  handleLeaveCall(room, role, navigate, clearLocalDocState, leaveRoomOnce)
                 }
-                onScreenShareChange={(sharing) => { if (sharing) setIsChatOpen(true); setIsScreenSharing(sharing); }}
+                onScreenShareChange={setIsScreenSharing}
                 onRosterChange={setRoster}
                 presentSenderRef={presentSenderRef}
                 sharedEditorSenderRef={sharedEditorSenderRef}

@@ -5,7 +5,10 @@ import reactRefresh from 'eslint-plugin-react-refresh'
 import tseslint from 'typescript-eslint'
 
 export default tseslint.config(
-  { ignores: ['dist'] },
+  // `src/mls-wasm-pkg` is wasm-pack output: gitignored, rewritten by every `npm run
+  // build:mls`, and not ours to style. Linting it reported errors that appeared and vanished
+  // with rebuilds rather than with edits, which reads as the branch having broken something.
+  { ignores: ['dist', 'src/mls-wasm-pkg'] },
   {
     extends: [js.configs.recommended, ...tseslint.configs.recommended],
     files: ['**/*.{ts,tsx}'],
@@ -24,5 +27,18 @@ export default tseslint.config(
         { allowConstantExport: true },
       ],
     },
+  },
+  {
+    // Last on purpose: flat config is order-sensitive and the block above re-enables the
+    // recommended rules for every .ts file, so an override placed ahead of it is silently
+    // undone. `--print-config` is the way to confirm which one won.
+    //
+    // The mls-wasm verify scripts are standalone Node harnesses that round-trip real Nostr
+    // relays — run by hand and by the mls-wasm CI job, never bundled, and outside
+    // `tsconfig.app.json`, so `tsc -b` does not see them either. They carry wasm and relay
+    // payloads whose shapes belong to another crate; `any` is the honest type there, and
+    // inventing interfaces to satisfy the rule would assert a contract we do not own.
+    files: ['mls-wasm/**/*.ts'],
+    rules: { '@typescript-eslint/no-explicit-any': 'off' },
   },
 )

@@ -38,7 +38,7 @@ Login, lawyer profiles, calendar mirroring (§3), and chat (§4) all sit on top 
 
 **`webrtc/src-rust/src/components/structs/tab_permissions.rs`**
 Defines the fixed, code-level universe of dashboard tab keys and the hard eligibility ceiling that the runtime `persona_tab_permissions` matrix can only restrict within, never exceed.
-- `TAB_LAWYERS` / `TAB_CERTIFICATIONS` / `TAB_SCHEDULE` / `TAB_ACCOUNTS` / `TAB_LOGS` / `TAB_TAB_PERMISSIONS` / `TAB_BADGE` / `TAB_GITHUB_CONFIG` — the 8 valid tab-key constants (`VALID_TAB_KEYS`).
+- `TAB_LAWYERS` / `TAB_SCHEDULE` / `TAB_ACCOUNTS` / `TAB_LOGS` / `TAB_TAB_PERMISSIONS` / `TAB_BADGE` / `TAB_GITHUB_CONFIG` — the 7 valid tab-key constants (`VALID_TAB_KEYS`). `TAB_CERTIFICATIONS` went with the firm-wide screening queue; indigency screening is lawyer-owned now.
 - `VALID_TAB_ROLES: &[&str] = &["super_admin", "paralegal"]`
 - `TAB_ELIGIBILITY: &[(&str, &[&str])]` — the ceiling; `accounts`, `tab_permissions`, and `github_config` are super_admin-only (privilege delegation / secret-holding).
 - `tab_eligible(tab_key: &str, role: &str) -> bool`
@@ -49,7 +49,7 @@ Defines the fixed, code-level universe of dashboard tab keys and the hard eligib
 The single authorization decision point for the tab matrix; everything else is a thin shell so inline guards and middleware guards can never disagree.
 - `pub fn tab_decision(cache: Option<&TabAccessCache>, role: &str, tab_key: &str) -> bool` — pure, DB-free. Checks the ceiling first, then unconditionally allows `super_admin`, then falls back to the in-memory cache (fails closed if unloaded/missing).
 - `pub fn require_tab_access(req: &HttpRequest, tab_key: &'static str) -> Result<Claims, ApiError>` — inline guard, drop-in replacement for old `require_tech_admin`/`require_super_admin_or_paralegal` call sites.
-- `require_tab_lawyers` / `require_tab_certifications` / `require_tab_schedule` — `middleware::from_fn` guards for `/api/superadmin/lawyers`, `/api/superadmin/screenings`, `/db_api/admin/all_unavailable_slots`. Must be registered **above** `bearer_auth_middleware`.
+- `require_tab_lawyers` / `require_tab_schedule` — the only two `middleware::from_fn` tab guards, for `/api/superadmin/lawyers` and `/db_api/admin/all_unavailable_slots`. Must be registered **above** `bearer_auth_middleware`. (`require_tab_certifications` and its `/api/superadmin/screenings` route were removed with the firm-wide screening queue.)
 - **Invariant**: ceiling check always runs before the matrix — a tampered/stale `enabled = true` row can never grant outside `TAB_ELIGIBILITY`.
 - Has a solid `#[cfg(test)]` module proving: ceiling denies regardless of cache state, super_admin allowed even with unloaded cache, client/lawyer denied for every tab.
 

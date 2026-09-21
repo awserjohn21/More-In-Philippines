@@ -157,6 +157,7 @@ fn configure_routes(cfg: &mut web::ServiceConfig) {
         .service(btcpay_onchain::generate_onchain_payment)
         .service(btcpay_onchain::check_onchain_payment)
         .service(btcpay_onchain::get_user_onchain_payments)
+        .service(btcpay_onchain::get_client_payments)
         .service(btcpay_onchain::probe_btcpay)
         // Refund endpoints (cancelled paid bookings)
         .service(refund::mint_refund)
