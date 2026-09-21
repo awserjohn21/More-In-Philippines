@@ -1993,14 +1993,13 @@ const buildDspChainSafe = async (
   const startScreenShare = async (withAudio: boolean) => {
     try {
       const displayStream = await navigator.mediaDevices.getDisplayMedia({
+        // Same capture budget as the camera (see buildVideoConstraint.ts) -- lowered from
+        // 1920x1080 after real testing showed the old cap plus "maintain-resolution" (see
+        // videoEncodingProfile.ts's screen-share profile) produced visible stuttering.
         video: {
-          // Lowered from 1920x1080 -- see videoEncodingProfile.ts's screen-share profile comment
-          // for why: at 1080p, "maintain-resolution" under bandwidth/CPU pressure meant frame
-          // delivery degraded instead (reported as stuttering). Still well above the camera's
-          // 640x360 budget, since shared text/documents need more pixels to stay legible.
-          width: { ideal: 1280, max: 1280 },
-          height: { ideal: 720, max: 720 },
-          frameRate: { ideal: 5, max: 10 },
+          width: { ideal: CAPTURE_WIDTH, max: CAPTURE_WIDTH },
+          height: { ideal: CAPTURE_HEIGHT, max: CAPTURE_HEIGHT },
+          frameRate: { ideal: CAPTURE_FRAME_RATE, max: CAPTURE_FRAME_RATE },
         },
         audio: withAudio,
       });
