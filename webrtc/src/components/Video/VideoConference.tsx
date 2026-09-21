@@ -98,6 +98,7 @@ import {
   recordCandidateFields,
   recordIceState,
   recordSelectedPair,
+  beginConnectionGeneration,
   recordPeerError,
   forgetPeer as forgetDiagPeer,
   formatPeerSummaries,
@@ -2675,6 +2676,10 @@ const buildDspChainSafe = async (
   const attachPcWatchdog = (peerId: string, call: MediaConnection) => {
     const pc = call.peerConnection;
     if (!pc) return;
+    // One new RTCPeerConnection generation starts here, for both directions (dial and answer) --
+    // reset the diagnostics clock and candidate tallies so a redial/rebuild isn't judged against
+    // a stale connection's age or candidate inventory. See beginConnectionGeneration.
+    beginConnectionGeneration(peerId);
 
     // Candidate-level diagnostics. The stats poller can only read the *selected* pair, which by
     // definition exists only once a pair has already succeeded -- so without this, every failed
