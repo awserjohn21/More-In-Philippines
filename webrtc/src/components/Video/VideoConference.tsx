@@ -298,6 +298,11 @@ interface DialBatchInfo {
  * Probed rather than inferred from the viewport: a narrow desktop window is capable, a wide
  * tablet is not.
  */
+/** ~6s of retries at 200ms. Long enough for a tile that is merely slow to mount, short
+ *  enough that one which never mounts stops holding a MediaStream. */
+const ATTACH_MAX_ATTEMPTS = 30;
+const ATTACH_RETRY_MS = 200;
+
 const canCaptureDisplay = () =>
   typeof navigator !== "undefined" &&
   typeof navigator.mediaDevices?.getDisplayMedia === "function";
@@ -751,6 +756,8 @@ const VideoChat: React.FC<VideoChatProps> = ({
   const dspRunIdRef = useRef(0);
 
   // Screen share refs
+  /** Pending attachStream retries, keyed by peer, so unmount can cancel them (M2). */
+  const attachTimersRef = useRef<Map<string, number>>(new Map());
   const screenTrackRef = useRef<MediaStreamTrack | null>(null);
   /** The display stream's *audio* track. Held so stopping the share can stop it: nothing did,
    *  so system-audio capture carried on after the user believed sharing had ended. */
@@ -1233,6 +1240,26 @@ const VideoChat: React.FC<VideoChatProps> = ({
     }
   };
 
+  /**
+   * Presence-socket send that tolerates a closed or reconnecting socket.
+   *
+   * `send()` on a CONNECTING socket throws InvalidStateError, and these are called straight
+   * from click handlers — camera toggle, both share paths, raise hand — so during a presence
+   * reconnect the throw escaped uncaught, after the state update had already committed. The
+   * state self-heals on reopen; the exception did not (V11).
+   */
+  const sendSignal = useCallback((payload: Record<string, unknown>) => {
+    const ws = socketRef.current;
+    if (!ws || ws.readyState !== WebSocket.OPEN) return false;
+    try {
+      ws.send(JSON.stringify(payload));
+      return true;
+    } catch (e) {
+      console.warn("[presence] send failed", e);
+      return false;
+    }
+  }, [socketRef]);
+
   const toggleMute = () => {
     const next = !isMuted;
     // Assigned from `next`, never flipped relative to each track: a swapped-in track is born
@@ -1255,10 +1282,10 @@ const VideoChat: React.FC<VideoChatProps> = ({
     // button starts broadcasting camera-on over a permanently blank tile (V1).
     localStreamRef.current?.getVideoTracks().forEach((t) => { t.enabled = !next; });
     setIsCameraOff(next);
-    socketRef.current?.send(JSON.stringify({
+    sendSignal({
       type: next ? "camera-off" : "camera-on",
       room, from: openPeerIdRef.current,
-    }));
+    });
   };
 
   /** Fires once, as soon as both media acquisition and the presence join have
@@ -1785,12 +1812,12 @@ const buildDspChain = async (
       setSpotlightPeerId(openPeerIdRef.current);
       setShowSharePreview(true);
 
-      socketRef.current?.send(JSON.stringify({
+      sendSignal({
         type: "screen-share-start",
         room,
         from: openPeerIdRef.current,
         displayName,
-      }));
+      });
       screenTrack.onended = () => stopScreenShare();
     } catch (err: unknown) {
       if (err instanceof Error && err.name !== "NotAllowedError") {
@@ -1839,11 +1866,11 @@ const buildDspChain = async (
     setIsSharingScreen(false);
     setSpotlightPeerId(null);
 
-    socketRef.current?.send(JSON.stringify({
+    sendSignal({
       type: "screen-share-stop",
       room,
       from: openPeerIdRef.current,
-    }));
+    });
   };
 
   /** Key for the local mic inside the recording mix, namespaced away from peer ids. */
@@ -2025,11 +2052,11 @@ const buildDspChain = async (
       logSessionEvent(room, "session.recording_started");
       // Tell the room. Cooperative by nature — a modified client could record silently and
       // nothing can stop screen capture anyway — so this is disclosure, never a guarantee.
-      socketRef.current?.send(JSON.stringify({
+      sendSignal({
         type: "recording-start",
         room,
         from: openPeerIdRef.current,
-      }));
+      });
 
       displayStream.getVideoTracks()[0].onended = stopRecording;
     } catch (err: unknown) {
@@ -2083,11 +2110,11 @@ const buildDspChain = async (
       // Logged here rather than in `onstop` so a teardown that never fires onstop still
       // leaves a record that recording ended.
       logSessionEvent(room, "session.recording_stopped");
-      socketRef.current?.send(JSON.stringify({
+      sendSignal({
         type: "recording-stop",
         room,
         from: openPeerIdRef.current,
-      }));
+      });
     }
 
     recordingDisplayStreamRef.current?.getTracks().forEach((t) => t.stop());
@@ -2115,46 +2142,46 @@ const buildDspChain = async (
   useEffect(() => {
     if (!presentSenderRef) return;
     presentSenderRef.current = (doc: PresentedDoc | null) => {
-      socketRef.current?.send(JSON.stringify(
+      sendSignal(
         doc
           ? { type: "present-doc", room, from: openPeerIdRef.current, doc }
           : { type: "stop-present-doc", room, from: openPeerIdRef.current }
-      ));
+      );
     };
     return () => { presentSenderRef.current = null; };
-  }, [presentSenderRef, room, socketRef]);
+  }, [presentSenderRef, room, socketRef, sendSignal]);
 
   // Same presence socket as present-doc, so opening the editor is room state rather
   // than one participant's local view.
   useEffect(() => {
     if (!sharedEditorSenderRef) return;
     sharedEditorSenderRef.current = (open: boolean) => {
-      socketRef.current?.send(JSON.stringify({
+      sendSignal({
         type: open ? "editor-open" : "editor-close",
         room,
         from: openPeerIdRef.current,
-      }));
+      });
     };
     return () => { sharedEditorSenderRef.current = null; };
-  }, [sharedEditorSenderRef, room, socketRef]);
+  }, [sharedEditorSenderRef, room, socketRef, sendSignal]);
 
   const toggleRaiseHand = () => {
     const next = !handRaised;
     setHandRaised(next);
-    socketRef.current?.send(JSON.stringify({
+    sendSignal({
       type: next ? "raise-hand" : "lower-hand",
       room,
       from: openPeerIdRef.current,
-    }));
+    });
   };
 
   const admitPeer = (peerId: string) => {
-    socketRef.current?.send(JSON.stringify({ type: "admit", room, to: peerId }));
+    sendSignal({ type: "admit", room, to: peerId });
     setKnockRequests((prev) => prev.filter((r) => r.peerId !== peerId));
   };
 
   const denyPeer = (peerId: string) => {
-    socketRef.current?.send(JSON.stringify({ type: "deny", room, to: peerId }));
+    sendSignal({ type: "deny", room, to: peerId });
     setKnockRequests((prev) => prev.filter((r) => r.peerId !== peerId));
   };
 
@@ -2806,6 +2833,8 @@ const buildDspChain = async (
 
   useEffect(() => {
     console.log("[rejoin] VideoConference mount, room=", room, "role=", role, "url=", window.location.href);
+    // Captured once so the cleanup below clears the same map this run populated.
+    const attachTimers = attachTimersRef.current;
     stopAllLocalMediaTracks();
     clearParticipants();
     // Same reason as clearParticipants: the speaking store is module-scoped and survives a
@@ -3120,12 +3149,12 @@ const buildDspChain = async (
       callPeerIfReady(from, stream);
 
       if (screenTrackRef.current) {
-        socketRef.current?.send(JSON.stringify({
+        sendSignal({
           type: "screen-share-start",
           room,
           from: openPeerIdRef.current,
           displayName,
-        }));
+        });
       }
     };
 
@@ -3845,6 +3874,12 @@ const buildDspChain = async (
       // this flag that handler would try to reconnect (or schedule a rebuild) on
       // the way out, leaving an orphan Peer behind after the user left the room.
       teardownRef.current = true;
+      // Cancel any in-flight attach retries: each holds a remote MediaStream and this
+      // component's closure, and nothing else would ever stop them (M2). Read through the
+      // captured map rather than the ref, which the lint rule cannot prove is still the
+      // same object by the time this cleanup runs.
+      attachTimers.forEach((id) => window.clearTimeout(id));
+      attachTimers.clear();
       // Drop every queued dial/answer. The individual actions re-check teardownRef anyway, but
       // clearing the timers means nothing is left holding a reference to a torn-down peer.
       signalPacerRef.current?.cancelAll();
@@ -3897,6 +3932,11 @@ const buildDspChain = async (
     setShowRecoveryFallback(false);
     setCameraError(null);
     setIsCameraLoading(true);
+    // Both flags cleared, or Retry is not a retry. After "Continue with audio only" the video
+    // constraint is false, so a later Retry re-ran the same audio-only acquisition and video
+    // could never come back for that session — with nothing said about why (V7).
+    setAudioOnlyMode(false);
+    setNoMediaMode(false);
     setAcquireNonce((n) => n + 1);
   };
   const handleRecoveryAudioOnly = () => {
@@ -4017,13 +4057,32 @@ const buildDspChain = async (
     // The registry is a ref, so tiles can't react to it — mirror membership into
     // state so a tile can drop its "Connecting…" overlay the moment media lands.
     setStreamedPeerIds((prev) => (prev.has(peerId) ? prev : new Set(prev).add(peerId)));
+    // Bounded, cancellable, and dropped on teardown. This used to recurse at 5Hz for ever
+    // with no cap, no teardown check and no stored handle — so a tile that never appeared
+    // held the remote MediaStream and this whole closure indefinitely, and because unmount
+    // swaps `videoRefs` for a fresh object the loop could never see the new one. Every
+    // leaked loop survived the remount and accumulated (M2).
+    const existing = attachTimersRef.current.get(peerId);
+    if (existing !== undefined) window.clearTimeout(existing);
+    attachTimersRef.current.delete(peerId);
+    let attempts = 0;
     const tryAttach = () => {
+      if (teardownRef.current) return;
       const videoEl = videoRefs.current?.[peerId];
       if (videoEl) {
+        attachTimersRef.current.delete(peerId);
         videoEl.srcObject = stream;
         videoEl.play().catch(console.warn);
         attachSpeakerAnalyser(peerId, stream);
-      } else { setTimeout(tryAttach, 200); }
+        return;
+      }
+      if (attempts >= ATTACH_MAX_ATTEMPTS) {
+        attachTimersRef.current.delete(peerId);
+        console.warn(`[media] gave up attaching ${peerId} after ${ATTACH_MAX_ATTEMPTS} attempts`);
+        return;
+      }
+      attempts += 1;
+      attachTimersRef.current.set(peerId, window.setTimeout(tryAttach, ATTACH_RETRY_MS));
     };
     tryAttach();
   };
@@ -4498,17 +4557,20 @@ const buildDspChain = async (
                     </NameBar>
                   </>
                 ) : (
-                  // Remote peer is sharing — show their stream full-size
+                  // Remote peer is sharing — show their stream full-size.
+                  //
+                  // Deliberately NOT gated on `isCameraLoading`: that is this device's own
+                  // camera acquisition, which has nothing to do with someone else's screen.
+                  // Gating on it meant the <video> was never mounted while the local camera
+                  // came up, so spotlightVideoRef never fired and the already-arrived share
+                  // could not attach at all — the viewer sat on a skeleton while the attach
+                  // retry spun (V9).
                   <>
-                    {isCameraLoading ? (
-                      <Skeleton variant="rectangular" sx={{ width: "100%", height: "100%", bgcolor: "brand.surfaceRaise" }} />
-                    ) : (
-                      <video
-                        ref={spotlightVideoRef}
-                        autoPlay playsInline muted={remoteAudioMuted}
-                        style={{ width: "100%", height: "100%", objectFit: "contain", display: "block" }}
-                      />
-                    )}
+                    <video
+                      ref={spotlightVideoRef}
+                      autoPlay playsInline muted={remoteAudioMuted}
+                      style={{ width: "100%", height: "100%", objectFit: "contain", display: "block" }}
+                    />
                     <NameBar>
                       <Typography variant="body2" sx={{ color: "text.primary", fontWeight: 700, textShadow: "0 1px 4px rgba(0,0,0,0.9)", lineHeight: 1.2 }}>
                         {participants[spotlightPeerId] || "Participant"}'s screen
@@ -4798,7 +4860,7 @@ const buildDspChain = async (
                     "End Session",
                   );
                   if (confirmed) {
-                    socketRef.current?.send(JSON.stringify({ type: "end-session", room, peerId: localPeerId }));
+                    sendSignal({ type: "end-session", room, peerId: localPeerId });
                     onEndCall();
                   }
                 }}
@@ -4900,7 +4962,7 @@ const buildDspChain = async (
                 "End Session",
               );
               if (confirmed) {
-                socketRef.current?.send(JSON.stringify({ type: "end-session", room, peerId: localPeerId }));
+                sendSignal({ type: "end-session", room, peerId: localPeerId });
                 onEndCall();
               }
             }}
