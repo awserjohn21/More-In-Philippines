@@ -2575,16 +2575,19 @@ const buildDspChain = async (
   const drainPendingPeers = (stream: MediaStream) => {
     // Media-less answers first: these are not merely undialled, they are wired up wrong and
     // stay silent for ever unless the connection is torn down and rebuilt (A5).
-    if (answeredWithoutMediaRef.current.size > 0) {
+    //
+    // Only worth doing once we actually have media to offer. This function is also called
+    // from the acquisition-FAILURE path with an empty stream, where re-dialling would tear
+    // down a working receive-only connection and rebuild one just as senderless — costing
+    // the remote video that was flowing and gaining nothing.
+    if (stream.getTracks().length > 0 && answeredWithoutMediaRef.current.size > 0) {
       const toRepair = [...answeredWithoutMediaRef.current];
       answeredWithoutMediaRef.current.clear();
       toRepair.forEach((peerId) => {
-        (peerConnections()[peerId] ?? []).forEach((conn) => {
-          // Drop listeners first, or the close handler strips the peer from the roster —
-          // right for a departure, wrong when re-dialling the same person.
-          conn.removeAllListeners?.();
-          try { conn.close(); } catch { /* already gone */ }
-        });
+        // discardCall, not a hand-rolled close: it detaches the listeners first, so the close
+        // handler does not strip the peer from the roster — right for a departure, wrong when
+        // re-dialling the same person. callPeerIfReady then reaps the corpse and sees "none".
+        connectionsTo(peerId).forEach((conn) => discardCall(conn, "answered without media; re-dialling now that media exists"));
         callPeerIfReady(peerId, stream);
       });
     }
