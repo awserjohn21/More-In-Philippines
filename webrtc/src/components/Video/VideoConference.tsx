@@ -633,6 +633,14 @@ const VideoChat: React.FC<VideoChatProps> = ({
   // both-on if no preference was stored (e.g. reached this page directly).
   const initialDevicePreferenceRef = useRef(readStoredDevicePreference(room));
   const [isMuted, setIsMuted] = useState(() => !initialDevicePreferenceRef.current.micEnabled);
+  /** Mute, readable from callbacks that outlive the render that set it. Every audio path
+   *  here runs from a watchdog, a socket event or a promise, so React state alone cannot be
+   *  consulted at the moment a track is installed. */
+  const isMutedRef = useRef(isMuted);
+  isMutedRef.current = isMuted;
+  /** The audio track peers are actually receiving. Not always the mic: the DSP chain sends a
+   *  destination-node track, and a "Screen + audio" share sends the display's own track. */
+  const outgoingAudioTrackRef = useRef<MediaStreamTrack | null>(null);
   const [isCameraOff, setIsCameraOff] = useState(() => !initialDevicePreferenceRef.current.videoEnabled);
   // The acquire effect below also reruns for mid-session recovery/reconnect
   // (acquireNonce). The pre-join preference must only apply to that first
@@ -744,6 +752,9 @@ const VideoChat: React.FC<VideoChatProps> = ({
 
   // Screen share refs
   const screenTrackRef = useRef<MediaStreamTrack | null>(null);
+  /** The display stream's *audio* track. Held so stopping the share can stop it: nothing did,
+   *  so system-audio capture carried on after the user believed sharing had ended. */
+  const screenAudioTrackRef = useRef<MediaStreamTrack | null>(null);
   const cameraStreamRef = useRef<MediaStream | null>(null);
   // Retains the pristine getUserMedia stream so its hardware tracks can be stopped on unmount.
   // The audio pipeline (RNNoise + voice enhancement) wraps this stream and only the final
@@ -1223,8 +1234,18 @@ const VideoChat: React.FC<VideoChatProps> = ({
   };
 
   const toggleMute = () => {
-    localStreamRef.current?.getAudioTracks().forEach((t) => { t.enabled = !t.enabled; });
-    setIsMuted((m) => !m);
+    const next = !isMuted;
+    // Assigned from `next`, never flipped relative to each track: a swapped-in track is born
+    // enabled, so the tracks and `isMuted` can already disagree and a relative flip inverts
+    // them. Local tracks first — the recording mix reads these, and a muted stretch has to
+    // record as silence rather than disappear.
+    localStreamRef.current?.getAudioTracks().forEach((t) => { t.enabled = !next; });
+    // The track peers hold is not always one of those. During a "Screen + audio" share it is
+    // the display's audio track, so muting the mic alone changed the icon and nothing else
+    // while system audio kept streaming (A12).
+    const outgoing = outgoingAudioTrackRef.current;
+    if (outgoing) outgoing.enabled = !next;
+    setIsMuted(next);
   };
 
   const toggleCamera = () => {
@@ -1252,7 +1273,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
     initialCameraStateSentRef.current = true;
   };
 
-  const replaceVideoTrackInPeers = (track: MediaStreamTrack) => {
+  const replaceVideoTrackInPeers = (track: MediaStreamTrack | null) => {
     Object.values(peerConnections()).forEach((conns) => {
       conns.forEach((conn) => {
         const pc: RTCPeerConnection | undefined = conn.peerConnection;
@@ -1275,15 +1296,32 @@ const VideoChat: React.FC<VideoChatProps> = ({
           // skip-if-unchanged check in applyVideoQualityCapToPc would otherwise treat this as a
           // no-op and never re-assert the cap on the swapped-in track.
           .then(() => {
+            // Nothing to cap on a cleared sender — this is the screen-share-stop-with-no-camera
+            // path, where the track is deliberately null.
+            if (!track) return;
             appliedStampRef.current.delete(sender);
             return applyVideoQualityCapToPc(pc);
           })
-          .catch(console.warn);
+          // Surfaced, not swallowed: a failed swap leaves this peer seeing the wrong thing
+          // while the UI says otherwise, which is exactly what needs to be visible (V6).
+          .catch((e) => {
+            console.error("[media] video track swap failed for a peer", e);
+            setMediaLinkError(
+              "Could not switch your camera for everyone — some participants may still see the previous source. Use Retry.",
+            );
+          });
       });
     });
   };
 
   const replaceAudioTrackInPeers = (track: MediaStreamTrack | null) => {
+    // Every audio track peers receive passes through here, which makes this the one place
+    // that can guarantee a fresh one arrives muted when the user is muted. Tracks are born
+    // enabled, and the DSP rebuild, the AudioContext watchdog and screen-share audio each
+    // install one with no user action and no change in the toolbar — which is precisely how
+    // mute failed open while the icon still showed the mic crossed out (A1, A2, A12).
+    if (track) track.enabled = !isMutedRef.current;
+    outgoingAudioTrackRef.current = track;
     Object.values(peerConnections()).forEach((conns) => {
       conns.forEach((conn) => {
         const pc: RTCPeerConnection | undefined = conn.peerConnection;
@@ -1736,7 +1774,10 @@ const buildDspChain = async (
 
       const screenAudioTrack = withAudio ? displayStream.getAudioTracks()[0] : undefined;
       if (screenAudioTrack) {
+        // replaceAudioTrackInPeers applies the current mute state to it — sharing must not
+        // un-mute someone who is muted (A12).
         replaceAudioTrackInPeers(screenAudioTrack);
+        screenAudioTrackRef.current = screenAudioTrack;
         screenShareAudioActiveRef.current = true;
       }
 
@@ -1769,16 +1810,30 @@ const buildDspChain = async (
   };
 
   const stopScreenShare = () => {
-    screenTrackRef.current?.stop();
+    const screenTrack = screenTrackRef.current;
     screenTrackRef.current = null;
 
-    const cameraTrack = localStreamRef.current?.getVideoTracks()[0];
-    if (cameraTrack) replaceVideoTrackInPeers(cameraTrack);
+    // Replace before stopping, and replace unconditionally.
+    //
+    // Stopping first left every sender holding an ended track for the duration of the async
+    // replaceTrack — a visible freeze or black on receivers (V5). And the restore used to be
+    // gated on `if (cameraTrack)`, so with no camera at all — audio-only, no-media, or a
+    // session where acquisition failed and the user continued — the branch was skipped and
+    // every peer kept the *stopped screen track*: the frozen last frame of a privileged
+    // consultation, for the rest of the session, while the app showed "not sharing" (V4).
+    // Passing null clears the sender instead, which is why the helper accepts it.
+    replaceVideoTrackInPeers(localStreamRef.current?.getVideoTracks()[0] ?? null);
+    screenTrack?.stop();
 
     if (screenShareAudioActiveRef.current) {
       replaceAudioTrackInPeers(localStreamRef.current?.getAudioTracks()[0] ?? null);
       screenShareAudioActiveRef.current = false;
     }
+    // The display stream's own audio track. Nothing stopped it, so "Screen + audio" kept
+    // capturing system audio after the share ended — the capture indicator stayed on and the
+    // user had no way to tell.
+    screenAudioTrackRef.current?.stop();
+    screenAudioTrackRef.current = null;
 
     cameraStreamRef.current = null;
     setIsSharingScreen(false);
