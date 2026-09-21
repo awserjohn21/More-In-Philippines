@@ -49,14 +49,62 @@ pub struct SessionDocumentLifecycleConfig {
 
 impl SessionDocumentLifecycleConfig {
     /// Pure, split from the env read so tests need not mutate (and race on) process env.
+    ///
+    /// Every value is validated, not merely parsed. Both passes here end in real deletion with
+    /// nothing between "swept" and "gone", so a bad duration is not a tuning mistake — it is
+    /// irreversible loss of every privileged document in the table, from one mistyped variable.
     pub fn resolve(poll_ms: Option<&str>, grace: Option<&str>, retention: Option<&str>) -> Self {
         fn parse<T: std::str::FromStr>(value: Option<&str>, default: T) -> T {
             value.and_then(|v| v.parse().ok()).unwrap_or(default)
         }
+
+        // A zero or negative duration inverts the SQL: `created_at < now() - ('-100 seconds')`
+        // is `created_at < now() + 100s`, and zero is `created_at < now()` — both match EVERY
+        // row on the first sweep. `-100` parses as a perfectly good i64, so the parse-or-default
+        // above cannot catch it; only a range check can.
+        fn positive(value: i64, default: i64, key: &str) -> i64 {
+            if value > 0 {
+                return value;
+            }
+            warn!(
+                key,
+                value, default, "[session_document_lifecycle] non-positive duration ignored"
+            );
+            default
+        }
+
+        let mut delete_grace_secs = positive(
+            parse(grace, DEFAULT_DELETE_GRACE_SECS),
+            DEFAULT_DELETE_GRACE_SECS,
+            "SESSION_DOCUMENT_DELETE_GRACE_SECS",
+        );
+        let mut retention_secs = positive(
+            parse(retention, DEFAULT_RETENTION_SECS),
+            DEFAULT_RETENTION_SECS,
+            "SESSION_DOCUMENT_RETENTION_SECS",
+        );
+
+        // The compile-time assert below covers the defaults only. An operator can still invert
+        // them, and retention would then erase rows before their grace window could ever
+        // matter — the exact failure that assert exists to prevent. Fall back to both defaults
+        // rather than picking one, since which of the two was intended is unknowable here.
+        if delete_grace_secs >= retention_secs {
+            warn!(
+                delete_grace_secs,
+                retention_secs,
+                "[session_document_lifecycle] grace >= retention, using defaults for both"
+            );
+            delete_grace_secs = DEFAULT_DELETE_GRACE_SECS;
+            retention_secs = DEFAULT_RETENTION_SECS;
+        }
+
+        // A zero poll would spin the sweep against the database with no delay at all.
+        let poll_ms = parse(poll_ms, DEFAULT_POLL_MS).max(1_000);
+
         Self {
-            poll_ms: parse(poll_ms, DEFAULT_POLL_MS),
-            delete_grace_secs: parse(grace, DEFAULT_DELETE_GRACE_SECS),
-            retention_secs: parse(retention, DEFAULT_RETENTION_SECS),
+            poll_ms,
+            delete_grace_secs,
+            retention_secs,
         }
     }
 
@@ -253,5 +301,46 @@ mod tests {
         assert_eq!(cfg.poll_ms, 5000);
         assert_eq!(cfg.delete_grace_secs, 60);
         assert_eq!(cfg.retention_secs, 120);
+    }
+
+    #[test]
+    fn a_negative_duration_cannot_reach_the_sweep() {
+        // `-100` parses as a valid i64, so parse-or-default cannot catch it. In SQL it becomes
+        // `created_at < now() - ('-100 seconds')::interval`, i.e. `now() + 100s`, which matches
+        // every row — one mistyped variable erasing the whole table on the first sweep, with no
+        // recovery path. This is the reason `resolve` range-checks rather than only parsing.
+        let cfg = SessionDocumentLifecycleConfig::resolve(None, Some("-100"), Some("-100"));
+        assert_eq!(cfg.delete_grace_secs, DEFAULT_DELETE_GRACE_SECS);
+        assert_eq!(cfg.retention_secs, DEFAULT_RETENTION_SECS);
+    }
+
+    #[test]
+    fn a_zero_duration_cannot_reach_the_sweep() {
+        // `created_at < now() - '0 seconds'` is `created_at < now()` — every row already created.
+        let cfg = SessionDocumentLifecycleConfig::resolve(None, Some("0"), Some("0"));
+        assert_eq!(cfg.delete_grace_secs, DEFAULT_DELETE_GRACE_SECS);
+        assert_eq!(cfg.retention_secs, DEFAULT_RETENTION_SECS);
+    }
+
+    #[test]
+    fn grace_is_never_allowed_to_reach_or_pass_retention() {
+        // Otherwise retention erases rows before their grace window could ever matter — the
+        // invariant the compile-time assert states, which only ever covered the defaults.
+        let inverted = SessionDocumentLifecycleConfig::resolve(None, Some("900"), Some("60"));
+        assert_eq!(inverted.delete_grace_secs, DEFAULT_DELETE_GRACE_SECS);
+        assert_eq!(inverted.retention_secs, DEFAULT_RETENTION_SECS);
+
+        let equal = SessionDocumentLifecycleConfig::resolve(None, Some("60"), Some("60"));
+        assert_eq!(equal.delete_grace_secs, DEFAULT_DELETE_GRACE_SECS);
+        assert_eq!(equal.retention_secs, DEFAULT_RETENTION_SECS);
+    }
+
+    #[test]
+    fn the_poll_never_becomes_a_busy_loop() {
+        // Zero would sweep the database with no delay between passes.
+        assert_eq!(
+            SessionDocumentLifecycleConfig::resolve(Some("0"), None, None).poll_ms,
+            1_000
+        );
     }
 }
