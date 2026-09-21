@@ -1384,6 +1384,15 @@ const VideoChat: React.FC<VideoChatProps> = ({
     });
   };
 
+  /** Like replaceAudioTrackInPeers, but a no-op while a "Screen + audio" share is live -- peers
+   *  must keep hearing the mixed screen-share track until stopScreenShare() explicitly restores
+   *  mic audio. DSP/watchdog recovery still updates localStreamRef as normal, so the eventual
+   *  restore in stopScreenShare picks up whatever the freshest processed mic track is. */
+  const pushMicAudioToPeers = (track: MediaStreamTrack | null) => {
+    if (screenShareAudioActiveRef.current) return;
+    replaceAudioTrackInPeers(track);
+  };
+
   /** Tears down both DSP stages and the shared context. Safe to call repeatedly. */
   const teardownDspChain = () => {
     if (signalCheckTimerRef.current !== null) {
@@ -1424,7 +1433,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
     // suppression could be restored on top -- that's a bonus, not a precondition.
     const rawAudioTrack = raw?.getAudioTracks()[0] ?? null;
     applyMuteState(rawAudioTrack);
-    replaceAudioTrackInPeers(rawAudioTrack);
+    pushMicAudioToPeers(rawAudioTrack);
     if (rawAudioTrack) {
       localStreamRef.current = new MediaStream([
         ...(localStreamRef.current?.getVideoTracks() ?? []),
@@ -1831,7 +1840,7 @@ const buildDspChainSafe = async (
           dspLog.error(`toggle: mic re-acquire failed twice (${reason}) — outgoing audio is now silent`);
 
           teardownDspChain();
-          replaceAudioTrackInPeers(null);
+          pushMicAudioToPeers(null);
           rawStreamRef.current = null;
           localStreamRef.current = new MediaStream(localStreamRef.current?.getVideoTracks() ?? []);
           attachSpeakerAnalyser("__local__", localStreamRef.current);
@@ -1866,7 +1875,7 @@ const buildDspChainSafe = async (
         }
         const newAudioTrack = rebuilt.stream.getAudioTracks()[0] ?? null;
         applyMuteState(newAudioTrack);
-        replaceAudioTrackInPeers(newAudioTrack);
+        pushMicAudioToPeers(newAudioTrack);
         rawStreamRef.current = merged;
         localStreamRef.current = rebuilt.stream;
         attachSpeakerAnalyser("__local__", rebuilt.stream);
@@ -1945,7 +1954,7 @@ const buildDspChainSafe = async (
 
       const rescuedTrack = rebuilt.stream.getAudioTracks()[0] ?? null;
       applyMuteState(rescuedTrack);
-      replaceAudioTrackInPeers(rescuedTrack);
+      pushMicAudioToPeers(rescuedTrack);
       rawStreamRef.current = merged;
       localStreamRef.current = rebuilt.stream;
       attachSpeakerAnalyser("__local__", rebuilt.stream);
@@ -1959,7 +1968,7 @@ const buildDspChainSafe = async (
 
     const audioTrack = built.stream.getAudioTracks()[0] ?? null;
     applyMuteState(audioTrack);
-    replaceAudioTrackInPeers(audioTrack);
+    pushMicAudioToPeers(audioTrack);
     localStreamRef.current = built.stream;
     attachSpeakerAnalyser("__local__", built.stream);
     refreshLocalRecordingSource();
