@@ -160,8 +160,12 @@ export const VERDICT_TEXT: Record<FailureVerdict, string> = {
  *  back to their own generic copy for every key not present here.
  *
  *  These stay static strings even though TURN is now optional, because the provisioning split is
- *  carried by the *verdict* rather than by the copy: "symmetric-nat-or-hairpin" is only reachable
- *  when no relay was provisioned, so its "no relay server" wording is always true when shown. */
+ *  carried by the *verdict* rather than by the copy -- but this only holds when provisioning is
+ *  actually known. classifyVerdict's `opts?.turnProvisioned !== true` check reaches
+ *  "symmetric-nat-or-hairpin" for both a confirmed `false` AND the tri-state `undefined`
+ *  ("nobody has told us yet", e.g. before primeIceServers first resolves) -- so its "no relay
+ *  server" wording can show, briefly and rarely, while provisioning is merely still unknown
+ *  rather than genuinely absent. */
 export const STUCK_PEER_USER_COPY: Partial<Record<FailureVerdict, string>> = {
   "no-stun-reflexive": "Their network (or yours) may be blocking the kind of connection this call needs.",
   "symmetric-nat-or-hairpin":
