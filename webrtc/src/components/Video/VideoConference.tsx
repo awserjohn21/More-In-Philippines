@@ -2783,16 +2783,21 @@ const buildDspChainSafe = async (
 
   const dial = (peerId: string, stream: MediaStream, batchInfo?: DialBatchInfo) => {
     if (!peerRef.current) return; // torn down/rebuilt while a self-promotion timer was pending
+    // Re-read live, same reasoning as waitForLocalStream's `fresh` below: `stream` here may have
+    // been captured up to DIAL_STAGGER_MS or GLARE_SELF_PROMOTION_MS ago, and a DSP rebuild in
+    // the meantime stops the old tracks -- dialing with them hands PeerJS an already-ended track
+    // and the peer hears silence with no error.
+    const liveStream = localStreamRef.current ?? stream;
     // Mirrors the screenTrackRef special case below for video: during a with-audio
     // share, everyone already connected is hearing the mixed track (see
     // startScreenShare), not the raw mic -- without this, anyone freshly dialed here
     // would diverge and hear only the presenter's mic instead.
     const audioTracks = screenShareOutgoingAudioTrackRef.current
       ? [screenShareOutgoingAudioTrackRef.current]
-      : stream.getAudioTracks();
+      : liveStream.getAudioTracks();
     const callStream = screenTrackRef.current
       ? new MediaStream([screenTrackRef.current, ...audioTracks])
-      : stream;
+      : liveStream;
     const call = peerRef.current.call(peerId, callStream);
     if (!call) return; // peerjs returns undefined while its signaling socket is down
     lastDialAtRef.current.set(peerId, Date.now());
