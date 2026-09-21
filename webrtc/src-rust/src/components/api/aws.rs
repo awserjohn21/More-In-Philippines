@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use std::time::Duration;
 use tracing::{debug, error, info};
 
-use crate::components::authentication::global_auth::claims_from_req;
+use crate::components::authentication::global_auth::{check_auth_bearer, claims_from_req};
 use crate::components::authentication::tab_guard::tab_decision;
 use crate::components::errors::ApiError;
 use crate::components::services::storage;
@@ -88,9 +88,30 @@ fn map_nominatim_address(addr: &NominatimAddress) -> PlaceType {
 /// Both therefore rely on the type allow-list and short TTL, which bound *what* an anonymous
 /// caller stores, not *that* they can. Closing it needs a signup-scoped one-time token or a
 /// backend-proxied upload.
-pub async fn get_upload_url(file: web::Json<File>) -> Result<HttpResponse, ApiError> {
+/// Namespaces a key by the caller when there is one.
+///
+/// Both callers below stay reachable without a token, because signup uploads a picture and an
+/// ID before the keypair that would authenticate it exists. That gap is unchanged. What this
+/// adds is attribution for the majority of traffic that *is* authenticated — resubmission, a
+/// later profile-picture change — so those objects carry who wrote them instead of landing in
+/// one flat anonymous prefix. `anon/` is then a much smaller surface to reason about, and to
+/// sweep, than the whole bucket.
+///
+/// Reads the header itself via `check_auth_bearer` rather than extracting `Claims`: these
+/// routes are deliberately outside `bearer_auth_middleware` (see main.rs), and `Claims`'
+/// extractor only reads what that middleware inserts — so `Option<Claims>` here would be
+/// `None` for every caller, authenticated or not, and this would namespace nothing.
+fn owner_prefix(req: &HttpRequest) -> String {
+    check_auth_bearer(req).map_or_else(|_| "anon".to_string(), |c| c.user_id.to_string())
+}
+
+pub async fn get_upload_url(
+    req: HttpRequest,
+    file: web::Json<File>,
+) -> Result<HttpResponse, ApiError> {
     let file_type = &file.file_type;
-    debug!(file_type, "get_upload_url request received");
+    let owner = owner_prefix(&req);
+    debug!(file_type, owner, "get_upload_url request received");
 
     // Profile pictures only — a PDF avatar is not a thing, so PDF stays off here.
     let ext = extension_for(file_type, false)?;
@@ -98,7 +119,7 @@ pub async fn get_upload_url(file: web::Json<File>) -> Result<HttpResponse, ApiEr
     let client = storage::build_client().await;
 
     let bucket = storage::media_bucket();
-    let key = format!("uploads/{}.{}", uuid::Uuid::new_v4(), ext);
+    let key = format!("uploads/{}/{}.{}", owner, uuid::Uuid::new_v4(), ext);
     let expires = UPLOAD_URL_TTL;
 
     let presign_cfg = PresigningConfig::expires_in(expires).map_err(|e| {
@@ -176,8 +197,12 @@ pub async fn get_pro_bono_upload_url(
 /// (lawyer affidavit/ID/face verification, tech-admin ID/selfie) to the dedicated
 /// `autodrafter-identity` bucket. Kept separate from
 /// `get_pro_bono_upload_url` so identity documents never land in the case-document bucket.
-pub async fn get_identity_upload_url(file: web::Json<File>) -> Result<HttpResponse, ApiError> {
-    debug!(file_type = %file.file_type, "get_identity_upload_url request received");
+pub async fn get_identity_upload_url(
+    req: HttpRequest,
+    file: web::Json<File>,
+) -> Result<HttpResponse, ApiError> {
+    let owner = owner_prefix(&req);
+    debug!(file_type = %file.file_type, owner, "get_identity_upload_url request received");
     let file_type = &file.file_type;
 
     // Unauthenticated for the reason given on `get_upload_url` above: the lawyer signup flow
@@ -187,7 +212,12 @@ pub async fn get_identity_upload_url(file: web::Json<File>) -> Result<HttpRespon
     let client = storage::build_client().await;
 
     let bucket = storage::identity_bucket();
-    let key = format!("identity-uploads/{}.{}", uuid::Uuid::new_v4(), ext);
+    let key = format!(
+        "identity-uploads/{}/{}.{}",
+        owner,
+        uuid::Uuid::new_v4(),
+        ext
+    );
     let expires = UPLOAD_URL_TTL;
 
     let presign_cfg = PresigningConfig::expires_in(expires).map_err(|e| {

@@ -27,6 +27,12 @@ interface Props {
   room: string;
   documentId: number;
   title: string;
+  /**
+   * The presenter's claim about the type, from the presence broadcast — a hint for the
+   * loading state only. It is peer-supplied and never validated, so the render path below
+   * prefers the type the *server* put on the response, which comes from the upload
+   * allow-list rather than from any client.
+   */
   mimeType?: string;
 }
 
@@ -36,7 +42,11 @@ export default function PresentedFile({ room, documentId, title, mimeType }: Pro
   const [docxHost, setDocxHost] = useState<HTMLDivElement | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const lane = resolvePresentLane(mimeType, title);
+  // The server's Content-Type wins wherever it exists: `blob.type` is set from the download
+  // response, which `api::session_documents` fills from the stored row's allow-listed MIME.
+  // The broadcast hint is the fallback, used only before the bytes land.
+  const effectiveMime = blob?.type || mimeType;
+  const lane = resolvePresentLane(effectiveMime, title);
 
   useEffect(() => {
     let cancelled = false;
@@ -179,7 +189,7 @@ export default function PresentedFile({ room, documentId, title, mimeType }: Pro
     <Box
       component="object"
       data={objectUrl}
-      type={mimeType || "application/pdf"}
+      type={effectiveMime || "application/pdf"}
       sx={{ display: "block", width: "100%", height: "100%", minHeight: 360, border: 0 }}
     >
       <Typography variant="body2" sx={{ py: 2 }}>

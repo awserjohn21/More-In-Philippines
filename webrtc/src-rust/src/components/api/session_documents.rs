@@ -25,6 +25,11 @@ use crate::components::websockets::video_conference::{IsDocumentPresented, WebSo
 const MAX_BYTES: usize = 25 * 1024 * 1024;
 const MAX_BYTES_VIDEO: usize = 50 * 1024 * 1024;
 const MAX_FILENAME_CHARS: usize = 255;
+/// Documents one consultation may hold. Upload is open to any participant, and nothing else
+/// bounds how many rows or objects one room can accumulate — the size cap limits each file,
+/// not the count. Generous against real use (a consultation handing over a dozen exhibits is
+/// ordinary) and still a ceiling.
+const MAX_DOCUMENTS_PER_SESSION: i64 = 200;
 
 /// (extension, MIME, is_video). Kept in step with `EXTENSION_TO_MIME` in `attachmentPolicy.ts`;
 /// the parity test asserts the counts match.
@@ -224,6 +229,27 @@ pub async fn upload_session_document(
     }
 
     let epoch = current_epoch(pool.get_ref(), room_id).await?;
+
+    // Checked before the object is stored, so a refused upload leaves nothing behind. Counted
+    // live rather than tracked: a soft-deleted row is on its way out and should not hold a
+    // slot. This races under concurrent uploads and may admit a few over the line, which is
+    // the right trade — the point is a ceiling, not an exact quota.
+    let live: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM public.session_documents
+          WHERE room_id = $1 AND session_epoch = $2 AND deleted_at IS NULL",
+    )
+    .bind(room_id)
+    .bind(epoch)
+    .fetch_one(pool.get_ref())
+    .await
+    .map_err(ApiError::Db)?;
+    if live >= MAX_DOCUMENTS_PER_SESSION {
+        return Err(ApiError::BadRequest(format!(
+            "This consultation already holds {MAX_DOCUMENTS_PER_SESSION} documents. \
+             Delete one before adding another."
+        )));
+    }
+
     let size = bytes.len() as i64;
     let file_key = format!(
         "session-documents/{room_id}/{epoch}/{}.{}",
@@ -322,12 +348,20 @@ pub async fn download_session_document(
         }
     }
 
+    // Scoped to the current consultation, like `list_session_documents`. The two disagreed:
+    // list was epoch-filtered and this was not, so a document from a previous consultation in
+    // the same room stayed fetchable by id even though nothing would ever show it. Neither
+    // route to a document needs the older ones — the list is the only enumeration, and a
+    // presentation happens inside the session — so the looser scope bought nothing and left
+    // an id-guessing path across consultations.
+    let epoch = current_epoch(pool.get_ref(), room_id).await?;
     let row = sqlx::query_as::<_, SessionDocumentRow>(&format!(
         "SELECT {COLUMNS} FROM public.session_documents
-          WHERE id = $1 AND room_id = $2 AND deleted_at IS NULL"
+          WHERE id = $1 AND room_id = $2 AND session_epoch = $3 AND deleted_at IS NULL"
     ))
     .bind(id)
     .bind(room_id)
+    .bind(epoch)
     .fetch_optional(pool.get_ref())
     .await
     .map_err(ApiError::Db)?
@@ -454,6 +488,13 @@ mod tests {
         // The quote is neutralised so it cannot close the quoted-string early.
         assert!(header.contains("filename=\"Kontrata_Se_or _quoted_.pdf\""));
         assert!(header.contains("filename*=UTF-8''Kontrata_Se%C3%B1or"));
+    }
+
+    #[test]
+    fn the_per_session_cap_leaves_room_for_real_use() {
+        // A consultation handing over a dozen exhibits is ordinary; the cap exists to bound an
+        // unbounded uploader, not to ration normal work.
+        assert!(MAX_DOCUMENTS_PER_SESSION >= 100);
     }
 
     #[test]
