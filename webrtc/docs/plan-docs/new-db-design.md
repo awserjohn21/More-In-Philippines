@@ -41,6 +41,7 @@
 | probono_annual_limit | integer | NOT NULL | 60 |
 
 - PRIMARY KEY (user_id);
+- CHECK: probono_annual_limit > 0
 - FOREIGN KEY (user_id) → users(id) ON DELETE CASCADE
 
 ## **`lawyer_approval_requests`** - requests for lawyer approval
@@ -55,7 +56,12 @@
 | previously_approved | boolean | NOT NULL | false |
 
 - PRIMARY KEY (id);
+- CHECK: approval_status IN ('pending','approved','rejected')
 - FOREIGN KEY (user_id) → lawyer_profiles(user_id) ON DELETE CASCADE
+
+> Note: `previously_approved` is a one-way latch — once a lawyer has been approved even once it
+> stays true through any later rejection. It is what keeps an approved-then-rejected lawyer out
+> of the inactive-account cleanup worker's reach.
 
 ## **`practice_areas`** — lookup table of practice-area tags. Both lawyers and admins can add a
 new tag freely (it's just a row insert, not a migration); an admin can delete a tag, but only
@@ -93,10 +99,7 @@ tag out from under them.
 
 > Note: `ON DELETE RESTRICT` (not CASCADE) is the enforcement point for the "reassign lawyers to
 > a different area before deleting" rule on `practice_areas` above — a `practice_areas` row
-> can't be deleted while any `lawyer_practice_areas` row still references it. This design
-> supersedes migration 039's `practice_area character varying(64)` free-text column (validated
-> only in application code against a hardcoded 8-value list) — a **proposed target-design
-> change**, not current DB state.
+> can't be deleted while any `lawyer_practice_areas` row still references it.
 
 ## **`admin_persona_profiles`** — paralegal-specific profile (name, department), already split out of
 `users`.
@@ -166,6 +169,14 @@ tag out from under them.
 - FOREIGN KEY (recipient_user_id) → users(id) ON DELETE CASCADE
 - UNIQUE INDEX `idx_notifications_dedupe` ON (recipient_user_id, notif_type, reference_id)
 
+> Note: `notif_type` deliberately carries **no** CHECK constraint. Notification writes happen
+> inside the transaction of the thing being notified about, so a rejected value would roll back
+> the whole booking or approval it was attached to. The vocabulary is owned by the application
+> instead: `probono_approved`, `probono_rejected`, `payment_verified`, `manual_verified`,
+> `manual_rejected`, `reschedule_requested`, `reschedule_accepted`, `reschedule_declined`,
+> `booking_cancelled`, `refund_pending`, `booking_created`, `onchain_success`, `refund_settled`.
+> The dedupe index is what makes repeated delivery attempts idempotent.
+
 ## **`calendar_events`** — unavailability blocks, notes, tasks (FullCalendar-backed).
 
 | Column | Type | Nullable | Default |
@@ -226,6 +237,7 @@ tag out from under them.
 - CHECK: reporter_role IN ('client','lawyer','paralegal','tech','host')
 - CHECK: severity IN ('critical','grave','serious','normal','minor','wishlist')
 - CHECK: target_repo IN ('maintainer','host')
+- CHECK: github_delivery_status IN ('pending','in_flight','delivered','failed','abandoned','skipped')
 - FOREIGN KEY (reporter_user_id) → users(id) ON DELETE SET NULL
 
 ## **`host_github_config`** — singleton: GitHub token/repo config for the outbox worker.
@@ -241,8 +253,62 @@ tag out from under them.
 - CHECK (id = 1) — singleton row
 - FOREIGN KEY (updated_by_user_id) → users(id) ON DELETE SET NULL
 
+## **`host_group_roster_state`** / **`host_org_directory_state`** — singleton bookkeeping for the
+Host's two published Nostr directory events: the NIP-51 kind-30000 group roster (which accounts
+this Host vouches for) and the kind-30778 maintainer-signed Global Server Directory entry (that
+this Host is itself legitimate).
+
+| Table | Column | Type | Nullable | Default |
+|---|---|---|---|---|
+| host_group_roster_state | id | smallint | NOT NULL | 1 |
+| | last_event_id | text | | |
+| | last_published_at | timestamptz | | |
+| | member_count | integer | NOT NULL | 0 |
+| | updated_by_user_id | integer | | |
+| host_org_directory_state | id | smallint | NOT NULL | 1 |
+| | last_event_id | text | | |
+| | last_published_at | timestamptz | | |
+| | updated_by_user_id | integer | | |
+
+- Both: PRIMARY KEY (id); CHECK (id = 1) — singleton row
+- Both: FOREIGN KEY (updated_by_user_id) → users(id) ON DELETE SET NULL
+
+> Note: these hold no event *content* — the name, slug and URL that go into the published event
+> come from Host configuration. Only what was last published, and when, is stored, so a
+> republish can tell whether it would be a no-op.
+
 
 # Lawyer-specific action tables
+
+## **`matters`** — a case: one client, the lawyer currently handling it, and its lifecycle. This
+is the entity that ties a client to the work done for them; documents, referrals and pro-bono
+requests all hang off it rather than re-deriving the relationship each their own way.
+
+| Column | Type | Nullable | Default |
+|---|---|---|---|
+| id | bigint | NOT NULL | |
+| client_id | integer | NOT NULL | |
+| lawyer_id | integer | NOT NULL | |
+| title | text | NOT NULL | |
+| description | text | | |
+| status | character varying(20) | NOT NULL | 'open' |
+| created_at | timestamptz | NOT NULL | CURRENT_TIMESTAMP |
+| updated_at | timestamptz | NOT NULL | CURRENT_TIMESTAMP |
+| closed_at | timestamptz | | |
+
+- PRIMARY KEY (id)
+- CHECK: status IN ('open','closed')
+- CHECK: closed_at IS NULL OR status = 'closed'
+- FOREIGN KEY (client_id) → users(id) ON DELETE CASCADE
+- FOREIGN KEY (lawyer_id) → lawyer_profiles(user_id) ON DELETE RESTRICT
+- INDEX on (lawyer_id, status) — the lawyer's open caseload
+- INDEX on (client_id)
+
+> Note: `lawyer_id` is the lawyer handling the matter **now**, not a permanent author. When a
+> referral is accepted the matter moves to the new lawyer and `referrals` keeps the handover
+> history, so the current owner is never ambiguous and the chain of custody isn't lost.
+> `ON DELETE RESTRICT` on that FK is deliberate — an account with live matters can't be erased
+> out from under a client.
 
 ## **`lawyer_time_slots`** — booking slots (available/booked/pending/cancelled).
 
@@ -257,20 +323,24 @@ tag out from under them.
 | reason | text | | |
 | created_at | timestamptz | | CURRENT_TIMESTAMP |
 | updated_at | timestamptz | | CURRENT_TIMESTAMP |
-| payment_session_id | integer | | |
 | attorney_confirmed | boolean | NOT NULL | false |
 | reserved_until | timestamptz | | |
+| matter_id | bigint | | |
 
 - PRIMARY KEY (id)
 - CHECK: status IN ('booked','unavailable','cancelled','pending')
 - CHECK: end_time > start_time
+- UNIQUE INDEX `ux_lawyer_slot_active` — one active slot per lawyer/time
+- FOREIGN KEY (matter_id) → matters(id) ON DELETE SET NULL
 
-> Note: payment-rail settlement fields (`payment_tier`, `lightning_payment_hash`,
-> `payment_proof_key`, `invoice_id`, `onchain_payment_id`) moved to `slot_payments` below —
-> they were mutually exclusive per row (only one or two ever non-NULL depending on the payment
-> rail used) and grew a new nullable column with every rail added, mixing payment-settlement
-> concerns into a table whose job is booking/scheduling. This is a **proposed target-design
-> change**; the live schema still has all five columns directly on `lawyer_time_slots`.
+> Note: `matter_id` is nullable on purpose — a first consultation is booked before any matter
+> exists, and an unavailability block never has one. It's set once the booking is attached to a
+> case.
+
+> Note: payment-rail settlement fields live in `slot_payments` below, not here — they are
+> mutually exclusive per row (only one or two are ever non-NULL, depending on which payment rail
+> was used), so keeping them here would add a nullable column for every rail and mix
+> payment-settlement concerns into a table whose job is booking/scheduling.
 
 ## **`slot_payments`** — 1:1 payment-settlement detail for a booking, split out of
 `lawyer_time_slots` so a new payment rail doesn't mean another nullable column on the core
@@ -287,6 +357,7 @@ scheduling table.
 
 - PRIMARY KEY (slot_id)
 - FOREIGN KEY (slot_id) → lawyer_time_slots(id) ON DELETE CASCADE
+- UNIQUE INDEX `ux_slot_payments_invoice_id` ON (invoice_id) WHERE invoice_id IS NOT NULL
 - UNIQUE INDEX `ux_slot_payments_onchain_payment_id` ON (onchain_payment_id) WHERE onchain_payment_id IS NOT NULL
 
 ## **`booking_reschedule_requests`** — client-proposed reschedule of an existing booking; the
@@ -362,7 +433,7 @@ case-file entity exists in the schema yet (deliberately not invented for this bu
 | id | bigint | NOT NULL | |
 | referring_lawyer_id | integer | NOT NULL | |
 | referred_to_lawyer_id | integer | NOT NULL | |
-| booking_id | bigint | NOT NULL | |
+| matter_id | bigint | NOT NULL | |
 | note | text | | |
 | status | character varying(20) | NOT NULL | 'pending' |
 | created_at | timestamptz | NOT NULL | CURRENT_TIMESTAMP |
@@ -371,12 +442,67 @@ case-file entity exists in the schema yet (deliberately not invented for this bu
 - PRIMARY KEY (id)
 - CHECK: status IN ('pending','accepted','declined')
 - CHECK: referring_lawyer_id <> referred_to_lawyer_id (no self-referral)
-- UNIQUE (booking_id, referred_to_lawyer_id) — the same matter can't be referred to the same
+- UNIQUE (matter_id, referred_to_lawyer_id) — the same matter can't be referred to the same
   colleague twice; re-referring to a *different* colleague after a decline stays allowed
 - FOREIGN KEY (referring_lawyer_id) → users(id) — RESTRICT (default), not CASCADE, so an
   account with referral history can't be silently erased out from under one
 - FOREIGN KEY (referred_to_lawyer_id) → users(id) — RESTRICT (default)
-- FOREIGN KEY (booking_id) → lawyer_time_slots(id) ON DELETE CASCADE
+- FOREIGN KEY (matter_id) → matters(id) ON DELETE CASCADE
+
+> Note: a referral hands over a `matters` row, not a booking. Accepting one moves
+> `matters.lawyer_id` to the referred-to lawyer; this table is the audit trail of that handover.
+
+## **`probono_requests`** — a pro-bono request directed at a specific lawyer, with up to two
+supporting documents. That lawyer approves or rejects it.
+
+| Column | Type | Nullable | Default |
+|---|---|---|---|
+| id | bigint | NOT NULL | |
+| client_id | integer | NOT NULL | |
+| lawyer_id | integer | NOT NULL | |
+| matter_id | bigint | | |
+| document1 | text | | |
+| document2 | text | | |
+| status | character varying(20) | NOT NULL | 'pending' |
+| created_at | timestamptz | NOT NULL | CURRENT_TIMESTAMP |
+| updated_at | timestamptz | NOT NULL | CURRENT_TIMESTAMP |
+
+- PRIMARY KEY (id)
+- CHECK: status IN ('pending','approved','rejected')
+- CHECK: matter_id IS NULL OR status = 'approved'
+- FOREIGN KEY (client_id) → users(id) ON DELETE CASCADE
+- FOREIGN KEY (lawyer_id) → lawyer_profiles(user_id) ON DELETE CASCADE
+- FOREIGN KEY (matter_id) → matters(id) ON DELETE SET NULL
+
+> Note: the request precedes the case, so `matter_id` is nullable and only set once the lawyer
+> approves and a `matters` row opens — that's what the CHECK enforces. `client_id` is who asked;
+> `lawyer_id` is who was asked and whose decision it is.
+
+## **`case_documents`** — per-lawyer case/document records. `docs` holds the Quill HTML loaded
+into the shared Y.js editor by the in-session document picker.
+
+| Column | Type | Nullable | Default |
+|---|---|---|---|
+| id | integer | NOT NULL | |
+| ticket_number | integer | | |
+| name | text | | |
+| description | text | | |
+| docs | text | | |
+| image | text | | |
+| matter_id | bigint | NOT NULL | |
+| created_at | timestamptz | | now() |
+
+- PRIMARY KEY (id)
+- FOREIGN KEY (matter_id) → matters(id) ON DELETE CASCADE
+- INDEX on (matter_id)
+
+> Note: unrelated to `support_tickets`, despite both having been called "tickets" historically —
+> that one is bug reports filed to a GitHub outbox, this one is case material.
+>
+> There is no `lawyer_id` here: the owning lawyer is `matters.lawyer_id`, so storing it again
+> would be a transitive dependency that could disagree with the matter after a referral hands it
+> over. Scoping a document to its case rather than to a lawyer is also what lets the document
+> follow the matter automatically.
 
 ## **`screening_submissions`** — certificate-of-indigency ML screening.
 
@@ -396,12 +522,18 @@ case-file entity exists in the schema yet (deliberately not invented for this bu
 | processing_state | character varying(20) | NOT NULL | 'queued' |
 | processing_error | text | | |
 | requeue_count | integer | NOT NULL | 0 |
+| form_data | jsonb | | |
 
 - PRIMARY KEY (id)
 - CHECK: processing_state IN ('queued','running','completed','failed')
 - CHECK: status IN ('pending','approved','rejected')
 - FOREIGN KEY (client_id) → users(id) ON DELETE CASCADE
 - FOREIGN KEY (lawyer_id) → lawyer_profiles(user_id) ON DELETE CASCADE
+
+> Note: `form_data` holds a filled-out pro-bono request form. Its nullability *is* the
+> discriminator between the two kinds of submission — NULL means a plain
+> certificate-of-indigency submission, non-NULL means a pro-bono request — so no separate `kind`
+> column is needed. The uploaded file reuses `certificate_key` either way.
 
 # Superadmin-specific action tables
 ## **`affidavit_screening_submissions`** — ML-screened affidavit-of-lawyer submissions.
@@ -493,16 +625,25 @@ backend authorization source.
 | revoked_at | timestamptz | | |
 | nip58_award_event_id | character varying(64) | | |
 | nip58_badge_coordinate | character varying(128) | | |
+| nostr_delivery_status | character varying(20) | NOT NULL | 'pending' |
+| nostr_delivery_attempts | integer | NOT NULL | 0 |
+| nostr_last_attempt_at | timestamptz | | |
+| nostr_next_attempt_at | timestamptz | NOT NULL | CURRENT_TIMESTAMP |
+| nostr_last_error | text | | |
 
 - PRIMARY KEY (id)
 - CHECK: badge_type IN ('lawyer','paralegal','host')
+- CHECK: nostr_delivery_status IN ('pending','in_flight','delivered','failed','abandoned')
 - FOREIGN KEY (npub) → users(npub) ON DELETE CASCADE
 - UNIQUE INDEX `uq_account_badges_active` ON (npub) WHERE revoked_at IS NULL
 
 > Note: `nip58_award_event_id`/`nip58_badge_coordinate` are additive, best-effort NIP-58
 > dual-publish support (kind-8 Badge Award id + the Host's kind-30009 Badge Definition
-> coordinate) alongside the existing authoritative kind-30777 badge — both nullable, set once
-> per lawyer.
+> coordinate) alongside the authoritative kind-30777 badge — both nullable, set once per lawyer.
+
+> Note: the `nostr_*` columns are a delivery outbox for publishing the badge to relays, the same
+> retry-with-backoff pattern `support_tickets` uses for its GitHub outbox — publishing is
+> best-effort and must never block badge issuance itself.
 
 ## **`lawyer_cleanup_worker_config`** / **`lawyer_cleanup_breaker_episode`** — singleton
 config/circuit-breaker rows for a background lawyer-cleanup worker.
@@ -556,23 +697,22 @@ config/circuit-breaker rows for a background lawyer-cleanup worker.
 - PRIMARY KEY (id)
 - FOREIGN KEY (lawyer_id) → lawyer_profiles(user_id) ON DELETE CASCADE
 
-> **3NF pass over this table:**
-> - `platform_wallet` was dropped from here — it was the same value on every row (not
->   functionally dependent on `id`, `lawyer_id`, or anything else in the row), a pure
->   redundant constant rather than an invoice fact. Moved to a new singleton config table,
->   `platform_payment_config` (below), same pattern as `host_github_config`.
-> - `lawyer_wallet` and `amount_forwarded_to_lawyer_sats` are left as-is even though they're
+> **Normalization notes:**
+> - The platform's own receiving wallet is **not** a column here. It would be the same value on
+>   every row — not functionally dependent on `id`, `lawyer_id`, or anything else in the row — so
+>   it lives in the singleton `platform_payment_config` (below), same pattern as
+>   `host_github_config`.
+> - `lawyer_wallet` and `amount_forwarded_to_lawyer_sats` are kept here even though they're
 >   technically transitive/derivable (`lawyer_wallet` via `lawyer_id → lawyer_payment_methods`;
 >   `amount_forwarded_to_lawyer_sats` = `total_amount_sats - platform_fee_sats`). This is
->   deliberate, not an oversight: `invoices` is a payment ledger, and a ledger row must freeze
->   what the wallet/amounts *were at the time of that invoice* — if a lawyer changes their
->   wallet or a fee formula changes later, historical invoices must not silently change with
->   them. Same snapshot-over-live-join reasoning already documented on `refund_requests`
->   (migration 063) for exactly this reason.
+>   deliberate: `invoices` is a payment ledger, and a ledger row must freeze what the
+>   wallet/amounts *were at the time of that invoice* — if a lawyer changes their wallet or a fee
+>   formula changes later, historical invoices must not silently change with them. Same
+>   snapshot-over-live-join reasoning as `refund_requests`.
 
 ## **`platform_payment_config`** — singleton: the platform's own receiving wallet for the
-Lightning fee split. Extracted out of `invoices` (see note above) since it was a constant
-repeated on every row, not a fact about any individual invoice.
+Lightning fee split. Kept out of `invoices` because it is a constant across every row rather than
+a fact about any individual invoice.
 
 | Column | Type | Nullable | Default |
 |---|---|---|---|
@@ -609,6 +749,8 @@ repeated on every row, not a fact about any individual invoice.
 | client_id | bigint | | |
 
 - PRIMARY KEY (id)
+- UNIQUE (address)
+- UNIQUE (btcpay_invoice_id)
 - FOREIGN KEY (lawyer_id) → lawyer_profiles(user_id) ON DELETE CASCADE
 
 ## **`pro_bono_codes`** / **`pro_bono_monthly_usage`** — pro-bono code issuance and usage-cap
@@ -642,11 +784,14 @@ tracking.
 - pro_bono_codes: FOREIGN KEY (lawyer_id) → lawyer_profiles(user_id) ON DELETE CASCADE
 - pro_bono_codes: FOREIGN KEY (used_by_user_id) → users(id) ON DELETE SET NULL
 - pro_bono_codes: FOREIGN KEY (reserved_client_id) → users(id) ON DELETE SET NULL
+- pro_bono_codes: FOREIGN KEY (screening_submission_id) → screening_submissions(id) ON DELETE SET NULL
 - pro_bono_monthly_usage: PRIMARY KEY (id); FOREIGN KEY (lawyer_id) → lawyer_profiles(user_id) ON DELETE CASCADE
+- pro_bono_monthly_usage: FOREIGN KEY (code_id) → pro_bono_codes(id) ON DELETE CASCADE
+- pro_bono_monthly_usage: FOREIGN KEY (user_id) → users(id) ON DELETE CASCADE
 
 # Chat & collaboration
 
-## **`conversations`** — 1:1 MLS chat conversation pairing.
+## **`conversations`** — 1:1 pairing for the in-room session chat.
 
 | Column | Type | Nullable | Default |
 |---|---|---|---|
@@ -657,13 +802,20 @@ tracking.
 | last_message_at | timestamptz | | |
 
 - PRIMARY KEY (id)
+- UNIQUE (user_a_id, user_b_id)
 - CHECK: user_a_id < user_b_id
 - FOREIGN KEY (user_a_id) → users(id) ON DELETE CASCADE
 - FOREIGN KEY (user_b_id) → users(id) ON DELETE CASCADE
 
-## **`chat_messages`** — encrypted-at-rest in-room session chat 
+> Note: the `user_a_id < user_b_id` CHECK paired with the UNIQUE constraint is what makes a pair
+> canonical — it prevents the same two people holding two conversations with the operands
+> swapped.
 
-- (AES-256-GCM; **not** the MLS chat, which never touches the DB in plaintext or ciphertext content).
+## **`chat_messages`** — encrypted-at-rest in-room session chat (AES-256-GCM).
+
+The server holds the key and can decrypt these for compliance/audit export, so this is **not**
+end-to-end encrypted. The separate end-to-end MLS chat has no tables in this schema at all — its
+state lives client-side and its ciphertext travels over Nostr relays, never through the database.
 
 | Column | Type | Nullable | Default |
 |---|---|---|---|
@@ -679,6 +831,7 @@ tracking.
 | read_at | timestamptz | | |
 
 - PRIMARY KEY (id)
+- FOREIGN KEY (conversation_id) → conversations(id) ON DELETE CASCADE
 - FOREIGN KEY (sender_user_id) → users(id) ON DELETE CASCADE
 - FOREIGN KEY (recipient_user_id) → users(id) ON DELETE CASCADE
 
@@ -697,9 +850,11 @@ tracking.
 | last_accessed_at | timestamptz | NOT NULL | now() |
 
 - PRIMARY KEY (id)
+- UNIQUE (sha256) — content-addressed, so the same bytes are stored once
 - FOREIGN KEY (uploader_user_id) → users(id) ON DELETE CASCADE
+- FOREIGN KEY (conversation_id) → conversations(id) ON DELETE SET NULL
 
-## **`rooms`** — video/document session rooms.
+## **`rooms`** — video/document session rooms. One room per lawyer.
 
 | Column | Type | Nullable | Default |
 |---|---|---|---|
@@ -707,5 +862,25 @@ tracking.
 | room_name | character varying(255) | NOT NULL | |
 | user_count | integer | NOT NULL | |
 | active | boolean | NOT NULL | false |
+| session_epoch | integer | NOT NULL | 1 |
 
+- PRIMARY KEY (room_id)
 - FOREIGN KEY (room_id) → users(id) ON DELETE CASCADE
+
+> Note: `room_id` **is** the owning lawyer's `users.id` — that shared key is why the primary key
+> doubles as a foreign key, and it's what enforces one room per lawyer. `session_epoch` is
+> bumped to invalidate the previous session's admissions and Y.js document scope when a room is
+> reused for a new consultation.
+
+## **`room_admissions`** — time-boxed admission of a participant to a room.
+
+| Column | Type | Nullable | Default |
+|---|---|---|---|
+| room_id | integer | NOT NULL | |
+| user_id | integer | NOT NULL | |
+| admitted_at | timestamptz | NOT NULL | CURRENT_TIMESTAMP |
+| expires_at | timestamptz | NOT NULL | |
+
+- PRIMARY KEY (room_id, user_id)
+- FOREIGN KEY (room_id) → rooms(room_id) ON DELETE CASCADE
+- FOREIGN KEY (user_id) → users(id) ON DELETE CASCADE
