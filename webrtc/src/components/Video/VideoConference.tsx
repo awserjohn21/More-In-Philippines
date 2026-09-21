@@ -86,7 +86,7 @@ import { useCallTypes } from "../States/GlobalTypes";
 import type { PeerConnections } from "../States/GlobalStates";
 import { useTokenState } from "../States/AuthStates";
 import { PEER_CONFIG, PRESENCE_WS_URL } from "../../config/api";
-import { describeIceServers, getIceConfig, primeIceServers } from "../Utils/iceServers";
+import { describeIceServers, getIceConfig, isTurnProvisioned, primeIceServers } from "../Utils/iceServers";
 import api from "../Utils/apiClient";
 import {
   startDiagSession,
@@ -3844,7 +3844,7 @@ const buildDspChainSafe = async (
       // cached credential is outside its expiry skew, so the common rebuild costs nothing, and a
       // rebuild that *waited* on a dead credentials endpoint would turn a recoverable signaling
       // blip into a stalled reconnect.
-      void primeIceServers();
+      void primeIceServers().then(reconcileTurnProvisioning);
       window.clearTimeout(peerRebuildTimerRef.current ?? undefined);
       peerRebuildTimerRef.current = window.setTimeout(() => {
         if (teardownRef.current) return;
@@ -3863,7 +3863,7 @@ const buildDspChainSafe = async (
       // credential is one thing that can wedge it. Force a refresh, but don't block the click on
       // the network: createPeer uses whatever the cache holds now, and the refreshed credential
       // lands in the live config in time for the next connection.
-      void primeIceServers({ force: true });
+      void primeIceServers({ force: true }).then(reconcileTurnProvisioning);
       peerBootstrapped = true;
       createPeer();
     };
@@ -3875,6 +3875,11 @@ const buildDspChainSafe = async (
     //
     // A useEffect cleanup must be returned synchronously, hence a void'd async IIFE rather than
     // an async effect body.
+    // Diagnostics must reflect live state, not a snapshot from whichever primeIceServers() call
+    // happened to run first -- a credential can expire and fail to refresh hours into a call, and
+    // every prime attempt (bootstrap, rebuild backoff, forced retry, periodic refresh) needs to
+    // re-check this the same way once it settles.
+    const reconcileTurnProvisioning = () => recordTurnProvisioning(isTurnProvisioned());
     void (async () => {
       const outcome = await primeIceServers({ budgetMs: ICE_PRIME_BUDGET_MS });
       if (cancelled || peerBootstrapped) return;
@@ -3882,19 +3887,17 @@ const buildDspChainSafe = async (
 
       // Lets the diagnostics classifier tell "no relay was ever offered" apart from "a relay was
       // offered and the allocation failed" — the same candidate inventory, opposite fixes.
-      if (outcome.source === "turn") {
-        recordTurnProvisioning(true);
-      } else if (outcome.reason === "timeout") {
+      if (outcome.source !== "turn" && outcome.reason === "timeout") {
         // The budget elapsed but primeIceServers' own request is still in flight and can still
         // mutate the live ICE config with a relay entry -- asserting a terminal "no relay" here
         // would be permanently wrong once it lands. Reconcile once it actually settles, reusing
         // the same in-flight request (no budgetMs -> no duplicate fetch) instead of guessing.
-        void primeIceServers().then((finalOutcome) => {
+        void primeIceServers().then(() => {
           if (cancelled) return;
-          recordTurnProvisioning(finalOutcome.source === "turn");
+          reconcileTurnProvisioning();
         });
       } else {
-        recordTurnProvisioning(false);
+        reconcileTurnProvisioning();
       }
 
       recordDiag("signal", "ice-config", undefined, {
@@ -3929,7 +3932,7 @@ const buildDspChainSafe = async (
     const ICE_REFRESH_INTERVAL_MS = 10 * 60_000;
     iceRefreshTimerRef.current = window.setInterval(() => {
       if (teardownRef.current) return;
-      void primeIceServers();
+      void primeIceServers().then(reconcileTurnProvisioning);
     }, ICE_REFRESH_INTERVAL_MS);
 
     // No-media mode: user opted out of camera+mic via RecoveryFallback. Skip acquisition.
