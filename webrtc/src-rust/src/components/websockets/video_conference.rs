@@ -2658,8 +2658,18 @@ mod tests {
         assert_eq!(session_clock_action(&c, now, MAX, LEAD), ClockAction::End);
     }
 
+    /// Serializes the two tests that mutate SESSION_MAX_DURATION_SECS / SESSION_WARNING_LEAD_SECS.
+    /// `session_max_duration()`/`session_warning_lead()` read real process env vars, so unlike
+    /// most pure-function tests these share genuine global state; cargo's default threaded
+    /// runner can interleave one test's `set_var` with another's read, flipping an assertion
+    /// with no code change. Taken by each test function for its whole body, not inside
+    /// `temp_env_var` itself — `warning_lead_is_clamped_below_the_cap` nests two `temp_env_var`
+    /// calls, and `std::sync::Mutex` is not reentrant.
+    static ENV_TEST_LOCK: Mutex<()> = Mutex::new(());
+
     #[test]
     fn warning_lead_is_clamped_below_the_cap() {
+        let _guard = ENV_TEST_LOCK.lock().unwrap_or_else(|p| p.into_inner());
         // A lead >= the cap would put the warning threshold at or before zero, firing it
         // for every session at t=0. Guard against a misconfigured env var.
         temp_env_var("SESSION_MAX_DURATION_SECS", "100", || {
@@ -2671,6 +2681,7 @@ mod tests {
 
     #[test]
     fn config_falls_back_on_absent_or_nonsense_values() {
+        let _guard = ENV_TEST_LOCK.lock().unwrap_or_else(|p| p.into_inner());
         temp_env_var("SESSION_MAX_DURATION_SECS", "not-a-number", || {
             assert_eq!(session_max_duration(), Duration::from_secs(1800));
         });
@@ -2680,7 +2691,12 @@ mod tests {
     }
 
     /// Sets an env var for the duration of `body`, restoring whatever was there before.
-    /// Rust's test harness is threaded, so these must not leak into sibling tests.
+    ///
+    /// Rust's test harness is threaded, so these must not leak into sibling tests — but
+    /// restoring the previous value on exit only protects against leaking *after* a test
+    /// finishes, not against a concurrent thread reading or writing the same var while this one
+    /// is mid-flight. Every caller must hold `ENV_TEST_LOCK` for its entire body, not just
+    /// around this call.
     fn temp_env_var(key: &str, value: &str, body: impl FnOnce()) {
         let previous = std::env::var(key).ok();
         std::env::set_var(key, value);
