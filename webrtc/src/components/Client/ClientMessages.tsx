@@ -20,7 +20,7 @@ import { showAlert } from "../Utils/AlertContext";
 import { useChat } from "../../hooks/useChat";
 import type { ChatAttachment } from "../Utils/chatSocket";
 import { getCachedPeerActivity } from "../Utils/chatCache";
-import { getLastReadByPeer, markPeerReadAt, unreadCountsFromActivity } from "../Utils/chatLastRead";
+import { markPeerReadAt, migrateMissingLastReadMarkers, unreadCountsFromActivity } from "../Utils/chatLastRead";
 import { ciphertextHashFromUrl } from "../Utils/blossomBlob";
 import { AttachmentPicker, type AttachmentPickerHandle } from "../Chat/AttachmentPicker";
 import { AttachmentBubble } from "../Chat/AttachmentBubble";
@@ -172,7 +172,7 @@ export default function ClientMessages() {
       const ownNpub = useTokenState.getState().npub;
       if (ownNpub) {
         const activity = await getCachedPeerActivity(ownNpub);
-        const lastReadByPeer = getLastReadByPeer(ownNpub);
+        const lastReadByPeer = migrateMissingLastReadMarkers(ownNpub, activity);
         const unreadCounts = unreadCountsFromActivity(
           activity,
           lastReadByPeer,
