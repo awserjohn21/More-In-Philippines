@@ -6,7 +6,7 @@ import { MlsChatSocket } from "../components/Utils/mlsChatSocket";
 import { isMlsSupported } from "../components/Utils/mlsEngine";
 import { getCachedMessages, putCachedMessages } from "../components/Utils/chatCache";
 import { useTokenState } from "../components/States/AuthStates";
-import { getNamespacedAccountInfo } from "../components/Utils/AuthContext";
+import { getCurrentUserId, getNamespacedAccountInfo } from "../components/Utils/AuthContext";
 import { convertToHex } from "../components/Utils/NostrUtilsGlobal";
 import { CHAT_TRANSPORT } from "../config/api";
 
@@ -105,6 +105,12 @@ export function useChat(peerNpub: string | null, peerUserId: string | number | n
 	const socketRef = useRef<ChatSocket | NostrDmSocket | MlsChatSocket | null>(null);
 	const peerUserIdRef = useRef(peerUserId);
 	const peerPubkeyHexRef = useRef<string | null>(null);
+	// Our own numeric id, decoded once from the access token (see getCurrentUserId's doc
+	// comment) -- unlike peerUserIdRef, this is available immediately on mount, independent
+	// of whether the sidebar's conversation list has resolved yet. Used as isFromMe's fallback
+	// reference point instead of assuming every message is ours when the peer's id isn't
+	// known yet.
+	const ownUserIdRef = useRef<number | null>(getCurrentUserId(useTokenState.getState().accessToken));
 	const nextTempIdRef = useRef(-1);
 	const timeoutsRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
 	const messagesRef = useRef<ChatMessage[]>(messages);
@@ -201,7 +207,7 @@ export function useChat(peerNpub: string | null, peerUserId: string | number | n
 				? msg.sender_user_id !== peerPubkeyHexRef.current
 				: peerUserIdRef.current !== null
 					? msg.sender_user_id !== peerUserIdRef.current
-					: true,
+					: msg.sender_user_id === ownUserIdRef.current,
 		[],
 	);
 
