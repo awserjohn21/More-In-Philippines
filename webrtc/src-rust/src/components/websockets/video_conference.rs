@@ -428,6 +428,54 @@ impl WebSocketManager {
         );
     }
 
+    /// Clears one peer's per-room ephemeral state: raised hand, camera-off, muted, and (if
+    /// they were the sharer) the active screen share. Shared by `UnregisterSession` (a
+    /// graceful leave) and the stale-peer reap in `RegisterSession` (an ungraceful one) so
+    /// the two paths cannot silently diverge — which is exactly how a reaped sharer's screen
+    /// share survived as an unclearable ghost spotlight until now. Returns whether `peer_id`
+    /// was the room's active recorder: unlike the other stores, a dropped recording doesn't
+    /// self-heal via `user-left` and needs the caller to broadcast `recording-stop` to
+    /// survivors itself.
+    fn clear_peer_ephemeral_state(&self, room_id: &str, peer_id: &str) -> bool {
+        {
+            let mut hands = self.raised_hands.lock().unwrap_or_else(|p| p.into_inner());
+            if let Some(set) = hands.get_mut(room_id) {
+                set.remove(peer_id);
+            }
+        }
+        {
+            let mut cameras_off = self.cameras_off.lock().unwrap_or_else(|p| p.into_inner());
+            if let Some(set) = cameras_off.get_mut(room_id) {
+                set.remove(peer_id);
+            }
+        }
+        {
+            let mut muted = self.muted.lock().unwrap_or_else(|p| p.into_inner());
+            if let Some(set) = muted.get_mut(room_id) {
+                set.remove(peer_id);
+            }
+        }
+        {
+            let mut screen_shares = self.screen_shares.lock().unwrap_or_else(|p| p.into_inner());
+            if screen_shares
+                .get(room_id)
+                .is_some_and(|(peer, _)| peer == peer_id)
+            {
+                screen_shares.remove(room_id);
+            }
+        }
+        let mut recordings = self.recordings.lock().unwrap_or_else(|p| p.into_inner());
+        if recordings
+            .get(room_id)
+            .is_some_and(|(peer, _)| peer == peer_id)
+        {
+            recordings.remove(room_id);
+            true
+        } else {
+            false
+        }
+    }
+
     /// Ends any session whose host has been absent longer than the grace window.
     ///
     /// "Leave Call" is temporary by design — the lawyer may step out and rejoin, and
@@ -844,6 +892,19 @@ impl Handler<RegisterSession> for WebSocketManager {
                 );
             }
 
+            // Same ephemeral state UnregisterSession clears on a graceful leave -- without
+            // this a reaped sharer's screen share (or raised hand/camera-off/mute) survives
+            // as ghost state replayed to every future joiner, unclearable since the only
+            // thing that clears it client-side is a `user-left` for a peer id that was
+            // already silently removed above. `reaped_recorder` drives the broadcast below,
+            // since unlike the others a dropped recording doesn't self-heal via `user-left`.
+            let mut reaped_recorder: Option<String> = None;
+            for (peer_id, _) in &stale_peers {
+                if self.clear_peer_ephemeral_state(&msg.room_id, peer_id) {
+                    reaped_recorder = Some(peer_id.clone());
+                }
+            }
+
             // A reaped peer left the room just as surely as one that unregistered, so
             // mirror UnregisterSession's decrement — otherwise the re-insert below
             // counts as a brand-new peer and the DB counter ratchets up on every blip.
@@ -910,6 +971,23 @@ impl Handler<RegisterSession> for WebSocketManager {
                             to: Some(survivor.clone()),
                             room_id: msg.room_id.clone(),
                             content: json!({ "type": "host-left" }).to_string(),
+                        });
+                    }
+                }
+            }
+            // Same reasoning as UnregisterSession's own recording-stop broadcast: clearing
+            // the server's copy above is not enough, since survivors are still holding the
+            // "being recorded" banner in their own state and would keep it for the rest of
+            // the session with nothing to tell them otherwise.
+            if let Some(recorder_id) = reaped_recorder {
+                let stop = json!({ "type": "recording-stop", "from": recorder_id }).to_string();
+                for survivor in &survivors {
+                    if let Some(addr) = sessions.get(survivor) {
+                        let _ = addr.try_send(WebRTCMessage {
+                            from: recorder_id.clone(),
+                            to: Some(survivor.clone()),
+                            room_id: msg.room_id.clone(),
+                            content: stop.clone(),
                         });
                     }
                 }
@@ -1367,59 +1445,11 @@ impl Handler<UnregisterSession> for WebSocketManager {
             room_id = msg.room_id,
             "[presence] unregister session request"
         );
-        // A hand stays raised until its owner lowers it, so a peer that leaves mid-raise
-        // would otherwise be replayed to every future joiner as still raising.
-        {
-            let mut hands = self.raised_hands.lock().unwrap_or_else(|p| p.into_inner());
-            if let Some(set) = hands.get_mut(&msg.room_id) {
-                set.remove(&msg.id);
-            }
-        }
-        // Same idea for camera-off: a peer that leaves with their camera off would
-        // otherwise be replayed to every future joiner as still off.
-        {
-            let mut cameras_off = self.cameras_off.lock().unwrap_or_else(|p| p.into_inner());
-            if let Some(set) = cameras_off.get_mut(&msg.room_id) {
-                set.remove(&msg.id);
-            }
-        }
-        // Same idea for mute: a peer that leaves muted would otherwise be replayed to
-        // every future joiner as still muted.
-        {
-            let mut muted = self.muted.lock().unwrap_or_else(|p| p.into_inner());
-            if let Some(set) = muted.get_mut(&msg.room_id) {
-                set.remove(&msg.id);
-            }
-        }
-
-        // Same for a sharer that drops without sending `screen-share-stop`: the share would
-        // stay retained and be replayed to every future joiner as a spotlight on a peer who
-        // is no longer here. Unlike the recording below, no extra signal is needed for peers
-        // still in the room -- they clear their own spotlight when they see `user-left`.
-        {
-            let mut screen_shares = self.screen_shares.lock().unwrap_or_else(|p| p.into_inner());
-            if screen_shares
-                .get(&msg.room_id)
-                .is_some_and(|(peer, _)| peer == &msg.id)
-            {
-                screen_shares.remove(&msg.room_id);
-            }
-        }
-
-        // A recorder that drops without sending `recording-stop` (tab crash, network loss)
-        // would otherwise leave every future joiner told they are being recorded.
-        let recorder_left = {
-            let mut recordings = self.recordings.lock().unwrap_or_else(|p| p.into_inner());
-            if recordings
-                .get(&msg.room_id)
-                .is_some_and(|(peer, _)| peer == &msg.id)
-            {
-                recordings.remove(&msg.room_id);
-                true
-            } else {
-                false
-            }
-        };
+        // A hand stays raised until its owner lowers it, camera-off/muted/screen-share would
+        // otherwise be replayed to every future joiner as still true/active, and a dropped
+        // recorder needs its own broadcast below (unlike the others, it doesn't self-heal via
+        // `user-left`) -- see clear_peer_ephemeral_state's doc comment.
+        let recorder_left = self.clear_peer_ephemeral_state(&msg.room_id, &msg.id);
 
         // Clearing the server's copy is not enough: everyone already in the room is
         // holding the banner in their own state and would keep it for the rest of the
@@ -2645,6 +2675,124 @@ mod tests {
         match previous {
             Some(v) => std::env::set_var(key, v),
             None => std::env::remove_var(key),
+        }
+    }
+
+    /// Regression coverage for the stale-peer reap not cleaning raised hands, camera-off,
+    /// mute, screen-share, and recording state -- the same gap `clear_peer_ephemeral_state`
+    /// closes for both `UnregisterSession` and the reap path.
+    mod clear_peer_ephemeral_state {
+        use super::*;
+        use sqlx::postgres::PgPoolOptions;
+
+        /// A lazy pool never actually connects until a query runs, and this method never
+        /// touches `db_pool` -- so exercising it needs no live Postgres instance.
+        fn test_manager() -> WebSocketManager {
+            let pool = PgPoolOptions::new()
+                .connect_lazy("postgres://user:pass@localhost/db")
+                .expect("lazy pool construction should never need a live connection");
+            WebSocketManager::new(pool)
+        }
+
+        // tokio::test, not a plain #[test]: PgPoolOptions::connect_lazy needs a Tokio
+        // context to construct its idle-connection reaper, even though it never actually
+        // connects (see test_manager's doc comment).
+        #[tokio::test]
+        async fn clears_every_store_and_reports_no_recorder_when_the_peer_was_not_recording() {
+            let mgr = test_manager();
+            let room = "room1".to_string();
+            let peer = "peerA".to_string();
+
+            mgr.raised_hands
+                .lock()
+                .unwrap()
+                .entry(room.clone())
+                .or_default()
+                .insert(peer.clone());
+            mgr.cameras_off
+                .lock()
+                .unwrap()
+                .entry(room.clone())
+                .or_default()
+                .insert(peer.clone());
+            mgr.muted
+                .lock()
+                .unwrap()
+                .entry(room.clone())
+                .or_default()
+                .insert(peer.clone());
+            mgr.screen_shares
+                .lock()
+                .unwrap()
+                .insert(room.clone(), (peer.clone(), "share-payload".to_string()));
+
+            let was_recorder = mgr.clear_peer_ephemeral_state(&room, &peer);
+
+            assert!(!was_recorder);
+            assert!(!mgr
+                .raised_hands
+                .lock()
+                .unwrap()
+                .get(&room)
+                .unwrap()
+                .contains(&peer));
+            assert!(!mgr
+                .cameras_off
+                .lock()
+                .unwrap()
+                .get(&room)
+                .unwrap()
+                .contains(&peer));
+            assert!(!mgr
+                .muted
+                .lock()
+                .unwrap()
+                .get(&room)
+                .unwrap()
+                .contains(&peer));
+            assert!(mgr.screen_shares.lock().unwrap().get(&room).is_none());
+        }
+
+        #[tokio::test]
+        async fn clears_the_recording_and_reports_the_peer_was_the_recorder() {
+            let mgr = test_manager();
+            let room = "room1".to_string();
+            let peer = "peerA".to_string();
+            mgr.recordings
+                .lock()
+                .unwrap()
+                .insert(room.clone(), (peer.clone(), "rec-payload".to_string()));
+
+            let was_recorder = mgr.clear_peer_ephemeral_state(&room, &peer);
+
+            assert!(was_recorder);
+            assert!(mgr.recordings.lock().unwrap().get(&room).is_none());
+        }
+
+        #[tokio::test]
+        async fn does_not_clear_another_peers_screen_share_or_recording() {
+            let mgr = test_manager();
+            let room = "room1".to_string();
+            mgr.screen_shares
+                .lock()
+                .unwrap()
+                .insert(room.clone(), ("otherPeer".to_string(), "share".to_string()));
+            mgr.recordings
+                .lock()
+                .unwrap()
+                .insert(room.clone(), ("otherPeer".to_string(), "rec".to_string()));
+
+            let was_recorder = mgr.clear_peer_ephemeral_state(&room, "peerA");
+
+            assert!(!was_recorder);
+            assert!(mgr.screen_shares.lock().unwrap().get(&room).is_some());
+            assert!(mgr.recordings.lock().unwrap().get(&room).is_some());
+        }
+
+        #[tokio::test]
+        async fn a_room_with_no_state_at_all_is_a_harmless_no_op() {
+            let mgr = test_manager();
+            assert!(!mgr.clear_peer_ephemeral_state("room-nobody-touched", "peerA"));
         }
     }
 }
