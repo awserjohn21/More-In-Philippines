@@ -90,8 +90,15 @@ export interface MeshSample {
   peers: PeerSample[];
   /** Sum of outbound video across every peer — the real aggregate uplink demand. */
   totalOutKbps: number;
-  /** Lowest reported headroom across peers. Below totalOutKbps ⇒ saturated. */
-  minAvailOutKbps: number;
+  /**
+   * Lowest reported headroom across peers, in kbps. Below totalOutKbps ⇒ saturated.
+   *
+   * `null` means unmeasured, not zero headroom: either no peer is connected, or every
+   * connected peer's `availableOutgoingBitrate` was absent (Firefox and Safari don't
+   * implement it) or non-positive. Treating that as `0` would read as "saturated" when it
+   * really means "the browser never told us."
+   */
+  minAvailOutKbps: number | null;
   worstJitterMs: number;
   worstRttMs: number;
   /** Distinct qualityLimitationReasons seen this tick. */
@@ -221,9 +228,13 @@ export const summarize = (peers: PeerSample[], at: number = Date.now()): MeshSam
   at,
   peers,
   totalOutKbps: round(peers.reduce((sum, p) => sum + p.outKbps, 0)),
-  minAvailOutKbps: peers.length
-    ? Math.min(...peers.map((p) => p.availOutKbps).filter((v) => v > 0), Infinity)
-    : 0,
+  minAvailOutKbps: (() => {
+    const reported = peers.map((p) => p.availOutKbps).filter((v) => v > 0);
+    // `Math.min(...reported)` on an empty array is `Infinity`, not a real headroom value —
+    // that sentinel must never escape this function (it prints as "Infinity" in logs and
+    // silently becomes `null` under JSON.stringify, both indistinguishable from real data).
+    return reported.length ? Math.min(...reported) : null;
+  })(),
   worstJitterMs: peers.length ? Math.max(...peers.map((p) => p.jitterMs)) : 0,
   worstRttMs: peers.length ? Math.max(...peers.map((p) => Math.max(p.rttMs, p.pairRttMs))) : 0,
   limits: Array.from(new Set(peers.map((p) => p.limit).filter((l) => l && l !== "none" && l !== "n/a"))),

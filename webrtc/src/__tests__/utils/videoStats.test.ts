@@ -250,6 +250,19 @@ describe("summarize", () => {
     expect(mesh.minAvailOutKbps).toBe(900);
   });
 
+  it("reports headroom as unmeasured, not Infinity, when no peer reports one", () => {
+    // Firefox and Safari don't implement availableOutgoingBitrate, so every peer's
+    // availOutKbps is 0 there — the filter that drops non-positive readings then empties
+    // the list entirely. Math.min() on an empty array is Infinity; that must never escape.
+    const mesh = summarize([peer({ availOutKbps: 0 }), peer({ availOutKbps: 0 })]);
+    expect(mesh.minAvailOutKbps).toBeNull();
+  });
+
+  it("reports headroom as unmeasured when there are no peers at all", () => {
+    const mesh = summarize([]);
+    expect(mesh.minAvailOutKbps).toBeNull();
+  });
+
   it("reports worst-case jitter and rtt rather than an average", () => {
     // An average would hide the one peer actually experiencing the delay.
     const mesh = summarize([peer({ jitterMs: 30, rttMs: 10 }), peer({ jitterMs: 400, rttMs: 350 })]);

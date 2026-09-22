@@ -1247,7 +1247,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
           })),
         );
         console.info(
-          `[video-stats] total↑ ${mesh.totalOutKbps}kbps | headroom ${mesh.minAvailOutKbps}kbps | ` +
+          `[video-stats] total↑ ${mesh.totalOutKbps}kbps | headroom ${mesh.minAvailOutKbps ?? "?"}kbps | ` +
             `worst jitter ${mesh.worstJitterMs}ms | worst rtt ${mesh.worstRttMs}ms | ` +
             `limits [${mesh.limits.join(",") || "none"}]${mesh.anyRelayed ? " | relayed (TURN)" : ""}`,
         );
@@ -4747,7 +4747,7 @@ const buildDspChainSafe = async (
         >
           {[
             `total↑ ${meshStats.totalOutKbps}kbps  headroom ${
-              Number.isFinite(meshStats.minAvailOutKbps) ? meshStats.minAvailOutKbps : "?"
+              meshStats.minAvailOutKbps ?? "?"
             }kbps  limits[${meshStats.limits.join(",") || "none"}]${
               meshStats.anyRelayed ? "  ⚠RELAY" : ""
             }`,
