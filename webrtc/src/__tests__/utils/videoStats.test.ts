@@ -136,6 +136,85 @@ describe("sampleFromReport", () => {
     expect(s!.availOutKbps).toBe(1500);
   });
 
+  // P10 regression: after any ICE restart/re-route it is normal for BOTH the stale
+  // pre-reroute pair and the new active one to simultaneously report nominated+succeeded --
+  // the old pair's "succeeded" state doesn't get revoked just because a newer pair took
+  // over. Picking "whichever the report happens to enumerate last" used to keep a call
+  // reporting its pre-reroute route (e.g. host/host) forever after re-routing through TURN.
+  const rtpEntries = () => [
+    {
+      id: "out1", type: "outbound-rtp", kind: "video", bytesSent: 0, framesEncoded: 0,
+      framesSent: 0, totalEncodeTime: 0, retransmittedBytesSent: 0, frameWidth: 426,
+      frameHeight: 240, qualityLimitationReason: "none",
+      qualityLimitationDurations: { none: 1, cpu: 0, bandwidth: 0 }, keyFramesEncoded: 3,
+    },
+    {
+      id: "in1", type: "inbound-rtp", kind: "video", bytesReceived: 0, packetsLost: 0,
+      packetsReceived: 0, jitterBufferDelay: 0, jitterBufferEmittedCount: 0,
+      framesPerSecond: 24, frameWidth: 426, frameHeight: 240, freezeCount: 0,
+    },
+    { id: "rin1", type: "remote-inbound-rtp", kind: "video", roundTripTime: 0.042, fractionLost: 0.01 },
+  ];
+  const stalePairEntries = () => [
+    {
+      id: "cp-stale", type: "candidate-pair", state: "succeeded", nominated: true,
+      localCandidateId: "lc-host", remoteCandidateId: "rc-host",
+      availableOutgoingBitrate: 999_000, currentRoundTripTime: 0.9,
+    },
+    { id: "lc-host", type: "local-candidate", candidateType: "host", protocol: "udp" },
+    { id: "rc-host", type: "remote-candidate", candidateType: "host" },
+  ];
+  const realPairEntries = () => [
+    {
+      id: "cp-real", type: "candidate-pair", state: "succeeded", nominated: true,
+      localCandidateId: "lc-relay", remoteCandidateId: "rc-relay",
+      availableOutgoingBitrate: 300_000, currentRoundTripTime: 0.03,
+    },
+    { id: "lc-relay", type: "local-candidate", candidateType: "relay", protocol: "udp" },
+    { id: "rc-relay", type: "remote-candidate", candidateType: "relay" },
+  ];
+
+  it.each([
+    ["stale pair enumerated before the real one", true],
+    ["stale pair enumerated after the real one", false],
+  ])(
+    "prefers the transport's selectedCandidatePairId over a stale nominated+succeeded pair (%s)",
+    (_label, stalePairFirst) => {
+      const pairEntries = stalePairFirst
+        ? [...stalePairEntries(), ...realPairEntries()]
+        : [...realPairEntries(), ...stalePairEntries()];
+      const entries = [
+        ...rtpEntries(),
+        ...pairEntries,
+        { id: "t1", type: "transport", selectedCandidatePairId: "cp-real" },
+      ];
+      const baselines = new Map<string, StatsBaseline>();
+      sampleFromReport("p1", makeReport(entries), baselines, 0);
+      const s = sampleFromReport("p1", makeReport(entries), baselines, 2000);
+      expect(s!.candType).toBe("relay/relay");
+      expect(s!.availOutKbps).toBe(300);
+      expect(s!.pairRttMs).toBe(30);
+    },
+  );
+
+  it("prefers Firefox's exclusive selected flag over a merely-nominated pair when there is no transport signal", () => {
+    const entries = [
+      ...rtpEntries(),
+      ...stalePairEntries(),
+      {
+        id: "cp-real", type: "candidate-pair", state: "succeeded", nominated: true, selected: true,
+        localCandidateId: "lc-relay", remoteCandidateId: "rc-relay",
+        availableOutgoingBitrate: 300_000, currentRoundTripTime: 0.03,
+      },
+      { id: "lc-relay", type: "local-candidate", candidateType: "relay", protocol: "udp" },
+      { id: "rc-relay", type: "remote-candidate", candidateType: "relay" },
+    ];
+    const baselines = new Map<string, StatsBaseline>();
+    sampleFromReport("p1", makeReport(entries), baselines, 0);
+    const s = sampleFromReport("p1", makeReport(entries), baselines, 2000);
+    expect(s!.candType).toBe("relay/relay");
+  });
+
   it("carries qualityLimitationReason through verbatim", () => {
     const baselines = new Map<string, StatsBaseline>();
     sampleFromReport("p1", report({ limit: "bandwidth" }), baselines, 0);

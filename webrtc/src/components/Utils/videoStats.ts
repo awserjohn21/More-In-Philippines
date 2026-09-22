@@ -130,8 +130,9 @@ export const sampleFromReport = (
   let out: AnyStat | undefined;
   let inb: AnyStat | undefined;
   let remoteIn: AnyStat | undefined;
-  let pair: AnyStat | undefined;
   let selectedPairId: string | undefined;
+  let firefoxSelectedPair: AnyStat | undefined;
+  let fallbackNominatedPair: AnyStat | undefined;
 
   report.forEach((raw) => {
     const r = raw as AnyStat;
@@ -141,10 +142,21 @@ export const sampleFromReport = (
     else if (type === "inbound-rtp" && kind === "video") inb = r;
     else if (type === "remote-inbound-rtp" && kind === "video") remoteIn = r;
     // Chrome marks the live pair on the transport; Firefox sets `selected` on the pair itself.
-    else if (type === "candidate-pair" && (r.selected || r.nominated) && r.state === "succeeded") pair = r;
-    else if (type === "transport" && r.selectedCandidatePairId) selectedPairId = r.selectedCandidatePairId as string;
+    else if (type === "candidate-pair" && r.state === "succeeded") {
+      if (r.selected) firefoxSelectedPair = r;
+      else if (r.nominated) fallbackNominatedPair = r;
+    } else if (type === "transport" && r.selectedCandidatePairId) selectedPairId = r.selectedCandidatePairId as string;
   });
-  if (!pair && selectedPairId) pair = byId.get(selectedPairId);
+  // Priority: the transport's own selectedCandidatePairId is the authoritative, always-current
+  // signal (what Chrome sets) -- consulting it FIRST, not as a last resort, is what fixes a
+  // real bug: after any ICE restart/re-route, more than one candidate-pair stat can
+  // simultaneously report nominated+succeeded (the old pair's "succeeded" state doesn't get
+  // revoked just because a newer pair took over, and pruning isn't immediate), so picking
+  // "whichever one report() happens to enumerate last" could keep reporting a dead
+  // pre-reroute pair for the rest of the call. Firefox's own `selected` flag is the next most
+  // authoritative signal (also meant to be exclusive, unlike the ambiguous `nominated`); the
+  // nominated+succeeded scan is the last-resort heuristic for whichever combination has neither.
+  const pair = (selectedPairId && byId.get(selectedPairId)) || firefoxSelectedPair || fallbackNominatedPair;
 
   const num = (o: AnyStat | undefined, k: string): number => (typeof o?.[k] === "number" ? (o[k] as number) : 0);
 
