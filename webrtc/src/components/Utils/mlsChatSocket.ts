@@ -634,10 +634,13 @@ export class MlsChatSocket {
           // react to acks at all.
           if (this.resumeExisting && this.isAckMessage(m)) {
             if (m.sender === this.peerPubkeyHex) {
-              const target = (m.tags ?? []).find((t) => t[0] === ACK_OF_TAG)?.[1];
-              if (target) {
-                this.deliveredMessageIds.add(target);
-                this.handlers.onAck?.(target);
+              // Every matching tag, not just the first -- the peer's ack can batch several
+              // targets into one event (see sendAck), so crediting only the first would
+              // silently drop the rest as still-undelivered forever.
+              for (const t of m.tags ?? []) {
+                if (t[0] !== ACK_OF_TAG || !t[1]) continue;
+                this.deliveredMessageIds.add(t[1]);
+                this.handlers.onAck?.(t[1]);
               }
             }
             return;
@@ -647,7 +650,7 @@ export class MlsChatSocket {
           if (this.resumeExisting && m.sender === this.peerPubkeyHex) {
             // Canonical id -- resent-of is already resolved by toChatMessage, so a
             // redelivery's ack still names the ORIGINAL sender's own bookkeeping id.
-            this.sendAck(String(chatMessage.id));
+            this.sendAck([String(chatMessage.id)]);
           }
         },
         onError: (code) => {
@@ -718,8 +721,12 @@ export class MlsChatSocket {
     const ids = new Set<string>();
     for (const m of messages) {
       if (m.sender !== sender) continue;
-      const target = (m.tags ?? []).find((t) => t[0] === ACK_OF_TAG)?.[1];
-      if (target) ids.add(target);
+      // Every matching tag, not just the first -- an ack event can now batch several
+      // ack-of targets into one (see sendAck), so a single message here can legitimately
+      // acknowledge many of ours at once.
+      for (const t of m.tags ?? []) {
+        if (t[0] === ACK_OF_TAG && t[1]) ids.add(t[1]);
+      }
     }
     return ids;
   }
@@ -731,28 +738,31 @@ export class MlsChatSocket {
   }
 
   /**
-   * Acknowledges a peer-authored message so their client can flip it to
-   * "delivered" (see `deliveredMessageIds`, `ACK_OF_TAG`). Deliberately NOT built
-   * on `publish()`: a failed/rejected ack must never call `handlers.onError` --
-   * `useChat.ts`'s error handler blindly fails the FIRST "sending" message in the
-   * whole conversation, and a hiccup acking the PEER's message must not fail our
-   * OWN unrelated in-flight send. Fire-and-forget, no retry loop of its own --
-   * but the ack event's id is tracked in `unconfirmedMessageIds` exactly like a
-   * real message's (added here, deleted on relay accept), so a rejected ack is
-   * NOT treated as delivered by `loadHistory`'s retroactive-ack scan (see the
-   * `isUnconfirmedOwnMessage` filter there) -- if this socket gets another
-   * chance to run that scan later in the same session (e.g. the peer restarts
-   * and we switch groups), the ack is retried instead of being silently lost.
-   * This does not survive a full page reload -- a fresh socket's
-   * `unconfirmedMessageIds` starts empty, the same limitation real messages
-   * already have -- since there's no relay-visible ground truth for "was my
-   * ack itself received" to reconstruct after that.
+   * Acknowledges one or more peer-authored messages, in a single event, so their client can
+   * flip them to "delivered" (see `deliveredMessageIds`, `ACK_OF_TAG`). Batched rather than
+   * one `createMessage` call per id: each call triggers a full MLS engine-state export +
+   * IndexedDB persist (`withPersistence` in `mlsEngineShared.ts`), and `loadHistory`'s
+   * retroactive-ack scan can otherwise find a long backlog of unacked messages at once (P9) --
+   * one event covering all of them avoids firing that many concurrent engine mutations.
+   * Deliberately NOT built on `publish()`: a failed/rejected ack must never call
+   * `handlers.onError` -- `useChat.ts`'s error handler blindly fails the FIRST "sending"
+   * message in the whole conversation, and a hiccup acking the PEER's message(s) must not fail
+   * our OWN unrelated in-flight send. Fire-and-forget, no retry loop of its own -- but the ack
+   * event's id is tracked in `unconfirmedMessageIds` exactly like a real message's (added
+   * here, deleted on relay accept), so a rejected ack is NOT treated as delivered by
+   * `loadHistory`'s retroactive-ack scan (see the `isUnconfirmedOwnMessage` filter there) --
+   * if this socket gets another chance to run that scan later in the same session (e.g. the
+   * peer restarts and we switch groups), every id in this batch is retried together instead
+   * of being silently lost. This does not survive a full page reload -- a fresh socket's
+   * `unconfirmedMessageIds` starts empty, the same limitation real messages already have --
+   * since there's no relay-visible ground truth for "was my ack itself received" to
+   * reconstruct after that.
    */
-  private sendAck(originalId: string): void {
-    if (!this.session || !this.groupId) {
+  private sendAck(originalIds: string[]): void {
+    if (!this.session || !this.groupId || originalIds.length === 0) {
       return;
     }
-    const tagsJson = JSON.stringify([[ACK_OF_TAG, originalId]]);
+    const tagsJson = JSON.stringify(originalIds.map((id) => [ACK_OF_TAG, id]));
     this.session
       .createMessage(this.groupId, "", tagsJson, undefined)
       .then((eventJson) => {
@@ -768,12 +778,12 @@ export class MlsChatSocket {
       })
       .then(({ ok, eventId }) => {
         if (!ok) {
-          log("ack publish rejected by all relays for", originalId);
+          log("ack publish rejected by all relays for", originalIds);
         } else if (eventId) {
           this.unconfirmedMessageIds.delete(eventId);
         }
       })
-      .catch((e) => log("ack publish threw for", originalId, e));
+      .catch((e) => log("ack publish threw for", originalIds, e));
   }
 
   /**
@@ -986,9 +996,13 @@ export class MlsChatSocket {
           allSeen.filter((m) => !isUnconfirmedOwnMessage(m)),
           this.ownPubkeyHex as string,
         );
-        withDeliveredStatus
+        // Batched into one ack event rather than one createMessage call (+ full MLS
+        // engine-snapshot persist) per message -- opening a thread with a long unacked
+        // backlog used to fire that many concurrent, unthrottled engine mutations at once (P9).
+        const unackedIds = withDeliveredStatus
           .filter((m) => m.sender_user_id === this.peerPubkeyHex && !alreadyAckedByUs.has(String(m.id)))
-          .forEach((m) => this.sendAck(String(m.id)));
+          .map((m) => String(m.id));
+        this.sendAck(unackedIds);
       }
     } catch (e) {
       log("failed to load message history", e);

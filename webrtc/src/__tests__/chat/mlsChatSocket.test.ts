@@ -1018,6 +1018,72 @@ test("loadHistory does not re-ack a replayed peer message that was already acked
 	]);
 });
 
+test("batches every unacked peer message from one loadHistory pass into a single ack event (P9)", async () => {
+	// The bug: loadHistory used to call sendAck once per unacked message, each one a separate
+	// createMessage call -- and, per mlsEngineShared.ts's withPersistence wrapper, each
+	// createMessage triggers a full MLS engine-state export + IndexedDB persist. A thread with
+	// a long unacked backlog fired that many concurrent, unthrottled engine mutations at once.
+	const session = makeSession("aaa");
+	session.getGroups.mockResolvedValue([
+		{ mlsGroupId: "restored-group-1", nostrGroupId: "ng1", name: "x", memberPubkeys: ["aaa", "hexPEER"] },
+	]);
+	session.getMessages.mockResolvedValue([
+		{ id: "evt1", sender: "hexPEER", content: "one", tags: [], createdAt: 1 },
+		{ id: "evt2", sender: "hexPEER", content: "two", tags: [], createdAt: 2 },
+		{ id: "evt3", sender: "hexPEER", content: "three", tags: [], createdAt: 3 },
+	]);
+	(createEngine as jest.Mock).mockResolvedValue(session);
+	const handlers = makeHandlers();
+	new MlsChatSocket("npubPEER", handlers);
+	await flush();
+
+	expect(session.createMessage).toHaveBeenCalledTimes(1);
+	expect(session.createMessage).toHaveBeenCalledWith(
+		"restored-group-1",
+		"",
+		JSON.stringify([
+			["ack-of", "evt1"],
+			["ack-of", "evt2"],
+			["ack-of", "evt3"],
+		]),
+		undefined,
+	);
+	expect(sendGroupMessage).toHaveBeenCalledTimes(1);
+});
+
+test("credits every ack-of target in a single incoming ack event, not just the first (P9)", async () => {
+	// Reading-side symmetry for the batching above: once a peer's own client also batches its
+	// acks into one event, crediting only the first tag would leave every other message in
+	// that batch looking permanently undelivered.
+	const session = makeSession("zzz");
+	session.getGroups.mockResolvedValue([
+		{ mlsGroupId: "group-1", nostrGroupId: "ng1", name: "x", memberPubkeys: ["zzz", "hexPEER"] },
+	]);
+	(createEngine as jest.Mock).mockResolvedValue(session);
+	const handlers = makeHandlers();
+	new MlsChatSocket("npubPEER", handlers);
+	await flush();
+
+	const groupHandlers = groupHandlersByGroupId.get("group-1");
+	groupHandlers!.onMessage?.({
+		id: "evt-ack-batch",
+		sender: "hexPEER",
+		content: "",
+		tags: [
+			["ack-of", "evt-a"],
+			["ack-of", "evt-b"],
+			["ack-of", "evt-c"],
+		],
+		createdAt: 1,
+	});
+
+	expect(handlers.onMessage).not.toHaveBeenCalled();
+	expect(handlers.onAck).toHaveBeenCalledWith("evt-a");
+	expect(handlers.onAck).toHaveBeenCalledWith("evt-b");
+	expect(handlers.onAck).toHaveBeenCalledWith("evt-c");
+	expect(handlers.onAck).toHaveBeenCalledTimes(3);
+});
+
 test("resumeExisting: false (room-chat lines) ignores a prior group with this peer and starts a genuinely fresh one", async () => {
 	// The actual bug this covers: a room-chat line reused whatever conversation
 	// this pair last had (e.g. from an earlier, unrelated session), showing the
