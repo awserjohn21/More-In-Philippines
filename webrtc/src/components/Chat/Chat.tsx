@@ -21,6 +21,13 @@ interface Message {
   id: string | number;
   text: string;
   sender: string;
+  /** Yjs transport only: when this message was sent, for the join-cutoff filter below.
+   * Kept separate from `id` so `id` is free to be a collision-proof React key -- two
+   * participants sending in the same millisecond (or one rapid double-send) would
+   * otherwise mint the same `Date.now()` value for both `id` and this filter's cutoff
+   * comparison, and a duplicate React key can make two distinct bubbles reconcile into
+   * one, rendering the wrong sender's name against a body. */
+  ts?: number;
 }
 
 interface ChatSidebarProps {
@@ -119,7 +126,7 @@ const ChatSidebar = ({ userName, isActive, onUnreadChange, role, sessionEpoch }:
     yArrayRef.current = yArray;
 
     const updateMessages = () => {
-      const arr = yArray.toArray().filter(m => typeof m.id === "number" && m.id >= joinedAtRef.current);
+      const arr = yArray.toArray().filter(m => typeof m.ts === "number" && m.ts >= joinedAtRef.current);
       if (!isActiveRef.current) {
         const newCount = arr.length - prevMsgLengthRef.current;
         if (newCount > 0) setUnreadCount((c) => c + newCount);
@@ -266,7 +273,7 @@ const ChatSidebar = ({ userName, isActive, onUnreadChange, role, sessionEpoch }:
     if (ROOM_CHAT_TRANSPORT === "mls") {
       managerRef.current?.sendMessage(input);
     } else if (yArrayRef.current) {
-      yArrayRef.current.push([{ id: Date.now(), text: input, sender: userName }]);
+      yArrayRef.current.push([{ id: crypto.randomUUID(), text: input, sender: userName, ts: Date.now() }]);
     }
     setInput("");
   };
