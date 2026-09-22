@@ -402,5 +402,47 @@ describe('Client home dashboard', () => {
       const cached = JSON.parse(sessionStorage.getItem('clientDashboardLawyers') ?? '[]');
       expect(cached.some((l: { name: string }) => l.name === 'Sarah Martinez')).toBe(true);
     });
+
+    it('does not cache the still-filtered roster when "All" is clicked before the refetch resolves (P12 regression)', async () => {
+      let allFetchCount = 0;
+      mockedApi.get.mockImplementation((url: string, config?: { params?: { specialization?: string } }) => {
+        if (url === '/db_api/user') {
+          return Promise.resolve({ data: { user: { npub: 'npub1client', display_name: 'Alice' } } });
+        }
+        if (url === '/db_api/lawyers') {
+          if (config?.params?.specialization === 'Litigation') {
+            return Promise.resolve({ data: FIXTURE_LAWYERS.slice(0, 2).map(l => ({ id: l.id, npub: l.npub })) });
+          }
+          allFetchCount += 1;
+          if (allFetchCount === 1) {
+            return Promise.resolve({ data: FIXTURE_LAWYERS.map(l => ({ id: l.id, npub: l.npub })) });
+          }
+          // The unfiltered refetch triggered by clicking "All Attorneys" again -- held
+          // pending so the race window is observable instead of racing past it.
+          return new Promise(() => {});
+        }
+        if (url === '/db_api/my_client_bookings') return Promise.resolve({ data: [] });
+        return Promise.reject(new Error(`unexpected url: ${url}`));
+      });
+
+      renderHome();
+
+      const roster = await screen.findByTestId('lawyer-roster');
+      await within(roster).findByText('Atty. Sarah Martinez');
+
+      fireEvent.click(screen.getByRole('button', { name: 'Litigation' }));
+      await waitFor(() => {
+        expect(within(roster).queryByText('Atty. Robert Johnson')).not.toBeInTheDocument();
+      });
+
+      // Clicking "All" flips selectedArea on this same render while `lawyers` still holds
+      // the 2-lawyer filtered list from just above -- fireEvent flushes synchronous effects
+      // via act() before returning, which is exactly the window the bug lived in, so the
+      // assertion below reads sessionStorage without awaiting anything first.
+      fireEvent.click(screen.getByRole('button', { name: 'All Attorneys' }));
+
+      const cached = JSON.parse(sessionStorage.getItem('clientDashboardLawyers') ?? '[]');
+      expect(cached).toHaveLength(4);
+    });
   });
 });

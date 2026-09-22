@@ -639,7 +639,11 @@ export function recordIceState(
     if ((connectionState === "connected" || iceState === "connected" || iceState === "completed") && !s.connectedAt) {
       const now = Date.now();
       s.connectedAt = new Date(now).toISOString();
-      s.timeToConnectMs = sessionStart ? now - sessionStart : null;
+      // Measured from when THIS peer first appeared (firstSeenAt), not from our own session
+      // start: sessionStart is fixed once, when we join the room, so a staggered joiner (e.g.
+      // the lawyer waits 20 minutes before a client arrives) reported the client's connect
+      // time as "20 minutes" when the real dial-to-connected span was under a second.
+      s.timeToConnectMs = now - Date.parse(s.firstSeenAt);
     }
     if (connectionState === "failed" || iceState === "failed") {
       s.tier = "failed";

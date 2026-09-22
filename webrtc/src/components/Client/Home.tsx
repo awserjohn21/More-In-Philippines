@@ -765,6 +765,15 @@ function CHome() {
   // error banner. Re-runs whenever the practice-area filter changes, since
   // that's a fresh scoped query to the backend, not a background refresh.
   const isFirstFetchRef = useRef(true);
+  // Which practice-area filter the CURRENT `lawyers` array was actually fetched for -- set
+  // from this fetch's own closured `selectedArea`, never from live state read later. Needed
+  // because clicking "All" after a filter flips `selectedArea` on the same render `lawyers`
+  // still holds the filtered list from before the refetch resolves; the cache-write effect
+  // below used to read live `selectedArea` and raced exactly that window, persisting the
+  // filtered subset as if it were the full roster (P12). Starts 'all' to match what
+  // loadCachedLawyers() seeds `lawyers` with on mount -- the cache is always the unfiltered
+  // roster by the same invariant this ref now enforces.
+  const lawyersFetchedForRef = useRef<PracticeArea>('all');
   useEffect(() => {
     let cancelled = false;
     const hadCache = isFirstFetchRef.current && selectedArea === 'all' && lawyers.length > 0;
@@ -789,6 +798,7 @@ function CHome() {
         }));
         setLawyers(initial);
         setIsLawyersLoading(false);
+        lawyersFetchedForRef.current = selectedArea;
 
         // Resolved through the shared cached reader rather than a pool opened here.
         //
@@ -852,11 +862,13 @@ function CHome() {
   // lawyer's own public Nostr profile fields — no tokens, no client identity.
   // Only the unfiltered ("all") roster is cached — a specialty-scoped fetch
   // must never be replayed as if it were the full roster on the next mount.
+  // Guarded on which fetch produced `lawyers` (lawyersFetchedForRef), not on the live
+  // `selectedArea` state -- see that ref's own comment for why (P12).
   useEffect(() => {
-    if (lawyers.length > 0 && selectedArea === 'all') {
+    if (lawyers.length > 0 && lawyersFetchedForRef.current === 'all') {
       persistCachedLawyers(lawyers);
     }
-  }, [lawyers, selectedArea]);
+  }, [lawyers]);
 
   // Real room state per lawyer (/db_api/rooms — bearer-auth only, no role
   // gate, so any logged-in client can read it). Each lawyer's static room id
