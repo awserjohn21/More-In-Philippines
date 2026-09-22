@@ -252,8 +252,8 @@ export default function CounselCarousel() {
           {c.hasBadge && (
             <Box
               component="img"
-              src="/badges/badge.svg"
-              alt="Certified miLawyer"
+              src="/badges/moreinlaw-badge.svg"
+              alt="Certified MoreInLawyer"
               sx={{ width: 20, height: 20, flexShrink: 0 }}
             />
           )}

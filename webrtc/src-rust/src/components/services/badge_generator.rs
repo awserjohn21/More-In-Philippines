@@ -79,10 +79,11 @@ fn abbrev_npub(npub: &str) -> String {
 /// so the function stays total.
 fn label_and_accent(badge_type: &str) -> (String, Rgb<u8>) {
     match badge_type {
-        // Exact casing, not auto-uppercased like every other role below: "miLawyer" is a
-        // brand term (lowercase "mi", capital "L"), matching the "certified-milawyer" NIP-58
-        // definition slug and the "Certified miLawyer" alt text used elsewhere in the app.
-        "lawyer" => ("CERTIFIED miLawyer".to_string(), GOLD),
+        // Exact casing, not auto-uppercased like every other role below: "MoreInLawyer" is a
+        // brand term (matching the MoreInLaw product name), matching the
+        // "certified-moreinlawyer" NIP-58 definition slug and the "Certified MoreInLawyer"
+        // alt text used elsewhere in the app.
+        "lawyer" => ("CERTIFIED MoreInLawyer".to_string(), GOLD),
         "paralegal" => ("PARALEGAL".to_string(), SAGE),
         "super_admin" => ("SUPER ADMIN".to_string(), CLAY),
         other => (other.to_uppercase().replace('_', " "), GOLD),
@@ -94,7 +95,7 @@ fn label_and_accent(badge_type: &str) -> (String, Rgb<u8>) {
 // ┌──────────────────────────────────────────────────────────────────────────┐
 // │ (double gold border, 2 px lines at offset 8 and 10)                     │
 // │                                                                          │
-// │  CERTIFIED miLawyer                              bold white 52 pt        │
+// │  CERTIFIED MoreInLawyer                          bold white 52 pt        │
 // │                                                                          │
 // │  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━  gold accent line 3 px  │
 // │                                                                          │

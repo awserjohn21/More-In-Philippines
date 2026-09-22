@@ -120,7 +120,7 @@ const BADGE_KIND: u16 = 30777;
 /// `d` tag on the Host's NIP-58 kind-30009 Badge Definition — constant, shared
 /// by every lawyer on this Host (the definition describes the badge *type*,
 /// not an individual award).
-const NIP58_DEFINITION_SLUG: &str = "certified-milawyer";
+const NIP58_DEFINITION_SLUG: &str = "certified-moreinlawyer";
 
 /// Build (but do not send) the Host's NIP-58 kind-30009 Badge Definition.
 /// Reads artwork/copy from `HOST_BADGE_NAME` / `HOST_BADGE_DESCRIPTION` /

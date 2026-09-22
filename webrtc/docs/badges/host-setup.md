@@ -37,7 +37,7 @@ Nostr clients (Damus, Amethyst, etc.):
 | Var | Purpose |
 |---|---|
 | `HOST_BADGE_RELAYS` | Comma-separated relay URLs. Must overlap the frontend's reading relays (`src/components/Utils/NostrUtilsGlobal.ts`) — exact match, no trailing-slash mismatches. |
-| `HOST_BADGE_NAME` | Badge display name, e.g. `"Certified miLawyer"`. |
+| `HOST_BADGE_NAME` | Badge display name, e.g. `"Certified MoreInLawyer"`. |
 | `HOST_BADGE_DESCRIPTION` | Short description shown alongside the badge. |
 | `HOST_BADGE_IMAGE_URL` / `HOST_BADGE_THUMB_URL` | Public URLs to `webrtc/public/badges/badge.png` (1024×1024) and `badge-thumb.png` (254×254). |
 
@@ -90,7 +90,7 @@ Safe to ignore until the host-group chat feature ships.
 ```bash
 HOST_OPERATOR_NSEC=<from generate_host_key>
 HOST_BADGE_RELAYS=wss://relay.damus.io,wss://nos.lol,wss://relay.nostr.band
-HOST_BADGE_NAME="Certified miLawyer"
+HOST_BADGE_NAME="Certified MoreInLawyer"
 HOST_BADGE_DESCRIPTION="Approved Contact Lawyer on this MoreInLaw Host"
 HOST_BADGE_IMAGE_URL=https://<your-domain>/badges/badge.png
 HOST_BADGE_THUMB_URL=https://<your-domain>/badges/badge-thumb.png
