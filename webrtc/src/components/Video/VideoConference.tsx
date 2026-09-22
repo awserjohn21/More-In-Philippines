@@ -44,7 +44,6 @@ import CloseIcon from "@mui/icons-material/Close";
 import FullscreenIcon from "@mui/icons-material/Fullscreen";
 import FullscreenExitIcon from "@mui/icons-material/FullscreenExit";
 import MeetingRoomIcon from "@mui/icons-material/MeetingRoom";
-import AccessTimeIcon from "@mui/icons-material/AccessTime";
 import GavelIcon from "@mui/icons-material/Gavel";
 import PushPinIcon from "@mui/icons-material/PushPin";
 import PushPinOutlinedIcon from "@mui/icons-material/PushPinOutlined";
@@ -59,6 +58,7 @@ import CircularProgress from "@mui/material/CircularProgress";
 import DeviceSettingsDialog from "./DeviceSettingsDialog";
 import AudioDspStatusIndicator from "./AudioDspStatusIndicator";
 import RecoveryFallback from "./RecoveryFallback";
+import SessionEndingWarning from "./SessionEndingWarning";
 import { computeVideoEncodingProfile, computeScreenShareEncodingProfile, encodingParamsKey } from "../Utils/videoEncodingProfile";
 import {
   useSpeakingState,
@@ -736,7 +736,10 @@ const VideoChat: React.FC<VideoChatProps> = ({
   const [sessionEndReason, setSessionEndReason] = useState<string | null>(null);
   /** Seconds left when the server last warned us, or null if it hasn't. Stored as the number the
    *  server sent rather than a rendered string, so a live countdown can reuse it later. */
-  const [timeWarningSeconds, setTimeWarningSeconds] = useState<number | null>(null);
+  /** Wall-clock ms when the session will be force-ended, derived once from the server's
+   *  "session-time-warning" remainingSeconds — see SessionEndingWarning for why a fixed
+   *  deadline beats a decrementing counter here. */
+  const [sessionEndsAt, setSessionEndsAt] = useState<number | null>(null);
 
   // Ref so WS/PeerJS closures can read current lobby state without stale captures.
   const lobbyStateRef = useRef<LobbyState>(role === "admin" ? "admitted" : "joining");
@@ -3522,7 +3525,9 @@ const buildDspChainSafe = async (
       }
 
       if (type === "session-time-warning") {
-        if (typeof msg.remainingSeconds === "number") setTimeWarningSeconds(msg.remainingSeconds);
+        if (typeof msg.remainingSeconds === "number") {
+          setSessionEndsAt(Date.now() + msg.remainingSeconds * 1000);
+        }
         return;
       }
 
@@ -4834,25 +4839,7 @@ const buildDspChainSafe = async (
       )}
 
       {/* ── Session time limit — shown to everyone, admin included ── */}
-      {timeWarningSeconds !== null && !sessionEnded && (
-        <Box sx={{
-          display: "flex", alignItems: "center", gap: 1.5,
-          px: 2, py: 1.25, mb: 1,
-          bgcolor: "warning.main", borderRadius: 1.5,
-          animation: "pulse-border 1.8s ease-in-out infinite",
-          "@keyframes pulse-border": {
-            "0%, 100%": { boxShadow: `0 0 0 0 ${alpha(theme.palette.warning.main, 0.4)}` },
-            "50%": { boxShadow: `0 0 0 6px ${alpha(theme.palette.warning.main, 0)}` },
-          },
-        }}>
-          <AccessTimeIcon sx={{ color: "warning.contrastText", flexShrink: 0 }} />
-          <Typography variant="body2" sx={{ color: "warning.contrastText", fontWeight: 600 }}>
-            About {Math.max(1, Math.round(timeWarningSeconds / 60))} minute
-            {Math.max(1, Math.round(timeWarningSeconds / 60)) === 1 ? "" : "s"} left in this
-            session — it will end automatically for everyone.
-          </Typography>
-        </Box>
-      )}
+      {!sessionEnded && <SessionEndingWarning endsAt={sessionEndsAt} />}
 
       {/* ── Host absent banner — shown to clients only ─────────── */}
       {isHostAbsent && role !== "admin" && (
