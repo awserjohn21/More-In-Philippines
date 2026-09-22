@@ -80,6 +80,30 @@ export const applyRnnoiseToStream = async (
   let ctx: AudioContext | undefined;
   const ownsContext = !sharedContext;
 
+  // Built up incrementally so a mid-setup throw can tear down exactly what exists so far —
+  // see `teardownBuilt` below. On a *shared* context (the real call path: buildDspChain
+  // passes one context to both this and VoiceEnhancement), a throw from e.g.
+  // `new RnnoiseWorkletNode(...)` used to leave whatever was already built (in particular
+  // `source`, a MediaStreamAudioSourceNode that pins the underlying MediaStreamTrack)
+  // attached to that context for the rest of the call — each mic re-acquisition added
+  // another orphan set, since only an owned context's `.close()` cleans up its nodes.
+  let source: MediaStreamAudioSourceNode | undefined;
+  let gate: NoiseGateWorkletNode | undefined;
+  let rnnoiseNode: RnnoiseWorkletNode | undefined;
+  let dest: MediaStreamAudioDestinationNode | undefined;
+
+  // Shared by the success-path `cleanup()` and the catch block, so the two can't drift
+  // apart on which nodes/tracks get released. Only tears down a context this call
+  // created — a shared one outlives this stage regardless of how it went.
+  const teardownBuilt = () => {
+    try { gate?.disconnect(); } catch { /* noop */ }
+    try { rnnoiseNode?.disconnect(); } catch { /* noop */ }
+    try { source?.disconnect(); } catch { /* noop */ }
+    try { rnnoiseNode?.destroy(); } catch { /* noop */ }
+    try { dest?.stream.getTracks().forEach((t) => t.stop()); } catch { /* noop */ }
+    if (ownsContext) ctx?.close().catch(() => {});
+  };
+
   try {
     // RNNoise requires 48 kHz sample rate.
     ctx = sharedContext ?? new AudioContext({ sampleRate: 48000 });
@@ -107,20 +131,20 @@ export const applyRnnoiseToStream = async (
     dspLog.info("rnnoise: worklets registered — rnnoise, noise-gate");
 
     const audioOnlyStream = new MediaStream(audioTracks);
-    const source = ctx.createMediaStreamSource(audioOnlyStream);
+    source = ctx.createMediaStreamSource(audioOnlyStream);
 
-    const gate = new NoiseGateWorkletNode(ctx, {
+    gate = new NoiseGateWorkletNode(ctx, {
       openThreshold: GATE_OPEN_DB,
       closeThreshold: GATE_CLOSE_DB,
       holdMs: GATE_HOLD_MS,
       maxChannels: 2,
     });
 
-    const rnnoiseNode = new RnnoiseWorkletNode(ctx, {
+    rnnoiseNode = new RnnoiseWorkletNode(ctx, {
       wasmBinary: (wasmCache as { state: "loaded"; binary: ArrayBuffer }).binary,
       maxChannels: 2,
     });
-    const dest = ctx.createMediaStreamDestination();
+    dest = ctx.createMediaStreamDestination();
 
     source.connect(rnnoiseNode);
     rnnoiseNode.connect(gate);
@@ -132,24 +156,14 @@ export const applyRnnoiseToStream = async (
       ...dest.stream.getAudioTracks(),
     ]);
 
-    const cleanup = () => {
-      try { gate.disconnect(); } catch { /* noop */ }
-      try { rnnoiseNode.disconnect(); } catch { /* noop */ }
-      try { source.disconnect(); } catch { /* noop */ }
-      try { rnnoiseNode.destroy(); } catch { /* noop */ }
-      // Only tear down a context we created — a shared one outlives this stage.
-      if (ownsContext) ctx?.close().catch(() => {});
-      dest.stream.getTracks().forEach((t) => t.stop());
-    };
-
     dspLog.info(
       `rnnoise: active — gate open=${GATE_OPEN_DB}dB close=${GATE_CLOSE_DB}dB hold=${GATE_HOLD_MS}ms`,
     );
-    return { stream: processedStream, cleanup, status: "active" };
+    return { stream: processedStream, cleanup: teardownBuilt, status: "active" };
   } catch (err) {
     const reason = err instanceof Error ? err.message : String(err);
     dspLog.error(`rnnoise: FAILED — ${reason}`);
-    if (ownsContext) ctx?.close().catch(() => {});
+    teardownBuilt();
     return passthrough(inputStream, "failed", reason);
   }
 };
