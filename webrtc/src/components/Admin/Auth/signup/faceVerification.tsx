@@ -38,11 +38,16 @@ const Step3: React.FC<SignupFaceProps> = ({ isExisting, onPrev, onComplete }) =>
     const { formData: affidavitData, setFormData: setAffidavitFormData } = useAffidavitState((state) => state);
 
     useEffect(() => {
-        if (!formData.liveCheckPhoto || !formData.id) {
-            // Either the live-check photo (captured during affidavit upload) or the
-            // reference photo (ID card / registry photo) is missing from this
-            // session's state — can't compare, and there's no fresh camera capture
-            // to fall back on anymore.
+        if (!formData.liveCheckPhoto || !formData.id || !affidavitData.uploadedAffidavit) {
+            // Either the live-check photo (captured during affidavit upload), the
+            // reference photo (ID card / registry photo), or the affidavit scan itself
+            // is missing from this session's state — can't compare, and there's no
+            // fresh camera capture to fall back on anymore.
+            //
+            // uploadedAffidavit must be checked here too, not left to submitAffidavit:
+            // it defaults to "" in useAffidavitState, and fetch("") does not reject --
+            // it resolves against the current document URL and would upload this app's
+            // own HTML as affidavit_scan.jpg, burning one of the three allowed attempts.
             setUiPhase("no_photo");
             return;
         }
