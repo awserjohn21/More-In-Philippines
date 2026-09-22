@@ -29,6 +29,7 @@ import { AttachmentArchivePanel } from "../Chat/AttachmentArchivePanel";
 import { useConversationAttachments } from "../Chat/useConversationAttachments";
 import { buildArchiveRows } from "../Utils/attachmentArchive";
 import { useTokenState } from "../States/AuthStates";
+import { triggerUnreadRefresh } from "../../hooks/useUnreadMessages";
 
 const CONVERSATIONS_POLL_MS = 15_000;
 
@@ -229,6 +230,10 @@ export default function ClientMessages() {
       // count must be published on every poll, not only on thread select.
       const totalUnread = convs.reduce((sum, c) => sum + c.unread, 0);
       localStorage.setItem("client_unread_messages", totalUnread.toString());
+      // `storage` never fires in the tab that wrote it, and the top bar's badge lives in
+      // this same tab — without this, it would sit stale until the next 30s poll picks up
+      // a value computed by different logic (the server count, not this reconciled total).
+      triggerUnreadRefresh();
     } catch (err) {
       if (showSpinner) {
         setErrorMsg(extractApiError(err));
@@ -382,6 +387,7 @@ export default function ClientMessages() {
       );
       return updated;
     });
+    triggerUnreadRefresh();
 
     try {
       await api.post(`/api/chat/conversations/${conv.conversationId}/read`, {});
