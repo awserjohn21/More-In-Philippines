@@ -2159,7 +2159,20 @@ impl StreamHandler<Result<ws::Message, ws::ProtocolError>> for WebSocketSession 
                                 addr: ctx.address().recipient(),
                                 room_id: self.room_id.clone(),
                                 display_name,
-                                role: join.role,
+                                // Never trust the client's own claim of being the host:
+                                // is_owning_lawyer is provable from the JWT's user_id against
+                                // rooms.room_id (the owning lawyer's users.id) -- the same test
+                                // recording-start/stop already uses for the identical reason.
+                                // Trusting join.role let any client claim "admin", getting
+                                // written into host_peers and starting the 30-minute session
+                                // clock early -- and, since EndSession's own authorization also
+                                // reads host_peers, letting that same client later force-end
+                                // someone else's session too.
+                                role: if self.is_owning_lawyer() {
+                                    Some("admin".to_string())
+                                } else {
+                                    None
+                                },
                                 npub: join.npub,
                             });
                         }
