@@ -214,11 +214,13 @@ export default function LawyerTopBar({ activeTab }: { activeTab: LawyerTab | nul
       >
         <Toolbar sx={{ height: 74, minHeight: '74px !important', gap: 1.5 }}>
           <BalanceIcon sx={{ fontSize: 22, flexShrink: 0 }} />
-          <Box sx={{ flexShrink: 0, lineHeight: 1 }}>
-            <Typography sx={{ fontFamily: '"Cormorant Garamond", serif', fontWeight: 500, fontSize: '1.05rem', letterSpacing: '0.12em' }}>
-              main-dev LAW
+          {/* Shrinkable: an unshrinkable brand block plus the icon buttons beside it does not
+              fit a 320px phone, and nothing clips horizontal overflow globally. */}
+          <Box sx={{ minWidth: 0, lineHeight: 1 }}>
+            <Typography noWrap sx={{ fontFamily: '"Cormorant Garamond", serif', fontWeight: 500, fontSize: '1.05rem', letterSpacing: '0.12em' }}>
+              AUTODRAFTER
             </Typography>
-            <Typography sx={{ fontSize: '0.58rem', letterSpacing: '0.22em', color: 'rgba(247,237,228,0.55)', mt: 0.3 }}>
+            <Typography noWrap sx={{ fontSize: '0.58rem', letterSpacing: '0.22em', color: 'rgba(247,237,228,0.55)', mt: 0.3 }}>
               ATTORNEY PORTAL
             </Typography>
           </Box>
@@ -396,14 +398,34 @@ export default function LawyerTopBar({ activeTab }: { activeTab: LawyerTab | nul
         </Box>
       </Popover>
 
-      <Drawer anchor="left" open={drawerOpen} onClose={() => setDrawerOpen(false)}>
+      {/* Above the AppBar, which sits at `drawer + 1` — right for a permanent drawer, wrong for
+          this temporary one, which was rendering beneath it with its first 74px covered. */}
+      <Drawer
+        anchor="left"
+        open={drawerOpen}
+        onClose={() => setDrawerOpen(false)}
+        sx={{ zIndex: (t) => t.zIndex.drawer + 2 }}
+      >
         <List sx={{ width: 250 }}>
+          {/* Same mark and wordmark as the bar, so the drawer reads as the same product. */}
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, px: 2, py: 2, bgcolor: 'brand.sidebar', color: 'brand.onDark' }}>
+            <BalanceIcon sx={{ fontSize: 22, flexShrink: 0 }} />
+            <Box sx={{ minWidth: 0, lineHeight: 1 }}>
+              <Typography noWrap sx={{ fontFamily: '"Cormorant Garamond", serif', fontWeight: 500, fontSize: '1.05rem', letterSpacing: '0.12em' }}>
+                AUTODRAFTER
+              </Typography>
+              <Typography noWrap sx={{ fontSize: '0.58rem', letterSpacing: '0.22em', color: 'rgba(247,237,228,0.55)', mt: 0.3 }}>
+                ATTORNEY PORTAL
+              </Typography>
+            </Box>
+          </Box>
           <Box sx={{ px: 2, py: 1.5 }}>
             <Typography variant="body2" sx={{ fontWeight: 600 }}>{displayName || 'Attorney'}</Typography>
           </Box>
           <Divider />
-          {TAB_ITEMS.map(({ tab, label }) => (
+          {TAB_ITEMS.map(({ tab, label, icon }) => (
             <ListItemButton key={tab} selected={activeTab === tab} onClick={() => goToTab(tab)}>
+              <ListItemIcon sx={{ minWidth: 36, color: 'inherit' }}>{icon}</ListItemIcon>
               <ListItemText primary={label} />
             </ListItemButton>
           ))}
@@ -418,6 +440,17 @@ export default function LawyerTopBar({ activeTab }: { activeTab: LawyerTab | nul
           >
             <ListItemText primary="Eligibility Review" />
           </ListItemButton>
+          {/* Profile and Logout live in the avatar menu, which is desktop-only — so on a phone
+              there was no way to reach either. */}
+          <Divider />
+          <ListItemButton onClick={() => { setDrawerOpen(false); navigate('/profile'); }}>
+            <ListItemIcon sx={{ minWidth: 36, color: 'inherit' }}><PersonOutlineIcon fontSize="small" /></ListItemIcon>
+            <ListItemText primary="Profile" />
+          </ListItemButton>
+          <ListItemButton onClick={handleLogout}>
+            <ListItemIcon sx={{ minWidth: 36, color: 'inherit' }}><LogoutIcon fontSize="small" /></ListItemIcon>
+            <ListItemText primary="Logout" />
+          </ListItemButton>
         </List>
       </Drawer>
 
@@ -428,7 +461,9 @@ export default function LawyerTopBar({ activeTab }: { activeTab: LawyerTab | nul
         aria-label={mode === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
         sx={{
           position: 'fixed',
-          bottom: 24,
+          // Clears a bottom-anchored message composer on phones, where this sat directly on
+          // top of the chat input.
+          bottom: { xs: 92, sm: 24 },
           right: 24,
           zIndex: (t) => t.zIndex.speedDial,
           bgcolor: 'background.paper',

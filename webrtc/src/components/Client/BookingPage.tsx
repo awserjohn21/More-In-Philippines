@@ -31,7 +31,8 @@ import {
   isPendingPaymentStale,
   type PendingPayment,
 } from './Calendar/pendingPayment';
-import { DEFAULT_RELAYS } from '../Utils/NostrUtilsGlobal';
+import { DEFAULT_RELAYS, convertToHex, fetchMetadata } from '../Utils/NostrUtilsGlobal';
+import { shortNpub } from '../Utils/npubDisplay';
 import { useHolidays } from '../Calendar/useHolidays';
 import { detectUserCountry } from '../Calendar/timezone';
 import { useChat } from '../../hooks/useChat';
@@ -128,7 +129,19 @@ export default function BookingPage() {
   const { lawyerId } = useParams<{ lawyerId: string }>();
   const location = useLocation();
   const navigate = useNavigate();
-  const lawyer = (location.state as { lawyer?: BookingLawyer } | null)?.lawyer;
+  /**
+   * The lawyer normally arrives in `location.state` from whichever card was clicked, which
+   * is why this page never fetched one. But any entry point that isn't a card click has only
+   * the `:lawyerId` in the URL — the pro-bono approval notification is one, and a pasted or
+   * reloaded link is another — and those all hit the "No attorney selected" dead end below,
+   * being told to start over on the page they were deliberately sent to. So the id is
+   * resolvable on its own now: `state` stays the fast path (no fetch, no flicker) and this is
+   * the fallback.
+   */
+  const stateLawyer = (location.state as { lawyer?: BookingLawyer } | null)?.lawyer;
+  const [resolvedLawyer, setResolvedLawyer] = useState<BookingLawyer | null>(null);
+  const [lawyerResolving, setLawyerResolving] = useState(false);
+  const lawyer = stateLawyer ?? resolvedLawyer ?? undefined;
   const openChatOnLoad = Boolean((location.state as { openChat?: boolean } | null)?.openChat);
   // A lawyer can also land here (booking a colleague via the Counsel tab) —
   // exit destinations must match whichever role is actually signed in, and
@@ -221,6 +234,38 @@ export default function BookingPage() {
     return () => { cancelled = true; };
   }, [lawyerId]);
 
+  // Resolve the lawyer from the URL when no card handed one over. Same two steps every
+  // other lawyer-facing view uses: the id/npub pairing from /db_api/lawyers, then kind-0
+  // metadata for the display fields. Name falls back to the npub rather than staying blank,
+  // since an unreachable relay must not turn this into the dead end it used to be.
+  useEffect(() => {
+    if (stateLawyer || !lawyerId) return;
+    let cancelled = false;
+    setLawyerResolving(true);
+    (async () => {
+      try {
+        const { data } = await api.get<{ id: number; npub: string }[]>('/db_api/lawyers');
+        const match = (data ?? []).find((l) => String(l.id) === lawyerId);
+        if (!match) return;
+        const hex = convertToHex(match.npub);
+        const meta = hex ? await fetchMetadata(hex).catch(() => null) : null;
+        if (cancelled) return;
+        setResolvedLawyer({
+          id: String(match.id),
+          name: meta?.display_name || meta?.name || shortNpub(match.npub),
+          npub: match.npub,
+          image: meta?.picture,
+          address: meta?.address,
+        });
+      } catch (err) {
+        console.warn('Could not resolve the lawyer for this booking link', err);
+      } finally {
+        if (!cancelled) setLawyerResolving(false);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [stateLawyer, lawyerId]);
+
   // lawyerId (URL param) is the canonical id for API calls, matching the
   // existing Client/Calendar/calendar.tsx pattern — location.state.lawyer is
   // used only for display fields, and its npub is a fallback if the DB
@@ -242,7 +287,7 @@ export default function BookingPage() {
         : [];
       setUnavailableSlots([...(apiSlots.slots ?? []), ...nostrSlots]);
     } catch (err) {
-      setSlotsError(err instanceof Error ? err.message : 'Failed to load availability');
+      setSlotsError(extractApiError(err));
     } finally {
       setSlotsLoading(false);
     }
@@ -403,9 +448,15 @@ export default function BookingPage() {
   if (!lawyer) {
     return (
       <Box sx={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', p: 3 }}>
-        <Alert severity="warning" action={<Button onClick={() => navigate(exitPath)}>Back to Dashboard</Button>}>
-          No attorney selected. Please start booking again from the Dashboard.
-        </Alert>
+        {lawyerResolving ? (
+          <CircularProgress />
+        ) : (
+          // Now genuinely "we looked and there is no such lawyer", rather than "you didn't
+          // arrive the way this page expected".
+          <Alert severity="warning" action={<Button onClick={() => navigate(exitPath)}>Back to Dashboard</Button>}>
+            We couldn&apos;t find that attorney. Please pick one from the Dashboard.
+          </Alert>
+        )}
       </Box>
     );
   }
@@ -432,7 +483,11 @@ export default function BookingPage() {
     // glyph in 8px padding — so at the desktop sizing the fixed children alone came to
     // ~248px of a ~296px phone viewport, leaving the lawyer's name to push the page
     // sideways. Nothing clips horizontal overflow globally, so it scrolled the document.
-    <Box sx={{ display: 'flex', alignItems: 'flex-start', gap: { xs: 1, sm: 2 }, mb: 3 }}>
+    // That sizing fix was not enough once the "Request pro bono" pill joined the row: back,
+    // avatar, a nowrap pill and two icon buttons come to ~390px against a ~367px content box,
+    // so the name box still collapsed to zero and `overflowWrap: anywhere` broke an npub one
+    // character per line. The row now wraps, with the pill ordered onto its own line below sm.
+    <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'flex-start', gap: { xs: 1, sm: 2 }, mb: 3 }}>
       {/* Back leaves the booking flow entirely; the payment step has its own
           in-flow back that returns to scheduling rather than exiting. */}
       {step === 'schedule' && (
@@ -449,8 +504,12 @@ export default function BookingPage() {
       </Avatar>
       {/* `minWidth: 0` is the load-bearing part: without it a flex child's automatic
           minimum size is its min-content, so a long name refuses to wrap or ellipsise
-          and widens the row instead. */}
-      <Box sx={{ flex: 1, minWidth: 0 }}>
+          and widens the row instead.
+          The `xs` basis is the other half: back arrow, avatar and two icon buttons are
+          ~180px of fixed width, which on a 360px phone left the name about 100px — narrow
+          enough that `overflowWrap: anywhere` below stacks it a few characters per line.
+          Claiming a basis makes the trailing icons wrap to their own line instead. */}
+      <Box sx={{ flexGrow: 1, flexBasis: { xs: 180, sm: 'auto' }, minWidth: 0 }}>
         <Typography variant="overline" color="primary.main">
           {step === 'schedule' && 'Step 1 of 2 · Schedule'}
           {step === 'payment' && (paymentEyebrow ?? 'Step 2 of 2 · Payment')}
@@ -490,6 +549,9 @@ export default function BookingPage() {
             px: 2,
             py: 0.75,
             whiteSpace: 'nowrap',
+            // Its own row below sm, so it stops starving the name beside it.
+            order: { xs: 1, sm: 0 },
+            flexBasis: { xs: '100%', sm: 'auto' },
             '&:hover': {
               backgroundColor: 'text.primary',
               transform: 'scale(1.05)',          }
@@ -724,7 +786,11 @@ export default function BookingPage() {
           sx={{
             position: 'fixed',
             bottom: chatOpen ? 0 : '-60vh',
-            left: { xs: '4%', md: '23%' },
+            // Right-hand side from `md` up: at `23%` it sat over the booking card's own
+            // content, which is the thing you are chatting about. Phones keep it centred
+            // and full-width — there is no "beside" at that size.
+            left: { xs: '4%', md: 'auto' },
+            right: { xs: 'auto', md: 24 },
             width: { xs: '92%', md: 410 },
             height: '54vh',
             transition: 'bottom 0.35s ease',

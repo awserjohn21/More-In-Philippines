@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within, act, fireEvent } from '@testing-library/react';
+import { render, screen, waitFor, within, fireEvent } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { ThemeProvider } from '@mui/material';
 
@@ -56,18 +56,15 @@ jest.mock('../../components/Video/JoinSessionPreview', () => ({
   default: () => null,
 }));
 
-// SimplePool captures onevent/oneose so tests can drive the Nostr profile feed,
-// same pattern as lawyers.near-you.test.tsx. nip19.decode maps 'npub1<id>' -> 'pk_<id>'.
-type NostrHandlers = {
-  onevent: (ev: { pubkey: string; content: string }) => void;
-  oneose: () => void;
-};
-let capturedHandlers: NostrHandlers | null = null;
-
+// The dashboard resolves profiles through `fetchMetadata` (cached, user-configured relays)
+// rather than opening its own SimplePool, so that is what is mocked for the roster. The
+// nostr-tools mock below stays for `useMyConsultations`, which still subscribes directly.
+// nip19.decode maps 'npub1<id>' -> 'pk_<id>', and convertToHex mirrors it.
 jest.mock('nostr-tools', () => ({
   SimplePool: jest.fn().mockImplementation(() => ({
-    subscribeMany: jest.fn().mockImplementation((_relays: unknown, _filter: unknown, handlers: NostrHandlers) => {
-      capturedHandlers = handlers;
+    // Takes no parameters on purpose: nothing here drives the subscription. The roster now
+    // resolves through the cached reader, so this mock only has to exist and be closeable.
+    subscribeMany: jest.fn().mockImplementation(() => {
       return { close: jest.fn() };
     }),
     close: jest.fn(),
@@ -86,16 +83,6 @@ jest.mock('../../components/Utils/apiClient', () => ({
   extractApiErrorCode: jest.fn(() => undefined),
 }));
 
-// AppTopBar's display-name effect calls fetchMetadata/convertToHex; stub just those
-// (keeping every other real export, e.g. DEFAULT_RELAYS used by the lawyer-roster
-// fetch below) so the DB-display_name / truncated-npub / 'User' fallback assertions
-// stay deliberate rather than relying on the real module's relay-call failure mode.
-jest.mock('../../components/Utils/NostrUtilsGlobal', () => ({
-  ...jest.requireActual('../../components/Utils/NostrUtilsGlobal'),
-  fetchMetadata: jest.fn().mockResolvedValue(null),
-  convertToHex: jest.fn().mockReturnValue('pubkey-hex'),
-}));
-
 const FIXTURE_LAWYERS = [
   { id: 1, npub: 'npub1sarah', name: 'Sarah Martinez' },
   { id: 2, npub: 'npub1james', name: 'James Chen' },
@@ -103,27 +90,22 @@ const FIXTURE_LAWYERS = [
   { id: 4, npub: 'npub1robert', name: 'Robert Johnson' },
 ];
 
-const mockedApi = api as unknown as { get: jest.Mock };
+jest.mock('../../components/Utils/NostrUtilsGlobal', () => ({
+  DEFAULT_RELAYS: [],
+  convertToHex: (npub: string) => npub.replace('npub1', 'pk_'),
+  fetchMetadata: (hex: string) => {
+    const match = FIXTURE_LAWYERS.find((l) => l.npub.replace('npub1', 'pk_') === hex);
+    // `display_name`, the key both publish paths actually write — the dashboard used to read
+    // only `displayName` and so showed a raw npub for every extension-signed profile.
+    return Promise.resolve(match ? { display_name: match.name } : null);
+  },
+}));
 
-// Fire kind-0 profile events for every fixture lawyer, then signal oneose.
-async function fireAllLawyerProfiles() {
-  for (const l of FIXTURE_LAWYERS) {
-    act(() => {
-      capturedHandlers!.onevent({
-        pubkey: l.npub.replace('npub1', 'pk_'),
-        content: JSON.stringify({ displayName: l.name }),
-      });
-    });
-  }
-  await act(async () => {
-    capturedHandlers!.oneose();
-  });
-}
+const mockedApi = api as unknown as { get: jest.Mock };
 
 describe('Client home dashboard', () => {
   beforeEach(() => {
     mockNavigate.mockReset();
-    capturedHandlers = null;
     // Home.tsx caches the roster in sessionStorage across mounts — clear it so
     // tests don't leak cached data between each other (jsdom doesn't reset
     // storage between tests within the same file).
@@ -180,8 +162,6 @@ describe('Client home dashboard', () => {
     renderHome();
 
     const roster = await screen.findByTestId('lawyer-roster');
-    await waitFor(() => expect(capturedHandlers).not.toBeNull());
-    await fireAllLawyerProfiles();
 
     expect(await within(roster).findByText('Atty. Sarah Martinez')).toBeInTheDocument();
     expect(within(roster).getByText('Atty. James Chen')).toBeInTheDocument();
@@ -317,6 +297,54 @@ describe('Client home dashboard', () => {
     expect(within(strip).queryByText('npub1can…ancel')).not.toBeInTheDocument();
   });
 
+  // The strip used to be a permanent horizontal scroller, so the dashboard carried a
+  // scrollbar however few consultations there were. It now previews a fixed number and
+  // hands the rest to the Consultations page.
+  it('caps the preview strip and offers the remainder as a link to the Consultations page', async () => {
+    const now = Date.now();
+    const iso = (offsetMs: number) => new Date(now + offsetMs).toISOString();
+    const npubs = ['alpha', 'bravo', 'charl', 'delta', 'echoo'];
+    mockedApi.get.mockImplementation((url: string) => {
+      if (url === '/db_api/user') {
+        return Promise.resolve({ data: { user: { npub: 'npub1client', display_name: 'Alice' } } });
+      }
+      if (url === '/db_api/lawyers') {
+        return Promise.resolve({ data: FIXTURE_LAWYERS.map(l => ({ id: l.id, npub: l.npub })) });
+      }
+      if (url === '/db_api/my_client_bookings') {
+        // Five upcoming, each an hour further out than the last.
+        return Promise.resolve({
+          data: npubs.map((tag, i) => ({
+            id: 100 + i,
+            lawyer_id: 20 + i,
+            lawyer_npub: `npub1${tag}00000000000${tag}`,
+            start_time: iso((i + 2) * 3_600_000),
+            end_time: iso((i + 3) * 3_600_000),
+            status: 'booked',
+            reason: null,
+            attorney_confirmed: true,
+          })),
+        });
+      }
+      return Promise.reject(new Error(`unexpected url: ${url}`));
+    });
+
+    renderHome();
+
+    const strip = await screen.findByTestId('my-consultations-strip');
+    await waitFor(() => {
+      expect(within(strip).getByText('npub1alp…alpha')).toBeInTheDocument();
+    });
+    // Three shown, the last two deferred.
+    expect(within(strip).getByText('npub1bra…bravo')).toBeInTheDocument();
+    expect(within(strip).getByText('npub1cha…charl')).toBeInTheDocument();
+    expect(within(strip).queryByText('npub1del…delta')).not.toBeInTheDocument();
+    expect(within(strip).queryByText('npub1ech…echoo')).not.toBeInTheDocument();
+
+    fireEvent.click(within(strip).getByText('2 more consultations →'));
+    expect(mockNavigate).toHaveBeenCalledWith('/consultations');
+  });
+
   describe('roster session cache', () => {
     it('renders instantly from the session cache, skipping the loading state', async () => {
       sessionStorage.setItem(
@@ -369,8 +397,6 @@ describe('Client home dashboard', () => {
       renderHome();
 
       const roster = await screen.findByTestId('lawyer-roster');
-      await waitFor(() => expect(capturedHandlers).not.toBeNull());
-      await fireAllLawyerProfiles();
       await within(roster).findByText('Atty. Sarah Martinez');
 
       const cached = JSON.parse(sessionStorage.getItem('clientDashboardLawyers') ?? '[]');

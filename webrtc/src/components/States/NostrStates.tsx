@@ -74,9 +74,6 @@ export const useNostrState = create<
     const initialRelays = sanitizeRelays(loadArray("relays", DEFAULT_RELAYS));
     const initialServers = loadArray("servers", []); // servers can be empty
 
-    console.log("backupRelays (loaded)", initialRelays);
-    console.log("backupServers (loaded)", initialServers);
-
     return {
         pubkey: null,
         setPubkey: (pk) => set({ pubkey: pk }),

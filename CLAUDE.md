@@ -23,7 +23,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 This repo is a monorepo, but **`webrtc/` is the only actively developed application**. Be aware of the other top-level entries so you don't waste time in dead ends:
 
 - **`webrtc/`** — the real app (React frontend + `src-rust` Actix backend + `paywall-server`). Almost all work happens here.
-- **`letter_backend/`, `letter_frontend/`, `webrtc2/`** — scaffolding stubs (mostly empty `src/` subdirs, no `Cargo.toml`/`package.json`). Not wired into the build; treat as WIP/experimental unless told otherwise.
+- **`db_backups/` and three loose `shared_auto_db_backup_*.dump` files at the root** — real PostgreSQL dumps, ~30 MB each, tracked in git. Not needed to build or run anything; don't add more, and prefer somewhere outside the repo for new ones.
+- Older docs list `letter_backend/`, `letter_frontend/` and `webrtc2/` as scaffolding stubs. **They do not exist** and were never tracked — nothing to look at, nothing to avoid.
 - **`db/migrations/`** (root) — standalone SQL migrations (e.g. `001_super_admin_approval.sql`), separate from `webrtc/db/dump.sql` which is the full schema loaded at container startup.
 - **Root `*.md` files** (`DESIGN.md`, dated issue notes, etc.) — ad-hoc design/status docs. Useful for background but may be stale; trust the code over these. Some formerly-root docs (`PAYMENT-SYSTEM.md`, `PAYWALL_SETUP.md`, and others) have since been reorganized into `webrtc/docs/`, grouped into component subfolders (`auth/`, `nostr/`, `payments/`, `chat-attachments/`, `screening/`, `calendar/`, `video/`, `networking/`) with general/cross-cutting docs staying directly in `webrtc/docs/`. Docs that are purely historical or fully superseded (`problems.md`, `CODEBASE.md`, and others) live in `webrtc/docs/historical_docs/` — see that folder's README and the [Historical & Superseded Documentation](#historical--superseded-documentation) policy below.
 
@@ -166,9 +167,16 @@ act push --secret-file webrtc/.env.test
 
 Migrations live at `db/migrations/` (root level, not `webrtc/db/`, which is a stale snapshot). Follow the idempotent style of existing migrations (e.g., `007_tech_admin_tickets.sql`) using `IF NOT EXISTS` and `DO $$ ... EXCEPTION WHEN ...` patterns.
 
-**Two coordination caveats, both easy to get wrong:**
+**Three coordination caveats, all easy to get wrong:**
 
-- **Migration numbers are a sequence shared across concurrent branches, not per-branch.** `db/migrations/` is numbered off `main`, so branches cut from the same point collide by filename (see issue #253, the `015` collision between `ann-dev` and `teammate-a-dev`). Before claiming a number, check what other in-flight branches have already taken — `webrtc/docs/Change-Code-docs.md` records the branch-by-branch allocation table. Content rarely conflicts; filenames do. Renumbering is safe file-rename churn (there's no migration-tracking table), but the renaming branch must also update in-repo references to the old number: doc comments, `dump.sql` mirror sections, and `SHARED_DB_CATCHUP.md`.
+- **Migration numbers are a sequence shared across concurrent branches, not per-branch.** `db/migrations/` is numbered off `main`, so branches cut from the same point collide by filename (see issue #253, the `015` collision between `ann-dev` and `teammate-a-dev`). Before claiming a number, check what other in-flight branches have already taken — `webrtc/docs/Change-Code-docs.md` records the branch-by-branch allocation table. Content rarely conflicts; filenames do. Renumbering is safe file-rename churn (nothing tracks applied migrations — see the next bullet), but the renaming branch must also update in-repo references to the old number: doc comments, `dump.sql` mirror sections, and `SHARED_DB_CATCHUP.md`.
+- **Nothing reliably records which migrations a database has, and the table that looks like it does is lying.** Migrations are applied by hand (`psql "$DATABASE_URL" -f db/migrations/0XX_*.sql`), not by a migration runner. The shared LAN dev DB does carry a `_sqlx_migrations` table, but it is a **dead vestige of an abandoned `sqlx migrate` workflow**: as of 2026-09-14 it stops at version 32, was last written 2026-08-05, and is missing rows even inside that range (18–22, 27, 29, 30) — against 64 migration files on disk up to `066`. Trusting it reports `065`/`066` as unapplied when both are demonstrably present. **To check whether a migration landed, look for the thing it created**, not the tracking table:
+  ```bash
+  psql "$DATABASE_URL" -c '\dt'                            # tables
+  psql "$DATABASE_URL" -c '\d+ audit_logs'                 # a CHECK constraint
+  psql "$DATABASE_URL" -c '\di idx_notifications_dedupe'   # an index
+  ```
+  `SQLX_OFFLINE=false cargo check` (after `touch src/main.rs`, or it silently reuses a cached pass) validates every `query!` against the live DB — but only query *shape*. It cannot see constraints, indexes, or defaults, which is exactly where the `audit_logs.category` CHECK breakages hide.
 - **A migration alone does not reach CI.** `docker-compose.yaml` mounts only `webrtc/db/dump.sql` into the Postgres init dir; the root `db/migrations/` tree is never applied there. Any schema change must be written **twice** — as a migration (for live DBs) and mirrored into `dump.sql` (for CI and fresh containers).
 
 The shared LAN dev DB is a third target that lags the migration set; `db/migrations/SHARED_DB_CATCHUP.md` is the runbook for catching it up, including which diffs are deliberately *not* applied because they'd destroy real rows.

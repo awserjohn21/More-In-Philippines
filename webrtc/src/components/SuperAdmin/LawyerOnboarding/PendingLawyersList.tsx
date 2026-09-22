@@ -329,7 +329,7 @@ function PendingLawyersList() {
     api
       .get("/api/superadmin/lawyers")
       .then((r) => setLawyers(r.data))
-      .catch((e) => setError(e.response?.data?.error || "Failed to load lawyer applications"))
+      .catch((e) => setError(extractApiError(e)))
       .finally(() => setLoading(false));
   }, []);
 

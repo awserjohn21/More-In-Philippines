@@ -22,6 +22,7 @@ import RescheduleActionButtons from "./Calendar/RescheduleActionButtons"
 // beats adding a fifth partial copy.
 import type { RoomRow } from "../Utils/RoomUtils"
 import type { BookingResponse } from "./Calendar/LawyerCalendar"
+import { alpha } from "@mui/material/styles";
 
 const MAX_USERS = 5;
 
@@ -182,11 +183,16 @@ const AdminMain = () => {
                 const { data: list } = await api.get<RescheduleRequest[]>('/db_api/lawyer_bookings/reschedule_requests')
                 if (mounted) setRescheduleRequests(Array.isArray(list) ? list : [])
                 for (const r of Array.isArray(list) ? list : []) {
-                    if (r.client_id != null && r.client_npub) {
-                        fetchMetadata(convertToHex(r.client_npub) as string)
-                            .then((meta: any) => {
-                                const clientName = meta?.display_name || meta?.name || r.client_npub
-                                if (mounted) setClientNames((prev) => ({ ...prev, [r.client_id as number]: clientName }))
+                    // Hoisted for the same reason as the booking-requests block above:
+                    // narrowing does not survive into the .then closure, so without the
+                    // consts the fallback is `string | null` against a Record<number, string>.
+                    const clientId = r.client_id
+                    const clientNpub = r.client_npub
+                    if (clientId != null && clientNpub) {
+                        fetchMetadata(convertToHex(clientNpub) as string)
+                            .then((meta) => {
+                                const clientName = meta?.display_name || meta?.name || clientNpub
+                                if (mounted) setClientNames((prev) => ({ ...prev, [clientId]: clientName }))
                             })
                             .catch(() => {})
                     }
@@ -384,15 +390,18 @@ const AdminMain = () => {
                                     <CardContent sx={{ display: "flex", alignItems: "center", gap: 2, flexWrap: "wrap" }}>
                                         <Box sx={{ flex: 1, minWidth: 200 }}>
                                             <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
-                                                <Box sx={{
+                                                <Box sx={(theme) => ({
                                                     width: 8, height: 8, borderRadius: "50%", bgcolor: "primary.main",
+                                                    // Ring colour follows primary.main, which the dot already uses —
+                                                    // hardcoding terracotta left a brown halo once dark mode's primary
+                                                    // stopped being brown.
                                                     "@keyframes livePulse": {
-                                                        "0%": { boxShadow: "0 0 0 0 rgba(140,92,70,.45)" },
-                                                        "70%": { boxShadow: "0 0 0 9px rgba(140,92,70,0)" },
-                                                        "100%": { boxShadow: "0 0 0 0 rgba(140,92,70,0)" },
+                                                        "0%": { boxShadow: `0 0 0 0 ${alpha(theme.palette.primary.main, 0.45)}` },
+                                                        "70%": { boxShadow: `0 0 0 9px ${alpha(theme.palette.primary.main, 0)}` },
+                                                        "100%": { boxShadow: `0 0 0 0 ${alpha(theme.palette.primary.main, 0)}` },
                                                     },
                                                     animation: "livePulse 1.8s ease-out infinite",
-                                                }} />
+                                                })} />
                                                 <Typography variant="caption" sx={{ letterSpacing: "0.05em", color: "primary.main" }}>Client waiting &middot; Up next</Typography>
                                             </Box>
                                             <Typography sx={{ fontFamily: '"Cormorant Garamond", serif', fontSize: "1.3rem", fontWeight: 500, mt: 0.5 }}>

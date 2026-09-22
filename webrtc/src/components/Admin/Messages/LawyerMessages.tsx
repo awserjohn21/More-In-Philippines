@@ -34,9 +34,6 @@ import RefundModal from "./RefundModal";
 /** Background poll cadence so unread counts / new conversations stay fresh. */
 const CONVERSATIONS_POLL_MS = 15_000;
 
-/** Toast for the composer's action pills — none have a real backend yet
- * (no amount entry, no upload, no AI model), so clicking shows an honest
- * "not wired up" message rather than inserting a fabricated card/reply. */
 function notWiredUp(feature: string) {
   showAlert(`${feature} isn't wired up yet.`, "info");
 }

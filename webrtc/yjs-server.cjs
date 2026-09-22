@@ -15,6 +15,14 @@
 const https = require('https');
 const http = require('http');
 const fs = require('fs');
+const path = require('path');
+// Load webrtc/.env the way the other two dev servers already do — Vite reads it natively and
+// the Rust backend calls dotenv() in main.rs. This process was the only one relying on the
+// shell to have JWT_SECRET exported, so `npm run dev` in a fresh shell started Vite and PeerJS
+// and silently lost this one to the `process.exit(1)` below, leaving a stack that looks healthy
+// with no document sync behind it. Resolved from __dirname so the cwd doesn't matter; real
+// environment variables still win, so `JWT_SECRET=... npm run yjs` keeps overriding the file.
+require('dotenv').config({ path: path.join(__dirname, '.env') });
 const crypto = require('crypto');
 const WebSocket = require('ws');
 const decoding = require('lib0/dist/decoding.cjs');

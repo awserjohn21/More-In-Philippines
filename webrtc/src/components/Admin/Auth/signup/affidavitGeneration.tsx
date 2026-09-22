@@ -1,6 +1,5 @@
 import React, { useState, useEffect } from "react";
 import { useSearchParams } from "react-router-dom";
-import { jsPDF } from "jspdf";
 import {
     Box, Typography, Button, Stack, LinearProgress,
     TextField, CircularProgress, Alert, AlertTitle, Divider, Fade,
@@ -204,7 +203,7 @@ const AffidavitGeneration = ({ onNext, onPrev, mode = "submit", onFinish }: Affi
 
     // ── Generate PDF ──────────────────────────────────────────────────────
 
-    const generatePdf = () => {
+    const generatePdf = async () => {
         if (!formData.fullName.trim() || !formData.country.trim() || !formData.address.trim()
             || !formData.idCardImage) {
             setError("Please fill in all fields and upload your Lawyer ID card.");
@@ -212,6 +211,11 @@ const AffidavitGeneration = ({ onNext, onPrev, mode = "submit", onFinish }: Affi
         }
         setError("");
 
+        // Loaded on demand, like every other jspdf caller. Statically importing it here put
+        // ~350 kB of PDF writer into the main bundle for every visitor, including the ones who
+        // never sign up as a lawyer — and made the dynamic imports elsewhere pointless, since
+        // one static reference anywhere pulls the module in for everyone.
+        const { jsPDF } = await import("jspdf");
         const isPH = formData.country === "Philippines";
         const doc = new jsPDF({ unit: "mm", format: "a4" });
         const pageW = 210;

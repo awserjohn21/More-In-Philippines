@@ -28,6 +28,12 @@ export interface CreateSubmissionRequest {
   lawyer_id: number;
   certificate_key: string;
   note?: string;
+  /**
+   * Filled-out Qualified Beneficiary Declaration, omitted for a plain certificate
+   * submission. `unknown` for the same reason `ScreeningSubmission.form_data` is: the shape
+   * belongs to the form and will churn, and the backend stores it without deserialising.
+   */
+  form_data?: unknown;
 }
 
 export interface UpdateDecisionRequest {

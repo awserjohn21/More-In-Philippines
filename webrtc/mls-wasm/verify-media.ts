@@ -101,9 +101,7 @@ const relays = ["ws://fake"];
 const pool = fakeRelay();
 const alice = session(ALICE_SK);
 const bob = session(BOB_SK);
-const alicePub = await alice.publicKeyHex();
 const bobPub = await bob.publicKeyHex();
-const strangerPub = getPublicKey(hexToBytes(STRANGER_SK));
 
 let received: any = null;
 const bobInbox = transport.openInbox(

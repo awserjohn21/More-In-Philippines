@@ -77,7 +77,15 @@ done
 ```
 
 Rollback if needed: `pg_restore --clean --if-exists -d "$SHARED" shared_auto_db_backup_*.dump`
-(or restore into a fresh DB), since there is no migration-tracking table to unwind against.
+(or restore into a fresh DB), since there is nothing to unwind against migration by migration.
+
+The shared DB does contain a `_sqlx_migrations` table, but **do not read it as a record of what
+has been applied.** It is a dead vestige of an abandoned `sqlx migrate` workflow: as of
+2026-09-14 it stops at version 32, was last written 2026-08-05, and is missing rows even within
+that range (18–22, 27, 29, 30) — against 64 migration files on disk up to `066`. It reports
+`065` and `066` as unapplied when both are verifiably present. Since nothing maintains it,
+renumbering a migration file stays safe file-rename churn. To check whether a migration landed,
+query for the object it creates (see [Verification](#verification) below), never this table.
 
 ## Verification
 
@@ -271,3 +279,33 @@ psql "$SHARED" -c "select column_name from information_schema.columns
 - **`webrtc/db/006_attorney_confirmed.sql`** lives in the secondary `webrtc/db/` set rather than the
   canonical `db/migrations/` series — a pre-existing inconsistency, left as-is per scope. It is still
   the source of truth for `lawyer_time_slots.attorney_confirmed`.
+
+## Follow-on: migrations 059/064/065/066 — APPLIED 2026-09-11
+
+Shared was at ~062 and missing four things, which left three features dead against it:
+
+| Migration | What was broken without it |
+|---|---|
+| `059_screening_submission_form_data.sql` | `api/screening.rs`'s `SUBMISSION_COLUMNS` selects `s.form_data`, so **every screening endpoint 500'd** — `column s.form_data does not exist`. |
+| `064_counsel_referrals.sql` | `/api/referrals` 500'd — `relation "referrals" does not exist`. Invisible in the UI because `useLawyerNotifications` uses `Promise.allSettled`. |
+| `065_audit_log_session_and_attachment_categories.sql` | `audit_logs.category` CHECK lacked `attachment`, and `log_event` is fire-and-forget, so every chat-attachment audit event was **silently discarded**. |
+| `066_session_documents.sql` | Consultation document upload 500'd on INSERT. |
+
+All four are additive (`ADD COLUMN IF NOT EXISTS` / `CREATE TABLE IF NOT EXISTS`) and safe to
+re-run. Applied in `sort -V` order, verified after: the three failing queries above now succeed.
+
+**Before applying 065, check the live data.** It drops and re-adds the CHECK with a full literal
+list, so it fails if any stored category falls outside it. At apply time shared held only
+`auth` (138), `account_admin` (114), `badge` (7), `session` (5) — all covered. Re-check rather
+than assume; this constraint has been broken three times already.
+
+```sql
+-- pre-flight
+SELECT category, count(*) FROM audit_logs GROUP BY 1 ORDER BY 2 DESC;
+-- the constraint as it stood before 065, should it need restoring by hand
+CHECK (category IN ('auth','account_admin','ticket','sla','badge','session','other'))
+```
+
+**Nothing applies these automatically.** The backend has no `sqlx::migrate!`, CI replays
+`db/migrations/` only onto its own throwaway Postgres, and compose mounts `dump.sql` into fresh
+containers only. Merging a PR never touches shared — it is manual, every time.

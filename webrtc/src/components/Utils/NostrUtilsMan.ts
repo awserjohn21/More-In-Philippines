@@ -7,6 +7,7 @@ import { getNamespacedAccountInfo } from "./AuthContext";
 import { useNostrState } from "../States/NostrStates";
 import { DEFAULT_SERVERS, DEFAULT_RELAYS } from "./NostrUtilsGlobal";
 import { rankRelays } from "./relayScoring";
+import { invalidateProfile } from "./nostrProfileCache";
 
 const pool = new SimplePool();
 
@@ -57,7 +58,6 @@ export interface PublishMetadataOptions {
 
 export const publishMetadata = async (nsec: string, options: PublishMetadataOptions) => {
   const { displayName, bio, lnUrl, profilePicture, banner, address, geohash, label, country, registryWebsite, specialization } = options;
-  console.log(typeof nsec);
 
   const metadata = {
     displayName: displayName,
@@ -94,8 +94,10 @@ export const publishMetadata = async (nsec: string, options: PublishMetadataOpti
 
   const signedEvent = finalizeEvent(event, data);
 
-  console.log("Metadata Published");
   assertPublished(await Promise.allSettled(pool.publish(await rankRelays(pool, getRelays()), signedEvent)))
+  // The author would otherwise keep reading their own pre-edit profile out of the cache
+  // for up to its TTL — the "I saved it and nothing changed" report.
+  invalidateProfile(pubkey);
 };
 
 
@@ -193,7 +195,6 @@ export const publishRelayList = async (nsec: string, relays: string[]) => {
 
   const signedEvent = finalizeEvent(event, data);
 
-  console.log("Relay List Published");
   assertPublished(await Promise.allSettled(pool.publish(await rankRelays(pool, getRelays()), signedEvent)))
 };
 
@@ -224,7 +225,6 @@ export const publishDmRelayList = async (nsec: string, relays: string[]) => {
 
   const signedEvent = finalizeEvent(event, data);
 
-  console.log("DM Relay List Published");
   assertPublished(await Promise.allSettled(pool.publish(await rankRelays(pool, getRelays()), signedEvent)))
 };
 
@@ -249,7 +249,6 @@ export const publishServerList = async (nsec: string, servers: string[]) => {
 
   const signedEvent = finalizeEvent(event, data);
 
-  console.log("Server List Published");
   assertPublished(await Promise.allSettled(pool.publish(await rankRelays(pool, getRelays()), signedEvent)))
 };
 

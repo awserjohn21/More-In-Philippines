@@ -68,16 +68,12 @@ export const useFeedSocket = (onNewEvent: (post: Event) => void) => {
                             profileUrl: meta.picture || meta.profileUrl || "",
                         };
                         if (userInfo.displayName || userInfo.profileUrl) {
-                            console.log("Setting user:", metaEvent.pubkey, userInfo);
                             useUserStore.getState().setUser(metaEvent.pubkey, userInfo);
                         }
                     } catch (error) {
                         console.error("Error parsing metadata:", error);
                     }
                 },
-                oneose: () => {
-                    console.log("Metadata subscription closed");
-                }
             });
         };
 
@@ -122,8 +118,6 @@ export const useFeedSocket = (onNewEvent: (post: Event) => void) => {
                     }
                 },
                 oneose: () => {
-                    console.log("Initial feed loaded");
-
                     // Fetch metadata for any remaining pubkeys
                     if (pubkeyBatch.size > 0) {
                         const authors = Array.from(pubkeyBatch);
@@ -141,7 +135,6 @@ export const useFeedSocket = (onNewEvent: (post: Event) => void) => {
 
         // Cleanup function
         return () => {
-            console.log("Cleaning up feed socket");
             cancelled = true;
             sub?.close();
             pool.close(rankedRelays);

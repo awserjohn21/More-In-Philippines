@@ -72,7 +72,7 @@ const HERO_SUB_SIZE = 'clamp(1.05rem, 2.2vw, 1.6rem)';
 const SECTION_H2_SIZE = 'clamp(2rem, 4vw, 3.2rem)';
 
 /** Landing page: auto-redirects logged-in users by role; otherwise shows the
- *  public "choose your counsel" marketing storefront (main-dev Law brand). */
+ *  public "choose your counsel" marketing storefront (MIL - Online brand). */
 function App() {
   const navigate = useNavigate();
   const theme = useTheme();
@@ -165,7 +165,7 @@ function App() {
                 mx: 'auto',
               }}
             >
-              Book a virtual consultation with main-dev Law counsel — pick a specialist below,
+              Book a virtual consultation with MIL - Online counsel — pick a specialist below,
               settle in Bitcoin, and get court-ready drafts in minutes.
             </Typography>
             <Button

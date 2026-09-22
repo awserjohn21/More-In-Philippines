@@ -85,6 +85,10 @@ use crate::components::api::screening::{
     check_pro_bono_availability, create_screening_submission, list_screening_submissions,
     update_screening_decision,
 };
+use crate::components::api::session_documents::{
+    delete_session_document, download_session_document, list_session_documents,
+    upload_session_document,
+};
 use crate::components::database::booking_reschedule::{
     accept_reschedule, cancel_booking_as_client, decline_reschedule, list_owed_refunds,
     list_reschedule_requests, request_reschedule, withdraw_reschedule,
@@ -137,6 +141,7 @@ use crate::components::services::screening_inference::GemmaOnnxClient;
 use crate::components::services::screening_processor::{
     reconcile_stuck_screening_submissions, start_screening_worker,
 };
+use crate::components::services::session_document_lifecycle::start_session_document_lifecycle_worker;
 use crate::components::services::tab_access_cache::{start_tab_access_refresher, TabAccessCache};
 
 /// Health check endpoint. Probes the database with a cheap `SELECT 1` and returns 200
@@ -378,6 +383,10 @@ async fn main() -> std::io::Result<()> {
     // nothing here depends on an external credential being configured.
     start_attachment_lifecycle_worker(pool.clone());
 
+    // Consultation documents: erases soft-deleted files once their grace window is up, and
+    // anything past the retention horizon. Same reason it always runs.
+    start_session_document_lifecycle_worker(pool.clone());
+
     // In-memory snapshot of `persona_tab_permissions`, backing the `tab_decision` authorization
     // check. Built ONCE here (not inside the app factory) and cloned as an `Arc` into every
     // worker's `app_data` below — building it inside the factory would give each worker its
@@ -507,7 +516,14 @@ async fn main() -> std::io::Result<()> {
             // Allow common methods including OPTIONS for preflight
             .allowed_methods(vec!["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"])
             // Allow auth headers used by bearer verification and context-scoped refresh
-            .allowed_headers(vec!["Content-Type", "Authorization", "X-Auth-Context"])
+            // `X-Filename` carries a session document's name past the raw-bytes upload body;
+            // omitting it here fails the preflight, so the upload never leaves the browser.
+            .allowed_headers(vec![
+                "Content-Type",
+                "Authorization",
+                "X-Auth-Context",
+                "X-Filename",
+            ])
             // Allow credentials if you still use cookie-based flows for refresh
             .supports_credentials()
             .max_age(3600);
@@ -560,16 +576,24 @@ async fn main() -> std::io::Result<()> {
             // API routes
             .service(
                 web::scope("/api")
-                    // No Authorization and Authentication middleware (as of the moment)
+                    // Open by necessity: both are reached during signup, before a token
+                    // exists. Handler docs state what that leaves exposed.
                     .route("/upload", web::post().to(get_upload_url))
-                    .route("/pro_bono_upload", web::post().to(get_pro_bono_upload_url))
                     .route(
                         "/identity_upload_url",
                         web::post().to(get_identity_upload_url),
                     )
-                    .route(
-                        "/payment_proof_upload",
-                        web::post().to(get_payment_proof_upload_url),
+                    // Logged-in callers only. Each previously gave any anonymous caller a
+                    // write capability into the documents bucket.
+                    .service(
+                        web::resource("/pro_bono_upload")
+                            .wrap(from_fn(bearer_auth_middleware))
+                            .route(web::post().to(get_pro_bono_upload_url)),
+                    )
+                    .service(
+                        web::resource("/payment_proof_upload")
+                            .wrap(from_fn(bearer_auth_middleware))
+                            .route(web::post().to(get_payment_proof_upload_url)),
                     )
                     // Presigns a GET for a caller-supplied S3 key with no ownership check —
                     // bearer auth alone doesn't fully close that (any authenticated caller can
@@ -784,6 +808,21 @@ async fn main() -> std::io::Result<()> {
                             .route("", web::get().to(list_notifications))
                             .route("/unread_count", web::get().to(get_unread_count))
                             .route("/{id}/read", web::post().to(mark_notification_read)),
+                    )
+                    // Files handed over in a room's Documents tab. Upload and list are open to
+                    // any room participant (a client must be able to hand a document over);
+                    // the handlers restrict the bytes and deletion to the room's lawyer.
+                    .service(
+                        web::scope("/session_documents")
+                            .app_data(web::PayloadConfig::new(50 * 1024 * 1024 + 4096))
+                            .wrap(from_fn(bearer_auth_middleware))
+                            .route("/{room_id}", web::post().to(upload_session_document))
+                            .route("/{room_id}", web::get().to(list_session_documents))
+                            .route(
+                                "/{room_id}/{id}/content",
+                                web::get().to(download_session_document),
+                            )
+                            .route("/{room_id}/{id}", web::delete().to(delete_session_document)),
                     )
                     // Lawyer-to-lawyer matter referrals (Counsel tab). Every route is a
                     // privileged lawyer action — referring a client's matter, and answering

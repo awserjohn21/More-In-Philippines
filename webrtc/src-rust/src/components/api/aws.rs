@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use std::time::Duration;
 use tracing::{debug, error, info};
 
-use crate::components::authentication::global_auth::claims_from_req;
+use crate::components::authentication::global_auth::{check_auth_bearer, claims_from_req};
 use crate::components::authentication::tab_guard::tab_decision;
 use crate::components::errors::ApiError;
 use crate::components::services::storage;
@@ -18,6 +18,29 @@ use crate::components::structs::aws::{GeocodeRequest, GeocodeResponse, PlaceType
 pub struct File {
     /// The MIME type of the file (e.g., "image/png").
     pub file_type: String,
+}
+
+/// Lifetime of a presigned upload URL. It is a bearer credential that leaks like any URL, and
+/// the browser PUTs within a second of asking — the previous 10 minutes was pure replay window.
+const UPLOAD_URL_TTL: Duration = Duration::from_secs(120);
+
+/// Extension for an accepted upload type, `Err` for anything else.
+///
+/// Replaces a per-handler `_ => "bin"` fallback that made the allow-list decorative: any MIME
+/// string produced a presigned PUT, so a bucket of legal documents doubled as file hosting.
+///
+/// Only constrains the header, which is signed — not the bytes. Magic-byte sniffing belongs
+/// where the submission is accepted.
+fn extension_for(file_type: &str, allow_pdf: bool) -> Result<&'static str, ApiError> {
+    match file_type {
+        "image/png" => Ok("png"),
+        "image/jpeg" => Ok("jpg"),
+        "image/webp" => Ok("webp"),
+        "application/pdf" if allow_pdf => Ok("pdf"),
+        _ => Err(ApiError::BadRequest(format!(
+            "Unsupported file type: {file_type}"
+        ))),
+    }
 }
 
 #[derive(serde::Deserialize)]
@@ -56,22 +79,48 @@ fn map_nominatim_address(addr: &NominatimAddress) -> PlaceType {
     }
 }
 
-pub async fn get_upload_url(file: web::Json<File>) -> Result<HttpResponse, ApiError> {
-    let file_type = &file.file_type;
-    debug!(file_type, "get_upload_url request received");
+/// Profile picture upload. **Still unauthenticated — a known gap, not an oversight.**
+///
+/// `CGenerateKey.tsx` mints the keypair in the same function that uploads the picture, so no
+/// token exists yet; requiring one breaks signup. Ditto `get_identity_upload_url` below, which
+/// serves signup (pre-auth) and resubmission (post-auth).
+///
+/// Both therefore rely on the type allow-list and short TTL, which bound *what* an anonymous
+/// caller stores, not *that* they can. Closing it needs a signup-scoped one-time token or a
+/// backend-proxied upload.
+/// Namespaces a key by the caller when there is one.
+///
+/// Both callers below stay reachable without a token, because signup uploads a picture and an
+/// ID before the keypair that would authenticate it exists. That gap is unchanged. What this
+/// adds is attribution for the majority of traffic that *is* authenticated — resubmission, a
+/// later profile-picture change — so those objects carry who wrote them instead of landing in
+/// one flat anonymous prefix. `anon/` is then a much smaller surface to reason about, and to
+/// sweep, than the whole bucket.
+///
+/// Reads the header itself via `check_auth_bearer` rather than extracting `Claims`: these
+/// routes are deliberately outside `bearer_auth_middleware` (see main.rs), and `Claims`'
+/// extractor only reads what that middleware inserts — so `Option<Claims>` here would be
+/// `None` for every caller, authenticated or not, and this would namespace nothing.
+fn owner_prefix(req: &HttpRequest) -> String {
+    check_auth_bearer(req).map_or_else(|_| "anon".to_string(), |c| c.user_id.to_string())
+}
 
-    let ext = match file_type.as_str() {
-        "image/png" => "png",
-        "image/jpeg" => "jpg",
-        "image/webp" => "webp",
-        _ => "bin", // fallback
-    };
+pub async fn get_upload_url(
+    req: HttpRequest,
+    file: web::Json<File>,
+) -> Result<HttpResponse, ApiError> {
+    let file_type = &file.file_type;
+    let owner = owner_prefix(&req);
+    debug!(file_type, owner, "get_upload_url request received");
+
+    // Profile pictures only — a PDF avatar is not a thing, so PDF stays off here.
+    let ext = extension_for(file_type, false)?;
 
     let client = storage::build_client().await;
 
     let bucket = storage::media_bucket();
-    let key = format!("uploads/{}.{}", uuid::Uuid::new_v4(), ext);
-    let expires = Duration::from_secs(300);
+    let key = format!("uploads/{}/{}.{}", owner, uuid::Uuid::new_v4(), ext);
+    let expires = UPLOAD_URL_TTL;
 
     let presign_cfg = PresigningConfig::expires_in(expires).map_err(|e| {
         error!(error = ?e, "failed to build presign config for upload");
@@ -95,24 +144,32 @@ pub async fn get_upload_url(file: web::Json<File>) -> Result<HttpResponse, ApiEr
     })))
 }
 
-/// Returns a presigned PUT URL and file key for pro bono document upload to the `autodrafter-document` bucket (10 min expiry).
-pub async fn get_pro_bono_upload_url(file: web::Json<File>) -> Result<HttpResponse, ApiError> {
-    debug!(file_type = %file.file_type, "get_pro_bono_upload_url request received");
+/// Presigned PUT for a pro bono eligibility document. **Bearer token required.**
+///
+/// Until 2026-09-17 it was not: any caller, with no account, could get a write capability into
+/// the bucket holding indigency certificates, unbounded (GCS takes 5 TiB per object).
+///
+/// The key carries the uploader's account id so objects are attributable. Nothing parses keys
+/// — they are stored verbatim — so existing ones keep resolving.
+pub async fn get_pro_bono_upload_url(
+    file: web::Json<File>,
+    claims: Claims,
+) -> Result<HttpResponse, ApiError> {
+    debug!(file_type = %file.file_type, user_id = claims.user_id, "get_pro_bono_upload_url request received");
     let file_type = &file.file_type;
 
-    let ext = match file_type.as_str() {
-        "application/pdf" => "pdf",
-        "image/png" => "png",
-        "image/jpeg" => "jpg",
-        "image/webp" => "webp",
-        _ => "bin", // fallback
-    };
+    let ext = extension_for(file_type, true)?;
 
     let client = storage::build_client().await;
 
     let bucket = storage::document_bucket();
-    let key = format!("pro-bono-uploads/{}.{}", uuid::Uuid::new_v4(), ext);
-    let expires = Duration::from_secs(600); // 10 minutes
+    let key = format!(
+        "pro-bono-uploads/{}/{}.{}",
+        claims.user_id,
+        uuid::Uuid::new_v4(),
+        ext
+    );
+    let expires = UPLOAD_URL_TTL;
 
     let presign_cfg = PresigningConfig::expires_in(expires).map_err(|e| {
         error!(error = ?e, "failed to build presign config for pro bono upload");
@@ -138,25 +195,30 @@ pub async fn get_pro_bono_upload_url(file: web::Json<File>) -> Result<HttpRespon
 
 /// Returns a presigned PUT URL and file key for onboarding identity document upload
 /// (lawyer affidavit/ID/face verification, tech-admin ID/selfie) to the dedicated
-/// `autodrafter-identity` bucket (10 min expiry). Kept separate from
+/// `autodrafter-identity` bucket. Kept separate from
 /// `get_pro_bono_upload_url` so identity documents never land in the case-document bucket.
-pub async fn get_identity_upload_url(file: web::Json<File>) -> Result<HttpResponse, ApiError> {
-    debug!(file_type = %file.file_type, "get_identity_upload_url request received");
+pub async fn get_identity_upload_url(
+    req: HttpRequest,
+    file: web::Json<File>,
+) -> Result<HttpResponse, ApiError> {
+    let owner = owner_prefix(&req);
+    debug!(file_type = %file.file_type, owner, "get_identity_upload_url request received");
     let file_type = &file.file_type;
 
-    let ext = match file_type.as_str() {
-        "application/pdf" => "pdf",
-        "image/png" => "png",
-        "image/jpeg" => "jpg",
-        "image/webp" => "webp",
-        _ => "bin", // fallback
-    };
+    // Unauthenticated for the reason given on `get_upload_url` above: the lawyer signup flow
+    // reaches here before a token exists. Same known gap, same planned fix.
+    let ext = extension_for(file_type, true)?;
 
     let client = storage::build_client().await;
 
     let bucket = storage::identity_bucket();
-    let key = format!("identity-uploads/{}.{}", uuid::Uuid::new_v4(), ext);
-    let expires = Duration::from_secs(600); // 10 minutes
+    let key = format!(
+        "identity-uploads/{}/{}.{}",
+        owner,
+        uuid::Uuid::new_v4(),
+        ext
+    );
+    let expires = UPLOAD_URL_TTL;
 
     let presign_cfg = PresigningConfig::expires_in(expires).map_err(|e| {
         error!(error = ?e, "failed to build presign config for identity upload");
@@ -181,26 +243,30 @@ pub async fn get_identity_upload_url(file: web::Json<File>) -> Result<HttpRespon
 }
 
 /// Returns a presigned PUT URL and file key for a manual Lightning/BTCPay payment-proof
-/// screenshot upload, to the `autodrafter-document` bucket (10 min expiry). Kept separate
+/// screenshot upload, to the `autodrafter-document` bucket. Kept separate
 /// from `get_pro_bono_upload_url` so manual payment proofs don't land under the
 /// `pro-bono-uploads/` prefix meant for actual pro-bono eligibility documents.
-pub async fn get_payment_proof_upload_url(file: web::Json<File>) -> Result<HttpResponse, ApiError> {
-    debug!(file_type = %file.file_type, "get_payment_proof_upload_url request received");
+/// **Bearer token required**, same reason as the pro bono endpoint. Its only caller is a client
+/// who has already booked, so there was no pre-auth caller to break.
+pub async fn get_payment_proof_upload_url(
+    file: web::Json<File>,
+    claims: Claims,
+) -> Result<HttpResponse, ApiError> {
+    debug!(file_type = %file.file_type, user_id = claims.user_id, "get_payment_proof_upload_url request received");
     let file_type = &file.file_type;
 
-    let ext = match file_type.as_str() {
-        "application/pdf" => "pdf",
-        "image/png" => "png",
-        "image/jpeg" => "jpg",
-        "image/webp" => "webp",
-        _ => "bin", // fallback
-    };
+    let ext = extension_for(file_type, true)?;
 
     let client = storage::build_client().await;
 
     let bucket = storage::document_bucket();
-    let key = format!("manual-verification/{}.{}", uuid::Uuid::new_v4(), ext);
-    let expires = Duration::from_secs(600); // 10 minutes
+    let key = format!(
+        "manual-verification/{}/{}.{}",
+        claims.user_id,
+        uuid::Uuid::new_v4(),
+        ext
+    );
+    let expires = UPLOAD_URL_TTL;
 
     let presign_cfg = PresigningConfig::expires_in(expires).map_err(|e| {
         error!(error = ?e, "failed to build presign config for payment proof upload");
@@ -400,6 +466,65 @@ pub async fn get_geocode_address(
         Err(err) => {
             error!(error = ?err, "[GEOCODE] request error");
             Err(ApiError::Upstream("Geocoding request failed".into()))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The old `_ => "bin"` fallback accepted every MIME string, so these assert refusal as
+    /// much as mapping.
+    mod extension_for {
+        use super::*;
+
+        #[test]
+        fn maps_the_accepted_image_types() {
+            assert_eq!(extension_for("image/png", false).unwrap(), "png");
+            assert_eq!(extension_for("image/jpeg", false).unwrap(), "jpg");
+            assert_eq!(extension_for("image/webp", false).unwrap(), "webp");
+        }
+
+        #[test]
+        fn pdf_only_where_documents_are_expected() {
+            assert_eq!(extension_for("application/pdf", true).unwrap(), "pdf");
+            // Avatars are images; a PDF profile picture is not a thing.
+            assert!(extension_for("application/pdf", false).is_err());
+        }
+
+        #[test]
+        fn refuses_anything_else() {
+            for mime in [
+                "application/octet-stream",
+                "application/x-msdownload",
+                "text/html",
+                "image/svg+xml", // scriptable, so not an accepted image here
+                "",
+            ] {
+                assert!(
+                    extension_for(mime, true).is_err(),
+                    "{mime:?} must be refused"
+                );
+            }
+        }
+
+        #[test]
+        fn does_not_match_on_a_prefix_or_parameters() {
+            // A permissive `starts_with` check would let these through.
+            for mime in ["image/png; charset=utf-8", "image/pngx", " image/png"] {
+                assert!(
+                    extension_for(mime, true).is_err(),
+                    "{mime:?} must be refused"
+                );
+            }
+        }
+
+        #[test]
+        fn is_case_sensitive_like_the_signed_header() {
+            // The mapped type is signed into the URL, so the browser must send this exact
+            // string. Accepting a different casing here would sign one and send another.
+            assert!(extension_for("IMAGE/PNG", true).is_err());
         }
     }
 }

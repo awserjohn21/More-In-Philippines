@@ -218,19 +218,26 @@
 @media (max-width: 640px) {
 	.chat-sidebar {
 		top: auto;
-		bottom: 0;
+		/* Docks above the control bar, not over it. At `bottom: 0` the open sheet
+		   covered all 82px of band 3, so reading chat on a phone meant losing mute,
+		   camera and Leave until you closed it again — the same "overlay of the
+		   entire room" the base rule above exists to prevent, entered from the
+		   other edge. */
+		bottom: var(--session-controls-h);
 		left: 0;
 		right: 0;
 		width: 100%;
 		max-width: 100%;
 		height: 78vh;
-		max-height: 85vh;
+		max-height: calc(100vh - var(--session-header-h) - var(--session-controls-h));
 		border-left: none;
 		border-top-left-radius: 16px;
 		border-top-right-radius: 16px;
 		box-shadow: 0 -6px 24px rgba(0, 0, 0, 0.5);
-		/* Slide up from the bottom edge, not in from the right. */
-		transform: translateY(100%);
+		/* Slide up from the bottom edge, not in from the right. The offset must
+		   clear the control bar too — its own height alone leaves 82px of sheet
+		   parked over the bar while closed. */
+		transform: translateY(calc(100% + var(--session-controls-h)));
 	}
 
 	.chat-sidebar.open {

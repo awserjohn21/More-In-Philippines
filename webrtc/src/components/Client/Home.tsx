@@ -7,6 +7,7 @@ import {
   Card,
   CardContent,
   Button,
+  ButtonBase,
   Avatar,
   Skeleton,
   Alert,
@@ -20,13 +21,11 @@ import MyLocationIcon from '@mui/icons-material/MyLocation';
 import PlaceOutlinedIcon from '@mui/icons-material/PlaceOutlined';
 import ChevronLeftIcon from '@mui/icons-material/ChevronLeft';
 import ChevronRightIcon from '@mui/icons-material/ChevronRight';
-import ChatBubbleOutlineIcon from '@mui/icons-material/ChatBubbleOutlined';
-import { SimplePool, nip19 } from 'nostr-tools';
 import * as geohash from 'ngeohash';
 import api from '../Utils/apiClient';
 import { useGeolocation } from '../Utils/useGeolocation';
-import { DEFAULT_RELAYS, sanitizeBio } from '../Utils/NostrUtilsGlobal';
-import { rankRelays } from '../Utils/relayScoring';
+import { convertToHex, fetchMetadata, sanitizeBio } from '../Utils/NostrUtilsGlobal';
+import { displayNameFromMetadata, shortNpub } from '../Utils/npubDisplay';
 import JoinSessionPreview from '../Video/JoinSessionPreview';
 import { useMyConsultations } from './useMyConsultations';
 import RescheduleDialog from './Calendar/RescheduleDialog';
@@ -79,6 +78,10 @@ export interface Consultation {
 /** Above this many lawyers the carousel shows a counter instead of one dot each —
  *  20 dots plus gaps is already ~290px, and the row cannot shrink. */
 const DOT_INDICATOR_LIMIT = 12;
+
+/** Consultation cards the dashboard previews before deferring to the Consultations page.
+ *  One full row at `lg`, so the strip never needs its own scrollbar. */
+const DASHBOARD_CONSULTATIONS = 3;
 
 const PRACTICE_AREAS: { label: string; value: PracticeArea }[] = [
   { label: 'All Attorneys', value: 'all' },
@@ -167,6 +170,7 @@ const formatRoomCode = (room: string) =>
  *  `consultation` is already the single soonest-ready one; CHome computes that from the shared
  *  useMyConsultations hook, same real data source as the full Consultations page. */
 function UpcomingRibbon({ consultation }: { consultation: Consultation | null }) {
+  const theme = useTheme();
   const [previewOpen, setPreviewOpen] = useState(false);
   if (!consultation) {
     return null;
@@ -194,10 +198,12 @@ function UpcomingRibbon({ consultation }: { consultation: Consultation | null })
           borderRadius: '50%',
           bgcolor: 'primary.main',
           flexShrink: 0,
+          // Derived, not hardcoded: the dot itself is primary.main, so a fixed terracotta
+          // ring became a brown halo round a blue dot the moment the dark primary changed.
           '@keyframes ribbonPulse': {
-            '0%': { boxShadow: '0 0 0 0 rgba(140,92,70,0.6)' },
-            '70%': { boxShadow: '0 0 0 8px rgba(140,92,70,0)' },
-            '100%': { boxShadow: '0 0 0 0 rgba(140,92,70,0)' },
+            '0%': { boxShadow: `0 0 0 0 ${alpha(theme.palette.primary.main, 0.6)}` },
+            '70%': { boxShadow: `0 0 0 8px ${alpha(theme.palette.primary.main, 0)}` },
+            '100%': { boxShadow: `0 0 0 0 ${alpha(theme.palette.primary.main, 0)}` },
           },
           animation: 'ribbonPulse 1.8s ease-out infinite',
         }}
@@ -242,7 +248,9 @@ function UpcomingRibbon({ consultation }: { consultation: Consultation | null })
   );
 }
 
-const CAROUSEL_CARD_WIDTH = 340;
+/** Capped by the three-up layout: 3 * 360 + gutters ≈ 1120, inside the `lg`
+ *  Container's ~1152px of usable width. Wider than this and the outer cards clip. */
+const CAROUSEL_CARD_WIDTH = 360;
 
 /**
  * Lawyer card — real fields only (name, photo, location, distance, bio).
@@ -252,7 +260,6 @@ const CAROUSEL_CARD_WIDTH = 340;
 function LawyerCard({
   lawyer,
   onBook,
-  onInquire,
   onJoin,
   roomActive = false,
   variant = 'carousel',
@@ -262,7 +269,6 @@ function LawyerCard({
   /** Opens the same real, pre-booking chat drawer BookingPage.tsx now carries
    *  (no booking required on the backend) — lets a client ask a question
    *  before committing to a slot. */
-  onInquire: (lawyer: Lawyer) => void;
   /** Real room-join handler — only rendered when roomActive is true. */
   onJoin?: (lawyer: Lawyer) => void;
   /** Whether this lawyer's real static room (/db_api/rooms) is currently active. */
@@ -299,9 +305,9 @@ function LawyerCard({
           boxShadow: (theme) => `0 18px 40px ${alpha(theme.palette.primary.main, 0.3)}`,
           borderColor: (theme) => alpha(theme.palette.text.primary, 0.2),
           '& .lawyer-card-cta': {
-            backgroundColor: 'primary.main',
-            color: 'primary.contrastText',
-            borderColor: 'primary.main',
+            backgroundColor: 'success.dark',
+            color: 'common.white',
+            borderColor: 'success.dark',
           },
         },
         ...(variant === 'carousel'
@@ -404,8 +410,15 @@ function LawyerCard({
           {roomActive && onJoin && (
             <Button
               variant="contained"
-              color="primary"
               fullWidth
+              // Deep ink rather than a palette colour: the live dot on this button is green,
+              // and it only reads as "live" against a dark ground. `brand.sidebar`/`onDark`
+              // are chrome tokens that stay dark in both modes, so the pairing holds either way.
+              sx={{
+                bgcolor: 'brand.sidebar',
+                color: 'brand.onDark',
+                '&:hover': { bgcolor: 'brand.thead' },
+              }}
               startIcon={
                 <Box
                   sx={{
@@ -413,10 +426,12 @@ function LawyerCard({
                     height: 8,
                     borderRadius: '50%',
                     bgcolor: 'success.main',
+                    // Stock MUI green (76,175,80) before — a different green from the dot
+                    // it was meant to be haloing.
                     '@keyframes lawyerCardLive': {
-                      '0%': { boxShadow: '0 0 0 0 rgba(76,175,80,0.6)' },
-                      '70%': { boxShadow: '0 0 0 6px rgba(76,175,80,0)' },
-                      '100%': { boxShadow: '0 0 0 0 rgba(76,175,80,0)' },
+                      '0%': { boxShadow: (theme) => `0 0 0 0 ${alpha(theme.palette.success.main, 0.6)}` },
+                      '70%': { boxShadow: (theme) => `0 0 0 6px ${alpha(theme.palette.success.main, 0)}` },
+                      '100%': { boxShadow: (theme) => `0 0 0 0 ${alpha(theme.palette.success.main, 0)}` },
                     },
                     animation: 'lawyerCardLive 1.8s ease-out infinite',
                   }}
@@ -432,21 +447,18 @@ function LawyerCard({
           )}
           <Box sx={{ display: 'flex', gap: 1 }}>
             <Button
-              variant="outlined"
-              startIcon={<ChatBubbleOutlineIcon fontSize="small" />}
-              sx={{ flexShrink: 0 }}
-              onClick={(e) => {
-                e.stopPropagation();
-                onInquire(lawyer);
-              }}
-            >
-              Inquiry
-            </Button>
-            <Button
               variant={roomActive ? 'outlined' : noHover ? 'contained' : 'outlined'}
               fullWidth
               className="lawyer-card-cta"
-              sx={{ transition: 'background-color 200ms ease, color 200ms ease, border-color 200ms ease' }}
+              // Deep green rather than primary: it sits directly under the live-room dot,
+              // so the CTA and that glow now read as one signal instead of two colours
+              // competing. Dark enough to carry light text in either mode.
+              sx={{
+                transition: 'background-color 200ms ease, color 200ms ease, border-color 200ms ease',
+                borderColor: 'success.dark',
+                color: noHover ? 'common.white' : 'success.dark',
+                ...(noHover && !roomActive ? { backgroundColor: 'success.dark' } : {}),
+              }}
               onClick={(e) => {
                 e.stopPropagation();
                 onBook(lawyer);
@@ -564,7 +576,12 @@ export function ConsultationCard({
           </Box>
         </Box>
 
-        <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
+        {/* A finished consultation gets no actions. "View summary" is not in the disabled
+            list, so it renders live and does nothing, and `canManage` already keeps
+            Reschedule and Cancel off a completed booking — so the row would hold one dead
+            control and nothing else. The card still carries the date, lawyer and matter,
+            which is the whole record there is. */}
+        <Box sx={{ display: consultation.status === 'completed' ? 'none' : 'flex', gap: 1, flexWrap: 'wrap' }}>
           <Button
             variant="contained"
             size="small"
@@ -642,8 +659,12 @@ export function ConsultationCard({
 
 /** Filter bar — pill chips, backed by GET /db_api/lawyers?specialization=. */
 function FilterBar({ selectedArea, onAreaChange }: { selectedArea: PracticeArea; onAreaChange: (area: PracticeArea) => void }) {
+  // Always wraps. Eight nowrap chips exceed not just a phone but a narrowed desktop window,
+  // and the horizontal scroll strip they used to sit in read as the page itself leaking —
+  // it clipped "Criminal Defense" and put a scrollbar mid-page. A short fixed list costs
+  // nothing to stack, so there is no width at which scrolling them is the better answer.
   return (
-    <Box sx={{ mb: 3, display: 'flex', gap: 1, overflowX: 'auto', pb: 1 }}>
+    <Box sx={{ mb: 3, display: 'flex', gap: 1, flexWrap: 'wrap', pb: 1 }}>
       {PRACTICE_AREAS.map(({ label, value }) => {
         const isActive = selectedArea === value;
         return (
@@ -684,9 +705,15 @@ function CHome() {
   // Mobile pass: tighter spacing + fewer visible neighbors so peeking cards
   // don't overflow a phone-width viewport (the stage now clips via
   // overflow: hidden below, but the offsets themselves should shrink too).
-  const isMobileCarousel = useMediaQuery(theme.breakpoints.down('sm'));
-  const carouselSpacing = isMobileCarousel ? 160 : 220;
-  const carouselVisibleRange = isMobileCarousel ? 1 : 2;
+  // Wide enough for three 340px cards plus gutters (1060px) inside the `lg` Container.
+  const isWideCarousel = useMediaQuery(theme.breakpoints.up('md'));
+  // Side by side, not stacked: one card's full width plus a gutter, so a neighbour sits
+  // beside the active card rather than behind it. The old 220 against a 340 card overlapped
+  // them by 120px, which is what made it read as a pile.
+  const carouselSpacing = CAROUSEL_CARD_WIDTH + 20;
+  // Three up where they fit, otherwise exactly one. A partially-visible neighbour below `md`
+  // has nowhere to go but under the arrows, which is what was swallowing them on phones.
+  const carouselVisibleRange = isWideCarousel ? 1 : 0;
   const [activeCardIndex, setActiveCardIndex] = useState(0);
   // Index-driven, transform-based carousel (same mechanism as the landing
   // page's CounselCarousel) — no real DOM scrolling, so there's no native
@@ -696,6 +723,25 @@ function CHome() {
     const count = filteredLawyers.length;
     if (!count) return;
     setActiveCardIndex((i) => ((i + dir) % count + count) % count);
+  };
+
+  // Swipe, because below `md` the arrows move off the cards and onto the indicator row —
+  // and dragging is the gesture people already expect from a card carousel anyway. Tracked
+  // on a ref rather than state so a partial drag never triggers a re-render.
+  const swipeStartXRef = useRef<number | null>(null);
+  /** Shorter than a deliberate drag, long enough that a tap on a card's button never counts. */
+  const SWIPE_THRESHOLD_PX = 45;
+  const handleCarouselTouchStart = (e: React.TouchEvent) => {
+    swipeStartXRef.current = e.touches[0]?.clientX ?? null;
+  };
+  const handleCarouselTouchEnd = (e: React.TouchEvent) => {
+    const start = swipeStartXRef.current;
+    swipeStartXRef.current = null;
+    if (start === null) return;
+    const dx = (e.changedTouches[0]?.clientX ?? start) - start;
+    if (Math.abs(dx) < SWIPE_THRESHOLD_PX) return;
+    // Drag left = advance forward, matching how the cards move under the finger.
+    advanceCard(dx < 0 ? 1 : -1);
   };
   const [selectedArea, setSelectedArea] = useState<PracticeArea>('all');
   // "View all" toggles an in-place static grid of every lawyer, vs the default
@@ -752,64 +798,50 @@ function CHome() {
         const initial: Lawyer[] = raw.map(l => ({
           id: String(l.id),
           npub: l.npub,
-          name: l.npub.length > 12 ? `${l.npub.slice(0, 8)}…${l.npub.slice(-5)}` : l.npub,
+          name: shortNpub(l.npub),
           image: '',
           hasBadge: l.has_badge,
         }));
         setLawyers(initial);
         setIsLawyersLoading(false);
 
-        const authors = initial
-          .map(l => {
+        // Resolved through the shared cached reader rather than a pool opened here.
+        //
+        // Two things that fixes. It read `meta.displayName || meta.name || meta.username` and
+        // never `display_name`/`DisplayName`, so any lawyer who published through a Nostr
+        // extension stayed a raw npub — on the first screen every client sees. And it queried
+        // DEFAULT_RELAYS directly, bypassing the profile cache, so each visit re-resolved
+        // names the app already had.
+        //
+        // Because this is the most-visited surface, routing it through the cache also warms it
+        // for everywhere else: booking, the screening picker and chat now start with the names
+        // already in hand instead of resolving them again.
+        await Promise.all(
+          initial.map(async (l) => {
+            const hex = convertToHex(l.npub!);
+            if (!hex) return;
             try {
-              const { type, data } = nip19.decode(l.npub!);
-              return type === 'npub' ? (data as string) : null;
+              const meta = await fetchMetadata(hex);
+              if (cancelled || !meta) return;
+              setLawyers(prev =>
+                prev.map(entry =>
+                  entry.npub === l.npub
+                    ? {
+                        ...entry,
+                        name: displayNameFromMetadata(meta) ?? entry.name,
+                        image: meta.picture || entry.image,
+                        about: sanitizeBio(meta.about || entry.about),
+                        address: meta.address || entry.address,
+                        geohash: meta.geohash || entry.geohash,
+                      }
+                    : entry
+                )
+              );
             } catch {
-              return null;
+              // One unreachable profile leaves its fallback; it is not a roster failure.
             }
           })
-          .filter((pk): pk is string => pk !== null);
-
-        if (authors.length === 0) return;
-
-        const pool = new SimplePool();
-        const relays = await rankRelays(pool, DEFAULT_RELAYS);
-        const sub = pool.subscribeMany(
-          relays,
-          { kinds: [0], authors },
-          {
-            onevent: event => {
-              if (cancelled) return;
-              try {
-                const meta = JSON.parse(event.content);
-                setLawyers(prev =>
-                  prev.map(l => {
-                    try {
-                      if ((nip19.decode(l.npub!).data as string) !== event.pubkey) return l;
-                    } catch {
-                      return l;
-                    }
-                    return {
-                      ...l,
-                      name: meta.displayName || meta.name || meta.username || l.name,
-                      image: meta.picture || meta.profileUrl || l.image,
-                      about: sanitizeBio(meta.about || meta.bio || l.about),
-                      address: meta.address || l.address,
-                      geohash: meta.geohash || l.geohash,
-                    };
-                  })
-                );
-              } catch {
-                // malformed metadata — skip
-              }
-            },
-            oneose: () => sub.close(),
-          }
         );
-        setTimeout(() => {
-          sub.close();
-          pool.close(relays);
-        }, 8000);
       } catch {
         if (!cancelled) {
           if (!hadCache) {
@@ -1000,13 +1032,12 @@ function CHome() {
                     roomActive={!!activeLawyerRooms[lawyer.id]}
                     onJoin={(l) => setPreviewLawyer(l)}
                     onBook={(l) => navigate(`/book/${l.id}`, { state: { lawyer: l } })}
-                    onInquire={(l) => navigate(`/book/${l.id}`, { state: { lawyer: l, openChat: true } })}
                   />
                 ))}
               </Box>
             ) : (
               <>
-                {filteredLawyers.length > 1 && (
+                {filteredLawyers.length > 1 && isWideCarousel && (
                   <>
                     <IconButton
                       aria-label="Scroll lawyers left"
@@ -1030,7 +1061,11 @@ function CHome() {
                     </IconButton>
                   </>
                 )}
-                <Box sx={{ position: 'relative', width: '100%', minHeight: 384, overflow: 'hidden' }}>
+                <Box
+                  onTouchStart={handleCarouselTouchStart}
+                  onTouchEnd={handleCarouselTouchEnd}
+                  sx={{ position: 'relative', width: '100%', minHeight: 384, overflow: 'hidden' }}
+                >
                   {filteredLawyers.map((lawyer, i) => {
                     const n = filteredLawyers.length;
                     // Shortest signed circular distance from the active index
@@ -1045,8 +1080,11 @@ function CHome() {
                     const distance = Math.abs(offset);
                     const isActive = offset === 0;
                     const visible = distance <= carouselVisibleRange;
-                    const restScale = Math.max(0.86, 1.05 - distance * 0.08);
-                    const restOpacity = visible ? Math.max(0.45, 1 - distance * 0.18) : 0;
+                    // Barely scaled now that neighbours no longer overlap — they are peers
+                    // in a row of three, not cards receding into a stack. The dimming alone
+                    // is enough to say which one is active.
+                    const restScale = isActive ? 1 : 0.95;
+                    const restOpacity = visible ? (isActive ? 1 : 0.62) : 0;
                     const baseTransform = `translate(-50%, -50%) translateX(${offset * carouselSpacing}px) scale(${restScale})`;
 
                     return (
@@ -1071,39 +1109,50 @@ function CHome() {
                           roomActive={!!activeLawyerRooms[lawyer.id]}
                           onJoin={(l) => setPreviewLawyer(l)}
                           onBook={(l) => navigate(`/book/${l.id}`, { state: { lawyer: l } })}
-                          onInquire={(l) => navigate(`/book/${l.id}`, { state: { lawyer: l, openChat: true } })}
                         />
                       </Box>
                     );
                   })}
                 </Box>
-                {/* One dot per lawyer is unbounded: a dot's specified size IS its minimum,
-                    so the row cannot shrink and crosses a phone viewport at ~23 lawyers.
-                    Past that a counter says the same thing in constant width. */}
-                {filteredLawyers.length > DOT_INDICATOR_LIMIT ? (
-                  <Typography
-                    variant="caption"
-                    color="text.secondary"
-                    sx={{ display: 'block', textAlign: 'center', mt: 1.5 }}
-                  >
-                    {activeCardIndex + 1} / {filteredLawyers.length}
-                  </Typography>
-                ) : (
-                  <Box sx={{ display: 'flex', justifyContent: 'center', gap: 0.75, mt: 1.5 }}>
-                    {filteredLawyers.map((lawyer, i) => (
-                      <Box
-                        key={lawyer.id}
-                        sx={{
-                          width: i === activeCardIndex ? 22 : 8,
-                          height: 8,
-                          borderRadius: 999,
-                          bgcolor: i === activeCardIndex ? 'primary.main' : 'divider',
-                          transition: 'width 150ms ease, background-color 150ms ease',
-                        }}
-                      />
-                    ))}
-                  </Box>
-                )}
+                {/* Below `md` the arrows sit here rather than over the cards. A single card
+                    fills the width at that size, so an overlaid arrow has nothing to sit on
+                    but the card itself — it covered the content and was awkward to hit.
+                    Swiping the cards does the same job; these stay for discoverability. */}
+                <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 1.5, mt: 1.5 }}>
+                  {!isWideCarousel && filteredLawyers.length > 1 && (
+                    <IconButton size="small" aria-label="Previous lawyer" onClick={() => advanceCard(-1)}>
+                      <ChevronLeftIcon />
+                    </IconButton>
+                  )}
+                  {/* One dot per lawyer is unbounded: a dot's specified size IS its minimum,
+                      so the row cannot shrink and crosses a phone viewport at ~23 lawyers.
+                      Past that a counter says the same thing in constant width. */}
+                  {filteredLawyers.length > DOT_INDICATOR_LIMIT ? (
+                    <Typography variant="caption" color="text.secondary">
+                      {activeCardIndex + 1} / {filteredLawyers.length}
+                    </Typography>
+                  ) : (
+                    <Box sx={{ display: 'flex', justifyContent: 'center', gap: 0.75 }}>
+                      {filteredLawyers.map((lawyer, i) => (
+                        <Box
+                          key={lawyer.id}
+                          sx={{
+                            width: i === activeCardIndex ? 22 : 8,
+                            height: 8,
+                            borderRadius: 999,
+                            bgcolor: i === activeCardIndex ? 'primary.main' : 'divider',
+                            transition: 'width 150ms ease, background-color 150ms ease',
+                          }}
+                        />
+                      ))}
+                    </Box>
+                  )}
+                  {!isWideCarousel && filteredLawyers.length > 1 && (
+                    <IconButton size="small" aria-label="Next lawyer" onClick={() => advanceCard(1)}>
+                      <ChevronRightIcon />
+                    </IconButton>
+                  )}
+                </Box>
               </>
             )
           )}
@@ -1115,30 +1164,48 @@ function CHome() {
             <Typography variant="h6">My Consultations</Typography>
             <Button onClick={() => navigate('/consultations')}>See all →</Button>
           </Box>
-          <Box sx={{ display: 'flex', gap: 2, overflowX: 'auto', pb: 2 }}>
-            {/* Preview upcoming sessions only — past/completed/cancelled ones belong on the
-                Bookings page's "Past rooms" section, not this "what's next" strip. */}
-            {myConsultations.filter(c => c.status !== 'completed' && c.status !== 'cancelled').map(cons => (
-              <Box key={cons.id} sx={{ minWidth: 300 }}>
-                <ConsultationCard consultation={cons} onChanged={refetchConsultations} />
+          {/* Preview upcoming sessions only — completed and cancelled ones belong on the
+              Bookings page's "Past rooms" section, not this "what's next" strip. Same hook
+              the ribbon above already uses, so both read one source. */}
+          {(() => {
+            const upcoming = myConsultations.filter(c => c.status !== 'completed' && c.status !== 'cancelled');
+            const shown = upcoming.slice(0, DASHBOARD_CONSULTATIONS);
+            const hidden = upcoming.length - shown.length;
+            return (
+              // Wraps instead of scrolling sideways. The strip used to be a permanent
+              // horizontal scroller, so the dashboard carried a scrollbar even with one
+              // card in it; anything past what fits here is reached through the
+              // Consultations page rather than by dragging this row.
+              <Box sx={{
+                display: 'grid',
+                gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, 1fr)', lg: `repeat(${DASHBOARD_CONSULTATIONS}, 1fr)` },
+                gap: 2,
+              }}>
+                {shown.map(cons => (
+                  <ConsultationCard key={cons.id} consultation={cons} onChanged={refetchConsultations} />
+                ))}
+                {/* Only when there is genuinely a remainder. With an empty list the tile
+                    was inviting you to "See all consultations" with nothing behind it. */}
+                {hidden > 0 && (
+                  <ButtonBase
+                    onClick={() => navigate('/consultations')}
+                    sx={{
+                      p: 2,
+                      minHeight: 140,
+                      border: '2px dashed',
+                      borderColor: 'divider',
+                      borderRadius: 1,
+                      textAlign: 'center',
+                    }}
+                  >
+                    <Typography variant="body2" color="textSecondary">
+                      {`${hidden} more consultation${hidden === 1 ? '' : 's'} →`}
+                    </Typography>
+                  </ButtonBase>
+                )}
               </Box>
-            ))}
-            <Box sx={{
-              minWidth: 300,
-              p: 2,
-              border: '2px dashed',
-              borderColor: 'divider',
-              borderRadius: 1,
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              textAlign: 'center',
-            }}>
-              <Typography variant="body2" color="textSecondary">
-                See all consultations →
-              </Typography>
-            </Box>
-          </Box>
+            );
+          })()}
         </Box>
 
         {/* Preview dialog for joining available lawyer rooms */}

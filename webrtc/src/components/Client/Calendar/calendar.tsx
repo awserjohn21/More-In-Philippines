@@ -6,7 +6,7 @@ import {
   isBefore,
 } from "date-fns";
 import axios from "axios";
-import api from "../../Utils/apiClient";
+import api, { extractApiError } from "../../Utils/apiClient";
 import styles from "./Calendar.module.css";
 import type { UnavailableSlotsWithNpub, UnavailableSlot } from "./NostrCalendar";
 import type { LawyerBookingSlot } from "./PaymentReturnView";
@@ -183,7 +183,7 @@ export default function Calendar() {
       const combinedSlots = [...(apiSlots.slots ?? []), ...nostrSlots];
       setUnavailableSlots(combinedSlots);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to fetch unavailable slots");
+      setError(extractApiError(err));
       console.error(err);
     } finally {
       setLoading(false);
@@ -230,7 +230,7 @@ export default function Calendar() {
       if (axios.isAxiosError(err) && err.response?.status === 401) {
         setBookingsNeedsLogin(true);
       } else {
-        setBookingsError(err instanceof Error ? err.message : "Failed to load bookings");
+        setBookingsError(extractApiError(err));
         console.error(err);
       }
     } finally {
@@ -595,12 +595,11 @@ export default function Calendar() {
 
   const storeProBonoDb = async (declarationKey: string, indigencyKey: string) => {
     try {
-      const res = await api.post(`/db_api/pro_bono_store`, {
+      await api.post(`/db_api/pro_bono_store`, {
         lawyer_id: Number(lawyerId),
         document1: declarationKey,
         document2: indigencyKey,
       });
-      console.log("Pro bono stored in db:", res.data);
     } catch (err) {
       console.error("Error storing pro bono documents:", err);
       showAlert("Failed to store pro bono documents. Please try again.", "danger");
@@ -752,7 +751,7 @@ export default function Calendar() {
               sx={{
                 borderLeft: "4px solid",
                 borderColor: "success.main",
-                bgcolor: "grey.50",
+                bgcolor: "brand.surface2",
                 px: 1.5,
                 py: 1,
                 borderRadius: "0 4px 4px 0",
@@ -784,7 +783,7 @@ export default function Calendar() {
   // ---------------------- loading skeleton ----------------------
   if (loading) {
     return (
-      <Box sx={{ bgcolor: "grey.50", minHeight: "100vh", p: { xs: 2, sm: 4 } }}>
+      <Box sx={{ bgcolor: "background.default", minHeight: "100vh", p: { xs: 2, sm: 4 } }}>
         <Box
           sx={{
             maxWidth: 1100,
@@ -1819,7 +1818,7 @@ export default function Calendar() {
               }
             } catch (err) {
               console.error("Failed to send DM after on-chain payment:", err);
-              const errorMessage = err instanceof Error ? err.message : "Unknown error";
+              const errorMessage = extractApiError(err);
               const txidToShow =
                 paymentData?.forward_txid || paymentData?.incoming_txid || "N/A";
               showAlert(

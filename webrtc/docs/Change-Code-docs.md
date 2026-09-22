@@ -104,7 +104,7 @@ unit-testable and stopped the checks being copy-pasted inline at each call site.
 used to be tech-admin-only tooling in `tech_admin_onboarding.rs`. Before this, a paralegal could
 be invited but never removed or deactivated — no roster, no route, nothing; `is_paralegal`
 appeared in the backend only in `redeem_invite`'s `INSERT`. An offboarded paralegal kept
-firm-wide access to the lawyer-vetting and certifications queues indefinitely, since their login
+firm-wide access to the lawyer-vetting queue indefinitely, since their login
 gate (`ensure_account_active`) had nothing that could ever set `deactivated_at` for them.
 
 `DELETE /api/techadmin/pending/{npub}/delete` still exists separately, tech-admin-only,
@@ -164,9 +164,14 @@ for the next free number, not `ls db/migrations/`. As of this write-up its comme
 | `054, 055, 056` | UI/UX-Rework (room security) | `054_room_admissions.sql` (durable admit record so the knock/admit lobby survives socket auth), `055_audit_log_session_category.sql` (widens `audit_logs_category_check` with `session`), `056_room_session_epoch.sql` (`rooms.session_epoch`, so Yjs doc names become `${room}-${epoch}`) |
 | `059` | UI/UX-Rework (eligibility integration) | `059_screening_submission_form_data.sql` — adds `form_data jsonb` to `screening_submissions`. The new pro-bono form lands in this table (decided 2026-09-01), which is what keeps it in the AI worker's path and gives it a `client_id`. See below. |
 
-Next free number at the time of writing: **060**. `057` and `058` were taken on branches not
-visible from here — this claim is 059 on the user's instruction, not on a survey of #253, so
-check the issue before assuming 057/058 are what you think they are.
+| `057, 058` | merged before #307 | `057_notification_types_drop_check.sql`, `058_probono_annual_limit.sql`. Both on disk now — an earlier revision of this doc said they were "taken on branches not visible from here". |
+| `060, 061, 062` | teammate-d-dev / teammate-a-dev | `060_blob_lifecycle_indexes.sql`, `061_audit_log_attachment_category.sql`, `062_notifications_dedupe_unique_index.sql` |
+| `064, 065, 066` | UI/UX-Rework | `064_counsel_referrals.sql`, `065_audit_log_session_and_attachment_categories.sql` (restores `session`, which `061` dropped), `066_session_documents.sql` |
+
+Next free number: **067**.
+
+**`063` is absent from disk** — 062 jumps to 064. Either claimed on a branch that never merged
+or dropped. Ask on #253 before reusing it; a number that reappears later collides silently.
 
 ### 059 — the decision behind it
 
