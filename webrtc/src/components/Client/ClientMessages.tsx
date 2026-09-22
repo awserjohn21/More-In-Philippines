@@ -18,6 +18,7 @@ import api, { extractApiError } from "../Utils/apiClient";
 import { convertToHex, fetchMetadata } from "../Utils/NostrUtilsGlobal";
 import { showAlert } from "../Utils/AlertContext";
 import { useChat } from "../../hooks/useChat";
+import { CHAT_TRANSPORT } from "../../config/api";
 import type { ChatAttachment } from "../Utils/chatSocket";
 import { getCachedPeerActivity } from "../Utils/chatCache";
 import { markPeerReadAt, migrateMissingLastReadMarkers, unreadCountsFromActivity } from "../Utils/chatLastRead";
@@ -128,6 +129,16 @@ export default function ClientMessages() {
     selectedNpub,
     activeConv?.peerUserId ?? null,
   );
+
+  // The MLS transport queues a send while the handshake is still in flight
+  // (MlsChatSocket.send()) and flushes it once the peer's key package is fresh, so blocking
+  // on "open" for MLS specifically would contradict the "still trying to reach the other
+  // party" banner's promise of queue-and-deliver-later. Every other transport's send()
+  // either requires an actually-open connection (ChatSocket, the default) or ignores status
+  // entirely (NostrDmSocket) -- neither queues, so relaxing this gate for them just let a
+  // click look accepted and fail synchronously a moment later, with ChatSocket additionally
+  // discarding any attachment and never firing onReconnected to retry it.
+  const sendBlocked = CHAT_TRANSPORT === "mls" ? status === "unavailable" : status !== "open";
 
   // Attachment recovery panel (AD-101 Phase 6) — one status fetch per selected conversation,
   // shared by the header's withdrawn-count badge and the panel itself.
@@ -403,12 +414,7 @@ export default function ClientMessages() {
   const handleSend = () => {
     const text = replyText.trim();
     // An attachment with no caption is a normal message, not an empty one.
-    // Not "!== open": the MLS transport queues a send while the handshake is
-    // still in flight (MlsChatSocket.send()) and flushes it once the peer's
-    // key package is fresh, so blocking on "open" here would contradict the
-    // "still trying to reach the other party" banner shown below, which
-    // promises exactly that queue-and-deliver-later behavior.
-    if ((!text && pendingAttachments.length === 0) || status === "unavailable") return;
+    if ((!text && pendingAttachments.length === 0) || sendBlocked) return;
     // Checked here rather than in the Send button's `disabled`: reading the
     // picker's ref during render isn't reactive (mutating a ref doesn't
     // re-render), so a `disabled` that consulted it could go stale and let a
@@ -775,14 +781,14 @@ export default function ClientMessages() {
                   handleSend();
                 }
               }}
-              disabled={status === "unavailable"}
+              disabled={sendBlocked}
               multiline
               maxRows={4}
             />
             <IconButton
               color="primary"
               onClick={handleSend}
-              disabled={status === "unavailable" || (!replyText.trim() && pendingAttachments.length === 0)}
+              disabled={sendBlocked || (!replyText.trim() && pendingAttachments.length === 0)}
             >
               <SendIcon />
             </IconButton>
