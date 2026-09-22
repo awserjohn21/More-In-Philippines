@@ -131,7 +131,11 @@ fn configured_uris() -> Vec<String> {
 /// `HmacSha1::new_from_slice` is documented as accepting a key of any length, so the `expect` is
 /// unreachable rather than a lurking panic.
 fn mint(secret: &str, user_id: i32, ttl: u64, now: u64) -> (String, String) {
-    let username = format!("{}:{}", now + ttl, user_id);
+    // `ttl_secs()` only rejects zero, not an absurdly large `TURN_TTL_SECS` (operator error, not
+    // attacker input). Plain `+` would panic in debug and silently wrap to a past timestamp in
+    // release, instantly rejecting every minted credential. Saturating just clamps to a
+    // timestamp coturn will treat as "far future" instead.
+    let username = format!("{}:{}", now.saturating_add(ttl), user_id);
     let mut mac =
         HmacSha1::new_from_slice(secret.as_bytes()).expect("HMAC accepts keys of any length");
     mac.update(username.as_bytes());
@@ -223,5 +227,14 @@ mod tests {
         let (_, a) = mint("secret-a", 1, 60, 100);
         let (_, b) = mint("secret-b", 1, 60, 100);
         assert_ne!(a, b);
+    }
+
+    /// `TURN_TTL_SECS` is operator-supplied and `ttl_secs()` only rejects zero, so a bogus huge
+    /// value must not panic (debug) or wrap to a past expiry (release) — both would reject
+    /// every credential coturn is handed.
+    #[test]
+    fn absurd_ttl_saturates_instead_of_overflowing() {
+        let (username, _) = mint("s", 1, u64::MAX, u64::MAX);
+        assert_eq!(username, format!("{}:1", u64::MAX));
     }
 }
