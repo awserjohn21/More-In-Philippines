@@ -112,6 +112,27 @@ describe('useChat optimistic send', () => {
     expect(result.current.resolvedPeerId).toBeNull();
   });
 
+  it('never reports the old peer\'s messages alongside the new peer\'s resolvedPeerId when switching conversations (P2 regression)', () => {
+    // Regression for a real cross-conversation leak: LawyerMessages.tsx/ClientMessages.tsx
+    // derive a sidebar preview from [selectedNpub, messages, resolvedPeerId], so a render
+    // where resolvedPeerId already names peer B while `messages` still holds peer A's thread
+    // wrote A's message text into B's sidebar row.
+    const { result, rerender } = renderHook(
+      ({ peerNpub, peerUserId }: { peerNpub: string; peerUserId: number }) => useChat(peerNpub, peerUserId),
+      { initialProps: { peerNpub: 'npub1peerA', peerUserId: 1 } },
+    );
+
+    act(() => {
+      result.current.sendMessage('hello from A');
+    });
+    expect(result.current.messages).toHaveLength(1);
+
+    rerender({ peerNpub: 'npub1peerB', peerUserId: 2 });
+
+    expect(result.current.resolvedPeerId).toBe(2);
+    expect(result.current.messages).toEqual([]);
+  });
+
   it('reconciles the optimistic entry once the server echo arrives, with no duplicate', () => {
     const { result } = renderHook(() => useChat('npub1peer', 42));
 

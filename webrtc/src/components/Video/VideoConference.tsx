@@ -1921,7 +1921,10 @@ const buildDspChainSafe = async (
         for (let attempt = 0; attempt < 2; attempt++) {
           try {
             if (attempt === 1) {
-              raw.getTracks().forEach((t) => t.stop());
+              // Audio only -- raw's video track is the same object still attached to every
+              // peer's sender via localStreamRef.current, and stopping it here would freeze
+              // the camera for everyone instead of just releasing the stale mic handle.
+              raw.getAudioTracks().forEach((t) => t.stop());
               await new Promise<void>((resolve) => setTimeout(resolve, 300));
               dspLog.warn("toggle: concurrent re-acquire refused — retrying after stop + 300ms settle");
             }
@@ -1992,8 +1995,10 @@ const buildDspChainSafe = async (
         refreshLocalRecordingSource();
         commitDspChain(rebuilt, merged);
         retireOldChain();
-        // Only safe to release the original mic tracks now that nothing references them.
-        raw.getTracks().forEach((t) => t.stop());
+        // Audio only -- raw's video track lives on in `merged`/localStreamRef.current
+        // and every peer's sender, so stopping it here would freeze the camera for
+        // everyone instead of just releasing the now-unused old mic track.
+        raw.getAudioTracks().forEach((t) => t.stop());
         dspLog.info("toggle: re-acquired with native suppression on");
         return;
       }
@@ -2071,7 +2076,11 @@ const buildDspChainSafe = async (
       refreshLocalRecordingSource();
       commitDspChain(rebuilt, merged);
       retireOldChain();
-      raw.getTracks().forEach((t) => t.stop());
+      // Audio only -- same reasoning as the restore-native path above: raw's video track
+      // is the one already committed via `merged`/localStreamRef.current and attached to
+      // every peer, so a full stop() here would freeze it instead of just releasing the
+      // now-unused old mic track.
+      raw.getAudioTracks().forEach((t) => t.stop());
       dspLog.info("toggle: rescued with native suppression forced on");
       return;
     }

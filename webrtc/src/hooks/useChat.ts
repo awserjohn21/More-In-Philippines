@@ -85,6 +85,21 @@ const sortMessages = (list: ChatMessage[]) => {
  */
 export function useChat(peerNpub: string | null, peerUserId: string | number | null = null) {
 	const [messages, setMessages] = useState<ChatMessage[]>([]);
+	// Clears `messages` the instant `peerNpub` changes, synchronously during render -- not in
+	// an effect. An effect-based reset (further below) still runs, but one render later: it
+	// would leave exactly one committed render where `peerNpub` already names the new peer
+	// while `messages` still holds the old peer's thread. Consumers (LawyerMessages.tsx,
+	// ClientMessages.tsx) derive a sidebar preview from [selectedNpub, messages, resolvedPeerId]
+	// and would read that stale combination, writing the OLD peer's message text into the NEW
+	// peer's row -- a real cross-conversation privacy leak, not just a UI glitch. Setting state
+	// during render bails out and re-renders before committing, so that combination is never
+	// actually observed by anything downstream. This is React's documented "adjusting state
+	// while rendering" pattern for resetting state when a prop changes.
+	const [messagesForPeer, setMessagesForPeer] = useState(peerNpub);
+	if (peerNpub !== messagesForPeer) {
+		setMessagesForPeer(peerNpub);
+		setMessages([]);
+	}
 	const [status, setStatus] = useState<ChatStatus>("idle");
 	const [error, setError] = useState<string | null>(null);
 	const socketRef = useRef<ChatSocket | NostrDmSocket | MlsChatSocket | null>(null);
