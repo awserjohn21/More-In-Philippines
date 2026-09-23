@@ -73,6 +73,8 @@ const ChatSidebar = ({ userName, isActive, onUnreadChange, role, sessionEpoch }:
   const yArrayRef = useRef<Y.Array<Message> | null>(null);
   const isActiveRef = useRef(isActive);
   const prevMsgLengthRef = useRef(0);
+  /** The scrollable message list, so it can be kept pinned to the newest message. */
+  const threadRef = useRef<HTMLDivElement>(null);
   /** Timestamp of when this client first joined this room — persisted across refreshes via sessionStorage. Yjs transport only. */
   const joinedAtRef = useRef((() => {
     const key = `chat-joined-${room}`;
@@ -296,6 +298,18 @@ const ChatSidebar = ({ userName, isActive, onUnreadChange, role, sessionEpoch }:
         })
       : messages;
 
+  // Keeps the newest message in view once the thread is tall enough to scroll -- without
+  // this, sending (or receiving) a message while scrolled to the bottom left it just past
+  // the visible edge, since nothing ever moved the scroll position. Mirrors LawyerMessages.tsx's
+  // identical fix for the 1:1 DM thread. Keyed on length, not the array itself: `displayMessages`
+  // is a fresh array every render on the MLS transport (mlsMessages.map(...)), and depending on
+  // that would re-run this on every unrelated render instead of only when a message is added.
+  useEffect(() => {
+    if (threadRef.current) {
+      threadRef.current.scrollTop = threadRef.current.scrollHeight;
+    }
+  }, [displayMessages.length]);
+
   return (
     <>
       {/* Thread. The panel owns the chrome, tabs and open/close state, so this
@@ -322,7 +336,7 @@ const ChatSidebar = ({ userName, isActive, onUnreadChange, role, sessionEpoch }:
         </Stack>
       )}
 
-      <Box sx={{ flex: 1, minHeight: 0, overflowY: "auto", px: 1.5, py: 1.5, display: "flex", flexDirection: "column", gap: 1.5 }}>
+      <Box ref={threadRef} sx={{ flex: 1, minHeight: 0, overflowY: "auto", px: 1.5, py: 1.5, display: "flex", flexDirection: "column", gap: 1.5 }}>
         {/* Restored local history (lawyer only) renders immediately, even while
             the live MLS handshake is still in progress — only fall back to the
             full-block "connecting" placeholder when there's truly nothing local
