@@ -3,9 +3,12 @@ import { useParams } from "react-router-dom";
 import * as Y from "yjs";
 import { WebsocketProvider } from "y-websocket";
 import { WS_URL_YJS, ROOM_CHAT_TRANSPORT } from "../../config/api";
-import { Box, IconButton, InputBase, Stack, Typography } from "@mui/material";
+import { Box, IconButton, InputBase, Stack, Tooltip, Typography } from "@mui/material";
 import SendIcon from "@mui/icons-material/Send";
 import LockOutlinedIcon from "@mui/icons-material/LockOutlined";
+import DownloadOutlinedIcon from "@mui/icons-material/DownloadOutlined";
+import { downloadBlob } from "../Utils/downloadFile";
+import { buildChatTranscript, transcriptFileName } from "../Utils/chatTranscript";
 import "../css/Chat.css";
 import { useCallTypes } from "../States/GlobalTypes";
 import { useTokenState } from "../States/AuthStates";
@@ -21,6 +24,9 @@ interface Message {
   id: string | number;
   text: string;
   sender: string;
+  /** Epoch ms, for the exported transcript. Derived per transport — not persisted in the
+   *  Yjs array, whose stored shape stays `{id, text, sender}` for back-compatibility. */
+  at?: number;
 }
 
 interface ChatSidebarProps {
@@ -272,13 +278,34 @@ const ChatSidebar = ({ userName, isActive, onUnreadChange, role }: ChatSidebarPr
     ROOM_CHAT_TRANSPORT === "mls"
       ? mlsMessages.map((m) => {
           const isMine = m.sourceNpub === "__self__" || m.sender_user_id === ownPubkeyHex;
+          const parsed = Date.parse(m.created_at);
           return {
             id: m.clientId ?? m.id,
             text: m.body,
             sender: isMine ? userName : hexToDisplayName.get(String(m.sender_user_id)) || "Participant",
+            at: Number.isNaN(parsed) ? undefined : parsed,
           };
         })
-      : messages;
+      : // The Yjs transport mints `id` as `Date.now()` at send time, and `updateMessages`
+        // already filters to numeric ids, so it doubles as the timestamp. Guarded anyway:
+        // an older client could have pushed a string id.
+        messages.map((m) => ({ ...m, at: typeof m.id === "number" ? m.id : undefined }));
+
+  /** The transcript is the lawyer's record to keep, so it is offered to the host only —
+   *  same `role === "admin"` test the rest of the room uses for host-only affordances. */
+  const isLawyer = role === "admin";
+
+  const handleExportTranscript = () => {
+    const exportedAt = new Date();
+    const text = buildChatTranscript(
+      displayMessages.map((m) => ({ sender: m.sender, text: m.text, at: m.at })),
+      { room: room ?? "session", transport: ROOM_CHAT_TRANSPORT === "mls" ? "mls" : "yjs", exportedAt },
+    );
+    downloadBlob(
+      new Blob([text], { type: "text/plain;charset=utf-8" }),
+      transcriptFileName(room ?? "session", exportedAt),
+    );
+  };
 
   return (
     <>
@@ -287,22 +314,50 @@ const ChatSidebar = ({ userName, isActive, onUnreadChange, role }: ChatSidebarPr
           only on the MLS transport, where the claim is actually true — on plain
           Yjs over WSS it would be a lie, and the room header's "Privileged &
           confidential" already carries the honest statement. */}
-      {ROOM_CHAT_TRANSPORT === "mls" && (
+      {(ROOM_CHAT_TRANSPORT === "mls" || isLawyer) && (
         <Stack
           direction="row"
           spacing={0.5}
           sx={{ alignItems: "center", px: 1.5, py: 0.75, borderBottom: "1px solid", borderColor: "divider" }}
         >
-          <LockOutlinedIcon sx={{ fontSize: 14, color: encryptionBadgeStatus === "degraded" ? "warning.main" : "text.disabled" }} />
-          <Typography variant="caption" color={encryptionBadgeStatus === "degraded" ? "warning.main" : "text.disabled"}>
-            {encryptionBadgeStatus === "encrypted"
-              ? "Encrypted"
-              : encryptionBadgeStatus === "connecting"
-                ? "Connecting…"
-                : encryptionBadgeStatus === "degraded"
-                  ? "Degraded network — messages may not send"
-                  : "Unavailable"}
-          </Typography>
+          {ROOM_CHAT_TRANSPORT === "mls" && (
+            <>
+              <LockOutlinedIcon sx={{ fontSize: 14, color: encryptionBadgeStatus === "degraded" ? "warning.main" : "text.disabled" }} />
+              <Typography variant="caption" color={encryptionBadgeStatus === "degraded" ? "warning.main" : "text.disabled"}>
+                {encryptionBadgeStatus === "encrypted"
+                  ? "Encrypted"
+                  : encryptionBadgeStatus === "connecting"
+                    ? "Connecting…"
+                    : encryptionBadgeStatus === "degraded"
+                      ? "Degraded network — messages may not send"
+                      : "Unavailable"}
+              </Typography>
+            </>
+          )}
+          {isLawyer && (
+            // Pushed right so it sits clear of the encryption pill on MLS, and sits alone
+            // (still right-aligned) on Yjs, where there is no pill.
+            <Tooltip
+              title={
+                displayMessages.length === 0
+                  ? "Nothing to save yet"
+                  : "Save this chat as a .txt file — it is not kept on the server"
+              }
+            >
+              {/* span: MUI Tooltip needs a mountable child, and a disabled button fires no events. */}
+              <span style={{ marginLeft: "auto" }}>
+                <IconButton
+                  size="small"
+                  onClick={handleExportTranscript}
+                  disabled={displayMessages.length === 0}
+                  aria-label="Save chat transcript"
+                  sx={{ color: "text.disabled", "&:hover": { color: "text.primary" } }}
+                >
+                  <DownloadOutlinedIcon sx={{ fontSize: 16 }} />
+                </IconButton>
+              </span>
+            </Tooltip>
+          )}
         </Stack>
       )}
 
