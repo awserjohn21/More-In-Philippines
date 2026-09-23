@@ -15,6 +15,8 @@ import {
   IconButton,
   useMediaQuery,
   Chip,
+  TextField,
+  MenuItem,
 } from '@mui/material';
 import { alpha, useTheme } from '@mui/material/styles';
 import MyLocationIcon from '@mui/icons-material/MyLocation';
@@ -643,12 +645,38 @@ export function ConsultationCard({
   );
 }
 
-/** Filter bar — pill chips, backed by GET /db_api/lawyers?specialization=. */
-function FilterBar({ selectedArea, onAreaChange }: { selectedArea: PracticeArea; onAreaChange: (area: PracticeArea) => void }) {
-  // Always wraps. Eight nowrap chips exceed not just a phone but a narrowed desktop window,
-  // and the horizontal scroll strip they used to sit in read as the page itself leaking —
-  // it clipped "Criminal Defense" and put a scrollbar mid-page. A short fixed list costs
-  // nothing to stack, so there is no width at which scrolling them is the better answer.
+/**
+ * Filter — backed by GET /db_api/lawyers?specialization=.
+ *
+ * A select on phones: eight wrapped chips took three or four ragged rows and pushed the
+ * attorney list off-screen. Chips from `sm` up, where they fit and staying visible is worth
+ * the space. Not a scroll strip — that clipped "Criminal Defense" and put a scrollbar
+ * mid-page.
+ */
+export function FilterBar({ selectedArea, onAreaChange }: { selectedArea: PracticeArea; onAreaChange: (area: PracticeArea) => void }) {
+  const theme = useTheme();
+  const isPhone = useMediaQuery(theme.breakpoints.down('sm'));
+
+  if (isPhone) {
+    return (
+      <TextField
+        select
+        fullWidth
+        size="small"
+        label="Practice area"
+        value={selectedArea}
+        onChange={(e) => onAreaChange(e.target.value as PracticeArea)}
+        sx={{ mb: 3 }}
+      >
+        {PRACTICE_AREAS.map(({ label, value }) => (
+          <MenuItem key={value} value={value}>
+            {label}
+          </MenuItem>
+        ))}
+      </TextField>
+    );
+  }
+
   return (
     <Box sx={{ mb: 3, display: 'flex', gap: 1, flexWrap: 'wrap', pb: 1 }}>
       {PRACTICE_AREAS.map(({ label, value }) => {
@@ -1082,11 +1110,23 @@ function CHome() {
                           transform: baseTransform,
                           opacity: restOpacity,
                           zIndex: 100 - distance,
-                          pointerEvents: visible ? (isActive ? 'auto' : 'none') : 'none',
+                          // Every card on screen is usable, not just the middle one. The
+                          // neighbours render at 62% opacity and were silently swallowing
+                          // clicks, which reads as broken rather than as depth.
+                          pointerEvents: visible ? 'auto' : 'none',
+                          cursor: isActive ? 'default' : 'pointer',
                           transition: 'transform 500ms cubic-bezier(0.22, 1, 0.36, 1), opacity 500ms cubic-bezier(0.22, 1, 0.36, 1)',
                           '&:hover': isActive ? {
                             transform: `translate(-50%, -50%) translateX(${offset * carouselSpacing}px) translateY(-8px) scale(${restScale})`,
                           } : undefined,
+                        }}
+                        onClick={(e: React.MouseEvent) => {
+                          if (isActive) return;
+                          // A click on the card's own button is that button's, not a request
+                          // to rotate — otherwise a neighbour's Book/Join could never be
+                          // reached, only centred.
+                          if ((e.target as HTMLElement).closest('button, a')) return;
+                          setActiveCardIndex(i);
                         }}
                       >
                         <LawyerCard

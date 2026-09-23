@@ -4903,10 +4903,17 @@ const buildDspChain = async (
 
         {/* Right zone — session exit. flex:1 mirrors the left zone so the centre group stays
             centred. Desktop carries Leave and, for the lawyer, End Session; the phone bar
-            carries Leave alone (see below). */}
+            carries Leave alone (see below).
+            `ml` is a hard separation, not styling: the centre group is centred on the whole
+            bar while this zone is right-aligned, so once the panel narrows the shell the two
+            meet in the middle and Leave lands on top of the diagnostics button. A margin the
+            centred group cannot be pushed through is what keeps them apart at every width.
+            `flexShrink: 0` because these are the two destructive actions — they must never
+            compress into each other. */}
         <Box sx={{
           display: "flex", alignItems: "center", gap: 1,
           flex: { sm: 1 }, justifyContent: { sm: "flex-end" },
+          ml: { sm: 2 }, flexShrink: 0,
         }}>
         {/* On phones Leave becomes a circular icon matching the rest of the bar. As a
             full-width text button it wrapped onto its own row, which is what made the phone

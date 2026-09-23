@@ -187,6 +187,16 @@
 	.session-shell.session-shell--chat-open {
 		padding-right: var(--session-chat-width);
 	}
+
+	/* Full height only here. The shell makes room at this width, so the header and control
+	   bands already stop at the panel's edge — leaving the panel inset to band 2 left their
+	   corners as empty black rectangles beside it. Below 992px the shell does NOT narrow and
+	   the panel overlays the room, where a full-height column would cover the header and the
+	   control bar: the exact leak the band-2 inset was introduced to stop. */
+	.chat-sidebar {
+		top: 0;
+		bottom: 0;
+	}
 }
 
 @media (max-width: 991px) {
