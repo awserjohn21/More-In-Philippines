@@ -1553,6 +1553,19 @@ interface DspChainResult {
  * caller commits the result via `commitDspChain` only after confirming, via the
  * generation counter, that no newer call has started since.
  */
+/**
+ * The End Session confirmation, in one place because the desktop bar and the phone's More menu
+ * both raise it and must not drift apart on an irreversible action.
+ *
+ * It names the document erasure explicitly. `confirmExit` appends the count and the prompt to
+ * download, but only when the room holds something — and a lawyer ending a session should be
+ * told what ending it destroys whether or not anything is in the list at that instant.
+ */
+const END_SESSION_TITLE = "End session for all?";
+const END_SESSION_BODY =
+  "This will immediately end the session for every participant, and close off this room's " +
+  "documents — nobody will be able to open them afterwards. This cannot be undone.";
+
 const buildDspChain = async (
   rawStream: MediaStream,
   prefs: { noiseCancellation: boolean; voiceEnhancement: boolean },
@@ -2143,8 +2156,10 @@ const buildDspChain = async (
     const warning = hasUnsavedRecordingRef.current
       ? " You have a recording that has not been downloaded yet — leaving discards it, and it cannot be recovered."
       : "";
-    // Composed in the parent, which is where the document list is. Empty for the room's own
-    // lawyer and for an empty room, so this adds nothing when there is nothing to lose.
+    // Composed in the parent, which is where the document list is. Empty only when the room
+    // holds nothing this leaver could lose — the lawyer is warned too now that ending the
+    // session erases the documents, where previously they were the one person it stayed
+    // silent for.
     return showConfirm(title, `${body}${warning}${documentExitNote ?? ""}`, confirmLabel, "Cancel");
   };
 
@@ -4394,14 +4409,14 @@ const buildDspChain = async (
           },
         }}>
           <AccessTimeIcon sx={{ color: "warning.contrastText", flexShrink: 0 }} />
-          {/* The automatic end erases the room's documents (erase_ended_session), so this is
-              the last prompt anyone gets to save them — saying only "the session will end"
-              would leave people to discover the deletion after it happened. */}
+          {/* The automatic end withdraws the room's documents (withdraw_ended_session), so this
+              is the last prompt anyone gets to save them — saying only "the session will end"
+              leaves people to discover afterwards that they can no longer open anything. */}
           <Typography variant="body2" sx={{ color: "warning.contrastText", fontWeight: 600 }}>
             About {Math.max(1, Math.round(timeWarningSeconds / 60))} minute
             {Math.max(1, Math.round(timeWarningSeconds / 60)) === 1 ? "" : "s"} left in this
-            session — it will end automatically for everyone, and this room's documents will be
-            erased. Download anything you need to keep.
+            session — it will end automatically for everyone, and this room's documents will no
+            longer be available. Download anything you need to keep.
           </Typography>
         </Box>
       )}
@@ -4904,8 +4919,8 @@ const buildDspChain = async (
                 variant="outlined" color="error" size="large" startIcon={<GavelIcon />}
                 onClick={async () => {
                   const confirmed = await confirmExit(
-                    "End session for all?",
-                    "This will immediately end the session for every participant. This cannot be undone.",
+                    END_SESSION_TITLE,
+                    END_SESSION_BODY,
                     "End Session",
                   );
                   if (confirmed) {
@@ -5006,8 +5021,8 @@ const buildDspChain = async (
             onClick={async () => {
               setMoreAnchor(null);
               const confirmed = await confirmExit(
-                "End session for all?",
-                "This will immediately end the session for every participant. This cannot be undone.",
+                END_SESSION_TITLE,
+                END_SESSION_BODY,
                 "End Session",
               );
               if (confirmed) {

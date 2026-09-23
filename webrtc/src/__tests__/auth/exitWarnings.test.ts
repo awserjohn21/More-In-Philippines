@@ -12,8 +12,12 @@ describe("warning a leaver about the room's documents", () => {
       expect(warning).toContain("Download them before the session ends");
     });
 
-    it("is told the erasure is permanent", () => {
-      expect(warning).toContain("cannot be recovered");
+    it("does not claim the documents are erased, because they are not", () => {
+      // The bucket's retention policy refuses a delete until it expires, so access ending and
+      // bytes being destroyed are different moments. Telling a lawyer their client's document
+      // is gone while it demonstrably is not is the failure this guards.
+      expect(warning).not.toMatch(/erased|destroyed|cannot be recovered/i);
+      expect(warning).toContain("nobody can open");
     });
 
     it("reads correctly for a single document", () => {
@@ -37,7 +41,8 @@ describe("warning a leaver about the room's documents", () => {
     it("tells them to download before leaving", () => {
       expect(warning).toContain("2 documents");
       expect(warning).toContain("download");
-      expect(warning).toContain("erased when the consultation ends");
+      expect(warning).toContain("no longer available to anyone");
+      expect(warning).not.toMatch(/erased/i);
     });
 
     it("says plainly that a saved copy is not a signed one", () => {
@@ -64,20 +69,20 @@ describe("warning a leaver about the room's documents", () => {
       // The purge takes the lawyer's copy too. The old copy said "stay with your lawyer",
       // which would reassure a client about a document that is about to be destroyed.
       expect(warning).not.toMatch(/stay[s]? with your lawyer/);
-      expect(warning).toContain("erased when the consultation ends");
-      expect(warning).toContain("neither you nor your lawyer");
+      expect(warning).toContain("closed off when the consultation ends");
+      expect(warning).toContain("neither you nor");
     });
 
     it("reads correctly for a single document", () => {
       expect(documentExitWarning({ draftsToSave: 0, lawyerOnly: 1 }, false))
-        .toContain("The document shared here is erased");
+        .toContain("The document shared here is closed off");
     });
   });
 
   it("prefers the actionable warning when the room holds both kinds", () => {
     const warning = documentExitWarning({ draftsToSave: 1, lawyerOnly: 4 }, false);
     expect(warning).toContain("download it now");
-    expect(warning).not.toContain("neither you nor your lawyer");
+    expect(warning).not.toContain("closed off");
   });
 
   it("begins with a space so it folds onto an existing confirmation body", () => {

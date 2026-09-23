@@ -1,17 +1,22 @@
 /**
  * What to tell someone about the room's documents as they leave it.
  *
- * **A room's documents do not outlive the consultation, for anyone — including the lawyer who
- * owns the room.** `end_session_for_room` bumps the session epoch and then erases every
- * document belonging to the session that just ended, object and row both, with no recovery
- * path (`services::session_document_lifecycle::erase_ended_session`). The consultation is the
- * retention boundary, so downloading is the only way anything survives it.
+ * **Access to a room's documents ends with the consultation, for everyone — including the
+ * lawyer who owns the room.** `end_session_for_room` bumps the session epoch and withdraws
+ * every document of the session that just ended
+ * (`services::session_document_lifecycle::withdraw_ended_session`), which puts them beyond
+ * every read path immediately. The bytes are erased later, on the schedule the storage
+ * bucket's retention policy permits.
+ *
+ * The wording below says "no longer available", never "erased": the second is a claim about
+ * destruction the storage layer will not honour on request, and a platform holding privileged
+ * material should not tell a client their document is gone while it demonstrably is not.
  *
  * That is why the lawyer is warned too. This module used to return "" for them, on the
  * reasoning that the room was theirs and so were its files for as long as it existed — true
- * when documents lived for two years, and actively misleading now that ending the session
- * destroys them. The lawyer is in fact the one person who can save *everything*, and usually
- * the one who ends the session.
+ * when they stayed reachable for two years, and misleading now that ending the session closes
+ * them off. The lawyer is the one person who can save *everything*, and usually the one who
+ * ends the session.
  *
  * It also has to know what each leaver can *actually* save. Telling a client to download files
  * that are lawyer-only would send them to a disabled button; the two counts are kept apart so
@@ -35,15 +40,15 @@ export function documentExitWarning(
 ): string {
   const { draftsToSave, lawyerOnly } = exposure;
 
-  // The lawyer can save every document in the room, so there is only one thing worth saying:
-  // ending the session destroys them. Said plainly, because they are usually the one who ends it.
+  // The lawyer can save every document here, so there is one thing worth saying: ending the
+  // session puts them out of reach. Said plainly, because they usually end it.
   if (isOwningLawyer) {
     if (draftsToSave === 0) return "";
     const noun = draftsToSave === 1 ? "document" : "documents";
     const it = draftsToSave === 1 ? "it" : "them";
     return (
       ` This room has ${draftsToSave} ${noun}. Download ${it} before the session ends —` +
-      " the room's documents are erased when it does, and cannot be recovered."
+      " nobody can open this room's documents once it does, including you."
     );
   }
 
@@ -52,20 +57,20 @@ export function documentExitWarning(
     const it = draftsToSave === 1 ? "it" : "them";
     return (
       ` You have ${draftsToSave} ${noun} here that you can still save — download ${it} now,` +
-      " because this room's documents are erased when the consultation ends." +
-      " Anything you save is an unsigned working copy, not a signed document."
+      " because this room's documents are no longer available to anyone once the consultation" +
+      " ends. Anything you save is an unsigned working copy, not a signed document."
     );
   }
 
   if (lawyerOnly > 0) {
-    // Previously "stays with your lawyer", which is no longer true of anyone: the purge takes
-    // the lawyer's copy as well. Saying otherwise would tell a client their document is safely
-    // held when it is about to be destroyed.
+    // Previously "stays with your lawyer", which is no longer true of anyone: the withdrawal
+    // closes the lawyer's access too. Saying otherwise would tell a client their document is
+    // still on hand for someone when it is not.
     const shared = lawyerOnly === 1 ? "The document" : "The documents";
     const is = lawyerOnly === 1 ? "is" : "are";
     return (
-      ` ${shared} shared here ${is} erased when the consultation ends — neither you nor your` +
-      " lawyer will be able to open them afterwards."
+      ` ${shared} shared here ${is} closed off when the consultation ends — neither you nor` +
+      " your lawyer will be able to open them afterwards."
     );
   }
 

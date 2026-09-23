@@ -14,7 +14,7 @@ use tracing::{error, info, warn};
 use crate::components::authentication::global_auth::decode_access_token;
 use crate::components::authentication::room_auth::{account_is_active, record_admission};
 use crate::components::errors::ApiError;
-use crate::components::services::session_document_lifecycle::erase_ended_session;
+use crate::components::services::session_document_lifecycle::withdraw_ended_session;
 
 // Top-level imports and actor declarations stay the same
 
@@ -415,20 +415,16 @@ impl WebSocketManager {
                 });
             }
 
-            // The consultation is the retention boundary: documents do not outlive the session
-            // that produced them, and participants are told to download what they want to keep.
+            // Access to the session's documents ends with the session. The bytes outlive it —
+            // the bucket's retention policy refuses a delete until it expires — so this
+            // withdraws (soft-deletes) and the timed sweep erases once that is permitted.
             //
-            // Gated on the bump actually landing, because the purge selects everything below the
-            // room's *current* epoch — after a failed bump that would mean the session that is
-            // still current, i.e. erasing live documents instead of finished ones.
-            //
-            // Deliberately after the broadcast, not before: this deletes up to 200 storage
-            // objects one at a time, and none of that should sit between a participant and being
-            // told the session is over. There is no race with the rejoin `session-ended`
-            // triggers — a rejoin reads the new epoch, and every row this touches is below it.
+            // Gated on the bump actually landing, because it selects everything below the room's
+            // *current* epoch — after a failed bump that would mean the session still in
+            // progress, withdrawing live documents instead of finished ones.
             if epoch_bumped {
                 if let Some(id) = room_id_i32 {
-                    erase_ended_session(&pool, id).await;
+                    withdraw_ended_session(&pool, id).await;
                 }
             }
         });
