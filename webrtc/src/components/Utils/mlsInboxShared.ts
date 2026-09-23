@@ -28,7 +28,9 @@ export interface GroupListenerHandlers {
 }
 
 export interface WelcomeListenerHandlers {
-  onGroupJoined?: (info: { mlsGroupId: string }) => void;
+  /** `welcomeCreatedAt` is forwarded verbatim from the transport — see the
+   * matching field on mlsTransport.ts's `InboxHandlers`. */
+  onGroupJoined?: (info: { mlsGroupId: string; welcomeCreatedAt?: number }) => void;
   onError?: (code: string) => void;
 }
 

@@ -1,13 +1,23 @@
 import { openDB, deleteDB, type IDBPDatabase } from "idb";
+import { nip19, getPublicKey } from "nostr-tools";
 import type { RoomChatMessage } from "./roomMlsManager";
+import { getNamespacedAccountInfo } from "./AuthContext";
 
 /**
  * Per-room IndexedDB persistence for the lawyer's video-room chat history.
- * Mirrors `chatCache.ts`'s pattern directly — one database per room_id (so
- * "cleared on End Session" is just "delete this database," no filtering
- * needed), feature-detected, never throws: a persistence failure degrades to
+ * Mirrors `chatCache.ts`'s pattern — one database per (owner, room_id) pair,
+ * so "cleared on End Session" is just "delete this database," no filtering
+ * needed — feature-detected, never throws: a persistence failure degrades to
  * "no history," never a broken chat. Only ever called for the lawyer role
  * (gated by the caller); this module has no role awareness of its own.
+ *
+ * The owner key is part of the database name for the same reason
+ * `chatCache.ts` keys on npub: these rows are decrypted privileged chat, and
+ * on a shared device the next account to open the same room id must not
+ * inherit them. Databases written before that key existed use the old
+ * un-namespaced name and are simply never opened again — they belong to an
+ * indeterminate account, so adopting them for whoever logs in next is exactly
+ * the leak this prevents.
  *
  * Plain IndexedDB rather than SQLite-via-WASM: for this data shape (a flat
  * per-room message log, no relational queries) SQLite added a WASM load, a
@@ -24,10 +34,35 @@ const log = (...args: unknown[]) => console.debug("[room-chat-cache]", ...args);
 
 const canUseIndexedDB = () => typeof indexedDB !== "undefined";
 
-const dbName = (roomId: string) => `room-chat-cache-v${DB_VERSION}-${roomId}`;
+/**
+ * Which account these rows belong to: the owner's pubkey hex, derived from
+ * the stored nsec — the same account source `MlsChatSocket` reads, so it
+ * resolves synchronously and agrees with whatever identity the chat itself is
+ * running as, with no dependence on the in-memory auth store (which is empty
+ * until an async refresh lands after a reload).
+ *
+ * Null when there's no usable key — a NIP-07 signer, or no session. Callers
+ * skip persistence entirely in that case rather than falling back to a shared
+ * name, which would recreate the cross-account pooling this key exists to stop.
+ */
+export function resolveRoomChatOwnerKey(): string | null {
+  try {
+    const { nsec } = getNamespacedAccountInfo();
+    if (typeof nsec !== "string") {
+      return null;
+    }
+    const decoded = nip19.decode(nsec);
+    return decoded.type === "nsec" ? getPublicKey(decoded.data as Uint8Array) : null;
+  } catch {
+    return null;
+  }
+}
 
-const openCacheDb = (roomId: string): Promise<IDBPDatabase> =>
-  openDB(dbName(roomId), DB_VERSION, {
+const dbName = (ownerKey: string, roomId: string) =>
+  `room-chat-cache-v${DB_VERSION}-${ownerKey}-${roomId}`;
+
+const openCacheDb = (ownerKey: string, roomId: string): Promise<IDBPDatabase> =>
+  openDB(dbName(ownerKey, roomId), DB_VERSION, {
     upgrade(db) {
       const store = db.createObjectStore(STORE_NAME, { keyPath: "storageId" });
       store.createIndex("by_created_at", "created_at");
@@ -45,16 +80,16 @@ const openCacheDb = (roomId: string): Promise<IDBPDatabase> =>
 const storageIdFor = (message: RoomChatMessage): string =>
   typeof message.id === "number" ? crypto.randomUUID() : String(message.id);
 
-/** All stored messages for `roomId`, oldest first, or [] if unavailable/empty. */
-export async function getRoomChatHistory(roomId: string): Promise<RoomChatMessage[]> {
+/** All stored messages for (`ownerKey`, `roomId`), oldest first, or [] if unavailable/empty. */
+export async function getRoomChatHistory(ownerKey: string, roomId: string): Promise<RoomChatMessage[]> {
   if (!canUseIndexedDB()) {
     log("IndexedDB unavailable — skipping history restore");
     return [];
   }
+  let db: IDBPDatabase | null = null;
   try {
-    const db = await openCacheDb(roomId);
+    db = await openCacheDb(ownerKey, roomId);
     const rows = await db.getAllFromIndex(STORE_NAME, "by_created_at");
-    db.close();
     const messages = rows.map((row) => {
       const message = { ...row } as RoomChatMessage & { storageId?: string };
       delete message.storageId;
@@ -69,24 +104,35 @@ export async function getRoomChatHistory(roomId: string): Promise<RoomChatMessag
   } catch (err) {
     log(`failed to restore history for room ${roomId}:`, err);
     return [];
+  } finally {
+    // In `finally` so a throwing read can't leak the connection: an open
+    // handle makes the `deleteDB` in clearRoomChatHistory block forever,
+    // which would silently turn End Session's history wipe into a no-op.
+    db?.close();
   }
 }
 
 /** Appends one message. Best-effort, non-fatal. */
-export async function appendRoomChatMessage(roomId: string, message: RoomChatMessage): Promise<void> {
+export async function appendRoomChatMessage(
+  ownerKey: string,
+  roomId: string,
+  message: RoomChatMessage,
+): Promise<void> {
   if (!canUseIndexedDB()) {
     return;
   }
   const storageId = storageIdFor(message);
+  let db: IDBPDatabase | null = null;
   try {
-    const db = await openCacheDb(roomId);
+    db = await openCacheDb(ownerKey, roomId);
     await db.put(STORE_NAME, { ...message, storageId });
     await trimToRetentionCap(db);
-    db.close();
     log(`persisted message ${storageId} (in-memory id ${message.id}) for room ${roomId}: "${message.body.slice(0, 40)}"`);
   } catch (err) {
     // Cache write failures are non-fatal; the in-memory chat still works.
     log(`failed to persist message ${message.id} for room ${roomId}:`, err);
+  } finally {
+    db?.close();
   }
 }
 
@@ -103,13 +149,13 @@ async function trimToRetentionCap(db: IDBPDatabase): Promise<void> {
   await tx.done;
 }
 
-/** Wipes this room's persisted chat history (called on explicit End Session). */
-export async function clearRoomChatHistory(roomId: string): Promise<void> {
+/** Wipes this owner's persisted chat history for this room (explicit End Session). */
+export async function clearRoomChatHistory(ownerKey: string, roomId: string): Promise<void> {
   if (!canUseIndexedDB()) {
     return;
   }
   try {
-    await deleteDB(dbName(roomId));
+    await deleteDB(dbName(ownerKey, roomId));
     log(`cleared persisted history for room ${roomId}`);
   } catch (err) {
     // Best-effort; nothing else to do if the delete itself fails.

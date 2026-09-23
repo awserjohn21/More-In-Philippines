@@ -77,6 +77,7 @@ jest.mock("nostr-tools", () => ({
 import { MlsChatSocket } from "../../components/Utils/mlsChatSocket";
 import { createEngine } from "../../components/Utils/mlsEngine";
 import { resetSharedMlsEngine } from "../../components/Utils/mlsEngineShared";
+import { __resetRetiredRoomGroups } from "../../components/Utils/mlsChatSocket";
 import {
 	publishKeyPackage,
 	fetchPeerKeyPackage,
@@ -151,6 +152,10 @@ beforeEach(() => {
 	// createEngine/publishKeyPackage mocks actually get exercised, instead of
 	// silently reusing whatever a prior test's shared engine already resolved.
 	resetSharedMlsEngine();
+	// Retired room groups live at module scope so the knowledge outlives the
+	// socket that had it -- clear them, or one test's close() makes a later
+	// test's group look abandoned.
+	__resetRetiredRoomGroups();
 
 	welcomeHandlers = undefined;
 	groupHandlersByGroupId = new Map();
@@ -277,6 +282,38 @@ test("ignores a welcome for a group that isn't actually this peer's (belongs to 
 // mirrored here rather than imported, matching this file's existing style of
 // inlining HANDSHAKE_TIMEOUT_MS (60_000) as a literal.
 const SELF_PROMOTION_DELAY_MS = 9_000;
+// GROUP_GLARE_WINDOW_MS, likewise not exported.
+const GROUP_GLARE_WINDOW_MS = 90_000;
+
+/**
+ * Drives a welcome for `mlsGroupId` that this socket will recognise as its peer's.
+ * `welcomeCreatedAt` (unix seconds) is left undefined by default, which the socket
+ * reads as "age unknown" and accepts — so every pre-existing caller is unaffected
+ * by the room-line backlog guard.
+ */
+const deliverWelcome = async (
+	session: ReturnType<typeof makeSession>,
+	mlsGroupId: string,
+	ownHex = "zzz",
+	welcomeCreatedAt?: number,
+) => {
+	session.getGroups.mockResolvedValue([
+		{ mlsGroupId, nostrGroupId: `ng-${mlsGroupId}`, name: "Direct message", memberPubkeys: [ownHex, "hexPEER"] },
+	]);
+	welcomeHandlers?.onGroupJoined?.({ mlsGroupId, welcomeCreatedAt });
+	await jest.advanceTimersByTimeAsync(0);
+};
+
+/** Mirrors STALE_ROOM_WELCOME_MAX_AGE_S in mlsChatSocket.ts (not exported). */
+const STALE_ROOM_WELCOME_MAX_AGE_S = 180;
+const nowSec = () => Math.floor(Date.now() / 1000);
+/**
+ * Pinned to an EXACT second. Fake timers otherwise start at whatever fractional
+ * millisecond the suite happened to run at, and the socket's age check rounds --
+ * so a welcome aged exactly at the boundary would round to 180 or 181 depending
+ * on the clock's sub-second remainder, making the boundary test flaky.
+ */
+const FIXED_NOW_MS = 1_700_000_000_000;
 
 test("non-initiator self-promotes after the backoff and fires MLS_HANDSHAKE_TIMEOUT once if the peer never appears", async () => {
 	// Without self-promotion, a non-initiator whose peer never opens their own
@@ -1599,3 +1636,353 @@ test("resends multiple unconfirmed messages in their original order, not getMess
 	const resendCalls = session.createMessage.mock.calls.filter(([groupId]) => groupId === "new-group");
 	expect(resendCalls.map(([, text]) => text)).toEqual(["first", "second", "third"]);
 }, 10_000);
+
+// --- Glare: both sides create a group at once ---------------------------------
+//
+// The deterministic-initiator rule only shrinks this race, it can't close it.
+// Switching to every incoming welcome made both sides TRADE places: each ended
+// up listening to the group the other had just left, so both reported a healthy
+// encrypted line and neither received anything. Observed live, with one pair
+// holding groups 72103d8f and 4a862f0f simultaneously.
+//
+// These two tests are the convergence proof: for the same pair of ids, the side
+// holding "aaa-group" keeps it and the side holding "bbb-group" adopts it, so
+// both independently land on "aaa-group" instead of swapping.
+
+test("glare: a competing welcome with a LARGER group id is ignored", async () => {
+	jest.useFakeTimers();
+	const session = makeSession("zzz"); // non-initiator — joins via welcome
+	(createEngine as jest.Mock).mockResolvedValue(session);
+	const handlers = makeHandlers();
+	new MlsChatSocket("npubPEER", handlers, { resumeExisting: false }); // room line
+	await jest.advanceTimersByTimeAsync(0);
+
+	await deliverWelcome(session, "aaa-group");
+	expect(registerGroupListener).toHaveBeenCalledWith("aaa-group", expect.any(Object));
+
+	// The peer created their own group at the same moment and invites us in.
+	await deliverWelcome(session, "bbb-group");
+
+	expect(registerGroupListener).not.toHaveBeenCalledWith("bbb-group", expect.any(Object));
+	jest.useRealTimers();
+});
+
+test("glare: a competing welcome with a SMALLER group id is adopted", async () => {
+	jest.useFakeTimers();
+	const session = makeSession("zzz");
+	(createEngine as jest.Mock).mockResolvedValue(session);
+	const handlers = makeHandlers();
+	new MlsChatSocket("npubPEER", handlers, { resumeExisting: false }); // room line
+	await jest.advanceTimersByTimeAsync(0);
+
+	await deliverWelcome(session, "bbb-group");
+	expect(registerGroupListener).toHaveBeenCalledWith("bbb-group", expect.any(Object));
+
+	await deliverWelcome(session, "aaa-group");
+
+	// Both sides of the pair now sit on "aaa-group" — they converge, not swap.
+	expect(registerGroupListener).toHaveBeenCalledWith("aaa-group", expect.any(Object));
+	jest.useRealTimers();
+});
+
+// --- Replayed backlog welcomes (room lines) -----------------------------------
+//
+// The inbox's gift-wrap subscription has no `since` bound, so opening it replays
+// every welcome the relays have held for this pubkey within 24h. A room line
+// always creates a brand-new group, so any welcome older than
+// STALE_ROOM_WELCOME_MAX_AGE_S is a dead group from an earlier session.
+//
+// Left unguarded this was a split-brain: a line joined a replayed group at 0s --
+// before the peer had even created the session's real one -- and the glare
+// tie-break then permanently discarded the live welcome, because the dead id
+// ("4d38...") happened to sort below the live one ("7032..."). Both sides
+// reported a healthy encrypted line while sitting in different groups.
+
+test("room line ignores a replayed welcome from an earlier session instead of joining a dead group", async () => {
+	jest.useFakeTimers();
+	jest.setSystemTime(FIXED_NOW_MS);
+	const session = makeSession("zzz");
+	(createEngine as jest.Mock).mockResolvedValue(session);
+	const handlers = makeHandlers();
+	new MlsChatSocket("npubPEER", handlers, { resumeExisting: false }); // room line
+	await jest.advanceTimersByTimeAsync(0);
+
+	// Exactly the observed failure: the stale group's id sorts BELOW the live
+	// one, so without the age guard the glare rule would keep this one forever.
+	await deliverWelcome(session, "4d382d27", "zzz", nowSec() - 3 * 60 * 60);
+
+	expect(registerGroupListener).not.toHaveBeenCalledWith("4d382d27", expect.any(Object));
+	expect(handlers.onOpen).not.toHaveBeenCalled();
+	jest.useRealTimers();
+});
+
+test("room line adopts the live welcome even though a replayed one carried a smaller group id", async () => {
+	jest.useFakeTimers();
+	jest.setSystemTime(FIXED_NOW_MS);
+	const session = makeSession("zzz");
+	(createEngine as jest.Mock).mockResolvedValue(session);
+	const handlers = makeHandlers();
+	new MlsChatSocket("npubPEER", handlers, { resumeExisting: false }); // room line
+	await jest.advanceTimersByTimeAsync(0);
+
+	// Backlog arrives first (it is already on the relay), then the peer creates
+	// the session's real group. The pair must converge on the live one.
+	await deliverWelcome(session, "4d382d27", "zzz", nowSec() - 3 * 60 * 60);
+	await deliverWelcome(session, "7032ec53", "zzz", nowSec());
+
+	expect(registerGroupListener).toHaveBeenCalledWith("7032ec53", expect.any(Object));
+	expect(registerGroupListener).not.toHaveBeenCalledWith("4d382d27", expect.any(Object));
+	jest.useRealTimers();
+});
+
+test("room line still accepts a welcome right at the age boundary", async () => {
+	jest.useFakeTimers();
+	jest.setSystemTime(FIXED_NOW_MS);
+	const session = makeSession("zzz");
+	(createEngine as jest.Mock).mockResolvedValue(session);
+	const handlers = makeHandlers();
+	new MlsChatSocket("npubPEER", handlers, { resumeExisting: false });
+	await jest.advanceTimersByTimeAsync(0);
+
+	// A live room group is created within seconds; this slack only has to cover
+	// relay delivery and peer clock skew, so the boundary must not be exclusive.
+	await deliverWelcome(session, "grp-boundary", "zzz", nowSec() - STALE_ROOM_WELCOME_MAX_AGE_S);
+
+	expect(registerGroupListener).toHaveBeenCalledWith("grp-boundary", expect.any(Object));
+	jest.useRealTimers();
+});
+
+test("a DM line still accepts an old welcome — the 24h offline-peer path is unchanged", async () => {
+	jest.useFakeTimers();
+	jest.setSystemTime(FIXED_NOW_MS);
+	const session = makeSession("zzz");
+	(createEngine as jest.Mock).mockResolvedValue(session);
+	const handlers = makeHandlers();
+	new MlsChatSocket("npubPEER", handlers); // DM line: resumeExisting defaults true
+	await jest.advanceTimersByTimeAsync(0);
+
+	// A DM conversation persists, so a peer who was offline overnight must still
+	// be able to reach us — the room-line guard must not narrow this.
+	await deliverWelcome(session, "grp-overnight", "zzz", nowSec() - 12 * 60 * 60);
+
+	expect(registerGroupListener).toHaveBeenCalledWith("grp-overnight", expect.any(Object));
+	jest.useRealTimers();
+});
+
+test("a welcome carrying no timestamp is treated as unknown age, not as stale", async () => {
+	jest.useFakeTimers();
+	jest.setSystemTime(FIXED_NOW_MS);
+	const session = makeSession("zzz");
+	(createEngine as jest.Mock).mockResolvedValue(session);
+	const handlers = makeHandlers();
+	new MlsChatSocket("npubPEER", handlers, { resumeExisting: false });
+	await jest.advanceTimersByTimeAsync(0);
+
+	await deliverWelcome(session, "grp-no-ts"); // welcomeCreatedAt undefined
+
+	expect(registerGroupListener).toHaveBeenCalledWith("grp-no-ts", expect.any(Object));
+	jest.useRealTimers();
+});
+
+// --- Reload while a group is live -------------------------------------------
+//
+// The age check above cannot cover this on its own: reload with a group live
+// and its invite is replayed to the new page only seconds old, which is inside
+// any window wide enough to tolerate clock skew between two machines. The exact
+// test is that the engine -- restored from its IndexedDB snapshot -- ALREADY
+// held that group when the line opened, so it cannot be this session's.
+
+test("room line ignores a welcome for a group the engine already held when it opened", async () => {
+	jest.useFakeTimers();
+	jest.setSystemTime(FIXED_NOW_MS);
+	const session = makeSession("zzz");
+	// Restored snapshot: the group this pair used seconds ago, before the reload.
+	session.getGroups.mockResolvedValue([
+		{ mlsGroupId: "aaa-before-reload", nostrGroupId: "ng-aaa", name: "Direct message", memberPubkeys: ["zzz", "hexPEER"] },
+	]);
+	(createEngine as jest.Mock).mockResolvedValue(session);
+	const handlers = makeHandlers();
+	new MlsChatSocket("npubPEER", handlers, { resumeExisting: false }); // room line
+	await jest.advanceTimersByTimeAsync(0);
+
+	// Replayed seconds after the reload, so the age check waves it through --
+	// only the pre-existing-group test can reject this one.
+	await deliverWelcome(session, "aaa-before-reload", "zzz", nowSec() - 5);
+
+	expect(registerGroupListener).not.toHaveBeenCalledWith("aaa-before-reload", expect.any(Object));
+	expect(handlers.onOpen).not.toHaveBeenCalled();
+	jest.useRealTimers();
+});
+
+test("room line takes the peer's new group after a reload, even though the old id sorts smaller", async () => {
+	jest.useFakeTimers();
+	jest.setSystemTime(FIXED_NOW_MS);
+	const session = makeSession("zzz");
+	session.getGroups.mockResolvedValue([
+		{ mlsGroupId: "aaa-before-reload", nostrGroupId: "ng-aaa", name: "Direct message", memberPubkeys: ["zzz", "hexPEER"] },
+	]);
+	(createEngine as jest.Mock).mockResolvedValue(session);
+	const handlers = makeHandlers();
+	new MlsChatSocket("npubPEER", handlers, { resumeExisting: false });
+	await jest.advanceTimersByTimeAsync(0);
+
+	// Both are fresh by age; "aaa" sorts below "zzz", so before this guard the
+	// tie-break kept the pre-reload group and the pair split again.
+	await deliverWelcome(session, "aaa-before-reload", "zzz", nowSec() - 5);
+	await deliverWelcome(session, "zzz-after-reload", "zzz", nowSec());
+
+	expect(registerGroupListener).toHaveBeenCalledWith("zzz-after-reload", expect.any(Object));
+	expect(registerGroupListener).not.toHaveBeenCalledWith("aaa-before-reload", expect.any(Object));
+	jest.useRealTimers();
+});
+
+test("the pre-existing-group guard does not interfere with genuine glare", async () => {
+	jest.useFakeTimers();
+	jest.setSystemTime(FIXED_NOW_MS);
+	const session = makeSession("zzz");
+	// A leftover group from an earlier session is in the snapshot, but neither
+	// group in the race below is — both are created after the line opened.
+	session.getGroups.mockResolvedValue([
+		{ mlsGroupId: "old-unrelated", nostrGroupId: "ng-old", name: "Direct message", memberPubkeys: ["zzz", "hexPEER"] },
+	]);
+	(createEngine as jest.Mock).mockResolvedValue(session);
+	const handlers = makeHandlers();
+	new MlsChatSocket("npubPEER", handlers, { resumeExisting: false });
+	await jest.advanceTimersByTimeAsync(0);
+
+	await deliverWelcome(session, "bbb-group", "zzz", nowSec());
+	await deliverWelcome(session, "aaa-group", "zzz", nowSec());
+
+	// Still converges on the smaller id, exactly as before the guard existed.
+	expect(registerGroupListener).toHaveBeenCalledWith("aaa-group", expect.any(Object));
+	jest.useRealTimers();
+});
+
+test("a DM line still resumes a group the engine already held — the guard is room-only", async () => {
+	jest.useFakeTimers();
+	jest.setSystemTime(FIXED_NOW_MS);
+	const session = makeSession("zzz");
+	(createEngine as jest.Mock).mockResolvedValue(session);
+	const handlers = makeHandlers();
+	new MlsChatSocket("npubPEER", handlers); // DM line
+	await jest.advanceTimersByTimeAsync(0);
+
+	// Resuming a prior conversation is the whole point of a DM line.
+	await deliverWelcome(session, "grp-resumed", "zzz", nowSec() - 5);
+
+	expect(registerGroupListener).toHaveBeenCalledWith("grp-resumed", expect.any(Object));
+	jest.useRealTimers();
+});
+
+// --- A line that opens after its own welcome was handled ----------------------
+//
+// The shared inbox broadcasts each welcome once, to whichever lines exist right
+// then, and registering a welcome listener replays nothing. A peer who rejoins
+// invites us immediately, so if our roster update lags, our new line is created
+// after the invite has already been processed and never hears about the group
+// it is already in. It then waits out the self-promotion backoff and builds a
+// SECOND group -- both sides reporting a healthy line while split.
+//
+// Observed live: hotdog on 78fb3006 at 2s, CD on 882a1368 at 13s (9s backoff
+// plus a key-package fetch), each having created its own group.
+
+test("room line opening after its welcome was handled adopts that group instead of building a second one", async () => {
+	jest.useFakeTimers();
+	jest.setSystemTime(FIXED_NOW_MS);
+	const session = makeSession("zzz");
+	// Engine creation sees nothing (so the group is NOT pre-session); by the
+	// time this line scans, the shared inbox has already joined the peer's group.
+	session.getGroups.mockResolvedValueOnce([]);
+	session.getGroups.mockResolvedValue([
+		{ mlsGroupId: "78fb3006", nostrGroupId: "ng-78", name: "Direct message", memberPubkeys: ["zzz", "hexPEER"] },
+	]);
+	(createEngine as jest.Mock).mockResolvedValue(session);
+	const handlers = makeHandlers();
+	new MlsChatSocket("npubPEER", handlers, { resumeExisting: false }); // room line
+	await jest.advanceTimersByTimeAsync(0);
+
+	expect(registerGroupListener).toHaveBeenCalledWith("78fb3006", expect.any(Object));
+	expect(handlers.onOpen).toHaveBeenCalled();
+
+	// And never self-promotes into the duplicate that caused the split.
+	for (let i = 0; i < 12; i++) {
+		await jest.advanceTimersByTimeAsync(3_000);
+	}
+	expect(session.createGroup).not.toHaveBeenCalled();
+	jest.useRealTimers();
+});
+
+test("a room line ignores a replayed welcome for a group an earlier line already abandoned", async () => {
+	jest.useFakeTimers();
+	jest.setSystemTime(FIXED_NOW_MS);
+	const session = makeSession("zzz");
+	(createEngine as jest.Mock).mockResolvedValue(session);
+
+	const first = new MlsChatSocket("npubPEER", makeHandlers(), { resumeExisting: false });
+	await jest.advanceTimersByTimeAsync(0);
+	await deliverWelcome(session, "group-before-leaving", "zzz", nowSec());
+	expect(registerGroupListener).toHaveBeenCalledWith("group-before-leaving", expect.any(Object));
+
+	// The peer leaves: this line dies, and with it the group.
+	first.close();
+
+	// They rejoin. The relays still serve the old invite, and the engine still
+	// holds the group -- neither is pre-session, since both happened in THIS
+	// page session. Only the retirement record can tell it is dead.
+	(registerGroupListener as jest.Mock).mockClear();
+	const second = makeHandlers();
+	new MlsChatSocket("npubPEER", second, { resumeExisting: false });
+	await jest.advanceTimersByTimeAsync(0);
+	await deliverWelcome(session, "group-before-leaving", "zzz", nowSec());
+
+	expect(registerGroupListener).not.toHaveBeenCalledWith("group-before-leaving", expect.any(Object));
+	expect(second.onOpen).not.toHaveBeenCalled();
+	jest.useRealTimers();
+});
+
+test("a room line takes the peer's rebuilt group after a leave and rejoin", async () => {
+	jest.useFakeTimers();
+	jest.setSystemTime(FIXED_NOW_MS);
+	const session = makeSession("zzz");
+	(createEngine as jest.Mock).mockResolvedValue(session);
+
+	const first = new MlsChatSocket("npubPEER", makeHandlers(), { resumeExisting: false });
+	await jest.advanceTimersByTimeAsync(0);
+	// "aaa" sorts below "bbb", so before retirement existed the tie-break would
+	// have clung to the abandoned group exactly as it did in the live failure.
+	await deliverWelcome(session, "aaa-before-leaving", "zzz", nowSec());
+	first.close();
+
+	(registerGroupListener as jest.Mock).mockClear();
+	new MlsChatSocket("npubPEER", makeHandlers(), { resumeExisting: false });
+	await jest.advanceTimersByTimeAsync(0);
+	await deliverWelcome(session, "aaa-before-leaving", "zzz", nowSec()); // replay
+	await deliverWelcome(session, "bbb-after-rejoin", "zzz", nowSec()); // the real one
+
+	expect(registerGroupListener).toHaveBeenCalledWith("bbb-after-rejoin", expect.any(Object));
+	expect(registerGroupListener).not.toHaveBeenCalledWith("aaa-before-leaving", expect.any(Object));
+	jest.useRealTimers();
+});
+
+test("a welcome long after the group was established is a real restart, and is followed", async () => {
+	jest.useFakeTimers();
+	const session = makeSession("zzz");
+	(createEngine as jest.Mock).mockResolvedValue(session);
+	const handlers = makeHandlers();
+	new MlsChatSocket("npubPEER", handlers, { resumeExisting: false }); // room line
+	await jest.advanceTimersByTimeAsync(0);
+
+	await deliverWelcome(session, "aaa-group");
+
+	// Past the glare window, so this is the peer genuinely restarting — their
+	// old group is dead and we must follow, even though the id is larger and
+	// would have been ignored as glare moments earlier. Advanced in small chunks
+	// rather than one jump, for the same reason as the self-promotion tests above.
+	for (let i = 0; i <= GROUP_GLARE_WINDOW_MS / 3_000; i++) {
+		await jest.advanceTimersByTimeAsync(3_000);
+	}
+	await deliverWelcome(session, "bbb-group");
+
+	expect(registerGroupListener).toHaveBeenCalledWith("bbb-group", expect.any(Object));
+	jest.useRealTimers();
+});

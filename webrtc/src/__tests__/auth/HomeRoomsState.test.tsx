@@ -36,8 +36,13 @@ jest.mock('react-router-dom', () => {
 // config/api.ts reads import.meta.env (Vite-only syntax) at module scope, which
 // ts-jest can't transform. Home.tsx now transitively imports it via BookingModal
 // (for PAYWALL_SERVER_URL) — mock it so the real file (and its import.meta) never loads.
+// STUN_ICE_SERVERS/PEER_CONFIG are here because AppTopBar transitively imports
+// Utils/iceServers.ts, which spreads STUN_ICE_SERVERS at module scope — an empty
+// list is fine since these tests never open a peer connection.
 jest.mock('../../config/api', () => ({
   PAYWALL_SERVER_URL: 'http://localhost:8084',
+  STUN_ICE_SERVERS: [],
+  PEER_CONFIG: { config: { iceCandidatePoolSize: 0 } },
 }));
 
 // AppCalendar pulls in @event-calendar/core, a Svelte-based ESM package Jest can't

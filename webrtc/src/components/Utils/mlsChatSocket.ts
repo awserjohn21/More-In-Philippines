@@ -3,9 +3,15 @@ import { parseImetaTag, type ChatAttachment, type ChatMessage, type ChatSocketHa
 import { convertToHex, fetchDmRelays, DEFAULT_RELAYS } from "./NostrUtilsGlobal";
 import { getNamespacedAccountInfo } from "./AuthContext";
 import type { EncryptedAttachment, MlsMessage, MlsSession } from "./mlsEngine";
-import { getSharedMlsSession, ensureOwnKeyPackagePublished, KEY_PACKAGE_REFRESH_MS } from "./mlsEngineShared";
+import {
+  getSharedMlsSession,
+  ensureOwnKeyPackagePublished,
+  getPreSessionGroupIds,
+  KEY_PACKAGE_REFRESH_MS,
+} from "./mlsEngineShared";
 import { getSharedInbox, type SharedInbox } from "./mlsInboxShared";
 import { getCachedActiveGroupId, putCachedActiveGroupId } from "./mlsStateCache";
+import { recordChatStage } from "./chatDiagnostics";
 import {
   fetchPeerKeyPackage,
   sendWelcome,
@@ -59,6 +65,82 @@ const STALE_KEY_PACKAGE_MAX_AGE_S = 180;
  * trying"), unrelated to how fast this retry loop actually converges.
  */
 const SELF_PROMOTION_DELAY_MS = 3 * KEY_PACKAGE_RETRY_MS;
+
+/**
+ * How long after establishing a group a second, competing welcome from the
+ * same peer is read as glare (both sides created one at once) rather than as
+ * that peer having restarted. Comfortably longer than the whole handshake can
+ * take (`SELF_PROMOTION_DELAY_MS` + a few key-package retries), so a genuine
+ * race is always caught, while a restart minutes later still switches.
+ */
+const GROUP_GLARE_WINDOW_MS = 90_000;
+/**
+ * How old a welcome may be and still be accepted by a ROOM-chat line
+ * (`resumeExisting: false`). Matches STALE_KEY_PACKAGE_MAX_AGE_S rather than
+ * the transport's 24h STALE_WELCOME_MAX_AGE_S, and for the same reason: both
+ * govern whether we may start a handshake against material that requires the
+ * peer's session to be live *right now*.
+ *
+ * Why room lines need their own, much tighter bound than the transport's:
+ * the inbox's gift-wrap subscription has no `since` filter, so opening it
+ * replays every welcome the relays have held for this pubkey within 24h (see
+ * the comment on STALE_WELCOME_MAX_AGE_S). A DM line legitimately wants that
+ * breadth — its conversation persists, and a peer who was offline overnight
+ * must still be able to reach us. A room line never resumes a prior
+ * conversation and always creates a brand-new group the moment it opens, so
+ * ANY welcome predating this room session is, by construction, a dead group.
+ *
+ * Accepting one was a real split-brain bug, not a theoretical one. A line
+ * would join a replayed group at 0s -- before the peer had even created the
+ * session's real one -- and the glare tie-break below would then permanently
+ * discard the live welcome whenever the dead group's id happened to sort
+ * smaller. Both sides reported "encrypted line open" while sitting in
+ * different groups, so every message was encrypted to an audience of nobody.
+ * Observed live with one pair holding 4d382d27 against 7032ec53.
+ *
+ * 180s is generous: a room group is created within seconds of the line
+ * opening, so the only slack this needs to cover is relay delivery plus
+ * whatever clock skew the peer has. A peer whose clock is more than three
+ * minutes slow will fail to connect -- the same exposure
+ * STALE_KEY_PACKAGE_MAX_AGE_S already accepts deliberately.
+ */
+const STALE_ROOM_WELCOME_MAX_AGE_S = 180;
+
+/**
+ * Groups a room line in THIS page session has already abandoned — recorded when
+ * the line closes, because a room line never reuses its group: the next line to
+ * this peer builds a brand-new one.
+ *
+ * This is the same-session half of the replay problem.
+ * `getPreSessionGroupIds()` covers groups inherited from a previous page
+ * session (a reload); this covers a participant leaving and rejoining without
+ * one, where the engine is never rebuilt and so remembers the dead group as
+ * happily as the live one.
+ *
+ * Module-level rather than per-socket on purpose: the socket that knew about
+ * the group is exactly the one being destroyed, so the knowledge has to outlive
+ * it. Bounded, oldest-first, since a long session cycles through many.
+ */
+const retiredRoomGroupIds = new Set<string>();
+const MAX_RETIRED_ROOM_GROUPS = 64;
+
+function retireRoomGroup(mlsGroupId: string): void {
+  if (retiredRoomGroupIds.has(mlsGroupId)) {
+    return;
+  }
+  if (retiredRoomGroupIds.size >= MAX_RETIRED_ROOM_GROUPS) {
+    const oldest = retiredRoomGroupIds.values().next();
+    if (!oldest.done) {
+      retiredRoomGroupIds.delete(oldest.value);
+    }
+  }
+  retiredRoomGroupIds.add(mlsGroupId);
+}
+
+/** Test-only reset, so retirements can't leak between cases. */
+export function __resetRetiredRoomGroups(): void {
+  retiredRoomGroupIds.clear();
+}
 /** Spacing between each auto-resent message in `resendUndelivered`, so a
  * conversation with many carried-over messages doesn't fire them all as one
  * burst and trip the same relay rate-limiting a rapid manual resend would. */
@@ -119,6 +201,15 @@ export class MlsChatSocket {
   private unregisterGroup: (() => void) | null = null;
   private relays: string[] = [];
   private groupId: string | null = null;
+  /** When `groupId` was last set — distinguishes glare from a real restart in
+   * `acceptWelcomeIfMine`. */
+  private groupEstablishedAtMs = 0;
+  /**
+   * Room lines only: true once this line has retired its group into
+   * `retiredRoomGroupIds`, so a double close can't retire a group a later line
+   * has since legitimately created.
+   */
+  private retiredOwnGroup = false;
   private opened = false;
   private closed = false;
   /** Keeps this user's own key package fresh for as long as this socket stays
@@ -205,6 +296,7 @@ export class MlsChatSocket {
     while (!this.session && !this.closed) {
       try {
         log("getting shared engine (loading wasm on first call)…");
+        recordChatStage(this.peerPubkeyHex ?? "", "engine");
         this.session = await getSharedMlsSession(nsec);
         this.ownPubkeyHex = await this.session.publicKeyHex();
         try {
@@ -218,6 +310,7 @@ export class MlsChatSocket {
       } catch (e) {
         log("engine creation failed, retrying:", e);
         if (!this.closed) {
+          recordChatStage(this.peerPubkeyHex ?? "", "failed", { error: "MLS_SETUP_FAILED" });
           this.handlers.onError?.("MLS_SETUP_FAILED");
         }
         await delay(KEY_PACKAGE_RETRY_MS);
@@ -231,11 +324,13 @@ export class MlsChatSocket {
 
     while (this.relays.length === 0 && !this.closed) {
       try {
+        recordChatStage(this.peerPubkeyHex ?? "", "relays");
         this.relays = await this.resolveRelays();
         log("relays resolved", this.relays);
       } catch (e) {
         log("relay resolution failed, retrying:", e);
         if (!this.closed) {
+          recordChatStage(this.peerPubkeyHex ?? "", "failed", { error: "MLS_SETUP_FAILED" });
           this.handlers.onError?.("MLS_SETUP_FAILED");
         }
         await delay(KEY_PACKAGE_RETRY_MS);
@@ -282,7 +377,7 @@ export class MlsChatSocket {
     // restored-snapshot check below.
     this.unregisterWelcome = this.sharedInbox.registerWelcomeListener({
       onGroupJoined: (g) => {
-        void this.acceptWelcomeIfMine(session, ownPubkeyHex, g.mlsGroupId);
+        void this.acceptWelcomeIfMine(session, ownPubkeyHex, g.mlsGroupId, g.welcomeCreatedAt);
       },
       onError: (code) => {
         log("inbox error", code);
@@ -307,6 +402,27 @@ export class MlsChatSocket {
       if (existingGroupId) {
         log("found existing group with this peer from restored session", existingGroupId);
         this.markReady(existingGroupId);
+      }
+    } else {
+      // Room lines: adopt a group this SESSION already joined with this peer.
+      //
+      // The shared inbox broadcasts each welcome exactly once, to whichever
+      // lines exist at that moment, and `registerWelcomeListener` replays
+      // nothing. So a line created after its own invite was handled — a peer
+      // who rejoins invites us immediately, while our roster update lags —
+      // never hears about the group it is already in. It would then wait out
+      // the self-promotion backoff and build a SECOND group, leaving the pair
+      // split with both sides reporting a healthy line. Observed live: hotdog
+      // on 78fb3006 at 2s, CD on 882a1368 at 13s, each having created its own.
+      //
+      // Deliberately narrower than `resolveResumableGroup`: that resumes any
+      // prior conversation, which a room line must never do. This adopts only a
+      // group that is neither inherited from a previous page session nor
+      // retired by an earlier line, i.e. one this session genuinely joined.
+      const liveGroupId = await this.resolveLiveRoomGroup(session, ownPubkeyHex);
+      if (liveGroupId) {
+        log("adopting group this session already joined with this peer", liveGroupId);
+        this.markReady(liveGroupId);
       }
     }
 
@@ -412,6 +528,39 @@ export class MlsChatSocket {
    * welcome because an unrelated OLD group with the identical two members
    * still exists.
    */
+  /**
+   * Room lines only: the group this session has already joined with this peer,
+   * if any — excluding groups inherited from a previous page session and ones
+   * an earlier line already retired, which is exactly what separates a group we
+   * are genuinely in from a ghost whose invite the relays still serve.
+   *
+   * Returns the newest match when several qualify, so a pair that legitimately
+   * rebuilt mid-session lands on the most recent one rather than an arbitrary
+   * earlier one.
+   */
+  private async resolveLiveRoomGroup(session: MlsSession, ownPubkeyHex: string): Promise<string | null> {
+    try {
+      const groups = await session.getGroups();
+      const preSession = getPreSessionGroupIds();
+      const mine = groups.filter((g) => {
+        const members = new Set(g.memberPubkeys);
+        return (
+          members.size === 2 &&
+          members.has(ownPubkeyHex) &&
+          members.has(this.peerPubkeyHex as string) &&
+          !preSession.has(g.mlsGroupId) &&
+          !retiredRoomGroupIds.has(g.mlsGroupId)
+        );
+      });
+      return mine.length > 0 ? mine[mine.length - 1].mlsGroupId : null;
+    } catch (e) {
+      // Non-fatal: falling through to establishGroup() is the pre-existing
+      // behaviour, which still converges, just via the slower backoff.
+      log("could not scan for a live room group with this peer:", e);
+      return null;
+    }
+  }
+
   private async groupMatchesPeer(session: MlsSession, ownPubkeyHex: string, mlsGroupId: string): Promise<boolean> {
     const groups = await session.getGroups();
     const group = groups.find((g) => g.mlsGroupId === mlsGroupId);
@@ -438,15 +587,101 @@ export class MlsChatSocket {
    * by relays but never reach us. So a same-peer welcome for a new group id
    * always wins over whatever group we were previously on.
    */
-  private async acceptWelcomeIfMine(session: MlsSession, ownPubkeyHex: string, mlsGroupId: string): Promise<void> {
+  private async acceptWelcomeIfMine(
+    session: MlsSession,
+    ownPubkeyHex: string,
+    mlsGroupId: string,
+    welcomeCreatedAt?: number,
+  ): Promise<void> {
     if (this.closed || this.groupId === mlsGroupId) {
       return; // closed, or already on this exact group
+    }
+    // Backlog guards, room lines only. Both must run BEFORE the glare
+    // tie-break below, whose id comparison is only sound when both candidates
+    // are groups from this session: a dead group that sorts smaller would
+    // otherwise win outright and strand this line.
+    //
+    // First the exact tests, which involve no clocks at all. A group is dead if
+    // it came out of a previous page session's restored snapshot (a reload), or
+    // if a room line in this session already abandoned it (a participant
+    // leaving and rejoining, where the engine is never rebuilt and so remembers
+    // the dead group as happily as the live one). These are the cases the age
+    // check below structurally cannot catch: both replay an invite that is only
+    // seconds old, well inside any window wide enough to tolerate clock skew.
+    //
+    // Neither can misfire on genuine glare, nor on a group this session joined
+    // moments ago: both boundaries are fixed at events strictly earlier than
+    // the group's creation, so a live group is never inside them.
+    if (!this.resumeExisting && (getPreSessionGroupIds().has(mlsGroupId) || retiredRoomGroupIds.has(mlsGroupId))) {
+      log(
+        `ignoring replayed welcome for ${mlsGroupId}: that group is from an earlier session ` +
+          "or was already abandoned by a previous line to this peer",
+      );
+      return;
+    }
+    // Then the approximate one, which still covers a replay whose group the
+    // engine no longer remembers (cleared IndexedDB, or a snapshot that never
+    // persisted) — see STALE_ROOM_WELCOME_MAX_AGE_S.
+    // Tri-state on purpose, matching the video classifier's `turnProvisioned`
+    // discipline — an absent timestamp is UNKNOWN and must never be read as
+    // stale, or a welcome carrying no created_at would be dropped outright.
+    if (!this.resumeExisting && welcomeCreatedAt !== undefined) {
+      const ageS = Math.round(Date.now() / 1000 - welcomeCreatedAt);
+      if (ageS > STALE_ROOM_WELCOME_MAX_AGE_S) {
+        log(
+          `ignoring replayed welcome for ${mlsGroupId} (age ${ageS}s > ${STALE_ROOM_WELCOME_MAX_AGE_S}s): ` +
+            "a room line's group is always created fresh, so this is a dead group from an earlier session",
+        );
+        return;
+      }
     }
     const isMine = await this.groupMatchesPeer(session, ownPubkeyHex, mlsGroupId);
     if (!isMine) {
       return; // this welcome belongs to a different open line
     }
-    log(this.groupId ? "peer restarted — switching to new group via welcome" : "joined group via welcome", mlsGroupId);
+    if (this.groupId) {
+      // We already have a live group with this peer AND they have just invited
+      // us into another one. Two very different situations produce that:
+      //
+      //  1. GLARE. Both sides opened a line at once and each created a group
+      //     (the deterministic-initiator rule only shrinks this window, it
+      //     cannot close it). Switching unconditionally made both sides trade
+      //     places — each ends up listening to the group the other just left,
+      //     so both report a healthy encrypted line and neither receives a
+      //     thing. Confirmed live: the same pair held groups 72103d8f and
+      //     4a862f0f simultaneously.
+      //  2. The peer genuinely restarted and their old group is dead, in which
+      //     case we must follow them to the new one.
+      //
+      // Inside the glare window both sides pick the SAME group by comparing
+      // ids, so they converge instead of swapping. Ordering is arbitrary but
+      // must be total and identical on both machines — smaller id wins.
+      // Outside it, a new welcome means a real restart, so follow as before.
+      // Scoped to room lines (`resumeExisting: false`). A DM line keeps the
+      // original follow-the-welcome behaviour: that is the peer-restart path,
+      // and the abandoned-group carryover, ack retry and resend machinery
+      // built on top of it all live behind `resumeExisting`. A room line has
+      // none of that — and a room peer who restarts leaves the roster, which
+      // tears this socket down and builds a fresh one, so a second welcome on
+      // a live room line is glare rather than a restart.
+      const glareTieBreak =
+        !this.resumeExisting && Date.now() - this.groupEstablishedAtMs < GROUP_GLARE_WINDOW_MS;
+      if (glareTieBreak && this.groupId < mlsGroupId) {
+        log(
+          `glare: keeping group ${this.groupId}, ignoring welcome for ${mlsGroupId} ` +
+            "(both sides pick the smaller id, so they converge rather than swap)",
+        );
+        return;
+      }
+      log(
+        glareTieBreak
+          ? `glare: adopting peer's group ${mlsGroupId} over our ${this.groupId} (smaller id wins)`
+          : "peer restarted — switching to new group via welcome",
+        mlsGroupId,
+      );
+    } else {
+      log("joined group via welcome", mlsGroupId);
+    }
     this.markReady(mlsGroupId);
   }
 
@@ -462,6 +697,7 @@ export class MlsChatSocket {
   private async publishOwnKeyPackage(nsec: string): Promise<void> {
     for (let attempt = 1; !this.closed; attempt++) {
       try {
+        recordChatStage(this.peerPubkeyHex ?? "", "publishing-key-package", { attempt });
         const accepted = await ensureOwnKeyPackagePublished(nsec, this.relays);
         log(`own key package publish attempt ${attempt}:`, accepted ? "accepted" : "rejected by all relays, retrying");
         if (accepted) {
@@ -546,6 +782,7 @@ export class MlsChatSocket {
     const isInitiator = this.ownPubkeyHex < this.peerPubkeyHex;
     if (!isInitiator) {
       log("not the deterministic initiator; waiting", SELF_PROMOTION_DELAY_MS, "ms before self-promoting");
+      recordChatStage(this.peerPubkeyHex, "awaiting-invite");
       await delay(SELF_PROMOTION_DELAY_MS);
       if (this.closed || this.groupId) {
         return; // welcome already arrived via inbox — nothing to do
@@ -567,6 +804,7 @@ export class MlsChatSocket {
         `fetch peer key package attempt ${attempt}:`,
         !fetched ? "not found yet" : stale ? `found but STALE (age ${ageS}s), ignoring` : "found",
       );
+      recordChatStage(this.peerPubkeyHex, "fetching-peer-key-package", { attempt, stale });
       if (fetched && !stale) {
         // Re-check right before creating: a welcome may have arrived from the
         // true initiator (or, for the self-promoted case, from whichever side
@@ -577,8 +815,10 @@ export class MlsChatSocket {
         if (this.closed || this.groupId) {
           return;
         }
+        recordChatStage(this.peerPubkeyHex, "creating-group");
         const group = await this.session.createGroup(fetched.eventJson, this.relays);
         log("group created", group.mlsGroupId);
+        recordChatStage(this.peerPubkeyHex, "creating-group", { groupId: group.mlsGroupId });
         this.markReady(group.mlsGroupId); // registers this group's listener + refreshes the shared inbox
         // Welcomes carry the group's ratchet tree and are large — a single relay
         // rejection (e.g. size limit) would leave the peer unable to join, so
@@ -591,6 +831,7 @@ export class MlsChatSocket {
             this.relays,
           );
           log(`welcome send attempt ${w}:`, accepted ? "accepted" : "rejected by all relays, retrying");
+          recordChatStage(this.peerPubkeyHex, "sending-welcome", { attempt: w });
           if (accepted) {
             return;
           }
@@ -600,6 +841,8 @@ export class MlsChatSocket {
       }
       if (!timedOut && Date.now() - startedAt > HANDSHAKE_TIMEOUT_MS) {
         timedOut = true;
+        // Not recorded as "failed": the loop keeps retrying, and the
+        // classifier derives its own "overdue" verdict from elapsed time.
         this.handlers.onError?.("MLS_HANDSHAKE_TIMEOUT");
       }
       await delay(KEY_PACKAGE_RETRY_MS);
@@ -621,6 +864,8 @@ export class MlsChatSocket {
       this.unregisterGroup = null;
     }
     this.groupId = groupId;
+    this.groupEstablishedAtMs = Date.now();
+    recordChatStage(this.peerPubkeyHex ?? "", "open", { groupId });
     if (this.sharedInbox && !this.unregisterGroup) {
       this.unregisterGroup = this.sharedInbox.registerGroupListener(groupId, {
         onMessage: (m) => {
@@ -1170,6 +1415,15 @@ export class MlsChatSocket {
     if (this.visibilityHandler) {
       document.removeEventListener("visibilitychange", this.visibilityHandler);
       this.visibilityHandler = null;
+    }
+    // A room line's group dies with the line: the next line to this peer builds
+    // a fresh one. Recording it here is what stops the relays' replay of its
+    // invite from luring a later line back into it — see `retiredRoomGroupIds`.
+    // DM lines are excluded because resuming their group is the entire point.
+    if (!this.resumeExisting && this.groupId && !this.retiredOwnGroup) {
+      this.retiredOwnGroup = true;
+      retireRoomGroup(this.groupId);
+      log(`retired room group ${this.groupId}; a replayed welcome for it will be ignored`);
     }
     this.unregisterWelcome?.();
     this.unregisterGroup?.();

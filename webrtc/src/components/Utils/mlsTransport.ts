@@ -228,6 +228,27 @@ function logConnectionStatus(label: string, pool: RelayPool): void {
   console.debug(`[mls] ${label} connection status: ${summary}`);
 }
 
+/**
+ * Live per-relay connection state, for the chat diagnostics panel. Reads the
+ * same `listConnectionStatus()` the debug logging above already consults —
+ * this is the only real-time view of relay reachability there is, as opposed
+ * to `relayScoring.checkRelayHealth`, which is a cached one-shot probe.
+ *
+ * Returns an empty array when the pool doesn't expose it (the test fake), so
+ * callers must treat "no entries" as "unknown", not as "nothing connected".
+ */
+export function getRelayConnectionStatus(pool: RelayPool = defaultPool()): { url: string; connected: boolean }[] {
+  const withStatus = pool as unknown as { listConnectionStatus?: () => Map<string, boolean> };
+  if (typeof withStatus.listConnectionStatus !== "function") {
+    return [];
+  }
+  try {
+    return [...withStatus.listConnectionStatus().entries()].map(([url, connected]) => ({ url, connected }));
+  } catch {
+    return [];
+  }
+}
+
 /** Publish this user's key-package event (kind 30443) to their relays. */
 export async function publishKeyPackage(
   session: MlsSession,
@@ -342,7 +363,14 @@ export interface InboxHandlers {
     msg: { id: string; sender: string; content: string; tags?: string[][]; createdAt: number },
     nostrGroupId: string,
   ) => void;
-  onGroupJoined?: (info: { mlsGroupId: string }) => void;
+  /**
+   * `welcomeCreatedAt` is the UNWRAPPED RUMOR's `created_at` (unix seconds) —
+   * the real time the peer created the group, not the NIP-59-randomized outer
+   * wrap timestamp (see STALE_WELCOME_MAX_AGE_S). Room-chat lines use it to
+   * reject replayed backlog; `undefined` means the welcome carried no usable
+   * timestamp, which callers must treat as "unknown", never as "stale".
+   */
+  onGroupJoined?: (info: { mlsGroupId: string; welcomeCreatedAt?: number }) => void;
   onError?: (code: string) => void;
 }
 
@@ -455,7 +483,7 @@ export function openInbox(
             const res = await session.joinGroup(JSON.stringify(rumor), e.id);
             await refresh();
             console.debug("[mls] joined group via welcome", res.mlsGroupId);
-            handlers.onGroupJoined?.(res);
+            handlers.onGroupJoined?.({ ...res, welcomeCreatedAt: createdAt ?? undefined });
           } catch (err) {
             // console.warn so this reaches clientLogBuffer.ts's ring buffer --
             // a welcome addressed to us that fails to join is a real error.
