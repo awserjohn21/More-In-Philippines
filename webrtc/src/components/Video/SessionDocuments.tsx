@@ -348,13 +348,16 @@ export default function SessionDocuments({
     for (const doc of docs) {
       const savable =
         doc.kind === "file"
-          ? isOwningLawyer || ownBytesRef.current.has(doc.id)
+          ? // `ownBytesRef` is this page's in-memory copy, kept since the upload and lost on
+            // reload. `uploaderId` survives it: the server serves a participant their own
+            // upload regardless, so after a refresh the button works and must not read as dead.
+            isOwningLawyer || ownBytesRef.current.has(doc.id) || doc.uploaderId === myUserId
           : true; // CRDT-backed text exports locally; no server fetch to be refused.
       if (savable) draftsToSave += 1;
       else lawyerOnly += 1;
     }
     onExposureChange({ draftsToSave, lawyerOnly }, isOwningLawyer);
-  }, [docs, isOwningLawyer, onExposureChange]);
+  }, [docs, isOwningLawyer, myUserId, onExposureChange]);
 
   const refreshFileDocs = useCallback(async () => {
     if (!room) return;
@@ -779,7 +782,11 @@ export default function SessionDocuments({
             const isPresented = presentedId === doc.id;
             // Their own upload stays available from memory; everyone else needs the server,
             // which serves the owning lawyer alone. Computed so no button is rendered that 403s.
-            const canDownloadFile = isOwningLawyer || ownBytesRef.current.has(doc.id);
+            // Must stay identical to the exposure rule above, or the exit warning promises a
+            // save this button refuses. `uploaderId` covers the post-reload case, where the
+            // in-memory copy is gone but the server still serves an uploader their own file.
+            const canDownloadFile =
+              isOwningLawyer || ownBytesRef.current.has(doc.id) || doc.uploaderId === myUserId;
             return (
               <Box
                 key={docKey(doc)}

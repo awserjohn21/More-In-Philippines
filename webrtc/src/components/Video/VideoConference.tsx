@@ -4353,10 +4353,14 @@ const buildDspChain = async (
           },
         }}>
           <AccessTimeIcon sx={{ color: "warning.contrastText", flexShrink: 0 }} />
+          {/* The automatic end erases the room's documents (erase_ended_session), so this is
+              the last prompt anyone gets to save them — saying only "the session will end"
+              would leave people to discover the deletion after it happened. */}
           <Typography variant="body2" sx={{ color: "warning.contrastText", fontWeight: 600 }}>
             About {Math.max(1, Math.round(timeWarningSeconds / 60))} minute
             {Math.max(1, Math.round(timeWarningSeconds / 60)) === 1 ? "" : "s"} left in this
-            session — it will end automatically for everyone.
+            session — it will end automatically for everyone, and this room's documents will be
+            erased. Download anything you need to keep.
           </Typography>
         </Box>
       )}

@@ -1,10 +1,20 @@
 //! Background sweeper that erases consultation documents (`api::session_documents`).
 //!
 //! An application sweep rather than a bucket lifecycle rule: a rule deletes bytes behind the
-//! database's back, after which a download presents a row whose object 404s. Two passes, both
-//! ending in real deletion — there is no self-service recovery UI here, so unlike
-//! `attachment_lifecycle` there is nothing between "swept" and "gone".
+//! database's back, after which a download presents a row whose object 404s. Every pass ends in
+//! real deletion — there is no self-service recovery UI here, so unlike `attachment_lifecycle`
+//! there is nothing between "swept" and "gone".
 //!
+//! **The consultation itself is the retention boundary.** `erase_ended_session` is called from
+//! `end_session_for_room` and erases everything belonging to the session that just ended, so in
+//! practice no document survives its own consultation and participants are told to download
+//! what they want to keep. The two timed passes below are what remains of the older
+//! grace/retention model, kept as a backstop for whatever the end-of-session purge cannot
+//! reach — a room id that will not parse, a storage delete that keeps failing, or documents
+//! created before this behaviour existed. On a healthy system they should find nothing.
+//!
+//! - **Session end** (`erase_ended_session`, not on the timer): every row for the room whose
+//!   `session_epoch` is below the room's current one, regardless of `deleted_at` or age.
 //! - **Grace**: a row soft-deleted (`deleted_at`) longer ago than `..._DELETE_GRACE_SECS` is
 //!   erased. The soft delete exists so destroying a contract on a mis-click is reversible for
 //!   a while; this ends that window.
@@ -36,6 +46,10 @@ const DEFAULT_RETENTION_SECS: i64 = 730 * 24 * 3600;
 const DEFAULT_POLL_MS: u64 = 3_600_000;
 /// Caps one sweep, so a backlog can't become a single unbounded burst of storage deletes.
 const BATCH: i64 = 100;
+/// Ceiling on `erase_ended_session`'s loop. Three batches of 100 clears the 200-document
+/// per-session cap with headroom; anything beyond that means rows are not actually being
+/// deleted, and spinning would only hammer the database.
+const MAX_PURGE_BATCHES: usize = 3;
 
 /// Otherwise retention would sweep every row before its grace window could ever expire.
 const _: () = assert!(DEFAULT_DELETE_GRACE_SECS < DEFAULT_RETENTION_SECS);
@@ -209,6 +223,58 @@ async fn erase_expired(pool: &PgPool, retention_secs: i64) {
         "Consultation document erased at the retention horizon",
     )
     .await;
+}
+
+/// Purge every document belonging to a session that has already ended, called from
+/// `end_session_for_room` once the epoch bump has landed.
+///
+/// "Ended" is expressed as `session_epoch < the room's current epoch` rather than as a list of
+/// ids: the bump is the single fact that defines a session being over, and reading back from it
+/// means a purge that failed or was interrupted is simply retried by the next session's end,
+/// rather than needing its own bookkeeping. It also sweeps up documents from sessions that
+/// ended before this behaviour existed.
+///
+/// The consultation is the retention boundary now — participants are told to download what they
+/// want to keep — so this runs regardless of `deleted_at`, grace or the retention horizon. Those
+/// two passes stay as a backstop for anything this misses (a room whose id will not parse, a
+/// storage delete that keeps failing).
+///
+/// Loops because `BATCH` (100) is below `MAX_DOCUMENTS_PER_SESSION` (200), so a single pass
+/// could leave half a session's documents behind until some later sweep. Bounded by the same
+/// cap so a bug that keeps rows alive cannot spin here for ever.
+pub async fn erase_ended_session(pool: &PgPool, room_id: i32) {
+    for _ in 0..MAX_PURGE_BATCHES {
+        let rows = match sqlx::query_as::<_, ErasableRow>(
+            "SELECT id, room_id, file_key, filename, uploader_user_id
+               FROM public.session_documents
+              WHERE room_id = $1
+                AND session_epoch < (SELECT session_epoch FROM public.rooms WHERE room_id = $1)
+              LIMIT $2",
+        )
+        .bind(room_id)
+        .bind(BATCH)
+        .fetch_all(pool)
+        .await
+        {
+            Ok(rows) => rows,
+            Err(e) => {
+                error!(error = ?e, room_id, "[session_document_lifecycle] end-of-session purge query failed");
+                return;
+            }
+        };
+
+        if rows.is_empty() {
+            return;
+        }
+
+        erase_all(
+            pool,
+            rows,
+            "session_document.erased_at_session_end",
+            "Consultation document erased when the session ended",
+        )
+        .await;
+    }
 }
 
 /// Object first, then the row: the reverse orphans bytes that nothing can ever find again.

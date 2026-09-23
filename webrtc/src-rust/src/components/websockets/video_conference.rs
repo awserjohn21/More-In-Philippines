@@ -14,6 +14,7 @@ use tracing::{error, info, warn};
 use crate::components::authentication::global_auth::decode_access_token;
 use crate::components::authentication::room_auth::{account_is_active, record_admission};
 use crate::components::errors::ApiError;
+use crate::components::services::session_document_lifecycle::erase_ended_session;
 
 // Top-level imports and actor declarations stay the same
 
@@ -389,15 +390,19 @@ impl WebSocketManager {
         let session_ended_content =
             json!({ "type": "session-ended", "reason": source }).to_string();
         actix::spawn(async move {
+            let mut epoch_bumped = false;
             if let Some(id) = room_id_i32 {
-                if let Err(e) = sqlx::query!(
+                match sqlx::query!(
                     "UPDATE rooms SET session_epoch = session_epoch + 1 WHERE room_id = $1",
                     id
                 )
                 .execute(&pool)
                 .await
                 {
-                    error!(error = ?e, room_id = id, "[session] failed to bump session epoch");
+                    Ok(_) => epoch_bumped = true,
+                    Err(e) => {
+                        error!(error = ?e, room_id = id, "[session] failed to bump session epoch");
+                    }
                 }
             }
 
@@ -408,6 +413,23 @@ impl WebSocketManager {
                     room_id: room_id_owned.clone(),
                     content: session_ended_content.clone(),
                 });
+            }
+
+            // The consultation is the retention boundary: documents do not outlive the session
+            // that produced them, and participants are told to download what they want to keep.
+            //
+            // Gated on the bump actually landing, because the purge selects everything below the
+            // room's *current* epoch — after a failed bump that would mean the session that is
+            // still current, i.e. erasing live documents instead of finished ones.
+            //
+            // Deliberately after the broadcast, not before: this deletes up to 200 storage
+            // objects one at a time, and none of that should sit between a participant and being
+            // told the session is over. There is no race with the rejoin `session-ended`
+            // triggers — a rejoin reads the new epoch, and every row this touches is below it.
+            if epoch_bumped {
+                if let Some(id) = room_id_i32 {
+                    erase_ended_session(&pool, id).await;
+                }
             }
         });
 
