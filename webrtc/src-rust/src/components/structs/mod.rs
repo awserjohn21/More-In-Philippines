@@ -7,6 +7,7 @@ pub mod audit_log;
 pub mod auth;
 pub mod aws;
 pub mod database;
+pub mod host_branding;
 pub mod host_github_config;
 pub mod notifications;
 pub mod referrals;

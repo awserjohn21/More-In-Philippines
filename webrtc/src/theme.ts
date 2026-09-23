@@ -339,6 +339,49 @@ export function buildTheme(mode: ThemeMode): Theme {
 export const lightTheme = buildTheme('light');
 export const darkTheme = buildTheme('dark');
 
+/** The three palette tokens a Host may override. `null` keeps the built-in value. */
+export interface BrandingOverrides {
+  accent_color?: string | null;
+  sidebar_color?: string | null;
+  highlight_color?: string | null;
+}
+
+/** Only `#rrggbb` is honoured. The server and the DB both enforce this; repeated here because
+ *  these land in CSS custom properties, and a value reaching the client by any other route
+ *  must not be trusted on the strength of that. */
+const HEX = /^#[0-9a-fA-F]{6}$/;
+const safe = (v: string | null | undefined): string | undefined =>
+  typeof v === 'string' && HEX.test(v) ? v : undefined;
+
+/**
+ * Layers a Host's branding over a built theme.
+ *
+ * Applied on top of `buildTheme` rather than threaded through it so the hand-tuned light and
+ * dark palettes stay the single source for everything a Host does not control — an override
+ * that is absent or malformed simply leaves that token alone.
+ *
+ * `sidebar` also drives `thead`: they are the same dark chrome family, and letting them drift
+ * apart is how a themed dashboard ends up with a header that clashes with its own tables.
+ */
+export function applyBranding(base: Theme, branding: BrandingOverrides | null | undefined): Theme {
+  if (!branding) return base;
+  const accent = safe(branding.accent_color);
+  const sidebar = safe(branding.sidebar_color);
+  const highlight = safe(branding.highlight_color);
+  if (!accent && !sidebar && !highlight) return base;
+
+  return createTheme(base, {
+    palette: {
+      ...(accent && { primary: { main: accent } }),
+      brand: {
+        ...base.palette.brand,
+        ...(sidebar && { sidebar, thead: sidebar }),
+        ...(highlight && { gold: highlight, goldBright: highlight }),
+      },
+    },
+  });
+}
+
 /** Conference room theme — always dark, scoped to SessionPage via a nested
  *  ThemeProvider, independent of the app-wide light/dark toggle. */
 export const roomTheme = createTheme(darkTheme, {

@@ -167,8 +167,21 @@ for the next free number, not `ls db/migrations/`. As of this write-up its comme
 | `057, 058` | merged before #307 | `057_notification_types_drop_check.sql`, `058_probono_annual_limit.sql`. Both on disk now — an earlier revision of this doc said they were "taken on branches not visible from here". |
 | `060, 061, 062` | teammate-d-dev / teammate-a-dev | `060_blob_lifecycle_indexes.sql`, `061_audit_log_attachment_category.sql`, `062_notifications_dedupe_unique_index.sql` |
 | `064, 065, 066` | UI/UX-Rework | `064_counsel_referrals.sql`, `065_audit_log_session_and_attachment_categories.sql` (restores `session`, which `061` dropped), `066_session_documents.sql` |
+| `067, 068, 069, 070` | teammate-a-dev | `067_nip58_badge_award.sql`, `068_host_group_roster_state.sql`, `069_account_badges_nostr_outbox.sql`, `070_host_org_directory_state.sql`. Not on `main` — found by listing `origin/teammate-a-dev`, not from this table, which still advertised `067` as free. |
+| `071` | UI/UX-Rework | `071_host_branding.sql` — singleton white-label config (product name, three palette tokens, icon/logo) for the Super Admin branding tab. |
 
-Next free number: **067**.
+Next free number: **072**.
+
+**Check the branches, not just this line.** The "next free number" above is only as fresh as
+the last person to edit it, and `067`–`070` sat unrecorded here while they existed on
+`teammate-a-dev`. Before claiming a number:
+
+```bash
+git fetch --all
+for b in $(git branch -r | grep -v HEAD); do
+  git ls-tree -r --name-only "$b" -- db/migrations/ | grep -oE '0[0-9]{2}_'
+done | sort -Vu | tail -5
+```
 
 **`063` is absent from disk** — 062 jumps to 064. Either claimed on a branch that never merged
 or dropped. Ask on #253 before reusing it; a number that reappears later collides silently.

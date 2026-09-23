@@ -9,6 +9,7 @@ pub mod aws;
 pub mod badge;
 pub mod blossom;
 pub mod chat;
+pub mod host_branding;
 pub mod host_github_config;
 pub mod lawyer_cleanup_settings;
 pub mod lawyer_onboarding;

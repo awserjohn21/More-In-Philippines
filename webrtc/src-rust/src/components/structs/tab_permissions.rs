@@ -16,6 +16,7 @@ pub const TAB_LOGS: &str = "logs";
 pub const TAB_TAB_PERMISSIONS: &str = "tab_permissions";
 pub const TAB_BADGE: &str = "badge";
 pub const TAB_GITHUB_CONFIG: &str = "github_config";
+pub const TAB_BRANDING: &str = "branding";
 
 /// Fixed, code-defined universe of dashboard tab keys. The DB stores `enabled` per
 /// (role, tab_key); the set of valid keys itself is not admin-editable.
@@ -27,6 +28,7 @@ pub const VALID_TAB_KEYS: &[&str] = &[
     TAB_TAB_PERMISSIONS,
     TAB_BADGE,
     TAB_GITHUB_CONFIG,
+    TAB_BRANDING,
 ];
 
 /// Roles the tab matrix applies to.
@@ -42,6 +44,11 @@ pub const VALID_TAB_ROLES: &[&str] = &["super_admin", "paralegal"];
 /// Host-configurable for paralegal. `github_config` joins them for the same reason -- it
 /// carries a secret (the Host's GitHub token) and decides where this deployment's
 /// operational tickets get filed, so it is not paralegal-eligible either.
+///
+/// `branding` is super_admin-only on the same principle: it sets the product name, palette and
+/// logo for the whole instance, including the pages shown before anyone logs in. That is the
+/// deployment's identity rather than casework, and a persona that can restyle every client's
+/// view of the firm is holding a different kind of authority than one screening applications.
 ///
 /// MUST be kept in sync with the frontend ceiling at
 /// `webrtc/src/components/SuperAdmin/tabCatalog.tsx` (`TAB_ELIGIBILITY`) -- see
@@ -59,6 +66,7 @@ pub const TAB_ELIGIBILITY: &[(&str, &[&str])] = &[
     (TAB_ACCOUNTS, &["super_admin"]),
     (TAB_TAB_PERMISSIONS, &["super_admin"]),
     (TAB_GITHUB_CONFIG, &["super_admin"]),
+    (TAB_BRANDING, &["super_admin"]),
 ];
 
 /// Whether `role` is even ELIGIBLE for `tab_key` under the ceiling. This is checked before the

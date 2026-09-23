@@ -116,6 +116,7 @@ use crate::components::api::blossom::{
     get_blob, list_conversation_attachments, mirror_blob, preflight_upload, restore_blob,
     upload_blob, verify_nominated_server,
 };
+use crate::components::api::host_branding::{get_host_branding, update_host_branding};
 use crate::components::api::host_github_config::{
     get_host_github_config, update_host_github_config,
 };
@@ -757,6 +758,17 @@ async fn main() -> std::io::Result<()> {
                             .wrap(from_fn(bearer_auth_middleware))
                             .route("", web::get().to(get_host_github_config))
                             .route("", web::put().to(update_host_github_config)),
+                    )
+                    // Host branding (white-labelling). The PUT is Super Admin only; the GET is
+                    // registered unauthenticated below, since the login page is branded too.
+                    .service(
+                        web::scope("/superadmin/host_branding")
+                            .wrap(from_fn(require_super_admin_role))
+                            .wrap(from_fn(bearer_auth_middleware))
+                            .route("", web::put().to(update_host_branding)),
+                    )
+                    .service(
+                        web::resource("/host_branding").route(web::get().to(get_host_branding)),
                     )
                     .service(
                         web::resource("/tab_permissions/me")
