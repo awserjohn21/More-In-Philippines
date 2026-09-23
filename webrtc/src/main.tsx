@@ -1,6 +1,5 @@
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
-import { ThemeProvider, CssBaseline } from '@mui/material'
 import '@fontsource/cormorant-garamond/400.css'
 import '@fontsource/cormorant-garamond/500.css'
 import '@fontsource/cormorant-garamond/600.css'
@@ -16,14 +15,13 @@ import ErrorBoundary from './components/ErrorHandling/ErrorBoundary.tsx'
 import EscalationWidget from './components/ErrorHandling/EscalationWidget.tsx'
 import MlsPresence from './components/Chat/MlsPresence.tsx'
 import { installGlobalErrorListeners } from './components/ErrorHandling/clientLogBuffer.ts'
-import { lightTheme } from './theme'
+import RootThemeProvider from './components/Routes/RootThemeProvider.tsx'
 
 installGlobalErrorListeners()
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <ThemeProvider theme={lightTheme}>
-      <CssBaseline />
+    <RootThemeProvider>
       <AlertProvider>
         <ErrorBoundary>
           <Routes />
@@ -31,6 +29,6 @@ createRoot(document.getElementById('root')!).render(
           <MlsPresence />
         </ErrorBoundary>
       </AlertProvider>
-    </ThemeProvider>
+    </RootThemeProvider>
   </StrictMode>,
 )
