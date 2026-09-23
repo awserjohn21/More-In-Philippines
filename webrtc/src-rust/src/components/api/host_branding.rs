@@ -56,9 +56,12 @@ async fn load(pool: &PgPool) -> Result<HostBrandingResponse, ApiError> {
 pub async fn get_host_branding(pool: web::Data<PgPool>) -> Result<HttpResponse, ApiError> {
     let branding = load(pool.get_ref()).await?;
     Ok(HttpResponse::Ok()
-        // Short, so a rebrand propagates on its own, but enough that an unauthenticated
-        // endpoint on every page load is not a free database hit per navigation.
-        .insert_header(("Cache-Control", "public, max-age=60"))
+        // Not cached. This was `max-age=60` to spare a database hit per page load, which made
+        // a save look like it had failed: the Host changed the branding, reloaded, and the
+        // browser served its own copy from before the save for the next minute. A singleton
+        // primary-key lookup is not worth that, and branding is exactly the thing an operator
+        // reloads to confirm.
+        .insert_header(("Cache-Control", "no-store"))
         .json(branding))
 }
 

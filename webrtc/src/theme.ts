@@ -370,12 +370,21 @@ export function applyBranding(base: Theme, branding: BrandingOverrides | null | 
   const highlight = safe(branding.highlight_color);
   if (!accent && !sidebar && !highlight) return base;
 
+  // `augmentColor` rather than `{ main }`: createTheme deep-merges, so a bare main lands on
+  // top of the base's existing light/dark/contrastText and leaves all three describing the
+  // OLD colour. A pale accent then gets the built-in white contrastText — white on near-white
+  // — and a hover that reverts to the unbranded brown.
+  const primary = accent ? base.palette.augmentColor({ color: { main: accent } }) : undefined;
+
   return createTheme(base, {
     palette: {
-      ...(accent && { primary: { main: accent } }),
+      ...(primary && { primary }),
       brand: {
         ...base.palette.brand,
-        ...(sidebar && { sidebar, thead: sidebar }),
+        // `onDark` is the ink for text sitting ON sidebar/thead, and is ivory because those
+        // grounds have always been dark. A Host may pick a light one, so it is derived rather
+        // than inherited — otherwise the dashboard's own sidebar becomes unreadable.
+        ...(sidebar && { sidebar, thead: sidebar, onDark: base.palette.getContrastText(sidebar) }),
         ...(highlight && { gold: highlight, goldBright: highlight }),
       },
     },

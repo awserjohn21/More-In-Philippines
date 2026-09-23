@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  Alert, Box, Button, Card, CircularProgress, Divider, Stack, TextField, Typography,
+  Alert, Box, Button, Card, CircularProgress, Divider, Stack, TextField, ToggleButton,
+  ToggleButtonGroup, Typography,
 } from "@mui/material";
 import { ThemeProvider } from "@mui/material/styles";
 import BalanceIcon from "@mui/icons-material/Balance";
@@ -11,7 +12,7 @@ import ShieldIcon from "@mui/icons-material/Shield";
 import PolicyIcon from "@mui/icons-material/Policy";
 import WorkspacesIcon from "@mui/icons-material/Workspaces";
 import api, { extractApiError } from "../../Utils/apiClient";
-import { showAlert } from "../../Utils/AlertContext";
+import { showAlert, showConfirm } from "../../Utils/AlertContext";
 import { HostPageHeader } from "../hostChrome";
 import { useThemeState } from "../../States/ThemeState";
 import { useBrandingState, type HostBranding, DEFAULT_PRODUCT_NAME } from "../../States/BrandingState";
@@ -34,38 +35,88 @@ const ACCEPTED_LOGO_TYPES = ["image/png", "image/jpeg", "image/webp"];
 
 const HEX = /^#[0-9a-fA-F]{6}$/;
 
+/** Starting points, not a limit — the custom picker reaches everything else. Lower-case so a
+ *  preset compares equal to what the server stores. */
+const ACCENT_PRESETS = ["#1f6f78", "#8c5c46", "#1f3a5f", "#2c6a50", "#7b2d3b", "#44546a"] as const;
+const SIDEBAR_PRESETS = ["#102d37", "#14181c", "#16243a", "#262b2e", "#2f2a26", "#1c2b25"] as const;
+const HIGHLIGHT_PRESETS = ["#b8860b", "#c98a00", "#7a9a7e", "#a0522d", "#5f8fa8", "#8d6e63"] as const;
+
 interface ColorFieldProps {
   label: string;
   help: string;
   value: string;
+  presets: readonly string[];
   onChange: (v: string) => void;
 }
 
-/** A hex field paired with the native colour picker. The text input stays authoritative so a
- *  Host can paste a brand hex rather than hunt for it on a wheel. */
-function ColorField({ label, help, value, onChange }: ColorFieldProps) {
-  const invalid = value !== "" && !HEX.test(value);
+/**
+ * Swatches to click, plus the native picker for anything else — which is where the sliders
+ * and the eyedropper live on every platform.
+ *
+ * Replaces a hex text field. Typing `#rrggbb` is not how anyone chooses a colour, and it was
+ * the only control that could produce an invalid value at all; the picker cannot. The hex is
+ * still shown, because a Host matching an existing brand needs to read it back.
+ */
+function ColorField({ label, help, value, presets, onChange }: ColorFieldProps) {
+  const isDefault = value === "";
   return (
-    <Stack direction="row" spacing={1.5} sx={{ alignItems: "flex-start" }}>
-      <Box
-        component="input"
-        type="color"
-        aria-label={`${label} colour picker`}
-        value={HEX.test(value) ? value : "#000000"}
-        onChange={(e: React.ChangeEvent<HTMLInputElement>) => onChange(e.target.value)}
-        sx={{ width: 44, height: 44, p: 0, border: "1px solid", borderColor: "divider", borderRadius: 1, bgcolor: "transparent", cursor: "pointer", flexShrink: 0 }}
-      />
-      <TextField
-        label={label}
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        placeholder="#1f6f78"
-        size="small"
-        fullWidth
-        error={invalid}
-        helperText={invalid ? "Use #rrggbb, for example #1f6f78." : help}
-      />
-    </Stack>
+    <Box>
+      <Stack direction="row" spacing={1} sx={{ alignItems: "baseline", mb: 0.75 }}>
+        <Typography variant="subtitle2">{label}</Typography>
+        <Typography variant="caption" color="text.secondary" sx={{ fontFamily: "monospace" }}>
+          {isDefault ? "default" : value}
+        </Typography>
+      </Stack>
+
+      <Stack direction="row" spacing={1} sx={{ flexWrap: "wrap", gap: 1, alignItems: "center" }}>
+        {presets.map((preset) => {
+          const selected = value.toLowerCase() === preset;
+          return (
+            <Box
+              key={preset}
+              role="radio"
+              aria-checked={selected}
+              aria-label={`${label} ${preset}`}
+              tabIndex={0}
+              onClick={() => onChange(preset)}
+              onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") onChange(preset); }}
+              sx={{
+                width: 32, height: 32, borderRadius: "50%", cursor: "pointer", flexShrink: 0,
+                bgcolor: preset,
+                outline: selected ? "2px solid" : "1px solid",
+                outlineColor: selected ? "text.primary" : "divider",
+                outlineOffset: 2,
+              }}
+            />
+          );
+        })}
+
+        {/* The OS picker — a wheel or sliders depending on platform, and the only way to reach
+            a colour that is not on the row above. */}
+        <Box
+          component="input"
+          type="color"
+          aria-label={`${label} — pick a custom colour`}
+          value={HEX.test(value) ? value : "#000000"}
+          onChange={(e: React.ChangeEvent<HTMLInputElement>) => onChange(e.target.value)}
+          sx={{
+            width: 32, height: 32, p: 0, flexShrink: 0, cursor: "pointer",
+            border: "1px dashed", borderColor: "divider", borderRadius: "50%",
+            bgcolor: "transparent",
+          }}
+        />
+
+        {!isDefault && (
+          <Button size="small" color="inherit" onClick={() => onChange("")} sx={{ minWidth: 0 }}>
+            Reset
+          </Button>
+        )}
+      </Stack>
+
+      <Typography variant="caption" color="text.secondary" sx={{ mt: 0.75, display: "block" }}>
+        {help}
+      </Typography>
+    </Box>
   );
 }
 
@@ -168,9 +219,35 @@ function BrandingPanel() {
     }
   };
 
-  const resetAll = () => {
-    setProductName(""); setAccent(""); setSidebar(""); setHighlight("");
-    setIconKey(""); setLogo(null);
+  /**
+   * Clears every field AND saves, because a reset that only emptied the form looked like it
+   * had reverted the instance while the server still held the old branding until someone
+   * thought to press Save. Confirmed first: it is instance-wide and discards an uploaded logo.
+   */
+  const resetAll = async () => {
+    const confirmed = await showConfirm(
+      "Reset branding to defaults?",
+      "This clears the name, colours and logo for everyone on this deployment, and cannot be undone.",
+      "Reset",
+      "Cancel",
+    );
+    if (!confirmed) return;
+
+    setSaving(true);
+    setError(null);
+    try {
+      const { data } = await api.put<HostBranding>("/api/superadmin/host_branding", {
+        product_name: "", accent_color: "", sidebar_color: "",
+        highlight_color: "", icon_key: "", logo_data_url: "",
+      });
+      hydrate(data);
+      setStoreBranding(data);
+      showAlert("Branding reset to defaults.", "success");
+    } catch (err) {
+      setError(extractApiError(err));
+    } finally {
+      setSaving(false);
+    }
   };
 
   if (loading) {
@@ -208,58 +285,86 @@ function BrandingPanel() {
 
             <Divider />
 
-            <ColorField label="Accent" help="Buttons, links and highlights." value={accent} onChange={setAccent} />
-            <ColorField label="Sidebar & table headers" help="The dark dashboard chrome." value={sidebar} onChange={setSidebar} />
-            <ColorField label="Highlight" help="Secondary brand accent." value={highlight} onChange={setHighlight} />
+            <ColorField label="Accent" help="Buttons, links and highlights." presets={ACCENT_PRESETS} value={accent} onChange={setAccent} />
+            <ColorField label="Sidebar & table headers" help="The dashboard chrome. Text on it is contrasted automatically." presets={SIDEBAR_PRESETS} value={sidebar} onChange={setSidebar} />
+            <ColorField label="Highlight" help="Secondary brand accent." presets={HIGHLIGHT_PRESETS} value={highlight} onChange={setHighlight} />
 
             <Divider />
 
             <Box>
-              <Typography variant="subtitle2" sx={{ mb: 1 }}>Brand icon</Typography>
-              <Stack direction="row" spacing={1} sx={{ flexWrap: "wrap", gap: 1 }}>
-                {ICON_CHOICES.map(({ key, Icon }) => (
-                  <Box
-                    key={key}
-                    role="radio"
-                    aria-checked={iconKey === key}
-                    aria-label={key}
-                    tabIndex={0}
-                    onClick={() => setIconKey(iconKey === key ? "" : key)}
-                    onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") setIconKey(iconKey === key ? "" : key); }}
-                    sx={{
-                      display: "grid", placeItems: "center", width: 44, height: 44,
-                      borderRadius: 1, cursor: "pointer",
-                      border: "2px solid",
-                      borderColor: iconKey === key ? "primary.main" : "divider",
-                      color: iconKey === key ? "primary.main" : "text.secondary",
-                    }}
-                  >
-                    <Icon />
-                  </Box>
-                ))}
-              </Stack>
-              <Typography variant="caption" color="text.secondary" sx={{ mt: 1, display: "block" }}>
-                An uploaded logo replaces the icon.
-              </Typography>
-            </Box>
+              {/* One mark, one choice. These were two controls and the server silently
+                  preferred the logo, so an instance could look like it had both set. */}
+              <Typography variant="subtitle2" sx={{ mb: 1 }}>Brand mark</Typography>
+              <ToggleButtonGroup
+                exclusive
+                size="small"
+                value={logo ? "image" : "icon"}
+                onChange={(_, next) => {
+                  if (!next) return;
+                  // Switching is what clears the other, so the two can never both be set.
+                  if (next === "icon") setLogo(null);
+                  else setIconKey("");
+                }}
+                sx={{ mb: 1.5 }}
+              >
+                <ToggleButton value="icon">Icon</ToggleButton>
+                <ToggleButton value="image">Image</ToggleButton>
+              </ToggleButtonGroup>
 
-            <Box>
-              <Typography variant="subtitle2" sx={{ mb: 1 }}>Logo</Typography>
-              <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}>
-                <Button variant="outlined" size="small" onClick={() => fileRef.current?.click()}>
-                  {logo ? "Replace" : "Upload"}
-                </Button>
-                {logo && <Button size="small" color="inherit" onClick={() => setLogo(null)}>Remove</Button>}
-                <input
-                  ref={fileRef}
-                  type="file"
-                  accept={ACCEPTED_LOGO_TYPES.join(",")}
-                  hidden
-                  onChange={(e) => { const f = e.target.files?.[0]; if (f) onPickLogo(f); e.target.value = ""; }}
-                />
-              </Stack>
+              {logo ? (
+                <Stack direction="row" spacing={1.5} sx={{ alignItems: "center" }}>
+                  <Box
+                    component="img"
+                    src={logo}
+                    alt=""
+                    sx={{ height: 44, maxWidth: 160, objectFit: "contain", border: "1px solid", borderColor: "divider", borderRadius: 1, p: 0.5 }}
+                  />
+                  <Button variant="outlined" size="small" onClick={() => fileRef.current?.click()}>
+                    Replace
+                  </Button>
+                  <Button size="small" color="inherit" onClick={() => setLogo(null)}>
+                    Use an icon
+                  </Button>
+                </Stack>
+              ) : (
+                <Stack direction="row" spacing={1} sx={{ flexWrap: "wrap", gap: 1 }}>
+                  {ICON_CHOICES.map(({ key, Icon }) => (
+                    <Box
+                      key={key}
+                      role="radio"
+                      aria-checked={iconKey === key}
+                      aria-label={key}
+                      tabIndex={0}
+                      onClick={() => setIconKey(iconKey === key ? "" : key)}
+                      onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") setIconKey(iconKey === key ? "" : key); }}
+                      sx={{
+                        display: "grid", placeItems: "center", width: 44, height: 44,
+                        borderRadius: 1, cursor: "pointer",
+                        border: "2px solid",
+                        borderColor: iconKey === key ? "primary.main" : "divider",
+                        color: iconKey === key ? "primary.main" : "text.secondary",
+                      }}
+                    >
+                      <Icon />
+                    </Box>
+                  ))}
+                  <Button variant="outlined" size="small" onClick={() => fileRef.current?.click()} sx={{ alignSelf: "center" }}>
+                    Upload an image
+                  </Button>
+                </Stack>
+              )}
+
+              <input
+                ref={fileRef}
+                type="file"
+                accept={ACCEPTED_LOGO_TYPES.join(",")}
+                hidden
+                onChange={(e) => { const f = e.target.files?.[0]; if (f) onPickLogo(f); e.target.value = ""; }}
+              />
               <Typography variant="caption" color="text.secondary" sx={{ mt: 1, display: "block" }}>
-                PNG, JPEG or WebP, up to {MAX_LOGO_BYTES / 1024} KB. SVG is not accepted.
+                {logo
+                  ? `PNG, JPEG or WebP, up to ${MAX_LOGO_BYTES / 1024} KB. SVG is not accepted.`
+                  : "Pick one of the bundled icons, or upload your firm's own image."}
               </Typography>
             </Box>
 
@@ -267,7 +372,9 @@ function BrandingPanel() {
               <Button variant="contained" onClick={save} disabled={saving || anyInvalid}>
                 {saving ? "Saving…" : "Save branding"}
               </Button>
-              <Button color="inherit" onClick={resetAll} disabled={saving}>Reset to defaults</Button>
+              <Button color="inherit" onClick={resetAll} disabled={saving}>
+                Reset all to defaults
+              </Button>
             </Stack>
             {anyInvalid && (
               <Typography variant="caption" color="error">

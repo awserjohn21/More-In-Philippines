@@ -30,6 +30,14 @@ export default function RootThemeProvider({ children }: { children: ReactNode })
     void loadBranding();
   }, [loadBranding]);
 
+  // The browser tab and bookmark name. `index.html` ships the built-in title, which is what a
+  // visitor sees until this resolves; branding only replaces it, so an instance that sets none
+  // keeps exactly that.
+  useEffect(() => {
+    const name = branding.product_name?.trim();
+    if (name) document.title = name;
+  }, [branding.product_name]);
+
   // Memoised: `createTheme` on every render hands ThemeProvider a new object each time and
   // re-renders the entire app below it.
   const theme = useMemo(() => applyBranding(lightTheme, branding), [branding]);

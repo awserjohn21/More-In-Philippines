@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback } from "react";
+import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import {
   Box,
@@ -17,13 +17,14 @@ import {
   ThemeProvider,
   CssBaseline,
 } from "@mui/material";
-import { roomTheme } from "../theme";
+import { roomTheme, applyBranding } from "../theme";
+import BrandGlyph from "./Misc/BrandGlyph";
+import { useBrandingState, useProductName } from "./States/BrandingState";
 import { resolveStageSizing } from "./Video/stageSizing";
 import PresentedFile from "./Video/PresentedFile";
 import SettingsIcon from "@mui/icons-material/Settings";
 import LockOutlinedIcon from "@mui/icons-material/LockOutlined";
 import CheckCircleOutlinedIcon from "@mui/icons-material/CheckCircleOutlined";
-import BalanceIcon from "@mui/icons-material/Balance";
 import PanToolOutlinedIcon from "@mui/icons-material/PanToolOutlined";
 import DeviceSettingsDialog from "./Video/DeviceSettingsDialog";
 
@@ -75,6 +76,13 @@ function SessionPage() {
   // The name dialog is a fallback, not a step. It opens only once the profile lookup has run
   // and come back with nothing — opening it at mount is what made every client retype a name
   // their profile already had.
+  // The room is a nested ThemeProvider over `roomTheme` (always dark, independent of the
+  // app-wide toggle), which is a module constant — so without re-applying branding here the
+  // room is the one surface a Host cannot brand.
+  const branding = useBrandingState((s) => s.branding);
+  const brandedRoomTheme = useMemo(() => applyBranding(roomTheme, branding), [branding]);
+  const roomProductName = useProductName().toUpperCase();
+
   const [showModal, setShowModal] = useState(false);
   const [username, setUsername] = useState(initialUsername);
   // Room panel (Chat / People / Docs). `isChatOpen` keeps its name because the
@@ -593,7 +601,7 @@ function SessionPage() {
   // cross-session leak the epoch exists to close, so the room refuses to open instead.
   if (sessionEpochFailed || sessionEpoch === null) {
     return (
-      <ThemeProvider theme={roomTheme}>
+      <ThemeProvider theme={brandedRoomTheme}>
         <CssBaseline />
         <Box sx={{
           minHeight: "100vh", bgcolor: "background.default",
@@ -634,7 +642,7 @@ function SessionPage() {
   }
 
   return (
-    <ThemeProvider theme={roomTheme}>
+    <ThemeProvider theme={brandedRoomTheme}>
     <CssBaseline />
     <>
       {/* Loading spinner — shown while verifying auth or checking room capacity */}
@@ -836,11 +844,11 @@ function SessionPage() {
               borderColor: "divider",
             }}
           >
-            <BalanceIcon sx={{ fontSize: 20, flexShrink: 0, color: "text.secondary" }} />
+            <BrandGlyph size={20} color="text.secondary" />
             <Typography
               sx={{ fontFamily: '"Cormorant Garamond", serif', fontWeight: 500, fontSize: "0.85rem", letterSpacing: "0.1em", flexShrink: 0, display: { xs: "none", sm: "block" } }}
             >
-              AUTODRAFTER
+              {roomProductName}
             </Typography>
             <Chip label={`Room ${room}`} size="small" />
             {isInCall && <CallTimer startedAt={callStartedAt} variant="chip" />}

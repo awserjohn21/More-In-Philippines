@@ -8,6 +8,7 @@ import {
   Button,
   Avatar,
   IconButton,
+  Tooltip,
   Badge,
   Popover,
   Drawer,
@@ -23,7 +24,6 @@ import {
   useMediaQuery,
 } from '@mui/material';
 import MenuIcon from '@mui/icons-material/Menu';
-import BalanceIcon from '@mui/icons-material/Balance';
 import HomeOutlinedIcon from '@mui/icons-material/HomeOutlined';
 import EventAvailableOutlinedIcon from '@mui/icons-material/EventAvailableOutlined';
 import PersonOutlineIcon from '@mui/icons-material/PersonOutlined';
@@ -52,6 +52,8 @@ import {
 import NotificationBody from './NotificationBody';
 import { copyTextToClipboard } from '../Utils/clipboard';
 import { showAlert } from '../Utils/AlertContext';
+import BrandGlyph from '../Misc/BrandGlyph';
+import { useProductName } from '../States/BrandingState';
 
 export type ClientTab = 'home' | 'consultations' | 'messages';
 
@@ -82,6 +84,7 @@ const TAB_ITEMS: { tab: ClientTab; label: string; icon: React.ReactNode }[] = [
  * it don't duplicate that logic.
  */
 export default function AppTopBar({ activeTab }: { activeTab: ClientTab }) {
+  const productName = useProductName();
   const navigate = useNavigate();
   const theme = useTheme();
   const isMobile = useMediaQuery(theme.breakpoints.down('md'));
@@ -270,13 +273,13 @@ export default function AppTopBar({ activeTab }: { activeTab: ClientTab }) {
         sx={{ bgcolor: 'brand.sidebar', color: 'brand.onDark', height: 74, justifyContent: 'center', zIndex: (t) => t.zIndex.drawer + 1 }}
       >
         <Toolbar sx={{ height: 74, minHeight: '74px !important', gap: 1.5 }}>
-          <BalanceIcon sx={{ fontSize: 22, flexShrink: 0 }} />
+          <BrandGlyph size={22} />
           {/* Shrinkable, unlike the tab row and the icon buttons either side of it. An
               unshrinkable brand block plus two icon buttons does not fit a 320px phone, and
               nothing clips horizontal overflow globally, so the whole page scrolled sideways. */}
           <Box sx={{ minWidth: 0, lineHeight: 1 }}>
             <Typography noWrap sx={{ fontFamily: '"Cormorant Garamond", serif', fontWeight: 500, fontSize: '1.05rem', letterSpacing: '0.12em' }}>
-              AUTODRAFTER
+              {productName.toUpperCase()}
             </Typography>
             <Typography noWrap sx={{ fontSize: '0.58rem', letterSpacing: '0.22em', color: 'rgba(247,237,228,0.55)', mt: 0.3 }}>
               CLIENT PORTAL
@@ -348,6 +351,19 @@ export default function AppTopBar({ activeTab }: { activeTab: ClientTab }) {
               <MenuIcon />
             </IconButton>
           )}
+
+          {/* Theme toggle. Lives in the bar rather than floating over the page: as a
+              bottom-right FAB it sat on top of the chat composer's send button, and any
+              fixed corner is someone's content on some page. */}
+          <Tooltip title={mode === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}>
+            <IconButton
+              onClick={toggleMode}
+              aria-label={mode === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+              sx={{ color: '#F7EDE4', border: '1px solid rgba(255,255,255,0.2)', borderRadius: '10px' }}
+            >
+              {mode === 'dark' ? <LightModeOutlinedIcon sx={{ fontSize: 20 }} /> : <DarkModeOutlinedIcon sx={{ fontSize: 20 }} />}
+            </IconButton>
+          </Tooltip>
 
           <IconButton
             sx={{ color: '#F7EDE4', border: '1px solid rgba(255,255,255,0.2)', borderRadius: '10px' }}
@@ -449,10 +465,10 @@ export default function AppTopBar({ activeTab }: { activeTab: ClientTab }) {
           {/* Same mark and wordmark as the AppBar, so the drawer reads as the same product
               rather than an unlabelled list of links. */}
           <ListItem sx={{ gap: 1.5, bgcolor: 'brand.sidebar', color: 'brand.onDark', py: 2 }}>
-            <BalanceIcon sx={{ fontSize: 22, flexShrink: 0 }} />
+            <BrandGlyph size={22} />
             <Box sx={{ minWidth: 0, lineHeight: 1 }}>
               <Typography noWrap sx={{ fontFamily: '"Cormorant Garamond", serif', fontWeight: 500, fontSize: '1.05rem', letterSpacing: '0.12em' }}>
-                AUTODRAFTER
+                {productName.toUpperCase()}
               </Typography>
               <Typography noWrap sx={{ fontSize: '0.58rem', letterSpacing: '0.22em', color: 'rgba(247,237,228,0.55)', mt: 0.3 }}>
                 CLIENT PORTAL
@@ -496,34 +512,6 @@ export default function AppTopBar({ activeTab }: { activeTab: ClientTab }) {
         </List>
       </Drawer>
 
-      {/* Theme toggle FAB — same persisted mode/toggleMode store the Lawyer
-          View shell and Account.tsx's settings switch both already drive,
-          not a second theme mechanism. Bottom-right is clear here since the
-          global "Report an issue" FAB (EscalationWidget) lives bottom-left. */}
-      <IconButton
-        onClick={toggleMode}
-        aria-label={mode === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
-        sx={{
-          position: 'fixed',
-          // Clears a bottom-anchored message composer on phones, where this sat directly on
-          // top of the chat input.
-          bottom: { xs: 92, sm: 24 },
-          right: 24,
-          zIndex: (t) => t.zIndex.speedDial,
-          bgcolor: 'background.paper',
-          border: '1px solid',
-          borderColor: 'divider',
-          boxShadow: (t) => t.shadows[6],
-          px: 2,
-          py: 1,
-          borderRadius: 999,
-          gap: 1,
-          '&:hover': { borderColor: 'primary.main', color: 'primary.dark' },
-        }}
-      >
-        {mode === 'dark' ? <LightModeOutlinedIcon sx={{ fontSize: 18 }} /> : <DarkModeOutlinedIcon sx={{ fontSize: 18 }} />}
-        <Typography variant="caption" sx={{ fontWeight: 600 }}>{mode === 'dark' ? 'Light' : 'Dark'}</Typography>
-      </IconButton>
     </>
   );
 }

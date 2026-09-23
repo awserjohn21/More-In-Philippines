@@ -58,6 +58,25 @@ describe("buildChatTranscript", () => {
   });
 });
 
+describe("white-labelled exports", () => {
+  it("heads the transcript with the host's name, not the platform's", () => {
+    const out = buildChatTranscript([{ sender: "A", text: "hi" }], { ...META, productName: "main-dev Law" });
+    expect(out).toContain("main-dev Law — session chat transcript");
+    expect(out).not.toContain("MIL - Online");
+  });
+
+  it("falls back to the built-in name when branding sets none", () => {
+    expect(buildChatTranscript([], META)).toContain("MIL - Online — session chat transcript");
+    expect(buildChatTranscript([], { ...META, productName: "   " })).toContain("MIL - Online —");
+  });
+
+  it("names the file after the host too", () => {
+    expect(transcriptFileName("room-abc", EXPORTED_AT, "main-dev Law & Co.")).toBe(
+      "main-org-co-chat-room-abc-20260922-1403.txt",
+    );
+  });
+});
+
 describe("transcriptFileName", () => {
   it("embeds room and timestamp", () => {
     expect(transcriptFileName("room-abc", EXPORTED_AT)).toBe("autodrafter-chat-room-abc-20260922-1403.txt");

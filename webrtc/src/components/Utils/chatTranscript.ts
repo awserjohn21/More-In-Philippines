@@ -22,11 +22,17 @@ export interface TranscriptMessage {
 export interface TranscriptMeta {
   /** Room id from the URL — the only stable identifier the room surface has. */
   room: string;
+  /** Host branding's product name. Defaults to the built-in one, so an unbranded instance
+   *  produces exactly the file it always did. */
+  productName?: string;
   /** Which transport produced these lines, so the reader knows what the encryption claim was. */
   transport: "yjs" | "mls";
   /** When the export was taken. Injected rather than read from the clock so tests are stable. */
   exportedAt: Date;
 }
+
+/** Used wherever branding has not been set. Mirrors BrandingState's own default. */
+const DEFAULT_NAME = "MIL - Online";
 
 /** `2026-09-22 14:03:07` in the exporter's own timezone — a record is read by a human, locally. */
 function stamp(ms: number): string {
@@ -47,7 +53,7 @@ function indentContinuations(text: string): string {
 
 export function buildChatTranscript(messages: TranscriptMessage[], meta: TranscriptMeta): string {
   const header = [
-    "MIL - Online — session chat transcript",
+    `${meta.productName?.trim() || DEFAULT_NAME} — session chat transcript`,
     "PRIVILEGED & CONFIDENTIAL — attorney-client communication.",
     "",
     `Room:       ${meta.room}`,
@@ -79,7 +85,7 @@ export function buildChatTranscript(messages: TranscriptMessage[], meta: Transcr
 }
 
 /** `autodrafter-chat-<room>-20260922-1403.txt`. Room ids can carry path characters, so trim. */
-export function transcriptFileName(room: string, exportedAt: Date): string {
+export function transcriptFileName(room: string, exportedAt: Date, productName?: string): string {
   const p = (n: number) => String(n).padStart(2, "0");
   const d = exportedAt;
   // Collapse and trim the substituted dashes before the emptiness test: a room id of only
@@ -92,5 +98,11 @@ export function transcriptFileName(room: string, exportedAt: Date): string {
       .replace(/^-|-$/g, "")
       .slice(0, 40) || "session";
   const ts = `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}`;
-  return `autodrafter-chat-${safeRoom}-${ts}.txt`;
+  const brand =
+    (productName ?? DEFAULT_NAME)
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-|-$/g, "")
+      .slice(0, 24) || DEFAULT_NAME.toLowerCase();
+  return `${brand}-chat-${safeRoom}-${ts}.txt`;
 }

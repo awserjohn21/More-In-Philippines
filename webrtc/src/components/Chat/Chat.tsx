@@ -9,6 +9,7 @@ import LockOutlinedIcon from "@mui/icons-material/LockOutlined";
 import DownloadOutlinedIcon from "@mui/icons-material/DownloadOutlined";
 import { downloadBlob } from "../Utils/downloadFile";
 import { buildChatTranscript, transcriptFileName } from "../Utils/chatTranscript";
+import { useProductName } from "../States/BrandingState";
 import "../css/Chat.css";
 import { useCallTypes } from "../States/GlobalTypes";
 import { useTokenState } from "../States/AuthStates";
@@ -89,6 +90,9 @@ const ChatSidebar = ({ userName, isActive, onUnreadChange, role }: ChatSidebarPr
   const [expectedLineCount, setExpectedLineCount] = useState(0);
   const [relayHealthDegraded, setRelayHealthDegraded] = useState(false);
   const prevBadgeStatusRef = useRef<EncryptionBadgeStatus>("none");
+
+  // A white-labelled instance's export should carry the firm's name, not the platform's.
+  const productName = useProductName();
 
   const ownPubkeyHex = useMemo(() => (ownNpub ? convertToHex(ownNpub) : null), [ownNpub]);
 
@@ -299,11 +303,11 @@ const ChatSidebar = ({ userName, isActive, onUnreadChange, role }: ChatSidebarPr
     const exportedAt = new Date();
     const text = buildChatTranscript(
       displayMessages.map((m) => ({ sender: m.sender, text: m.text, at: m.at })),
-      { room: room ?? "session", transport: ROOM_CHAT_TRANSPORT === "mls" ? "mls" : "yjs", exportedAt },
+      { room: room ?? "session", productName, transport: ROOM_CHAT_TRANSPORT === "mls" ? "mls" : "yjs", exportedAt },
     );
     downloadBlob(
       new Blob([text], { type: "text/plain;charset=utf-8" }),
-      transcriptFileName(room ?? "session", exportedAt),
+      transcriptFileName(room ?? "session", exportedAt, productName),
     );
   };
 
