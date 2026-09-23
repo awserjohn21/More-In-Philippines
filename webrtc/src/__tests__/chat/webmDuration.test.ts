@@ -110,6 +110,26 @@ describe("patchWebmDuration", () => {
     expect(bytes.join(",")).toContain("222,173,190,239"); // 0xDEADBEEF
   });
 
+  it("patches a file larger than the header scan without reading it all", async () => {
+    // The fixtures above are all smaller than the 64 KiB head, so none of them exercise the
+    // head/tail split. A real recording is megabytes: only the head is parsed and the clusters
+    // ride along as a Blob slice, because reading the whole thing cost ~3x its size in memory
+    // and could outrun finalizeRecording's 3s timeout.
+    const small = buildWebm();
+    const headBytes = new Uint8Array(await small.arrayBuffer());
+    const bulk = new Uint8Array(200_000).fill(0x5a);
+    const big = new Blob([headBytes, bulk], { type: "video/webm" });
+
+    const patched = await patchWebmDuration(big, 3_600_000);
+
+    expect(patched.size).toBe(big.size + 11);
+    expect(await readDuration(patched)).toBe(3_600_000);
+
+    // The tail survived byte for byte, in the right place.
+    const out = new Uint8Array(await patched.arrayBuffer());
+    expect(out.slice(-bulk.length)).toEqual(bulk);
+  });
+
   it("returns an MP4 unchanged — it carries its own duration", async () => {
     const mp4 = new Blob([new Uint8Array([1, 2, 3])], { type: "video/mp4" });
     expect(await patchWebmDuration(mp4, 1_000)).toBe(mp4);

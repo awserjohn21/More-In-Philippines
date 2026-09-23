@@ -22,6 +22,17 @@ const ID_DURATION = 0x4489;
 /** `Duration` as a 64-bit float: id (2) + size (1) + payload (8). */
 const DURATION_ELEMENT_BYTES = 11;
 
+/**
+ * How much of the front of the file is read to find Info.
+ *
+ * Only this much is ever pulled into memory: the rest is carried through as a `Blob` slice,
+ * which the browser keeps on disk. Reading the whole recording instead cost roughly three
+ * times its size in peak memory and — on a 50-minute capture — long enough to outrun the 3s
+ * `finalizeRecording` timeout, which would let the room close and deliver the blob to an
+ * unmounted page. Info sits in the first few hundred bytes in practice; 64 KiB is slack.
+ */
+const HEADER_SCAN_BYTES = 64 * 1024;
+
 interface Parsed {
   id: number;
   /** Byte offset of the element's payload. */
@@ -118,7 +129,9 @@ export async function patchWebmDuration(blob: Blob, durationMs: number): Promise
   if (!blob.type.includes("webm") || !Number.isFinite(durationMs) || durationMs <= 0) return blob;
 
   try {
-    const buffer = await blob.arrayBuffer();
+    // Head only. `tail` is a lazy slice — referencing it costs nothing until the Blob is read.
+    const buffer = await blob.slice(0, HEADER_SCAN_BYTES).arrayBuffer();
+    const tail = blob.slice(HEADER_SCAN_BYTES);
     const view = new DataView(buffer);
 
     const header = readElement(view, 0);
@@ -127,9 +140,15 @@ export async function patchWebmDuration(blob: Blob, durationMs: number): Promise
     const segment = readElement(view, header.start + header.size);
     if (segment.id !== ID_SEGMENT) return blob;
 
-    const segmentEnd = segment.size === null ? buffer.byteLength : segment.start + segment.size;
+    // Clamped to what was actually read: a known Segment size describes the whole file, and
+    // scanning past the head would read uninitialised bytes.
+    const segmentEnd =
+      segment.size === null
+        ? buffer.byteLength
+        : Math.min(segment.start + segment.size, buffer.byteLength);
     const info = findChild(view, segment.start, segmentEnd, ID_INFO);
-    if (!info || info.size === null) return blob;
+    // Info beyond the head is not something to guess at — leave the file alone.
+    if (!info || info.size === null || info.start + info.size > buffer.byteLength) return blob;
 
     // Duration is in TimecodeScale units. MediaRecorder writes the default scale, 1,000,000ns
     // — one millisecond per tick — which is what makes this a straight millisecond count.
@@ -139,7 +158,7 @@ export async function patchWebmDuration(blob: Blob, durationMs: number): Promise
     if (existing && existing.size === 8) {
       const out = new Uint8Array(buffer.slice(0));
       new DataView(out.buffer).setFloat64(existing.start, durationMs);
-      return new Blob([out], { type: blob.type });
+      return new Blob([out, tail], { type: blob.type });
     }
     if (existing) return blob; // present but an unexpected width — leave it alone
 
@@ -165,7 +184,8 @@ export async function patchWebmDuration(blob: Blob, durationMs: number): Promise
     out.set(newInfoSize, info.sizePos);
     if (newSegmentSize) out.set(newSegmentSize, segment.sizePos);
 
-    return new Blob([out], { type: blob.type });
+    // Only `out` — the patched head — was ever materialised; the clusters ride along as a slice.
+    return new Blob([out, tail], { type: blob.type });
   } catch {
     // A recording is worth more than a duration.
     return blob;

@@ -117,7 +117,7 @@ import { useDiagPanelToggle } from "./videoDiagVisibility";
 import { createSignalPacer, type SignalPacer } from "../Utils/signalPacer";
 import { stopAllLocalMediaTracks } from "../Utils/MediaTrackUtils";
 import { logSessionEvent } from "../Utils/sessionEvents";
-import { patchWebmDuration } from "../Utils/webmDuration";
+import { patchRecordingDuration } from "../Utils/recordingDuration";
 import { showAlert, showConfirm } from "../Utils/AlertContext";
 import { applyRnnoiseToStream } from "../Utils/NoiseSuppression";
 import { applyVoiceEnhancementToStream } from "../Utils/VoiceEnhancement";
@@ -2039,22 +2039,35 @@ const buildDspChain = async (
         "video/webm;codecs=vp8,opus",
         "video/webm",
       ];
+      // Construct, do not merely ask. `isTypeSupported` is advisory and some browsers answer
+      // for a container they cannot actually mux — Firefox accepts no MP4 at all, and a
+      // constructor that throws after `getDisplayMedia` has already prompted leaves the user
+      // sharing their screen with nothing recording, which is exactly what recording "behaving
+      // like screen sharing" looks like. Falling through to the next candidate makes a
+      // too-optimistic answer cost nothing.
+      let recorder: MediaRecorder | null = null;
       let selectedMimeType = "";
       for (const mime of mimeTypes) {
-        if (MediaRecorder.isTypeSupported(mime)) {
+        if (!MediaRecorder.isTypeSupported(mime)) continue;
+        try {
+          recorder = new MediaRecorder(combinedStream, { mimeType: mime });
           selectedMimeType = mime;
           break;
+        } catch {
+          // Claimed support, refused the construction. Try the next one.
         }
       }
 
-      if (!selectedMimeType) {
-        showAlert("MediaRecorder not supported in this browser.", "danger");
+      if (!recorder) {
+        showAlert("This browser cannot record the session.", "danger");
+        // Release the capture. Without this the screen stays shared — the picker has already
+        // been accepted by the time we get here — and the only way out is the browser's own
+        // stop control, which is not obvious that it is needed.
         displayStream.getTracks().forEach((t) => t.stop());
         audioContext.close();
         return;
       }
 
-      const recorder = new MediaRecorder(combinedStream, { mimeType: selectedMimeType });
       mediaRecorderRef.current = recorder;
 
       // Said at the start, not at download. Firefox cannot record MP4 at all, so its file is a
@@ -2086,11 +2099,12 @@ const buildDspChain = async (
         hasUnsavedRecordingRef.current = blob.size > 0;
         mediaRecorderRef.current = null;
 
-        // A WebM from MediaRecorder states no duration, so players show 0:00 and cannot seek.
-        // Patched here rather than at download so the blob the room holds is already correct.
-        // `patchWebmDuration` returns the original on anything it cannot parse, and leaves an
-        // MP4 alone, so this is a no-op wherever it has nothing to fix.
-        const ready = blob.size > 0 ? patchWebmDuration(blob, Date.now() - startedAt) : Promise.resolve(blob);
+        // MediaRecorder writes the header before the recording has a length, so neither
+        // container states one: WebM omits Duration, MP4 writes a moov full of zeros ahead of
+        // its fragments. Both make the player guess, which is the scrub bar finishing early.
+        // Patched here rather than at download so the blob the room holds is already correct;
+        // returns the original on anything it cannot parse.
+        const ready = blob.size > 0 ? patchRecordingDuration(blob, Date.now() - startedAt) : Promise.resolve(blob);
         void ready
           .catch(() => blob)
           .then((finalBlob) => {
@@ -2118,8 +2132,21 @@ const buildDspChain = async (
 
       displayStream.getVideoTracks()[0].onended = stopRecording;
     } catch (err: unknown) {
+      // Release anything already acquired. `getDisplayMedia` prompts before most of what
+      // follows can fail, so a throw after that point left the screen genuinely shared with
+      // nothing recording it — the user sees a sharing indicator, no file appears, and the
+      // only way out is the browser's own stop control.
+      recordingDisplayStreamRef.current?.getTracks().forEach((t) => t.stop());
+      recordingDisplayStreamRef.current = null;
+      recordingAudioContextRef.current?.close().catch(() => {});
+      recordingAudioContextRef.current = null;
+      recordingMixRef.current = null;
+      mediaRecorderRef.current = null;
+
       if (err instanceof Error && err.name !== "NotAllowedError") {
-        showAlert("Failed to start recording. Check browser permissions.", "warning");
+        // Not necessarily permissions: an unsupported container fails here too, and blaming
+        // permissions sends the user to fix something that was never wrong.
+        showAlert("Could not start recording in this browser.", "warning");
       }
     }
   };
