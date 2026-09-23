@@ -154,16 +154,22 @@ fn host_absence_grace() -> Duration {
 /// session time, because a pausable cap is an extension mechanism by another name. Only an
 /// explicit "End Session" stops it early.
 ///
-/// `SESSION_MAX_DURATION_SECS` exists to make the flow testable in a minute rather than half an
-/// hour. Deliberately **not** wired into `docker-compose.deploy.yaml` — the cap is policy, and a
-/// deployed override would be a hole in it.
+/// `SESSION_MAX_DURATION_SECS` exists to make the flow testable in a minute rather than the
+/// full length. Deliberately **not** wired into `docker-compose.deploy.yaml` — the cap is
+/// policy, and a deployed override would be a hole in it.
+///
+/// **50 minutes, to match the bookable slot.** Booking hands out 50-minute slots on the hour
+/// (`bookingAvailability.ts`'s `SLOT_MINUTES`, 08:00–08:50, 09:00–09:50, …), and a cap below
+/// the slot silently terminates a consultation the client paid for and was scheduled for —
+/// previously at 30 minutes, twenty minutes early. That ending is not cosmetic: it erases the
+/// session's documents (`erase_ended_session`). Keep the two numbers equal.
 fn session_max_duration() -> Duration {
     Duration::from_secs(
         std::env::var("SESSION_MAX_DURATION_SECS")
             .ok()
             .and_then(|v| v.parse::<u64>().ok())
             .filter(|v| *v > 0)
-            .unwrap_or(1800),
+            .unwrap_or(50 * 60),
     )
 }
 
@@ -2588,11 +2594,24 @@ mod tests {
     #[test]
     fn config_falls_back_on_absent_or_nonsense_values() {
         temp_env_var("SESSION_MAX_DURATION_SECS", "not-a-number", || {
-            assert_eq!(session_max_duration(), Duration::from_secs(1800));
+            assert_eq!(session_max_duration(), Duration::from_secs(50 * 60));
         });
         temp_env_var("SESSION_MAX_DURATION_SECS", "0", || {
-            assert_eq!(session_max_duration(), Duration::from_secs(1800));
+            assert_eq!(session_max_duration(), Duration::from_secs(50 * 60));
         });
+    }
+
+    /// The cap must not sit below the bookable slot. Booking hands out 50-minute slots
+    /// (`bookingAvailability.ts`'s `SLOT_MINUTES`); a shorter cap would force-end a
+    /// consultation the client booked and paid for, and that ending erases its documents.
+    ///
+    /// Pinned here because the two numbers live in different languages and nothing else
+    /// connects them — the previous 30-minute cap against a 50-minute slot is exactly the
+    /// silent mismatch this catches.
+    #[test]
+    fn the_cap_is_never_shorter_than_a_booked_slot() {
+        const SLOT_MINUTES: u64 = 50;
+        assert!(session_max_duration() >= Duration::from_secs(SLOT_MINUTES * 60));
     }
 
     /// Sets an env var for the duration of `body`, restoring whatever was there before.

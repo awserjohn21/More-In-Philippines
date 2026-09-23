@@ -5,6 +5,8 @@ import {
   getAvailableSlotsForDate,
   getAllSlotsForDate,
   getAvailabilityIndicator,
+  SLOT_MINUTES,
+  SLOT_GAP_MINUTES,
 } from '../../components/Client/Calendar/bookingAvailability';
 import type { UnavailableSlot } from '../../components/Client/Calendar/NostrCalendar';
 import type { PublicHoliday } from '../../components/Calendar/holidays';
@@ -35,11 +37,41 @@ function unavailable(startHour: number, endHour: number): UnavailableSlot {
 
 describe('bookingAvailability', () => {
   describe('generateDayTimeSlots', () => {
-    it('produces exactly 6 fixed daily slots', () => {
+    it('produces one slot per hour from 08:00 to 16:00', () => {
       const slots = generateDayTimeSlots(DAY);
-      expect(slots).toHaveLength(6);
-      expect(slots[0].display).toBe('8 AM – 9 AM');
-      expect(slots[1].display).toBe('9:30 AM – 10:30 AM');
+      expect(slots).toHaveLength(9);
+      expect(slots[0].display).toBe('8 AM – 8:50 AM');
+      expect(slots[1].display).toBe('9 AM – 9:50 AM');
+      expect(slots[8].display).toBe('4 PM – 4:50 PM');
+    });
+
+    it('runs every slot for exactly SLOT_MINUTES', () => {
+      // video_conference.rs's session cap is set to this same number. A slot longer than the
+      // cap would book time the room terminates before reaching, erasing its documents with it.
+      for (const slot of generateDayTimeSlots(DAY)) {
+        expect((slot.endTime.getTime() - slot.startTime.getTime()) / 60000).toBe(SLOT_MINUTES);
+      }
+    });
+
+    it('leaves exactly SLOT_GAP_MINUTES between one slot and the next', () => {
+      const slots = generateDayTimeSlots(DAY);
+      for (let i = 1; i < slots.length; i += 1) {
+        expect((slots[i].startTime.getTime() - slots[i - 1].endTime.getTime()) / 60000)
+          .toBe(SLOT_GAP_MINUTES);
+      }
+    });
+
+    it('starts every slot on the hour', () => {
+      // The distinguishing property of the new cadence: 50 + 10 divides an hour exactly,
+      // where the old 60 + 30 did not and alternated onto the half hour.
+      for (const slot of generateDayTimeSlots(DAY)) {
+        expect(slot.startTime.getMinutes()).toBe(0);
+      }
+    });
+
+    it('gives each slot a distinct id', () => {
+      const ids = generateDayTimeSlots(DAY).map((s) => s.id);
+      expect(new Set(ids).size).toBe(ids.length);
     });
   });
 
@@ -81,8 +113,8 @@ describe('bookingAvailability', () => {
   });
 
   describe('getAvailableSlotsForDate', () => {
-    it('returns all 6 slots when nothing is blocked', () => {
-      expect(getAvailableSlotsForDate(DAY, [], [], NOW)).toHaveLength(6);
+    it('returns every slot when nothing is blocked', () => {
+      expect(getAvailableSlotsForDate(DAY, [], [], NOW)).toHaveLength(9);
     });
 
     it('returns an empty array on a holiday', () => {
@@ -92,21 +124,29 @@ describe('bookingAvailability', () => {
     it('filters out only the overlapping slot', () => {
       const blocked = [unavailable(8, 9)];
       const available = getAvailableSlotsForDate(DAY, blocked, [], NOW);
-      expect(available).toHaveLength(5);
-      expect(available.find(s => s.display === '8 AM – 9 AM')).toBeUndefined();
+      expect(available).toHaveLength(8);
+      expect(available.find(s => s.display === '8 AM – 8:50 AM')).toBeUndefined();
+    });
+
+    it('does not spill a block into the next slot, thanks to the 10-minute gap', () => {
+      // 08:00-08:50 is blocked; 09:00-09:50 starts after it and must survive.
+      const blocked = [unavailable(8, 9)];
+      const available = getAvailableSlotsForDate(DAY, blocked, [], NOW);
+      expect(available.find(s => s.display === '9 AM – 9:50 AM')).toBeDefined();
     });
 
     it('excludes a slot whose start time has already passed', () => {
-      // 8-9 AM slot has already started relative to a 9 AM "now".
+      // The 08:00 slot has already started relative to a 09:00 "now"; 09:00 itself is not
+      // "before" now, so eight remain.
       const midMorning = new Date(2026, 7, 10, 9, 0, 0, 0);
       const available = getAvailableSlotsForDate(DAY, [], [], midMorning);
-      expect(available).toHaveLength(5);
-      expect(available.find(s => s.display === '8 AM – 9 AM')).toBeUndefined();
+      expect(available).toHaveLength(8);
+      expect(available.find(s => s.display === '8 AM – 8:50 AM')).toBeUndefined();
     });
 
     it('keeps a slot whose start time is still in the future', () => {
       const available = getAvailableSlotsForDate(DAY, [], [], NOW);
-      expect(available.find(s => s.display === '8 AM – 9 AM')).toBeDefined();
+      expect(available.find(s => s.display === '8 AM – 8:50 AM')).toBeDefined();
     });
   });
 
@@ -114,8 +154,8 @@ describe('bookingAvailability', () => {
     it('marks an elapsed slot unavailable instead of filtering it out', () => {
       const midMorning = new Date(2026, 7, 10, 9, 0, 0, 0);
       const all = getAllSlotsForDate(DAY, [], [], midMorning);
-      expect(all).toHaveLength(6);
-      expect(all.find(s => s.display === '8 AM – 9 AM')?.available).toBe(false);
+      expect(all).toHaveLength(9);
+      expect(all.find(s => s.display === '8 AM – 8:50 AM')?.available).toBe(false);
     });
   });
 
@@ -129,8 +169,8 @@ describe('bookingAvailability', () => {
     });
 
     it('is "yellow" when 1-2 slots remain', () => {
-      // Block 4 of 6 slots, leaving 2 open.
-      const blocked = [unavailable(8, 9), unavailable(9, 11), unavailable(11, 13)];
+      // Block 7 of 9 slots (08:00 through 14:50), leaving 15:00 and 16:00 open.
+      const blocked = [unavailable(8, 15)];
       expect(getAvailabilityIndicator(DAY, blocked, [], NOW)).toBe('yellow');
     });
 
