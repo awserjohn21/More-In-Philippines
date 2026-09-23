@@ -117,6 +117,7 @@ import { useDiagPanelToggle } from "./videoDiagVisibility";
 import { createSignalPacer, type SignalPacer } from "../Utils/signalPacer";
 import { stopAllLocalMediaTracks } from "../Utils/MediaTrackUtils";
 import { logSessionEvent } from "../Utils/sessionEvents";
+import { patchWebmDuration } from "../Utils/webmDuration";
 import { showAlert, showConfirm } from "../Utils/AlertContext";
 import { applyRnnoiseToStream } from "../Utils/NoiseSuppression";
 import { applyVoiceEnhancementToStream } from "../Utils/VoiceEnhancement";
@@ -2043,6 +2044,23 @@ const buildDspChain = async (
       const recorder = new MediaRecorder(combinedStream, { mimeType: selectedMimeType });
       mediaRecorderRef.current = recorder;
 
+      // Said at the start, not at download. Firefox cannot record MP4 at all, so its file is a
+      // WebM that Windows' player and QuickTime will not open — worth knowing while there is
+      // still time to switch browsers, rather than after an hour of privileged consultation.
+      // Keyed off what was actually negotiated, never a user-agent sniff, so it stops being
+      // shown the moment Firefox ships MP4.
+      const isWebm = !selectedMimeType.includes("mp4");
+      if (isWebm) {
+        showAlert(
+          "This browser records to .webm, which some media players cannot open. " +
+            "Chrome or Safari produce a .mp4.",
+          "warning",
+        );
+      }
+      // The clock the file itself does not keep: MediaRecorder writes its header before the
+      // length is knowable.
+      const startedAt = Date.now();
+
       recorder.ondataavailable = (e) => {
         if (e.data.size > 0) recordingChunksRef.current.push(e.data);
       };
@@ -2053,10 +2071,20 @@ const buildDspChain = async (
         // A zero-length blob means nothing was captured; don't claim there is a recording
         // to save, or leaving would warn about a file that doesn't exist.
         hasUnsavedRecordingRef.current = blob.size > 0;
-        onRecordingReady?.(blob);
         mediaRecorderRef.current = null;
-        recordingStopResolveRef.current?.();
-        recordingStopResolveRef.current = null;
+
+        // A WebM from MediaRecorder states no duration, so players show 0:00 and cannot seek.
+        // Patched here rather than at download so the blob the room holds is already correct.
+        // `patchWebmDuration` returns the original on anything it cannot parse, and leaves an
+        // MP4 alone, so this is a no-op wherever it has nothing to fix.
+        const ready = blob.size > 0 ? patchWebmDuration(blob, Date.now() - startedAt) : Promise.resolve(blob);
+        void ready
+          .catch(() => blob)
+          .then((finalBlob) => {
+            onRecordingReady?.(finalBlob);
+            recordingStopResolveRef.current?.();
+            recordingStopResolveRef.current = null;
+          });
       };
 
       recorder.onerror = (e) => {

@@ -51,3 +51,21 @@ if (typeof (globalThis as { createImageBitmap?: unknown }).createImageBitmap !==
     value: async () => ({ width: 1, height: 1, close: () => {} }),
   });
 }
+
+// jsdom's Blob predates Blob.arrayBuffer(), which webmDuration.ts uses to read a recording's
+// header. Without it the module's own catch swallows a TypeError and returns the blob
+// unpatched -- so every test would "pass" the failure path and none would exercise the parse.
+// FileReader is what jsdom does implement, so the polyfill goes through it.
+if (typeof Blob !== 'undefined' && typeof Blob.prototype.arrayBuffer !== 'function') {
+  Object.defineProperty(Blob.prototype, 'arrayBuffer', {
+    writable: true,
+    value(this: Blob) {
+      return new Promise<ArrayBuffer>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result as ArrayBuffer);
+        reader.onerror = () => reject(reader.error);
+        reader.readAsArrayBuffer(this);
+      });
+    },
+  });
+}
