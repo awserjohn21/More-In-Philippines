@@ -39,11 +39,19 @@ RUN apt-get update && \
 # Set the working directory
 WORKDIR /usr/local/bin
 
-# Copy the compiled binary from the builder stage
+# Copy the compiled binaries from the builder stage.
+#
+# `cargo build --release` above builds the whole workspace, so the paywall binary is already
+# produced — it just was not being copied out, which is why nothing served Lightning,
+# on-chain, refund or pro bono routes in a deployment. One image, two binaries: the paywall
+# runs as its own service off this same image (see docker-compose.deploy.yaml) rather than
+# needing a second build.
 COPY --from=builder /app/target/release/src-rust .
+COPY --from=builder /app/target/release/paywall .
 
-# Expose the port your server listens on
+# 6969 is the main backend; the paywall service overrides CMD and listens on 8084.
 EXPOSE 6969
+EXPOSE 8084
 
 # The command to run your server
 CMD ["./src-rust"]
