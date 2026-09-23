@@ -2007,7 +2007,20 @@ const buildDspChain = async (
         ...destination.stream.getAudioTracks(),
       ]);
 
+      // MP4 first. A WebM from MediaRecorder is written without a duration in its header —
+      // it is a live stream, and the length is only known once recording stops — so QuickTime,
+      // Windows' default player and most phones either refuse it or play it unseekable. MP4
+      // with H.264/AAC is the format those players actually open, which is the whole point of
+      // handing a lawyer a file.
+      //
+      // Support is genuinely conditional (Chrome 126+, Safari; Firefox still records WebM
+      // only), so the WebM entries remain as a fallback rather than being replaced — a
+      // recording in a format the browser can produce beats no recording at all. The saved
+      // file's extension follows the blob's real type, so a fallback is still named honestly.
       const mimeTypes = [
+        "video/mp4;codecs=avc1.42E01E,mp4a.40.2",
+        "video/mp4;codecs=avc1,mp4a",
+        "video/mp4",
         "video/webm;codecs=vp9,opus",
         "video/webm;codecs=vp8,opus",
         "video/webm",

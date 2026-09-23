@@ -370,7 +370,12 @@ export default function CounselCarousel() {
                     transform: `translate(-50%, -50%) translateX(${offset * cardSpacing}px) scale(${Math.max(0.55, 1 - abs * SCALE_STEP)})`,
                     zIndex: 100 - abs,
                     opacity: visible ? Math.max(0.25, 1 - abs * 0.35) : 0,
-                    pointerEvents: visible ? (isActive ? "auto" : "none") : "none",
+                    // Every card on screen is usable, not just the middle one. A card that is
+                    // legible but inert reads as broken rather than as decoration — the
+                    // neighbours were rendered at 65% opacity and silently swallowed clicks.
+                    // Only the genuinely hidden ones stay inert.
+                    pointerEvents: visible ? "auto" : "none",
+                    cursor: isActive ? "default" : "pointer",
                     "&::before": {
                       content: '""',
                       position: "absolute",
@@ -382,7 +387,18 @@ export default function CounselCarousel() {
                         `linear-gradient(90deg, ${t.palette.primary.main}, ${t.palette.brand.goldBright})`,
                     },
                   }}
-                  aria-hidden={!isActive}
+                  // Hidden from assistive tech only when it is actually hidden. Marking a
+                  // visible, now-clickable card aria-hidden would leave it reachable by
+                  // pointer and invisible to a screen reader.
+                  aria-hidden={!visible}
+                  onClick={(e) => {
+                    if (isActive) return;
+                    // A click on the card's own button (Book consultation) is that button's,
+                    // not a request to rotate — otherwise the neighbour's primary action
+                    // could never be reached, only centred.
+                    if ((e.target as HTMLElement).closest("button, a")) return;
+                    setActiveIndex(i);
+                  }}
                 >
                   {renderCardContent(c)}
                 </Card>

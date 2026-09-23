@@ -661,16 +661,22 @@ export default function SessionDocuments({
     }
     if (!room) return;
     try {
-      if (doc.kind === "file") {
-        // A stored binary is presented **by reference**, never by value. The broadcast goes
-        // over the presence socket, which caps a frame at 64 KiB and keeps the payload in
-        // server memory for late joiners — so a file embedded as a data URI would be dropped
-        // and would sit there. Recipients fetch the bytes themselves, which the backend now
-        // permits for exactly the document on their room's stage.
-        onPresentChange?.({ ...doc, body: "" });
-      } else {
-        onPresentChange?.({ ...doc, body: await getDocBodyHtml(room, sessionEpoch, doc) });
-      }
+      // Presented **by reference**, never by value — for an authored body exactly as for a
+      // stored binary. The broadcast goes over the presence socket, whose codec caps a frame
+      // at 64 KiB and which keeps the payload in server memory to replay to late joiners.
+      //
+      // The body used to be read over a transient Yjs connection and shipped inside this
+      // frame, left over from when the stage rendered a sanitised snapshot. The stage now
+      // mounts `PresentedDocument`, which binds to the same Yjs document and never reads
+      // `body` — so that payload was unused, and a document of more than a few pages pushed
+      // the frame past the codec's limit, at which point *nothing* arrived and the room
+      // simply never saw the document. Sending the metadata alone also makes Present
+      // immediate rather than waiting up to 8s on the body read.
+      //
+      // Recipients obtain the content themselves: the live Yjs document for an authored
+      // body, and for a stored binary the download route, which the backend permits for
+      // exactly the document on their room's stage.
+      onPresentChange?.({ ...doc, body: "" });
       logSessionEvent(room, "session.document_presented", doc.id);
     } catch {
       showAlert("Could not read that document. Check your connection and try again.", "danger");
