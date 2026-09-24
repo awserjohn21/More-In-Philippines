@@ -260,7 +260,8 @@ pub async fn verify_lawyer_login(
         let refresh_cookie = build_refresh_cookie(refresh_token_str, "refresh_token_lawyer");
 
         return Ok(HttpResponse::Ok()
-            .cookie(refresh_cookie)
+            // `; Partitioned` by hand: build_refresh_cookie says why.
+            .insert_header(("Set-Cookie", format!("{refresh_cookie}; Partitioned")))
             .json(serde_json::json!({
                 "status": "needs_verification",
                 "message": "Lawyer verification required",
@@ -299,7 +300,8 @@ pub async fn verify_lawyer_login(
 
     let mut response = HttpResponse::Ok();
     if let Some(cookie) = grant.refresh_cookie {
-        response.cookie(cookie);
+        // `; Partitioned` by hand: build_refresh_cookie says why.
+        response.insert_header(("Set-Cookie", format!("{cookie}; Partitioned")));
     }
 
     Ok(response.json(body))

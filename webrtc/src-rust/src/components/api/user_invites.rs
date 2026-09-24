@@ -464,7 +464,8 @@ pub async fn redeem_invite(
     }
 
     HttpResponse::Ok()
-        .cookie(refresh_cookie)
+        // `; Partitioned` by hand: build_refresh_cookie says why.
+        .insert_header(("Set-Cookie", format!("{refresh_cookie}; Partitioned")))
         .json(serde_json::json!({
             "status": "ok",
             "npub": user.npub,
