@@ -1,7 +1,12 @@
 import { MlsChatSocket } from "./mlsChatSocket";
 import type { ChatSocketHandlers, ChatMessage } from "./chatSocket";
 import { idCompare } from "./chatMessageOrder";
-import { getRoomChatHistory, appendRoomChatMessage, resolveRoomChatOwnerKey } from "./roomChatCache";
+import {
+  getRoomChatHistory,
+  appendRoomChatMessage,
+  resolveRoomChatOwnerKey,
+  sweepStaleRoomChatHistory,
+} from "./roomChatCache";
 import { convertToHex } from "./NostrUtilsGlobal";
 import { forgetChatLine } from "./chatDiagnostics";
 
@@ -60,12 +65,52 @@ export interface RoomChatMessage extends ChatMessage {
    * Optional only because records cached before this field existed restore
    * without it; the UI falls back for those. */
   isOwn?: boolean;
+  /** The sender's roster name at the moment the message arrived. Stamped then
+   * (and saved with the row) because the roster forgets a participant as soon
+   * as they leave, and a restored history has no roster entry to look up at all. */
+  senderName?: string;
+  /** Own messages only, and only while someone hasn't got it yet — a message
+   * everyone has received carries no `delivery` at all. Session-only: never
+   * persisted, so restored history renders as ordinary messages. */
+  delivery?: RoomChatDelivery;
+}
+
+/** Who an own message hasn't reached yet, by peer npub. */
+export interface RoomChatDelivery {
+  /** Still being published to their line. */
+  pending: string[];
+  /** Publishing to their line failed; `retry` can re-send. */
+  failed: string[];
+  /** They left before it was delivered, so there is nothing to retry. */
+  left: string[];
+}
+
+/** Live bookkeeping behind `RoomChatDelivery`, keyed by the message's clientId. */
+interface DeliveryState {
+  body: string;
+  /** The original send time. A retry reuses it so its echo carries the same
+   * `created_at`, and therefore the same `echoKey`, as the first copy. */
+  sentAtSecs: number;
+  pending: Set<string>;
+  failed: Set<string>;
+  left: Set<string>;
+}
+
+/** Where a lawyer's room history is saved: one room, one session of it. The
+ * epoch is what makes a session that ended while the lawyer was away count as
+ * ended — see `roomChatCache.ts`. */
+export interface RoomChatPersistTarget {
+  roomId: string;
+  epoch: number;
 }
 
 export interface RoomMlsManagerHandlers {
   onMessagesChanged: (messages: RoomChatMessage[]) => void;
   /** Per-line status, keyed by peer npub. */
   onStatusChanged: (perLine: Map<string, LineStatus>) => void;
+  /** The display name for a sender's pubkey hex, if the roster knows it. Read
+   * as each message arrives and stamped onto it as `senderName`. */
+  resolveSenderName?: (hex: string) => string | undefined;
 }
 
 interface Line {
@@ -102,14 +147,17 @@ export class RoomMlsManager {
    * utterance arriving on a second/third line isn't shown again as a new
    * message — see OWN_ECHO_DEDUP_WINDOW_MS. */
   private recentOwnEchoes = new Map<string, number>();
+  /** Per own message (by clientId), which lines haven't confirmed it yet. An
+   * entry is dropped once every line has; see `RoomChatDelivery`. */
+  private deliveries = new Map<string, DeliveryState>();
   private nextTempId = -1;
   private handlers: RoomMlsManagerHandlers;
   private closed = false;
   /** Set only for the lawyer role (gated by the caller) — when present, every
-   * confirmed message is written to local SQLite storage for this room, and
-   * prior history for this room is loaded and shown immediately on
-   * construction, independent of any line's handshake. */
-  private persistRoomId: string | undefined;
+   * confirmed message is written to local IndexedDB storage for this room's
+   * current session, and that session's prior history is loaded and shown
+   * immediately on construction, independent of any line's handshake. */
+  private persist: RoomChatPersistTarget | undefined;
   /** The account persisted rows are filed under — see `resolveRoomChatOwnerKey`.
    * Null disables persistence rather than pooling rows under a shared name. */
   private persistOwnerKey: string | null = null;
@@ -118,20 +166,25 @@ export class RoomMlsManager {
    * the in-memory auth store it is available before any message can arrive. */
   private ownHex: string | null = null;
 
-  constructor(handlers: RoomMlsManagerHandlers, persistRoomId?: string) {
+  constructor(handlers: RoomMlsManagerHandlers, persist?: RoomChatPersistTarget) {
     this.handlers = handlers;
     this.ownHex = resolveRoomChatOwnerKey();
     if (!this.ownHex) {
       log("own identity unresolved — every message will be shown as incoming");
     }
-    this.persistOwnerKey = persistRoomId ? this.ownHex : null;
-    this.persistRoomId = this.persistOwnerKey ? persistRoomId : undefined;
-    if (persistRoomId && !this.persistOwnerKey) {
-      log(`persistence disabled for room ${persistRoomId} — no account key to file history under`);
+    this.persistOwnerKey = persist ? this.ownHex : null;
+    this.persist = this.persistOwnerKey ? persist : undefined;
+    if (persist && !this.persistOwnerKey) {
+      log(`persistence disabled for room ${persist.roomId} — no account key to file history under`);
     }
-    if (this.persistRoomId && this.persistOwnerKey) {
-      log(`lawyer session — loading persisted history for room ${this.persistRoomId}`);
-      getRoomChatHistory(this.persistOwnerKey, this.persistRoomId).then((history) => {
+    if (this.persist && this.persistOwnerKey) {
+      const { roomId, epoch } = this.persist;
+      log(`lawyer session — loading persisted history for room ${roomId}, session epoch ${epoch}`);
+      // Not awaited before the restore: the sweep only ever touches OTHER
+      // epochs' databases, so the two can't interfere, and history shouldn't
+      // wait on enumerating every database in the origin.
+      void sweepStaleRoomChatHistory(this.persistOwnerKey, roomId, epoch);
+      getRoomChatHistory(this.persistOwnerKey, roomId, epoch).then((history) => {
         if (this.closed || history.length === 0) {
           return;
         }
@@ -148,8 +201,8 @@ export class RoomMlsManager {
   /** Best-effort local persistence for this room's confirmed messages. No-op
    * unless this manager was constructed for the lawyer role. */
   private persistIfEnabled(message: RoomChatMessage): void {
-    if (this.persistRoomId && this.persistOwnerKey) {
-      void appendRoomChatMessage(this.persistOwnerKey, this.persistRoomId, message);
+    if (this.persist && this.persistOwnerKey) {
+      void appendRoomChatMessage(this.persistOwnerKey, this.persist.roomId, this.persist.epoch, message);
     }
   }
 
@@ -231,6 +284,14 @@ export class RoomMlsManager {
       return;
     }
     log(`line closed: ${short(peerNpub)} (participant left)`);
+    // Before the socket closes: closing reports every still-queued send as
+    // failed, and by then there is no line left to retry on. Moving the peer to
+    // `left` first means those late callbacks find nothing pending and do nothing.
+    this.deliveries.forEach((d) => {
+      if (d.pending.delete(peerNpub) || d.failed.delete(peerNpub)) {
+        d.left.add(peerNpub);
+      }
+    });
     line.socket.close();
     // Drop the diagnostics record too, so if they rejoin the panel times the
     // new handshake rather than showing the old one's elapsed clock.
@@ -271,21 +332,28 @@ export class RoomMlsManager {
     // immediately as sent rather than left pending forever waiting for an
     // echo that will never arrive.
     const hasLines = this.lines.size > 0;
+    // Every own message gets a clientId, solo sends included: it is the React
+    // key, and a solo send's numeric temp id restarts at -1 on every reload, so
+    // it collides with restored rows that were saved under the same counter.
+    // Only a send with lines to deliver to carries `status`, which is what
+    // marks it reconcilable in `mergeMessage`.
     const clientId = crypto.randomUUID();
+    const sentAtSecs = Math.floor(Date.now() / 1000);
     const optimistic: RoomChatMessage = {
       id: this.nextTempId--,
       conversation_id: -1,
       sender_user_id: -1,
       body: trimmed,
       created_at: new Date().toISOString(),
-      ...(hasLines ? { status: "sending" as const, clientId } : {}),
+      clientId,
+      ...(hasLines ? { status: "sending" as const } : {}),
       sourceNpub: "__self__",
       isOwn: true,
     };
     this.optimistic.push(optimistic);
-    this.emitMessages();
 
     if (!hasLines) {
+      this.emitMessages();
       log("message shown locally only — no other participant in the room yet");
       // No echo will ever arrive to reconcile this via mergeMessage (there's
       // no one to send it to), so persist it here directly.
@@ -293,20 +361,95 @@ export class RoomMlsManager {
       return true;
     }
 
-    const targets: string[] = [];
+    const delivery: DeliveryState = {
+      body: trimmed,
+      sentAtSecs,
+      pending: new Set(),
+      failed: new Set(),
+      left: new Set(),
+    };
+    this.deliveries.set(clientId, delivery);
     this.lines.forEach((line, peerNpub) => {
-      if (line.socket.send(trimmed)) {
-        targets.push(peerNpub);
+      // Marked pending before sending, so a callback that fires synchronously
+      // still finds it.
+      delivery.pending.add(peerNpub);
+      const accepted = line.socket.send(trimmed, undefined, {
+        sentAtSecs,
+        onPublished: (ok) => this.onLinePublished(clientId, peerNpub, ok),
+      });
+      if (!accepted) {
+        delivery.pending.delete(peerNpub);
+        delivery.failed.add(peerNpub);
       }
     });
+    const targets = [...this.lines.keys()].filter((npub) => !delivery.failed.has(npub));
     log(`message sent to ${targets.length} line(s): ${targets.map(short).join(", ") || "(none)"}`);
 
     if (targets.length === 0) {
+      this.deliveries.delete(clientId);
       this.optimistic = this.optimistic.filter((m) => m.clientId !== clientId);
       this.emitMessages();
       return false;
     }
+    this.emitMessages();
     return true;
+  }
+
+  /**
+   * Re-sends an own message to the lines it failed on, keeping its original
+   * send time so the copies still collapse into one bubble here. Lines that
+   * already have it are not sent it again, and a peer who has left is skipped —
+   * there is nothing to retry to. Returns whether anything was re-sent.
+   */
+  retry(clientId: string): boolean {
+    const delivery = this.deliveries.get(clientId);
+    if (this.closed || !delivery || delivery.failed.size === 0) {
+      return false;
+    }
+    // A retry can land long after the first copy's echo, past the dedup window,
+    // and would then show as a second bubble. Re-arm it for this utterance.
+    const createdAt = new Date(delivery.sentAtSecs * 1000).toISOString();
+    this.recentOwnEchoes.set(echoKey({ created_at: createdAt, body: delivery.body }), Date.now());
+
+    let resent = 0;
+    for (const peerNpub of [...delivery.failed]) {
+      const line = this.lines.get(peerNpub);
+      if (!line || line.status !== "open") {
+        continue;
+      }
+      delivery.failed.delete(peerNpub);
+      delivery.pending.add(peerNpub);
+      const accepted = line.socket.send(delivery.body, undefined, {
+        sentAtSecs: delivery.sentAtSecs,
+        onPublished: (ok) => this.onLinePublished(clientId, peerNpub, ok),
+      });
+      if (accepted) {
+        resent++;
+      } else {
+        delivery.pending.delete(peerNpub);
+        delivery.failed.add(peerNpub);
+      }
+    }
+    log(`retry re-sent to ${resent} line(s); ${delivery.failed.size} still failed`);
+    this.emitMessages();
+    return resent > 0;
+  }
+
+  /** One line's publish outcome for one own message. Ignored once that peer is
+   * no longer pending for it — they left, or it has already been settled. */
+  private onLinePublished(clientId: string, peerNpub: string, ok: boolean): void {
+    const delivery = this.deliveries.get(clientId);
+    if (!delivery || !delivery.pending.delete(peerNpub)) {
+      return;
+    }
+    if (!ok) {
+      delivery.failed.add(peerNpub);
+      log(`message not delivered to ${short(peerNpub)}`);
+    }
+    if (delivery.pending.size === 0 && delivery.failed.size === 0 && delivery.left.size === 0) {
+      this.deliveries.delete(clientId);
+    }
+    this.emitMessages();
   }
 
   private pruneRecentOwnEchoes(): void {
@@ -343,7 +486,8 @@ export class RoomMlsManager {
           `peer=${line.peerHex.slice(0, 12)}… own=${this.ownHex?.slice(0, 12) ?? "(unresolved)"} — showing as incoming`,
       );
     }
-    return { ...m, sourceNpub: peerNpub, isOwn };
+    const senderName = isOwn ? undefined : this.handlers.resolveSenderName?.(sender);
+    return { ...m, sourceNpub: peerNpub, isOwn, ...(senderName ? { senderName } : {}) };
   }
 
   /**
@@ -390,7 +534,11 @@ export class RoomMlsManager {
       (m) => m.status === "sending" && m.body === incoming.body,
     );
     if (optimisticIdx !== -1) {
-      this.optimistic.splice(optimisticIdx, 1);
+      const [reconciled] = this.optimistic.splice(optimisticIdx, 1);
+      // The real message takes over the optimistic entry's clientId: it keeps
+      // the bubble's React key stable across the swap, and it is what the
+      // delivery bookkeeping is keyed on.
+      incoming.clientId = reconciled.clientId;
       this.recentOwnEchoes.set(echoKey(incoming), Date.now());
       display();
       return;
@@ -408,7 +556,16 @@ export class RoomMlsManager {
     const all: RoomChatMessage[] = [...this.optimistic];
     this.archivedMessages.forEach((messages) => all.push(...messages));
     this.lines.forEach((line) => all.push(...line.messages));
-    this.handlers.onMessagesChanged(sortMessages(all));
+    // Decorated on copies, never on the stored objects, so delivery state can't
+    // leak into anything persisted.
+    const decorated = all.map((m) => {
+      const d = m.isOwn && m.clientId ? this.deliveries.get(m.clientId) : undefined;
+      if (!d || (d.pending.size === 0 && d.failed.size === 0 && d.left.size === 0)) {
+        return m;
+      }
+      return { ...m, delivery: { pending: [...d.pending], failed: [...d.failed], left: [...d.left] } };
+    });
+    this.handlers.onMessagesChanged(sortMessages(decorated));
   }
 
   private emitStatus(): void {

@@ -22,11 +22,13 @@ jest.mock("../../components/Utils/roomChatCache", () => ({
 	getRoomChatHistory: jest.fn(async () => []),
 	appendRoomChatMessage: jest.fn(async () => undefined),
 	clearRoomChatHistory: jest.fn(async () => undefined),
+	sweepStaleRoomChatHistory: jest.fn(async () => undefined),
 }));
 
 import { nip19 } from "nostr-tools";
 import { RoomMlsManager } from "../../components/Utils/roomMlsManager";
 import { MlsChatSocket } from "../../components/Utils/mlsChatSocket";
+import { getRoomChatHistory, sweepStaleRoomChatHistory } from "../../components/Utils/roomChatCache";
 import type { ChatSocketHandlers, ChatMessage } from "../../components/Utils/chatSocket";
 import type { RoomChatMessage } from "../../components/Utils/roomMlsManager";
 
@@ -162,8 +164,9 @@ test("sendMessage fans out to every open line and shows exactly one optimistic e
 	const ok = manager.sendMessage("hello room");
 
 	expect(ok).toBe(true);
-	expect(sockets.get(A.npub)!.send).toHaveBeenCalledWith("hello room");
-	expect(sockets.get(B.npub)!.send).toHaveBeenCalledWith("hello room");
+	const expectedOpts = expect.objectContaining({ sentAtSecs: expect.any(Number), onPublished: expect.any(Function) });
+	expect(sockets.get(A.npub)!.send).toHaveBeenCalledWith("hello room", undefined, expectedOpts);
+	expect(sockets.get(B.npub)!.send).toHaveBeenCalledWith("hello room", undefined, expectedOpts);
 	const afterSend = onMessagesChanged.mock.calls.at(-1)?.[0] as ChatMessage[];
 	expect(afterSend).toHaveLength(1);
 	expect(afterSend[0].status).toBe("sending");
@@ -389,4 +392,153 @@ test("sendMessage with no open lines still shows the message locally, immediatel
 	expect(last).toHaveLength(1);
 	expect(last[0].body).toBe("hello");
 	expect(last[0].status).toBeUndefined(); // shown as sent, not left "sending" forever
+});
+
+// --- Saved history is filed per session epoch ---
+
+test("a lawyer's manager sweeps other sessions and restores only the current epoch", () => {
+	new RoomMlsManager({ onMessagesChanged: jest.fn(), onStatusChanged: jest.fn() }, { roomId: "room1", epoch: 4 });
+	expect(sweepStaleRoomChatHistory).toHaveBeenCalledWith(OWN.hex, "room1", 4);
+	expect(getRoomChatHistory).toHaveBeenCalledWith(OWN.hex, "room1", 4);
+});
+
+// --- Delivery state ---
+
+/** The options the manager passed on its `nth` send to `peer` (default: the latest). */
+const sendOpts = (peer: { npub: string }, nth = -1) =>
+	sockets.get(peer.npub)!.send.mock.calls.at(nth)?.[2] as { onPublished: (ok: boolean) => void; sentAtSecs: number };
+
+const lastMessages = (calls: jest.Mock) => calls.mock.calls.at(-1)?.[0] as RoomChatMessage[];
+
+/** A manager with open lines to `peers`, ready to send. */
+const openRoom = (peers: { npub: string }[]) => {
+	const onMessagesChanged = jest.fn();
+	const manager = new RoomMlsManager({ onMessagesChanged, onStatusChanged: jest.fn() });
+	peers.forEach((p) => {
+		manager.openLine(p.npub);
+		sockets.get(p.npub)!.handlers.onOpen?.();
+	});
+	return { manager, onMessagesChanged };
+};
+
+test("a message shows as pending until every line confirms, then carries no delivery field", () => {
+	const { manager, onMessagesChanged } = openRoom([A, B]);
+	manager.sendMessage("hello");
+	expect(lastMessages(onMessagesChanged)[0].delivery?.pending.sort()).toEqual([A.npub, B.npub].sort());
+
+	sendOpts(A).onPublished(true);
+	expect(lastMessages(onMessagesChanged)[0].delivery?.pending).toEqual([B.npub]);
+
+	sendOpts(B).onPublished(true);
+	expect(lastMessages(onMessagesChanged)[0].delivery).toBeUndefined();
+});
+
+test("a line whose publish fails is named as not delivered, and the others still count as delivered", () => {
+	const { manager, onMessagesChanged } = openRoom([A, B]);
+	manager.sendMessage("hello");
+	sendOpts(A).onPublished(true);
+	sendOpts(B).onPublished(false);
+
+	const delivery = lastMessages(onMessagesChanged)[0].delivery;
+	expect(delivery).toEqual({ pending: [], failed: [B.npub], left: [] });
+});
+
+test("retry re-sends only to the failed line, with the original send time", () => {
+	const { manager, onMessagesChanged } = openRoom([A, B]);
+	manager.sendMessage("hello");
+	const clientId = lastMessages(onMessagesChanged)[0].clientId as string;
+	const { sentAtSecs } = sendOpts(A);
+	sendOpts(A).onPublished(true);
+	sendOpts(B).onPublished(false);
+
+	expect(manager.retry(clientId)).toBe(true);
+
+	expect(sockets.get(A.npub)!.send).toHaveBeenCalledTimes(1); // not re-sent to the line that has it
+	expect(sockets.get(B.npub)!.send).toHaveBeenCalledTimes(2);
+	expect(sockets.get(B.npub)!.send.mock.calls[1][0]).toBe("hello");
+	expect(sendOpts(B).sentAtSecs).toBe(sentAtSecs);
+	expect(lastMessages(onMessagesChanged)[0].delivery?.pending).toEqual([B.npub]);
+
+	sendOpts(B).onPublished(true);
+	expect(lastMessages(onMessagesChanged)[0].delivery).toBeUndefined();
+});
+
+test("a retry's echo is collapsed into the existing bubble, even long after the first echo", () => {
+	jest.useFakeTimers();
+	try {
+		const { manager, onMessagesChanged } = openRoom([A, B]);
+		manager.sendMessage("hello");
+		const clientId = lastMessages(onMessagesChanged)[0].clientId as string;
+		const createdAt = new Date(sendOpts(A).sentAtSecs * 1000).toISOString();
+		sendOpts(A).onPublished(true);
+		sendOpts(B).onPublished(false);
+		sockets.get(A.npub)!.handlers.onMessage?.(
+			msg({ id: "echoA", sender_user_id: OWN.hex, body: "hello", created_at: createdAt }),
+		);
+
+		jest.advanceTimersByTime(10 * 60_000); // well past the echo dedup window
+		manager.retry(clientId);
+		sendOpts(B).onPublished(true);
+		sockets.get(B.npub)!.handlers.onMessage?.(
+			msg({ id: "echoB-retry", sender_user_id: OWN.hex, body: "hello", created_at: createdAt }),
+		);
+
+		const last = lastMessages(onMessagesChanged);
+		expect(last).toHaveLength(1);
+		expect(last[0].clientId).toBe(clientId); // the reconciled message kept the optimistic key
+		expect(last[0].delivery).toBeUndefined();
+	} finally {
+		jest.useRealTimers();
+	}
+});
+
+test("a peer who leaves before a message is delivered is reported as left, not failed", () => {
+	const { manager, onMessagesChanged } = openRoom([A, B]);
+	manager.sendMessage("hello");
+	sendOpts(A).onPublished(true);
+	const { onPublished: bLate } = sendOpts(B);
+
+	manager.closeLine(B.npub);
+	bLate(false); // the socket reports its dropped queue on close; must not resurrect B as failed
+
+	const delivery = lastMessages(onMessagesChanged).find((m) => m.isOwn)?.delivery;
+	expect(delivery).toEqual({ pending: [], failed: [], left: [B.npub] });
+});
+
+test("a line that refuses the send outright is failed immediately", () => {
+	const { manager, onMessagesChanged } = openRoom([A, B]);
+	sockets.get(B.npub)!.send.mockReturnValueOnce(false);
+	manager.sendMessage("hello");
+	expect(lastMessages(onMessagesChanged)[0].delivery).toEqual({ pending: [A.npub], failed: [B.npub], left: [] });
+});
+
+// --- Sender names and keys ---
+
+test("each incoming message is stamped with the sender's name, and keeps it after they leave", () => {
+	const onMessagesChanged = jest.fn();
+	const names = new Map([[A.hex, "Juan"]]);
+	const manager = new RoomMlsManager({
+		onMessagesChanged,
+		onStatusChanged: jest.fn(),
+		resolveSenderName: (hex) => names.get(hex),
+	});
+	manager.openLine(A.npub);
+	sockets.get(A.npub)!.handlers.onMessage?.(msg({ id: "a1", sender_user_id: A.hex, body: "hi" }));
+
+	names.clear(); // the roster forgets them the moment they leave
+	manager.closeLine(A.npub);
+
+	const [m] = lastMessages(onMessagesChanged);
+	expect(m.senderName).toBe("Juan");
+});
+
+test("solo sends each get a unique clientId but no status, so they're never reconcilable", () => {
+	const onMessagesChanged = jest.fn();
+	const manager = new RoomMlsManager({ onMessagesChanged, onStatusChanged: jest.fn() });
+	manager.sendMessage("one");
+	manager.sendMessage("two");
+
+	const last = lastMessages(onMessagesChanged);
+	expect(last.every((m) => typeof m.clientId === "string" && m.status === undefined)).toBe(true);
+	expect(new Set(last.map((m) => m.clientId)).size).toBe(2);
 });

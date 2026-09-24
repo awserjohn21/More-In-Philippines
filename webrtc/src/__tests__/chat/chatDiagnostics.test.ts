@@ -9,6 +9,7 @@
 import {
   classifyChatVerdict,
   recordChatStage,
+  recordChatGhostDropped,
   forgetChatLine,
   getChatLineDiag,
   formatChatDiagnostics,
@@ -29,6 +30,7 @@ const record = (over: Partial<ChatLineDiag> = {}): ChatLineDiag => ({
   welcomeSendAttempts: 0,
   peerKeyPackageStale: false,
   groupId: null,
+  ghostsDropped: 0,
   ...over,
 });
 
@@ -79,6 +81,10 @@ describe("classifyChatVerdict", () => {
     expect(classifyChatVerdict(record({ stage: "publishing-key-package" }), 5_000)).toBe("publishing-identity");
   });
 
+  test("a room line with a group that the peer hasn't answered in yet reads as confirming", () => {
+    expect(classifyChatVerdict(record({ stage: "confirming" }), 5_000)).toBe("confirming-peer");
+  });
+
   test.each(["engine", "relays", "creating-group", "sending-welcome"] as const)(
     "transient stage %s reads as establishing",
     (stage) => {
@@ -123,6 +129,27 @@ describe("recordChatStage", () => {
     expect(classifyChatVerdict(rec, Date.now())).toBe("connected");
   });
 
+  test("a confirming line is not dragged back by the welcome-retry loop, and still reaches open", () => {
+    recordChatStage(PEER, "creating-group");
+    recordChatStage(PEER, "confirming", { groupId: "g1" });
+    recordChatStage(PEER, "sending-welcome", { attempt: 1 });
+    expect(getChatLineDiag(PEER)!.stage).toBe("confirming");
+    expect(getChatLineDiag(PEER)!.timeToConnectMs).toBeNull(); // not connected until confirmed
+
+    recordChatStage(PEER, "open", { groupId: "g1" });
+    expect(getChatLineDiag(PEER)!.stage).toBe("open");
+    expect(getChatLineDiag(PEER)!.timeToConnectMs).not.toBeNull();
+  });
+
+  test("dropping a stale group counts it and moves the line back to waiting", () => {
+    recordChatStage(PEER, "confirming", { groupId: "ghost" });
+    recordChatGhostDropped(PEER);
+    const rec = getChatLineDiag(PEER)!;
+    expect(rec.ghostsDropped).toBe(1);
+    expect(rec.stage).toBe("awaiting-invite");
+    expect(rec.groupId).toBeNull();
+  });
+
   test("an open line can still be moved to failed", () => {
     recordChatStage(PEER, "open", { groupId: "g1" });
     recordChatStage(PEER, "failed", { error: "INVALID_NSEC" });
@@ -153,5 +180,11 @@ describe("formatChatDiagnostics", () => {
     const text = formatChatDiagnostics([{ peerPubkeyHex: PEER, label: "Maria Santos" }]);
     expect(text).toContain("waiting-for-peer");
     expect(text).toContain("kpFetch×4");
+  });
+
+  test("shows how many stale groups a line dropped", () => {
+    recordChatStage(PEER, "confirming", { groupId: "ghost" });
+    recordChatGhostDropped(PEER);
+    expect(formatChatDiagnostics([{ peerPubkeyHex: PEER, label: "Maria Santos" }])).toContain("ghost×1");
   });
 });

@@ -88,6 +88,7 @@ import { getSharedInbox } from "../../components/Utils/mlsInboxShared";
 import { getCachedActiveGroupId, putCachedActiveGroupId } from "../../components/Utils/mlsStateCache";
 import { getNamespacedAccountInfo } from "../../components/Utils/AuthContext";
 import { fetchDmRelays } from "../../components/Utils/NostrUtilsGlobal";
+import { forgetChatLine, getChatLineDiag } from "../../components/Utils/chatDiagnostics";
 import type { GroupListenerHandlers, WelcomeListenerHandlers } from "../../components/Utils/mlsInboxShared";
 import type { ChatSocketHandlers } from "../../components/Utils/chatSocket";
 
@@ -303,6 +304,36 @@ const deliverWelcome = async (
 	welcomeHandlers?.onGroupJoined?.({ mlsGroupId, welcomeCreatedAt });
 	await jest.advanceTimersByTimeAsync(0);
 };
+
+/** Tags of every message the socket asked the engine to encrypt into `mlsGroupId`. */
+const sentTags = (session: ReturnType<typeof makeSession>, mlsGroupId?: string): string[][][] =>
+	session.createMessage.mock.calls
+		.filter(([g]) => mlsGroupId === undefined || g === mlsGroupId)
+		.map(([, , tags]) => JSON.parse(tags ?? "[]") as string[][]);
+
+/** The nonce of the latest room challenge (ROOM_HELLO_TAG) the socket sent into `mlsGroupId`. */
+const latestHelloNonce = (session: ReturnType<typeof makeSession>, mlsGroupId: string): string | undefined =>
+	sentTags(session, mlsGroupId)
+		.flat()
+		.filter((t) => t[0] === "room-hello")
+		.pop()?.[1];
+
+/** Delivers a message from the peer on `mlsGroupId`'s listener. */
+const deliverFromPeer = (mlsGroupId: string, tags: string[][], content = "", id = `evt-${Math.random()}`) =>
+	groupHandlersByGroupId.get(mlsGroupId)!.onMessage?.({ id, sender: "hexPEER", content, tags, createdAt: 1 });
+
+/**
+ * Plays the peer's side of a room line's challenge: answers the latest hello the
+ * socket sent into `mlsGroupId` with its own nonce, which is what opens the line.
+ */
+const confirmRoomLine = (session: ReturnType<typeof makeSession>, mlsGroupId: string) => {
+	const nonce = latestHelloNonce(session, mlsGroupId);
+	if (!nonce) throw new Error(`no room-hello was sent into ${mlsGroupId}`);
+	deliverFromPeer(mlsGroupId, [["room-hello-ack", nonce]]);
+};
+
+/** Mirrors ROOM_CONFIRM_TIMEOUT_MS in mlsChatSocket.ts (not exported). */
+const ROOM_CONFIRM_TIMEOUT_MS = 15_000;
 
 /** Mirrors STALE_ROOM_WELCOME_MAX_AGE_S in mlsChatSocket.ts (not exported). */
 const STALE_ROOM_WELCOME_MAX_AGE_S = 180;
@@ -626,13 +657,17 @@ test("resumeExisting: false (room-chat) never sends or reacts to acks", async ()
 	]);
 	welcomeHandlers?.onGroupJoined?.({ mlsGroupId: "room-group" });
 	await flush();
+	confirmRoomLine(session, "room-group");
+	// The line's own challenge traffic is the only thing it has sent so far.
+	const sentBefore = session.createMessage.mock.calls.length;
 
 	const groupHandlers = groupHandlersByGroupId.get("room-group");
 	groupHandlers!.onMessage?.({ id: "evt1", sender: "hexPEER", content: "hi", tags: [], createdAt: 1 });
 	await flush();
 
 	expect(handlers.onMessage).toHaveBeenCalled(); // the real message still surfaces
-	expect(session.createMessage).not.toHaveBeenCalled(); // but no ack is ever sent
+	expect(session.createMessage).toHaveBeenCalledTimes(sentBefore); // but no ack is ever sent
+	expect(sentTags(session).flat().some((t) => t[0] === "ack-of")).toBe(false);
 });
 
 test("send before the group is ready queues, then flushes on ready", async () => {
@@ -658,6 +693,51 @@ test("send before the group is ready queues, then flushes on ready", async () =>
 	// 4th arg is the real send-time captured in send(), not a fixed value.
 	expect(session.createMessage).toHaveBeenCalledWith("group-1", "queued", "[]", expect.any(Number));
 	expect(sendGroupMessage).toHaveBeenCalled();
+});
+
+test("onPublished reports each send's own relay outcome, and a supplied sentAtSecs is used as-is", async () => {
+	const session = makeSession("aaa");
+	(createEngine as jest.Mock).mockResolvedValue(session);
+	(fetchPeerKeyPackage as jest.Mock).mockResolvedValue(null);
+	const socket = new MlsChatSocket("npubPEER", makeHandlers());
+	await flush();
+	session.getGroups.mockResolvedValue([
+		{ mlsGroupId: "group-1", nostrGroupId: "ng1", name: "x", memberPubkeys: ["aaa", "hexPEER"] },
+	]);
+	welcomeHandlers?.onGroupJoined?.({ mlsGroupId: "group-1" });
+	await flush();
+
+	const accepted = jest.fn();
+	socket.send("goes through", undefined, { onPublished: accepted, sentAtSecs: 1234 });
+	await flush();
+	expect(session.createMessage).toHaveBeenLastCalledWith("group-1", "goes through", "[]", 1234);
+	expect(accepted).toHaveBeenCalledWith(true);
+
+	(sendGroupMessage as jest.Mock).mockResolvedValueOnce(false);
+	const rejected = jest.fn();
+	socket.send("rejected", undefined, { onPublished: rejected });
+	await flush();
+	expect(rejected).toHaveBeenCalledWith(false);
+
+	session.createMessage.mockRejectedValueOnce(new Error("boom"));
+	const threw = jest.fn();
+	socket.send("throws", undefined, { onPublished: threw });
+	await flush();
+	expect(threw).toHaveBeenCalledWith(false);
+	expect([accepted, rejected, threw].every((f) => f.mock.calls.length === 1)).toBe(true);
+});
+
+test("a send still queued when the socket closes reports onPublished(false)", async () => {
+	const session = makeSession("aaa");
+	(createEngine as jest.Mock).mockResolvedValue(session);
+	(fetchPeerKeyPackage as jest.Mock).mockResolvedValue(null); // never ready
+	const socket = new MlsChatSocket("npubPEER", makeHandlers());
+	await flush();
+
+	const onPublished = jest.fn();
+	expect(socket.send("stuck", undefined, { onPublished })).toBe(true);
+	socket.close();
+	expect(onPublished).toHaveBeenCalledWith(false);
 });
 
 test("retries publishing its own key package until a relay actually accepts it, before doing anything else", async () => {
@@ -1158,6 +1238,7 @@ test("resumeExisting: false non-initiator still accepts a genuinely new welcome 
 	]);
 	welcomeHandlers?.onGroupJoined?.({ mlsGroupId: "new-room-group" });
 	await flush();
+	confirmRoomLine(session, "new-room-group");
 
 	expect(handlers.onOpen).toHaveBeenCalledTimes(1);
 	expect(handlers.onHistory).not.toHaveBeenCalled(); // still no history replay for a room line
@@ -1182,6 +1263,7 @@ test("welcome matching checks the SPECIFIC incoming group id, not just any group
 	]);
 	welcomeHandlers?.onGroupJoined?.({ mlsGroupId: "genuinely-new-group" });
 	await flush();
+	confirmRoomLine(session, "genuinely-new-group");
 
 	expect(handlers.onOpen).toHaveBeenCalledTimes(1);
 	// If the old ambiguity bug were present, loadHistory (or a wrong groupId
@@ -1645,43 +1727,335 @@ test("resends multiple unconfirmed messages in their original order, not getMess
 // encrypted line and neither received anything. Observed live, with one pair
 // holding groups 72103d8f and 4a862f0f simultaneously.
 //
-// These two tests are the convergence proof: for the same pair of ids, the side
-// holding "aaa-group" keeps it and the side holding "bbb-group" adopts it, so
-// both independently land on "aaa-group" instead of swapping.
+// These two tests are the convergence proof: each side has built its own group
+// and neither is confirmed yet. For the same pair of ids, the side holding
+// "aaa-group" keeps it and the side holding "bbb-group" adopts it, so both
+// independently land on "aaa-group" instead of swapping.
 
-test("glare: a competing welcome with a LARGER group id is ignored", async () => {
-	jest.useFakeTimers();
-	const session = makeSession("zzz"); // non-initiator — joins via welcome
+/** A room line that has just built (and invited the peer into) its own group. */
+const openCreatedRoomLine = async (createdGroupId: string) => {
+	const session = makeSession("aaa"); // initiator ("aaa" < "hexPEER")
+	session.createGroup.mockResolvedValue({ mlsGroupId: createdGroupId, welcomeRumors: ["welcome-json"] });
 	(createEngine as jest.Mock).mockResolvedValue(session);
+	(fetchPeerKeyPackage as jest.Mock).mockResolvedValue(freshKp());
 	const handlers = makeHandlers();
-	new MlsChatSocket("npubPEER", handlers, { resumeExisting: false }); // room line
+	const socket = new MlsChatSocket("npubPEER", handlers, { resumeExisting: false });
 	await jest.advanceTimersByTimeAsync(0);
+	expect(registerGroupListener).toHaveBeenCalledWith(createdGroupId, expect.any(Object));
+	return { session, handlers, socket };
+};
 
-	await deliverWelcome(session, "aaa-group");
-	expect(registerGroupListener).toHaveBeenCalledWith("aaa-group", expect.any(Object));
+test("glare: our own unconfirmed group beats a competing welcome with a LARGER id", async () => {
+	jest.useFakeTimers();
+	const { session } = await openCreatedRoomLine("aaa-group");
 
 	// The peer created their own group at the same moment and invites us in.
-	await deliverWelcome(session, "bbb-group");
+	await deliverWelcome(session, "bbb-group", "aaa");
 
 	expect(registerGroupListener).not.toHaveBeenCalledWith("bbb-group", expect.any(Object));
 	jest.useRealTimers();
 });
 
-test("glare: a competing welcome with a SMALLER group id is adopted", async () => {
+test("glare: a competing welcome with a SMALLER id beats our own unconfirmed group", async () => {
+	jest.useFakeTimers();
+	const { session, handlers } = await openCreatedRoomLine("bbb-group");
+
+	await deliverWelcome(session, "aaa-group", "aaa");
+
+	// Both sides of the pair now sit on "aaa-group" — they converge, not swap.
+	expect(registerGroupListener).toHaveBeenCalledWith("aaa-group", expect.any(Object));
+	confirmRoomLine(session, "aaa-group");
+	expect(handlers.onOpen).toHaveBeenCalledTimes(1);
+	jest.useRealTimers();
+});
+
+// --- Room lines prove the peer is in the same group ---------------------------
+//
+// A room line used to report itself open the moment it held a group. Every new
+// page replays the invites the relays still hold for it, so a line could join a
+// group from a page that no longer exists and sit there "open" talking to nobody:
+// live, CD was in 52df9b33 and 9044a8ad while hotdog and Saul were in 79837534
+// and a90ef487. Now a room line opens only once the peer answers a fresh
+// challenge in that group, which a dead group can never do.
+
+/** Advances fake time in 3s chunks, so each timer's async follow-up settles in order. */
+const advance = async (ms: number) => {
+	for (let left = ms; left > 0; left -= 3_000) {
+		await jest.advanceTimersByTimeAsync(Math.min(3_000, left));
+	}
+};
+
+const helloCount = (session: ReturnType<typeof makeSession>, mlsGroupId: string) =>
+	sentTags(session, mlsGroupId)
+		.flat()
+		.filter((t) => t[0] === "room-hello").length;
+
+/** The unregister function the socket received when it started listening to `mlsGroupId`. */
+const unregisterFor = (mlsGroupId: string) =>
+	registerGroupListener.mock.results[registerGroupListener.mock.calls.findIndex(([g]) => g === mlsGroupId)]
+		.value as jest.Mock;
+
+test("a room line challenges the peer and opens only once they answer OUR nonce", async () => {
 	jest.useFakeTimers();
 	const session = makeSession("zzz");
 	(createEngine as jest.Mock).mockResolvedValue(session);
 	const handlers = makeHandlers();
-	new MlsChatSocket("npubPEER", handlers, { resumeExisting: false }); // room line
+	new MlsChatSocket("npubPEER", handlers, { resumeExisting: false });
+	await jest.advanceTimersByTimeAsync(0);
+	await deliverWelcome(session, "grp");
+
+	const nonce = latestHelloNonce(session, "grp");
+	expect(nonce).toBeDefined();
+	expect(handlers.onOpen).not.toHaveBeenCalled();
+
+	// An answer to some other challenge — e.g. replayed from an earlier session.
+	deliverFromPeer("grp", [["room-hello-ack", "not-our-nonce"]]);
+	expect(handlers.onOpen).not.toHaveBeenCalled();
+
+	// Unanswered, the same challenge is repeated.
+	await advance(3_000);
+	expect(helloCount(session, "grp")).toBe(2);
+	expect(latestHelloNonce(session, "grp")).toBe(nonce);
+
+	confirmRoomLine(session, "grp");
+	expect(handlers.onOpen).toHaveBeenCalledTimes(1);
+
+	// Answered, it stops.
+	await advance(9_000);
+	expect(helloCount(session, "grp")).toBe(2);
+	jest.useRealTimers();
+});
+
+test("a room line answers the peer's challenge with the peer's nonce, and challenge traffic never renders", async () => {
+	jest.useFakeTimers();
+	const session = makeSession("zzz");
+	(createEngine as jest.Mock).mockResolvedValue(session);
+	const handlers = makeHandlers();
+	new MlsChatSocket("npubPEER", handlers, { resumeExisting: false });
+	await jest.advanceTimersByTimeAsync(0);
+	await deliverWelcome(session, "grp");
+
+	const acksFor = (nonce: string) =>
+		sentTags(session, "grp")
+			.flat()
+			.filter((t) => t[0] === "room-hello-ack" && t[1] === nonce).length;
+
+	// Answered every time, since the peer's loop repeats until an answer lands.
+	deliverFromPeer("grp", [["room-hello", "their-nonce"]]);
+	deliverFromPeer("grp", [["room-hello", "their-nonce"]]);
+	expect(acksFor("their-nonce")).toBe(2);
+
+	// Our own challenge echoing back is not answered.
+	const ours = latestHelloNonce(session, "grp") as string;
+	groupHandlersByGroupId
+		.get("grp")!
+		.onMessage?.({ id: "echo", sender: "zzz", content: "", tags: [["room-hello", ours]], createdAt: 1 });
+	expect(acksFor(ours)).toBe(0);
+
+	confirmRoomLine(session, "grp");
+	expect(handlers.onMessage).not.toHaveBeenCalled();
+	jest.useRealTimers();
+});
+
+test("a room line queues a send until the peer confirms, then publishes it", async () => {
+	jest.useFakeTimers();
+	const session = makeSession("zzz");
+	(createEngine as jest.Mock).mockResolvedValue(session);
+	const socket = new MlsChatSocket("npubPEER", makeHandlers(), { resumeExisting: false });
+	await jest.advanceTimersByTimeAsync(0);
+	await deliverWelcome(session, "grp");
+
+	const onPublished = jest.fn();
+	expect(socket.send("early", undefined, { onPublished })).toBe(true);
+	await jest.advanceTimersByTimeAsync(0);
+	expect(session.createMessage).not.toHaveBeenCalledWith("grp", "early", expect.anything(), expect.anything());
+
+	confirmRoomLine(session, "grp");
+	await jest.advanceTimersByTimeAsync(0);
+	expect(session.createMessage).toHaveBeenCalledWith("grp", "early", "[]", expect.any(Number));
+	expect(onPublished).toHaveBeenCalledWith(true);
+	jest.useRealTimers();
+});
+
+test("a joined group nobody answers in is dropped as a stale invite, and the line starts over", async () => {
+	jest.useFakeTimers();
+	forgetChatLine("hexPEER");
+	const session = makeSession("aaa"); // initiator, but its handshake stalls...
+	(createEngine as jest.Mock).mockResolvedValue(session);
+	(fetchPeerKeyPackage as jest.Mock).mockResolvedValue(null);
+	const handlers = makeHandlers();
+	new MlsChatSocket("npubPEER", handlers, { resumeExisting: false });
+	await jest.advanceTimersByTimeAsync(0);
+	// ...and a replayed invite from a page that no longer exists gets in first.
+	await deliverWelcome(session, "ghost-group", "aaa");
+	expect(registerGroupListener).toHaveBeenCalledWith("ghost-group", expect.any(Object));
+
+	await advance(ROOM_CONFIRM_TIMEOUT_MS - 1_000);
+	expect(unregisterFor("ghost-group")).not.toHaveBeenCalled(); // still giving it a chance
+	const fetchesBefore = (fetchPeerKeyPackage as jest.Mock).mock.calls.length;
+
+	await advance(3_000);
+	expect(unregisterFor("ghost-group")).toHaveBeenCalled();
+	expect((fetchPeerKeyPackage as jest.Mock).mock.calls.length).toBeGreaterThan(fetchesBefore);
+	expect(getChatLineDiag("hexPEER")?.ghostsDropped).toBe(1);
+	expect(handlers.onOpen).not.toHaveBeenCalled();
+
+	// The ghost's invite replayed again is ignored for good.
+	await deliverWelcome(session, "ghost-group", "aaa");
+	expect(registerGroupListener.mock.calls.filter(([g]) => g === "ghost-group")).toHaveLength(1);
+
+	// And the handshake it restarted builds the real group.
+	session.createGroup.mockResolvedValue({ mlsGroupId: "real-group", welcomeRumors: ["welcome-json"] });
+	(fetchPeerKeyPackage as jest.Mock).mockResolvedValue(freshKp());
+	await advance(3_000);
+	expect(registerGroupListener).toHaveBeenCalledWith("real-group", expect.any(Object));
+	confirmRoomLine(session, "real-group");
+	expect(handlers.onOpen).toHaveBeenCalledTimes(1);
+	jest.useRealTimers();
+});
+
+test("an unconfirmed joined group gives way to the peer's live invite, even when the live id sorts larger", async () => {
+	// CD's live failure: joined a ghost, then kept it over hotdog's real invite
+	// because the ghost's id happened to sort smaller.
+	jest.useFakeTimers();
+	const session = makeSession("zzz");
+	(createEngine as jest.Mock).mockResolvedValue(session);
+	const handlers = makeHandlers();
+	new MlsChatSocket("npubPEER", handlers, { resumeExisting: false });
 	await jest.advanceTimersByTimeAsync(0);
 
-	await deliverWelcome(session, "bbb-group");
-	expect(registerGroupListener).toHaveBeenCalledWith("bbb-group", expect.any(Object));
+	await deliverWelcome(session, "111-ghost");
+	await deliverWelcome(session, "999-live");
 
-	await deliverWelcome(session, "aaa-group");
+	expect(registerGroupListener).toHaveBeenCalledWith("999-live", expect.any(Object));
+	confirmRoomLine(session, "999-live");
+	expect(handlers.onOpen).toHaveBeenCalledTimes(1);
+	jest.useRealTimers();
+});
 
-	// Both sides of the pair now sit on "aaa-group" — they converge, not swap.
-	expect(registerGroupListener).toHaveBeenCalledWith("aaa-group", expect.any(Object));
+test("a confirmed group keeps winning over a competing smaller-id invite inside the glare window", async () => {
+	jest.useFakeTimers();
+	const session = makeSession("zzz");
+	(createEngine as jest.Mock).mockResolvedValue(session);
+	const handlers = makeHandlers();
+	new MlsChatSocket("npubPEER", handlers, { resumeExisting: false });
+	await jest.advanceTimersByTimeAsync(0);
+
+	await deliverWelcome(session, "bbb-live");
+	confirmRoomLine(session, "bbb-live");
+	// The peer is proven to be here, so this is a leftover or a replay.
+	await deliverWelcome(session, "aaa-late");
+
+	expect(registerGroupListener).not.toHaveBeenCalledWith("aaa-late", expect.any(Object));
+	expect(unregisterFor("bbb-live")).not.toHaveBeenCalled();
+	jest.useRealTimers();
+});
+
+test("our own group is never dropped just because the peer is slow to join it", async () => {
+	jest.useFakeTimers();
+	const { session, handlers } = await openCreatedRoomLine("aaa-ours");
+
+	await advance(ROOM_CONFIRM_TIMEOUT_MS * 2);
+	expect(unregisterFor("aaa-ours")).not.toHaveBeenCalled();
+	// Still challenging, but no longer every 3s: a peer who never joins must not
+	// cost a publish every few seconds for the rest of the call.
+	const hellos = helloCount(session, "aaa-ours");
+	await advance(9_000);
+	expect(helloCount(session, "aaa-ours")).toBe(hellos);
+	await advance(6_000);
+	expect(helloCount(session, "aaa-ours")).toBe(hellos + 1);
+
+	// A late joiner's own challenge gets ours back at once, not on the slow beat.
+	deliverFromPeer("aaa-ours", [["room-hello", "late-joiner"]]);
+	expect(helloCount(session, "aaa-ours")).toBe(hellos + 2);
+	confirmRoomLine(session, "aaa-ours");
+	expect(handlers.onOpen).toHaveBeenCalledTimes(1);
+	jest.useRealTimers();
+});
+
+test("an unconfirmed room line sends its own challenge alongside its answer; a confirmed one doesn't", async () => {
+	jest.useFakeTimers();
+	const session = makeSession("zzz");
+	(createEngine as jest.Mock).mockResolvedValue(session);
+	new MlsChatSocket("npubPEER", makeHandlers(), { resumeExisting: false });
+	await jest.advanceTimersByTimeAsync(0);
+	await deliverWelcome(session, "grp");
+	const ours = latestHelloNonce(session, "grp");
+
+	deliverFromPeer("grp", [["room-hello", "theirs-1"]]);
+	expect(sentTags(session, "grp").pop()).toEqual([
+		["room-hello-ack", "theirs-1"],
+		["room-hello", ours],
+	]);
+
+	confirmRoomLine(session, "grp");
+	deliverFromPeer("grp", [["room-hello", "theirs-2"]]);
+	expect(sentTags(session, "grp").pop()).toEqual([["room-hello-ack", "theirs-2"]]);
+	jest.useRealTimers();
+});
+
+test("a room line never renders an empty message (control traffic from a newer build)", async () => {
+	jest.useFakeTimers();
+	const session = makeSession("zzz");
+	(createEngine as jest.Mock).mockResolvedValue(session);
+	const handlers = makeHandlers();
+	new MlsChatSocket("npubPEER", handlers, { resumeExisting: false });
+	await jest.advanceTimersByTimeAsync(0);
+	await deliverWelcome(session, "grp");
+	confirmRoomLine(session, "grp");
+
+	deliverFromPeer("grp", [["some-future-control", "x"]], "");
+	deliverFromPeer("grp", [], "   ");
+	expect(handlers.onMessage).not.toHaveBeenCalled();
+
+	deliverFromPeer("grp", [], "hello there");
+	expect(handlers.onMessage).toHaveBeenCalledTimes(1);
+	jest.useRealTimers();
+});
+
+test("our own group, kept by the tie-break but never joined, gives way to the peer's invite at the timeout", async () => {
+	// One-sided glare: the tie-break kept ours, but the peer never got our invite,
+	// so only we compared the two ids and the rule alone can't converge.
+	jest.useFakeTimers();
+	const { session, handlers } = await openCreatedRoomLine("aaa-ours");
+	await deliverWelcome(session, "bbb-theirs", "aaa");
+	expect(registerGroupListener).not.toHaveBeenCalledWith("bbb-theirs", expect.any(Object));
+
+	await advance(ROOM_CONFIRM_TIMEOUT_MS + 1_000);
+
+	expect(unregisterFor("aaa-ours")).toHaveBeenCalled();
+	expect(registerGroupListener).toHaveBeenCalledWith("bbb-theirs", expect.any(Object));
+	confirmRoomLine(session, "bbb-theirs");
+	expect(handlers.onOpen).toHaveBeenCalledTimes(1);
+	jest.useRealTimers();
+});
+
+test("close stops a room line's challenge loop", async () => {
+	jest.useFakeTimers();
+	const session = makeSession("zzz");
+	(createEngine as jest.Mock).mockResolvedValue(session);
+	const socket = new MlsChatSocket("npubPEER", makeHandlers(), { resumeExisting: false });
+	await jest.advanceTimersByTimeAsync(0);
+	await deliverWelcome(session, "grp");
+
+	socket.close();
+	const hellos = helloCount(session, "grp");
+	await advance(ROOM_CONFIRM_TIMEOUT_MS + 3_000);
+	expect(helloCount(session, "grp")).toBe(hellos);
+	jest.useRealTimers();
+});
+
+test("a DM line opens as soon as it has a group and never sends a room challenge", async () => {
+	jest.useFakeTimers();
+	const session = makeSession("zzz");
+	(createEngine as jest.Mock).mockResolvedValue(session);
+	const handlers = makeHandlers();
+	new MlsChatSocket("npubPEER", handlers); // DM line
+	await jest.advanceTimersByTimeAsync(0);
+	await deliverWelcome(session, "dm-group");
+
+	expect(handlers.onOpen).toHaveBeenCalledTimes(1);
+	expect(sentTags(session).flat().some((t) => t[0] === "room-hello")).toBe(false);
 	jest.useRealTimers();
 });
 
@@ -1902,6 +2276,7 @@ test("room line opening after its welcome was handled adopts that group instead 
 	await jest.advanceTimersByTimeAsync(0);
 
 	expect(registerGroupListener).toHaveBeenCalledWith("78fb3006", expect.any(Object));
+	confirmRoomLine(session, "78fb3006"); // the peer is really there, so it answers
 	expect(handlers.onOpen).toHaveBeenCalled();
 
 	// And never self-promotes into the duplicate that caused the split.

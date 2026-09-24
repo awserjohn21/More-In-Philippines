@@ -2,7 +2,7 @@ import { useState, useEffect, useRef, useMemo } from "react";
 import { useParams } from "react-router-dom";
 import * as Y from "yjs";
 import { ROOM_CHAT_TRANSPORT } from "../../config/api";
-import { Box, IconButton, InputBase, Stack, Tooltip, Typography } from "@mui/material";
+import { Box, IconButton, InputBase, Link, Stack, Tooltip, Typography } from "@mui/material";
 import SendIcon from "@mui/icons-material/Send";
 import LockOutlinedIcon from "@mui/icons-material/LockOutlined";
 import NetworkCheckIcon from "@mui/icons-material/NetworkCheck";
@@ -13,7 +13,14 @@ import { useCallTypes } from "../States/GlobalTypes";
 import { useTokenState } from "../States/AuthStates";
 import { isMlsSupported } from "../Utils/mlsEngine";
 import { convertToHex, DEFAULT_RELAYS } from "../Utils/NostrUtilsGlobal";
-import { RoomMlsManager, MAX_LINES, type RoomChatMessage, type LineStatus } from "../Utils/roomMlsManager";
+import {
+  RoomMlsManager,
+  MAX_LINES,
+  type RoomChatMessage,
+  type RoomChatDelivery,
+  type LineStatus,
+} from "../Utils/roomMlsManager";
+import { roomChatGate, type EncryptionBadgeStatus } from "./roomChatGate";
 import { checkRelayHealth } from "../Utils/relayScoring";
 import { resolveRoomChatOwnerKey } from "../Utils/roomChatCache";
 import { defaultPool } from "../Utils/mlsTransport";
@@ -41,6 +48,10 @@ interface Message {
    * comparison, and a duplicate React key can make two distinct bubbles reconcile into
    * one, rendering the wrong sender's name against a body. */
   ts?: number;
+  /** MLS transport only: who an own message hasn't reached yet — see `RoomChatDelivery`. */
+  delivery?: RoomChatDelivery;
+  /** MLS transport only: what `RoomMlsManager.retry` takes. */
+  clientId?: string;
 }
 
 /** What actually goes into the shared `Y.Array`. `isMine` is a per-viewer
@@ -56,24 +67,65 @@ interface ChatSidebarProps {
   onUnreadChange?: (count: number) => void;
   /** `"admin"` for the lawyer/host, matching SessionPage's `?role=` query param.
    *  Only the lawyer's chat is persisted locally across reloads — see
-   *  RoomMlsManager's `persistRoomId`. */
+   *  RoomMlsManager's `persist`. */
   role?: string | null;
-  /** Namespaces the Yjs doc to one session, same as QuillEditor's identical prop --
-   *  the "yjs" transport connects to the room's shared `<room>-<epoch>` doc, which the
-   *  server bumps on session end so a new consultation doesn't inherit stale chat. */
+  /** Namespaces chat to one session, same as QuillEditor's identical prop -- the "yjs"
+   *  transport connects to the room's shared `<room>-<epoch>` doc, and the lawyer's saved
+   *  MLS history is filed under it (`roomChatCache.ts`). The server bumps it on session
+   *  end so a new consultation doesn't inherit stale chat. */
   sessionEpoch: number;
 }
 
-type EncryptionBadgeStatus =
-  | "connecting"
-  | "encrypted"
-  /** Some lines are up and some aren't — still sendable to whoever is reachable. */
-  | "partial"
-  /** Lines exist but none is open and none is still trying. Nothing to send to. */
-  | "unreachable"
-  | "degraded"
-  | "unavailable"
-  | "none";
+/** Shown when MLS can't run for this login at all (no WebAssembly, or no raw
+ * account key — e.g. a NIP-07 signer). The composer is disabled rather than
+ * left open to send into nothing. */
+const UNAVAILABLE_LABEL = "Encrypted chat isn't available on this login";
+
+/** "Juan", "Juan and Maria", "Juan, Maria and Ana". */
+const listNames = (names: string[]) =>
+  names.length <= 1 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+
+/**
+ * The line under your own bubble while someone hasn't received it. Nothing is
+ * rendered once everyone has, so a normal conversation shows no captions at
+ * all. Your own message coming back is only a relay round trip, not proof that
+ * each participant got it; this is built from each line's own publish result.
+ */
+const DeliveryCaption = ({
+  delivery,
+  nameFor,
+  onRetry,
+}: {
+  delivery: RoomChatDelivery;
+  nameFor: (npub: string) => string;
+  onRetry?: () => void;
+}) => (
+  <Box aria-live="polite" sx={{ mt: 0.25, display: "flex", flexDirection: "column", alignItems: "flex-end" }}>
+    {delivery.pending.length > 0 && (
+      <Typography variant="caption" color="text.disabled">
+        Sending…
+      </Typography>
+    )}
+    {delivery.failed.length > 0 && (
+      <Typography variant="caption" color="warning.main">
+        Not delivered to {listNames(delivery.failed.map(nameFor))}
+        {onRetry && (
+          <>
+            {" · "}
+            <Link component="button" variant="caption" color="inherit" onClick={onRetry} sx={{ fontWeight: 600, verticalAlign: "baseline" }}>
+              Retry
+            </Link>
+          </>
+        )}
+      </Typography>
+    )}
+    {delivery.left.length > 0 && (
+      <Typography variant="caption" color="text.disabled">
+        {listNames(delivery.left.map(nameFor))} left before it was delivered
+      </Typography>
+    )}
+  </Box>
+);
 
 /**
  * Chat thread for the room panel's Chat tab. Renders only the thread and
@@ -82,12 +134,12 @@ type EncryptionBadgeStatus =
  *
  * Transport is chosen via `ROOM_CHAT_TRANSPORT` (`src/config/api.ts`,
  * `VITE_ROOM_CHAT_TRANSPORT`):
- *  - "yjs" (default) — the original shared `Y.Array` over WebSocket. No real
- *    encryption beyond transport TLS; kept working during rollout.
- *  - "mls" — pairwise Marmot/MLS lines fanned out to every other current room
- *    participant (`roomMlsManager.ts`), reusing the same MLS stack as the 1:1
- *    client↔lawyer chat. Genuinely end-to-end encrypted — the backend never
- *    sees plaintext or ciphertext.
+ *  - "mls" (default, including unset) — pairwise Marmot/MLS lines fanned out to
+ *    every other current room participant (`roomMlsManager.ts`), reusing the
+ *    same MLS stack as the 1:1 client↔lawyer chat. Genuinely end-to-end
+ *    encrypted — the backend never sees plaintext or ciphertext.
+ *  - "yjs" — the original shared `Y.Array` over WebSocket, kept only as an
+ *    explicit opt-out. No real encryption beyond transport TLS.
  */
 const ChatSidebar = ({ userName, isActive, onUnreadChange, role, sessionEpoch }: ChatSidebarProps) => {
   const { room } = useParams(); // Get session key from URL
@@ -138,18 +190,6 @@ const ChatSidebar = ({ userName, isActive, onUnreadChange, role, sessionEpoch }:
 
   const ownPubkeyHex = useMemo(() => (ownNpub ? convertToHex(ownNpub) : null), [ownNpub]);
 
-  /** Maps each other participant's hex pubkey to their roster display name, for
-   * attributing incoming MLS messages (which carry a hex sender, not an npub). */
-  const hexToDisplayName = useMemo(() => {
-    const map = new Map<string, string>();
-    Object.entries(participantNpubs).forEach(([peerId, npub]) => {
-      if (!npub) return;
-      const hex = convertToHex(npub);
-      if (hex) map.set(hex, participants[peerId] || "Participant");
-    });
-    return map;
-  }, [participantNpubs, participants]);
-
   /**
    * Every OTHER participant's npub — who we must have an open line to.
    *
@@ -182,6 +222,37 @@ const ChatSidebar = ({ userName, isActive, onUnreadChange, role, sessionEpoch }:
     });
     return map;
   }, [participantNpubs, participants]);
+
+  /** Every real roster name seen this session, keyed by npub AND by pubkey hex
+   * (the two never collide: an npub starts `npub1`). Unlike the maps above it
+   * never forgets, because the roster drops a participant the moment they
+   * leave, and they must still be nameable afterwards — on their earlier
+   * messages, and in "left before it was delivered". Mirrored into a ref for
+   * the manager, which is built once and so can't see later renders. */
+  const [knownNames, setKnownNames] = useState<ReadonlyMap<string, string>>(new Map());
+  const knownNamesRef = useRef(knownNames);
+  useEffect(() => {
+    const next = new Map(knownNamesRef.current);
+    let changed = false;
+    Object.entries(participantNpubs).forEach(([peerId, npub]) => {
+      const name = participants[peerId];
+      if (!npub || !name) return;
+      const hex = convertToHex(npub);
+      for (const key of hex ? [npub, hex] : [npub]) {
+        if (next.get(key) !== name) {
+          next.set(key, name);
+          changed = true;
+        }
+      }
+    });
+    if (changed) {
+      knownNamesRef.current = next;
+      setKnownNames(next);
+    }
+  }, [participantNpubs, participants]);
+
+  const nameForNpub = (npub: string) =>
+    knownNames.get(npub) || npubToDisplayName.get(npub) || `${npub.slice(0, 12)}…`;
 
   // --- Yjs transport (default) ---
   // WebSocket provider (Ensures persistence)
@@ -224,8 +295,9 @@ const ChatSidebar = ({ userName, isActive, onUnreadChange, role, sessionEpoch }:
       {
         onMessagesChanged: setMlsMessages,
         onStatusChanged: setLineStatuses,
+        resolveSenderName: (hex) => knownNamesRef.current.get(hex),
       },
-      role === "admin" && room ? room : undefined,
+      role === "admin" && room ? { roomId: room, epoch: sessionEpoch } : undefined,
     );
     managerRef.current = manager;
     return () => {
@@ -233,7 +305,7 @@ const ChatSidebar = ({ userName, isActive, onUnreadChange, role, sessionEpoch }:
       managerRef.current = null;
       prevPeerNpubsRef.current = new Set();
     };
-  }, [room, role]);
+  }, [room, role, sessionEpoch]);
 
   // --- MLS transport: one-shot relay health check for the fixed room-chat
   // relay list. Report-only — never changes DEFAULT_RELAYS or which relays a
@@ -304,23 +376,22 @@ const ChatSidebar = ({ userName, isActive, onUnreadChange, role, sessionEpoch }:
     onUnreadChange?.(unreadCount);
   }, [unreadCount, onUnreadChange]);
 
-  const encryptionBadgeStatus: EncryptionBadgeStatus = useMemo(() => {
-    if (ROOM_CHAT_TRANSPORT !== "mls") return "none";
-    if (!isMlsSupported() || !ownNpub) return "unavailable";
-    // Every relay in the fixed list is unreachable — surfaced regardless of
-    // line status, since a handshake can look "encrypted" while there's
-    // nowhere for its events to actually land.
-    if (relayHealthDegraded) return "degraded";
-    if (expectedLineCount === 0) return "encrypted"; // alone in the room — nothing to connect to yet
-    const statuses = [...lineStatuses.values()];
-    const openCount = statuses.filter((s) => s === "open").length;
-    if (openCount >= expectedLineCount) return "encrypted";
-    // At least one line up is enough to hold a conversation. Requiring ALL of
-    // them meant a single unreachable participant blocked chat with everyone
-    // else for the rest of the session.
-    if (openCount > 0) return "partial";
-    return statuses.some((s) => s === "connecting") ? "connecting" : "unreachable";
-  }, [ownNpub, expectedLineCount, lineStatuses, relayHealthDegraded]);
+  /** Pill text and composer lock, decided together — see `roomChatGate`. The
+   * Yjs transport has neither concept, so it is always sendable. */
+  const gate = useMemo(
+    () =>
+      ROOM_CHAT_TRANSPORT !== "mls"
+        ? { badge: "none" as const, canCompose: true }
+        : roomChatGate({
+            mlsSupported: isMlsSupported(),
+            ownKeyResolved: ownRoomHex !== null,
+            relayDegraded: relayHealthDegraded,
+            expectedLineCount,
+            lineStatuses,
+          }),
+    [ownRoomHex, expectedLineCount, lineStatuses, relayHealthDegraded],
+  );
+  const encryptionBadgeStatus: EncryptionBadgeStatus = gate.badge;
 
   useEffect(() => {
     if (ROOM_CHAT_TRANSPORT === "mls" && prevBadgeStatusRef.current !== encryptionBadgeStatus) {
@@ -342,16 +413,15 @@ const ChatSidebar = ({ userName, isActive, onUnreadChange, role, sessionEpoch }:
     }
   }, [lineStatuses, relayHealthDegraded]);
 
-  const isConnecting = encryptionBadgeStatus === "connecting";
   const isUnreachable = encryptionBadgeStatus === "unreachable";
-  // Sending requires EVERY participant to be connected, not merely one. A
-  // message that reaches some of the room and not the rest is the wrong failure
-  // for privileged conversation: the sender believes the room has seen it. Made
-  // safe to enforce by the two guards that keep a target reachable —
-  // `expectedLineCount` is clamped to MAX_LINES, and a line that errors is
-  // reported as failed instead of sitting on "connecting" forever — plus
-  // `waitingLabel` below, so a blocked composer always says what would unblock it.
-  const canCompose = encryptionBadgeStatus !== "partial" && !isConnecting && !isUnreachable;
+  const isUnavailable = encryptionBadgeStatus === "unavailable";
+  // Sending requires EVERY participant to be connected, not merely one — see
+  // `roomChatGate` for why, and why no warning state may bypass it. Made safe
+  // to enforce by the guards that keep a target reachable: `expectedLineCount`
+  // is clamped to MAX_LINES, and a terminally failed line reports "failed"
+  // instead of sitting on "connecting" forever — plus `waitingLabel` below, so
+  // a blocked composer always says what would unblock it.
+  const canCompose = gate.canCompose;
 
   /** Participants we don't yet have an open line to, by display name. */
   const waitingFor = useMemo(() => {
@@ -401,11 +471,18 @@ const ChatSidebar = ({ userName, isActive, onUnreadChange, role, sessionEpoch }:
           // still matters because a solo send carries no real sender id.
           const isMine =
             m.isOwn ?? (m.sourceNpub === "__self__" || m.sender_user_id === ownPubkeyHex);
+          // A name the roster knows now wins, so one that only loaded after the
+          // message arrived still shows; the stamped name covers a sender who
+          // has since left, or a row restored after a reload.
           return {
             id: m.clientId ?? m.id,
             text: m.body,
-            sender: isMine ? userName : hexToDisplayName.get(String(m.sender_user_id)) || "Participant",
+            sender: isMine
+              ? userName
+              : knownNames.get(String(m.sender_user_id)) || m.senderName || "Participant",
             isMine,
+            delivery: m.delivery,
+            clientId: m.clientId,
           };
         })
       : messages.map((m) => ({
@@ -486,7 +563,7 @@ const ChatSidebar = ({ userName, isActive, onUnreadChange, role, sessionEpoch }:
             live status, so no separate inline indicator is needed here. */}
         {!canCompose && displayMessages.length === 0 ? (
           <Box sx={{ flex: 1, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center" }}>
-            {!isUnreachable && (
+            {!isUnreachable && !isUnavailable && (
               <Stack direction="row" spacing={1} sx={{ alignItems: "center", color: "text.disabled" }} aria-hidden="true">
                 {[0, 1, 2, 3, 4].map((i) => (
                   <span key={i} className="chat-connecting-dot" style={{ animationDelay: `${i * 0.15}s` }} />
@@ -494,7 +571,11 @@ const ChatSidebar = ({ userName, isActive, onUnreadChange, role, sessionEpoch }:
               </Stack>
             )}
             <Typography variant="body2" color="text.disabled" sx={{ mt: 1.5, textAlign: "center", px: 2 }}>
-              {isUnreachable ? "Can't reach the other participants" : (waitingLabel ?? "Connecting to chat")}
+              {isUnavailable
+                ? UNAVAILABLE_LABEL
+                : isUnreachable
+                  ? "Can't reach the other participants"
+                  : (waitingLabel ?? "Connecting to chat")}
             </Typography>
           </Box>
         ) : displayMessages.length === 0 ? (
@@ -530,6 +611,13 @@ const ChatSidebar = ({ userName, isActive, onUnreadChange, role, sessionEpoch }:
                     {msg.text}
                   </Typography>
                 </Box>
+                {isOwn && msg.delivery && (
+                  <DeliveryCaption
+                    delivery={msg.delivery}
+                    nameFor={nameForNpub}
+                    onRetry={msg.clientId ? () => managerRef.current?.retry(msg.clientId as string) : undefined}
+                  />
+                )}
               </Box>
             );
           })
@@ -551,11 +639,13 @@ const ChatSidebar = ({ userName, isActive, onUnreadChange, role, sessionEpoch }:
         <InputBase
           fullWidth
           placeholder={
-            isUnreachable
-              ? "No one is reachable right now"
-              : !canCompose
-                ? (waitingLabel ?? "Connecting to chat…")
-                : "Message the room..."
+            isUnavailable
+              ? UNAVAILABLE_LABEL
+              : isUnreachable
+                ? "No one is reachable right now"
+                : !canCompose
+                  ? (waitingLabel ?? "Connecting to chat…")
+                  : "Message the room..."
           }
           value={input}
           disabled={!canCompose}

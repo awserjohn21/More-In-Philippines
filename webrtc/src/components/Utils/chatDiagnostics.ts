@@ -33,12 +33,17 @@ export type ChatLineStage =
   | "fetching-peer-key-package"
   | "creating-group"
   | "sending-welcome"
+  /** Room lines only: in a group, waiting for the peer to answer our live
+   * challenge. A line is never "open" until they do — see mlsChatSocket's
+   * ROOM_HELLO_TAG. */
+  | "confirming"
   | "open"
   | "failed";
 
 export type ChatVerdict =
   | "connected"
   | "establishing"
+  | "confirming-peer"
   | "awaiting-invite"
   | "waiting-for-peer"
   | "peer-key-package-stale"
@@ -64,6 +69,10 @@ export interface ChatLineDiag {
    * that is otherwise completely silent. */
   peerKeyPackageStale: boolean;
   groupId: string | null;
+  /** Groups this line joined but abandoned because the peer never answered in
+   * them — stale invites the relays were still serving. Nonzero means recovery
+   * happened, not that anything is wrong now. */
+  ghostsDropped: number;
 }
 
 export interface ChatStageDetail {
@@ -87,6 +96,7 @@ const blank = (peerPubkeyHex: string, now: number): ChatLineDiag => ({
   welcomeSendAttempts: 0,
   peerKeyPackageStale: false,
   groupId: null,
+  ghostsDropped: 0,
 });
 
 /**
@@ -111,12 +121,15 @@ export function recordChatStage(
       rec = blank(peerPubkeyHex, now);
       lines.set(peerPubkeyHex, rec);
     }
-    // Once a line is open, only an outright failure may move it. The
+    // Once a line has a group ("confirming") or is open, only a move between
+    // those two, or an outright failure, may change its stage. The
     // welcome-send retry loop legitimately runs AFTER the group is ready, so
     // without this an established line was dragged back to "sending-welcome"
     // and the panel showed the sender stuck on "establishing" forever. Detail
-    // below (attempt counts, group id) is still recorded either way.
-    const stageAllowed = rec.stage !== "open" || stage === "failed";
+    // below (attempt counts, group id) is still recorded either way. Leaving a
+    // group that never confirmed goes through `recordChatGhostDropped`.
+    const settled = rec.stage === "open" || rec.stage === "confirming";
+    const stageAllowed = !settled || stage === "failed" || stage === "open" || stage === "confirming";
     if (stageAllowed && rec.stage !== stage) {
       rec.stage = stage;
       rec.stageStartedAt = now;
@@ -136,6 +149,24 @@ export function recordChatStage(
     }
     if (detail.groupId) rec.groupId = detail.groupId;
     if (detail.error) rec.lastError = detail.error;
+  } catch {
+    // Diagnostics must never break chat.
+  }
+}
+
+/**
+ * Records a line abandoning a group whose peer never answered — a stale invite.
+ * Moves the line back to "awaiting-invite" explicitly, since the normal
+ * recorder deliberately won't let a line with a group slide backwards.
+ */
+export function recordChatGhostDropped(peerPubkeyHex: string): void {
+  try {
+    const rec = lines.get(peerPubkeyHex);
+    if (!rec) return;
+    rec.ghostsDropped += 1;
+    rec.stage = "awaiting-invite";
+    rec.stageStartedAt = Date.now();
+    rec.groupId = null;
   } catch {
     // Diagnostics must never break chat.
   }
@@ -186,6 +217,8 @@ export function classifyChatVerdict(
       return "publishing-identity";
     case "awaiting-invite":
       return "awaiting-invite";
+    case "confirming":
+      return "confirming-peer";
     case "fetching-peer-key-package":
       // Past the handshake timeout this is no longer "just starting up" — the
       // loop keeps retrying, but the user deserves to be told it's overdue.
@@ -204,6 +237,7 @@ export function classifyChatVerdict(
 export const CHAT_VERDICT_TEXT: Record<ChatVerdict, string> = {
   connected: "encrypted line open",
   establishing: "setting up the encrypted line",
+  "confirming-peer": "encrypted line built, waiting for them to confirm",
   "awaiting-invite": "waiting for them to start the handshake",
   "waiting-for-peer": "their key package isn't on the relays yet",
   "peer-key-package-stale": "their key package is too old to use",
@@ -218,6 +252,7 @@ export const CHAT_VERDICT_TEXT: Record<ChatVerdict, string> = {
 export const CHAT_VERDICT_USER_COPY: Record<ChatVerdict, string> = {
   connected: "Connected",
   establishing: "Connecting…",
+  "confirming-peer": "Confirming…",
   "awaiting-invite": "Waiting for them",
   "waiting-for-peer": "They're not online for chat yet",
   "peer-key-package-stale": "Their chat identity is out of date",
@@ -249,6 +284,7 @@ export function formatChatDiagnostics(
       const extras = [
         rec.keyPackageFetchAttempts > 0 ? `kpFetch×${rec.keyPackageFetchAttempts}` : null,
         rec.welcomeSendAttempts > 0 ? `welcome×${rec.welcomeSendAttempts}` : null,
+        rec.ghostsDropped > 0 ? `ghost×${rec.ghostsDropped}` : null,
         rec.lastError ? `err=${rec.lastError}` : null,
         rec.groupId ? `group=${rec.groupId.slice(0, 8)}` : null,
       ].filter(Boolean);

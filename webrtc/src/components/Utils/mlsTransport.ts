@@ -162,8 +162,30 @@ export async function resolveMlsRelays(pubkeyHexes: string[], discovery: RelayDi
   return rankRelays(defaultPool() as unknown as SimplePool, candidates, MLS_RELAY_COUNT);
 }
 
-const anyAccepted = (results: PromiseSettledResult<string>[]): boolean =>
-  results.some((r) => r.status === "fulfilled" && !r.value.startsWith("connection failure:"));
+const isAccepted = (r: PromiseSettledResult<string>): boolean =>
+  r.status === "fulfilled" && !r.value.startsWith("connection failure:");
+
+const anyAccepted = (results: PromiseSettledResult<string>[]): boolean => results.some(isAccepted);
+
+/**
+ * `anyAccepted`, but resolved the moment the FIRST relay accepts instead of
+ * after every relay has answered. Resolves false only once all have settled
+ * without one accepting. Takes `settleWithTimeout`'s output, so it can't hang.
+ */
+const firstAccepted = (settled: Promise<PromiseSettledResult<string>>[]): Promise<boolean> =>
+  new Promise((resolve) => {
+    let remaining = settled.length;
+    if (remaining === 0) {
+      resolve(false);
+      return;
+    }
+    settled.forEach((p) =>
+      p.then((r) => {
+        if (isAccepted(r)) resolve(true);
+        else if (--remaining === 0) resolve(false);
+      }),
+    );
+  });
 
 /**
  * Settles every per-relay publish promise with a hard timeout, so one dead
@@ -350,9 +372,15 @@ export async function sendGroupMessage(
   pool: RelayPool = defaultPool(),
 ): Promise<boolean> {
   const event = JSON.parse(messageEventJson) as NostrEvent;
-  const results = await Promise.all(settleWithTimeout(pool.publish(relays, event), PUBLISH_RELAY_TIMEOUT_MS));
-  logPerRelayPublishResult("group message publish", relays, results);
-  return anyAccepted(results);
+  const settled = settleWithTimeout(pool.publish(relays, event), PUBLISH_RELAY_TIMEOUT_MS);
+  // Returns on the first accept, not the last answer. One relay holding the
+  // event is all a recipient needs, and it reaches them as soon as that relay
+  // forwards it, so waiting for the rest only kept the sender's own bubble on
+  // "Sending…" for up to PUBLISH_RELAY_TIMEOUT_MS after everyone already had
+  // it — the slowest or deadest relay in the list set the pace. The per-relay
+  // log still records every answer, just off the send path.
+  void Promise.all(settled).then((results) => logPerRelayPublishResult("group message publish", relays, results));
+  return firstAccepted(settled);
 }
 
 export interface InboxHandlers {

@@ -11,7 +11,7 @@ import {
 } from "./mlsEngineShared";
 import { getSharedInbox, type SharedInbox } from "./mlsInboxShared";
 import { getCachedActiveGroupId, putCachedActiveGroupId } from "./mlsStateCache";
-import { recordChatStage } from "./chatDiagnostics";
+import { recordChatGhostDropped, recordChatStage } from "./chatDiagnostics";
 import {
   fetchPeerKeyPackage,
   sendWelcome,
@@ -176,6 +176,42 @@ const RESENT_OF_TAG = "resent-of";
  */
 const ACK_OF_TAG = "ack-of";
 
+/**
+ * Room lines only: the live challenge that proves the peer is reading the SAME
+ * group we are. `[ROOM_HELLO_TAG, nonce]` asks; `[ROOM_HELLO_ACK_TAG, nonce]`
+ * answers with the nonce it was asked. A room line is not "open", and carries
+ * no messages, until the peer has answered OUR current nonce.
+ *
+ * Why this exists instead of more filtering: every new page's inbox replays
+ * every invite the relays hold for it (no `since` bound — see
+ * STALE_ROOM_WELCOME_MAX_AGE_S), so a line can join a group from a page that no
+ * longer exists and report itself open while talking to nobody. The invites
+ * can't be deleted (a gift wrap is signed by a throwaway key), and guessing
+ * which ones are stale from clocks and saved state has already leaked twice.
+ * A dead group cannot answer, so the challenge exposes it whatever the reason
+ * it went stale. The nonce is fresh per attempt, so a replayed old answer can
+ * never match. Observed live, 3 people: CD sat in 52df9b33 and 9044a8ad while
+ * hotdog and Saul were in 79837534 and a90ef487, every panel saying "open".
+ *
+ * Carried as empty-body tagged messages, like ACK_OF_TAG, and stripped before
+ * they could ever render.
+ */
+const ROOM_HELLO_TAG = "room-hello";
+const ROOM_HELLO_ACK_TAG = "room-hello-ack";
+/** How often an unanswered challenge is repeated. */
+const ROOM_HELLO_INTERVAL_MS = KEY_PACKAGE_RETRY_MS;
+/** The slower repeat once our own group has gone unjoined for ROOM_CONFIRM_TIMEOUT_MS. */
+const ROOM_HELLO_SLOW_INTERVAL_MS = 15_000;
+/**
+ * How long a room line waits for the peer to answer before deciding its group
+ * is dead. Five challenge rounds: long enough for relay delivery and a slow
+ * join on the other side, short enough that recovering from a stale invite
+ * costs seconds rather than a broken session. A group WE created is never
+ * dropped for this alone — the peer may simply not have joined yet — see
+ * `onRoomConfirmTimeout`.
+ */
+const ROOM_CONFIRM_TIMEOUT_MS = 15_000;
+
 /** Thrown by {@link MlsChatSocket.encryptForUpload}/{@link MlsChatSocket.decryptDownload} when
  * the group handshake hasn't completed yet -- callers can match on this instead of duplicating
  * the message string. */
@@ -210,6 +246,24 @@ export class MlsChatSocket {
    * has since legitimately created.
    */
   private retiredOwnGroup = false;
+  /** Room lines only: the peer has answered our challenge in the CURRENT group
+   * (see ROOM_HELLO_TAG). Reset whenever the group changes. */
+  private peerConfirmed = false;
+  /** Room lines only: the challenge for the current group. */
+  private helloNonce: string | null = null;
+  /** Room lines only: whether we built the current group or joined someone
+   * else's. Only a joined group can be a stale invite, so only a joined group
+   * is dropped for going unanswered. */
+  private groupOrigin: "created" | "joined" = "joined";
+  private helloTimer: ReturnType<typeof setInterval> | null = null;
+  private confirmTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Room lines only: a competing invite the glare tie-break passed over in
+   * favour of our own still-unconfirmed group — the fallback if ours never
+   * confirms, i.e. our invite was the one that got lost. */
+  private ignoredWelcomeGroupId: string | null = null;
+  /** Guards `establishGroup` so recovery from a dropped group can restart it
+   * without two loops racing each other. */
+  private establishing = false;
   private opened = false;
   private closed = false;
   /** Keeps this user's own key package fresh for as long as this socket stays
@@ -221,7 +275,12 @@ export class MlsChatSocket {
    * foreground — see the registration site in `setup()` for why this exists
    * alongside the interval-based heartbeat. Cleared in `close()`. */
   private visibilityHandler: (() => void) | null = null;
-  private pending: Array<{ text: string; attachments?: ChatAttachment[]; sentAtSecs: number }> = [];
+  private pending: Array<{
+    text: string;
+    attachments?: ChatAttachment[];
+    sentAtSecs: number;
+    onPublished?: (ok: boolean) => void;
+  }> = [];
   /** When false (room-chat lines), never resume a prior conversation with
    * this peer and never replay its history — every join starts a genuinely
    * fresh, empty conversation. Defaults to true (the 1:1 DM chat's existing,
@@ -639,50 +698,73 @@ export class MlsChatSocket {
     if (!isMine) {
       return; // this welcome belongs to a different open line
     }
-    if (this.groupId) {
-      // We already have a live group with this peer AND they have just invited
-      // us into another one. Two very different situations produce that:
-      //
-      //  1. GLARE. Both sides opened a line at once and each created a group
-      //     (the deterministic-initiator rule only shrinks this window, it
-      //     cannot close it). Switching unconditionally made both sides trade
-      //     places — each ends up listening to the group the other just left,
-      //     so both report a healthy encrypted line and neither receives a
-      //     thing. Confirmed live: the same pair held groups 72103d8f and
-      //     4a862f0f simultaneously.
-      //  2. The peer genuinely restarted and their old group is dead, in which
-      //     case we must follow them to the new one.
-      //
-      // Inside the glare window both sides pick the SAME group by comparing
-      // ids, so they converge instead of swapping. Ordering is arbitrary but
-      // must be total and identical on both machines — smaller id wins.
-      // Outside it, a new welcome means a real restart, so follow as before.
-      // Scoped to room lines (`resumeExisting: false`). A DM line keeps the
-      // original follow-the-welcome behaviour: that is the peer-restart path,
-      // and the abandoned-group carryover, ack retry and resend machinery
-      // built on top of it all live behind `resumeExisting`. A room line has
-      // none of that — and a room peer who restarts leaves the roster, which
-      // tears this socket down and builds a fresh one, so a second welcome on
-      // a live room line is glare rather than a restart.
-      const glareTieBreak =
-        !this.resumeExisting && Date.now() - this.groupEstablishedAtMs < GROUP_GLARE_WINDOW_MS;
-      if (glareTieBreak && this.groupId < mlsGroupId) {
-        log(
-          `glare: keeping group ${this.groupId}, ignoring welcome for ${mlsGroupId} ` +
-            "(both sides pick the smaller id, so they converge rather than swap)",
-        );
+    if (this.groupId && !this.resumeExisting) {
+      if (!this.shouldFollowRoomWelcome(mlsGroupId)) {
         return;
       }
-      log(
-        glareTieBreak
-          ? `glare: adopting peer's group ${mlsGroupId} over our ${this.groupId} (smaller id wins)`
-          : "peer restarted — switching to new group via welcome",
-        mlsGroupId,
-      );
+    } else if (this.groupId) {
+      // DM lines keep the original follow-the-welcome behaviour: that is the
+      // peer-restart path, and the abandoned-group carryover, ack retry and
+      // resend machinery built on top of it all live behind `resumeExisting`.
+      log("peer restarted — switching to new group via welcome", mlsGroupId);
     } else {
       log("joined group via welcome", mlsGroupId);
     }
     this.markReady(mlsGroupId);
+  }
+
+  /**
+   * Room lines: whether a new invite from this peer should replace the group
+   * we're already in. Whether the current group has been CONFIRMED decides it,
+   * not id order alone.
+   *
+   * The old rule — inside the glare window, the smaller group id wins — only
+   * converges when both machines compare the same two invites. A stale invite
+   * reaches just one of them, so it could win on one side while the other side
+   * never saw it: CD kept a dead 52df9b33 over hotdog's live 79837534 that way.
+   *
+   *  - Confirmed: the peer has proven they're here, so a competing invite inside
+   *    the glare window is a leftover or a replay — keep. Outside it, the peer
+   *    genuinely rebuilt — follow.
+   *  - Unconfirmed, and someone else's group: it may be a stale invite — follow.
+   *    If the new one is stale instead, it goes unanswered and the timeout
+   *    recovers to this one (`resolveLiveRoomGroup`).
+   *  - Unconfirmed, and our own group: both sides may have built one at once
+   *    (glare), and both then see both invites, so the smaller-id rule still
+   *    converges. The loser is remembered: if our group still hasn't confirmed
+   *    by the timeout, our invite is the one that was lost, and we follow theirs.
+   *    Past the timeout, follow straight away.
+   */
+  private shouldFollowRoomWelcome(mlsGroupId: string): boolean {
+    const current = this.groupId as string;
+    const age = Date.now() - this.groupEstablishedAtMs;
+    if (this.peerConfirmed) {
+      if (age < GROUP_GLARE_WINDOW_MS) {
+        log(`keeping confirmed group ${current}, ignoring competing welcome for ${mlsGroupId}`);
+        return false;
+      }
+      log("peer rebuilt — switching from confirmed group to their new one", mlsGroupId);
+      return true;
+    }
+    if (this.groupOrigin === "joined") {
+      log(`current group ${current} never confirmed (possibly a stale invite) — following welcome`, mlsGroupId);
+      return true;
+    }
+    if (age < ROOM_CONFIRM_TIMEOUT_MS && current < mlsGroupId) {
+      this.ignoredWelcomeGroupId = mlsGroupId;
+      log(
+        `glare: keeping our group ${current}, ignoring welcome for ${mlsGroupId} ` +
+          "(smaller id wins); will follow it if ours never confirms",
+      );
+      return false;
+    }
+    log(
+      age < ROOM_CONFIRM_TIMEOUT_MS
+        ? `glare: adopting peer's group ${mlsGroupId} over our ${current} (smaller id wins)`
+        : `our group ${current} never confirmed — following peer's welcome`,
+      mlsGroupId,
+    );
+    return true;
   }
 
   /**
@@ -776,6 +858,18 @@ export class MlsChatSocket {
    * ends up running the loop (immediately, or after self-promoting).
    */
   private async establishGroup(): Promise<void> {
+    if (!this.session || !this.peerPubkeyHex || !this.ownPubkeyHex || this.establishing) {
+      return;
+    }
+    this.establishing = true;
+    try {
+      await this.runEstablishGroup();
+    } finally {
+      this.establishing = false;
+    }
+  }
+
+  private async runEstablishGroup(): Promise<void> {
     if (!this.session || !this.peerPubkeyHex || !this.ownPubkeyHex) {
       return;
     }
@@ -819,7 +913,7 @@ export class MlsChatSocket {
         const group = await this.session.createGroup(fetched.eventJson, this.relays);
         log("group created", group.mlsGroupId);
         recordChatStage(this.peerPubkeyHex, "creating-group", { groupId: group.mlsGroupId });
-        this.markReady(group.mlsGroupId); // registers this group's listener + refreshes the shared inbox
+        this.markReady(group.mlsGroupId, "created"); // registers this group's listener + refreshes the shared inbox
         // Welcomes carry the group's ratchet tree and are large — a single relay
         // rejection (e.g. size limit) would leave the peer unable to join, so
         // retry until at least one relay accepts, checking the real result.
@@ -849,7 +943,11 @@ export class MlsChatSocket {
     }
   }
 
-  private markReady(groupId: string): void {
+  /**
+   * `origin` says whether we built this group or joined someone else's; only
+   * room lines use it (see `groupOrigin`).
+   */
+  private markReady(groupId: string, origin: "created" | "joined" = "joined"): void {
     if (this.closed || this.groupId === groupId) {
       return;
     }
@@ -865,7 +963,11 @@ export class MlsChatSocket {
     }
     this.groupId = groupId;
     this.groupEstablishedAtMs = Date.now();
-    recordChatStage(this.peerPubkeyHex ?? "", "open", { groupId });
+    // A DM line is open the moment it has a group. A room line only once the
+    // peer answers in it — see ROOM_HELLO_TAG and `beginRoomConfirmation`.
+    if (this.resumeExisting) {
+      recordChatStage(this.peerPubkeyHex ?? "", "open", { groupId });
+    }
     if (this.sharedInbox && !this.unregisterGroup) {
       this.unregisterGroup = this.sharedInbox.registerGroupListener(groupId, {
         onMessage: (m) => {
@@ -877,6 +979,14 @@ export class MlsChatSocket {
           // resumeExisting since this listener is shared with room-chat lines
           // (registered unconditionally by markReady), which must never send or
           // react to acks at all.
+          // Room challenge traffic is never a chat entry either. Our own echo is
+          // ignored; the peer's is answered or credited.
+          if (!this.resumeExisting && this.isRoomControlMessage(m)) {
+            if (m.sender === this.peerPubkeyHex) {
+              this.handleRoomControl(groupId, m.tags ?? []);
+            }
+            return;
+          }
           if (this.resumeExisting && this.isAckMessage(m)) {
             if (m.sender === this.peerPubkeyHex) {
               // Every matching tag, not just the first -- the peer's ack can batch several
@@ -891,6 +1001,14 @@ export class MlsChatSocket {
             return;
           }
           const chatMessage = this.toChatMessage(m);
+          // A room line never renders an entry with nothing in it. Nothing the
+          // composer sends is empty, so a blank one is control traffic of a kind
+          // this build doesn't know — without this, a newer peer's protocol
+          // message would show up here as an empty bubble.
+          if (!this.resumeExisting && !chatMessage.body.trim() && !chatMessage.attachments?.length) {
+            log("dropping an empty room message (unrecognised control traffic)", m.tags);
+            return;
+          }
           this.handlers.onMessage?.(chatMessage);
           if (this.resumeExisting && m.sender === this.peerPubkeyHex) {
             // Canonical id -- resent-of is already resolved by toChatMessage, so a
@@ -905,14 +1023,10 @@ export class MlsChatSocket {
       });
       void this.sharedInbox.refresh();
     }
-    if (!this.opened) {
-      this.opened = true;
-      this.handlers.onOpen?.();
-    }
-    if (this.pending.length > 0) {
-      const queued = this.pending;
-      this.pending = [];
-      queued.forEach(({ text, attachments, sentAtSecs }) => this.publish(text, attachments, sentAtSecs));
+    if (this.resumeExisting) {
+      this.openAndFlush();
+    } else {
+      this.beginRoomConfirmation(groupId, origin);
     }
     // Room-chat lines (resumeExisting: false) never replay history — this
     // conversation is meant to start genuinely empty every join, not surface
@@ -974,6 +1088,183 @@ export class MlsChatSocket {
       }
     }
     return ids;
+  }
+
+  /** Fires `onOpen` once, then publishes anything queued while not ready. */
+  private openAndFlush(): void {
+    if (!this.opened) {
+      this.opened = true;
+      this.handlers.onOpen?.();
+    }
+    if (this.pending.length > 0) {
+      const queued = this.pending;
+      this.pending = [];
+      queued.forEach(({ text, attachments, sentAtSecs, onPublished }) =>
+        this.publish(text, attachments, sentAtSecs, undefined, onPublished),
+      );
+    }
+  }
+
+  /** True if `m` carries room challenge traffic — see ROOM_HELLO_TAG. */
+  private isRoomControlMessage(m: { tags?: string[][] }): boolean {
+    return (m.tags ?? []).some((t) => t[0] === ROOM_HELLO_TAG || t[0] === ROOM_HELLO_ACK_TAG);
+  }
+
+  /**
+   * Room lines: starts proving the peer is in `groupId` with us. Sends a fresh
+   * challenge now and every ROOM_HELLO_INTERVAL_MS until they answer it, and
+   * arms the timeout that drops the group if they never do. Nothing is opened
+   * or flushed until then.
+   */
+  private beginRoomConfirmation(groupId: string, origin: "created" | "joined"): void {
+    this.stopRoomConfirmation();
+    this.peerConfirmed = false;
+    this.groupOrigin = origin;
+    const nonce = crypto.randomUUID();
+    this.helloNonce = nonce;
+    recordChatStage(this.peerPubkeyHex ?? "", "confirming", { groupId });
+    log(`room line: confirming peer in ${origin} group`, groupId);
+    this.sendRoomHello(groupId);
+    this.helloTimer = setInterval(() => this.sendRoomHello(groupId), ROOM_HELLO_INTERVAL_MS);
+    this.confirmTimer = setTimeout(() => void this.onRoomConfirmTimeout(groupId), ROOM_CONFIRM_TIMEOUT_MS);
+  }
+
+  /** Sends the current challenge into `groupId`, unless it no longer needs one. */
+  private sendRoomHello(groupId: string): void {
+    if (this.closed || this.peerConfirmed || this.groupId !== groupId || !this.helloNonce) return;
+    this.sendRoomControl(groupId, [[ROOM_HELLO_TAG, this.helloNonce]]);
+  }
+
+  private stopRoomConfirmation(): void {
+    if (this.helloTimer) {
+      clearInterval(this.helloTimer);
+      this.helloTimer = null;
+    }
+    if (this.confirmTimer) {
+      clearTimeout(this.confirmTimer);
+      this.confirmTimer = null;
+    }
+  }
+
+  /** The peer's challenge traffic on `groupId`'s listener. */
+  private handleRoomControl(groupId: string, tags: string[][]): void {
+    if (this.closed || this.groupId !== groupId) {
+      return;
+    }
+    for (const t of tags) {
+      if (!t[1]) continue;
+      if (t[0] === ROOM_HELLO_TAG) {
+        // Answered every time, not once: their loop repeats until one of our
+        // answers lands, so a lost answer costs one round, not the line.
+        // While we're unconfirmed ourselves, our own challenge rides along in
+        // the same message: the peer is demonstrably here right now, so there's
+        // no reason to wait for our next (possibly slowed) round.
+        const reply = [[ROOM_HELLO_ACK_TAG, t[1]]];
+        if (!this.peerConfirmed && this.helloNonce) reply.push([ROOM_HELLO_TAG, this.helloNonce]);
+        this.sendRoomControl(groupId, reply);
+      } else if (t[0] === ROOM_HELLO_ACK_TAG && t[1] === this.helloNonce) {
+        this.confirmPeer(groupId);
+      }
+    }
+  }
+
+  private confirmPeer(groupId: string): void {
+    if (this.peerConfirmed) {
+      return;
+    }
+    this.peerConfirmed = true;
+    this.ignoredWelcomeGroupId = null;
+    this.stopRoomConfirmation();
+    log("room line: peer confirmed in group", groupId);
+    recordChatStage(this.peerPubkeyHex ?? "", "open", { groupId });
+    this.openAndFlush();
+  }
+
+  /**
+   * The peer never answered in `groupId`. A group someone ELSE built that no one
+   * answers in is a stale invite: it is retired, so nothing adopts it again, and
+   * the line recovers — to the competing invite it passed over, else to another
+   * group this session joined with the peer, else by starting the handshake
+   * again. A group WE built is kept (the peer may just not have joined yet),
+   * unless the peer has meanwhile invited us into theirs, which means ours was
+   * the invite that got lost.
+   */
+  private async onRoomConfirmTimeout(groupId: string): Promise<void> {
+    this.confirmTimer = null;
+    if (this.closed || this.peerConfirmed || this.groupId !== groupId || !this.session || !this.ownPubkeyHex) {
+      return;
+    }
+    const fallback = this.ignoredWelcomeGroupId;
+    if (this.groupOrigin === "created" && !fallback) {
+      // Keep challenging, but slowly: a peer who never joins (closed tab, old
+      // build) must not cost a relay publish every 3s for the rest of the call.
+      // A peer who does join sends their own challenge, which our reply answers
+      // with ours straight away (see `handleRoomControl`), so this slower pace
+      // doesn't delay a late joiner.
+      log(`room line: peer hasn't joined our group ${groupId} yet; still waiting, challenging less often`);
+      if (this.helloTimer) clearInterval(this.helloTimer);
+      this.helloTimer = setInterval(() => this.sendRoomHello(groupId), ROOM_HELLO_SLOW_INTERVAL_MS);
+      return;
+    }
+    log(
+      this.groupOrigin === "joined"
+        ? `room line: dropping ${groupId} — no answer in ${ROOM_CONFIRM_TIMEOUT_MS / 1000}s, so it's a stale invite`
+        : `room line: our group ${groupId} was never joined; following the peer's invite instead`,
+    );
+    this.stopRoomConfirmation();
+    retireRoomGroup(groupId);
+    this.unregisterGroup?.();
+    this.unregisterGroup = null;
+    this.groupId = null;
+    this.helloNonce = null;
+    this.ignoredWelcomeGroupId = null;
+    recordChatGhostDropped(this.peerPubkeyHex ?? "");
+
+    const session = this.session;
+    const ownPubkeyHex = this.ownPubkeyHex;
+    // Caught, not left to reject: this runs from a timer with the group already
+    // cleared, so a throw here would strand the line with no group and nothing
+    // left to recover it. Falling through still converges.
+    const fallbackUsable =
+      !!fallback &&
+      !retiredRoomGroupIds.has(fallback) &&
+      (await this.groupMatchesPeer(session, ownPubkeyHex, fallback).catch((e) => {
+        log("could not check the passed-over invite's group:", e);
+        return false;
+      }));
+    if (fallback && fallbackUsable) {
+      if (!this.closed && !this.groupId) this.markReady(fallback, "joined");
+      return;
+    }
+    const live = await this.resolveLiveRoomGroup(session, ownPubkeyHex);
+    if (this.closed || this.groupId) {
+      return;
+    }
+    if (live) {
+      log("room line: trying another group this session joined with the peer", live);
+      this.markReady(live, "joined");
+      return;
+    }
+    void this.establishGroup();
+  }
+
+  /**
+   * Fire-and-forget challenge traffic, modelled on `sendAck`: never calls
+   * `onError`, so a hiccup here can't fail a real send. Targets `groupId`
+   * explicitly rather than the current group, so a late send can't land in a
+   * group the line has since moved to.
+   */
+  private sendRoomControl(groupId: string, tags: string[][]): void {
+    if (!this.session) {
+      return;
+    }
+    this.session
+      .createMessage(groupId, "", JSON.stringify(tags), undefined)
+      .then((eventJson) => sendGroupMessage(eventJson, this.relays))
+      .then((ok) => {
+        if (!ok) log("room control publish rejected by all relays", tags[0]?.[0]);
+      })
+      .catch((e) => log("room control publish threw", tags[0]?.[0], e));
   }
 
   /** True if `m` is an ack marker -- never a real chat entry; must be stripped
@@ -1289,15 +1580,22 @@ export class MlsChatSocket {
    *
    * `resentOfEventId` marks this publish as a redelivery of an earlier message
    * rather than a new one -- see `RESENT_OF_TAG` and `resendUndelivered`.
+   *
+   * `onPublished` reports this one publish's outcome: true once a relay accepted
+   * it, false if every relay rejected it or it never got that far. It fires
+   * exactly once. `onError("PUBLISH_FAILED")` is a soft, socket-wide signal that
+   * can't say WHICH message failed; this can.
    */
   private publish(
     text: string,
     attachments?: ChatAttachment[],
     sentAtSecs?: number,
     resentOfEventId?: string,
+    onPublished?: (ok: boolean) => void,
   ): void {
     if (!this.session || !this.groupId) {
       log("publish no-op: socket not ready (session:", !!this.session, "groupId:", !!this.groupId, ")");
+      onPublished?.(false);
       return;
     }
     const tags: string[][] = attachments?.length
@@ -1338,10 +1636,12 @@ export class MlsChatSocket {
           log("publish accepted");
           if (eventId) this.unconfirmedMessageIds.delete(eventId);
         }
+        onPublished?.(ok);
       })
       .catch((e) => {
         console.warn("[mls] message publish threw:", e);
         this.handlers.onError?.("PUBLISH_FAILED");
+        onPublished?.(false);
       });
   }
 
@@ -1350,8 +1650,18 @@ export class MlsChatSocket {
    * ready), otherwise publish immediately. Returns false only for empty/unusable
    * state, mirroring ChatSocket.send. `attachments` alone (empty `body`) is valid --
    * an attachment-only message is a normal case (M4), not an error.
+   *
+   * `opts.onPublished` reports whether this message reached a relay (see
+   * `publish`); it also fires false if the socket closes while the message is
+   * still queued. `opts.sentAtSecs` overrides the send time, so a retry of an
+   * earlier message carries that message's `created_at` rather than a new one.
+   * Only called back when `send` returned true.
    */
-  send(body: string, attachments?: ChatAttachment[]): boolean {
+  send(
+    body: string,
+    attachments?: ChatAttachment[],
+    opts?: { onPublished?: (ok: boolean) => void; sentAtSecs?: number },
+  ): boolean {
     const text = body.trim();
     if ((!text && !attachments?.length) || !this.session) {
       return false;
@@ -1361,12 +1671,14 @@ export class MlsChatSocket {
     // handshake is still in progress (see the `!this.groupId` branch below).
     // Threaded through to `createMessage` so the resulting event's own
     // `created_at` reflects this instant, not whenever publish() finally runs.
-    const sentAtSecs = Math.floor(Date.now() / 1000);
-    if (!this.groupId) {
-      this.pending.push({ text, attachments, sentAtSecs });
+    const sentAtSecs = opts?.sentAtSecs ?? Math.floor(Date.now() / 1000);
+    const onPublished = opts?.onPublished;
+    // A room line only publishes into a group the peer has proven they're in.
+    if (!this.groupId || (!this.resumeExisting && !this.peerConfirmed)) {
+      this.pending.push({ text, attachments, sentAtSecs, onPublished });
       return true;
     }
-    this.publish(text, attachments, sentAtSecs);
+    this.publish(text, attachments, sentAtSecs, undefined, onPublished);
     return true;
   }
 
@@ -1408,6 +1720,11 @@ export class MlsChatSocket {
   close(): void {
     log("closing socket");
     this.closed = true;
+    this.stopRoomConfirmation();
+    // Anything still queued for the handshake will never be published now.
+    const dropped = this.pending;
+    this.pending = [];
+    dropped.forEach(({ onPublished }) => onPublished?.(false));
     if (this.heartbeatTimer) {
       clearInterval(this.heartbeatTimer);
       this.heartbeatTimer = null;

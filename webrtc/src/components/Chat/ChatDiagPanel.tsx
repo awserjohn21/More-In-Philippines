@@ -30,6 +30,7 @@ type ChipColor = "success" | "warning" | "error" | "default";
 const VERDICT_COLOR: Record<ChatVerdict, ChipColor> = {
   connected: "success",
   establishing: "default",
+  "confirming-peer": "default",
   "awaiting-invite": "warning",
   "waiting-for-peer": "warning",
   "peer-key-package-stale": "error",
