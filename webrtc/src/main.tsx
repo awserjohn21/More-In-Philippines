@@ -16,9 +16,13 @@ import ErrorBoundary from './components/ErrorHandling/ErrorBoundary.tsx'
 import EscalationWidget from './components/ErrorHandling/EscalationWidget.tsx'
 import MlsPresence from './components/Chat/MlsPresence.tsx'
 import { installGlobalErrorListeners } from './components/ErrorHandling/clientLogBuffer.ts'
+import { installVdBridgeListener } from './components/Auth/vdBridge.ts'
 import { lightTheme } from './theme'
 
 installGlobalErrorListeners()
+// A no-op unless this app is embedded in a frame, as it is in Vision
+// Drafter's in-app browser. See vdBridge.ts.
+installVdBridgeListener()
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

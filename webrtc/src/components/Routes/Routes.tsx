@@ -33,6 +33,7 @@ import CounselPage from '../Admin/Counsel/CounselPage';
 import GainPage from '../Admin/Gain/GainPage';
 import SuperAdminMain from '../SuperAdmin/SuperAdminMain';
 import SuperAdminIndexRedirect from '../SuperAdmin/SuperAdminIndexRedirect';
+import VdBridgeNavigator from '../Auth/VdBridgeNavigator';
 import { HOST_ROUTES, TAB_ELIGIBILITY } from '../SuperAdmin/tabCatalog';
 import AcceptInvitePage from '../Auth/AcceptInvitePage';
 import AppTopBar, { type ClientTab } from '../Client/AppTopBar';
@@ -103,6 +104,7 @@ function Main() {
   // const { formData } = useLoginState((state) => state);
   return (
     <Router>
+      <VdBridgeNavigator />
       <Routes>
         <Route path="/" element={<App />} />
         <Route path="/session/:room" element={<SessionPage />} />
