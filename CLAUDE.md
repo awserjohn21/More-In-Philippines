@@ -132,8 +132,11 @@ cargo build --release
 # Run dev (with hot reload via `watch` crate)
 cargo run
 
-# Run tests (workspace members: `.` and `paywall` — mls-wasm is NOT a member, see above)
-cargo test
+# Run tests. Plain `cargo test` builds ONLY the root package — it silently skips the `paywall`
+# member's 19 unit tests and four integration binaries, which is how a broken one went
+# unnoticed. Use --workspace. (mls-wasm is not a member at all, see above.)
+cargo test --workspace --lib --bins   # unit tests
+cargo test --workspace --no-run       # also compiles the *_e2e bins (they need a live DATABASE_URL to run)
 
 # Format and lint
 cargo fmt

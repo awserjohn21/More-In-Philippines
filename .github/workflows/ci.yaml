@@ -289,13 +289,23 @@ jobs:
         continue-on-error: true
         env:
           SQLX_OFFLINE: "true"
-        run: cargo clippy
+        run: cargo clippy --workspace --all-targets
 
       # Hard gate: all workspace unit tests must pass.
+      #
+      # `--workspace` is load-bearing. Plain `cargo test` builds only the root package, so the
+      # `paywall` member — 19 unit tests and four integration binaries — was never compiled
+      # here, let alone run. `paywall/tests/btcpay_db_e2e.rs` sat broken against a changed
+      # function signature for exactly that reason.
+      #
+      # The `*_e2e` binaries demand a live DATABASE_URL and are not run; `--no-run` still
+      # compiles them, which is what catches that class of rot.
       - name: Unit tests
         env:
           SQLX_OFFLINE: "true"
-        run: cargo test
+        run: |
+          cargo test --workspace --lib --bins
+          cargo test --workspace --no-run
 
   # Builds the MLS/mdk-core WebAssembly module (AD-65 / M1) and runs its
   # in-wasm round-trip smoke check, so the wasm build + getrandom/openmls-js
