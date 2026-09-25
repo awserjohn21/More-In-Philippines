@@ -163,7 +163,8 @@ mod tests {
     #[test]
     fn accounts_and_tab_permissions_are_super_admin_only() {
         for tab in [TAB_ACCOUNTS, TAB_TAB_PERMISSIONS, TAB_GITHUB_CONFIG] {
-            for role in ["paralegal"] {
+            {
+                let role = "paralegal";
                 assert!(
                     !tab_eligible(tab, role),
                     "{tab} must stay super_admin-only, {role} is ineligible"

@@ -1,6 +1,5 @@
 // src/utils.rs
 use chrono::Datelike;
-use hex;
 use rand::Rng;
 
 pub fn generate_pro_bono_code() -> String {
