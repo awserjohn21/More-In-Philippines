@@ -162,7 +162,7 @@ This is independent of the main backend's BTCPay on-chain flow (`btcpay_onchain_
 
 | Kind | Spec | Purpose | Location |
 |---|---|---|---|
-| **30000** | NIP-51 (Follow Set, addressable) | Host-signed "host-group roster" — every non-deactivated account on this Host, as discovery/membership metadata for a future MLS-based host-group chat feature (not built yet — this is roster-only) | `ROSTER_KIND` [nostr_roster.rs](../../src-rust/src/components/services/nostr_roster.rs), admin UI [HostGroupRosterPanel.tsx](../../src/components/SuperAdmin/Accounts/HostGroupRosterPanel.tsx) |
+| **30000** | NIP-51 (Follow Set, addressable) | Host-signed "host-group roster" — this Host's non-deactivated staff and lawyers (`is_lawyer`/`is_paralegal`/`is_super_admin`; clients excluded), as discovery/membership metadata for a future MLS-based host-group chat feature (not built yet — this is roster-only) | `ROSTER_KIND` [nostr_roster.rs](../../src-rust/src/components/services/nostr_roster.rs), admin UI [HostGroupRosterPanel.tsx](../../src/components/SuperAdmin/Accounts/HostGroupRosterPanel.tsx) |
 
 This is the **first legitimate use of NIP-51 in this codebase**. `d = "host-group"` — a fixed
 identifier, since the Host operator's own pubkey (the signer) already scopes the roster to "this
@@ -171,6 +171,15 @@ member) — no NIP-04-encrypted private-members section for v1. Signed with the 
 `HOST_OPERATOR_NSEC` / `HOST_BADGE_RELAYS` as the kind-30777 badge (see
 [Account Badges](#4-account-badges)), via the shared `services::nostr_keys::host_operator_keys()`
 helper.
+
+**Membership was narrowed to staff/lawyers-only 2026-09-25** (originally every non-deactivated
+account, any role) — a future host-group chat was never meant to include clients, and including
+them churned the roster on every client signup for no benefit. Republishing is now **also**
+automatic (`nostr_roster::sync_host_group_roster()`, fire-and-forget), triggered from the same
+account-lifecycle chokepoints that already issue badges (lawyer approval, paralegal invite
+redemption) plus deactivation/reactivation — the only places staff/lawyer membership actually
+changes. The admin-triggered `POST /superadmin/host_group/roster/republish` endpoint still
+exists as a manual backfill/force-refresh, not the primary mechanism anymore.
 
 > **Collision noted in the original audit — now moot.** The 2026-07-28 audit flagged an
 > experimental `VideoConference2.tsx` WebRTC-signaling path that also (mis)used kind 30000,

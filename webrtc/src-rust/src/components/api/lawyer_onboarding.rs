@@ -9,6 +9,7 @@ use crate::components::services::account_lifecycle::{check_removal_guards, hard_
 use crate::components::services::approval_cache::ApprovalCache;
 use crate::components::services::badge_issuance::{attempt_account_badge, has_active_badge};
 use crate::components::services::badge_request;
+use crate::components::services::nostr_roster::sync_host_group_roster;
 use crate::components::services::storage;
 use crate::components::structs::auth::{
     AffidavitSubmissionHistoryItem, PendingLawyerItem, ReviewLawyerRequest,
@@ -324,6 +325,11 @@ pub async fn approve_lawyer(
     // failure or unconfigured Host key at this exact moment doesn't
     // permanently lose the publish the way a single inline attempt would.
     attempt_account_badge(pool.get_ref(), &npub, "lawyer").await;
+    // Newly-approved lawyer just became roster-eligible (kind-30000 host-group roster is
+    // staff/lawyer-only) — keep it in sync. Best-effort, same non-fatal philosophy as the
+    // badge issuance above; no human admin actor is available in this handler, so the
+    // affected account's own id is used for `updated_by_user_id` attribution.
+    sync_host_group_roster(pool.get_ref(), user_id).await;
     // Approval/rejection is surfaced to the lawyer via the existing
     // GET /api/lawyers/approval-status polling. The former Nostr NIP-04
     // DM notification was removed with the relay-based chat.

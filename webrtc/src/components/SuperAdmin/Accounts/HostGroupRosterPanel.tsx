@@ -20,10 +20,12 @@ interface HostGroupRosterResponse {
 /**
  * Super-Admin panel for the NIP-51 kind-30000 host-group roster (see
  * `src-rust/src/components/services/nostr_roster.rs`) -- a Host-signed, publicly-readable list
- * of every non-deactivated account on this Host, published as discovery/membership metadata for
- * a future MLS-based host-group chat feature (not built yet; this panel only covers the
- * roster). Membership is derived automatically from Postgres -- there is nothing to add/remove
- * here, only a "Republish to Nostr" action to push the current membership to relays.
+ * of this Host's non-deactivated staff and lawyers (clients excluded), published as discovery/
+ * membership metadata for a future MLS-based host-group chat feature (not built yet; this
+ * panel only covers the roster). Membership is derived automatically from Postgres -- there is
+ * nothing to add/remove here. Republishing also happens automatically on lawyer approval,
+ * paralegal invite redemption, and deactivation/reactivation -- the "Republish to Nostr"
+ * button here is a manual backfill/force-refresh, not the primary mechanism.
  */
 function HostGroupRosterPanel() {
   const [data, setData] = useState<HostGroupRosterResponse | null>(null);
@@ -61,9 +63,10 @@ function HostGroupRosterPanel() {
     <Box sx={{ maxWidth: 1180, mt: 4 }}>
       <SectionRule label="Host Group Roster" />
       <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-        Every non-deactivated account on this Host, published as a Nostr NIP-51 kind-30000
-        Follow Set signed by the Host operator key. Membership updates automatically as accounts
-        are added or deactivated -- use Republish to push the current list to relays.
+        This Host's non-deactivated staff and lawyers (clients are not members), published as a
+        Nostr NIP-51 kind-30000 Follow Set signed by the Host operator key. Republishing happens
+        automatically on lawyer approval, paralegal invite redemption, and deactivation/
+        reactivation -- use Republish below only to force a manual refresh.
       </Typography>
 
       {loading && <CircularProgress size={20} />}

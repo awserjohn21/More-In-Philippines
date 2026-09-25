@@ -79,11 +79,13 @@ no admin UI button for this endpoint yet (unlike the roster below) — trigger i
 ## 4. Host-group roster (kind 30000) — informational only
 
 `HOST_BADGE_RELAYS`/`HOST_OPERATOR_NSEC` above also cover the kind-30000 "host group
-roster" — a list of every non-deactivated account on your instance, published as scaffolding
-for a not-yet-built host-group chat feature. There's nothing to configure specifically for
-it; a Super Admin can republish from the "Host Group Roster" panel under
-`/superadmin/accounts` (or `POST /api/superadmin/host_group/roster/republish` directly).
-Safe to ignore until the host-group chat feature ships.
+roster" — a list of your instance's non-deactivated staff and lawyers (clients are never
+members), published as scaffolding for a not-yet-built host-group chat feature. There's
+nothing to configure specifically for it; it republishes automatically on lawyer approval,
+paralegal invite redemption, and deactivation/reactivation. A Super Admin can also force a
+manual refresh from the "Host Group Roster" panel under `/superadmin/accounts` (or
+`POST /api/superadmin/host_group/roster/republish` directly). Safe to ignore until the
+host-group chat feature ships.
 
 ## Summary: minimum env for full badge/directory functionality
 
