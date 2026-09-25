@@ -435,15 +435,19 @@ export function openInbox(
     const nostrGroupId = e.tags.find((t) => t[0] === "h")?.[1] ?? "";
     try {
       const res = await session.processMessage(JSON.stringify(e));
-      // Temporary inspection log — the payoff moment: ciphertext (kind 445,
-      // logged as opaque bytes over in sendGroupMessage) went in, and the
-      // ratchet's current key decrypted it back into readable plaintext here.
+      // Was an inspection log that printed `content` — the decrypted plaintext of a
+      // privileged lawyer-client conversation — to the console on the production path. The
+      // whole point of this transport is that nobody but the two participants can read it,
+      // and devtools, a screen recording or a shared screen all make that untrue.
+      //
+      // The shape is still logged, because "a message arrived and decrypted" is the useful
+      // signal when debugging the ratchet; the content never is.
       if (res.type === "message") {
-        console.debug("[mls] message — decrypted plaintext (ratchet key consumed)", {
+        console.debug("[mls] message decrypted (ratchet key consumed)", {
           sender: res.sender,
-          content: res.content,
           createdAt: res.createdAt,
           groupId: nostrGroupId,
+          length: typeof res.content === "string" ? res.content.length : undefined,
         });
       } else {
         console.debug("[mls] group message event processed", res.type);
