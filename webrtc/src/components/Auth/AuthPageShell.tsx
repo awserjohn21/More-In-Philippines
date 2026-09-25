@@ -55,8 +55,12 @@ export default function AuthPageShell({
     <Box sx={{ minHeight: "100vh", display: "flex", flexDirection: "column" }}>
       <Box
         sx={{
-          bgcolor: "text.primary",
-          color: "background.paper",
+          // brand.sidebar/onDark, the same pair the dashboard chrome uses — NOT text.primary.
+          // applyBranding rewrites the brand tokens and never touches text.primary, so this
+          // header was the one piece of chrome a Host's colour could not reach. Guarded, since
+          // palette.brand is absent from MUI's default theme that bare tests render under.
+          bgcolor: (t) => t.palette.brand?.sidebar ?? t.palette.text.primary,
+          color: (t) => t.palette.brand?.onDark ?? t.palette.background.paper,
           px: { xs: 2, sm: 4 },
           py: 2,
           display: "flex",
@@ -83,14 +87,19 @@ export default function AuthPageShell({
           startIcon={<ArrowBackIosNewIcon sx={{ fontSize: "0.8rem !important" }} />}
           sx={{
             color: "inherit",
-            borderColor: "rgba(255,255,255,0.35)",
+            // Derived from the header's own ink, not hardcoded white: a Host may pick a light
+            // sidebar, which makes onDark dark and would leave a white outline invisible.
+            borderColor: (t) => alpha(t.palette.brand?.onDark ?? t.palette.background.paper, 0.35),
             borderRadius: 5,
             textTransform: "uppercase",
             fontSize: "0.78rem",
             letterSpacing: "0.08em",
             px: 3.5,
             py: 1,
-            "&:hover": { borderColor: "rgba(255,255,255,0.6)", bgcolor: "rgba(255,255,255,0.06)" },
+            "&:hover": {
+              borderColor: (t) => alpha(t.palette.brand?.onDark ?? t.palette.background.paper, 0.6),
+              bgcolor: (t) => alpha(t.palette.brand?.onDark ?? t.palette.background.paper, 0.06),
+            },
           }}
         >
           Back to site
