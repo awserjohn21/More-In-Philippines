@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  Alert, Box, Button, Card, CircularProgress, Divider, Stack, TextField, ToggleButton,
+  Alert, Box, Button, Card, CircularProgress, Collapse, Divider, Stack, TextField, ToggleButton,
   ToggleButtonGroup, Typography,
 } from "@mui/material";
 import { ThemeProvider } from "@mui/material/styles";
@@ -17,6 +17,7 @@ import { HostPageHeader } from "../hostChrome";
 import { useThemeState } from "../../States/ThemeState";
 import { useBrandingState, type HostBranding, DEFAULT_PRODUCT_NAME } from "../../States/BrandingState";
 import { lightTheme, darkTheme, applyBranding } from "../../../theme";
+import { BRAND_PALETTES, matchPalette, isDefaultSelection, shouldExposeCustom } from "./brandingThemes";
 
 /** Must match `BRAND_ICON_KEYS` in `src-rust/.../structs/host_branding.rs`. */
 const ICON_CHOICES = [
@@ -40,6 +41,75 @@ const HEX = /^#[0-9a-fA-F]{6}$/;
 const ACCENT_PRESETS = ["#1f6f78", "#8c5c46", "#1f3a5f", "#2c6a50", "#7b2d3b", "#44546a"] as const;
 const SIDEBAR_PRESETS = ["#102d37", "#14181c", "#16243a", "#262b2e", "#2f2a26", "#1c2b25"] as const;
 const HIGHLIGHT_PRESETS = ["#b8860b", "#c98a00", "#7a9a7e", "#a0522d", "#5f8fa8", "#8d6e63"] as const;
+
+/**
+ * The custom-colour affordance. A bare `input[type=color]` paints itself with its own value,
+ * so while a field is on its default it renders as a solid black circle — which reads as
+ * "black is selected" when nothing is. The wheel sits underneath and the real input is
+ * invisible on top of it, so the control looks like a colour picker at all times.
+ */
+function CustomColorButton({ label, value, onChange }: {
+  label: string; value: string; onChange: (v: string) => void;
+}) {
+  return (
+    <Box
+      sx={{
+        position: "relative", width: 32, height: 32, borderRadius: "50%", flexShrink: 0,
+        background: "conic-gradient(#f44336,#ffeb3b,#4caf50,#00bcd4,#3f51b5,#9c27b0,#f44336)",
+        border: "1px solid", borderColor: "divider",
+      }}
+    >
+      <Box
+        component="input"
+        type="color"
+        aria-label={`${label} — pick a custom colour`}
+        value={HEX.test(value) ? value : "#000000"}
+        onChange={(e: React.ChangeEvent<HTMLInputElement>) => onChange(e.target.value)}
+        sx={{
+          position: "absolute", inset: 0, width: "100%", height: "100%",
+          opacity: 0, cursor: "pointer", border: 0, p: 0,
+        }}
+      />
+    </Box>
+  );
+}
+
+/** Stands in for a palette colour on the "Default" tile, which has no colours of its own. */
+const DEFAULT_SWATCH = "#c9c4bd";
+
+/** One colour scheme: three stacked bands, so the combination is what gets judged, not a dot. */
+function PaletteChoice({ name, swatches, selected, onSelect }: {
+  name: string; swatches: readonly string[]; selected: boolean; onSelect: () => void;
+}) {
+  return (
+    <Box
+      role="radio"
+      aria-checked={selected}
+      aria-label={name}
+      tabIndex={0}
+      onClick={onSelect}
+      onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onSelect(); } }}
+      sx={{
+        cursor: "pointer", borderRadius: 1, p: 0.75,
+        border: "2px solid",
+        borderColor: selected ? "primary.main" : "divider",
+      }}
+    >
+      <Box sx={{ display: "flex", height: 34, borderRadius: 0.5, overflow: "hidden" }}>
+        {swatches.map((c, i) => (
+          <Box key={i} sx={{ flex: i === 1 ? 1.6 : 1, bgcolor: c }} />
+        ))}
+      </Box>
+      <Typography
+        variant="caption"
+        sx={{ mt: 0.5, display: "block", textAlign: "center", lineHeight: 1.2 }}
+        color={selected ? "primary.main" : "text.secondary"}
+      >
+        {name}
+      </Typography>
+    </Box>
+  );
+}
 
 interface ColorFieldProps {
   label: string;
@@ -68,7 +138,13 @@ function ColorField({ label, help, value, presets, onChange }: ColorFieldProps) 
         </Typography>
       </Stack>
 
-      <Stack direction="row" spacing={1} sx={{ flexWrap: "wrap", gap: 1, alignItems: "center" }}>
+      <Stack
+        role="radiogroup"
+        aria-label={label}
+        direction="row"
+        spacing={1}
+        sx={{ flexWrap: "wrap", gap: 1, alignItems: "center" }}
+      >
         {presets.map((preset) => {
           const selected = value.toLowerCase() === preset;
           return (
@@ -93,18 +169,7 @@ function ColorField({ label, help, value, presets, onChange }: ColorFieldProps) 
 
         {/* The OS picker — a wheel or sliders depending on platform, and the only way to reach
             a colour that is not on the row above. */}
-        <Box
-          component="input"
-          type="color"
-          aria-label={`${label} — pick a custom colour`}
-          value={HEX.test(value) ? value : "#000000"}
-          onChange={(e: React.ChangeEvent<HTMLInputElement>) => onChange(e.target.value)}
-          sx={{
-            width: 32, height: 32, p: 0, flexShrink: 0, cursor: "pointer",
-            border: "1px dashed", borderColor: "divider", borderRadius: "50%",
-            bgcolor: "transparent",
-          }}
-        />
+        <CustomColorButton label={label} value={value} onChange={onChange} />
 
         {!isDefault && (
           <Button size="small" color="inherit" onClick={() => onChange("")} sx={{ minWidth: 0 }}>
@@ -143,6 +208,8 @@ function BrandingPanel() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  /** Opened on load only for colours no scheme accounts for; a manual toggle wins after that. */
+  const [showCustom, setShowCustom] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
 
   const hydrate = (b: HostBranding) => {
@@ -159,7 +226,13 @@ function BrandingPanel() {
     (async () => {
       try {
         const { data } = await api.get<HostBranding>("/api/host_branding");
-        if (!cancelled) hydrate(data);
+        if (cancelled) return;
+        hydrate(data);
+        setShowCustom(shouldExposeCustom({
+          accent: data.accent_color ?? "",
+          sidebar: data.sidebar_color ?? "",
+          highlight: data.highlight_color ?? "",
+        }));
       } catch (err) {
         if (!cancelled) setError(extractApiError(err));
       } finally {
@@ -177,6 +250,10 @@ function BrandingPanel() {
     }),
     [mode, accent, sidebar, highlight],
   );
+
+  const selection = { accent, sidebar, highlight };
+  const activePalette = matchPalette(selection);
+  const isDefaultScheme = isDefaultSelection(selection);
 
   const anyInvalid = [accent, sidebar, highlight].some((c) => c !== "" && !HEX.test(c));
 
@@ -285,9 +362,57 @@ function BrandingPanel() {
 
             <Divider />
 
-            <ColorField label="Accent" help="Buttons, links and highlights." presets={ACCENT_PRESETS} value={accent} onChange={setAccent} />
-            <ColorField label="Sidebar & table headers" help="The dashboard chrome. Text on it is contrasted automatically." presets={SIDEBAR_PRESETS} value={sidebar} onChange={setSidebar} />
-            <ColorField label="Highlight" help="Secondary brand accent." presets={HIGHLIGHT_PRESETS} value={highlight} onChange={setHighlight} />
+            <Box>
+              <Typography variant="subtitle2" sx={{ mb: 0.25 }}>Colour scheme</Typography>
+              <Typography variant="caption" color="text.secondary" sx={{ mb: 1.25, display: "block" }}>
+                Pick a scheme — each one sets all three colours to shades chosen to work together.
+              </Typography>
+
+              <Box
+                role="radiogroup"
+                aria-label="Colour scheme"
+                sx={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(104px, 1fr))", gap: 1 }}
+              >
+                <PaletteChoice
+                  name="Default"
+                  swatches={[DEFAULT_SWATCH, DEFAULT_SWATCH, DEFAULT_SWATCH]}
+                  selected={isDefaultScheme}
+                  onSelect={() => { setAccent(""); setSidebar(""); setHighlight(""); }}
+                />
+                {BRAND_PALETTES.map((p) => (
+                  <PaletteChoice
+                    key={p.id}
+                    name={p.name}
+                    swatches={[p.sidebar, p.accent, p.highlight]}
+                    selected={activePalette?.id === p.id}
+                    onSelect={() => { setAccent(p.accent); setSidebar(p.sidebar); setHighlight(p.highlight); }}
+                  />
+                ))}
+              </Box>
+
+              <Button
+                size="small"
+                color="inherit"
+                onClick={() => setShowCustom((v) => !v)}
+                sx={{ mt: 1.5, px: 0.5 }}
+                aria-expanded={showCustom}
+              >
+                {showCustom ? "Hide individual colours" : "Set colours individually"}
+              </Button>
+
+              <Collapse in={showCustom} unmountOnExit>
+                <Stack spacing={2.5} sx={{ mt: 1.5 }}>
+                  {!isDefaultScheme && !activePalette && (
+                    <Typography variant="caption" color="text.secondary">
+                      These colours are your own, not one of the schemes above.
+                    </Typography>
+                  )}
+                  <ColorField label="Accent" help="Buttons, links and highlights." presets={ACCENT_PRESETS} value={accent} onChange={setAccent} />
+                  <ColorField label="Sidebar & table headers" help="The dashboard chrome. Text on it is contrasted automatically." presets={SIDEBAR_PRESETS} value={sidebar} onChange={setSidebar} />
+                  <ColorField label="Highlight" help="Secondary brand accent." presets={HIGHLIGHT_PRESETS} value={highlight} onChange={setHighlight} />
+                </Stack>
+              </Collapse>
+            </Box>
 
             <Divider />
 
