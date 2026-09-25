@@ -5,7 +5,7 @@ import {
   AppBar, Toolbar, Drawer, IconButton, useTheme, useMediaQuery, Skeleton, alpha,
 } from "@mui/material";
 import LockIcon from "@mui/icons-material/Lock";
-import BalanceIcon from "@mui/icons-material/Balance";
+import BrandMark from "../Misc/BrandMark";
 import LogoutIcon from "@mui/icons-material/Logout";
 import MenuIcon from "@mui/icons-material/Menu";
 import CloseIcon from "@mui/icons-material/Close";
@@ -146,7 +146,7 @@ function SuperAdminMain() {
     <Box sx={{ display: "flex", flexDirection: "column", height: "100%" }}>
       <Box sx={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", px: 2.25, pt: 2.25, pb: 2 }}>
         <Box sx={{ display: "flex", gap: 1.25, alignItems: "flex-start", minWidth: 0 }}>
-          <BalanceIcon sx={{ color: IVORY, fontSize: 22, mt: 0.25, flexShrink: 0 }} />
+          <BrandMark sx={{ color: IVORY, fontSize: 22, mt: 0.25, flexShrink: 0 }} />
           <Box sx={{ minWidth: 0 }}>
             <Typography
               sx={{
@@ -413,7 +413,7 @@ function SuperAdminMain() {
             <IconButton edge="start" onClick={() => setDrawerOpen(true)} sx={{ mr: 1, color: IVORY }}>
               <MenuIcon />
             </IconButton>
-            <BalanceIcon sx={{ color: IVORY, mr: 1, fontSize: 20 }} />
+            <BrandMark sx={{ color: IVORY, mr: 1, fontSize: 20 }} />
             <Typography
               sx={{
                 fontFamily: '"Cormorant Garamond", Georgia, serif',
