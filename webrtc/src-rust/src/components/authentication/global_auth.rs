@@ -421,31 +421,6 @@ pub async fn logout_user(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> imp
         .json(serde_json::json!({ "message": "Logout successful" }))
 }
 
-/// Validates the `Authorization: Bearer <token>` header.
-///
-/// Decodes the JWT and returns the user `Claims`. This does not fall back to cookies.
-// pub fn check_auth_bearer(req: &HttpRequest) -> Result<Claims, actix_web::HttpResponse> {
-//     if let Some(auth_header) = req.headers().get("Authorization") {
-//         if let Ok(auth_str) = auth_header.to_str() {
-//             if auth_str.to_lowercase().starts_with("bearer ") {
-//                 let token = auth_str[7..].trim();
-//                 let secret = jwt_secret();
-//                 if let Ok(token_data) = decode::<Claims>(
-//                     token,
-//                     &DecodingKey::from_secret(secret.as_bytes()),
-//                     &Validation::default(),
-//                 ) {
-//                     return Ok(token_data.claims);
-//                 } else {
-//                     return Err(actix_web::HttpResponse::Unauthorized().body("Invalid token"));
-//                 }
-//             }
-//         }
-//     }
-
-//     Err(actix_web::HttpResponse::Unauthorized().body("Missing Authorization bearer token"))
-// }
-
 /// Decodes and validates a raw access-token string into `Claims`.
 ///
 /// Used where the token does not arrive in an `Authorization` header — notably

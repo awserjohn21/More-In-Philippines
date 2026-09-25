@@ -34,16 +34,15 @@ use crate::components::structs::auth::Claims;
 /// impossible for every invite-created account, since `redeem_invite` writes an
 /// `account_admin.invite_redeemed` row attributed to the brand-new user the moment it exists --
 /// exactly the never-used account this path is meant to be able to remove.
+///
+/// This list must cover every `SET NULL` FK on `users` in migration 022 *except* that one.
+/// A `#[test]` in this module (`history_probes...`) enforces that at build time by reading
+/// the migration file directly -- see its doc comment for why that works without a database.
 const HISTORY_PROBES: &[(&str, &str)] = &[
     ("support_tickets", "reporter_user_id"),
     ("user_invites", "created_by_user_id"),
     ("persona_tab_permissions", "updated_by_user_id"),
 ];
-
-/// This list must cover every `SET NULL` FK on `users` in migration 022 *except* the one
-/// deliberately excluded above (`audit_logs`). A `#[test]` in this module (`history_probes...`)
-/// enforces that at build time by reading the migration file directly -- see its doc comment
-/// for why that's possible without a database.
 
 /// Guard shared by every "remove this admin account" entry point (`account_admin`'s
 /// deactivate/reactivate/delete, `lawyer_onboarding::delete_lawyer`): removing your own account
