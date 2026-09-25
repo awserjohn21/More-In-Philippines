@@ -2119,6 +2119,23 @@ impl StreamHandler<Result<ws::Message, ws::ProtocolError>> for WebSocketSession 
                         }
                     }
                     "end-session" => {
+                        // Proven from the JWT, not from `host_peers`. That map is seeded from
+                        // the `role` a client sends with its own join, so anyone claiming
+                        // "admin" became the host in it and could then end a consultation for
+                        // everyone. `rooms.room_id` IS the owning lawyer's `users.id`, so
+                        // host-ness is provable from the token alone — the same test the
+                        // recording guard already makes, and the reason it was added there.
+                        //
+                        // The manager-side `host_peers` check stays as defence in depth; this
+                        // is the one that cannot be spoofed.
+                        if !self.is_owning_lawyer() {
+                            warn!(
+                                room_id = self.room_id,
+                                user_id = self.user_id,
+                                "[session] end-session rejected: sender is not the room's lawyer"
+                            );
+                            return;
+                        }
                         if let Ok(es) = serde_json::from_str::<EndSessionMessage>(&text) {
                             info!(
                                 peer_id = es.peer_id,
