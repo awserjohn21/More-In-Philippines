@@ -82,8 +82,12 @@ npm run lan
 # Kill stuck ports if services fail to clean up (frontend Yjs/Vite/PeerJS ports plus the Rust backend's 6969)
 npm run kill-ports
 
-# Check TypeScript compilation
-npx tsc --noEmit
+# Check TypeScript compilation.
+# `tsc -b`, NOT `tsc --noEmit`: the root tsconfig.json is `"files": []` with only project
+# references, so --noEmit type-checks an empty program and exits 0 no matter what is broken.
+# It concealed two live type errors that were breaking `npm run build`. Treat any historical
+# "tsc clean" claim made with --noEmit as unverified.
+npx tsc -b
 
 # Run ESLint
 npm run lint
