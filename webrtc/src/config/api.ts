@@ -1,7 +1,29 @@
 const trimTrailingSlash = (value: string) => value.replace(/\/+$/, "");
 
-const readEnv = (value: string | undefined, fallback: string) => {
+/**
+ * A `VITE_*` value, or the local-development fallback.
+ *
+ * Says so loudly when it falls back. These are baked in at build time, so a production bundle
+ * built without them silently points every request at the *visitor's own machine* — the app
+ * loads, and nothing works, with nothing anywhere saying why. `console.error` rather than a
+ * throw: a white screen is a worse outcome than a broken one, and this reaches
+ * `clientLogBuffer`'s ring buffer, so it rides along on the next support ticket.
+ *
+ * Silent on localhost, where the fallback IS the intended value and the warning would be noise.
+ */
+const readEnv = (value: string | undefined, fallback: string, name?: string) => {
 	const normalized = value?.trim();
+	if (normalized) return normalized;
+
+	const onLocalhost =
+		typeof window === "undefined" ||
+		["localhost", "127.0.0.1", "::1", ""].includes(window.location.hostname);
+	if (!onLocalhost) {
+		console.error(
+			`[config] ${name ?? "a VITE_* variable"} was not set at build time — falling back to ` +
+				`${fallback}, which points at this browser's own machine. This build is misconfigured.`,
+		);
+	}
 	return normalized ? normalized : fallback;
 };
 
@@ -52,10 +74,10 @@ const getDefaultPeerPath = (pathname: string) => {
 };
 
 /** API base URL (from VITE_API_URL). */
-export const API_URL = trimTrailingSlash(readEnv(import.meta.env.VITE_API_URL, "http://localhost:6969"));
+export const API_URL = trimTrailingSlash(readEnv(import.meta.env.VITE_API_URL, "http://localhost:6969", "VITE_API_URL"));
 /** WebSocket URL for Yjs collaborative editor (from VITE_WS_URL_QUILL). */
 export const WS_URL_YJS = toWebSocketBaseUrl(
-	readEnv(import.meta.env.VITE_WS_URL_QUILL, "ws://localhost:1234"),
+	readEnv(import.meta.env.VITE_WS_URL_QUILL, "ws://localhost:1234", "VITE_WS_URL_QUILL"),
 	"VITE_WS_URL_QUILL",
 );
 /** WebSocket base URL for room presence. Defaults to the API origin when unset. */
@@ -191,5 +213,5 @@ export const PEER_CONFIG = {
 };
 /** Paywall / Lightning server URL (from VITE_PAYWALL_SERVER_URL). */
 export const PAYWALL_SERVER_URL = trimTrailingSlash(
-	readEnv(import.meta.env.VITE_PAYWALL_SERVER_URL, "http://localhost:8084"),
+	readEnv(import.meta.env.VITE_PAYWALL_SERVER_URL, "http://localhost:8084", "VITE_PAYWALL_SERVER_URL"),
 );
