@@ -217,6 +217,7 @@ services:
       # its own host port mapping, not just 80/443.
       - "6969:6969"
       - "1234:1234"
+      - "8084:8084"
       - "9000:9000"
     volumes:
       # Persists Let's Encrypt certificates across container restarts — without this, every

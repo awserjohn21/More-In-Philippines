@@ -86,6 +86,19 @@ gcloud compute firewall-rules create allow-turn-relay-range \
 Both rules apply to every instance in the network by default. Add `--target-tags` and tag the
 instance if you would rather scope them to this VM alone.
 
+### So is the paywall port — 8084 was never deployed before
+
+The existing rules were created when the paywall service did not run in the deployment at all,
+so they do not cover it. Caddy fronts it on 8084 like the backend on 6969, and the frontend
+bundle bakes in `https://<domain>:8084` at build time, so a closed port here surfaces as every
+payment, refund and pro bono call failing to fetch — with nothing in any log saying why.
+
+```bash
+gcloud compute firewall-rules create allow-paywall-8084 \
+  --allow=tcp:8084 --direction=INGRESS \
+  --description="Caddy -> paywall service (Lightning/on-chain/pro bono)"
+```
+
 What you *do* need on your own machine to operate the existing deployment:
 
 - `gcloud` CLI, authenticated against the project (`white-list-504802-c8`)
