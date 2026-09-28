@@ -284,7 +284,7 @@ function App() {
                 </Typography>
                 <Stack spacing={1} sx={{ alignItems: 'flex-start' }}>
                   <Button onClick={() => navigate('/login')} sx={{ color: onDarkDim, textTransform: 'none', p: 0, minWidth: 0 }}>Log In</Button>
-                  <Button onClick={() => navigate('/admin')} sx={{ color: onDarkDim, textTransform: 'none', p: 0, minWidth: 0 }}>For Firms</Button>
+                  <Button onClick={() => navigate('/admin')} sx={{ color: onDarkDim, textTransform: 'none', p: 0, minWidth: 0 }}>For Organizations</Button>
                 </Stack>
               </Box>
             </Stack>
