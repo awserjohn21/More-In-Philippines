@@ -107,6 +107,15 @@ export const CHAT_TRANSPORT: "websocket" | "nostr" | "mls" = ((): "websocket" | 
 	return value === "nostr" || value === "mls" ? value : "websocket";
 })();
 /**
+ * PAYMENT_GATE — paid booking (from VITE_PAYMENTS_ENABLED). Absent means off, matching the
+ * paywall's own default, so a build that forgets it offers nothing the server will accept.
+ * Copy and call sites live in `Client/Calendar/paymentsGate.ts`.
+ */
+export const PAYMENTS_ENABLED: boolean = ((): boolean => {
+	const value = readEnv(import.meta.env.VITE_PAYMENTS_ENABLED, "false").toLowerCase();
+	return value === "true" || value === "1" || value === "yes";
+})();
+/**
  * Video-room chat transport (from VITE_ROOM_CHAT_TRANSPORT), independent of
  * CHAT_TRANSPORT above (which governs the unrelated 1:1 client↔lawyer DM
  * feature, not room chat):

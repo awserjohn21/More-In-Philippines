@@ -10,5 +10,6 @@ pub mod encrypt;
 pub mod errors;
 pub mod handlers;
 pub mod models;
+pub mod payments_gate;
 pub mod services;
 pub mod utils;

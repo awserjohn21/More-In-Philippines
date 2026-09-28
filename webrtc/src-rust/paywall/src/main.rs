@@ -6,6 +6,7 @@ mod encrypt;
 mod errors;
 mod handlers;
 mod models;
+mod payments_gate;
 mod services;
 mod utils;
 

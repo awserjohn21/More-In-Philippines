@@ -165,7 +165,12 @@ describe("PaymentModal — automatic pro-bono redemption", () => {
   it("leaves the normal flow alone when no code was handed over", async () => {
     renderModal({ autoProBonoCode: null });
 
-    expect(await screen.findByText(/No payment required/i)).toBeInTheDocument();
+    // PAYMENT_GATE: with paid booking withheld, "the normal flow" for a badged lawyer is the
+    // code-entry screen directly — the method choice is skipped because there is nothing to
+    // choose between. This asserted "No payment required", the pro bono card on that choice
+    // screen. What the test is actually for is unchanged and still below: no auto-redeem
+    // happens without a handed-over code.
+    expect(await screen.findByText(/Redeem & book/i)).toBeInTheDocument();
     expect(mockPaywallFetch).not.toHaveBeenCalled();
   });
 });

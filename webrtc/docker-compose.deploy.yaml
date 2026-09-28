@@ -117,6 +117,8 @@ services:
       USE_HTTPS: "false" # Caddy terminates TLS, same as the backend
       JWT_SECRET: ${JWT_SECRET}
       AUTODRAFTER_SECRET: ${AUTODRAFTER_SECRET}
+      # PAYMENT_GATE: unset means paid booking is refused and pro bono is the only route.
+      PAYMENTS_ENABLED: ${PAYMENTS_ENABLED:-}
     healthcheck:
       # No /health route on this service, so the check is "is the port answering at all".
       test: ["CMD-SHELL", "curl -sf http://localhost:8084/ -o /dev/null || curl -s http://localhost:8084/ -o /dev/null -w '%{http_code}' | grep -q '^[45]' || exit 1"]
