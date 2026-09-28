@@ -1,10 +1,10 @@
 name: API Integration Tests
 
 # Four jobs run on every PR into main:
-#   build-backend     : builds the Rust backend Docker image once and shares it with every
-#                       integration-tests leg via artifact, so the expensive build only
-#                       happens a single time per run instead of once per matrix leg.
-#   integration-tests : per matrix leg, loads the shared image, boots a throwaway Postgres
+#   build-backend     : builds the Rust backend Docker image once into the runner PC's shared
+#                       Docker daemon, so the expensive build only happens a single time per
+#                       run instead of once per matrix leg.
+#   integration-tests : per matrix leg, uses that image, boots a throwaway Postgres
 #                       + backend, and runs one postman/collections/*.json domain file
 #                       against the real API. Legs run in parallel (their own isolated DB
 #                       each) so splitting the old collection.json into per-domain files
@@ -48,11 +48,16 @@ env:
   BACKEND_IMAGE: auto_drafter_backend:ci-${{ github.run_id }}
 
 jobs:
-  # Builds the backend image once and hands it to every integration-tests
-  # matrix leg via artifact. Previously each of the 15 legs rebuilt/cache-
-  # restored the image independently -- real CI data showed every leg taking
-  # ~14-19 minutes regardless of Postman collection size, meaning that fixed,
+  # Builds the backend image once for every integration-tests matrix leg. Previously each
+  # leg rebuilt/cache-restored the image independently -- real CI data showed every leg
+  # taking ~14-19 minutes regardless of Postman collection size, meaning that fixed,
   # duplicated build cost (not test execution) was the dominant expense.
+  #
+  # No artifact hand-off: all MIL - Online runners live on one PC and share its Docker
+  # daemon, so `load: true` already puts the image where every leg can use it. Uploading
+  # it and downloading it 18 times cost several GB of transfer per run and filled the
+  # account's artifact storage quota. If runners are ever added on a second machine, legs
+  # there won't have the image -- bring back a save/upload + download/load hand-off then.
   build-backend:
     runs-on: [self-hosted, autodrafter]
     steps:
@@ -70,19 +75,9 @@ jobs:
           file: webrtc/Dockerfile.backend
           tags: ${{ env.BACKEND_IMAGE }}      # compose `image:` reads the same variable
           labels: ci.autodrafter=1            # lets the runner PC's nightly cleanup find these
-          load: true                          # load into local docker so it can be saved below
+          load: true                          # into the shared Docker daemon, where the legs use it
           cache-from: type=gha,scope=ad-backend
           cache-to: type=gha,mode=max,scope=ad-backend
-
-      - name: Save image to file
-        run: docker save "$BACKEND_IMAGE" -o backend-image.tar
-
-      - name: Upload image artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: backend-image
-          path: backend-image.tar
-          retention-days: 1
 
       # Clears dangling layers left by earlier builds (confirmed once: 10GB/92% reclaimable
       # on the old runner host). The per-run tagged images themselves are removed by the
@@ -125,13 +120,15 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Download image artifact
-        uses: actions/download-artifact@v4
-        with:
-          name: backend-image
-
-      - name: Load image
-        run: docker load -i backend-image.tar
+      # build-backend loaded this run's image into the runner PC's shared Docker daemon.
+      # Fail fast with a clear reason if it isn't there (e.g. a leg landed on a runner on
+      # another machine), rather than letting `compose up --no-build` fail obscurely.
+      - name: Check this run's backend image is present
+        run: |
+          docker image inspect "$BACKEND_IMAGE" > /dev/null 2>&1 || {
+            echo "::error::$BACKEND_IMAGE is not in this runner's Docker daemon. All MIL - Online runners must share one Docker daemon (see build-backend)."
+            exit 1
+          }
 
       - name: Create env file for Docker Compose
         run: |
