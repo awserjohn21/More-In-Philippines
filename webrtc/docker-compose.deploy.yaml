@@ -61,6 +61,16 @@ services:
       # main.rs's hardcoded CORS fallback list is old dev-LAN IPs — useless here, must be
       # set explicitly to wherever Caddy is actually serving the frontend from.
       CORS_ALLOWED_ORIGINS: https://${DEPLOY_DOMAIN}
+      # Base URL baked into every Super Admin invite link. Without it the backend falls back to
+      # https://localhost:5173, so every paralegal invite would point at the recipient's own
+      # machine — a link that generates cleanly, looks plausible and goes nowhere.
+      FRONTEND_BASE_URL: https://${DEPLOY_DOMAIN}
+      # GitHub issue outbox. Optional, and empty is treated as unset: leave these out of
+      # .env.deploy and the worker logs once and never spawns, which is the correct behaviour
+      # for an environment with no real destination. Without them passed through at all,
+      # though, there was no way to switch it on — tickets would insert and never be delivered.
+      HOST_GITHUB_TOKEN: ${HOST_GITHUB_TOKEN:-}
+      HOST_GITHUB_REPO_URL: ${HOST_GITHUB_REPO_URL:-}
       # TURN. The backend mints short-lived relay credentials from this secret — it must be the
       # same value the coturn service below is started with, or every allocation is rejected
       # with a 401 that looks exactly like an unreachable server.
