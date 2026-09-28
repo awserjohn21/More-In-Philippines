@@ -24,12 +24,13 @@ on:
   pull_request:
     branches: [ main ]
 
-# Runs on the self-hosted runner fleet (4 instances registered with labels
-# self-hosted,linux,x64,ci-box -- see the runner setup docs). A pre-change copy of this file
-# targeting ubuntu-latest is kept at ci.yaml.bak for a quick manual revert if the fleet has
-# problems: `cp .github/workflows/ci.yaml.bak .github/workflows/ci.yaml`. Runner labels are
-# unaffected by the still-pending ghrunner migration (deferred pending admin access) --
-# whichever OS account ends up running the service, it registers with the same labels.
+# Runs only on MIL - Online's self-hosted runners: 4 instances on the runner PC `main-org`
+# (main-org-autodrafter-1..4, label `autodrafter`), running as the unprivileged `ghrunner`
+# account. The same PC also hosts 4 MIL - Offline runners, so every job here shares one
+# machine and one Docker daemon with them -- hence the per-run image tag and per-leg Compose
+# project names below. Host build dependencies (pkg-config, libssl-dev, postgresql-client,
+# Docker with buildx/compose) are preinstalled on the PC, so no job needs sudo. Setup and
+# maintenance: the "MIL - Online + MIL - Offline Runners" guide.
 
 # Cancel a branch/PR's older in-progress run when a new push supersedes it --
 # each matrix leg is billed as its own job, so stacked pushes to the same PR
@@ -39,6 +40,13 @@ concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
+# One backend image tag per run. A single shared tag let two concurrent runs on the same
+# Docker daemon overwrite each other's image, so a leg could test the other run's backend.
+# webrtc/docker-compose.yaml reads this variable; the nightly cleanup timer on the runner PC
+# removes these images (label ci.autodrafter=1) once they are a day old.
+env:
+  BACKEND_IMAGE: auto_drafter_backend:ci-${{ github.run_id }}
+
 jobs:
   # Builds the backend image once and hands it to every integration-tests
   # matrix leg via artifact. Previously each of the 15 legs rebuilt/cache-
@@ -46,7 +54,7 @@ jobs:
   # ~14-19 minutes regardless of Postman collection size, meaning that fixed,
   # duplicated build cost (not test execution) was the dominant expense.
   build-backend:
-    runs-on: [self-hosted]  # TEMP diagnostic: dropped linux,ci-box to test label mismatch
+    runs-on: [self-hosted, autodrafter]
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -60,13 +68,14 @@ jobs:
         with:
           context: webrtc
           file: webrtc/Dockerfile.backend
-          tags: auto_drafter_backend:ci      # MUST match compose `image:` exactly
+          tags: ${{ env.BACKEND_IMAGE }}      # compose `image:` reads the same variable
+          labels: ci.autodrafter=1            # lets the runner PC's nightly cleanup find these
           load: true                          # load into local docker so it can be saved below
           cache-from: type=gha,scope=ad-backend
           cache-to: type=gha,mode=max,scope=ad-backend
 
       - name: Save image to file
-        run: docker save auto_drafter_backend:ci -o backend-image.tar
+        run: docker save "$BACKEND_IMAGE" -o backend-image.tar
 
       - name: Upload image artifact
         uses: actions/upload-artifact@v4
@@ -75,14 +84,12 @@ jobs:
           path: backend-image.tar
           retention-days: 1
 
-      # auto_drafter_backend:ci is one fixed tag reused every run -- each new build replaces
-      # it, and the previous build's now-untagged layers become dangling instead of being
-      # deleted, growing unbounded on every commit (confirmed: 10GB/92% reclaimable on the
-      # server already). `until=1h` is a deliberate safety margin, not arbitrary: with up to
-      # 4 self-hosted runners, a different concurrent build-backend run could still be
-      # mid-build on this same shared Docker daemon, and an unqualified prune could remove
-      # layers it's relying on -- 1h is comfortably longer than a real build takes, so this
-      # can never touch a genuinely in-progress sibling run.
+      # Clears dangling layers left by earlier builds (confirmed once: 10GB/92% reclaimable
+      # on the old runner host). The per-run tagged images themselves are removed by the
+      # runner PC's nightly cleanup timer, not here, because integration legs of this run
+      # still need them. `until=1h` is a deliberate safety margin: other runners on this
+      # same Docker daemon, including MIL - Offline's, may be mid-build, and an unqualified
+      # prune could remove layers they rely on -- 1h is comfortably longer than a real build.
       - name: Prune old dangling images
         if: always()
         run: docker image prune -f --filter "until=1h"
@@ -90,7 +97,7 @@ jobs:
   integration-tests:
     needs: build-backend
     environment: LOCAL TESTING
-    runs-on: [self-hosted]  # TEMP diagnostic: dropped linux,ci-box to test label mismatch
+    runs-on: [self-hosted, autodrafter]
     strategy:
       fail-fast: false
       matrix:
@@ -175,7 +182,7 @@ jobs:
   # Fast static analysis. Needs a throwaway DB solely to regenerate the sqlx
   # offline query cache -- no application code runs against it.
   code-quality:
-    runs-on: [self-hosted]  # TEMP diagnostic: dropped linux,ci-box to test label mismatch
+    runs-on: [self-hosted, autodrafter]
     defaults:
       run:
         working-directory: webrtc/src-rust   # workspace root; fmt/clippy/test run here
@@ -208,10 +215,6 @@ jobs:
         run: |
           echo "PGPORT=${{ job.services.postgres.ports['5432'] }}" >> "$GITHUB_ENV"
           echo "DATABASE_URL=postgres://postgres:postgres@localhost:${{ job.services.postgres.ports['5432'] }}/postgres" >> "$GITHUB_ENV"
-
-      - name: Install system build deps
-        run: sudo apt-get update && sudo apt-get install -y pkg-config libssl-dev
-        # the openssl crate needs these headers to compile
 
       # code-quality and mls-wasm have no `needs:` between them, so with 4 self-hosted
       # runners sharing one $HOME, both can invoke rustup at the same instant on two
@@ -300,7 +303,7 @@ jobs:
   # in-wasm round-trip smoke check, so the wasm build + getrandom/openmls-js
   # feature wiring can't silently break. Independent of the Rust backend job.
   mls-wasm:
-    runs-on: [self-hosted]  # TEMP diagnostic: dropped linux,ci-box to test label mismatch
+    runs-on: [self-hosted, autodrafter]
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
