@@ -185,6 +185,17 @@ jobs:
       run:
         working-directory: webrtc/src-rust   # workspace root; fmt/clippy/test run here
 
+    # rustc/LLVM has been observed segfaulting here (SIGSEGV inside LLVM's DwarfDebug
+    # finalization) while compiling the large aws-sdk/nostr-sdk dependency graph -- this
+    # runner is one of 4 self-hosted instances sharing a single physical machine (see the
+    # CARGO_HOME/RUSTUP_HOME comment below), so a job here competes for RAM with whatever
+    # build-backend/integration-tests/mls-wasm are doing concurrently. Full DWARF debug
+    # info is the single biggest memory cost of a debug build and is never inspected in
+    # CI (no debugger attaches to a CI failure), so dropping it removes that pressure
+    # without changing what gets compiled or how tests behave.
+    env:
+      CARGO_PROFILE_DEV_DEBUG: 0
+
     services:
       postgres:
         image: postgres:16   # matches the schema version in webrtc/db/dump.sql
