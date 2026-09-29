@@ -36,7 +36,12 @@ services:
       POSTGRES_USER: test_user
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
     volumes:
-      - ./db/dump.sql:/docker-entrypoint-initdb.d/01_schema.sql
+      # schema.sql, NOT dump.sql. dump.sql is the CI fixture and carries 131 real users, 157
+      # affidavit submissions, chat messages and payment history — loading it here seeds a
+      # host's instance with other people's personal data, and with super_admin rows nobody
+      # here holds the key for. schema.sql is the same structure with the data removed.
+      # Only runs on an empty data directory, so an existing deployment is unaffected.
+      - ./db/schema.sql:/docker-entrypoint-initdb.d/01_schema.sql
       - db_data:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U test_user -d autodrafter"]
@@ -65,6 +70,11 @@ services:
       # https://localhost:5173, so every paralegal invite would point at the recipient's own
       # machine — a link that generates cleanly, looks plausible and goes nowhere.
       FRONTEND_BASE_URL: https://${DEPLOY_DOMAIN}
+      # First boot only. A database created from db/schema.sql has no accounts, and Super
+      # Admin is the only role that can invite paralegals or configure the instance. Set this
+      # to your own npub before the first `up`, then remove it — it is ignored once any super
+      # admin exists, so it cannot be used to escalate later.
+      BOOTSTRAP_SUPER_ADMIN_NPUB: ${BOOTSTRAP_SUPER_ADMIN_NPUB:-}
       # GitHub issue outbox. Optional, and empty is treated as unset: leave these out of
       # .env.deploy and the worker logs once and never spawns, which is the correct behaviour
       # for an environment with no real destination. Without them passed through at all,

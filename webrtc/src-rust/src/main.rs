@@ -139,6 +139,7 @@ use crate::components::services::screening_processor::{
     reconcile_stuck_screening_submissions, start_screening_worker,
 };
 use crate::components::services::session_document_lifecycle::start_session_document_lifecycle_worker;
+use crate::components::services::super_admin_bootstrap::bootstrap_super_admin;
 use crate::components::services::tab_access_cache::{start_tab_access_refresher, TabAccessCache};
 
 /// Health check endpoint. Probes the database with a cheap `SELECT 1` and returns 200
@@ -288,6 +289,10 @@ async fn main() -> std::io::Result<()> {
                 format!("DB connection failed: {e}"),
             )
         })?;
+
+    // Before anything else touches the pool: a database created from db/schema.sql has no
+    // accounts, and no other path can make the first super admin.
+    bootstrap_super_admin(&pool).await;
 
     if let Err(err) = reconcile_room_presence_on_startup(&pool).await {
         tracing::error!(error = %err, "[presence] startup reconciliation failed");

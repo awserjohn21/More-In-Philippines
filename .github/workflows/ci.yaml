@@ -258,6 +258,20 @@ jobs:
       - name: Load schema into throwaway DB
         run: PGPASSWORD=postgres psql -h localhost -U postgres -d postgres -f ../db/dump.sql
 
+      # db/schema.sql is what a DEPLOYMENT loads; dump.sql is the CI fixture and carries real
+      # users' data, so it must never reach a host. Nothing else here exercises schema.sql, so
+      # without this it would rot silently the first time dump.sql changed. Own database, so a
+      # failure here cannot disturb the one the rest of this job uses.
+      - name: Verify the production schema loads
+        run: |
+          set -euo pipefail
+          export PGPASSWORD=postgres
+          psql -h localhost -U postgres -d postgres -c 'CREATE DATABASE schema_check;'
+          psql -h localhost -U postgres -d schema_check -v ON_ERROR_STOP=1 -q -f ../db/schema.sql
+          # Regenerating from dump.sql must be a no-op; a drifted schema.sql is the failure mode.
+          python3 ../scripts/make-schema.py
+          git diff --exit-code -- ../db/schema.sql
+
       # dump.sql is a point-in-time snapshot (see CLAUDE.md) -- tables/columns added by
       # later migrations (user_invites, persona_tab_permissions, users.is_paralegal, etc.)
       # aren't in it yet. Replay the root-level migrations on top so the schema matches
