@@ -417,7 +417,8 @@ pub async fn logout_user(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> imp
         .finish();
 
     HttpResponse::Ok()
-        .cookie(end_cookie)
+        // `; Partitioned` by hand: build_refresh_cookie says why.
+        .insert_header(("Set-Cookie", format!("{end_cookie}; Partitioned")))
         .json(serde_json::json!({ "message": "Logout successful" }))
 }
 
@@ -812,7 +813,8 @@ pub async fn refresh_token(
         .finish();
 
     Ok(HttpResponse::Ok()
-        .cookie(refresh_cookie)
+        // `; Partitioned` by hand: build_refresh_cookie says why.
+        .insert_header(("Set-Cookie", format!("{refresh_cookie}; Partitioned")))
         .json(serde_json::json!({"token": new_access})))
 }
 
@@ -947,6 +949,16 @@ pub fn build_refresh_cookie(refresh_token: String, refresh_cookie_name: &str) ->
         .http_only(true)
         .same_site(SameSite::None)
         .secure(true)
+        // Also `Partitioned` (CHIPS), but not from here: actix-web's vendored
+        // `cookie` crate (0.16) has no builder method for it, so each caller
+        // appends `; Partitioned` to the Set-Cookie header by hand.
+        //
+        // Why: inside another site's iframe (MIL - Offline's in-app browser),
+        // Android's WebView drops a third-party cookie unless it is
+        // `Partitioned`, so every reload signed the user out. Opened directly,
+        // nothing changes. Every place that sets or clears this cookie must
+        // add it, or the browser sees two different cookies and logout misses
+        // the real one. Search `; Partitioned"` to find them all.
         .expires(OffsetDateTime::now_utc() + Duration::hours(24 * 30))
         .finish()
 }

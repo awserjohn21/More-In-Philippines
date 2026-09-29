@@ -17,8 +17,12 @@ import GuidedTour from './components/Tour/GuidedTour.tsx'
 import MlsPresence from './components/Chat/MlsPresence.tsx'
 import { installGlobalErrorListeners } from './components/ErrorHandling/clientLogBuffer.ts'
 import RootThemeProvider from './components/Routes/RootThemeProvider.tsx'
+import { installVdBridgeListener } from './components/Auth/vdBridge.ts'
 
 installGlobalErrorListeners()
+// A no-op unless this app is embedded in a frame, as it is in Vision
+// Drafter's in-app browser. See vdBridge.ts.
+installVdBridgeListener()
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

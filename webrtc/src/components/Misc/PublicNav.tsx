@@ -20,6 +20,8 @@ import {
 import MenuIcon from '@mui/icons-material/Menu';
 import Logomark from './Logomark';
 import { goToAnchor } from './anchorNav';
+import { useTokenState } from '../States/AuthStates';
+import { ROLE_HOME } from '../Auth/loginPolicy';
 
 const NAV_LINKS = [
   { label: 'Counsel', anchor: '#counsel' },
@@ -40,6 +42,13 @@ export default function PublicNav() {
   const theme = useTheme();
   const isMobile = useMediaQuery(theme.breakpoints.down('md'));
   const [drawerOpen, setDrawerOpen] = useState(false);
+
+  // Subscribed, not read once: a sign-in that lands while this bar is on
+  // screen (MIL - Offline's bridge signs in on `/lawyers`) must swap Log In
+  // for the account at once, or a signed-in user is told to log in.
+  const accessToken = useTokenState((s) => s.accessToken);
+  const authContext = useTokenState((s) => s.authContext);
+  const accountHome = accessToken && authContext ? ROLE_HOME[authContext] : null;
 
   const goAnchor = (anchor: string) => {
     setDrawerOpen(false);
@@ -67,20 +76,32 @@ export default function PublicNav() {
             {isMobile ? (
               // Keep the Log In pill visible in the bar; hamburger opens the nav links.
               <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
-                <Button
-                  variant="outlined"
-                  onClick={() => navigate('/signup')}
-                  sx={{ textTransform: 'uppercase', fontWeight: 600, fontSize: '0.72rem', letterSpacing: '0.06em', borderRadius: 999, px: 2, minHeight: 40 }}
-                >
-                  Sign Up
-                </Button>
-                <Button
-                  variant="contained"
-                  onClick={() => navigate('/login')}
-                  sx={{ textTransform: 'uppercase', fontWeight: 600, fontSize: '0.72rem', letterSpacing: '0.06em', borderRadius: 999, px: 2, minHeight: 40 }}
-                >
-                  Log In
-                </Button>
+                {accountHome ? (
+                  <Button
+                    variant="contained"
+                    onClick={() => navigate(accountHome)}
+                    sx={{ textTransform: 'uppercase', fontWeight: 600, fontSize: '0.72rem', letterSpacing: '0.06em', borderRadius: 999, px: 2, minHeight: 40 }}
+                  >
+                    My account
+                  </Button>
+                ) : (
+                  <>
+                    <Button
+                      variant="outlined"
+                      onClick={() => navigate('/signup')}
+                      sx={{ textTransform: 'uppercase', fontWeight: 600, fontSize: '0.72rem', letterSpacing: '0.06em', borderRadius: 999, px: 2, minHeight: 40 }}
+                    >
+                      Sign Up
+                    </Button>
+                    <Button
+                      variant="contained"
+                      onClick={() => navigate('/login')}
+                      sx={{ textTransform: 'uppercase', fontWeight: 600, fontSize: '0.72rem', letterSpacing: '0.06em', borderRadius: 999, px: 2, minHeight: 40 }}
+                    >
+                      Log In
+                    </Button>
+                  </>
+                )}
                 <IconButton aria-label="Open menu" onClick={() => setDrawerOpen(true)} sx={{ color: 'text.primary' }}>
                   <MenuIcon />
                 </IconButton>
@@ -98,20 +119,32 @@ export default function PublicNav() {
                 <Button onClick={() => navigate('/admin')} sx={{ color: 'text.secondary', textTransform: 'uppercase', fontWeight: 500, fontSize: '0.78rem', letterSpacing: '0.08em' }}>
                   For Organizations
                 </Button>
-                <Button
-                  variant="outlined"
-                  onClick={() => navigate('/signup')}
-                  sx={{ textTransform: 'uppercase', fontWeight: 600, fontSize: '0.78rem', letterSpacing: '0.08em', borderRadius: 999, px: 2.5 }}
-                >
-                  Sign Up
-                </Button>
-                <Button
-                  variant="contained"
-                  onClick={() => navigate('/login')}
-                  sx={{ textTransform: 'uppercase', fontWeight: 600, fontSize: '0.78rem', letterSpacing: '0.08em', borderRadius: 999, px: 2.5 }}
-                >
-                  Log In
-                </Button>
+                {accountHome ? (
+                  <Button
+                    variant="contained"
+                    onClick={() => navigate(accountHome)}
+                    sx={{ textTransform: 'uppercase', fontWeight: 600, fontSize: '0.78rem', letterSpacing: '0.08em', borderRadius: 999, px: 2.5 }}
+                  >
+                    My account
+                  </Button>
+                ) : (
+                  <>
+                    <Button
+                      variant="outlined"
+                      onClick={() => navigate('/signup')}
+                      sx={{ textTransform: 'uppercase', fontWeight: 600, fontSize: '0.78rem', letterSpacing: '0.08em', borderRadius: 999, px: 2.5 }}
+                    >
+                      Sign Up
+                    </Button>
+                    <Button
+                      variant="contained"
+                      onClick={() => navigate('/login')}
+                      sx={{ textTransform: 'uppercase', fontWeight: 600, fontSize: '0.78rem', letterSpacing: '0.08em', borderRadius: 999, px: 2.5 }}
+                    >
+                      Log In
+                    </Button>
+                  </>
+                )}
               </Stack>
             )}
           </Toolbar>
@@ -144,12 +177,20 @@ export default function PublicNav() {
             </ListItem>
           </List>
           <Box sx={{ px: 2, pt: 1, display: 'flex', flexDirection: 'column', gap: 1 }}>
-            <Button fullWidth variant="outlined" onClick={() => { setDrawerOpen(false); navigate('/signup'); }} sx={{ textTransform: 'none', fontWeight: 600, borderRadius: 999 }}>
-              Sign Up
-            </Button>
-            <Button fullWidth variant="contained" onClick={() => { setDrawerOpen(false); navigate('/login'); }} sx={{ textTransform: 'none', fontWeight: 600, borderRadius: 999 }}>
-              Log In
-            </Button>
+            {accountHome ? (
+              <Button fullWidth variant="contained" onClick={() => { setDrawerOpen(false); navigate(accountHome); }} sx={{ textTransform: 'none', fontWeight: 600, borderRadius: 999 }}>
+                My account
+              </Button>
+            ) : (
+              <>
+                <Button fullWidth variant="outlined" onClick={() => { setDrawerOpen(false); navigate('/signup'); }} sx={{ textTransform: 'none', fontWeight: 600, borderRadius: 999 }}>
+                  Sign Up
+                </Button>
+                <Button fullWidth variant="contained" onClick={() => { setDrawerOpen(false); navigate('/login'); }} sx={{ textTransform: 'none', fontWeight: 600, borderRadius: 999 }}>
+                  Log In
+                </Button>
+              </>
+            )}
           </Box>
         </Box>
       </Drawer>
