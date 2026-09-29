@@ -12,6 +12,11 @@ RUN apt-get update && \
     gcc \
     && rm -rf /var/lib/apt/lists/*
 RUN cargo install cargo-chef --locked --version 0.1.77
+# After cargo-chef is installed (so that install keeps the image's own toolchain) but before
+# anything of ours compiles. The pin lives in src-rust/, copied only after the cook step, so
+# without this deps were cooked on the image default (1.98.1) and the app built on 1.92.0 —
+# two compilers over one target dir, and 1.98.1 segfaults on hex-conservative.
+COPY src-rust/rust-toolchain.toml .
 
 # ---------- Planner: capture the dependency recipe ----------
 FROM chef AS planner
