@@ -108,6 +108,7 @@ use crate::components::database::database_query::{
     update_task_status, update_unavailable_slot,
 };
 
+use crate::components::api::account_tour::{complete_account_tour, get_account_tour};
 use crate::components::api::aws::{
     get_geocode_address, get_identity_upload_url, get_payment_proof_upload_url,
     get_pro_bono_upload_url, get_upload_url, sign_url,
@@ -774,6 +775,17 @@ async fn main() -> std::io::Result<()> {
                         web::resource("/tab_permissions/me")
                             .wrap(from_fn(bearer_auth_middleware))
                             .route(web::get().to(get_my_tab_permissions)),
+                    )
+                    // Guided tour — both self-scoped by JWT.
+                    .service(
+                        web::resource("/account/tour")
+                            .wrap(from_fn(bearer_auth_middleware))
+                            .route(web::get().to(get_account_tour)),
+                    )
+                    .service(
+                        web::resource("/account/tour/complete")
+                            .wrap(from_fn(bearer_auth_middleware))
+                            .route(web::post().to(complete_account_tour)),
                     )
                     // Structured audit log (gated paralegal/super_admin inline in the handler)
                     .service(
