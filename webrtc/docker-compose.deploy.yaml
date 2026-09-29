@@ -223,6 +223,10 @@ services:
         # Without this the bundle bakes in api.ts's localhost:8084 default and every payment,
         # refund and pro bono call in a deployment goes to the visitor's own machine.
         VITE_PAYWALL_SERVER_URL: https://${DEPLOY_DOMAIN}:8084
+        # Without this the bundle falls back to "websocket" — the transport whose messages the
+        # server can read, since it holds the at-rest key. mls is genuinely end-to-end: the
+        # backend only records that a conversation exists.
+        VITE_CHAT_TRANSPORT: mls
     depends_on:
       - backend
       - yjs
