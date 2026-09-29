@@ -23,10 +23,16 @@ FROM chef AS builder
 ENV SQLX_OFFLINE=true
 COPY --from=planner /app/recipe.json recipe.json
 # Expensive step — reused from cache until Cargo.toml / Cargo.lock change.
-RUN cargo chef cook --release --recipe-path recipe.json
+RUN cargo chef cook --release --workspace --recipe-path recipe.json
 # Real source copied last so the cook layer above stays cache-stable across edits.
 COPY ./src-rust .
-RUN cargo build --release
+# --workspace is load-bearing, not decoration. src-rust/Cargo.toml is a *root-package*
+# workspace (a [package] section alongside [workspace] members), and for those Cargo
+# defaults default-members to the root package alone — so a plain `cargo build --release`
+# builds src-rust and silently never builds paywall. The COPY below then fails with
+# "/app/target/release/paywall: not found". Same footgun that made `cargo test` skip the
+# paywall crate's tests (see CLAUDE.md, Rust Backend).
+RUN cargo build --release --workspace
 
 # ---------- Stage 2: final, smaller runtime image ----------
 FROM debian:bookworm-slim
@@ -41,8 +47,8 @@ WORKDIR /usr/local/bin
 
 # Copy the compiled binaries from the builder stage.
 #
-# `cargo build --release` above builds the whole workspace, so the paywall binary is already
-# produced — it just was not being copied out, which is why nothing served Lightning,
+# `cargo build --release --workspace` above produces both binaries — the paywall one just
+# was not being copied out, which is why nothing served Lightning,
 # on-chain, refund or pro bono routes in a deployment. One image, two binaries: the paywall
 # runs as its own service off this same image (see docker-compose.deploy.yaml) rather than
 # needing a second build.
