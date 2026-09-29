@@ -55,7 +55,8 @@ pub async fn verify_paralegal_login(
 
     let mut response = HttpResponse::Ok();
     if let Some(cookie) = grant.refresh_cookie {
-        response.cookie(cookie);
+        // `; Partitioned` by hand: build_refresh_cookie says why.
+        response.insert_header(("Set-Cookie", format!("{cookie}; Partitioned")));
     }
 
     Ok(response.json(body))

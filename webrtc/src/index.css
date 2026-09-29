@@ -14,6 +14,14 @@ html, body {
   overscroll-behavior-y: none;
 }
 
+/* A phone never pans sideways. One element wider than the screen (a full npub
+   as a name did it) otherwise lets the whole page slide, which inside Vision
+   Drafter's in-app browser looked like a hidden half of the page. `clip`, not
+   `hidden`: it creates no scroll container, so sticky headers keep working. */
+html {
+  overflow-x: clip;
+}
+
 a {
   font-weight: 500;
   color: #2A6E8C;
