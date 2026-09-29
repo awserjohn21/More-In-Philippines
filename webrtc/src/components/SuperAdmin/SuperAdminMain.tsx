@@ -201,6 +201,7 @@ function SuperAdminMain() {
             return (
               <Button
                 key={key}
+                data-tour={`host-tab-${key}`}
                 startIcon={tab.icon}
                 onClick={() => handleNav(tab.path)}
                 sx={{

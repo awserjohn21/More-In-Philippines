@@ -313,6 +313,7 @@ export default function AppTopBar({ activeTab }: { activeTab: ClientTab }) {
                 return (
                   <Button
                     key={tab}
+                    data-tour={`client-tab-${tab}`}
                     ref={(el: HTMLButtonElement | null) => { tabRefs.current[tab] = el; }}
                     onClick={() => goToTab(tab)}
                     sx={{
@@ -368,6 +369,7 @@ export default function AppTopBar({ activeTab }: { activeTab: ClientTab }) {
           <IconButton
             sx={{ color: '#F7EDE4', border: '1px solid rgba(255,255,255,0.2)', borderRadius: '10px' }}
             onClick={openNotifications}
+            data-tour="tour-notifications"
             aria-label="Notifications"
           >
             <Badge badgeContent={unreadNotifications > 0 ? unreadNotifications : null} color="primary">

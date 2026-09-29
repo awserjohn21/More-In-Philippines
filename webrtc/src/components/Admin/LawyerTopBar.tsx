@@ -254,6 +254,7 @@ export default function LawyerTopBar({ activeTab }: { activeTab: LawyerTab | nul
                 return (
                   <Button
                     key={tab}
+                    data-tour={`lawyer-tab-${tab}`}
                     ref={(el: HTMLButtonElement | null) => { tabRefs.current[tab] = el; }}
                     onClick={() => goToTab(tab)}
                     sx={{
@@ -330,6 +331,7 @@ export default function LawyerTopBar({ activeTab }: { activeTab: LawyerTab | nul
           <IconButton
             sx={{ color: 'brand.onDark', border: '1px solid rgba(255,255,255,0.2)', borderRadius: '10px' }}
             onClick={openNotifications}
+            data-tour="tour-notifications"
             aria-label="Notifications"
           >
             <Badge badgeContent={notifications.total} color="error" invisible={notifications.total === 0}>
