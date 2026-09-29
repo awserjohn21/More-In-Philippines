@@ -273,9 +273,13 @@ jobs:
 
       # Regenerates webrtc/src-rust/.sqlx/ against the live schema above, so the
       # `SQLX_OFFLINE=true` steps below always see up-to-date query metadata
-      # instead of relying on a committed cache going stale.
+      # instead of relying on a committed cache going stale. `-- --all-targets` is
+      # required: a bare `cargo sqlx prepare` only walks the lib/bin targets and
+      # silently drops cache entries for queries in examples/ (or tests/), which
+      # then makes the offline `cargo test` below fail to find them even though
+      # they're compiled as part of `cargo test`.
       - name: Prepare SQLx offline data
-        run: cargo sqlx prepare
+        run: cargo sqlx prepare -- --all-targets
 
       # Not a hard gate yet: the codebase has never had a formatting pass.
       # After a dedicated `cargo fmt` normalization commit, remove `continue-on-error` to enforce.
