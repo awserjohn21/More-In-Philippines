@@ -9,17 +9,25 @@
 # db and coturn are never touched: they aren't built by CD, and restarting them would drop the
 # database connection or live relayed calls for no gain.
 #
-# Usage: sudo bash /opt/autodrafter/scripts/deploy-roll.sh <image-tag>
+# The optional second argument is the release label (`git describe`, e.g. v0.9.0 or
+# v0.9.0-3-gabc1234) the backend reports at GET /api/version. It defaults to the image tag, so
+# older callers still work.
+#
+# Usage: sudo bash /opt/autodrafter/scripts/deploy-roll.sh <image-tag> [release-label]
 set -euo pipefail
 cd /opt/autodrafter
 
-NEW_TAG="${1:?usage: deploy-roll.sh <image-tag>}"
+NEW_TAG="${1:?usage: deploy-roll.sh <image-tag> [release-label]}"
+NEW_VERSION="${2:-$NEW_TAG}"
 DC=(docker compose -f docker-compose.deploy.yaml --env-file .env.deploy)
 SERVICES=(backend web yjs peerjs)
 DOMAIN=$(grep '^DEPLOY_DOMAIN=' .env.deploy | cut -d= -f2-)
 # `latest` is what the last manual deploy left, so the very first CD deploy still has somewhere
 # to roll back to.
 PREV_TAG=$(cat .deployed-tag 2>/dev/null || echo latest)
+# A rollback puts back the previous label with the previous images, so /api/version never
+# claims a release the server isn't running.
+PREV_VERSION=$(cat .deployed-version 2>/dev/null || echo "$PREV_TAG")
 
 echo "==> backing up the database (keeping the last 7)"
 mkdir -p backups
@@ -30,8 +38,8 @@ ls -1t backups/*.dump | tail -n +8 | xargs -r rm --
 bash scripts/deploy-migrate.sh
 
 roll() {
-  IMAGE_TAG="$1" "${DC[@]}" pull "${SERVICES[@]}"
-  IMAGE_TAG="$1" "${DC[@]}" up -d --no-deps "${SERVICES[@]}"
+  IMAGE_TAG="$1" APP_VERSION="$2" "${DC[@]}" pull "${SERVICES[@]}"
+  IMAGE_TAG="$1" APP_VERSION="$2" "${DC[@]}" up -d --no-deps "${SERVICES[@]}"
 }
 
 # The backend's own /health does a real SELECT 1; the site check goes through Caddy with
@@ -47,16 +55,17 @@ healthy() {
   return 1
 }
 
-echo "==> rolling to $NEW_TAG (previous: $PREV_TAG)"
+echo "==> rolling to $NEW_TAG ($NEW_VERSION) (previous: $PREV_TAG ($PREV_VERSION))"
 # Inside `if`, so a failed pull or up -d falls through to the rollback instead of exiting.
-if roll "$NEW_TAG" && healthy; then
+if roll "$NEW_TAG" "$NEW_VERSION" && healthy; then
   echo "$NEW_TAG" > .deployed-tag
-  echo "==> deployed $NEW_TAG"
+  echo "$NEW_VERSION" > .deployed-version
+  echo "==> deployed $NEW_TAG ($NEW_VERSION)"
   exit 0
 fi
 
 echo "==> $NEW_TAG failed to come up healthy, rolling back to $PREV_TAG" >&2
-if roll "$PREV_TAG" && healthy; then
+if roll "$PREV_TAG" "$PREV_VERSION" && healthy; then
   echo "==> back on $PREV_TAG" >&2
 else
   echo "==> $PREV_TAG is unhealthy too: needs a person now" >&2

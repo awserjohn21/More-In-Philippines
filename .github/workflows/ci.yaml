@@ -428,8 +428,23 @@ jobs:
       ZONE: ${{ vars.VM_ZONE || 'us-west1-b' }}
       TAG: ${{ github.sha }}
     steps:
+      # Full history and tags, so `git describe` can find the last release. blob:none skips
+      # old file contents (the repo carries large database dumps), so this stays cheap.
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          filter: blob:none
+
+      # The release label this deploy reports: v0.9.0 on a released commit, v0.9.0-3-gabc1234
+      # three commits later, a bare short SHA before the first release. Cut releases with the
+      # "Release" workflow (release.yaml).
+      - name: Work out the release label
+        run: |
+          label=$(git describe --tags --match 'v[0-9]*' --always)
+          [[ "$label" =~ ^[0-9A-Za-z.-]+$ ]] || { echo "::error::Unexpected release label: $label"; exit 1; }
+          echo "APP_VERSION=$label" >> "$GITHUB_ENV"
+          echo "Release label: $label"
 
       - name: Sign in to Google Cloud as cd-deployer
         uses: google-github-actions/auth@v2
@@ -465,6 +480,7 @@ jobs:
             VITE_WS_URL_QUILL=https://${{ env.DEPLOY_DOMAIN }}:1234
             VITE_WS_URL_PEER=https://${{ env.DEPLOY_DOMAIN }}:9000/peerjs
             VITE_ROOM_CHAT_TRANSPORT=mls
+            VITE_APP_VERSION=${{ env.APP_VERSION }}
           cache-from: type=gha,scope=ad-web
           cache-to: type=gha,mode=max,scope=ad-web
       # yjs and peerjs are the same image with a different start command (see the compose file).
@@ -495,7 +511,7 @@ jobs:
         run: |
           gcloud compute ssh "$VM" --zone="$ZONE" --tunnel-through-iap --quiet \
             --strict-host-key-checking=no \
-            --command "sudo bash /opt/autodrafter/scripts/deploy-roll.sh $TAG"
+            --command "sudo bash /opt/autodrafter/scripts/deploy-roll.sh $TAG $APP_VERSION"
 
       # Removes only the registry-named copy; the per-run $BACKEND_IMAGE is left for
       # main-org's nightly cleanup timer, like every other run's image.
