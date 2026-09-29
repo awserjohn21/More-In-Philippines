@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE host_org_directory_state\n         SET last_event_id = $1, last_published_at = NOW(), updated_by_user_id = $2\n         WHERE id = 1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e0c51ef159c32c4bae2b6ebfc6d858a518d506c13074289b363bf1a35de1d2f3"
+}

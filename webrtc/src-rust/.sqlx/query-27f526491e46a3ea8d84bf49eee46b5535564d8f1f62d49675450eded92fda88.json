@@ -1,0 +1,22 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT nip58_award_event_id IS NOT NULL AS \"has_award!\"\n             FROM account_badges\n             WHERE npub = $1 AND badge_type = 'lawyer' AND revoked_at IS NULL",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "has_award!",
+        "type_info": "Bool"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "27f526491e46a3ea8d84bf49eee46b5535564d8f1f62d49675450eded92fda88"
+}

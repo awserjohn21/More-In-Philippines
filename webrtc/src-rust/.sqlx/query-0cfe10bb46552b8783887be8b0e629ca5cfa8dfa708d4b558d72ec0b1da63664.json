@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE account_badges SET nostr_delivery_status = 'abandoned', nostr_last_error = $1\n         WHERE id = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "0cfe10bb46552b8783887be8b0e629ca5cfa8dfa708d4b558d72ec0b1da63664"
+}

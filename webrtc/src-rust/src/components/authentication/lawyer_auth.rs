@@ -702,8 +702,9 @@ pub async fn verify_id(
 // that returned an AUTODRAFTER_SECRET-signed kind-10777 "verified lawyer"
 // attestation) has been removed. It was an open attestation oracle, and badge
 // issuance is now driven entirely server-side from the approval chokepoint
-// (`approve_lawyer` → `services::nostr_badge::publish_lawyer_badge`), where the
-// event is Host-authored and signed with the Host operator key.
+// (`approve_lawyer` → `account_badges` row, pending →
+// `services::nostr_badge_outbox` → `services::nostr_badge::try_publish_badge`),
+// where the event is Host-authored and signed with the Host operator key.
 //
 // `verify_attribute`, `hash_metadata`, `sign_hash`, `create_secp`, and
 // `frontend_domain` were removed along with it: dead code orphaned by the

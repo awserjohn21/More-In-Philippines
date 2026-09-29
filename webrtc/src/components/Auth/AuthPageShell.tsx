@@ -1,7 +1,7 @@
 import { Link } from "react-router-dom";
 import { Box, Button, Card, CardContent, Typography } from "@mui/material";
 import { alpha, keyframes } from "@mui/material/styles";
-import BalanceIcon from "@mui/icons-material/Balance";
+import BrandMark from "../Misc/BrandMark";
 import ArrowBackIosNewIcon from "@mui/icons-material/ArrowBackIosNew";
 
 // Matches theme.ts's light-mode brand.gold — hardcoded rather than read via
@@ -62,7 +62,7 @@ export default function AuthPageShell({
         }}
       >
         <Box sx={{ display: "flex", alignItems: "center", gap: 1.5 }}>
-          <BalanceIcon sx={{ fontSize: 26 }} />
+          <BrandMark sx={{ fontSize: 26 }} />
           <Box>
             <Typography sx={{ fontFamily: '"Cormorant Garamond", serif', fontSize: "1.15rem", letterSpacing: "0.1em", lineHeight: 1.2 }}>
               AUTO DRAFTER

@@ -106,6 +106,7 @@ jobs:
           - chat.json
           - db_api.json
           - host_github_config.json
+          - host_group_roster.json
           - invites.json
           - notifications.json
           - pro_bono.json
@@ -183,6 +184,17 @@ jobs:
     defaults:
       run:
         working-directory: webrtc/src-rust   # workspace root; fmt/clippy/test run here
+
+    # rustc/LLVM has been observed segfaulting here (SIGSEGV inside LLVM's DwarfDebug
+    # finalization) while compiling the large aws-sdk/nostr-sdk dependency graph -- this
+    # runner is one of 4 self-hosted instances sharing a single physical machine (see the
+    # CARGO_HOME/RUSTUP_HOME comment below), so a job here competes for RAM with whatever
+    # build-backend/integration-tests/mls-wasm are doing concurrently. Full DWARF debug
+    # info is the single biggest memory cost of a debug build and is never inspected in
+    # CI (no debugger attaches to a CI failure), so dropping it removes that pressure
+    # without changing what gets compiled or how tests behave.
+    env:
+      CARGO_PROFILE_DEV_DEBUG: 0
 
     services:
       postgres:
@@ -272,9 +284,13 @@ jobs:
 
       # Regenerates webrtc/src-rust/.sqlx/ against the live schema above, so the
       # `SQLX_OFFLINE=true` steps below always see up-to-date query metadata
-      # instead of relying on a committed cache going stale.
+      # instead of relying on a committed cache going stale. `-- --all-targets` is
+      # required: a bare `cargo sqlx prepare` only walks the lib/bin targets and
+      # silently drops cache entries for queries in examples/ (or tests/), which
+      # then makes the offline `cargo test` below fail to find them even though
+      # they're compiled as part of `cargo test`.
       - name: Prepare SQLx offline data
-        run: cargo sqlx prepare
+        run: cargo sqlx prepare -- --all-targets
 
       # Not a hard gate yet: the codebase has never had a formatting pass.
       # After a dedicated `cargo fmt` normalization commit, remove `continue-on-error` to enforce.

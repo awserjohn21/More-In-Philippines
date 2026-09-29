@@ -6233,6 +6233,7 @@ dependencies = [
  "ort",
  "rand 0.8.7",
  "reqwest",
+ "rustls 0.23.42",
  "rusttype",
  "scraper",
  "secp256k1 0.28.2",

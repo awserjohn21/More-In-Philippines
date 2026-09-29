@@ -20,7 +20,6 @@ use sqlx::PgPool;
 
 use super::audit_log::{log_event, LogEventParams};
 use super::badge_issuance::attempt_account_badge;
-use super::nostr_badge::publish_lawyer_badge;
 
 pub const EVENT_REQUESTED: &str = "badge.requested";
 pub const EVENT_APPROVED: &str = "badge.request_approved";
@@ -99,13 +98,14 @@ pub async fn log_requested(pool: &PgPool, lawyer_user_id: i32, lawyer_npub: &str
     .await;
 }
 
-/// Approve a pending badge request: issues the platform badge and publishes the
-/// Nostr badge via the exact same chokepoint `approve_lawyer` uses, then logs
-/// admin attribution separately from the lawyer-attributed `badge.issued` event
-/// `attempt_account_badge` already writes internally.
+/// Approve a pending badge request: issues the platform badge via the exact same
+/// chokepoint `approve_lawyer` uses (the new row's `nostr_delivery_status`
+/// defaults to `pending`, so `services::nostr_badge_outbox` publishes it to
+/// Nostr with retry/backoff), then logs admin attribution separately from the
+/// lawyer-attributed `badge.issued` event `attempt_account_badge` already
+/// writes internally.
 pub async fn approve(pool: &PgPool, admin_user_id: i32, admin_npub: &str, lawyer_npub: &str) {
     attempt_account_badge(pool, lawyer_npub, "lawyer").await;
-    publish_lawyer_badge(pool, lawyer_npub).await;
 
     log_event(
         pool,
