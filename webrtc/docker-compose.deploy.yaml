@@ -24,6 +24,16 @@
 # Copy .env.deploy.example to .env.deploy and fill in real values before running — see that
 # file for what's required. No top-level `networks:` block, same convention as
 # docker-compose.yaml — every service reaches the others by name on the default bridge network.
+#
+# CD (the `deploy` job in .github/workflows/ci.yaml) runs this file on the VM from
+# /opt/autodrafter via webrtc/scripts/deploy-roll.sh, with IMAGE_TAG set to the commit SHA.
+# Unset IMAGE_TAG means `latest`, so a manual run still works.
+
+# Pinned, not left to Compose's folder-name default: the project name decides the volume names,
+# and the live database is in `dev6_db_data` (the project was first started from a home folder
+# called dev6). Without this, running the file from /opt/autodrafter would start a new, empty
+# `autodrafter_db_data` instead. Change it only together with a planned volume migration.
+name: dev6
 
 services:
   db:
@@ -45,7 +55,7 @@ services:
       retries: 5
 
   backend:
-    image: ${AR_HOST}/backend:latest
+    image: ${AR_HOST}/backend:${IMAGE_TAG:-latest}
     build:
       context: .
       dockerfile: Dockerfile.backend
@@ -86,7 +96,7 @@ services:
       start_period: 5s
 
   yjs:
-    image: ${AR_HOST}/yjs:latest
+    image: ${AR_HOST}/yjs:${IMAGE_TAG:-latest}
     build:
       context: .
       dockerfile: Dockerfile.node-services
@@ -101,7 +111,7 @@ services:
       USE_HTTPS: "false" # Caddy terminates TLS externally; see yjs-server.cjs's USE_HTTPS toggle
 
   peerjs:
-    image: ${AR_HOST}/peerjs:latest
+    image: ${AR_HOST}/peerjs:${IMAGE_TAG:-latest}
     build:
       context: .
       dockerfile: Dockerfile.node-services
@@ -160,7 +170,7 @@ services:
       --pidfile=/var/tmp/turnserver.pid
 
   web:
-    image: ${AR_HOST}/web:latest
+    image: ${AR_HOST}/web:${IMAGE_TAG:-latest}
     build:
       context: .
       dockerfile: Dockerfile.frontend

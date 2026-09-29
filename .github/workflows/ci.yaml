@@ -17,6 +17,10 @@ name: API Integration Tests
 #   mls-wasm          : builds the MLS/mdk-core WebAssembly chat engine and runs its
 #                       verify scripts, including round-trips against live Nostr relays.
 # Jest and ESLint are NOT run here -- run them locally before pushing.
+#
+# A fifth job, deploy, runs only on pushes to main (i.e. after a merge), once the four above pass:
+# it ships that commit to the GCP test VM. See the job's own comment at the bottom of this file,
+# and rollback.yaml for putting an earlier deploy back by hand.
 
 on:
   push:
@@ -373,3 +377,115 @@ jobs:
       - name: Verify snapshot reload round-trip
         working-directory: webrtc
         run: npm run verify:mls-reload
+
+  # CD: after every merge to main, and only once all four jobs above passed on that exact
+  # commit, ship it to the test VM. Never runs on pull requests. Full setup and reasoning: the
+  # "MIL - Online CD Build Guide" artifact; the VM side is webrtc/scripts/deploy-roll.sh.
+  #
+  # Signs in to Google Cloud as cd-deployer through Workload Identity Federation (no stored key;
+  # Google only trusts jobs running on this repo's `main` branch), pushes the four images tagged
+  # with the commit SHA, then drives the VM over IAP: backup, migrate, roll, health-check, and
+  # automatic rollback to the previous tag on failure.
+  #
+  # Settings come from repository variables (Settings -> Secrets and variables -> Actions ->
+  # Variables) when set, else the defaults in `env:` below -- not a GitHub environment, since
+  # environments on private repos need a paid plan. None of these values is a secret.
+  deploy:
+    needs: [build-backend, integration-tests, code-quality, mls-wasm]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: [self-hosted, autodrafter]
+    # One deploy at a time, and never cancel one halfway: a second merge waits its turn.
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write # lets the job request the GitHub OIDC token Workload Identity exchanges
+    # Each setting prefers a repository variable of the same name and falls back to the value
+    # below, so CD works before anyone adds the variables. None of these is a secret.
+    env:
+      AR_HOST: ${{ vars.AR_HOST || 'asia-southeast1-docker.pkg.dev/white-list-504802-c8/autodrafter-video-test' }}
+      DEPLOY_DOMAIN: ${{ vars.DEPLOY_DOMAIN || '203-0-113-10.sslip.io' }}
+      GCP_WIF_PROVIDER: ${{ vars.GCP_WIF_PROVIDER || 'projects/751206866646/locations/global/workloadIdentityPools/github/providers/autodrafter-repo' }}
+      GCP_DEPLOY_SA: ${{ vars.GCP_DEPLOY_SA || 'cd-deployer@white-list-504802-c8.iam.gserviceaccount.com' }}
+      VM: ${{ vars.VM_NAME || 'autodrafter-video-test' }}
+      ZONE: ${{ vars.VM_ZONE || 'us-west1-b' }}
+      TAG: ${{ github.sha }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Sign in to Google Cloud as cd-deployer
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ env.GCP_WIF_PROVIDER }}
+          service_account: ${{ env.GCP_DEPLOY_SA }}
+      - name: Set up gcloud
+        uses: google-github-actions/setup-gcloud@v2
+      - name: Log Docker in to Artifact Registry
+        run: gcloud auth configure-docker "${AR_HOST%%/*}" --quiet
+
+      # build-backend loaded this run's tested image ($BACKEND_IMAGE) into main-org's shared
+      # Docker daemon, so the exact image the integration legs tested is what ships.
+      - name: Push the backend image CI just tested, tagged with this commit
+        run: |
+          docker image inspect "$BACKEND_IMAGE" > /dev/null
+          docker tag "$BACKEND_IMAGE" "$AR_HOST/backend:$TAG"
+          docker push "$AR_HOST/backend:$TAG"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+      # Same build args as the `web` service in webrtc/docker-compose.deploy.yaml -- keep the two
+      # in sync, since VITE_* values are baked into the bundle at build time.
+      - name: Build and push web
+        uses: docker/build-push-action@v6
+        with:
+          context: webrtc
+          file: webrtc/Dockerfile.frontend
+          push: true
+          tags: ${{ env.AR_HOST }}/web:${{ github.sha }}
+          build-args: |
+            VITE_API_URL=https://${{ env.DEPLOY_DOMAIN }}:6969
+            VITE_WS_URL_QUILL=https://${{ env.DEPLOY_DOMAIN }}:1234
+            VITE_WS_URL_PEER=https://${{ env.DEPLOY_DOMAIN }}:9000/peerjs
+            VITE_ROOM_CHAT_TRANSPORT=mls
+          cache-from: type=gha,scope=ad-web
+          cache-to: type=gha,mode=max,scope=ad-web
+      # yjs and peerjs are the same image with a different start command (see the compose file).
+      - name: Build and push yjs + peerjs (one image, two names)
+        uses: docker/build-push-action@v6
+        with:
+          context: webrtc
+          file: webrtc/Dockerfile.node-services
+          push: true
+          tags: |
+            ${{ env.AR_HOST }}/yjs:${{ github.sha }}
+            ${{ env.AR_HOST }}/peerjs:${{ github.sha }}
+          cache-from: type=gha,scope=ad-node
+          cache-to: type=gha,mode=max,scope=ad-node
+
+      # .env.deploy is deliberately NOT in the bundle: it lives only on the VM.
+      - name: Copy deploy files to the VM
+        run: |
+          tar czf "deploy-$TAG.tgz" -C webrtc docker-compose.deploy.yaml coturn db/dump.sql \
+            scripts/deploy-migrate.sh scripts/deploy-roll.sh -C .. db/migrations
+          gcloud compute scp "deploy-$TAG.tgz" "$VM:/tmp/" --zone="$ZONE" \
+            --tunnel-through-iap --quiet --strict-host-key-checking=no
+          gcloud compute ssh "$VM" --zone="$ZONE" --tunnel-through-iap --quiet \
+            --strict-host-key-checking=no \
+            --command "sudo tar xzf /tmp/deploy-$TAG.tgz --no-same-owner -C /opt/autodrafter && rm /tmp/deploy-$TAG.tgz"
+
+      - name: Back up, migrate, roll out, health-check (rolls back on failure)
+        run: |
+          gcloud compute ssh "$VM" --zone="$ZONE" --tunnel-through-iap --quiet \
+            --strict-host-key-checking=no \
+            --command "sudo bash /opt/autodrafter/scripts/deploy-roll.sh $TAG"
+
+      # Removes only the registry-named copy; the per-run $BACKEND_IMAGE is left for
+      # main-org's nightly cleanup timer, like every other run's image.
+      - name: Clean up this job's local files and images
+        if: always()
+        run: |
+          docker rmi "$AR_HOST/backend:$TAG" || true
+          rm -f "deploy-$TAG.tgz"
+          docker image prune -f --filter "until=1h"

@@ -1,0 +1,56 @@
+name: Rollback test VM
+
+# Manual rollback: puts an earlier deployed commit back on the test VM, for anything the
+# automatic health check in ci.yaml's `deploy` job didn't catch. Actions -> "Rollback test VM"
+# -> Run workflow (from the main branch), and paste the full SHA of an earlier deploy: any
+# successful `deploy` run's commit on the Actions tab. Uses the same deploy-roll.sh on the VM as a
+# normal deploy, so it also takes a fresh backup first; migrations are a no-op, since rollbacks
+# never undo schema.
+#
+# Google only trusts jobs running on `main`, so running this from another branch fails at sign-in.
+#
+# Only SHAs whose images are still in Artifact Registry can be restored: its cleanup policy
+# keeps the 10 most recent versions of each image.
+
+on:
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: Full 40-character commit SHA of an earlier deploy
+        required: true
+
+jobs:
+  rollback:
+    runs-on: [self-hosted, autodrafter]
+    # Shares the deploy job's lock, so a rollback never overlaps a deploy.
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write
+    # Same settings and defaults as ci.yaml's deploy job -- keep the two in sync.
+    env:
+      GCP_WIF_PROVIDER: ${{ vars.GCP_WIF_PROVIDER || 'projects/751206866646/locations/global/workloadIdentityPools/github/providers/autodrafter-repo' }}
+      GCP_DEPLOY_SA: ${{ vars.GCP_DEPLOY_SA || 'cd-deployer@white-list-504802-c8.iam.gserviceaccount.com' }}
+      VM: ${{ vars.VM_NAME || 'autodrafter-video-test' }}
+      ZONE: ${{ vars.VM_ZONE || 'us-west1-b' }}
+    steps:
+      - name: Sign in to Google Cloud as cd-deployer
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ env.GCP_WIF_PROVIDER }}
+          service_account: ${{ env.GCP_DEPLOY_SA }}
+      - name: Set up gcloud
+        uses: google-github-actions/setup-gcloud@v2
+
+      # The SHA comes in through env, never pasted into the script, and is checked before it
+      # reaches a shell on the VM.
+      - name: Roll the VM to that SHA
+        env:
+          SHA: ${{ inputs.sha }}
+        run: |
+          [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::Not a full 40-character commit SHA: $SHA"; exit 1; }
+          gcloud compute ssh "$VM" --zone="$ZONE" --tunnel-through-iap --quiet \
+            --strict-host-key-checking=no \
+            --command "sudo bash /opt/autodrafter/scripts/deploy-roll.sh $SHA"
