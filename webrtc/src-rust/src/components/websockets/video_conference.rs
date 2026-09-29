@@ -1809,9 +1809,24 @@ impl Handler<AdmitOrDeny> for WebSocketManager {
             "[lobby] admit/deny"
         );
 
+        // Only a knock on *this* room. `pending` is keyed by peer id across every room, so
+        // without the room match a host could admit — or turn away — someone waiting at a
+        // different lawyer's door. A mismatch leaves that knock untouched in its own lobby.
         let entry = {
             let mut pending = self.pending.lock().unwrap_or_else(|p| p.into_inner());
-            pending.remove(&msg.target_id)
+            match pending.get(&msg.target_id) {
+                Some(p) if p.room_id == msg.room_id => pending.remove(&msg.target_id),
+                Some(p) => {
+                    warn!(
+                        target_id = msg.target_id,
+                        room_id = msg.room_id,
+                        knock_room_id = p.room_id,
+                        "[lobby] admit/deny for a peer knocking at a different room, ignoring"
+                    );
+                    return;
+                }
+                None => None,
+            }
         };
 
         let Some(peer) = entry else {
@@ -2349,6 +2364,23 @@ impl StreamHandler<Result<ws::Message, ws::ProtocolError>> for WebSocketSession 
                     }
                     "admit" | "deny" => {
                         if let Ok(ad) = serde_json::from_str::<AdmitDenyMessage>(&text) {
+                            // Only the room's lawyer decides who comes in. Knocks are announced
+                            // to everyone already in the room and the page merely hides the
+                            // buttons from non-hosts, so without this any participant could
+                            // admit someone the lawyer never agreed to — which now also grants
+                            // them the call and the room's documents — or turn away a client
+                            // the lawyer is expecting. Checked against the JWT's `user_id`, the
+                            // same test the recording guard below uses.
+                            if !self.is_owning_lawyer() {
+                                warn!(
+                                    target_id = ad.to,
+                                    room_id = self.room_id,
+                                    user_id = self.user_id,
+                                    msg_type = msg_type.as_str(),
+                                    "[lobby] ignoring admit/deny from a socket that is not the room's lawyer"
+                                );
+                                return;
+                            }
                             info!(
                                 target_id = ad.to,
                                 room_id = self.room_id,
@@ -3046,11 +3078,15 @@ mod tests {
         }
 
         fn decide(mgr: &mut WebSocketManager, admit: bool) {
+            decide_in(mgr, "42", admit);
+        }
+
+        fn decide_in(mgr: &mut WebSocketManager, room_id: &str, admit: bool) {
             Handler::handle(
                 mgr,
                 AdmitOrDeny {
                     target_id: "knocker".to_string(),
-                    room_id: "42".to_string(),
+                    room_id: room_id.to_string(),
                     admit,
                 },
                 &mut Context::new(),
@@ -3072,6 +3108,22 @@ mod tests {
                 seen.texts
             );
             assert!(mgr.pending.lock().unwrap().is_empty());
+        }
+
+        /// `pending` spans every room, so a decision from room 30's host must not reach someone
+        /// knocking at room 42 — and must leave that knock waiting for its own host.
+        #[actix::test]
+        async fn a_decision_from_another_room_is_ignored() {
+            let probe = Probe(Seen::default()).start();
+            let mut mgr = manager_with_knock(&probe);
+
+            decide_in(&mut mgr, "30", true);
+            decide_in(&mut mgr, "30", false);
+            let seen = probe.send(Drain).await.unwrap();
+
+            assert!(seen.admitted.is_empty());
+            assert!(seen.texts.is_empty());
+            assert!(mgr.pending.lock().unwrap().contains_key("knocker"));
         }
 
         #[actix::test]
