@@ -1,8 +1,12 @@
 # Current Schema & `users` Refactoring Proposal
 
-Source: `webrtc/db/dump.sql` (33 tables, as of 2026-09-03). This doc is a design reference for
-refactoring `users` — not yet implemented. See `CLAUDE.md`'s note on `db/migrations/` coordination
-before turning any part of this into a real migration.
+Source: `webrtc/db/dump.sql` (36 tables, as of 2026-09-21, migrations 001-070). See `CLAUDE.md`'s
+note on `db/migrations/` coordination before turning any part of this into a real migration.
+
+**This doc is the implementation-status record.** `new-db-design.md` describes the schema we
+intend to have, with no commentary about what is or isn't built. Everything about the gap —
+what's live, what's only designed, what's legacy, and what breaks if you touch it — lives here.
+[Section 5](#5-implementation-status-vs-new-db-designmd) is the summary of that gap.
 
 Each table below is grouped by domain, with a one-line purpose note, its columns as a table, and
 its keys/constraints as a bullet list underneath.
@@ -131,13 +135,103 @@ its keys/constraints as a bullet list underneath.
 | lightning_payment_hash | text | | |
 | payment_proof_key | text | | |
 | invoice_id | integer | | |
+| onchain_payment_id | integer | | |
 
 - PRIMARY KEY (id)
 - CHECK: status IN ('booked','unavailable','cancelled','pending')
 - CHECK: end_time > start_time
+- UNIQUE INDEX `ux_lawyer_time_slots_onchain_payment_id` ON (onchain_payment_id) WHERE NOT NULL
+- `payment_session_id` + `uq_lawyer_time_slots_payment_session` are dangling: they point into
+  `split_payment_sessions` and have zero code references. Drop them with that table.
 
-**`approval`** — legacy lawyer document approval (superseded by `approval_status` on `users` +
-affidavit screening).
+**`booking_reschedule_requests`** (migration 063) — client proposes a new time for an existing
+booking; the booking's own `start_time`/`end_time` don't move until the lawyer accepts.
+
+| Column | Type | Nullable | Default |
+|---|---|---|---|
+| id | bigint | NOT NULL | |
+| slot_id | bigint | NOT NULL | |
+| requested_by_user_id | bigint | | |
+| requested_start_time | timestamptz | NOT NULL | |
+| requested_end_time | timestamptz | NOT NULL | |
+| status | character varying(16) | NOT NULL | 'pending' |
+| reason | text | | |
+| decided_at | timestamptz | | |
+| created_at | timestamptz | NOT NULL | CURRENT_TIMESTAMP |
+| updated_at | timestamptz | NOT NULL | CURRENT_TIMESTAMP |
+
+- PRIMARY KEY (id)
+- CHECK `brr_status_check`: status IN ('pending','accepted','declined','withdrawn')
+- CHECK `brr_valid_time_range`: requested_end_time > requested_start_time
+- UNIQUE INDEX `ux_brr_one_pending_per_slot` ON (slot_id) WHERE status = 'pending'
+- FOREIGN KEY (slot_id) → lawyer_time_slots(id) ON DELETE CASCADE
+- FOREIGN KEY (requested_by_user_id) → users(id) ON DELETE SET NULL
+
+**`refund_requests`** (migration 063) — "this booking needs a refund". The platform is
+non-custodial, so refunds are lawyer-paid and platform-brokered; `amount_sats`/`original_rail`/
+`original_payment_tier` are a snapshot because `invoices` rows are hard-deleted on expiry.
+
+| Column | Type | Nullable | Default |
+|---|---|---|---|
+| id | bigint | NOT NULL | |
+| slot_id | bigint | NOT NULL | |
+| client_id | bigint | | |
+| lawyer_id | bigint | | |
+| original_rail | character varying(16) | NOT NULL | |
+| original_payment_tier | text | | |
+| amount_sats | bigint | NOT NULL | |
+| source_invoice_id | integer | | |
+| source_onchain_payment_id | integer | | |
+| cancelled_by | character varying(16) | NOT NULL | |
+| destination_lnaddr | text | | |
+| refund_bolt11 | text | | |
+| refund_payment_hash | text | | |
+| verify_url | text | | |
+| verification_method | text | | |
+| nip57_zapper_pubkey | text | | |
+| status | character varying(32) | NOT NULL | 'pending' |
+| settled_at | timestamptz | | |
+| created_at | timestamptz | NOT NULL | CURRENT_TIMESTAMP |
+| updated_at | timestamptz | NOT NULL | CURRENT_TIMESTAMP |
+
+- PRIMARY KEY (id)
+- CHECK `rr_status_check`: status IN ('needs_client_lightning_address','pending','awaiting_payment','settled','cancelled')
+- CHECK `rr_rail_check`: original_rail IN ('lightning','onchain')
+- CHECK `rr_cancelled_by_check`: cancelled_by IN ('client','lawyer')
+- UNIQUE INDEX `ux_rr_one_open_per_slot` ON (slot_id) WHERE status <> 'cancelled'
+- FOREIGN KEYs: slot_id → lawyer_time_slots(id) CASCADE; client_id, lawyer_id → users(id) SET NULL
+- Manual-proof rails (`payment_proof_key` set, or tier `lud16_manual_confirm`/`external_zap_only`)
+  deliberately get no row — there's no automated verification for those.
+
+**`referrals`** (migration 064) — lawyer-to-lawyer matter referral. The "matter" is a
+`lawyer_time_slots` booking, since no case-file entity exists.
+
+| Column | Type | Nullable | Default |
+|---|---|---|---|
+| id | bigint | NOT NULL | |
+| referring_lawyer_id | integer | NOT NULL | |
+| referred_to_lawyer_id | integer | NOT NULL | |
+| booking_id | bigint | NOT NULL | |
+| note | text | | |
+| status | character varying(20) | NOT NULL | 'pending' |
+| created_at | timestamptz | NOT NULL | CURRENT_TIMESTAMP |
+| responded_at | timestamptz | | |
+
+- PRIMARY KEY (id)
+- CHECK `referrals_status_check`: status IN ('pending','accepted','declined')
+- CHECK `referrals_distinct_lawyers_check`: referring_lawyer_id <> referred_to_lawyer_id
+- UNIQUE `uq_referral_booking_recipient` (booking_id, referred_to_lawyer_id)
+- FOREIGN KEY (booking_id) → lawyer_time_slots(id) ON DELETE CASCADE
+- FOREIGN KEYs (both lawyer ids) → users(id), RESTRICT by default — an account with referral
+  history can't be silently erased out from under one
+
+**`approval`** — **live, and misnamed.** Not lawyer-account approval: this is a *pro-bono
+request* aimed at a specific lawyer, carrying up to two supporting documents, which that lawyer
+approves or rejects. Written by `api/aws.rs` from a `ProBonoDocs` payload; decided by
+`database_admin.rs`'s `approve_request`/`reject_request` (`WHERE id = $1 AND lawyer_id = $2`);
+access-checked by document key in `api/aws.rs:303`. Note it records no requesting client — the
+reason the newer pro-bono form had to land on `screening_submissions.form_data` instead.
+`new-db-design.md` calls this `probono_requests`.
 
 | Column | Type | Nullable | Default |
 |---|---|---|---|
@@ -330,7 +424,8 @@ tracking.
 
 ### Chat & collaboration
 
-**`conversations`** — 1:1 MLS chat conversation pairing.
+**`conversations`** — 1:1 pairing for the in-room session chat. (Despite `CLAUDE.md` describing
+this as MLS pairing, the MLS chat has no tables at all — see [Section 5](#5-implementation-status-vs-new-db-designmd).)
 
 | Column | Type | Nullable | Default |
 |---|---|---|---|
@@ -380,9 +475,14 @@ which never touches the DB in plaintext or ciphertext content).
 | last_accessed_at | timestamptz | NOT NULL | now() |
 
 - PRIMARY KEY (id)
+- UNIQUE (sha256)
 - FOREIGN KEY (uploader_user_id) → users(id) ON DELETE CASCADE
+- FOREIGN KEY (conversation_id) → conversations(id) ON DELETE SET NULL
+- Partial indexes `blobs_live_last_accessed_idx` (WHERE withdrawn_at IS NULL),
+  `blobs_withdrawn_at_idx` (WHERE withdrawn_at IS NOT NULL) — migration 060
 
-**`rooms`** — video/document session rooms.
+**`rooms`** — video/document session rooms. `room_id` **is** the owning lawyer's `users.id`
+(one room per lawyer), which is why the PK doubles as the FK.
 
 | Column | Type | Nullable | Default |
 |---|---|---|---|
@@ -390,8 +490,22 @@ which never touches the DB in plaintext or ciphertext content).
 | room_name | character varying(255) | NOT NULL | |
 | user_count | integer | NOT NULL | |
 | active | boolean | NOT NULL | false |
+| session_epoch | integer | NOT NULL | 1 |
 
 - FOREIGN KEY (room_id) → users(id) ON DELETE CASCADE
+
+**`room_admissions`** (migration 054) — time-boxed admission of a participant to a room.
+
+| Column | Type | Nullable | Default |
+|---|---|---|---|
+| room_id | integer | NOT NULL | |
+| user_id | integer | NOT NULL | |
+| admitted_at | timestamptz | NOT NULL | CURRENT_TIMESTAMP |
+| expires_at | timestamptz | NOT NULL | |
+
+- PRIMARY KEY (room_id, user_id)
+- FOREIGN KEY (room_id) → rooms(room_id) ON DELETE CASCADE
+- FOREIGN KEY (user_id) → users(id) ON DELETE CASCADE
 
 ### Screening
 
@@ -413,12 +527,16 @@ which never touches the DB in plaintext or ciphertext content).
 | processing_state | character varying(20) | NOT NULL | 'queued' |
 | processing_error | text | | |
 | requeue_count | integer | NOT NULL | 0 |
+| form_data | jsonb | | |
 
 - PRIMARY KEY (id)
 - CHECK: processing_state IN ('queued','running','completed','failed')
 - CHECK: status IN ('pending','approved','rejected')
 - FOREIGN KEY (client_id) → users(id) ON DELETE CASCADE
 - FOREIGN KEY (lawyer_id) → users(id) ON DELETE CASCADE
+- `form_data` (migration 059): the pro-bono request form. NULL = plain certificate-of-indigency
+  submission; that nullability is the discriminator. Read-only in the main backend
+  (`api/screening.rs:117`) — nothing in `src-rust` writes it.
 
 (`affidavit_screening_submissions` is listed above, under Lawyer-specific.)
 
@@ -474,11 +592,23 @@ backend authorization source.
 | badge_version | smallint | NOT NULL | 1 |
 | nostr_event_id | character varying(64) | | |
 | revoked_at | timestamptz | | |
+| nip58_award_event_id | character varying(64) | | |
+| nip58_badge_coordinate | character varying(128) | | |
+| nostr_delivery_status | character varying(20) | NOT NULL | 'pending' |
+| nostr_delivery_attempts | integer | NOT NULL | 0 |
+| nostr_last_attempt_at | timestamptz | | |
+| nostr_next_attempt_at | timestamptz | NOT NULL | CURRENT_TIMESTAMP |
+| nostr_last_error | text | | |
 
 - PRIMARY KEY (id)
 - CHECK: badge_type IN ('lawyer','paralegal','super_admin')
+- CHECK: nostr_delivery_status IN ('pending','in_flight','delivered','failed','abandoned')
 - FOREIGN KEY (npub) → users(npub) ON DELETE CASCADE
 - UNIQUE INDEX `uq_account_badges_active` ON (npub) WHERE revoked_at IS NULL
+- `nip58_*` (migration 067) is additive NIP-58 dual-publish alongside the authoritative kind
+  30777. `nostr_*` (migration 069) is the relay delivery outbox. Note: 069 added no index on
+  `nostr_next_attempt_at` despite the poll-worker pattern — unlike `support_tickets`, which has
+  a partial index for exactly this.
 
 **`lawyer_badges`** — **legacy**, superseded by `account_badges`; candidate for drop.
 
@@ -571,7 +701,10 @@ backend authorization source.
 - CHECK: reporter_role IN ('client','lawyer','paralegal','super_admin')
 - CHECK: severity IN ('critical','grave','serious','normal','minor','wishlist')
 - CHECK: target_repo IN ('maintainer','host')
+- CHECK: github_delivery_status IN ('pending','in_flight','delivered','failed','abandoned','skipped')
 - FOREIGN KEY (reporter_user_id) → users(id) ON DELETE SET NULL
+- Partial index `idx_support_tickets_github_outbox` ON (github_next_attempt_at)
+  WHERE github_delivery_status IN ('pending','failed')
 
 **`host_github_config`** — singleton: GitHub token/repo config for the outbox worker.
 
@@ -586,7 +719,37 @@ backend authorization source.
 - CHECK (id = 1) — singleton row
 - FOREIGN KEY (updated_by_user_id) → users(id) ON DELETE SET NULL
 
-**`tickets`** — **legacy**, pre-`support_tickets` ticket table; candidate for drop.
+**`host_group_roster_state`** (migration 068) / **`host_org_directory_state`** (migration 070) —
+singleton bookkeeping for the Host's two published Nostr directory events: the NIP-51 kind-30000
+group roster, and the kind-30778 maintainer-signed Global Server Directory entry. Event content
+comes from env (`HOST_ORG_SLUG`/`_NAME`/`_URL`); these only record what was last published.
+Written by `services/nostr_roster.rs` + `api/host_group_roster.rs`, and
+`services/nostr_org_directory.rs:107-110` respectively.
+
+| Table | Column | Type | Nullable | Default |
+|---|---|---|---|---|
+| host_group_roster_state | id | smallint | NOT NULL | 1 |
+| | last_event_id | text | | |
+| | last_published_at | timestamptz | | |
+| | member_count | integer | NOT NULL | 0 |
+| | updated_by_user_id | integer | | |
+| host_org_directory_state | id | smallint | NOT NULL | 1 |
+| | last_event_id | text | | |
+| | last_published_at | timestamptz | | |
+| | updated_by_user_id | integer | | |
+
+- Both: PRIMARY KEY (id); CHECK (id = 1) — singleton, seeded by the migration's own
+  `INSERT ... ON CONFLICT DO NOTHING`
+- Both: FOREIGN KEY (updated_by_user_id) → users(id) ON DELETE SET NULL
+
+**`tickets`** — **live, and misnamed. Not a drop candidate** (an earlier revision of this doc
+said it was — that was wrong). Unrelated to `support_tickets`: this holds per-lawyer case
+documents, with `docs` carrying the Quill HTML loaded into the shared Y.js editor. Read at
+`database/database_admin.rs:463-481` via a compile-time `query_as!`, routed as `GET /db_api/data`
+(`main.rs:1102`), deleted in `api/user_deletion.rs:148`; consumed by `Admin/AdminMain.tsx`
+("Notices") and `Admin/Sidebar/Sidebar.tsx` (in-session document picker); asserted by
+`postman/collections/db_api.json` in CI; holds 22 rows of real Quill HTML.
+`new-db-design.md` calls this `case_documents`.
 
 | Column | Type | Nullable | Default |
 |---|---|---|---|
@@ -698,6 +861,180 @@ Notes for whoever implements this:
 single-purpose with every non-key column dependent on that table's own PK — no partial or
 transitive dependency issues found.
 
-`lawyer_badges` and `tickets` look like dead legacy tables (superseded by `account_badges` and
-`support_tickets` respectively) — worth confirming nothing still reads them and dropping, but
-that's cleanup, not normalization.
+An earlier revision of this section claimed `lawyer_badges` and `tickets` were both dead legacy
+tables worth dropping. **Half of that was wrong** — `tickets` is live and load-bearing. The
+verified drop list is in [Section 6](#6-legacy--drop-candidates).
+
+## 5. Implementation status vs. `new-db-design.md`
+
+`new-db-design.md` is written as a pure design — it describes the schema we intend to have and
+deliberately says nothing about what exists today. This section is the gap between the two.
+
+### Designed but not built — tables
+
+None of these exist in `dump.sql` or any migration:
+
+| Designed table | Where its data lives today |
+|---|---|
+| `lawyer_profiles` | the 14 lawyer-only columns on `users` |
+| `lawyer_payment_methods` | `users.onchain_address`, `btcpay_*`, `nwc_connection_enc`, `bolt12_offer` |
+| `lawyer_approval_requests` | `users.approval_status`, `rejection_feedback`, `reviewed_at`, `live_check_photo`, `previously_approved` |
+| `practice_areas` | nothing — the vocabulary is a hardcoded 8-value list in Rust + TS |
+| `platform_payment_config` | `invoices.platform_wallet`, repeated on every row |
+| `slot_payments` | the five payment-rail columns on `lawyer_time_slots` |
+| `matters` | nothing — there is no case/matter entity at all (see below) |
+
+`lawyer_profiles`, `lawyer_payment_methods` and `lawyer_approval_requests` are all part of the
+one `users` split described in Sections 2-3; the other four are independent.
+
+### The missing case/matter entity
+
+The schema has no row that says "this client's case, handled by this lawyer". Three features
+work around that in three different ways:
+
+- **`referrals`** uses a `lawyer_time_slots` booking as a stand-in. Migration 064's own header
+  says why: *"The booking is the matter: `lawyer_time_slots` is the only row that already ties a
+  lawyer to a specific client at a specific time… That deliberately avoids inventing a case-file
+  table ahead of a need — the Clients tab wants one too, and it is a larger decision than this
+  button."*
+- **`tickets`** (case documents) is scoped to `lawyer_id` only. The client is implicit — whoever
+  happens to be in the session when a document is loaded into the shared editor.
+- **`approval`** (pro-bono requests) records no client at all, which is why the newer pro-bono
+  form had to land on `screening_submissions.form_data` instead.
+
+`new-db-design.md` resolves all three with a `matters` table (client, current lawyer, title,
+status) and rewires them onto it:
+
+| Designed change | Live today |
+|---|---|
+| `case_documents.matter_id NOT NULL`, no `lawyer_id` | `tickets.lawyer_id`, no matter |
+| `referrals.matter_id` replaces `booking_id` | `referrals.booking_id → lawyer_time_slots` |
+| `probono_requests.client_id` + nullable `matter_id` | `approval.lawyer_id` only |
+| `lawyer_time_slots.matter_id` (nullable) | no such column |
+
+This is the largest un-built item in the design and it is not a mechanical migration: the
+`tickets` read path (`SELECT … WHERE lawyer_id = $1`) becomes a join through `matters`, and
+existing `tickets`/`approval` rows have no matter to attach to, so a backfill has to invent one
+per lawyer/client pair or leave them orphaned. Sequence it before the `users` split, not after —
+both touch the same lawyer-scoped reads.
+
+### Designed but not built — renames
+
+| Live name | Designed name | Notes |
+|---|---|---|
+| `approval` | `probono_requests` | it's the pro-bono request table, not lawyer approval |
+| `tickets` | `case_documents` | per-lawyer case material, unrelated to `support_tickets` |
+| role `super_admin` | `host` | matches the "Host Dashboard" / `HOST_*` vocabulary already used everywhere else |
+| role `tech_admin` | `tech` | reserved only — see below |
+
+Renaming `tickets` is **not** a cleanup. It is compile-time-bound via `query_as!`, routed, and
+consumed by two frontend surfaces and a CI collection, so a rename is a coordinated
+migration + `dump.sql` + Rust + TS + Postman change.
+
+### The `tech` role is reserved, not real
+
+`new-db-design.md` keeps `tech` in `users.role` and in four CHECK lists. **No live constraint
+accepts it.** Migration 045 removed the persona, converted every account and unredeemed invite
+to `paralegal`, and narrowed each CHECK:
+
+| Table | Live CHECK today |
+|---|---|
+| `admin_persona_profiles.role` | `('paralegal')` |
+| `user_invites.invited_role` | `('paralegal')` |
+| `persona_tab_permissions.role` | `('super_admin','paralegal')` |
+| `support_tickets.reporter_role` | `('client','lawyer','paralegal','super_admin')` |
+
+Reintroducing `tech` means widening all four plus `dump.sql`, and deciding what the persona can
+actually do — it has no tabs in `TAB_ELIGIBILITY` and no ticket board to operate any more.
+
+### Referential integrity the design assumes and live lacks
+
+Nine FKs in the design are written against `lawyer_profiles(user_id)`; live they all point at
+`users(id)`. That's a mechanical consequence of the un-built split, not a real divergence.
+
+Three are genuinely missing at any target and are worth fixing independently of the split:
+
+- `invoices.lawyer_id` — no FK at all
+- `btcpay_onchain_payments.lawyer_id` — no FK at all
+- `tickets.lawyer_id` — no FK at all; `api/user_deletion.rs:21` classes it as a table whose rows
+  must be deleted by hand or they orphan silently
+
+The design also adds constraints live is missing: `UNIQUE (sha256)` on `blobs`, `UNIQUE
+(user_a_id, user_b_id)` on `conversations`, the `chat_messages.conversation_id` FK, both
+`btcpay_onchain_payments` UNIQUEs, `pro_bono_codes.screening_submission_id`, and two
+`pro_bono_monthly_usage` FKs. (Several of these do exist live but were missing from the doc —
+they're listed here only where live genuinely lacks them.)
+
+### Unresolved: what `conversations`/`chat_messages` actually back
+
+`CLAUDE.md` describes `conversations(user_a_id, user_b_id)` as MLS chat pairing. The code
+disagrees: MLS has **no** database tables — its state is client-side (`mlsEngine.ts`,
+`mlsStateCache.ts`) and its ciphertext travels over Nostr relays. `conversations` and
+`chat_messages` are read and written only by the AES-256-GCM in-room session chat
+(`services/message_crypto.rs`, `websockets/chat.rs`, `api/chat.rs`). Both docs now describe them
+as the session chat; `CLAUDE.md` should be reconciled by whoever owns chat.
+
+### Notification types are unenforced on both sides
+
+`notifications.notif_type` has no CHECK (dropped by migration 057 — a rejected insert used to
+roll back the whole booking it was attached to). The vocabulary lives in a Rust enum
+(`services/notifications.rs:25-47`, 11 values), but the paywall crate emits two more as bare
+literals — `onchain_success` and `refund_settled` — so the real domain is 13. The frontend
+mirrors the list by hand in `Utils/notificationsApi.ts`. Nothing keeps the three in sync; only a
+Postman allowlist assertion catches drift.
+
+## 6. Legacy — drop candidates
+
+### `split_payment_sessions` — safe to drop
+
+No insert, select or update anywhere. The only reference is a defensive `DELETE` in
+`api/user_deletion.rs:166`, itself behind a runtime `to_regclass` existence check.
+
+- Drop `lawyer_time_slots.payment_session_id` and `uq_lawyer_time_slots_payment_session` with it —
+  they point into this table and have zero code references.
+- The shared LAN dev DB holds **19 real rows**; `SHARED_DB_CATCHUP.md` deliberately does not
+  apply this drop there.
+- Stale comment to fix: `api/user_deletion.rs:23` claims the table isn't in `dump.sql`. It is,
+  at line 962 — which makes that runtime guard dead weight on any tracked-schema database.
+
+### `lawyer_badges` — droppable only after two fixes
+
+Superseded by `account_badges`. No Rust query, no frontend, no Postman, no paywall reference, no
+`.sqlx` cache entry. But:
+
+1. **Three rows were never migrated.** The table holds 14 rows (the "29" often quoted is the
+   sequence value). Three have no `account_badges` counterpart at all — npubs `npub1m06uyl6…`,
+   `npub19m8l9f4…`, `npub1jr3jq35…` — all currently-approved lawyers, issued after migration
+   018's one-time backfill had already run. They already 404 on `GET /api/account/badge`;
+   dropping the table makes that permanent and unrecoverable. Re-run 018's backfill block (it is
+   `NOT EXISTS`-guarded, so a no-op for the other 11) against local **and** shared first, and
+   check shared's real row count — `SHARED_DB_CATCHUP.md` never audited this table.
+2. **Migration 034 references it unguarded.**
+   `db/migrations/034_lawyer_previously_approved.sql:46-50` does a bare
+   `UPDATE ... FROM public.lawyer_badges`. CI tolerates a failure there (`|| true`, no
+   `ON_ERROR_STOP`), but `SHARED_DB_CATCHUP.md`'s documented `psql -v ON_ERROR_STOP=1` procedure
+   would abort 034 mid-file — after adding `previously_approved` but before the
+   `affidavit_screening_submissions` backfill — leaving approved-then-rejected lawyers without
+   the flag and exposed to the inactive-account auto-deletion worker. That is the exact Critical
+   finding 034 exists to close. Guard the block (same `information_schema`/`to_regclass` pattern
+   as 018) before dropping.
+
+Also clean up on drop: the comment at `api/user_deletion.rs:14`, `webrtc/db/004_lawyer_badges.sql`,
+and the stale claim at `docs/screening/AFFIDAVIT_OF_LAWYER_SCREENING.md:209` that approval writes
+`lawyer_badges` (it writes `account_badges`, via `services/badge_issuance.rs:181`).
+
+### Not a drop candidate
+
+`tickets` — see Section 1. Live on both read and write paths, two frontend consumers, CI-asserted,
+22 rows of real data.
+
+## 7. Migration housekeeping
+
+- **066 is unclaimed.** `066_nip58_badge_award.sql` was renamed to `067` in commit `004aeea4`,
+  leaving a gap. 070's own header notes 066 is "likely claimed by an in-flight branch not in this
+  tree" and warns its own number was never cross-checked against the issue-#253 registry.
+- Pre-existing gaps at **028** and **030**; duplicate-numbered pair at **050**
+  (`050_blossom_attachments.sql`, `050_ticket_attached_logs.sql`).
+- `SHARED_DB_CATCHUP.md` has catch-up sections through 069 but **none for 070** — worth adding.
+- Migration 069 added no index on `account_badges.nostr_next_attempt_at` even though a poll
+  worker scans it; `support_tickets` has a partial index for the identical pattern.

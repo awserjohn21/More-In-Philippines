@@ -24,7 +24,7 @@ import ChevronRightIcon from '@mui/icons-material/ChevronRight';
 import * as geohash from 'ngeohash';
 import api from '../Utils/apiClient';
 import { useGeolocation } from '../Utils/useGeolocation';
-import { convertToHex, fetchMetadata } from '../Utils/NostrUtilsGlobal';
+import { convertToHex, fetchMetadata, sanitizeBio } from '../Utils/NostrUtilsGlobal';
 import { displayNameFromMetadata, shortNpub } from '../Utils/npubDisplay';
 import JoinSessionPreview from '../Video/JoinSessionPreview';
 import { useMyConsultations } from './useMyConsultations';
@@ -51,6 +51,8 @@ interface Lawyer {
   address?: string;
   geohash?: string;
   distance?: number;
+  /** Whether this lawyer has an active (non-revoked) verified-lawyer badge (`account_badges`). */
+  hasBadge?: boolean;
 }
 
 export interface Consultation {
@@ -343,8 +345,20 @@ function LawyerCard({
             {lawyer.name.charAt(0).toUpperCase()}
           </Avatar>
         </Box>
-        <Typography variant="h6" noWrap sx={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
+        <Typography
+          variant="h6"
+          noWrap
+          sx={{ overflow: 'hidden', textOverflow: 'ellipsis', display: 'flex', alignItems: 'center', gap: 0.5 }}
+        >
           Atty. {lawyer.name}
+          {lawyer.hasBadge && (
+            <Box
+              component="img"
+              src="/badges/badge.svg"
+              alt="Certified MoreInLawyer"
+              sx={{ width: 20, height: 20, flexShrink: 0 }}
+            />
+          )}
         </Typography>
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, mt: 0.5, minHeight: 20, minWidth: 0 }}>
           <PlaceOutlinedIcon sx={{ fontSize: 16, color: 'text.secondary', flexShrink: 0 }} />
@@ -788,13 +802,14 @@ function CHome() {
         const params = selectedArea === 'all' ? {} : { specialization: PRACTICE_AREA_LABELS[selectedArea] };
         const resp = await api.get('/db_api/lawyers', { params });
         if (cancelled) return;
-        const raw: { id: number; npub: string }[] = resp.data ?? [];
+        const raw: { id: number; npub: string; has_badge?: boolean }[] = resp.data ?? [];
 
         const initial: Lawyer[] = raw.map(l => ({
           id: String(l.id),
           npub: l.npub,
           name: shortNpub(l.npub),
           image: '',
+          hasBadge: l.has_badge,
         }));
         setLawyers(initial);
         setIsLawyersLoading(false);
@@ -825,7 +840,7 @@ function CHome() {
                         ...entry,
                         name: displayNameFromMetadata(meta) ?? entry.name,
                         image: meta.picture || entry.image,
-                        about: meta.about || entry.about,
+                        about: sanitizeBio(meta.about || entry.about),
                         address: meta.address || entry.address,
                         geohash: meta.geohash || entry.geohash,
                       }

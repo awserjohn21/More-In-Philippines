@@ -328,6 +328,12 @@ pub struct LawyerWithSpecialization {
     pub npub: String,
     /// Practice areas the lawyer has selected, from `lawyer_practice_areas`.
     pub specialization: Vec<String>,
+    /// Whether this lawyer currently has an active (non-revoked) verified-lawyer badge
+    /// (`account_badges`, `badge_type = 'lawyer'`). Public/unauthenticated field -- badge
+    /// existence itself is not sensitive (it's already visible on the lawyer's own `/badge`
+    /// page and, if published, on public Nostr relays via kind 30777), only the underlying
+    /// image/detail lookup stays self-scoped by JWT.
+    pub has_badge: bool,
 }
 
 /// Request wrapper for base64 encoded data.

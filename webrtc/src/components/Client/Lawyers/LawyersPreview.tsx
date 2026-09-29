@@ -15,6 +15,7 @@ import { SimplePool } from "nostr-tools";
 import { nip19 } from "nostr-tools";
 import api from "../../Utils/apiClient";
 import { rankRelays } from "../../Utils/relayScoring";
+import { sanitizeBio } from "../../Utils/NostrUtilsGlobal";
 
 interface Lawyer {
   id: string;
@@ -25,6 +26,8 @@ interface Lawyer {
   npub: string;
   isPlaceholder?: boolean;
   specialization?: string[];
+  /** Whether this lawyer has an active (non-revoked) verified-lawyer badge (`account_badges`). */
+  hasBadge?: boolean;
 }
 
 type Phase = "loading" | "fallback" | "loaded";
@@ -88,7 +91,7 @@ export default function LawyersPreview() {
         const resp = await api.get("/db_api/lawyers");
         if (cancelled) return;
 
-        const raw: { id: number; npub: string; specialization?: string[] }[] = resp.data ?? [];
+        const raw: { id: number; npub: string; specialization?: string[]; has_badge?: boolean }[] = resp.data ?? [];
         if (raw.length === 0) {
           setLawyers(PLACEHOLDERS);
           setPhase("fallback");
@@ -103,6 +106,7 @@ export default function LawyersPreview() {
           about: "",
           location: "",
           specialization: l.specialization,
+          hasBadge: l.has_badge,
         }));
 
         setLawyers(initial);
@@ -144,7 +148,7 @@ export default function LawyersPreview() {
                       ...l,
                       name: meta.displayName || meta.name || meta.username || l.name,
                       image: meta.picture || meta.profileUrl || l.image,
-                      about: meta.about || meta.bio || l.about,
+                      about: sanitizeBio(meta.about || meta.bio || l.about),
                       location: meta.address || l.location,
                     };
                   })
@@ -218,8 +222,19 @@ export default function LawyersPreview() {
                   : lawyer.name.charAt(0).toUpperCase()}
               </Avatar>
 
-              <Typography variant="h6" sx={{ fontWeight: 700, lineHeight: 1.25 }}>
+              <Typography
+                variant="h6"
+                sx={{ fontWeight: 700, lineHeight: 1.25, display: "flex", alignItems: "center", gap: 0.5 }}
+              >
                 {lawyer.name}
+                {lawyer.hasBadge && (
+                  <Box
+                    component="img"
+                    src="/badges/badge.svg"
+                    alt="Certified MoreInLawyer"
+                    sx={{ width: 20, height: 20, flexShrink: 0 }}
+                  />
+                )}
               </Typography>
 
               {lawyer.about && (

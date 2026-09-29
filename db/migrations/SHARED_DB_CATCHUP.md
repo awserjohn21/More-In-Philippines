@@ -228,6 +228,46 @@ Verify:
 psql "$SHARED" -c "\d public.notifications"   -- expect the table, and NO notif_type CHECK
 ```
 
+## Follow-on: migrations 068/069 (host group roster + Nostr badge outbox)
+
+`068_host_group_roster_state.sql` creates `public.host_group_roster_state` (a singleton
+bookkeeping table, seeded with its one `id = 1` row); `069_account_badges_nostr_outbox.sql` adds
+the `account_badges.nostr_delivery_status`/`_attempts`/`_last_attempt_at`/`_next_attempt_at`/
+`_last_error` columns backing the new Nostr badge outbox worker
+(`services::nostr_badge_outbox`). Both were missing on shared even though shared was otherwise
+caught up through 067 (its `nip58_*` columns were already present) — without them, `cargo check`
+against shared fails with "relation does not exist" / "column does not exist" errors in
+`nostr_roster.rs`, `api/host_group_roster.rs`, `nostr_badge.rs`, and `nostr_badge_outbox.rs`
+(cascading into "type annotations needed" on the affected `query_as!` calls). No source-code
+change was needed — only the schema catch-up.
+
+Both are **additive and non-destructive** (`CREATE TABLE IF NOT EXISTS`, `ADD COLUMN IF NOT
+EXISTS`, a guarded `ADD CONSTRAINT`, and a backfill `UPDATE` that only touches badges that
+already had `nostr_event_id` set) — no rows are dropped or altered destructively, unlike
+022/045.
+
+```bash
+pg_dump -Fc "$SHARED" > shared_auto_db_backup_$(date +%Y%m%d_%H%M)_pre068.dump
+psql "$SHARED" -v ON_ERROR_STOP=1 -f db/migrations/068_host_group_roster_state.sql
+psql "$SHARED" -v ON_ERROR_STOP=1 -f db/migrations/069_account_badges_nostr_outbox.sql
+```
+
+`cargo sqlx prepare` must be re-run after applying these — the queries in `nostr_badge.rs` /
+`nostr_badge_outbox.rs` / `nostr_roster.rs` / `api/host_group_roster.rs` depend on the new
+table/columns.
+
+Verify:
+
+```bash
+psql "$SHARED" -c "select to_regclass('public.host_group_roster_state');"
+psql "$SHARED" -c "select count(*) from public.host_group_roster_state;"  -- expect 1 (singleton seed row)
+psql "$SHARED" -c "select column_name from information_schema.columns
+  where table_name='account_badges' and (column_name like 'nostr_delivery%'
+  or column_name like 'nostr_%_at' or column_name = 'nostr_last_error') order by column_name;"
+  -- expect 5 rows: nostr_delivery_attempts, nostr_delivery_status, nostr_last_attempt_at,
+  -- nostr_last_error, nostr_next_attempt_at
+```
+
 ## Notes
 
 - **`.sqlx/` needs no regeneration** *for the 008–014 set*. The offline cache was built against the

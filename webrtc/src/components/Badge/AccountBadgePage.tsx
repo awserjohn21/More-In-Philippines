@@ -79,7 +79,7 @@ export default function AccountBadgePage() {
         <Container sx={{ py: 5, maxWidth: 720 }}>
             <Typography variant="h5" sx={{ mb: 0.5 }}>My Badge</Typography>
             <Typography variant="body2" color="text.secondary" sx={{ mb: 4 }}>
-                Your MIL - Online credential — an attestation of your role and standing on this Host.
+                Your MoreInLaw credential — an attestation of your role and standing on this Host.
             </Typography>
 
             {state.status === "loading" && (

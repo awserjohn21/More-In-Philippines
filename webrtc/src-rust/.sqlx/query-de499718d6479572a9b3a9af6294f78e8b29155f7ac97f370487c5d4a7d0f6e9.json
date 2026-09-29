@@ -1,0 +1,34 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE users SET deactivated_at = NULL, deactivated_by_user_id = NULL WHERE id = $1\n         RETURNING is_lawyer, is_paralegal, is_super_admin",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "is_lawyer",
+        "type_info": "Bool"
+      },
+      {
+        "ordinal": 1,
+        "name": "is_paralegal",
+        "type_info": "Bool"
+      },
+      {
+        "ordinal": 2,
+        "name": "is_super_admin",
+        "type_info": "Bool"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "de499718d6479572a9b3a9af6294f78e8b29155f7ac97f370487c5d4a7d0f6e9"
+}

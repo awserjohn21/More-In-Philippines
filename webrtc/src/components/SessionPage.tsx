@@ -23,7 +23,7 @@ import PresentedFile from "./Video/PresentedFile";
 import SettingsIcon from "@mui/icons-material/Settings";
 import LockOutlinedIcon from "@mui/icons-material/LockOutlined";
 import CheckCircleOutlinedIcon from "@mui/icons-material/CheckCircleOutlined";
-import BalanceIcon from "@mui/icons-material/Balance";
+import BrandMark from "./Misc/BrandMark";
 import PanToolOutlinedIcon from "@mui/icons-material/PanToolOutlined";
 import DeviceSettingsDialog from "./Video/DeviceSettingsDialog";
 
@@ -838,7 +838,7 @@ function SessionPage() {
               borderColor: "divider",
             }}
           >
-            <BalanceIcon sx={{ fontSize: 20, flexShrink: 0, color: "text.secondary" }} />
+            <BrandMark sx={{ fontSize: 20, flexShrink: 0, color: "text.secondary" }} />
             <Typography
               sx={{ fontFamily: '"Cormorant Garamond", serif', fontWeight: 500, fontSize: "0.85rem", letterSpacing: "0.1em", flexShrink: 0, display: { xs: "none", sm: "block" } }}
             >

@@ -32,7 +32,6 @@ use crate::components::services::audit_log::{log_event, LogEventParams};
 use crate::components::services::badge_issuance::{
     attempt_account_badge, attempt_account_badge_if_absent, has_active_badge,
 };
-use crate::components::services::nostr_badge::publish_lawyer_badge;
 use crate::components::structs::auth::{ChallengeStore, LoginUserRow, VerifyLoginRequest};
 
 use actix_web::cookie::Cookie;
@@ -204,16 +203,17 @@ pub async fn gate_and_issue_session(
         // is that the badge gates pro bono (sub-issue #295), so those lawyers' clients are shown
         // no "Request pro bono" button at all.
         //
-        // Both halves are re-issued, matching that chokepoint: the platform badge is what the
-        // pro bono check reads, and the kind-30777 Nostr event is parameterized-replaceable, so
-        // republishing supersedes rather than duplicates. Guarded on `has_active_badge` so this
-        // costs one indexed lookup per login and the relay publish happens at most once.
+        // `attempt_account_badge` covers both halves on its own: it inserts the platform badge
+        // row with `nostr_delivery_status = 'pending'`, and `services::nostr_badge_outbox` is
+        // the only thing that publishes to Nostr now (see its module doc) -- it picks this row
+        // up on its next poll. The kind-30777 event is parameterized-replaceable, so that
+        // republish supersedes rather than duplicates. Guarded on `has_active_badge` so this
+        // costs one indexed lookup per login and a new badge row is queued at most once.
         "lawyer" if user.approval_status == "approved" => {
             // On a lookup error, assume a badge exists: skipping a backfill is cheap, while
-            // re-issuing on every login would republish to relays each time.
+            // re-issuing on every login would queue a fresh publish each time.
             if !has_active_badge(pool, &user.npub).await.unwrap_or(true) {
                 attempt_account_badge(pool, &user.npub, "lawyer").await;
-                publish_lawyer_badge(pool, &user.npub).await;
             }
         }
         // End-users get no badge (migration 020), and an unapproved lawyer is not yet vouched for.
