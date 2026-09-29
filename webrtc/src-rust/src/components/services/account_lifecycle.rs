@@ -22,6 +22,7 @@ use tracing::error;
 
 use crate::components::errors::ApiError;
 use crate::components::services::audit_log::{log_event, LogEventParams};
+use crate::components::services::nostr_roster::sync_host_group_roster;
 use crate::components::structs::auth::Claims;
 
 /// Tables where deleting the user would irreversibly lose *who did it*. Their FKs are
@@ -127,18 +128,24 @@ pub async fn deactivate_account(
         ApiError::Db(e)
     })?;
 
-    sqlx::query!(
+    let deactivated = sqlx::query!(
         "UPDATE users SET deactivated_at = NOW(), deactivated_by_user_id = $2
-         WHERE id = $1 AND deactivated_at IS NULL",
+         WHERE id = $1 AND deactivated_at IS NULL
+         RETURNING is_lawyer, is_paralegal, is_super_admin",
         target_user_id,
         actor.user_id
     )
-    .execute(&mut *tx)
+    .fetch_optional(&mut *tx)
     .await
     .map_err(|e| {
         error!(error = ?e, target_user_id, "[ACCOUNT] DB error deactivating account");
         ApiError::Db(e)
     })?;
+    // Only staff/lawyer accounts are roster members (kind-30000 host-group roster) --
+    // deactivating a client, which happens far more often, must not trigger a republish.
+    let roster_eligible = deactivated
+        .map(|r| r.is_lawyer || r.is_paralegal || r.is_super_admin)
+        .unwrap_or(false);
 
     // Revoke the session in the same transaction -- a deactivation that leaves a usable
     // refresh token behind is not a deactivation.
@@ -175,6 +182,10 @@ pub async fn deactivate_account(
     )
     .await;
 
+    if roster_eligible {
+        sync_host_group_roster(pool, actor.user_id).await;
+    }
+
     Ok(())
 }
 
@@ -186,16 +197,22 @@ pub async fn reactivate_account(
     target_npub: &str,
     actor: &Claims,
 ) -> Result<(), ApiError> {
-    sqlx::query!(
-        "UPDATE users SET deactivated_at = NULL, deactivated_by_user_id = NULL WHERE id = $1",
+    let reactivated = sqlx::query!(
+        "UPDATE users SET deactivated_at = NULL, deactivated_by_user_id = NULL WHERE id = $1
+         RETURNING is_lawyer, is_paralegal, is_super_admin",
         target_user_id
     )
-    .execute(pool)
+    .fetch_optional(pool)
     .await
     .map_err(|e| {
         error!(error = ?e, target_user_id, "[ACCOUNT] DB error reactivating account");
         ApiError::Db(e)
     })?;
+    // Only staff/lawyer accounts are roster members (kind-30000 host-group roster) --
+    // reactivating a client must not trigger a republish.
+    let roster_eligible = reactivated
+        .map(|r| r.is_lawyer || r.is_paralegal || r.is_super_admin)
+        .unwrap_or(false);
 
     log_event(
         pool,
@@ -211,6 +228,10 @@ pub async fn reactivate_account(
         },
     )
     .await;
+
+    if roster_eligible {
+        sync_host_group_roster(pool, actor.user_id).await;
+    }
 
     Ok(())
 }

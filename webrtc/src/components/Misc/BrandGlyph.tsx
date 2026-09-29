@@ -7,6 +7,7 @@ import DescriptionIcon from '@mui/icons-material/Description';
 import ShieldIcon from '@mui/icons-material/Shield';
 import PolicyIcon from '@mui/icons-material/Policy';
 import WorkspacesIcon from '@mui/icons-material/Workspaces';
+import BrandMark from './BrandMark';
 import { useBrandingState } from '../States/BrandingState';
 
 /** Keys must match `BRAND_ICON_KEYS` in `src-rust/.../structs/host_branding.rs`. An unknown
@@ -30,7 +31,8 @@ const BRAND_ICONS: Record<string, ElementType> = {
  */
 export default function BrandGlyph({ size = 22, color }: { size?: number; color?: string }) {
   const branding = useBrandingState((s) => s.branding);
-  const Icon = BRAND_ICONS[branding.icon_key ?? ''] ?? BalanceIcon;
+  // BrandMark, not BalanceIcon: the product's own mark is what an unbranded instance shows.
+  const Icon = BRAND_ICONS[branding.icon_key ?? ''] ?? BrandMark;
 
   if (branding.logo_data_url) {
     return (

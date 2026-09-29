@@ -438,6 +438,28 @@ across its GitHub org. Its "badges" are activity-point gamification tiers
 Neither is a precedent for role attestation; if anything it reinforces treating
 badging as a closed-federation credential rather than an open-ecosystem one.)*
 
+**DECIDED (2026-09-25): the badge's visual identity is uniform, not Host-brandable, and
+multi-Host attestation stays a backend fact — no stacked-badge UI.** Two separate questions
+came up once a real per-instance white-labeling feature (`host_branding` — product name,
+palette, icon/logo — see `origin/UI/UX-Rework`) started taking shape, and both were decided
+the same way, for the same reason: this badge's entire value is that it means the same thing
+to a client regardless of which Host issued it.
+- **Visual identity is fixed platform-wide**, never Host- or lawyer-customizable — the SVG
+  icon on lawyer cards and the generated JPEG platform badge (`badge_generator.rs`'s hardcoded
+  GOLD accent) are hardcoded constants, not read from any per-Host config. `host_branding`
+  governs general instance chrome (wordmark, colors, logo) and is deliberately never wired
+  into either of these. The NIP-58 badge definition's name/description
+  (`HOST_BADGE_NAME`/`HOST_BADGE_DESCRIPTION`) remain Host-configurable env vars, by design —
+  every Host is expected to set them to the same value ("Certified MoreInLawyer"), but this
+  is a documented convention, not a code-enforced one, so a future Host isn't locked out of
+  ever needing a different value.
+- **Multi-homing shows one badge, not several.** A lawyer independently vouched for by
+  multiple Hosts (the Gaming Firm / Baller Firm example above) is a real, meaningful fact at
+  the relay level — but the frontend's `hasBadge` stays a plain boolean scoped to whichever
+  Host's site is being viewed. There's no UI concept of "verified at Firm A and Firm B."
+  Revisit only if a concrete need for cross-Host attestation display shows up (e.g. a future
+  cross-instance directory) — until then this is a decision, not a gap.
+
 **Why the kind changed from 10777 to 30777 — a correctness bug, not a style
 choice.** Kinds 10000–19999 are NIP-01 **replaceable**: a relay stores only the
 latest event per `(pubkey, kind)`. Every lawyer badge is authored by the same
@@ -516,6 +538,32 @@ Who vouches? The pros/cons are recorded rationale; the outcome is approved.
 (`AUTODRAFTER_SECRET`) signs **only Host-level directory announcements** ("this
 npub is a legitimate Host"). This gives a global trust *root for Hosts* — what a
 verifier needs to bootstrap — without the forge-the-whole-federation risk.
+
+**SHIPPED kind 30778 — the Host-level directory announcement.** Closes out the
+"future Global Server Directory" placeholder referenced above and in
+`nostr_badge.rs`'s module doc — this is now a concrete, implemented event
+(`services::nostr_org_directory`), not just reserved intent:
+
+```
+kind: 30778                             # addressable/parameterized-replaceable
+pubkey: <maintainer hex>                 # AUTODRAFTER_SECRET — the global trust root
+tags:
+  ["d", "<HOST_ORG_SLUG>"]              # one slot per org, e.g. "gaming-firm"
+  ["p", "<Host operator hex pubkey>"]   # links to this Host's kind-30777 badges
+  ["name", "<HOST_ORG_NAME>"]
+  ["url", "<HOST_ORG_URL>"]
+content: {"name": "<HOST_ORG_NAME>", "url": "<HOST_ORG_URL>"}   # human-readable mirror
+```
+
+A verifier resolves trust by chaining: fetch the 30778 event for a claimed org
+slug (maintainer-signed, so its mere existence is the vouch) → read its `p` tag
+→ that's the Host operator pubkey → fetch that pubkey's kind-30777 events →
+those are the Host's vouched-for lawyers. `HOST_ORG_SLUG`/`_NAME`/`_URL` are
+per-Host env vars (see [host-setup.md](host-setup.md)); signing reuses
+`AUTODRAFTER_SECRET` and `HOST_BADGE_RELAYS` — no new secret or relay list.
+Publishing is admin-triggered only (`POST
+/api/superadmin/host_group/directory/republish`), same pattern as the
+kind-30000 host-group roster — never auto-published at boot.
 
 **SHIPPED kind 30777 payload** (`services/nostr_badge.rs`):
 ```

@@ -121,6 +121,10 @@ use crate::components::api::host_branding::{get_host_branding, update_host_brand
 use crate::components::api::host_github_config::{
     get_host_github_config, update_host_github_config,
 };
+use crate::components::api::host_group_roster::{
+    get_host_group_roster, republish_host_group_roster,
+};
+use crate::components::api::host_org_directory::republish_host_org_directory;
 use crate::components::services::affidavit_processor::{
     reconcile_stuck_affidavit_submissions, start_affidavit_worker,
 };
@@ -134,6 +138,7 @@ use crate::components::services::host_github_config_cache::{
 use crate::components::services::lawyer_cleanup_worker::start_lawyer_cleanup_worker;
 use crate::components::services::lawyer_verification_worker::start_lawyer_verification_worker;
 use crate::components::services::log_ring_buffer;
+use crate::components::services::nostr_badge_outbox::start_nostr_badge_outbox_worker;
 use crate::components::services::screening_inference::GemmaOnnxClient;
 use crate::components::services::screening_processor::{
     reconcile_stuck_screening_submissions, start_screening_worker,
@@ -373,6 +378,12 @@ async fn main() -> std::io::Result<()> {
     // needs to service Host-targeted tickets either way; each row resolves its own config at
     // delivery time and stays `pending` if that one isn't configured yet.
     start_github_issue_outbox_worker(pool.clone(), host_github_config_cache.clone());
+
+    // Nostr badge outbox worker: publishes the kind-30777 lawyer badge to Nostr relays in the
+    // background with retry/backoff (same shape as the GitHub outbox above). Runs
+    // unconditionally -- resolves whether HOST_OPERATOR_NSEC/HOST_BADGE_RELAYS are configured
+    // per attempt and reverts to `pending` (no wasted attempts) when they aren't.
+    start_nostr_badge_outbox_worker(pool.clone());
 
     // Chat attachment lifecycle sweeper (AD-101 Phase 6): withdraws unaccessed attachments,
     // then permanently erases long-withdrawn ones. Always runs -- unlike the screening workers,
@@ -764,6 +775,21 @@ async fn main() -> std::io::Result<()> {
                             .wrap(from_fn(bearer_auth_middleware))
                             .route("", web::get().to(get_host_github_config))
                             .route("", web::put().to(update_host_github_config)),
+                    )
+                    // NIP-51 kind-30000 host-group roster -- see services::nostr_roster.
+                    .service(
+                        web::scope("/superadmin/host_group")
+                            .wrap(from_fn(require_super_admin_role))
+                            .wrap(from_fn(bearer_auth_middleware))
+                            .route("/roster", web::get().to(get_host_group_roster))
+                            .route(
+                                "/roster/republish",
+                                web::post().to(republish_host_group_roster),
+                            )
+                            .route(
+                                "/directory/republish",
+                                web::post().to(republish_host_org_directory),
+                            ),
                     )
                     // Host branding (white-labelling). The PUT is Super Admin only; the GET is
                     // registered unauthenticated below, since the login page is branded too.

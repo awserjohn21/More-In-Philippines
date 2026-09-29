@@ -99,6 +99,9 @@ jest.mock('../../components/Utils/NostrUtilsGlobal', () => ({
     // only `displayName` and so showed a raw npub for every extension-signed profile.
     return Promise.resolve(match ? { display_name: match.name } : null);
   },
+  // Home.tsx runs every profile bio through this; the real one blanks values that are really
+  // an image reference. Pass-through here so the fixtures render as written.
+  sanitizeBio: (value?: string) => value ?? '',
 }));
 
 const mockedApi = api as unknown as { get: jest.Mock };

@@ -22,6 +22,7 @@ use crate::components::enums::auth::TokenType;
 use crate::components::errors::ApiError;
 use crate::components::services::audit_log::{log_event, LogEventParams};
 use crate::components::services::badge_issuance::attempt_account_badge;
+use crate::components::services::nostr_roster::sync_host_group_roster;
 use crate::components::structs::user_invites::{
     CreateInviteRequest, InviteItem, InviteMetadata, RedeemInviteRequest,
 };
@@ -365,6 +366,10 @@ pub async fn redeem_invite(
     // badge_type is never client-supplied. Runs after commit so the persona
     // profile (name) the badge reads is visible.
     attempt_account_badge(pool.get_ref(), &user.npub, &invite.invited_role).await;
+    // New paralegal account just became roster-eligible (kind-30000 host-group roster is
+    // staff/lawyer-only) — keep it in sync. Best-effort, same non-fatal philosophy as badge
+    // issuance above.
+    sync_host_group_roster(pool.get_ref(), user.id).await;
 
     log_event(
         pool.get_ref(),

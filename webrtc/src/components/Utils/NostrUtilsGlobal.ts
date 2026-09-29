@@ -97,6 +97,22 @@ export interface Metadata {
   specialization?: string[];
 }
 
+/** Matches a bio/`about` value that is *entirely* an image reference (a base64 data URI, or a
+ * URL ending in a common image extension) rather than real bio text — the signature of a
+ * historical bug (fixed in `d9440e27`) where a positional-argument `publishMetadata` call put
+ * the uploaded picture URL into `about` instead of `picture`. Anchored to the whole string, not
+ * a substring match, so a bio that merely mentions a URL in passing isn't flagged. */
+const IMAGE_REFERENCE_PATTERN =
+  /^(?:data:image\/[a-zA-Z0-9.+-]+;base64,[A-Za-z0-9+/=]+|https?:\/\/\S+\.(?:jpe?g|png|gif|webp|svg|bmp)(?:\?\S*)?)$/i;
+
+export const looksLikeImageReference = (value?: string): boolean =>
+  Boolean(value && IMAGE_REFERENCE_PATTERN.test(value.trim()));
+
+/** Returns `value` unless it looks like a stray image reference (see above), in which case it
+ * returns `""` — use wherever a Nostr `about`/bio field is loaded into UI state. */
+export const sanitizeBio = (value?: string): string =>
+  looksLikeImageReference(value) ? "" : (value ?? "");
+
 /** Fetches kind-0 metadata for pubkey across all relays; returns the newest event's content by created_at, or null. */
 const fetchMetadataFromRelays = async (pubkey: string): Promise<Metadata | null> => {
   const relays = await rankRelays(pool, getRelays());
@@ -114,6 +130,31 @@ const fetchMetadataFromRelays = async (pubkey: string): Promise<Metadata | null>
     console.error("Failed to parse metadata", err);
     return null;
   }
+};
+
+/** Fixed `d` tag on the Host's kind-30000 host-group roster (NIP-51 Follow Set) -- the Host
+ * operator's own pubkey already scopes it to "this instance", so no per-roster id is needed.
+ * Must match `ROSTER_D_TAG` in `src-rust/src/components/services/nostr_roster.rs`. */
+const HOST_GROUP_ROSTER_D_TAG = "host-group";
+
+/**
+ * Fetches the member pubkeys (hex) currently published in the Host's kind-30000 host-group
+ * roster, straight from relays. This is a "verify what's actually live" check, not the primary
+ * data source -- the admin panel reads current membership from
+ * `GET /api/superadmin/host_group/roster` (Postgres, no relay round-trip) and only calls this
+ * to confirm the last republish actually reached relays.
+ */
+export const fetchHostGroupRoster = async (hostPubkeyHex: string): Promise<string[]> => {
+  const relays = await rankRelays(pool, getRelays());
+  const event = await pool.get(relays, {
+    kinds: [30000],
+    authors: [hostPubkeyHex],
+    "#d": [HOST_GROUP_ROSTER_D_TAG],
+    limit: 1,
+  });
+
+  if (!event) return [];
+  return event.tags.filter((t) => t[0] === "p").map((t) => t[1]);
 };
 
 /**

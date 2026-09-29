@@ -12,6 +12,8 @@ pub mod blossom;
 pub mod chat;
 pub mod host_branding;
 pub mod host_github_config;
+pub mod host_group_roster;
+pub mod host_org_directory;
 pub mod lawyer_cleanup_settings;
 pub mod lawyer_onboarding;
 pub mod notifications;

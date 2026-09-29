@@ -17,7 +17,7 @@ import CalendarMonthIcon from "@mui/icons-material/CalendarMonth";
 import DescriptionIcon from "@mui/icons-material/Description";
 import MilitaryTechIcon from "@mui/icons-material/MilitaryTech";
 
-import { convertToHex, fetchMetadata } from "../Utils/NostrUtilsGlobal";
+import { convertToHex, fetchMetadata, sanitizeBio } from "../Utils/NostrUtilsGlobal";
 import api from "../Utils/apiClient";
 
 import AccountSettings from "./components/Account";
@@ -90,7 +90,7 @@ function Profile() {
                 const profilePic = metadata?.picture || defaultProfilePic;
 
                 setBanner(metadata?.banner || "");
-                setBio(metadata?.about || "");
+                setBio(sanitizeBio(metadata?.about));
                 setLnUrl(metadata?.lud16 || "");
                 setAddress(metadata?.address || "");
                 setCountry(metadata?.country || "");

@@ -2,6 +2,7 @@ import { SimplePool, nip19, getPublicKey, finalizeEvent } from "nostr-tools";
 import axios from "axios";
 import { showAlert } from "./AlertContext";
 import { buildBlossomAuth, sha256Hex } from "./blossomAuth";
+import { getNamespacedAccountInfo } from "./AuthContext";
 
 import { useNostrState } from "../States/NostrStates";
 import { DEFAULT_SERVERS, DEFAULT_RELAYS } from "./NostrUtilsGlobal";
@@ -107,6 +108,68 @@ export const publishMetadata = async (nsec: string, options: PublishMetadataOpti
 // faceVerification.tsx) landed — badge publishing is server-side only, from the
 // approve_lawyer chokepoint (services::nostr_badge::publish_lawyer_badge).
 // There is deliberately no client-callable badge signing path.
+
+// ===============================================================================
+// ======== ** Publish Profile Badges (NIP-58 kind 30008), lawyer-signed ** ======
+// ===============================================================================
+// NOT the same shape as `publishBadge` above, and not a reopening of the C1 hole
+// that function's deletion closed. C1 was the server building a ready-to-sign
+// attestation-of-role and handing it to the client to sign on the server's
+// behalf. This is the opposite: the lawyer signs a self-authored acceptance
+// event referencing coordinates the server already published independently
+// (services::nostr_badge, Host-signed, kind 30009 definition + kind 8 award) —
+// the client supplies no attested content of its own, it only chooses to
+// broadcast that it accepts an award that already exists. Kind 30008 is
+// addressable (`d = "profile_badges"`), so republishing is always safe.
+/** Coordinate + optional award event id for one accepted badge. */
+export interface AcceptedBadge {
+  coordinate: string; // "<kind>:<host pubkey hex>:<d-identifier>", e.g. a kind-30009 definition
+  awardEventId?: string | null;
+}
+
+/**
+ * Signs and publishes a NIP-58 Profile Badges event (kind 30008) as the
+ * currently logged-in lawyer. Supports both signer types (browser extension /
+ * NIP-07, and in-memory nsec) — mirrors the dual-path dispatch already used
+ * for lawyer-signed calendar events in Admin/Calendar/NostrCalendar.tsx, since
+ * this feature is lawyer-only and a raw-nsec-only signer would silently break
+ * for anyone using a NIP-07 extension.
+ */
+export const publishProfileBadges = async (badges: AcceptedBadge[]) => {
+  const accountInfo = getNamespacedAccountInfo("lawyer");
+  const signerType = accountInfo.signerType;
+
+  const badgeTags = badges.flatMap(({ coordinate, awardEventId }) =>
+    awardEventId ? [["a", coordinate], ["e", awardEventId]] : [["a", coordinate]]
+  );
+
+  const unsigned = {
+    kind: 30008,
+    created_at: Math.floor(Date.now() / 1000),
+    tags: [["d", "profile_badges"], ...badgeTags],
+    content: "",
+  };
+
+  let signedEvent;
+  if (signerType === "nip-07") {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const nostrExtension = (window as any).nostr;
+    if (!nostrExtension || typeof nostrExtension.signEvent !== "function") {
+      throw new Error("Nostr extension not found or does not support signEvent");
+    }
+    const pubkey: string = await nostrExtension.getPublicKey();
+    signedEvent = await nostrExtension.signEvent({ ...unsigned, pubkey });
+  } else if (signerType === "nsec" && typeof accountInfo.nsec === "string") {
+    const { type, data } = nip19.decode(accountInfo.nsec);
+    if (type !== "nsec") throw new Error("Invalid nsec key format");
+    signedEvent = finalizeEvent(unsigned, data as Uint8Array);
+  } else {
+    throw new Error("No Nostr signer available for this lawyer session");
+  }
+
+  console.log("Profile Badges Published");
+  assertPublished(await Promise.allSettled(pool.publish(await rankRelays(pool, getRelays()), signedEvent)))
+};
 
 // ===============================================================================
 // ========= ** Publish Relay List (NIP65) Manually using nsec ** ================

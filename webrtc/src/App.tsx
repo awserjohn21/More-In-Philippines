@@ -12,7 +12,7 @@ import {
   Divider,
   useTheme,
 } from '@mui/material';
-import BalanceIcon from '@mui/icons-material/Balance';
+import BrandMark from './components/Misc/BrandMark';
 import FactCheckOutlinedIcon from '@mui/icons-material/FactCheckOutlined';
 import VolunteerActivismOutlinedIcon from '@mui/icons-material/VolunteerActivismOutlined';
 import GavelOutlinedIcon from '@mui/icons-material/GavelOutlined';
@@ -297,7 +297,7 @@ function App() {
               size="small"
               sx={{ color: onDarkDim, p: 0.5, '&:hover': { color: 'brand.goldBright' } }}
             >
-              <BalanceIcon fontSize="small" />
+              <BrandMark fontSize="small" />
             </IconButton>
             <Typography variant="caption" sx={{ color: onDarkDim }}>
               © All rights reserved
