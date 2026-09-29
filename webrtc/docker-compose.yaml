@@ -25,8 +25,10 @@ services:
   # 2. Rust Backend Server Service (New)
   backend:
     # CI builds and loads this exact tag (with layer caching) before `up --no-build`.
+    # CI sets BACKEND_IMAGE to a per-run tag so two runs sharing the runner PC's Docker
+    # daemon can't overwrite each other's image; local runs fall back to the old tag.
     # The build: block below is kept so local `docker compose up --build` still works.
-    image: auto_drafter_backend:ci
+    image: ${BACKEND_IMAGE:-auto_drafter_backend:ci}
     build:
       context: . # Build context is the current directory (where Dockerfile.backend is)
       dockerfile: Dockerfile.backend
