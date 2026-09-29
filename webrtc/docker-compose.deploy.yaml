@@ -88,6 +88,22 @@ services:
       #
       # No TURN_REALM here on purpose: the realm is coturn's own, passed to it as --realm below.
       # The backend never reads one -- it signs credentials with the shared secret alone.
+      #
+      # Object storage (Google Cloud Storage through its S3-compatible API, the same setup local
+      # dev uses -- see services/storage.rs). Without these the backend had no storage at all:
+      # presigned uploads (lawyer ID/affidavit, pro bono proof, payment proof) failed outright,
+      # and chat attachments and session documents fell back to a folder inside this container,
+      # wiped every time a deploy replaced it. `:-` leaves each empty when .env.deploy doesn't
+      # set it, which storage.rs reads as unset -- so a VM without these values keeps today's
+      # behaviour rather than failing to start.
+      STORAGE_ENDPOINT_URL: ${STORAGE_ENDPOINT_URL:-}
+      STORAGE_REGION: ${STORAGE_REGION:-}
+      STORAGE_ACCESS_KEY_ID: ${STORAGE_ACCESS_KEY_ID:-}
+      STORAGE_SECRET_ACCESS_KEY: ${STORAGE_SECRET_ACCESS_KEY:-}
+      STORAGE_MEDIA_BUCKET: ${STORAGE_MEDIA_BUCKET:-}
+      STORAGE_DOCUMENT_BUCKET: ${STORAGE_DOCUMENT_BUCKET:-}
+      STORAGE_IDENTITY_BUCKET: ${STORAGE_IDENTITY_BUCKET:-}
+      STORAGE_MESSAGING_BUCKET: ${STORAGE_MESSAGING_BUCKET:-}
     healthcheck:
       test: ["CMD-SHELL", "curl -f http://localhost:6969/health || exit 1"]
       interval: 5s
