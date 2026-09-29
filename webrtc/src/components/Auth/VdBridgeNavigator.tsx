@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { completeBridgeLogin, type BridgeLoginPayload } from "./vdBridge";
+import { LOGIN_POLICIES, type UnifiedLoginResponse } from "./loginPolicy";
 
 /*
   The other half of `vdBridge.ts`'s success path, for BOTH delivery
@@ -26,21 +27,22 @@ export default function VdBridgeNavigator() {
   const navigate = useNavigate();
 
   useEffect(() => {
-    // `replace`: the page the bridge signed in from is one the lawyer never
-    // chose to see. Left behind as a back step, back from the dashboard lands
-    // on it and, being the landing page, it redirects forward again. In the
-    // system browser it keeps the tab one entry deep, so back leaves the portal.
+    // Only the landing page moves on, to wherever a normal login sends that
+    // role. Anywhere else the user asked for that page (Browse attorneys opens
+    // `/lawyers`), so they stay on it, now signed in.
+    //
+    // `replace`: the landing page is one the user never chose to see. Left
+    // behind as a back step, back from the dashboard lands on it and it
+    // redirects forward again. In the system browser it keeps the tab one
+    // entry deep, so back leaves the portal.
     const onBridgeAuthenticated = (ev: Event) => {
-      const status = (ev as CustomEvent<{ status?: string }>).detail?.status;
-      switch (status) {
-        case "pending_approval":
-        case "rejected":
-        case "needs_verification":
-          navigate("/profile", { replace: true });
-          break;
-        default:
-          navigate("/admin/dashboard", { replace: true });
-      }
+      const resp = (ev as CustomEvent<UnifiedLoginResponse>).detail;
+      if (!resp || window.location.pathname !== "/") return;
+      const outcome = LOGIN_POLICIES[resp.role]?.resolve(resp, {
+        npub: resp.npub,
+        redirect: null,
+      });
+      if (outcome?.kind === "navigate") navigate(outcome.to, { replace: true });
     };
     window.addEventListener("vd-bridge-authenticated", onBridgeAuthenticated);
     return () =>

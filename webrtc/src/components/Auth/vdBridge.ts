@@ -1,43 +1,43 @@
 /*
-  Session handoff from MIL - Offline's embedded browser, so a lawyer who is
-  already signed in to VD does not have to paste their nsec a second time to
-  reach this portal.
+  Session handoff from MIL - Offline's embedded browser, so a lawyer or client
+  who is already signed in to VD does not have to paste their nsec a second
+  time to reach this portal.
 
-  THE PROBLEM THIS SOLVES. VD signs a lawyer in against this same backend
-  already (challenge, sign, `verify_lawyer`). But VD opens this app in an
-  `<iframe>`, which is a separate origin with its own cookie jar and its own
-  localStorage. It cannot see VD's session, so this app asks the lawyer to log
-  in again, the one time they would otherwise need to touch their nsec inside a
-  web view at all.
+  THE PROBLEM THIS SOLVES. VD signs its users in against this same backend
+  already (challenge, sign, verify). But VD opens this app in an `<iframe>`,
+  which is a separate origin with its own cookie jar and its own localStorage.
+  It cannot see VD's session, so this app asks the user to log in again, the
+  one time they would otherwise need to touch their nsec inside a web view at
+  all.
 
-  THE FIX DOES NOT ADD A NEW BACKEND ENDPOINT. It reuses `/api/login/verify_lawyer`
-  exactly as `login.tsx` already calls it. VD, which already holds the nsec in
-  its own vault, signs one more NIP-01 login event, the same shape it already
-  builds for its own login, and posts the finished `{npub, signature, event}`
-  into this page with `postMessage`. This module calls the same endpoint
-  `login.tsx` calls with it. The refresh cookie that comes back is
+  THE FIX DOES NOT ADD A NEW BACKEND ENDPOINT. It reuses
+  `/api/login/verify_unified` exactly as `UnifiedLogin.tsx` calls it, so the
+  server resolves the role: a lawyer opening the portal and a client opening
+  Browse attorneys to book a consultation go through the same code. VD, which
+  already holds the nsec in its own vault, signs one more NIP-01 login event
+  and posts the finished `{npub, signature, event}` into this page with
+  `postMessage`. The refresh cookie that comes back is
   `SameSite=None; Secure; Partitioned`: without `Partitioned`, the WebView
-  drops it inside an iframe and a reload signs the lawyer out (see
+  drops it inside an iframe and a reload signs the user out (see
   `build_refresh_cookie` in the backend).
 
   WHAT ARRIVES IS NEVER THE KEY. The postMessage payload is a signature and a
   finished event, structurally identical to what any Nostr client sends this
-  endpoint. There is no version of this message that contains an nsec, so
-  `setNamespacedAccountInfo` below is called WITHOUT one: `signerType:
-  "vd-bridge"`, no `nsec` field. Contrast this with `login.tsx`'s own manual
-  path, which stores `{ pubkey, nsec, signerType: "nsec" }` in localStorage on
-  every native sign-in. This bridge's session is more isolated than the
-  feature it is standing in for.
+  endpoint. There is no version of this message that contains an nsec, so the
+  account is stored WITHOUT one: `signerType: "vd-bridge"`, no `nsec` field.
+  Contrast this with a pasted-nsec login, which stores the raw nsec in
+  localStorage. This bridge's session is more isolated than the feature it is
+  standing in for.
 
   WHAT THIS DOES NOT DEFEND AGAINST, STATED PLAINLY. `postMessage`'s
   `targetOrigin` argument, used on VD's side, prevents VD handing this payload
   to the wrong destination. It says nothing about who sent a message THIS page
   receives, and a Tauri app's origin is not one fixed string across platforms
   to check against here. The actual boundary is downstream, at the server: a
-  forged payload is only as good as a valid Schnorr signature from a real,
-  approved lawyer's key, which is the same bar `verify_lawyer` already enforces
-  against a direct call. This listener grants nothing beyond what already
-  reaching that endpoint grants.
+  forged payload is only as good as a valid Schnorr signature from a real
+  user's key, which is the same bar `verify_unified` already enforces against a
+  direct call. This listener grants nothing beyond what already reaching that
+  endpoint grants.
 
   A SECOND DELIVERY PATH SHARES `completeBridgeLogin` BELOW. Tapping "open in
   the system browser" on a bridged page hands the same kind of signed event to
@@ -50,12 +50,9 @@
 */
 
 import api from "../Utils/apiClient";
-import {
-  setNamespacedAccountInfo,
-  clearPendingLawyerSignupKey,
-  setActiveAuthContext,
-} from "../Utils/AuthContext";
-import { useTokenState } from "../States/AuthStates";
+import { clearPendingLawyerSignupKey, setActiveAuthContext } from "../Utils/AuthContext";
+import { applyLoginSideEffects } from "./applyLoginSideEffects";
+import type { UnifiedLoginResponse } from "./loginPolicy";
 
 export type BridgeLoginEvent = {
   kind: number;
@@ -88,9 +85,9 @@ function isBridgeLoginMessage(data: unknown): data is BridgeLoginMessage {
 }
 
 /**
- * Verify a signed login event against `/api/login/verify_lawyer` and set
- * every piece of session state a normal `login.tsx` sign-in sets, minus the
- * one thing it also sets that this bridge deliberately never sees: the nsec.
+ * Verify a signed login event against `/api/login/verify_unified` and set
+ * every piece of session state a normal sign-in sets, minus the one thing this
+ * bridge deliberately never sees: the nsec.
  *
  * Shared by both delivery paths (the iframe's `postMessage` listener below,
  * and `VdBridgeNavigator.tsx`'s `vdlogin` URL parameter for the system-browser
@@ -101,42 +98,37 @@ function isBridgeLoginMessage(data: unknown): data is BridgeLoginMessage {
  */
 export async function completeBridgeLogin(payload: BridgeLoginPayload): Promise<string> {
   const { npub, signature, event } = payload;
-  const resp = await api.post(
-    "/api/login/verify_lawyer",
+  const resp = await api.post<UnifiedLoginResponse>(
+    "/api/login/verify_unified",
     { npub, signature, event },
     { withCredentials: true }
   );
 
-  // Deliberately no `nsec` field. This is the whole point of the bridge: the
-  // frontend never sees the private key, only a proof it was used.
-  setNamespacedAccountInfo("lawyer", { pubkey: event.pubkey, signerType: "vd-bridge" });
+  // The same effects every login page runs, with a signer that has no key.
+  const role = applyLoginSideEffects(resp.data, {
+    pubkeyHex: event.pubkey,
+    signerType: "vd-bridge",
+  });
   clearPendingLawyerSignupKey();
-
-  const { setAccessToken, setNpub, setAuthContext } = useTokenState.getState();
-  if (resp.data?.token) setAccessToken(resp.data.token);
-  if (resp.data?.npub) setNpub(resp.data.npub);
-  setAuthContext("lawyer");
   // Also in sessionStorage, not just Zustand. apiClient's 401 handler resolves
   // which role's refresh cookie to ask for by falling back through the
   // failing request's own header, this in-memory value, then
   // `getActiveAuthContext()` here, and the first two are gone the moment
   // anything reloads. Without this line the access token above survives only
   // until the next full reload, at which point nothing is left that knows
-  // this was ever a lawyer session, the silent refresh has nothing to ask
-  // for, and the lawyer is bounced back to `UnifiedLogin` having supposedly
-  // just signed in. Confirmed on a real device: the bridge itself reported
-  // success, and a reload later in the same session showed the login screen
-  // again anyway.
-  setActiveAuthContext("lawyer");
-
-  const status = resp.data?.status ?? "ok";
+  // which role this session was, the silent refresh has nothing to ask for,
+  // and the user is bounced back to `UnifiedLogin` having supposedly just
+  // signed in. Confirmed on a real device: the bridge itself reported success,
+  // and a reload later in the same session showed the login screen again
+  // anyway.
+  setActiveAuthContext(role);
 
   // No `window.location.assign(...)` here: a full reload wipes the token just
   // set above. `VdBridgeNavigator` does the navigation from inside `<Router>`;
   // its header comment has the device bug that taught this.
-  window.dispatchEvent(new CustomEvent("vd-bridge-authenticated", { detail: { status } }));
+  window.dispatchEvent(new CustomEvent("vd-bridge-authenticated", { detail: resp.data }));
 
-  return status;
+  return resp.data.status;
 }
 
 /** True once, so a second postMessage (a stray retry, a reloaded iframe
