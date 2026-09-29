@@ -12,7 +12,9 @@ use std::time::{Duration, Instant};
 use tracing::{error, info, warn};
 
 use crate::components::authentication::global_auth::decode_access_token;
-use crate::components::authentication::room_auth::{account_is_active, record_admission};
+use crate::components::authentication::room_auth::{
+    account_is_active, record_admission, room_access,
+};
 use crate::components::errors::ApiError;
 
 // Top-level imports and actor declarations stay the same
@@ -39,6 +41,9 @@ pub struct RoomParticipant {
 /// row against and a four-field tuple of two same-typed strings is a bug waiting to happen.
 struct PendingPeer {
     addr: Recipient<WebRTCMessage>,
+    /// Where an Admit is delivered: the knocking socket itself, so it can mark itself allowed
+    /// to `join` before the client is told. See [`LobbyAdmitted`].
+    admit_addr: Recipient<LobbyAdmitted>,
     display_name: String,
     room_id: String,
     /// Authenticated account behind this peer, from the socket's access token. Unlike the
@@ -660,6 +665,14 @@ pub struct WebSocketSession {
     /// Authenticated account behind this socket, bound from the access token at upgrade
     /// time in [`ws_index`]. Never client-supplied over the wire.
     user_id: i32,
+    /// May this socket `join` the call? Seeded at upgrade from `room_access` (host, booked
+    /// in-window, or an unexpired admission) and flipped by [`LobbyAdmitted`] when the host
+    /// admits it live. Without it the knock lobby was advisory: any authenticated account that
+    /// sent `join` was put on the roster and dialled by every peer.
+    admitted: bool,
+    /// Has `join` been accepted on this socket? Room signals are ignored until it has, so a
+    /// socket that has only knocked cannot broadcast into a room it is not in.
+    joined: bool,
 }
 
 /// Whether an authenticated account owns the room it is connected to.
@@ -675,10 +688,32 @@ fn owns_room(user_id: i32, room_id: &str) -> bool {
     room_id.parse::<i32>().is_ok_and(|id| id == user_id)
 }
 
+/// The presence messages a socket may send before its `join` is accepted: the lobby itself.
+/// Everything else — room broadcasts, screen share, recording, end-session, raw signalling —
+/// requires having joined. `admit`/`deny` are open here; who may send those is its own check.
+fn allowed_before_join(msg_type: &str) -> bool {
+    matches!(msg_type, "join" | "knock" | "admit" | "deny")
+}
+
 impl WebSocketSession {
     /// This socket's account is the lawyer whose room this is.
     fn is_owning_lawyer(&self) -> bool {
         owns_room(self.user_id, &self.room_id)
+    }
+
+    /// Room signals are only accepted from a socket whose `join` was accepted. Logs the refusal
+    /// so a client stuck sending state from the lobby is visible rather than silently dropped.
+    fn require_joined(&self, msg_type: &str) -> bool {
+        if !self.joined {
+            warn!(
+                peer_id = ?self.id,
+                room_id = self.room_id,
+                user_id = self.user_id,
+                msg_type,
+                "[ws] ignoring room signal from a socket that has not joined"
+            );
+        }
+        self.joined
     }
 }
 
@@ -757,6 +792,35 @@ pub struct KnockSession {
     /// a durable `room_admissions` row against a real identity rather than an ephemeral
     /// peer id.
     pub user_id: i32,
+    /// The knocking socket, for delivering an Admit. See [`LobbyAdmitted`].
+    pub admit_addr: Recipient<LobbyAdmitted>,
+}
+
+/// Actix message: the host admitted this socket from the lobby.
+///
+/// Delivered to the session actor rather than as plain text so the socket marks itself
+/// `admitted` *before* the client hears "admitted" — the client's `join` then can never arrive
+/// ahead of the flag. Not gated on `record_admission` landing: that row serves reconnects and
+/// the Yjs document socket, and waiting on it would stall a live admit behind the database.
+#[derive(Message)]
+#[rtype(result = "()")]
+pub struct LobbyAdmitted {
+    pub peer_id: String,
+}
+
+impl Handler<LobbyAdmitted> for WebSocketSession {
+    type Result = ();
+
+    fn handle(&mut self, msg: LobbyAdmitted, ctx: &mut ws::WebsocketContext<Self>) {
+        info!(
+            peer_id = msg.peer_id,
+            room_id = self.room_id,
+            user_id = self.user_id,
+            "[lobby] socket admitted by host"
+        );
+        self.admitted = true;
+        ctx.text(json!({ "type": "admitted" }).to_string());
+    }
 }
 
 /// Actix message: lawyer admits or denies a knocking peer.
@@ -1697,6 +1761,7 @@ impl Handler<KnockSession> for WebSocketManager {
                 msg.id.clone(),
                 PendingPeer {
                     addr: msg.addr.clone(),
+                    admit_addr: msg.admit_addr.clone(),
                     display_name: msg.display_name.clone(),
                     room_id: msg.room_id.clone(),
                     user_id: msg.user_id,
@@ -1756,8 +1821,6 @@ impl Handler<AdmitOrDeny> for WebSocketManager {
             );
             return;
         };
-        let addr = peer.addr;
-
         // Persist the host's decision. This is what lets an admitted walk-in — someone with
         // no booking at all — reach the room's Yjs documents, which are authorized out of
         // process by yjs-server.cjs and so cannot see this actor's in-memory lobby state.
@@ -1778,14 +1841,33 @@ impl Handler<AdmitOrDeny> for WebSocketManager {
             }
         }
 
-        // Only signal the client. Registration happens when they send `join` afterward.
-        let response_type = if msg.admit { "admitted" } else { "denied" };
-        let _ = addr.try_send(WebRTCMessage {
-            from: "server".to_string(),
-            to: Some(msg.target_id.clone()),
-            room_id: msg.room_id.clone(),
-            content: serde_json::json!({ "type": response_type }).to_string(),
-        });
+        // Only signal the client. Registration happens when they send `join` afterward, which
+        // the socket accepts only once it has handled LobbyAdmitted — so an admit goes to the
+        // session actor itself, and it tells the client.
+        let delivered = if msg.admit {
+            peer.admit_addr
+                .try_send(LobbyAdmitted {
+                    peer_id: msg.target_id.clone(),
+                })
+                .is_ok()
+        } else {
+            peer.addr
+                .try_send(WebRTCMessage {
+                    from: "server".to_string(),
+                    to: Some(msg.target_id.clone()),
+                    room_id: msg.room_id.clone(),
+                    content: serde_json::json!({ "type": "denied" }).to_string(),
+                })
+                .is_ok()
+        };
+        if !delivered {
+            warn!(
+                target_id = msg.target_id,
+                room_id = msg.room_id,
+                admit = msg.admit,
+                "[lobby] pending peer's socket is gone; admit/deny not delivered"
+            );
+        }
 
         info!(
             target_id = msg.target_id,
@@ -2138,6 +2220,13 @@ impl StreamHandler<Result<ws::Message, ws::ProtocolError>> for WebSocketSession 
                     .and_then(|v| v["type"].as_str().map(|s| s.to_string()))
                     .unwrap_or_default();
 
+                // Only the lobby messages are open to a socket that has not joined. `knock`
+                // sets `self.id`, so without this a socket still waiting at the door could
+                // present documents, start a screen share or raise a hand in the room.
+                if !allowed_before_join(&msg_type) && !self.require_joined(&msg_type) {
+                    return;
+                }
+
                 match msg_type.as_str() {
                     "join" => {
                         if let Ok(join) = serde_json::from_str::<JoinMessage>(&text) {
@@ -2149,10 +2238,25 @@ impl StreamHandler<Result<ws::Message, ws::ProtocolError>> for WebSocketSession 
                                     "[ws] join room mismatch, using socket room id"
                                 );
                             }
+                            // The server's half of the knock lobby. The page skips the knock
+                            // for anyone it believes is the host (`?role=admin` in the URL),
+                            // and a script can skip it outright — so admission is decided here,
+                            // from this socket's own state, never from what the client sent.
+                            if !self.admitted {
+                                warn!(
+                                    peer_id = join.peerId,
+                                    room_id = self.room_id,
+                                    user_id = self.user_id,
+                                    "[presence] join refused: socket was never admitted"
+                                );
+                                ctx.text(json!({ "type": "join-denied" }).to_string());
+                                return;
+                            }
                             let display_name = join
                                 .display_name
                                 .unwrap_or_else(|| "Participant".to_string());
                             info!(peer_id = join.peerId, room_id = self.room_id, display_name, role = ?join.role, "[presence] join websocket message received");
+                            self.joined = true;
                             self.id = Some(join.peerId.clone());
                             self.manager.do_send(RegisterSession {
                                 id: join.peerId,
@@ -2239,6 +2343,7 @@ impl StreamHandler<Result<ws::Message, ws::ProtocolError>> for WebSocketSession 
                                 room_id: self.room_id.clone(),
                                 display_name,
                                 user_id: self.user_id,
+                                admit_addr: ctx.address().recipient(),
                             });
                         }
                     }
@@ -2501,11 +2606,12 @@ pub async fn ws_index(
         return Err(ApiError::Unauthorized("Access token required.".into()));
     }
 
-    // Authentication only, NOT `room_access`. This socket carries the knock/admit lobby, so
-    // an unbooked client must be able to connect in order to knock at all — gating here on a
-    // booking would mean the host's Admit button could only confirm what the calendar
-    // already allowed, silently killing walk-in consultations. Confidentiality is enforced
-    // one layer in, on the Yjs document socket, which does consult `room_access`.
+    // Connecting is gated on authentication only, NOT on `room_access`. This socket carries
+    // the knock/admit lobby, so an unbooked client must be able to connect in order to knock
+    // at all — gating the upgrade on a booking would mean the host's Admit button could only
+    // confirm what the calendar already allowed, silently killing walk-in consultations.
+    // Entering the call is gated separately: `room_access` is consulted below to seed the
+    // socket's `admitted` flag, and `join` is refused until that flag is set.
     if !account_is_active(pool.get_ref(), claims.user_id).await? {
         warn!(
             user_id = claims.user_id,
@@ -2534,7 +2640,21 @@ pub async fn ws_index(
         }
     }
 
-    info!(room_id, "[ws] establishing websocket connection");
+    // Who may `join` without knocking: the host, a client booked in-window, or someone the host
+    // admitted within the TTL (which is also what lets an admitted client's reconnect skip the
+    // lobby). `Denied` still connects, to knock. A lookup failure fails the upgrade and the
+    // client's backoff retries it — it must never be read as "not admitted", which would bounce
+    // a legitimate participant back into the lobby mid-call.
+    let admitted = room_access(pool.get_ref(), &claims, room_id_i32)
+        .await?
+        .allowed();
+
+    info!(
+        room_id,
+        user_id = claims.user_id,
+        admitted,
+        "[ws] establishing websocket connection"
+    );
 
     match ws::start(
         WebSocketSession {
@@ -2543,6 +2663,8 @@ pub async fn ws_index(
             room_id,
             hb: Instant::now(),
             user_id: claims.user_id,
+            admitted,
+            joined: false,
         },
         &req,
         stream,
@@ -2822,6 +2944,147 @@ mod tests {
         async fn a_room_with_no_state_at_all_is_a_harmless_no_op() {
             let mgr = test_manager();
             assert!(!mgr.clear_peer_ephemeral_state("room-nobody-touched", "peerA"));
+        }
+    }
+
+    /// Only the lobby is open to a socket that has not joined. Before this, `knock` set the
+    /// socket's peer id and every room broadcast was accepted from it, so someone still waiting
+    /// at the door could present documents or start a screen share in the room.
+    mod allowed_before_join {
+        use super::*;
+
+        #[test]
+        fn the_lobby_messages_are_open() {
+            for t in ["join", "knock", "admit", "deny"] {
+                assert!(allowed_before_join(t), "{t} should be allowed before join");
+            }
+        }
+
+        #[test]
+        fn room_signals_require_having_joined() {
+            for t in [
+                "present-doc",
+                "screen-share-start",
+                "raise-hand",
+                "camera-off",
+                "mute",
+                "editor-open",
+                "recording-start",
+                "end-session",
+                "peer-replaced",
+                "offer",
+                "",
+            ] {
+                assert!(!allowed_before_join(t), "{t:?} must require join");
+            }
+        }
+    }
+
+    /// The admit reaches the knocking *socket actor*, not just the client's browser: the socket
+    /// has to mark itself admitted before the client hears "admitted", or the `join` that
+    /// follows would be refused. A plain "admitted" text was what the old path sent.
+    mod lobby_admit_delivery {
+        use super::*;
+        use sqlx::postgres::PgPoolOptions;
+
+        #[derive(Default, Clone)]
+        struct Seen {
+            admitted: Vec<String>,
+            texts: Vec<String>,
+        }
+
+        struct Probe(Seen);
+
+        impl Actor for Probe {
+            type Context = Context<Self>;
+        }
+
+        impl Handler<LobbyAdmitted> for Probe {
+            type Result = ();
+            fn handle(&mut self, msg: LobbyAdmitted, _: &mut Self::Context) {
+                self.0.admitted.push(msg.peer_id);
+            }
+        }
+
+        impl Handler<WebRTCMessage> for Probe {
+            type Result = ();
+            fn handle(&mut self, msg: WebRTCMessage, _: &mut Self::Context) {
+                self.0.texts.push(msg.content);
+            }
+        }
+
+        /// Mailboxes are FIFO, so answering this proves everything sent before it was handled.
+        #[derive(Message)]
+        #[rtype(result = "Seen")]
+        struct Drain;
+
+        impl Handler<Drain> for Probe {
+            type Result = actix::MessageResult<Drain>;
+            fn handle(&mut self, _: Drain, _: &mut Self::Context) -> Self::Result {
+                actix::MessageResult(self.0.clone())
+            }
+        }
+
+        /// Lazy pool: the admit path's `record_admission` spawn fails to connect and only logs,
+        /// which is the documented best-effort behaviour and irrelevant to delivery.
+        fn manager_with_knock(probe: &Addr<Probe>) -> WebSocketManager {
+            let pool = PgPoolOptions::new()
+                .connect_lazy("postgres://user:pass@localhost/db")
+                .expect("lazy pool construction should never need a live connection");
+            let mgr = WebSocketManager::new(pool);
+            mgr.pending.lock().unwrap().insert(
+                "knocker".to_string(),
+                PendingPeer {
+                    addr: probe.clone().recipient(),
+                    admit_addr: probe.clone().recipient(),
+                    display_name: "Client".to_string(),
+                    room_id: "42".to_string(),
+                    user_id: 7,
+                },
+            );
+            mgr
+        }
+
+        fn decide(mgr: &mut WebSocketManager, admit: bool) {
+            Handler::handle(
+                mgr,
+                AdmitOrDeny {
+                    target_id: "knocker".to_string(),
+                    room_id: "42".to_string(),
+                    admit,
+                },
+                &mut Context::new(),
+            );
+        }
+
+        #[actix::test]
+        async fn admit_is_delivered_to_the_socket_actor() {
+            let probe = Probe(Seen::default()).start();
+            let mut mgr = manager_with_knock(&probe);
+
+            decide(&mut mgr, true);
+            let seen = probe.send(Drain).await.unwrap();
+
+            assert_eq!(seen.admitted, vec!["knocker".to_string()]);
+            assert!(
+                seen.texts.is_empty(),
+                "admit must not bypass the socket: {:?}",
+                seen.texts
+            );
+            assert!(mgr.pending.lock().unwrap().is_empty());
+        }
+
+        #[actix::test]
+        async fn deny_is_still_sent_to_the_client_as_text() {
+            let probe = Probe(Seen::default()).start();
+            let mut mgr = manager_with_knock(&probe);
+
+            decide(&mut mgr, false);
+            let seen = probe.send(Drain).await.unwrap();
+
+            assert!(seen.admitted.is_empty());
+            assert_eq!(seen.texts.len(), 1);
+            assert!(seen.texts[0].contains("\"denied\""));
         }
     }
 }

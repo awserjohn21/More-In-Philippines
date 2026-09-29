@@ -143,11 +143,12 @@ pub async fn room_access(
 
 /// Whether an account exists and has not been deactivated.
 ///
-/// The presence socket gates on this rather than on [`room_access`], because it carries
-/// the knock/admit lobby: an unbooked client *must* be able to connect and knock, or the
-/// host's Admit button could only ever confirm what the calendar already allowed and
-/// walk-in consultations would stop working entirely. Confidentiality is enforced one
-/// layer in, on the Yjs document socket, which does consult [`room_access`].
+/// The presence socket gates its *upgrade* on this rather than on [`room_access`], because it
+/// carries the knock/admit lobby: an unbooked client *must* be able to connect and knock, or
+/// the host's Admit button could only ever confirm what the calendar already allowed and
+/// walk-in consultations would stop working entirely. Entering the call is still gated: the
+/// socket consults [`room_access`] to decide whether its `join` is accepted without a live
+/// admit, and the Yjs document socket consults it too.
 pub async fn account_is_active(pool: &PgPool, user_id: i32) -> Result<bool, ApiError> {
     let row = sqlx::query!(
         r#"SELECT deactivated_at IS NULL AS "active!" FROM public.users WHERE id = $1"#,

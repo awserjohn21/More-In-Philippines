@@ -3350,6 +3350,27 @@ const buildDspChainSafe = async (
         return;
       }
 
+      // The server decides admission, not this page. A client hears this when it rejoins on a
+      // new socket after its admission (or booking window) lapsed — back to the lobby to knock.
+      // As admin it is only reachable by a lawyer opening someone else's room with
+      // `?role=admin`: the real owner is always admitted, so leave rather than sit in a room
+      // the server will never let us into.
+      if (type === "join-denied") {
+        hasSentJoinRef.current = false;
+        if (role === "admin") {
+          if (joinRetryTimerRef.current) { window.clearInterval(joinRetryTimerRef.current); joinRetryTimerRef.current = null; }
+          intentionalCloseRef.current = true;
+          ws?.close();
+          showAlert("You can't host this room — it belongs to another lawyer.", "danger");
+          onLeaveCall();
+          return;
+        }
+        lobbyStateRef.current = "joining";
+        setLobbyState("joining");
+        trySendKnock();
+        return;
+      }
+
       if (type === "knock" && role === "admin" && from) {
         setKnockRequests((prev) => {
           if (prev.some((r) => r.peerId === from)) return prev;
