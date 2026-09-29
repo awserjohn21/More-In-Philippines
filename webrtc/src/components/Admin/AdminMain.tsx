@@ -85,6 +85,15 @@ function fmtDateTime(dt: string): string {
   return isNaN(d.getTime()) ? dt : d.toLocaleString();
 }
 
+/*
+  An npub is one unbreakable 63-character word. Shown whole as a name, it made
+  the dashboard wider than a phone, so the page panned sideways inside Vision
+  Drafter's in-app browser. Same shape as Browse attorneys: npub1cmq...poltr.
+*/
+function shortNpub(value: string): string {
+    return value.startsWith("npub1") && value.length > 20 ? `${value.slice(0, 8)}...${value.slice(-5)}` : value
+}
+
 function greeting(hour: number): string {
   if (hour < 12) return "Good morning";
   if (hour < 18) return "Good afternoon";
@@ -212,7 +221,7 @@ const AdminMain = () => {
                 const npub = db_result.data.user.npub
                 const pubkey = convertToHex(npub)
                 const metadata = await fetchMetadata(pubkey as string)
-                db_result.data.user.name = metadata?.display_name || metadata?.name || npub
+                db_result.data.user.name = metadata?.display_name || metadata?.name || shortNpub(npub)
                 if (mounted) setName(db_result.data.user.name)
                 // Fail open (undefined/null -> verified) so a data hiccup can't lock out a
                 // real approved lawyer; only an explicit false blocks the dashboard.
@@ -322,8 +331,8 @@ const AdminMain = () => {
 
                     {/* Header row: greeting + clock */}
                     <Box sx={{ display: "flex", alignItems: "flex-end", justifyContent: "space-between", gap: 2, flexWrap: "wrap" }}>
-                        <Box>
-                            <Typography sx={{ fontFamily: '"Cormorant Garamond", serif', fontSize: "1.75rem", letterSpacing: "0.03em", lineHeight: 1.15 }}>
+                        <Box sx={{ minWidth: 0 }}>
+                            <Typography sx={{ fontFamily: '"Cormorant Garamond", serif', fontSize: "1.75rem", letterSpacing: "0.03em", lineHeight: 1.15, overflowWrap: "anywhere" }}>
                                 {greeting(now.getHours())}, {name || <Skeleton component="span" width={100} sx={{ display: "inline-block" }} />}
                             </Typography>
                             <Typography variant="body2" color="text.secondary" sx={{ mt: 1.1, letterSpacing: "0.05em" }}>
@@ -404,8 +413,8 @@ const AdminMain = () => {
                                                 })} />
                                                 <Typography variant="caption" sx={{ letterSpacing: "0.05em", color: "primary.main" }}>Client waiting &middot; Up next</Typography>
                                             </Box>
-                                            <Typography sx={{ fontFamily: '"Cormorant Garamond", serif', fontSize: "1.3rem", fontWeight: 500, mt: 0.5 }}>
-                                                {room.host}
+                                            <Typography sx={{ fontFamily: '"Cormorant Garamond", serif', fontSize: "1.3rem", fontWeight: 500, mt: 0.5, overflowWrap: "anywhere" }}>
+                                                {shortNpub(room.host)}
                                             </Typography>
                                             <Typography variant="caption" color="text.secondary" sx={{ mt: 0.5, display: "block" }}>
                                                 Room {room.room_id} &middot; Users: {room.user_count} / {MAX_USERS}
