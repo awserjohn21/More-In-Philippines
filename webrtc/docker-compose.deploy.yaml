@@ -227,6 +227,9 @@ services:
         # server can read, since it holds the at-rest key. mls is genuinely end-to-end: the
         # backend only records that a conversation exists.
         VITE_CHAT_TRANSPORT: mls
+        # The in-room sidebar is a separate transport. Default is a shared Y.Array with no
+        # encryption beyond transport TLS; mls fans pairwise E2E lines to each participant.
+        VITE_ROOM_CHAT_TRANSPORT: mls
     depends_on:
       - backend
       - yjs
