@@ -73,7 +73,7 @@ function HostGroupRosterPanel() {
 
       {!loading && data && (
         <Stack spacing={1.5}>
-          <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap">
+          <Stack direction="row" spacing={1} sx={{ alignItems: "center", flexWrap: "wrap" }}>
             <SoftChip label={`${data.member_count} member${data.member_count === 1 ? "" : "s"}`} tone="sage" />
             {data.last_published_at ? (
               <Typography variant="body2" color="text.secondary">
