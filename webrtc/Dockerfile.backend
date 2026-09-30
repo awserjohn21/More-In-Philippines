@@ -26,6 +26,10 @@ RUN cargo chef prepare --recipe-path recipe.json
 # ---------- Builder: cook deps (cached layer), then build the app ----------
 FROM chef AS builder
 ENV SQLX_OFFLINE=true
+# rustc walks the HIR recursively, and the generated AWS/ICU crates are deep enough to blow the
+# default 8 MiB thread stack on the build runners -- a SIGSEGV in rustc itself, on a dependency,
+# with no diagnostic beyond a backtrace. The value is what rustc's own crash output suggests.
+ENV RUST_MIN_STACK=16777216
 COPY --from=planner /app/recipe.json recipe.json
 # Expensive step — reused from cache until Cargo.toml / Cargo.lock change.
 RUN cargo chef cook --release --workspace --recipe-path recipe.json
