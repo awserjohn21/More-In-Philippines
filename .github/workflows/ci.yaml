@@ -200,6 +200,10 @@ jobs:
     # without changing what gets compiled or how tests behave.
     env:
       CARGO_PROFILE_DEV_DEBUG: 0
+      # Same rustc stack exhaustion the backend image hit (see Dockerfile.backend): the
+      # recursive HIR walk over generated crates like aws-sdk-s3 segfaults on the default
+      # 8 MiB stack. Value per rustc's own crash output.
+      RUST_MIN_STACK: "16777216"
 
     services:
       postgres:
