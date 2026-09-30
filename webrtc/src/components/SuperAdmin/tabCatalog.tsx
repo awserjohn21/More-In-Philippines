@@ -6,6 +6,7 @@ import ArticleIcon from "@mui/icons-material/Article";
 import TuneIcon from "@mui/icons-material/Tune";
 import MilitaryTechIcon from "@mui/icons-material/MilitaryTech";
 import GitHubIcon from "@mui/icons-material/GitHub";
+import PaletteIcon from "@mui/icons-material/Palette";
 import { AuthContextRole } from "../Utils/AuthContext";
 
 /**
@@ -32,6 +33,7 @@ export const TAB_ORDER = [
   "tab_permissions",
   "badge",
   "github_config",
+  "branding",
 ] as const;
 
 export type TabKey = (typeof TAB_ORDER)[number];
@@ -56,6 +58,7 @@ export const TAB_META: Record<TabKey, { label: string; icon: React.ReactNode; pa
     icon: <GitHubIcon />,
     path: "/superadmin/github-config",
   },
+  branding: { label: "Branding", icon: <PaletteIcon />, path: "/superadmin/branding" },
 };
 
 /**
@@ -69,7 +72,9 @@ export const TAB_META: Record<TabKey, { label: string; icon: React.ReactNode; pa
  * creation; editing this very matrix), so they are deliberately never Host-configurable and are
  * excluded from the TabPermissionsEditor grid (see TabPermissionsEditor.tsx). `github_config`
  * joins them for the same reason -- it carries a secret (the Host's GitHub token) and decides
- * where this deployment's operational tickets get filed.
+ * where this deployment's operational tickets get filed. `branding` joins them because it sets
+ * the product name, palette and logo for the whole instance, including the pages shown before
+ * anyone logs in -- that is the deployment's identity, not casework.
  *
  * `"super_admin"` below is the wire role value (matched against `AuthContextRole` and the DB),
  * not the "Host" product/UI term -- see the boundary note on `AuthContextRole` in
@@ -85,6 +90,7 @@ export const TAB_ELIGIBILITY: Record<TabKey, readonly AuthContextRole[]> = {
   accounts: ["super_admin"],
   tab_permissions: ["super_admin"],
   github_config: ["super_admin"],
+  branding: ["super_admin"],
 };
 
 /** Tab keys that are Host-configurable per role (i.e. not Super-Admin-only). Drives the

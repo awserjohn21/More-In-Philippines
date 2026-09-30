@@ -11,6 +11,8 @@ import EventDetailModal from '../../Calendar/EventDetailModal';
 import { detectUserCountry } from '../../Calendar/timezone';
 import { useHolidays } from '../../Calendar/useHolidays';
 import LawyerMonthGrid, { LawyerDayDetailRail } from './LawyerMonthGrid';
+import { convertToHex, fetchMetadata } from '../../Utils/NostrUtilsGlobal';
+import { bookedEventTitle, bookedEventMeta, type BookedContext } from './bookedEventDetails';
 
 /**
  * A row from `GET /db_api/lawyer_unavailable_slots` — the lawyer's own merged calendar events
@@ -28,6 +30,16 @@ export interface BookingResponse {
   event_type?: 'unavailable' | 'note' | null;
   title?: string | null;
   description?: string | null;
+}
+
+/**
+ * The slice of `GET /db_api/lawyer_bookings` this view needs. That endpoint carries the client
+ * identity a booked slot has on the calendar endpoint — see `bookedEventDetails.ts`.
+ */
+interface BookedSlotRow {
+  id: number;
+  client_npub: string | null;
+  attorney_confirmed: boolean;
 }
 
 /** What the detail modal is currently showing. Null when closed. */
@@ -126,6 +138,10 @@ const LawyerCalendar: React.FC = () => {
 
   // Event detail modal (what a click now opens, instead of jumping straight to delete)
   const [selectedEvent, setSelectedEvent] = useState<SelectedEvent | null>(null);
+  /** Slot id -> the booking row's client identity. Empty until the bookings fetch lands. */
+  const [bookedSlots, setBookedSlots] = useState<Record<number, BookedSlotRow>>({});
+  /** npub -> Nostr display name, resolved lazily. Keyed by npub so one profile serves every slot. */
+  const [clientNames, setClientNames] = useState<Record<string, string>>({});
 
   // Delete confirmation modal
   const [showDeleteModal, setShowDeleteModal] = useState(false);
@@ -148,7 +164,7 @@ const LawyerCalendar: React.FC = () => {
         }
 
         // Fetch from both sources in parallel
-        const [apiEvents, nostrEvents] = await Promise.all([
+        const [apiEvents, nostrEvents, bookingRows] = await Promise.all([
           // API fetch
           (async () => {
             const { data: bookings } = await api.get<BookingResponse[]>('/db_api/lawyer_unavailable_slots');
@@ -169,7 +185,13 @@ const LawyerCalendar: React.FC = () => {
           fetchNostrCalendarEvents({
             relays: ['wss://relay.damus.io', 'wss://relay.primal.net', 'wss://nos.lol'],
             userPublicKey: pubkeyHex
-          })
+          }),
+          // The calendar payload has no client on a booked slot; this does, keyed by the same
+          // slot id. Non-fatal: a booked slot still opens, just without the client's name.
+          api
+            .get<BookedSlotRow[]>('/db_api/lawyer_bookings')
+            .then(r => r.data)
+            .catch(() => [] as BookedSlotRow[])
         ]);
 
         // Combine events from both sources, tagging each with its origin
@@ -189,6 +211,27 @@ const LawyerCalendar: React.FC = () => {
         // lawyer session hasn't announced to Nostr yet (no separate confirmation step
         // exists in the single-invoice payment flow, so the lawyer's own calendar view
         // is what triggers the publish). Fire-and-forget, never blocks the UI.
+        // Index the booking rows by slot id, then resolve each distinct client's Nostr profile
+        // once. Same name-resolution chain AdminMain uses, so a client reads identically in
+        // both places. Failures are swallowed: the npub is a usable fallback.
+        const byId: Record<number, BookedSlotRow> = {};
+        for (const row of bookingRows) byId[row.id] = row;
+        setBookedSlots(byId);
+
+        const npubs = new Set(
+          bookingRows.map(r => r.client_npub).filter((n): n is string => Boolean(n)),
+        );
+        for (const npub of npubs) {
+          const hex = convertToHex(npub);
+          if (!hex) continue;
+          fetchMetadata(hex as string)
+            .then(meta => {
+              const name = meta?.display_name || meta?.name;
+              if (name) setClientNames(prev => (prev[npub] ? prev : { ...prev, [npub]: name }));
+            })
+            .catch(() => {});
+        }
+
         const publishedIds = getPublishedBookingIds();
         for (const booking of apiEvents) {
           if (booking.status === 'booked' && !publishedIds.has(booking.id)) {
@@ -402,14 +445,33 @@ const LawyerCalendar: React.FC = () => {
    * nothing at all for the rest. Now every event opens a detail view; Edit/Delete are offered
    * only for the lawyer's own API-sourced rows (booked slots and Nostr mirrors are read-only).
    */
+  /** The client identity behind a booked slot, as `bookedEventDetails` wants it. */
+  const bookedContext = useCallback(
+    (slotId: number): BookedContext => {
+      const row = bookedSlots[slotId];
+      const npub = row?.client_npub ?? null;
+      return {
+        clientNpub: npub,
+        clientName: npub ? (clientNames[npub] ?? null) : null,
+        attorneyConfirmed: row ? row.attorney_confirmed : null,
+      };
+    },
+    [bookedSlots, clientNames],
+  );
+
   const handleEventClick = (event: CalendarEvent) => {
     const eventType_ = event.event_type || 'unavailable';
+    const isBooked = event.status === 'booked';
 
     setSelectedEvent({
       eventId: event.id,
+      // A booked slot carries none of these columns, so the chain below bottomed out at the
+      // bare word "Event" — see `bookedEventDetails.ts`. Name it by the client instead.
       // `title` only exists on API rows created after migration 025; `reason` is the
       // legacy label Nostr-sourced events still carry. Same fallback order as before.
-      title: event.title || event.reason || (eventType_ === 'note' ? 'Note' : 'Event'),
+      title: isBooked
+        ? bookedEventTitle(bookedContext(event.id))
+        : event.title || event.reason || (eventType_ === 'note' ? 'Note' : 'Event'),
       description: event.description || event.reason || null,
       // Real ISO timestamps straight from the data layer — no fake-local Date to
       // unwind here, unlike the AppCalendar path this replaced.
@@ -611,15 +673,11 @@ const LawyerCalendar: React.FC = () => {
             description={selectedEvent.description}
             start={selectedEvent.start}
             end={selectedEvent.end}
-            meta={[
+            meta={selectedEvent.status === 'booked' ? bookedEventMeta(bookedContext(selectedEvent.eventId)) : [
               {
                 label: 'Type',
                 value:
-                  selectedEvent.status === 'booked'
-                    ? 'Booked'
-                    : selectedEvent.eventType === 'note'
-                      ? 'Personal Note'
-                      : 'Unavailable',
+                  selectedEvent.eventType === 'note' ? 'Personal Note' : 'Unavailable',
               },
               {
                 // The backend's `status` field is booking-machinery, not a user-facing label —
@@ -628,12 +686,7 @@ const LawyerCalendar: React.FC = () => {
                 // on personal notes (which don't block booking at all). Derive booking impact
                 // from event_type instead of echoing that raw field.
                 label: 'Blocks booking',
-                value:
-                  selectedEvent.status === 'booked'
-                    ? 'Yes'
-                    : selectedEvent.eventType === 'note'
-                      ? 'No — visible to you only'
-                      : 'Yes',
+                value: selectedEvent.eventType === 'note' ? 'No — visible to you only' : 'Yes',
               },
             ]}
             onEdit={selectedEvent.canModify ? handleEditSelected : undefined}

@@ -14,10 +14,12 @@ const SWEEP_MS: u64 = 300_000;
 
 /// Starts the challenge-store sweeping background worker.
 pub fn start_challenge_sweeper(store: web::Data<ChallengeStore>) {
+    // `.max(1_000)` — a zero sweep would spin over the challenge store continuously.
     let sweep_ms = std::env::var("CHALLENGE_SWEEP_MS")
         .ok()
         .and_then(|v| v.parse::<u64>().ok())
-        .unwrap_or(SWEEP_MS);
+        .unwrap_or(SWEEP_MS)
+        .max(1_000);
 
     tokio::spawn(async move {
         sweeper_loop(store, sweep_ms).await;

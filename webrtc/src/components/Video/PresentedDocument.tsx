@@ -23,7 +23,8 @@ import { PARCHMENT_INK } from "./sessionPalette";
  *
  * `editable` follows the compose sheet rather than the viewer: the Yjs server's
  * `participantMayWrite` refuses a participant's writes to a `-doc-` body outright, so
- * offering anyone else a cursor would be writing cheques the socket bounces.
+ * offering anyone else a cursor would be writing cheques the socket bounces. The client is a
+ * live *reader* — the lawyer's keystrokes must reach their screen as they are typed.
  */
 interface Props {
   /** Yjs document name — `bodyDocName(room, epoch, doc)`, so the stage and the compose sheet
@@ -70,7 +71,28 @@ export default function PresentedDocument({ docName, editable }: Props) {
         // The editor is the stage here, so it takes the height rather than scrolling inside a
         // box of its own, and its chrome is dropped — the panel is already the page.
         "& .ql-container": { flex: 1, minHeight: 0, overflowY: "auto", border: 0, fontSize: "1.05rem" },
-        "& .ql-toolbar": { border: 0, borderBottom: "1px solid rgba(16, 45, 55, 0.2)" },
+        // Quill lays its toolbar out as inline-block groups, which on a stage this wide
+        // leaves every control bunched into the left corner against a long empty bar.
+        // Centring the groups and spacing them with a gap (rather than Quill's fixed
+        // 15px right margin, which also puts a stray margin after the last group) gives
+        // the bar the width it occupies, and it wraps rather than overflowing when the
+        // stage is narrow.
+        "& .ql-toolbar": {
+          border: 0,
+          borderBottom: "1px solid rgba(16, 45, 55, 0.2)",
+          display: "flex",
+          flexWrap: "wrap",
+          justifyContent: "center",
+          alignItems: "center",
+          rowGap: 0.5,
+          columnGap: 2,
+          px: 1,
+        },
+        "& .ql-toolbar .ql-formats": {
+          display: "inline-flex",
+          alignItems: "center",
+          m: 0,
+        },
         "& > div": { display: "flex", flexDirection: "column", flex: 1, minHeight: 0 },
       }}
     />

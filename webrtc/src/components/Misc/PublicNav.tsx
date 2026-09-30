@@ -117,7 +117,7 @@ export default function PublicNav() {
                   Browse Attorneys
                 </Button>
                 <Button onClick={() => navigate('/admin')} sx={{ color: 'text.secondary', textTransform: 'uppercase', fontWeight: 500, fontSize: '0.78rem', letterSpacing: '0.08em' }}>
-                  For firms
+                  For Organizations
                 </Button>
                 {accountHome ? (
                   <Button
@@ -172,7 +172,7 @@ export default function PublicNav() {
             </ListItem>
             <ListItem disablePadding>
               <ListItemButton onClick={() => { setDrawerOpen(false); navigate('/admin'); }}>
-                <ListItemText primary="For firms" />
+                <ListItemText primary="For Organizations" />
               </ListItemButton>
             </ListItem>
           </List>

@@ -321,31 +321,12 @@ pub async fn download_session_document(
 ) -> Result<HttpResponse, ApiError> {
     let (room_id, id) = path.into_inner();
 
-    // The room's lawyer may always fetch. Anyone else may fetch exactly one thing: the
-    // document currently on the room's stage.
-    //
-    // That is not a widening of access — presenting already shows the document to everyone in
-    // the room, so serving those same bytes discloses nothing new. It is deliberately scoped
-    // to the *presented* document rather than to room membership: a participant still cannot
-    // enumerate or fetch anything else that was uploaded, which is what `require_owning_lawyer`
-    // was protecting.
-    if require_owning_lawyer(&claims, room_id).is_err() {
+    let is_owning_lawyer = require_owning_lawyer(&claims, room_id).is_ok();
+
+    // Membership is settled before anything is looked up, so a stranger still learns nothing
+    // about which ids exist.
+    if !is_owning_lawyer {
         require_participant(pool.get_ref(), &claims, room_id).await?;
-        let presented = manager
-            .send(IsDocumentPresented {
-                room_id: room_id.to_string(),
-                document_id: id,
-            })
-            .await
-            .map_err(|e| {
-                error!(error = ?e, "[session-docs] presented-document check failed");
-                ApiError::Internal("Could not check what is being presented.".into())
-            })?;
-        if !presented {
-            return Err(ApiError::Forbidden(
-                "Only the lawyer for this consultation can open its files.".into(),
-            ));
-        }
     }
 
     // Scoped to the current consultation, like `list_session_documents`. The two disagreed:
@@ -366,6 +347,38 @@ pub async fn download_session_document(
     .await
     .map_err(ApiError::Db)?
     .ok_or_else(|| ApiError::NotFound("No such document.".into()))?;
+
+    // The room's lawyer may always fetch. A participant may fetch two things: whatever is
+    // currently on the room's stage, and anything they uploaded themselves.
+    //
+    // Neither widens disclosure. Presenting already shows the document to everyone in the
+    // room, so serving those same bytes tells them nothing new; and the uploader supplied the
+    // bytes in the first place. A participant still cannot enumerate or fetch what someone
+    // else uploaded, which is what `require_owning_lawyer` was protecting.
+    //
+    // The uploader case exists because documents do not survive the consultation
+    // (`erase_ended_session`). The client UI serves a client's own upload back from an
+    // in-memory copy held since the upload, which a page reload discards — after which the
+    // server was the only remaining source and refused them their own file, right up until it
+    // was permanently erased. Downloading is the only way anything survives the session, so
+    // "you may not retrieve what you yourself sent" is not a boundary worth keeping.
+    if !is_owning_lawyer && row.uploader_user_id != claims.user_id {
+        let presented = manager
+            .send(IsDocumentPresented {
+                room_id: room_id.to_string(),
+                document_id: id,
+            })
+            .await
+            .map_err(|e| {
+                error!(error = ?e, "[session-docs] presented-document check failed");
+                ApiError::Internal("Could not check what is being presented.".into())
+            })?;
+        if !presented {
+            return Err(ApiError::Forbidden(
+                "Only the lawyer for this consultation can open its files.".into(),
+            ));
+        }
+    }
 
     let bytes = session_doc_store::get(&row.file_key)
         .await

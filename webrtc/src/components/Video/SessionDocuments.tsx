@@ -348,13 +348,16 @@ export default function SessionDocuments({
     for (const doc of docs) {
       const savable =
         doc.kind === "file"
-          ? isOwningLawyer || ownBytesRef.current.has(doc.id)
+          ? // `ownBytesRef` is this page's in-memory copy, kept since the upload and lost on
+            // reload. `uploaderId` survives it: the server serves a participant their own
+            // upload regardless, so after a refresh the button works and must not read as dead.
+            isOwningLawyer || ownBytesRef.current.has(doc.id) || doc.uploaderId === myUserId
           : true; // CRDT-backed text exports locally; no server fetch to be refused.
       if (savable) draftsToSave += 1;
       else lawyerOnly += 1;
     }
     onExposureChange({ draftsToSave, lawyerOnly }, isOwningLawyer);
-  }, [docs, isOwningLawyer, onExposureChange]);
+  }, [docs, isOwningLawyer, myUserId, onExposureChange]);
 
   const refreshFileDocs = useCallback(async () => {
     if (!room) return;
@@ -658,16 +661,22 @@ export default function SessionDocuments({
     }
     if (!room) return;
     try {
-      if (doc.kind === "file") {
-        // A stored binary is presented **by reference**, never by value. The broadcast goes
-        // over the presence socket, which caps a frame at 64 KiB and keeps the payload in
-        // server memory for late joiners — so a file embedded as a data URI would be dropped
-        // and would sit there. Recipients fetch the bytes themselves, which the backend now
-        // permits for exactly the document on their room's stage.
-        onPresentChange?.({ ...doc, body: "" });
-      } else {
-        onPresentChange?.({ ...doc, body: await getDocBodyHtml(room, sessionEpoch, doc) });
-      }
+      // Presented **by reference**, never by value — for an authored body exactly as for a
+      // stored binary. The broadcast goes over the presence socket, whose codec caps a frame
+      // at 64 KiB and which keeps the payload in server memory to replay to late joiners.
+      //
+      // The body used to be read over a transient Yjs connection and shipped inside this
+      // frame, left over from when the stage rendered a sanitised snapshot. The stage now
+      // mounts `PresentedDocument`, which binds to the same Yjs document and never reads
+      // `body` — so that payload was unused, and a document of more than a few pages pushed
+      // the frame past the codec's limit, at which point *nothing* arrived and the room
+      // simply never saw the document. Sending the metadata alone also makes Present
+      // immediate rather than waiting up to 8s on the body read.
+      //
+      // Recipients obtain the content themselves: the live Yjs document for an authored
+      // body, and for a stored binary the download route, which the backend permits for
+      // exactly the document on their room's stage.
+      onPresentChange?.({ ...doc, body: "" });
       logSessionEvent(room, "session.document_presented", doc.id);
     } catch {
       showAlert("Could not read that document. Check your connection and try again.", "danger");
@@ -779,7 +788,11 @@ export default function SessionDocuments({
             const isPresented = presentedId === doc.id;
             // Their own upload stays available from memory; everyone else needs the server,
             // which serves the owning lawyer alone. Computed so no button is rendered that 403s.
-            const canDownloadFile = isOwningLawyer || ownBytesRef.current.has(doc.id);
+            // Must stay identical to the exposure rule above, or the exit warning promises a
+            // save this button refuses. `uploaderId` covers the post-reload case, where the
+            // in-memory copy is gone but the server still serves an uploader their own file.
+            const canDownloadFile =
+              isOwningLawyer || ownBytesRef.current.has(doc.id) || doc.uploaderId === myUserId;
             return (
               <Box
                 key={docKey(doc)}

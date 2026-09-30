@@ -35,7 +35,22 @@ use crate::components::services::blossom_store;
 /// Real intent (AD-101 Phase 6): withdraw after 7 days of no access.
 const DEFAULT_WITHDRAWAL_AFTER_SECS: i64 = 7 * 24 * 3600;
 /// Real intent: erase 6 months (approximated as 182 days) after withdrawal.
+///
+/// Withdrawal + erasure must stay at or above the storage bucket's own retention window: a
+/// delete before that expires is refused with `RetentionPolicyNotMet`, and the sweep would
+/// then retry hourly for months while the bytes sit exactly where they were. At the defaults
+/// the pair is 7 + 182 = 189 days from upload, which clears the ~186-day policy — but only
+/// just, so `DEFAULT_MIN_TOTAL_LIFETIME_SECS` below makes that a rule rather than a coincidence.
 const DEFAULT_ERASURE_AFTER_SECS: i64 = 182 * 24 * 3600;
+/// The floor the withdrawal + erasure pair must clear: the bucket's measured retention window
+/// (~186 days from upload) plus a day's margin. Deliberately BELOW the 189-day default pair,
+/// so the defaults pass through untouched and this only ever moves a short configured value.
+/// Raise it if the bucket's policy is raised; they are a pair.
+///
+/// Itself tunable via `ATTACHMENT_MIN_LIFETIME_SECS`, because the durations above exist to be
+/// shortened to seconds when exercising a full withdraw -> restore -> erase cycle locally. A
+/// hard floor would make that untestable against a bucket that has no retention policy.
+const DEFAULT_MIN_TOTAL_LIFETIME_SECS: i64 = 187 * 24 * 3600;
 /// Real intent: sweep once an hour -- frequent enough that the 7-day/6-month numbers are
 /// meaningful, infrequent enough not to matter for load.
 const DEFAULT_POLL_MS: u64 = 3_600_000;
@@ -59,14 +74,66 @@ pub struct LifecycleConfig {
 impl LifecycleConfig {
     /// Pure resolution from raw string values, split out from the env read so unit tests can
     /// exercise parse/fallback behaviour without mutating (and racing on) process env.
-    pub fn resolve(poll_ms: Option<&str>, withdrawal: Option<&str>, erasure: Option<&str>) -> Self {
+    /// Every value is validated, not merely parsed. The erasure sweep ends in real,
+    /// irreversible deletion, so a bad duration is not a tuning mistake.
+    pub fn resolve(
+        poll_ms: Option<&str>,
+        withdrawal: Option<&str>,
+        erasure: Option<&str>,
+        min_lifetime: Option<&str>,
+    ) -> Self {
         fn parse<T: std::str::FromStr>(value: Option<&str>, default: T) -> T {
             value.and_then(|v| v.parse().ok()).unwrap_or(default)
         }
+
+        // A zero or negative duration inverts the SQL: `withdrawn_at < now() - ('-100 seconds')`
+        // is `withdrawn_at < now() + 100s`, and zero is `< now()` — both match EVERY row on the
+        // first sweep. `-100` parses as a perfectly good i64, so parse-or-default cannot catch
+        // it; only a range check can. This is the same defect `e727265` fixed in
+        // `session_document_lifecycle`, which this module was left without.
+        fn positive(value: i64, default: i64, key: &str) -> i64 {
+            if value > 0 {
+                return value;
+            }
+            warn!(
+                key,
+                value, default, "[attachment_lifecycle] non-positive duration ignored"
+            );
+            default
+        }
+
+        let withdrawal_after_secs = positive(
+            parse(withdrawal, DEFAULT_WITHDRAWAL_AFTER_SECS),
+            DEFAULT_WITHDRAWAL_AFTER_SECS,
+            "ATTACHMENT_WITHDRAWAL_AFTER_SECS",
+        );
+        let mut erasure_after_secs = positive(
+            parse(erasure, DEFAULT_ERASURE_AFTER_SECS),
+            DEFAULT_ERASURE_AFTER_SECS,
+            "ATTACHMENT_ERASURE_AFTER_SECS",
+        );
+
+        // Erasing earlier than the bucket permits does not delete anything sooner — the delete
+        // is refused — it just means failing every sweep until the policy expires. Push the
+        // erasure out rather than letting the pair sit below the floor.
+        // Negative disables the floor outright, which is what a local cycle test wants.
+        let min_total = parse(min_lifetime, DEFAULT_MIN_TOTAL_LIFETIME_SECS);
+        if withdrawal_after_secs + erasure_after_secs < min_total {
+            let adjusted = min_total - withdrawal_after_secs;
+            warn!(
+                withdrawal_after_secs,
+                erasure_after_secs,
+                adjusted,
+                "[attachment_lifecycle] lifetime below the bucket's retention window, erasure deferred"
+            );
+            erasure_after_secs = adjusted;
+        }
+
         Self {
-            poll_ms: parse(poll_ms, DEFAULT_POLL_MS),
-            withdrawal_after_secs: parse(withdrawal, DEFAULT_WITHDRAWAL_AFTER_SECS),
-            erasure_after_secs: parse(erasure, DEFAULT_ERASURE_AFTER_SECS),
+            // A zero poll would spin the sweep against the database with no delay at all.
+            poll_ms: parse(poll_ms, DEFAULT_POLL_MS).max(1_000),
+            withdrawal_after_secs,
+            erasure_after_secs,
         }
     }
 
@@ -76,6 +143,7 @@ impl LifecycleConfig {
             get("ATTACHMENT_LIFECYCLE_POLL_MS").as_deref(),
             get("ATTACHMENT_WITHDRAWAL_AFTER_SECS").as_deref(),
             get("ATTACHMENT_ERASURE_AFTER_SECS").as_deref(),
+            get("ATTACHMENT_MIN_LIFETIME_SECS").as_deref(),
         )
     }
 
@@ -265,9 +333,57 @@ async fn erase_withdrawn(pool: &PgPool, erasure_after_secs: i64) {
 mod tests {
     use super::*;
 
+    /// The defect this module was left with after `e727265` fixed its sibling: `-100` parses
+    /// as a perfectly good i64, and in SQL `withdrawn_at < now() - ('-100 seconds')::interval`
+    /// is `withdrawn_at < now() + 100s` — every withdrawn row, erased irreversibly on the
+    /// first sweep, from one mistyped environment variable.
+    #[test]
+    fn a_negative_duration_cannot_reach_the_sweep() {
+        let cfg = LifecycleConfig::resolve(None, Some("-100"), Some("-100"), None);
+        assert_eq!(cfg.withdrawal_after_secs, DEFAULT_WITHDRAWAL_AFTER_SECS);
+        assert_eq!(cfg.erasure_after_secs, DEFAULT_ERASURE_AFTER_SECS);
+    }
+
+    #[test]
+    fn a_zero_duration_cannot_reach_the_sweep() {
+        // `< now()` matches everything already created, which is the same loss by a different
+        // arithmetic route.
+        let cfg = LifecycleConfig::resolve(None, Some("0"), Some("0"), None);
+        assert_eq!(cfg.withdrawal_after_secs, DEFAULT_WITHDRAWAL_AFTER_SECS);
+        assert_eq!(cfg.erasure_after_secs, DEFAULT_ERASURE_AFTER_SECS);
+    }
+
+    #[test]
+    fn the_poll_never_becomes_a_busy_loop() {
+        assert!(LifecycleConfig::resolve(Some("0"), None, None, None).poll_ms >= 1_000);
+    }
+
+    #[test]
+    fn erasure_is_deferred_below_the_buckets_retention_window() {
+        // Erasing earlier than the bucket allows deletes nothing sooner — the delete is
+        // refused with RetentionPolicyNotMet — it only fails every sweep until the policy
+        // expires. A short-but-positive pair is pushed out rather than left to churn.
+        let cfg = LifecycleConfig::resolve(None, Some("86400"), Some("86400"), None);
+        assert!(
+            cfg.withdrawal_after_secs + cfg.erasure_after_secs >= DEFAULT_MIN_TOTAL_LIFETIME_SECS
+        );
+        assert_eq!(
+            cfg.withdrawal_after_secs, 86_400,
+            "withdrawal is untouched; only erasure moves"
+        );
+    }
+
+    #[test]
+    fn the_defaults_already_clear_the_retention_window() {
+        let cfg = LifecycleConfig::resolve(None, None, None, None);
+        assert!(
+            cfg.withdrawal_after_secs + cfg.erasure_after_secs >= DEFAULT_MIN_TOTAL_LIFETIME_SECS
+        );
+    }
+
     #[test]
     fn resolve_defaults_when_all_env_absent() {
-        let cfg = LifecycleConfig::resolve(None, None, None);
+        let cfg = LifecycleConfig::resolve(None, None, None, None);
         assert_eq!(cfg.poll_ms, DEFAULT_POLL_MS);
         assert_eq!(cfg.withdrawal_after_secs, DEFAULT_WITHDRAWAL_AFTER_SECS);
         assert_eq!(cfg.erasure_after_secs, DEFAULT_ERASURE_AFTER_SECS);
@@ -278,7 +394,7 @@ mod tests {
         // This is what `docker-compose.yaml`'s `${VAR:-}` produces when the var is unset --
         // an empty string, not a missing key. `"".parse()` fails for both i64 and u64, so the
         // fallback must trigger exactly like the `None` case above.
-        let cfg = LifecycleConfig::resolve(Some(""), Some(""), Some(""));
+        let cfg = LifecycleConfig::resolve(Some(""), Some(""), Some(""), None);
         assert_eq!(cfg.poll_ms, DEFAULT_POLL_MS);
         assert_eq!(cfg.withdrawal_after_secs, DEFAULT_WITHDRAWAL_AFTER_SECS);
         assert_eq!(cfg.erasure_after_secs, DEFAULT_ERASURE_AFTER_SECS);
@@ -286,7 +402,7 @@ mod tests {
 
     #[test]
     fn resolve_falls_back_on_garbage() {
-        let cfg = LifecycleConfig::resolve(Some("abc"), Some("not-a-number"), Some("-"));
+        let cfg = LifecycleConfig::resolve(Some("abc"), Some("not-a-number"), Some("-"), None);
         assert_eq!(cfg.poll_ms, DEFAULT_POLL_MS);
         assert_eq!(cfg.withdrawal_after_secs, DEFAULT_WITHDRAWAL_AFTER_SECS);
         assert_eq!(cfg.erasure_after_secs, DEFAULT_ERASURE_AFTER_SECS);
@@ -294,7 +410,10 @@ mod tests {
 
     #[test]
     fn resolve_parses_valid_values() {
-        let cfg = LifecycleConfig::resolve(Some("2000"), Some("20"), Some("40"));
+        // Floor disabled, as a local withdraw -> restore -> erase cycle test would: the
+        // durations exist to be shortened to seconds, and a bucket without a retention policy
+        // has nothing to clear.
+        let cfg = LifecycleConfig::resolve(Some("2000"), Some("20"), Some("40"), Some("0"));
         assert_eq!(cfg.poll_ms, 2000);
         assert_eq!(cfg.withdrawal_after_secs, 20);
         assert_eq!(cfg.erasure_after_secs, 40);
@@ -302,7 +421,7 @@ mod tests {
 
     #[test]
     fn projected_dates_for_a_live_blob() {
-        let cfg = LifecycleConfig::resolve(None, Some("604800"), Some("15724800"));
+        let cfg = LifecycleConfig::resolve(None, Some("604800"), Some("15724800"), None);
         let last_accessed = Utc::now();
         let (withdraws_at, erases_at) = cfg.projected_dates(None, last_accessed);
         assert_eq!(
@@ -314,7 +433,7 @@ mod tests {
 
     #[test]
     fn projected_dates_for_a_withdrawn_blob() {
-        let cfg = LifecycleConfig::resolve(None, Some("604800"), Some("15724800"));
+        let cfg = LifecycleConfig::resolve(None, Some("604800"), Some("15724800"), None);
         let last_accessed = Utc::now() - Duration::days(10);
         let withdrawn_at = Utc::now() - Duration::days(2);
         let (withdraws_at, erases_at) = cfg.projected_dates(Some(withdrawn_at), last_accessed);

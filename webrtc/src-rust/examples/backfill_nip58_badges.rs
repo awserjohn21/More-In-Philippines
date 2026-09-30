@@ -31,7 +31,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     dotenv::dotenv().ok();
 
     let database_url = std::env::var("DATABASE_URL").expect("DATABASE_URL must be set");
-    let operator_nsec = std::env::var("HOST_OPERATOR_NSEC").expect("HOST_OPERATOR_NSEC must be set");
+    let operator_nsec =
+        std::env::var("HOST_OPERATOR_NSEC").expect("HOST_OPERATOR_NSEC must be set");
     let relays: Vec<String> = std::env::var("HOST_BADGE_RELAYS")
         .expect("HOST_BADGE_RELAYS must be set")
         .split(',')
@@ -45,8 +46,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let name = std::env::var("HOST_BADGE_NAME").expect("HOST_BADGE_NAME must be set");
     let description =
         std::env::var("HOST_BADGE_DESCRIPTION").expect("HOST_BADGE_DESCRIPTION must be set");
-    let image_url = std::env::var("HOST_BADGE_IMAGE_URL").expect("HOST_BADGE_IMAGE_URL must be set");
-    let thumb_url = std::env::var("HOST_BADGE_THUMB_URL").ok().filter(|v| !v.trim().is_empty());
+    let image_url =
+        std::env::var("HOST_BADGE_IMAGE_URL").expect("HOST_BADGE_IMAGE_URL must be set");
+    let thumb_url = std::env::var("HOST_BADGE_THUMB_URL")
+        .ok()
+        .filter(|v| !v.trim().is_empty());
 
     let keys = Keys::parse(&operator_nsec)?;
     let pool = PgPoolOptions::new().connect(&database_url).await?;
@@ -72,7 +76,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // One definition, shared by every lawyer on this Host — build/send once.
     let thumbnails = thumb_url
-        .map(|url| vec![(UncheckedUrl::from(url), Some(ImageDimensions::new(254, 254)))])
+        .map(|url| {
+            vec![(
+                UncheckedUrl::from(url),
+                Some(ImageDimensions::new(254, 254)),
+            )]
+        })
         .unwrap_or_default();
     let definition = EventBuilder::define_badge(
         "certified-moreinlawyer",
@@ -84,8 +93,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     )
     .to_event(&keys)?;
     client.send_event(definition.clone()).await?;
-    let badge_coordinate =
-        Coordinate::new(Kind::BadgeDefinition, keys.public_key()).identifier("certified-moreinlawyer").to_string();
+    let badge_coordinate = Coordinate::new(Kind::BadgeDefinition, keys.public_key())
+        .identifier("certified-moreinlawyer")
+        .to_string();
     println!("Published Badge Definition: {badge_coordinate}");
 
     let mut succeeded = 0usize;
@@ -93,8 +103,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     for npub in npubs {
         let result: Result<(), Box<dyn std::error::Error>> = async {
             let lawyer_pubkey = PublicKey::from_bech32(&npub)?;
-            let award = EventBuilder::award_badge(&definition, vec![Tag::public_key(lawyer_pubkey)])?
-                .to_event(&keys)?;
+            let award =
+                EventBuilder::award_badge(&definition, vec![Tag::public_key(lawyer_pubkey)])?
+                    .to_event(&keys)?;
             let award_id_hex = award.id.to_hex();
             client.send_event(award).await?;
 

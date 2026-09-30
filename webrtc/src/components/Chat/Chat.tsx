@@ -6,6 +6,7 @@ import { Box, IconButton, InputBase, Link, Stack, Tooltip, Typography } from "@m
 import SendIcon from "@mui/icons-material/Send";
 import LockOutlinedIcon from "@mui/icons-material/LockOutlined";
 import NetworkCheckIcon from "@mui/icons-material/NetworkCheck";
+import DownloadOutlinedIcon from "@mui/icons-material/DownloadOutlined";
 import ChatDiagPanel from "./ChatDiagPanel";
 import { useChatDiagToggle } from "./chatDiagVisibility";
 import "../css/Chat.css";
@@ -24,6 +25,9 @@ import { roomChatGate, type EncryptionBadgeStatus } from "./roomChatGate";
 import { checkRelayHealth } from "../Utils/relayScoring";
 import { resolveRoomChatOwnerKey } from "../Utils/roomChatCache";
 import { defaultPool } from "../Utils/mlsTransport";
+import { downloadBlob } from "../Utils/downloadFile";
+import { buildChatTranscript, transcriptFileName } from "../Utils/chatTranscript";
+import { useProductName } from "../States/BrandingState";
 import { showAlert } from "../Utils/AlertContext";
 import { createAuthedProvider } from "../Utils/yjsProvider";
 import type { SimplePool } from "nostr-tools";
@@ -502,6 +506,22 @@ const ChatSidebar = ({ userName, isActive, onUnreadChange, role, sessionEpoch }:
     }
   }, [displayMessages.length]);
 
+  /** The transcript is the lawyer's record to keep, so it is offered to the host only. */
+  const isLawyer = role === "admin";
+  const productName = useProductName();
+
+  const handleExportTranscript = () => {
+    const exportedAt = new Date();
+    const text = buildChatTranscript(
+      displayMessages.map((m) => ({ sender: m.sender, text: m.text, at: m.ts })),
+      { room: room ?? "session", productName, transport: ROOM_CHAT_TRANSPORT, exportedAt },
+    );
+    downloadBlob(
+      new Blob([text], { type: "text/plain;charset=utf-8" }),
+      transcriptFileName(room ?? "session", exportedAt, productName),
+    );
+  };
+
   return (
     <>
       {/* Thread. The panel owns the chrome, tabs and open/close state, so this
@@ -509,13 +529,13 @@ const ChatSidebar = ({ userName, isActive, onUnreadChange, role, sessionEpoch }:
           only on the MLS transport, where the claim is actually true — on plain
           Yjs over WSS it would be a lie, and the room header's "Privileged &
           confidential" already carries the honest statement. */}
-      {ROOM_CHAT_TRANSPORT === "mls" && (
+      {(ROOM_CHAT_TRANSPORT === "mls" || isLawyer) && (
         <Stack
           direction="row"
           spacing={0.5}
           sx={{ alignItems: "center", px: 1.5, py: 0.75, borderBottom: "1px solid", borderColor: "divider" }}
         >
-          {(() => {
+          {ROOM_CHAT_TRANSPORT === "mls" && (() => {
             const warn = encryptionBadgeStatus === "degraded" || encryptionBadgeStatus === "unreachable";
             const openCount = [...lineStatuses.values()].filter((s) => s === "open").length;
             const label =
@@ -539,17 +559,41 @@ const ChatSidebar = ({ userName, isActive, onUnreadChange, role, sessionEpoch }:
               </>
             );
           })()}
-          <Tooltip title={diagVisible ? "Hide connection details" : "Show connection details"}>
-            <IconButton
-              size="small"
-              onClick={toggleDiag}
-              aria-label="Chat connection details"
-              aria-pressed={diagVisible}
-              sx={{ ml: "auto", color: diagVisible ? "primary.main" : "text.disabled" }}
+          {ROOM_CHAT_TRANSPORT === "mls" && (
+            <Tooltip title={diagVisible ? "Hide connection details" : "Show connection details"}>
+              <IconButton
+                size="small"
+                onClick={toggleDiag}
+                aria-label="Chat connection details"
+                aria-pressed={diagVisible}
+                sx={{ ml: "auto", color: diagVisible ? "primary.main" : "text.disabled" }}
+              >
+                <NetworkCheckIcon sx={{ fontSize: 15 }} />
+              </IconButton>
+            </Tooltip>
+          )}
+          {isLawyer && (
+            <Tooltip
+              title={
+                displayMessages.length === 0
+                  ? "Nothing to save yet"
+                  : "Save this chat as a .txt file — it is not kept on the server"
+              }
             >
-              <NetworkCheckIcon sx={{ fontSize: 15 }} />
-            </IconButton>
-          </Tooltip>
+              {/* span: MUI Tooltip needs a mountable child, and a disabled button fires no events. */}
+              <span style={{ marginLeft: ROOM_CHAT_TRANSPORT === "mls" ? 0 : "auto" }}>
+                <IconButton
+                  size="small"
+                  onClick={handleExportTranscript}
+                  disabled={displayMessages.length === 0}
+                  aria-label="Save chat transcript"
+                  sx={{ color: "text.disabled", "&:hover": { color: "text.primary" } }}
+                >
+                  <DownloadOutlinedIcon sx={{ fontSize: 16 }} />
+                </IconButton>
+              </span>
+            </Tooltip>
+          )}
         </Stack>
       )}
 

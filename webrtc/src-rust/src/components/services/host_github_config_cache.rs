@@ -87,10 +87,12 @@ fn decrypt_token(stored: &[u8]) -> Option<String> {
 /// deploy, another instance's PUT. A transient DB error here must never wipe a working
 /// config, so it logs and keeps serving the last-known snapshot.
 pub fn start_host_github_config_refresher(cache: web::Data<HostGithubConfigCache>, pool: PgPool) {
+    // `.max(1)` — a zero refresh is a tight loop against the database, not a fast refresh.
     let secs = std::env::var("HOST_GITHUB_CONFIG_REFRESH_SECS")
         .ok()
         .and_then(|v| v.parse::<u64>().ok())
-        .unwrap_or(60);
+        .unwrap_or(60)
+        .max(1);
 
     tokio::spawn(async move {
         loop {

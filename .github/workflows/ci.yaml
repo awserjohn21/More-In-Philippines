@@ -109,6 +109,7 @@ jobs:
           - booking.json
           - chat.json
           - db_api.json
+          - host_branding.json
           - host_github_config.json
           - host_group_roster.json
           - invites.json
@@ -199,6 +200,10 @@ jobs:
     # without changing what gets compiled or how tests behave.
     env:
       CARGO_PROFILE_DEV_DEBUG: 0
+      # Same rustc stack exhaustion the backend image hit (see Dockerfile.backend): the
+      # recursive HIR walk over generated crates like aws-sdk-s3 segfaults on the default
+      # 8 MiB stack. Value per rustc's own crash output.
+      RUST_MIN_STACK: "16777216"
 
     services:
       postgres:
@@ -273,6 +278,20 @@ jobs:
       - name: Load schema into throwaway DB
         run: PGPASSWORD=postgres psql -h localhost -U postgres -d postgres -f ../db/dump.sql
 
+      # db/schema.sql is what a DEPLOYMENT loads; dump.sql is the CI fixture and carries real
+      # users' data, so it must never reach a host. Nothing else here exercises schema.sql, so
+      # without this it would rot silently the first time dump.sql changed. Own database, so a
+      # failure here cannot disturb the one the rest of this job uses.
+      - name: Verify the production schema loads
+        run: |
+          set -euo pipefail
+          export PGPASSWORD=postgres
+          psql -h localhost -U postgres -d postgres -c 'CREATE DATABASE schema_check;'
+          psql -h localhost -U postgres -d schema_check -v ON_ERROR_STOP=1 -q -f ../db/schema.sql
+          # Regenerating from dump.sql must be a no-op; a drifted schema.sql is the failure mode.
+          python3 ../scripts/make-schema.py
+          git diff --exit-code -- ../db/schema.sql
+
       # dump.sql is a point-in-time snapshot (see CLAUDE.md) -- tables/columns added by
       # later migrations (user_invites, persona_tab_permissions, users.is_paralegal, etc.)
       # aren't in it yet. Replay the root-level migrations on top so the schema matches
@@ -308,13 +327,23 @@ jobs:
         continue-on-error: true
         env:
           SQLX_OFFLINE: "true"
-        run: cargo clippy
+        run: cargo clippy --workspace --all-targets
 
       # Hard gate: all workspace unit tests must pass.
+      #
+      # `--workspace` is load-bearing. Plain `cargo test` builds only the root package, so the
+      # `paywall` member — 19 unit tests and four integration binaries — was never compiled
+      # here, let alone run. `paywall/tests/btcpay_db_e2e.rs` sat broken against a changed
+      # function signature for exactly that reason.
+      #
+      # The `*_e2e` binaries demand a live DATABASE_URL and are not run; `--no-run` still
+      # compiles them, which is what catches that class of rot.
       - name: Unit tests
         env:
           SQLX_OFFLINE: "true"
-        run: cargo test
+        run: |
+          cargo test --workspace --lib --bins
+          cargo test --workspace --no-run
 
   # Builds the MLS/mdk-core WebAssembly module (AD-65 / M1) and runs its
   # in-wasm round-trip smoke check, so the wasm build + getrandom/openmls-js

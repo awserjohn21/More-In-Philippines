@@ -1,4 +1,4 @@
-use std::{env, str::FromStr};
+use std::env;
 use tracing::warn;
 
 use actix_web::HttpRequest;
@@ -34,7 +34,7 @@ pub fn check_auth_bearer(req: &HttpRequest) -> Result<Claims, AppError> {
     if !auth_header.to_lowercase().starts_with("bearer ") {
         return Err(AppError::Unauthorized(
             "Authorization header must be a Bearer token".into(),
-        ))?;
+        ));
     }
 
     let token = auth_header[7..].trim();
