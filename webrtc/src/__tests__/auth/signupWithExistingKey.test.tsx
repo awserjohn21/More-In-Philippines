@@ -36,10 +36,24 @@ jest.mock("../../components/Utils/NostrUtilsExt", () => ({
 }));
 
 const mockedAxiosPost = jest.fn().mockResolvedValue({ data: {} });
-jest.mock("axios", () => ({
-  __esModule: true,
-  default: { post: (...args: unknown[]) => mockedAxiosPost(...args) },
-}));
+// `create` is stubbed because the shell this page renders under now reaches `apiClient`
+// (AuthPageShell -> BrandGlyph -> BrandingState), which calls `axios.create` at module scope.
+// A mock without it fails the whole suite at import time, before any test runs.
+jest.mock("axios", () => {
+  const instance = {
+    post: (...args: unknown[]) => mockedAxiosPost(...args),
+    get: jest.fn().mockResolvedValue({ data: {} }),
+    put: jest.fn().mockResolvedValue({ data: {} }),
+    interceptors: { request: { use: jest.fn() }, response: { use: jest.fn() } },
+  };
+  return {
+    __esModule: true,
+    default: {
+      post: (...args: unknown[]) => mockedAxiosPost(...args),
+      create: () => instance,
+    },
+  };
+});
 
 const mockPublishMetadata = publishMetadata as jest.Mock;
 const mockPublishMetadataExtension = publishMetadataExtension as jest.Mock;

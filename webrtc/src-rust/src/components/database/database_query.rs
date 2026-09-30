@@ -912,7 +912,7 @@ pub async fn add_booked_slot(
         create_notification(
             &mut *tx,
             CreateNotificationParams {
-                recipient_user_id: slot.lawyer_id as i32,
+                recipient_user_id: slot.lawyer_id,
                 notif_type: NotifType::BookingCreated,
                 body: Some(&lawyer_body),
                 reference_id: Some(row.id),
@@ -1014,7 +1014,7 @@ pub async fn add_booked_slot(
         create_notification(
             &mut *tx,
             CreateNotificationParams {
-                recipient_user_id: slot.lawyer_id as i32,
+                recipient_user_id: slot.lawyer_id,
                 notif_type: NotifType::BookingCreated,
                 body: Some(&lawyer_body),
                 reference_id: Some(row.id),

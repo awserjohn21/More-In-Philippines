@@ -1,0 +1,211 @@
+#!/usr/bin/env node
+// TLS-enabled PeerJS signaling server with JWT authentication and booking-based
+// authorization.
+//
+// Replaces `npx peerjs`, which had no authentication of any kind: no token, no origin
+// check, no room validation, bound to 0.0.0.0. The library's own `token` query param is
+// only a reconnect identity check (it decides ID_TAKEN), never an authorization one, and
+// `--key` is a single static string shared by every client. So anyone who could reach this
+// port could register a peer and place calls into a consultation.
+//
+// This is the same hole `yjs-server.cjs` documents and closes, so this file deliberately
+// mirrors it rather than inventing a second pattern: same hand-rolled HS256 verification,
+// same `GET /api/rooms/{id}/access` delegation, same two-tier policy cache, same
+// deny-and-destroy shape. Policy lives in the Rust backend; this process verifies the
+// signature locally and asks.
+const https = require('https');
+const fs = require('fs');
+const path = require('path');
+// Same reasoning as yjs-server.cjs: load webrtc/.env from __dirname so cwd doesn't matter,
+// and real environment variables still win.
+require('dotenv').config({ path: path.join(__dirname, '.env') });
+const crypto = require('crypto');
+const express = require('express');
+const { WebSocketServer } = require('ws');
+const { ExpressPeerServer } = require('peer');
+
+const host = process.env.HOST || '0.0.0.0';
+const port = parseInt(process.env.PEER_PORT || '9000', 10);
+const certFile = process.env.SSL_CERT || './localhost+2.pem';
+const keyFile = process.env.SSL_KEY || './localhost+2-key.pem';
+const apiUrl = (process.env.API_URL || 'https://localhost:6969').replace(/\/+$/, '');
+const peerPath = process.env.PEER_PATH || '/peerjs';
+
+const jwtSecret = process.env.JWT_SECRET;
+if (!jwtSecret) {
+  // Fail loud rather than starting and rejecting every connection with an opaque 401,
+  // which is miserable to debug from the browser side.
+  console.error('[peerjs] JWT_SECRET is not set. Refusing to start.');
+  process.exit(1);
+}
+
+// ── JWT (HS256) ──────────────────────────────────────────────────────────────
+// Hand-rolled rather than pulling in `jsonwebtoken`, and identical to yjs-server.cjs:
+// because we compute the HMAC ourselves and never consult the token's own `alg` header,
+// algorithm-confusion attacks are structurally impossible here.
+
+/** Verifies an HS256 access token and returns its claims, or null. */
+const verifyToken = (token) => {
+  const parts = token.split('.');
+  if (parts.length !== 3) return null;
+
+  const expected = Buffer.from(
+    crypto.createHmac('sha256', jwtSecret).update(`${parts[0]}.${parts[1]}`).digest('base64url'),
+  );
+  const actual = Buffer.from(parts[2]);
+  if (actual.length !== expected.length || !crypto.timingSafeEqual(actual, expected)) return null;
+
+  let claims;
+  try {
+    claims = JSON.parse(Buffer.from(parts[1], 'base64url').toString());
+  } catch {
+    return null;
+  }
+  if (claims.token_type !== 'access') return null;
+  // 30s of leeway, matching yjs-server.cjs: this process and the Rust backend may sit on
+  // different hosts, and a 5-minute token leaves no room for clock skew.
+  if (typeof claims.exp !== 'number' || claims.exp * 1000 + 30_000 <= Date.now()) return null;
+  if (!Number.isInteger(claims.user_id)) return null;
+  return claims;
+};
+
+// ── Peer ids ─────────────────────────────────────────────────────────────────
+/**
+ * Peer ids are `<roomId>-<epoch>-<uuid>`, mirroring the Yjs doc-name convention.
+ *
+ * A bare uuid — what this client sent before authentication existed — carries no room, so
+ * the server would have nothing to authorize against. The room id is not a secret among
+ * participants (it is the lawyer's own user id, already visible in the room), so encoding
+ * it costs nothing and makes every connection self-describing.
+ *
+ * The epoch is namespacing only, exactly as in yjs-server.cjs: authorization is per-room,
+ * so only the room id is returned.
+ */
+const PEER_ID_RE = /^(\d+)-(\d+)-([0-9a-fA-F-]{36})$/;
+const parsePeerRoomId = (id) => {
+  const m = PEER_ID_RE.exec(id ?? '');
+  return m ? m[1] : null;
+};
+
+// ── Policy (delegated to the Rust backend) ───────────────────────────────────
+const ALLOW_TTL_MS = 60_000;
+// Denials expire faster: a denied client reconnects on a backoff forever, so caching
+// protects the backend, but a client whose booking window just opened should not wait a
+// full minute to get in.
+const DENY_TTL_MS = 15_000;
+const policyCache = new Map(); // `${userId}:${roomId}` -> { access, expiresAt }
+
+/** Resolves 'host' | 'participant' | 'none'. Fails closed on any error. */
+const resolveAccess = async (userId, roomId, token) => {
+  // Host-ness is provable from the token alone (room_id IS the owner's user id), so the
+  // lawyer's own room never costs a round trip.
+  if (parseInt(roomId, 10) === userId) return 'host';
+
+  const key = `${userId}:${roomId}`;
+  const hit = policyCache.get(key);
+  if (hit && hit.expiresAt > Date.now()) return hit.access;
+
+  let access = 'none';
+  try {
+    const res = await fetch(`${apiUrl}/api/rooms/${roomId}/access`, {
+      headers: { Authorization: `Bearer ${token}` },
+      signal: AbortSignal.timeout(3000),
+    });
+    // The endpoint answers 200 for allow *and* deny, so any non-2xx means the policy
+    // could not run -- treat it as broken, not as a decision.
+    if (res.ok) {
+      const body = await res.json();
+      if (body && body.allowed === true) {
+        access = body.role === 'host' ? 'host' : 'participant';
+      }
+    } else {
+      console.error(`[peerjs] policy returned ${res.status} for room ${roomId}`);
+    }
+  } catch (err) {
+    console.error(`[peerjs] policy lookup failed for room ${roomId}: ${err.message}`);
+  }
+
+  policyCache.set(key, {
+    access,
+    expiresAt: Date.now() + (access === 'none' ? DENY_TTL_MS : ALLOW_TTL_MS),
+  });
+  return access;
+};
+
+// Bound the cache in a long-lived process.
+setInterval(() => {
+  const now = Date.now();
+  for (const [key, entry] of policyCache) {
+    if (entry.expiresAt <= now) policyCache.delete(key);
+  }
+}, 60_000).unref();
+
+// ── Server ───────────────────────────────────────────────────────────────────
+const app = express();
+const server = https.createServer(
+  { key: fs.readFileSync(keyFile), cert: fs.readFileSync(certFile) },
+  app,
+);
+
+/**
+ * `noServer: true` is the whole trick. `peer` otherwise passes `{ server }` straight to
+ * `ws`, which attaches its own 'upgrade' listener and would accept the socket before any
+ * of our checks ran. `createWebSocketServer` is the library's injection point; taking it
+ * over means every upgrade goes through the handler below first.
+ */
+let peerWss = null;
+const peerServer = ExpressPeerServer(server, {
+  path: '/',
+  createWebSocketServer: (options) => {
+    peerWss = new WebSocketServer({ path: options.path, noServer: true });
+    return peerWss;
+  },
+});
+app.use(peerPath, peerServer);
+
+const deny = (socket, status, reason) => {
+  console.warn(`[peerjs] upgrade denied (${status}): ${reason}`);
+  const text = status === 401 ? 'Unauthorized' : 'Forbidden';
+  socket.write(`HTTP/1.1 ${status} ${text}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
+  socket.destroy();
+};
+
+server.on('upgrade', async (req, socket, head) => {
+  // The socket sits idle across the await below. Without this, a client that navigates
+  // away mid-policy-call raises an unhandled 'error' and takes the process down — the
+  // same crash yjs-server.cjs guards against.
+  socket.on('error', () => {});
+
+  const url = new URL(req.url, 'https://localhost');
+  const id = url.searchParams.get('id');
+  const roomId = parsePeerRoomId(id);
+  if (!roomId) return deny(socket, 403, `bad peer id "${id}"`);
+
+  // The access token rides in `token` because the PeerJS client sends no other
+  // caller-controlled parameter on the handshake.
+  const token = url.searchParams.get('token');
+  const claims = token && verifyToken(token);
+  if (!claims) return deny(socket, 401, `room ${roomId}: missing or invalid token`);
+
+  const access = await resolveAccess(claims.user_id, roomId, token);
+  if (access === 'none') {
+    return deny(socket, 403, `user ${claims.user_id} not authorized for room ${roomId}`);
+  }
+  if (socket.destroyed) return; // client gave up while we were asking
+
+  // Swap the JWT out before `peer` sees it. The library stores `token` as the client's
+  // reconnect identity and compares it on any later connection reusing the same peer id —
+  // so a refreshed JWT would read as ID_TAKEN. It would also park a live credential in the
+  // realm's in-memory client registry for the life of the process. The uuid segment is
+  // stable for this peer id and serves the library's purpose exactly as well.
+  url.searchParams.set('token', id.slice(id.lastIndexOf('-') + 1));
+  req.url = `${url.pathname}${url.search}`;
+
+  peerWss.handleUpgrade(req, socket, head, (ws) => {
+    peerWss.emit('connection', ws, req);
+  });
+});
+
+server.listen(port, host, () => {
+  console.log(`[peerjs] authenticated signaling server on wss://${host}:${port}${peerPath}`);
+});

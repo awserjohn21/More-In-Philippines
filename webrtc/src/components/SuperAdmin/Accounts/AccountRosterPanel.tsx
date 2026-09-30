@@ -4,7 +4,7 @@ import {
 } from "@mui/material";
 import api, { extractApiError, extractApiErrorCode } from "../../Utils/apiClient";
 import { showAlert } from "../../Utils/AlertContext";
-import { SectionRule, SoftChip } from "../hostChrome";
+import { Pager, SectionRule, SoftChip } from "../hostChrome";
 
 /** One approved Paralegal, from the account-admin roster. */
 interface AccountRosterItem {
@@ -17,6 +17,9 @@ interface AccountRosterItem {
   department: string | null;
   deactivated_at: string | null;
 }
+
+/** Matches the invite list and the lawyer queue, so the accounts tab pages uniformly. */
+const PAGE_SIZE = 6;
 
 const PERSONA_LABEL: Record<AccountRosterItem["persona"], string> = {
   paralegal: "Paralegal",
@@ -49,6 +52,7 @@ const ROSTER_ACTION_SX = {
 function AccountRosterPanel() {
   const [roster, setRoster] = useState<AccountRosterItem[]>([]);
   const [loading, setLoading] = useState(false);
+  const [page, setPage] = useState(0);
 
   const fetchRoster = useCallback(async () => {
     setLoading(true);
@@ -104,9 +108,27 @@ function AccountRosterPanel() {
     }
   }, [fetchRoster, setAccountActive]);
 
+  const pageCount = Math.max(1, Math.ceil(roster.length / PAGE_SIZE));
+  // Clamped rather than stored: deleting the last row of the last page would otherwise leave
+  // the pager pointing past the end and the list blank.
+  const safePage = Math.min(page, pageCount - 1);
+  const pageRows = roster.slice(safePage * PAGE_SIZE, safePage * PAGE_SIZE + PAGE_SIZE);
+  const rangeStart = roster.length === 0 ? 0 : safePage * PAGE_SIZE + 1;
+  const rangeEnd = safePage * PAGE_SIZE + pageRows.length;
+
   return (
     <Box sx={{ maxWidth: 1180 }}>
-      <SectionRule label="Paralegals" />
+      <SectionRule
+        label="Paralegals"
+        right={
+          <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
+            <Typography sx={{ fontSize: "0.66rem", color: "text.secondary", whiteSpace: "nowrap" }}>
+              {rangeStart}–{rangeEnd} of {roster.length}
+            </Typography>
+            <Pager page={safePage} pageCount={pageCount} onChange={setPage} />
+          </Box>
+        }
+      />
       <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
         Deactivating signs the account out and blocks login while keeping every record intact.
         Deletion is permanent and is refused for any account with activity history.
@@ -118,7 +140,7 @@ function AccountRosterPanel() {
       )}
 
       <Stack spacing={1.25}>
-        {roster.map((r) => (
+        {pageRows.map((r) => (
           <Card
             key={r.npub}
             elevation={0}

@@ -218,9 +218,11 @@ function EscalationWidget() {
         color="primary"
         size="medium"
         onClick={() => setOpen(true)}
-        // Raised on phones so it clears a bottom-anchored message composer, which it was
-        // sitting directly on top of in the chat pages.
-        sx={{ position: "fixed", bottom: { xs: 92, sm: 24 }, left: 24, zIndex: 1300 }}
+        // Clear of whatever owns the bottom of the page. It has to float — every
+        // authenticated role can file, including on pages with no top bar to live in — so the
+        // offset is what keeps it out of the way: a chat composer on phones, and the session
+        // room's 82px control band on desktop, where it sat over the left end of the bar.
+        sx={{ position: "fixed", bottom: { xs: 92, sm: 96 }, left: 24, zIndex: 1300 }}
         aria-label="Report an issue"
       >
         <ReportProblemIcon />

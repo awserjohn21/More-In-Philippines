@@ -187,6 +187,16 @@
 	.session-shell.session-shell--chat-open {
 		padding-right: var(--session-chat-width);
 	}
+
+	/* Full height only here. The shell makes room at this width, so the header and control
+	   bands already stop at the panel's edge — leaving the panel inset to band 2 left their
+	   corners as empty black rectangles beside it. Below 992px the shell does NOT narrow and
+	   the panel overlays the room, where a full-height column would cover the header and the
+	   control bar: the exact leak the band-2 inset was introduced to stop. */
+	.chat-sidebar {
+		top: 0;
+		bottom: 0;
+	}
 }
 
 @media (max-width: 991px) {
@@ -228,8 +238,14 @@
 		right: 0;
 		width: 100%;
 		max-width: 100%;
-		height: 78vh;
-		max-height: calc(100vh - var(--session-header-h) - var(--session-controls-h));
+		/* Fills band 2 rather than a fraction of it. At 78vh the sheet docked to the
+		   control bar and left the rest of the band empty above it — a strip of dead
+		   room between the header and the panel. The second declaration wins where
+		   `dvh` is understood: on a phone `100vh` counts the retractable URL bar, so
+		   a vh-only sheet is that bar's height too tall and its top slides under the
+		   header. */
+		height: calc(100vh - var(--session-header-h) - var(--session-controls-h));
+		height: calc(100dvh - var(--session-header-h) - var(--session-controls-h));
 		border-left: none;
 		border-top-left-radius: 16px;
 		border-top-right-radius: 16px;

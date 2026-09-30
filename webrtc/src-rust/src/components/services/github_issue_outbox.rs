@@ -64,10 +64,13 @@ pub fn start_github_issue_outbox_worker(
         );
     }
 
+    // `.max(1_000)` — a zero poll would claim batches in a tight loop, hammering the database
+    // and GitHub's rate limit together.
     let poll_ms = std::env::var("GITHUB_OUTBOX_POLL_MS")
         .ok()
         .and_then(|v| v.parse::<u64>().ok())
-        .unwrap_or(POLL_MS);
+        .unwrap_or(POLL_MS)
+        .max(1_000);
     let batch = std::env::var("GITHUB_OUTBOX_BATCH")
         .ok()
         .and_then(|v| v.parse::<i64>().ok())

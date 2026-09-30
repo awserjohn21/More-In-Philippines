@@ -18,16 +18,45 @@ export interface TimeSlot {
  * one of them faking it with a stub.
  */
 
-/** Fixed 6 daily slots (8-9, 9:30-10:30, 11-12, 12:30-1:30, 2-3, 3:30-4:30). */
+/**
+ * Consultation length, and the gap before the next one starts. Together they set the cadence:
+ * 50 + 10 = one slot per hour, always starting on the hour.
+ *
+ * `SLOT_MINUTES` must stay at or below the room's own hard cap (`session_max_duration` in
+ * `websockets/video_conference.rs`): a slot longer than the cap books time the room terminates
+ * before reaching, and that termination erases the session's documents. Change one, change the
+ * other.
+ */
+export const SLOT_MINUTES = 50;
+export const SLOT_GAP_MINUTES = 10;
+
+/**
+ * Fixed 9 daily slots: 8:00–8:50, 9:00–9:50, … 16:00–16:50.
+ *
+ * The previous table ran 60-minute slots with 30-minute gaps — a 90-minute cadence, which is
+ * why its starts alternated between the hour and the half hour (8:00, 9:30, 11:00, 12:30 …)
+ * and read as irregular despite being perfectly even. At 50 + 10 the cadence is a round hour,
+ * so every slot starts on it.
+ *
+ * Still a literal table rather than a loop: individual slots are the thing that gets adjusted
+ * in practice — dropping one for a lunch break, shortening the day — and a table takes that
+ * edit without anyone having to reason about a generator. `endMin` is spelled out per row for
+ * the same reason.
+ */
 export function generateDayTimeSlots(date: Date): TimeSlot[] {
   const slots: TimeSlot[] = [];
-  const hours = [
-    { start: 8, end: 9 },
-    { start: 9, startMin: 30, end: 10, endMin: 30 },
-    { start: 11, end: 12 },
-    { start: 12, startMin: 30, end: 13, endMin: 30 },
-    { start: 14, end: 15 },
-    { start: 15, startMin: 30, end: 16, endMin: 30 },
+  // Typed rather than inferred: every row below starts on the hour, so an inferred type would
+  // drop `startMin` and a later half-hour slot would not compile without touching this line.
+  const hours: { start: number; startMin?: number; end: number; endMin?: number }[] = [
+    { start: 8, end: 8, endMin: 50 },
+    { start: 9, end: 9, endMin: 50 },
+    { start: 10, end: 10, endMin: 50 },
+    { start: 11, end: 11, endMin: 50 },
+    { start: 12, end: 12, endMin: 50 },
+    { start: 13, end: 13, endMin: 50 },
+    { start: 14, end: 14, endMin: 50 },
+    { start: 15, end: 15, endMin: 50 },
+    { start: 16, end: 16, endMin: 50 },
   ];
 
   hours.forEach((slot, index) => {

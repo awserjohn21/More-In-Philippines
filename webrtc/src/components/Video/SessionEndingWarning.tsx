@@ -56,7 +56,9 @@ const SessionEndingWarning = memo(({ endsAt }: SessionEndingWarningProps) => {
         variant="body2"
         sx={{ color: "warning.contrastText", fontWeight: 600, fontVariantNumeric: "tabular-nums" }}
       >
-        This session ends in {formatRemaining(remaining)} — everyone will be disconnected automatically.
+        This session ends in {formatRemaining(remaining)} — everyone will be disconnected
+        automatically, and this room's documents will no longer be available. Download
+        anything you need to keep.
       </Typography>
     </Box>
   );

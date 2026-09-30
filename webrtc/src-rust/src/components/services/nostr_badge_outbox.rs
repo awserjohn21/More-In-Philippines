@@ -66,7 +66,9 @@ async fn worker_loop(pool: PgPool, poll_ms: u64, batch: i64, max_attempts: i32) 
     // A prior process crashing mid-delivery would otherwise strand rows in `in_flight` forever.
     match reset_stranded_in_flight(&pool).await {
         Ok(0) => {}
-        Ok(n) => warn!("[nostr_badge_outbox] reset {n} stranded in_flight badge(s) to pending on startup"),
+        Ok(n) => warn!(
+            "[nostr_badge_outbox] reset {n} stranded in_flight badge(s) to pending on startup"
+        ),
         Err(e) => error!("[nostr_badge_outbox] failed to reset stranded in_flight rows: {e}"),
     }
 
@@ -180,7 +182,10 @@ async fn deliver_one(pool: &PgPool, row: BadgeRow, max_attempts: i32) {
                 }
                 warn!(
                     badge_id = row.id,
-                    npub = row.npub, attempts, permanent, "[nostr_badge_outbox] giving up on publishing this badge"
+                    npub = row.npub,
+                    attempts,
+                    permanent,
+                    "[nostr_badge_outbox] giving up on publishing this badge"
                 );
                 log_event(
                     pool,
@@ -207,7 +212,10 @@ async fn deliver_one(pool: &PgPool, row: BadgeRow, max_attempts: i32) {
                 }
                 warn!(
                     badge_id = row.id,
-                    npub = row.npub, attempts, backoff, "[nostr_badge_outbox] delivery failed, will retry"
+                    npub = row.npub,
+                    attempts,
+                    backoff,
+                    "[nostr_badge_outbox] delivery failed, will retry"
                 );
             }
         }
@@ -259,7 +267,11 @@ async fn revert_to_pending_unconfigured(pool: &PgPool, badge_id: i64) -> Result<
     Ok(())
 }
 
-async fn mark_abandoned(pool: &PgPool, badge_id: i64, error_message: &str) -> Result<(), sqlx::Error> {
+async fn mark_abandoned(
+    pool: &PgPool,
+    badge_id: i64,
+    error_message: &str,
+) -> Result<(), sqlx::Error> {
     let truncated: String = error_message.chars().take(500).collect();
     sqlx::query!(
         "UPDATE account_badges SET nostr_delivery_status = 'abandoned', nostr_last_error = $1

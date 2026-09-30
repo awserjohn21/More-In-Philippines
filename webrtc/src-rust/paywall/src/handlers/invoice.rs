@@ -104,6 +104,11 @@ pub async fn generate_invoice(
     db: web::Data<Database>,
     query: web::Query<InvoiceQuery>,
 ) -> impl Responder {
+    // PAYMENT_GATE
+    if !crate::payments_gate::payments_enabled() {
+        return crate::payments_gate::payments_disabled_response();
+    }
+
     let claims = match crate::auth::check_auth_bearer(&req) {
         Ok(c) => c,
         Err(e) => return e.error_response(),

@@ -1,0 +1,158 @@
+//! Host branding config. GET is public -- the login and landing pages are branded before
+//! anyone authenticates. PUT is Super Admin only (scope guard in `main.rs`).
+//!
+//! Runtime `sqlx::query` rather than the macros, matching `host_github_config`, so a new table
+//! does not force a `.sqlx/` regeneration on every branch that builds this.
+
+use actix_web::{web, HttpRequest, HttpResponse};
+use sqlx::PgPool;
+use tracing::error;
+
+use crate::components::authentication::global_auth::check_auth_bearer;
+use crate::components::errors::ApiError;
+use crate::components::services::audit_log::{log_event, LogEventParams};
+use crate::components::structs::host_branding::{
+    validate_color, validate_icon_key, validate_logo_data_url, validate_product_name,
+    HostBrandingResponse, UpdateHostBrandingRequest,
+};
+
+type BrandingRow = (
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+);
+
+const SELECT_COLS: &str = "product_name, accent_color, sidebar_color, highlight_color, \
+                           icon_key, logo_data_url";
+
+async fn load(pool: &PgPool) -> Result<HostBrandingResponse, ApiError> {
+    let row: Option<BrandingRow> = sqlx::query_as(&format!(
+        "SELECT {SELECT_COLS} FROM host_branding WHERE id = 1"
+    ))
+    .fetch_optional(pool)
+    .await
+    .map_err(|e| {
+        error!(error = ?e, "[HOST_BRANDING] failed to load branding");
+        ApiError::Db(e)
+    })?;
+
+    // A missing row is the default branding, not an error: the instance simply looks as built.
+    let (product_name, accent_color, sidebar_color, highlight_color, icon_key, logo_data_url) =
+        row.unwrap_or_default();
+    Ok(HostBrandingResponse {
+        product_name,
+        accent_color,
+        sidebar_color,
+        highlight_color,
+        icon_key,
+        logo_data_url,
+    })
+}
+
+/// GET /api/host_branding — public.
+pub async fn get_host_branding(pool: web::Data<PgPool>) -> Result<HttpResponse, ApiError> {
+    let branding = load(pool.get_ref()).await?;
+    Ok(HttpResponse::Ok()
+        // Not cached. This was `max-age=60` to spare a database hit per page load, which made
+        // a save look like it had failed: the Host changed the branding, reloaded, and the
+        // browser served its own copy from before the save for the next minute. A singleton
+        // primary-key lookup is not worth that, and branding is exactly the thing an operator
+        // reloads to confirm.
+        .insert_header(("Cache-Control", "no-store"))
+        .json(branding))
+}
+
+/// PUT /api/superadmin/host_branding — Super Admin only.
+///
+/// Every field is optional: omitted leaves the stored value, `""` clears it back to the
+/// built-in default. Validation is all-or-nothing, so a bad colour cannot land a half-applied
+/// theme.
+pub async fn update_host_branding(
+    req: HttpRequest,
+    pool: web::Data<PgPool>,
+    body: web::Json<UpdateHostBrandingRequest>,
+) -> Result<HttpResponse, ApiError> {
+    let claims = check_auth_bearer(&req)?;
+
+    let name = validate_product_name(body.product_name.as_ref()).map_err(ApiError::BadRequest)?;
+    let accent = validate_color(body.accent_color.as_ref(), "Accent colour")
+        .map_err(ApiError::BadRequest)?;
+    let sidebar = validate_color(body.sidebar_color.as_ref(), "Sidebar colour")
+        .map_err(ApiError::BadRequest)?;
+    let highlight = validate_color(body.highlight_color.as_ref(), "Highlight colour")
+        .map_err(ApiError::BadRequest)?;
+    let icon = validate_icon_key(body.icon_key.as_ref()).map_err(ApiError::BadRequest)?;
+    let logo = validate_logo_data_url(body.logo_data_url.as_ref()).map_err(ApiError::BadRequest)?;
+
+    let (name_set, name_val) = name.to_bind();
+    let (accent_set, accent_val) = accent.to_bind();
+    let (sidebar_set, sidebar_val) = sidebar.to_bind();
+    let (highlight_set, highlight_val) = highlight.to_bind();
+    let (icon_set, icon_val) = icon.to_bind();
+    let (logo_set, logo_val) = logo.to_bind();
+
+    // The row is seeded by the migration, but an ON CONFLICT upsert means a database that
+    // somehow lost it still takes the write rather than silently updating nothing.
+    sqlx::query(
+        "INSERT INTO host_branding (id, product_name, accent_color, sidebar_color,
+                                    highlight_color, icon_key, logo_data_url,
+                                    updated_by_user_id, updated_at)
+         VALUES (1, $2, $4, $6, $8, $10, $12, $13, now())
+         ON CONFLICT (id) DO UPDATE SET
+             product_name    = CASE WHEN $1  THEN $2  ELSE host_branding.product_name    END,
+             accent_color    = CASE WHEN $3  THEN $4  ELSE host_branding.accent_color    END,
+             sidebar_color   = CASE WHEN $5  THEN $6  ELSE host_branding.sidebar_color   END,
+             highlight_color = CASE WHEN $7  THEN $8  ELSE host_branding.highlight_color END,
+             icon_key        = CASE WHEN $9  THEN $10 ELSE host_branding.icon_key        END,
+             logo_data_url   = CASE WHEN $11 THEN $12 ELSE host_branding.logo_data_url   END,
+             updated_by_user_id = $13,
+             updated_at         = now()",
+    )
+    .bind(name_set)
+    .bind(name_val)
+    .bind(accent_set)
+    .bind(accent_val)
+    .bind(sidebar_set)
+    .bind(sidebar_val)
+    .bind(highlight_set)
+    .bind(highlight_val)
+    .bind(icon_set)
+    .bind(icon_val)
+    .bind(logo_set)
+    .bind(logo_val)
+    .bind(claims.user_id)
+    .execute(pool.get_ref())
+    .await
+    .map_err(|e| {
+        error!(error = ?e, "[HOST_BRANDING] failed to update branding");
+        ApiError::Db(e)
+    })?;
+
+    // The logo itself is never logged -- it is a quarter-megabyte of base64.
+    log_event(
+        pool.get_ref(),
+        LogEventParams {
+            category: "account_admin",
+            event_type: "branding.updated",
+            severity: "info",
+            actor_user_id: Some(claims.user_id),
+            actor_npub: None,
+            actor_role: Some(&claims.role),
+            message: "Host branding updated",
+            details: Some(serde_json::json!({
+                "product_name_changed": name_set,
+                "accent_changed": accent_set,
+                "sidebar_changed": sidebar_set,
+                "highlight_changed": highlight_set,
+                "icon_changed": icon_set,
+                "logo_changed": logo_set,
+            })),
+        },
+    )
+    .await;
+
+    Ok(HttpResponse::Ok().json(load(pool.get_ref()).await?))
+}

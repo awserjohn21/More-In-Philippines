@@ -75,10 +75,14 @@ impl TabAccessCache {
 /// multi-process deploy, another instance's PUT. A transient DB error here must never revoke
 /// everyone's access, so it logs and keeps serving the last-known snapshot.
 pub fn start_tab_access_refresher(cache: web::Data<TabAccessCache>, pool: PgPool) {
+    // `.max(1)`: a `0` here is `sleep(Duration::ZERO)`, which spins this loop against the
+    // database with no delay at all. Negatives cannot reach it (u64 fails to parse and falls
+    // back), so zero is the only value that bites.
     let secs = std::env::var("TAB_ACCESS_REFRESH_SECS")
         .ok()
         .and_then(|v| v.parse::<u64>().ok())
-        .unwrap_or(60);
+        .unwrap_or(60)
+        .max(1);
 
     tokio::spawn(async move {
         loop {
@@ -140,6 +144,7 @@ mod tests {
             ("paralegal", "accounts"),
             ("paralegal", "tab_permissions"),
             ("paralegal", "github_config"),
+            ("paralegal", "branding"),
         ];
         for (role, tab) in ineligible_pairs {
             assert!(

@@ -46,7 +46,12 @@ services:
       POSTGRES_USER: test_user
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
     volumes:
-      - ./db/dump.sql:/docker-entrypoint-initdb.d/01_schema.sql
+      # schema.sql, NOT dump.sql. dump.sql is the CI fixture and carries 131 real users, 157
+      # affidavit submissions, chat messages and payment history — loading it here seeds a
+      # host's instance with other people's personal data, and with super_admin rows nobody
+      # here holds the key for. schema.sql is the same structure with the data removed.
+      # Only runs on an empty data directory, so an existing deployment is unaffected.
+      - ./db/schema.sql:/docker-entrypoint-initdb.d/01_schema.sql
       - db_data:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U test_user -d autodrafter"]
@@ -71,6 +76,21 @@ services:
       # main.rs's hardcoded CORS fallback list is old dev-LAN IPs — useless here, must be
       # set explicitly to wherever Caddy is actually serving the frontend from.
       CORS_ALLOWED_ORIGINS: https://${DEPLOY_DOMAIN}
+      # Base URL baked into every Super Admin invite link. Without it the backend falls back to
+      # https://localhost:5173, so every paralegal invite would point at the recipient's own
+      # machine — a link that generates cleanly, looks plausible and goes nowhere.
+      FRONTEND_BASE_URL: https://${DEPLOY_DOMAIN}
+      # First boot only. A database created from db/schema.sql has no accounts, and Super
+      # Admin is the only role that can invite paralegals or configure the instance. Set this
+      # to your own npub before the first `up`, then remove it — it is ignored once any super
+      # admin exists, so it cannot be used to escalate later.
+      BOOTSTRAP_SUPER_ADMIN_NPUB: ${BOOTSTRAP_SUPER_ADMIN_NPUB:-}
+      # GitHub issue outbox. Optional, and empty is treated as unset: leave these out of
+      # .env.deploy and the worker logs once and never spawns, which is the correct behaviour
+      # for an environment with no real destination. Without them passed through at all,
+      # though, there was no way to switch it on — tickets would insert and never be delivered.
+      HOST_GITHUB_TOKEN: ${HOST_GITHUB_TOKEN:-}
+      HOST_GITHUB_REPO_URL: ${HOST_GITHUB_REPO_URL:-}
       # TURN. The backend mints short-lived relay credentials from this secret — it must be the
       # same value the coturn service below is started with, or every allocation is rejected
       # with a 401 that looks exactly like an unreachable server.
@@ -113,6 +133,38 @@ services:
       timeout: 5s
       retries: 5
       start_period: 5s
+
+  # Lightning / on-chain payments, refunds and monthly pro bono codes. A second binary out of
+  # the SAME backend image (the workspace build already produces it), not a second build.
+  #
+  # It was absent from every compose file until now, so a deployment shipped with none of those
+  # routes answering — the frontend's calls to VITE_PAYWALL_SERVER_URL simply failed to
+  # connect, which reads as "pro bono code generation is broken" rather than as a missing
+  # service.
+  paywall:
+    image: ${AR_HOST}/backend:latest
+    build:
+      context: .
+      dockerfile: Dockerfile.backend
+    command: ["./paywall"]
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      # Same database as the backend: pro_bono_codes, invoices and refunds are read by both.
+      DATABASE_URL: postgres://test_user:${POSTGRES_PASSWORD}@db:5432/autodrafter
+      USE_HTTPS: "false" # Caddy terminates TLS, same as the backend
+      JWT_SECRET: ${JWT_SECRET}
+      AUTODRAFTER_SECRET: ${AUTODRAFTER_SECRET}
+      # PAYMENT_GATE: unset means paid booking is refused and pro bono is the only route.
+      PAYMENTS_ENABLED: ${PAYMENTS_ENABLED:-}
+    healthcheck:
+      # No /health route on this service, so the check is "is the port answering at all".
+      test: ["CMD-SHELL", "curl -sf http://localhost:8084/ -o /dev/null || curl -s http://localhost:8084/ -o /dev/null -w '%{http_code}' | grep -q '^[45]' || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
 
   yjs:
     image: ${AR_HOST}/yjs:${IMAGE_TAG:-latest}
@@ -197,9 +249,15 @@ services:
         VITE_API_URL: https://${DEPLOY_DOMAIN}:6969
         VITE_WS_URL_QUILL: https://${DEPLOY_DOMAIN}:1234
         VITE_WS_URL_PEER: https://${DEPLOY_DOMAIN}:9000/peerjs
-        # Spelled out explicitly rather than relying on the Dockerfile/code default --
-        # the firm's policy is MLS for room chat; this is belt-and-suspenders so the
-        # deploy config says what it means instead of depending on an implicit fallback.
+        # Without this the bundle bakes in api.ts's localhost:8084 default and every payment,
+        # refund and pro bono call in a deployment goes to the visitor's own machine.
+        VITE_PAYWALL_SERVER_URL: https://${DEPLOY_DOMAIN}:8084
+        # Without this the bundle falls back to "websocket" — the transport whose messages the
+        # server can read, since it holds the at-rest key. mls is genuinely end-to-end: the
+        # backend only records that a conversation exists.
+        VITE_CHAT_TRANSPORT: mls
+        # The in-room sidebar is a separate transport. Default is a shared Y.Array with no
+        # encryption beyond transport TLS; mls fans pairwise E2E lines to each participant.
         VITE_ROOM_CHAT_TRANSPORT: mls
         VITE_APP_VERSION: ${APP_VERSION:-unknown}
     depends_on:
@@ -218,6 +276,7 @@ services:
       # its own host port mapping, not just 80/443.
       - "6969:6969"
       - "1234:1234"
+      - "8084:8084"
       - "9000:9000"
     volumes:
       # Persists Let's Encrypt certificates across container restarts — without this, every
