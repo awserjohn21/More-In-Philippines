@@ -1,0 +1,36 @@
+# routes.caddy — the path routes shared by BOTH Caddy configs, imported inside each one's site
+# block, so the test server (Caddyfile, Caddy's own HTTPS) and production (Caddyfile.lb, behind
+# Google's load balancer) can never route differently:
+#   /backend/*  -> backend  (prefix stripped: the backend's own routes start at /api, /ws, ...
+#                            and it owns /login, /lawyers, /superadmin, which the SPA uses too,
+#                            so it can't sit at the root)
+#   /yjs/*      -> yjs      (prefix stripped, and it MUST be: yjs-server.cjs takes the doc
+#                            name from the raw request path, so "yjs/<room>" would be refused)
+#   /peerjs*    -> peerjs   (not stripped: the PeerJS server itself is mounted at /peerjs)
+#   anything else -> the static SPA
+# The web build points the bundle at these paths (docker-compose.deploy.yaml, ci.yaml).
+
+handle_path /backend/* {
+	reverse_proxy backend:6969 {
+		# Lets the backend build correct absolute URLs (Blossom descriptors) even though
+		# it never sees the /backend prefix itself -- see blossom.rs's base_url().
+		header_up X-Forwarded-Prefix /backend
+	}
+}
+
+handle_path /yjs/* {
+	reverse_proxy yjs:1234
+}
+
+@peerjs path /peerjs /peerjs/*
+handle @peerjs {
+	reverse_proxy peerjs:9000
+}
+
+# gzip stays static-only, as before: the proxied services were never compressed.
+handle {
+	root * /usr/share/caddy
+	try_files {path} /index.html
+	encode gzip
+	file_server
+}

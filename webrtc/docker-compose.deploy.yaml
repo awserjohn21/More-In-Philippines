@@ -206,6 +206,9 @@ services:
         # deploy config says what it means instead of depending on an implicit fallback.
         VITE_ROOM_CHAT_TRANSPORT: mls
         VITE_APP_VERSION: ${APP_VERSION:-unknown}
+    # Which Caddy config runs: unset = Caddyfile (the test server, Caddy's own HTTPS);
+    # CADDYFILE=Caddyfile.lb on production, behind Google's load balancer. Both are in the image.
+    command: caddy run --config /etc/caddy/${CADDYFILE:-Caddyfile} --adapter caddyfile
     depends_on:
       - backend
       - yjs
