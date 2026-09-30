@@ -194,9 +194,11 @@ services:
       context: .
       dockerfile: Dockerfile.frontend
       args:
-        VITE_API_URL: https://${DEPLOY_DOMAIN}:6969
-        VITE_WS_URL_QUILL: https://${DEPLOY_DOMAIN}:1234
-        VITE_WS_URL_PEER: https://${DEPLOY_DOMAIN}:9000/peerjs
+        # One origin, routed by path (see the Caddyfile). Keep in sync with the "Build and push
+        # web" step in .github/workflows/ci.yaml, which builds the image CD actually ships.
+        VITE_API_URL: https://${DEPLOY_DOMAIN}/backend
+        VITE_WS_URL_QUILL: https://${DEPLOY_DOMAIN}/yjs
+        VITE_WS_URL_PEER: https://${DEPLOY_DOMAIN}/peerjs
         # Spelled out explicitly rather than relying on the Dockerfile/code default --
         # the firm's policy is MLS for room chat; this is belt-and-suspenders so the
         # deploy config says what it means instead of depending on an implicit fallback.
@@ -214,8 +216,9 @@ services:
     ports:
       - "80:80"
       - "443:443"
-      # Caddy fronts backend/Yjs/PeerJS on their own ports too (see Caddyfile) — each needs
-      # its own host port mapping, not just 80/443.
+      # TRANSITIONAL: the bundle now reaches backend/Yjs/PeerJS by path on 443. These three
+      # stay only so a cached older bundle or a rollback to a pre-path commit keeps working;
+      # remove them together with the matching Caddyfile blocks and firewall rules.
       - "6969:6969"
       - "1234:1234"
       - "9000:9000"

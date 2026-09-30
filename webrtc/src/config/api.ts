@@ -1,46 +1,8 @@
-const trimTrailingSlash = (value: string) => value.replace(/\/+$/, "");
+import { toWebSocketBaseUrl, trimTrailingSlash } from "./wsUrl";
 
 const readEnv = (value: string | undefined, fallback: string) => {
 	const normalized = value?.trim();
 	return normalized ? normalized : fallback;
-};
-
-/**
- * True when the app itself is served over TLS. Everything the room carries — documents,
- * chat, the access token in the socket query string — is privileged, so a plaintext
- * WebSocket from a secure page is a misconfiguration, not a preference.
- */
-const pageIsSecure =
-	typeof window !== "undefined" && window.location?.protocol === "https:";
-
-const toWebSocketBaseUrl = (rawUrl: string, envVarName: string) => {
-	const parsedUrl = new URL(rawUrl);
-
-	if (parsedUrl.protocol === "http:") {
-		parsedUrl.protocol = "ws:";
-	} else if (parsedUrl.protocol === "https:") {
-		parsedUrl.protocol = "wss:";
-	}
-
-	// This maps http→ws and https→wss; it does not *upgrade*. An env var that already
-	// says `ws://` stays plaintext, and so does the localhost fallback — which is fine in
-	// dev over http, and a silent downgrade of every session document in production.
-	// Browsers block ws:// from an https:// page anyway, so the alternative to failing
-	// here is an opaque "connection failed" with no stated cause. Fail loud instead, per
-	// the error-handling contract's startup-misconfiguration rule.
-	if (pageIsSecure && parsedUrl.protocol === "ws:") {
-		throw new Error(
-			`[config] ${envVarName} resolves to an insecure ws:// URL (${parsedUrl.origin}) ` +
-				`while the app is served over HTTPS. Set ${envVarName} to an https:// or wss:// ` +
-				`origin — session documents and access tokens travel over this socket.`,
-		);
-	}
-
-	parsedUrl.pathname = "";
-	parsedUrl.search = "";
-	parsedUrl.hash = "";
-
-	return trimTrailingSlash(parsedUrl.toString());
 };
 
 const getDefaultPeerPath = (pathname: string) => {

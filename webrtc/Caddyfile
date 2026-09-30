@@ -14,12 +14,47 @@
 # backend and Yjs already run in plain HTTP/WS internally when USE_HTTPS=false — Caddy is
 # the only thing terminating TLS. PeerJS's deploy invocation (docker-compose.deploy.yaml)
 # drops its local dev script's --sslkey/--sslcert flags to speak plain HTTP internally too.
+#
+# ONE PORT, PATH ROUTING. Production sits behind Google's load balancer, which has one door
+# (443), so everything the browser needs is also served from the main site by path:
+#   /backend/*  -> backend  (prefix stripped: the backend's own routes start at /api, /ws, ...
+#                            and it owns /login, /lawyers, /superadmin, which the SPA uses too,
+#                            so it can't sit at the root)
+#   /yjs/*      -> yjs      (prefix stripped, and it MUST be: yjs-server.cjs takes the doc
+#                            name from the raw request path, so "yjs/<room>" would be refused)
+#   /peerjs*    -> peerjs   (not stripped: the PeerJS server itself is mounted at /peerjs)
+#   anything else -> the static SPA
+# The web build args (docker-compose.deploy.yaml, ci.yaml) point the bundle at these paths.
+#
+# The :6969 / :1234 / :9000 blocks below are TRANSITIONAL. They keep a browser holding a cached
+# older bundle, or a rollback to a pre-path commit, working. Remove them (and their port
+# mappings and firewall rules) once the path layout is confirmed on the test server.
 
 {$DEPLOY_DOMAIN} {
-	root * /usr/share/caddy
-	file_server
-	try_files {path} /index.html
-	encode gzip
+	handle_path /backend/* {
+		reverse_proxy backend:6969 {
+			# Lets the backend build correct absolute URLs (Blossom descriptors) even though
+			# it never sees the /backend prefix itself -- see blossom.rs's base_url().
+			header_up X-Forwarded-Prefix /backend
+		}
+	}
+
+	handle_path /yjs/* {
+		reverse_proxy yjs:1234
+	}
+
+	@peerjs path /peerjs /peerjs/*
+	handle @peerjs {
+		reverse_proxy peerjs:9000
+	}
+
+	# gzip stays static-only, as before: the proxied services were never compressed.
+	handle {
+		root * /usr/share/caddy
+		try_files {path} /index.html
+		encode gzip
+		file_server
+	}
 }
 
 {$DEPLOY_DOMAIN}:6969 {
