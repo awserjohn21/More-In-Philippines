@@ -46,7 +46,12 @@ services:
       POSTGRES_USER: test_user
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
     volumes:
-      - ./db/dump.sql:/docker-entrypoint-initdb.d/01_schema.sql
+      # Read ONLY when Postgres initialises an empty volume -- never on an existing database, so
+      # changing this has no effect on a server that already has data. Unset = dump.sql (the
+      # test snapshot, with test accounts). A new production server sets
+      # DB_INIT_FILE=prod-schema.sql: schema and reference rows only, no accounts (see
+      # scripts/make-prod-schema.sh); its Super Admin is added separately once it's up.
+      - ./db/${DB_INIT_FILE:-dump.sql}:/docker-entrypoint-initdb.d/01_schema.sql
       - db_data:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U test_user -d autodrafter"]

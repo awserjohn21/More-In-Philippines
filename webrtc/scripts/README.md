@@ -70,6 +70,16 @@ at `GET /api/version` and the page puts in bug reports.
   table doesn't list yet, one transaction per file. A new migration must not contain its own
   `BEGIN`/`COMMIT` or `CREATE INDEX CONCURRENTLY`.
 
+For a **new** production server:
+
+- `make-prod-schema.sh` (run on a dev machine, needs Docker) regenerates `db/prod-schema.sql`:
+  `dump.sql`'s schema with every replayable migration applied on top, no test accounts or data,
+  the reference rows the app needs, and `deploy_migrations` pre-filled so the first deploy
+  doesn't re-run migrations the schema already has. It prints how the result differs from
+  `dump.sql` alone; only cosmetic differences are expected. A new server uses it by setting
+  `DB_INIT_FILE=prod-schema.sql` in its `.env.deploy` before its database first starts. It
+  contains no accounts at all; the first Super Admin is added separately.
+
 To run one by hand on the VM (emergency only):
 
 ```bash
