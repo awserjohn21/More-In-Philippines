@@ -147,6 +147,10 @@ import { STAGE_GUTTER_PX, fitTiles, fitPhoneTileHeight } from "./tileGeometry";
 
 interface VideoChatProps {
   displayName: string;
+  /** Session epoch, for the `<roomId>-<epoch>-<uuid>` peer id the signaling server
+   *  authorizes against. SessionPage refuses to render the room until it resolves, so
+   *  this is always a real number here. */
+  sessionEpoch: number;
   /** "End Session for all" (lawyer only) — ends the session for every
    * participant and, for the lawyer, clears their persisted room chat. */
   onEndCall: () => void;
@@ -600,6 +604,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
   onOpenPanel,
   panelUnreadCount = 0,
   controlsContainer,
+  sessionEpoch,
 }) => {
   const theme = useTheme();
   // Phone breakpoint from the mobile spec (≤640px), matching the CSS media queries
@@ -3908,7 +3913,9 @@ const buildDspChainSafe = async (
     // false, every participant parked in pendingPeerIdsRef, and no code path
     // anywhere built a replacement. Now failure means a fresh Peer with a fresh id.
     function createPeer() {
-      const myPeerId = uuidv4();
+      // `<roomId>-<epoch>-<uuid>`, the shape peerjs-server.cjs authorizes against -- a bare
+      // uuid carries no room, so the server has nothing to check and refuses it.
+      const myPeerId = `${room}-${sessionEpoch}-${uuidv4()}`;
       setLocalPeerId(myPeerId);
       openPeerIdRef.current = myPeerId;
       // A fresh uuid means the presence server has never heard this peerId. Without resetting
@@ -3931,7 +3938,16 @@ const buildDspChainSafe = async (
       //
       // debug: 0 now matters for more than noise — peerjs logs its entire options bag, TURN
       // credential included, at debug >= 2. Don't raise it, even temporarily.
-      const peer = new Peer(myPeerId, { ...PEER_CONFIG, config: getIceConfig(), debug: 0 });
+      // Token read here, not closed over: createPeer is re-invoked on every rebuild and
+      // access tokens live ~5 minutes, so a captured one is stale by the second attempt --
+      // same reasoning as connectPresence above. The server swaps this out for the uuid
+      // segment before peerjs sees it, so a refreshed token never reads as ID_TAKEN.
+      const peer = new Peer(myPeerId, {
+        ...PEER_CONFIG,
+        token: useTokenState.getState().accessToken ?? "",
+        config: getIceConfig(),
+        debug: 0,
+      });
       peerRef.current = peer;
 
       peer.on("open", (id) => {

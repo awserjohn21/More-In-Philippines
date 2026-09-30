@@ -983,6 +983,7 @@ function SessionPage() {
               <VideoConference
                 key={sessionRetryKey}
                 displayName={username}
+                sessionEpoch={sessionEpoch}
                 cameraDeviceId={selectedCameraId}
                 micDeviceId={selectedMicId}
                 speakerDeviceId={selectedSpeakerId}

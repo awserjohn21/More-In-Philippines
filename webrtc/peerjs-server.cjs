@@ -14,6 +14,7 @@
 // deny-and-destroy shape. Policy lives in the Rust backend; this process verifies the
 // signature locally and asks.
 const https = require('https');
+const http = require('http');
 const fs = require('fs');
 const path = require('path');
 // Same reasoning as yjs-server.cjs: load webrtc/.env from __dirname so cwd doesn't matter,
@@ -26,6 +27,11 @@ const { ExpressPeerServer } = require('peer');
 
 const host = process.env.HOST || '0.0.0.0';
 const port = parseInt(process.env.PEER_PORT || '9000', 10);
+// Mirrors yjs-server.cjs and the Rust backend's USE_HTTPS toggle: local dev terminates TLS
+// itself (default, unchanged), but behind Caddy this process speaks plain HTTP on its internal
+// port. Certs are read only when actually needed -- a deploy with USE_HTTPS=false must never
+// depend on local mkcert files existing.
+const useHttps = (process.env.USE_HTTPS ?? 'true') !== 'false';
 const certFile = process.env.SSL_CERT || './localhost+2.pem';
 const keyFile = process.env.SSL_KEY || './localhost+2-key.pem';
 const apiUrl = (process.env.API_URL || 'https://localhost:6969').replace(/\/+$/, '');
@@ -142,10 +148,12 @@ setInterval(() => {
 
 // ── Server ───────────────────────────────────────────────────────────────────
 const app = express();
-const server = https.createServer(
-  { key: fs.readFileSync(keyFile), cert: fs.readFileSync(certFile) },
-  app,
-);
+const server = useHttps
+  ? https.createServer(
+      { key: fs.readFileSync(keyFile), cert: fs.readFileSync(certFile) },
+      app,
+    )
+  : http.createServer(app);
 
 /**
  * `noServer: true` is the whole trick. `peer` otherwise passes `{ server }` straight to
@@ -207,5 +215,6 @@ server.on('upgrade', async (req, socket, head) => {
 });
 
 server.listen(port, host, () => {
-  console.log(`[peerjs] authenticated signaling server on wss://${host}:${port}${peerPath}`);
+  const scheme = useHttps ? 'wss' : 'ws';
+  console.log(`[peerjs] authenticated signaling server on ${scheme}://${host}:${port}${peerPath}`);
 });
