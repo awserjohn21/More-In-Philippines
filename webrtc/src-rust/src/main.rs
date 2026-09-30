@@ -19,7 +19,6 @@ use tracing_subscriber::{fmt, EnvFilter};
 
 mod components;
 
-use crate::components::api::ai_chat::handle_chat;
 use crate::components::api::chat::{
     conversation_with, list_conversations, list_messages, mark_read, send_message,
 };
@@ -974,8 +973,6 @@ async fn main() -> std::io::Result<()> {
                     )
                     // AWS services
                     .route("/geocode", web::post().to(get_geocode_address))
-                    // AI Chat
-                    .route("/ai_chat", web::post().to(handle_chat))
                     .route("/log_location", web::post().to(log_location)) // intentional: doc comment says no auth required
                     // Support Tickets — filing only. There is no more in-platform board
                     // (claim/unclaim/resolve/reassign/escalate/due-date) or Tech Admin role to

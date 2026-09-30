@@ -2,7 +2,6 @@
 
 pub mod account_admin;
 pub mod affidavit;
-pub mod aichat;
 pub mod audit_log;
 pub mod auth;
 pub mod aws;

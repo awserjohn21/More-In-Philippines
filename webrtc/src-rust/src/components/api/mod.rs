@@ -3,7 +3,6 @@
 pub mod account_admin;
 pub mod account_tour;
 pub mod affidavit_screening;
-pub mod ai_chat;
 pub mod approval_status;
 pub mod audit_logs;
 pub mod aws;
