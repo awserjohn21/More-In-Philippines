@@ -61,7 +61,11 @@ at `GET /api/version` and the page puts in bug reports.
 
 - `deploy-roll.sh` backs up the database, runs `deploy-migrate.sh`, swaps backend/web/yjs/peerjs
   to the new image tag, health-checks, and rolls back to the previous tag if the new one
-  doesn't come up. `db` and `coturn` are never restarted.
+  doesn't come up. `db` and `coturn` are never restarted. The health check goes through Caddy
+  the way a browser does (HTTPS on the test server, plain HTTP on :80 when `.env.deploy` sets
+  `CADDYFILE=Caddyfile.lb` behind the load balancer) and, for images that carry
+  `caddy/routes.caddy`, also proves `/backend`, `/yjs` and `/peerjs` each reach their own service.
+  Older images skip those route checks, so rolling back to one still works.
 - `deploy-migrate.sh` applies each `db/migrations/*.sql` file the VM's `deploy_migrations`
   table doesn't list yet, one transaction per file. A new migration must not contain its own
   `BEGIN`/`COMMIT` or `CREATE INDEX CONCURRENTLY`.
