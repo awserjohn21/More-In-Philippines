@@ -54,8 +54,10 @@ fixtures, CI wiring, etc.) if you're adding new tests rather than just running t
 
 These two run on the **GCP test VM**, not on your machine. The CD `deploy` job in
 `.github/workflows/ci.yaml` copies them to `/opt/autodrafter/scripts/` and runs
-`deploy-roll.sh <commit-sha>` over an IAP tunnel after every merge to `main`;
-`.github/workflows/rollback.yaml` runs it with an earlier SHA.
+`deploy-roll.sh <commit-sha> <release-label>` over an IAP tunnel after every merge to `main`;
+`.github/workflows/rollback.yaml` runs it with an earlier SHA. The release label is
+`git describe` (`v0.9.0`, or `v0.9.0-3-gabc1234` three commits later), which the backend reports
+at `GET /api/version` and the page puts in bug reports.
 
 - `deploy-roll.sh` backs up the database, runs `deploy-migrate.sh`, swaps backend/web/yjs/peerjs
   to the new image tag, health-checks, and rolls back to the previous tag if the new one
@@ -68,5 +70,18 @@ To run one by hand on the VM (emergency only):
 
 ```bash
 gcloud compute ssh autodrafter-video-test --zone=us-west1-b --tunnel-through-iap
-sudo bash /opt/autodrafter/scripts/deploy-roll.sh <tag>   # a commit SHA, or `latest`
+sudo bash /opt/autodrafter/scripts/deploy-roll.sh <tag> [label]   # a commit SHA, or `latest`
 ```
+
+# Releases
+
+Versions follow [SemVer](https://semver.org) and MIL - Offline's convention: tag `v0.9.0`, title
+"MIL - Online 0.9.0 (alpha)". Cut one from GitHub → Actions → **Release** → Run workflow, with the
+version (no `v`) and a stage. It only accepts a commit that already passed CI on `main`, labels
+that commit's images in Artifact Registry with the version (nothing is rebuilt), and creates the
+tag and a GitHub Release with notes from the merged PRs. `1.0.0-rc.1`-style versions are marked
+pre-release; the rest become the repo's "latest" release.
+
+- `0.9.x`: QA builds. `1.0.0-rc.N`: launch candidates. `1.0.0`: launch.
+- Then: bug fix → PATCH, new feature → MINOR, a change that breaks the MIL - Offline app's use of
+  the API → MAJOR.
