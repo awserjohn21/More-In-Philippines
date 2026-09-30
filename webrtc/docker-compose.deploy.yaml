@@ -194,11 +194,13 @@ services:
       context: .
       dockerfile: Dockerfile.frontend
       args:
-        # One origin, routed by path (see the Caddyfile). Keep in sync with the "Build and push
-        # web" step in .github/workflows/ci.yaml, which builds the image CD actually ships.
-        VITE_API_URL: https://${DEPLOY_DOMAIN}/backend
-        VITE_WS_URL_QUILL: https://${DEPLOY_DOMAIN}/yjs
-        VITE_WS_URL_PEER: https://${DEPLOY_DOMAIN}/peerjs
+        # Paths only, no domain: the browser resolves them against whatever site served it
+        # (src/config/wsUrl.ts resolveAgainstPage), so the SAME web image runs on the test server
+        # and on production -- production deploys the exact images the test server ran. Keep in
+        # sync with the "Build and push web" step in .github/workflows/ci.yaml.
+        VITE_API_URL: /backend
+        VITE_WS_URL_QUILL: /yjs
+        VITE_WS_URL_PEER: /peerjs
         # Spelled out explicitly rather than relying on the Dockerfile/code default --
         # the firm's policy is MLS for room chat; this is belt-and-suspenders so the
         # deploy config says what it means instead of depending on an implicit fallback.

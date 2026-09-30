@@ -1,7 +1,27 @@
-// Kept out of config/api.ts so Jest can test it: api.ts reads Vite's import.meta.env and is
-// swapped wholesale for src/test/apiConfigMock.ts under Jest (see jest.config.cjs).
+// URL helpers for config/api.ts, kept in their own module so Jest can test them: api.ts reads
+// Vite's import.meta.env and is swapped wholesale for src/test/apiConfigMock.ts under Jest
+// (see jest.config.cjs).
 
 export const trimTrailingSlash = (value: string) => value.replace(/\/+$/, "");
+
+/**
+ * Resolves a configured URL against the page that loaded the app.
+ *
+ * A deployed build is given paths only (`VITE_API_URL=/backend`, `/yjs`, `/peerjs` — see the
+ * Caddyfile), so the same web image runs unchanged on the test server and on production: the
+ * browser supplies the domain. An absolute URL (every local dev value) passes through untouched.
+ * Callers always get an absolute URL back, so nothing downstream has to know which kind it was.
+ */
+export const resolveAgainstPage = (
+	raw: string,
+	pageOrigin: string | undefined = typeof window !== "undefined" ? window.location?.origin : undefined,
+) => {
+	if (/^[a-z][a-z0-9+.-]*:/i.test(raw)) return raw;
+	if (!pageOrigin) {
+		throw new Error(`[config] "${raw}" is a relative URL, but there is no page to resolve it against.`);
+	}
+	return new URL(raw, pageOrigin).toString();
+};
 
 /**
  * True when the app itself is served over TLS. Everything the room carries — documents,

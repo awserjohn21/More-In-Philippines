@@ -481,7 +481,6 @@ jobs:
     # below, so CD works before anyone adds the variables. None of these is a secret.
     env:
       AR_HOST: ${{ vars.AR_HOST || 'asia-southeast1-docker.pkg.dev/white-list-504802-c8/autodrafter-video-test' }}
-      DEPLOY_DOMAIN: ${{ vars.DEPLOY_DOMAIN || '203-0-113-10.sslip.io' }}
       GCP_WIF_PROVIDER: ${{ vars.GCP_WIF_PROVIDER || 'projects/751206866646/locations/global/workloadIdentityPools/github/providers/autodrafter-repo' }}
       GCP_DEPLOY_SA: ${{ vars.GCP_DEPLOY_SA || 'cd-deployer@white-list-504802-c8.iam.gserviceaccount.com' }}
       VM: ${{ vars.VM_NAME || 'autodrafter-video-test' }}
@@ -527,7 +526,8 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
       # Same build args as the `web` service in webrtc/docker-compose.deploy.yaml -- keep the two
-      # in sync, since VITE_* values are baked into the bundle at build time.
+      # in sync, since VITE_* values are baked into the bundle at build time. Paths only, never
+      # the domain: that keeps this image deployable to production as-is (deploy-production.yaml).
       - name: Build and push web
         uses: docker/build-push-action@v6
         with:
@@ -536,9 +536,9 @@ jobs:
           push: true
           tags: ${{ env.AR_HOST }}/web:${{ github.sha }}
           build-args: |
-            VITE_API_URL=https://${{ env.DEPLOY_DOMAIN }}/backend
-            VITE_WS_URL_QUILL=https://${{ env.DEPLOY_DOMAIN }}/yjs
-            VITE_WS_URL_PEER=https://${{ env.DEPLOY_DOMAIN }}/peerjs
+            VITE_API_URL=/backend
+            VITE_WS_URL_QUILL=/yjs
+            VITE_WS_URL_PEER=/peerjs
             VITE_ROOM_CHAT_TRANSPORT=mls
             VITE_APP_VERSION=${{ env.APP_VERSION }}
           cache-from: type=gha,scope=ad-web
