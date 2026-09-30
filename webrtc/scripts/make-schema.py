@@ -41,11 +41,12 @@ HEADER = """--
 
 COPY_RE = re.compile(r"^COPY public\.(\w+) \(")
 BANNER_RE = re.compile(r"^-- ={10,}")
+OWNER_RE = re.compile(r"^ALTER .* OWNER TO ")
 
 
 def build(lines: list[str]) -> tuple[str, dict]:
     out: list[str] = []
-    stats = {"emptied": 0, "kept": [], "inserts": 0, "fixture_notes": 0}
+    stats = {"emptied": 0, "kept": [], "inserts": 0, "fixture_notes": 0, "owners": 0}
     i = 0
     while i < len(lines):
         line = lines[i]
@@ -95,6 +96,13 @@ def build(lines: list[str]) -> tuple[str, dict]:
             i += 1
             continue
 
+        # `OWNER TO test_user` is the dump's own dev role. A production schema must not
+        # require a role of that name to exist; objects belong to whoever loads the file.
+        if OWNER_RE.match(line):
+            stats["owners"] += 1
+            i += 1
+            continue
+
         out.append(line)
         i += 1
 
@@ -112,7 +120,7 @@ def main() -> int:
     schema.write_text(text, encoding="utf8")
 
     print(f"emptied {stats['emptied']} tables, dropped {stats['inserts']} INSERT statements, "
-          f"{stats['fixture_notes']} fixture notes")
+          f"{stats['fixture_notes']} fixture notes, {stats['owners']} OWNER TO lines")
     print(f"kept rows in: {', '.join(sorted(stats['kept']))}")
     print(f"{schema} — {len(text.encode()):,} bytes (dump.sql: {dump.stat().st_size:,})")
     return 0

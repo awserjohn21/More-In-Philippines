@@ -666,7 +666,6 @@ CREATE TABLE public.booking_reschedule_requests (
 );
 
 
-ALTER TABLE public.booking_reschedule_requests OWNER TO test_user;
 
 --
 -- Name: booking_reschedule_requests_id_seq; Type: SEQUENCE; Schema: public; Owner: test_user
@@ -719,7 +718,6 @@ CREATE TABLE public.refund_requests (
 );
 
 
-ALTER TABLE public.refund_requests OWNER TO test_user;
 
 --
 -- Name: refund_requests_id_seq; Type: SEQUENCE; Schema: public; Owner: test_user
@@ -751,7 +749,6 @@ CREATE TABLE public.notifications (
 );
 
 
-ALTER TABLE public.notifications OWNER TO test_user;
 
 --
 -- Name: notifications_id_seq; Type: SEQUENCE; Schema: public; Owner: test_user
