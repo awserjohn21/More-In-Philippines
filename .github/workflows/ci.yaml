@@ -559,8 +559,8 @@ jobs:
       # .env.deploy is deliberately NOT in the bundle: it lives only on the VM.
       - name: Copy deploy files to the VM
         run: |
-          tar czf "deploy-$TAG.tgz" -C webrtc docker-compose.deploy.yaml coturn db/dump.sql \
-            scripts/deploy-migrate.sh scripts/deploy-roll.sh -C .. db/migrations
+          # Same bundle script as deploy-production.yaml, so both VMs get the same layout.
+          bash webrtc/scripts/make-deploy-bundle.sh "deploy-$TAG.tgz" test
           gcloud compute scp "deploy-$TAG.tgz" "$VM:/tmp/" --zone="$ZONE" \
             --tunnel-through-iap --quiet --strict-host-key-checking=no
           gcloud compute ssh "$VM" --zone="$ZONE" --tunnel-through-iap --quiet \

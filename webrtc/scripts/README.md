@@ -70,6 +70,11 @@ at `GET /api/version` and the page puts in bug reports.
   table doesn't list yet, one transaction per file. A new migration must not contain its own
   `BEGIN`/`COMMIT` or `CREATE INDEX CONCURRENTLY`.
 
+- `make-deploy-bundle.sh <out.tgz> [test|production]` builds the tarball of files a deploy copies
+  to a VM's `/opt/autodrafter` (compose file, relay config, database init files, deploy and backup
+  scripts, the backup timer, migrations). Both deploy workflows use it; `production` leaves out
+  the test snapshot `db/dump.sql`.
+
 For a **new** production server:
 
 - `make-prod-schema.sh` (run on a dev machine, needs Docker) regenerates `db/prod-schema.sql`:
