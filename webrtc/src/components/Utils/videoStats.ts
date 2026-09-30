@@ -90,8 +90,15 @@ export interface MeshSample {
   peers: PeerSample[];
   /** Sum of outbound video across every peer — the real aggregate uplink demand. */
   totalOutKbps: number;
-  /** Lowest reported headroom across peers. Below totalOutKbps ⇒ saturated. */
-  minAvailOutKbps: number;
+  /**
+   * Lowest reported headroom across peers, in kbps. Below totalOutKbps ⇒ saturated.
+   *
+   * `null` means unmeasured, not zero headroom: either no peer is connected, or every
+   * connected peer's `availableOutgoingBitrate` was absent (Firefox and Safari don't
+   * implement it) or non-positive. Treating that as `0` would read as "saturated" when it
+   * really means "the browser never told us."
+   */
+  minAvailOutKbps: number | null;
   worstJitterMs: number;
   worstRttMs: number;
   /** Distinct qualityLimitationReasons seen this tick. */
@@ -130,8 +137,9 @@ export const sampleFromReport = (
   let out: AnyStat | undefined;
   let inb: AnyStat | undefined;
   let remoteIn: AnyStat | undefined;
-  let pair: AnyStat | undefined;
   let selectedPairId: string | undefined;
+  let firefoxSelectedPair: AnyStat | undefined;
+  let fallbackNominatedPair: AnyStat | undefined;
 
   report.forEach((raw) => {
     const r = raw as AnyStat;
@@ -141,10 +149,21 @@ export const sampleFromReport = (
     else if (type === "inbound-rtp" && kind === "video") inb = r;
     else if (type === "remote-inbound-rtp" && kind === "video") remoteIn = r;
     // Chrome marks the live pair on the transport; Firefox sets `selected` on the pair itself.
-    else if (type === "candidate-pair" && (r.selected || r.nominated) && r.state === "succeeded") pair = r;
-    else if (type === "transport" && r.selectedCandidatePairId) selectedPairId = r.selectedCandidatePairId as string;
+    else if (type === "candidate-pair" && r.state === "succeeded") {
+      if (r.selected) firefoxSelectedPair = r;
+      else if (r.nominated) fallbackNominatedPair = r;
+    } else if (type === "transport" && r.selectedCandidatePairId) selectedPairId = r.selectedCandidatePairId as string;
   });
-  if (!pair && selectedPairId) pair = byId.get(selectedPairId);
+  // Priority: the transport's own selectedCandidatePairId is the authoritative, always-current
+  // signal (what Chrome sets) -- consulting it FIRST, not as a last resort, is what fixes a
+  // real bug: after any ICE restart/re-route, more than one candidate-pair stat can
+  // simultaneously report nominated+succeeded (the old pair's "succeeded" state doesn't get
+  // revoked just because a newer pair took over, and pruning isn't immediate), so picking
+  // "whichever one report() happens to enumerate last" could keep reporting a dead
+  // pre-reroute pair for the rest of the call. Firefox's own `selected` flag is the next most
+  // authoritative signal (also meant to be exclusive, unlike the ambiguous `nominated`); the
+  // nominated+succeeded scan is the last-resort heuristic for whichever combination has neither.
+  const pair = (selectedPairId && byId.get(selectedPairId)) || firefoxSelectedPair || fallbackNominatedPair;
 
   const num = (o: AnyStat | undefined, k: string): number => (typeof o?.[k] === "number" ? (o[k] as number) : 0);
 
@@ -209,9 +228,13 @@ export const summarize = (peers: PeerSample[], at: number = Date.now()): MeshSam
   at,
   peers,
   totalOutKbps: round(peers.reduce((sum, p) => sum + p.outKbps, 0)),
-  minAvailOutKbps: peers.length
-    ? Math.min(...peers.map((p) => p.availOutKbps).filter((v) => v > 0), Infinity)
-    : 0,
+  minAvailOutKbps: (() => {
+    const reported = peers.map((p) => p.availOutKbps).filter((v) => v > 0);
+    // `Math.min(...reported)` on an empty array is `Infinity`, not a real headroom value —
+    // that sentinel must never escape this function (it prints as "Infinity" in logs and
+    // silently becomes `null` under JSON.stringify, both indistinguishable from real data).
+    return reported.length ? Math.min(...reported) : null;
+  })(),
   worstJitterMs: peers.length ? Math.max(...peers.map((p) => p.jitterMs)) : 0,
   worstRttMs: peers.length ? Math.max(...peers.map((p) => Math.max(p.rttMs, p.pairRttMs))) : 0,
   limits: Array.from(new Set(peers.map((p) => p.limit).filter((l) => l && l !== "none" && l !== "n/a"))),

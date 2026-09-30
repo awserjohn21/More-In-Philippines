@@ -49,6 +49,15 @@ export interface CallMeta {
   negotiated: boolean;
   /** When ICE first went "disconnected", for the grace window. */
   disconnectedSince: number | null;
+  /** True when this inbound call was answered before local media finished acquiring (see
+   *  waitForLocalStream's 6s budget), so it carries no outgoing audio/video sender at all.
+   *  ICE still reaches "connected" in this state -- ICE has no concept of "but does either
+   *  side have anything to send" -- so classifyCallHealth alone can never distinguish this
+   *  from a genuinely healthy link, and the reconciliation sweep would otherwise skip it
+   *  forever once ICE connects. This flag is the caller's own record that THIS side is the
+   *  one missing a sender, so it knows to replace the connection once media is finally ready
+   *  instead of trusting classifyCallHealth's "connected" verdict. */
+  answeredWithoutMedia: boolean;
 }
 
 /**

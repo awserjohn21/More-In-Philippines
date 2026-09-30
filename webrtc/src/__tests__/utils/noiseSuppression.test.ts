@@ -112,4 +112,27 @@ describe("applyRnnoiseToStream", () => {
     result.cleanup();
     expect(ctx.close).not.toHaveBeenCalled();
   });
+
+  it("disconnects nodes already built when a later node fails to construct, on a shared context", async () => {
+    // source and gate are built before rnnoiseNode; a throw constructing rnnoiseNode must
+    // not leave them orphaned on a shared context — that pins the MediaStreamAudioSourceNode's
+    // underlying track for the rest of the call, and stacks with every mic re-acquisition.
+    const sourceStub = nodeStub();
+    const gateStub = nodeStub();
+    const ctx = fakeAudioContext({
+      createMediaStreamSource: jest.fn().mockReturnValue(sourceStub),
+    } as unknown as Partial<AudioContext>);
+    mockedGateNode.mockImplementation(() => gateStub);
+    mockedRnnoiseNode.mockImplementation(() => {
+      throw new Error("rnnoise node construction failed");
+    });
+
+    const result = await applyRnnoiseToStream(streamWithAudio(), ctx);
+
+    expect(result.status).toBe("failed");
+    expect(sourceStub.disconnect).toHaveBeenCalled();
+    expect(gateStub.disconnect).toHaveBeenCalled();
+    // A shared context must still outlive this failed attempt.
+    expect(ctx.close).not.toHaveBeenCalled();
+  });
 });

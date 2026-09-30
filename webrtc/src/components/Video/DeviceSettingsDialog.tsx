@@ -26,8 +26,9 @@ import { applyRnnoiseToStream } from "../Utils/NoiseSuppression";
 import { applyVoiceEnhancementToStream } from "../Utils/VoiceEnhancement";
 import { buildAudioConstraint } from "../Utils/buildAudioConstraint";
 import { buildVideoConstraint } from "../Utils/buildVideoConstraint";
-import { DspStatus } from "../Utils/AudioDspTypes";
+import { AudioDspStatus, DspStatus } from "../Utils/AudioDspTypes";
 import { dropNativeNoiseSuppression, readsNativeNoiseSuppression } from "../Utils/AudioDspFallback";
+import { sinkIdSupported, trySetSinkId } from "../Utils/audioOutput";
 import { useCallTypes } from "../States/GlobalTypes";
 
 interface DeviceSettingsDialogProps {
@@ -36,6 +37,7 @@ interface DeviceSettingsDialogProps {
   initialMicId?: string;
   initialNoiseCancel?: boolean;
   initialVoiceEnhance?: boolean;
+  initialSpeakerId?: string;
   onClose: (selected: {
     cameraId: string;
     micId: string;
@@ -46,18 +48,6 @@ interface DeviceSettingsDialogProps {
     voiceEnhance: boolean;
   }) => void;
 }
-
-const sinkIdSupported = "setSinkId" in HTMLAudioElement.prototype;
-
-/** Routes an HTMLAudioElement to a specific output device when supported (Chrome). */
-const trySetSinkId = async (audio: HTMLAudioElement, deviceId: string) => {
-  if (!sinkIdSupported || !deviceId) return;
-  try {
-    await (audio as HTMLAudioElement & { setSinkId: (id: string) => Promise<void> }).setSinkId(deviceId);
-  } catch {
-    // Ignore — falls back to system default.
-  }
-};
 
 /**
  * Device settings dialog: camera preview, live mic level meter, voice record & playback,
@@ -70,6 +60,7 @@ const DeviceSettingsDialog: React.FC<DeviceSettingsDialogProps> = ({
   initialMicId,
   initialNoiseCancel = true,
   initialVoiceEnhance = true,
+  initialSpeakerId,
   onClose,
 }) => {
   const [videoDevices, setVideoDevices] = useState<MediaDeviceInfo[]>([]);
@@ -100,6 +91,13 @@ const DeviceSettingsDialog: React.FC<DeviceSettingsDialogProps> = ({
 
   const previewVideoRef = useRef<HTMLVideoElement>(null);
   const previewStreamRef = useRef<MediaStream | null>(null);
+  // The live call's true audioDspStatus, captured right before the first preview build
+  // overwrites the shared store (see the mount effect's Branch A) -- restored in
+  // handleClose if the user closes without net-changing a DSP toggle, since in that case
+  // nothing else ever re-publishes the real status. Stays null for the standalone/lobby
+  // use of this dialog (Branch B), where the preview IS the only live status and
+  // overwriting the store is the correct, intended behavior.
+  const liveAudioDspSnapshotRef = useRef<AudioDspStatus | null>(null);
   const micCtxRef = useRef<AudioContext | null>(null);
   const rafRef = useRef<number | null>(null);
 
@@ -163,7 +161,11 @@ const DeviceSettingsDialog: React.FC<DeviceSettingsDialogProps> = ({
    */
   const previewGenRef = useRef(0);
   /**
-   * The unprocessed capture behind the preview.
+   * The raw getUserMedia result, tracked separately from previewStreamRef: when RNNoise/
+   * voice enhancement is on, previewStreamRef ends up holding a MediaStreamAudioDestinationNode
+   * track instead, and that track's own cleanup never stops this one -- without a separate
+   * ref nothing ever releases the real hardware mic. Same split VideoConference.tsx uses
+   * (rawStreamRef vs. localStreamRef) for the identical reason.
    *
    * With DSP on, `previewStreamRef` holds a destination-node track, not the microphone — so
    * stopping it left the real mic capturing. Every camera change, mic change and DSP toggle
@@ -185,6 +187,10 @@ const DeviceSettingsDialog: React.FC<DeviceSettingsDialogProps> = ({
       previewStreamRef.current.getTracks().forEach((t) => t.stop());
       previewStreamRef.current = null;
     }
+    // Stops the real hardware track even when previewStreamRef holds a different,
+    // DSP-processed stream (see rawPreviewStreamRef's declaration). When no DSP stage
+    // ran, this is the same object as previewStreamRef and .stop() is just called
+    // twice -- harmless, MediaStreamTrack.stop() is idempotent.
     if (rawPreviewStreamRef.current) {
       rawPreviewStreamRef.current.getTracks().forEach((t) => t.stop());
       rawPreviewStreamRef.current = null;
@@ -242,6 +248,9 @@ const DeviceSettingsDialog: React.FC<DeviceSettingsDialogProps> = ({
         rawStream.getTracks().forEach((t) => t.stop());
         return;
       }
+      // Tracked immediately, before any DSP step below that could throw -- stopPreview's
+      // catch-path cleanup (below) needs this set to release the mic on a failed attempt.
+      rawPreviewStreamRef.current = rawStream;
 
       let stream = rawStream;
       let rnnoiseStatus: DspStatus = "disabled";
@@ -309,6 +318,12 @@ const DeviceSettingsDialog: React.FC<DeviceSettingsDialogProps> = ({
       rafRef.current = requestAnimationFrame(tick);
     } catch (err) {
       console.error("🎥 startPreview failed:", err);
+      // Releases whatever this failed attempt already acquired (raw mic, and the
+      // processed stream/analyser/DSP nodes if the throw happened after they were set
+      // up) -- without this, a mid-setup failure leaked hardware just like the bug this
+      // whole ref split exists to fix. Every ref stopPreview touches is null-guarded, so
+      // it's safe to call regardless of how far setup got.
+      stopPreview();
       setIsPreviewLoading(false);
       const name = err instanceof Error ? err.name : "";
       setPreviewError(
@@ -466,6 +481,9 @@ const DeviceSettingsDialog: React.FC<DeviceSettingsDialogProps> = ({
 
     setSelectedCamera(initialCameraId ?? "");
     setSelectedMic(initialMicId ?? "");
+    // Reset each time the dialog opens -- only Branch A below sets this, and a stale
+    // snapshot from a previous open must never leak into this one's handleClose.
+    liveAudioDspSnapshotRef.current = null;
 
     const init = async () => {
       // ── Branch A: a live conference session already holds a stream ─────────────────────────────
@@ -478,6 +496,9 @@ const DeviceSettingsDialog: React.FC<DeviceSettingsDialogProps> = ({
       const sessionStream = useCallTypes.getState().localStreamRef.current;
 
       if (sessionStream) {
+        // Capture the live call's true status before the preview below ever touches the
+        // shared store -- see liveAudioDspSnapshotRef's declaration.
+        liveAudioDspSnapshotRef.current = useCallTypes.getState().audioDspStatus;
         // Enumerate devices — labels are available because the session stream is live.
         const devices = await navigator.mediaDevices.enumerateDevices();
         const cameras  = devices.filter((d) => d.kind === "videoinput");
@@ -490,7 +511,7 @@ const DeviceSettingsDialog: React.FC<DeviceSettingsDialogProps> = ({
 
         const camId = initialCameraId || cameras[0]?.deviceId || "";
         const micId = initialMicId    || mics[0]?.deviceId    || "";
-        const spkId = speakers[0]?.deviceId || "";
+        const spkId = initialSpeakerId || speakers[0]?.deviceId || "";
 
         setSelectedCamera(camId);
         setSelectedMic(micId);
@@ -561,7 +582,7 @@ const DeviceSettingsDialog: React.FC<DeviceSettingsDialogProps> = ({
 
       const camId = initialCameraId || cameras[0]?.deviceId || "";
       const micId = initialMicId    || mics[0]?.deviceId    || "";
-      const spkId = speakers[0]?.deviceId || "";
+      const spkId = initialSpeakerId || speakers[0]?.deviceId || "";
 
       setSelectedCamera(camId);
       setSelectedMic(micId);
@@ -609,7 +630,28 @@ const DeviceSettingsDialog: React.FC<DeviceSettingsDialogProps> = ({
     abortRecording();
     clearRecording();
     stopPreview();
-    onClose({ cameraId: selectedCamera, micId: selectedMic, speakerId: selectedSpeaker, noiseCancel, voiceEnhance });
+    // If nothing actually changed, VideoConference's onClose handler never calls
+    // reapplyAudioDsp, so nothing else will ever correct the preview's overwrite of the
+    // live call's status -- restore the snapshot ourselves. When something did change,
+    // leave this alone: reapplyAudioDsp will publish the new, correct status itself once
+    // the rebuild completes, and restoring the old snapshot here first would just add a
+    // harmless flash of stale data before that landed.
+    const changed = noiseCancel !== initialNoiseCancel || voiceEnhance !== initialVoiceEnhance;
+    if (!changed && liveAudioDspSnapshotRef.current) {
+      const snapshot = liveAudioDspSnapshotRef.current;
+      useCallTypes.getState().setAudioDspStatus({
+        rnnoise: snapshot.rnnoise,
+        voiceEnhancement: snapshot.voiceEnhancement,
+        nativeSuppression: snapshot.nativeSuppression,
+      });
+    }
+    onClose({
+      cameraId: selectedCamera,
+      micId: selectedMic,
+      noiseCancel,
+      voiceEnhance,
+      speakerId: selectedSpeaker,
+    });
   };
 
   return (

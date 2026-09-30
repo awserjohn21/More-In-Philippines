@@ -160,8 +160,12 @@ export const VERDICT_TEXT: Record<FailureVerdict, string> = {
  *  back to their own generic copy for every key not present here.
  *
  *  These stay static strings even though TURN is now optional, because the provisioning split is
- *  carried by the *verdict* rather than by the copy: "symmetric-nat-or-hairpin" is only reachable
- *  when no relay was provisioned, so its "no relay server" wording is always true when shown. */
+ *  carried by the *verdict* rather than by the copy -- but this only holds when provisioning is
+ *  actually known. classifyVerdict's `opts?.turnProvisioned !== true` check reaches
+ *  "symmetric-nat-or-hairpin" for both a confirmed `false` AND the tri-state `undefined`
+ *  ("nobody has told us yet", e.g. before primeIceServers first resolves) -- so its "no relay
+ *  server" wording can show, briefly and rarely, while provisioning is merely still unknown
+ *  rather than genuinely absent. */
 export const STUCK_PEER_USER_COPY: Partial<Record<FailureVerdict, string>> = {
   "no-stun-reflexive": "Their network (or yours) may be blocking the kind of connection this call needs.",
   "symmetric-nat-or-hairpin":
@@ -194,6 +198,10 @@ export function stuckPeerRoomToastText(
 export interface PeerDiagSummary {
   peerId: string;
   firstSeenAt: string;
+  /** Reset on every redial/rebuild for this peer id -- unlike firstSeenAt, this describes the
+   *  CURRENT connection attempt, which is what the grace-window checks in classifyVerdict need.
+   *  See beginConnectionGeneration. */
+  generationStartedAt: string;
   /** null while still connecting or if it never connected. */
   connectedAt: string | null;
   /** Milliseconds from first dial to ICE connected. */
@@ -336,7 +344,7 @@ export function classifyVerdict(
     // that is still connecting gets the grace window above, because the poller may simply not
     // have sampled yet.
     if (s.tier === "failed") return "no-remote-candidates";
-    const ageMs = now - Date.parse(s.firstSeenAt);
+    const ageMs = now - Date.parse(s.generationStartedAt);
     // Number.isFinite guards a malformed timestamp from a hand-edited export.
     if (!Number.isFinite(ageMs) || ageMs < REMOTE_CANDIDATE_GRACE_MS) return "connecting";
     return "no-remote-candidates";
@@ -361,7 +369,7 @@ export function classifyVerdict(
     if (opts?.turnProvisioned !== true) return "symmetric-nat-or-hairpin";
     // TURN allocation lags srflx by an auth round-trip, so a young pair has not failed yet;
     // without this gate a one-second-old pair gets accused of a coturn outage.
-    const ageMs = now - Date.parse(s.firstSeenAt);
+    const ageMs = now - Date.parse(s.generationStartedAt);
     if (s.tier !== "failed" && Number.isFinite(ageMs) && ageMs < REMOTE_CANDIDATE_GRACE_MS) {
       return "connecting";
     }
@@ -421,6 +429,7 @@ function summaryFor(peerId: string): PeerDiagSummary {
     s = {
       peerId,
       firstSeenAt: new Date().toISOString(),
+      generationStartedAt: new Date().toISOString(),
       connectedAt: null,
       timeToConnectMs: null,
       tier: "connecting",
@@ -630,10 +639,20 @@ export function recordIceState(
     if ((connectionState === "connected" || iceState === "connected" || iceState === "completed") && !s.connectedAt) {
       const now = Date.now();
       s.connectedAt = new Date(now).toISOString();
-      s.timeToConnectMs = sessionStart ? now - sessionStart : null;
+      // Measured from when THIS peer first appeared (firstSeenAt), not from our own session
+      // start: sessionStart is fixed once, when we join the room, so a staggered joiner (e.g.
+      // the lawyer waits 20 minutes before a client arrives) reported the client's connect
+      // time as "20 minutes" when the real dial-to-connected span was under a second.
+      s.timeToConnectMs = now - Date.parse(s.firstSeenAt);
     }
     if (connectionState === "failed" || iceState === "failed") {
       s.tier = "failed";
+    } else if (connectionState === "disconnected" || iceState === "disconnected") {
+      // Unlike "failed", this pair may still self-heal within the sweep's grace window -- but a
+      // stale "connected-*" tier from a prior selected pair must not keep reporting healthy while
+      // it's actually sitting dead in the redial loop. recordSelectedPair restores the real tier
+      // once (and if) a fresh pair is selected.
+      s.tier = "connecting";
     }
     push("ice", "state", peerId, { connectionState, iceState });
   } catch {
@@ -655,6 +674,26 @@ export function recordSelectedPair(
     else if (localType === "host" && remoteType === "host") s.tier = "lan";
     else s.tier = "stun";
     push("ice", "selected-pair", peerId, { localType, remoteType, protocol, tier: s.tier });
+  } catch {
+    /* ignore */
+  }
+}
+
+/** Marks the start of a fresh connection generation (new RTCPeerConnection) for this peer id.
+ *  A redial/rebuild reuses the same peer id's summary, but the grace-window checks and
+ *  candidate tallies in classifyVerdict must describe the CURRENT connection, not a stale one
+ *  from potentially an hour ago -- otherwise a genuinely fresh pair with no candidates yet gets
+ *  judged against an hour-old clock and misdiagnosed as a real failure. */
+export function beginConnectionGeneration(peerId: string): void {
+  try {
+    const s = summaryFor(peerId);
+    s.generationStartedAt = new Date().toISOString();
+    s.local = emptyTally();
+    s.remote = emptyTally();
+    s.selectedPair = null;
+    s.tier = "connecting";
+    seenCandidates.delete(peerId);
+    push("signal", "connection-generation-start", peerId);
   } catch {
     /* ignore */
   }

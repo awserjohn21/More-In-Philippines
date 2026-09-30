@@ -24,6 +24,16 @@
 # Copy .env.deploy.example to .env.deploy and fill in real values before running — see that
 # file for what's required. No top-level `networks:` block, same convention as
 # docker-compose.yaml — every service reaches the others by name on the default bridge network.
+#
+# CD (the `deploy` job in .github/workflows/ci.yaml) runs this file on the VM from
+# /opt/autodrafter via webrtc/scripts/deploy-roll.sh, with IMAGE_TAG set to the commit SHA.
+# Unset IMAGE_TAG means `latest`, so a manual run still works.
+
+# Pinned, not left to Compose's folder-name default: the project name decides the volume names,
+# and the live database is in `dev6_db_data` (the project was first started from a home folder
+# called dev6). Without this, running the file from /opt/autodrafter would start a new, empty
+# `autodrafter_db_data` instead. Change it only together with a planned volume migration.
+name: dev6
 
 services:
   db:
@@ -45,7 +55,7 @@ services:
       retries: 5
 
   backend:
-    image: ${AR_HOST}/backend:latest
+    image: ${AR_HOST}/backend:${IMAGE_TAG:-latest}
     build:
       context: .
       dockerfile: Dockerfile.backend
@@ -78,6 +88,22 @@ services:
       #
       # No TURN_REALM here on purpose: the realm is coturn's own, passed to it as --realm below.
       # The backend never reads one -- it signs credentials with the shared secret alone.
+      #
+      # Object storage (Google Cloud Storage through its S3-compatible API, the same setup local
+      # dev uses -- see services/storage.rs). Without these the backend had no storage at all:
+      # presigned uploads (lawyer ID/affidavit, pro bono proof, payment proof) failed outright,
+      # and chat attachments and session documents fell back to a folder inside this container,
+      # wiped every time a deploy replaced it. `:-` leaves each empty when .env.deploy doesn't
+      # set it, which storage.rs reads as unset -- so a VM without these values keeps today's
+      # behaviour rather than failing to start.
+      STORAGE_ENDPOINT_URL: ${STORAGE_ENDPOINT_URL:-}
+      STORAGE_REGION: ${STORAGE_REGION:-}
+      STORAGE_ACCESS_KEY_ID: ${STORAGE_ACCESS_KEY_ID:-}
+      STORAGE_SECRET_ACCESS_KEY: ${STORAGE_SECRET_ACCESS_KEY:-}
+      STORAGE_MEDIA_BUCKET: ${STORAGE_MEDIA_BUCKET:-}
+      STORAGE_DOCUMENT_BUCKET: ${STORAGE_DOCUMENT_BUCKET:-}
+      STORAGE_IDENTITY_BUCKET: ${STORAGE_IDENTITY_BUCKET:-}
+      STORAGE_MESSAGING_BUCKET: ${STORAGE_MESSAGING_BUCKET:-}
     healthcheck:
       test: ["CMD-SHELL", "curl -f http://localhost:6969/health || exit 1"]
       interval: 5s
@@ -86,7 +112,7 @@ services:
       start_period: 5s
 
   yjs:
-    image: ${AR_HOST}/yjs:latest
+    image: ${AR_HOST}/yjs:${IMAGE_TAG:-latest}
     build:
       context: .
       dockerfile: Dockerfile.node-services
@@ -101,7 +127,7 @@ services:
       USE_HTTPS: "false" # Caddy terminates TLS externally; see yjs-server.cjs's USE_HTTPS toggle
 
   peerjs:
-    image: ${AR_HOST}/peerjs:latest
+    image: ${AR_HOST}/peerjs:${IMAGE_TAG:-latest}
     build:
       context: .
       dockerfile: Dockerfile.node-services
@@ -160,7 +186,7 @@ services:
       --pidfile=/var/tmp/turnserver.pid
 
   web:
-    image: ${AR_HOST}/web:latest
+    image: ${AR_HOST}/web:${IMAGE_TAG:-latest}
     build:
       context: .
       dockerfile: Dockerfile.frontend
@@ -168,6 +194,10 @@ services:
         VITE_API_URL: https://${DEPLOY_DOMAIN}:6969
         VITE_WS_URL_QUILL: https://${DEPLOY_DOMAIN}:1234
         VITE_WS_URL_PEER: https://${DEPLOY_DOMAIN}:9000/peerjs
+        # Spelled out explicitly rather than relying on the Dockerfile/code default --
+        # the firm's policy is MLS for room chat; this is belt-and-suspenders so the
+        # deploy config says what it means instead of depending on an implicit fallback.
+        VITE_ROOM_CHAT_TRANSPORT: mls
     depends_on:
       - backend
       - yjs

@@ -204,6 +204,8 @@ const LawyersPage: React.FC = () => {
 
   // Main data fetch: API → Nostr profiles (held until oneose or 6 s timeout)
   useEffect(() => {
+    let cancelled = false;
+
     const fetchNostrProfiles = async (apiData: { npub: string; id: number }[]): Promise<void> => {
       const pool = new SimplePool();
       const relays = [
@@ -233,6 +235,9 @@ const LawyersPage: React.FC = () => {
       // Rank to the fastest reachable relays; a dead relay (e.g.
       // feeds.nostr.band) scores Infinity and is dropped.
       const rankedRelays = await rankRelays(pool, relays);
+      // A newer selectedSpecializations change superseded this fetch while ranking was in
+      // flight -- don't open a subscription this effect no longer cares about (P13).
+      if (cancelled) { pool.close(rankedRelays); return; }
 
       return new Promise(resolve => {
         let done = false;
@@ -241,6 +246,9 @@ const LawyersPage: React.FC = () => {
         try {
           const sub = pool.subscribeMany(rankedRelays, { kinds: [0], authors }, {
             onevent: (ev) => {
+              // A stale profile-enrichment event must not patch a roster a newer fetch has
+              // already replaced (same root cause as fetchLawyers' own guard below).
+              if (cancelled) return;
               try {
                 const meta = JSON.parse(ev.content);
                 const match = apiData.find(l => {
@@ -279,6 +287,11 @@ const LawyersPage: React.FC = () => {
           ? { specialization: selectedSpecializations.join(',') }
           : {};
         const response = await api.get('/db_api/lawyers', { params });
+        // A newer selectedSpecializations change superseded this fetch while it was in
+        // flight -- its response is stale and must never overwrite whatever the current
+        // fetch has since committed (P13: this was previously unconditional, so whichever
+        // request's response resolved last won, even a since-superseded one).
+        if (cancelled) return;
         if (response.status === 200) {
           const data: { npub: string; id: number; specialization?: string[]; has_badge?: boolean }[] = response.data ?? [];
           setLawyers(data.map(l => ({
@@ -291,17 +304,18 @@ const LawyersPage: React.FC = () => {
             hasBadge: l.has_badge,
           })));
           await fetchNostrProfiles(data);
-        } else {
+        } else if (!cancelled) {
           setFetchError('Could not load lawyers. Please try again.');
         }
       } catch {
-        setFetchError('Could not connect to the server. Please check your connection and try again.');
+        if (!cancelled) setFetchError('Could not connect to the server. Please check your connection and try again.');
       } finally {
-        setIsLoading(false);
+        if (!cancelled) setIsLoading(false);
       }
     };
 
     fetchLawyers();
+    return () => { cancelled = true; };
   }, [selectedSpecializations]);
 
 
@@ -328,7 +342,10 @@ const LawyersPage: React.FC = () => {
     setSelectedCountry(null);
     setSelectedRegion(null);
     setSelectedCity(null);
-    setSelectedSpecializations([]);
+    // Returns the SAME array reference when already empty (e.g. only a location filter was
+    // set) so React bails out of the update instead of re-triggering the fetch effect on an
+    // already-empty specialization filter (P13).
+    setSelectedSpecializations(prev => prev.length ? [] : prev);
   };
 
 
@@ -684,7 +701,7 @@ const LawyersPage: React.FC = () => {
 
               {hasSpecializationFilter && (
                 <IconButton
-                  onClick={() => setSelectedSpecializations([])}
+                  onClick={() => setSelectedSpecializations(prev => prev.length ? [] : prev)}
                   size="small"
                   title="Clear specialty filter"
                   sx={{

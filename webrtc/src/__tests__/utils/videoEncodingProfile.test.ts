@@ -89,21 +89,26 @@ describe("computeVideoEncodingProfile", () => {
 });
 
 /**
- * Screen share is the mirror image of the camera profile above: resolution must never degrade
- * (that's the entire point — illegible text is the bug this profile exists to fix), so these
- * assertions protect the opposite invariant from the camera tests.
+ * Screen share now follows the same degradation strategy as the camera profile above --
+ * "maintain-resolution" was tried first and reverted after real multi-participant testing showed
+ * it produced visible stuttering (frame delivery degrading under pressure instead of resolution).
+ * These assertions protect that same-strategy invariant, plus the higher resolution floor and
+ * bitrate ceiling that keep shared text/documents legible.
  */
 describe("computeScreenShareEncodingProfile", () => {
-  it("never scales down resolution, at any peer count", () => {
-    for (let peerCount = 0; peerCount <= 8; peerCount++) {
+  it("scales resolution down at 3+ peers, same as the camera profile", () => {
+    for (const peerCount of [1, 2]) {
       expect(computeScreenShareEncodingProfile({ peerCount }).scaleResolutionDownBy).toBe(1);
+    }
+    for (const peerCount of [3, 4]) {
+      expect(computeScreenShareEncodingProfile({ peerCount }).scaleResolutionDownBy).toBe(1.5);
     }
   });
 
-  it("always prefers resolution over framerate — the opposite of the camera profile", () => {
+  it("prefers framerate over resolution, same as the camera profile", () => {
     for (let peerCount = 0; peerCount <= 8; peerCount++) {
       expect(computeScreenShareEncodingProfile({ peerCount }).degradationPreference).toBe(
-        "maintain-resolution",
+        "maintain-framerate",
       );
     }
   });

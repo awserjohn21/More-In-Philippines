@@ -499,6 +499,7 @@ export default function JoinSessionPreview({ open, room, counterpartName, date, 
         />
         <Typography variant="caption" sx={{ color: "rgba(251,243,234,0.6)", minWidth: 0 }}>
           {[date, time].filter(Boolean).join(" · ")}{(date || time) ? " · " : ""}privileged &amp; confidential
+          {" · "}30-minute limit, ends automatically
         </Typography>
         <Button
           variant="contained"

@@ -22,6 +22,9 @@ interface SharedEngine {
   /** When the last successful key-package publish landed (ms). Drives the
    * staleness-refresh below. Null until the first publish succeeds. */
   lastKeyPackagePublishAtMs: number | null;
+  /** Groups restored from the previous page session's snapshot — see where it
+   * is filled in `getSharedMlsSession`. Undefined until the engine is built. */
+  preSessionGroupIds?: Set<string>;
 }
 
 let shared: SharedEngine | null = null;
@@ -39,6 +42,17 @@ let shared: SharedEngine | null = null;
  * `MlsChatSocket.setup()`.
  */
 export const KEY_PACKAGE_REFRESH_MS = 90_000;
+
+/**
+ * When our own key package last successfully reached the relays, for the chat
+ * diagnostics panel. Null means no publish has succeeded yet this session —
+ * which is worth showing, because peers cannot open a line to us until one has.
+ * An age that stops advancing past KEY_PACKAGE_REFRESH_MS is the visible
+ * symptom of a heartbeat that is silently failing to republish.
+ */
+export function getKeyPackagePublishedAt(): number | null {
+  return shared?.lastKeyPackagePublishAtMs ?? null;
+}
 
 /**
  * Derive the bech32 npub from an nsec without touching the MLS/wasm engine.
@@ -136,6 +150,20 @@ export async function getSharedMlsSession(nsec: string): Promise<MlsSession> {
       );
       const session = await createEngine(nsec, cachedSnapshot ?? undefined);
       log("getSharedMlsSession: engine created");
+      // Every group present the instant the engine is built came out of the
+      // restored snapshot, i.e. from a PREVIOUS page session -- nothing in this
+      // one has had a chance to create or join anything yet. That makes this
+      // the exact, clock-free boundary between "a group of ours" and "a ghost
+      // whose invite the relays will replay to us"; see the guards in
+      // `mlsChatSocket.acceptWelcomeIfMine`. Captured here rather than per
+      // line, because a line that opens later would wrongly sweep up groups
+      // this session had legitimately joined in the meantime.
+      try {
+        entry.preSessionGroupIds = new Set((await session.getGroups()).map((g) => g.mlsGroupId));
+        log(`getSharedMlsSession: ${entry.preSessionGroupIds.size} group(s) restored from a previous session`);
+      } catch (e) {
+        log("getSharedMlsSession: could not record pre-session groups:", e);
+      }
       return withPersistence(session, npub);
     })().catch((e) => {
       log("getSharedMlsSession: engine creation FAILED:", e);
@@ -147,6 +175,17 @@ export async function getSharedMlsSession(nsec: string): Promise<MlsSession> {
     shared = entry;
   }
   return shared.sessionPromise;
+}
+
+/**
+ * Group ids that came out of a previous page session's restored snapshot, so a
+ * welcome naming one is a replay the relays held onto rather than an invite
+ * meant for now. Empty before the engine finishes building, and empty when
+ * nothing was restored — both of which correctly mean "treat nothing as a
+ * ghost on this basis alone".
+ */
+export function getPreSessionGroupIds(): ReadonlySet<string> {
+  return shared?.preSessionGroupIds ?? new Set<string>();
 }
 
 /**

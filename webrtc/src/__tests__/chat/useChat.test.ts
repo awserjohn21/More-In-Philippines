@@ -56,6 +56,9 @@ jest.mock('../../components/Utils/chatCache', () => ({
 
 jest.mock('../../components/Utils/AuthContext', () => ({
   getNamespacedAccountInfo: jest.fn().mockReturnValue({}),
+  // Stable "my own id" for the WebSocket transport's isFromMe fallback (P8) -- distinct from
+  // both the peer ids used in tests and OPTIMISTIC_SENDER_ID (-1).
+  getCurrentUserId: jest.fn().mockReturnValue(99),
 }));
 
 // Deterministic fake: nothing here needs real bech32 decoding, just a stable npub -> hex mapping.
@@ -110,6 +113,90 @@ describe('useChat optimistic send', () => {
   it('resolvedPeerId is null when peerUserId is not yet known', () => {
     const { result } = renderHook(() => useChat('npub1peer', null));
     expect(result.current.resolvedPeerId).toBeNull();
+  });
+
+  // P8 regression: LawyerMessages.tsx/ClientMessages.tsx pass activeConv?.peerUserId ?? null,
+  // which is null on a deep link before the conversation list resolves. isFromMe used to
+  // default to "mine" whenever the peer's id was unknown, mislabeling the peer's own messages
+  // as "Sent" (and persisting that to the cache), and letting an incoming peer message wrongly
+  // consume one of our own pending optimistic entries.
+  it("does not tag the peer's history message as ours when the peer's id is not yet known (P8 regression)", () => {
+    const { result } = renderHook(() => useChat('npub1peer', null));
+
+    act(() => {
+      capturedHandlers?.onHistory?.([
+        {
+          id: 501,
+          conversation_id: 5,
+          sender_user_id: 7, // the peer -- not our own id (99) and not the optimistic sentinel (-1)
+          body: 'a message from the peer',
+          created_at: new Date().toISOString(),
+        },
+      ]);
+    });
+
+    expect(result.current.messages).toHaveLength(1);
+    expect(result.current.messages[0].status).not.toBe('sent');
+  });
+
+  it("still tags our own history message as sent when the peer's id is not yet known", () => {
+    const { result } = renderHook(() => useChat('npub1peer', null));
+
+    act(() => {
+      capturedHandlers?.onHistory?.([
+        {
+          id: 502,
+          conversation_id: 5,
+          sender_user_id: 99, // our own decoded id (see the AuthContext mock above)
+          body: 'a message from me, on another device',
+          created_at: new Date().toISOString(),
+        },
+      ]);
+    });
+
+    expect(result.current.messages[0].status).toBe('sent');
+  });
+
+  it("does not let an incoming peer message consume our own pending optimistic entry when the peer's id is not yet known", () => {
+    const { result } = renderHook(() => useChat('npub1peer', null));
+
+    act(() => {
+      result.current.sendMessage('same text');
+    });
+    expect(result.current.messages).toHaveLength(1);
+
+    act(() => {
+      capturedHandlers?.onMessage?.({
+        id: 503,
+        conversation_id: 5,
+        sender_user_id: 7, // the peer, coincidentally sending the identical body
+        body: 'same text',
+        created_at: new Date().toISOString(),
+      });
+    });
+
+    expect(result.current.messages).toHaveLength(2);
+  });
+
+  it('never reports the old peer\'s messages alongside the new peer\'s resolvedPeerId when switching conversations (P2 regression)', () => {
+    // Regression for a real cross-conversation leak: LawyerMessages.tsx/ClientMessages.tsx
+    // derive a sidebar preview from [selectedNpub, messages, resolvedPeerId], so a render
+    // where resolvedPeerId already names peer B while `messages` still holds peer A's thread
+    // wrote A's message text into B's sidebar row.
+    const { result, rerender } = renderHook(
+      ({ peerNpub, peerUserId }: { peerNpub: string; peerUserId: number }) => useChat(peerNpub, peerUserId),
+      { initialProps: { peerNpub: 'npub1peerA', peerUserId: 1 } },
+    );
+
+    act(() => {
+      result.current.sendMessage('hello from A');
+    });
+    expect(result.current.messages).toHaveLength(1);
+
+    rerender({ peerNpub: 'npub1peerB', peerUserId: 2 });
+
+    expect(result.current.resolvedPeerId).toBe(2);
+    expect(result.current.messages).toEqual([]);
   });
 
   it('reconciles the optimistic entry once the server echo arrives, with no duplicate', () => {

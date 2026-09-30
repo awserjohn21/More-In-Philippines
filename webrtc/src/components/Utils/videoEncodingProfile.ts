@@ -105,22 +105,23 @@ export const computeVideoEncodingProfile = ({
 };
 
 /**
- * Screen share is the mirror image of camera video: it wants the opposite of everything above.
- * A document doesn't move, so trading resolution for framerate (the camera's whole strategy)
- * makes text illegible for no benefit — nobody needs a still page to redraw at 24fps. So here,
- * resolution is never cut (`scaleResolutionDownBy` stays 1) and `degradationPreference` is
- * "maintain-resolution", the inverse of the camera profile's "maintain-framerate".
+ * Screen share originally took the opposite strategy from camera video: hold resolution fixed
+ * and let `"maintain-resolution"` degrade frame delivery instead, on the theory that a document
+ * doesn't move and legibility matters more than framerate. Real multi-participant testing showed
+ * that tradeoff backfires as visible stuttering — `"maintain-resolution"` under bandwidth/CPU
+ * pressure means dropped/delayed frames, not a smaller picture. Screen share now follows the same
+ * strategy as the camera profile below: `degradationPreference: "maintain-framerate"`, and
+ * `scaleResolutionDownBy` steps up at 3+ peers, same factor the camera profile uses. The capture
+ * resolution feeding this (see `VideoConference.tsx`'s `startScreenShare`) was lowered from
+ * 1920x1080 to 1280x720 for the same reason, while staying well above the camera's 640x360 budget
+ * so shared text/documents remain legible even scaled down.
  *
  * Screen share replaces the camera track on the same sender rather than sending alongside it, so
  * a room's aggregate uplink while sharing is (peer count) x (this bitrate), not camera + screen.
- * A fully fixed, high bitrate here would multiply badly in a full room (4 peers x ~2 Mbps is a
- * lot to ask of a typical uplink), so this still steps down at 3+ peers like the camera profile
- * does — just from a much higher floor, since legibility at 3+ peers is the entire point of this
- * profile existing.
- *
- * These starting numbers are a reasoned starting point, not yet validated the way
- * BASE_MAX_BITRATE_BPS was ("validated across every device tested") — tune from real
- * multi-participant testing, not on the strength of this comment alone.
+ * The bitrate ceilings below are unchanged from before this pass — at the new, much smaller
+ * capture resolution they buy meaningfully more headroom per pixel than they did at 1080p, so
+ * they were left as a reasoned starting point pending further real-world testing rather than
+ * re-tuned in the same change as the resolution/degradation strategy.
  */
 export const SCREEN_SHARE_BASE_MAX_BITRATE_BPS = 2_000_000;
 export const SCREEN_SHARE_REDUCED_MAX_BITRATE_BPS = 1_200_000;
@@ -138,8 +139,10 @@ export const computeScreenShareEncodingProfile = ({
   const peers = Math.min(Math.max(Math.floor(peerCount) || 0, 1), 4);
   return {
     maxBitrateBps: peers <= 2 ? SCREEN_SHARE_BASE_MAX_BITRATE_BPS : SCREEN_SHARE_REDUCED_MAX_BITRATE_BPS,
-    scaleResolutionDownBy: 1,
-    degradationPreference: "maintain-resolution",
+    // 1280x720 / 1.5 ≈ 853x480 -- still legible for shared text/documents at 3+ peers, same
+    // scale-down factor the camera profile uses.
+    scaleResolutionDownBy: peers <= 2 ? 1 : 1.5,
+    degradationPreference: "maintain-framerate",
     label: `screen-${peers <= 2 ? "full" : "reduced"}`,
   };
 };

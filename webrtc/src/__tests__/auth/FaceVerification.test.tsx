@@ -162,6 +162,22 @@ describe('FaceVerification (Step3)', () => {
     expect(mockedVerifyFaces).not.toHaveBeenCalled();
   });
 
+  it('shows the "missing photo" screen when the affidavit scan is absent, even with both photos present', async () => {
+    // Regression: uploadedAffidavit defaults to "" in useAffidavitState, and unlike
+    // formData.id/liveCheckPhoto it used to have no guard here at all. fetch("") does
+    // not reject -- submitAffidavit would have uploaded this app's own HTML as
+    // affidavit_scan.jpg and burned one of the three allowed attempts.
+    useIdState.setState({ formData: { id: 'data:image/jpeg;base64,REF', liveCheckPhoto: 'data:image/jpeg;base64,LIVE' } });
+    useAffidavitState.setState((s) => ({ formData: { ...s.formData, uploadedAffidavit: '' } }));
+
+    renderStep();
+
+    expect(await screen.findByText('Missing a Photo to Compare')).toBeInTheDocument();
+    expect(mockedVerifyFaces).not.toHaveBeenCalled();
+    expect(global.fetch).not.toHaveBeenCalled();
+    expect(mockedUploadAffidavitFile).not.toHaveBeenCalled();
+  });
+
   it('shows the failure screen when the faces do not match, and Back calls onPrev', async () => {
     useIdState.setState({ formData: { id: 'data:image/jpeg;base64,REF', liveCheckPhoto: 'data:image/jpeg;base64,LIVE' } });
     mockedVerifyFaces.mockResolvedValue(0.9);

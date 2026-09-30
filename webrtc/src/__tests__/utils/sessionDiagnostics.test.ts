@@ -227,6 +227,25 @@ describe("sessionDiagnostics", () => {
       expect(getPeerSummaries()[0].states).toHaveLength(1);
     });
 
+    it("measures time to connect from when this peer first appeared, not from our own session start (P11 regression)", () => {
+      // The outer beforeEach's startDiagSession already captured sessionStart under real time.
+      // Simulate the lawyer opening the room and waiting 20 minutes before a client joins and
+      // connects in under a second -- the bug reported this as a ~20-minute handshake because
+      // it measured against our own session start instead of this peer's firstSeenAt.
+      jest.useFakeTimers();
+      try {
+        jest.advanceTimersByTime(20 * 60 * 1000);
+        recordIceState("peer-late-joiner", "connecting", "checking"); // sets firstSeenAt now
+        jest.advanceTimersByTime(900);
+        recordIceState("peer-late-joiner", "connected", "connected");
+
+        const s = getPeerSummaries().find((p) => p.peerId === "peer-late-joiner")!;
+        expect(s.timeToConnectMs).toBe(900);
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
     it("marks the pair failed on ICE failure", () => {
       recordIceState("peer-a", "failed", "failed");
       expect(getPeerSummaries()[0].tier).toBe("failed");
@@ -351,6 +370,7 @@ describe("classifyVerdict", () => {
   const summary = (over: Partial<PeerDiagSummary> = {}): PeerDiagSummary => ({
     peerId: "peer-x",
     firstSeenAt: new Date().toISOString(),
+    generationStartedAt: new Date().toISOString(),
     connectedAt: null,
     timeToConnectMs: null,
     tier: "connecting",
@@ -443,6 +463,7 @@ describe("classifyVerdict", () => {
       const s = summary({
         tier: "connecting",
         firstSeenAt: new Date(now - 400).toISOString(),
+        generationStartedAt: new Date(now - 400).toISOString(),
         local: tally({ host: 2, srflx: 1 }),
         remote: tally(),
         states: ["new/new", "connecting/checking"],
@@ -455,6 +476,7 @@ describe("classifyVerdict", () => {
       const s = summary({
         tier: "connecting",
         firstSeenAt: new Date(now - 30_000).toISOString(),
+        generationStartedAt: new Date(now - 30_000).toISOString(),
         local: tally({ host: 2, srflx: 1 }),
         remote: tally(),
         states: ["connecting/checking", "disconnected/disconnected"],
@@ -468,6 +490,7 @@ describe("classifyVerdict", () => {
       const s = summary({
         tier: "failed",
         firstSeenAt: new Date(now - 200).toISOString(),
+        generationStartedAt: new Date(now - 200).toISOString(),
         local: tally({ host: 2, srflx: 1 }),
         remote: tally(),
         states: ["failed/failed"],
@@ -542,6 +565,7 @@ describe("classifyVerdict", () => {
       const s = summary({
         tier: "failed",
         firstSeenAt: new Date(now - REMOTE_CANDIDATE_GRACE_MS - 1_000).toISOString(),
+        generationStartedAt: new Date(now - REMOTE_CANDIDATE_GRACE_MS - 1_000).toISOString(),
         local: tally({ host: 1, srflx: 2 }),
         remote: tally({ host: 1, srflx: 2 }),
       });
@@ -555,6 +579,7 @@ describe("classifyVerdict", () => {
       const s = summary({
         tier: "failed",
         firstSeenAt: new Date(now - REMOTE_CANDIDATE_GRACE_MS - 1_000).toISOString(),
+        generationStartedAt: new Date(now - REMOTE_CANDIDATE_GRACE_MS - 1_000).toISOString(),
         local: tally({ host: 1, srflx: 2 }),
         remote: tally({ host: 1, srflx: 2 }),
       });
@@ -569,6 +594,7 @@ describe("classifyVerdict", () => {
       const s = summary({
         tier: "connecting",
         firstSeenAt: new Date(now - 1_000).toISOString(),
+        generationStartedAt: new Date(now - 1_000).toISOString(),
         local: tally({ host: 1, srflx: 2 }),
         remote: tally({ host: 1, srflx: 2 }),
       });
@@ -672,6 +698,7 @@ describe("classifyVerdict", () => {
       const relayNeverAllocated = summary({
         tier: "failed",
         firstSeenAt: new Date(now - REMOTE_CANDIDATE_GRACE_MS - 1_000).toISOString(),
+        generationStartedAt: new Date(now - REMOTE_CANDIDATE_GRACE_MS - 1_000).toISOString(),
         local: tally({ host: 1, srflx: 2 }),
         remote: tally({ host: 1, srflx: 2 }),
       });

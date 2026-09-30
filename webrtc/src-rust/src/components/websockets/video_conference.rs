@@ -12,7 +12,9 @@ use std::time::{Duration, Instant};
 use tracing::{error, info, warn};
 
 use crate::components::authentication::global_auth::decode_access_token;
-use crate::components::authentication::room_auth::{account_is_active, record_admission};
+use crate::components::authentication::room_auth::{
+    account_is_active, record_admission, room_access,
+};
 use crate::components::errors::ApiError;
 
 // Top-level imports and actor declarations stay the same
@@ -39,6 +41,9 @@ pub struct RoomParticipant {
 /// row against and a four-field tuple of two same-typed strings is a bug waiting to happen.
 struct PendingPeer {
     addr: Recipient<WebRTCMessage>,
+    /// Where an Admit is delivered: the knocking socket itself, so it can mark itself allowed
+    /// to `join` before the client is told. See [`LobbyAdmitted`].
+    admit_addr: Recipient<LobbyAdmitted>,
     display_name: String,
     room_id: String,
     /// Authenticated account behind this peer, from the socket's access token. Unlike the
@@ -90,6 +95,11 @@ pub struct WebSocketManager {
     /// whoever happens to already be connected. Entries are dropped when the
     /// peer leaves.
     cameras_off: Arc<Mutex<HashMap<String, HashSet<String>>>>,
+    /// Peers whose mic is currently muted, per room. Same replay need as `cameras_off` —
+    /// without this, a joiner who arrives after someone has already muted never learns
+    /// that peer's mute state, since "mute"/"unmute" are otherwise one-shot broadcasts to
+    /// whoever happens to already be connected. Entries are dropped when the peer leaves.
+    muted: Arc<Mutex<HashMap<String, HashSet<String>>>>,
     /// When each room's session started, keyed by room id. Set when the host takes the room
     /// (see RegisterSession), cleared only by `end_session_for_room`.
     ///
@@ -125,6 +135,7 @@ impl WebSocketManager {
             shared_editor: Arc::new(Mutex::new(HashMap::new())),
             raised_hands: Arc::new(Mutex::new(HashMap::new())),
             cameras_off: Arc::new(Mutex::new(HashMap::new())),
+            muted: Arc::new(Mutex::new(HashMap::new())),
             session_clocks: Arc::new(Mutex::new(HashMap::new())),
             db_pool,
         }
@@ -422,6 +433,54 @@ impl WebSocketManager {
         );
     }
 
+    /// Clears one peer's per-room ephemeral state: raised hand, camera-off, muted, and (if
+    /// they were the sharer) the active screen share. Shared by `UnregisterSession` (a
+    /// graceful leave) and the stale-peer reap in `RegisterSession` (an ungraceful one) so
+    /// the two paths cannot silently diverge — which is exactly how a reaped sharer's screen
+    /// share survived as an unclearable ghost spotlight until now. Returns whether `peer_id`
+    /// was the room's active recorder: unlike the other stores, a dropped recording doesn't
+    /// self-heal via `user-left` and needs the caller to broadcast `recording-stop` to
+    /// survivors itself.
+    fn clear_peer_ephemeral_state(&self, room_id: &str, peer_id: &str) -> bool {
+        {
+            let mut hands = self.raised_hands.lock().unwrap_or_else(|p| p.into_inner());
+            if let Some(set) = hands.get_mut(room_id) {
+                set.remove(peer_id);
+            }
+        }
+        {
+            let mut cameras_off = self.cameras_off.lock().unwrap_or_else(|p| p.into_inner());
+            if let Some(set) = cameras_off.get_mut(room_id) {
+                set.remove(peer_id);
+            }
+        }
+        {
+            let mut muted = self.muted.lock().unwrap_or_else(|p| p.into_inner());
+            if let Some(set) = muted.get_mut(room_id) {
+                set.remove(peer_id);
+            }
+        }
+        {
+            let mut screen_shares = self.screen_shares.lock().unwrap_or_else(|p| p.into_inner());
+            if screen_shares
+                .get(room_id)
+                .is_some_and(|(peer, _)| peer == peer_id)
+            {
+                screen_shares.remove(room_id);
+            }
+        }
+        let mut recordings = self.recordings.lock().unwrap_or_else(|p| p.into_inner());
+        if recordings
+            .get(room_id)
+            .is_some_and(|(peer, _)| peer == peer_id)
+        {
+            recordings.remove(room_id);
+            true
+        } else {
+            false
+        }
+    }
+
     /// Ends any session whose host has been absent longer than the grace window.
     ///
     /// "Leave Call" is temporary by design — the lawyer may step out and rejoin, and
@@ -606,6 +665,14 @@ pub struct WebSocketSession {
     /// Authenticated account behind this socket, bound from the access token at upgrade
     /// time in [`ws_index`]. Never client-supplied over the wire.
     user_id: i32,
+    /// May this socket `join` the call? Seeded at upgrade from `room_access` (host, booked
+    /// in-window, or an unexpired admission) and flipped by [`LobbyAdmitted`] when the host
+    /// admits it live. Without it the knock lobby was advisory: any authenticated account that
+    /// sent `join` was put on the roster and dialled by every peer.
+    admitted: bool,
+    /// Has `join` been accepted on this socket? Room signals are ignored until it has, so a
+    /// socket that has only knocked cannot broadcast into a room it is not in.
+    joined: bool,
 }
 
 /// Whether an authenticated account owns the room it is connected to.
@@ -621,10 +688,32 @@ fn owns_room(user_id: i32, room_id: &str) -> bool {
     room_id.parse::<i32>().is_ok_and(|id| id == user_id)
 }
 
+/// The presence messages a socket may send before its `join` is accepted: the lobby itself.
+/// Everything else — room broadcasts, screen share, recording, end-session, raw signalling —
+/// requires having joined. `admit`/`deny` are open here; who may send those is its own check.
+fn allowed_before_join(msg_type: &str) -> bool {
+    matches!(msg_type, "join" | "knock" | "admit" | "deny")
+}
+
 impl WebSocketSession {
     /// This socket's account is the lawyer whose room this is.
     fn is_owning_lawyer(&self) -> bool {
         owns_room(self.user_id, &self.room_id)
+    }
+
+    /// Room signals are only accepted from a socket whose `join` was accepted. Logs the refusal
+    /// so a client stuck sending state from the lobby is visible rather than silently dropped.
+    fn require_joined(&self, msg_type: &str) -> bool {
+        if !self.joined {
+            warn!(
+                peer_id = ?self.id,
+                room_id = self.room_id,
+                user_id = self.user_id,
+                msg_type,
+                "[ws] ignoring room signal from a socket that has not joined"
+            );
+        }
+        self.joined
     }
 }
 
@@ -703,6 +792,35 @@ pub struct KnockSession {
     /// a durable `room_admissions` row against a real identity rather than an ephemeral
     /// peer id.
     pub user_id: i32,
+    /// The knocking socket, for delivering an Admit. See [`LobbyAdmitted`].
+    pub admit_addr: Recipient<LobbyAdmitted>,
+}
+
+/// Actix message: the host admitted this socket from the lobby.
+///
+/// Delivered to the session actor rather than as plain text so the socket marks itself
+/// `admitted` *before* the client hears "admitted" — the client's `join` then can never arrive
+/// ahead of the flag. Not gated on `record_admission` landing: that row serves reconnects and
+/// the Yjs document socket, and waiting on it would stall a live admit behind the database.
+#[derive(Message)]
+#[rtype(result = "()")]
+pub struct LobbyAdmitted {
+    pub peer_id: String,
+}
+
+impl Handler<LobbyAdmitted> for WebSocketSession {
+    type Result = ();
+
+    fn handle(&mut self, msg: LobbyAdmitted, ctx: &mut ws::WebsocketContext<Self>) {
+        info!(
+            peer_id = msg.peer_id,
+            room_id = self.room_id,
+            user_id = self.user_id,
+            "[lobby] socket admitted by host"
+        );
+        self.admitted = true;
+        ctx.text(json!({ "type": "admitted" }).to_string());
+    }
 }
 
 /// Actix message: lawyer admits or denies a knocking peer.
@@ -838,6 +956,19 @@ impl Handler<RegisterSession> for WebSocketManager {
                 );
             }
 
+            // Same ephemeral state UnregisterSession clears on a graceful leave -- without
+            // this a reaped sharer's screen share (or raised hand/camera-off/mute) survives
+            // as ghost state replayed to every future joiner, unclearable since the only
+            // thing that clears it client-side is a `user-left` for a peer id that was
+            // already silently removed above. `reaped_recorder` drives the broadcast below,
+            // since unlike the others a dropped recording doesn't self-heal via `user-left`.
+            let mut reaped_recorder: Option<String> = None;
+            for (peer_id, _) in &stale_peers {
+                if self.clear_peer_ephemeral_state(&msg.room_id, peer_id) {
+                    reaped_recorder = Some(peer_id.clone());
+                }
+            }
+
             // A reaped peer left the room just as surely as one that unregistered, so
             // mirror UnregisterSession's decrement — otherwise the re-insert below
             // counts as a brand-new peer and the DB counter ratchets up on every blip.
@@ -904,6 +1035,23 @@ impl Handler<RegisterSession> for WebSocketManager {
                             to: Some(survivor.clone()),
                             room_id: msg.room_id.clone(),
                             content: json!({ "type": "host-left" }).to_string(),
+                        });
+                    }
+                }
+            }
+            // Same reasoning as UnregisterSession's own recording-stop broadcast: clearing
+            // the server's copy above is not enough, since survivors are still holding the
+            // "being recorded" banner in their own state and would keep it for the rest of
+            // the session with nothing to tell them otherwise.
+            if let Some(recorder_id) = reaped_recorder {
+                let stop = json!({ "type": "recording-stop", "from": recorder_id }).to_string();
+                for survivor in &survivors {
+                    if let Some(addr) = sessions.get(survivor) {
+                        let _ = addr.try_send(WebRTCMessage {
+                            from: recorder_id.clone(),
+                            to: Some(survivor.clone()),
+                            room_id: msg.room_id.clone(),
+                            content: stop.clone(),
                         });
                     }
                 }
@@ -1204,6 +1352,21 @@ impl Handler<RegisterSession> for WebSocketManager {
             }
         }
 
+        // Replay current mute state, same reason as camera-off above.
+        {
+            let muted = self.muted.lock().unwrap_or_else(|p| p.into_inner());
+            if let Some(set) = muted.get(&msg.room_id) {
+                for peer_id in set.iter() {
+                    let _ = msg.addr.try_send(WebRTCMessage {
+                        from: peer_id.clone(),
+                        to: Some(msg.id.clone()),
+                        room_id: msg.room_id.clone(),
+                        content: json!({ "type": "mute", "from": peer_id }).to_string(),
+                    });
+                }
+            }
+        }
+
         // Tell the joiner how long this session has already been running, and replay the
         // time-limit warning if it is already inside the final stretch.
         //
@@ -1346,51 +1509,11 @@ impl Handler<UnregisterSession> for WebSocketManager {
             room_id = msg.room_id,
             "[presence] unregister session request"
         );
-        // A hand stays raised until its owner lowers it, so a peer that leaves mid-raise
-        // would otherwise be replayed to every future joiner as still raising.
-        {
-            let mut hands = self.raised_hands.lock().unwrap_or_else(|p| p.into_inner());
-            if let Some(set) = hands.get_mut(&msg.room_id) {
-                set.remove(&msg.id);
-            }
-        }
-        // Same idea for camera-off: a peer that leaves with their camera off would
-        // otherwise be replayed to every future joiner as still off.
-        {
-            let mut cameras_off = self.cameras_off.lock().unwrap_or_else(|p| p.into_inner());
-            if let Some(set) = cameras_off.get_mut(&msg.room_id) {
-                set.remove(&msg.id);
-            }
-        }
-
-        // Same for a sharer that drops without sending `screen-share-stop`: the share would
-        // stay retained and be replayed to every future joiner as a spotlight on a peer who
-        // is no longer here. Unlike the recording below, no extra signal is needed for peers
-        // still in the room -- they clear their own spotlight when they see `user-left`.
-        {
-            let mut screen_shares = self.screen_shares.lock().unwrap_or_else(|p| p.into_inner());
-            if screen_shares
-                .get(&msg.room_id)
-                .is_some_and(|(peer, _)| peer == &msg.id)
-            {
-                screen_shares.remove(&msg.room_id);
-            }
-        }
-
-        // A recorder that drops without sending `recording-stop` (tab crash, network loss)
-        // would otherwise leave every future joiner told they are being recorded.
-        let recorder_left = {
-            let mut recordings = self.recordings.lock().unwrap_or_else(|p| p.into_inner());
-            if recordings
-                .get(&msg.room_id)
-                .is_some_and(|(peer, _)| peer == &msg.id)
-            {
-                recordings.remove(&msg.room_id);
-                true
-            } else {
-                false
-            }
-        };
+        // A hand stays raised until its owner lowers it, camera-off/muted/screen-share would
+        // otherwise be replayed to every future joiner as still true/active, and a dropped
+        // recorder needs its own broadcast below (unlike the others, it doesn't self-heal via
+        // `user-left`) -- see clear_peer_ephemeral_state's doc comment.
+        let recorder_left = self.clear_peer_ephemeral_state(&msg.room_id, &msg.id);
 
         // Clearing the server's copy is not enough: everyone already in the room is
         // holding the banner in their own state and would keep it for the rest of the
@@ -1638,6 +1761,7 @@ impl Handler<KnockSession> for WebSocketManager {
                 msg.id.clone(),
                 PendingPeer {
                     addr: msg.addr.clone(),
+                    admit_addr: msg.admit_addr.clone(),
                     display_name: msg.display_name.clone(),
                     room_id: msg.room_id.clone(),
                     user_id: msg.user_id,
@@ -1685,9 +1809,24 @@ impl Handler<AdmitOrDeny> for WebSocketManager {
             "[lobby] admit/deny"
         );
 
+        // Only a knock on *this* room. `pending` is keyed by peer id across every room, so
+        // without the room match a host could admit — or turn away — someone waiting at a
+        // different lawyer's door. A mismatch leaves that knock untouched in its own lobby.
         let entry = {
             let mut pending = self.pending.lock().unwrap_or_else(|p| p.into_inner());
-            pending.remove(&msg.target_id)
+            match pending.get(&msg.target_id) {
+                Some(p) if p.room_id == msg.room_id => pending.remove(&msg.target_id),
+                Some(p) => {
+                    warn!(
+                        target_id = msg.target_id,
+                        room_id = msg.room_id,
+                        knock_room_id = p.room_id,
+                        "[lobby] admit/deny for a peer knocking at a different room, ignoring"
+                    );
+                    return;
+                }
+                None => None,
+            }
         };
 
         let Some(peer) = entry else {
@@ -1697,8 +1836,6 @@ impl Handler<AdmitOrDeny> for WebSocketManager {
             );
             return;
         };
-        let addr = peer.addr;
-
         // Persist the host's decision. This is what lets an admitted walk-in — someone with
         // no booking at all — reach the room's Yjs documents, which are authorized out of
         // process by yjs-server.cjs and so cannot see this actor's in-memory lobby state.
@@ -1719,14 +1856,33 @@ impl Handler<AdmitOrDeny> for WebSocketManager {
             }
         }
 
-        // Only signal the client. Registration happens when they send `join` afterward.
-        let response_type = if msg.admit { "admitted" } else { "denied" };
-        let _ = addr.try_send(WebRTCMessage {
-            from: "server".to_string(),
-            to: Some(msg.target_id.clone()),
-            room_id: msg.room_id.clone(),
-            content: serde_json::json!({ "type": response_type }).to_string(),
-        });
+        // Only signal the client. Registration happens when they send `join` afterward, which
+        // the socket accepts only once it has handled LobbyAdmitted — so an admit goes to the
+        // session actor itself, and it tells the client.
+        let delivered = if msg.admit {
+            peer.admit_addr
+                .try_send(LobbyAdmitted {
+                    peer_id: msg.target_id.clone(),
+                })
+                .is_ok()
+        } else {
+            peer.addr
+                .try_send(WebRTCMessage {
+                    from: "server".to_string(),
+                    to: Some(msg.target_id.clone()),
+                    room_id: msg.room_id.clone(),
+                    content: serde_json::json!({ "type": "denied" }).to_string(),
+                })
+                .is_ok()
+        };
+        if !delivered {
+            warn!(
+                target_id = msg.target_id,
+                room_id = msg.room_id,
+                admit = msg.admit,
+                "[lobby] pending peer's socket is gone; admit/deny not delivered"
+            );
+        }
 
         info!(
             target_id = msg.target_id,
@@ -1960,6 +2116,17 @@ impl Handler<RoomBroadcast> for WebSocketManager {
             if let Some(set) = cameras_off.get_mut(&msg.room_id) {
                 set.remove(&msg.from_peer_id);
             }
+        } else if msg.content.contains("\"mute\"") {
+            let mut muted = self.muted.lock().unwrap_or_else(|p| p.into_inner());
+            muted
+                .entry(msg.room_id.clone())
+                .or_default()
+                .insert(msg.from_peer_id.clone());
+        } else if msg.content.contains("\"unmute\"") {
+            let mut muted = self.muted.lock().unwrap_or_else(|p| p.into_inner());
+            if let Some(set) = muted.get_mut(&msg.room_id) {
+                set.remove(&msg.from_peer_id);
+            }
         }
 
         let sessions = self.sessions.lock().unwrap_or_else(|p| p.into_inner());
@@ -2068,6 +2235,13 @@ impl StreamHandler<Result<ws::Message, ws::ProtocolError>> for WebSocketSession 
                     .and_then(|v| v["type"].as_str().map(|s| s.to_string()))
                     .unwrap_or_default();
 
+                // Only the lobby messages are open to a socket that has not joined. `knock`
+                // sets `self.id`, so without this a socket still waiting at the door could
+                // present documents, start a screen share or raise a hand in the room.
+                if !allowed_before_join(&msg_type) && !self.require_joined(&msg_type) {
+                    return;
+                }
+
                 match msg_type.as_str() {
                     "join" => {
                         if let Ok(join) = serde_json::from_str::<JoinMessage>(&text) {
@@ -2079,17 +2253,45 @@ impl StreamHandler<Result<ws::Message, ws::ProtocolError>> for WebSocketSession 
                                     "[ws] join room mismatch, using socket room id"
                                 );
                             }
+                            // The server's half of the knock lobby. The page skips the knock
+                            // for anyone it believes is the host (`?role=admin` in the URL),
+                            // and a script can skip it outright — so admission is decided here,
+                            // from this socket's own state, never from what the client sent.
+                            if !self.admitted {
+                                warn!(
+                                    peer_id = join.peerId,
+                                    room_id = self.room_id,
+                                    user_id = self.user_id,
+                                    "[presence] join refused: socket was never admitted"
+                                );
+                                ctx.text(json!({ "type": "join-denied" }).to_string());
+                                return;
+                            }
                             let display_name = join
                                 .display_name
                                 .unwrap_or_else(|| "Participant".to_string());
                             info!(peer_id = join.peerId, room_id = self.room_id, display_name, role = ?join.role, "[presence] join websocket message received");
+                            self.joined = true;
                             self.id = Some(join.peerId.clone());
                             self.manager.do_send(RegisterSession {
                                 id: join.peerId,
                                 addr: ctx.address().recipient(),
                                 room_id: self.room_id.clone(),
                                 display_name,
-                                role: join.role,
+                                // Never trust the client's own claim of being the host:
+                                // is_owning_lawyer is provable from the JWT's user_id against
+                                // rooms.room_id (the owning lawyer's users.id) -- the same test
+                                // recording-start/stop already uses for the identical reason.
+                                // Trusting join.role let any client claim "admin", getting
+                                // written into host_peers and starting the 30-minute session
+                                // clock early -- and, since EndSession's own authorization also
+                                // reads host_peers, letting that same client later force-end
+                                // someone else's session too.
+                                role: if self.is_owning_lawyer() {
+                                    Some("admin".to_string())
+                                } else {
+                                    None
+                                },
                                 npub: join.npub,
                             });
                         }
@@ -2156,11 +2358,29 @@ impl StreamHandler<Result<ws::Message, ws::ProtocolError>> for WebSocketSession 
                                 room_id: self.room_id.clone(),
                                 display_name,
                                 user_id: self.user_id,
+                                admit_addr: ctx.address().recipient(),
                             });
                         }
                     }
                     "admit" | "deny" => {
                         if let Ok(ad) = serde_json::from_str::<AdmitDenyMessage>(&text) {
+                            // Only the room's lawyer decides who comes in. Knocks are announced
+                            // to everyone already in the room and the page merely hides the
+                            // buttons from non-hosts, so without this any participant could
+                            // admit someone the lawyer never agreed to — which now also grants
+                            // them the call and the room's documents — or turn away a client
+                            // the lawyer is expecting. Checked against the JWT's `user_id`, the
+                            // same test the recording guard below uses.
+                            if !self.is_owning_lawyer() {
+                                warn!(
+                                    target_id = ad.to,
+                                    room_id = self.room_id,
+                                    user_id = self.user_id,
+                                    msg_type = msg_type.as_str(),
+                                    "[lobby] ignoring admit/deny from a socket that is not the room's lawyer"
+                                );
+                                return;
+                            }
                             info!(
                                 target_id = ad.to,
                                 room_id = self.room_id,
@@ -2230,7 +2450,8 @@ impl StreamHandler<Result<ws::Message, ws::ProtocolError>> for WebSocketSession 
                         });
                     }
                     "raise-hand" | "lower-hand" | "present-doc" | "stop-present-doc"
-                    | "camera-off" | "camera-on" | "editor-open" | "editor-close" => {
+                    | "camera-off" | "camera-on" | "editor-open" | "editor-close" | "mute"
+                    | "unmute" => {
                         let from_peer_id = self.id.clone().unwrap_or_default();
                         info!(
                             peer_id = from_peer_id,
@@ -2417,11 +2638,12 @@ pub async fn ws_index(
         return Err(ApiError::Unauthorized("Access token required.".into()));
     }
 
-    // Authentication only, NOT `room_access`. This socket carries the knock/admit lobby, so
-    // an unbooked client must be able to connect in order to knock at all — gating here on a
-    // booking would mean the host's Admit button could only confirm what the calendar
-    // already allowed, silently killing walk-in consultations. Confidentiality is enforced
-    // one layer in, on the Yjs document socket, which does consult `room_access`.
+    // Connecting is gated on authentication only, NOT on `room_access`. This socket carries
+    // the knock/admit lobby, so an unbooked client must be able to connect in order to knock
+    // at all — gating the upgrade on a booking would mean the host's Admit button could only
+    // confirm what the calendar already allowed, silently killing walk-in consultations.
+    // Entering the call is gated separately: `room_access` is consulted below to seed the
+    // socket's `admitted` flag, and `join` is refused until that flag is set.
     if !account_is_active(pool.get_ref(), claims.user_id).await? {
         warn!(
             user_id = claims.user_id,
@@ -2450,7 +2672,21 @@ pub async fn ws_index(
         }
     }
 
-    info!(room_id, "[ws] establishing websocket connection");
+    // Who may `join` without knocking: the host, a client booked in-window, or someone the host
+    // admitted within the TTL (which is also what lets an admitted client's reconnect skip the
+    // lobby). `Denied` still connects, to knock. A lookup failure fails the upgrade and the
+    // client's backoff retries it — it must never be read as "not admitted", which would bounce
+    // a legitimate participant back into the lobby mid-call.
+    let admitted = room_access(pool.get_ref(), &claims, room_id_i32)
+        .await?
+        .allowed();
+
+    info!(
+        room_id,
+        user_id = claims.user_id,
+        admitted,
+        "[ws] establishing websocket connection"
+    );
 
     match ws::start(
         WebSocketSession {
@@ -2459,6 +2695,8 @@ pub async fn ws_index(
             room_id,
             hb: Instant::now(),
             user_id: claims.user_id,
+            admitted,
+            joined: false,
         },
         &req,
         stream,
@@ -2574,8 +2812,18 @@ mod tests {
         assert_eq!(session_clock_action(&c, now, MAX, LEAD), ClockAction::End);
     }
 
+    /// Serializes the two tests that mutate SESSION_MAX_DURATION_SECS / SESSION_WARNING_LEAD_SECS.
+    /// `session_max_duration()`/`session_warning_lead()` read real process env vars, so unlike
+    /// most pure-function tests these share genuine global state; cargo's default threaded
+    /// runner can interleave one test's `set_var` with another's read, flipping an assertion
+    /// with no code change. Taken by each test function for its whole body, not inside
+    /// `temp_env_var` itself — `warning_lead_is_clamped_below_the_cap` nests two `temp_env_var`
+    /// calls, and `std::sync::Mutex` is not reentrant.
+    static ENV_TEST_LOCK: Mutex<()> = Mutex::new(());
+
     #[test]
     fn warning_lead_is_clamped_below_the_cap() {
+        let _guard = ENV_TEST_LOCK.lock().unwrap_or_else(|p| p.into_inner());
         // A lead >= the cap would put the warning threshold at or before zero, firing it
         // for every session at t=0. Guard against a misconfigured env var.
         temp_env_var("SESSION_MAX_DURATION_SECS", "100", || {
@@ -2587,6 +2835,7 @@ mod tests {
 
     #[test]
     fn config_falls_back_on_absent_or_nonsense_values() {
+        let _guard = ENV_TEST_LOCK.lock().unwrap_or_else(|p| p.into_inner());
         temp_env_var("SESSION_MAX_DURATION_SECS", "not-a-number", || {
             assert_eq!(session_max_duration(), Duration::from_secs(1800));
         });
@@ -2596,7 +2845,12 @@ mod tests {
     }
 
     /// Sets an env var for the duration of `body`, restoring whatever was there before.
-    /// Rust's test harness is threaded, so these must not leak into sibling tests.
+    ///
+    /// Rust's test harness is threaded, so these must not leak into sibling tests — but
+    /// restoring the previous value on exit only protects against leaking *after* a test
+    /// finishes, not against a concurrent thread reading or writing the same var while this one
+    /// is mid-flight. Every caller must hold `ENV_TEST_LOCK` for its entire body, not just
+    /// around this call.
     fn temp_env_var(key: &str, value: &str, body: impl FnOnce()) {
         let previous = std::env::var(key).ok();
         std::env::set_var(key, value);
@@ -2604,6 +2858,285 @@ mod tests {
         match previous {
             Some(v) => std::env::set_var(key, v),
             None => std::env::remove_var(key),
+        }
+    }
+
+    /// Regression coverage for the stale-peer reap not cleaning raised hands, camera-off,
+    /// mute, screen-share, and recording state -- the same gap `clear_peer_ephemeral_state`
+    /// closes for both `UnregisterSession` and the reap path.
+    mod clear_peer_ephemeral_state {
+        use super::*;
+        use sqlx::postgres::PgPoolOptions;
+
+        /// A lazy pool never actually connects until a query runs, and this method never
+        /// touches `db_pool` -- so exercising it needs no live Postgres instance.
+        fn test_manager() -> WebSocketManager {
+            let pool = PgPoolOptions::new()
+                .connect_lazy("postgres://user:pass@localhost/db")
+                .expect("lazy pool construction should never need a live connection");
+            WebSocketManager::new(pool)
+        }
+
+        // tokio::test, not a plain #[test]: PgPoolOptions::connect_lazy needs a Tokio
+        // context to construct its idle-connection reaper, even though it never actually
+        // connects (see test_manager's doc comment).
+        #[tokio::test]
+        async fn clears_every_store_and_reports_no_recorder_when_the_peer_was_not_recording() {
+            let mgr = test_manager();
+            let room = "room1".to_string();
+            let peer = "peerA".to_string();
+
+            mgr.raised_hands
+                .lock()
+                .unwrap()
+                .entry(room.clone())
+                .or_default()
+                .insert(peer.clone());
+            mgr.cameras_off
+                .lock()
+                .unwrap()
+                .entry(room.clone())
+                .or_default()
+                .insert(peer.clone());
+            mgr.muted
+                .lock()
+                .unwrap()
+                .entry(room.clone())
+                .or_default()
+                .insert(peer.clone());
+            mgr.screen_shares
+                .lock()
+                .unwrap()
+                .insert(room.clone(), (peer.clone(), "share-payload".to_string()));
+
+            let was_recorder = mgr.clear_peer_ephemeral_state(&room, &peer);
+
+            assert!(!was_recorder);
+            assert!(!mgr
+                .raised_hands
+                .lock()
+                .unwrap()
+                .get(&room)
+                .unwrap()
+                .contains(&peer));
+            assert!(!mgr
+                .cameras_off
+                .lock()
+                .unwrap()
+                .get(&room)
+                .unwrap()
+                .contains(&peer));
+            assert!(!mgr
+                .muted
+                .lock()
+                .unwrap()
+                .get(&room)
+                .unwrap()
+                .contains(&peer));
+            assert!(mgr.screen_shares.lock().unwrap().get(&room).is_none());
+        }
+
+        #[tokio::test]
+        async fn clears_the_recording_and_reports_the_peer_was_the_recorder() {
+            let mgr = test_manager();
+            let room = "room1".to_string();
+            let peer = "peerA".to_string();
+            mgr.recordings
+                .lock()
+                .unwrap()
+                .insert(room.clone(), (peer.clone(), "rec-payload".to_string()));
+
+            let was_recorder = mgr.clear_peer_ephemeral_state(&room, &peer);
+
+            assert!(was_recorder);
+            assert!(mgr.recordings.lock().unwrap().get(&room).is_none());
+        }
+
+        #[tokio::test]
+        async fn does_not_clear_another_peers_screen_share_or_recording() {
+            let mgr = test_manager();
+            let room = "room1".to_string();
+            mgr.screen_shares
+                .lock()
+                .unwrap()
+                .insert(room.clone(), ("otherPeer".to_string(), "share".to_string()));
+            mgr.recordings
+                .lock()
+                .unwrap()
+                .insert(room.clone(), ("otherPeer".to_string(), "rec".to_string()));
+
+            let was_recorder = mgr.clear_peer_ephemeral_state(&room, "peerA");
+
+            assert!(!was_recorder);
+            assert!(mgr.screen_shares.lock().unwrap().get(&room).is_some());
+            assert!(mgr.recordings.lock().unwrap().get(&room).is_some());
+        }
+
+        #[tokio::test]
+        async fn a_room_with_no_state_at_all_is_a_harmless_no_op() {
+            let mgr = test_manager();
+            assert!(!mgr.clear_peer_ephemeral_state("room-nobody-touched", "peerA"));
+        }
+    }
+
+    /// Only the lobby is open to a socket that has not joined. Before this, `knock` set the
+    /// socket's peer id and every room broadcast was accepted from it, so someone still waiting
+    /// at the door could present documents or start a screen share in the room.
+    mod allowed_before_join {
+        use super::*;
+
+        #[test]
+        fn the_lobby_messages_are_open() {
+            for t in ["join", "knock", "admit", "deny"] {
+                assert!(allowed_before_join(t), "{t} should be allowed before join");
+            }
+        }
+
+        #[test]
+        fn room_signals_require_having_joined() {
+            for t in [
+                "present-doc",
+                "screen-share-start",
+                "raise-hand",
+                "camera-off",
+                "mute",
+                "editor-open",
+                "recording-start",
+                "end-session",
+                "peer-replaced",
+                "offer",
+                "",
+            ] {
+                assert!(!allowed_before_join(t), "{t:?} must require join");
+            }
+        }
+    }
+
+    /// The admit reaches the knocking *socket actor*, not just the client's browser: the socket
+    /// has to mark itself admitted before the client hears "admitted", or the `join` that
+    /// follows would be refused. A plain "admitted" text was what the old path sent.
+    mod lobby_admit_delivery {
+        use super::*;
+        use sqlx::postgres::PgPoolOptions;
+
+        #[derive(Default, Clone)]
+        struct Seen {
+            admitted: Vec<String>,
+            texts: Vec<String>,
+        }
+
+        struct Probe(Seen);
+
+        impl Actor for Probe {
+            type Context = Context<Self>;
+        }
+
+        impl Handler<LobbyAdmitted> for Probe {
+            type Result = ();
+            fn handle(&mut self, msg: LobbyAdmitted, _: &mut Self::Context) {
+                self.0.admitted.push(msg.peer_id);
+            }
+        }
+
+        impl Handler<WebRTCMessage> for Probe {
+            type Result = ();
+            fn handle(&mut self, msg: WebRTCMessage, _: &mut Self::Context) {
+                self.0.texts.push(msg.content);
+            }
+        }
+
+        /// Mailboxes are FIFO, so answering this proves everything sent before it was handled.
+        #[derive(Message)]
+        #[rtype(result = "Seen")]
+        struct Drain;
+
+        impl Handler<Drain> for Probe {
+            type Result = actix::MessageResult<Drain>;
+            fn handle(&mut self, _: Drain, _: &mut Self::Context) -> Self::Result {
+                actix::MessageResult(self.0.clone())
+            }
+        }
+
+        /// Lazy pool: the admit path's `record_admission` spawn fails to connect and only logs,
+        /// which is the documented best-effort behaviour and irrelevant to delivery.
+        fn manager_with_knock(probe: &Addr<Probe>) -> WebSocketManager {
+            let pool = PgPoolOptions::new()
+                .connect_lazy("postgres://user:pass@localhost/db")
+                .expect("lazy pool construction should never need a live connection");
+            let mgr = WebSocketManager::new(pool);
+            mgr.pending.lock().unwrap().insert(
+                "knocker".to_string(),
+                PendingPeer {
+                    addr: probe.clone().recipient(),
+                    admit_addr: probe.clone().recipient(),
+                    display_name: "Client".to_string(),
+                    room_id: "42".to_string(),
+                    user_id: 7,
+                },
+            );
+            mgr
+        }
+
+        fn decide(mgr: &mut WebSocketManager, admit: bool) {
+            decide_in(mgr, "42", admit);
+        }
+
+        fn decide_in(mgr: &mut WebSocketManager, room_id: &str, admit: bool) {
+            Handler::handle(
+                mgr,
+                AdmitOrDeny {
+                    target_id: "knocker".to_string(),
+                    room_id: room_id.to_string(),
+                    admit,
+                },
+                &mut Context::new(),
+            );
+        }
+
+        #[actix::test]
+        async fn admit_is_delivered_to_the_socket_actor() {
+            let probe = Probe(Seen::default()).start();
+            let mut mgr = manager_with_knock(&probe);
+
+            decide(&mut mgr, true);
+            let seen = probe.send(Drain).await.unwrap();
+
+            assert_eq!(seen.admitted, vec!["knocker".to_string()]);
+            assert!(
+                seen.texts.is_empty(),
+                "admit must not bypass the socket: {:?}",
+                seen.texts
+            );
+            assert!(mgr.pending.lock().unwrap().is_empty());
+        }
+
+        /// `pending` spans every room, so a decision from room 30's host must not reach someone
+        /// knocking at room 42 — and must leave that knock waiting for its own host.
+        #[actix::test]
+        async fn a_decision_from_another_room_is_ignored() {
+            let probe = Probe(Seen::default()).start();
+            let mut mgr = manager_with_knock(&probe);
+
+            decide_in(&mut mgr, "30", true);
+            decide_in(&mut mgr, "30", false);
+            let seen = probe.send(Drain).await.unwrap();
+
+            assert!(seen.admitted.is_empty());
+            assert!(seen.texts.is_empty());
+            assert!(mgr.pending.lock().unwrap().contains_key("knocker"));
+        }
+
+        #[actix::test]
+        async fn deny_is_still_sent_to_the_client_as_text() {
+            let probe = Probe(Seen::default()).start();
+            let mut mgr = manager_with_knock(&probe);
+
+            decide(&mut mgr, false);
+            let seen = probe.send(Drain).await.unwrap();
+
+            assert!(seen.admitted.is_empty());
+            assert_eq!(seen.texts.len(), 1);
+            assert!(seen.texts[0].contains("\"denied\""));
         }
     }
 }

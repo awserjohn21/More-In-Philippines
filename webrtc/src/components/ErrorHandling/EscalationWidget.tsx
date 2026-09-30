@@ -15,6 +15,7 @@ import {
   getRecentLogs,
   trimLogsToByteBudget,
 } from "./clientLogBuffer";
+import { getPeerSummaries, toEscalationDigest } from "../Video/sessionDiagnostics";
 
 const SEVERITIES = [
   { value: "critical", label: "Critical — system down / data loss" },
@@ -165,6 +166,20 @@ function EscalationWidget() {
       clientLogMode: logMode,
       clientLogCount: logEntries.length,
     };
+    // Only when this tab has actually been in a video room this page load — sessionDiagnostics
+    // is a global recorder, so an empty getPeerSummaries() means "never joined one," not
+    // "joined and saw nobody." Omitting it then avoids attaching a content-free
+    // `{roomId:"unknown",peers:[]}` blob to every ticket filed from an unrelated page.
+    // toEscalationDigest() already strips addresses and self-budgets to 8KB, since this can
+    // reach a public GitHub issue — see sessionDiagnostics.ts's module header.
+    if (getPeerSummaries().length > 0) {
+      try {
+        context.videoDiagnostics = JSON.parse(toEscalationDigest());
+      } catch {
+        // toEscalationDigest() swallows its own errors and returns "" on failure; JSON.parse("")
+        // throws. Either way, a missing video digest must not break ticket filing.
+      }
+    }
     // Belt-and-braces: navigator.userAgent is attacker-influenceable in a hostile browser and
     // the server 400s the whole submission on overflow, so drop it rather than fail to file.
     if (JSON.stringify(context).length > MAX_DIAGNOSTIC_CONTEXT_BYTES) {
