@@ -79,6 +79,11 @@ For a **new** production server:
   `dump.sql` alone; only cosmetic differences are expected. A new server uses it by setting
   `DB_INIT_FILE=prod-schema.sql` in its `.env.deploy` before its database first starts. It
   contains no accounts at all; the first Super Admin is added separately.
+- `backup-to-gcs.sh` is the production VM's nightly backup: `pg_dump`, a `pg_restore --list`
+  check, then an upload to `gs://$BACKUP_BUCKET/nightly/YYYY/MM/` (last 7 also kept on the VM).
+  Run by `deploy/systemd/autodrafter-backup.timer` at 02:00 Philippine time; that file has the
+  install commands. Production only, never the test server. With `BACKUP_BUCKET` unset it skips.
+  How long the bucket keeps backups is its lifecycle rule, since the VM can only add files.
 
 To run one by hand on the VM (emergency only):
 
