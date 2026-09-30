@@ -40,9 +40,9 @@ services:
     image: postgres:16
     environment:
       POSTGRES_DB: autodrafter
-      # MUST be test_user, not a made-up name: db/dump.sql is a pg_dump snapshot whose 275
-      # `ALTER TABLE ... OWNER TO test_user;` statements hardcode this exact role name —
-      # see scripts/setup-docker.sh for the identical issue this fixed for .env.test.
+      # Keep test_user: DATABASE_URL below, every psql call in scripts/ and the live test
+      # server's volume all use this role name. (db/dump.sql itself now has only 3
+      # `OWNER TO test_user` statements left; the old "275" note is out of date.)
       POSTGRES_USER: test_user
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
     volumes:
@@ -104,6 +104,29 @@ services:
       STORAGE_DOCUMENT_BUCKET: ${STORAGE_DOCUMENT_BUCKET:-}
       STORAGE_IDENTITY_BUCKET: ${STORAGE_IDENTITY_BUCKET:-}
       STORAGE_MESSAGING_BUCKET: ${STORAGE_MESSAGING_BUCKET:-}
+      # Where invite links point (Super Admin -> Paralegal invites, api/user_invites.rs). Without
+      # it the backend falls back to https://localhost:5173 and every invite link is dead.
+      FRONTEND_BASE_URL: https://${DEPLOY_DOMAIN}
+      #
+      # Optional, all off unless .env.deploy sets them. Each is passed as `${X:-}`, and every
+      # reader treats an empty value exactly like an unset one, so leaving them out keeps
+      # today's behaviour:
+      #   HOST_OPERATOR_NSEC + HOST_BADGE_RELAYS: Host-signed Nostr badges for approved lawyers,
+      #     published to those public relays (services/nostr_badge.rs; skipped when unset).
+      #   HOST_ORG_SLUG/NAME/URL: this Host's Global Server Directory entry (nostr_org_directory.rs).
+      #   HOST_GITHUB_TOKEN + HOST_GITHUB_REPO_URL: files support tickets as GitHub issues
+      #     (github_issue_outbox.rs). Can also be set from the dashboard instead, which stores
+      #     it in the database. Unset = the worker stays off.
+      #   LOG_FORMAT: "json" for one JSON object per log line (easier to search in Cloud
+      #     Logging); anything else, or unset, is the human-readable format.
+      HOST_OPERATOR_NSEC: ${HOST_OPERATOR_NSEC:-}
+      HOST_BADGE_RELAYS: ${HOST_BADGE_RELAYS:-}
+      HOST_ORG_SLUG: ${HOST_ORG_SLUG:-}
+      HOST_ORG_NAME: ${HOST_ORG_NAME:-}
+      HOST_ORG_URL: ${HOST_ORG_URL:-}
+      HOST_GITHUB_TOKEN: ${HOST_GITHUB_TOKEN:-}
+      HOST_GITHUB_REPO_URL: ${HOST_GITHUB_REPO_URL:-}
+      LOG_FORMAT: ${LOG_FORMAT:-}
       # Release label served by GET /api/version. Set per deploy by scripts/deploy-roll.sh
       # (from `git describe` in CD), never in .env.deploy, so it always matches the images.
       APP_VERSION: ${APP_VERSION:-unknown}
