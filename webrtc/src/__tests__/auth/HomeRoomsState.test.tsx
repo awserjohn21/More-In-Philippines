@@ -97,6 +97,9 @@ const FIXTURE_LAWYERS = [
 
 jest.mock('../../components/Utils/NostrUtilsGlobal', () => ({
   DEFAULT_RELAYS: [],
+  // Pure string helper, so the real one: Home.tsx runs every roster bio through it, and a mock
+  // missing it crashed the roster render (and every test that waits on it) with "not a function".
+  sanitizeBio: jest.requireActual('../../components/Utils/NostrUtilsGlobal').sanitizeBio,
   convertToHex: (npub: string) => npub.replace('npub1', 'pk_'),
   fetchMetadata: (hex: string) => {
     const match = FIXTURE_LAWYERS.find((l) => l.npub.replace('npub1', 'pk_') === hex);
