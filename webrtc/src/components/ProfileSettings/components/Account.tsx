@@ -27,6 +27,7 @@ import { clearChatCache } from "../../Utils/chatCache";
 import { clearMlsStateCache } from "../../Utils/mlsStateCache";
 import { clearLastReadCache } from "../../Utils/chatLastRead";
 import { resetSharedMlsEngine } from "../../Utils/mlsEngineShared";
+import { resetIceServers } from "../../Utils/iceServers";
 import { PRACTICE_AREAS } from "../../../constants/practiceAreas";
 
 interface Props {
@@ -112,6 +113,7 @@ export default function AccountSettings({
       if (loggedOutNpub) void clearMlsStateCache(loggedOutNpub);
       if (loggedOutNpub) void clearLastReadCache(loggedOutNpub);
       resetSharedMlsEngine();
+      resetIceServers();
       navigate("/admin");
     }
   };

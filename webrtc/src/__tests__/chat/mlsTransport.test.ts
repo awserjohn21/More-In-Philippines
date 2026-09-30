@@ -20,7 +20,7 @@ jest.mock("nostr-tools", () => ({
 	nip59: { wrapEvent: jest.fn((rumor: unknown) => ({ ...(rumor as object), kind: 1059 })) },
 }));
 
-import { fetchPeerKeyPackage, publishKeyPackage, type RelayPool } from "../../components/Utils/mlsTransport";
+import { fetchPeerKeyPackage, publishKeyPackage, sendGroupMessage, type RelayPool } from "../../components/Utils/mlsTransport";
 import type { MlsSession } from "../../components/Utils/mlsEngine";
 import type { Event as NostrEvent } from "nostr-tools";
 
@@ -152,5 +152,47 @@ describe("publish per-relay timeout", () => {
 		const resultP = publishKeyPackage(session, ["wss://a", "wss://dead"], pool);
 		await jest.advanceTimersByTimeAsync(5000);
 		expect(await resultP).toBe(false);
+	});
+});
+
+describe("sendGroupMessage returns on the first accept", () => {
+	afterEach(() => jest.useRealTimers());
+
+	const messageJson = JSON.stringify({ id: "m", kind: 445, tags: [], content: "", pubkey: "me", sig: "", created_at: 1 });
+
+	test("resolves true as soon as one relay accepts, without waiting on a dead one", async () => {
+		// The sender's "Sending…" caption waits on this. Waiting for every relay
+		// held it up to the full per-relay timeout while the recipient, served by
+		// the fast relay, already had the message.
+		jest.useFakeTimers();
+		const pool: RelayPool = {
+			publish: () => [Promise.resolve("ok"), new Promise<string>(() => {})],
+			subscribeMany: () => ({ close: jest.fn() }),
+		};
+
+		let result: boolean | undefined;
+		void sendGroupMessage(messageJson, ["wss://good", "wss://dead"], pool).then((ok) => {
+			result = ok;
+		});
+		await jest.advanceTimersByTimeAsync(0); // no time passes at all
+		expect(result).toBe(true);
+	});
+
+	test("resolves false only once every relay has failed", async () => {
+		jest.useFakeTimers();
+		const pool: RelayPool = {
+			publish: () => [Promise.resolve("connection failure: refused"), new Promise<string>(() => {})],
+			subscribeMany: () => ({ close: jest.fn() }),
+		};
+
+		let result: boolean | undefined;
+		void sendGroupMessage(messageJson, ["wss://a", "wss://dead"], pool).then((ok) => {
+			result = ok;
+		});
+		await jest.advanceTimersByTimeAsync(0);
+		expect(result).toBeUndefined(); // the dead relay might still accept
+
+		await jest.advanceTimersByTimeAsync(5000); // past PUBLISH_RELAY_TIMEOUT_MS
+		expect(result).toBe(false);
 	});
 });

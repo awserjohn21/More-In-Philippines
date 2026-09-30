@@ -49,3 +49,24 @@ Run the integration test suite:
 
 See `../postman/README.md` for how that test suite itself works (naming conventions,
 fixtures, CI wiring, etc.) if you're adding new tests rather than just running them.
+
+# `deploy-roll.sh` and `deploy-migrate.sh`
+
+These two run on the **GCP test VM**, not on your machine. The CD `deploy` job in
+`.github/workflows/ci.yaml` copies them to `/opt/autodrafter/scripts/` and runs
+`deploy-roll.sh <commit-sha>` over an IAP tunnel after every merge to `main`;
+`.github/workflows/rollback.yaml` runs it with an earlier SHA.
+
+- `deploy-roll.sh` backs up the database, runs `deploy-migrate.sh`, swaps backend/web/yjs/peerjs
+  to the new image tag, health-checks, and rolls back to the previous tag if the new one
+  doesn't come up. `db` and `coturn` are never restarted.
+- `deploy-migrate.sh` applies each `db/migrations/*.sql` file the VM's `deploy_migrations`
+  table doesn't list yet, one transaction per file. A new migration must not contain its own
+  `BEGIN`/`COMMIT` or `CREATE INDEX CONCURRENTLY`.
+
+To run one by hand on the VM (emergency only):
+
+```bash
+gcloud compute ssh autodrafter-video-test --zone=us-west1-b --tunnel-through-iap
+sudo bash /opt/autodrafter/scripts/deploy-roll.sh <tag>   # a commit SHA, or `latest`
+```

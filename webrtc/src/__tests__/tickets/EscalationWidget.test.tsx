@@ -4,6 +4,7 @@ import { useTokenState } from "../../components/States/AuthStates";
 import api, { extractApiError } from "../../components/Utils/apiClient";
 import { showAlert } from "../../components/Utils/AlertContext";
 import { recordLog, clearClientLogs, uninstallGlobalErrorListeners } from "../../components/ErrorHandling/clientLogBuffer";
+import { startDiagSession, recordDial, clearDiagnostics } from "../../components/Video/sessionDiagnostics";
 
 jest.mock("../../components/Utils/apiClient", () => ({
   __esModule: true,
@@ -23,11 +24,13 @@ describe("EscalationWidget", () => {
   beforeEach(() => {
     useTokenState.setState({ accessToken: "test-token" });
     clearClientLogs();
+    clearDiagnostics();
   });
 
   afterEach(() => {
     uninstallGlobalErrorListeners();
     clearClientLogs();
+    clearDiagnostics();
     jest.clearAllMocks();
   });
 
@@ -116,6 +119,42 @@ describe("EscalationWidget", () => {
     expect(payload.diagnostic_context.clientLogMode).toBe("last_20");
 
     expect(showAlert).toHaveBeenCalledWith("Issue reported — thank you.", "success");
+  });
+
+  it("omits videoDiagnostics when this tab was never in a video room", async () => {
+    (api.post as jest.Mock).mockResolvedValue({ data: {} });
+
+    render(<EscalationWidget />);
+    fireEvent.click(screen.getByLabelText("Report an issue"));
+    fireEvent.change(screen.getByLabelText(/Title/), { target: { value: "t" } });
+    fireEvent.change(screen.getByLabelText(/Description/), { target: { value: "d" } });
+    fireEvent.click(screen.getByText("Submit"));
+
+    await waitFor(() => expect(api.post).toHaveBeenCalled());
+    const payload = (api.post as jest.Mock).mock.calls[0][1];
+    expect(payload.diagnostic_context).not.toHaveProperty("videoDiagnostics");
+  });
+
+  it("attaches a video diagnostics digest when a ticket is filed from inside a video room", async () => {
+    startDiagSession("room-42", "peer-self");
+    recordDial("peer-remote", "initial-join");
+    (api.post as jest.Mock).mockResolvedValue({ data: {} });
+
+    render(<EscalationWidget />);
+    fireEvent.click(screen.getByLabelText("Report an issue"));
+    fireEvent.change(screen.getByLabelText(/Title/), { target: { value: "Can't connect" } });
+    fireEvent.change(screen.getByLabelText(/Description/), { target: { value: "Video never loaded" } });
+    fireEvent.click(screen.getByText("Submit"));
+
+    await waitFor(() => expect(api.post).toHaveBeenCalled());
+    const payload = (api.post as jest.Mock).mock.calls[0][1];
+    expect(payload.diagnostic_context.videoDiagnostics.roomId).toBe("room-42");
+    expect(payload.diagnostic_context.videoDiagnostics.peers).toEqual(
+      expect.arrayContaining([expect.objectContaining({ peerId: "peer-remote" })]),
+    );
+    // toEscalationDigest() strips raw addresses deliberately, since this can reach a public
+    // GitHub issue -- lock that in here too, not just in sessionDiagnostics.test.ts.
+    expect(payload.diagnostic_context.videoDiagnostics.peers[0]).not.toHaveProperty("local.addresses");
   });
 
   it("freezes the log snapshot at open time — logs recorded after opening are not sent", async () => {

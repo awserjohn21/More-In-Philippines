@@ -89,6 +89,57 @@ export function unreadCountsFromActivity(
 	return counts;
 }
 
+function migratedFlagKey(npub: string): string {
+	return `chat_last_read_migrated::${npub}`;
+}
+
+/**
+ * One-time migration: backfills a last-read marker for every peer this device already has
+ * cached activity for, using each peer's latest cached message as the checkpoint, then
+ * marks this account+device as migrated so it never runs again.
+ *
+ * Needed because markPeerReadAt is only ever called from opening a Messages page -- so
+ * chat_last_read::<npub> starts empty for every existing install upgrading into this
+ * tracking, and for any second device that has synced cached history but never opened a
+ * Messages page there. Without this, "no marker" (which correctly means "count everything"
+ * for a genuinely brand-new conversation) also fires for old conversations read weeks ago,
+ * showing up to MAX_CACHED_MESSAGES_PER_PEER phantom unread per conversation.
+ *
+ * Deliberately a ONE-TIME migration, not a per-peer backfill run on every computation: doing
+ * this per-peer on every call would swallow the very first message of every future
+ * brand-new conversation too, since a new peer's only cached message and its latest cached
+ * message are the same message. Scoping it to one migration moment means the fix only ever
+ * applies to conversations that already existed before this device ran it once --
+ * everything after that goes through the normal, correct null-means-unread path.
+ *
+ * Returns the (possibly updated) last-read map so callers can use it immediately, in the
+ * same pass, without a second localStorage read.
+ */
+export function migrateMissingLastReadMarkers(
+	npub: string,
+	activity: Map<string, CachedPeerActivity>,
+): Map<string, string> {
+	const lastReadByPeer = getLastReadByPeer(npub);
+	try {
+		if (localStorage.getItem(migratedFlagKey(npub))) return lastReadByPeer;
+	} catch {
+		return lastReadByPeer;
+	}
+	const next = new Map(lastReadByPeer);
+	for (const [peerNpub, peerActivity] of activity) {
+		if (next.has(peerNpub)) continue;
+		markPeerReadAt(npub, peerNpub, peerActivity.latest.createdAt);
+		next.set(peerNpub, peerActivity.latest.createdAt);
+	}
+	try {
+		localStorage.setItem(migratedFlagKey(npub), "1");
+	} catch {
+		// Best-effort -- see module doc. Worst case this re-runs next load, which is
+		// idempotent (markPeerReadAt never rewinds), not incorrect.
+	}
+	return next;
+}
+
 /**
  * Convenience async wrapper for callers (`useUnreadMessages`) that don't need `activity` for
  * anything else -- does its own single scan.
@@ -99,5 +150,5 @@ export async function computeCacheUnreadCounts(
 ): Promise<Map<string, number>> {
 	const activity = await getCachedPeerActivity(npub);
 	if (activity.size === 0) return new Map();
-	return unreadCountsFromActivity(activity, getLastReadByPeer(npub), conversations);
+	return unreadCountsFromActivity(activity, migrateMissingLastReadMarkers(npub, activity), conversations);
 }

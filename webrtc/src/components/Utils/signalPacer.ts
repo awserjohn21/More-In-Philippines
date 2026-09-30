@@ -14,15 +14,21 @@
  * spaced batches can still land on the same millisecond because neither knows about the other.
  *
  * Dials and answers contend for the same socket, so they must share one clock. Everything that
- * initiates signaling goes through `pace()`, and the pacer guarantees successive actions are at
- * least `spacingMs` apart regardless of which code path scheduled them.
+ * initiates signaling goes through `pace()`, and the pacer holds successive actions at least
+ * `spacingMs` apart regardless of which code path scheduled them -- up to the bound below, past
+ * which spacing is deliberately given up in favor of a cap on total delay.
  *
  * ## Ordering and bounds
  *
  * Actions run in the order they were paced. `maxDelayMs` caps how far into the future any single
  * action can be pushed, so a long queue degrades into a smaller burst rather than an unbounded
- * delay — losing a dial entirely would be worse than sending it early. Nothing runs after
- * `cancelAll()`, which is what makes teardown safe.
+ * delay — losing a dial entirely would be worse than sending it early. Concretely, once the queue
+ * is deep enough that the next slot would land past `maxDelayMs`, every further action clamps to
+ * that same cap and the `spacingMs` guarantee above no longer holds for it -- actions bunch at
+ * the cap instead. That is out of reach in this app's 5-participant room (nowhere near enough
+ * queued actions to hit the default cap), but is a real property of the pacer itself, not just of
+ * how this app happens to use it. Nothing runs after `cancelAll()`, which is what makes teardown
+ * safe.
  */
 
 export interface SignalPacerOptions {

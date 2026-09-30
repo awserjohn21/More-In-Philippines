@@ -39,6 +39,7 @@ import { clearChatCache } from '../Utils/chatCache';
 import { clearMlsStateCache } from '../Utils/mlsStateCache';
 import { clearLastReadCache } from '../Utils/chatLastRead';
 import { resetSharedMlsEngine } from '../Utils/mlsEngineShared';
+import { resetIceServers } from '../Utils/iceServers';
 import { useThemeState } from '../States/ThemeState';
 import { useUnreadMessages } from '../../hooks/useUnreadMessages';
 import ChatBubbleOutlineIcon from '@mui/icons-material/ChatBubbleOutlined';
@@ -249,6 +250,7 @@ export default function AppTopBar({ activeTab }: { activeTab: ClientTab }) {
       if (npub) void clearMlsStateCache(npub);
       if (npub) void clearLastReadCache(npub);
       resetSharedMlsEngine();
+      resetIceServers();
       navigate('/login');
     };
     try {

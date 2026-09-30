@@ -162,8 +162,30 @@ export async function resolveMlsRelays(pubkeyHexes: string[], discovery: RelayDi
   return rankRelays(defaultPool() as unknown as SimplePool, candidates, MLS_RELAY_COUNT);
 }
 
-const anyAccepted = (results: PromiseSettledResult<string>[]): boolean =>
-  results.some((r) => r.status === "fulfilled" && !r.value.startsWith("connection failure:"));
+const isAccepted = (r: PromiseSettledResult<string>): boolean =>
+  r.status === "fulfilled" && !r.value.startsWith("connection failure:");
+
+const anyAccepted = (results: PromiseSettledResult<string>[]): boolean => results.some(isAccepted);
+
+/**
+ * `anyAccepted`, but resolved the moment the FIRST relay accepts instead of
+ * after every relay has answered. Resolves false only once all have settled
+ * without one accepting. Takes `settleWithTimeout`'s output, so it can't hang.
+ */
+const firstAccepted = (settled: Promise<PromiseSettledResult<string>>[]): Promise<boolean> =>
+  new Promise((resolve) => {
+    let remaining = settled.length;
+    if (remaining === 0) {
+      resolve(false);
+      return;
+    }
+    settled.forEach((p) =>
+      p.then((r) => {
+        if (isAccepted(r)) resolve(true);
+        else if (--remaining === 0) resolve(false);
+      }),
+    );
+  });
 
 /**
  * Settles every per-relay publish promise with a hard timeout, so one dead
@@ -228,6 +250,27 @@ function logConnectionStatus(label: string, pool: RelayPool): void {
   console.debug(`[mls] ${label} connection status: ${summary}`);
 }
 
+/**
+ * Live per-relay connection state, for the chat diagnostics panel. Reads the
+ * same `listConnectionStatus()` the debug logging above already consults —
+ * this is the only real-time view of relay reachability there is, as opposed
+ * to `relayScoring.checkRelayHealth`, which is a cached one-shot probe.
+ *
+ * Returns an empty array when the pool doesn't expose it (the test fake), so
+ * callers must treat "no entries" as "unknown", not as "nothing connected".
+ */
+export function getRelayConnectionStatus(pool: RelayPool = defaultPool()): { url: string; connected: boolean }[] {
+  const withStatus = pool as unknown as { listConnectionStatus?: () => Map<string, boolean> };
+  if (typeof withStatus.listConnectionStatus !== "function") {
+    return [];
+  }
+  try {
+    return [...withStatus.listConnectionStatus().entries()].map(([url, connected]) => ({ url, connected }));
+  } catch {
+    return [];
+  }
+}
+
 /** Publish this user's key-package event (kind 30443) to their relays. */
 export async function publishKeyPackage(
   session: MlsSession,
@@ -235,23 +278,6 @@ export async function publishKeyPackage(
   pool: RelayPool = defaultPool(),
 ): Promise<boolean> {
   const event = JSON.parse(await session.createKeyPackage(relays)) as NostrEvent;
-  // Temporary inspection log — the signed Nostr event wrapping this key
-  // package. `content` is the raw, wasm-serialized MLS KeyPackage (base64/
-  // binary-ish text) produced inside mdk-core/openmls; it won't read as
-  // separate labeled fields (encryption key, signature key, credential, etc.)
-  // the way the RFC 9420 spec describes them — that structure is encoded
-  // inside these bytes, not visible from the outside without deserializing
-  // them the same way openmls does internally.
-  console.debug("[mls] own key package event", {
-    id: event.id,
-    pubkey: event.pubkey,
-    kind: event.kind,
-    created_at: event.created_at,
-    tags: event.tags,
-    contentLength: event.content?.length,
-    contentPreview: event.content?.slice(0, 120),
-    sig: event.sig,
-  });
   const results = await Promise.all(settleWithTimeout(pool.publish(relays, event), PUBLISH_RELAY_TIMEOUT_MS));
   logPerRelayPublishResult("key package publish", relays, results);
   return anyAccepted(results);
@@ -333,32 +359,7 @@ export async function sendWelcome(
   pool: RelayPool = defaultPool(),
 ): Promise<boolean> {
   const rumor = JSON.parse(welcomeRumorJson);
-  // Temporary inspection log — shows both layers of the envelope. `rumor` is
-  // the INNER kind-444 welcome, unsigned and unwrapped (this is literally
-  // what's "inside" before any locking happens — its `content` is the raw
-  // MLS welcome data from mdk-core, same caveat as the key package log: it
-  // won't read as separate labeled fields, just an opaque blob). `wrap` is
-  // the OUTER kind-1059 gift wrap actually published — note its `pubkey` is
-  // a random one-time key, never `ownSecretKey`'s real pubkey, which is the
-  // whole anti-correlation trick.
-  console.debug("[mls] envelope — inner rumor (kind 444, before wrapping)", {
-    kind: rumor.kind,
-    created_at: rumor.created_at,
-    contentLength: rumor.content?.length,
-    contentPreview: rumor.content?.slice(0, 120),
-    tags: rumor.tags,
-  });
   const wrap = nip59.wrapEvent(rumor, ownSecretKey, peerPubkeyHex);
-  console.debug("[mls] envelope — outer gift wrap (kind 1059, what actually gets sent)", {
-    id: wrap.id,
-    pubkey: wrap.pubkey,
-    kind: wrap.kind,
-    created_at: wrap.created_at,
-    tags: wrap.tags,
-    contentLength: wrap.content?.length,
-    contentPreview: wrap.content?.slice(0, 120),
-    sig: wrap.sig,
-  });
   const results = await Promise.all(settleWithTimeout(pool.publish(relays, wrap), PUBLISH_RELAY_TIMEOUT_MS));
   logPerRelayPublishResult("welcome publish", relays, results);
   return anyAccepted(results);
@@ -371,23 +372,15 @@ export async function sendGroupMessage(
   pool: RelayPool = defaultPool(),
 ): Promise<boolean> {
   const event = JSON.parse(messageEventJson) as NostrEvent;
-  // Temporary inspection log — this is the ratchet step made visible. `event`
-  // is already MLS-ciphertext by the time it reaches this function (mdk
-  // encrypted it with the current, one-time message key before we ever saw
-  // it) — so `content` here is opaque ciphertext, not plaintext. The `h` tag
-  // identifies which pairwise line/group this message belongs to.
-  console.debug("[mls] message — ciphertext being published (kind 445, ratchet already advanced)", {
-    id: event.id,
-    pubkey: event.pubkey,
-    kind: event.kind,
-    created_at: event.created_at,
-    groupTag: event.tags?.find((t) => t[0] === "h")?.[1],
-    contentLength: event.content?.length,
-    contentPreview: event.content?.slice(0, 120),
-  });
-  const results = await Promise.all(settleWithTimeout(pool.publish(relays, event), PUBLISH_RELAY_TIMEOUT_MS));
-  logPerRelayPublishResult("group message publish", relays, results);
-  return anyAccepted(results);
+  const settled = settleWithTimeout(pool.publish(relays, event), PUBLISH_RELAY_TIMEOUT_MS);
+  // Returns on the first accept, not the last answer. One relay holding the
+  // event is all a recipient needs, and it reaches them as soon as that relay
+  // forwards it, so waiting for the rest only kept the sender's own bubble on
+  // "Sending…" for up to PUBLISH_RELAY_TIMEOUT_MS after everyone already had
+  // it — the slowest or deadest relay in the list set the pace. The per-relay
+  // log still records every answer, just off the send path.
+  void Promise.all(settled).then((results) => logPerRelayPublishResult("group message publish", relays, results));
+  return firstAccepted(settled);
 }
 
 export interface InboxHandlers {
@@ -398,7 +391,14 @@ export interface InboxHandlers {
     msg: { id: string; sender: string; content: string; tags?: string[][]; createdAt: number },
     nostrGroupId: string,
   ) => void;
-  onGroupJoined?: (info: { mlsGroupId: string }) => void;
+  /**
+   * `welcomeCreatedAt` is the UNWRAPPED RUMOR's `created_at` (unix seconds) —
+   * the real time the peer created the group, not the NIP-59-randomized outer
+   * wrap timestamp (see STALE_WELCOME_MAX_AGE_S). Room-chat lines use it to
+   * reject replayed backlog; `undefined` means the welcome carried no usable
+   * timestamp, which callers must treat as "unknown", never as "stale".
+   */
+  onGroupJoined?: (info: { mlsGroupId: string; welcomeCreatedAt?: number }) => void;
   onError?: (code: string) => void;
 }
 
@@ -435,21 +435,7 @@ export function openInbox(
     const nostrGroupId = e.tags.find((t) => t[0] === "h")?.[1] ?? "";
     try {
       const res = await session.processMessage(JSON.stringify(e));
-      // Was an inspection log that printed `content` — the decrypted plaintext of a
-      // privileged lawyer-client conversation — to the console on the production path. The
-      // whole point of this transport is that nobody but the two participants can read it,
-      // and devtools, a screen recording or a shared screen all make that untrue.
-      //
-      // The shape is still logged, because "a message arrived and decrypted" is the useful
-      // signal when debugging the ratchet; the content never is.
-      if (res.type === "message") {
-        console.debug("[mls] message decrypted (ratchet key consumed)", {
-          sender: res.sender,
-          createdAt: res.createdAt,
-          groupId: nostrGroupId,
-          length: typeof res.content === "string" ? res.content.length : undefined,
-        });
-      } else {
+      if (res.type !== "message") {
         console.debug("[mls] group message event processed", res.type);
       }
       if (res.type === "message") handlers.onMessage?.(res, nostrGroupId);
@@ -525,7 +511,7 @@ export function openInbox(
             const res = await session.joinGroup(JSON.stringify(rumor), e.id);
             await refresh();
             console.debug("[mls] joined group via welcome", res.mlsGroupId);
-            handlers.onGroupJoined?.(res);
+            handlers.onGroupJoined?.({ ...res, welcomeCreatedAt: createdAt ?? undefined });
           } catch (err) {
             // console.warn so this reaches clientLogBuffer.ts's ring buffer --
             // a welcome addressed to us that fails to join is a real error.

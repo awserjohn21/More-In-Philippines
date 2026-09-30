@@ -120,5 +120,52 @@ describe("chatLastRead", () => {
 			]);
 			expect(counts.size).toBe(0);
 		});
+
+		// P6 regression: markPeerReadAt is only ever called from opening a Messages page, so
+		// every existing install upgrading into this tracking (and any second device that has
+		// synced history but never opened Messages there) starts with zero markers even though
+		// its cache already holds messages read long ago. Without the one-time migration below,
+		// countUnreadSince's null-means-unread default would count every one of those cached
+		// messages as unread.
+		it("does not count already-cached messages as unread when no marker has ever been set (P6)", async () => {
+			await putCachedMessages("npubH", "npubPeer", [
+				msg(1, 7, "2026-01-01T00:00:00.000Z"),
+				msg(2, 7, "2026-01-02T00:00:00.000Z"),
+			]);
+
+			const counts = await computeCacheUnreadCounts("npubH", [{ peerNpub: "npubPeer", peerUserId: 7 }]);
+
+			expect(counts.get("npubPeer") ?? 0).toBe(0);
+			// The migration must have actually persisted a marker, not just suppressed the
+			// count in memory for this one call.
+			expect(getLastReadByPeer("npubH").get("npubPeer")).toBe("2026-01-02T00:00:00.000Z");
+		});
+
+		it("keeps counting normally for a peer after its marker has been backfilled by the migration", async () => {
+			await putCachedMessages("npubI", "npubPeer", [msg(1, 7, "2026-01-01T00:00:00.000Z")]);
+			await computeCacheUnreadCounts("npubI", [{ peerNpub: "npubPeer", peerUserId: 7 }]);
+
+			// A genuinely new message arrives after the migration already ran for this peer.
+			await putCachedMessages("npubI", "npubPeer", [msg(2, 7, "2026-01-03T00:00:00.000Z")]);
+			const counts = await computeCacheUnreadCounts("npubI", [{ peerNpub: "npubPeer", peerUserId: 7 }]);
+
+			expect(counts.get("npubPeer")).toBe(1);
+		});
+
+		it("does not swallow a brand-new conversation's first message once migration has already run for the account", async () => {
+			await putCachedMessages("npubJ", "npubPeerOld", [msg(1, 7, "2026-01-01T00:00:00.000Z")]);
+			// Runs the one-time migration for npubJ, backfilling npubPeerOld only.
+			await computeCacheUnreadCounts("npubJ", [{ peerNpub: "npubPeerOld", peerUserId: 7 }]);
+
+			// A different peer this account has never talked to before shows up afterward.
+			await putCachedMessages("npubJ", "npubPeerNew", [msg(2, 9, "2026-01-05T00:00:00.000Z")]);
+			const counts = await computeCacheUnreadCounts("npubJ", [
+				{ peerNpub: "npubPeerOld", peerUserId: 7 },
+				{ peerNpub: "npubPeerNew", peerUserId: 9 },
+			]);
+
+			expect(counts.get("npubPeerOld") ?? 0).toBe(0);
+			expect(counts.get("npubPeerNew")).toBe(1);
+		});
 	});
 });

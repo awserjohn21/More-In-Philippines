@@ -7,7 +7,7 @@ import { useTokenState } from "../States/AuthStates";
 import { useRef } from "react";
 import { API_URL } from "../../config/api";
 import { clearReloadHistory } from "./SessionRecovery";
-import { clearRoomChatHistory } from "./roomChatCache";
+import { clearRoomChatHistory, resolveRoomChatOwnerKey } from "./roomChatCache";
 
 // Only utility, no React hook
 
@@ -317,7 +317,12 @@ export function useEndCall() {
       // reaches here either (that path is the beforeunload beacon below,
       // which intentionally leaves persisted chat untouched).
       if (clearChatHistory && role === "admin" && room) {
-        void clearRoomChatHistory(room);
+        // Scoped to this account's own rows — an owner can only ever delete
+        // the history filed under their own key.
+        const ownerKey = resolveRoomChatOwnerKey();
+        if (ownerKey) {
+          void clearRoomChatHistory(ownerKey, room);
+        }
       }
       const path = role === "admin" ? "/admin/dashboard" : "/home";
       navigate(path, { replace: true });

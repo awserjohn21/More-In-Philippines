@@ -44,7 +44,6 @@ import CloseIcon from "@mui/icons-material/Close";
 import FullscreenIcon from "@mui/icons-material/Fullscreen";
 import FullscreenExitIcon from "@mui/icons-material/FullscreenExit";
 import MeetingRoomIcon from "@mui/icons-material/MeetingRoom";
-import AccessTimeIcon from "@mui/icons-material/AccessTime";
 import GavelIcon from "@mui/icons-material/Gavel";
 import PushPinIcon from "@mui/icons-material/PushPin";
 import PushPinOutlinedIcon from "@mui/icons-material/PushPinOutlined";
@@ -59,6 +58,7 @@ import CircularProgress from "@mui/material/CircularProgress";
 import DeviceSettingsDialog from "./DeviceSettingsDialog";
 import AudioDspStatusIndicator from "./AudioDspStatusIndicator";
 import RecoveryFallback from "./RecoveryFallback";
+import SessionEndingWarning from "./SessionEndingWarning";
 import { computeVideoEncodingProfile, computeScreenShareEncodingProfile, encodingParamsKey } from "../Utils/videoEncodingProfile";
 import {
   useSpeakingState,
@@ -87,7 +87,7 @@ import { useCallTypes } from "../States/GlobalTypes";
 import type { PeerConnections } from "../States/GlobalStates";
 import { useTokenState } from "../States/AuthStates";
 import { PEER_CONFIG, PRESENCE_WS_URL } from "../../config/api";
-import { describeIceServers, getIceConfig, primeIceServers } from "../Utils/iceServers";
+import { describeIceServers, getIceConfig, isTurnProvisioned, primeIceServers } from "../Utils/iceServers";
 import api from "../Utils/apiClient";
 import {
   startDiagSession,
@@ -99,6 +99,7 @@ import {
   recordCandidateFields,
   recordIceState,
   recordSelectedPair,
+  beginConnectionGeneration,
   recordPeerError,
   forgetPeer as forgetDiagPeer,
   formatPeerSummaries,
@@ -135,6 +136,7 @@ import {
   enableNativeNoiseSuppressionFallback,
   readsNativeNoiseSuppression,
 } from "../Utils/AudioDspFallback";
+import { trySetSinkId } from "../Utils/audioOutput";
 import { acquireWithRecovery, MediaUnrecoverableError } from "../Utils/MediaRecovery";
 import type { RecoverySnapshot } from "../Utils/SessionRecovery";
 import { readStoredDevicePreference } from "../Utils/SessionDevicePreference";
@@ -169,6 +171,9 @@ interface VideoChatProps {
   /** Reports a mid-call change to the audio prefs back to the owner (SessionPage),
    * which holds this state — the dialog's toggles used to be discarded entirely. */
   onAudioPrefsChange?: (prefs: { noiseCancellation: boolean; voiceEnhancement: boolean }) => void;
+  /** Reports a mid-call speaker change back to the owner (SessionPage), same reasoning
+   * as onAudioPrefsChange above. */
+  onSpeakerDeviceChange?: (speakerDeviceId: string) => void;
   onScreenShareChange?: (isSharing: boolean) => void;
   role?: string | null;
   onLobbyStateChange?: (state: LobbyState) => void;
@@ -548,7 +553,7 @@ const ThumbnailTile = React.memo(({
               )}
             </Box>
           )}
-          {(isGrid ? hasStream && isCameraOff : !isFocused && isCameraOff) && (
+          {(isGrid ? hasStream && isCameraOff : isCameraOff) && (
             <Box sx={{ position: "absolute", inset: 0, bgcolor: "brand.surface2", display: "flex", alignItems: "center", justifyContent: "center" }}>
               <VideocamOffIcon sx={{ color: "text.disabled", fontSize: isGrid ? 32 : 20 }} />
             </Box>
@@ -578,6 +583,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
   noiseCancellation = true,
   voiceEnhancement = true,
   onAudioPrefsChange,
+  onSpeakerDeviceChange,
   onScreenShareChange,
   role,
   onLobbyStateChange,
@@ -647,7 +653,6 @@ const VideoChat: React.FC<VideoChatProps> = ({
    *  here runs from a watchdog, a socket event or a promise, so React state alone cannot be
    *  consulted at the moment a track is installed. */
   const isMutedRef = useRef(isMuted);
-  isMutedRef.current = isMuted;
   /** The audio track peers are actually receiving. Not always the mic: the DSP chain sends a
    *  destination-node track, and a "Screen + audio" share sends the display's own track. */
   const outgoingAudioTrackRef = useRef<MediaStreamTrack | null>(null);
@@ -705,6 +710,10 @@ const VideoChat: React.FC<VideoChatProps> = ({
   // pattern as raise-hand above — without this, other participants have no
   // signal a peer's camera is off and just see a black/frozen tile.
   const [camerasOff, setCamerasOff] = useState<Set<string>>(new Set());
+  // Remote mute state, relayed room-wide via the presence socket, same pattern as
+  // camerasOff above -- without this, a muted participant looks identical to one whose
+  // audio is silently broken.
+  const [mutedPeers, setMutedPeers] = useState<Set<string>>(new Set());
   // Remote video elements start muted so mobile browsers allow autoplay to render
   // the picture at all (they block unmuted autoplay without a prior user gesture).
   // Flipped to false by the "Tap to enable sound" banner below — moving an
@@ -728,7 +737,10 @@ const VideoChat: React.FC<VideoChatProps> = ({
   const [sessionEndReason, setSessionEndReason] = useState<string | null>(null);
   /** Seconds left when the server last warned us, or null if it hasn't. Stored as the number the
    *  server sent rather than a rendered string, so a live countdown can reuse it later. */
-  const [timeWarningSeconds, setTimeWarningSeconds] = useState<number | null>(null);
+  /** Wall-clock ms when the session will be force-ended, derived once from the server's
+   *  "session-time-warning" remainingSeconds — see SessionEndingWarning for why a fixed
+   *  deadline beats a decrementing counter here. */
+  const [sessionEndsAt, setSessionEndsAt] = useState<number | null>(null);
 
   // Ref so WS/PeerJS closures can read current lobby state without stale captures.
   const lobbyStateRef = useRef<LobbyState>(role === "admin" ? "admitted" : "joining");
@@ -759,15 +771,37 @@ const VideoChat: React.FC<VideoChatProps> = ({
   // state. Needed because StrictMode double-invokes the acquisition effect in dev,
   // so two builds can genuinely be in flight at once.
   const dspRunIdRef = useRef(0);
+  // Set when attachDspContextWatchdog gives up and tears the chain down (see there),
+  // cleared the moment any chain (initial or rebuilt) successfully commits. Lets the
+  // visibilitychange re-arm effect below tell "lost, worth retrying" apart from "never
+  // had a chain" (unsupported / user disabled both stages) or "raw stream already gone".
+  const dspLostRef = useRef(false);
+  // Always points at the current render's reapplyAudioDsp -- see the assignment right
+  // after that function's definition below.
+  const reapplyAudioDspRef = useRef<
+    (prefs: { noiseCancellation: boolean; voiceEnhancement: boolean }) => Promise<void>
+  >(async () => {});
 
   // Screen share refs
   /** Pending attachStream retries, keyed by peer, so unmount can cancel them (M2). */
   const attachTimersRef = useRef<Map<string, number>>(new Map());
   const screenTrackRef = useRef<MediaStreamTrack | null>(null);
   /** The display stream's *audio* track. Held so stopping the share can stop it: nothing did,
-   *  so system-audio capture carried on after the user believed sharing had ended. */
+   *  so system-audio capture carried on after the user believed sharing had ended. Previously
+   *  this was a function-local variable in startScreenShare, so nothing outside that call
+   *  could ever release the capture. */
   const screenAudioTrackRef = useRef<MediaStreamTrack | null>(null);
   const cameraStreamRef = useRef<MediaStream | null>(null);
+  // AudioContext/cleanup for mixing mic + system audio into one track during a
+  // with-audio share (see startScreenShare) -- a dedicated context, independent of the
+  // DSP chain's and the recording feature's own mixers.
+  const screenShareMixCtxRef = useRef<AudioContext | null>(null);
+  const screenShareMixCleanupRef = useRef<(() => void) | null>(null);
+  // The mixed track currently being sent, or null when not audio-sharing. dial() and
+  // the answer path both consult this -- the same way they already special-case
+  // screenTrackRef for video -- so a peer who joins mid-share gets the same audio
+  // everyone else already hears instead of raw mic.
+  const screenShareOutgoingAudioTrackRef = useRef<MediaStreamTrack | null>(null);
   // Retains the pristine getUserMedia stream so its hardware tracks can be stopped on unmount.
   // The audio pipeline (RNNoise + voice enhancement) wraps this stream and only the final
   // processed stream ends up in localStreamRef — leaving the raw capture alive (LED stays on).
@@ -801,21 +835,6 @@ const VideoChat: React.FC<VideoChatProps> = ({
   // video elements remount during layout switches (grid ↔ spotlight).
   const streamRegistryRef = useRef<Map<string, MediaStream>>(new Map());
   // Render-visible mirror of streamRegistryRef's keys — see attachStream.
-  /**
-   * Routes call audio to the chosen output device.
-   *
-   * Read through a ref so the callback is stable: `attachVideoRef` is a useCallback and a new
-   * identity each render would defeat its memoization.
-   */
-  const speakerIdRef = useRef(speakerDeviceId);
-  speakerIdRef.current = speakerDeviceId;
-  const applySink = useCallback((el: HTMLMediaElement | null) => {
-    const deviceId = speakerIdRef.current;
-    if (!el || !deviceId) return;
-    const withSink = el as HTMLMediaElement & { setSinkId?: (id: string) => Promise<void> };
-    if (typeof withSink.setSinkId !== "function") return;
-    withSink.setSinkId(deviceId).catch((e) => console.debug("[audio] setSinkId refused", e));
-  }, []);
 
   const [streamedPeerIds, setStreamedPeerIds] = useState<Set<string>>(new Set());
   // A peer the reconciliation sweep has redialed at least STUCK_PEER_ATTEMPT_THRESHOLD times
@@ -855,10 +874,23 @@ const VideoChat: React.FC<VideoChatProps> = ({
   // toggles. mediaAcquiredRef/initialCameraStateSentRef gate that single send
   // until both the media acquisition and the presence join have completed;
   // isCameraOffRef mirrors isCameraOff for read access inside async closures,
-  // the same pattern spotlightPeerIdRef uses below.
+  // the same pattern spotlightPeerIdRef uses below. isMutedRef mirrors isMuted for the
+  // same reason -- the DSP rebuild and the AudioContext watchdog both install fresh
+  // audio tracks from async callbacks outside React's render cycle, and both need the
+  // user's current mute choice re-applied before the new track ever reaches a peer.
   const mediaAcquiredRef = useRef(false);
   const initialCameraStateSentRef = useRef(false);
+  const initialMuteStateSentRef = useRef(false);
   const isCameraOffRef = useRef(isCameraOff);
+  const handRaisedRef = useRef(handRaised);
+  // Current desired DSP prefs, readable from the watchdog and the visibility re-arm
+  // effect (see dspLostRef above) -- same staleness problem as isCameraOffRef/isMutedRef.
+  const noiseCancellationRef = useRef(noiseCancellation);
+  const voiceEnhancementRef = useRef(voiceEnhancement);
+  // Chosen audio output device, readable from attachStream/attachVideoRef -- same
+  // staleness problem as the DSP prefs above, since both are long-lived closures set up
+  // once rather than re-created on every render.
+  const speakerDeviceIdRef = useRef(speakerDeviceId ?? "");
   // `npub` itself can't be read directly inside connectPresence's ws.onopen/interval
   // closures — those are bound once when the presence effect (re)runs and never see
   // a later render's updated `npub` (e.g. once the post-reload token refresh resolves
@@ -941,6 +973,55 @@ const VideoChat: React.FC<VideoChatProps> = ({
   // Keep spotlight ref in sync for use inside ws closure.
   useEffect(() => { spotlightPeerIdRef.current = spotlightPeerId; }, [spotlightPeerId]);
   useEffect(() => { isCameraOffRef.current = isCameraOff; }, [isCameraOff]);
+  useEffect(() => { isMutedRef.current = isMuted; }, [isMuted]);
+  useEffect(() => { handRaisedRef.current = handRaised; }, [handRaised]);
+  // Mirrors for the DSP visibility re-arm effect below -- same staleness problem as
+  // isMutedRef/isCameraOffRef: the watchdog and the re-arm listener are long-lived
+  // closures that outlive any single render and must read the CURRENT desired prefs,
+  // not whatever was in scope when they were set up.
+  useEffect(() => { noiseCancellationRef.current = noiseCancellation; }, [noiseCancellation]);
+  useEffect(() => { voiceEnhancementRef.current = voiceEnhancement; }, [voiceEnhancement]);
+  // Mirrors the ref for attachStream/attachVideoRef (both long-lived closures) AND
+  // re-applies the new device to every peer already on the call -- otherwise a mid-call
+  // speaker change would only take effect for peers who join or remount afterward.
+  useEffect(() => {
+    speakerDeviceIdRef.current = speakerDeviceId ?? "";
+    if (!speakerDeviceId) return;
+    Object.values(videoRefs.current ?? {}).forEach((el) => {
+      if (el) trySetSinkId(el, speakerDeviceId);
+    });
+  }, [speakerDeviceId, videoRefs]);
+
+  // Re-arms the DSP chain (RNNoise/EQ) after attachDspContextWatchdog tears it down.
+  // The watchdog's one resume() attempt can't take effect on a hidden tab, so it gives
+  // up and swaps in the raw mic track -- without this, backgrounding the call tab once
+  // silently drops noise cancellation/EQ for the rest of the call, even after returning.
+  // Distinct from the presence-socket visibilitychange handler elsewhere in this file:
+  // same event, unrelated concern, kept separate rather than folded into that effect.
+  useEffect(() => {
+    const onVisibilityChange = () => {
+      if (document.visibilityState !== "visible") return;
+      if (teardownRef.current) return;
+      if (!dspLostRef.current) return;
+      if (!rawStreamRef.current) return;
+      const prefs = {
+        noiseCancellation: noiseCancellationRef.current,
+        voiceEnhancement: voiceEnhancementRef.current,
+      };
+      if (!prefs.noiseCancellation && !prefs.voiceEnhancement) return;
+      // Clear before the async rebuild so a flapping tab (visible/hidden in quick
+      // succession) can't fire this twice for the same loss.
+      dspLostRef.current = false;
+      dspLog.warn("visibility: tab foregrounded after DSP loss — rebuilding chain");
+      reapplyAudioDspRef.current(prefs).catch((err: unknown) => {
+        dspLog.error(
+          `visibility: DSP re-arm failed (${err instanceof Error ? err.message : String(err)})`,
+        );
+      });
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => document.removeEventListener("visibilitychange", onVisibilityChange);
+  }, []);
 
   // `spotlightPeerId` is set only by screen sharing — pinning has its own `pinnedPeerId` —
   // so it is the one source of truth for "a screen share is on the stage", local or remote.
@@ -1167,7 +1248,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
           })),
         );
         console.info(
-          `[video-stats] total↑ ${mesh.totalOutKbps}kbps | headroom ${mesh.minAvailOutKbps}kbps | ` +
+          `[video-stats] total↑ ${mesh.totalOutKbps}kbps | headroom ${mesh.minAvailOutKbps ?? "?"}kbps | ` +
             `worst jitter ${mesh.worstJitterMs}ms | worst rtt ${mesh.worstRttMs}ms | ` +
             `limits [${mesh.limits.join(",") || "none"}]${mesh.anyRelayed ? " | relayed (TURN)" : ""}`,
         );
@@ -1278,6 +1359,10 @@ const VideoChat: React.FC<VideoChatProps> = ({
     const outgoing = outgoingAudioTrackRef.current;
     if (outgoing) outgoing.enabled = !next;
     setIsMuted(next);
+    socketRef.current?.send(JSON.stringify({
+      type: next ? "mute" : "unmute",
+      room, from: openPeerIdRef.current,
+    }));
   };
 
   const toggleCamera = () => {
@@ -1303,6 +1388,16 @@ const VideoChat: React.FC<VideoChatProps> = ({
     if (!ws || ws.readyState !== WebSocket.OPEN) return;
     ws.send(JSON.stringify({ type: cameraOffNow ? "camera-off" : "camera-on", room, from: openPeerIdRef.current }));
     initialCameraStateSentRef.current = true;
+  };
+
+  /** Same as maybeSendInitialCameraState above, for mute. */
+  const maybeSendInitialMuteState = (mutedNow: boolean) => {
+    if (initialMuteStateSentRef.current) return;
+    if (!mediaAcquiredRef.current || !hasSentJoinRef.current) return;
+    const ws = socketRef.current;
+    if (!ws || ws.readyState !== WebSocket.OPEN) return;
+    ws.send(JSON.stringify({ type: mutedNow ? "mute" : "unmute", room, from: openPeerIdRef.current }));
+    initialMuteStateSentRef.current = true;
   };
 
   const replaceVideoTrackInPeers = (track: MediaStreamTrack | null) => {
@@ -1346,6 +1441,29 @@ const VideoChat: React.FC<VideoChatProps> = ({
     });
   };
 
+  /** Freshly installed tracks (DSP rebuild, re-acquire, watchdog fallback) are always
+   * born enabled=true regardless of the user's current mute choice -- getUserMedia and
+   * MediaStreamAudioDestinationNode both ignore it. Call this on every track about to
+   * replace a live sender so a muted participant is never silently un-muted by an
+   * unrelated audio-pipeline event. Reads isMutedRef rather than isMuted directly since
+   * every caller here is an async closure outside React's render cycle. */
+  const applyMuteState = (track: MediaStreamTrack | null) => {
+    if (track) track.enabled = !isMutedRef.current;
+  };
+
+  /** Finds a peer connection's sender for a given media kind without depending on that
+   * sender's CURRENT track -- `pc.getSenders().find(s => s.track?.kind === kind)` is a
+   * one-way door: once replaceTrack(null) runs, sender.track is null, s.track?.kind can
+   * never match "audio"/"video" again, and every later swap silently no-ops for that
+   * peer forever (reachable from the DSP watchdog, the noise-cancellation re-acquire
+   * fallback, and screen-share stop). A transceiver's receiver.track is a different
+   * object that replaceTrack never touches and is fixed at transceiver creation, so its
+   * kind is a stable anchor for the paired sender regardless of what's been swapped
+   * through it since. Same technique webrtc-adapter (vendored inside peerjs, this app's
+   * signaling layer) uses for the identical problem. */
+  const findSenderByKind = (pc: RTCPeerConnection, kind: "audio" | "video"): RTCRtpSender | undefined =>
+    pc.getTransceivers().find((t) => t.receiver.track.kind === kind)?.sender;
+
   const replaceAudioTrackInPeers = (track: MediaStreamTrack | null) => {
     // Every audio track peers receive passes through here, which makes this the one place
     // that can guarantee a fresh one arrives muted when the user is muted. Tracks are born
@@ -1358,15 +1476,12 @@ const VideoChat: React.FC<VideoChatProps> = ({
       conns.forEach((conn) => {
         const pc: RTCPeerConnection | undefined = conn.peerConnection;
         if (!pc) return;
-        // Matched on the transceiver, not the sender's current track. This is the path that
-        // actually passes null — the DSP watchdog, the rebuild and screen-share stop all do —
-        // and after replaceTrack(null) the sender's track is null, so `s.track?.kind` never
-        // matches it again and every later audio swap silently no-ops for that peer, for
-        // ever. That is a permanently muted participant with nothing reporting it (A4).
-        const transceiver = pc
-          .getTransceivers()
-          .find((t) => (t.sender.track?.kind ?? t.receiver.track?.kind) === "audio");
-        const sender = transceiver?.sender ?? pc.getSenders().find((s) => s.track?.kind === "audio");
+        // findSenderByKind is anchored on the receiver's track, not the sender's current one —
+        // the same A4 problem replaceVideoTrackInPeers guards against: after replaceTrack(null)
+        // the sender's track is null, so matching on it would silently no-op every later swap
+        // for that peer, forever, which is a permanently muted participant with nothing
+        // reporting it.
+        const sender = findSenderByKind(pc, "audio");
         if (!sender) return;
         // Surfaced, not swallowed: a failed swap leaves this peer hearing the wrong source
         // while the UI says otherwise, which is exactly what needs to be visible (V6).
@@ -1380,6 +1495,15 @@ const VideoChat: React.FC<VideoChatProps> = ({
     });
   };
 
+  /** Like replaceAudioTrackInPeers, but a no-op while a "Screen + audio" share is live -- peers
+   *  must keep hearing the mixed screen-share track until stopScreenShare() explicitly restores
+   *  mic audio. DSP/watchdog recovery still updates localStreamRef as normal, so the eventual
+   *  restore in stopScreenShare picks up whatever the freshest processed mic track is. */
+  const pushMicAudioToPeers = (track: MediaStreamTrack | null) => {
+    if (screenShareAudioActiveRef.current) return;
+    replaceAudioTrackInPeers(track);
+  };
+
   /** Tears down both DSP stages and the shared context. Safe to call repeatedly. */
   const teardownDspChain = () => {
     if (signalCheckTimerRef.current !== null) {
@@ -1391,6 +1515,60 @@ const VideoChat: React.FC<VideoChatProps> = ({
     enhanceCleanupRef.current?.(); enhanceCleanupRef.current = null;
     dspContextRef.current?.close().catch(() => {});
     dspContextRef.current = null;
+  };
+
+  /**
+   * Shared "DSP graph is dead, get real audio back to peers" recovery. Used by both the
+   * AudioContext watchdog below (context state genuinely lost) and the signal check
+   * further down (context still reports "running" but the graph inside is silently
+   * producing nothing -- something the watchdog structurally cannot detect on its own).
+   */
+  const fallBackToRawAudio = async (deadCtx: AudioContext, raw: MediaStream | null, reason: string) => {
+    dspLog.error(`${reason} — falling back to unprocessed audio`);
+    const restored = raw ? await enableNativeNoiseSuppressionFallback(raw) : false;
+
+    // A concurrent reapplyAudioDsp could have already committed a newer, healthy chain
+    // during the await above (the fallback's applyConstraints+poll) -- don't clobber it.
+    if (deadCtx !== dspContextRef.current) return;
+
+    // Retire the dead context now rather than leaving it dangling: without this it can fire
+    // onstatechange again later (e.g. suspended -> closed) and re-enter the watchdog.
+    teardownDspChain();
+    // Flag the loss so the visibilitychange effect below rebuilds the chain once this
+    // (likely backgrounded) tab comes back to the foreground -- otherwise this is
+    // permanent for the rest of the call. Cleared by commitDspChain on the next build.
+    dspLostRef.current = true;
+
+    // The fix: peers were still holding the track from this now-dead context's destination
+    // node, which only outputs silence. Get audio back to them regardless of whether native
+    // suppression could be restored on top -- that's a bonus, not a precondition.
+    const rawAudioTrack = raw?.getAudioTracks()[0] ?? null;
+    applyMuteState(rawAudioTrack);
+    pushMicAudioToPeers(rawAudioTrack);
+    if (rawAudioTrack) {
+      localStreamRef.current = new MediaStream([
+        ...(localStreamRef.current?.getVideoTracks() ?? []),
+        rawAudioTrack,
+      ]);
+      attachSpeakerAnalyser("__local__", localStreamRef.current);
+      refreshLocalRecordingSource();
+    }
+
+    // voiceEnhancement was torn down by teardownDspChain() above too -- report it
+    // failed rather than leaving the store's last-known "active" value in place
+    // (setAudioDspStatus/the store only ever shallow-merges partial updates).
+    //
+    // Only report a stage as fallback-native/failed if it was actually requested --
+    // this context/watchdog exists whenever EITHER stage is on, so a user running with
+    // only voice enhancement (noise cancellation off) would otherwise see "enhanced
+    // noise suppression stopped" for a feature they never enabled, and vice versa. The
+    // staleness guard above already confirms this is still the current chain, so the
+    // live prefs refs correctly describe what THIS context was built for.
+    setAudioDspStatus({
+      rnnoise: noiseCancellationRef.current ? (restored ? "fallback-native" : "failed") : "disabled",
+      voiceEnhancement: voiceEnhancementRef.current ? "failed" : "disabled",
+      nativeSuppression: restored,
+    });
   };
 
   /**
@@ -1418,37 +1596,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
         }
       } catch { /* fall through to the fallback */ }
 
-      dspLog.error("rnnoise: LOST — context could not be resumed");
-      const raw = rawStreamRef.current;
-      const restored = raw ? await enableNativeNoiseSuppressionFallback(raw) : false;
-
-      // A concurrent reapplyAudioDsp could have already committed a newer, healthy chain
-      // during the two awaits above (ctx.resume() and the fallback's applyConstraints+poll) —
-      // don't clobber it.
-      if (ctx !== dspContextRef.current) return;
-
-      // Retire the dead context now rather than leaving it dangling: without this it can fire
-      // onstatechange again later (e.g. suspended -> closed) and re-enter this whole handler.
-      teardownDspChain();
-
-      // The fix: peers were still holding the track from this now-dead context's destination
-      // node, which only outputs silence. Get audio back to them regardless of whether native
-      // suppression could be restored on top -- that's a bonus, not a precondition.
-      const rawAudioTrack = raw?.getAudioTracks()[0] ?? null;
-      replaceAudioTrackInPeers(rawAudioTrack);
-      if (rawAudioTrack) {
-        localStreamRef.current = new MediaStream([
-          ...(localStreamRef.current?.getVideoTracks() ?? []),
-          rawAudioTrack,
-        ]);
-        attachSpeakerAnalyser("__local__", localStreamRef.current);
-        refreshLocalRecordingSource();
-      }
-
-      setAudioDspStatus({
-        rnnoise: restored ? "fallback-native" : "failed",
-        nativeSuppression: restored,
-      });
+      await fallBackToRawAudio(ctx, rawStreamRef.current, "rnnoise: LOST — context could not be resumed");
     };
   };
 
@@ -1466,7 +1614,11 @@ const VideoChat: React.FC<VideoChatProps> = ({
    * dedicated context per tap sidesteps that entirely and matches the codebase's own
    * proven approach instead of inventing a second, less reliable one.
    */
-  const scheduleSignalCheck = (rawStream: MediaStream, processedStream: MediaStream) => {
+  const scheduleSignalCheck = (
+    rawStream: MediaStream,
+    processedStream: MediaStream,
+    ctx: AudioContext | null,
+  ) => {
     signalCheckTimerRef.current = window.setTimeout(async () => {
       signalCheckTimerRef.current = null;
 
@@ -1524,6 +1676,21 @@ const VideoChat: React.FC<VideoChatProps> = ({
         `signal check (5s) — input ${toDb(input.peak)}dB [${input.state}], ` +
           `output ${toDb(output.peak)}dB [${output.state}]`,
       );
+
+      // A dead graph outputs literal digital silence -- peak exactly 0 across the whole
+      // multi-sample window -- which real speech/ambient noise essentially never does.
+      // Live input with dead output is a strong, low-false-positive signature that the
+      // RNNoise/EQ graph disconnected or crashed while the AudioContext itself stayed
+      // "running", which attachDspContextWatchdog structurally cannot detect on its own.
+      const inputHasSignal = input.state === "live" && input.peak > 0;
+      const outputIsDead = output.state === "live" && output.peak === 0;
+      if (ctx && inputHasSignal && outputIsDead) {
+        await fallBackToRawAudio(
+          ctx,
+          rawStream,
+          "signal check: live input but the DSP graph is producing silence",
+        );
+      }
     }, 5000);
   };
 
@@ -1604,7 +1771,13 @@ const buildDspChain = async (
   if (rnnoise === "active" && readsNativeNoiseSuppression(rawStream)) {
     await dropNativeNoiseSuppression(rawStream);
   } else if (rnnoise !== "active" && prefs.noiseCancellation) {
-    dspLog.warn("native-ns: kept on — rnnoise never confirmed");
+    // Reaching here with native suppression already off (e.g. a mid-call rebuild after
+    // RNNoise previously succeeded and dropped it) would otherwise leave the stream with
+    // NEITHER suppressor running -- the exact state buildAudioConstraint.ts documents as
+    // unreachable. A bare warning isn't enough; actually try to restore it live before
+    // returning. The caller (reapplyAudioDsp) re-acquires as a last resort if this fails.
+    const restored = await enableNativeNoiseSuppressionFallback(rawStream);
+    rnnoise = restored ? "fallback-native" : "failed";
   }
 
   if (prefs.voiceEnhancement && ctx) {
@@ -1627,6 +1800,41 @@ const buildDspChain = async (
   };
 };
 
+/**
+ * Wraps buildDspChain for the one call site that can't just keep the old chain on
+ * failure (initial acquisition -- there is no old chain yet). `new AudioContext(...)`
+ * inside buildDspChain can throw synchronously (unsupported sample rate, an exhausted
+ * context quota -- see AudioContextPool), and an unwrapped throw here used to reject the
+ * whole acquisition promise, landing in the generic catch and reporting "Could not
+ * access camera or microphone" even though both were already granted -- the call then
+ * proceeded with no local media at all, everyone connected receive-only.
+ *
+ * Falls back to both stages off, which skips AudioContext creation entirely inside
+ * buildDspChain, so this cannot fail for the same reason -- joining with unprocessed
+ * audio beats not joining with any local media. Reports "failed" (not "disabled") for
+ * whichever stage(s) were actually requested, so the status/badge stay honest and so
+ * the caller's own "neither suppressor running" rescue (checking `rnnoise !== "active"`)
+ * still fires when noise cancellation specifically was requested.
+ */
+const buildDspChainSafe = async (
+  stream: MediaStream,
+  prefs: { noiseCancellation: boolean; voiceEnhancement: boolean },
+  context: string,
+): Promise<DspChainResult> => {
+  try {
+    return await buildDspChain(stream, prefs);
+  } catch (err: unknown) {
+    const reason = err instanceof Error ? err.message : String(err);
+    dspLog.error(
+      `${context}: DSP chain setup failed (${reason}) — joining with unprocessed audio`,
+    );
+    const fallback = await buildDspChain(stream, { noiseCancellation: false, voiceEnhancement: false });
+    if (prefs.noiseCancellation) fallback.rnnoise = "failed";
+    if (prefs.voiceEnhancement) fallback.voiceEnhancement = "failed";
+    return fallback;
+  }
+};
+
   /** Discards a build that lost the race — releases only what it created itself, never
    * touching a shared ref, since a newer build may already own them. */
   const discardStaleDspChain = (built: DspChainResult) => {
@@ -1643,6 +1851,10 @@ const buildDspChain = async (
     dspContextRef.current = built.ctx;
     rnnoiseCleanupRef.current = built.cleanupRnnoise;
     enhanceCleanupRef.current = built.cleanupVoice;
+    // Every successful build, initial or rebuilt, commits through here -- this is the
+    // one place that can confidently say the chain is no longer in the "lost" state
+    // the watchdog may have flagged.
+    dspLostRef.current = false;
     if (built.ctx) attachDspContextWatchdog(built.ctx);
 
     setAudioDspStatus({
@@ -1660,7 +1872,7 @@ const buildDspChain = async (
       built.sampleRate,
       built.channelCount,
     );
-    scheduleSignalCheck(rawStream, built.stream);
+    scheduleSignalCheck(rawStream, built.stream, built.ctx);
   };
 
   /**
@@ -1710,23 +1922,67 @@ const buildDspChain = async (
       const restored = await enableNativeNoiseSuppressionFallback(raw);
       if (!restored) {
         dspLog.warn("toggle: live restore refused — re-acquiring mic to regain suppression");
-        let reacquired: MediaStream;
-        try {
-          // Try the replacement mic while `raw` is still live and still feeding peers — some
-          // devices/drivers allow two concurrent opens of the same physical microphone.
-          reacquired = await navigator.mediaDevices.getUserMedia({
-            video: false,
-            audio: buildAudioConstraint({ micDeviceId, forceNativeSuppression: true }),
-          });
-        } catch (err: unknown) {
-          const reason = err instanceof Error ? err.name : String(err);
-          dspLog.warn(`toggle: concurrent re-acquire refused (${reason}) — falling back to stop-then-reacquire`);
-          raw.getTracks().forEach((t) => t.stop());
-          reacquired = await navigator.mediaDevices.getUserMedia({
-            video: false,
-            audio: buildAudioConstraint({ micDeviceId, forceNativeSuppression: true }),
-          });
+        // Bounded retry: the first attempt assumes two concurrent opens of the same physical
+        // mic are possible. If the device refuses that, the second attempt stops the old
+        // handle first and waits out Chrome's ~200ms exclusive device-close lock (the same
+        // 300ms convention DeviceSettingsDialog already uses for this exact browser behavior)
+        // before trying again -- retrying immediately would just reproduce the same race. Both
+        // attempts are guarded: an earlier version left the second one unguarded, so a device
+        // that was simply busy (not gone) turned into an unhandled rejection and permanent,
+        // unsignaled silence for every peer.
+        let reacquired: MediaStream | null = null;
+        let lastErr: unknown;
+        for (let attempt = 0; attempt < 2; attempt++) {
+          try {
+            if (attempt === 1) {
+              // Audio only -- raw's video track is the same object still attached to every
+              // peer's sender via localStreamRef.current, and stopping it here would freeze
+              // the camera for everyone instead of just releasing the stale mic handle.
+              raw.getAudioTracks().forEach((t) => t.stop());
+              await new Promise<void>((resolve) => setTimeout(resolve, 300));
+              dspLog.warn("toggle: concurrent re-acquire refused — retrying after stop + 300ms settle");
+            }
+            reacquired = await navigator.mediaDevices.getUserMedia({
+              video: false,
+              audio: buildAudioConstraint({ micDeviceId, forceNativeSuppression: true }),
+            });
+          } catch (err: unknown) {
+            lastErr = err;
+          }
         }
+
+        if (!reacquired) {
+          // `raw` is already stopped above -- there is no live source left anywhere. The
+          // previously-committed chain's destination-node output track is still attached to
+          // every peer's sender but is now permanently silent, since its Web Audio source read
+          // from `raw`. Nothing left to recover here; make sure the user actually finds out.
+          if (runId !== dspRunIdRef.current) {
+            // A newer run already started (or finished) while we were retrying -- let it own
+            // the outcome instead of clobbering its state with our stale failure.
+            dspLog.warn("toggle: mic re-acquire failed on a superseded run — discarding silently");
+            return;
+          }
+
+          const reason = lastErr instanceof Error ? lastErr.name : String(lastErr);
+          dspLog.error(`toggle: mic re-acquire failed twice (${reason}) — outgoing audio is now silent`);
+
+          teardownDspChain();
+          pushMicAudioToPeers(null);
+          rawStreamRef.current = null;
+          localStreamRef.current = new MediaStream(localStreamRef.current?.getVideoTracks() ?? []);
+          attachSpeakerAnalyser("__local__", localStreamRef.current);
+          refreshLocalRecordingSource();
+
+          setAudioDspStatus({ rnnoise: "failed", voiceEnhancement: "failed", nativeSuppression: false });
+
+          showAlert(
+            "Your microphone could not be reconnected and you are no longer sending audio to " +
+              "other participants. Rejoin the call to restore your microphone.",
+            "danger",
+          );
+          return;
+        }
+
         if (runId !== dspRunIdRef.current) {
           reacquired.getTracks().forEach((t) => t.stop());
           return;
@@ -1744,15 +2000,19 @@ const buildDspChain = async (
           reacquired.getTracks().forEach((t) => t.stop());
           return;
         }
-        replaceAudioTrackInPeers(rebuilt.stream.getAudioTracks()[0] ?? null);
+        const newAudioTrack = rebuilt.stream.getAudioTracks()[0] ?? null;
+        applyMuteState(newAudioTrack);
+        pushMicAudioToPeers(newAudioTrack);
         rawStreamRef.current = merged;
         localStreamRef.current = rebuilt.stream;
         attachSpeakerAnalyser("__local__", rebuilt.stream);
         refreshLocalRecordingSource();
         commitDspChain(rebuilt, merged);
         retireOldChain();
-        // Only safe to release the original mic tracks now that nothing references them.
-        raw.getTracks().forEach((t) => t.stop());
+        // Audio only -- raw's video track lives on in `merged`/localStreamRef.current
+        // and every peer's sender, so stopping it here would freeze the camera for
+        // everyone instead of just releasing the now-unused old mic track.
+        raw.getAudioTracks().forEach((t) => t.stop());
         dspLog.info("toggle: re-acquired with native suppression on");
         return;
       }
@@ -1774,8 +2034,74 @@ const buildDspChain = async (
       return;
     }
 
+    // buildDspChain already tried a live restore and lost -- last resort before this
+    // rebuild would otherwise commit with NEITHER suppressor running. Mirrors the
+    // initial-acquisition rescue (the .then() above) but without ever exposing the
+    // unprotected `built` chain: the OLD chain (still live, still attached to peers)
+    // is left completely untouched until this rescue either succeeds or gives up.
+    if (prefs.noiseCancellation && built.rnnoise !== "active" && !built.nativeSuppression) {
+      dspLog.warn("toggle: rnnoise unrecoverable live — re-acquiring mic with suppression forced on");
+      discardStaleDspChain(built);
+
+      const retryId = ++dspRunIdRef.current;
+      let reacquired: MediaStream | null = null;
+      try {
+        reacquired = await navigator.mediaDevices.getUserMedia({
+          video: false,
+          audio: buildAudioConstraint({ micDeviceId, forceNativeSuppression: true }),
+        });
+      } catch (err: unknown) {
+        dspLog.error(
+          `toggle: rescue re-acquire failed (${err instanceof Error ? err.name : String(err)}) ` +
+            "— keeping current (still-protected) audio",
+        );
+      }
+      if (!reacquired || retryId !== dspRunIdRef.current) {
+        reacquired?.getTracks().forEach((t) => t.stop());
+        // Old chain is left running exactly as it was -- nothing was ever exposed unprotected.
+        return;
+      }
+
+      const video = localStreamRef.current?.getVideoTracks() ?? [];
+      const merged = new MediaStream([...video, ...reacquired.getAudioTracks()]);
+      // rnnoise is known broken for this raw stream -- retrying it would just fail again.
+      const rebuilt = await buildDspChain(merged, {
+        noiseCancellation: false,
+        voiceEnhancement: prefs.voiceEnhancement,
+      });
+      if (retryId !== dspRunIdRef.current) {
+        discardStaleDspChain(rebuilt);
+        reacquired.getTracks().forEach((t) => t.stop());
+        return;
+      }
+      // buildDspChain reports "disabled" for a stage it was never asked to run, which is
+      // right for a genuine user preference but wrong here -- this rebuild forced RNNoise
+      // off only because it just failed. Reporting the real reason keeps the on-screen
+      // indicator honest (amber "running on browser suppression" instead of no badge at
+      // all), matching the AudioContext watchdog's own convention for the same situation.
+      rebuilt.rnnoise = "fallback-native";
+
+      const rescuedTrack = rebuilt.stream.getAudioTracks()[0] ?? null;
+      applyMuteState(rescuedTrack);
+      pushMicAudioToPeers(rescuedTrack);
+      rawStreamRef.current = merged;
+      localStreamRef.current = rebuilt.stream;
+      attachSpeakerAnalyser("__local__", rebuilt.stream);
+      refreshLocalRecordingSource();
+      commitDspChain(rebuilt, merged);
+      retireOldChain();
+      // Audio only -- same reasoning as the restore-native path above: raw's video track
+      // is the one already committed via `merged`/localStreamRef.current and attached to
+      // every peer, so a full stop() here would freeze it instead of just releasing the
+      // now-unused old mic track.
+      raw.getAudioTracks().forEach((t) => t.stop());
+      dspLog.info("toggle: rescued with native suppression forced on");
+      return;
+    }
+
     const audioTrack = built.stream.getAudioTracks()[0] ?? null;
-    replaceAudioTrackInPeers(audioTrack);
+    applyMuteState(audioTrack);
+    pushMicAudioToPeers(audioTrack);
     localStreamRef.current = built.stream;
     attachSpeakerAnalyser("__local__", built.stream);
     refreshLocalRecordingSource();
@@ -1792,6 +2118,10 @@ const buildDspChain = async (
       .reduce<number>((n, conns) => n + (conns as unknown[]).length, 0);
     dspLog.info(`toggle: track swapped in ${senderCount} peer sender(s), analyser reattached`);
   };
+  // Re-assigned every render so the long-lived visibilitychange listener below always
+  // calls the CURRENT closure -- reapplyAudioDsp itself captures render-scoped values
+  // (e.g. micDeviceId) and is redefined every render, unlike the refs above it closes over.
+  reapplyAudioDspRef.current = reapplyAudioDsp;
 
   const startScreenShare = async (withAudio: boolean) => {
     if (!canCaptureDisplay()) {
@@ -1800,10 +2130,13 @@ const buildDspChain = async (
     }
     try {
       const displayStream = await navigator.mediaDevices.getDisplayMedia({
+        // Same capture budget as the camera (see buildVideoConstraint.ts) -- lowered from
+        // 1920x1080 after real testing showed the old cap plus "maintain-resolution" (see
+        // videoEncodingProfile.ts's screen-share profile) produced visible stuttering.
         video: {
-          width: { ideal: 1920, max: 1920 },
-          height: { ideal: 1080, max: 1080 },
-          frameRate: { ideal: 5, max: 10 },
+          width: { ideal: CAPTURE_WIDTH, max: CAPTURE_WIDTH },
+          height: { ideal: CAPTURE_HEIGHT, max: CAPTURE_HEIGHT },
+          frameRate: { ideal: CAPTURE_FRAME_RATE, max: CAPTURE_FRAME_RATE },
         },
         audio: withAudio,
       });
@@ -1819,10 +2152,28 @@ const buildDspChain = async (
 
       const screenAudioTrack = withAudio ? displayStream.getAudioTracks()[0] : undefined;
       if (screenAudioTrack) {
-        // replaceAudioTrackInPeers applies the current mute state to it — sharing must not
-        // un-mute someone who is muted (A12).
-        replaceAudioTrackInPeers(screenAudioTrack);
+        // Mix system audio with the presenter's own mic rather than replacing it --
+        // replacing left peers unable to hear the presenter speak over the share at all.
         screenAudioTrackRef.current = screenAudioTrack;
+        const micTrack = localStreamRef.current?.getAudioTracks()[0];
+        const ctx = new AudioContext();
+        const destination = ctx.createMediaStreamDestination();
+        // Built from the SAME live mic track object toggleMute flips .enabled on --
+        // muting still silences this side of the mix with no changes needed there.
+        const micSource = micTrack
+          ? ctx.createMediaStreamSource(new MediaStream([micTrack]))
+          : null;
+        const sysSource = ctx.createMediaStreamSource(new MediaStream([screenAudioTrack]));
+        micSource?.connect(destination);
+        sysSource.connect(destination);
+        screenShareMixCtxRef.current = ctx;
+        screenShareMixCleanupRef.current = () => {
+          try { micSource?.disconnect(); } catch { /* already disconnected */ }
+          try { sysSource.disconnect(); } catch { /* already disconnected */ }
+        };
+        const mixedTrack = destination.stream.getAudioTracks()[0];
+        screenShareOutgoingAudioTrackRef.current = mixedTrack;
+        replaceAudioTrackInPeers(mixedTrack);
         screenShareAudioActiveRef.current = true;
       }
 
@@ -1871,6 +2222,17 @@ const buildDspChain = async (
     screenTrack?.stop();
 
     if (screenShareAudioActiveRef.current) {
+      // Stops the raw system-audio capture -- previously nothing held a reference to it
+      // at all, so it leaked (OS capture indicator stayed lit) until the whole call ended.
+      screenAudioTrackRef.current?.stop();
+      screenAudioTrackRef.current = null;
+      screenShareMixCleanupRef.current?.();
+      screenShareMixCleanupRef.current = null;
+      screenShareMixCtxRef.current?.close().catch(() => {});
+      screenShareMixCtxRef.current = null;
+      // Cleared so dial()/the answer path fall back to the ordinary mic track for
+      // anyone who joins after the share ends.
+      screenShareOutgoingAudioTrackRef.current = null;
       replaceAudioTrackInPeers(localStreamRef.current?.getAudioTracks()[0] ?? null);
       screenShareAudioActiveRef.current = false;
     }
@@ -2276,6 +2638,10 @@ const buildDspChain = async (
   const playKnockSound = () => {
     try {
       const ctx = new AudioContext();
+      // Best-effort: gives the tone a chance to actually play when autoplay would
+      // otherwise leave the context suspended. Not required for cleanup below --
+      // the timeout closes the context either way.
+      ctx.resume().catch(() => {});
       const tone = (freq: number, start: number, dur: number) => {
         const osc = ctx.createOscillator();
         const gain = ctx.createGain();
@@ -2290,7 +2656,7 @@ const buildDspChain = async (
         return osc;
       };
       tone(784, ctx.currentTime, 0.35);        // G5
-      tone(523.25, ctx.currentTime + 0.28, 0.5); // C5
+      tone(523.25, ctx.currentTime + 0.28, 0.5); // C5, ends ~0.78s after creation
       // Closed on a timer, not from `onended`: on a context the browser suspended (autoplay
       // policy) the oscillator never runs, so onended never fires and the context is never
       // closed. Browsers cap concurrent AudioContexts (~6 in Chrome), so after a handful of
@@ -2327,7 +2693,7 @@ const buildDspChain = async (
   const callMetaRef = useRef<WeakMap<MediaConnection, CallMeta>>(new WeakMap());
 
   const noteCall = (call: MediaConnection, dir: CallDirection): CallMeta => {
-    const meta: CallMeta = { dir, createdAt: Date.now(), negotiated: false, disconnectedSince: null };
+    const meta: CallMeta = { dir, createdAt: Date.now(), negotiated: false, disconnectedSince: null, answeredWithoutMedia: false };
     callMetaRef.current.set(call, meta);
     return meta;
   };
@@ -2519,12 +2885,24 @@ const buildDspChain = async (
   // call session always gets a fresh sessionRetryKey from SessionPage, same invariant stuckPeerIds
   // itself already relies on.
   const stuckNetworkToastShownRef = useRef(false);
-  /** Receive-only stand-in, so a peer can still be dialed when local media failed entirely. */
-  const emptyStreamRef = useRef<MediaStream>(new MediaStream());
+  /** Receive-only stand-in, so a peer can still be dialed when local media failed entirely.
+   *  Lazily initialised because useRef evaluates its argument on every render -- same pattern
+   *  as statsEnabledRef above -- and a discarded MediaStream is otherwise allocated every time
+   *  this component re-renders. */
+  const emptyStreamRef = useRef<MediaStream | null>(null);
+  if (emptyStreamRef.current === null) emptyStreamRef.current = new MediaStream();
 
   const cancelSelfPromotion = (peerId: string) => {
     const t = selfPromotionTimersRef.current.get(peerId);
     if (t) { clearTimeout(t); selfPromotionTimersRef.current.delete(peerId); }
+  };
+
+  /** Unlike cancelSelfPromotion, clears every pending glare timer -- for unmount and peer
+   *  rebuild, where the glare-ownership decision baked into each one (frozen at schedule time
+   *  under the old peer identity) is no longer valid and must not fire blind. */
+  const cancelAllSelfPromotions = () => {
+    selfPromotionTimersRef.current.forEach((t) => clearTimeout(t));
+    selfPromotionTimersRef.current.clear();
   };
 
   /**
@@ -2540,6 +2918,10 @@ const buildDspChain = async (
   const attachPcWatchdog = (peerId: string, call: MediaConnection) => {
     const pc = call.peerConnection;
     if (!pc) return;
+    // One new RTCPeerConnection generation starts here, for both directions (dial and answer) --
+    // reset the diagnostics clock and candidate tallies so a redial/rebuild isn't judged against
+    // a stale connection's age or candidate inventory. See beginConnectionGeneration.
+    beginConnectionGeneration(peerId);
 
     // Candidate-level diagnostics. The stats poller can only read the *selected* pair, which by
     // definition exists only once a pair has already succeeded -- so without this, every failed
@@ -2631,6 +3013,12 @@ const buildDspChain = async (
       next.delete(peerId);
       return next;
     });
+    // This fires on ANY connection close (ICE failure, ungraceful drop, sweep-discard),
+    // not just a real departure -- the "user-left" presence path already does this, but
+    // a peer whose connection dies without a matching presence message otherwise left
+    // this node wired to a now-dead stream forever. Idempotent: safe even if a real
+    // departure message later calls this again for the same peerId.
+    removeSpeakerAnalyser(peerId);
   };
 
   /** Wire our own state listeners onto a peer connection. See attachPcWatchdog below. */
@@ -2654,9 +3042,21 @@ const buildDspChain = async (
 
   const dial = (peerId: string, stream: MediaStream, batchInfo?: DialBatchInfo) => {
     if (!peerRef.current) return; // torn down/rebuilt while a self-promotion timer was pending
+    // Re-read live, same reasoning as waitForLocalStream's `fresh` below: `stream` here may have
+    // been captured up to DIAL_STAGGER_MS or GLARE_SELF_PROMOTION_MS ago, and a DSP rebuild in
+    // the meantime stops the old tracks -- dialing with them hands PeerJS an already-ended track
+    // and the peer hears silence with no error.
+    const liveStream = localStreamRef.current ?? stream;
+    // Mirrors the screenTrackRef special case below for video: during a with-audio
+    // share, everyone already connected is hearing the mixed track (see
+    // startScreenShare), not the raw mic -- without this, anyone freshly dialed here
+    // would diverge and hear only the presenter's mic instead.
+    const audioTracks = screenShareOutgoingAudioTrackRef.current
+      ? [screenShareOutgoingAudioTrackRef.current]
+      : liveStream.getAudioTracks();
     const callStream = screenTrackRef.current
-      ? new MediaStream([screenTrackRef.current, ...stream.getAudioTracks()])
-      : stream;
+      ? new MediaStream([screenTrackRef.current, ...audioTracks])
+      : liveStream;
     const call = peerRef.current.call(peerId, callStream);
     if (!call) return; // peerjs returns undefined while its signaling socket is down
     lastDialAtRef.current.set(peerId, Date.now());
@@ -2710,7 +3110,7 @@ const buildDspChain = async (
       // problem from the transport layer alone. Recording both sides of the branch is what
       // makes the two distinguishable after the fact.
       recordDiag("signal", "glare-won", peerId, { ownId: openPeerIdRef.current });
-      dial(peerId, stream, batchInfo);
+      pace(() => dial(peerId, stream, batchInfo));
       return;
     }
     recordDiag("signal", "glare-deferred", peerId, {
@@ -2721,7 +3121,7 @@ const buildDspChain = async (
       selfPromotionTimersRef.current.delete(peerId);
       if (healthTo(peerId) === "none") {
         recordDiag("signal", "glare-self-promoted", peerId);
-        dial(peerId, stream, batchInfo);
+        pace(() => dial(peerId, stream, batchInfo));
       }
     }, GLARE_SELF_PROMOTION_MS);
     selfPromotionTimersRef.current.set(peerId, timer);
@@ -2783,6 +3183,31 @@ const buildDspChain = async (
   };
 
   /**
+   * Fixes up any inbound call this device had to answer without local media (see
+   * waitForLocalStream's 6s budget and answeredWithoutMedia above) now that real media is
+   * finally ready. This only ever needs to run once, right after the first successful
+   * acquisition -- localStreamRef never goes back to empty after that, so no later call can
+   * hit the empty-answer branch again.
+   *
+   * Discarding first, then re-dialing through callPeerIfReady (via staggerDials) rather than
+   * dialing directly, matters: classifyCallHealth reads pure ICE/connectionState, which these
+   * connections already satisfy, so healthTo would still report "connected" and callPeerIfReady
+   * would refuse to redial if the stale connection were still open. Once it's discarded there's
+   * nothing left for healthTo to see, and the existing deterministic-initiator/glare logic in
+   * callPeerIfReady takes over exactly as it does for any other reconnect.
+   */
+  const reconnectPeersAnsweredWithoutMedia = (stream: MediaStream) => {
+    const idsToFix: string[] = [];
+    Object.keys(peerConnections()).forEach((peerId) => {
+      const staleCalls = connectionsTo(peerId).filter((c) => metaFor(c).answeredWithoutMedia);
+      if (staleCalls.length === 0) return;
+      idsToFix.push(peerId);
+      staleCalls.forEach((c) => discardCall(c, "local media ready after empty answer — redialing with full media"));
+    });
+    staggerDials(idsToFix, stream, "empty-media-recovery");
+  };
+
+  /**
    * Reconciliation sweep: compare the presence server's authoritative roster against the
    * connections that are actually up, and close any gap.
    *
@@ -2815,7 +3240,7 @@ const buildDspChain = async (
       if (!myId) return;
 
       const roster = participantsRef.current;
-      const stream = localStreamRef.current ?? emptyStreamRef.current;
+      const stream = localStreamRef.current ?? emptyStreamRef.current!;
       const now = Date.now();
 
       for (const peerId of Object.keys(roster)) {
@@ -2891,6 +3316,22 @@ const buildDspChain = async (
     ws.send(JSON.stringify({ type: "join", room, peerId: openPeerIdRef.current, displayName: displayNameRef.current || "Participant", role: role || undefined, npub: npubRef.current }));
     hasSentJoinRef.current = true;
     maybeSendInitialCameraState(isCameraOffRef.current);
+    maybeSendInitialMuteState(isMutedRef.current);
+    // Same reasoning as the camera/mute re-arm above: a rebuild mints a fresh peerId, and the
+    // server's raised_hands/screen_shares maps are keyed by peer id with no transfer on rejoin --
+    // without re-announcing under the new id, a raised hand or spotlight tile stays pointed at
+    // the abandoned id after the reap clears it.
+    if (handRaisedRef.current) {
+      ws.send(JSON.stringify({ type: "raise-hand", room, from: openPeerIdRef.current }));
+    }
+    if (screenTrackRef.current) {
+      ws.send(JSON.stringify({
+        type: "screen-share-start",
+        room,
+        from: openPeerIdRef.current,
+        displayName: displayNameRef.current || "Participant",
+      }));
+    }
   };
 
   const forceSendJoin = () => {
@@ -2944,6 +3385,7 @@ const buildDspChain = async (
     peerRetriesRef.current = 0;
     mediaAcquiredRef.current = false;
     initialCameraStateSentRef.current = false;
+    initialMuteStateSentRef.current = false;
 
     // Non-admins start in "joining" with no server response yet. If nothing arrives
     // within a reasonable window (dead presence socket, unreachable backend), stop
@@ -2988,6 +3430,27 @@ const buildDspChain = async (
         setLobbyState("denied");
         intentionalCloseRef.current = true;
         ws?.close();
+        return;
+      }
+
+      // The server decides admission, not this page. A client hears this when it rejoins on a
+      // new socket after its admission (or booking window) lapsed — back to the lobby to knock.
+      // As admin it is only reachable by a lawyer opening someone else's room with
+      // `?role=admin`: the real owner is always admitted, so leave rather than sit in a room
+      // the server will never let us into.
+      if (type === "join-denied") {
+        hasSentJoinRef.current = false;
+        if (role === "admin") {
+          if (joinRetryTimerRef.current) { window.clearInterval(joinRetryTimerRef.current); joinRetryTimerRef.current = null; }
+          intentionalCloseRef.current = true;
+          ws?.close();
+          showAlert("You can't host this room — it belongs to another lawyer.", "danger");
+          onLeaveCall();
+          return;
+        }
+        lobbyStateRef.current = "joining";
+        setLobbyState("joining");
+        trySendKnock();
         return;
       }
 
@@ -3128,6 +3591,21 @@ const buildDspChain = async (
         return;
       }
 
+      if (type === "mute" && from) {
+        setMutedPeers((prev) => new Set(prev).add(from));
+        return;
+      }
+
+      if (type === "unmute" && from) {
+        setMutedPeers((prev) => {
+          if (!prev.has(from)) return prev;
+          const next = new Set(prev);
+          next.delete(from);
+          return next;
+        });
+        return;
+      }
+
       if (type === "present-doc" && from && from !== openPeerIdRef.current) {
         onRemoteDocPresented?.(msg.doc ?? null);
         return;
@@ -3160,7 +3638,9 @@ const buildDspChain = async (
       }
 
       if (type === "session-time-warning") {
-        if (typeof msg.remainingSeconds === "number") setTimeWarningSeconds(msg.remainingSeconds);
+        if (typeof msg.remainingSeconds === "number") {
+          setSessionEndsAt(Date.now() + msg.remainingSeconds * 1000);
+        }
         return;
       }
 
@@ -3233,7 +3713,10 @@ const buildDspChain = async (
 
       const stream = localStreamRef.current;
       if (!stream || !peerReadyRef.current) { pendingPeerIdsRef.current.add(from); return; }
-      callPeerIfReady(from, stream);
+      pace(() => {
+        if (teardownRef.current) return;
+        callPeerIfReady(from, stream);
+      });
 
       if (screenTrackRef.current) {
         sendSignal({
@@ -3320,10 +3803,11 @@ const buildDspChain = async (
           // Reconnecting after having already been admitted (e.g. socket dropped
           // mid-session) — the actor lost our registration, so re-join.
           hasSentJoinRef.current = false;
-          // Re-announce current camera state too — peers may have missed the
+          // Re-announce current camera/mute state too — peers may have missed the
           // drop and still show whatever state they last saw. Hardware itself
           // didn't change, so mediaAcquiredRef stays as-is.
           initialCameraStateSentRef.current = false;
+          initialMuteStateSentRef.current = false;
           trySendJoin();
         } else {
           trySendKnock();
@@ -3432,6 +3916,7 @@ const buildDspChain = async (
       // roster keeps a ghost row for the abandoned id and never dials the new one.
       hasSentJoinRef.current = false;
       initialCameraStateSentRef.current = false;
+      initialMuteStateSentRef.current = false;
       // Remember it so the reconciliation sweep never dials a former self that the presence
       // server hasn't reaped yet.
       ownPeerIdsRef.current.add(myPeerId);
@@ -3605,9 +4090,14 @@ const buildDspChain = async (
             pace(() => {
               if (teardownRef.current) return;
               const fresh = localStreamRef?.current ?? localStream;
+              // Same reconciliation as dial() -- see screenShareOutgoingAudioTrackRef's
+              // declaration.
+              const audioTracks = screenShareOutgoingAudioTrackRef.current
+                ? [screenShareOutgoingAudioTrackRef.current]
+                : fresh.getAudioTracks();
               const ok = answered(() => call.answer(
                 screenTrackRef.current
-                  ? new MediaStream([screenTrackRef.current, ...fresh.getAudioTracks()])
+                  ? new MediaStream([screenTrackRef.current, ...audioTracks])
                   : fresh
               ));
               // registerCall AFTER answer(): peerjs only builds the RTCPeerConnection inside
@@ -3634,7 +4124,16 @@ const buildDspChain = async (
             pace(() => {
               if (teardownRef.current) return;
               const ok = answered(() => call.answer(screenTrackRef.current ? new MediaStream([screenTrackRef.current]) : new MediaStream()));
-              if (ok) registerCall(peerId, call, "in");
+              if (ok) {
+                registerCall(peerId, call, "in");
+                // No audio/video sender exists on this connection at all -- ICE will still
+                // reach "connected" once it comes up (ICE has no concept of "but is either
+                // side sending anything"), so classifyCallHealth alone can never tell this
+                // apart from a genuinely healthy link, and the sweep would skip it forever.
+                // See reconnectPeersAnsweredWithoutMedia, which is what actually fixes this
+                // once local media is finally ready.
+                metaFor(call).answeredWithoutMedia = true;
+              }
             });
           }
         };
@@ -3670,12 +4169,13 @@ const buildDspChain = async (
       );
       try { peerRef.current?.destroy(); } catch (e) { console.debug("peer already destroyed", e); }
       peerRef.current = null;
+      cancelAllSelfPromotions();
       // Refresh the relay credential while the backoff runs, so the timer's createPeer() finds a
       // warm cache. Not awaited and not forced: primeIceServers is a synchronous no-op while the
       // cached credential is outside its expiry skew, so the common rebuild costs nothing, and a
       // rebuild that *waited* on a dead credentials endpoint would turn a recoverable signaling
       // blip into a stalled reconnect.
-      void primeIceServers();
+      void primeIceServers().then(reconcileTurnProvisioning);
       window.clearTimeout(peerRebuildTimerRef.current ?? undefined);
       peerRebuildTimerRef.current = window.setTimeout(() => {
         if (teardownRef.current) return;
@@ -3688,12 +4188,13 @@ const buildDspChain = async (
       window.clearTimeout(peerRebuildTimerRef.current ?? undefined);
       try { peerRef.current?.destroy(); } catch (e) { console.debug("peer already destroyed", e); }
       peerRef.current = null;
+      cancelAllSelfPromotions();
       setMediaLinkError("Reconnecting video…");
       // Retry is the user's escape hatch from a wedged link, and a missing or expired relay
       // credential is one thing that can wedge it. Force a refresh, but don't block the click on
       // the network: createPeer uses whatever the cache holds now, and the refreshed credential
       // lands in the live config in time for the next connection.
-      void primeIceServers({ force: true });
+      void primeIceServers({ force: true }).then(reconcileTurnProvisioning);
       peerBootstrapped = true;
       createPeer();
     };
@@ -3705,6 +4206,11 @@ const buildDspChain = async (
     //
     // A useEffect cleanup must be returned synchronously, hence a void'd async IIFE rather than
     // an async effect body.
+    // Diagnostics must reflect live state, not a snapshot from whichever primeIceServers() call
+    // happened to run first -- a credential can expire and fail to refresh hours into a call, and
+    // every prime attempt (bootstrap, rebuild backoff, forced retry, periodic refresh) needs to
+    // re-check this the same way once it settles.
+    const reconcileTurnProvisioning = () => recordTurnProvisioning(isTurnProvisioned());
     void (async () => {
       const outcome = await primeIceServers({ budgetMs: ICE_PRIME_BUDGET_MS });
       if (cancelled || peerBootstrapped) return;
@@ -3712,7 +4218,18 @@ const buildDspChain = async (
 
       // Lets the diagnostics classifier tell "no relay was ever offered" apart from "a relay was
       // offered and the allocation failed" — the same candidate inventory, opposite fixes.
-      recordTurnProvisioning(outcome.source === "turn");
+      if (outcome.source !== "turn" && outcome.reason === "timeout") {
+        // The budget elapsed but primeIceServers' own request is still in flight and can still
+        // mutate the live ICE config with a relay entry -- asserting a terminal "no relay" here
+        // would be permanently wrong once it lands. Reconcile once it actually settles, reusing
+        // the same in-flight request (no budgetMs -> no duplicate fetch) instead of guessing.
+        void primeIceServers().then(() => {
+          if (cancelled) return;
+          reconcileTurnProvisioning();
+        });
+      } else {
+        reconcileTurnProvisioning();
+      }
 
       recordDiag("signal", "ice-config", undefined, {
         source: outcome.source,
@@ -3746,7 +4263,7 @@ const buildDspChain = async (
     const ICE_REFRESH_INTERVAL_MS = 10 * 60_000;
     iceRefreshTimerRef.current = window.setInterval(() => {
       if (teardownRef.current) return;
-      void primeIceServers();
+      void primeIceServers().then(reconcileTurnProvisioning);
     }, ICE_REFRESH_INTERVAL_MS);
 
     // No-media mode: user opted out of camera+mic via RecoveryFallback. Skip acquisition.
@@ -3756,6 +4273,7 @@ const buildDspChain = async (
       setIsMuted(true);
       mediaAcquiredRef.current = true;
       maybeSendInitialCameraState(true);
+      maybeSendInitialMuteState(true);
     } else if (!navigator.mediaDevices?.getUserMedia) {
       setIsCameraLoading(false);
       setCameraError("Camera/microphone access requires HTTPS or a local network connection.");
@@ -3794,10 +4312,10 @@ const buildDspChain = async (
           rawStreamRef.current = rawStream;
           teardownDspChain();
 
-          const built = await buildDspChain(rawStream, {
+          const built = await buildDspChainSafe(rawStream, {
             noiseCancellation,
             voiceEnhancement,
-          });
+          }, "acquire");
 
           if (runId !== dspRunIdRef.current) {
             discardStaleDspChain(built);
@@ -3833,14 +4351,20 @@ const buildDspChain = async (
             rawStreamRef.current = retryStream;
             // voiceEnhancement only — RNNoise is known broken in this session, and
             // retrying it would just fail again and re-enter this branch.
-            const retryBuilt = await buildDspChain(retryStream, {
+            const retryBuilt = await buildDspChainSafe(retryStream, {
               noiseCancellation: false,
               voiceEnhancement,
-            });
+            }, "acquire-retry");
             if (retryId !== dspRunIdRef.current) {
               discardStaleDspChain(retryBuilt);
               return;
             }
+            // Same fix as reapplyAudioDsp's rescue: "disabled" is right for a genuine
+            // user preference, wrong here -- RNNoise was forced off because it just
+            // failed, not by choice. Report the real reason so AudioDspStatusIndicator
+            // shows the amber "running on browser suppression" warning instead of no
+            // badge at all.
+            retryBuilt.rnnoise = "fallback-native";
             active = retryBuilt;
             activeRaw = retryStream;
           }
@@ -3887,6 +4411,12 @@ const buildDspChain = async (
             if (!initialDevicePreferenceRef.current.videoEnabled) {
               stream.getVideoTracks().forEach((t) => { t.enabled = false; });
             }
+            // Also exactly-once, and exactly here: this is the first moment localStreamRef
+            // has ever held real media, which is the only moment an earlier empty-answer
+            // (waitForLocalStream giving up while this acquisition was still in flight) can
+            // be fixed. See reconnectPeersAnsweredWithoutMedia -- it no-ops when there's
+            // nothing to fix, so this is free on the ordinary fast-join path.
+            reconnectPeersAnsweredWithoutMedia(stream);
           }
           // The line above just stopped the tracks an in-progress recording may be holding.
           // See refreshLocalRecordingSource's INVARIANT — any future code that reassigns
@@ -3906,8 +4436,10 @@ const buildDspChain = async (
           // (no video track at all), the pre-join preference (track disabled
           // above), and the ordinary both-on case, in one check.
           const cameraOffNow = stream.getVideoTracks().length === 0 || stream.getVideoTracks().every((t) => !t.enabled);
+          const mutedNow = stream.getAudioTracks().length === 0 || stream.getAudioTracks().every((t) => !t.enabled);
           mediaAcquiredRef.current = true;
           maybeSendInitialCameraState(cameraOffNow);
+          maybeSendInitialMuteState(mutedNow);
 
           setIsCameraLoading(false);
           setShowRecoveryFallback(false);
@@ -3921,7 +4453,7 @@ const buildDspChain = async (
           // parked in pendingPeerIdsRef must not be silently dropped — connect to them
           // with an empty stream so the user can still *receive* remote video, mirroring
           // the no-local-stream branch of the incoming-call handler above.
-          drainPendingPeers(emptyStreamRef.current);
+          drainPendingPeers(emptyStreamRef.current!);
           if (err instanceof MediaUnrecoverableError) {
             const devices = await navigator.mediaDevices.enumerateDevices().catch(() => [] as MediaDeviceInfo[]);
             setRecoveryDiag({
@@ -3977,6 +4509,7 @@ const buildDspChain = async (
       retryMediaLinkRef.current = null;
       if (peerRebuildTimerRef.current) { window.clearTimeout(peerRebuildTimerRef.current); peerRebuildTimerRef.current = null; }
       if (iceRefreshTimerRef.current) { window.clearInterval(iceRefreshTimerRef.current); iceRefreshTimerRef.current = null; }
+      cancelAllSelfPromotions();
       peerRetriesRef.current = 0;
       screenTrackRef.current?.stop(); screenTrackRef.current = null;
       cameraStreamRef.current = null;
@@ -4160,6 +4693,7 @@ const buildDspChain = async (
         attachTimersRef.current.delete(peerId);
         videoEl.srcObject = stream;
         videoEl.play().catch(console.warn);
+        trySetSinkId(videoEl, speakerDeviceIdRef.current);
         attachSpeakerAnalyser(peerId, stream);
         return;
       }
@@ -4181,11 +4715,11 @@ const buildDspChain = async (
     videoRefs.current = videoRefs.current || {};
     videoRefs.current[peerId] = el;
     if (el) {
-      applySink(el);
       const stream = streamRegistryRef.current.get(peerId);
       if (stream) {
         el.srcObject = stream;
         el.play().catch(console.warn);
+        trySetSinkId(el, speakerDeviceIdRef.current);
       }
     }
     // videoRefs must be a real dependency: useCallTypes' reset() swaps in a fresh
@@ -4193,13 +4727,7 @@ const buildDspChain = async (
     // the orphaned object while attachStream (a plain function) reads the new one —
     // remote video would silently never attach. Benign only while reset() is
     // immediately followed by unmount; a rejoin-in-place would expose it.
-  }, [videoRefs, applySink]);
-
-  // Re-route already-playing tiles when the choice changes, so switching headsets mid-call
-  // works without rejoining. Attach-time application only covers peers who arrive later.
-  useEffect(() => {
-    Object.values(videoRefs.current ?? {}).forEach((el) => applySink(el));
-  }, [speakerDeviceId, applySink, videoRefs]);
+  }, [videoRefs]);
 
   const spotlightVideoRef = useCallback(
     (el: HTMLVideoElement | null) => { if (spotlightPeerId) attachVideoRef(spotlightPeerId, el); },
@@ -4323,7 +4851,7 @@ const buildDspChain = async (
         >
           {[
             `total↑ ${meshStats.totalOutKbps}kbps  headroom ${
-              Number.isFinite(meshStats.minAvailOutKbps) ? meshStats.minAvailOutKbps : "?"
+              meshStats.minAvailOutKbps ?? "?"
             }kbps  limits[${meshStats.limits.join(",") || "none"}]${
               meshStats.anyRelayed ? "  ⚠RELAY" : ""
             }`,
@@ -4424,29 +4952,7 @@ const buildDspChain = async (
       )}
 
       {/* ── Session time limit — shown to everyone, admin included ── */}
-      {timeWarningSeconds !== null && !sessionEnded && (
-        <Box sx={{
-          display: "flex", alignItems: "center", gap: 1.5,
-          px: 2, py: 1.25, mb: 1,
-          bgcolor: "warning.main", borderRadius: 1.5,
-          animation: "pulse-border 1.8s ease-in-out infinite",
-          "@keyframes pulse-border": {
-            "0%, 100%": { boxShadow: `0 0 0 0 ${alpha(theme.palette.warning.main, 0.4)}` },
-            "50%": { boxShadow: `0 0 0 6px ${alpha(theme.palette.warning.main, 0)}` },
-          },
-        }}>
-          <AccessTimeIcon sx={{ color: "warning.contrastText", flexShrink: 0 }} />
-          {/* The automatic end withdraws the room's documents (withdraw_ended_session), so this
-              is the last prompt anyone gets to save them — saying only "the session will end"
-              leaves people to discover afterwards that they can no longer open anything. */}
-          <Typography variant="body2" sx={{ color: "warning.contrastText", fontWeight: 600 }}>
-            About {Math.max(1, Math.round(timeWarningSeconds / 60))} minute
-            {Math.max(1, Math.round(timeWarningSeconds / 60)) === 1 ? "" : "s"} left in this
-            session — it will end automatically for everyone, and this room's documents will no
-            longer be available. Download anything you need to keep.
-          </Typography>
-        </Box>
-      )}
+      {!sessionEnded && <SessionEndingWarning endsAt={sessionEndsAt} />}
 
       {/* ── Host absent banner — shown to clients only ─────────── */}
       {isHostAbsent && role !== "admin" && (
@@ -4527,7 +5033,7 @@ const buildDspChain = async (
             isCameraLoading: isLocalTile ? isCameraLoading : undefined,
             displayName: isLocalTile ? displayName : (participants[sid] || "Participant"),
             isCameraOff: isLocalTile ? isCameraOff : camerasOff.has(sid),
-            isMuted: isLocalTile ? isMuted : undefined,
+            isMuted: isLocalTile ? isMuted : mutedPeers.has(sid),
             remoteMuted: remoteAudioMuted,
           };
           if (effectiveMode === "speaker") {
@@ -5109,8 +5615,13 @@ const buildDspChain = async (
         // both stages as enabled regardless of how the call was actually running.
         initialNoiseCancel={noiseCancellation}
         initialVoiceEnhance={voiceEnhancement}
+        initialSpeakerId={speakerDeviceId}
         onClose={(selected) => {
           setShowSettings(false);
+          // Independent of the DSP "changed" gate below -- reapplying the same sink id
+          // is a harmless no-op, and a real change must always propagate regardless of
+          // whether noise cancellation/voice enhancement were also touched.
+          onSpeakerDeviceChange?.(selected.speakerId);
           const changed =
             selected.noiseCancel !== noiseCancellation ||
             selected.voiceEnhance !== voiceEnhancement;
@@ -5121,9 +5632,15 @@ const buildDspChain = async (
             noiseCancellation: selected.noiseCancel,
             voiceEnhancement: selected.voiceEnhance,
           });
-          void reapplyAudioDsp({
+          // Backstop only -- every awaited step inside reapplyAudioDsp is now guarded and
+          // resolves normally on its own known failure paths. This exists so a future edit
+          // that adds a new unguarded await here doesn't go silent again the same way.
+          reapplyAudioDsp({
             noiseCancellation: selected.noiseCancel,
             voiceEnhancement: selected.voiceEnhance,
+          }).catch((err: unknown) => {
+            dspLog.error(`toggle: reapplyAudioDsp threw unexpectedly (${err instanceof Error ? err.message : String(err)})`);
+            showAlert("Failed to apply audio settings. Your previous audio settings are still active.", "warning");
           });
         }}
       />

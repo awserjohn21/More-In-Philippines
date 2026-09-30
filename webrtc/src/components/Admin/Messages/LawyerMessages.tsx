@@ -19,9 +19,10 @@ import api, { extractApiError } from "../../Utils/apiClient";
 import { convertToHex, fetchMetadata } from "../../Utils/NostrUtilsGlobal";
 import { showAlert } from "../../Utils/AlertContext";
 import { useChat } from "../../../hooks/useChat";
+import { CHAT_TRANSPORT } from "../../../config/api";
 import type { ChatAttachment } from "../../Utils/chatSocket";
 import { getCachedPeerActivity } from "../../Utils/chatCache";
-import { getLastReadByPeer, markPeerReadAt, unreadCountsFromActivity } from "../../Utils/chatLastRead";
+import { markPeerReadAt, migrateMissingLastReadMarkers, unreadCountsFromActivity } from "../../Utils/chatLastRead";
 import { ciphertextHashFromUrl } from "../../Utils/blossomBlob";
 import { AttachmentPicker, type AttachmentPickerHandle } from "../../Chat/AttachmentPicker";
 import { AttachmentBubble } from "../../Chat/AttachmentBubble";
@@ -29,6 +30,7 @@ import { AttachmentArchivePanel } from "../../Chat/AttachmentArchivePanel";
 import { useConversationAttachments } from "../../Chat/useConversationAttachments";
 import { buildArchiveRows } from "../../Utils/attachmentArchive";
 import { useTokenState } from "../../States/AuthStates";
+import { triggerUnreadRefresh } from "../../../hooks/useUnreadMessages";
 import RefundModal from "./RefundModal";
 
 /** Background poll cadence so unread counts / new conversations stay fresh. */
@@ -139,6 +141,16 @@ export default function LawyerMessages() {
     activeConv?.peerUserId ?? null,
   );
 
+  // The MLS transport queues a send while the handshake is still in flight
+  // (MlsChatSocket.send()) and flushes it once the peer's key package is fresh, so blocking
+  // on "open" for MLS specifically would contradict the "still trying to reach the other
+  // party" banner's promise of queue-and-deliver-later. Every other transport's send()
+  // either requires an actually-open connection (ChatSocket, the default) or ignores status
+  // entirely (NostrDmSocket) -- neither queues, so relaxing this gate for them just let a
+  // click look accepted and fail synchronously a moment later, with ChatSocket additionally
+  // discarding any attachment and never firing onReconnected to retry it.
+  const sendBlocked = CHAT_TRANSPORT === "mls" ? status === "unavailable" : status !== "open";
+
   // Attachment recovery panel (AD-101 Phase 6) — one status fetch per selected conversation,
   // shared by the header's withdrawn-count badge and the panel itself.
   const [archiveOpen, setArchiveOpen] = useState(false);
@@ -177,7 +189,7 @@ export default function LawyerMessages() {
       const ownNpub = useTokenState.getState().npub;
       if (ownNpub) {
         const activity = await getCachedPeerActivity(ownNpub);
-        const lastReadByPeer = getLastReadByPeer(ownNpub);
+        const lastReadByPeer = migrateMissingLastReadMarkers(ownNpub, activity);
         const unreadCounts = unreadCountsFromActivity(
           activity,
           lastReadByPeer,
@@ -221,6 +233,10 @@ export default function LawyerMessages() {
 
       const totalUnread = convs.reduce((sum, c) => sum + c.unread, 0);
       localStorage.setItem("lawyer_unread_messages", totalUnread.toString());
+      // `storage` never fires in the tab that wrote it, and the top bar's badge lives in
+      // this same tab — without this, it would sit stale until the next 30s poll picks up
+      // a value computed by different logic (the server count, not this reconciled total).
+      triggerUnreadRefresh();
     } catch (err) {
       // Background polls should not blow away a working view.
       if (showSpinner) {
@@ -338,6 +354,7 @@ export default function LawyerMessages() {
       );
       return updated;
     });
+    triggerUnreadRefresh();
 
     try {
       await api.post(`/api/chat/conversations/${conv.conversationId}/read`, {});
@@ -373,12 +390,7 @@ export default function LawyerMessages() {
 
   const handleSend = () => {
     const text = replyText.trim();
-    // Not "!== open": the MLS transport queues a send while the handshake is
-    // still in flight (MlsChatSocket.send()) and flushes it once the peer's
-    // key package is fresh, so blocking on "open" here would contradict the
-    // "still trying to reach the other party" banner shown below, which
-    // promises exactly that queue-and-deliver-later behavior.
-    if ((!text && pendingAttachments.length === 0) || status === "unavailable") return;
+    if ((!text && pendingAttachments.length === 0) || sendBlocked) return;
     if (attachmentPickerRef.current?.hasPending()) return;
     if (sendMessage(text, pendingAttachments.length > 0 ? pendingAttachments : undefined)) {
       setReplyText("");
@@ -864,7 +876,7 @@ export default function LawyerMessages() {
               variant="outlined"
               size="small"
               fullWidth
-              disabled={status === "unavailable"}
+              disabled={sendBlocked}
               onKeyDown={(e) => {
                 if (e.key === "Enter" && !e.shiftKey) {
                   e.preventDefault();
@@ -878,7 +890,7 @@ export default function LawyerMessages() {
               onClick={handleSend}
               disabled={
                 (!replyText.trim() && pendingAttachments.length === 0) ||
-                status === "unavailable" ||
+                sendBlocked ||
                 (attachmentPickerRef.current?.hasPending() ?? false)
               }
               sx={{ mb: 0.25 }}

@@ -280,4 +280,126 @@ describe('LawyersPage — Near You section', () => {
     // which made it look flaky. The work is genuinely this slow, so give it room
     // rather than thinning out what it exercises.
   }, 20000);
+
+  describe('specialty filter cancellation (P13 regression)', () => {
+    // Distinct from METRO_MANILA_LAWYERS on purpose: this suite never completes Nostr
+    // enrichment for the specialty/clear fetches (irrelevant to what's under test — the
+    // *base* roster fetch race, resolved before enrichment even starts), so lawyers render
+    // under their raw npub shorthand, not "Atty. X". Only length matters here (>12 chars
+    // truncates per lawyers.tsx's own name-shortening rule), so these are deliberately short.
+    const LITIGATION_ONLY = [
+      { id: 101, npub: 'npub1a' },
+      { id: 102, npub: 'npub1b' },
+    ];
+    const FULL_LIST = [
+      { id: 101, npub: 'npub1a' },
+      { id: 102, npub: 'npub1b' },
+      { id: 103, npub: 'npub1c' },
+      { id: 104, npub: 'npub1d' },
+    ];
+
+    it('does not let a stale specialization response overwrite a newer unfiltered one that resolved first', async () => {
+      const user = userEvent.setup();
+      let resolveLitigation: ((v: unknown) => void) | null = null;
+      let resolveUnfilteredAfterClear: ((v: unknown) => void) | null = null;
+      let unfilteredCallCount = 0;
+
+      mockedApi.get.mockImplementation((url: string, config?: { params?: { specialization?: string } }) => {
+        if (url !== '/db_api/lawyers') return Promise.reject(new Error(`unexpected url: ${url}`));
+        if (config?.params?.specialization === 'Litigation') {
+          return new Promise((resolve) => { resolveLitigation = resolve; });
+        }
+        unfilteredCallCount += 1;
+        if (unfilteredCallCount === 1) {
+          // Initial mount fetch — resolves immediately so the page settles before the
+          // filter interactions below.
+          return Promise.resolve({ status: 200, data: FULL_LIST });
+        }
+        return new Promise((resolve) => { resolveUnfilteredAfterClear = resolve; });
+      });
+
+      renderPage();
+
+      // Let the initial unfiltered mount fetch settle, including its Nostr enrichment, so
+      // isLoading is false before interacting with the (disabled-while-loading) Autocomplete.
+      await waitFor(() => expect(capturedHandlers).not.toBeNull());
+      await act(async () => { capturedHandlers!.oneose(); });
+      await waitFor(() => {
+        expect(screen.getAllByRole('button', { name: /book appointment/i }).length).toBe(FULL_LIST.length);
+      });
+
+      // Select "Litigation" — fetch A starts, held pending.
+      const practiceAreaInput = screen.getByLabelText(/practice area/i);
+      await user.click(practiceAreaInput);
+      await user.type(practiceAreaInput, 'Litigation');
+      const litigationOption = await screen.findByRole('option', { name: 'Litigation' });
+      await user.click(litigationOption);
+      await waitFor(() => expect(resolveLitigation).not.toBeNull());
+
+      // Click the always-enabled "Clear specialty filter" icon — fetch B (unfiltered)
+      // starts, also held pending. Not gated by isLoading, unlike the Autocomplete itself.
+      const handlersBeforeClear = capturedHandlers;
+      const clearButton = screen.getByTitle('Clear specialty filter');
+      await user.click(clearButton);
+      await waitFor(() => expect(resolveUnfilteredAfterClear).not.toBeNull());
+
+      // Resolve the current, correct unfiltered fetch FIRST, then settle its own Nostr
+      // enrichment (a fresh subscribeMany call reassigns the shared capturedHandlers) so
+      // isLoading clears and the roster renders the full list.
+      await act(async () => { resolveUnfilteredAfterClear!({ status: 200, data: FULL_LIST }); });
+      await waitFor(() => expect(capturedHandlers).not.toBe(handlersBeforeClear));
+      await act(async () => { capturedHandlers!.oneose(); });
+      await waitFor(() => {
+        expect(screen.getAllByRole('button', { name: /book appointment/i }).length).toBe(FULL_LIST.length);
+      });
+
+      // NOW resolve the STALE Litigation response, arriving *after* the newer, already-
+      // rendered unfiltered result -- the exact ordering inversion the finding describes.
+      // Without the cancellation guard, this silently overwrites the correct roster.
+      await act(async () => { resolveLitigation!({ status: 200, data: LITIGATION_ONLY }); });
+
+      await waitFor(() => {
+        expect(screen.getAllByRole('button', { name: /book appointment/i }).length).toBe(FULL_LIST.length);
+      });
+    });
+
+    it('does not re-fetch when clearing filters with the specialization filter already empty', async () => {
+      const user = userEvent.setup();
+      // Uses METRO_MANILA_LAWYERS (not the bare LITIGATION_ONLY/FULL_LIST fixtures above)
+      // because the Country dropdown's options are derived from each lawyer's Nostr-enriched
+      // `label.country` field, not the base roster response — reachable here only through
+      // fireAllLawyerProfiles's real "Philippines" label.
+      let lawyersCallCount = 0;
+      mockedApi.get.mockImplementation((url: string) => {
+        if (url !== '/db_api/lawyers') return Promise.reject(new Error(`unexpected url: ${url}`));
+        lawyersCallCount += 1;
+        return Promise.resolve({
+          status: 200,
+          data: METRO_MANILA_LAWYERS.map(l => ({ id: Number(l.id), npub: l.npub })),
+        });
+      });
+
+      renderPage();
+      await waitFor(() => expect(capturedHandlers).not.toBeNull());
+      await fireAllLawyerProfiles();
+      await waitFor(() => expect(lawyersCallCount).toBe(1));
+
+      // Set a location filter only — specialization stays empty throughout.
+      const countryInput = screen.getByLabelText(/country/i);
+      await user.click(countryInput);
+      await user.type(countryInput, 'Phil');
+      const phOption = await screen.findByText('Philippines');
+      await user.click(phOption);
+
+      const callsAfterLocationFilter = lawyersCallCount;
+      // "Clear filters" is reachable here (hasFilter is true from the location filter
+      // alone) and unconditionally called setSelectedSpecializations([]) — a fresh array on
+      // an already-empty filter, re-triggering the roster fetch for no reason.
+      await user.click(screen.getByTitle('Clear filters'));
+
+      // Give any spurious effect a chance to fire, then confirm it didn't.
+      await new Promise((r) => setTimeout(r, 0));
+      expect(lawyersCallCount).toBe(callsAfterLocationFilter);
+    });
+  });
 });

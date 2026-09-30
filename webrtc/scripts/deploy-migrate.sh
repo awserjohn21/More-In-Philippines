@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# Applies every db/migrations/*.sql file the VM's database hasn't had yet, in version order.
+#
+# Runs on the deploy VM, as root, from /opt/autodrafter -- called by deploy-roll.sh, never by
+# hand in normal use. Each file runs in its own transaction together with the row that records
+# it in `deploy_migrations`, so a failed migration leaves no trace and stops the deploy before
+# any container changes.
+#
+# Keyed by filename, not number: two migrations share `050`, and the old `_sqlx_migrations`
+# table is a dead vestige that must never be trusted (see CLAUDE.md, "Database"). The table was
+# seeded once with the 65 files already applied by hand (CD build guide, step 10).
+#
+# Rules for new migrations: no BEGIN/COMMIT and no CREATE INDEX CONCURRENTLY inside the file
+# (this script supplies the transaction), and keep them additive so rolling back an image can
+# still run against the new schema.
+set -euo pipefail
+cd /opt/autodrafter
+
+psql_db() {
+  docker compose -f docker-compose.deploy.yaml --env-file .env.deploy \
+    exec -T db psql -U test_user -d autodrafter -v ON_ERROR_STOP=1 -qAt "$@"
+}
+
+psql_db -c "CREATE TABLE IF NOT EXISTS deploy_migrations (
+  filename text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())"
+
+for f in $(ls db/migrations/*.sql | sort -V); do
+  name=$(basename "$f")
+  if [ -n "$(psql_db -c "SELECT 1 FROM deploy_migrations WHERE filename = '$name'")" ]; then
+    continue
+  fi
+  echo "==> applying $name"
+  { cat "$f"; echo "INSERT INTO deploy_migrations (filename) VALUES ('$name');"; } \
+    | psql_db --single-transaction
+done
+echo "==> migrations up to date"

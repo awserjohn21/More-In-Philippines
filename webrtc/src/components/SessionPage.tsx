@@ -760,6 +760,7 @@ function SessionPage() {
         initialMicId={selectedMicId}
         initialNoiseCancel={noiseCancellation}
         initialVoiceEnhance={voiceEnhancement}
+        initialSpeakerId={selectedSpeakerId}
         onClose={({ cameraId, micId, speakerId, noiseCancel, voiceEnhance }) => {
           setSelectedCameraId(cameraId);
           setSelectedMicId(micId);
@@ -790,6 +791,7 @@ function SessionPage() {
                 isActive={isChatOpen && panelTab === "chat"}
                 onUnreadChange={setChatUnread}
                 role={role}
+                sessionEpoch={sessionEpoch}
               />
             }
             docsContent={role === "admin" ? <AdminSidebar /> : undefined}
@@ -992,6 +994,7 @@ function SessionPage() {
                   setNoiseCancellation(nc);
                   setVoiceEnhancement(ve);
                 }}
+                onSpeakerDeviceChange={setSelectedSpeakerId}
                 role={role}
                 isRecording={isRecording}
                 onRecordingChange={(recording) => {

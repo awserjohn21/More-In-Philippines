@@ -6,7 +6,7 @@ import { MlsChatSocket } from "../components/Utils/mlsChatSocket";
 import { isMlsSupported } from "../components/Utils/mlsEngine";
 import { getCachedMessages, putCachedMessages } from "../components/Utils/chatCache";
 import { useTokenState } from "../components/States/AuthStates";
-import { getNamespacedAccountInfo } from "../components/Utils/AuthContext";
+import { getCurrentUserId, getNamespacedAccountInfo } from "../components/Utils/AuthContext";
 import { convertToHex } from "../components/Utils/NostrUtilsGlobal";
 import { CHAT_TRANSPORT } from "../config/api";
 
@@ -85,11 +85,32 @@ const sortMessages = (list: ChatMessage[]) => {
  */
 export function useChat(peerNpub: string | null, peerUserId: string | number | null = null) {
 	const [messages, setMessages] = useState<ChatMessage[]>([]);
+	// Clears `messages` the instant `peerNpub` changes, synchronously during render -- not in
+	// an effect. An effect-based reset (further below) still runs, but one render later: it
+	// would leave exactly one committed render where `peerNpub` already names the new peer
+	// while `messages` still holds the old peer's thread. Consumers (LawyerMessages.tsx,
+	// ClientMessages.tsx) derive a sidebar preview from [selectedNpub, messages, resolvedPeerId]
+	// and would read that stale combination, writing the OLD peer's message text into the NEW
+	// peer's row -- a real cross-conversation privacy leak, not just a UI glitch. Setting state
+	// during render bails out and re-renders before committing, so that combination is never
+	// actually observed by anything downstream. This is React's documented "adjusting state
+	// while rendering" pattern for resetting state when a prop changes.
+	const [messagesForPeer, setMessagesForPeer] = useState(peerNpub);
+	if (peerNpub !== messagesForPeer) {
+		setMessagesForPeer(peerNpub);
+		setMessages([]);
+	}
 	const [status, setStatus] = useState<ChatStatus>("idle");
 	const [error, setError] = useState<string | null>(null);
 	const socketRef = useRef<ChatSocket | NostrDmSocket | MlsChatSocket | null>(null);
 	const peerUserIdRef = useRef(peerUserId);
 	const peerPubkeyHexRef = useRef<string | null>(null);
+	// Our own numeric id, decoded once from the access token (see getCurrentUserId's doc
+	// comment) -- unlike peerUserIdRef, this is available immediately on mount, independent
+	// of whether the sidebar's conversation list has resolved yet. Used as isFromMe's fallback
+	// reference point instead of assuming every message is ours when the peer's id isn't
+	// known yet.
+	const ownUserIdRef = useRef<number | null>(getCurrentUserId(useTokenState.getState().accessToken));
 	const nextTempIdRef = useRef(-1);
 	const timeoutsRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
 	const messagesRef = useRef<ChatMessage[]>(messages);
@@ -186,7 +207,7 @@ export function useChat(peerNpub: string | null, peerUserId: string | number | n
 				? msg.sender_user_id !== peerPubkeyHexRef.current
 				: peerUserIdRef.current !== null
 					? msg.sender_user_id !== peerUserIdRef.current
-					: true,
+					: msg.sender_user_id === ownUserIdRef.current,
 		[],
 	);
 
