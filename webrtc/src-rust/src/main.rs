@@ -167,6 +167,21 @@ async fn health(
     Ok(actix_web::HttpResponse::Ok().body("ok"))
 }
 
+/// The release label this server was deployed as (`git describe`, e.g. `v0.9.0`, or
+/// `v0.9.0-3-gabc1234` three commits after it), set per deploy by `scripts/deploy-roll.sh`.
+/// "unknown" when unset or empty, which is every non-CD run, local dev included.
+fn release_label(raw: Option<String>) -> String {
+    raw.filter(|v| !v.trim().is_empty())
+        .unwrap_or_else(|| "unknown".to_string())
+}
+
+/// `GET /api/version` — which release is running. Public on purpose: the MIL - Offline app
+/// checks compatibility before anyone signs in. Reports the label and nothing else.
+async fn version() -> actix_web::HttpResponse {
+    actix_web::HttpResponse::Ok()
+        .json(serde_json::json!({ "version": release_label(std::env::var("APP_VERSION").ok()) }))
+}
+
 /// Global `JsonConfig` error handler: without this, a malformed/missing JSON body returns
 /// actix's plain-text default response instead of the `{ "error", "code" }` shape every other
 /// error path in this codebase uses (see `.github/instructions/error-handling.instructions.md`).
@@ -583,6 +598,8 @@ async fn main() -> std::io::Result<()> {
             // API routes
             .service(
                 web::scope("/api")
+                    // Open: which release is running, and nothing else.
+                    .route("/version", web::get().to(version))
                     // Open by necessity: both are reached during signup, before a token
                     // exists. Handler docs state what that leaves exposed.
                     .route("/upload", web::post().to(get_upload_url))
@@ -1434,6 +1451,29 @@ fn resolve_tls_path(env_var: &str, candidates: &[&str]) -> String {
         env_var
     );
     std::process::exit(1);
+}
+
+#[cfg(test)]
+mod release_label_tests {
+    use super::release_label;
+
+    #[test]
+    fn reports_the_deployed_label() {
+        assert_eq!(release_label(Some("v0.9.0".into())), "v0.9.0");
+        assert_eq!(
+            release_label(Some("v0.9.0-3-gabc1234".into())),
+            "v0.9.0-3-gabc1234"
+        );
+    }
+
+    /// Compose passes `${APP_VERSION:-unknown}`, but a hand-edited file can still leave it
+    /// empty. An empty label would tell the mobile app nothing, so it reads as unknown.
+    #[test]
+    fn unset_or_blank_is_unknown() {
+        assert_eq!(release_label(None), "unknown");
+        assert_eq!(release_label(Some(String::new())), "unknown");
+        assert_eq!(release_label(Some("  ".into())), "unknown");
+    }
 }
 
 #[cfg(test)]

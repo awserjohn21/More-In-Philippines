@@ -1,6 +1,14 @@
-import { render, screen, waitFor, act, within } from '@testing-library/react';
+import { render, screen, waitFor, act, within, configure } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
+
+// The heaviest UI suite: all 17 fixture lawyers render and several tests drive MUI dropdowns.
+// It passes alone and in most full runs, but timed out once when every core was busy -- and CI
+// shares its PC with the backend build and the integration legs. These limits only give slow
+// runs room to finish; a test that is actually broken still fails, just later. Jest runs each
+// test file in its own module registry, so neither setting leaks into other suites.
+jest.setTimeout(30_000); // per test (default 5 s)
+configure({ asyncUtilTimeout: 5_000 }); // each waitFor/findBy* (default 1 s)
 
 import LawyersPage from '../../components/Client/Lawyers/lawyers';
 import api from '../../components/Utils/apiClient';

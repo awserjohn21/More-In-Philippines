@@ -318,7 +318,7 @@ export default function ProfileBadge() {
                     >
                         {nip58Publishing ? "Publishing…" : "Accept & Publish to Nostr"}
                     </Button>
-                    <Typography variant="caption" color="text.secondary" sx={{ mt: 1, display: "block" }}>
+                    <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 1 }}>
                         Makes your badge visible in other Nostr apps (e.g. Damus, Amethyst).
                     </Typography>
                 </Box>
