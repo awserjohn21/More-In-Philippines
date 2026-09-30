@@ -96,15 +96,21 @@ export const CHAT_WS_URL = PRESENCE_WS_URL;
  */
 export const CHAT_BLOSSOM_URL = trimTrailingSlash(readEnv(import.meta.env.VITE_CHAT_BLOSSOM_URL, API_URL));
 /**
- * Chat transport (from VITE_CHAT_TRANSPORT):
- *  - "nostr" — NIP-17 gift-wrapped DMs (T5).
- *  - "mls"   — Marmot/MLS over WebAssembly (AD-65).
- *  - anything else (incl. unset) — the WebSocket+Postgres transport (default).
+ * 1:1 client↔lawyer DM transport (from VITE_CHAT_TRANSPORT):
+ *  - "mls" (default, incl. unset or unrecognized) — Marmot/MLS over WebAssembly (AD-65).
+ *    Genuinely end-to-end; the platform cannot read these messages.
+ *  - "nostr" — NIP-17 gift-wrapped DMs (T5), the earlier E2E design.
+ *  - "websocket" — the WebSocket+Postgres transport. Server-held key, so the platform CAN
+ *    read it. Must be asked for by name.
  * "nostr" and "mls" both require an nsec-based login (no NIP-07 signer).
+ *
+ * An unrecognized value resolves to "mls" rather than falling through to "websocket": a typo
+ * in a deploy env must not silently downgrade privileged client communications to a transport
+ * the platform can read. Same shape as ROOM_CHAT_TRANSPORT below.
  */
 export const CHAT_TRANSPORT: "websocket" | "nostr" | "mls" = ((): "websocket" | "nostr" | "mls" => {
-	const value = readEnv(import.meta.env.VITE_CHAT_TRANSPORT, "websocket");
-	return value === "nostr" || value === "mls" ? value : "websocket";
+	const value = readEnv(import.meta.env.VITE_CHAT_TRANSPORT, "mls");
+	return value === "websocket" || value === "nostr" ? value : "mls";
 })();
 /**
  * PAYMENT_GATE — paid booking (from VITE_PAYMENTS_ENABLED). Absent means off, matching the
