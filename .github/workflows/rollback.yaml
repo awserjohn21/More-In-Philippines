@@ -36,6 +36,13 @@ jobs:
       VM: ${{ vars.VM_NAME || 'autodrafter-video-test' }}
       ZONE: ${{ vars.VM_ZONE || 'us-west1-b' }}
     steps:
+      # Only to name the release label for that SHA (`git describe`); nothing is built.
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          filter: blob:none
+
       - name: Sign in to Google Cloud as cd-deployer
         uses: google-github-actions/auth@v2
         with:
@@ -51,6 +58,9 @@ jobs:
           SHA: ${{ inputs.sha }}
         run: |
           [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::Not a full 40-character commit SHA: $SHA"; exit 1; }
+          label=$(git describe --tags --match 'v[0-9]*' --always "$SHA")
+          [[ "$label" =~ ^[0-9A-Za-z.-]+$ ]] || { echo "::error::Unexpected release label: $label"; exit 1; }
+          echo "Rolling back to $SHA ($label)"
           gcloud compute ssh "$VM" --zone="$ZONE" --tunnel-through-iap --quiet \
             --strict-host-key-checking=no \
-            --command "sudo bash /opt/autodrafter/scripts/deploy-roll.sh $SHA"
+            --command "sudo bash /opt/autodrafter/scripts/deploy-roll.sh $SHA $label"

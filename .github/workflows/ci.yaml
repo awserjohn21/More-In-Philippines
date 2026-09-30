@@ -394,7 +394,67 @@ jobs:
         working-directory: webrtc
         run: npm run verify:mls-reload
 
-  # CD: after every merge to main, and only once all four jobs above passed on that exact
+  # The frontend's own gate: the exact `npm run build` the deploy runs (wasm + `tsc -b` + Vite),
+  # plus lint and the Jest suite. Until this existed none of the three ran in CI, so a type error
+  # merged cleanly and only surfaced when the deploy job failed to build the web image -- which
+  # is exactly how MUI 9's removed system props (`display=`, `alignItems=`) reached main.
+  frontend:
+    runs-on: [self-hosted, autodrafter]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      # `npm run build` compiles mls-wasm first (tsc needs its generated types), so this job needs
+      # Rust too. Isolated CARGO_HOME/RUSTUP_HOME for the same reason as mls-wasm and
+      # code-quality: all three can start at once on different runners sharing ~/.cargo.
+      - name: Ensure cargo/rustup are on PATH
+        run: |
+          echo "$RUNNER_TEMP/cargo-home/bin" >> "$GITHUB_PATH"
+          echo "CARGO_HOME=$RUNNER_TEMP/cargo-home" >> "$GITHUB_ENV"
+          echo "RUSTUP_HOME=$RUNNER_TEMP/rustup-home" >> "$GITHUB_ENV"
+
+      - name: Install rustup itself into the isolated CARGO_HOME
+        run: curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --no-modify-path --default-toolchain stable
+
+      - name: Add wasm32 target
+        run: rustup target add wasm32-unknown-unknown
+
+      - name: Install wasm-pack
+        run: curl https://rustwasm.github.io/wasm-pack/installer/init.sh -sSf | sh
+
+      - name: Cache cargo registry + target
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: webrtc/mls-wasm
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: webrtc/.nvmrc
+
+      # `npm ci`, not `npm install`: installs exactly package-lock.json, the same versions the
+      # web image's Dockerfile installs, so a pass here means the deploy's build passes too.
+      - name: Install Node dependencies
+        working-directory: webrtc
+        run: npm ci
+
+      - name: Build (same command as the deploy)
+        working-directory: webrtc
+        run: npm run build
+
+      # Errors fail the job; warnings don't.
+      - name: Lint
+        working-directory: webrtc
+        run: npm run lint
+
+      # Two workers, not one per core: this PC also runs the backend build and the integration
+      # legs at the same time, and the heavier UI suites (lawyers.near-you) have timed out when
+      # the machine is saturated.
+      - name: Jest
+        working-directory: webrtc
+        run: npm test -- --ci --maxWorkers=2
+
+  # CD: after every merge to main, and only once all five jobs above passed on that exact
   # commit, ship it to the test VM. Never runs on pull requests. Full setup and reasoning: the
   # "MIL - Online CD Build Guide" artifact; the VM side is webrtc/scripts/deploy-roll.sh.
   #
@@ -407,7 +467,7 @@ jobs:
   # Variables) when set, else the defaults in `env:` below -- not a GitHub environment, since
   # environments on private repos need a paid plan. None of these values is a secret.
   deploy:
-    needs: [build-backend, integration-tests, code-quality, mls-wasm]
+    needs: [build-backend, integration-tests, code-quality, mls-wasm, frontend]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: [self-hosted, autodrafter]
     # One deploy at a time, and never cancel one halfway: a second merge waits its turn.
@@ -428,8 +488,23 @@ jobs:
       ZONE: ${{ vars.VM_ZONE || 'us-west1-b' }}
       TAG: ${{ github.sha }}
     steps:
+      # Full history and tags, so `git describe` can find the last release. blob:none skips
+      # old file contents (the repo carries large database dumps), so this stays cheap.
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          filter: blob:none
+
+      # The release label this deploy reports: v0.9.0 on a released commit, v0.9.0-3-gabc1234
+      # three commits later, a bare short SHA before the first release. Cut releases with the
+      # "Release" workflow (release.yaml).
+      - name: Work out the release label
+        run: |
+          label=$(git describe --tags --match 'v[0-9]*' --always)
+          [[ "$label" =~ ^[0-9A-Za-z.-]+$ ]] || { echo "::error::Unexpected release label: $label"; exit 1; }
+          echo "APP_VERSION=$label" >> "$GITHUB_ENV"
+          echo "Release label: $label"
 
       - name: Sign in to Google Cloud as cd-deployer
         uses: google-github-actions/auth@v2
@@ -465,6 +540,7 @@ jobs:
             VITE_WS_URL_QUILL=https://${{ env.DEPLOY_DOMAIN }}:1234
             VITE_WS_URL_PEER=https://${{ env.DEPLOY_DOMAIN }}:9000/peerjs
             VITE_ROOM_CHAT_TRANSPORT=mls
+            VITE_APP_VERSION=${{ env.APP_VERSION }}
           cache-from: type=gha,scope=ad-web
           cache-to: type=gha,mode=max,scope=ad-web
       # yjs and peerjs are the same image with a different start command (see the compose file).
@@ -495,7 +571,7 @@ jobs:
         run: |
           gcloud compute ssh "$VM" --zone="$ZONE" --tunnel-through-iap --quiet \
             --strict-host-key-checking=no \
-            --command "sudo bash /opt/autodrafter/scripts/deploy-roll.sh $TAG"
+            --command "sudo bash /opt/autodrafter/scripts/deploy-roll.sh $TAG $APP_VERSION"
 
       # Removes only the registry-named copy; the per-run $BACKEND_IMAGE is left for
       # main-org's nightly cleanup timer, like every other run's image.
