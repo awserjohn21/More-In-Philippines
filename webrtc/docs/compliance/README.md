@@ -74,3 +74,26 @@ Stated so nobody assumes more automation than exists:
 - Audit logging is fire-and-forget, and its `category` constraint has silently
   dropped events three times. Absence of a log entry is not evidence that
   something did not happen — see `breach-response.md`.
+
+---
+
+## Planned
+
+**Show the privacy notice in a dialog rather than navigating away.** Today the
+consent banner links to `/privacy`, which leaves whatever the person was doing.
+Reading it in place is better, particularly mid-signup.
+
+Three constraints for whoever picks this up:
+
+- **Keep the `/privacy` route.** A privacy notice needs a stable, linkable,
+  bookmarkable URL — for the NPC, for anyone citing it, and for a person who
+  wants to read it without first triggering a banner. The dialog is an additional
+  surface, not a replacement.
+- **Extract the content first.** `PrivacyNotice.tsx` is currently a page: it
+  renders `PublicNav` and its own `Container`. Pull the body into a shared
+  component that both the route and the dialog render, so the two cannot drift
+  apart. Two copies of a legal notice is the failure mode to avoid.
+- **The banner has no router context.** It is mounted in `main.tsx` beside
+  `<Routes />`, which is where the Router lives, so anything it renders must not
+  use react-router — a `RouterLink` there threw and white-screened the whole app
+  once already (`1460908f`). A plain MUI `Dialog` is fine; a routed modal is not.
