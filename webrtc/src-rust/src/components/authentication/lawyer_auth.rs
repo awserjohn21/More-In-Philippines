@@ -323,7 +323,7 @@ pub async fn promote_user(
     debug!(npub = %claims.sub, "promoting user");
     let maybe_user = sqlx::query_as!(
         UserInfo,
-        "SELECT id, npub, role, role = 'lawyer' AS \"is_lawyer!\", approval_status, role = 'super_admin' AS \"is_super_admin!\", rejection_feedback, profile_pic_url, lightning_contact, consultation_fee_sats, onchain_address FROM users WHERE npub = $1",
+        "SELECT u.id, u.npub, u.role, u.role = 'lawyer' AS \"is_lawyer!\", u.approval_status, u.role = 'super_admin' AS \"is_super_admin!\", u.rejection_feedback, u.profile_pic_url, u.lightning_contact, lp.consultation_fee_sats, lpm.onchain_address FROM users u LEFT JOIN lawyer_profiles lp ON lp.user_id = u.id LEFT JOIN lawyer_payment_methods lpm ON lpm.user_id = u.id WHERE u.npub = $1",
         claims.sub
     )
     .fetch_optional(pool.get_ref())
@@ -361,6 +361,16 @@ pub async fn promote_user(
     sqlx::query!(
         "UPDATE users SET role = 'lawyer', approval_status = 'pending' WHERE npub = $1 AND role = 'client'",
         user.npub
+    )
+    .execute(pool.get_ref())
+    .await
+    .map_err(ApiError::Db)?;
+
+    // The new lawyer's profile row: fee and pro bono limit live there, and the lawyer_id foreign
+    // keys point at it. Idempotent -- the sync trigger may already have created it.
+    sqlx::query!(
+        "INSERT INTO lawyer_profiles (user_id) VALUES ($1) ON CONFLICT (user_id) DO NOTHING",
+        user.id
     )
     .execute(pool.get_ref())
     .await

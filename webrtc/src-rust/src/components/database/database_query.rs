@@ -46,7 +46,7 @@ use tracing::{debug, error, info, warn};
 ///
 /// Returns a JSON array of `UserInfo` objects. Requires a valid Bearer token.
 pub async fn get_users_table(pool: web::Data<sqlx::PgPool>) -> Result<HttpResponse, ApiError> {
-    let result = sqlx::query_as!(UserInfo, "SELECT id, npub, role, role = 'lawyer' AS \"is_lawyer!\", approval_status, role = 'super_admin' AS \"is_super_admin!\", rejection_feedback, profile_pic_url, lightning_contact, consultation_fee_sats, onchain_address FROM users")
+    let result = sqlx::query_as!(UserInfo, "SELECT u.id AS \"id!\", u.npub AS \"npub!\", u.role AS \"role!\", u.role = 'lawyer' AS \"is_lawyer!\", u.approval_status AS \"approval_status!\", u.role = 'super_admin' AS \"is_super_admin!\", u.rejection_feedback, u.profile_pic_url, u.lightning_contact, lp.consultation_fee_sats, lpm.onchain_address FROM users u LEFT JOIN lawyer_profiles lp ON lp.user_id = u.id LEFT JOIN lawyer_payment_methods lpm ON lpm.user_id = u.id")
         .fetch_all(pool.get_ref())
         .await;
 

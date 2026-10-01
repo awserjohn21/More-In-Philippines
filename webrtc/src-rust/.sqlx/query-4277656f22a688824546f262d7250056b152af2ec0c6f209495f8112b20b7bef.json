@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "INSERT INTO users (npub, approval_status) VALUES ($1, 'approved') RETURNING id, npub, role, role = 'lawyer' AS \"is_lawyer!\", approval_status, role = 'super_admin' AS \"is_super_admin!\", rejection_feedback, profile_pic_url, lightning_contact, consultation_fee_sats, onchain_address",
+  "query": "SELECT u.id, u.npub, u.role, u.role = 'lawyer' AS \"is_lawyer!\", u.approval_status, u.role = 'super_admin' AS \"is_super_admin!\", u.rejection_feedback, u.profile_pic_url, u.lightning_contact, lp.consultation_fee_sats, lpm.onchain_address FROM users u LEFT JOIN lawyer_profiles lp ON lp.user_id = u.id LEFT JOIN lawyer_payment_methods lpm ON lpm.user_id = u.id WHERE u.npub = $1",
   "describe": {
     "columns": [
       {
@@ -78,5 +78,5 @@
       true
     ]
   },
-  "hash": "e75930492efdf0dac111b065f274cd41c3e52e243bfa769643f6669830ab8f3f"
+  "hash": "4277656f22a688824546f262d7250056b152af2ec0c6f209495f8112b20b7bef"
 }

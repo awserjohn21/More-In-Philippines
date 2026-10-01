@@ -499,3 +499,59 @@ every file in that folder on merge to `main`, so shipping 078 alongside 077 woul
 older, rollbackable image still reads. Land it in a later deploy, after the 077 code has been live and
 no rollback to a pre-077 image is wanted. Until then the API keeps emitting derived `is_lawyer` /
 `is_super_admin` booleans next to `role`.
+
+## Follow-on: migration 078 (lawyer_profiles + lawyer_payment_methods) — APPLIED 2026-10-01
+
+`078_lawyer_profiles_and_payment_methods.sql` is **phase 5a** (expand half). It moves the fee, the pro
+bono limit and the six wallet columns off `users` into `lawyer_profiles` / `lawyer_payment_methods`,
+re-points nine `lawyer_id` foreign keys at `lawyer_profiles(user_id)`, and updates 076's booking trigger
+to check `lawyer_profiles` instead of `users`. The five approval columns are phase 5b (079), not here.
+Nothing is dropped.
+
+**Applied to shared 2026-10-01** after a `pg_dump -Fc`. Result: 58 `lawyer_profiles` rows (= 58 lawyers), 4
+`lawyer_payment_methods` rows, 0 mismatches between the old `users` columns and the new tables, all nine
+foreign keys validated (`matters` RESTRICT, the rest CASCADE), no old `lawyer_id -> users` foreign keys left
+on those nine tables, the three sync triggers present. The compile check and `sqlx prepare --check` pass
+against shared afterwards.
+
+**Apply BEFORE running the new backend or paywall.** Without it they fail with `relation
+"lawyer_profiles" does not exist`: `GET /db_api/user`, `/db_api/users`, `PATCH /db_api/user/payment_settings`,
+login (`get_or_create_user`) and every paywall invoice, on-chain and pro bono route. The reverse is safe:
+an older image keeps working after 078, because two-way triggers mirror writes between the old `users`
+columns and the new tables (guarded with `pg_trigger_depth() = 0`, so they cannot recurse).
+
+Checked on shared 2026-10-01 before writing it: every `lawyer_id` in all nine tables belongs to a
+`role = 'lawyer'` account (0 violations), so all nine foreign keys should validate. 58 lawyers get a
+profile row; `lawyer_payment_methods` is lazy, so only the lawyers who configured something (3 with a
+BTCPay store, 2 on-chain, 1 NWC, 1 bolt12) get one. Clients, paralegals and the Host get no rows —
+their meaningless `consultation_fee_sats = 1000` / `probono_annual_limit = 60` stay on `users` until the
+contract migration and are no longer read.
+
+Behaviour that changes with the new code: reading the pro bono limit for an id that is not a lawyer used to
+return the default 60 and now answers "Lawyer not found"; and `consultation_fee_sats` / `onchain_address`
+in `UserInfo` are NULL for non-lawyers (they were 1000 / NULL). Neither is reachable through the UI.
+
+```bash
+pg_dump -Fc "$SHARED" > shared_auto_db_backup_$(date +%Y%m%d_%H%M)_pre078.dump
+psql "$SHARED" -v ON_ERROR_STOP=1 -f db/migrations/078_lawyer_profiles_and_payment_methods.sql
+```
+
+`cargo sqlx prepare` must be re-run afterwards if shared is the DB you prepare against (already done
+against a scratch DB carrying 078).
+
+Verify:
+
+```bash
+psql "$SHARED" -c "select (select count(*) from lawyer_profiles) profiles, (select count(*) from users where role='lawyer') lawyers;"   -- equal
+psql "$SHARED" -c "select count(*) from users u join lawyer_payment_methods p on p.user_id=u.id where
+  (u.onchain_address,u.btcpay_url,u.btcpay_store_id,u.btcpay_api_key_enc,u.nwc_connection_enc,u.bolt12_offer)
+  is distinct from (p.onchain_address,p.btcpay_url,p.btcpay_store_id,p.btcpay_api_key_enc,p.nwc_connection_enc,p.bolt12_offer);"  -- expect 0
+psql "$SHARED" -c "select conrelid::regclass, conname, convalidated from pg_constraint
+  where contype='f' and confrelid='public.lawyer_profiles'::regclass and conname like '%lawyer_profile_fkey' order by 1;"
+  -- expect 9 rows, all convalidated = t
+psql "$SHARED" -c "select tgname from pg_trigger where tgname like 'trg_%sync%' and not tgisinternal order by 1;"  -- 4 rows: these 3 plus 077's trg_users_sync_role
+```
+
+**The contract migration is deliberately not in `db/migrations/` yet** (same reasoning as 077): dropping the
+old `users` columns would break a rollback to a pre-078 image. It drops the three sync triggers above and the
+eight old columns together, and must follow 079's.

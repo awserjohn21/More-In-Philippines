@@ -113,6 +113,21 @@ pub async fn register_user(
         Ok(user) => {
             let is_lawyer = user.role == "lawyer";
             if is_lawyer {
+                // Every lawyer owns a profile row: fee and pro bono limit live there, and the
+                // lawyer_id foreign keys point at it.
+                if let Err(e) = sqlx::query!(
+                    "INSERT INTO lawyer_profiles (user_id) VALUES ($1) ON CONFLICT (user_id) DO NOTHING",
+                    user.id
+                )
+                .execute(pool.get_ref())
+                .await
+                {
+                    error!(error = ?e, user_id = user.id, npub = %user.npub, "[AUTH] lawyer profile creation failed during registration");
+                    return HttpResponse::InternalServerError().json(serde_json::json!({
+                        "error": "User registered, but failed to create lawyer profile.",
+                        "code": "LAWYER_PROFILE_CREATE_FAILED"
+                    }));
+                }
                 if let Err(e) = create_room_for_user(pool.get_ref(), user.id, &user.npub).await {
                     error!(error = ?e, user_id = user.id, npub = %user.npub, "[AUTH] room creation failed during registration");
                     return HttpResponse::InternalServerError().json(serde_json::json!({
@@ -893,7 +908,7 @@ pub async fn verify_challenge(
 pub async fn get_or_create_user(pool: &sqlx::PgPool, npub: &str) -> Result<UserInfo, ApiError> {
     if let Some(user) = sqlx::query_as!(
         UserInfo,
-        "SELECT id, npub, role, role = 'lawyer' AS \"is_lawyer!\", approval_status, role = 'super_admin' AS \"is_super_admin!\", rejection_feedback, profile_pic_url, lightning_contact, consultation_fee_sats, onchain_address FROM users WHERE npub = $1",
+        "SELECT u.id, u.npub, u.role, u.role = 'lawyer' AS \"is_lawyer!\", u.approval_status, u.role = 'super_admin' AS \"is_super_admin!\", u.rejection_feedback, u.profile_pic_url, u.lightning_contact, lp.consultation_fee_sats, lpm.onchain_address FROM users u LEFT JOIN lawyer_profiles lp ON lp.user_id = u.id LEFT JOIN lawyer_payment_methods lpm ON lpm.user_id = u.id WHERE u.npub = $1",
         npub
     )
     .fetch_optional(pool)
@@ -905,7 +920,7 @@ pub async fn get_or_create_user(pool: &sqlx::PgPool, npub: &str) -> Result<UserI
     // Create new user if non existent
     let new_user = sqlx::query_as!(
         UserInfo,
-        "INSERT INTO users (npub, approval_status) VALUES ($1, 'approved') RETURNING id, npub, role, role = 'lawyer' AS \"is_lawyer!\", approval_status, role = 'super_admin' AS \"is_super_admin!\", rejection_feedback, profile_pic_url, lightning_contact, consultation_fee_sats, onchain_address",
+        "INSERT INTO users (npub, approval_status) VALUES ($1, 'approved') RETURNING id, npub, role, role = 'lawyer' AS \"is_lawyer!\", approval_status, role = 'super_admin' AS \"is_super_admin!\", rejection_feedback, profile_pic_url, lightning_contact, NULL::int4 AS \"consultation_fee_sats?\", NULL::text AS \"onchain_address?\"",
         npub
     )
     .fetch_one(pool)

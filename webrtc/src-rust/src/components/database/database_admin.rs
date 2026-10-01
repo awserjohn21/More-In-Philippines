@@ -16,7 +16,7 @@ pub async fn get_user_info(claims: Claims, pool: web::Data<sqlx::PgPool>) -> imp
     // Select directly (not via the shared UserInfo struct) so we can include the
     // payment columns the Lightning tab prefills without touching UserInfo's other callers.
     let result = sqlx::query_as!(UserInfo,
-        "SELECT id, npub, role, role = 'lawyer' AS \"is_lawyer!\", approval_status, role = 'super_admin' AS \"is_super_admin!\", rejection_feedback, profile_pic_url, lightning_contact, consultation_fee_sats, onchain_address FROM users WHERE npub = $1",
+        "SELECT u.id, u.npub, u.role, u.role = 'lawyer' AS \"is_lawyer!\", u.approval_status, u.role = 'super_admin' AS \"is_super_admin!\", u.rejection_feedback, u.profile_pic_url, u.lightning_contact, lp.consultation_fee_sats, lpm.onchain_address FROM users u LEFT JOIN lawyer_profiles lp ON lp.user_id = u.id LEFT JOIN lawyer_payment_methods lpm ON lpm.user_id = u.id WHERE u.npub = $1",
         claims.sub
     )
     .fetch_one(pool.get_ref())
@@ -37,12 +37,14 @@ pub async fn get_user_info(claims: Claims, pool: web::Data<sqlx::PgPool>) -> imp
     // Same pattern for the NWC connection (`nwc_configured`); `bolt12_offer` is
     // non-secret and returned as-is.
     let btcpay = sqlx::query!(
-        r#"SELECT btcpay_url,
-                  btcpay_store_id,
-                  (btcpay_api_key_enc IS NOT NULL) AS "btcpay_configured!",
-                  (nwc_connection_enc IS NOT NULL) AS "nwc_configured!",
-                  bolt12_offer
-           FROM users WHERE npub = $1"#,
+        r#"SELECT lpm.btcpay_url,
+                  lpm.btcpay_store_id,
+                  (lpm.btcpay_api_key_enc IS NOT NULL) AS "btcpay_configured!",
+                  (lpm.nwc_connection_enc IS NOT NULL) AS "nwc_configured!",
+                  lpm.bolt12_offer
+           FROM users u
+           LEFT JOIN lawyer_payment_methods lpm ON lpm.user_id = u.id
+           WHERE u.npub = $1"#,
         claims.sub
     )
     .fetch_one(pool.get_ref())
@@ -317,29 +319,64 @@ pub async fn update_payment_settings(
     // nwc_connection_enc) are COALESCE'd — for those, omitted/empty is the ONLY way to
     // say "keep existing", since the plaintext is never echoed back to the client for
     // a masked field to distinguish "untouched" from "intentionally cleared".
-    let result = sqlx::query!(
-        "UPDATE users
-         SET lightning_contact = $1,
-             consultation_fee_sats = COALESCE($2, consultation_fee_sats),
-             onchain_address = COALESCE($3, onchain_address),
-             btcpay_url = $4,
-             btcpay_store_id = $5,
-             btcpay_api_key_enc = COALESCE($6, btcpay_api_key_enc),
-             nwc_connection_enc = COALESCE($7, nwc_connection_enc),
-             bolt12_offer = $8
-         WHERE id = $9
-         RETURNING id",
-        lightning_contact,
-        body.consultation_fee_sats,
-        onchain_address,
-        btcpay_url,
-        btcpay_store_id,
-        btcpay_api_key_enc,
-        nwc_connection_enc,
-        bolt12_offer,
-        claims.user_id
-    )
-    .fetch_optional(pool.get_ref())
+    // `lightning_contact` stays on `users` (clients use it too); the fee and wallet columns live on
+    // `lawyer_profiles` / `lawyer_payment_methods`. One transaction, so a failure part-way can't
+    // leave a lawyer with a new fee but the old wallet.
+    let result: Result<Option<i32>, sqlx::Error> = async {
+        let mut tx = pool.begin().await?;
+
+        let found = sqlx::query_scalar!(
+            "UPDATE users SET lightning_contact = $1 WHERE id = $2 RETURNING id",
+            lightning_contact,
+            claims.user_id
+        )
+        .fetch_optional(&mut *tx)
+        .await?;
+        if found.is_none() {
+            return Ok(None);
+        }
+
+        // The profile row normally exists already (every lawyer gets one), but upsert so a lawyer
+        // saving settings can never fail on a missing row. 1000 is the long-standing default fee.
+        sqlx::query!(
+            "INSERT INTO lawyer_profiles (user_id, consultation_fee_sats)
+             VALUES ($1, COALESCE($2, 1000))
+             ON CONFLICT (user_id) DO UPDATE
+                SET consultation_fee_sats = COALESCE($2, lawyer_profiles.consultation_fee_sats),
+                    updated_at = now()",
+            claims.user_id,
+            body.consultation_fee_sats
+        )
+        .execute(&mut *tx)
+        .await?;
+
+        sqlx::query!(
+            "INSERT INTO lawyer_payment_methods
+                    (user_id, onchain_address, btcpay_url, btcpay_store_id, btcpay_api_key_enc,
+                     nwc_connection_enc, bolt12_offer)
+             VALUES ($1, $2, $3, $4, $5, $6, $7)
+             ON CONFLICT (user_id) DO UPDATE
+                SET onchain_address    = COALESCE($2, lawyer_payment_methods.onchain_address),
+                    btcpay_url         = $3,
+                    btcpay_store_id    = $4,
+                    btcpay_api_key_enc = COALESCE($5, lawyer_payment_methods.btcpay_api_key_enc),
+                    nwc_connection_enc = COALESCE($6, lawyer_payment_methods.nwc_connection_enc),
+                    bolt12_offer       = $7,
+                    updated_at         = now()",
+            claims.user_id,
+            onchain_address,
+            btcpay_url,
+            btcpay_store_id,
+            btcpay_api_key_enc,
+            nwc_connection_enc,
+            bolt12_offer
+        )
+        .execute(&mut *tx)
+        .await?;
+
+        tx.commit().await?;
+        Ok(found)
+    }
     .await;
 
     match result {

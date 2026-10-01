@@ -118,7 +118,13 @@ pub async fn generate_invoice(
     let lawyer_id = query.lawyer_id;
 
     let lawyer_result =
-        sqlx::query("SELECT lightning_contact, consultation_fee_sats, nwc_connection_enc, bolt12_offer, npub FROM users WHERE id = $1")
+        sqlx::query(
+            "SELECT u.lightning_contact, lp.consultation_fee_sats, lpm.nwc_connection_enc, lpm.bolt12_offer, u.npub \
+             FROM users u \
+             LEFT JOIN lawyer_profiles lp ON lp.user_id = u.id \
+             LEFT JOIN lawyer_payment_methods lpm ON lpm.user_id = u.id \
+             WHERE u.id = $1",
+        )
             .bind(lawyer_id)
             .fetch_one(&db.pool)
             .await;
@@ -896,14 +902,15 @@ pub async fn check_payment(
                     };
 
                     let nwc_lawyer_id: i32 = row.get("lawyer_id");
-                    let nwc_enc: Option<Vec<u8>> =
-                        sqlx::query("SELECT nwc_connection_enc FROM users WHERE id = $1")
-                            .bind(nwc_lawyer_id)
-                            .fetch_optional(&db.pool)
-                            .await
-                            .ok()
-                            .flatten()
-                            .and_then(|r| r.try_get("nwc_connection_enc").unwrap_or(None));
+                    let nwc_enc: Option<Vec<u8>> = sqlx::query(
+                        "SELECT nwc_connection_enc FROM lawyer_payment_methods WHERE user_id = $1",
+                    )
+                    .bind(nwc_lawyer_id)
+                    .fetch_optional(&db.pool)
+                    .await
+                    .ok()
+                    .flatten()
+                    .and_then(|r| r.try_get("nwc_connection_enc").unwrap_or(None));
 
                     let connection =
                         match nwc_enc.and_then(|enc| nwc_service::decrypt_connection(&enc).ok()) {
@@ -1707,7 +1714,7 @@ pub async fn confirm_offer_payment(
     let created_at: chrono::DateTime<chrono::Utc> = row.get("created_at");
 
     let nwc_enc: Option<Vec<u8>> =
-        sqlx::query("SELECT nwc_connection_enc FROM users WHERE id = $1")
+        sqlx::query("SELECT nwc_connection_enc FROM lawyer_payment_methods WHERE user_id = $1")
             .bind(lawyer_id)
             .fetch_optional(&db.pool)
             .await
