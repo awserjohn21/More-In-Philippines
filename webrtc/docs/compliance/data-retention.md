@@ -75,12 +75,30 @@ misleading and will be relied on by someone answering a data-subject request.
 ## Disposal
 
 Erasure of a storage object is performed by the attachment lifecycle worker.
-Database rows deleted under the policy rows above are removed by the Host; a
-`pg_dump` backup is taken before each deploy (`scripts/deploy-roll.sh`), so
-**backups must be rotated too, or deleted rows survive in them**. Set a backup
-retention period — 30 days is a reasonable default — and enforce it, otherwise
-every row above is retained indefinitely in practice regardless of what this
-document says.
+Database rows deleted under the policy rows above are removed by the Host.
+
+**Database backups already rotate.** `scripts/deploy-roll.sh` takes a `pg_dump`
+into `backups/` on the VM before each deploy and keeps **the last 7**, deleting
+older ones:
+
+```sh
+ls -1t backups/*.dump | tail -n +8 | xargs -r rm --
+```
+
+Nobody has to run this; it happens on every deploy. But note what it is: a
+**count**, not a period. Seven deploys is seven months on a quiet instance and
+under a day during an active week, so the window a deleted row survives in
+backups swings with release cadence rather than with anything you decided.
+
+For a defensible answer to "how long do you keep backups", add a time bound as
+well as the count — delete dumps older than N days on the same line — and record
+N here. 30 days is a reasonable default: long enough to recover from a fault
+noticed after a holiday weekend, short enough that an erasure takes real effect
+within a month.
+
+These dumps contain the whole database in the clear. They need the same
+protection as the live data: encrypted at rest, reachable only by whoever
+administers the instance.
 
 ---
 
