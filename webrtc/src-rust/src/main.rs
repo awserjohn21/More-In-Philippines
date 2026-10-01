@@ -313,6 +313,21 @@ async fn main() -> std::io::Result<()> {
     // accounts, and no other path can make the first super admin.
     bootstrap_super_admin(&pool).await;
 
+    // Loud because the failure mode is silent and destructive. With no S3-shaped credentials,
+    // chat attachments and session documents fall back to a directory inside the container
+    // (`storage::use_local_fs_store`). Uploads succeed, files read back fine, and nothing
+    // errors -- until the next deploy replaces the container, which has no volume mounted, and
+    // takes every one of them with it. CI depends on this fallback, so it cannot be fatal; it
+    // can at least refuse to be quiet.
+    if crate::components::services::storage::use_local_fs_store() {
+        tracing::warn!(
+            dir = %crate::components::services::storage::local_fs_store_root().display(),
+            "[storage] no STORAGE_*/AWS_* credentials configured -- chat attachments and session \
+             documents are being written inside the container and WILL BE LOST on the next \
+             deploy. Expected in CI and local dev; a deployment must set them."
+        );
+    }
+
     if let Err(err) = reconcile_room_presence_on_startup(&pool).await {
         tracing::error!(error = %err, "[presence] startup reconciliation failed");
     }
