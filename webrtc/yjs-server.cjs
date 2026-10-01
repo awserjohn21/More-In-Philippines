@@ -42,26 +42,77 @@ const useHttps = (process.env.USE_HTTPS ?? 'true') !== 'false';
 const certFile = process.env.SSL_CERT || './localhost+2.pem';
 const keyFile = process.env.SSL_KEY || './localhost+2-key.pem';
 
-// The backend speaks TLS with an mkcert certificate in local dev, and Node's fetch -- unlike a
-// browser the developer already clicked through -- rejects it. `resolveAccess` fails closed, so
-// the policy lookup throwing means every CLIENT is denied while the HOST sails through, because
-// the host path short-circuits on `roomId === userId` and never calls the backend at all. The
+// The backend speaks TLS with an mkcert certificate in local dev, and Node -- unlike a browser
+// the developer already clicked through -- rejects it. `resolveAccess` fails closed, so the
+// policy lookup throwing means every CLIENT is denied while the HOST sails through, because the
+// host path short-circuits on `roomId === userId` and never calls the backend at all. The
 // symptom is a room where the lawyer connects and the client sits at "Connecting...", reported
 // as "far side sent no candidates -- a signaling failure, not a NAT one".
 //
-// Scoped to loopback: anyone able to intercept this process's own 127.0.0.1 traffic already has
-// the machine. A deployment sets API_URL to http://backend:6969 (plain HTTP inside the compose
-// network, Caddy terminates TLS at the edge), so this never applies there.
-const apiIsLoopbackTls =
-  apiUrl.startsWith('https://localhost') ||
-  apiUrl.startsWith('https://127.0.0.1') ||
-  apiUrl.startsWith('https://[::1]');
+// Two things this deliberately does NOT do, both of which an earlier version got wrong:
+//
+//   * It does not test the URL with `startsWith`. `https://localhost.attacker.example` begins
+//     with `https://localhost`, so a prefix test is an allowlist bypass, not an allowlist. The
+//     hostname is parsed and compared exactly.
+//   * It does not set NODE_TLS_REJECT_UNAUTHORIZED. That is process-wide and would disable
+//     certificate checking for every outbound connection this process ever makes. The relaxed
+//     agent below is handed to the one backend request and nothing else.
+//
+// A deployment sets API_URL to http://backend:6969 (plain HTTP inside the compose network,
+// Caddy terminates TLS at the edge), so none of this is reachable there.
+const apiIsLoopbackTls = (() => {
+  try {
+    const u = new URL(apiUrl);
+    return u.protocol === 'https:' && ['localhost', '127.0.0.1', '[::1]', '::1'].includes(u.hostname);
+  } catch {
+    return false;
+  }
+})();
+
+/** Relaxed ONLY for the loopback dev backend; undefined everywhere else, so the default
+ *  verifying agent is used. */
+const policyAgent = apiIsLoopbackTls ? new https.Agent({ rejectUnauthorized: false }) : undefined;
+
 if (apiIsLoopbackTls) {
-  process.env.NODE_TLS_REJECT_UNAUTHORIZED = '0';
   console.warn(
-    `[yjs] ${apiUrl} is loopback over TLS -- accepting its self-signed certificate. ` +
-      'Local development only; never set API_URL to a remote https:// origin expecting this.',
+    `[yjs] ${apiUrl} is loopback over TLS -- accepting its self-signed certificate for the ` +
+      'room-policy call only. Local development; a remote https:// API_URL gets no exemption.',
   );
+}
+
+/**
+ * GET returning { ok, status, body }, so the policy call can carry `policyAgent`.
+ *
+ * Node's global fetch takes no `agent`, and the alternative -- a process-wide TLS escape
+ * hatch -- is exactly what must not happen here. Hand-rolled for the same reason verifyToken
+ * above is: one small request shape, against pulling in a dependency.
+ */
+function getJson(url, { headers, timeoutMs }) {
+  return new Promise((resolve, reject) => {
+    const u = new URL(url);
+    const lib = u.protocol === 'https:' ? https : http;
+    const req = lib.request(
+      u,
+      { method: 'GET', headers, agent: u.protocol === 'https:' ? policyAgent : undefined },
+      (res) => {
+        let body = '';
+        res.setEncoding('utf8');
+        res.on('data', (chunk) => {
+          body += chunk;
+        });
+        res.on('end', () =>
+          resolve({
+            ok: res.statusCode >= 200 && res.statusCode < 300,
+            status: res.statusCode,
+            json: () => JSON.parse(body),
+          }),
+        );
+      },
+    );
+    req.setTimeout(timeoutMs, () => req.destroy(new Error(`timed out after ${timeoutMs}ms`)));
+    req.on('error', reject);
+    req.end();
+  });
 }
 
 const jwtSecret = process.env.JWT_SECRET;
@@ -154,9 +205,9 @@ const resolveAccess = async (userId, roomId, token) => {
 
   let access = 'none';
   try {
-    const res = await fetch(`${apiUrl}/api/rooms/${roomId}/access`, {
+    const res = await getJson(`${apiUrl}/api/rooms/${roomId}/access`, {
       headers: { Authorization: `Bearer ${token}` },
-      signal: AbortSignal.timeout(3000),
+      timeoutMs: 3000,
     });
     // The endpoint answers 200 for allow *and* deny, so any non-2xx means the policy
     // could not run -- treat it as broken, not as a decision.
