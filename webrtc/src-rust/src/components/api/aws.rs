@@ -366,7 +366,7 @@ async fn resolve_document_access(
     // direct role check rather than `tab_decision` — unlike `lawyers` below, this isn't
     // Host-toggleable via the tab permissions matrix.
     if let Some(row) = sqlx::query!(
-        "SELECT lawyer_id FROM approval WHERE document1 = $1 OR document2 = $1",
+        "SELECT lawyer_id FROM probono_requests WHERE document1 = $1 OR document2 = $1",
         key
     )
     .fetch_optional(pool)

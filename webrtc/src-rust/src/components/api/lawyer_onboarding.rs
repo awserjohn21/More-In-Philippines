@@ -355,9 +355,10 @@ pub async fn approve_lawyer(
 /// `rooms` row and asserted every other FK was already CASCADE or SET NULL; that was true when
 /// written but stopped being true once migrations 007–013 landed the `NO ACTION` FKs, at which
 /// point this handler was silently broken until 022 fixed it.
-/// Deletion order for dependent data is centralized in `user_deletion::delete_user_cascade`
-/// (many tables reference `users` with no ON DELETE action, or with no FK at all) so this
-/// path and the bulk-cleanup path can never drift.
+/// Only the bulk-cleanup worker goes through `user_deletion::delete_user_cascade`. This path
+/// issues a bare `DELETE FROM users` inside `hard_delete_account` and relies on the foreign keys,
+/// so anything that must stop a delete has to be checked there: the history probe, and -- since
+/// migration 076 -- `ACCOUNT_HAS_MATTERS`, because `matters.lawyer_id` is RESTRICT.
 pub async fn delete_lawyer(
     req: HttpRequest,
     pool: web::Data<PgPool>,

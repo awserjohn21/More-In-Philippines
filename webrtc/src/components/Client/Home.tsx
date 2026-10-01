@@ -25,6 +25,7 @@ import ChevronLeftIcon from '@mui/icons-material/ChevronLeft';
 import ChevronRightIcon from '@mui/icons-material/ChevronRight';
 import * as geohash from 'ngeohash';
 import api from '../Utils/apiClient';
+import { usePracticeAreas } from '../Utils/practiceAreas';
 import { useGeolocation } from '../Utils/useGeolocation';
 import { convertToHex, fetchMetadata, sanitizeBio } from '../Utils/NostrUtilsGlobal';
 import { displayNameFromMetadata, shortNpub } from '../Utils/npubDisplay';
@@ -36,9 +37,11 @@ import CancelBookingDialog from './Calendar/CancelBookingDialog';
 // ── Types (Client View data contracts) ────────────────────────────────────
 // Practice-area filtering is backed by GET /db_api/lawyers?specialization=...,
 // which matches against the `lawyer_practice_areas` table (see
-// src-rust/.../database_query.rs::get_lawyers). PRACTICE_AREA_LABELS below
-// maps each slug to the canonical label string the backend/DB actually store.
-type PracticeArea = 'all' | 'corporate' | 'litigation' | 'family' | 'realestate' | 'labor' | 'immigration' | 'criminal';
+// src-rust/.../database_query.rs::get_lawyers). An area is its own name -- exactly the
+// string the DB stores and `?specialization=` matches -- and the list of areas comes from
+// GET /db_api/practice_areas (see Utils/practiceAreas.ts). 'all' is the "no filter" sentinel.
+type PracticeArea = string;
+const ALL_AREAS = 'all';
 
 // Real lawyer record — mirrors Client/Lawyers/lawyers.tsx's shape (the only
 // fields actually backed by `/db_api/lawyers` + Nostr kind-0 enrichment).
@@ -84,29 +87,6 @@ const DOT_INDICATOR_LIMIT = 12;
 /** Consultation cards the dashboard previews before deferring to the Consultations page.
  *  One full row at `lg`, so the strip never needs its own scrollbar. */
 const DASHBOARD_CONSULTATIONS = 3;
-
-const PRACTICE_AREAS: { label: string; value: PracticeArea }[] = [
-  { label: 'All Attorneys', value: 'all' },
-  { label: 'Corporate & M&A', value: 'corporate' },
-  { label: 'Litigation', value: 'litigation' },
-  { label: 'Family & Estate', value: 'family' },
-  { label: 'Real Estate', value: 'realestate' },
-  { label: 'Labor & Employment', value: 'labor' },
-  { label: 'Immigration', value: 'immigration' },
-  { label: 'Criminal Defense', value: 'criminal' },
-];
-
-// Maps each slug to the exact `practice_area` string stored in Postgres
-// (constants/practiceAreas.ts) so the ?specialization= query param matches.
-const PRACTICE_AREA_LABELS: Record<Exclude<PracticeArea, 'all'>, string> = {
-  corporate: 'Corporate & M&A',
-  litigation: 'Litigation',
-  family: 'Family & Estate',
-  realestate: 'Real Estate',
-  labor: 'Labor & Employment',
-  immigration: 'Immigration',
-  criminal: 'Criminal Defense',
-};
 
 /** Haversine distance (km) between two geohashes — same formula as lawyers.tsx. */
 function getDistanceBetweenGeohashes(h1: string, h2: string): number {
@@ -667,8 +647,9 @@ export function ConsultationCard({
  * the space. Not a scroll strip — that clipped "Criminal Defense" and put a scrollbar
  * mid-page.
  */
-export function FilterBar({ selectedArea, onAreaChange }: { selectedArea: PracticeArea; onAreaChange: (area: PracticeArea) => void }) {
+export function FilterBar({ areas, selectedArea, onAreaChange }: { areas: string[]; selectedArea: PracticeArea; onAreaChange: (area: PracticeArea) => void }) {
   const theme = useTheme();
+  const options = [{ label: 'All Attorneys', value: ALL_AREAS }, ...areas.map((name) => ({ label: name, value: name }))];
   const isPhone = useMediaQuery(theme.breakpoints.down('sm'));
 
   if (isPhone) {
@@ -679,10 +660,10 @@ export function FilterBar({ selectedArea, onAreaChange }: { selectedArea: Practi
         size="small"
         label="Practice area"
         value={selectedArea}
-        onChange={(e) => onAreaChange(e.target.value as PracticeArea)}
+        onChange={(e) => onAreaChange(e.target.value)}
         sx={{ mb: 3 }}
       >
-        {PRACTICE_AREAS.map(({ label, value }) => (
+        {options.map(({ label, value }) => (
           <MenuItem key={value} value={value}>
             {label}
           </MenuItem>
@@ -693,7 +674,7 @@ export function FilterBar({ selectedArea, onAreaChange }: { selectedArea: Practi
 
   return (
     <Box sx={{ mb: 3, display: 'flex', gap: 1, flexWrap: 'wrap', pb: 1 }}>
-      {PRACTICE_AREAS.map(({ label, value }) => {
+      {options.map(({ label, value }) => {
         const isActive = selectedArea === value;
         return (
           <Button
@@ -771,7 +752,8 @@ function CHome() {
     // Drag left = advance forward, matching how the cards move under the finger.
     advanceCard(dx < 0 ? 1 : -1);
   };
-  const [selectedArea, setSelectedArea] = useState<PracticeArea>('all');
+  const [selectedArea, setSelectedArea] = useState<PracticeArea>(ALL_AREAS);
+  const { areas: practiceAreas } = usePracticeAreas();
   // "View all" toggles an in-place static grid of every lawyer, vs the default
   // carousel — matches the design brief (§3: "View all swaps to a static
   // 3-per-row grid... Show carousel toggle"), not a navigation to another page.
@@ -815,10 +797,10 @@ function CHome() {
   // filtered subset as if it were the full roster (P12). Starts 'all' to match what
   // loadCachedLawyers() seeds `lawyers` with on mount -- the cache is always the unfiltered
   // roster by the same invariant this ref now enforces.
-  const lawyersFetchedForRef = useRef<PracticeArea>('all');
+  const lawyersFetchedForRef = useRef<PracticeArea>(ALL_AREAS);
   useEffect(() => {
     let cancelled = false;
-    const hadCache = isFirstFetchRef.current && selectedArea === 'all' && lawyers.length > 0;
+    const hadCache = isFirstFetchRef.current && selectedArea === ALL_AREAS && lawyers.length > 0;
     isFirstFetchRef.current = false;
 
     const fetchLawyers = async () => {
@@ -827,7 +809,7 @@ function CHome() {
         setLawyersError(null);
       }
       try {
-        const params = selectedArea === 'all' ? {} : { specialization: PRACTICE_AREA_LABELS[selectedArea] };
+        const params = selectedArea === ALL_AREAS ? {} : { specialization: selectedArea };
         const resp = await api.get('/db_api/lawyers', { params });
         if (cancelled) return;
         const raw: { id: number; npub: string; has_badge?: boolean }[] = resp.data ?? [];
@@ -908,7 +890,7 @@ function CHome() {
   // Guarded on which fetch produced `lawyers` (lawyersFetchedForRef), not on the live
   // `selectedArea` state -- see that ref's own comment for why (P12).
   useEffect(() => {
-    if (lawyers.length > 0 && lawyersFetchedForRef.current === 'all') {
+    if (lawyers.length > 0 && lawyersFetchedForRef.current === ALL_AREAS) {
       persistCachedLawyers(lawyers);
     }
   }, [lawyers]);
@@ -990,7 +972,7 @@ function CHome() {
           <Typography variant="body2" color="text.secondary" sx={{ minWidth: 0 }}>
             {isLawyersLoading ? 'Loading…' : `${filteredLawyers.length} attorneys`}
             {' · '}
-            {PRACTICE_AREAS.find(a => a.value === selectedArea)?.label ?? 'All Attorneys'}
+            {selectedArea === ALL_AREAS ? 'All Attorneys' : selectedArea}
           </Typography>
           {/* Decorative rule. Hidden once the row wraps, where it would either eat a line
               of its own or sit stranded beside a half-empty one. */}
@@ -1044,7 +1026,7 @@ function CHome() {
         )}
 
         {/* Filter Bar */}
-        <FilterBar selectedArea={selectedArea} onAreaChange={setSelectedArea} />
+        <FilterBar areas={practiceAreas} selectedArea={selectedArea} onAreaChange={setSelectedArea} />
 
         {/* Lawyer Roster — horizontal carousel with arrow navigation */}
         <Box data-testid="lawyer-roster" sx={{ mb: 4, position: 'relative' }}>

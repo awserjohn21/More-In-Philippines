@@ -63,6 +63,8 @@ async fn main() -> std::io::Result<()> {
         .await
         .expect("Failed to create btcpay_onchain_payments table");
 
+    db.record_platform_wallet(&config.platform_wallet).await;
+
     // Lightning invoice cleanup loop
     let db_clone = db.pool.clone();
     tokio::spawn(async move {

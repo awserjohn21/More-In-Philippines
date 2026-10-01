@@ -263,6 +263,30 @@ pub async fn hard_delete_account(
         )));
     }
 
+    // `matters.lawyer_id` is RESTRICT on purpose: a lawyer who is handling matters cannot be
+    // erased out from under the clients those matters belong to. The foreign key would refuse the
+    // DELETE below anyway, but as an opaque database error; checking first gives the admin an
+    // answer they can act on. Closed matters count too -- the history is the point.
+    let has_matters = sqlx::query_scalar!(
+        r#"SELECT EXISTS(SELECT 1 FROM matters WHERE lawyer_id = $1) AS "exists!""#,
+        target_user_id
+    )
+    .fetch_one(pool)
+    .await
+    .map_err(|e| {
+        error!(error = ?e, target_user_id, "[ACCOUNT] DB error checking for matters");
+        ApiError::Db(e)
+    })?;
+
+    if has_matters {
+        return Err(ApiError::ConflictWithCode(
+            "This lawyer is handling matters and cannot be deleted. Hand them over first, \
+             or deactivate the account instead."
+                .into(),
+            "ACCOUNT_HAS_MATTERS",
+        ));
+    }
+
     let result = sqlx::query!("DELETE FROM users WHERE id = $1", target_user_id)
         .execute(pool)
         .await

@@ -309,3 +309,142 @@ CHECK (category IN ('auth','account_admin','ticket','sla','badge','session','oth
 **Nothing applies these automatically.** The backend has no `sqlx::migrate!`, CI replays
 `db/migrations/` only onto its own throwaway Postgres, and compose mounts `dump.sql` into fresh
 containers only. Merging a PR never touches shared — it is manual, every time.
+
+## Follow-on: migrations 070–074 (not verified against shared)
+
+Nothing below has been checked against or applied to shared; confirm what shared has first
+(`\dt`, `\d+ users` — never the `_sqlx_migrations` table, see `CLAUDE.md`). Apply in order.
+
+| Migration | What it does | Safe for shared? |
+|---|---|---|
+| `070_host_org_directory_state.sql` | Creates the singleton `host_org_directory_state` (kind-30778 bookkeeping), seeded with its `id = 1` row. Was missing from this runbook. | Additive. |
+| `071_host_branding.sql` | Creates the singleton `host_branding` (white-label name / colours / logo), seeded all-NULL so the app renders as before. | Additive. |
+| `072_user_guided_tour.sql` | Adds `users.tours_completed text[]` and **backfills every existing user as having seen every tour**, so only accounts created afterwards get the guided tour. `api/account_tour.rs` reads it through a runtime `sqlx::query_scalar`, so without the column the tour endpoints return a database error (the compiler will not warn you). | Additive column; the backfill rewrites that one column on every `users` row. |
+| `073_lawyer_fks_and_badge_backfill.sql` | Copies `lawyer_badges` rows that never reached `account_badges` (three approved lawyers at time of writing), adds `lawyer_id` FKs on `invoices` / `btcpay_onchain_payments` / `tickets` (`NOT VALID` then validated; orphans are reported, never deleted), and indexes the badge outbox poll. | **Yes** — additive. The restored badges have no `nostr_event_id`, so the outbox worker will publish them to relays once the backend runs. |
+| `074_drop_legacy_tables.sql` | Drops `lawyer_badges`, `split_payment_sessions` and `lawyer_time_slots.payment_session_id`. | **No — withheld from shared**, same reasoning as "Deliberately NOT applied" above: 19 real rows in `split_payment_sessions`, 8 values in `payment_session_id`. The deploy VM applies it automatically (after a `pg_dump`). Refuses to run if any `lawyer_badges` row lacks an `account_badges` row, so it cannot be applied before 073. |
+
+```bash
+pg_dump -Fc "$SHARED" > shared_auto_db_backup_$(date +%Y%m%d_%H%M)_pre073.dump
+for f in db/migrations/0{70,71,72,73}_*.sql ; do psql "$SHARED" -v ON_ERROR_STOP=1 -f "$f"; done
+# 074 intentionally not in the loop
+```
+
+Verify:
+
+```bash
+psql "$SHARED" -c "select to_regclass('public.host_branding'), to_regclass('public.host_org_directory_state');"
+psql "$SHARED" -c "select count(*) from lawyer_badges lb where not exists
+  (select 1 from account_badges ab where ab.npub = lb.npub);"   -- expect 0 after 073
+psql "$SHARED" -c "select conname, convalidated from pg_constraint
+  where conname in ('invoices_lawyer_id_fkey','btcpay_onchain_payments_lawyer_id_fkey','tickets_lawyer_id_fkey');"
+  -- expect 3 rows; convalidated = f means orphans exist (073 printed a NOTICE naming the table)
+```
+
+`cargo sqlx prepare` needs no re-run for 073/074: no `query!` macro touches the changed objects.
+
+## Follow-on: migration 075 (practice_areas + platform_payment_config) — apply BEFORE running new code
+
+`075_practice_areas_and_platform_payment_config.sql` is **additive and safe for shared**, but unlike
+most catch-ups the code depends on it hard. Run the new backend or paywall against a shared DB
+that does not have it yet and:
+
+- `GET /db_api/lawyers` **500s** (`relation "practice_areas" does not exist`) — that is the client
+  home page's lawyer list, plus the lawyer search and the Counsel directory;
+- `GET /db_api/user` fails for the same reason, so a lawyer's profile settings page breaks;
+- **invoice creation fails** — the paywall no longer writes `invoices.platform_wallet`, which is still
+  `NOT NULL` until 075 relaxes it, so every Lightning booking returns "Failed to store invoice".
+
+What it does: creates and seeds `practice_areas` (the original eight areas, plus any legacy value a
+lawyer already holds); adds `lawyer_practice_areas.practice_area_id` (backfilled by name, FK
+`ON DELETE RESTRICT`, unique per lawyer); creates the `platform_payment_config` singleton, seeded
+from the most recent invoice's wallet; and makes `invoices.platform_wallet` and
+`lawyer_practice_areas.practice_area` nullable. **Nothing is dropped** — those two old columns stay
+until a later contract migration, so an older image rolled back onto this schema still runs.
+
+```bash
+pg_dump -Fc "$SHARED" > shared_auto_db_backup_$(date +%Y%m%d_%H%M)_pre075.dump
+psql "$SHARED" -v ON_ERROR_STOP=1 -f db/migrations/075_practice_areas_and_platform_payment_config.sql
+```
+
+`cargo sqlx prepare` must be re-run afterwards if shared is the DB you prepare against: the
+practice-area queries in `database_admin.rs` and `database_query.rs` changed.
+
+Verify:
+
+```bash
+psql "$SHARED" -c "select count(*) from practice_areas;"            -- expect 8 (more only if lawyers held other values)
+psql "$SHARED" -c "select count(*) from lawyer_practice_areas where practice_area_id is null;"   -- expect 0
+psql "$SHARED" -c "select platform_wallet from platform_payment_config;"   -- a row, if any invoice existed; else the paywall writes it on boot
+psql "$SHARED" -c "select is_nullable from information_schema.columns
+  where table_name='invoices' and column_name='platform_wallet';"    -- expect YES
+```
+
+## Follow-on: migration 076 (matters + the case entity) — apply BEFORE running new code
+
+`076_matters_and_case_entity.sql` is **additive and safe for shared** (nothing is dropped or
+emptied), but the new backend depends on it hard. Run the new backend against a shared DB that
+does not have it yet and:
+
+- **`GET /db_api/lawyer_bookings` 500s** (`column s.matter_id does not exist`) — that is the
+  lawyer's Home tab and calendar, not just the Clients tab;
+- `GET /api/matters`, every `/api/referrals` route, `GET /db_api/approvals`,
+  `POST /db_api/approvals/:id/approve|reject`, `POST /db_api/pro_bono_store` and `GET /db_api/data`
+  fail with `relation ... does not exist`, because they now name `matters` / `probono_requests` /
+  `case_documents`.
+
+What it does: creates `matters` and backfills **one matter per (lawyer, client) pair that has a
+booked slot** (titled `Consultation matter`) — the same set the Clients tab used to derive in the
+browser, so the count of matters equals the count of distinct booked pairs; adds
+`lawyer_time_slots.matter_id` and a trigger (`trg_booking_attach_matter`) that attaches every slot
+that becomes `booked` to the client's open matter with that lawyer, or opens one; **renames**
+`approval` → `probono_requests` and `tickets` → `case_documents`, leaving a **view under each old
+name** so an older image keeps working; and adds `referrals.matter_id`, backfilled from each
+referral's booking.
+
+Renames are the part to be deliberate about on a shared DB: anything **outside this repo** that
+queries `approval` or `tickets` directly (a BI tool, a saved query, a cron job) keeps working
+through the views for selects, inserts and updates, but the views are dropped by the later
+contract migration. The views expose only the old columns.
+
+```bash
+pg_dump -Fc "$SHARED" > shared_auto_db_backup_$(date +%Y%m%d_%H%M)_pre076.dump
+psql "$SHARED" -v ON_ERROR_STOP=1 -f db/migrations/076_matters_and_case_entity.sql
+```
+
+`cargo sqlx prepare` must be re-run afterwards if shared is the DB you prepare against.
+
+Verify:
+
+```bash
+psql "$SHARED" -c "select count(*) from matters;"
+psql "$SHARED" -c "select count(*) from (select distinct lawyer_id, client_id from lawyer_time_slots
+  where status='booked' and client_id is not null) t;"               -- expect the same number as above
+psql "$SHARED" -c "select count(*) from lawyer_time_slots where status='booked'
+  and client_id is not null and matter_id is null;"                   -- expect 0
+psql "$SHARED" -c "select relname, relkind from pg_class where relname in
+  ('approval','probono_requests','tickets','case_documents') order by 1;"
+  -- expect approval=v, case_documents=r, probono_requests=r, tickets=v
+```
+
+### Applied to shared 2026-10-01: 072, 073, 074, 075, 076
+
+070 and 071 were already present. Backed up first (`pg_dump -Fc`, kept outside the repo), then applied
+in order with `ON_ERROR_STOP=1`. Results:
+
+- **072**: `users.tours_completed` added, 135 existing users backfilled as having seen every tour.
+- **073**: the `lawyer_badges` backfill was a no-op (nothing unmatched any more). All three `lawyer_id`
+  foreign keys are validated. Two were first left `NOT VALID` by orphan rows; those 4 test rows
+  (2 `btcpay_onchain_payments`, 2 `case_documents`) were deleted and the constraints validated.
+- **074**: applied by decision, after archiving. It dropped `lawyer_badges` (14 rows, all already in
+  `account_badges`), `split_payment_sessions` (19 rows, 2026-06-30..07-03, retired two-invoice flow) and
+  `lawyer_time_slots.payment_session_id` (7 slots 180,181,183-187 pointed at sessions; those 7 bookings
+  have no other payment record). Archived as CSV outside the repo, plus the pre-074 full dump.
+  **This overrides the earlier "deliberately NOT applied" note for these objects.**
+- **075**: 8 `practice_areas` seeded, no lawyer left without a `practice_area_id`.
+- **076**: `approval`/`tickets` are now views over `probono_requests`/`case_documents`. 20 matters created.
+
+**The 076 verify query's "expect the same count" does not hold on shared, and that is fine.** It reports
+20 matters against 27 booked (lawyer, client) pairs, and 40 booked slots with no `matter_id`. All 40
+point at a client id that no longer exists in `users` (`lawyer_time_slots` has no foreign keys), and the
+backfill joins `users` on both ids on purpose. Pairs where both users exist: 20 = 20 matters, and 0
+slots with both users present lack a matter.

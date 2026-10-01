@@ -1,46 +1,51 @@
 {
   "db_name": "PostgreSQL",
-  "query": "Select id, ticket_number, name, description, docs, image, lawyer_id, created_at::date as created_at from tickets WHERE lawyer_id = $1",
+  "query": "Select id, lawyer_id, client_id, matter_id, document1, document2, status, created_at::date as created_at, updated_at::date as updated_at from probono_requests WHERE lawyer_id = $1",
   "describe": {
     "columns": [
       {
         "ordinal": 0,
         "name": "id",
-        "type_info": "Int4"
+        "type_info": "Int8"
       },
       {
         "ordinal": 1,
-        "name": "ticket_number",
-        "type_info": "Int4"
-      },
-      {
-        "ordinal": 2,
-        "name": "name",
-        "type_info": "Text"
-      },
-      {
-        "ordinal": 3,
-        "name": "description",
-        "type_info": "Text"
-      },
-      {
-        "ordinal": 4,
-        "name": "docs",
-        "type_info": "Text"
-      },
-      {
-        "ordinal": 5,
-        "name": "image",
-        "type_info": "Text"
-      },
-      {
-        "ordinal": 6,
         "name": "lawyer_id",
         "type_info": "Int4"
       },
       {
+        "ordinal": 2,
+        "name": "client_id",
+        "type_info": "Int4"
+      },
+      {
+        "ordinal": 3,
+        "name": "matter_id",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 4,
+        "name": "document1",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 5,
+        "name": "document2",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 6,
+        "name": "status",
+        "type_info": "Varchar"
+      },
+      {
         "ordinal": 7,
         "name": "created_at",
+        "type_info": "Date"
+      },
+      {
+        "ordinal": 8,
+        "name": "updated_at",
         "type_info": "Date"
       }
     ],
@@ -51,14 +56,15 @@
     },
     "nullable": [
       false,
+      false,
       true,
       true,
       true,
       true,
-      true,
-      true,
+      false,
+      null,
       null
     ]
   },
-  "hash": "244922189930ffa5e2b98d9e8405cedf31ffca75dc4c541af4a621ccf57ea44a"
+  "hash": "7d1706dadbc6c86f493e8e468373fca480b1bc56a8ae238f29d2f240411f7557"
 }

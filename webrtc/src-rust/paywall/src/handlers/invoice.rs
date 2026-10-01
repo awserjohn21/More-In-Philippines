@@ -181,20 +181,22 @@ pub async fn generate_invoice(
     let total_amount_sats = consultation_fee_sats;
 
     //CHANGES: SQL Query inserts first before generating qr
-    // Store invoice — same schema, no changes needed
+    // The platform wallet is not stored per invoice: it is one value for the whole instance and
+    // lives in `platform_payment_config` (migration 075), written at startup by
+    // `Database::record_platform_wallet`. `lawyer_wallet` stays because it really is per-invoice
+    // history -- it is the payout address the lawyer had when this invoice was made.
     let row = sqlx::query(
         "INSERT INTO invoices (
-            lawyer_id, client_id, lawyer_wallet, platform_wallet, user_invoice, user_payment_hash,
+            lawyer_id, client_id, lawyer_wallet, user_invoice, user_payment_hash,
             consultation_fee_sats, platform_fee_sats, amount_forwarded_to_lawyer_sats,
             total_amount_sats, paid, forwarded_to_lawyer
         )
-        VALUES ($1, $2, $3, $4, '', '', $5, $6, $7, $8, FALSE, FALSE)
+        VALUES ($1, $2, $3, '', '', $4, $5, $6, $7, FALSE, FALSE)
         RETURNING id, created_at",
     )
     .bind(lawyer_id as i32)
     .bind(client_id)
     .bind(&lawyer_wallet)
-    .bind(&config.platform_wallet)
     .bind(consultation_fee_sats)
     .bind(platform_fee_sats)
     .bind(amount_forwarded_to_lawyer_sats)

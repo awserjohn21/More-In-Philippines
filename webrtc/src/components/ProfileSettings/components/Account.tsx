@@ -28,7 +28,7 @@ import { clearMlsStateCache } from "../../Utils/mlsStateCache";
 import { clearLastReadCache } from "../../Utils/chatLastRead";
 import { resetSharedMlsEngine } from "../../Utils/mlsEngineShared";
 import { resetIceServers } from "../../Utils/iceServers";
-import { PRACTICE_AREAS } from "../../../constants/practiceAreas";
+import { usePracticeAreas } from "../../Utils/practiceAreas";
 
 interface Props {
   name: string;
@@ -86,6 +86,7 @@ export default function AccountSettings({
 }: Props) {
   const navigate = useNavigate();
   const { serverType } = useNostrState();
+  const { areas: areaOptions } = usePracticeAreas();
   const [file, setFile] = useState<File | null>(null);
   const [bannerFile, setBannerFile] = useState<File | null>(null);
   const [npubCopied, setNpubCopied] = useState(false);
@@ -320,7 +321,7 @@ export default function AccountSettings({
         {isLawyer && (
           <Autocomplete
             multiple
-            options={PRACTICE_AREAS}
+            options={areaOptions}
             value={practiceAreas}
             onChange={(_, v) => setPracticeAreas(v)}
             renderValue={(value, getItemProps) =>

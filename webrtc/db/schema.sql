@@ -8,7 +8,8 @@
 -- dump.sql is the CI fixture and must never be loaded into a deployment.
 --
 -- Rows kept: persona_tab_permissions, host_branding, host_github_config,
--- lawyer_cleanup_worker_config — an instance does not function without them.
+-- lawyer_cleanup_worker_config, and the seed INSERTs for practice_areas, host_group_roster_state
+-- and host_org_directory_state — an instance does not function without them.
 --
 -- A database loaded from this file has NO super admin. Set BOOTSTRAP_SUPER_ADMIN_NPUB
 -- before first boot; see docker-compose.deploy.yaml.
@@ -3087,6 +3088,7 @@ CREATE TABLE IF NOT EXISTS public.host_group_roster_state (
     CONSTRAINT host_group_roster_state_singleton CHECK (id = 1)
 );
 
+INSERT INTO public.host_group_roster_state (id) VALUES (1) ON CONFLICT (id) DO NOTHING;
 
 
 -- ============================================================
@@ -3128,3 +3130,510 @@ CREATE TABLE IF NOT EXISTS public.host_org_directory_state (
     CONSTRAINT host_org_directory_state_singleton CHECK (id = 1)
 );
 
+INSERT INTO public.host_org_directory_state (id) VALUES (1) ON CONFLICT (id) DO NOTHING;
+
+
+-- ============================================================
+-- Mirror of db/migrations/073_lawyer_fks_and_badge_backfill.sql. Restores the three lawyer
+-- badges that never reached account_badges, adds the missing lawyer_id FKs on invoices /
+-- btcpay_onchain_payments / tickets, and indexes the badge outbox poll.
+-- ============================================================
+
+-- ---------------------------------------------------------------------------
+-- A. lawyer_badges -> account_badges.
+-- ---------------------------------------------------------------------------
+-- 018's one-time copy ran before three approved lawyers were badged, so they exist only in
+-- lawyer_badges and already 404 on GET /api/account/badge. This must land before 074 drops
+-- the table, or that becomes permanent.
+--
+-- Differs from 018 on purpose: 018 copies any npub with no ACTIVE account_badges row, which
+-- would resurrect a badge someone deliberately revoked. This copies only npubs with no
+-- account_badges row AT ALL.
+--
+-- Delivery status follows 069's rule: a row that already carries nostr_event_id was published
+-- under the old synchronous call, so it is 'delivered' and the outbox worker leaves it alone.
+-- A row without one is 'pending', so the outbox worker will publish it to relays once deployed.
+DO $$ BEGIN
+  IF to_regclass('public.lawyer_badges') IS NOT NULL THEN
+    INSERT INTO public.account_badges
+      (npub, badge_type, issued_at, badge_image, submission_id, badge_version,
+       nostr_event_id, nostr_delivery_status)
+    SELECT lb.npub, 'lawyer', lb.issued_at, lb.badge_image, lb.submission_id,
+           lb.badge_version, lb.nostr_event_id,
+           CASE WHEN lb.nostr_event_id IS NOT NULL THEN 'delivered' ELSE 'pending' END
+    FROM public.lawyer_badges lb
+    WHERE NOT EXISTS (
+      SELECT 1 FROM public.account_badges ab WHERE ab.npub = lb.npub
+    );
+  END IF;
+END $$;
+
+-- ---------------------------------------------------------------------------
+-- B. Missing lawyer_id foreign keys.
+-- ---------------------------------------------------------------------------
+-- These three tables were the "class 3" tables in api/user_deletion.rs: no FK, so deleting a
+-- user orphaned their rows silently and the code had to remember to delete them by hand.
+--
+-- ON DELETE CASCADE matches what user_deletion already does by hand. It is re-pointed at
+-- lawyer_profiles(user_id) when that table exists (phase 5).
+--
+-- Added NOT VALID, then validated separately: invoices and btcpay_onchain_payments are payment
+-- ledgers, and this migration must not delete a money row to make a constraint fit. If a
+-- database does hold orphans, the constraint still guards every new row, VALIDATE is skipped
+-- with a NOTICE, and the orphans can be inspected and dealt with by a human.
+DO $$ BEGIN
+  ALTER TABLE public.invoices
+    ADD CONSTRAINT invoices_lawyer_id_fkey
+    FOREIGN KEY (lawyer_id) REFERENCES public.users(id) ON DELETE CASCADE NOT VALID;
+EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+
+DO $$ BEGIN
+  ALTER TABLE public.btcpay_onchain_payments
+    ADD CONSTRAINT btcpay_onchain_payments_lawyer_id_fkey
+    FOREIGN KEY (lawyer_id) REFERENCES public.users(id) ON DELETE CASCADE NOT VALID;
+EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+
+-- `tickets` was renamed to `case_documents` by 076, leaving a view under the old name, so on a
+-- database that already has 076 (a replay, or a schema snapshot taken after it) the real table is
+-- `case_documents`. The constraint goes on whichever one is actually a table.
+DO $$ BEGIN
+  IF EXISTS (SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+              WHERE n.nspname = 'public' AND c.relname = 'tickets' AND c.relkind = 'r') THEN
+    ALTER TABLE public.tickets
+      ADD CONSTRAINT tickets_lawyer_id_fkey
+      FOREIGN KEY (lawyer_id) REFERENCES public.users(id) ON DELETE CASCADE NOT VALID;
+  ELSIF to_regclass('public.case_documents') IS NOT NULL THEN
+    ALTER TABLE public.case_documents
+      ADD CONSTRAINT case_documents_lawyer_id_fkey
+      FOREIGN KEY (lawyer_id) REFERENCES public.users(id) ON DELETE CASCADE NOT VALID;
+  END IF;
+EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+
+DO $$ BEGIN
+  ALTER TABLE public.invoices VALIDATE CONSTRAINT invoices_lawyer_id_fkey;
+EXCEPTION WHEN foreign_key_violation THEN
+  RAISE NOTICE 'invoices_lawyer_id_fkey left NOT VALID: orphan rows exist (SELECT id FROM invoices i WHERE NOT EXISTS (SELECT 1 FROM users u WHERE u.id = i.lawyer_id))';
+END $$;
+
+DO $$ BEGIN
+  ALTER TABLE public.btcpay_onchain_payments VALIDATE CONSTRAINT btcpay_onchain_payments_lawyer_id_fkey;
+EXCEPTION WHEN foreign_key_violation THEN
+  RAISE NOTICE 'btcpay_onchain_payments_lawyer_id_fkey left NOT VALID: orphan rows exist';
+END $$;
+
+DO $$ BEGIN
+  IF EXISTS (SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+              WHERE n.nspname = 'public' AND c.relname = 'tickets' AND c.relkind = 'r') THEN
+    ALTER TABLE public.tickets VALIDATE CONSTRAINT tickets_lawyer_id_fkey;
+  ELSIF to_regclass('public.case_documents') IS NOT NULL THEN
+    ALTER TABLE public.case_documents VALIDATE CONSTRAINT case_documents_lawyer_id_fkey;
+  END IF;
+EXCEPTION WHEN foreign_key_violation THEN
+  RAISE NOTICE 'the tickets/case_documents lawyer_id foreign key left NOT VALID: orphan rows exist';
+END $$;
+
+-- ---------------------------------------------------------------------------
+-- C. Index for the badge outbox poll.
+-- ---------------------------------------------------------------------------
+-- nostr_badge_outbox.rs claims WHERE nostr_delivery_status IN ('pending','failed') AND
+-- nostr_next_attempt_at <= NOW() ORDER BY nostr_next_attempt_at. Same shape as
+-- idx_support_tickets_github_outbox, which 069 did not copy.
+CREATE INDEX IF NOT EXISTS idx_account_badges_nostr_outbox
+    ON public.account_badges (nostr_next_attempt_at)
+    WHERE nostr_delivery_status IN ('pending', 'failed');
+
+
+-- ============================================================
+-- Mirror of db/migrations/074_drop_legacy_tables.sql. Drops lawyer_badges and
+-- split_payment_sessions. The pg_dump body above still CREATEs both; this block removes them,
+-- which is how every appendix block here layers on the snapshot.
+-- ============================================================
+
+-- ---------------------------------------------------------------------------
+-- lawyer_badges
+-- ---------------------------------------------------------------------------
+DO $$
+DECLARE
+  unmigrated integer;
+BEGIN
+  IF to_regclass('public.lawyer_badges') IS NOT NULL THEN
+    SELECT count(*) INTO unmigrated
+    FROM public.lawyer_badges lb
+    WHERE NOT EXISTS (SELECT 1 FROM public.account_badges ab WHERE ab.npub = lb.npub);
+
+    IF unmigrated > 0 THEN
+      RAISE EXCEPTION
+        '% lawyer_badges row(s) have no account_badges row; apply 073_lawyer_fks_and_badge_backfill.sql first', unmigrated;
+    END IF;
+
+    DROP TABLE public.lawyer_badges;
+  END IF;
+END $$;
+
+-- ---------------------------------------------------------------------------
+-- split_payment_sessions
+-- ---------------------------------------------------------------------------
+-- The unique index goes with the column; dropped explicitly first so the intent is visible.
+DROP INDEX IF EXISTS public.uq_lawyer_time_slots_payment_session;
+ALTER TABLE public.lawyer_time_slots DROP COLUMN IF EXISTS payment_session_id;
+DROP TABLE IF EXISTS public.split_payment_sessions;
+
+
+-- ============================================================
+-- Mirror of db/migrations/075_practice_areas_and_platform_payment_config.sql. The practice_areas
+-- lookup (seeded with the original eight areas) and lawyer_practice_areas.practice_area_id, plus
+-- the platform_payment_config singleton. Expand only: lawyer_practice_areas.practice_area and
+-- invoices.platform_wallet stay, now nullable, until a later contract migration drops them.
+-- ============================================================
+
+-- ---------------------------------------------------------------------------
+-- A. practice_areas
+-- ---------------------------------------------------------------------------
+-- Replaces three hand-kept copies of the vocabulary (database_admin.rs PRACTICE_AREAS,
+-- src/constants/practiceAreas.ts, Client/Home.tsx). Adding a tag is a row insert, not a deploy.
+-- created_by_user_id records who added a tag; NULL means seeded by this migration, so no
+-- separate "is custom" flag is needed.
+CREATE TABLE IF NOT EXISTS public.practice_areas (
+    id                 BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+    name               VARCHAR(64) NOT NULL,
+    created_by_user_id INTEGER REFERENCES public.users(id) ON DELETE SET NULL,
+    created_at         TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT practice_areas_name_key UNIQUE (name)
+);
+
+-- The eight areas the app has always offered...
+INSERT INTO public.practice_areas (name) VALUES
+    ('Corporate & M&A'),
+    ('Litigation'),
+    ('Family & Estate'),
+    ('Real Estate'),
+    ('Labor & Employment'),
+    ('Immigration'),
+    ('Criminal Defense'),
+    ('Bankruptcy')
+ON CONFLICT (name) DO NOTHING;
+
+-- ...plus any value a lawyer already holds that is not one of them, so the backfill below can
+-- never lose a row. The API only ever accepted the eight, so this should insert nothing.
+INSERT INTO public.practice_areas (name)
+SELECT DISTINCT lpa.practice_area
+FROM public.lawyer_practice_areas lpa
+WHERE lpa.practice_area IS NOT NULL
+ON CONFLICT (name) DO NOTHING;
+
+-- ---------------------------------------------------------------------------
+-- A2. lawyer_practice_areas -> practice_area_id
+-- ---------------------------------------------------------------------------
+ALTER TABLE public.lawyer_practice_areas
+    ADD COLUMN IF NOT EXISTS practice_area_id BIGINT;
+
+-- New code writes only practice_area_id, so the old text column can no longer be NOT NULL.
+ALTER TABLE public.lawyer_practice_areas
+    ALTER COLUMN practice_area DROP NOT NULL;
+
+UPDATE public.lawyer_practice_areas lpa
+   SET practice_area_id = pa.id
+  FROM public.practice_areas pa
+ WHERE pa.name = lpa.practice_area
+   AND lpa.practice_area_id IS NULL;
+
+DO $$ BEGIN
+  ALTER TABLE public.lawyer_practice_areas
+    ADD CONSTRAINT lawyer_practice_areas_practice_area_id_fkey
+    FOREIGN KEY (practice_area_id) REFERENCES public.practice_areas(id) ON DELETE RESTRICT;
+EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+
+-- RESTRICT is the enforcement point for "an admin can delete a tag, but only after reassigning
+-- the lawyers still using it": the delete fails while any lawyer_practice_areas row points at it.
+
+-- No dedupe step is needed first: uq_lawyer_practice_areas_lawyer_area already made
+-- (lawyer_id, practice_area) unique, and name -> id is one-to-one.
+DO $$ BEGIN
+  ALTER TABLE public.lawyer_practice_areas
+    ADD CONSTRAINT lawyer_practice_areas_lawyer_area_key UNIQUE (lawyer_id, practice_area_id);
+EXCEPTION WHEN duplicate_table OR duplicate_object THEN NULL; END $$;
+
+CREATE INDEX IF NOT EXISTS idx_lawyer_practice_areas_area
+    ON public.lawyer_practice_areas (practice_area_id);
+
+-- ---------------------------------------------------------------------------
+-- B. platform_payment_config
+-- ---------------------------------------------------------------------------
+-- The platform's own receiving wallet was copied onto every invoice from the PLATFORM_WALLET
+-- env var and never read back: a constant, not a fact about any invoice. Same singleton shape
+-- as host_github_config.
+--
+-- Not seeded with a placeholder: platform_wallet is NOT NULL. It is seeded from the most recent
+-- invoice if there is one; otherwise the paywall writes the row from PLATFORM_WALLET on boot.
+-- The env var remains the source of truth for now -- the paywall reconciles the row to it on
+-- every start -- so this table records what is in effect rather than overriding configuration.
+CREATE TABLE IF NOT EXISTS public.platform_payment_config (
+    id                 SMALLINT PRIMARY KEY DEFAULT 1,
+    platform_wallet    TEXT NOT NULL,
+    updated_by_user_id INTEGER REFERENCES public.users(id) ON DELETE SET NULL,
+    updated_at         TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT platform_payment_config_singleton CHECK (id = 1)
+);
+
+
+-- New code no longer writes the column; old code still does, so it stays, now optional.
+ALTER TABLE public.invoices ALTER COLUMN platform_wallet DROP NOT NULL;
+
+
+-- ============================================================
+-- Mirror of db/migrations/076_matters_and_case_entity.sql. The `matters` case entity and the
+-- trigger that attaches each booking to one; approval -> probono_requests and tickets ->
+-- case_documents, each leaving a compatibility view under its old name; and referrals.matter_id.
+-- Expand only: the old names (as views), referrals.booking_id and case_documents.lawyer_id stay
+-- until a later contract migration.
+-- ============================================================
+
+-- ---------------------------------------------------------------------------
+-- A. matters
+-- ---------------------------------------------------------------------------
+-- lawyer_id is the lawyer handling the matter NOW, not a permanent author: accepting a referral
+-- moves it, and `referrals` keeps the handover history. RESTRICT is deliberate -- an account with
+-- live matters must not be erasable out from under a client. It points at users(id) for now and
+-- moves to lawyer_profiles(user_id) when that table exists.
+CREATE TABLE IF NOT EXISTS public.matters (
+    id          BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+    client_id   INTEGER      NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
+    lawyer_id   INTEGER      NOT NULL REFERENCES public.users(id) ON DELETE RESTRICT,
+    title       TEXT         NOT NULL,
+    description TEXT,
+    status      VARCHAR(20)  NOT NULL DEFAULT 'open',
+    created_at  TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at  TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    closed_at   TIMESTAMP WITH TIME ZONE,
+    CONSTRAINT matters_status_check CHECK (status IN ('open', 'closed')),
+    CONSTRAINT matters_closed_at_check CHECK (closed_at IS NULL OR status = 'closed')
+);
+
+-- The lawyer's open caseload, and everything a client has with anyone.
+CREATE INDEX IF NOT EXISTS idx_matters_lawyer_status ON public.matters (lawyer_id, status);
+CREATE INDEX IF NOT EXISTS idx_matters_client ON public.matters (client_id);
+
+-- ---------------------------------------------------------------------------
+-- B. lawyer_time_slots.matter_id
+-- ---------------------------------------------------------------------------
+-- Nullable on purpose: a first consultation is booked before any matter exists, and an
+-- unavailability block never has one.
+ALTER TABLE public.lawyer_time_slots ADD COLUMN IF NOT EXISTS matter_id BIGINT;
+
+DO $$ BEGIN
+  ALTER TABLE public.lawyer_time_slots
+    ADD CONSTRAINT lawyer_time_slots_matter_id_fkey
+    FOREIGN KEY (matter_id) REFERENCES public.matters(id) ON DELETE SET NULL;
+EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+
+CREATE INDEX IF NOT EXISTS idx_lawyer_time_slots_matter ON public.lawyer_time_slots (matter_id)
+    WHERE matter_id IS NOT NULL;
+
+-- Backfill: one matter per (lawyer, client) pair that has a booked slot -- which is exactly the
+-- set the Clients tab used to compute in the browser -- plus any slot a referral was made from,
+-- even if that booking has since been cancelled, so no referral is left without a matter.
+-- Skips pairs that already have an open matter, which is what makes a replay a no-op.
+-- Joined to users on both ids: lawyer_time_slots has no foreign keys, so an orphan id must not
+-- make the matters foreign keys reject the whole insert.
+
+UPDATE public.lawyer_time_slots s
+   SET matter_id = (
+        SELECT m.id FROM public.matters m
+         WHERE m.lawyer_id = s.lawyer_id AND m.client_id = s.client_id AND m.status = 'open'
+         ORDER BY m.id DESC LIMIT 1)
+ WHERE s.matter_id IS NULL
+   AND s.client_id IS NOT NULL
+   AND (s.status = 'booked'
+        OR s.id IN (SELECT booking_id FROM public.referrals WHERE booking_id IS NOT NULL));
+
+-- Going forward: a slot that becomes `booked` for a client joins that client's open matter with
+-- this lawyer, or opens one. A trigger rather than application code because bookings become
+-- booked in more than one place -- the main backend and the paywall both write this table -- and
+-- an older image rolled back onto this schema must keep the invariant too.
+--
+-- Serialised per (lawyer, client) with an advisory lock, so two bookings landing together cannot
+-- each open a matter. Skipped when either user does not exist (lawyer_time_slots has no foreign
+-- keys, and the matters foreign keys would otherwise fail the booking itself).
+CREATE OR REPLACE FUNCTION public.attach_booking_to_matter() RETURNS trigger
+LANGUAGE plpgsql AS $$
+DECLARE
+  found_matter BIGINT;
+BEGIN
+  IF NEW.status = 'booked' AND NEW.client_id IS NOT NULL AND NEW.matter_id IS NULL THEN
+    IF EXISTS (SELECT 1 FROM public.users WHERE id = NEW.client_id)
+       AND EXISTS (SELECT 1 FROM public.users WHERE id = NEW.lawyer_id) THEN
+      PERFORM pg_advisory_xact_lock(
+        hashtextextended('matters:' || NEW.lawyer_id::text || ':' || NEW.client_id::text, 0));
+
+      SELECT m.id INTO found_matter
+        FROM public.matters m
+       WHERE m.lawyer_id = NEW.lawyer_id AND m.client_id = NEW.client_id AND m.status = 'open'
+       ORDER BY m.id DESC LIMIT 1;
+
+      IF found_matter IS NULL THEN
+        INSERT INTO public.matters (client_id, lawyer_id, title)
+        VALUES (NEW.client_id::integer, NEW.lawyer_id::integer, 'Consultation matter')
+        RETURNING id INTO found_matter;
+      END IF;
+
+      NEW.matter_id := found_matter;
+    END IF;
+  END IF;
+  RETURN NEW;
+END $$;
+
+DROP TRIGGER IF EXISTS trg_booking_attach_matter ON public.lawyer_time_slots;
+CREATE TRIGGER trg_booking_attach_matter
+    BEFORE INSERT OR UPDATE OF status, client_id ON public.lawyer_time_slots
+    FOR EACH ROW EXECUTE FUNCTION public.attach_booking_to_matter();
+
+-- ---------------------------------------------------------------------------
+-- C. approval -> probono_requests
+-- ---------------------------------------------------------------------------
+-- It was never lawyer-account approval: it is a pro-bono request aimed at a specific lawyer,
+-- with up to two supporting documents, which that lawyer approves or rejects.
+DO $$ BEGIN
+  IF EXISTS (SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+              WHERE n.nspname = 'public' AND c.relname = 'approval' AND c.relkind = 'r') THEN
+    ALTER TABLE public.approval RENAME TO probono_requests;
+    ALTER INDEX IF EXISTS public.approval_pkey RENAME TO probono_requests_pkey;
+    ALTER SEQUENCE IF EXISTS public.approval_id_seq RENAME TO probono_requests_id_seq;
+    IF EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'approval_lawyer_id_fkey') THEN
+      ALTER TABLE public.probono_requests
+        RENAME CONSTRAINT approval_lawyer_id_fkey TO probono_requests_lawyer_id_fkey;
+    END IF;
+  END IF;
+END $$;
+
+-- Who asked. Nullable for now: the five rows that exist were written before the client was
+-- recorded, and nothing else (keys are random UUIDs) says who they came from.
+ALTER TABLE public.probono_requests ADD COLUMN IF NOT EXISTS client_id INTEGER;
+-- Set once the lawyer approves and a matter opens.
+ALTER TABLE public.probono_requests ADD COLUMN IF NOT EXISTS matter_id BIGINT;
+
+-- status was varchar(255) with no default or check; the design is varchar(20) DEFAULT 'pending'.
+-- Guarded so a replay does not re-alter (and so it never meets the compatibility view below).
+DO $$ BEGIN
+  IF (SELECT character_maximum_length FROM information_schema.columns
+       WHERE table_schema = 'public' AND table_name = 'probono_requests'
+         AND column_name = 'status') <> 20 THEN
+    ALTER TABLE public.probono_requests ALTER COLUMN status TYPE VARCHAR(20);
+  END IF;
+END $$;
+ALTER TABLE public.probono_requests ALTER COLUMN status SET DEFAULT 'pending';
+
+DO $$ BEGIN
+  ALTER TABLE public.probono_requests
+    ADD CONSTRAINT probono_requests_client_id_fkey
+    FOREIGN KEY (client_id) REFERENCES public.users(id) ON DELETE CASCADE;
+EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+
+DO $$ BEGIN
+  ALTER TABLE public.probono_requests
+    ADD CONSTRAINT probono_requests_matter_id_fkey
+    FOREIGN KEY (matter_id) REFERENCES public.matters(id) ON DELETE SET NULL;
+EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+
+-- The CHECKs go on NOT VALID then validate, so a database holding an unexpected status reports a
+-- NOTICE instead of failing the whole migration (and the deploy with it).
+DO $$ BEGIN
+  ALTER TABLE public.probono_requests
+    ADD CONSTRAINT probono_requests_status_check
+    CHECK (status IN ('pending', 'approved', 'rejected')) NOT VALID;
+EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+
+DO $$ BEGIN
+  ALTER TABLE public.probono_requests
+    ADD CONSTRAINT probono_requests_matter_status_check
+    CHECK (matter_id IS NULL OR status = 'approved') NOT VALID;
+EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+
+DO $$ BEGIN
+  ALTER TABLE public.probono_requests VALIDATE CONSTRAINT probono_requests_status_check;
+EXCEPTION WHEN check_violation THEN
+  RAISE NOTICE 'probono_requests_status_check left NOT VALID: a row has a status outside pending/approved/rejected';
+END $$;
+
+DO $$ BEGIN
+  ALTER TABLE public.probono_requests VALIDATE CONSTRAINT probono_requests_matter_status_check;
+EXCEPTION WHEN check_violation THEN
+  RAISE NOTICE 'probono_requests_matter_status_check left NOT VALID';
+END $$;
+
+CREATE INDEX IF NOT EXISTS idx_probono_requests_client ON public.probono_requests (client_id);
+
+-- Compatibility: an image that predates this migration still says `approval`. A plain
+-- single-table view is auto-updatable, so its SELECT / INSERT / UPDATE keep working. Dropped by
+-- the contract migration.
+CREATE OR REPLACE VIEW public.approval AS
+    SELECT id, lawyer_id, document1, document2, status, created_at, updated_at
+      FROM public.probono_requests;
+
+-- ---------------------------------------------------------------------------
+-- D. tickets -> case_documents
+-- ---------------------------------------------------------------------------
+-- Per-lawyer case material: `docs` holds the Quill HTML the in-session document picker loads into
+-- the shared Yjs editor. Unrelated to support_tickets, despite the shared old name.
+DO $$ BEGIN
+  IF EXISTS (SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+              WHERE n.nspname = 'public' AND c.relname = 'tickets' AND c.relkind = 'r') THEN
+    ALTER TABLE public.tickets RENAME TO case_documents;
+    ALTER INDEX IF EXISTS public.tickets_pkey RENAME TO case_documents_pkey;
+    ALTER SEQUENCE IF EXISTS public.tickets_id_seq RENAME TO case_documents_id_seq;
+    IF EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'tickets_lawyer_id_fkey') THEN
+      ALTER TABLE public.case_documents
+        RENAME CONSTRAINT tickets_lawyer_id_fkey TO case_documents_lawyer_id_fkey;
+    END IF;
+  END IF;
+END $$;
+
+-- Nullable for now: the 22 existing rows carry only a lawyer_id (the client was implicit, whoever
+-- happened to be in the session), so there is no honest matter to attach them to.
+-- case_documents.lawyer_id stays as the fallback owner for those rows; once a row has a matter,
+-- the owner is matters.lawyer_id, so a document follows the matter when a referral hands it over.
+ALTER TABLE public.case_documents ADD COLUMN IF NOT EXISTS matter_id BIGINT;
+
+DO $$ BEGIN
+  ALTER TABLE public.case_documents
+    ADD CONSTRAINT case_documents_matter_id_fkey
+    FOREIGN KEY (matter_id) REFERENCES public.matters(id) ON DELETE CASCADE;
+EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+
+CREATE INDEX IF NOT EXISTS idx_case_documents_matter ON public.case_documents (matter_id);
+
+CREATE OR REPLACE VIEW public.tickets AS
+    SELECT id, ticket_number, name, description, docs, image, lawyer_id, created_at
+      FROM public.case_documents;
+
+-- ---------------------------------------------------------------------------
+-- E. referrals.matter_id
+-- ---------------------------------------------------------------------------
+-- A referral hands over a matter, not a booking: accepting one moves matters.lawyer_id to the
+-- referred-to lawyer, and this table is the audit trail of that handover.
+ALTER TABLE public.referrals ADD COLUMN IF NOT EXISTS matter_id BIGINT;
+
+DO $$ BEGIN
+  ALTER TABLE public.referrals
+    ADD CONSTRAINT referrals_matter_id_fkey
+    FOREIGN KEY (matter_id) REFERENCES public.matters(id) ON DELETE CASCADE;
+EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+
+UPDATE public.referrals r
+   SET matter_id = s.matter_id
+  FROM public.lawyer_time_slots s
+ WHERE s.id = r.booking_id
+   AND r.matter_id IS NULL
+   AND s.matter_id IS NOT NULL;
+
+-- New code writes matter_id only, so booking_id can no longer be NOT NULL. It stays for an older
+-- image that still writes it; the contract migration drops it.
+ALTER TABLE public.referrals ALTER COLUMN booking_id DROP NOT NULL;
+
+-- The same matter cannot be referred to the same colleague twice; re-referring it to a
+-- *different* colleague after a decline stays allowed.
+DO $$ BEGIN
+  ALTER TABLE public.referrals
+    ADD CONSTRAINT uq_referral_matter_recipient UNIQUE (matter_id, referred_to_lawyer_id);
+EXCEPTION WHEN duplicate_table OR duplicate_object THEN NULL; END $$;
+
+CREATE INDEX IF NOT EXISTS idx_referrals_matter ON public.referrals (matter_id);

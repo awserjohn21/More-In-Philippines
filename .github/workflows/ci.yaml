@@ -113,6 +113,7 @@ jobs:
           - host_github_config.json
           - host_group_roster.json
           - invites.json
+          - matters.json
           - notifications.json
           - pro_bono.json
           - referrals.json

@@ -191,10 +191,11 @@ pub async fn get_lawyers(
         sqlx::query_as!(
             LawyerWithSpecialization,
             r#"SELECT u.id, u.npub,
-                      COALESCE(array_agg(pa.practice_area) FILTER (WHERE pa.practice_area IS NOT NULL), '{}') AS "specialization!",
+                      COALESCE(array_agg(pa.name) FILTER (WHERE pa.name IS NOT NULL), '{}') AS "specialization!",
                       bool_or(ab.id IS NOT NULL) AS "has_badge!"
                FROM users u
-               LEFT JOIN lawyer_practice_areas pa ON pa.lawyer_id = u.id
+               LEFT JOIN lawyer_practice_areas lpa ON lpa.lawyer_id = u.id
+               LEFT JOIN practice_areas pa ON pa.id = lpa.practice_area_id
                LEFT JOIN account_badges ab
                       ON ab.npub = u.npub AND ab.badge_type = 'lawyer' AND ab.revoked_at IS NULL
                WHERE u.is_lawyer = true AND u.approval_status = 'approved'
@@ -206,16 +207,18 @@ pub async fn get_lawyers(
         sqlx::query_as!(
             LawyerWithSpecialization,
             r#"SELECT u.id, u.npub,
-                      COALESCE(array_agg(pa.practice_area) FILTER (WHERE pa.practice_area IS NOT NULL), '{}') AS "specialization!",
+                      COALESCE(array_agg(pa.name) FILTER (WHERE pa.name IS NOT NULL), '{}') AS "specialization!",
                       bool_or(ab.id IS NOT NULL) AS "has_badge!"
                FROM users u
-               LEFT JOIN lawyer_practice_areas pa ON pa.lawyer_id = u.id
+               LEFT JOIN lawyer_practice_areas lpa ON lpa.lawyer_id = u.id
+               LEFT JOIN practice_areas pa ON pa.id = lpa.practice_area_id
                LEFT JOIN account_badges ab
                       ON ab.npub = u.npub AND ab.badge_type = 'lawyer' AND ab.revoked_at IS NULL
                WHERE u.is_lawyer = true AND u.approval_status = 'approved'
                  AND EXISTS (
                    SELECT 1 FROM lawyer_practice_areas pa2
-                   WHERE pa2.lawyer_id = u.id AND pa2.practice_area = ANY($1)
+                   JOIN practice_areas p2 ON p2.id = pa2.practice_area_id
+                   WHERE pa2.lawyer_id = u.id AND p2.name = ANY($1)
                  )
                GROUP BY u.id, u.npub"#,
             &areas
@@ -1286,7 +1289,7 @@ pub async fn get_my_bookings(
     // feature, since both consume this same list endpoint.
     let result = sqlx::query_as!(
         LawyerTimeSlotWithClientNpub,
-        r#"SELECT s.id, s.lawyer_id, s.client_id, u.npub AS "client_npub?", s.start_time, s.end_time, s.status, s.reason, s.attorney_confirmed, s.payment_tier, s.lightning_payment_hash, s.payment_proof_key, s.created_at
+        r#"SELECT s.id, s.lawyer_id, s.client_id, u.npub AS "client_npub?", s.start_time, s.end_time, s.status, s.reason, s.attorney_confirmed, s.payment_tier, s.lightning_payment_hash, s.payment_proof_key, s.created_at, s.matter_id
          FROM public.lawyer_time_slots s
          LEFT JOIN public.users u ON u.id = s.client_id
          WHERE s.lawyer_id = $1 AND s.status = 'booked'
@@ -1522,16 +1525,20 @@ pub async fn decline_booking(
 
 /// Stores pro bono documentation for lawyer approval.
 ///
-/// Inserts a new row in the `approval` table with a 'pending' status. Requires Bearer
+/// Inserts a new row in the `probono_requests` table with a 'pending' status. Requires Bearer
 /// authentication. `lawyer_id` legitimately names a *different* user than the caller: this is
 /// filed by a client applying to a specific lawyer's pro-bono program (see the `lawyerId`
 /// route param in `Client/Calendar/calendar.tsx`, the calendar page being viewed), so it
 /// can't simply be swapped for the caller's own `claims.user_id`. What must be validated
 /// instead is that `lawyer_id` actually names an approved lawyer — otherwise any
-/// authenticated caller (any role) could write an `approval` row against an arbitrary or
+/// authenticated caller (any role) could write a request against an arbitrary or
 /// nonexistent user id.
+///
+/// The requesting client is the caller, taken from the JWT and never from the body. This used to
+/// go unrecorded, which is why a lawyer could see a pro-bono request but not who had asked, and
+/// why the newer pro-bono form had to live in `screening_submissions.form_data` instead.
 pub async fn store_probono_docs(
-    _req: HttpRequest,
+    claims: Claims,
     pool: web::Data<sqlx::PgPool>,
     docs: web::Json<ProBonoDocs>,
 ) -> Result<HttpResponse, ApiError> {
@@ -1557,7 +1564,9 @@ pub async fn store_probono_docs(
     }
 
     sqlx::query!(
-        "INSERT INTO approval (lawyer_id, document1, document2, status) VALUES ($1, $2, $3, $4)",
+        "INSERT INTO probono_requests (client_id, lawyer_id, document1, document2, status)
+         VALUES ($1, $2, $3, $4, $5)",
+        claims.user_id,
         docs.lawyer_id as i64,
         docs.document1,
         docs.document2,

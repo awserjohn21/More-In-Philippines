@@ -13,11 +13,20 @@
 | last_login_at | timestamptz | | |
 | deactivated_at | timestamptz | | |
 | deactivated_by_user_id | integer | | |
+| tours_completed | text[] | NOT NULL | '{}' |
 
 - PRIMARY KEY (id); UNIQUE (npub)
 - FOREIGN KEY (deactivated_by_user_id) → users(id) ON DELETE SET NULL
 
 > Notes: `tech` role is preserved just in case.
+
+> Note: `tours_completed` records which guided tours the account has already seen, so each is
+> shown once. It is an array of role names (`'client'`, `'lawyer'`, `'paralegal'`, `'host'`), not a
+> boolean, because a client can be promoted to lawyer on the same row and would otherwise never see
+> the lawyer tour. It lives on `users` because it applies to every role. When the `super_admin` →
+> `host` rename lands, existing `'super_admin'` entries must be rewritten to `'host'`, or every Host
+> sees the tour again. Accounts that existed when it was introduced were backfilled as having seen
+> every tour, so only accounts created afterwards start empty.
 
 ## **`lawyer_payment_methods`** - payment information available for lawyer
 | Column | Type | Nullable | Default |
@@ -56,8 +65,16 @@
 | previously_approved | boolean | NOT NULL | false |
 
 - PRIMARY KEY (id);
+- UNIQUE (user_id)
 - CHECK: approval_status IN ('pending','approved','rejected')
 - FOREIGN KEY (user_id) → lawyer_profiles(user_id) ON DELETE CASCADE
+
+> Note: one row per lawyer — the *current* approval state, not a history. Per-attempt history
+> already lives in `affidavit_screening_submissions` (resubmission after rejection is capped at
+> three attempts, enforced server-side under an advisory lock), and every reader treats approval as
+> a single current state. Allowing many rows per lawyer would force each of the ~90
+> `approval_status` call sites to pick "the latest row" for no gain. Only lawyers have a row here:
+> approval gating applies to lawyers alone, so clients, paralegals and hosts never do.
 
 > Note: `previously_approved` is a one-way latch — once a lawyer has been approved even once it
 > stays true through any later rejection. It is what keeps an approved-then-rejected lawyer out
@@ -253,6 +270,43 @@ tag out from under them.
 - CHECK (id = 1) — singleton row
 - FOREIGN KEY (updated_by_user_id) → users(id) ON DELETE SET NULL
 
+## **`host_branding`** — singleton: instance-level white-labelling (product name, accent colours,
+icon/logo), editable by the Host from the dashboard.
+
+| Column | Type | Nullable | Default |
+|---|---|---|---|
+| id | smallint | NOT NULL | 1 |
+| product_name | text | | |
+| accent_color | text | | |
+| sidebar_color | text | | |
+| highlight_color | text | | |
+| icon_key | text | | |
+| logo_data_url | text | | |
+| updated_by_user_id | integer | | |
+| updated_at | timestamptz | NOT NULL | CURRENT_TIMESTAMP |
+
+- PRIMARY KEY (id)
+- CHECK (id = 1) — singleton row
+- CHECK: product_name IS NULL OR char_length(product_name) BETWEEN 1 AND 60
+- CHECK: accent_color, sidebar_color, highlight_color each IS NULL OR match `^#[0-9a-fA-F]{6}$`
+- CHECK: icon_key IS NULL OR char_length(icon_key) BETWEEN 1 AND 40
+- FOREIGN KEY (updated_by_user_id) → users(id) ON DELETE SET NULL
+
+> Note: every branding column is nullable on purpose — NULL means "use the built-in default", and
+> the seeded row is entirely NULL so an instance renders exactly as it did before anyone branded it.
+> The row is seeded with `id = 1` and a deployment schema must keep it.
+>
+> The hex CHECKs are a second gate, not the only one: the handler validates too, but these values
+> are published into CSS custom properties on `:root`, so an unvalidated value is a style-injection
+> vector rather than a cosmetic bug. Only three palette tokens are host-controllable — the light and
+> dark schemes were contrast-tuned by hand, and opening every token discards that work.
+> `icon_key` is one of an allow-listed set of bundled icons, never a path or URL; `logo_data_url` is
+> an optional uploaded `data:image/...;base64,...` string (same storage pattern as badges and
+> `profile_pic_url`) and takes precedence over `icon_key` when present.
+>
+> Host-only: the `branding` dashboard tab is Super-Admin/Host-only in the code-defined eligibility
+> ceiling, with deliberately no `persona_tab_permissions` row.
+
 ## **`host_group_roster_state`** / **`host_org_directory_state`** — singleton bookkeeping for the
 Host's two published Nostr directory events: the NIP-51 kind-30000 group roster (which accounts
 this Host vouches for) and the kind-30778 maintainer-signed Global Server Directory entry (that
@@ -304,6 +358,12 @@ requests all hang off it rather than re-deriving the relationship each their own
 - INDEX on (lawyer_id, status) — the lawyer's open caseload
 - INDEX on (client_id)
 
+> Note: matters are opened by the system, not by a form. A slot that becomes `booked` for a client
+> joins that client's open matter with that lawyer, or opens one (a database trigger, so it holds
+> for every writer — the main backend and the paywall both book slots). Approving a pro-bono
+> request opens one too. A client can hold several matters with the same lawyer; the trigger
+> attaches to the most recent open one.
+
 > Note: `lawyer_id` is the lawyer handling the matter **now**, not a permanent author. When a
 > referral is accepted the matter moves to the new lawyer and `referrals` keeps the handover
 > history, so the current owner is never ambiguous and the chain of custody isn't lost.
@@ -333,9 +393,10 @@ requests all hang off it rather than re-deriving the relationship each their own
 - UNIQUE INDEX `ux_lawyer_slot_active` — one active slot per lawyer/time
 - FOREIGN KEY (matter_id) → matters(id) ON DELETE SET NULL
 
-> Note: `matter_id` is nullable on purpose — a first consultation is booked before any matter
-> exists, and an unavailability block never has one. It's set once the booking is attached to a
-> case.
+> Note: `matter_id` is nullable on purpose — an unavailability block never has one, and neither
+> does a slot that is not yet `booked`. It is set automatically when the slot becomes `booked`
+> for a client (trigger `trg_booking_attach_matter`), which attaches it to that client's open
+> matter with the lawyer or opens one.
 
 > Note: payment-rail settlement fields live in `slot_payments` below, not here — they are
 > mutually exclusive per row (only one or two are ever non-NULL, depending on which payment rail
@@ -424,9 +485,9 @@ intentionally get no row here — there is no automated verification for that ra
 - FOREIGN KEY (lawyer_id) → users(id) ON DELETE SET NULL
 
 ## **`referrals`** — lawyer-to-lawyer matter referral, backing the Counsel tab's "Refer a
-matter" button. Models a referral as (referring lawyer, referred-to lawyer, one of the
-referring lawyer's own bookings, note) — the booking stands in for "the matter", since no
-case-file entity exists in the schema yet (deliberately not invented for this button alone).
+matter" button. Models a referral as (referring lawyer, referred-to lawyer, the `matters` row
+being handed over, note). The matter is a real case entity; an earlier version used one of the
+referring lawyer's bookings as a stand-in because no case entity existed yet.
 
 | Column | Type | Nullable | Default |
 |---|---|---|---|
@@ -884,3 +945,38 @@ state lives client-side and its ciphertext travels over Nostr relays, never thro
 - PRIMARY KEY (room_id, user_id)
 - FOREIGN KEY (room_id) → rooms(room_id) ON DELETE CASCADE
 - FOREIGN KEY (user_id) → users(id) ON DELETE CASCADE
+
+## **`session_documents`** — index of binary files uploaded in a consultation's Documents tab.
+
+| Column | Type | Nullable | Default |
+|---|---|---|---|
+| id | bigint | NOT NULL | |
+| room_id | integer | NOT NULL | |
+| session_epoch | integer | NOT NULL | |
+| uploader_user_id | integer | NOT NULL | |
+| file_key | text | NOT NULL | |
+| filename | text | NOT NULL | |
+| mime_type | text | NOT NULL | |
+| size_bytes | bigint | NOT NULL | |
+| created_at | timestamptz | NOT NULL | CURRENT_TIMESTAMP |
+| deleted_at | timestamptz | | |
+
+- PRIMARY KEY (id)
+- UNIQUE (file_key)
+- CHECK: size_bytes > 0 AND size_bytes <= 52428800 (50 MiB)
+- FOREIGN KEY (room_id) → rooms(room_id) ON DELETE CASCADE
+- FOREIGN KEY (uploader_user_id) → users(id) — RESTRICT (default)
+- INDEX on (room_id, session_epoch, created_at) WHERE deleted_at IS NULL — the panel's query
+- INDEX on (created_at) WHERE deleted_at IS NULL — the retention sweep
+- INDEX on (deleted_at) WHERE deleted_at IS NOT NULL — the retention sweep's erase pass
+
+> Note: this indexes the bytes, which outlive their list. The Yjs server keeps no copy of an
+> upload, so a key held only in the CRDT would die with the process and leave objects that nothing
+> can authorize or erase. Text uploads are unaffected — they stay in Yjs, editable and exportable.
+>
+> `room_id` is the owning lawyer's `users.id` (one room per lawyer), which is also the access rule:
+> only that lawyer may fetch the bytes. `session_epoch` is deliberately **not** a foreign key — a
+> row must outlive the `rooms.session_epoch` bump that ends its session. `deleted_at` is a soft
+> delete, not a hard one, because the sweeper needs the key to erase the object.
+> `uploader_user_id` is RESTRICT, so an account that has uploaded files cannot be deleted without
+> first handling them (`api/user_deletion.rs`).

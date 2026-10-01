@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT lawyer_id FROM approval WHERE document1 = $1 OR document2 = $1",
+  "query": "SELECT lawyer_id FROM probono_requests WHERE document1 = $1 OR document2 = $1",
   "describe": {
     "columns": [
       {
@@ -18,5 +18,5 @@
       false
     ]
   },
-  "hash": "20b3b84af9000c97a75d924b8011cb0e9b5680b40360bc8263515c9e0b7a47e3"
+  "hash": "999e719bf99bb3c119eba7e999d2faab57f9d7175b47dc619070a84c418ea2cf"
 }
