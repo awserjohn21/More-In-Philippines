@@ -124,28 +124,49 @@ if (!jwtSecret) {
 // algorithm-confusion attacks are structurally impossible here.
 
 /** Verifies an HS256 access token and returns its claims, or null. */
+/** `verifyToken` returns one of these instead of a bare null, so a 401 can say which of its
+ *  six failure modes fired -- they need very different fixes, and one shared message sent
+ *  operators hunting a network fault when the real cause was a stale token or a mismatched
+ *  secret. */
+const reject = (reason) => ({ claims: null, reason });
+
 const verifyToken = (token) => {
   const parts = token.split('.');
-  if (parts.length !== 3) return null;
+  if (parts.length !== 3) return reject('malformed (not three dot-separated segments)');
 
   const expected = Buffer.from(
     crypto.createHmac('sha256', jwtSecret).update(`${parts[0]}.${parts[1]}`).digest('base64url'),
   );
   const actual = Buffer.from(parts[2]);
-  if (actual.length !== expected.length || !crypto.timingSafeEqual(actual, expected)) return null;
+  if (actual.length !== expected.length || !crypto.timingSafeEqual(actual, expected)) {
+    // Overwhelmingly means this process and the backend disagree about JWT_SECRET, which is
+    // worth saying outright -- it is otherwise indistinguishable from a forged token, and an
+    // operator chasing a mismatched .env gets no hint at all.
+    return reject('signature does not verify (JWT_SECRET mismatch with the backend?)');
+  }
 
   let claims;
   try {
     claims = JSON.parse(Buffer.from(parts[1], 'base64url').toString());
   } catch {
-    return null;
+    return reject('payload is not JSON');
   }
-  if (claims.token_type !== 'access') return null;
+  if (claims.token_type !== 'access') {
+    return reject(`token_type is "${claims.token_type}", expected "access"`);
+  }
   // 30s of leeway, matching yjs-server.cjs: this process and the Rust backend may sit on
   // different hosts, and a 5-minute token leaves no room for clock skew.
-  if (typeof claims.exp !== 'number' || claims.exp * 1000 + 30_000 <= Date.now()) return null;
-  if (!Number.isInteger(claims.user_id)) return null;
-  return claims;
+  if (typeof claims.exp !== 'number') return reject('no expiry claim');
+  if (claims.exp * 1000 + 30_000 <= Date.now()) {
+    // The ordinary one: access tokens live ~5 minutes, so a tab that sat idle, or a client
+    // that connected while the backend was still starting and could not refresh, lands here.
+    // Both recover on their own once a refresh succeeds -- a burst of these during startup is
+    // not a fault.
+    const agoSecs = Math.round((Date.now() - claims.exp * 1000) / 1000);
+    return reject(`expired ${agoSecs}s ago (client should refresh and retry)`);
+  }
+  if (!Number.isInteger(claims.user_id)) return reject('no usable user_id claim');
+  return { claims, reason: null };
 };
 
 // ── Peer ids ─────────────────────────────────────────────────────────────────
@@ -265,8 +286,9 @@ server.on('upgrade', async (req, socket, head) => {
   // The access token rides in `token` because the PeerJS client sends no other
   // caller-controlled parameter on the handshake.
   const token = url.searchParams.get('token');
-  const claims = token && verifyToken(token);
-  if (!claims) return deny(socket, 401, `room ${roomId}: missing or invalid token`);
+  const verified = token ? verifyToken(token) : reject('no token on the connection');
+  const claims = verified.claims;
+  if (!claims) return deny(socket, 401, `room ${roomId}: ${verified.reason}`);
 
   const access = await resolveAccess(claims.user_id, roomId, token);
   if (access === 'none') {
