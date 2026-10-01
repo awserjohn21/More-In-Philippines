@@ -16,22 +16,55 @@ fn looks_like_npub(npub: &str) -> bool {
     npub.starts_with("npub1") && npub.len() >= 60 && npub.chars().all(|c| c.is_ascii_alphanumeric())
 }
 
-/// Promotes or creates `BOOTSTRAP_SUPER_ADMIN_NPUB` as super admin, if the instance has none.
+/// Splits the comma-separated env value into npubs, or returns the first entry that isn't one.
+///
+/// All-or-nothing on purpose: a typo in the backup entry would otherwise silently seed only the
+/// primary, leaving exactly the single-holder instance the second entry exists to prevent — and
+/// the operator would have no reason to read the log.
+fn parse_npub_list(raw: &str) -> Result<Vec<&str>, &str> {
+    let mut npubs: Vec<&str> = raw
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect();
+    // Sorted before dedup: `dedup` only removes *adjacent* repeats, so the same npub listed
+    // first and last would otherwise survive as two entries.
+    npubs.sort_unstable();
+    npubs.dedup();
+
+    match npubs.iter().find(|n| !looks_like_npub(n)) {
+        Some(bad) => Err(bad),
+        None => Ok(npubs),
+    }
+}
+
+/// Promotes or creates every npub in `BOOTSTRAP_SUPER_ADMIN_NPUB` as super admin, if the
+/// instance has none.
+///
+/// Comma-separated, so an operator can seed a **backup** account alongside their own. Nothing
+/// in the app can create a second super admin — invites only issue `paralegal` (migration 045)
+/// — and this function is inert once one exists, so an instance that seeds exactly one holder
+/// has no recovery path if that key is lost short of hand-written SQL. Seeding two at first
+/// boot is the only cheap insurance, and it has to be taken then or not at all.
 ///
 /// Never fatal: a deployment that cannot bootstrap should still serve, and say why in the log.
 pub async fn bootstrap_super_admin(pool: &PgPool) {
-    let Ok(npub) = std::env::var("BOOTSTRAP_SUPER_ADMIN_NPUB") else {
+    let Ok(raw) = std::env::var("BOOTSTRAP_SUPER_ADMIN_NPUB") else {
         return;
     };
-    let npub = npub.trim();
-    if npub.is_empty() {
-        return;
-    }
 
-    if !looks_like_npub(npub) {
-        warn!("[BOOTSTRAP] BOOTSTRAP_SUPER_ADMIN_NPUB is not an npub; ignoring");
-        return;
-    }
+    let npubs = match parse_npub_list(&raw) {
+        Ok(list) if list.is_empty() => return,
+        Ok(list) => list,
+        Err(bad) => {
+            warn!(
+                value = %bad,
+                "[BOOTSTRAP] BOOTSTRAP_SUPER_ADMIN_NPUB contains a value that is not an npub; \
+                 seeding nothing"
+            );
+            return;
+        }
+    };
 
     let existing: Result<i64, _> =
         sqlx::query_scalar("SELECT count(*) FROM users WHERE is_super_admin = true")
@@ -53,24 +86,35 @@ pub async fn bootstrap_super_admin(pool: &PgPool) {
         }
     }
 
-    // One statement so a row created by a concurrent login cannot slip in between a check and
-    // an insert. `approved` because a super admin is not subject to lawyer approval.
-    let res = sqlx::query(
-        "INSERT INTO users (npub, is_lawyer, is_super_admin, approval_status)
-         VALUES ($1, false, true, 'approved')
-         ON CONFLICT (npub) DO UPDATE SET is_super_admin = true",
-    )
-    .bind(npub)
-    .execute(pool)
-    .await;
+    // One statement per npub so a row created by a concurrent login cannot slip in between a
+    // check and an insert. `approved` because a super admin is not subject to lawyer approval.
+    // Seeded one at a time, not as a multi-row insert: one bad npub must not cost the others.
+    let mut seeded = 0usize;
+    for npub in &npubs {
+        let res = sqlx::query(
+            "INSERT INTO users (npub, is_lawyer, is_super_admin, approval_status)
+             VALUES ($1, false, true, 'approved')
+             ON CONFLICT (npub) DO UPDATE SET is_super_admin = true",
+        )
+        .bind(npub)
+        .execute(pool)
+        .await;
 
-    match res {
-        Ok(_) => info!(
-            npub = %npub,
-            "[BOOTSTRAP] super admin created from BOOTSTRAP_SUPER_ADMIN_NPUB — remove the \
-             variable once you have signed in"
-        ),
-        Err(e) => error!(error = ?e, "[BOOTSTRAP] failed to create super admin"),
+        match res {
+            Ok(_) => {
+                seeded += 1;
+                info!(npub = %npub, "[BOOTSTRAP] super admin created");
+            }
+            Err(e) => error!(error = ?e, npub = %npub, "[BOOTSTRAP] failed to create super admin"),
+        }
+    }
+
+    if seeded == 1 {
+        warn!(
+            "[BOOTSTRAP] seeded a single super admin. Nothing in the app can create another, \
+             and this bootstrap is inert once one exists — losing that key means hand-written \
+             SQL. Consider listing a second, comma-separated, before first boot."
+        );
     }
 }
 
@@ -96,6 +140,47 @@ mod tests {
         ] {
             assert!(!looks_like_npub(v), "{v:?} should be rejected");
         }
+    }
+
+    /// A second valid npub, for the list cases. Differs from REAL only in its last character,
+    /// which is enough — `looks_like_npub` is a shape check, not bech32 validation.
+    const SECOND: &str = "npub1z5w6z6nmdp4q47s5fhlxwc8jpgdwa8czyyr5mqlj5jlvlgfakr8shk3y5k";
+
+    #[test]
+    fn seeds_a_primary_and_a_backup() {
+        let raw = format!("{REAL},{SECOND}");
+        let list = parse_npub_list(&raw).expect("both are npubs");
+        assert_eq!(list.len(), 2, "the backup account is the whole point");
+    }
+
+    #[test]
+    fn tolerates_the_whitespace_an_env_file_carries() {
+        let raw = format!("  {REAL} , {SECOND}  ,");
+        let list = parse_npub_list(&raw).expect("both are npubs");
+        assert_eq!(list.len(), 2);
+    }
+
+    #[test]
+    fn collapses_the_same_npub_listed_twice() {
+        // Non-adjacent on purpose: plain `dedup` would let this through as two entries.
+        let raw = format!("{REAL},{SECOND},{REAL}");
+        let list = parse_npub_list(&raw).expect("all are npubs");
+        assert_eq!(list.len(), 2, "a repeat is a typo, not a second holder");
+    }
+
+    #[test]
+    fn one_bad_entry_seeds_nothing() {
+        // The failure that matters: seeding only the primary would leave the single-holder
+        // instance the backup exists to prevent, with nothing to prompt a second look.
+        let trailing = format!("{REAL},nsec1oops");
+        let leading = format!("nsec1oops,{REAL}");
+        assert!(parse_npub_list(&trailing).is_err());
+        assert!(parse_npub_list(&leading).is_err());
+    }
+
+    #[test]
+    fn a_single_npub_still_works() {
+        assert_eq!(parse_npub_list(REAL).expect("valid").len(), 1);
     }
 
     #[test]

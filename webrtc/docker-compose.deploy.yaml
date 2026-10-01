@@ -84,6 +84,11 @@ services:
       # Admin is the only role that can invite paralegals or configure the instance. Set this
       # to your own npub before the first `up`, then remove it — it is ignored once any super
       # admin exists, so it cannot be used to escalate later.
+      #
+      # LIST TWO, comma-separated: your own npub and a backup you control separately. Nothing
+      # in the app can create a second super admin (invites only issue paralegal), and this
+      # variable goes inert the moment the first one exists — so a lost key means hand-written
+      # SQL against production. First boot is the only cheap moment to buy that insurance.
       BOOTSTRAP_SUPER_ADMIN_NPUB: ${BOOTSTRAP_SUPER_ADMIN_NPUB:-}
       # GitHub issue outbox. Optional, and empty is treated as unset: leave these out of
       # .env.deploy and the worker logs once and never spawns, which is the correct behaviour
