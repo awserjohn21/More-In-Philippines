@@ -1,5 +1,4 @@
 import { useEffect, useState } from "react";
-import { Link as RouterLink } from "react-router-dom";
 import { Box, Button, Link, Paper, Stack, Typography } from "@mui/material";
 import {
   getConsentChoice,
@@ -68,7 +67,11 @@ export default function CookieConsent() {
           deletes anything already there.
         </Typography>
         <Box>
-          <Link component={RouterLink} to="/privacy" variant="body2">
+          {/* A plain anchor, not react-router's Link. This banner is mounted in main.tsx
+              beside <Routes />, which is where the Router itself lives -- so there is no
+              router context here and a RouterLink throws, taking the whole app down with
+              it. A full navigation is fine for a notice read once. */}
+          <Link href="/privacy" variant="body2">
             Read the privacy notice
           </Link>
         </Box>

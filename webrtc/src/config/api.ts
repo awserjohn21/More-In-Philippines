@@ -18,10 +18,16 @@ const readEnv = (value: string | undefined, fallback: string, name?: string) => 
 	const onLocalhost =
 		typeof window === "undefined" ||
 		["localhost", "127.0.0.1", "::1", ""].includes(window.location.hostname);
-	if (!onLocalhost) {
+	// Only the variables passed a `name` are ones a deployment MUST set; their fallback really
+	// is a localhost URL and really does point at the visitor's own machine. The unnamed callers
+	// -- transport modes, feature flags, the STUN list -- have fallbacks that ARE the intended
+	// production values, so warning about them was pure noise, and claiming a value of `false`
+	// or `mls` "points at this browser's own machine" was simply false. It sent at least one
+	// person hunting a misconfiguration while the actual fault was an unrelated render crash.
+	if (!onLocalhost && name) {
 		console.error(
-			`[config] ${name ?? "a VITE_* variable"} was not set at build time — falling back to ` +
-				`${fallback}, which points at this browser's own machine. This build is misconfigured.`,
+			`[config] ${name} was not set at build time — falling back to ${fallback}, which ` +
+				`points at this browser's own machine. This build is misconfigured.`,
 		);
 	}
 	return normalized ? normalized : fallback;
