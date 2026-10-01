@@ -2,7 +2,16 @@ import { nip19 } from "nostr-tools";
 import { parseImetaTag, type ChatAttachment, type ChatMessage, type ChatSocketHandlers } from "./chatSocket";
 import { convertToHex, fetchDmRelays, DEFAULT_RELAYS } from "./NostrUtilsGlobal";
 import { getNamespacedAccountInfo } from "./AuthContext";
-import type { EncryptedAttachment, MlsMessage, MlsSession } from "./mlsEngine";
+import type { EncryptedAttachment, MlsGroupInfo, MlsMessage, MlsSession } from "./mlsEngine";
+import {
+  ACK_OF_TAG,
+  ROOM_HELLO_ACK_TAG,
+  ROOM_HELLO_TAG,
+  isAckMessage,
+  isRoomControlMessage,
+  isRoomGroupForDm,
+  isRoomName,
+} from "./mlsGroupKind";
 import {
   getSharedMlsSession,
   ensureOwnKeyPackagePublished,
@@ -173,8 +182,10 @@ const RESENT_OF_TAG = "resent-of";
  * messages. Intercepted before toChatMessage/onMessage/onHistory ever see it:
  * unlike RESENT_OF_TAG this is not a real message under a different identity,
  * it carries no content and must never render as a bubble.
+ *
+ * (`ACK_OF_TAG` itself is defined in mlsGroupKind.ts: only DM lines ever send one, which
+ * makes it evidence of a group's kind.)
  */
-const ACK_OF_TAG = "ack-of";
 
 /**
  * Room lines only: the live challenge that proves the peer is reading the SAME
@@ -194,10 +205,9 @@ const ACK_OF_TAG = "ack-of";
  * hotdog and Saul were in 79837534 and a90ef487, every panel saying "open".
  *
  * Carried as empty-body tagged messages, like ACK_OF_TAG, and stripped before
- * they could ever render.
+ * they could ever render. (`ROOM_HELLO_TAG` / `ROOM_HELLO_ACK_TAG` are defined in
+ * mlsGroupKind.ts, which also uses them to recognise a pre-kind room group.)
  */
-const ROOM_HELLO_TAG = "room-hello";
-const ROOM_HELLO_ACK_TAG = "room-hello-ack";
 /** How often an unanswered challenge is repeated. */
 const ROOM_HELLO_INTERVAL_MS = KEY_PACKAGE_RETRY_MS;
 /** The slower repeat once our own group has gone unjoined for ROOM_CONFIRM_TIMEOUT_MS. */
@@ -264,6 +274,8 @@ export class MlsChatSocket {
   /** Guards `establishGroup` so recovery from a dropped group can restart it
    * without two loops racing each other. */
   private establishing = false;
+  /** DM lines: a `recheckDmGroup` is running, so a burst of challenges triggers one. */
+  private dmRecheckInFlight = false;
   private opened = false;
   private closed = false;
   /** Keeps this user's own key package fresh for as long as this socket stays
@@ -499,15 +511,49 @@ export class MlsChatSocket {
    * and the abandoned one stays in our engine forever with the identical
    * member set. So this returns all candidates and lets
    * `resolveResumableGroup` decide which is live.
+   *
+   * Video-room lines with this peer have the identical member set too, and are
+   * left out here (see `isRoomGroupForThisDm`). Resuming one is how a 1:1 chat got
+   * split: the line's group won the pointer or the most-recent-activity ranking, and
+   * each side sat in a different group. Filtering here -- before the
+   * single-candidate shortcut and the pointer check -- is also what recovers a chat
+   * already stuck that way: its pinned room group is simply no longer a candidate.
    */
   private async candidateGroupsWithPeer(session: MlsSession, ownPubkeyHex: string): Promise<string[]> {
     const groups = await session.getGroups();
-    return groups
-      .filter((g) => {
-        const members = new Set(g.memberPubkeys);
-        return members.size === 2 && members.has(ownPubkeyHex) && members.has(this.peerPubkeyHex as string);
-      })
-      .map((g) => g.mlsGroupId);
+    const withPeer = groups.filter((g) => {
+      const members = new Set(g.memberPubkeys);
+      return members.size === 2 && members.has(ownPubkeyHex) && members.has(this.peerPubkeyHex as string);
+    });
+    const candidates: string[] = [];
+    for (const g of withPeer) {
+      if (await this.isRoomGroupForThisDm(session, g)) {
+        log("not resuming", g.mlsGroupId, "-- it is a video-room chat group, not this conversation");
+        continue;
+      }
+      candidates.push(g.mlsGroupId);
+    }
+    return candidates;
+  }
+
+  /**
+   * DM lines: whether `group` belongs to a video-room line rather than this 1:1
+   * conversation (see `isRoomGroupForDm`). Also true for a group a room line in this
+   * session already retired. Reads the group's history for a pre-kind group, which
+   * is why room lines never call this -- they check the name only (`isRoomName`).
+   * A failed read counts as "not a room group": the old behavior, never worse.
+   */
+  private async isRoomGroupForThisDm(session: MlsSession, group: MlsGroupInfo): Promise<boolean> {
+    if (isRoomName(group) || retiredRoomGroupIds.has(group.mlsGroupId)) {
+      return true;
+    }
+    try {
+      const messages = await session.getMessages(group.mlsGroupId);
+      return isRoomGroupForDm(group, messages, this.peerPubkeyHex as string);
+    } catch (e) {
+      log("could not read history while classifying group", group.mlsGroupId, e);
+      return false;
+    }
   }
 
   /**
@@ -566,11 +612,15 @@ export class MlsChatSocket {
     return byActivity[0].mlsGroupId;
   }
 
-  /** Newest message `createdAt` in a group, or `-Infinity` if it has none. */
+  /** Newest real message `createdAt` in a group, or `-Infinity` if it has none.
+   * Receipts and room challenges don't count: they say nothing about where the
+   * conversation lives, and a room line's challenges arrive every few seconds. */
   private async lastActivityAt(session: MlsSession, mlsGroupId: string): Promise<number> {
     try {
       const messages = await session.getMessages(mlsGroupId);
-      return messages.reduce((latest, m) => Math.max(latest, m.createdAt), Number.NEGATIVE_INFINITY);
+      return messages
+        .filter((m) => !isAckMessage(m) && !isRoomControlMessage(m))
+        .reduce((latest, m) => Math.max(latest, m.createdAt), Number.NEGATIVE_INFINITY);
     } catch (e) {
       log("could not read messages while ranking candidate group", mlsGroupId, e);
       return Number.NEGATIVE_INFINITY;
@@ -596,6 +646,10 @@ export class MlsChatSocket {
    * Returns the newest match when several qualify, so a pair that legitimately
    * rebuilt mid-session lands on the most recent one rather than an arbitrary
    * earlier one.
+   *
+   * Only room-named groups qualify: a 1:1 group with the same peer, created or
+   * joined this session, has the identical member set and would otherwise be
+   * adopted as a room line.
    */
   private async resolveLiveRoomGroup(session: MlsSession, ownPubkeyHex: string): Promise<string | null> {
     try {
@@ -604,6 +658,7 @@ export class MlsChatSocket {
       const mine = groups.filter((g) => {
         const members = new Set(g.memberPubkeys);
         return (
+          isRoomName(g) &&
           members.size === 2 &&
           members.has(ownPubkeyHex) &&
           members.has(this.peerPubkeyHex as string) &&
@@ -620,14 +675,23 @@ export class MlsChatSocket {
     }
   }
 
-  private async groupMatchesPeer(session: MlsSession, ownPubkeyHex: string, mlsGroupId: string): Promise<boolean> {
+  /** The group's info if it is a 2-member group of exactly {own, this peer}, else
+   * null. Returns the info (not just a yes/no) so callers can check its kind from
+   * this same single `getGroups()` read, with no further await. */
+  private async groupMatchesPeer(
+    session: MlsSession,
+    ownPubkeyHex: string,
+    mlsGroupId: string,
+  ): Promise<MlsGroupInfo | null> {
     const groups = await session.getGroups();
     const group = groups.find((g) => g.mlsGroupId === mlsGroupId);
     if (!group) {
-      return false;
+      return null;
     }
     const members = new Set(group.memberPubkeys);
-    return members.size === 2 && members.has(ownPubkeyHex) && members.has(this.peerPubkeyHex as string);
+    return members.size === 2 && members.has(ownPubkeyHex) && members.has(this.peerPubkeyHex as string)
+      ? group
+      : null;
   }
 
   /**
@@ -694,9 +758,35 @@ export class MlsChatSocket {
         return;
       }
     }
-    const isMine = await this.groupMatchesPeer(session, ownPubkeyHex, mlsGroupId);
-    if (!isMine) {
+    const group = await this.groupMatchesPeer(session, ownPubkeyHex, mlsGroupId);
+    if (!group) {
       return; // this welcome belongs to a different open line
+    }
+    // Each chat only follows invites into its own kind of group. The same peer's
+    // 1:1 conversation and video-room line produce welcomes for identical-looking
+    // 2-member groups, all broadcast to every open socket.
+    if (!this.resumeExisting) {
+      // Name only, from the read above -- no further await, so this line's welcome
+      // ordering (which the glare tie-break below depends on) is unchanged.
+      if (!isRoomName(group)) {
+        log(`room line: ignoring welcome for ${mlsGroupId} -- not a video-room chat group`);
+        return;
+      }
+    } else {
+      if (await this.isRoomGroupForThisDm(session, group)) {
+        log(`ignoring welcome for ${mlsGroupId} -- it is a video-room chat group, not this conversation`);
+        return;
+      }
+      if (this.groupId && (await this.isReplayedDmWelcome(session, this.groupId, welcomeCreatedAt))) {
+        log(
+          `ignoring replayed welcome for ${mlsGroupId} -- older than the peer's latest message in ` +
+            `${this.groupId}, so it isn't a restart`,
+        );
+        return;
+      }
+      if (this.closed || this.groupId === mlsGroupId) {
+        return; // moved on while the checks above were awaiting
+      }
     }
     if (this.groupId && !this.resumeExisting) {
       if (!this.shouldFollowRoomWelcome(mlsGroupId)) {
@@ -711,6 +801,37 @@ export class MlsChatSocket {
       log("joined group via welcome", mlsGroupId);
     }
     this.markReady(mlsGroupId);
+  }
+
+  /**
+   * DM lines: whether a welcome is a replay rather than the peer restarting.
+   *
+   * The inbox replays every welcome the relays hold (up to 24h), and a DM line used
+   * to treat each one as "peer restarted, switch". A genuine restart creates its group
+   * -- and so its welcome -- after everything the peer sent in the group we're on; a
+   * welcome older than the peer's newest real message there predates that
+   * conversation's latest activity and can't be the restart. Both timestamps are the
+   * peer's own clock, so clock skew between us can't trip this. Unknown age (no
+   * `welcomeCreatedAt`) or no peer messages yet: not judged a replay.
+   */
+  private async isReplayedDmWelcome(
+    session: MlsSession,
+    currentGroupId: string,
+    welcomeCreatedAt: number | undefined,
+  ): Promise<boolean> {
+    if (welcomeCreatedAt === undefined) {
+      return false;
+    }
+    try {
+      const messages = await session.getMessages(currentGroupId);
+      const peerNewest = messages
+        .filter((m) => m.sender === this.peerPubkeyHex && !isAckMessage(m) && !isRoomControlMessage(m))
+        .reduce((latest, m) => Math.max(latest, m.createdAt), Number.NEGATIVE_INFINITY);
+      return peerNewest > welcomeCreatedAt;
+    } catch (e) {
+      log("could not read current group while checking a welcome's age", currentGroupId, e);
+      return false;
+    }
   }
 
   /**
@@ -910,7 +1031,7 @@ export class MlsChatSocket {
           return;
         }
         recordChatStage(this.peerPubkeyHex, "creating-group");
-        const group = await this.session.createGroup(fetched.eventJson, this.relays);
+        const group = await this.session.createGroup(fetched.eventJson, this.relays, this.resumeExisting ? "dm" : "room");
         log("group created", group.mlsGroupId);
         recordChatStage(this.peerPubkeyHex, "creating-group", { groupId: group.mlsGroupId });
         this.markReady(group.mlsGroupId, "created"); // registers this group's listener + refreshes the shared inbox
@@ -981,13 +1102,23 @@ export class MlsChatSocket {
           // react to acks at all.
           // Room challenge traffic is never a chat entry either. Our own echo is
           // ignored; the peer's is answered or credited.
-          if (!this.resumeExisting && this.isRoomControlMessage(m)) {
+          if (!this.resumeExisting && isRoomControlMessage(m)) {
             if (m.sender === this.peerPubkeyHex) {
               this.handleRoomControl(groupId, m.tags ?? []);
             }
             return;
           }
-          if (this.resumeExisting && this.isAckMessage(m)) {
+          // A DM line never shows room challenge traffic either. The PEER sending some
+          // here means this may be a video-room line's group that the welcome check
+          // couldn't recognise yet (a pre-kind group joined with no history) -- re-check
+          // it now the challenge is in its history, and move off it if so.
+          if (this.resumeExisting && isRoomControlMessage(m)) {
+            if (m.sender === this.peerPubkeyHex) {
+              void this.recheckDmGroup(groupId);
+            }
+            return;
+          }
+          if (this.resumeExisting && isAckMessage(m)) {
             if (m.sender === this.peerPubkeyHex) {
               // Every matching tag, not just the first -- the peer's ack can batch several
               // targets into one event (see sendAck), so crediting only the first would
@@ -1043,6 +1174,49 @@ export class MlsChatSocket {
   }
 
   /**
+   * DM lines: moves off `groupId` if it turns out to be a video-room line's group
+   * (see `isRoomGroupForThisDm`), onto the real conversation -- or starts one if
+   * there is none. Re-checks rather than reacting to the challenge itself, so a
+   * genuine conversation that an older build's room line challenged into (it
+   * carries the peer's receipts) is never abandoned. Nothing is carried over: the
+   * group being left holds room chat.
+   */
+  private async recheckDmGroup(groupId: string): Promise<void> {
+    if (this.dmRecheckInFlight || this.closed || this.groupId !== groupId || !this.session || !this.ownPubkeyHex) {
+      return;
+    }
+    this.dmRecheckInFlight = true;
+    const session = this.session;
+    const ownPubkeyHex = this.ownPubkeyHex;
+    try {
+      const group = await this.groupMatchesPeer(session, ownPubkeyHex, groupId);
+      if (!group || !(await this.isRoomGroupForThisDm(session, group))) {
+        return;
+      }
+      if (this.closed || this.groupId !== groupId) {
+        return;
+      }
+      console.warn(`[mls] leaving ${groupId}: the peer uses it as a video-room chat line, so it isn't this conversation`);
+      this.unregisterGroup?.();
+      this.unregisterGroup = null;
+      this.groupId = null;
+      const next = await this.resolveResumableGroup(session, ownPubkeyHex);
+      if (this.closed || this.groupId) {
+        return;
+      }
+      if (next) {
+        this.markReady(next);
+      } else {
+        void this.establishGroup();
+      }
+    } catch (e) {
+      log("could not re-check group", groupId, e);
+    } finally {
+      this.dmRecheckInFlight = false;
+    }
+  }
+
+  /**
    * Replay this group's history, then redeliver anything the peer never got
    * from the group we just switched away from.
    *
@@ -1053,7 +1227,17 @@ export class MlsChatSocket {
    * unconfirmed-own-message filter exists to absorb).
    */
   private async replayAndRecover(groupId: string, previousGroupId: string | null): Promise<void> {
-    const abandonedGroupId = previousGroupId && previousGroupId !== groupId ? previousGroupId : null;
+    let abandonedGroupId = previousGroupId && previousGroupId !== groupId ? previousGroupId : null;
+    // Leaving a video-room line's group (this socket had been wrongly sitting in one)
+    // carries nothing over: its contents are room chat, and resending our own lines
+    // from it would post room conversation into this 1:1 one.
+    if (abandonedGroupId && this.session && this.ownPubkeyHex) {
+      const previous = await this.groupMatchesPeer(this.session, this.ownPubkeyHex, abandonedGroupId).catch(() => null);
+      if (previous && (await this.isRoomGroupForThisDm(this.session, previous))) {
+        log("carrying nothing over from", abandonedGroupId, "-- it is a video-room chat group");
+        abandonedGroupId = null;
+      }
+    }
     let undelivered: MlsMessage[] = [];
     if (abandonedGroupId) {
       try {
@@ -1103,11 +1287,6 @@ export class MlsChatSocket {
         this.publish(text, attachments, sentAtSecs, undefined, onPublished),
       );
     }
-  }
-
-  /** True if `m` carries room challenge traffic — see ROOM_HELLO_TAG. */
-  private isRoomControlMessage(m: { tags?: string[][] }): boolean {
-    return (m.tags ?? []).some((t) => t[0] === ROOM_HELLO_TAG || t[0] === ROOM_HELLO_ACK_TAG);
   }
 
   /**
@@ -1225,13 +1404,14 @@ export class MlsChatSocket {
     // Caught, not left to reject: this runs from a timer with the group already
     // cleared, so a throw here would strand the line with no group and nothing
     // left to recover it. Falling through still converges.
-    const fallbackUsable =
-      !!fallback &&
-      !retiredRoomGroupIds.has(fallback) &&
-      (await this.groupMatchesPeer(session, ownPubkeyHex, fallback).catch((e) => {
-        log("could not check the passed-over invite's group:", e);
-        return false;
-      }));
+    const fallbackGroup =
+      fallback && !retiredRoomGroupIds.has(fallback)
+        ? await this.groupMatchesPeer(session, ownPubkeyHex, fallback).catch((e) => {
+            log("could not check the passed-over invite's group:", e);
+            return null;
+          })
+        : null;
+    const fallbackUsable = !!fallbackGroup && isRoomName(fallbackGroup);
     if (fallback && fallbackUsable) {
       if (!this.closed && !this.groupId) this.markReady(fallback, "joined");
       return;
@@ -1265,12 +1445,6 @@ export class MlsChatSocket {
         if (!ok) log("room control publish rejected by all relays", tags[0]?.[0]);
       })
       .catch((e) => log("room control publish threw", tags[0]?.[0], e));
-  }
-
-  /** True if `m` is an ack marker -- never a real chat entry; must be stripped
-   * before toChatMessage/onHistory/onMessage ever sees it. */
-  private isAckMessage(m: { tags?: string[][] }): boolean {
-    return (m.tags ?? []).some((t) => t[0] === ACK_OF_TAG);
   }
 
   /**
@@ -1377,7 +1551,7 @@ export class MlsChatSocket {
       (m) =>
         m.sender === this.ownPubkeyHex &&
         m.content.trim().length > 0 &&
-        !this.isAckMessage(m) &&
+        !isAckMessage(m) &&
         !this.deliveredMessageIds.has(this.canonicalId(m)),
     );
     // Attachment-carrying messages are silently unresendable (see the doc comment above) --
@@ -1478,9 +1652,11 @@ export class MlsChatSocket {
       const isUnconfirmedOwnMessage = (m: { sender: string; id: string }) =>
         m.sender === this.ownPubkeyHex && this.unconfirmedMessageIds.has(m.id);
       // Ack markers are never real chat entries (see ACK_OF_TAG) -- must be stripped
-      // before toChatMessage sees them, same reasoning as the live listener.
+      // before toChatMessage sees them, same reasoning as the live listener. Room
+      // challenge traffic neither: replayed, it rendered as empty bubbles, counted as
+      // unread, and got acked as if it were the peer's message.
       const shouldExclude = (m: { sender: string; id: string; tags?: string[][] }) =>
-        this.isAckMessage(m) || isUnconfirmedOwnMessage(m);
+        isAckMessage(m) || isRoomControlMessage(m) || isUnconfirmedOwnMessage(m);
 
       const rawMessages = await this.session.getMessages(groupId);
       let merged = rawMessages.filter((m) => !shouldExclude(m));

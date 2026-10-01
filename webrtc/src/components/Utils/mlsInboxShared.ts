@@ -152,6 +152,12 @@ export function getSharedInbox(
 
   return {
     registerGroupListener(mlsGroupId, handlers) {
+      // One listener per group: a second registration replaces the first, which then
+      // stops receiving. Never expected now that 1:1 and video-room groups are kept
+      // apart (mlsGroupKind.ts) -- warned (not debug) so it reaches support-ticket logs.
+      if (current.groupListeners.has(mlsGroupId)) {
+        console.warn(`[mls] a second listener replaced the first for group ${short(mlsGroupId)}`);
+      }
       current.groupListeners.set(mlsGroupId, handlers);
       current.refCount += 1;
       log(`listener registered for group ${short(mlsGroupId)}`);
@@ -159,7 +165,11 @@ export function getSharedInbox(
       return () => {
         if (unregistered) return;
         unregistered = true;
-        current.groupListeners.delete(mlsGroupId);
+        // Only remove our own listener: if another registration has since replaced it,
+        // deleting by key would silence that one too.
+        if (current.groupListeners.get(mlsGroupId) === handlers) {
+          current.groupListeners.delete(mlsGroupId);
+        }
         current.refCount -= 1;
         log(`listener unregistered for group ${short(mlsGroupId)}`);
         teardownIfUnused(current);

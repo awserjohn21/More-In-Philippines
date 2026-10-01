@@ -131,3 +131,29 @@ test("unregistering the same listener twice is a no-op (doesn't double-decrement
 	unregisterB();
 	expect(fakeClose).toHaveBeenCalledTimes(1);
 });
+
+test("unregistering a replaced listener doesn't silence the one that replaced it", () => {
+	// One listener per group: if two registrations ever share a group, the first one's
+	// unregister used to delete by key -- removing the survivor too.
+	const warn = jest.spyOn(console, "warn").mockImplementation(() => {});
+	const session = makeSession([]);
+	const inbox = getSharedInbox(session, "own", new Uint8Array(), ["wss://r"]);
+	const first = { onMessage: jest.fn() };
+	const second = { onMessage: jest.fn() };
+	const unregisterFirst = inbox.registerGroupListener("g1", first);
+	inbox.registerGroupListener("g1", second);
+	expect(warn).toHaveBeenCalledWith(expect.stringContaining("replaced the first"));
+
+	unregisterFirst();
+	inbox.registerWelcomeListener({}); // keep the inbox open past the refcount drop
+	return (async () => {
+		(session.getGroups as jest.Mock).mockResolvedValue([
+			{ mlsGroupId: "g1", nostrGroupId: "ng1", name: "", memberPubkeys: [] },
+		]);
+		capturedHandlers.onMessage({ id: "m", sender: "p", content: "hi", createdAt: 1 }, "ng1");
+		for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 0));
+		expect(second.onMessage).toHaveBeenCalledTimes(1);
+		expect(first.onMessage).not.toHaveBeenCalled();
+		warn.mockRestore();
+	})();
+});

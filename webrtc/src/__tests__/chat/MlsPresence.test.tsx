@@ -61,7 +61,7 @@ const flush = async () => {
 };
 
 let registerWelcomeListener: jest.Mock;
-let welcomeHandlers: { onGroupJoined?: () => void } | undefined;
+let welcomeHandlers: { onGroupJoined?: (info: { mlsGroupId: string }) => void } | undefined;
 
 describe("MlsPresence", () => {
 	beforeEach(() => {
@@ -77,7 +77,13 @@ describe("MlsPresence", () => {
 		useTokenState.setState({ accessToken: "test-token", authContext: "lawyer" });
 		(getNamespacedAccountInfo as jest.Mock).mockReturnValue({ signerType: "nsec", nsec: "nsec1xxx" });
 
-		const session = { publicKeyHex: jest.fn(async () => "ownhex") };
+		const session = {
+			publicKeyHex: jest.fn(async () => "ownhex"),
+			getGroups: jest.fn(async () => [
+				{ mlsGroupId: "dm-1", nostrGroupId: "ng-dm", name: "Direct message", memberPubkeys: ["ownhex", "peer"] },
+				{ mlsGroupId: "room-1", nostrGroupId: "ng-room", name: "Room chat", memberPubkeys: ["ownhex", "peer"] },
+			]),
+		};
 		(getSharedMlsSession as jest.Mock).mockResolvedValue(session);
 
 		registerWelcomeListener = jest.fn((handlers) => {
@@ -145,14 +151,39 @@ describe("MlsPresence", () => {
 		render(<MlsPresence />);
 		await flush();
 
-		welcomeHandlers?.onGroupJoined?.();
+		welcomeHandlers?.onGroupJoined?.({ mlsGroupId: "dm-1" });
+		await flush();
 		expect(triggerUnreadRefresh).toHaveBeenCalledTimes(1);
 		expect(showAlert).toHaveBeenCalledWith("New message received", "info");
 
 		// A second welcome landing right after is debounced -- no toast spam.
-		welcomeHandlers?.onGroupJoined?.();
+		welcomeHandlers?.onGroupJoined?.({ mlsGroupId: "dm-1" });
+		await flush();
 		expect(triggerUnreadRefresh).toHaveBeenCalledTimes(2); // badge always refreshes
 		expect(showAlert).toHaveBeenCalledTimes(1); // toast doesn't
+	});
+
+	it("a video-room chat line's welcome is not a new message: no badge refresh, no toast", async () => {
+		// Every participant's room line sends one on every room join -- these used to pop
+		// "New message received" just for joining a call.
+		render(<MlsPresence />);
+		await flush();
+
+		welcomeHandlers?.onGroupJoined?.({ mlsGroupId: "room-1" });
+		await flush();
+		expect(triggerUnreadRefresh).not.toHaveBeenCalled();
+		expect(showAlert).not.toHaveBeenCalled();
+	});
+
+	it("a welcome for a group it can't find is still treated as a conversation", async () => {
+		// The old behavior, kept as the fallback: better a spare toast than a missed message.
+		render(<MlsPresence />);
+		await flush();
+
+		welcomeHandlers?.onGroupJoined?.({ mlsGroupId: "unknown-group" });
+		await flush();
+		expect(triggerUnreadRefresh).toHaveBeenCalledTimes(1);
+		expect(showAlert).toHaveBeenCalledWith("New message received", "info");
 	});
 
 	it("retries instead of dying when relay resolution throws", async () => {

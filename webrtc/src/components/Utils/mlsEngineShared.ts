@@ -90,8 +90,8 @@ function withPersistence(session: MlsSession, npub: string): MlsSession {
   };
   return {
     ...session,
-    async createGroup(peerKeyPackageEventJson, relays) {
-      const result = await session.createGroup(peerKeyPackageEventJson, relays);
+    async createGroup(peerKeyPackageEventJson, relays, kind) {
+      const result = await session.createGroup(peerKeyPackageEventJson, relays, kind);
       persist("createGroup");
       return result;
     },

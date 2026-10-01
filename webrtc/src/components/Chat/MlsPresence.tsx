@@ -6,6 +6,7 @@ import { CHAT_TRANSPORT } from "../../config/api";
 import { isMlsSupported } from "../Utils/mlsEngine";
 import { getSharedMlsSession, ensureOwnKeyPackagePublished, KEY_PACKAGE_REFRESH_MS } from "../Utils/mlsEngineShared";
 import { getSharedInbox } from "../Utils/mlsInboxShared";
+import { isRoomName } from "../Utils/mlsGroupKind";
 import { resolveMlsRelays } from "../Utils/mlsTransport";
 import { fetchDmRelays, DEFAULT_RELAYS } from "../Utils/NostrUtilsGlobal";
 import { showAlert } from "../Utils/AlertContext";
@@ -89,14 +90,29 @@ export default function MlsPresence() {
 
       const inbox = getSharedInbox(session, ownPubkeyHex, ownSk, relays);
       unregisterWelcome = inbox.registerWelcomeListener({
-        onGroupJoined: () => {
-          log("welcome received in the background; refreshing unread badge");
-          triggerUnreadRefresh();
-          const now = Date.now();
-          if (now - lastToastAtRef.current > TOAST_DEBOUNCE_MS) {
-            lastToastAtRef.current = now;
-            showAlert("New message received", "info");
-          }
+        onGroupJoined: ({ mlsGroupId }) => {
+          void (async () => {
+            // Every welcome reaches this listener, including each video-room chat
+            // line's (one per participant per room join). Those aren't messages --
+            // the room's own chat panel shows them -- so no badge refresh or toast.
+            try {
+              const group = (await session.getGroups()).find((g) => g.mlsGroupId === mlsGroupId);
+              if (group && isRoomName(group)) {
+                log("welcome for a video-room chat line; not a new message");
+                return;
+              }
+            } catch (e) {
+              log("could not look up the welcomed group; treating it as a conversation:", e);
+            }
+            if (cancelled) return;
+            log("welcome received in the background; refreshing unread badge");
+            triggerUnreadRefresh();
+            const now = Date.now();
+            if (now - lastToastAtRef.current > TOAST_DEBOUNCE_MS) {
+              lastToastAtRef.current = now;
+              showAlert("New message received", "info");
+            }
+          })();
         },
       });
     };
