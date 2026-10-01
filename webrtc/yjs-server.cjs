@@ -42,6 +42,28 @@ const useHttps = (process.env.USE_HTTPS ?? 'true') !== 'false';
 const certFile = process.env.SSL_CERT || './localhost+2.pem';
 const keyFile = process.env.SSL_KEY || './localhost+2-key.pem';
 
+// The backend speaks TLS with an mkcert certificate in local dev, and Node's fetch -- unlike a
+// browser the developer already clicked through -- rejects it. `resolveAccess` fails closed, so
+// the policy lookup throwing means every CLIENT is denied while the HOST sails through, because
+// the host path short-circuits on `roomId === userId` and never calls the backend at all. The
+// symptom is a room where the lawyer connects and the client sits at "Connecting...", reported
+// as "far side sent no candidates -- a signaling failure, not a NAT one".
+//
+// Scoped to loopback: anyone able to intercept this process's own 127.0.0.1 traffic already has
+// the machine. A deployment sets API_URL to http://backend:6969 (plain HTTP inside the compose
+// network, Caddy terminates TLS at the edge), so this never applies there.
+const apiIsLoopbackTls =
+  apiUrl.startsWith('https://localhost') ||
+  apiUrl.startsWith('https://127.0.0.1') ||
+  apiUrl.startsWith('https://[::1]');
+if (apiIsLoopbackTls) {
+  process.env.NODE_TLS_REJECT_UNAUTHORIZED = '0';
+  console.warn(
+    `[yjs] ${apiUrl} is loopback over TLS -- accepting its self-signed certificate. ` +
+      'Local development only; never set API_URL to a remote https:// origin expecting this.',
+  );
+}
+
 const jwtSecret = process.env.JWT_SECRET;
 if (!jwtSecret) {
   // Fail loud rather than starting and rejecting every connection with an opaque 401,
