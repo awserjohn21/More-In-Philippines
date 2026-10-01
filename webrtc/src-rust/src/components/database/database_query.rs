@@ -46,7 +46,7 @@ use tracing::{debug, error, info, warn};
 ///
 /// Returns a JSON array of `UserInfo` objects. Requires a valid Bearer token.
 pub async fn get_users_table(pool: web::Data<sqlx::PgPool>) -> Result<HttpResponse, ApiError> {
-    let result = sqlx::query_as!(UserInfo, "SELECT id, npub, is_lawyer, approval_status, is_super_admin, rejection_feedback, profile_pic_url, lightning_contact, consultation_fee_sats, onchain_address FROM users")
+    let result = sqlx::query_as!(UserInfo, "SELECT id, npub, role, role = 'lawyer' AS \"is_lawyer!\", approval_status, role = 'super_admin' AS \"is_super_admin!\", rejection_feedback, profile_pic_url, lightning_contact, consultation_fee_sats, onchain_address FROM users")
         .fetch_all(pool.get_ref())
         .await;
 
@@ -198,7 +198,7 @@ pub async fn get_lawyers(
                LEFT JOIN practice_areas pa ON pa.id = lpa.practice_area_id
                LEFT JOIN account_badges ab
                       ON ab.npub = u.npub AND ab.badge_type = 'lawyer' AND ab.revoked_at IS NULL
-               WHERE u.is_lawyer = true AND u.approval_status = 'approved'
+               WHERE u.role = 'lawyer' AND u.approval_status = 'approved'
                GROUP BY u.id, u.npub"#
         )
         .fetch_all(pool.get_ref())
@@ -214,7 +214,7 @@ pub async fn get_lawyers(
                LEFT JOIN practice_areas pa ON pa.id = lpa.practice_area_id
                LEFT JOIN account_badges ab
                       ON ab.npub = u.npub AND ab.badge_type = 'lawyer' AND ab.revoked_at IS NULL
-               WHERE u.is_lawyer = true AND u.approval_status = 'approved'
+               WHERE u.role = 'lawyer' AND u.approval_status = 'approved'
                  AND EXISTS (
                    SELECT 1 FROM lawyer_practice_areas pa2
                    JOIN practice_areas p2 ON p2.id = pa2.practice_area_id
@@ -275,7 +275,7 @@ pub async fn reserve_slot(
 
     //Verify first if lawyer exist and is actually a lawyer
     let lawyer_exists = sqlx::query!(
-        "SELECT id FROM public.users WHERE id = $1 AND is_lawyer = true",
+        "SELECT id FROM public.users WHERE id = $1 AND role = 'lawyer'",
         slot.lawyer_id as i64
     )
     .fetch_optional(pool.get_ref())
@@ -435,7 +435,7 @@ pub async fn release_slot(
 
 //     // Verify the lawyer exists
 //     let lawyer_check = sqlx::query!(
-//         "SELECT id FROM users WHERE id = $1 AND is_lawyer = true",
+//         "SELECT id FROM users WHERE id = $1 AND role = 'lawyer'",
 //         lawyer_id
 //     )
 //     .fetch_optional(pool.get_ref())
@@ -487,7 +487,7 @@ pub async fn get_lawyer_unavailable_slots(
 
     // Verify the lawyer exists
     let lawyer_check = sqlx::query!(
-        "SELECT id FROM users WHERE id = $1 AND is_lawyer = true",
+        "SELECT id FROM users WHERE id = $1 AND role = 'lawyer'",
         *lawyer_id
     )
     .fetch_optional(pool.get_ref())
@@ -593,7 +593,7 @@ pub async fn get_my_unavailable_slots(
 
     // Verify the lawyer exists
     let lawyer_check = sqlx::query!(
-        "SELECT id FROM users WHERE id = $1 AND is_lawyer = true",
+        "SELECT id FROM users WHERE id = $1 AND role = 'lawyer'",
         lawyer_id
     )
     .fetch_optional(pool.get_ref())
@@ -726,7 +726,7 @@ pub async fn add_booked_slot(
     // the caller here, so claims.sub is the client's npub, not the lawyer's. This probe
     // already runs unconditionally, so carrying npub out of it costs no extra round-trip.
     let lawyer_check = sqlx::query!(
-        "SELECT id, npub FROM public.users WHERE id = $1 AND is_lawyer = true",
+        "SELECT id, npub FROM public.users WHERE id = $1 AND role = 'lawyer'",
         slot.lawyer_id as i64
     )
     .fetch_optional(pool.get_ref())
@@ -1546,7 +1546,7 @@ pub async fn store_probono_docs(
 
     let is_valid_lawyer = sqlx::query_scalar!(
         r#"SELECT EXISTS(
-            SELECT 1 FROM users WHERE id::bigint = $1 AND is_lawyer = true AND approval_status = 'approved'
+            SELECT 1 FROM users WHERE id::bigint = $1 AND role = 'lawyer' AND approval_status = 'approved'
         ) as "exists!""#,
         docs.lawyer_id
     )
@@ -1592,7 +1592,7 @@ pub async fn get_approved_lawyers_resources(
     let lawyers = sqlx::query_as!(
         LawyerInfo,
         "SELECT id, npub FROM users
-         WHERE is_lawyer = true AND approval_status = 'approved' AND deactivated_at IS NULL"
+         WHERE role = 'lawyer' AND approval_status = 'approved' AND deactivated_at IS NULL"
     )
     .fetch_all(pool.get_ref())
     .await
@@ -1668,7 +1668,7 @@ pub async fn get_paralegal_resources(
     let paralegals = sqlx::query_as!(
         LawyerInfo,
         "SELECT id, npub FROM public.users
-         WHERE is_paralegal = true AND approval_status = 'approved' AND deactivated_at IS NULL"
+         WHERE role = 'paralegal' AND approval_status = 'approved' AND deactivated_at IS NULL"
     )
     .fetch_all(pool.get_ref())
     .await
@@ -1754,7 +1754,7 @@ pub async fn get_admin_calendar_events(
                       end_time, status, event_type, task_status, title, description, reason
                FROM public.calendar_events
                WHERE status = 'active'
-                 AND owner_user_id IN (SELECT id FROM public.users WHERE is_paralegal = true)
+                 AND owner_user_id IN (SELECT id FROM public.users WHERE role = 'paralegal')
                ORDER BY start_time ASC"#
         )
         .fetch_all(pool.get_ref())

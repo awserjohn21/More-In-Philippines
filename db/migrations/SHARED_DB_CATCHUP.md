@@ -448,3 +448,54 @@ in order with `ON_ERROR_STOP=1`. Results:
 point at a client id that no longer exists in `users` (`lawyer_time_slots` has no foreign keys), and the
 backfill joins `users` on both ids on purpose. Pairs where both users exist: 20 = 20 matters, and 0
 slots with both users present lack a matter.
+
+## Follow-on: migration 077 (users.role) — APPLIED 2026-10-01
+
+`077_users_role_column.sql` is the **expand** half of retiring `users.is_lawyer` / `is_paralegal` /
+`is_super_admin`. Additive and safe for shared: it adds `users.role` (CHECK `client`/`lawyer`/
+`paralegal`/`super_admin`, the current wire vocabulary — `super_admin`, not `host`), backfills it with
+`resolve_role`'s precedence (`super_admin > paralegal > lawyer > client`), and installs
+`trg_users_sync_role`, a two-way trigger that keeps the booleans and `role` agreeing. Nothing is dropped.
+
+Because of that trigger **an older backend image keeps working against this schema**: writing only the
+flags derives `role` from them, and writing `role` derives the flags. The new backend, on the other
+hand, selects `role` and fails with `column "role" does not exist` against a DB without 077 — apply it
+before running the new code, same as 075/076.
+
+**Applied to shared 2026-10-01** after a `pg_dump -Fc`. Result: 71 client, 58 lawyer, 4 paralegal, 2 super_admin
+(= 135 users), 0 rows where a flag disagrees with `role`, trigger enabled, `users_role_check` present.
+The compile check and `sqlx prepare --check` both pass against shared afterwards.
+
+Data note, checked on shared 2026-10-01: exactly 3 accounts hold more than one flag, all `test-cleanup-*`
+fixtures from May 2026 with no slots, matters, badges or affidavits (ids 456, 458, 462). They collapse
+by precedence and the secondary flag is cleared; the migration prints a NOTICE with the count.
+
+Behaviour that changes with the new code (not with the SQL): a paralegal or Host who applies as a lawyer
+(`POST /api/signup` with `is_lawyer`, or `POST /api/user_promote`), or who redeems a paralegal invite
+from a lawyer account, now gets **409 `ROLE_CONFLICT`** instead of having a second flag ORed on. Only a
+client can become a lawyer or paralegal.
+
+```bash
+pg_dump -Fc "$SHARED" > shared_auto_db_backup_$(date +%Y%m%d_%H%M)_pre077.dump
+psql "$SHARED" -v ON_ERROR_STOP=1 -f db/migrations/077_users_role_column.sql
+```
+
+`cargo sqlx prepare` must be re-run afterwards (already done against a scratch DB carrying 077; re-run if
+shared is the DB you prepare against).
+
+Verify:
+
+```bash
+psql "$SHARED" -c "select role, count(*) from users group by 1 order by 2 desc;"
+  -- expect client/lawyer/paralegal/super_admin, summing to the user count
+psql "$SHARED" -c "select count(*) from users where
+  (role='lawyer')<>is_lawyer or (role='paralegal')<>is_paralegal or (role='super_admin')<>is_super_admin;"  -- expect 0
+psql "$SHARED" -c "select tgname, tgenabled from pg_trigger where tgname='trg_users_sync_role';"
+```
+
+**Contract migration (078) is deliberately not in `db/migrations/` yet.** It drops the trigger and the
+three booleans and rebuilds `uq_users_lawyer_approved` against `role = 'lawyer'`. The deploy VM applies
+every file in that folder on merge to `main`, so shipping 078 alongside 077 would drop the columns an
+older, rollbackable image still reads. Land it in a later deploy, after the 077 code has been live and
+no rollback to a pre-077 image is wanted. Until then the API keeps emitting derived `is_lawyer` /
+`is_super_admin` booleans next to `role`.

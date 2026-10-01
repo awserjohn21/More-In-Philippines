@@ -3637,3 +3637,86 @@ DO $$ BEGIN
 EXCEPTION WHEN duplicate_table OR duplicate_object THEN NULL; END $$;
 
 CREATE INDEX IF NOT EXISTS idx_referrals_matter ON public.referrals (matter_id);
+
+-- ---------------------------------------------------------------------------
+-- Mirror of db/migrations/077_users_role_column.sql. users.role replaces the three role booleans;
+-- the booleans stay until the contract migration, kept in step by trg_users_sync_role. CI loads only
+-- this file, never db/migrations/. The COPY above loads users with the OLD column list, so this block
+-- runs after it and backfills role from the flags the COPY just wrote.
+-- ---------------------------------------------------------------------------
+
+--
+--
+--
+--
+--
+
+ALTER TABLE public.users
+    ADD COLUMN IF NOT EXISTS role VARCHAR(20) NOT NULL DEFAULT 'client';
+
+DO $$
+DECLARE
+  multi integer;
+BEGIN
+  SELECT count(*) INTO multi
+    FROM public.users
+   WHERE (is_super_admin::int + is_paralegal::int + is_lawyer::int) > 1;
+  IF multi > 0 THEN
+    RAISE NOTICE '% account(s) held more than one role flag; collapsed by precedence super_admin > paralegal > lawyer', multi;
+  END IF;
+END $$;
+
+UPDATE public.users
+   SET role = CASE
+                WHEN is_super_admin THEN 'super_admin'
+                WHEN is_paralegal   THEN 'paralegal'
+                WHEN is_lawyer      THEN 'lawyer'
+                ELSE 'client'
+              END
+ WHERE role = 'client'
+   AND (is_super_admin OR is_paralegal OR is_lawyer);
+
+UPDATE public.users
+   SET is_super_admin = (role = 'super_admin'),
+       is_paralegal   = (role = 'paralegal'),
+       is_lawyer      = (role = 'lawyer')
+ WHERE is_super_admin IS DISTINCT FROM (role = 'super_admin')
+    OR is_paralegal   IS DISTINCT FROM (role = 'paralegal')
+    OR is_lawyer      IS DISTINCT FROM (role = 'lawyer');
+
+DO $$ BEGIN
+  ALTER TABLE public.users
+    ADD CONSTRAINT users_role_check
+    CHECK (role IN ('client', 'lawyer', 'paralegal', 'super_admin'));
+EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+
+CREATE OR REPLACE FUNCTION public.users_sync_role() RETURNS trigger
+LANGUAGE plpgsql AS $$
+DECLARE
+  from_flags text := CASE
+                       WHEN NEW.is_super_admin THEN 'super_admin'
+                       WHEN NEW.is_paralegal   THEN 'paralegal'
+                       WHEN NEW.is_lawyer      THEN 'lawyer'
+                       ELSE 'client'
+                     END;
+BEGIN
+  IF TG_OP = 'INSERT' THEN
+    IF NEW.role = 'client' AND from_flags <> 'client' THEN
+      NEW.role := from_flags;
+    END IF;
+  ELSIF NEW.role IS NOT DISTINCT FROM OLD.role
+        AND (NEW.is_super_admin, NEW.is_paralegal, NEW.is_lawyer)
+            IS DISTINCT FROM (OLD.is_super_admin, OLD.is_paralegal, OLD.is_lawyer) THEN
+    NEW.role := from_flags;
+  END IF;
+
+  NEW.is_super_admin := (NEW.role = 'super_admin');
+  NEW.is_paralegal   := (NEW.role = 'paralegal');
+  NEW.is_lawyer      := (NEW.role = 'lawyer');
+  RETURN NEW;
+END $$;
+
+DROP TRIGGER IF EXISTS trg_users_sync_role ON public.users;
+CREATE TRIGGER trg_users_sync_role
+    BEFORE INSERT OR UPDATE ON public.users
+    FOR EACH ROW EXECUTE FUNCTION public.users_sync_role();

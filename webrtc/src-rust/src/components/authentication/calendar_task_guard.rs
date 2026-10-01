@@ -22,7 +22,7 @@ pub async fn validate_assignee_is_paralegal(
     let is_paralegal = sqlx::query_scalar!(
         r#"SELECT EXISTS(
             SELECT 1 FROM public.users
-            WHERE id = $1 AND is_paralegal = true AND approval_status = 'approved'
+            WHERE id = $1 AND role = 'paralegal' AND approval_status = 'approved'
               AND deactivated_at IS NULL
         ) as "exists!""#,
         assignee_user_id

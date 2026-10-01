@@ -1204,7 +1204,7 @@ async fn main() -> std::io::Result<()> {
                             .route("/user_room", web::get().to(get_user_room))
                             .route("/data", web::get().to(get_data))
                             .route("/approvals", web::get().to(fetch_approvals))
-                            // Returns the full users table, incl. is_super_admin and other
+                            // Returns the full users table, incl. role and other
                             // users' rejection_feedback — super_admin only, not merely any
                             // bearer token (no frontend caller found; only stale Postman
                             // fixtures assumed the old any-authenticated-role behavior).

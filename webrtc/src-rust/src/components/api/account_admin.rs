@@ -40,7 +40,7 @@ async fn resolve_removal_target(
     claims: &Claims,
 ) -> Result<RemovalTarget, ApiError> {
     let row = sqlx::query!(
-        "SELECT id, deactivated_at FROM users WHERE npub = $1 AND is_paralegal = true",
+        "SELECT id, deactivated_at FROM users WHERE npub = $1 AND role = 'paralegal'",
         npub
     )
     .fetch_optional(pool)
@@ -77,7 +77,7 @@ pub async fn list_accounts(pool: web::Data<PgPool>) -> Result<HttpResponse, ApiE
              ORDER BY created_at DESC
              LIMIT 1
          ) p ON true
-         WHERE u.is_paralegal = true AND u.approval_status = 'approved'
+         WHERE u.role = 'paralegal' AND u.approval_status = 'approved'
          ORDER BY u.id",
     )
     .fetch_all(pool.get_ref())

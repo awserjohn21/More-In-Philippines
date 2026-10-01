@@ -111,7 +111,7 @@ pub async fn create_referral(
     // a referral is made from and the check here cannot disagree about who is referable.
     let recipient_ok = sqlx::query_scalar::<_, i64>(
         "SELECT COUNT(1)::bigint FROM users
-         WHERE id = $1 AND is_lawyer = true AND approval_status = 'approved'
+         WHERE id = $1 AND role = 'lawyer' AND approval_status = 'approved'
            AND deactivated_at IS NULL",
     )
     .bind(payload.referred_to_lawyer_id)

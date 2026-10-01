@@ -52,7 +52,7 @@ pub async fn require_super_admin_role(
 
 /// Verifies a Super Admin login request.
 ///
-/// Same Nostr challenge flow as lawyer login, but checks `is_super_admin = true`.
+/// Same Nostr challenge flow as lawyer login, but checks `role = 'super_admin'`.
 /// Super Admin accounts are seeded directly in the DB — no self-registration.
 ///
 /// Thin wrapper over the shared login core (`unified_auth::gate_and_issue_session`); kept for
@@ -69,7 +69,7 @@ pub async fn verify_super_admin_login(
 
     let user = fetch_login_user(pool.get_ref(), &form.npub)
         .await?
-        .filter(|u| u.is_super_admin)
+        .filter(|u| u.role == "super_admin")
         .ok_or(ApiError::NotSuperAdmin)?;
 
     let grant = gate_and_issue_session(pool.get_ref(), &user, "super_admin").await?;

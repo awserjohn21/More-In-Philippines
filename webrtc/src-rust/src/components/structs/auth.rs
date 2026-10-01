@@ -107,7 +107,7 @@ pub struct Claims {
     /// Internal database ID of the user.
     pub user_id: i32,
     /// User role (e.g., "user", "lawyer"). For the Host persona this is always the literal
-    /// `"super_admin"` -- the wire value, matched against `users.is_super_admin` and every
+    /// `"super_admin"` -- the wire value, matched against `users.role` and every
     /// `role IN ('super_admin', ...)` DB CHECK constraint. "Host" is the product/UI name only;
     /// see `webrtc/docs/Change-Code-docs.md` ("Super Admin vs Host") for why this value is
     /// frozen and every other boundary that must keep using it.
@@ -131,10 +131,11 @@ pub struct Claims {
 
 /// Everything the login gate needs, in one row.
 ///
-/// Deliberately separate from [`UserInfo`]: this carries every persona flag, none of which
-/// belong in the profile-shaped struct that `database_query`/`database_admin` select into.
-/// `query_as!` requires an exact column↔field match, so widening `UserInfo` would force every
-/// one of its ~6 call sites to grow columns it has no use for.
+/// Deliberately separate from [`UserInfo`]: this carries the account's `role` and the approval
+/// columns the gate reads, which don't belong in the profile-shaped struct that
+/// `database_query`/`database_admin` select into. `query_as!` requires an exact column↔field
+/// match, so widening `UserInfo` would force every one of its ~6 call sites to grow columns it
+/// has no use for.
 ///
 /// Deliberately does NOT carry `deactivated_at`: deactivation is checked via a fresh
 /// `ensure_account_active` DB read at login time (see `unified_auth::gate_and_issue_session`)
@@ -143,18 +144,23 @@ pub struct Claims {
 pub struct LoginUserRow {
     pub id: i32,
     pub npub: String,
-    pub is_lawyer: bool,
-    pub is_super_admin: bool,
-    pub is_paralegal: bool,
+    /// `users.role`: one of `client` / `lawyer` / `paralegal` / `super_admin`.
+    pub role: String,
     pub approval_status: String,
     pub rejection_feedback: Option<String>,
 }
 
 /// Essential user information for session state.
+///
+/// `role` is the source of truth. `is_lawyer` / `is_super_admin` are derived from it in the
+/// SELECT (`role = 'lawyer' AS "is_lawyer!"`) and still serialised, so existing clients keep
+/// working for one release; they are removed together with the `users` booleans in the contract
+/// migration. Nothing in the backend should read them to make a decision -- use `role`.
 #[derive(Serialize, Deserialize)]
 pub struct UserInfo {
     pub id: i32,
     pub npub: String,
+    pub role: String,
     pub is_lawyer: bool,
     pub approval_status: String,
     pub is_super_admin: bool,

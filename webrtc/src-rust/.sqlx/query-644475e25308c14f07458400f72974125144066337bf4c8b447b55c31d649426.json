@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT EXISTS(\n            SELECT 1 FROM users WHERE id::bigint = $1 AND is_lawyer = true AND approval_status = 'approved'\n        ) as \"exists!\"",
+  "query": "SELECT EXISTS(\n            SELECT 1 FROM users WHERE id::bigint = $1 AND role = 'lawyer' AND approval_status = 'approved'\n        ) as \"exists!\"",
   "describe": {
     "columns": [
       {
@@ -18,5 +18,5 @@
       null
     ]
   },
-  "hash": "7954dcae25c792163e51ce01b237b87a7c1420c68796fddff3fdd2713d2fc8fe"
+  "hash": "644475e25308c14f07458400f72974125144066337bf4c8b447b55c31d649426"
 }

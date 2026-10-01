@@ -69,7 +69,7 @@ function Profile() {
                 const db_result = await api.get(`/db_api/user`);
                 const user = db_result.data.user;
                 setLawyerId(user.id);
-                setIsLawyer(Boolean(user.is_lawyer));
+                setIsLawyer(user.role === "lawyer");
                 setApprovalStatus(user.approval_status ?? null);
                 setRejectionFeedback(user.rejection_feedback ?? null);
                 setConsultationFee(user.consultation_fee_sats ?? null);
@@ -109,7 +109,7 @@ function Profile() {
         : "";
 
     // Covers all three non-approved lawyer states login.tsx can land here: needs_verification
-    // (via openVerificationTab state), and pending/rejected (via is_lawyer + approval_status,
+    // (via openVerificationTab state), and pending/rejected (via role + approval_status,
     // since those land on /profile with no location.state at all).
     const isPendingLawyer = isLawyer && approvalStatus === "pending";
     const isRejectedLawyer = isLawyer && approvalStatus === "rejected";

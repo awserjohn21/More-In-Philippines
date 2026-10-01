@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, deactivated_at FROM users WHERE npub = $1 AND is_paralegal = true",
+  "query": "SELECT id, deactivated_at FROM users WHERE npub = $1 AND role = 'paralegal'",
   "describe": {
     "columns": [
       {
@@ -24,5 +24,5 @@
       true
     ]
   },
-  "hash": "42c16bae92ea0bc3e00025d9e8764390544d363b882e5572dd021e6dd74360e4"
+  "hash": "d566cc098ba71714724d54a4fa814ea839453c7bc67c1f65cdacbae651b858a4"
 }

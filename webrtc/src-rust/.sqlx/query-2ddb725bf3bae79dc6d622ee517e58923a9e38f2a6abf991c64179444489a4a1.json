@@ -1,12 +1,12 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id FROM users WHERE npub = $1 AND is_lawyer = true",
+  "query": "SELECT role FROM users WHERE npub = $1",
   "describe": {
     "columns": [
       {
         "ordinal": 0,
-        "name": "id",
-        "type_info": "Int4"
+        "name": "role",
+        "type_info": "Varchar"
       }
     ],
     "parameters": {
@@ -18,5 +18,5 @@
       false
     ]
   },
-  "hash": "e2a11a08148d6915d550210eec64cb3410af12921fb91097e08654fc26c89a2f"
+  "hash": "2ddb725bf3bae79dc6d622ee517e58923a9e38f2a6abf991c64179444489a4a1"
 }

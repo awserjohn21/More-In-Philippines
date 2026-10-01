@@ -131,7 +131,7 @@ pub async fn deactivate_account(
     let deactivated = sqlx::query!(
         "UPDATE users SET deactivated_at = NOW(), deactivated_by_user_id = $2
          WHERE id = $1 AND deactivated_at IS NULL
-         RETURNING is_lawyer, is_paralegal, is_super_admin",
+         RETURNING role",
         target_user_id,
         actor.user_id
     )
@@ -144,7 +144,7 @@ pub async fn deactivate_account(
     // Only staff/lawyer accounts are roster members (kind-30000 host-group roster) --
     // deactivating a client, which happens far more often, must not trigger a republish.
     let roster_eligible = deactivated
-        .map(|r| r.is_lawyer || r.is_paralegal || r.is_super_admin)
+        .map(|r| r.role != "client")
         .unwrap_or(false);
 
     // Revoke the session in the same transaction -- a deactivation that leaves a usable
@@ -199,7 +199,7 @@ pub async fn reactivate_account(
 ) -> Result<(), ApiError> {
     let reactivated = sqlx::query!(
         "UPDATE users SET deactivated_at = NULL, deactivated_by_user_id = NULL WHERE id = $1
-         RETURNING is_lawyer, is_paralegal, is_super_admin",
+         RETURNING role",
         target_user_id
     )
     .fetch_optional(pool)
@@ -211,7 +211,7 @@ pub async fn reactivate_account(
     // Only staff/lawyer accounts are roster members (kind-30000 host-group roster) --
     // reactivating a client must not trigger a republish.
     let roster_eligible = reactivated
-        .map(|r| r.is_lawyer || r.is_paralegal || r.is_super_admin)
+        .map(|r| r.role != "client")
         .unwrap_or(false);
 
     log_event(

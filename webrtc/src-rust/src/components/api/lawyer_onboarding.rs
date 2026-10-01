@@ -96,7 +96,7 @@ pub async fn list_pending(
              ORDER BY occurred_at DESC
              LIMIT 1
          ) br ON true
-         WHERE u.is_lawyer = true
+         WHERE u.role = 'lawyer'
          ORDER BY s.created_at DESC NULLS LAST, u.id DESC",
     )
     .fetch_all(pool.get_ref())
@@ -268,7 +268,7 @@ pub async fn approve_lawyer(
 
     let updated_user = sqlx::query!(
         "UPDATE users SET approval_status = 'approved', previously_approved = true, reviewed_at = NOW()
-         WHERE npub = $1 AND is_lawyer = true
+         WHERE npub = $1 AND role = 'lawyer'
          RETURNING id",
         npub
     )
@@ -373,7 +373,7 @@ pub async fn delete_lawyer(
     let npub = path.into_inner();
 
     let row = sqlx::query!(
-        "SELECT id FROM users WHERE npub = $1 AND is_lawyer = true",
+        "SELECT id FROM users WHERE npub = $1 AND role = 'lawyer'",
         npub
     )
     .fetch_optional(pool.get_ref())
@@ -413,7 +413,7 @@ pub async fn reject_lawyer(
     // afterward (this is also what makes it safe to cache "approved" permanently — see
     // `ApprovalCache`). Check current status inside the same transaction before writing.
     let current_status = sqlx::query_scalar!(
-        "SELECT approval_status FROM users WHERE npub = $1 AND is_lawyer = true",
+        "SELECT approval_status FROM users WHERE npub = $1 AND role = 'lawyer'",
         npub
     )
     .fetch_optional(&mut *tx)
@@ -435,7 +435,7 @@ pub async fn reject_lawyer(
 
     let updated_user = sqlx::query!(
         "UPDATE users SET approval_status = 'rejected', rejection_feedback = $2, reviewed_at = NOW()
-         WHERE npub = $1 AND is_lawyer = true
+         WHERE npub = $1 AND role = 'lawyer'
          RETURNING id",
         npub,
         feedback

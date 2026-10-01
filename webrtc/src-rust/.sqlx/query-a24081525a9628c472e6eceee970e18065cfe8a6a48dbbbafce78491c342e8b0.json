@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "INSERT INTO users (npub, is_lawyer, approval_status) VALUES ($1, false, 'approved') RETURNING id, npub, is_lawyer, approval_status, is_super_admin, rejection_feedback, profile_pic_url, lightning_contact, consultation_fee_sats, onchain_address",
+  "query": "SELECT id, npub, role, role = 'lawyer' AS \"is_lawyer!\", approval_status, role = 'super_admin' AS \"is_super_admin!\", rejection_feedback, profile_pic_url, lightning_contact, consultation_fee_sats, onchain_address FROM users WHERE npub = $1",
   "describe": {
     "columns": [
       {
@@ -15,41 +15,46 @@
       },
       {
         "ordinal": 2,
-        "name": "is_lawyer",
-        "type_info": "Bool"
+        "name": "role",
+        "type_info": "Varchar"
       },
       {
         "ordinal": 3,
+        "name": "is_lawyer!",
+        "type_info": "Bool"
+      },
+      {
+        "ordinal": 4,
         "name": "approval_status",
         "type_info": "Varchar"
       },
       {
-        "ordinal": 4,
-        "name": "is_super_admin",
+        "ordinal": 5,
+        "name": "is_super_admin!",
         "type_info": "Bool"
       },
       {
-        "ordinal": 5,
+        "ordinal": 6,
         "name": "rejection_feedback",
         "type_info": "Text"
       },
       {
-        "ordinal": 6,
+        "ordinal": 7,
         "name": "profile_pic_url",
         "type_info": "Text"
       },
       {
-        "ordinal": 7,
+        "ordinal": 8,
         "name": "lightning_contact",
         "type_info": "Text"
       },
       {
-        "ordinal": 8,
+        "ordinal": 9,
         "name": "consultation_fee_sats",
         "type_info": "Int4"
       },
       {
-        "ordinal": 9,
+        "ordinal": 10,
         "name": "onchain_address",
         "type_info": "Text"
       }
@@ -63,8 +68,9 @@
       false,
       false,
       false,
+      null,
       false,
-      false,
+      null,
       true,
       true,
       true,
@@ -72,5 +78,5 @@
       true
     ]
   },
-  "hash": "bcacd196682cf6b3c69c32d4e2926afd3b976cf1c7dc36a57a69ae407ca994c9"
+  "hash": "a24081525a9628c472e6eceee970e18065cfe8a6a48dbbbafce78491c342e8b0"
 }

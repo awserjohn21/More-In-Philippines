@@ -290,17 +290,24 @@ pub async fn redeem_invite(
         );
     }
 
-    let is_paralegal = invite.invited_role == "paralegal";
-
+    // `invited_role` is constrained to 'paralegal' (migration 045), and is written to `role`
+    // verbatim. A brand-new npub is created with it; an existing *client* is promoted to it.
+    // Any other existing account keeps the role it has and the redemption is refused below:
+    // `role` holds exactly one value, so a lawyer or Host cannot also become a paralegal, and
+    // the old `approval_status = 'approved'` on conflict would have silently approved a pending
+    // lawyer as a side effect of redeeming someone else's invite.
     let user = sqlx::query!(
-        "INSERT INTO users (npub, is_paralegal, approval_status)
+        "INSERT INTO users (npub, role, approval_status)
          VALUES ($1, $2, 'approved')
          ON CONFLICT (npub) DO UPDATE SET
-            is_paralegal = users.is_paralegal OR EXCLUDED.is_paralegal,
-            approval_status = 'approved'
-         RETURNING id, npub",
+            role = CASE WHEN users.role = 'client' THEN EXCLUDED.role ELSE users.role END,
+            approval_status = CASE
+                WHEN users.role IN ('client', 'paralegal') THEN 'approved'
+                ELSE users.approval_status
+            END
+         RETURNING id, npub, role",
         body.npub,
-        is_paralegal
+        invite.invited_role
     )
     .fetch_one(&mut *tx)
     .await;
@@ -316,6 +323,15 @@ pub async fn redeem_invite(
             );
         }
     };
+
+    if user.role != invite.invited_role {
+        // Dropping `tx` without a commit rolls the upsert back, so nothing changed.
+        return error_response(
+            actix_web::http::StatusCode::CONFLICT,
+            "This account already holds a different role and cannot redeem this invite",
+            "ROLE_CONFLICT",
+        );
+    }
 
     if let Err(e) = sqlx::query!(
         "INSERT INTO admin_persona_profiles (user_id, role, full_name, department)

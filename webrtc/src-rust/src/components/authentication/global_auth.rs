@@ -36,7 +36,8 @@ pub fn jwt_secret() -> &'static str {
     JWT_SECRET.get_or_init(|| env::var("JWT_SECRET").expect("JWT_SECRET not set"))
 }
 
-/// Inserts a new user (npub, is_lawyer) into the database.
+/// Inserts a new user (npub, role) into the database -- `lawyer` when `is_lawyer` is requested,
+/// otherwise `client`.
 ///
 /// If the user is a lawyer, it also creates a dedicated room for them.
 /// Returns a JSON response with the user's ID, name, and lawyer status.
@@ -52,20 +53,53 @@ pub async fn register_user(
     // attested as a verified lawyer. On conflict we do NOT touch approval_status,
     // so an already-approved client upgrading to lawyer is not silently demoted
     // (the dedicated `promote_user` path handles that transition).
+    //
+    // `role` holds one value, so only a client (or an existing lawyer) can apply as a lawyer. A
+    // paralegal or Host who tries is refused up front with 409 `ROLE_CONFLICT`, before anything
+    // is written. Under the old independent flags the application was ORed on instead, and since
+    // `approval_status` is one column shared by every persona the 'pending' it set locked the
+    // account out of staff login.
+    if form.is_lawyer {
+        let held = sqlx::query_scalar!("SELECT role FROM users WHERE npub = $1", form.npub)
+            .fetch_optional(pool.get_ref())
+            .await;
+        match held {
+            Ok(Some(role)) if role != "client" && role != "lawyer" => {
+                return error_response(
+                    StatusCode::CONFLICT,
+                    "This account already holds a different role and cannot apply as a lawyer",
+                    "ROLE_CONFLICT",
+                );
+            }
+            Ok(_) => {}
+            Err(e) => {
+                error!(error = ?e, npub = %form.npub, "[AUTH] role lookup failed during registration");
+                return HttpResponse::InternalServerError().json(serde_json::json!({
+                    "error": "Failed to register user.",
+                    "code": "USER_REGISTER_FAILED"
+                }));
+            }
+        }
+    }
+
     let user_result = sqlx::query!(
         "
-        INSERT INTO users (npub, is_lawyer, approval_status, profile_pic_url, live_check_photo)
-        VALUES ($1, $2, CASE WHEN $2 THEN 'pending' ELSE 'approved' END, $3, $4)
+        INSERT INTO users (npub, role, approval_status, profile_pic_url, live_check_photo)
+        VALUES ($1, CASE WHEN $2 THEN 'lawyer' ELSE 'client' END,
+                CASE WHEN $2 THEN 'pending' ELSE 'approved' END, $3, $4)
         ON CONFLICT (npub)
         DO UPDATE SET
-            is_lawyer = users.is_lawyer OR EXCLUDED.is_lawyer,
+            role = CASE
+                WHEN users.role = 'client' AND EXCLUDED.role = 'lawyer' THEN 'lawyer'
+                ELSE users.role
+            END,
             approval_status = CASE
-                WHEN EXCLUDED.is_lawyer THEN 'pending'
+                WHEN EXCLUDED.role = 'lawyer' THEN 'pending'
                 ELSE users.approval_status
             END,
             profile_pic_url = COALESCE(EXCLUDED.profile_pic_url, users.profile_pic_url),
             live_check_photo = COALESCE(EXCLUDED.live_check_photo, users.live_check_photo)
-        RETURNING id, npub, is_lawyer
+        RETURNING id, npub, role
         ",
         form.npub,
         form.is_lawyer,
@@ -77,7 +111,8 @@ pub async fn register_user(
 
     match user_result {
         Ok(user) => {
-            if user.is_lawyer {
+            let is_lawyer = user.role == "lawyer";
+            if is_lawyer {
                 if let Err(e) = create_room_for_user(pool.get_ref(), user.id, &user.npub).await {
                     error!(error = ?e, user_id = user.id, npub = %user.npub, "[AUTH] room creation failed during registration");
                     return HttpResponse::InternalServerError().json(serde_json::json!({
@@ -101,17 +136,18 @@ pub async fn register_user(
             // 2026-07-24: a badge attests role and standing, and self-registration
             // vouches for nothing). Lawyers land 'pending' and receive the lawyer
             // badge only once approved, from the `approve_lawyer` chokepoint.
-            info!(user_id = user.id, npub = %user.npub, is_lawyer = user.is_lawyer, "[AUTH] user registered");
+            info!(user_id = user.id, npub = %user.npub, role = %user.role, "[AUTH] user registered");
 
             HttpResponse::Ok().json(serde_json::json!({
-                "message": if user.is_lawyer {
+                "message": if is_lawyer {
                     "Lawyer registered and room created successfully."
                 } else {
                     "User registered successfully (no room created)."
                 },
                 "user_id": user.id,
                 "user_name": user.npub,
-                "is_lawyer": user.is_lawyer
+                "role": user.role,
+                "is_lawyer": is_lawyer
             }))
         }
         Err(e) => {
@@ -857,7 +893,7 @@ pub async fn verify_challenge(
 pub async fn get_or_create_user(pool: &sqlx::PgPool, npub: &str) -> Result<UserInfo, ApiError> {
     if let Some(user) = sqlx::query_as!(
         UserInfo,
-        "SELECT id, npub, is_lawyer, approval_status, is_super_admin, rejection_feedback, profile_pic_url, lightning_contact, consultation_fee_sats, onchain_address FROM users WHERE npub = $1",
+        "SELECT id, npub, role, role = 'lawyer' AS \"is_lawyer!\", approval_status, role = 'super_admin' AS \"is_super_admin!\", rejection_feedback, profile_pic_url, lightning_contact, consultation_fee_sats, onchain_address FROM users WHERE npub = $1",
         npub
     )
     .fetch_optional(pool)
@@ -869,7 +905,7 @@ pub async fn get_or_create_user(pool: &sqlx::PgPool, npub: &str) -> Result<UserI
     // Create new user if non existent
     let new_user = sqlx::query_as!(
         UserInfo,
-        "INSERT INTO users (npub, is_lawyer, approval_status) VALUES ($1, false, 'approved') RETURNING id, npub, is_lawyer, approval_status, is_super_admin, rejection_feedback, profile_pic_url, lightning_contact, consultation_fee_sats, onchain_address",
+        "INSERT INTO users (npub, approval_status) VALUES ($1, 'approved') RETURNING id, npub, role, role = 'lawyer' AS \"is_lawyer!\", approval_status, role = 'super_admin' AS \"is_super_admin!\", rejection_feedback, profile_pic_url, lightning_contact, consultation_fee_sats, onchain_address",
         npub
     )
     .fetch_one(pool)

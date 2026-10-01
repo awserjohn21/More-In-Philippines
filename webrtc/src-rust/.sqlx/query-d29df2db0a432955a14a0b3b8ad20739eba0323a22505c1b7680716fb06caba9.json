@@ -1,0 +1,37 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        INSERT INTO users (npub, role, approval_status, profile_pic_url, live_check_photo)\n        VALUES ($1, CASE WHEN $2 THEN 'lawyer' ELSE 'client' END,\n                CASE WHEN $2 THEN 'pending' ELSE 'approved' END, $3, $4)\n        ON CONFLICT (npub)\n        DO UPDATE SET\n            role = CASE\n                WHEN users.role = 'client' AND EXCLUDED.role = 'lawyer' THEN 'lawyer'\n                ELSE users.role\n            END,\n            approval_status = CASE\n                WHEN EXCLUDED.role = 'lawyer' THEN 'pending'\n                ELSE users.approval_status\n            END,\n            profile_pic_url = COALESCE(EXCLUDED.profile_pic_url, users.profile_pic_url),\n            live_check_photo = COALESCE(EXCLUDED.live_check_photo, users.live_check_photo)\n        RETURNING id, npub, role\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int4"
+      },
+      {
+        "ordinal": 1,
+        "name": "npub",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 2,
+        "name": "role",
+        "type_info": "Varchar"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Bool",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "d29df2db0a432955a14a0b3b8ad20739eba0323a22505c1b7680716fb06caba9"
+}

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, npub, is_lawyer, is_super_admin, is_paralegal, approval_status,\n                rejection_feedback\n         FROM users WHERE npub = $1",
+  "query": "SELECT id, npub, role, approval_status, rejection_feedback\n         FROM users WHERE npub = $1",
   "describe": {
     "columns": [
       {
@@ -15,26 +15,16 @@
       },
       {
         "ordinal": 2,
-        "name": "is_lawyer",
-        "type_info": "Bool"
+        "name": "role",
+        "type_info": "Varchar"
       },
       {
         "ordinal": 3,
-        "name": "is_super_admin",
-        "type_info": "Bool"
-      },
-      {
-        "ordinal": 4,
-        "name": "is_paralegal",
-        "type_info": "Bool"
-      },
-      {
-        "ordinal": 5,
         "name": "approval_status",
         "type_info": "Varchar"
       },
       {
-        "ordinal": 6,
+        "ordinal": 4,
         "name": "rejection_feedback",
         "type_info": "Text"
       }
@@ -49,10 +39,8 @@
       false,
       false,
       false,
-      false,
-      false,
       true
     ]
   },
-  "hash": "25cee807f83409d7ac6f0d918075d1c1304239d4b462efb12b068e1df1f68858"
+  "hash": "e79de745e657fc00011ac357fa2a825d4fb870eda6d546162009cc2b15828eca"
 }

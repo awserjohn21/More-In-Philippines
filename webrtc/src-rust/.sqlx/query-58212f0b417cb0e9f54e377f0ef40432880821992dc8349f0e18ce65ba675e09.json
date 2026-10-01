@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id FROM public.users WHERE id = $1 AND is_lawyer = true",
+  "query": "SELECT id FROM users WHERE id = $1 AND role = 'lawyer'",
   "describe": {
     "columns": [
       {
@@ -18,5 +18,5 @@
       false
     ]
   },
-  "hash": "fc1fc0484593b86777ab96f67b07c26f0d130730a6e5e507e5c425486f33ddc1"
+  "hash": "58212f0b417cb0e9f54e377f0ef40432880821992dc8349f0e18ce65ba675e09"
 }

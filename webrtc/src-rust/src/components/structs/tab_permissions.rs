@@ -56,7 +56,7 @@ pub const VALID_TAB_ROLES: &[&str] = &["super_admin", "paralegal"];
 /// parity test can regex this block -- this file is deliberately excluded from `cargo fmt`
 /// for exactly that reason; don't let a blanket format wrap these back onto multiple lines.
 ///
-/// `"super_admin"` below is the wire role value the JWT `role` claim and `users.is_super_admin`
+/// `"super_admin"` below is the wire role value the JWT `role` claim and `users.role`
 /// use, not the "Host" product/UI term -- see `webrtc/docs/Change-Code-docs.md`.
 pub const TAB_ELIGIBILITY: &[(&str, &[&str])] = &[
     (TAB_LAWYERS, &["super_admin", "paralegal"]),

@@ -16,7 +16,7 @@ pub async fn get_user_info(claims: Claims, pool: web::Data<sqlx::PgPool>) -> imp
     // Select directly (not via the shared UserInfo struct) so we can include the
     // payment columns the Lightning tab prefills without touching UserInfo's other callers.
     let result = sqlx::query_as!(UserInfo,
-        "SELECT id, npub, is_lawyer, approval_status, is_super_admin, rejection_feedback, profile_pic_url, lightning_contact, consultation_fee_sats, onchain_address FROM users WHERE npub = $1",
+        "SELECT id, npub, role, role = 'lawyer' AS \"is_lawyer!\", approval_status, role = 'super_admin' AS \"is_super_admin!\", rejection_feedback, profile_pic_url, lightning_contact, consultation_fee_sats, onchain_address FROM users WHERE npub = $1",
         claims.sub
     )
     .fetch_one(pool.get_ref())

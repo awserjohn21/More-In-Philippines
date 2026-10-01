@@ -111,9 +111,7 @@ async fn sweep(pool: &PgPool, inactive_days: i64) -> Result<usize, sqlx::Error> 
     let candidate_ids = sqlx::query_scalar!(
         r#"
         SELECT u.id FROM users u
-         WHERE u.is_lawyer = true
-           AND u.is_super_admin = false
-           AND u.is_paralegal = false
+         WHERE u.role = 'lawyer'
            AND u.previously_approved = false
            AND u.approval_status IN ('pending', 'rejected')
            AND GREATEST(u.created_at, COALESCE(u.last_login_at, u.created_at))
@@ -187,9 +185,7 @@ async fn sweep(pool: &PgPool, inactive_days: i64) -> Result<usize, sqlx::Error> 
             r#"
             SELECT u.id, u.npub FROM users u
              WHERE u.id = $1
-               AND u.is_lawyer = true
-               AND u.is_super_admin = false
-               AND u.is_paralegal = false
+               AND u.role = 'lawyer'
                AND u.previously_approved = false
                AND u.approval_status IN ('pending', 'rejected')
                AND GREATEST(u.created_at, COALESCE(u.last_login_at, u.created_at))
@@ -285,9 +281,7 @@ async fn reserve_breaker_budget(
     let pool_size = sqlx::query!(
         r#"
         SELECT COUNT(*) as "count!" FROM users u
-         WHERE u.is_lawyer = true
-           AND u.is_super_admin = false
-           AND u.is_paralegal = false
+         WHERE u.role = 'lawyer'
            AND u.previously_approved = false
            AND u.approval_status IN ('pending', 'rejected')
            AND GREATEST(u.created_at, COALESCE(u.last_login_at, u.created_at))

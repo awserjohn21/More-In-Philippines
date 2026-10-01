@@ -34,7 +34,7 @@ pub async fn bootstrap_super_admin(pool: &PgPool) {
     }
 
     let existing: Result<i64, _> =
-        sqlx::query_scalar("SELECT count(*) FROM users WHERE is_super_admin = true")
+        sqlx::query_scalar("SELECT count(*) FROM users WHERE role = 'super_admin'")
             .fetch_one(pool)
             .await;
 
@@ -56,9 +56,9 @@ pub async fn bootstrap_super_admin(pool: &PgPool) {
     // One statement so a row created by a concurrent login cannot slip in between a check and
     // an insert. `approved` because a super admin is not subject to lawyer approval.
     let res = sqlx::query(
-        "INSERT INTO users (npub, is_lawyer, is_super_admin, approval_status)
-         VALUES ($1, false, true, 'approved')
-         ON CONFLICT (npub) DO UPDATE SET is_super_admin = true",
+        "INSERT INTO users (npub, role, approval_status)
+         VALUES ($1, 'super_admin', 'approved')
+         ON CONFLICT (npub) DO UPDATE SET role = 'super_admin'",
     )
     .bind(npub)
     .execute(pool)
