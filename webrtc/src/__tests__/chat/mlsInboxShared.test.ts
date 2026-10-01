@@ -157,3 +157,26 @@ test("unregistering a replaced listener doesn't silence the one that replaced it
 		warn.mockRestore();
 	})();
 });
+
+test("a message nobody is listening for goes to the unrouted listener; a listened-for one doesn't", async () => {
+	// Before this hook, a 1:1 message for a thread the user didn't have open was decrypted and
+	// dropped, so the badge and the conversation list never learned it had arrived.
+	const session = makeSession([
+		{ mlsGroupId: "open", nostrGroupId: "ng-open", name: "", memberPubkeys: [] },
+		{ mlsGroupId: "closed", nostrGroupId: "ng-closed", name: "", memberPubkeys: [] },
+	]);
+	const inbox = getSharedInbox(session, "own", new Uint8Array(), ["wss://r"]);
+	const openListener = { onMessage: jest.fn() };
+	inbox.registerGroupListener("open", openListener);
+	const unrouted = jest.fn();
+	inbox.registerUnroutedListener(unrouted);
+
+	const msg = { id: "m", sender: "p", content: "hi", createdAt: 1 };
+	capturedHandlers.onMessage(msg, "ng-closed");
+	capturedHandlers.onMessage({ ...msg, id: "m2" }, "ng-open");
+	for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 0));
+
+	expect(unrouted).toHaveBeenCalledTimes(1);
+	expect(unrouted).toHaveBeenCalledWith(msg, "closed");
+	expect(openListener.onMessage).toHaveBeenCalledTimes(1);
+});

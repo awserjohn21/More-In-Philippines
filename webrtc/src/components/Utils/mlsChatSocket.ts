@@ -1,5 +1,5 @@
 import { nip19 } from "nostr-tools";
-import { parseImetaTag, type ChatAttachment, type ChatMessage, type ChatSocketHandlers } from "./chatSocket";
+import { type ChatAttachment, type ChatSocketHandlers } from "./chatSocket";
 import { convertToHex, fetchDmRelays, DEFAULT_RELAYS } from "./NostrUtilsGlobal";
 import { getNamespacedAccountInfo } from "./AuthContext";
 import type { EncryptedAttachment, MlsGroupInfo, MlsMessage, MlsSession } from "./mlsEngine";
@@ -19,6 +19,7 @@ import {
   KEY_PACKAGE_REFRESH_MS,
 } from "./mlsEngineShared";
 import { getSharedInbox, type SharedInbox } from "./mlsInboxShared";
+import { RESENT_OF_TAG, mlsToChatMessage } from "./mlsChatMessage";
 import { getCachedActiveGroupId, putCachedActiveGroupId } from "./mlsStateCache";
 import { recordChatGhostDropped, recordChatStage } from "./chatDiagnostics";
 import {
@@ -146,6 +147,13 @@ function retireRoomGroup(mlsGroupId: string): void {
   retiredRoomGroupIds.add(mlsGroupId);
 }
 
+/** Whether a room line in this page session has already abandoned this group. Used by
+ * the background inbox (`MlsPresence`) so a retired line's late traffic is never taken
+ * for a 1:1 message. */
+export function isRetiredRoomGroup(mlsGroupId: string): boolean {
+  return retiredRoomGroupIds.has(mlsGroupId);
+}
+
 /** Test-only reset, so retirements can't leak between cases. */
 export function __resetRetiredRoomGroups(): void {
   retiredRoomGroupIds.clear();
@@ -163,23 +171,14 @@ const RESEND_THROTTLE_MS = 400;
  * they're no longer worth redelivering. The newest ones are kept.
  */
 const MAX_ABANDONED_RESEND = 50;
-/**
- * Tag naming the original event id a resent message is a redelivery of (see
- * `resendUndelivered`). A resend is necessarily a *new* Nostr event with a new
- * id, but it is not a new message — `toChatMessage` surfaces it under the id
- * this tag names, so every id-keyed dedup downstream (`useChat`'s
- * `mergeMessage` and `onHistory`, `chatCache`) collapses it onto the original
- * instead of rendering the sender's own message twice. Carried in the MLS
- * message's tags rather than tracked in memory so it survives a reload, and
- * so it works when read back out of the engine by `getMessages`.
- */
-const RESENT_OF_TAG = "resent-of";
+// RESENT_OF_TAG (a resend's pointer back to its original event) lives in
+// mlsChatMessage.ts, next to the conversion that resolves it.
 /**
  * Tag naming the id of the message this (otherwise-empty) event acknowledges
  * receipt of. Sent automatically, live, the moment a peer-authored message is
  * decrypted and surfaced (see markReady()'s group listener) -- never replayed
  * from loadHistory as a chat entry, and never sent for our own echoed-back
- * messages. Intercepted before toChatMessage/onMessage/onHistory ever see it:
+ * messages. Intercepted before mlsToChatMessage/onMessage/onHistory ever see it:
  * unlike RESENT_OF_TAG this is not a real message under a different identity,
  * it carries no content and must never render as a bubble.
  *
@@ -305,7 +304,7 @@ export class MlsChatSocket {
    * as an untracked duplicate before its real echo arrives. Has nothing to do with whether the
    * peer ever received a message -- see `deliveredMessageIds` for that. */
   private unconfirmedMessageIds: Set<string> = new Set();
-  /** Canonical ids (RESENT_OF_TAG already resolved, same as `toChatMessage`/`canonicalId`) of
+  /** Canonical ids (RESENT_OF_TAG already resolved, same as `mlsToChatMessage`/`canonicalId`) of
    * our own sent messages the peer has acknowledged. Ground truth for "delivered" -- populated
    * from a live ack (markReady's listener) or discovered retroactively by scanning a group's
    * message log (loadHistory), both writing through here so it's authoritative regardless of
@@ -1131,7 +1130,7 @@ export class MlsChatSocket {
             }
             return;
           }
-          const chatMessage = this.toChatMessage(m);
+          const chatMessage = mlsToChatMessage(m);
           // A room line never renders an entry with nothing in it. Nothing the
           // composer sends is empty, so a blank one is control traffic of a kind
           // this build doesn't know — without this, a newer peer's protocol
@@ -1142,7 +1141,7 @@ export class MlsChatSocket {
           }
           this.handlers.onMessage?.(chatMessage);
           if (this.resumeExisting && m.sender === this.peerPubkeyHex) {
-            // Canonical id -- resent-of is already resolved by toChatMessage, so a
+            // Canonical id -- resent-of is already resolved by mlsToChatMessage, so a
             // redelivery's ack still names the ORIGINAL sender's own bookkeeping id.
             this.sendAck([String(chatMessage.id)]);
           }
@@ -1602,7 +1601,7 @@ export class MlsChatSocket {
       // FIRST event id, so repeated recoveries all collapse onto one message
       // rather than forming a chain of near-duplicates. The eventual ack for
       // THIS resend (once the peer actually receives it) will also name
-      // `originalId`, not the resend's own new event id -- toChatMessage
+      // `originalId`, not the resend's own new event id -- mlsToChatMessage
       // resolves resent-of back to originalId before the recipient's sendAck
       // ever runs, so this needs no special-casing beyond canonicalId.
       const originalId = this.canonicalId(m);
@@ -1652,7 +1651,7 @@ export class MlsChatSocket {
       const isUnconfirmedOwnMessage = (m: { sender: string; id: string }) =>
         m.sender === this.ownPubkeyHex && this.unconfirmedMessageIds.has(m.id);
       // Ack markers are never real chat entries (see ACK_OF_TAG) -- must be stripped
-      // before toChatMessage sees them, same reasoning as the live listener. Room
+      // before mlsToChatMessage sees them, same reasoning as the live listener. Room
       // challenge traffic neither: replayed, it rendered as empty bubbles, counted as
       // unread, and got acked as if it were the peer's message.
       const shouldExclude = (m: { sender: string; id: string; tags?: string[][] }) =>
@@ -1674,12 +1673,12 @@ export class MlsChatSocket {
           log("failed to load abandoned group's history for carryover", previousGroupId, e);
         }
       }
-      // Dedup by the id `toChatMessage` resolves, not by raw event id: a
+      // Dedup by the id `mlsToChatMessage` resolves, not by raw event id: a
       // redelivered message (RESENT_OF_TAG) deliberately reports its
       // original's id, so the carryover and the current group can legitimately
       // hold the same logical message under one id -- exactly what makes it a
       // duplicate to render, and what makes it safe to collapse here.
-      const chatMessages = merged.map((m) => this.toChatMessage(m));
+      const chatMessages = merged.map((m) => mlsToChatMessage(m));
       const deduped = chatMessages.filter((m, i) => chatMessages.findIndex((x) => x.id === m.id) === i);
 
       // Retroactively reconcile acks in both directions -- this closes the "recipient's
@@ -1721,33 +1720,6 @@ export class MlsChatSocket {
     }
   }
 
-  private toChatMessage(m: { id: string; sender: string; content: string; tags?: string[][]; createdAt: number }): ChatMessage {
-    // `tags` is typed as always present, but a live-arrived message from the
-    // wasm engine can hand back an object with the key omitted entirely (not
-    // even `[]`) when there are no tags -- observed crashing every plain
-    // text-only message received live (no crash from `loadHistory`'s
-    // `getMessages` results, which apparently always include the key).
-    // Default rather than assume, since the wasm JSON shape isn't ours to
-    // guarantee at this boundary.
-    const tags = m.tags ?? [];
-    const attachments = tags
-      .filter((t) => t[0] === "imeta")
-      .map(parseImetaTag)
-      .filter((a): a is ChatAttachment => a !== null);
-    // A redelivery reports the id of the message it redelivers, so every
-    // id-keyed dedup downstream (useChat's mergeMessage/onHistory, chatCache,
-    // loadHistory above) treats it as the same message rather than a second
-    // copy -- see RESENT_OF_TAG.
-    const resentOf = tags.find((t) => t[0] === RESENT_OF_TAG)?.[1];
-    return {
-      id: resentOf && resentOf.length > 0 ? resentOf : m.id,
-      conversation_id: -1,
-      sender_user_id: m.sender,
-      body: m.content,
-      created_at: new Date(m.createdAt * 1000).toISOString(),
-      ...(attachments.length > 0 ? { attachments } : {}),
-    };
-  }
 
   /**
    * `tagsJson` wraps each attachment's already-built `imeta` tag (itself a JSON array of

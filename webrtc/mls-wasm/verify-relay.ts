@@ -56,7 +56,10 @@ const fakeRelay = () => {
     (!f.kinds || f.kinds.includes(e.kind)) &&
     (!f.authors || f.authors.includes(e.pubkey)) &&
     (!f["#p"] || tagHas(e, "p", f["#p"])) &&
-    (!f["#h"] || tagHas(e, "h", f["#h"]));
+    (!f["#h"] || tagHas(e, "h", f["#h"])) &&
+    // Honoured like a real relay, so the inbox's bounded invite lookback is
+    // exercised against real NIP-59 wraps (back-dated up to 2 days).
+    (f.since === undefined || e.created_at >= f.since);
   return {
     publish(_relays: string[], event: any) {
       events.push(event);

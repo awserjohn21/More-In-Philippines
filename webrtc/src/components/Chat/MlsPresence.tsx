@@ -6,7 +6,10 @@ import { CHAT_TRANSPORT } from "../../config/api";
 import { isMlsSupported } from "../Utils/mlsEngine";
 import { getSharedMlsSession, ensureOwnKeyPackagePublished, KEY_PACKAGE_REFRESH_MS } from "../Utils/mlsEngineShared";
 import { getSharedInbox } from "../Utils/mlsInboxShared";
-import { isRoomName } from "../Utils/mlsGroupKind";
+import { isAckMessage, isRoomControlMessage, isRoomGroupForDm, isRoomName } from "../Utils/mlsGroupKind";
+import { isRetiredRoomGroup } from "../Utils/mlsChatSocket";
+import { mlsToChatMessage } from "../Utils/mlsChatMessage";
+import { putCachedMessages } from "../Utils/chatCache";
 import { resolveMlsRelays } from "../Utils/mlsTransport";
 import { fetchDmRelays, DEFAULT_RELAYS } from "../Utils/NostrUtilsGlobal";
 import { showAlert } from "../Utils/AlertContext";
@@ -20,6 +23,13 @@ const TOAST_DEBOUNCE_MS = 5_000;
 
 /** Backoff between presence-setup attempts (see `start()` below). */
 const PRESENCE_RETRY_MS = 5_000;
+
+/** Consecutive rejected key-package publishes before telling the user. */
+const KEY_PACKAGE_FAILURES_BEFORE_WARNING = 3;
+
+/** A background message older than presence's own start (minus this slack) is history
+ * replayed by the relays, not something that just arrived -- no toast for it. */
+const FRESH_MESSAGE_SLACK_MS = 120_000;
 
 /**
  * Mounted once at the app root (see `main.tsx`), a sibling of `<Routes/>` like
@@ -43,7 +53,12 @@ const PRESENCE_RETRY_MS = 5_000;
  * ref-counted, multi-listener singleton).
  */
 export default function MlsPresence() {
-  const accessToken = useTokenState((s) => s.accessToken);
+  // Identity, not the token itself: the access token is replaced on every refresh
+  // (~5 min), and depending on its value tore the whole presence down and rebuilt it
+  // each time -- replaying the inbox and re-firing old welcomes as fresh "new
+  // message" toasts. The npub still restarts it on an account switch.
+  const loggedIn = useTokenState((s) => !!s.accessToken);
+  const npub = useTokenState((s) => s.npub);
   const authContext = useTokenState((s) => s.authContext);
   const lastToastAtRef = useRef(0);
 
@@ -51,7 +66,7 @@ export default function MlsPresence() {
     if (CHAT_TRANSPORT !== "mls") {
       return; // this transport's storage/relay model doesn't apply otherwise
     }
-    if (!accessToken || (authContext !== "client" && authContext !== "lawyer")) {
+    if (!loggedIn || (authContext !== "client" && authContext !== "lawyer")) {
       return; // only the two roles that participate in 1:1 MLS chat at all
     }
 
@@ -67,6 +82,52 @@ export default function MlsPresence() {
     let cancelled = false;
     let heartbeat: ReturnType<typeof setInterval> | null = null;
     let unregisterWelcome: (() => void) | null = null;
+    let unregisterUnrouted: (() => void) | null = null;
+    const startedAtMs = Date.now();
+    let keyPackageFailures = 0;
+    let warnedAboutKeyPackage = false;
+    /** Per group: is it a video-room line's? Remembered so history is read once. */
+    const roomGroupVerdicts = new Map<string, boolean>();
+
+    /** Retries a rejected key-package publish every PRESENCE_RETRY_MS until one
+     * lands, re-resolving relays each time; warns once after a few failures. */
+    const retryKeyPackage = async (failuresSoFar: number): Promise<void> => {
+      keyPackageFailures = failuresSoFar;
+      while (!cancelled) {
+        if (keyPackageFailures >= KEY_PACKAGE_FAILURES_BEFORE_WARNING && !warnedAboutKeyPackage) {
+          warnedAboutKeyPackage = true;
+          showAlert(
+            "Chat can't reach its relays right now. Others may not be able to start a conversation with you. Retrying…",
+            "warning",
+          );
+        }
+        await new Promise((r) => setTimeout(r, PRESENCE_RETRY_MS));
+        if (cancelled) return;
+        try {
+          const session = await getSharedMlsSession(nsec);
+          const relays = await resolveMlsRelays([await session.publicKeyHex()], {
+            fetchDmRelays,
+            defaultRelays: DEFAULT_RELAYS,
+          });
+          if (await ensureOwnKeyPackagePublished(nsec, relays)) {
+            log(`key package published after ${keyPackageFailures} rejected attempt(s)`);
+            keyPackageFailures = 0;
+            return;
+          }
+        } catch (e) {
+          log("key package retry threw:", e);
+        }
+        keyPackageFailures += 1;
+      }
+    };
+
+    const toastNewMessage = () => {
+      const now = Date.now();
+      if (now - lastToastAtRef.current > TOAST_DEBOUNCE_MS) {
+        lastToastAtRef.current = now;
+        showAlert("New message received", "info");
+      }
+    };
 
     const attemptStart = async () => {
       const session = await getSharedMlsSession(nsec);
@@ -75,9 +136,18 @@ export default function MlsPresence() {
       const relays = await resolveMlsRelays([ownPubkeyHex], { fetchDmRelays, defaultRelays: DEFAULT_RELAYS });
       if (cancelled) return;
 
-      await ensureOwnKeyPackagePublished(nsec, relays);
+      // `false` is a real failure, not a soft one: every relay rejected the key
+      // package, so nobody can START a conversation with this user. Retried in the
+      // background (re-resolving relays each time) rather than thrown -- the inbox
+      // below must still open, or existing conversations would go deaf too.
+      const published = await ensureOwnKeyPackagePublished(nsec, relays);
       if (cancelled) return;
-      log("presence established; key package published, starting heartbeat");
+      if (published) {
+        log("presence established; key package published, starting heartbeat");
+      } else {
+        log("presence established, but every relay rejected the key package; retrying in the background");
+        void retryKeyPackage(1);
+      }
       heartbeat = setInterval(() => {
         void ensureOwnKeyPackagePublished(nsec, relays);
       }, KEY_PACKAGE_REFRESH_MS);
@@ -105,15 +175,54 @@ export default function MlsPresence() {
               log("could not look up the welcomed group; treating it as a conversation:", e);
             }
             if (cancelled) return;
+            // Badge only. The "New message" toast fires for the conversation's first
+            // real message (see the unrouted listener below), not for its welcome:
+            // the relays replay recent welcomes on every inbox open, so a welcome
+            // says nothing about whether anything new just arrived.
             log("welcome received in the background; refreshing unread badge");
             triggerUnreadRefresh();
-            const now = Date.now();
-            if (now - lastToastAtRef.current > TOAST_DEBOUNCE_MS) {
-              lastToastAtRef.current = now;
-              showAlert("New message received", "info");
-            }
           })();
         },
+      });
+
+      // A 1:1 message for a thread nobody has open: record it where the badge and
+      // the conversation list read (chatCache), so it doesn't stay invisible until
+      // the user happens to open that exact conversation.
+      unregisterUnrouted = inbox.registerUnroutedListener((msg, mlsGroupId) => {
+        void (async () => {
+          if (msg.sender === ownPubkeyHex) return; // our own echo; useChat owns those rows
+          if (isRoomControlMessage(msg)) {
+            // A room line's challenge: whatever we thought, this group is a room's.
+            roomGroupVerdicts.set(mlsGroupId, true);
+            return;
+          }
+          if (isAckMessage(msg)) return;
+          const hasAttachment = (msg.tags ?? []).some((t) => t[0] === "imeta");
+          if (!msg.content.trim() && !hasAttachment) return;
+          try {
+            const group = (await session.getGroups()).find((g) => g.mlsGroupId === mlsGroupId);
+            const members = new Set(group?.memberPubkeys ?? []);
+            if (!group || members.size !== 2 || !members.has(ownPubkeyHex)) return;
+            const peerHex = [...members].find((m) => m !== ownPubkeyHex);
+            if (!peerHex || msg.sender !== peerHex) return;
+            if (isRoomName(group) || isRetiredRoomGroup(mlsGroupId)) return;
+            let isRoom = roomGroupVerdicts.get(mlsGroupId);
+            if (isRoom === undefined) {
+              // Only a pre-kind group (named like a 1:1) needs its history read.
+              isRoom = isRoomGroupForDm(group, await session.getMessages(mlsGroupId), peerHex);
+              roomGroupVerdicts.set(mlsGroupId, isRoom);
+            }
+            if (isRoom || cancelled) return;
+            await putCachedMessages(nip19.npubEncode(ownPubkeyHex), nip19.npubEncode(peerHex), [mlsToChatMessage(msg)]);
+            log("background message recorded for the conversation list and badge");
+            triggerUnreadRefresh();
+            if (msg.createdAt * 1000 >= startedAtMs - FRESH_MESSAGE_SLACK_MS) {
+              toastNewMessage();
+            }
+          } catch (e) {
+            log("could not record a background message:", e);
+          }
+        })();
       });
     };
 
@@ -141,6 +250,8 @@ export default function MlsPresence() {
           }
           unregisterWelcome?.();
           unregisterWelcome = null;
+          unregisterUnrouted?.();
+          unregisterUnrouted = null;
           await new Promise((r) => setTimeout(r, PRESENCE_RETRY_MS));
         }
       }
@@ -153,8 +264,9 @@ export default function MlsPresence() {
         clearInterval(heartbeat);
       }
       unregisterWelcome?.();
+      unregisterUnrouted?.();
     };
-  }, [accessToken, authContext]);
+  }, [loggedIn, npub, authContext]);
 
   return null;
 }
