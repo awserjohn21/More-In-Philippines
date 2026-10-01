@@ -36,6 +36,8 @@
  */
 
 /** Cumulative counters we diff between samples to derive rates. */
+import { getConsentChoice } from "../Legal/consent";
+
 export interface StatsBaseline {
   at: number;
   bytesSent: number;
@@ -264,6 +266,10 @@ export const worstQuality = (peers: PeerSample[]): "good" | "fair" | "poor" | "n
  */
 export const videoStatsEnabled = (): boolean => {
   try {
+    // Declining diagnostics overrides both opt-ins below, including the URL parameter: the
+    // consent answer is the person's own, and a link someone else sent them must not reinstate
+    // collection they turned down.
+    if (getConsentChoice() === "denied") return false;
     if (new URLSearchParams(window.location.search).has("videostats")) return true;
     return window.localStorage.getItem("adVideoStats") === "1";
   } catch {

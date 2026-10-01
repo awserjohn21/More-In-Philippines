@@ -1,0 +1,91 @@
+# Data Retention Schedule
+
+Required of a personal information controller under the Data Privacy Act of 2012
+(RA 10173), which obliges a controller to keep personal data only as long as the
+purpose requires, and to dispose of it securely afterwards.
+
+Two kinds of row appear below, and the difference matters:
+
+- **Enforced in code** — a worker or a constraint actually deletes or anonymises
+  the data. The file and setting are named, so the claim can be checked.
+- **Policy only** — the Host is expected to do this, and *nothing in the software
+  makes it happen*. These are the rows that quietly become false. Treat each as an
+  open task until either the Host runs it as a documented procedure or someone
+  writes the job.
+
+A Host deploying this instance owns this document. The periods below are the
+software's defaults and the authors' recommendations; where law, the Rules of
+Court, or a professional obligation requires longer, the longer period governs
+and this file should be edited to say so.
+
+---
+
+## Enforced in code
+
+| Data | Retention | Where |
+|---|---|---|
+| Chat attachments — unaccessed | Withdrawn from active storage after **7 days** without access | `services/attachment_lifecycle.rs`, `ATTACHMENT_WITHDRAWAL_AFTER_SECS` (604,800) |
+| Chat attachments — withdrawn | Storage object **erased** ~**182 days** after withdrawal | same file, `ATTACHMENT_ERASURE_AFTER_SECS` (15,724,800) |
+| Access tokens | **5 minutes** | JWT expiry |
+| Refresh tokens | **30 days**, rotated on every use; the old one is invalidated immediately | `authentication/global_auth.rs` |
+| Login challenges | Short-lived, swept on a TTL | challenge store |
+| Account invites | **168 hours** (7 days) by default, or until revoked | `INVITE_TOKEN_TTL_HOURS` |
+| In-process server log buffer | Bounded ring buffer, WARN and above, lost on restart | `services/log_ring_buffer.rs` |
+| Client-side error buffer | In memory only, ~50 entries, lost on page close | `ErrorHandling/clientLogBuffer.ts` |
+
+The three `ATTACHMENT_*` values are env-tunable so a full withdraw → restore →
+erase cycle can be exercised in one sitting during testing. **Never lower them in
+a deployed environment** — the defaults are the intended durations.
+
+---
+
+## Policy only — not enforced by any code
+
+| Data | Recommended | Notes |
+|---|---|---|
+| Account records (`users`) | Life of the account, then **1 year** | Deactivation (`deactivated_at`) is reversible and is *not* deletion. Nothing purges deactivated accounts. |
+| Legal aid applications and Certificates of Indigency | **5 years** after the matter closes | Sensitive personal information. The longest-consequence data here — set this deliberately, with the firm's retention counsel. |
+| Lawyer verification (affidavits, professional ID, verification photo) | Life of the account, then **1 year** | Supports the decision to admit a lawyer; keep while that decision stands. |
+| Session documents | Per the firm's client-file obligations, typically **years** | Documents are made unreachable when a session ends, which is *not* erasure — the rows remain. |
+| Bookings and consultation records | **5 years** | Ordinary business records. |
+| Audit logs | **1 year** minimum, **2 years** recommended | Needed to investigate misuse; itself personal data, so not indefinite. |
+| Support tickets and attached diagnostics | **1 year** | May contain incidental personal data in log text. |
+| Payment records | As tax and accounting rules require, typically **10 years** | Governed by revenue regulations, not by this document. |
+
+---
+
+## Data the Host cannot delete
+
+Stating these plainly, because a retention schedule that implies otherwise is
+misleading and will be relied on by someone answering a data-subject request.
+
+- **Message contents.** Chat is end-to-end encrypted (`CHAT_TRANSPORT` and
+  `ROOM_CHAT_TRANSPORT` both default to `mls`). The servers never hold readable
+  text, so there is nothing to retain, produce or erase. Deletion happens on each
+  participant's own device.
+- **Lawyer profiles published to Nostr relays.** Public, worldwide, redistributed
+  by third parties, and effectively permanent. Nostr has no reliable delete. A
+  lawyer should be told this before publishing, not after asking for erasure.
+- **Old MLS key packages and invites** on public relays, for the same reason.
+- **Call recordings made by a participant.** Saved to that person's own device;
+  the service never receives a copy and cannot reach it.
+
+---
+
+## Disposal
+
+Erasure of a storage object is performed by the attachment lifecycle worker.
+Database rows deleted under the policy rows above are removed by the Host; a
+`pg_dump` backup is taken before each deploy (`scripts/deploy-roll.sh`), so
+**backups must be rotated too, or deleted rows survive in them**. Set a backup
+retention period — 30 days is a reasonable default — and enforce it, otherwise
+every row above is retained indefinitely in practice regardless of what this
+document says.
+
+---
+
+## Review
+
+Review annually, and whenever a feature changes what is collected. The code
+references above are the checkable part: if a named file or setting no longer
+exists, this document is out of date and the row it supports is unverified.

@@ -6,6 +6,7 @@ import UnifiedLogin from '../Auth/UnifiedLogin';
 import { ROLE_HOME } from '../Auth/loginPolicy';
 import ProtectedRoute from './ProtectedRoute';
 import AuthenticatedThemeProvider from './AuthenticatedThemeProvider';
+import PrivacyNotice from "../Legal/PrivacyNotice";
 import App from '../../App';
 import SessionPage from '../SessionPage';
 import AdminMain from '../Admin/AdminMain';
@@ -107,6 +108,9 @@ function Main() {
       <VdBridgeNavigator />
       <Routes>
         <Route path="/" element={<App />} />
+        {/* Public and unauthenticated on purpose: a privacy notice nobody can read
+            without an account is not a notice. */}
+        <Route path="/privacy" element={<PrivacyNotice />} />
         <Route path="/session/:room" element={<SessionPage />} />
         {/* Legacy per-role login paths. Kept as redirects rather than deleted: they are the
             `fallbackPath` of ~13 ProtectedRoute call sites plus tabCatalog/SuperAdminMain, and
