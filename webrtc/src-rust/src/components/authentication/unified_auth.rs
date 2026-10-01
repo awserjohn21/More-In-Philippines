@@ -32,6 +32,7 @@ use crate::components::services::badge_issuance::{
     attempt_account_badge, attempt_account_badge_if_absent, has_active_badge,
 };
 use crate::components::structs::auth::{ChallengeStore, LoginUserRow, VerifyLoginRequest};
+use crate::components::structs::roles::{canonical_role, HOST_ROLE};
 
 use actix_web::cookie::Cookie;
 use chrono::{Duration as ChronoDuration, Utc};
@@ -68,9 +69,12 @@ pub struct SessionGrant {
 /// precedence now lives in migration 077's backfill and the transition-window trigger.
 pub fn resolve_role(user: &LoginUserRow) -> &'static str {
     match user.role.as_str() {
-        "super_admin" => "super_admin",
+        // Either name for the Host resolves to the one value that is minted into tokens.
+        "super_admin" | "host" => HOST_ROLE,
         "paralegal" => "paralegal",
         "lawyer" => "lawyer",
+        // Includes `tech`: the vocabulary accepts it, but it is granted nothing, so an account that
+        // holds it gets the least-privileged session until someone defines what it is for.
         _ => "client",
     }
 }
@@ -80,7 +84,8 @@ pub fn resolve_role(user: &LoginUserRow) -> &'static str {
 fn holds_role(user: &LoginUserRow, role: &str) -> bool {
     match role {
         "client" => true,
-        other => user.role == other,
+        // Compared by canonical form, so the Host holds the Host role under either name.
+        other => canonical_role(&user.role) == canonical_role(other),
     }
 }
 
@@ -362,8 +367,19 @@ mod tests {
     fn an_unrecognised_role_resolves_to_the_least_privileged() {
         // The CHECK constraint makes this unreachable, but a value the guards have never seen
         // must not be passed through as if it were privileged.
-        assert_eq!(resolve_role(&row("host")), "client");
+        assert_eq!(resolve_role(&row("admin")), "client");
         assert_eq!(resolve_role(&row("")), "client");
+        // `tech` is accepted by the schema but granted nothing.
+        assert_eq!(resolve_role(&row("tech")), "client");
+    }
+
+    #[test]
+    fn the_host_resolves_and_holds_its_role_under_either_name() {
+        assert_eq!(resolve_role(&row("host")), "super_admin");
+        assert!(holds_role(&row("host"), "super_admin"));
+        assert!(holds_role(&row("super_admin"), "host"));
+        assert!(!holds_role(&row("paralegal"), "host"));
+        assert!(!holds_role(&row("lawyer"), "super_admin"));
     }
 
     #[test]

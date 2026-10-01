@@ -386,7 +386,7 @@ pub async fn delete_lawyer(
     path: web::Path<String>,
 ) -> Result<HttpResponse, ApiError> {
     let claims = check_auth_bearer(&req)?;
-    if claims.role != "super_admin" {
+    if !crate::components::structs::roles::is_host_role(&claims.role) {
         return Err(ApiError::Forbidden(
             "Super admin access required to delete an account".into(),
         ));

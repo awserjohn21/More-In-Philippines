@@ -1,7 +1,8 @@
 import { useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { completeBridgeLogin, type BridgeLoginPayload } from "./vdBridge";
-import { LOGIN_POLICIES, type UnifiedLoginResponse } from "./loginPolicy";
+import { normalizeWireRole } from "../Utils/AuthContext";
+import { LOGIN_POLICIES, type LoginRole, type UnifiedLoginResponse } from "./loginPolicy";
 
 /*
   The other half of `vdBridge.ts`'s success path, for BOTH delivery
@@ -38,7 +39,7 @@ export default function VdBridgeNavigator() {
     const onBridgeAuthenticated = (ev: Event) => {
       const resp = (ev as CustomEvent<UnifiedLoginResponse>).detail;
       if (!resp || window.location.pathname !== "/") return;
-      const outcome = LOGIN_POLICIES[resp.role]?.resolve(resp, {
+      const outcome = LOGIN_POLICIES[normalizeWireRole(resp.role) as LoginRole]?.resolve(resp, {
         npub: resp.npub,
         redirect: null,
       });

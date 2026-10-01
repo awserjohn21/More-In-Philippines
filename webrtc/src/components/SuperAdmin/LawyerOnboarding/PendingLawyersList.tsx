@@ -13,6 +13,7 @@ import OpenInNewIcon from "@mui/icons-material/OpenInNew";
 import DeleteIcon from "@mui/icons-material/Delete";
 import GavelIcon from "@mui/icons-material/Gavel";
 import api, { extractApiError } from "../../Utils/apiClient";
+import { normalizeWireRole } from "../../Utils/AuthContext";
 import { convertToHex, fetchMetadata } from "../../Utils/NostrUtilsGlobal";
 import { lastActiveLabel } from "./lastActive";
 import { HostPageHeader, Pager } from "../hostChrome";
@@ -230,7 +231,7 @@ function LawyerCleanupToggle() {
     api
       .get("/api/verify_bearer")
       .then((r) => {
-        if (r.data?.role !== "super_admin") return;
+        if (normalizeWireRole(r.data?.role ?? "") !== "super_admin") return;
         setIsSuperAdmin(true);
         return api.get("/api/superadmin/lawyer_cleanup/status").then((r2) => setStatus(r2.data));
       })

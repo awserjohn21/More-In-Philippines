@@ -9,6 +9,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::components::structs::roles::canonical_role;
+
 pub const TAB_LAWYERS: &str = "lawyers";
 pub const TAB_SCHEDULE: &str = "schedule";
 pub const TAB_ACCOUNTS: &str = "accounts";
@@ -31,7 +33,8 @@ pub const VALID_TAB_KEYS: &[&str] = &[
     TAB_BRANDING,
 ];
 
-/// Roles the tab matrix applies to.
+/// Roles the tab matrix applies to, in their canonical stored form (callers pass a role through
+/// `roles::canonical_role` first, so a `"host"` input matches `"super_admin"`).
 pub const VALID_TAB_ROLES: &[&str] = &["super_admin", "paralegal"];
 
 /// Hard, code-defined authorization CEILING. The Host-editable matrix can only RESTRICT
@@ -75,7 +78,7 @@ pub fn tab_eligible(tab_key: &str, role: &str) -> bool {
     TAB_ELIGIBILITY
         .iter()
         .find(|(t, _)| *t == tab_key)
-        .is_some_and(|(_, roles)| roles.contains(&role))
+        .is_some_and(|(_, roles)| roles.contains(&canonical_role(role)))
 }
 
 /// One row in the full matrix, as returned by `GET /api/superadmin/tab_permissions`.

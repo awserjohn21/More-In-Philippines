@@ -4175,3 +4175,84 @@ CREATE TRIGGER trg_slot_payments_sync_lawyer_time_slots
 --   9003  unpaid, lud16_manual_confirm    lawyer reviews the proof    -> never refundable
 --   9004  unpaid, lud21_direct            relabelled external_zap_only when booked with a proof -> never refundable
 -- ============================================================
+
+-- ---------------------------------------------------------------------------
+-- Mirror of db/migrations/081_role_vocabulary_accept_host_and_tech.sql. Stage A of the super_admin -> host rename:
+-- every role CHECK accepts BOTH values (plus the inert `tech`); no stored row changes. CI loads only this file.
+-- ---------------------------------------------------------------------------
+
+--
+--
+--
+--
+--
+--
+
+--
+--
+--
+--
+--
+--
+
+ALTER TABLE public.users DROP CONSTRAINT IF EXISTS users_role_check;
+ALTER TABLE public.users
+    ADD CONSTRAINT users_role_check
+    CHECK (role IN ('client', 'lawyer', 'paralegal', 'tech', 'super_admin', 'host'));
+
+ALTER TABLE public.persona_tab_permissions DROP CONSTRAINT IF EXISTS persona_tab_permissions_role_check;
+ALTER TABLE public.persona_tab_permissions
+    ADD CONSTRAINT persona_tab_permissions_role_check
+    CHECK (role IN ('super_admin', 'host', 'paralegal', 'tech'));
+
+ALTER TABLE public.persona_tab_permissions DROP CONSTRAINT IF EXISTS persona_tab_permissions_super_admin_always_enabled;
+ALTER TABLE public.persona_tab_permissions
+    ADD CONSTRAINT persona_tab_permissions_super_admin_always_enabled
+    CHECK (role NOT IN ('super_admin', 'host') OR enabled);
+
+ALTER TABLE public.support_tickets DROP CONSTRAINT IF EXISTS support_tickets_reporter_role_check;
+ALTER TABLE public.support_tickets
+    ADD CONSTRAINT support_tickets_reporter_role_check
+    CHECK (reporter_role IN ('client', 'lawyer', 'paralegal', 'tech', 'super_admin', 'host'));
+
+ALTER TABLE public.account_badges DROP CONSTRAINT IF EXISTS account_badges_badge_type_check;
+ALTER TABLE public.account_badges
+    ADD CONSTRAINT account_badges_badge_type_check
+    CHECK (badge_type IN ('lawyer', 'paralegal', 'super_admin', 'host'));
+
+ALTER TABLE public.admin_persona_profiles DROP CONSTRAINT IF EXISTS admin_persona_profiles_role_check;
+ALTER TABLE public.admin_persona_profiles
+    ADD CONSTRAINT admin_persona_profiles_role_check
+    CHECK (role IN ('paralegal', 'tech'));
+
+ALTER TABLE public.user_invites DROP CONSTRAINT IF EXISTS user_invites_invited_role_check;
+ALTER TABLE public.user_invites
+    ADD CONSTRAINT user_invites_invited_role_check
+    CHECK (invited_role IN ('paralegal', 'tech'));
+
+
+CREATE OR REPLACE FUNCTION public.users_sync_role() RETURNS trigger
+LANGUAGE plpgsql AS $$
+DECLARE
+  from_flags text := CASE
+                       WHEN NEW.is_super_admin THEN 'super_admin'
+                       WHEN NEW.is_paralegal   THEN 'paralegal'
+                       WHEN NEW.is_lawyer      THEN 'lawyer'
+                       ELSE 'client'
+                     END;
+BEGIN
+  IF TG_OP = 'INSERT' THEN
+    IF NEW.role = 'client' AND from_flags <> 'client' THEN
+      NEW.role := from_flags;
+    END IF;
+  ELSIF NEW.role IS NOT DISTINCT FROM OLD.role
+        AND (NEW.is_super_admin, NEW.is_paralegal, NEW.is_lawyer)
+            IS DISTINCT FROM (OLD.is_super_admin, OLD.is_paralegal, OLD.is_lawyer) THEN
+    NEW.role := from_flags;
+  END IF;
+
+  NEW.is_super_admin := (NEW.role IN ('super_admin', 'host'));
+  NEW.is_paralegal   := (NEW.role = 'paralegal');
+  NEW.is_lawyer      := (NEW.role = 'lawyer');
+  RETURN NEW;
+END $$;

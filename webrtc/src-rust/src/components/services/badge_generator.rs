@@ -85,7 +85,7 @@ fn label_and_accent(badge_type: &str) -> (String, Rgb<u8>) {
         // alt text used elsewhere in the app.
         "lawyer" => ("CERTIFIED MoreInLawyer".to_string(), GOLD),
         "paralegal" => ("PARALEGAL".to_string(), SAGE),
-        "super_admin" => ("SUPER ADMIN".to_string(), CLAY),
+        "super_admin" | "host" => ("SUPER ADMIN".to_string(), CLAY),
         other => (other.to_uppercase().replace('_', " "), GOLD),
     }
 }

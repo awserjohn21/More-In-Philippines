@@ -50,7 +50,7 @@ pub async fn fetch_roster_members(pool: &PgPool) -> Result<Vec<HostGroupRosterMe
     sqlx::query_as::<_, HostGroupRosterMember>(
         "SELECT id AS user_id, npub FROM users
          WHERE deactivated_at IS NULL
-           AND role IN ('lawyer', 'paralegal', 'super_admin')
+           AND role IN ('lawyer', 'paralegal', 'super_admin', 'host')
          ORDER BY id",
     )
     .fetch_all(pool)

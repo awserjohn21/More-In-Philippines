@@ -46,7 +46,7 @@ use tracing::{debug, error, info, warn};
 ///
 /// Returns a JSON array of `UserInfo` objects. Requires a valid Bearer token.
 pub async fn get_users_table(pool: web::Data<sqlx::PgPool>) -> Result<HttpResponse, ApiError> {
-    let result = sqlx::query_as!(UserInfo, "SELECT u.id AS \"id!\", u.npub AS \"npub!\", u.role AS \"role!\", u.role = 'lawyer' AS \"is_lawyer!\", aa.approval_status AS \"approval_status!\", u.role = 'super_admin' AS \"is_super_admin!\", aa.rejection_feedback, u.profile_pic_url, u.lightning_contact, lp.consultation_fee_sats, lpm.onchain_address FROM users u JOIN account_approval aa ON aa.user_id = u.id LEFT JOIN lawyer_profiles lp ON lp.user_id = u.id LEFT JOIN lawyer_payment_methods lpm ON lpm.user_id = u.id")
+    let result = sqlx::query_as!(UserInfo, "SELECT u.id AS \"id!\", u.npub AS \"npub!\", u.role AS \"role!\", u.role = 'lawyer' AS \"is_lawyer!\", aa.approval_status AS \"approval_status!\", u.role IN ('super_admin', 'host') AS \"is_super_admin!\", aa.rejection_feedback, u.profile_pic_url, u.lightning_contact, lp.consultation_fee_sats, lpm.onchain_address FROM users u JOIN account_approval aa ON aa.user_id = u.id LEFT JOIN lawyer_profiles lp ON lp.user_id = u.id LEFT JOIN lawyer_payment_methods lpm ON lpm.user_id = u.id")
         .fetch_all(pool.get_ref())
         .await;
 
@@ -1862,7 +1862,7 @@ pub async fn assign_task(
     body: web::Json<NewTaskAssignmentRequest>,
 ) -> Result<HttpResponse, ApiError> {
     let claims = claims_from_req(&req).map_err(|e| ApiError::Unauthorized(e.to_string()))?;
-    if claims.role != "super_admin" {
+    if !crate::components::structs::roles::is_host_role(&claims.role) {
         return Err(ApiError::Forbidden("Only the Host can assign tasks".into()));
     }
 
@@ -2062,7 +2062,8 @@ pub async fn update_task_status(
 
     let caller_id = i64::from(claims.user_id);
     let is_assignee = row.assignee_user_id == Some(caller_id);
-    let is_creator_host = claims.role == "super_admin" && row.created_by_user_id == caller_id;
+    let is_creator_host = crate::components::structs::roles::is_host_role(&claims.role)
+        && row.created_by_user_id == caller_id;
     if !is_assignee && !is_creator_host {
         return Err(ApiError::NotFound("Calendar event not found".into()));
     }

@@ -250,6 +250,16 @@ and merge fine. The rename should land as its own mechanical commit once #243 me
 > role is gone) and its edits to the other four files need re-review against the removal, not a
 > blind rebase. Coordinate before merging either.
 
+**Status (2026-10-01): the stored VALUE is being renamed in three stages; the identifier rename is still deferred.**
+PR #243 merged on 2026-07-30, so it no longer blocks anything, and the plan for the *value* `super_admin` -> `host`
+is staged so that nothing is ever stranded: stage A (migration 081 + `structs/roles.rs`) makes every check accept
+BOTH names while still storing and minting `super_admin`; stage B flips what is stored and minted; stage C drops the
+old name after the 30-day refresh-token window. The "frozen wire values" list below therefore needs one amendment:
+the `"super_admin"` literal in the database and the JWT *is* changing, deliberately, behind a compatibility window.
+What stays frozen is the browser-side `AuthContextRole` / `accountInfo.super_admin` key, the `refresh_token_super_admin`
+cookie name, and the `/superadmin/*` / `/api/superadmin/*` URL prefixes — the browser maps a received `host` onto its
+existing key with `normalizeWireRole`. Runbook: `db/migrations/SHARED_DB_CATCHUP.md` ("migration 081").
+
 **What the eventual rename covers:** ~64 user-visible strings ("Super Admin" → "Host" in page
 headings, button labels, error messages) and ~286 identifiers/filenames — `SuperAdminMain.tsx` →
 `HostMain.tsx`, the `SuperAdmin/` directory → `Host/`, `require_super_admin_role` →

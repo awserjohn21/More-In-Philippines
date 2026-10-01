@@ -680,3 +680,73 @@ psql "$SHARED" -c "select indexname from pg_indexes where tablename='slot_paymen
 **The contract migration is deliberately not in `db/migrations/` yet.** It must drop the two triggers above, the
 five old columns, and `ux_lawyer_time_slots_invoice_id` / `ux_lawyer_time_slots_onchain_payment_id`; the new code
 never writes any of them.
+
+## Follow-on: migration 081 (role vocabulary, STAGE A of 3) — APPLIED 2026-10-01
+
+`081_role_vocabulary_accept_host_and_tech.sql` is **phase 7, stage A**: every role CHECK is widened to accept BOTH
+`super_admin` and `host`, plus the inert `tech`, and 077's flag trigger learns that `host` is also a Host. **No stored
+row changes**, no token changes, no behaviour changes. Additive, safe for shared, and an older image keeps working
+(it only ever writes `super_admin`, which is still accepted).
+
+Seven CHECKs, each rewritten as the full union of what any branch needs: `users_role_check`,
+`persona_tab_permissions_role_check` and its anti-lockout `…_super_admin_always_enabled` (now `role NOT IN
+('super_admin','host') OR enabled`), `support_tickets_reporter_role_check`, `account_badges_badge_type_check`,
+`admin_persona_profiles_role_check` (`paralegal`,`tech`) and `user_invites_invited_role_check` (`paralegal`,`tech`).
+`audit_logs.actor_role` has no CHECK.
+
+**Applied to shared 2026-10-01** after a `pg_dump -Fc`. Result: all 7 constraints present, validated, and listing both
+`super_admin` and `host` (the staff-profile and invite ones list `paralegal`, `tech`); roles unchanged (client 71, lawyer 58,
+paralegal 4, super_admin 2); the `is_*` flags agree with `role` on all 135 users; 077's `users_sync_role()` now recognises
+`host`. The compile check and `sqlx prepare --check` pass against shared afterwards.
+
+**Apply BEFORE the new backend ships**, not because the new code needs a column (it does not), but so that the
+database already accepts `host` by the time any release starts minting it.
+
+```bash
+pg_dump -Fc "$SHARED" > shared_auto_db_backup_$(date +%Y%m%d_%H%M)_pre081.dump
+psql "$SHARED" -v ON_ERROR_STOP=1 -f db/migrations/081_role_vocabulary_accept_host_and_tech.sql
+```
+
+`cargo sqlx prepare` was re-run (query text changed to `IN ('super_admin','host')`); re-run it if shared is the DB
+you prepare against.
+
+Verify:
+
+```bash
+psql "$SHARED" -c "select conrelid::regclass, conname, pg_get_constraintdef(oid) from pg_constraint
+  where conname in ('users_role_check','persona_tab_permissions_role_check','persona_tab_permissions_super_admin_always_enabled',
+  'support_tickets_reporter_role_check','account_badges_badge_type_check','admin_persona_profiles_role_check','user_invites_invited_role_check');"
+  -- 7 rows, each listing both super_admin and host (the last two list paralegal, tech)
+psql "$SHARED" -c "select role, count(*) from users group by 1 order by 1;"   -- unchanged: nothing was rewritten
+```
+
+### The three stages (only A is in `db/migrations/`)
+
+The deploy VM applies **every** file in `db/migrations/` on a merge, so stages B and C are kept OUT of that folder
+until their turn — putting them there would collapse three releases back into one.
+
+**Stage B — flip the stored value (a later release, after A has been live).** Own migration (`082`) plus one code
+constant:
+- `UPDATE users SET role = 'host' WHERE role = 'super_admin'`; the same rename in `persona_tab_permissions.role`
+  (all rows — there is no `host` row to collide with), `account_badges.badge_type` and `support_tickets.reporter_role`;
+  `audit_logs.actor_role` is history and may be backfilled or left.
+- `CREATE OR REPLACE FUNCTION users_sync_role()` with `from_flags` returning `'host'` (the flag -> role direction is
+  the ONLY part of that function still hard-coded to the old name).
+- Code: `HOST_ROLE` in `structs/roles.rs` -> `"host"`; the literal `'super_admin'` in the SQL of
+  `super_admin_bootstrap.rs` (the INSERT / `ON CONFLICT … SET role`); the `INSERT`s that stamp `reporter_role` take it
+  from the JWT and need nothing. `Claims.role` minted becomes `host`; refresh tokens issued before the flip still carry
+  `super_admin` and keep working through `is_host_role` for up to the 30-day refresh window.
+- Frontend needs nothing: `normalizeWireRole` already maps `host` onto the frozen `super_admin` context key.
+- `users.tours_completed` still holds `'super_admin'` for everyone, but `api/account_tour.rs` excludes the Host from
+  tours entirely (`TOURED_ROLES`), so that array cannot cause a replay. Rewriting it is cosmetic.
+- Postman: `tab_permissions.json` already covers both names; switch the Host fixtures' forged role to `host`.
+
+**Stage C — drop the old name (after stage B plus the 30-day refresh window).** Remove `"super_admin"` from
+`is_host_role`, from the seven CHECKs and from `VALID_TAB_ROLES` / `TAB_ELIGIBILITY` (both sides, in lockstep — the
+parity test guards it), and delete `normalizeWireRole`'s mapping once no browser can hold an old session.
+
+**Deliberately NOT part of this phase** (decided: value vocabulary only): identifiers, filenames and the 25 "Super
+Admin" UI strings (`SuperAdminMain.tsx`, `require_super_admin_role`, …), the `/superadmin/*` and `/api/superadmin/*`
+URL prefixes, the `accountInfo.super_admin` localStorage key, and the `refresh_token_super_admin` cookie name. The
+repo's own note (`webrtc/docs/Change-Code-docs.md`, "Super Admin vs Host") lists these as wire boundaries; PR #243,
+which blocked the mechanical rename, merged 2026-07-30 and no longer does.

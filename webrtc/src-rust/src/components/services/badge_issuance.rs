@@ -23,6 +23,7 @@ use tracing::{error, warn};
 
 use crate::components::services::audit_log::{log_event, LogEventParams};
 use crate::components::services::badge_generator::generate_badge_image;
+use crate::components::structs::roles::canonical_role;
 
 /// The closed set of badge types, mirrored by the DB
 /// `account_badges_badge_type_check` constraint. Validated before any insert.
@@ -63,6 +64,9 @@ pub async fn attempt_account_badge_if_absent(pool: &PgPool, npub: &str, badge_ty
 /// Best-effort: all failures are logged and swallowed. Never returns an error to
 /// the caller so it can be dropped into any lifecycle path without risk.
 pub async fn attempt_account_badge(pool: &PgPool, npub: &str, badge_type: &str) {
+    // The Host has two names while it is renamed (see `structs::roles`). Collapse to the stored one first,
+    // so a `host` input can never create a second badge row beside the existing `super_admin` one.
+    let badge_type = canonical_role(badge_type);
     if !VALID_BADGE_TYPES.contains(&badge_type) {
         // Programming error — badge_type is server-derived, never client input.
         error!(

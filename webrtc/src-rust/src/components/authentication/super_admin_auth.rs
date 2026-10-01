@@ -5,6 +5,7 @@ use crate::components::authentication::global_auth::{error_response, verify_chal
 use crate::components::authentication::unified_auth::{fetch_login_user, gate_and_issue_session};
 use crate::components::errors::ApiError;
 use crate::components::structs::auth::{ChallengeStore, Claims, VerifyLoginRequest};
+use crate::components::structs::roles::{is_host_role, HOST_ROLE};
 
 /// `middleware::from_fn` guard for scopes that require the `super_admin` role.
 ///
@@ -31,7 +32,7 @@ pub async fn require_super_admin_role(
         }
     };
 
-    if claims.role != "super_admin" {
+    if !is_host_role(&claims.role) {
         warn!(user_id = claims.user_id, role = %claims.role, "[AUTH] super admin access denied");
         let resp = error_response(
             StatusCode::FORBIDDEN,
@@ -69,10 +70,10 @@ pub async fn verify_super_admin_login(
 
     let user = fetch_login_user(pool.get_ref(), &form.npub)
         .await?
-        .filter(|u| u.role == "super_admin")
+        .filter(|u| is_host_role(&u.role))
         .ok_or(ApiError::NotSuperAdmin)?;
 
-    let grant = gate_and_issue_session(pool.get_ref(), &user, "super_admin").await?;
+    let grant = gate_and_issue_session(pool.get_ref(), &user, HOST_ROLE).await?;
 
     let mut response = HttpResponse::Ok();
     if let Some(cookie) = grant.refresh_cookie {

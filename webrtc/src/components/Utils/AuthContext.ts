@@ -1,17 +1,28 @@
 import { jwtDecode } from "jwt-decode";
 import { clearCachedFix } from "./useGeolocation";
 
-// `super_admin` here is the wire role value, not a display label -- the product/UI term is
-// "Host" (see CLAUDE.md, the Host Dashboard, and `__tests__/hostdashboard/`), but the literal
-// stays "super_admin" everywhere it crosses a boundary: this union member, the derived
-// localStorage key below, `users.is_super_admin`, the JWT `role` claim, the `/api/superadmin/*`
-// and `/superadmin/*` path prefixes, and every `role IN ('super_admin', ...)` DB CHECK
-// constraint. Renaming this union member (or `ACCOUNT_INFO_KEYS.super_admin` below) would
+// `super_admin` here is the browser's own context key, not a display label -- the product/UI term is
+// "Host" (see CLAUDE.md, the Host Dashboard, and `__tests__/hostdashboard/`). The server is renaming
+// the stored/minted VALUE to "host" in stages (`normalizeWireRole` below maps what it sends onto this
+// key), but this union member, the derived localStorage key below, the `refresh_token_super_admin`
+// cookie name and the `/api/superadmin/*` and `/superadmin/*` path prefixes are deliberately NOT part
+// of that rename. Renaming this union member (or `ACCOUNT_INFO_KEYS.super_admin` below) would
 // silently orphan the `accountInfo.super_admin` key already sitting in every logged-in Host's
 // browser localStorage -- a rename here is a data migration, not a find-and-replace. See
 // webrtc/docs/Change-Code-docs.md ("Super Admin vs Host") for the full boundary list and why
-// the identifier rename is deferred until PR #243 merges.
+// the (cosmetic) identifier rename is a separate, still-deferred change.
 export type AuthContextRole = "client" | "lawyer" | "super_admin" | "paralegal";
+
+/**
+ * The server is renaming the Host's role from "super_admin" to "host" in stages (see
+ * `structs/roles.rs` on the backend and migration 081). The browser-side context keys above are frozen --
+ * they name localStorage entries already sitting in every logged-in Host's browser -- so the browser
+ * normalises a role it RECEIVES to the key it already uses. Apply it wherever a role is read out of a
+ * server response (login body, `/api/verify_bearer`); never to the keys themselves.
+ *
+ * A no-op while the server still says "super_admin", so it is safe to ship before the server changes.
+ */
+export const normalizeWireRole = (role: string): string => (role === "host" ? "super_admin" : role);
 
 const ACTIVE_CONTEXT_KEY = "auth.activeContext";
 const ACCOUNT_INFO_KEYS: Record<AuthContextRole, string> = {

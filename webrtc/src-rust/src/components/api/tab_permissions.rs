@@ -13,6 +13,7 @@ use crate::components::authentication::global_auth::{check_auth_bearer, error_re
 use crate::components::errors::ApiError;
 use crate::components::services::audit_log::{log_event, LogEventParams};
 use crate::components::services::tab_access_cache::TabAccessCache;
+use crate::components::structs::roles::{canonical_role, is_host_role};
 use crate::components::structs::tab_permissions::{
     tab_eligible, TabPermissionRow, UpdateTabPermissionsRequest, VALID_TAB_KEYS, VALID_TAB_ROLES,
 };
@@ -72,7 +73,9 @@ pub async fn update_tab_permissions(
     let claims = check_auth_bearer(&req)?;
 
     for update in &body.updates {
-        if !VALID_TAB_ROLES.contains(&update.role.as_str()) {
+        // Stored in canonical form, whichever name the client used for the Host.
+        let role = canonical_role(&update.role);
+        if !VALID_TAB_ROLES.contains(&role) {
             return Err(ApiError::BadRequest(
                 "role must be one of: super_admin, paralegal".into(),
             ));
@@ -82,12 +85,12 @@ pub async fn update_tab_permissions(
                 "tab_key is not a recognized tab".into(),
             ));
         }
-        if update.role == "super_admin" && !update.enabled {
+        if is_host_role(role) && !update.enabled {
             return Err(ApiError::BadRequest(
                 "super_admin access cannot be disabled for any tab".into(),
             ));
         }
-        if update.enabled && !tab_eligible(&update.tab_key, &update.role) {
+        if update.enabled && !tab_eligible(&update.tab_key, role) {
             return Err(ApiError::BadRequest(format!(
                 "{} is not eligible for the {} tab",
                 update.role, update.tab_key
@@ -109,7 +112,7 @@ pub async fn update_tab_permissions(
              DO UPDATE SET enabled = EXCLUDED.enabled,
                            updated_by_user_id = EXCLUDED.updated_by_user_id,
                            updated_at = NOW()",
-            update.role,
+            canonical_role(&update.role),
             update.tab_key,
             update.enabled,
             claims.user_id
@@ -170,7 +173,8 @@ pub async fn get_my_tab_permissions(
 ) -> Result<HttpResponse, ApiError> {
     let claims = check_auth_bearer(&req)?;
 
-    if !VALID_TAB_ROLES.contains(&claims.role.as_str()) {
+    let caller_role = canonical_role(&claims.role);
+    if !VALID_TAB_ROLES.contains(&caller_role) {
         // Roles outside the dashboard-shell universe (client, lawyer) simply see no tabs.
         return Ok(HttpResponse::Ok().json(serde_json::json!({ "tab_keys": [] })));
     }
@@ -178,7 +182,7 @@ pub async fn get_my_tab_permissions(
     // super_admin is unconditionally eligible for everything it's eligible for at all (see
     // `tab_decision`), so skip the enabled-flag query and return the full eligible set --
     // consistent with the guard even if a super_admin row were somehow stale/missing.
-    let tab_keys: Vec<String> = if claims.role == "super_admin" {
+    let tab_keys: Vec<String> = if is_host_role(caller_role) {
         VALID_TAB_KEYS
             .iter()
             .filter(|t| tab_eligible(t, "super_admin"))

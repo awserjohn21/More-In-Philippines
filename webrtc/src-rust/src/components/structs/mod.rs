@@ -14,6 +14,7 @@ pub mod host_org_directory;
 pub mod matters;
 pub mod notifications;
 pub mod referrals;
+pub mod roles;
 pub mod screening;
 pub mod support_ticket;
 pub mod tab_permissions;

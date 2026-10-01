@@ -377,7 +377,7 @@ async fn resolve_document_access(
     {
         let allowed = row.lawyer_id == claims.user_id
             || claims.role == "paralegal"
-            || claims.role == "super_admin";
+            || crate::components::structs::roles::is_host_role(&claims.role);
         return Ok(Some((allowed, storage::document_bucket())));
     }
 

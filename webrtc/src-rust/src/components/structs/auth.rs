@@ -106,11 +106,12 @@ pub struct Claims {
     pub sub: String,
     /// Internal database ID of the user.
     pub user_id: i32,
-    /// User role (e.g., "user", "lawyer"). For the Host persona this is always the literal
-    /// `"super_admin"` -- the wire value, matched against `users.role` and every
-    /// `role IN ('super_admin', ...)` DB CHECK constraint. "Host" is the product/UI name only;
-    /// see `webrtc/docs/Change-Code-docs.md` ("Super Admin vs Host") for why this value is
-    /// frozen and every other boundary that must keep using it.
+    /// User role (e.g., "client", "lawyer"). For the Host persona this is `structs::roles::HOST_ROLE`
+    /// (currently `"super_admin"`), matched against `users.role` and the role CHECK constraints.
+    /// "Host" is the product/UI name, and the stored value is being renamed to it in stages: until
+    /// stage C, a token may carry EITHER name, so never compare this to the literal -- use
+    /// `roles::is_host_role`. See `webrtc/docs/Change-Code-docs.md` ("Super Admin vs Host") and
+    /// `db/migrations/SHARED_DB_CATCHUP.md` for the stages and what stays frozen.
     pub role: String,
     /// Type of token ("access" or "refresh").
     pub token_type: String,

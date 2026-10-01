@@ -34,7 +34,7 @@ pub async fn bootstrap_super_admin(pool: &PgPool) {
     }
 
     let existing: Result<i64, _> =
-        sqlx::query_scalar("SELECT count(*) FROM users WHERE role = 'super_admin'")
+        sqlx::query_scalar("SELECT count(*) FROM users WHERE role IN ('super_admin', 'host')")
             .fetch_one(pool)
             .await;
 
