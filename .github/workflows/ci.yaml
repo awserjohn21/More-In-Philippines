@@ -107,6 +107,7 @@ jobs:
           - badges.json
           - blossom.json
           - booking.json
+          - booking_payments.json
           - chat.json
           - db_api.json
           - host_branding.json

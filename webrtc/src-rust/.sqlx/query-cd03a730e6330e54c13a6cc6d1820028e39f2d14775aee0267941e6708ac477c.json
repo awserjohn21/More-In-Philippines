@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT client_id, lawyer_id FROM lawyer_time_slots WHERE payment_proof_key = $1",
+  "query": "SELECT s.client_id, s.lawyer_id\n         FROM slot_payments sp\n         JOIN lawyer_time_slots s ON s.id = sp.slot_id\n         WHERE sp.payment_proof_key = $1",
   "describe": {
     "columns": [
       {
@@ -24,5 +24,5 @@
       false
     ]
   },
-  "hash": "4d50acdfe6c88b969556e5263ce178cfa3ae647cee299c15ce38fa0074c5b0ec"
+  "hash": "cd03a730e6330e54c13a6cc6d1820028e39f2d14775aee0267941e6708ac477c"
 }

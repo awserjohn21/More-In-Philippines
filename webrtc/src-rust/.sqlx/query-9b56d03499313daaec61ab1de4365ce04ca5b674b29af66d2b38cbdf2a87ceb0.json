@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT client_id, lawyer_id, payment_tier, payment_proof_key, invoice_id, onchain_payment_id\n         FROM public.lawyer_time_slots WHERE id = $1",
+  "query": "SELECT s.client_id, s.lawyer_id, sp.payment_tier, sp.payment_proof_key, sp.invoice_id,\n                sp.onchain_payment_id\n         FROM public.lawyer_time_slots s\n         LEFT JOIN public.slot_payments sp ON sp.slot_id = s.id\n         WHERE s.id = $1",
   "describe": {
     "columns": [
       {
@@ -48,5 +48,5 @@
       true
     ]
   },
-  "hash": "fea66d7ff2de49e97e04e244ce55eab57732f37605097a500a131afa94f3efd0"
+  "hash": "9b56d03499313daaec61ab1de4365ce04ca5b674b29af66d2b38cbdf2a87ceb0"
 }

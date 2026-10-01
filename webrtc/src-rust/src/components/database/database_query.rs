@@ -530,7 +530,7 @@ pub async fn get_lawyer_unavailable_slots(
     // so the booking branch emits NULLs for them.
     let booked = sqlx::query_as!(
         LawyerTimeSlot,
-        "SELECT id, lawyer_id, client_id, start_time, end_time, status, reason, attorney_confirmed, payment_tier, lightning_payment_hash, payment_proof_key, NULL::varchar AS event_type, NULL::text AS title, NULL::text AS description FROM public.lawyer_time_slots WHERE lawyer_id = $1 AND (status = 'booked' OR (status = 'pending' AND reserved_until > now())) ORDER BY start_time ASC",
+        "SELECT id, lawyer_id, client_id, start_time, end_time, status, reason, attorney_confirmed, NULL::varchar AS payment_tier, NULL::text AS lightning_payment_hash, NULL::text AS payment_proof_key, NULL::varchar AS event_type, NULL::text AS title, NULL::text AS description FROM public.lawyer_time_slots WHERE lawyer_id = $1 AND (status = 'booked' OR (status = 'pending' AND reserved_until > now())) ORDER BY start_time ASC",
         lawyer_id_i64
     )
     .fetch_all(pool.get_ref())
@@ -632,7 +632,7 @@ pub async fn get_my_unavailable_slots(
     // Fetch booked slots from lawyer_time_slots (no title/description columns there — see above).
     let booked = sqlx::query_as!(
         LawyerTimeSlot,
-        "SELECT id, lawyer_id, client_id, start_time, end_time, status, reason, attorney_confirmed, payment_tier, lightning_payment_hash, payment_proof_key, NULL::varchar AS event_type, NULL::text AS title, NULL::text AS description FROM public.lawyer_time_slots WHERE lawyer_id = $1 AND status = 'booked' ORDER BY start_time ASC",
+        "SELECT id, lawyer_id, client_id, start_time, end_time, status, reason, attorney_confirmed, sp.payment_tier, sp.lightning_payment_hash, sp.payment_proof_key, NULL::varchar AS event_type, NULL::text AS title, NULL::text AS description FROM public.lawyer_time_slots s LEFT JOIN public.slot_payments sp ON sp.slot_id = s.id WHERE lawyer_id = $1 AND status = 'booked' ORDER BY start_time ASC",
         lawyer_id_i64
     )
     .fetch_all(pool.get_ref())
@@ -870,8 +870,7 @@ pub async fn add_booked_slot(
     let promoted = sqlx::query!(
         "UPDATE public.lawyer_time_slots
          SET status = 'booked', reserved_until = NULL, updated_at = now(),
-             attorney_confirmed = $5, payment_tier = $6, lightning_payment_hash = $7,
-             payment_proof_key = $8, invoice_id = $9, onchain_payment_id = $10
+             attorney_confirmed = $5
          WHERE lawyer_id = $1 AND start_time = $2 AND end_time = $3
            AND client_id = $4 AND status = 'pending'
          RETURNING id",
@@ -879,12 +878,7 @@ pub async fn add_booked_slot(
         slot.start_time,
         slot.end_time,
         client_id,
-        auto_confirmed,
-        payment_tier,
-        lightning_payment_hash,
-        slot.payment_proof_key,
-        slot.invoice_id,
-        slot.onchain_payment_id
+        auto_confirmed
     )
     .fetch_optional(&mut *tx)
     .await
@@ -898,6 +892,26 @@ pub async fn add_booked_slot(
     })?;
 
     if let Some(row) = &promoted {
+        // Same transaction as the promotion: a reused invoice (23505 on ux_slot_payments_invoice_id)
+        // rolls the whole booking back, exactly as the unique index on the slot row used to.
+        record_slot_payment(
+            &mut tx,
+            row.id,
+            payment_tier.as_deref(),
+            lightning_payment_hash.as_deref(),
+            slot.payment_proof_key.as_deref(),
+            slot.invoice_id,
+            slot.onchain_payment_id,
+        )
+        .await
+        .map_err(|e| {
+            error!(error = ?e, "failed to record slot payment on promoted hold");
+            if is_unique_violation(&e) {
+                ApiError::Conflict("This invoice has already been used for a booking".into())
+            } else {
+                ApiError::Db(e)
+            }
+        })?;
         if auto_confirmed {
             let body = serde_json::json!({ "lawyer_npub": lawyer_npub }).to_string();
             create_notification(
@@ -981,15 +995,13 @@ pub async fn add_booked_slot(
 
     let inserted = sqlx::query!(
         "INSERT INTO public.lawyer_time_slots
-            (lawyer_id, client_id, start_time, end_time, status, attorney_confirmed,
-             payment_tier, lightning_payment_hash, payment_proof_key, invoice_id, onchain_payment_id, created_at, updated_at)
-         VALUES ($1, $2, $3, $4, 'booked', $5, $6, $7, $8, $9, $10, now(), now())
+            (lawyer_id, client_id, start_time, end_time, status, attorney_confirmed, created_at, updated_at)
+         VALUES ($1, $2, $3, $4, 'booked', $5, now(), now())
          ON CONFLICT (lawyer_id, start_time, end_time) WHERE status IN ('booked', 'pending')
          DO NOTHING
          RETURNING id",
         slot.lawyer_id as i64, client_id, slot.start_time, slot.end_time,
-        auto_confirmed, payment_tier, lightning_payment_hash, slot.payment_proof_key,
-        slot.invoice_id, slot.onchain_payment_id
+        auto_confirmed
     )
     .fetch_optional(&mut *tx)
     .await
@@ -1000,6 +1012,24 @@ pub async fn add_booked_slot(
     })?;
 
     if let Some(row) = &inserted {
+        record_slot_payment(
+            &mut tx,
+            row.id,
+            payment_tier.as_deref(),
+            lightning_payment_hash.as_deref(),
+            slot.payment_proof_key.as_deref(),
+            slot.invoice_id,
+            slot.onchain_payment_id,
+        )
+        .await
+        .map_err(|e| {
+            error!(error = ?e, "failed to record slot payment on new booking");
+            if is_unique_violation(&e) {
+                ApiError::Conflict("This invoice has already been used for a booking".into())
+            } else {
+                ApiError::Db(e)
+            }
+        })?;
         if auto_confirmed {
             let body = serde_json::json!({ "lawyer_npub": lawyer_npub }).to_string();
             create_notification(
@@ -1048,8 +1078,52 @@ pub async fn add_booked_slot(
     }
 }
 
+/// Records how a booking was paid, in `slot_payments`. A booking with none of the five (a pro bono
+/// booking) gets no row. Called inside the booking's own transaction, so the unique indexes on
+/// `invoice_id` / `onchain_payment_id` -- the replay guard that stops one payment funding two
+/// bookings -- abort the whole booking rather than leaving a booked slot with no payment on file.
+async fn record_slot_payment(
+    conn: &mut sqlx::PgConnection,
+    slot_id: i64,
+    payment_tier: Option<&str>,
+    lightning_payment_hash: Option<&str>,
+    payment_proof_key: Option<&str>,
+    invoice_id: Option<i32>,
+    onchain_payment_id: Option<i32>,
+) -> Result<(), sqlx::Error> {
+    if payment_tier.is_none()
+        && lightning_payment_hash.is_none()
+        && payment_proof_key.is_none()
+        && invoice_id.is_none()
+        && onchain_payment_id.is_none()
+    {
+        return Ok(());
+    }
+    sqlx::query!(
+        "INSERT INTO slot_payments
+                (slot_id, payment_tier, lightning_payment_hash, payment_proof_key, invoice_id,
+                 onchain_payment_id)
+         VALUES ($1, $2, $3, $4, $5, $6)
+         ON CONFLICT (slot_id) DO UPDATE
+            SET payment_tier           = EXCLUDED.payment_tier,
+                lightning_payment_hash = EXCLUDED.lightning_payment_hash,
+                payment_proof_key      = EXCLUDED.payment_proof_key,
+                invoice_id             = EXCLUDED.invoice_id,
+                onchain_payment_id     = EXCLUDED.onchain_payment_id",
+        slot_id,
+        payment_tier,
+        lightning_payment_hash,
+        payment_proof_key,
+        invoice_id,
+        onchain_payment_id
+    )
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
 /// True if a Postgres error is a unique-constraint violation (SQLSTATE 23505) — used to
-/// turn the `ux_lawyer_time_slots_invoice_id` replay guard into a clean 409 instead of a 500.
+/// turn the `ux_slot_payments_invoice_id` replay guard into a clean 409 instead of a 500.
 fn is_unique_violation(e: &sqlx::Error) -> bool {
     matches!(e, sqlx::Error::Database(db_err) if db_err.code().as_deref() == Some("23505"))
 }
@@ -1072,8 +1146,9 @@ pub async fn get_user_bookings_from_a_lawyer(
 
     let result = sqlx::query_as!(
         LawyerTimeSlot,
-        r#"SELECT id, lawyer_id, client_id, start_time, end_time, status, reason, attorney_confirmed, payment_tier, lightning_payment_hash, payment_proof_key, NULL::varchar AS event_type, NULL::text AS title, NULL::text AS description
-         FROM lawyer_time_slots
+        r#"SELECT id, lawyer_id, client_id, start_time, end_time, status, reason, attorney_confirmed, sp.payment_tier, sp.lightning_payment_hash, sp.payment_proof_key, NULL::varchar AS event_type, NULL::text AS title, NULL::text AS description
+         FROM lawyer_time_slots s
+         LEFT JOIN public.slot_payments sp ON sp.slot_id = s.id
          WHERE lawyer_id = $1 AND client_id = $2 AND status = 'booked'
          ORDER BY start_time ASC"#,
         *lawyer_id as i64,
@@ -1293,8 +1368,9 @@ pub async fn get_my_bookings(
     // feature, since both consume this same list endpoint.
     let result = sqlx::query_as!(
         LawyerTimeSlotWithClientNpub,
-        r#"SELECT s.id, s.lawyer_id, s.client_id, u.npub AS "client_npub?", s.start_time, s.end_time, s.status, s.reason, s.attorney_confirmed, s.payment_tier, s.lightning_payment_hash, s.payment_proof_key, s.created_at, s.matter_id
+        r#"SELECT s.id, s.lawyer_id, s.client_id, u.npub AS "client_npub?", s.start_time, s.end_time, s.status, s.reason, s.attorney_confirmed, sp.payment_tier, sp.lightning_payment_hash, sp.payment_proof_key, s.created_at, s.matter_id
          FROM public.lawyer_time_slots s
+         LEFT JOIN public.slot_payments sp ON sp.slot_id = s.id
          LEFT JOIN public.users u ON u.id = s.client_id
          WHERE s.lawyer_id = $1 AND s.status = 'booked'
          ORDER BY s.start_time ASC"#,
@@ -1322,8 +1398,9 @@ pub async fn get_booking_by_id(
 
     let slot = sqlx::query_as!(
         LawyerTimeSlot,
-        r#"SELECT id, lawyer_id, client_id, start_time, end_time, status, reason, attorney_confirmed, payment_tier, lightning_payment_hash, payment_proof_key, NULL::varchar AS event_type, NULL::text AS title, NULL::text AS description
-         FROM public.lawyer_time_slots
+        r#"SELECT id, lawyer_id, client_id, start_time, end_time, status, reason, attorney_confirmed, sp.payment_tier, sp.lightning_payment_hash, sp.payment_proof_key, NULL::varchar AS event_type, NULL::text AS title, NULL::text AS description
+         FROM public.lawyer_time_slots s
+         LEFT JOIN public.slot_payments sp ON sp.slot_id = s.id
          WHERE id = $1 AND lawyer_id = $2"#,
         id,
         lawyer_id
@@ -1630,7 +1707,7 @@ pub async fn get_all_unavailable_slots(
     // get_lawyer_unavailable_slots).
     let booked_slots = sqlx::query_as!(
         LawyerTimeSlot,
-        "SELECT id, lawyer_id, client_id, start_time, end_time, status, reason, attorney_confirmed, payment_tier, lightning_payment_hash, payment_proof_key, NULL::varchar as event_type, NULL::text AS title, NULL::text AS description FROM public.lawyer_time_slots WHERE status = 'booked' ORDER BY start_time ASC"
+        "SELECT id, lawyer_id, client_id, start_time, end_time, status, reason, attorney_confirmed, sp.payment_tier, sp.lightning_payment_hash, sp.payment_proof_key, NULL::varchar as event_type, NULL::text AS title, NULL::text AS description FROM public.lawyer_time_slots s LEFT JOIN public.slot_payments sp ON sp.slot_id = s.id WHERE status = 'booked' ORDER BY start_time ASC"
     )
     .fetch_all(pool.get_ref())
     .await

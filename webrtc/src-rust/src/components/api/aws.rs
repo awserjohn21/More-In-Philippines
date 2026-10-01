@@ -326,7 +326,10 @@ async fn resolve_document_access(
     // Payment proofs: strictly the booking's own client and lawyer — no super_admin
     // override, by design. Even Super Admin can't view these through this endpoint.
     if let Some(row) = sqlx::query!(
-        "SELECT client_id, lawyer_id FROM lawyer_time_slots WHERE payment_proof_key = $1",
+        "SELECT s.client_id, s.lawyer_id
+         FROM slot_payments sp
+         JOIN lawyer_time_slots s ON s.id = sp.slot_id
+         WHERE sp.payment_proof_key = $1",
         key
     )
     .fetch_optional(pool)

@@ -617,3 +617,66 @@ and 079's `trg_lawyer_approval_requests_sync_users`), the eight 078 columns, the
 three role booleans, `uq_users_lawyer_approved` (redundant: `npub` is already unique) and
 `idx_users_lawyer_cleanup_scan_v2` (rebuild the cleanup scan index against `lawyer_approval_requests`). The
 new code must not write any of the old columns by then — today it already doesn't.
+
+## Follow-on: migration 080 (slot_payments) — APPLIED 2026-10-01
+
+`080_slot_payments.sql` is **phase 6** (expand half). It moves the five payment-rail columns —
+`payment_tier`, `lightning_payment_hash`, `payment_proof_key`, `invoice_id`, `onchain_payment_id` — off
+`lawyer_time_slots` into `slot_payments` (PK `slot_id`, `ON DELETE CASCADE`, the two partial unique indexes
+moved across, plus an index on `payment_proof_key` for the document-access lookup). Nothing is dropped.
+Additive and safe for shared. **Requires nothing from 078/079**; it only touches `lawyer_time_slots`.
+
+**Applied to shared 2026-10-01** after a `pg_dump -Fc`. Result: 26 `slot_payments` rows (= the 26 slots that carried
+any payment data), 0 mismatches against the old columns, the five tier counts identical to before (`external_zap_only`
+12, `lud21_direct` 5, `lawyer_onchain_fallback` 4, `nip57_zap_verify` 4, `lud16_manual_confirm` 1), both triggers
+and all four indexes present, 279 slots (171 booked) unchanged. The compile check and `sqlx prepare --check` pass
+against shared afterwards. (The backup step took several minutes that time — `pg_dump` was just slow, with no
+lock waits — so give it room rather than re-running the migration.)
+
+**Apply BEFORE running the new backend.** Without it the new code fails with `relation "slot_payments" does not
+exist` on every slot listing (`/db_api/lawyer_bookings`, `/my_bookings`, `/get_my_bookings/{id}`,
+`/lawyer_unavailable_slots`), on `add_booked_slot`, on cancel/decline (the refund check) and on payment-proof
+downloads. The reverse is safe: an older image keeps working, because triggers mirror writes between the old
+columns and the new table in both directions (guarded with `pg_trigger_depth() = 0`).
+
+The paywall crate is **not** affected: its `payment_tier` / `invoice_id` belong to the `invoices` table, a
+different column with the same name. The plan estimated ~230 references and ~97 in the paywall; the real
+footprint is six slot `SELECT`s, the refund check, one lookup and the two statements in `add_booked_slot`, all
+compile-checked.
+
+Behaviour that changes with the new code:
+- **`GET /db_api/lawyer_unavailable_slots/{lawyer_id}` is unauthenticated and used to return every booked slot's
+  `payment_proof_key`, `lightning_payment_hash` and `payment_tier`.** It now returns those three as null (same JSON
+  shape). Nothing in the frontend reads them from that endpoint; they remain available to the booking's own
+  lawyer and client through the authenticated endpoints.
+- A booking's slot write and its payment record are separate statements in one transaction. A reused invoice still
+  fails the whole booking with 409 (`ux_slot_payments_invoice_id`).
+
+Checked on shared 2026-10-01 before writing it: 26 of 279 slots carry any payment data (booked 12, cancelled 14);
+tiers `external_zap_only` 12, `lud21_direct` 5, `lawyer_onchain_fallback` 4, `nip57_zap_verify` 4,
+`lud16_manual_confirm` 1; no foreign keys or CHECKs on the five columns.
+
+```bash
+pg_dump -Fc "$SHARED" > shared_auto_db_backup_$(date +%Y%m%d_%H%M)_pre080.dump
+psql "$SHARED" -v ON_ERROR_STOP=1 -f db/migrations/080_slot_payments.sql
+```
+
+`cargo sqlx prepare` must be re-run afterwards if shared is the DB you prepare against (already done against a
+scratch DB carrying 080).
+
+Verify:
+
+```bash
+psql "$SHARED" -c "select count(*) from slot_payments;"      -- expect 26
+psql "$SHARED" -c "select count(*) from lawyer_time_slots where payment_tier is not null or lightning_payment_hash is not null
+  or payment_proof_key is not null or invoice_id is not null or onchain_payment_id is not null;"      -- expect the same number
+psql "$SHARED" -c "select count(*) from lawyer_time_slots s join slot_payments p on p.slot_id=s.id where
+  (s.payment_tier,s.lightning_payment_hash,s.payment_proof_key,s.invoice_id,s.onchain_payment_id)
+  is distinct from (p.payment_tier,p.lightning_payment_hash,p.payment_proof_key,p.invoice_id,p.onchain_payment_id);"  -- expect 0
+psql "$SHARED" -c "select tgname from pg_trigger where tgname like '%slot_payments%' and not tgisinternal order by 1;"   -- 2 rows
+psql "$SHARED" -c "select indexname from pg_indexes where tablename='slot_payments' order by 1;"   -- pkey + 2 unique + proof_key
+```
+
+**The contract migration is deliberately not in `db/migrations/` yet.** It must drop the two triggers above, the
+five old columns, and `ux_lawyer_time_slots_invoice_id` / `ux_lawyer_time_slots_onchain_payment_id`; the new code
+never writes any of them.

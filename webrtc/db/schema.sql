@@ -4073,3 +4073,105 @@ SELECT u.id AS user_id,
        lar.reviewed_at
   FROM public.users u
   LEFT JOIN public.lawyer_approval_requests lar ON lar.user_id = u.id;
+
+-- ---------------------------------------------------------------------------
+-- Mirror of db/migrations/080_slot_payments.sql. slot_payments takes the five payment-rail columns off
+-- lawyer_time_slots; the old columns stay until the contract migration, kept in step by triggers in both
+-- directions. CI loads only this file. The COPY above loads lawyer_time_slots with the OLD column list, so
+-- this block runs after it and backfills slot_payments from it.
+-- ---------------------------------------------------------------------------
+
+--
+--
+--
+--
+
+CREATE TABLE IF NOT EXISTS public.slot_payments (
+    slot_id                BIGINT      PRIMARY KEY
+                                       REFERENCES public.lawyer_time_slots(id) ON DELETE CASCADE,
+    payment_tier           VARCHAR(32),
+    lightning_payment_hash TEXT,
+    payment_proof_key      TEXT,
+    invoice_id             INTEGER,
+    onchain_payment_id     INTEGER
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS ux_slot_payments_invoice_id
+    ON public.slot_payments (invoice_id) WHERE invoice_id IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS ux_slot_payments_onchain_payment_id
+    ON public.slot_payments (onchain_payment_id) WHERE onchain_payment_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_slot_payments_proof_key
+    ON public.slot_payments (payment_proof_key) WHERE payment_proof_key IS NOT NULL;
+
+
+CREATE OR REPLACE FUNCTION public.lawyer_time_slots_sync_slot_payments() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+  IF NEW.payment_tier IS NULL AND NEW.lightning_payment_hash IS NULL AND NEW.payment_proof_key IS NULL
+     AND NEW.invoice_id IS NULL AND NEW.onchain_payment_id IS NULL THEN
+    -- Nothing to record. On an UPDATE that cleared the columns, drop the now-empty row.
+    IF TG_OP = 'UPDATE' THEN
+      DELETE FROM public.slot_payments WHERE slot_id = NEW.id;
+    END IF;
+    RETURN NULL;
+  END IF;
+
+  INSERT INTO public.slot_payments
+         (slot_id, payment_tier, lightning_payment_hash, payment_proof_key, invoice_id, onchain_payment_id)
+  VALUES (NEW.id, NEW.payment_tier, NEW.lightning_payment_hash, NEW.payment_proof_key,
+          NEW.invoice_id, NEW.onchain_payment_id)
+  ON CONFLICT (slot_id) DO UPDATE
+     SET payment_tier           = EXCLUDED.payment_tier,
+         lightning_payment_hash = EXCLUDED.lightning_payment_hash,
+         payment_proof_key      = EXCLUDED.payment_proof_key,
+         invoice_id             = EXCLUDED.invoice_id,
+         onchain_payment_id     = EXCLUDED.onchain_payment_id
+   WHERE (slot_payments.payment_tier, slot_payments.lightning_payment_hash,
+          slot_payments.payment_proof_key, slot_payments.invoice_id, slot_payments.onchain_payment_id)
+         IS DISTINCT FROM
+         (EXCLUDED.payment_tier, EXCLUDED.lightning_payment_hash, EXCLUDED.payment_proof_key,
+          EXCLUDED.invoice_id, EXCLUDED.onchain_payment_id);
+  RETURN NULL;
+END $$;
+
+DROP TRIGGER IF EXISTS trg_lawyer_time_slots_sync_slot_payments ON public.lawyer_time_slots;
+CREATE TRIGGER trg_lawyer_time_slots_sync_slot_payments
+    AFTER INSERT OR UPDATE OF payment_tier, lightning_payment_hash, payment_proof_key,
+                              invoice_id, onchain_payment_id
+    ON public.lawyer_time_slots
+    FOR EACH ROW WHEN (pg_trigger_depth() = 0)
+    EXECUTE FUNCTION public.lawyer_time_slots_sync_slot_payments();
+
+CREATE OR REPLACE FUNCTION public.slot_payments_sync_lawyer_time_slots() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+  UPDATE public.lawyer_time_slots
+     SET payment_tier           = NEW.payment_tier,
+         lightning_payment_hash = NEW.lightning_payment_hash,
+         payment_proof_key      = NEW.payment_proof_key,
+         invoice_id             = NEW.invoice_id,
+         onchain_payment_id     = NEW.onchain_payment_id
+   WHERE id = NEW.slot_id
+     AND (payment_tier, lightning_payment_hash, payment_proof_key, invoice_id, onchain_payment_id)
+         IS DISTINCT FROM
+         (NEW.payment_tier, NEW.lightning_payment_hash, NEW.payment_proof_key,
+          NEW.invoice_id, NEW.onchain_payment_id);
+  RETURN NULL;
+END $$;
+
+DROP TRIGGER IF EXISTS trg_slot_payments_sync_lawyer_time_slots ON public.slot_payments;
+CREATE TRIGGER trg_slot_payments_sync_lawyer_time_slots
+    AFTER INSERT OR UPDATE ON public.slot_payments
+    FOR EACH ROW WHEN (pg_trigger_depth() = 0)
+    EXECUTE FUNCTION public.slot_payments_sync_lawyer_time_slots();
+
+-- ============================================================
+-- Postman/Newman fixtures for postman/collections/booking_payments.json: four invoices that belong to
+-- the booking-client fixture (id 27) and the fixture lawyer 24. add_booked_slot only accepts an invoice
+-- that is paid (or comes with a payment proof) AND belongs to the caller and to the lawyer, so these have
+-- to exist before a booking can carry a payment. High ids keep clear of the sequence.
+--   9001  paid, nip57_zap_verify          auto-verified rail          -> refundable
+--   9002  paid, lud21_direct              auto-verified rail          -> refundable
+--   9003  unpaid, lud16_manual_confirm    lawyer reviews the proof    -> never refundable
+--   9004  unpaid, lud21_direct            relabelled external_zap_only when booked with a proof -> never refundable
+-- ============================================================
