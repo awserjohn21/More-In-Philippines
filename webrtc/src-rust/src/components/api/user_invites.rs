@@ -297,14 +297,10 @@ pub async fn redeem_invite(
     // the old `approval_status = 'approved'` on conflict would have silently approved a pending
     // lawyer as a side effect of redeeming someone else's invite.
     let user = sqlx::query!(
-        "INSERT INTO users (npub, role, approval_status)
-         VALUES ($1, $2, 'approved')
+        "INSERT INTO users (npub, role)
+         VALUES ($1, $2)
          ON CONFLICT (npub) DO UPDATE SET
-            role = CASE WHEN users.role = 'client' THEN EXCLUDED.role ELSE users.role END,
-            approval_status = CASE
-                WHEN users.role IN ('client', 'paralegal') THEN 'approved'
-                ELSE users.approval_status
-            END
+            role = CASE WHEN users.role = 'client' THEN EXCLUDED.role ELSE users.role END
          RETURNING id, npub, role",
         body.npub,
         invite.invited_role

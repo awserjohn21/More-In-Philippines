@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT approval_status FROM users WHERE npub = $1 AND role = 'lawyer'",
+  "query": "SELECT lar.approval_status\n         FROM users u JOIN lawyer_approval_requests lar ON lar.user_id = u.id\n         WHERE u.npub = $1 AND u.role = 'lawyer'\n         FOR UPDATE OF lar",
   "describe": {
     "columns": [
       {
@@ -18,5 +18,5 @@
       false
     ]
   },
-  "hash": "dc8680a6f7f529ae2b080c8e808f19f52d544f8758da6f378bf4fb9b19bed054"
+  "hash": "e865925bb17dc0055699fd7c8d7b81584d1073ddf94a5b215450f9ac074543d8"
 }

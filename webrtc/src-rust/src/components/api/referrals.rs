@@ -110,9 +110,10 @@ pub async fn create_referral(
     // `approval_status = 'approved'` matches what GET /db_api/lawyers exposes, so the directory
     // a referral is made from and the check here cannot disagree about who is referable.
     let recipient_ok = sqlx::query_scalar::<_, i64>(
-        "SELECT COUNT(1)::bigint FROM users
-         WHERE id = $1 AND role = 'lawyer' AND approval_status = 'approved'
-           AND deactivated_at IS NULL",
+        "SELECT COUNT(1)::bigint FROM users u
+         JOIN lawyer_approval_requests lar ON lar.user_id = u.id
+         WHERE u.id = $1 AND u.role = 'lawyer' AND lar.approval_status = 'approved'
+           AND u.deactivated_at IS NULL",
     )
     .bind(payload.referred_to_lawyer_id)
     .fetch_one(pool.get_ref())

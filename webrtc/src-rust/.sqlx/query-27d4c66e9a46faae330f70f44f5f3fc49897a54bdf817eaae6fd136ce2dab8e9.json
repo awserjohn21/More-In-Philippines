@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "UPDATE users SET approval_status = 'approved', previously_approved = true, reviewed_at = NOW()\n         WHERE npub = $1 AND role = 'lawyer'\n         RETURNING id",
+  "query": "UPDATE users SET previously_approved = true\n         WHERE npub = $1 AND role = 'lawyer'\n         RETURNING id",
   "describe": {
     "columns": [
       {
@@ -18,5 +18,5 @@
       false
     ]
   },
-  "hash": "4ea0bb010bea9b73eda07b1190e795b16c1703cb96d47e104ac3a4851ed94b78"
+  "hash": "27d4c66e9a46faae330f70f44f5f3fc49897a54bdf817eaae6fd136ce2dab8e9"
 }

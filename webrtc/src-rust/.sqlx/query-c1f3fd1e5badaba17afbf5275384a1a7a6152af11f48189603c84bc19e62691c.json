@@ -1,21 +1,21 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT u.id AS \"id!\", u.npub AS \"npub!\", u.role AS \"role!\", u.role = 'lawyer' AS \"is_lawyer!\", u.approval_status AS \"approval_status!\", u.role = 'super_admin' AS \"is_super_admin!\", u.rejection_feedback, u.profile_pic_url, u.lightning_contact, lp.consultation_fee_sats, lpm.onchain_address FROM users u LEFT JOIN lawyer_profiles lp ON lp.user_id = u.id LEFT JOIN lawyer_payment_methods lpm ON lpm.user_id = u.id",
+  "query": "SELECT u.id, u.npub, u.role, u.role = 'lawyer' AS \"is_lawyer!\", aa.approval_status AS \"approval_status!\", u.role = 'super_admin' AS \"is_super_admin!\", aa.rejection_feedback, u.profile_pic_url, u.lightning_contact, lp.consultation_fee_sats, lpm.onchain_address FROM users u JOIN account_approval aa ON aa.user_id = u.id LEFT JOIN lawyer_profiles lp ON lp.user_id = u.id LEFT JOIN lawyer_payment_methods lpm ON lpm.user_id = u.id WHERE u.npub = $1",
   "describe": {
     "columns": [
       {
         "ordinal": 0,
-        "name": "id!",
+        "name": "id",
         "type_info": "Int4"
       },
       {
         "ordinal": 1,
-        "name": "npub!",
+        "name": "npub",
         "type_info": "Text"
       },
       {
         "ordinal": 2,
-        "name": "role!",
+        "name": "role",
         "type_info": "Varchar"
       },
       {
@@ -60,12 +60,14 @@
       }
     ],
     "parameters": {
-      "Left": []
+      "Left": [
+        "Text"
+      ]
     },
     "nullable": [
-      true,
-      true,
-      true,
+      false,
+      false,
+      false,
       null,
       true,
       null,
@@ -76,5 +78,5 @@
       true
     ]
   },
-  "hash": "76df2bf49c87b349a364796b468e2479eaa24a9ae8b3715f3228562d034668e8"
+  "hash": "c1f3fd1e5badaba17afbf5275384a1a7a6152af11f48189603c84bc19e62691c"
 }

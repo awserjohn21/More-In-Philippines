@@ -54,10 +54,10 @@ pub async fn bootstrap_super_admin(pool: &PgPool) {
     }
 
     // One statement so a row created by a concurrent login cannot slip in between a check and
-    // an insert. `approved` because a super admin is not subject to lawyer approval.
+    // an insert. No approval row: a super admin has no approval workflow.
     let res = sqlx::query(
-        "INSERT INTO users (npub, role, approval_status)
-         VALUES ($1, 'super_admin', 'approved')
+        "INSERT INTO users (npub, role)
+         VALUES ($1, 'super_admin')
          ON CONFLICT (npub) DO UPDATE SET role = 'super_admin'",
     )
     .bind(npub)

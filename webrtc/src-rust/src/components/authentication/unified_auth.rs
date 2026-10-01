@@ -40,17 +40,19 @@ use chrono::{Duration as ChronoDuration, Utc};
 /// endpoint into the shape below, the legacy wrappers into their existing ones.
 pub enum LoginStatus {
     Ok,
-    /// Staff awaiting approval. Deliberately carries no token.
+    /// Lawyer awaiting approval. Still carries a token: a pending lawyer needs a session to reach
+    /// `/profile` and see their status. (Paralegals used to be gated here too, with no token; they
+    /// have no approval state now -- see `gate_and_issue_session`.)
     PendingApproval,
-    /// Lawyer only. Rejected staff get a 403 instead; a rejected lawyer needs a session to
-    /// reach `/profile` and resubmit.
+    /// Lawyer only: a rejected lawyer needs a session to reach `/profile` and resubmit.
     Rejected,
 }
 
 pub struct SessionGrant {
     pub role: &'static str,
     pub status: LoginStatus,
-    /// `None` only for a staff `PendingApproval`.
+    /// Always `Some` today. It stays an `Option` because the response and the legacy wrappers are
+    /// written against that shape, and a future gate may withhold a token again.
     pub access_token: Option<String>,
     pub refresh_cookie: Option<Cookie<'static>>,
     pub approval_status: String,
@@ -88,8 +90,8 @@ pub async fn fetch_login_user(
 ) -> Result<Option<LoginUserRow>, ApiError> {
     let user = sqlx::query_as!(
         LoginUserRow,
-        "SELECT id, npub, role, approval_status, rejection_feedback
-         FROM users WHERE npub = $1",
+        "SELECT u.id, u.npub, u.role, aa.approval_status AS \"approval_status!\", aa.rejection_feedback
+         FROM users u JOIN account_approval aa ON aa.user_id = u.id WHERE u.npub = $1",
         npub
     )
     .fetch_optional(pool)
@@ -101,14 +103,22 @@ pub async fn fetch_login_user(
 /// The shared login core. Every login handler -- unified and legacy -- goes through this and
 /// nothing else, so the two can't drift.
 ///
-/// The per-role gate below is exactly today's behaviour, divergences and all:
+/// The per-role gate below:
 ///
-/// | role        | flag missing         | pending                  | rejected  |
+/// | role        | role not held        | pending                  | rejected  |
 /// |-------------|----------------------|--------------------------|-----------|
-/// | super_admin | 403 NOT_SUPER_ADMIN  | ignored -> ok            | ignored -> ok |
-/// | paralegal   | 403 NOT_PARALEGAL    | 200 pending, no token    | 403 REJECTED |
+/// | super_admin | 403 NOT_SUPER_ADMIN  | n/a (no approval state)  | n/a       |
+/// | paralegal   | 403 NOT_PARALEGAL    | n/a (no approval state)  | n/a       |
 /// | lawyer      | 403 (unified) *      | 200 pending + token      | 200 rejected + token |
 /// | client      | n/a                  | n/a                      | n/a       |
+///
+/// Only lawyers have an approval workflow (`lawyer_approval_requests`); the `approval_status` the
+/// other roles carry is the view `account_approval`'s constant 'approved'. A paralegal used to be
+/// gated on 'pending' (200, no token) and 'rejected' (403 REJECTED), but nothing could ever write
+/// either state to a paralegal: invites create them 'approved' and the only writers of 'pending' are
+/// lawyer-only. Those arms were reachable solely through the multi-persona state that `users.role`
+/// made unrepresentable, where a paralegal who also applied as a lawyer locked themselves out of
+/// staff login. They are deleted, not left as dead code.
 ///
 /// \* the legacy `/verify_lawyer` wrapper handles its `needs_verification` case before calling
 /// this; see the module docs.
@@ -136,31 +146,14 @@ pub async fn gate_and_issue_session(
     // 2. A deactivated account keeps its row and its history but must not receive tokens.
     ensure_account_active(pool, user.id).await?;
 
-    // 3. Approval gate. Only staff are blocked here; see the table above.
+    // 3. Approval gate. Only lawyers have an approval state; see the table above.
     let status = match role {
-        "paralegal" => match user.approval_status.as_str() {
-            "pending" => {
-                return Ok(SessionGrant {
-                    role,
-                    status: LoginStatus::PendingApproval,
-                    access_token: None,
-                    refresh_cookie: None,
-                    approval_status: user.approval_status.clone(),
-                    rejection_feedback: user.rejection_feedback.clone(),
-                });
-            }
-            "rejected" => {
-                log_login_failure(pool, user, role, "Account rejected").await;
-                return Err(ApiError::role_not_held("REJECTED", "Account rejected"));
-            }
-            _ => LoginStatus::Ok,
-        },
         "lawyer" => match user.approval_status.as_str() {
             "pending" => LoginStatus::PendingApproval,
             "rejected" => LoginStatus::Rejected,
             _ => LoginStatus::Ok,
         },
-        // super_admin and client are never gated on approval_status.
+        // super_admin, paralegal and client have no approval state to gate on.
         _ => LoginStatus::Ok,
     };
 

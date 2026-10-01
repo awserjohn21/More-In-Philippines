@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "INSERT INTO users (npub, approval_status) VALUES ($1, 'approved') RETURNING id, npub, role, role = 'lawyer' AS \"is_lawyer!\", approval_status, role = 'super_admin' AS \"is_super_admin!\", rejection_feedback, profile_pic_url, lightning_contact, NULL::int4 AS \"consultation_fee_sats?\", NULL::text AS \"onchain_address?\"",
+  "query": "INSERT INTO users (npub) VALUES ($1) RETURNING id, npub, role, role = 'lawyer' AS \"is_lawyer!\", 'approved'::text AS \"approval_status!\", role = 'super_admin' AS \"is_super_admin!\", NULL::text AS \"rejection_feedback?\", profile_pic_url, lightning_contact, NULL::int4 AS \"consultation_fee_sats?\", NULL::text AS \"onchain_address?\"",
   "describe": {
     "columns": [
       {
@@ -25,8 +25,8 @@
       },
       {
         "ordinal": 4,
-        "name": "approval_status",
-        "type_info": "Varchar"
+        "name": "approval_status!",
+        "type_info": "Text"
       },
       {
         "ordinal": 5,
@@ -35,7 +35,7 @@
       },
       {
         "ordinal": 6,
-        "name": "rejection_feedback",
+        "name": "rejection_feedback?",
         "type_info": "Text"
       },
       {
@@ -69,14 +69,14 @@
       false,
       false,
       null,
-      false,
       null,
-      true,
+      null,
+      null,
       true,
       true,
       null,
       null
     ]
   },
-  "hash": "d9c4bcb2e08e0477357861a08a0f8776d6e850e59c9ac4be8403af40c774df97"
+  "hash": "926651adfec78b6fab84d9a3f9069b96dcd01cd535b21186d04cbbaee792be0b"
 }

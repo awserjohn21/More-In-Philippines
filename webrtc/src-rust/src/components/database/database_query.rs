@@ -46,7 +46,7 @@ use tracing::{debug, error, info, warn};
 ///
 /// Returns a JSON array of `UserInfo` objects. Requires a valid Bearer token.
 pub async fn get_users_table(pool: web::Data<sqlx::PgPool>) -> Result<HttpResponse, ApiError> {
-    let result = sqlx::query_as!(UserInfo, "SELECT u.id AS \"id!\", u.npub AS \"npub!\", u.role AS \"role!\", u.role = 'lawyer' AS \"is_lawyer!\", u.approval_status AS \"approval_status!\", u.role = 'super_admin' AS \"is_super_admin!\", u.rejection_feedback, u.profile_pic_url, u.lightning_contact, lp.consultation_fee_sats, lpm.onchain_address FROM users u LEFT JOIN lawyer_profiles lp ON lp.user_id = u.id LEFT JOIN lawyer_payment_methods lpm ON lpm.user_id = u.id")
+    let result = sqlx::query_as!(UserInfo, "SELECT u.id AS \"id!\", u.npub AS \"npub!\", u.role AS \"role!\", u.role = 'lawyer' AS \"is_lawyer!\", aa.approval_status AS \"approval_status!\", u.role = 'super_admin' AS \"is_super_admin!\", aa.rejection_feedback, u.profile_pic_url, u.lightning_contact, lp.consultation_fee_sats, lpm.onchain_address FROM users u JOIN account_approval aa ON aa.user_id = u.id LEFT JOIN lawyer_profiles lp ON lp.user_id = u.id LEFT JOIN lawyer_payment_methods lpm ON lpm.user_id = u.id")
         .fetch_all(pool.get_ref())
         .await;
 
@@ -194,11 +194,13 @@ pub async fn get_lawyers(
                       COALESCE(array_agg(pa.name) FILTER (WHERE pa.name IS NOT NULL), '{}') AS "specialization!",
                       bool_or(ab.id IS NOT NULL) AS "has_badge!"
                FROM users u
+               JOIN lawyer_approval_requests lar
+                 ON lar.user_id = u.id AND lar.approval_status = 'approved'
                LEFT JOIN lawyer_practice_areas lpa ON lpa.lawyer_id = u.id
                LEFT JOIN practice_areas pa ON pa.id = lpa.practice_area_id
                LEFT JOIN account_badges ab
                       ON ab.npub = u.npub AND ab.badge_type = 'lawyer' AND ab.revoked_at IS NULL
-               WHERE u.role = 'lawyer' AND u.approval_status = 'approved'
+               WHERE u.role = 'lawyer'
                GROUP BY u.id, u.npub"#
         )
         .fetch_all(pool.get_ref())
@@ -210,11 +212,13 @@ pub async fn get_lawyers(
                       COALESCE(array_agg(pa.name) FILTER (WHERE pa.name IS NOT NULL), '{}') AS "specialization!",
                       bool_or(ab.id IS NOT NULL) AS "has_badge!"
                FROM users u
+               JOIN lawyer_approval_requests lar
+                 ON lar.user_id = u.id AND lar.approval_status = 'approved'
                LEFT JOIN lawyer_practice_areas lpa ON lpa.lawyer_id = u.id
                LEFT JOIN practice_areas pa ON pa.id = lpa.practice_area_id
                LEFT JOIN account_badges ab
                       ON ab.npub = u.npub AND ab.badge_type = 'lawyer' AND ab.revoked_at IS NULL
-               WHERE u.role = 'lawyer' AND u.approval_status = 'approved'
+               WHERE u.role = 'lawyer'
                  AND EXISTS (
                    SELECT 1 FROM lawyer_practice_areas pa2
                    JOIN practice_areas p2 ON p2.id = pa2.practice_area_id
@@ -1546,7 +1550,8 @@ pub async fn store_probono_docs(
 
     let is_valid_lawyer = sqlx::query_scalar!(
         r#"SELECT EXISTS(
-            SELECT 1 FROM users WHERE id::bigint = $1 AND role = 'lawyer' AND approval_status = 'approved'
+            SELECT 1 FROM users u JOIN lawyer_approval_requests lar ON lar.user_id = u.id
+             WHERE u.id::bigint = $1 AND u.role = 'lawyer' AND lar.approval_status = 'approved'
         ) as "exists!""#,
         docs.lawyer_id
     )
@@ -1591,8 +1596,9 @@ pub async fn get_approved_lawyers_resources(
     // lawyer must not appear as if they were still available.
     let lawyers = sqlx::query_as!(
         LawyerInfo,
-        "SELECT id, npub FROM users
-         WHERE role = 'lawyer' AND approval_status = 'approved' AND deactivated_at IS NULL"
+        "SELECT u.id, u.npub FROM users u
+         JOIN lawyer_approval_requests lar ON lar.user_id = u.id
+         WHERE u.role = 'lawyer' AND lar.approval_status = 'approved' AND u.deactivated_at IS NULL"
     )
     .fetch_all(pool.get_ref())
     .await
@@ -1668,7 +1674,7 @@ pub async fn get_paralegal_resources(
     let paralegals = sqlx::query_as!(
         LawyerInfo,
         "SELECT id, npub FROM public.users
-         WHERE role = 'paralegal' AND approval_status = 'approved' AND deactivated_at IS NULL"
+         WHERE role = 'paralegal' AND deactivated_at IS NULL"
     )
     .fetch_all(pool.get_ref())
     .await

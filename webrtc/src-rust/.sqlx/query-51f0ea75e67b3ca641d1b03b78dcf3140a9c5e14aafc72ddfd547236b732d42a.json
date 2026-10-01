@@ -1,11 +1,11 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT approval_status, rejection_feedback FROM users WHERE id = $1",
+  "query": "SELECT approval_status AS \"approval_status!\", rejection_feedback\n         FROM account_approval WHERE user_id = $1",
   "describe": {
     "columns": [
       {
         "ordinal": 0,
-        "name": "approval_status",
+        "name": "approval_status!",
         "type_info": "Varchar"
       },
       {
@@ -20,9 +20,9 @@
       ]
     },
     "nullable": [
-      false,
+      true,
       true
     ]
   },
-  "hash": "383abc752d76a42b59170f37e8f333e85a8b185c319dab6f56fe6501a4667d71"
+  "hash": "51f0ea75e67b3ca641d1b03b78dcf3140a9c5e14aafc72ddfd547236b732d42a"
 }

@@ -82,52 +82,70 @@ pub async fn register_user(
         }
     }
 
-    let user_result = sqlx::query!(
-        "
-        INSERT INTO users (npub, role, approval_status, profile_pic_url, live_check_photo)
-        VALUES ($1, CASE WHEN $2 THEN 'lawyer' ELSE 'client' END,
-                CASE WHEN $2 THEN 'pending' ELSE 'approved' END, $3, $4)
-        ON CONFLICT (npub)
-        DO UPDATE SET
-            role = CASE
-                WHEN users.role = 'client' AND EXCLUDED.role = 'lawyer' THEN 'lawyer'
-                ELSE users.role
-            END,
-            approval_status = CASE
-                WHEN EXCLUDED.role = 'lawyer' THEN 'pending'
-                ELSE users.approval_status
-            END,
-            profile_pic_url = COALESCE(EXCLUDED.profile_pic_url, users.profile_pic_url),
-            live_check_photo = COALESCE(EXCLUDED.live_check_photo, users.live_check_photo)
-        RETURNING id, npub, role
-        ",
-        form.npub,
-        form.is_lawyer,
-        form.profile_pic_url.as_deref(),
-        form.live_check_photo.as_deref()
-    )
-    .fetch_one(pool.get_ref())
+    // One transaction for the user, the lawyer's profile row and their approval request. The sync
+    // trigger (migration 079) copies the new lawyer's `users.approval_status` -- the column default,
+    // 'approved' -- into the request row the moment the users row exists, and the upsert below is what
+    // makes it 'pending'. Outside a transaction that 'approved' would be briefly observable.
+    //
+    // Registering as a lawyer resets the request to 'pending' even for an existing lawyer; that is what
+    // the single-column version of this statement always did, preserved as it was.
+    let user_result = async {
+        let mut tx = pool.begin().await?;
+
+        let user = sqlx::query!(
+            "
+            INSERT INTO users (npub, role, profile_pic_url)
+            VALUES ($1, CASE WHEN $2 THEN 'lawyer' ELSE 'client' END, $3)
+            ON CONFLICT (npub)
+            DO UPDATE SET
+                role = CASE
+                    WHEN users.role = 'client' AND EXCLUDED.role = 'lawyer' THEN 'lawyer'
+                    ELSE users.role
+                END,
+                profile_pic_url = COALESCE(EXCLUDED.profile_pic_url, users.profile_pic_url)
+            RETURNING id, npub, role
+            ",
+            form.npub,
+            form.is_lawyer,
+            form.profile_pic_url.as_deref()
+        )
+        .fetch_one(&mut *tx)
+        .await?;
+
+        if form.is_lawyer && user.role == "lawyer" {
+            // Every lawyer owns a profile row (fee and pro bono limit live there, and the lawyer_id
+            // foreign keys point at it) and exactly one approval request.
+            sqlx::query!(
+                "INSERT INTO lawyer_profiles (user_id) VALUES ($1) ON CONFLICT (user_id) DO NOTHING",
+                user.id
+            )
+            .execute(&mut *tx)
+            .await?;
+
+            sqlx::query!(
+                "INSERT INTO lawyer_approval_requests (user_id, approval_status, live_check_photo)
+                 VALUES ($1, 'pending', $2)
+                 ON CONFLICT (user_id) DO UPDATE
+                    SET approval_status  = 'pending',
+                        live_check_photo = COALESCE(EXCLUDED.live_check_photo,
+                                                    lawyer_approval_requests.live_check_photo),
+                        updated_at       = now()",
+                user.id,
+                form.live_check_photo.as_deref()
+            )
+            .execute(&mut *tx)
+            .await?;
+        }
+
+        tx.commit().await?;
+        Ok::<_, sqlx::Error>(user)
+    }
     .await;
 
     match user_result {
         Ok(user) => {
             let is_lawyer = user.role == "lawyer";
             if is_lawyer {
-                // Every lawyer owns a profile row: fee and pro bono limit live there, and the
-                // lawyer_id foreign keys point at it.
-                if let Err(e) = sqlx::query!(
-                    "INSERT INTO lawyer_profiles (user_id) VALUES ($1) ON CONFLICT (user_id) DO NOTHING",
-                    user.id
-                )
-                .execute(pool.get_ref())
-                .await
-                {
-                    error!(error = ?e, user_id = user.id, npub = %user.npub, "[AUTH] lawyer profile creation failed during registration");
-                    return HttpResponse::InternalServerError().json(serde_json::json!({
-                        "error": "User registered, but failed to create lawyer profile.",
-                        "code": "LAWYER_PROFILE_CREATE_FAILED"
-                    }));
-                }
                 if let Err(e) = create_room_for_user(pool.get_ref(), user.id, &user.npub).await {
                     error!(error = ?e, user_id = user.id, npub = %user.npub, "[AUTH] room creation failed during registration");
                     return HttpResponse::InternalServerError().json(serde_json::json!({
@@ -785,13 +803,16 @@ pub async fn refresh_token(
     // Re-read approval_status fresh from the DB (rather than carrying over the old token's
     // value) so it doesn't stay stale for a full refresh-token lifetime (30 days) when it can
     // instead be refreshed every access-token rotation.
-    let row = sqlx::query!("SELECT approval_status FROM users WHERE id = $1", user_id)
-        .fetch_optional(pool.get_ref())
-        .await
-        .map_err(|e| {
-            error!(error = ?e, user_id, "[AUTH] db error while refreshing approval status");
-            ApiError::Db(e)
-        })?;
+    let row = sqlx::query!(
+        "SELECT approval_status AS \"approval_status!\" FROM account_approval WHERE user_id = $1",
+        user_id
+    )
+    .fetch_optional(pool.get_ref())
+    .await
+    .map_err(|e| {
+        error!(error = ?e, user_id, "[AUTH] db error while refreshing approval status");
+        ApiError::Db(e)
+    })?;
 
     let approval_status = row
         .map(|r| r.approval_status)
@@ -908,7 +929,7 @@ pub async fn verify_challenge(
 pub async fn get_or_create_user(pool: &sqlx::PgPool, npub: &str) -> Result<UserInfo, ApiError> {
     if let Some(user) = sqlx::query_as!(
         UserInfo,
-        "SELECT u.id, u.npub, u.role, u.role = 'lawyer' AS \"is_lawyer!\", u.approval_status, u.role = 'super_admin' AS \"is_super_admin!\", u.rejection_feedback, u.profile_pic_url, u.lightning_contact, lp.consultation_fee_sats, lpm.onchain_address FROM users u LEFT JOIN lawyer_profiles lp ON lp.user_id = u.id LEFT JOIN lawyer_payment_methods lpm ON lpm.user_id = u.id WHERE u.npub = $1",
+        "SELECT u.id, u.npub, u.role, u.role = 'lawyer' AS \"is_lawyer!\", aa.approval_status AS \"approval_status!\", u.role = 'super_admin' AS \"is_super_admin!\", aa.rejection_feedback, u.profile_pic_url, u.lightning_contact, lp.consultation_fee_sats, lpm.onchain_address FROM users u JOIN account_approval aa ON aa.user_id = u.id LEFT JOIN lawyer_profiles lp ON lp.user_id = u.id LEFT JOIN lawyer_payment_methods lpm ON lpm.user_id = u.id WHERE u.npub = $1",
         npub
     )
     .fetch_optional(pool)
@@ -920,7 +941,7 @@ pub async fn get_or_create_user(pool: &sqlx::PgPool, npub: &str) -> Result<UserI
     // Create new user if non existent
     let new_user = sqlx::query_as!(
         UserInfo,
-        "INSERT INTO users (npub, approval_status) VALUES ($1, 'approved') RETURNING id, npub, role, role = 'lawyer' AS \"is_lawyer!\", approval_status, role = 'super_admin' AS \"is_super_admin!\", rejection_feedback, profile_pic_url, lightning_contact, NULL::int4 AS \"consultation_fee_sats?\", NULL::text AS \"onchain_address?\"",
+        "INSERT INTO users (npub) VALUES ($1) RETURNING id, npub, role, role = 'lawyer' AS \"is_lawyer!\", 'approved'::text AS \"approval_status!\", role = 'super_admin' AS \"is_super_admin!\", NULL::text AS \"rejection_feedback?\", profile_pic_url, lightning_contact, NULL::int4 AS \"consultation_fee_sats?\", NULL::text AS \"onchain_address?\"",
         npub
     )
     .fetch_one(pool)

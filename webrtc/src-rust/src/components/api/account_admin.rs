@@ -59,7 +59,7 @@ async fn resolve_removal_target(
     })
 }
 
-/// GET /api/superadmin/accounts — every approved Paralegal.
+/// GET /api/superadmin/accounts — every Paralegal.
 pub async fn list_accounts(pool: web::Data<PgPool>) -> Result<HttpResponse, ApiError> {
     let result = sqlx::query_as::<_, AccountRosterItem>(
         "SELECT
@@ -77,7 +77,7 @@ pub async fn list_accounts(pool: web::Data<PgPool>) -> Result<HttpResponse, ApiE
              ORDER BY created_at DESC
              LIMIT 1
          ) p ON true
-         WHERE u.role = 'paralegal' AND u.approval_status = 'approved'
+         WHERE u.role = 'paralegal'
          ORDER BY u.id",
     )
     .fetch_all(pool.get_ref())

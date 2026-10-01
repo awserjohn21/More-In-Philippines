@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, npub, approval_status, rejection_feedback, reviewed_at, profile_pic_url,\n                created_at AS account_created_at, last_login_at\n         FROM users WHERE npub = $1",
+  "query": "SELECT u.id, u.npub, aa.approval_status AS \"approval_status!\", aa.rejection_feedback,\n                aa.reviewed_at, u.profile_pic_url,\n                u.created_at AS account_created_at, u.last_login_at\n         FROM users u JOIN account_approval aa ON aa.user_id = u.id WHERE u.npub = $1",
   "describe": {
     "columns": [
       {
@@ -15,7 +15,7 @@
       },
       {
         "ordinal": 2,
-        "name": "approval_status",
+        "name": "approval_status!",
         "type_info": "Varchar"
       },
       {
@@ -52,7 +52,7 @@
     "nullable": [
       false,
       false,
-      false,
+      true,
       true,
       true,
       true,
@@ -60,5 +60,5 @@
       true
     ]
   },
-  "hash": "7205edc0940f12108dd6599b8b701c74978d05ac7764e6250f85ffa781af439d"
+  "hash": "6ca3a630f8529c980658740f77ea5585266fb3d9fa2d765384ed06b86b500c57"
 }

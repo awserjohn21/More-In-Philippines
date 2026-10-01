@@ -44,9 +44,9 @@ pub async fn list_pending(
         "SELECT
             u.id AS user_id,
             u.npub,
-            u.approval_status,
-            u.rejection_feedback,
-            u.reviewed_at,
+            aa.approval_status,
+            aa.rejection_feedback,
+            aa.reviewed_at,
             u.profile_pic_url,
             u.created_at AS account_created_at,
             u.last_login_at,
@@ -74,6 +74,7 @@ pub async fn list_pending(
                 ELSE NULL
             END AS badge_request_status
          FROM users u
+         JOIN account_approval aa ON aa.user_id = u.id
          LEFT JOIN LATERAL (
              SELECT id, full_name, country, lawyer_registry_website,
                     classification_label, classification_confidence,
@@ -121,9 +122,10 @@ pub async fn get_detail(
     let npub = path.into_inner();
 
     let user_row = sqlx::query!(
-        "SELECT id, npub, approval_status, rejection_feedback, reviewed_at, profile_pic_url,
-                created_at AS account_created_at, last_login_at
-         FROM users WHERE npub = $1",
+        "SELECT u.id, u.npub, aa.approval_status AS \"approval_status!\", aa.rejection_feedback,
+                aa.reviewed_at, u.profile_pic_url,
+                u.created_at AS account_created_at, u.last_login_at
+         FROM users u JOIN account_approval aa ON aa.user_id = u.id WHERE u.npub = $1",
         npub
     )
     .fetch_optional(pool.get_ref())
@@ -266,8 +268,11 @@ pub async fn approve_lawyer(
         ApiError::Db(e)
     })?;
 
+    // `previously_approved` stays on `users` (the inactive-lawyer cleanup reads it there); the
+    // approval itself is the lawyer's request row. `users` is written first so the lock order is
+    // always users -> request, matching what the cleanup worker's SKIP LOCKED scan takes.
     let updated_user = sqlx::query!(
-        "UPDATE users SET approval_status = 'approved', previously_approved = true, reviewed_at = NOW()
+        "UPDATE users SET previously_approved = true
          WHERE npub = $1 AND role = 'lawyer'
          RETURNING id",
         npub
@@ -283,6 +288,22 @@ pub async fn approve_lawyer(
         Some(r) => r.id,
         None => return Err(ApiError::NotFound("User not found".into())),
     };
+
+    // Upsert, not UPDATE: a lawyer is guaranteed a request row, but approval must not 404 on a
+    // missing one -- that would leave the account unapprovable by anyone.
+    sqlx::query!(
+        "INSERT INTO lawyer_approval_requests (user_id, approval_status, reviewed_at)
+         VALUES ($1, 'approved', NOW())
+         ON CONFLICT (user_id) DO UPDATE
+            SET approval_status = 'approved', reviewed_at = NOW(), updated_at = NOW()",
+        user_id
+    )
+    .execute(&mut *tx)
+    .await
+    .map_err(|e| {
+        error!(error = ?e, user_id, "DB error approving lawyer");
+        ApiError::Db(e)
+    })?;
 
     let submission_id = match &body {
         Some(b) => b.submission_id,
@@ -413,7 +434,10 @@ pub async fn reject_lawyer(
     // afterward (this is also what makes it safe to cache "approved" permanently — see
     // `ApprovalCache`). Check current status inside the same transaction before writing.
     let current_status = sqlx::query_scalar!(
-        "SELECT approval_status FROM users WHERE npub = $1 AND role = 'lawyer'",
+        "SELECT lar.approval_status
+         FROM users u JOIN lawyer_approval_requests lar ON lar.user_id = u.id
+         WHERE u.npub = $1 AND u.role = 'lawyer'
+         FOR UPDATE OF lar",
         npub
     )
     .fetch_optional(&mut *tx)
@@ -434,9 +458,12 @@ pub async fn reject_lawyer(
     }
 
     let updated_user = sqlx::query!(
-        "UPDATE users SET approval_status = 'rejected', rejection_feedback = $2, reviewed_at = NOW()
-         WHERE npub = $1 AND role = 'lawyer'
-         RETURNING id",
+        "UPDATE lawyer_approval_requests lar
+         SET approval_status = 'rejected', rejection_feedback = $2, reviewed_at = NOW(),
+             updated_at = NOW()
+         FROM users u
+         WHERE u.id = lar.user_id AND u.npub = $1 AND u.role = 'lawyer'
+         RETURNING lar.user_id AS \"id!\"",
         npub,
         feedback
     )

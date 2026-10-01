@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, npub FROM users\n         WHERE role = 'lawyer' AND approval_status = 'approved' AND deactivated_at IS NULL",
+  "query": "SELECT id, npub FROM public.users\n         WHERE role = 'paralegal' AND deactivated_at IS NULL",
   "describe": {
     "columns": [
       {
@@ -22,5 +22,5 @@
       false
     ]
   },
-  "hash": "d3f70085d6800ecb106b82302e6f7a24cd892a98b3ca9474faf78dc30462cd6e"
+  "hash": "e943f2a53502bb1116f2b1a099ab912bba80e009a778d09d8e6b81013d906c4d"
 }

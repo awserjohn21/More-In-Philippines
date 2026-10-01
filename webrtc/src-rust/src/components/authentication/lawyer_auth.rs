@@ -61,7 +61,9 @@ const MAX_QR_IMAGE_PIXELS: u64 = 25_000_000;
 /// deny-or-allow decision.
 pub async fn is_approved_lawyer(pool: &sqlx::PgPool, user_id: i32) -> Result<bool, sqlx::Error> {
     let status = sqlx::query_scalar!(
-        "SELECT approval_status FROM users WHERE id = $1 AND role = 'lawyer'",
+        "SELECT lar.approval_status FROM users u
+         JOIN lawyer_approval_requests lar ON lar.user_id = u.id
+         WHERE u.id = $1 AND u.role = 'lawyer'",
         user_id
     )
     .fetch_optional(pool)
@@ -323,7 +325,7 @@ pub async fn promote_user(
     debug!(npub = %claims.sub, "promoting user");
     let maybe_user = sqlx::query_as!(
         UserInfo,
-        "SELECT u.id, u.npub, u.role, u.role = 'lawyer' AS \"is_lawyer!\", u.approval_status, u.role = 'super_admin' AS \"is_super_admin!\", u.rejection_feedback, u.profile_pic_url, u.lightning_contact, lp.consultation_fee_sats, lpm.onchain_address FROM users u LEFT JOIN lawyer_profiles lp ON lp.user_id = u.id LEFT JOIN lawyer_payment_methods lpm ON lpm.user_id = u.id WHERE u.npub = $1",
+        "SELECT u.id, u.npub, u.role, u.role = 'lawyer' AS \"is_lawyer!\", aa.approval_status AS \"approval_status!\", u.role = 'super_admin' AS \"is_super_admin!\", aa.rejection_feedback, u.profile_pic_url, u.lightning_contact, lp.consultation_fee_sats, lpm.onchain_address FROM users u JOIN account_approval aa ON aa.user_id = u.id LEFT JOIN lawyer_profiles lp ON lp.user_id = u.id LEFT JOIN lawyer_payment_methods lpm ON lpm.user_id = u.id WHERE u.npub = $1",
         claims.sub
     )
     .fetch_optional(pool.get_ref())
@@ -356,25 +358,41 @@ pub async fn promote_user(
         ));
     }
 
-    // Promote client to lawyer — set approval_status to pending (awaits Super Admin review).
+    // Promote client to lawyer: the role, the profile row and a 'pending' approval request, in ONE
+    // transaction. The sync trigger (migration 079) copies the account's `users.approval_status` -- an
+    // existing client's 'approved' -- into the request row the moment the role flips, and the upsert
+    // below is what makes it 'pending'. Outside a transaction that 'approved' would be observable.
     // `AND role = 'client'` makes the promotion a no-op if the role changed since the read above.
+    let mut tx = pool.begin().await.map_err(ApiError::Db)?;
+
     sqlx::query!(
-        "UPDATE users SET role = 'lawyer', approval_status = 'pending' WHERE npub = $1 AND role = 'client'",
+        "UPDATE users SET role = 'lawyer' WHERE npub = $1 AND role = 'client'",
         user.npub
     )
-    .execute(pool.get_ref())
+    .execute(&mut *tx)
     .await
     .map_err(ApiError::Db)?;
 
-    // The new lawyer's profile row: fee and pro bono limit live there, and the lawyer_id foreign
-    // keys point at it. Idempotent -- the sync trigger may already have created it.
+    // Every lawyer owns a profile row (fee and pro bono limit live there, and the lawyer_id foreign
+    // keys point at it). Idempotent -- the sync trigger may already have created it.
     sqlx::query!(
         "INSERT INTO lawyer_profiles (user_id) VALUES ($1) ON CONFLICT (user_id) DO NOTHING",
         user.id
     )
-    .execute(pool.get_ref())
+    .execute(&mut *tx)
     .await
     .map_err(ApiError::Db)?;
+
+    sqlx::query!(
+        "INSERT INTO lawyer_approval_requests (user_id, approval_status) VALUES ($1, 'pending')
+         ON CONFLICT (user_id) DO UPDATE SET approval_status = 'pending', updated_at = now()",
+        user.id
+    )
+    .execute(&mut *tx)
+    .await
+    .map_err(ApiError::Db)?;
+
+    tx.commit().await.map_err(ApiError::Db)?;
 
     // Call create_user_room here
     if let Err(e) = create_room_for_user(pool.get_ref(), user.id, &user.npub).await {

@@ -1,0 +1,22 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT EXISTS(\n            SELECT 1 FROM users u JOIN lawyer_approval_requests lar ON lar.user_id = u.id\n             WHERE u.id::bigint = $1 AND u.role = 'lawyer' AND lar.approval_status = 'approved'\n        ) as \"exists!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "exists!",
+        "type_info": "Bool"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "90927dbc0f95d7d5dee4c2f657d2629624190409cf19d679b4150c8b90c5f573"
+}

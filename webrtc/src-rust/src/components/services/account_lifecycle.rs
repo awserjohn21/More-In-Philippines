@@ -143,9 +143,7 @@ pub async fn deactivate_account(
     })?;
     // Only staff/lawyer accounts are roster members (kind-30000 host-group roster) --
     // deactivating a client, which happens far more often, must not trigger a republish.
-    let roster_eligible = deactivated
-        .map(|r| r.role != "client")
-        .unwrap_or(false);
+    let roster_eligible = deactivated.map(|r| r.role != "client").unwrap_or(false);
 
     // Revoke the session in the same transaction -- a deactivation that leaves a usable
     // refresh token behind is not a deactivation.
@@ -210,9 +208,7 @@ pub async fn reactivate_account(
     })?;
     // Only staff/lawyer accounts are roster members (kind-30000 host-group roster) --
     // reactivating a client must not trigger a republish.
-    let roster_eligible = reactivated
-        .map(|r| r.role != "client")
-        .unwrap_or(false);
+    let roster_eligible = reactivated.map(|r| r.role != "client").unwrap_or(false);
 
     log_event(
         pool,

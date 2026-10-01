@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, npub, role, approval_status, rejection_feedback\n         FROM users WHERE npub = $1",
+  "query": "SELECT u.id, u.npub, u.role, aa.approval_status AS \"approval_status!\", aa.rejection_feedback\n         FROM users u JOIN account_approval aa ON aa.user_id = u.id WHERE u.npub = $1",
   "describe": {
     "columns": [
       {
@@ -20,7 +20,7 @@
       },
       {
         "ordinal": 3,
-        "name": "approval_status",
+        "name": "approval_status!",
         "type_info": "Varchar"
       },
       {
@@ -38,9 +38,9 @@
       false,
       false,
       false,
-      false,
+      true,
       true
     ]
   },
-  "hash": "e79de745e657fc00011ac357fa2a825d4fb870eda6d546162009cc2b15828eca"
+  "hash": "ec2e6a5560ecf3df33874f2bacbb102df85cb1cc471eb163f064d3db4603394f"
 }

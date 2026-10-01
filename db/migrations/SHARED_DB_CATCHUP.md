@@ -555,3 +555,65 @@ psql "$SHARED" -c "select tgname from pg_trigger where tgname like 'trg_%sync%' 
 **The contract migration is deliberately not in `db/migrations/` yet** (same reasoning as 077): dropping the
 old `users` columns would break a rollback to a pre-078 image. It drops the three sync triggers above and the
 eight old columns together, and must follow 079's.
+
+## Follow-on: migration 079 (lawyer_approval_requests) — APPLIED 2026-10-01
+
+`079_lawyer_approval_requests.sql` is **phase 5b** (expand half): it moves `approval_status`,
+`rejection_feedback`, `reviewed_at` and `live_check_photo` off `users` into `lawyer_approval_requests`
+(one row per lawyer, `UNIQUE (user_id)`), and adds the view `account_approval`. **`previously_approved` stays
+on `users`** on purpose (the inactive-lawyer cleanup reads it; 66 clients already carry it as true, so a
+client promoted to lawyer later stays exempt, exactly as today). Nothing is dropped. **Requires 078** — the
+new table's foreign key points at `lawyer_profiles`.
+
+**Applied to shared 2026-10-01** after a `pg_dump -Fc`. Result: 58 `lawyer_approval_requests` rows (= 58 lawyers;
+34 approved / 20 pending / 4 rejected), 0 mismatches against the old `users` columns, `account_approval` has 135
+rows for 135 users (the 3 fixtures that read `pending` on `users` now read `approved`), both triggers present, 9
+selfies carried over. The compile check and `sqlx prepare --check` pass against shared afterwards.
+
+**Apply BEFORE running the new backend.** Without it the new code fails with `relation
+"lawyer_approval_requests" does not exist` / `"account_approval"` on every login, token refresh,
+`GET /db_api/user`, the Super Admin lawyer queue, approve/reject, the lawyers directory, referrals and the
+cleanup worker. The reverse is safe: an older image keeps working, because the sync trigger from 078 is
+extended and a second one mirrors the new table back to `users`, both guarded with `pg_trigger_depth() = 0`.
+
+Behaviour that changes with the new code:
+- **Paralegals are no longer gated on approval at login.** The old `pending` (200, no token) and `rejected`
+  (403) paths could not be reached by any real account — invites create paralegals `approved`, and the only
+  writers of `pending` are lawyer-only. On shared, 2 paralegals and 1 Host read `pending` today; all three
+  are `test-cleanup-*` fixtures (ids 456, 458, 462) and will simply be able to log in.
+- The paralegal roster, calendar-task assignee check and paralegal resource list no longer filter on
+  `approval_status`, for the same reason.
+- A lawyer can only be created together with their approval request (one transaction). Fail-closed: a lawyer
+  whose request row is missing reads `pending`, never `approved`, and is not a candidate for the cleanup
+  worker's deletion.
+
+Checked on shared 2026-10-01 before writing it: 58 lawyers, each with a `lawyer_profiles` row (the new table's
+foreign key target); 34 approved, 20 pending, 4 rejected.
+
+```bash
+pg_dump -Fc "$SHARED" > shared_auto_db_backup_$(date +%Y%m%d_%H%M)_pre079.dump
+psql "$SHARED" -v ON_ERROR_STOP=1 -f db/migrations/079_lawyer_approval_requests.sql
+```
+
+`cargo sqlx prepare` must be re-run afterwards if shared is the DB you prepare against (already done against a
+scratch DB carrying 079).
+
+Verify:
+
+```bash
+psql "$SHARED" -c "select (select count(*) from lawyer_approval_requests) requests, (select count(*) from users where role='lawyer') lawyers;"  -- equal
+psql "$SHARED" -c "select approval_status, count(*) from lawyer_approval_requests group by 1 order by 1;"   -- 34 approved / 20 pending / 4 rejected
+psql "$SHARED" -c "select count(*) from users u join lawyer_approval_requests r on r.user_id=u.id where
+  (u.approval_status,u.rejection_feedback,u.reviewed_at,u.live_check_photo)
+  is distinct from (r.approval_status,r.rejection_feedback,r.reviewed_at,r.live_check_photo);"   -- expect 0
+psql "$SHARED" -c "select (select count(*) from account_approval) view_rows, (select count(*) from users) users;"  -- equal
+psql "$SHARED" -c "select tgname from pg_trigger where tgname in ('trg_users_sync_lawyer_tables','trg_lawyer_approval_requests_sync_users') and not tgisinternal;"  -- 2 rows
+```
+
+**The contract migration is deliberately not in `db/migrations/` yet** (same reasoning as 077/078). It must
+drop, together: the five sync triggers (077's `trg_users_sync_role`; 078's `trg_users_sync_lawyer_tables`
+— which 079 extends in place — `trg_lawyer_profiles_sync_users` and `trg_lawyer_payment_methods_sync_users`;
+and 079's `trg_lawyer_approval_requests_sync_users`), the eight 078 columns, the four 079 columns, the
+three role booleans, `uq_users_lawyer_approved` (redundant: `npub` is already unique) and
+`idx_users_lawyer_cleanup_scan_v2` (rebuild the cleanup scan index against `lawyer_approval_requests`). The
+new code must not write any of the old columns by then — today it already doesn't.
