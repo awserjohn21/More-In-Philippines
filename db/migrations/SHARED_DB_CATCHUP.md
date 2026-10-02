@@ -736,8 +736,8 @@ true, because each rotation would carry the old name forward. None of this was v
 coincided, so stage B still needs a **flip drill** (build with `HOST_ROLE = "host"` against a scratch DB carrying the
 rewritten data, then run the unit tests, Newman and Jest) before it touches shared.
 
-**Stage B — flip the stored value (a later release, after A has been live).** Own migration (`082`) plus one code
-constant:
+**Stage B — flip the stored value (Deploy 2: migration `083_role_vocabulary_flip_to_host.sql` plus `HOST_ROLE = "host"`).**
+Own migration plus one code constant:
 - `UPDATE users SET role = 'host' WHERE role = 'super_admin'`; the same rename in `persona_tab_permissions.role`
   (all rows — there is no `host` row to collide with), `account_badges.badge_type` and `support_tickets.reporter_role`;
   `audit_logs.actor_role` is history and may be backfilled or left.
@@ -763,3 +763,29 @@ Admin" UI strings (`SuperAdminMain.tsx`, `require_super_admin_role`, …), the `
 URL prefixes, the `accountInfo.super_admin` localStorage key, and the `refresh_token_super_admin` cookie name. The
 repo's own note (`webrtc/docs/Change-Code-docs.md`, "Super Admin vs Host") lists these as wire boundaries; PR #243,
 which blocked the mechanical rename, merged 2026-07-30 and no longer does.
+
+## Follow-on: migrations 082–087 (Deploy 1 amendment and Deploy 2) — LOCAL ONLY, not applied to shared
+
+Built and verified on a scratch Postgres loaded from `dump.sql`; nothing here has touched the shared dev DB. They ship
+as **two separate deploys**, because the VM applies every file in `db/migrations/` on a merge to main and each deploy's
+rollback target (the previous image) must still run against the schema the next one leaves behind.
+
+| Deploy | Branch | Migrations | What changes |
+|---|---|---|---|
+| 1 (amended #332) | `ad107-deploy1` | 073–082 | **082** adds `lawyer_approval_requests.previously_approved` (expand; two-way triggers extended) and resets the stale flag on non-lawyers. Code moves to the new column, reads `case_documents` through `matters`, and stops reading `users.is_lawyer`/`approval_status`/… in `blossom_auth.rs` and `chat_auth.rs` (they arrived from main). |
+| 2 | `ad107-deploy2` | 083–087 | **083** stage B (data to `host`; `HOST_ROLE = "host"`). **084** drops `approval`/`tickets` views, `referrals.booking_id`, `lawyer_practice_areas.practice_area`, `invoices.platform_wallet`. **085** NOT NULL on `probono_requests.client_id`, `case_documents.matter_id`, `referrals.matter_id`; drops `case_documents.lawyer_id`. **086** drops the five `users` sync triggers and 16 columns. **087** drops the five payment columns and two triggers from `lawyer_time_slots`. |
+| 3 | `ad107-deploy3` | 088 | Stage C: CHECKs narrowed to `host` alone, `super_admin` removed from the code. Needs the 30-day refresh window to have drained. |
+
+**Before Deploy 2 reaches the shared DB**, run the legacy-row cleanup, otherwise 085 only applies NOT VALID checks:
+
+```bash
+psql "$SHARED" -v ON_ERROR_STOP=1 -f db/one-off/2026-10-02-legacy-rows.sql   # archives to /tmp/legacy_*.csv first
+```
+
+It backfills `probono_requests` 4/5 to client 108 and 6 to client 116, deletes 1–3 and the matter-less
+`case_documents`. 085 never deletes: on a database with leftover rows it prints a NOTICE and enforces the NOT NULL for
+new rows only; once the rows are gone, replaying 085 promotes the stopgap CHECKs to real NOT NULLs.
+
+**Verified:** `dump.sql` mirror == migrated scratch schema (`pg_dump -s` diff empty); `cargo check`/`sqlx prepare
+--check`/`cargo test` clean; all 22 Newman collections green on the Deploy 2 schema; the Deploy 1 image run against the
+Deploy 2 schema (the rollback drill, `BACKEND_IMAGE=… postman/run-all.sh`).

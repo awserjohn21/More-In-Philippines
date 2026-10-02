@@ -1,21 +1,23 @@
 //! The Host's role has two names while it is being renamed.
 //!
-//! The product has always called the top persona "Host"; the stored and minted value has always been
+//! The product has always called the top persona "Host"; the stored and minted value used to be
 //! `"super_admin"` (a live JWT claim, `users.role`, and rows in the tab matrix / badges / tickets). Renaming
 //! it in one step would strand anything that only knows the old name -- a rolled-back image, a token issued a
 //! minute ago, a browser still holding the old bundle -- so it ships in three releases (see migration
 //! `081_role_vocabulary_accept_host_and_tech.sql`):
 //!
-//! * **A (now)** -- every check accepts BOTH names via [`is_host_role`]; what is minted and stored is still
-//!   [`HOST_ROLE`] = `"super_admin"`. No behaviour changes.
-//! * **B (later)** -- flip [`HOST_ROLE`] to `"host"` and rewrite the stored data.
+//! * **A (done)** -- every check accepts BOTH names via [`is_host_role`]; what was minted and stored was still
+//!   `"super_admin"`. No behaviour changes.
+//! * **B (now, migration 083)** -- [`HOST_ROLE`] is `"host"` and the stored data was rewritten to match. Tokens
+//!   minted before the flip still say `"super_admin"` and keep working through [`is_host_role`] until they
+//!   are refreshed (which re-mints them as `"host"`) or expire.
 //! * **C (later)** -- drop `"super_admin"` from [`is_host_role`] and from the DB CHECKs.
 //!
 //! Use these helpers at every site that asks "is this the Host?". Never compare to the literal, or stage B
 //! becomes a hunt for the sites that were missed.
 
 /// The Host role as it is MINTED into tokens and STORED. This is the single constant stage B changes.
-pub const HOST_ROLE: &str = "super_admin";
+pub const HOST_ROLE: &str = "host";
 
 /// True for the Host under either of its names. Also the only thing that has to shrink in stage C.
 pub fn is_host_role(role: &str) -> bool {

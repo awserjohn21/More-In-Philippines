@@ -57,8 +57,8 @@ pub async fn bootstrap_super_admin(pool: &PgPool) {
     // an insert. No approval row: a super admin has no approval workflow.
     let res = sqlx::query(
         "INSERT INTO users (npub, role)
-         VALUES ($1, 'super_admin')
-         ON CONFLICT (npub) DO UPDATE SET role = 'super_admin'",
+         VALUES ($1, 'host')
+         ON CONFLICT (npub) DO UPDATE SET role = 'host'",
     )
     .bind(npub)
     .execute(pool)
