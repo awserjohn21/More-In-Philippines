@@ -108,7 +108,9 @@ export const CHAT_BLOSSOM_URL = trimTrailingSlash(readEnv(import.meta.env.VITE_C
  *  - "nostr" — NIP-17 gift-wrapped DMs (T5), the earlier E2E design.
  *  - "websocket" — the WebSocket+Postgres transport. Server-held key, so the platform CAN
  *    read it. Must be asked for by name.
- * "nostr" and "mls" both require an nsec-based login (no NIP-07 signer).
+ * "nostr" and "mls" currently require an nsec login. That is this implementation, not
+ * MLS: the Nostr secret is used only to sign the key package and to wrap/unwrap
+ * welcomes, all of which NIP-07 can do. Extension support is scoped, not blocked.
  *
  * An unrecognized value resolves to "mls" rather than falling through to "websocket": a typo
  * in a deploy env must not silently downgrade privileged client communications to a transport
