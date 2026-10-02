@@ -297,7 +297,7 @@ function SessionPage() {
    * session — a client waiting in the room before that has nothing truthful to count from.
    *
    * The timer used to count from whenever *this tab* was admitted, so it reset on refresh and
-   * participants disagreed. The 30-minute cap never had that problem — it is enforced from a
+   * participants disagreed. The session cap never had that problem — it is enforced from a
    * per-room clock on the server — which made the displayed number contradict the rule it was
    * supposed to be showing.
    */

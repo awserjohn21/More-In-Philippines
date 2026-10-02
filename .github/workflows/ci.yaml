@@ -79,8 +79,16 @@ jobs:
         uses: actions/checkout@v4
       # Docker is already installed on ubuntu-latest,
       # but this ensures compose v2 is available
+      # The image builds inside this builder container, so its CPU set is what the build sees:
+      # 8 of main-org's 16 threads, and cargo sizes its parallelism to that (one rustc per
+      # thread it can see). Uncapped, a dependency recompile took all 16 threads for minutes --
+      # the moment the PC crashed most -- and starved every other job, MIL - Offline's Forgejo
+      # runners included. Set here, not in Dockerfile.backend, because a Dockerfile change
+      # would throw away the cached dependency layer and force exactly that recompile.
       - name: Set up Docker
         uses: docker/setup-buildx-action@v3
+        with:
+          driver-opts: cpuset-cpus=0-7
 
       - name: Build backend image (with layer cache)
         uses: docker/build-push-action@v6
@@ -515,8 +523,11 @@ jobs:
           docker tag "$BACKEND_IMAGE" "$AR_HOST/backend:$TAG"
           docker push "$AR_HOST/backend:$TAG"
 
+      # Same 8-thread cap as build-backend: the web image compiles mls-wasm with cargo too.
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
+        with:
+          driver-opts: cpuset-cpus=0-7
       # Same build args as the `web` service in webrtc/docker-compose.deploy.yaml -- keep the two
       # in sync, since VITE_* values are baked into the bundle at build time.
       - name: Build and push web
