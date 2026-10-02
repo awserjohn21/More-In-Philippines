@@ -614,7 +614,7 @@ pub async fn approve_request(
     let request = sqlx::query!(
         "UPDATE probono_requests SET status = 'approved', updated_at = NOW()
          WHERE id = $1 AND lawyer_id = $2
-         RETURNING client_id, matter_id",
+         RETURNING client_id AS \"client_id?\", matter_id",
         approval_id,
         claims.user_id
     )
