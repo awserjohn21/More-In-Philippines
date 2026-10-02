@@ -46,7 +46,14 @@ pub fn start_affidavit_evidence_retention_worker(pool: PgPool) {
 async fn erase_decided(pool: &PgPool, grace_secs: i64) {
     // The COALESCE is what makes this idempotent -- an already-cleared row stops matching.
     let rows = sqlx::query_as::<_, (i64, i32, Option<String>, Option<String>, Option<String>)>(
-        "SELECT id, lawyer_id, affidavit_key, id_card_key, selfie_key
+        // `substr(..., 1024)` rather than the column: a key is at most a few dozen characters,
+        // but an inline `data:` image in the same column runs to megabytes, and selecting three
+        // of those across a batch moved ~40 MB per pass (2s, and a slow-statement warning).
+        // A truncated `data:` prefix still classifies as Inline, which needs no value at all.
+        "SELECT id, lawyer_id,
+                substr(affidavit_key, 1, 1024),
+                substr(id_card_key, 1, 1024),
+                substr(selfie_key, 1, 1024)
            FROM affidavit_screening_submissions
           WHERE status <> 'pending'
             AND updated_at < now() - ($1 || ' seconds')::interval
@@ -72,16 +79,51 @@ async fn erase_decided(pool: &PgPool, grace_secs: i64) {
     }
 }
 
+/// These columns are polymorphic. Most hold an object key, but `data:` URLs carrying the image
+/// inline are also legal here (the same pattern as `profile_pic_url`), and some rows hold a full
+/// Blossom URL. Handing a 2 MB `data:` URL to S3 is not a failed delete -- the SDK panics
+/// building the request URI -- so the kind has to be decided before any storage call.
+enum Key<'a> {
+    /// An object in our own bucket: delete it.
+    Object(&'a str),
+    /// The image itself, in the column. Clearing the column *is* the erasure.
+    Inline,
+    /// Hosted elsewhere. We can clear our pointer but cannot delete their copy.
+    Remote(&'a str),
+}
+
+fn classify(key: &str) -> Key<'_> {
+    if key.starts_with("data:") {
+        Key::Inline
+    } else if key.starts_with("http://") || key.starts_with("https://") {
+        Key::Remote(key)
+    } else {
+        Key::Object(key)
+    }
+}
+
 async fn erase_one(pool: &PgPool, id: i64, lawyer_id: i32, keys: [Option<String>; 3]) {
     let keys: Vec<String> = keys.into_iter().flatten().collect();
 
     // Objects before keys: clearing the keys first would strand bytes nothing points at and
     // nothing will retry.
     for key in &keys {
-        if let Err(e) = identity_store::delete(key).await {
-            warn!(submission_id = id, key = %key, error = %e,
-                  "[affidavit_evidence] delete failed, retrying next pass");
-            return;
+        match classify(key) {
+            Key::Object(k) => {
+                if let Err(e) = identity_store::delete(k).await {
+                    warn!(submission_id = id, key = %k, error = %e,
+                          "[affidavit_evidence] delete failed, retrying next pass");
+                    return;
+                }
+            }
+            Key::Inline => {}
+            Key::Remote(url) => {
+                // Logged rather than silently skipped: the row will read as erased while the
+                // bytes remain on whatever host holds them.
+                warn!(submission_id = id, url = %url,
+                      "[affidavit_evidence] evidence is hosted elsewhere; clearing the reference \
+                       but the remote copy is not deleted");
+            }
         }
     }
 

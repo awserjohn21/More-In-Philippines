@@ -20,8 +20,22 @@ fn local_fs_path(key: &str) -> std::path::PathBuf {
     local_fs_store_root().join(identity_bucket()).join(key)
 }
 
+/// The S3 SDK builds a request URI from the key and **panics** on one it cannot parse rather
+/// than returning an error, so an oversized or non-key value has to be refused here. These
+/// columns are polymorphic -- a 2 MB `data:` URL in place of a key is legal elsewhere in the
+/// codebase -- and a panic in a background worker takes the process with it.
+const MAX_KEY_LEN: usize = 1024;
+
 /// Idempotent: already-gone is `Ok(())`, so a retry after a partial failure converges.
 pub async fn delete(key: &str) -> Result<(), IdentityStoreError> {
+    if key.is_empty() || key.len() > MAX_KEY_LEN || key.contains("://") || key.starts_with("data:")
+    {
+        return Err(IdentityStoreError::Backend(format!(
+            "refusing to delete: not an object key (len {})",
+            key.len()
+        )));
+    }
+
     if use_local_fs_store() {
         return match tokio::fs::remove_file(local_fs_path(key)).await {
             Ok(()) => Ok(()),
@@ -41,4 +55,24 @@ pub async fn delete(key: &str) -> Result<(), IdentityStoreError> {
 
     info!(key = %key, bucket = %identity_bucket(), "[identity_store] permanently deleted");
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn refuses_values_that_are_not_object_keys() {
+        // A 2 MB data: URL reached this function once and panicked inside the AWS SDK, taking
+        // the backend down. Each of these must be refused before any request is built.
+        let inline = format!("data:image/jpeg;base64,{}", "A".repeat(4096));
+        for bad in [
+            "",
+            inline.as_str(),
+            "https://blossom.example/abc",
+            "x".repeat(MAX_KEY_LEN + 1).as_str(),
+        ] {
+            assert!(delete(bad).await.is_err(), "{:.40} should be refused", bad);
+        }
+    }
 }
