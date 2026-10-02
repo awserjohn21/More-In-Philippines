@@ -1,0 +1,52 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT s.client_id, s.lawyer_id, sp.payment_tier, sp.payment_proof_key, sp.invoice_id,\n                sp.onchain_payment_id\n         FROM public.lawyer_time_slots s\n         LEFT JOIN public.slot_payments sp ON sp.slot_id = s.id\n         WHERE s.id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "client_id",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 1,
+        "name": "lawyer_id",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 2,
+        "name": "payment_tier",
+        "type_info": "Varchar"
+      },
+      {
+        "ordinal": 3,
+        "name": "payment_proof_key",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 4,
+        "name": "invoice_id",
+        "type_info": "Int4"
+      },
+      {
+        "ordinal": 5,
+        "name": "onchain_payment_id",
+        "type_info": "Int4"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      true,
+      false,
+      true,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "9b56d03499313daaec61ab1de4365ce04ca5b674b29af66d2b38cbdf2a87ceb0"
+}

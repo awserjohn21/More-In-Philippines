@@ -7,14 +7,17 @@ import { showAlert } from "../../Utils/AlertContext";
 import { resolveDocumentUrl } from "../../Utils/documentViewer";
 import { confirmBooking, declineBooking, bookingActionError } from "./bookingActions";
 import {
-  summariseClients,
+  pendingByMatter,
   byRecentActivity,
-  type ClientSummary,
   type LawyerBooking,
+  type Matter,
 } from "./clientRoster";
 
-interface ClientRow extends ClientSummary {
+/** A matter card: the matter as the server returns it, the client's resolved name, and the
+ *  bookings on it that are waiting on the lawyer. */
+interface MatterRow extends Matter {
   name: string;
+  pending: LawyerBooking[];
 }
 
 const dateFmt = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short", year: "numeric" });
@@ -113,17 +116,19 @@ function Stat({ label, value }: { label: string; value: string }) {
 }
 
 /**
- * Roster of clients derived from real booking history (`/db_api/lawyer_bookings`).
+ * The lawyer's open matters, from `GET /api/matters`.
  *
- * The consultation counts and dates below come from that same response — an earlier comment
- * here said they had no backing data source, but status, `attorney_confirmed` and both
- * timestamps were always in it and were simply discarded.
+ * Consultation counts and first/last/next dates used to be worked out here, in the browser, by
+ * grouping the whole booking list by client. They are now columns of the matter itself, computed
+ * in SQL, so nothing on this page is inferred. The booking list is still fetched, but only for
+ * the requests waiting on the lawyer (they need the payment proof and the confirm/decline
+ * controls), and each is attached to its card by `matter_id`.
  *
  * The card previously ended in an "Open file" button whose only effect was an alert reading
  * "Opening file · <name>". It opened nothing, so it is gone rather than left to look live.
  */
 export default function ClientsPage() {
-  const [clients, setClients] = useState<ClientRow[]>([]);
+  const [clients, setClients] = useState<MatterRow[]>([]);
   const [loading, setLoading] = useState(true);
   /** The slot currently being decided, so only its own buttons disable. */
   const [busyId, setBusyId] = useState<number | null>(null);
@@ -144,7 +149,7 @@ export default function ClientsPage() {
           const pending = c.pending.filter((b) => b.id !== slotId);
           return pending.length === c.pending.length
             ? c
-            : { ...c, pending, awaitingConfirmation: pending.length };
+            : { ...c, pending, awaiting_confirmation: pending.length };
         }),
       );
       showAlert(action === "confirm" ? "Booking confirmed" : "Booking declined", "success");
@@ -159,18 +164,33 @@ export default function ClientsPage() {
     let mounted = true;
     (async () => {
       try {
-        const { data: bookings } = await api.get<LawyerBooking[]>("/db_api/lawyer_bookings");
-        const summaries = summariseClients(bookings).sort(byRecentActivity);
+        // Independent requests, so neither waits on the other. Matters are the page; bookings are
+        // only there to answer the requests waiting on the lawyer, so if that one fails the
+        // cards still render, without their pending requests.
+        const [mattersRes, bookingsRes] = await Promise.allSettled([
+          api.get<Matter[]>("/api/matters", { params: { status: "open" } }),
+          api.get<LawyerBooking[]>("/db_api/lawyer_bookings"),
+        ]);
+        if (mattersRes.status === "rejected") throw mattersRes.reason;
+        if (bookingsRes.status === "rejected") {
+          console.warn("Could not load bookings for pending requests", bookingsRes.reason);
+        }
+
+        const pending = pendingByMatter(bookingsRes.status === "fulfilled" ? bookingsRes.value.data ?? [] : []);
+        const matters = [...(mattersRes.value.data ?? [])].sort(byRecentActivity);
         const resolved = await Promise.all(
-          summaries.map(async (s) => {
-            const meta = await fetchMetadata(convertToHex(s.npub) as string).catch(() => null) as
+          matters.map(async (m): Promise<MatterRow> => {
+            const pendingHere = pending.get(m.id) ?? [];
+            // A client with no resolvable Nostr profile falls back to their npub.
+            if (!m.client_npub) return { ...m, name: "Unknown client", pending: pendingHere };
+            const meta = await fetchMetadata(convertToHex(m.client_npub) as string).catch(() => null) as
               { display_name?: string; name?: string } | null;
-            return { ...s, name: meta?.display_name || meta?.name || s.npub };
+            return { ...m, name: meta?.display_name || meta?.name || m.client_npub, pending: pendingHere };
           })
         );
         if (mounted) setClients(resolved);
       } catch (err) {
-        console.warn("Could not fetch client roster", err);
+        console.warn("Could not fetch matters", err);
       } finally {
         if (mounted) setLoading(false);
       }
@@ -178,7 +198,7 @@ export default function ClientsPage() {
     return () => { mounted = false; };
   }, []);
 
-  const awaiting = clients.reduce((n, c) => n + c.awaitingConfirmation, 0);
+  const awaiting = clients.reduce((n, c) => n + c.awaiting_confirmation, 0);
 
   return (
     <Box sx={{ minHeight: "100vh", bgcolor: "background.default", display: "flex", flexDirection: "column" }}>
@@ -203,7 +223,7 @@ export default function ClientsPage() {
               />
             )}
             <Box sx={{ flex: 1, height: "1px", bgcolor: "divider", minWidth: 24 }} />
-            {!loading && <Typography variant="caption" color="text.disabled">{clients.length} clients</Typography>}
+            {!loading && <Typography variant="caption" color="text.disabled">{clients.length} {clients.length === 1 ? "matter" : "matters"}</Typography>}
           </Box>
 
           {loading ? (
@@ -212,12 +232,12 @@ export default function ClientsPage() {
             </Box>
           ) : clients.length === 0 ? (
             <Typography variant="body2" color="text.disabled" sx={{ py: 5, textAlign: "center" }}>
-              No clients yet — they'll appear here once someone books a consultation with you.
+              No matters yet — one opens here once a client books a consultation with you.
             </Typography>
           ) : (
             <Box sx={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(min(300px, 100%),1fr))", gap: 2 }}>
               {clients.map((c) => (
-                <AccentCard key={c.clientId}>
+                <AccentCard key={c.id}>
                   <CardContent sx={{ display: "flex", flexDirection: "column", gap: 1.75, flex: 1 }}>
                     <Box sx={{ display: "flex", alignItems: "center", gap: 1.5 }}>
                       <InitialsAvatar name={c.name} size={48} />
@@ -225,8 +245,8 @@ export default function ClientsPage() {
                         <Typography noWrap sx={{ fontFamily: '"Cormorant Garamond", serif', fontSize: "1.3rem", fontWeight: 500 }}>
                           {c.name}
                         </Typography>
-                        <Typography variant="caption" color="text.disabled">
-                          Client since {fmt(c.since)}
+                        <Typography noWrap variant="caption" color="text.disabled" sx={{ display: "block" }}>
+                          {c.title} · opened {fmt(c.created_at)}
                         </Typography>
                       </Box>
                     </Box>
@@ -242,8 +262,8 @@ export default function ClientsPage() {
 
                     <Box sx={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 1.25, mt: "auto" }}>
                       <Stat label="Consults" value={String(c.consultations)} />
-                      <Stat label="Last" value={fmt(c.lastConsultation)} />
-                      <Stat label="Next" value={fmt(c.nextConsultation)} />
+                      <Stat label="Last" value={fmt(c.last_consultation)} />
+                      <Stat label="Next" value={fmt(c.next_consultation)} />
                     </Box>
                   </CardContent>
                 </AccentCard>

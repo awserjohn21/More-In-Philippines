@@ -18,6 +18,17 @@ import {
   NEAREST_THREE_MUNICIPALITIES,
 } from '../../test/fixtures/metroManila';
 
+// Not what these tests are about: hand back the seeded vocabulary instead of letting the hook
+// hit an API mock that (deliberately) rejects any URL it was not told about.
+jest.mock('../../components/Utils/practiceAreas', () => ({
+  ...jest.requireActual('../../components/Utils/practiceAreas'),
+  usePracticeAreas: () => ({
+    areas: jest.requireActual('../../test/practiceAreasFixture').PRACTICE_AREAS_FIXTURE,
+    loading: false,
+    error: false,
+  }),
+}));
+
 const mockedApi = api as unknown as { get: jest.Mock; post: jest.Mock };
 
 // ── Module mocks ──────────────────────────────────────────────────────────────

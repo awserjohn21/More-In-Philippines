@@ -59,10 +59,11 @@ pub async fn generate_monthly_probono_code(
         }));
     }
 
-    let limit_row = sqlx::query("SELECT probono_annual_limit FROM users WHERE id = $1")
-        .bind(req.lawyer_id)
-        .fetch_optional(&db.pool)
-        .await;
+    let limit_row =
+        sqlx::query("SELECT probono_annual_limit FROM lawyer_profiles WHERE user_id = $1")
+            .bind(req.lawyer_id)
+            .fetch_optional(&db.pool)
+            .await;
     let annual_limit: i32 = match limit_row {
         Ok(Some(row)) => row.get("probono_annual_limit"),
         Ok(None) => {
@@ -171,10 +172,11 @@ pub async fn get_probono_settings(
 
     let valid_year = query.year.unwrap_or_else(|| chrono::Utc::now().year());
 
-    let limit_row = sqlx::query("SELECT probono_annual_limit FROM users WHERE id = $1")
-        .bind(*lawyer_id)
-        .fetch_optional(&db.pool)
-        .await;
+    let limit_row =
+        sqlx::query("SELECT probono_annual_limit FROM lawyer_profiles WHERE user_id = $1")
+            .bind(*lawyer_id)
+            .fetch_optional(&db.pool)
+            .await;
     let annual_limit: i32 = match limit_row {
         Ok(Some(row)) => row.get("probono_annual_limit"),
         Ok(None) => {
@@ -233,7 +235,7 @@ pub async fn update_probono_limit(
         }));
     }
 
-    let result = sqlx::query("UPDATE users SET probono_annual_limit = $1 WHERE id = $2")
+    let result = sqlx::query("UPDATE lawyer_profiles SET probono_annual_limit = $1, updated_at = now() WHERE user_id = $2")
         .bind(req.annual_limit)
         .bind(*lawyer_id)
         .execute(&db.pool)

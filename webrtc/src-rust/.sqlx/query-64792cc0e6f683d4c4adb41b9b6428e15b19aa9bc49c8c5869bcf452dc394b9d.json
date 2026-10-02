@@ -1,0 +1,46 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT lpm.btcpay_url,\n                  lpm.btcpay_store_id,\n                  (lpm.btcpay_api_key_enc IS NOT NULL) AS \"btcpay_configured!\",\n                  (lpm.nwc_connection_enc IS NOT NULL) AS \"nwc_configured!\",\n                  lpm.bolt12_offer\n           FROM users u\n           LEFT JOIN lawyer_payment_methods lpm ON lpm.user_id = u.id\n           WHERE u.npub = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "btcpay_url",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 1,
+        "name": "btcpay_store_id",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 2,
+        "name": "btcpay_configured!",
+        "type_info": "Bool"
+      },
+      {
+        "ordinal": 3,
+        "name": "nwc_configured!",
+        "type_info": "Bool"
+      },
+      {
+        "ordinal": 4,
+        "name": "bolt12_offer",
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      true,
+      true,
+      null,
+      null,
+      true
+    ]
+  },
+  "hash": "64792cc0e6f683d4c4adb41b9b6428e15b19aa9bc49c8c5869bcf452dc394b9d"
+}

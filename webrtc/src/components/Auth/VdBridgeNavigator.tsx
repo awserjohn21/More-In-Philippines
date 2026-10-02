@@ -11,8 +11,8 @@ import {
 } from "@mui/material";
 import { nip19 } from "nostr-tools";
 import { completeBridgeLogin, setBridgeConfirm, type BridgeLoginPayload } from "./vdBridge";
-import { LOGIN_POLICIES, type UnifiedLoginResponse } from "./loginPolicy";
-import { getAccountInfoKey, type AuthContextRole } from "../Utils/AuthContext";
+import { LOGIN_POLICIES, type LoginRole, type UnifiedLoginResponse } from "./loginPolicy";
+import { getAccountInfoKey, normalizeWireRole, type AuthContextRole } from "../Utils/AuthContext";
 
 const ROLES: AuthContextRole[] = ["client", "lawyer", "paralegal", "super_admin"];
 
@@ -78,7 +78,7 @@ export default function VdBridgeNavigator() {
     const onBridgeAuthenticated = (ev: Event) => {
       const resp = (ev as CustomEvent<UnifiedLoginResponse>).detail;
       if (!resp || window.location.pathname !== "/") return;
-      const outcome = LOGIN_POLICIES[resp.role]?.resolve(resp, {
+      const outcome = LOGIN_POLICIES[normalizeWireRole(resp.role) as LoginRole]?.resolve(resp, {
         npub: resp.npub,
         redirect: null,
       });

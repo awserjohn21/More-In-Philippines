@@ -1,0 +1,20 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO lawyer_payment_methods\n                    (user_id, onchain_address, btcpay_url, btcpay_store_id, btcpay_api_key_enc,\n                     nwc_connection_enc, bolt12_offer)\n             VALUES ($1, $2, $3, $4, $5, $6, $7)\n             ON CONFLICT (user_id) DO UPDATE\n                SET onchain_address    = COALESCE($2, lawyer_payment_methods.onchain_address),\n                    btcpay_url         = $3,\n                    btcpay_store_id    = $4,\n                    btcpay_api_key_enc = COALESCE($5, lawyer_payment_methods.btcpay_api_key_enc),\n                    nwc_connection_enc = COALESCE($6, lawyer_payment_methods.nwc_connection_enc),\n                    bolt12_offer       = $7,\n                    updated_at         = now()",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Text",
+        "Text",
+        "Text",
+        "Bytea",
+        "Bytea",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "2f17060c8e1c171cbae0e61cd8b18a3a0381920fbfadb6569b148794daf61fc5"
+}

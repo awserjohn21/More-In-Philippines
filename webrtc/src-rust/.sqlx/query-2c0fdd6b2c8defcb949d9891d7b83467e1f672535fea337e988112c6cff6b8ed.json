@@ -1,0 +1,22 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT COUNT(*) as \"count!\" FROM users u\n         JOIN lawyer_approval_requests lar ON lar.user_id = u.id\n         WHERE u.role = 'lawyer'\n           AND u.previously_approved = false\n           AND lar.approval_status IN ('pending', 'rejected')\n           AND GREATEST(u.created_at, COALESCE(u.last_login_at, u.created_at))\n                 < NOW() - make_interval(days => $1::int)\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "count!",
+        "type_info": "Int8"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "2c0fdd6b2c8defcb949d9891d7b83467e1f672535fea337e988112c6cff6b8ed"
+}

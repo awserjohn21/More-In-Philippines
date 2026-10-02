@@ -125,12 +125,14 @@ jobs:
           - badges.json
           - blossom.json
           - booking.json
+          - booking_payments.json
           - chat.json
           - db_api.json
           - host_branding.json
           - host_github_config.json
           - host_group_roster.json
           - invites.json
+          - matters.json
           - notifications.json
           - pro_bono.json
           - referrals.json

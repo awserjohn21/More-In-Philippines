@@ -104,7 +104,7 @@ lawyers — it is the reference implementation the other roles generalize from.
 
 | Piece | Location | State |
 |---|---|---|
-| Table `lawyer_badges` (incl. `nostr_event_id`) | `webrtc/db/004_lawyer_badges.sql` | ✅ shipped |
+| Table `lawyer_badges` (incl. `nostr_event_id`) | `db/migrations/018_account_badges.sql` copied it into `account_badges`; dropped by `074_drop_legacy_tables.sql` | ⛔ superseded |
 | `generate_badge_image()` — 800×500 JPEG, navy/gold, "VERIFIED LAWYER" | `webrtc/src-rust/src/components/services/badge_generator.rs` | ✅ shipped |
 | `attempt_badge_generation()` — best-effort, non-fatal | `webrtc/src-rust/src/components/api/lawyer_onboarding.rs:163` | ✅ shipped |
 | Hook in `approve_lawyer()` | `.../lawyer_onboarding.rs:238` | ✅ shipped |
@@ -208,8 +208,8 @@ Notes:
   no `maintainer`).
 - `nostr_event_id` is populated for **Contact Lawyers only**; it stays NULL for
   every other role by design (no Nostr layer for internal roles).
-- `lawyer_badges` is kept readable; `GET /api/lawyers/badge` remains a thin
-  alias reading from `account_badges` (not the old table) during the transition.
+- `lawyer_badges` was kept readable during the transition and has since been dropped
+  (migration 074); `GET /api/lawyers/badge` remains a thin alias reading from `account_badges`.
 - The paralegal `is_paralegal` column and its gap versus the checked-in
   migrations were closed alongside this work (`db/migrations/010`,
   `webrtc/db/dump.sql`).

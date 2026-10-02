@@ -1,0 +1,64 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT u.id, u.npub, aa.approval_status AS \"approval_status!\", aa.rejection_feedback,\n                aa.reviewed_at, u.profile_pic_url,\n                u.created_at AS account_created_at, u.last_login_at\n         FROM users u JOIN account_approval aa ON aa.user_id = u.id WHERE u.npub = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int4"
+      },
+      {
+        "ordinal": 1,
+        "name": "npub",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 2,
+        "name": "approval_status!",
+        "type_info": "Varchar"
+      },
+      {
+        "ordinal": 3,
+        "name": "rejection_feedback",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 4,
+        "name": "reviewed_at",
+        "type_info": "Timestamptz"
+      },
+      {
+        "ordinal": 5,
+        "name": "profile_pic_url",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 6,
+        "name": "account_created_at",
+        "type_info": "Timestamptz"
+      },
+      {
+        "ordinal": 7,
+        "name": "last_login_at",
+        "type_info": "Timestamptz"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      true,
+      true,
+      true,
+      false,
+      true
+    ]
+  },
+  "hash": "6ca3a630f8529c980658740f77ea5585266fb3d9fa2d765384ed06b86b500c57"
+}

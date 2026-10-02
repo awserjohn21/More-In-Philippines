@@ -206,7 +206,7 @@ The reviewer — Super Admin or Paralegal — sees a queue of lawyers (`GET /api
 
 | Action | Endpoint | Effect |
 |---|---|---|
-| **Approve** | `POST /api/superadmin/lawyers/{npub}/approve` | `users.approval_status = 'approved'`, `reviewed_at = NOW()`, and a **lawyer badge** is generated best-effort (`attempt_badge_generation` → `lawyer_badges` table). |
+| **Approve** | `POST /api/superadmin/lawyers/{npub}/approve` | `users.approval_status = 'approved'`, `reviewed_at = NOW()`, and a **lawyer badge** is generated best-effort (`services::badge_issuance::attempt_account_badge` → `account_badges` table). |
 | **Reject** | `POST /api/superadmin/lawyers/{npub}/reject` | `users.approval_status = 'rejected'`, stores `rejection_feedback`, `reviewed_at = NOW()`. |
 | **Delete** | `DELETE /api/superadmin/lawyers/{npub}/delete` | Removes the lawyer. |
 

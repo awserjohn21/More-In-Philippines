@@ -1,0 +1,22 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT EXISTS(\n            SELECT 1 FROM public.users\n            WHERE id = $1 AND role = 'paralegal'\n              AND deactivated_at IS NULL\n        ) as \"exists!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "exists!",
+        "type_info": "Bool"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "efef97893a38799a96d995adfe3ea9e77faa71d21c9dda512a7f0e4af75cc4a8"
+}
