@@ -24,6 +24,8 @@ and this file should be edited to say so.
 
 | Data | Retention | Where |
 |---|---|---|
+| Pro bono declarations (`form_data`) | Cleared **90 days** after the application is decided | `services/screening_retention.rs`, `SCREENING_FORM_RETENTION_SECS`. The reviewing lawyer can download the form and Annex B-1, so the record stays with the professional obliged to keep it — this ends the platform's custody, not the record. **The uploaded certificate file is not yet covered**, see below |
+| Consultation documents | Withdrawn at session end; erased on the bucket's schedule | `services/session_document_lifecycle.rs`, `SESSION_DOCUMENT_DELETE_GRACE_SECS` / `_RETENTION_SECS` |
 | Chat attachments — unaccessed | Withdrawn from active storage after **7 days** without access | `services/attachment_lifecycle.rs`, `ATTACHMENT_WITHDRAWAL_AFTER_SECS` (604,800) |
 | Chat attachments — withdrawn | Storage object **erased** ~**182 days** after withdrawal | same file, `ATTACHMENT_ERASURE_AFTER_SECS` (15,724,800) |
 | Access tokens | **5 minutes** | JWT expiry |
@@ -36,6 +38,41 @@ and this file should be edited to say so.
 The three `ATTACHMENT_*` values are env-tunable so a full withdraw → restore →
 erase cycle can be exercised in one sitting during testing. **Never lower them in
 a deployed environment** — the defaults are the intended durations.
+
+---
+
+## Uploaded files — only two of seven are swept
+
+Worth stating separately, because "we have a lifecycle worker" is easy to hear as
+"files are managed".
+
+| Upload | Swept? |
+|---|---|
+| Chat attachments | **Yes** — `attachment_lifecycle.rs` |
+| Consultation documents | **Yes** — `session_document_lifecycle.rs` |
+| Certificates of indigency | **No** |
+| Lawyer affidavits | **No** |
+| Lawyer ID cards | **No** |
+| Verification selfies / `live_check_photo` | **No** |
+| Payment proof | **No** |
+| Ticket screenshots | **No** |
+| Profile images | **No** |
+
+The unswept ones are kept indefinitely. Several are the most sensitive objects the
+platform holds — identity documents and biometrics — and three of them
+(affidavit, ID card, selfie) are expected to disappear with the lawyer
+verification move, which is the cheapest way to close that row.
+
+Two constraints anyone adding a sweep will hit:
+
+- **`certificate_key` is `NOT NULL`**, so erasing a certificate needs either a
+  nullable column or an `erased_at` marker that read paths filter on, in the way
+  `session_documents` uses `deleted_at`.
+- **The document bucket enforces its own retention window.** A delete before it
+  expires is refused with `RetentionPolicyNotMet`, and a naive sweep then retries
+  hourly for months while the bytes sit untouched. `attachment_lifecycle.rs`
+  encodes the floor as `DEFAULT_MIN_TOTAL_LIFETIME_SECS` (187 days); a new sweep
+  needs the same guard.
 
 ---
 
