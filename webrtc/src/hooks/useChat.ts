@@ -142,6 +142,24 @@ export function useChat(peerNpub: string | null, peerUserId: string | number | n
 		awaitingOpenRef.current.delete(clientId);
 	}, []);
 
+	/**
+	 * MLS only: the transport reported this message published (relay-accepted). The bubble
+	 * becomes "sent" right away instead of waiting for its echo, and a bubble that some
+	 * earlier signal marked "failed" is corrected -- the per-message result is the truth.
+	 * It keeps its clientId so the real copy, when it arrives, still replaces it (see
+	 * `isPlaceholder`).
+	 */
+	const markPublished = useCallback((clientId: string) => {
+		log(`message ${clientId} published`);
+		timeoutsRef.current.delete(clientId);
+		awaitingOpenRef.current.delete(clientId);
+		setMessages((prev) =>
+			prev.map((m) =>
+				m.clientId === clientId && (m.status === "sending" || m.status === "failed") ? { ...m, status: "sent" } : m,
+			),
+		);
+	}, []);
+
 	const markFailed = useCallback((clientId: string) => {
 		log(`message ${clientId} marked failed`);
 		timeoutsRef.current.delete(clientId);
@@ -186,6 +204,12 @@ export function useChat(peerNpub: string | null, peerUserId: string | number | n
 	 */
 	const scheduleTimeoutIfOpen = useCallback(
 		(clientId: string) => {
+			// MLS reports every message's own outcome (`onPublished`: published, rejected,
+			// or discarded when the conversation closes), so a guess-timer would only add
+			// false failures -- and a retry of a falsely-failed message duplicates it.
+			if (CHAT_TRANSPORT === "mls") {
+				return;
+			}
 			if (statusRef.current === "open") {
 				scheduleTimeout(clientId);
 			} else {
@@ -219,6 +243,11 @@ export function useChat(peerNpub: string | null, peerUserId: string | number | n
 	 * on the first one to echo back. Text-only messages have no attachments on either side,
 	 * so this reduces to a plain body check for them.
 	 */
+	/** An optimistic bubble still standing in for a message whose real copy hasn't arrived:
+	 * "sending", "failed", or (MLS) "sent" on publish. Only these carry a clientId. */
+	const isPlaceholder = (m: ChatMessage) =>
+		!!m.clientId && (m.status === "sending" || m.status === "failed" || m.status === "sent");
+
 	const landsOptimistic = (real: ChatMessage, optimistic: ChatMessage) =>
 		real.body === optimistic.body &&
 		real.attachments?.[0]?.plaintextSha256 === optimistic.attachments?.[0]?.plaintextSha256;
@@ -259,9 +288,7 @@ export function useChat(peerNpub: string | null, peerUserId: string | number | n
 				// handshake finally completes) even after the UI gave up and marked it failed --
 				// reconciling here instead of treating the real arrival as a new message is what
 				// stops that from ever rendering as a duplicate.
-				const candidateIdx = prev.findIndex(
-					(m) => (m.status === "sending" || m.status === "failed") && landsOptimistic(finalIncoming, m),
-				);
+				const candidateIdx = prev.findIndex((m) => isPlaceholder(m) && landsOptimistic(finalIncoming, m));
 				if (candidateIdx !== -1) {
 					const candidate = prev[candidateIdx];
 					log(`incoming message ${finalIncoming.id} reconciles optimistic entry ${candidate.clientId}`);
@@ -280,6 +307,28 @@ export function useChat(peerNpub: string | null, peerUserId: string | number | n
 		});
 	}, [clearTimeoutFor, isFromMe, withSentStatus]);
 
+	/**
+	 * Hands a message to the socket. On MLS it also passes the message's own outcome
+	 * callback and its send time: the socket may queue it (still handshaking) and only
+	 * publish it much later, and this is the one signal that names WHICH message
+	 * published or failed -- socket-wide errors can't.
+	 */
+	const sendOnSocket = useCallback(
+		(clientId: string, body: string, attachments: ChatAttachment[] | undefined, createdAtIso: string): boolean => {
+			const socket = socketRef.current;
+			if (!socket) return false;
+			if (socket instanceof MlsChatSocket) {
+				const sentAtSecs = Math.floor(Date.parse(createdAtIso) / 1000);
+				return socket.send(body, attachments, {
+					sentAtSecs: Number.isFinite(sentAtSecs) ? sentAtSecs : undefined,
+					onPublished: (published) => (published ? markPublished(clientId) : markFailed(clientId)),
+				});
+			}
+			return socket.send(body, attachments);
+		},
+		[markPublished, markFailed],
+	);
+
 	const retryMessage = useCallback((clientId: string) => {
 		const target = messagesRef.current.find((m) => m.clientId === clientId && m.status === "failed");
 		if (!target) {
@@ -288,21 +337,27 @@ export function useChat(peerNpub: string | null, peerUserId: string | number | n
 		}
 		log(`retrying message ${clientId}`);
 
+		// MLS keeps the message's original time -- the retry is the same message, and the
+		// peer sees it at the time it was written (`sentAtSecs`), so the bubble shouldn't
+		// jump to "now" only to jump back when its echo arrives.
+		const keepOriginalTime = CHAT_TRANSPORT === "mls";
 		setMessages((prev) =>
 			prev.map((m) =>
-				m.clientId === clientId ? { ...m, status: "sending", created_at: new Date().toISOString() } : m,
+				m.clientId === clientId
+					? { ...m, status: "sending", ...(keepOriginalTime ? {} : { created_at: new Date().toISOString() }) }
+					: m,
 			),
 		);
 		clearTimeoutFor(clientId);
 		scheduleTimeoutIfOpen(clientId);
 
-		const ok = socketRef.current?.send(target.body, target.attachments) ?? false;
+		const ok = sendOnSocket(clientId, target.body, target.attachments, target.created_at);
 		if (!ok) {
 			log(`retry of ${clientId} failed synchronously (socket rejected send)`);
 			markFailed(clientId);
 		}
 		return true;
-	}, [clearTimeoutFor, scheduleTimeoutIfOpen, markFailed]);
+	}, [clearTimeoutFor, scheduleTimeoutIfOpen, markFailed, sendOnSocket]);
 
 	const retryAllFailed = useCallback(() => {
 		const failed = messagesRef.current.filter((m) => m.status === "failed");
@@ -427,7 +482,7 @@ export function useChat(peerNpub: string | null, peerUserId: string | number | n
 					const historyIds = new Set(historyWithStatus.map((m) => m.id));
 					const unclaimed = historyWithStatus.filter(isFromMe);
 					const keep = prev.filter((m) => {
-						if (!m.status || m.status === "sent" || m.status === "delivered") {
+						if (!isPlaceholder(m)) {
 							return !historyIds.has(m.id);
 						}
 						const landedIdx = unclaimed.findIndex((h) => landsOptimistic(h, m));
@@ -479,7 +534,13 @@ export function useChat(peerNpub: string | null, peerUserId: string | number | n
 				// (e.g. until the peer logs in), so marking an in-flight message
 				// "failed" here would be exactly the false-failure/duplicate-send
 				// problem scheduleTimeoutIfOpen exists to avoid.
-				if (code !== "NO_TOKEN" && code !== "MLS_HANDSHAKE_TIMEOUT") {
+				//
+				// MLS never takes this path at all: its errors are socket-wide (and the shared
+				// inbox fans other conversations' errors out to every socket), so "fail the first
+				// sending bubble" blamed whichever message happened to be in flight -- and a retry
+				// of it then delivered a duplicate. Each MLS message reports its own outcome
+				// through `onPublished` instead (see `sendOnSocket`).
+				if (CHAT_TRANSPORT !== "mls" && code !== "NO_TOKEN" && code !== "MLS_HANDSHAKE_TIMEOUT") {
 					setMessages((prev) => {
 						const idx = prev.findIndex((m) => m.status === "sending");
 						if (idx === -1) {
@@ -542,13 +603,30 @@ export function useChat(peerNpub: string | null, peerUserId: string | number | n
 		setMessages((prev) => sortMessages([...prev, optimistic]));
 		scheduleTimeoutIfOpen(clientId);
 
-		const ok = socketRef.current?.send(text, attachments) ?? false;
+		const ok = sendOnSocket(clientId, text, attachments, optimistic.created_at);
 		if (!ok) {
 			log(`sendMessage: ${clientId} rejected synchronously by socket`);
 			markFailed(clientId);
 		}
 		return true;
-	}, [scheduleTimeoutIfOpen, markFailed]);
+	}, [scheduleTimeoutIfOpen, markFailed, sendOnSocket]);
+
+	/** Messages written but not yet published (queued or in flight). On MLS a queued
+	 * message lives only in this page's memory until the other person comes online, so
+	 * leaving discards it -- callers warn first (see `confirmDiscardUnsent`). */
+	const hasUnsent = messages.some((m) => !!m.clientId && m.status === "sending");
+
+	useEffect(() => {
+		if (!hasUnsent) return;
+		// Only while something is unsent: a beforeunload listener can keep the page out of
+		// the browser's back/forward cache.
+		const onBeforeUnload = (e: BeforeUnloadEvent) => {
+			e.preventDefault();
+			e.returnValue = "";
+		};
+		window.addEventListener("beforeunload", onBeforeUnload);
+		return () => window.removeEventListener("beforeunload", onBeforeUnload);
+	}, [hasUnsent]);
 
 	const resolvedPeerId: string | number | null =
 		usesNostrIdentity() ? (peerNpub ? convertToHex(peerNpub) : null) : peerUserId;
@@ -585,6 +663,7 @@ export function useChat(peerNpub: string | null, peerUserId: string | number | n
 		error,
 		sendMessage,
 		retryMessage,
+		hasUnsent,
 		resolvedPeerId,
 		prepareAttachment,
 		decryptAttachment,

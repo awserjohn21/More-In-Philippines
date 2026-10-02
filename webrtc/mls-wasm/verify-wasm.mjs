@@ -24,16 +24,40 @@ const bob = MlsEngine.create(secretHex());
 
 // Bob publishes a key package; Alice creates a group with it and sends a message.
 const bobKeyPackage = bob.createKeyPackage(relays);
-const group = JSON.parse(alice.createGroup(bobKeyPackage, relays));
+const group = JSON.parse(alice.createGroup(bobKeyPackage, relays, "dm"));
 const messageEvent = alice.createMessage(group.mlsGroupId, "Hi Bob!", "[]");
 
 // Bob joins from the welcome and decrypts.
 bob.joinGroup(group.welcomeRumors[0], "");
 const processed = JSON.parse(bob.processMessage(messageEvent));
 
-const ok =
+const roundTripOk =
   processed.type === "message" &&
   processed.content === "Hi Bob!" &&
   processed.sender === alice.publicKeyHex();
-console.log(`processMessage => ${JSON.stringify(processed)} ${ok ? "OK" : "FAIL"}`);
-process.exit(ok ? 0 : 1);
+console.log(`processMessage => ${JSON.stringify(processed)} ${roundTripOk ? "OK" : "FAIL"}`);
+
+// Group kinds: the 1:1 chat and the video-room chat are told apart only by the group's
+// name, so the JOINER must see it too (it travels inside the welcome).
+const nameSeenByJoiner = (engine, mlsGroupId) =>
+  JSON.parse(engine.getGroups()).find((g) => g.mlsGroupId === mlsGroupId)?.name;
+const dmNameOk = nameSeenByJoiner(bob, group.mlsGroupId) === "Direct message";
+console.log(`dm group name seen by joiner ${dmNameOk ? "OK" : "FAIL"}`);
+
+const carol = MlsEngine.create(secretHex());
+const roomGroup = JSON.parse(alice.createGroup(carol.createKeyPackage(relays), relays, "room"));
+carol.joinGroup(roomGroup.welcomeRumors[0], "");
+const roomNameOk = nameSeenByJoiner(carol, roomGroup.mlsGroupId) === "Room chat";
+console.log(`room group name seen by joiner ${roomNameOk ? "OK" : "FAIL"}`);
+
+// An unknown kind must fail loudly, not mint a name neither chat recognises. (Only testable
+// here: building the JsError it returns can't run in a native cargo test.)
+let badKindRejected = false;
+try {
+  alice.createGroup(MlsEngine.create(secretHex()).createKeyPackage(relays), relays, "Direct message");
+} catch {
+  badKindRejected = true;
+}
+console.log(`unknown group kind rejected ${badKindRejected ? "OK" : "FAIL"}`);
+
+process.exit(roundTripOk && dmNameOk && roomNameOk && badKindRejected ? 0 : 1);

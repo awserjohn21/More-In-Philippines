@@ -50,6 +50,23 @@ fn group_id_from_hex(s: &str) -> Result<GroupId, JsError> {
     Ok(GroupId::from_slice(&hex::decode(s).map_err(err)?))
 }
 
+/// Name of a 1:1 Messages-chat group. Unchanged from before group kinds existed, so every
+/// pre-existing DM group still carries it -- as do pre-existing video-room groups, which is
+/// why the JS side still has to inspect a group's history to classify legacy ones.
+pub const DM_GROUP_NAME: &str = "Direct message";
+/// Name of a video-room chat line's group.
+pub const ROOM_GROUP_NAME: &str = "Room chat";
+
+/// Maps a `create_group` kind to the group name, or `None` for an unknown kind -- so a typo
+/// on the JS side fails loudly instead of minting a name nothing recognises.
+fn group_name_for_kind(kind: &str) -> Option<&'static str> {
+    match kind {
+        "dm" => Some(DM_GROUP_NAME),
+        "room" => Some(ROOM_GROUP_NAME),
+        _ => None,
+    }
+}
+
 /// A per-user MLS engine. Create one with the logged-in user's secret key.
 ///
 /// Holds its own `storage` handle alongside `mdk` (rather than reaching into
@@ -133,16 +150,28 @@ impl MlsEngine {
     /// (JSON of a kind-30443/443 event). Returns `{ mlsGroupId, welcomeRumors }`,
     /// where each welcome rumor is a JSON kind-444 unsigned event to gift-wrap to
     /// the peer.
+    ///
+    /// `kind` is what the group is for -- `"dm"` (the 1:1 Messages chat) or
+    /// `"room"` (a video-room chat line) -- and becomes the group's name (see
+    /// [`group_name_for_kind`]). Both kinds are 2-member groups with the same two
+    /// people, so the name is the only thing that tells them apart; the joiner
+    /// receives it inside the welcome.
     #[wasm_bindgen(js_name = createGroup)]
     pub fn create_group(
         &self,
         peer_key_package_event_json: &str,
         relays: Vec<String>,
+        kind: &str,
     ) -> Result<String, JsError> {
+        let name = group_name_for_kind(kind).ok_or_else(|| {
+            JsError::new(&format!(
+                "unknown group kind {kind:?} (expected \"dm\" or \"room\")"
+            ))
+        })?;
         let peer_kp: Event = serde_json::from_str(peer_key_package_event_json).map_err(err)?;
         let relays = parse_relays(relays)?;
         let config = NostrGroupConfigData::new(
-            "Direct message".to_owned(),
+            name.to_owned(),
             String::new(),
             None,
             None,
@@ -296,10 +325,13 @@ impl MlsEngine {
         Ok(out.to_string())
     }
 
-    /// List this user's groups as `[{ mlsGroupId, name, memberPubkeys }]` (JSON).
+    /// List this user's groups as `[{ mlsGroupId, nostrGroupId, name, memberPubkeys }]` (JSON).
+    ///
+    /// `name` says what the group is for: [`DM_GROUP_NAME`] or [`ROOM_GROUP_NAME`] (set by
+    /// `create_group`'s `kind`, and carried to the joiner inside the welcome).
     ///
     /// `memberPubkeys` is `admin_pubkeys` (hex), not a dedicated membership
-    /// field — this codebase only ever creates 1:1 direct-message groups with
+    /// field — this codebase only ever creates 2-person groups with
     /// BOTH parties passed as admins (see `create_group`), so for every group
     /// this app produces, admins == the full 2-person membership. Callers use
     /// this to find "the group with peer X" across a shared engine holding
@@ -490,7 +522,7 @@ mod tests {
 
         // Bob publishes a key package; Alice creates the group with it.
         let bob_kp = bob.create_key_package(relays.clone()).unwrap();
-        let group = alice.create_group(&bob_kp, relays).unwrap();
+        let group = alice.create_group(&bob_kp, relays, "dm").unwrap();
         let group: serde_json::Value = serde_json::from_str(&group).unwrap();
         let group_id = group["mlsGroupId"].as_str().unwrap().to_owned();
         let welcome = group["welcomeRumors"][0].as_str().unwrap().to_owned();
@@ -507,6 +539,43 @@ mod tests {
         assert_eq!(processed["type"], "message");
         assert_eq!(processed["content"], "Hi Bob!");
         assert_eq!(processed["sender"], alice.public_key_hex());
+    }
+
+    // The 1:1 chat and the video-room chat both create 2-member groups with the same two
+    // people; the group name is the only thing telling them apart. Both sides must see it --
+    // the joiner's copy comes from inside the welcome, so this checks Bob's view, not just
+    // Alice's.
+    #[test]
+    fn group_kind_name_reaches_the_joiner() {
+        for (kind, expected) in [("dm", DM_GROUP_NAME), ("room", ROOM_GROUP_NAME)] {
+            let relays = vec!["ws://localhost:8080".to_owned()];
+            let alice = MlsEngine::create(&Keys::generate().secret_key().to_secret_hex()).unwrap();
+            let bob = MlsEngine::create(&Keys::generate().secret_key().to_secret_hex()).unwrap();
+
+            let bob_kp = bob.create_key_package(relays.clone()).unwrap();
+            let group = alice.create_group(&bob_kp, relays, kind).unwrap();
+            let group: serde_json::Value = serde_json::from_str(&group).unwrap();
+            let welcome = group["welcomeRumors"][0].as_str().unwrap().to_owned();
+            bob.join_group(&welcome, "").unwrap();
+
+            for (who, engine) in [("creator", &alice), ("joiner", &bob)] {
+                let groups: serde_json::Value =
+                    serde_json::from_str(&engine.get_groups().unwrap()).unwrap();
+                assert_eq!(groups.as_array().unwrap().len(), 1, "{kind}/{who}");
+                assert_eq!(groups[0]["name"], expected, "{kind}/{who}");
+            }
+        }
+    }
+
+    // `create_group` rejects an unknown kind through this mapping. Tested directly because
+    // building the `JsError` it returns can't run outside a wasm runtime.
+    #[test]
+    fn unknown_group_kind_has_no_name() {
+        assert_eq!(group_name_for_kind("dm"), Some(DM_GROUP_NAME));
+        assert_eq!(group_name_for_kind("room"), Some(ROOM_GROUP_NAME));
+        for bad in ["", "DM", "Room", "direct", "Direct message"] {
+            assert_eq!(group_name_for_kind(bad), None, "{bad:?}");
+        }
     }
 
     // Guards the "queued message shows the flush time, not the send time" bug:
@@ -530,7 +599,7 @@ mod tests {
         let bob = MlsEngine::create(&Keys::generate().secret_key().to_secret_hex()).unwrap();
 
         let bob_kp = bob.create_key_package(relays.clone()).unwrap();
-        let group = alice.create_group(&bob_kp, relays).unwrap();
+        let group = alice.create_group(&bob_kp, relays, "dm").unwrap();
         let group: serde_json::Value = serde_json::from_str(&group).unwrap();
         let group_id = group["mlsGroupId"].as_str().unwrap().to_owned();
         let welcome = group["welcomeRumors"][0].as_str().unwrap().to_owned();
@@ -563,7 +632,7 @@ mod tests {
         let bob = MlsEngine::create(&Keys::generate().secret_key().to_secret_hex()).unwrap();
 
         let bob_kp = bob.create_key_package(relays.clone()).unwrap();
-        let group = alice.create_group(&bob_kp, relays).unwrap();
+        let group = alice.create_group(&bob_kp, relays, "dm").unwrap();
         let group: serde_json::Value = serde_json::from_str(&group).unwrap();
         let welcome = group["welcomeRumors"][0].as_str().unwrap().to_owned();
 
@@ -596,7 +665,7 @@ mod tests {
         let bob = MlsEngine::create(&Keys::generate().secret_key().to_secret_hex()).unwrap();
 
         let bob_kp = bob.create_key_package(relays.clone()).unwrap();
-        let group = alice.create_group(&bob_kp, relays).unwrap();
+        let group = alice.create_group(&bob_kp, relays, "dm").unwrap();
         let group: serde_json::Value = serde_json::from_str(&group).unwrap();
         let group_id = group["mlsGroupId"].as_str().unwrap().to_owned();
         let welcome = group["welcomeRumors"][0].as_str().unwrap().to_owned();
@@ -638,7 +707,7 @@ mod tests {
 
         let bob_kp_for_alice = bob.create_key_package(relays.clone()).unwrap();
         let group_with_alice = alice
-            .create_group(&bob_kp_for_alice, relays.clone())
+            .create_group(&bob_kp_for_alice, relays.clone(), "dm")
             .unwrap();
         let group_with_alice: serde_json::Value = serde_json::from_str(&group_with_alice).unwrap();
         let welcome_from_alice = group_with_alice["welcomeRumors"][0]
@@ -647,7 +716,7 @@ mod tests {
             .to_owned();
 
         let bob_kp_for_carol = bob.create_key_package(relays.clone()).unwrap();
-        let group_with_carol = carol.create_group(&bob_kp_for_carol, relays).unwrap();
+        let group_with_carol = carol.create_group(&bob_kp_for_carol, relays, "dm").unwrap();
         let group_with_carol: serde_json::Value = serde_json::from_str(&group_with_carol).unwrap();
         let welcome_from_carol = group_with_carol["welcomeRumors"][0]
             .as_str()
@@ -689,7 +758,7 @@ mod tests {
         let bob = MlsEngine::create(&Keys::generate().secret_key().to_secret_hex()).unwrap();
 
         let bob_kp = bob.create_key_package(relays.clone()).unwrap();
-        let group = alice.create_group(&bob_kp, relays).unwrap();
+        let group = alice.create_group(&bob_kp, relays, "dm").unwrap();
         let group: serde_json::Value = serde_json::from_str(&group).unwrap();
         let group_id = group["mlsGroupId"].as_str().unwrap().to_owned();
 
@@ -728,7 +797,7 @@ mod tests {
         let bob = MlsEngine::create(&Keys::generate().secret_key().to_secret_hex()).unwrap();
 
         let bob_kp = bob.create_key_package(relays.clone()).unwrap();
-        let group = alice.create_group(&bob_kp, relays).unwrap();
+        let group = alice.create_group(&bob_kp, relays, "dm").unwrap();
         let group: serde_json::Value = serde_json::from_str(&group).unwrap();
         let group_id = group["mlsGroupId"].as_str().unwrap().to_owned();
         let group_id_typed = group_id_from_hex(&group_id).unwrap();

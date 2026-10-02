@@ -25,6 +25,10 @@ interface SharedEngine {
   /** Groups restored from the previous page session's snapshot — see where it
    * is filled in `getSharedMlsSession`. Undefined until the engine is built. */
   preSessionGroupIds?: Set<string>;
+  /** Tail of this engine's snapshot writes, which run strictly one after another
+   * (see `withPersistence`). Awaited by `drainMlsPersistence` before logout clears
+   * the store, so no write in flight can recreate it afterwards. */
+  persistChain: Promise<void>;
 }
 
 let shared: SharedEngine | null = null;
@@ -72,26 +76,43 @@ async function npubFromNsec(nsec: string): Promise<string> {
 }
 
 /**
- * Wraps a session so every state-changing call (create/join a group, send/
- * receive a message) persists the engine's full state right after — AD-65
- * M2 phase 5. Unconditional (not debounced/batched): correctness — surviving
- * a reload with the latest state — matters far more here than the write cost
- * of one more IndexedDB put per message.
+ * Wraps a session so every state-changing call (create a key package, create/join
+ * a group, send/receive a message) persists the engine's full state right after —
+ * AD-65 M2 phase 5. Unconditional (not debounced/batched): correctness — surviving
+ * a reload with the latest state — matters far more here than the write cost of
+ * one more IndexedDB put per message.
+ *
+ * Writes are serialized on `entry.persistChain`. Each one exports when its turn
+ * comes, so it always captures state at least as new as the write before it;
+ * concurrent fire-and-forget writes could otherwise land out of order and leave
+ * an OLDER snapshot as the stored one.
  */
-function withPersistence(session: MlsSession, npub: string): MlsSession {
-  const persist = (reason: string) => {
-    void session
-      .exportSnapshot()
-      .then(async (hex) => {
+function withPersistence(session: MlsSession, npub: string, entry: SharedEngine): MlsSession {
+  const persist = (reason: string): Promise<void> => {
+    entry.persistChain = entry.persistChain.then(async () => {
+      try {
+        const hex = await session.exportSnapshot();
         await putCachedMlsSnapshot(npub, hex);
         log(`snapshot persisted (${reason}), ${hex.length} hex chars`);
-      })
-      .catch((e) => console.warn(`[mls] snapshot persist FAILED (${reason}):`, e));
+      } catch (e) {
+        console.warn(`[mls] snapshot persist FAILED (${reason}):`, e);
+      }
+    });
+    return entry.persistChain;
   };
   return {
     ...session,
-    async createGroup(peerKeyPackageEventJson, relays) {
-      const result = await session.createGroup(peerKeyPackageEventJson, relays);
+    async createKeyPackage(relays) {
+      const result = await session.createKeyPackage(relays);
+      // Awaited, unlike the others: the caller publishes this package next. If the
+      // page reloads before the private key behind it is saved, a peer can still
+      // fetch the package (fresh for 180s) and build a group this engine can never
+      // join.
+      await persist("createKeyPackage");
+      return result;
+    },
+    async createGroup(peerKeyPackageEventJson, relays, kind) {
+      const result = await session.createGroup(peerKeyPackageEventJson, relays, kind);
       persist("createGroup");
       return result;
     },
@@ -139,6 +160,7 @@ export async function getSharedMlsSession(nsec: string): Promise<MlsSession> {
       sessionPromise: undefined as unknown as Promise<MlsSession>,
       keyPackagePublishPromise: null,
       lastKeyPackagePublishAtMs: null,
+      persistChain: Promise.resolve(),
     };
     entry.sessionPromise = (async () => {
       const npub = await npubFromNsec(nsec);
@@ -164,7 +186,7 @@ export async function getSharedMlsSession(nsec: string): Promise<MlsSession> {
       } catch (e) {
         log("getSharedMlsSession: could not record pre-session groups:", e);
       }
-      return withPersistence(session, npub);
+      return withPersistence(session, npub, entry);
     })().catch((e) => {
       log("getSharedMlsSession: engine creation FAILED:", e);
       if (shared === entry) {
@@ -229,7 +251,7 @@ export async function ensureOwnKeyPackagePublished(nsec: string, relays: string[
     // importing this module — breaking any caller (e.g. a logout handler)
     // that only needs `resetSharedMlsEngine`/`getSharedMlsSession`.
     const { publishKeyPackage } = await import("./mlsTransport");
-    entry.keyPackagePublishPromise = publishKeyPackage(session, relays).then((accepted) => {
+    const publishPromise = publishKeyPackage(session, relays).then((accepted) => {
       if (!accepted) {
         if (shared === entry) {
           entry.keyPackagePublishPromise = null; // allow a later retry
@@ -240,6 +262,18 @@ export async function ensureOwnKeyPackagePublished(nsec: string, relays: string[
       log("ensureOwnKeyPackagePublished: accepted");
       if (shared === entry) {
         entry.lastKeyPackagePublishAtMs = Date.now();
+      }
+    });
+    entry.keyPackagePublishPromise = publishPromise;
+    // A publish that THROWS (rather than resolving false -- e.g. createKeyPackage
+    // failing) must not stay memoized either. Before any publish has succeeded,
+    // `lastKeyPackagePublishAtMs` is null, so the staleness reset above never fires
+    // and every later call -- presence, every chat socket, every room line -- would
+    // await this same rejection until a reload. Cleared only if it's still the
+    // current attempt, so a newer one is never thrown away.
+    publishPromise.catch(() => {
+      if (shared === entry && entry.keyPackagePublishPromise === publishPromise) {
+        entry.keyPackagePublishPromise = null;
       }
     });
   } else {
@@ -256,6 +290,14 @@ export async function ensureOwnKeyPackagePublished(nsec: string, relays: string[
     console.warn("[mls] ensureOwnKeyPackagePublished: failed:", e);
     return false;
   }
+}
+
+/**
+ * Waits for every snapshot write already queued for the shared engine. Logout calls
+ * this before clearing the store, so a write still in flight can't recreate it.
+ */
+export async function drainMlsPersistence(): Promise<void> {
+  await shared?.persistChain;
 }
 
 /**

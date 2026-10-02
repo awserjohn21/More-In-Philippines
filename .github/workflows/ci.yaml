@@ -14,9 +14,8 @@ name: API Integration Tests
 #                       to introspect -- so this is no longer a DB-free static-analysis job.
 #                       Only `cargo test` is a hard gate; fmt and clippy are
 #                       continue-on-error (see the steps for why).
-#   mls-wasm          : builds the MLS/mdk-core WebAssembly chat engine and runs its
-#                       verify scripts, including round-trips against live Nostr relays.
-# Jest and ESLint are NOT run here -- run them locally before pushing.
+#   frontend          : the deploy's own `npm run build` (mls-wasm + tsc + Vite), the MLS wasm
+#                       verify scripts, ESLint and Jest.
 #
 # A fifth job, deploy, runs only on pushes to main (i.e. after a merge), once the four above pass:
 # it ships that commit to the GCP test VM. See the job's own comment at the bottom of this file,
@@ -50,6 +49,17 @@ concurrency:
 # removes these images (label ci.autodrafter=1) once they are a day old.
 env:
   BACKEND_IMAGE: auto_drafter_backend:ci-${{ github.run_id }}
+  # main-org (8 cores / 16 threads, non-ECC RAM) crashes compilers and corrupts data under peak
+  # load: rustc and npm SIGSEGVs, and a "crc32 mismatch" while buildx decompressed a layer. These
+  # happen most on merge-to-main runs, when every job compiles at once next to MIL - Offline's
+  # runners. Each cargo defaults to one rustc per thread, so three jobs used to ask for 48 at
+  # once. Four each keeps the machine below its thread count. Applies to every cargo invoked from
+  # a job step, wasm-pack's included; not to the docker builds, which run in their own containers.
+  CARGO_BUILD_JOBS: "4"
+  # Same rustc stack exhaustion the backend image hit (see Dockerfile.backend): the recursive HIR
+  # walk over generated crates like aws-sdk-s3 segfaults on the default 8 MiB stack. Value per
+  # rustc's own crash output. Workflow-wide so the wasm builds get it too.
+  RUST_MIN_STACK: "16777216"
 
 jobs:
   # Builds the backend image once for every integration-tests matrix leg. Previously each
@@ -196,16 +206,12 @@ jobs:
     # finalization) while compiling the large aws-sdk/nostr-sdk dependency graph -- this
     # runner is one of 4 self-hosted instances sharing a single physical machine (see the
     # CARGO_HOME/RUSTUP_HOME comment below), so a job here competes for RAM with whatever
-    # build-backend/integration-tests/mls-wasm are doing concurrently. Full DWARF debug
+    # build-backend/integration-tests/frontend are doing concurrently. Full DWARF debug
     # info is the single biggest memory cost of a debug build and is never inspected in
     # CI (no debugger attaches to a CI failure), so dropping it removes that pressure
     # without changing what gets compiled or how tests behave.
     env:
       CARGO_PROFILE_DEV_DEBUG: 0
-      # Same rustc stack exhaustion the backend image hit (see Dockerfile.backend): the
-      # recursive HIR walk over generated crates like aws-sdk-s3 segfaults on the default
-      # 8 MiB stack. Value per rustc's own crash output.
-      RUST_MIN_STACK: "16777216"
 
     services:
       postgres:
@@ -236,7 +242,7 @@ jobs:
           echo "PGPORT=${{ job.services.postgres.ports['5432'] }}" >> "$GITHUB_ENV"
           echo "DATABASE_URL=postgres://postgres:postgres@localhost:${{ job.services.postgres.ports['5432'] }}/postgres" >> "$GITHUB_ENV"
 
-      # code-quality and mls-wasm have no `needs:` between them, so with 4 self-hosted
+      # code-quality and frontend have no `needs:` between them, so with 4 self-hosted
       # runners sharing one $HOME, both can invoke rustup at the same instant on two
       # different runner instances -- a race on the shared ~/.cargo/~/.rustup that was
       # observed to corrupt/transiently delete the rustup binary. Giving this job its own
@@ -347,84 +353,6 @@ jobs:
           cargo test --workspace --lib --bins
           cargo test --workspace --no-run
 
-  # Builds the MLS/mdk-core WebAssembly module (AD-65 / M1) and runs its
-  # in-wasm round-trip smoke check, so the wasm build + getrandom/openmls-js
-  # feature wiring can't silently break. Independent of the Rust backend job.
-  mls-wasm:
-    runs-on: [self-hosted, autodrafter]
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      # Same shared-state race as code-quality: mls-wasm has no `needs:` on any other job,
-      # so it can invoke rustup at the same instant as code-quality on a different runner
-      # instance, racing on the shared ~/.cargo/~/.rustup. Isolating CARGO_HOME/RUSTUP_HOME
-      # to this job's own workspace removes the shared state instead of working around
-      # symptoms of the race.
-      - name: Ensure cargo/rustup are on PATH
-        run: |
-          echo "$RUNNER_TEMP/cargo-home/bin" >> "$GITHUB_PATH"
-          echo "CARGO_HOME=$RUNNER_TEMP/cargo-home" >> "$GITHUB_ENV"
-          echo "RUSTUP_HOME=$RUNNER_TEMP/rustup-home" >> "$GITHUB_ENV"
-
-      - name: Install rustup itself into the isolated CARGO_HOME
-        run: curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --no-modify-path --default-toolchain stable
-
-      - name: Add wasm32 target
-        run: rustup target add wasm32-unknown-unknown
-
-      - name: Install wasm-pack
-        run: curl https://rustwasm.github.io/wasm-pack/installer/init.sh -sSf | sh
-
-      - name: Cache cargo registry + target
-        uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: webrtc/mls-wasm
-
-      - name: Setup Node
-        uses: actions/setup-node@v4
-        with:
-          node-version-file: webrtc/.nvmrc
-
-      # verify:mls-relay / verify:mls-stale-welcome import mlsTransport.ts,
-      # which pulls in nostr-tools -- needs node_modules present.
-      - name: Install Node dependencies
-        working-directory: webrtc
-        run: npm install
-
-      # Hard gate: the wasm must compile and a full MLS round-trip must decrypt
-      # correctly inside the wasm ("Hi Bob!").
-      - name: Build MLS wasm
-        working-directory: webrtc
-        run: npm run build:mls
-
-      - name: Verify MLS round-trip in wasm
-        working-directory: webrtc
-        run: npm run verify:mls
-
-      # Drives the mlsTransport relay layer + wasm engines through a full 1:1
-      # flow over an in-memory fake relay (key package -> group -> welcome ->
-      # message -> decrypt).
-      - name: Verify MLS relay transport (M3)
-        working-directory: webrtc
-        run: npm run verify:mls-relay
-
-      # Guards the live-bug fix: a decrypted welcome older than the staleness
-      # threshold must be rejected before joinGroup is ever attempted, checked
-      # on the rumor's real created_at (never the NIP-59-randomized outer wrap
-      # timestamp) with real gift-wrap crypto, not mocks.
-      - name: Verify stale-welcome rejection
-        working-directory: webrtc
-        run: npm run verify:mls-stale-welcome
-
-      # Guards the M2 persistence work: an engine's exported snapshot, fed
-      # into a brand-new engine (simulating a page reload discarding the one),
-      # must still decrypt a message sent afterwards by a peer who was never
-      # reloaded -- the real-world case, not just metadata surviving.
-      - name: Verify snapshot reload round-trip
-        working-directory: webrtc
-        run: npm run verify:mls-reload
-
   # The frontend's own gate: the exact `npm run build` the deploy runs (wasm + `tsc -b` + Vite),
   # plus lint and the Jest suite. Until this existed none of the three ran in CI, so a type error
   # merged cleanly and only surfaced when the deploy job failed to build the web image -- which
@@ -436,8 +364,8 @@ jobs:
         uses: actions/checkout@v4
 
       # `npm run build` compiles mls-wasm first (tsc needs its generated types), so this job needs
-      # Rust too. Isolated CARGO_HOME/RUSTUP_HOME for the same reason as mls-wasm and
-      # code-quality: all three can start at once on different runners sharing ~/.cargo.
+      # Rust too. Isolated CARGO_HOME/RUSTUP_HOME for the same reason as code-quality: both can
+      # start at once on different runners sharing ~/.cargo.
       - name: Ensure cargo/rustup are on PATH
         run: |
           echo "$RUNNER_TEMP/cargo-home/bin" >> "$GITHUB_PATH"
@@ -473,6 +401,38 @@ jobs:
         working-directory: webrtc
         run: npm run build
 
+      # The MLS wasm checks used to be their own job, which compiled mls-wasm a second time at the
+      # same moment as the build above -- the duplicate compile on a machine that crashes under
+      # load. They run here now, against the package `npm run build` just produced.
+      #
+      # Hard gate: a full MLS round-trip must decrypt correctly inside the wasm ("Hi Bob!").
+      - name: Verify MLS round-trip in wasm
+        working-directory: webrtc
+        run: npm run verify:mls
+
+      # Drives the mlsTransport relay layer + wasm engines through a full 1:1
+      # flow over an in-memory fake relay (key package -> group -> welcome ->
+      # message -> decrypt).
+      - name: Verify MLS relay transport (M3)
+        working-directory: webrtc
+        run: npm run verify:mls-relay
+
+      # Guards the live-bug fix: a decrypted welcome older than the staleness
+      # threshold must be rejected before joinGroup is ever attempted, checked
+      # on the rumor's real created_at (never the NIP-59-randomized outer wrap
+      # timestamp) with real gift-wrap crypto, not mocks.
+      - name: Verify stale-welcome rejection
+        working-directory: webrtc
+        run: npm run verify:mls-stale-welcome
+
+      # Guards the M2 persistence work: an engine's exported snapshot, fed
+      # into a brand-new engine (simulating a page reload discarding the one),
+      # must still decrypt a message sent afterwards by a peer who was never
+      # reloaded -- the real-world case, not just metadata surviving.
+      - name: Verify snapshot reload round-trip
+        working-directory: webrtc
+        run: npm run verify:mls-reload
+
       # Errors fail the job; warnings don't.
       - name: Lint
         working-directory: webrtc
@@ -485,7 +445,7 @@ jobs:
         working-directory: webrtc
         run: npm test -- --ci --maxWorkers=2
 
-  # CD: after every merge to main, and only once all five jobs above passed on that exact
+  # CD: after every merge to main, and only once all four jobs above passed on that exact
   # commit, ship it to the test VM. Never runs on pull requests. Full setup and reasoning: the
   # "MIL - Online CD Build Guide" artifact; the VM side is webrtc/scripts/deploy-roll.sh.
   #
@@ -498,7 +458,7 @@ jobs:
   # Variables) when set, else the defaults in `env:` below -- not a GitHub environment, since
   # environments on private repos need a paid plan. None of these values is a secret.
   deploy:
-    needs: [build-backend, integration-tests, code-quality, mls-wasm, frontend]
+    needs: [build-backend, integration-tests, code-quality, frontend]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: [self-hosted, autodrafter]
     # One deploy at a time, and never cancel one halfway: a second merge waits its turn.

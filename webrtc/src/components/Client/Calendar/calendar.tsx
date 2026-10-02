@@ -23,6 +23,7 @@ import { CHAT_TRANSPORT } from "../../../config/api";
 import { paywallFetch } from "../../Utils/paywallClient";
 import OnchainPaymentModal from "./OnchainPaymentModal";
 import { showAlert } from "../../Utils/AlertContext";
+import { UNSENT_WAITING_TEXT, confirmDiscardUnsent } from "../../Chat/unsentGuard";
 import AppCalendar from "../../Calendar/AppCalendar";
 import { unavailableSlotToEvent } from "../../Calendar/types";
 import { detectUserCountry, toRealUtcDate } from "../../Calendar/timezone";
@@ -371,6 +372,7 @@ export default function Calendar() {
     error: chatError,
     sendMessage: sendChat,
     retryMessage: retryChat,
+    hasUnsent: chatHasUnsent,
     resolvedPeerId,
     prepareAttachment,
     decryptAttachment,
@@ -1272,7 +1274,12 @@ export default function Calendar() {
           <Typography variant="subtitle2" sx={{ fontWeight: 600 }}>
             {lawyer.name}
           </Typography>
-          <Button size="small" onClick={() => setChatOpen(false)}>
+          <Button
+            size="small"
+            onClick={async () => {
+              if (await confirmDiscardUnsent(chatHasUnsent)) setChatOpen(false);
+            }}
+          >
             Close
           </Button>
         </Box>
@@ -1397,8 +1404,7 @@ export default function Calendar() {
         )}
         {chatError === "MLS_HANDSHAKE_TIMEOUT" && chatStatus !== "open" && (
           <Alert severity="info" sx={{ mx: 1.5, mt: 1 }}>
-            Still trying to reach the other party — your message will send as soon as they're
-            online.
+            {UNSENT_WAITING_TEXT}
           </Alert>
         )}
         <Box

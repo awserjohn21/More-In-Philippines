@@ -33,6 +33,16 @@ const openCacheDb = (npub: string): Promise<IDBPDatabase> =>
 		},
 	});
 
+/**
+ * A row with no text and no attachment is never a real message -- nothing the composer sends is
+ * empty -- but older MLS builds cached video-room chat challenge traffic this way (a 1:1 chat that
+ * had been wrongly joined to a room line's group). Skipped on every read, so such rows stop showing
+ * as empty bubbles, blank previews and phantom unread counts without needing a migration.
+ */
+function isBlankRow(m: Pick<ChatMessage, "body" | "attachments">): boolean {
+	return !m.body?.trim() && !m.attachments?.length;
+}
+
 export async function getCachedMessages(npub: string, peerNpub: string): Promise<ChatMessage[]> {
 	if (!canUseIndexedDB()) {
 		return [];
@@ -42,6 +52,7 @@ export async function getCachedMessages(npub: string, peerNpub: string): Promise
 		const rows = await db.getAllFromIndex(STORE_NAME, PEER_INDEX, peerNpub);
 		db.close();
 		return rows
+			.filter((row) => !isBlankRow(row as ChatMessage))
 			.map((row) => {
 				const message = { ...row } as ChatMessage & { cacheKey?: string; peerNpub?: string };
 				delete message.cacheKey;
@@ -132,7 +143,7 @@ export async function getCachedPeerActivity(npub: string): Promise<Map<string, C
 		db.close();
 		for (const row of rows as (ChatMessage & { peerNpub?: string })[]) {
 			const peer = row.peerNpub;
-			if (!peer) continue;
+			if (!peer || isBlankRow(row)) continue;
 			let entry = activity.get(peer);
 			if (!entry) {
 				entry = {
