@@ -1,5 +1,18 @@
 import { useEffect, useState } from "react";
-import { Box, Button, Link, Paper, Stack, Typography } from "@mui/material";
+import {
+  Box,
+  Button,
+  Dialog,
+  DialogContent,
+  DialogTitle,
+  IconButton,
+  Link,
+  Paper,
+  Stack,
+  Typography,
+} from "@mui/material";
+import CloseIcon from "@mui/icons-material/Close";
+import PrivacyNoticeContent from "./PrivacyNoticeContent";
 import {
   getConsentChoice,
   setConsentChoice,
@@ -20,13 +33,14 @@ import {
  */
 export default function CookieConsent() {
   const [answered, setAnswered] = useState(() => getConsentChoice() !== null);
+  const [noticeOpen, setNoticeOpen] = useState(false);
 
   // Mounted at the app root, so it outlives route changes; nothing else needs to know it exists.
   useEffect(() => {
     if (getConsentChoice() !== null) setAnswered(true);
   }, []);
 
-  if (answered) return null;
+
 
   const answer = (choice: "granted" | "denied") => {
     setConsentChoice(choice);
@@ -36,6 +50,10 @@ export default function CookieConsent() {
   };
 
   return (
+    <>
+      {/* The banner goes once answered; the dialog must not, since someone can answer with the
+          notice still open and should not have it yanked away mid-sentence. */}
+      {!answered && (
     <Paper
       elevation={8}
       role="region"
@@ -67,11 +85,19 @@ export default function CookieConsent() {
           deletes anything already there.
         </Typography>
         <Box>
-          {/* A plain anchor, not react-router's Link. This banner is mounted in main.tsx
-              beside <Routes />, which is where the Router itself lives -- so there is no
-              router context here and a RouterLink throws, taking the whole app down with
-              it. A full navigation is fine for a notice read once. */}
-          <Link href="/privacy" variant="body2">
+          {/* Opens the notice in place rather than navigating away -- leaving mid-signup to
+              read a policy is a good way not to come back. `component="button"` keeps it a
+              real button for assistive tech while reading as a link.
+              Deliberately NOT react-router: this banner is mounted in main.tsx beside
+              <Routes />, which is where the Router lives, so there is no router context here
+              and a RouterLink throws, taking the whole app down with it (1460908f). */}
+          <Link
+            component="button"
+            type="button"
+            variant="body2"
+            onClick={() => setNoticeOpen(true)}
+            sx={{ textAlign: "left" }}
+          >
             Read the privacy notice
           </Link>
         </Box>
@@ -85,5 +111,33 @@ export default function CookieConsent() {
         </Stack>
       </Stack>
     </Paper>
+      )}
+
+      <Dialog
+        open={noticeOpen}
+        onClose={() => setNoticeOpen(false)}
+        maxWidth="md"
+        fullWidth
+        scroll="paper"
+        aria-labelledby="privacy-notice-dialog-title"
+      >
+        <DialogTitle
+          id="privacy-notice-dialog-title"
+          sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", pr: 1 }}
+        >
+          Privacy Notice
+          <IconButton onClick={() => setNoticeOpen(false)} aria-label="Close privacy notice">
+            <CloseIcon />
+          </IconButton>
+        </DialogTitle>
+        {/* dividers: the notice is long, and a scrolling body with no edge gives no cue that
+            there is more below the fold. */}
+        <DialogContent dividers>
+          {/* The title is already in DialogTitle -- repeating it inside would be read twice by
+              a screen reader. */}
+          <PrivacyNoticeContent heading={false} />
+        </DialogContent>
+      </Dialog>
+    </>
   );
 }

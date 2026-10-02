@@ -1,4 +1,4 @@
-import { render, screen, fireEvent } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
 import CookieConsent from "../../components/Legal/CookieConsent";
 
 /**
@@ -20,15 +20,37 @@ describe("CookieConsent", () => {
     expect(screen.getByRole("region", { name: /storage and privacy/i })).toBeInTheDocument();
   });
 
-  it("links to the privacy notice with a plain anchor", () => {
+  it("opens the notice in a dialog rather than navigating away", () => {
     render(<CookieConsent />);
-    const link = screen.getByRole("link", { name: /privacy notice/i });
-    expect(link).toHaveAttribute("href", "/privacy");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /read the privacy notice/i }));
+
+    const dialog = screen.getByRole("dialog");
+    expect(dialog).toBeInTheDocument();
+    // Content actually rendered, not just an empty shell.
+    expect(within(dialog).getByText(/your private key is never sent/i)).toBeInTheDocument();
+  });
+
+  it("closes the notice and leaves the banner still answerable", async () => {
+    // The dialog is modal, so the banner underneath is aria-hidden while it is open -- the
+    // answer buttons are genuinely unreachable until the notice is dismissed, which is the
+    // behaviour we want. Reading the policy must not cost you the choice.
+    render(<CookieConsent />);
+    fireEvent.click(screen.getByRole("button", { name: /read the privacy notice/i }));
+    fireEvent.click(screen.getByRole("button", { name: /close privacy notice/i }));
+
+    // awaited: MUI unmounts the dialog after its close transition, not synchronously.
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(screen.getByRole("button", { name: /decline/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /allow/i })).toBeInTheDocument();
   });
 
   it("offers both answers with equal weight, declining listed first", () => {
     render(<CookieConsent />);
-    const buttons = screen.getAllByRole("button");
+    const buttons = screen
+      .getAllByRole("button")
+      .filter((b) => /decline|allow/i.test(b.textContent ?? ""));
     expect(buttons[0]).toHaveTextContent(/decline/i);
     expect(buttons[1]).toHaveTextContent(/allow/i);
   });

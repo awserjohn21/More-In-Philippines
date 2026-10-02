@@ -1,4 +1,4 @@
-use actix_web::{web, HttpRequest, HttpResponse, Responder};
+use actix_web::{web, HttpRequest, HttpResponse};
 use sqlx::types::Json;
 
 use crate::components::authentication::calendar_task_guard::{
@@ -230,17 +230,6 @@ pub async fn get_lawyers(
     })?;
 
     Ok(HttpResponse::Ok().json(lawyers))
-}
-
-#[derive(serde::Deserialize)]
-pub struct LocationLog {
-    pub geohash: String,
-}
-
-/// Logs an approximate visitor geohash to stdout. No DB write, no auth required.
-pub async fn log_location(body: web::Json<LocationLog>) -> impl Responder {
-    info!("[LOCATION] Visitor geohash: {}", body.geohash);
-    HttpResponse::Ok().json(serde_json::json!({ "ok": true }))
 }
 
 /// Placeholder: returns "API test endpoint". Used for lawyer calendar; Bearer required.

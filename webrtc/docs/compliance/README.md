@@ -79,7 +79,60 @@ Stated so nobody assumes more automation than exists:
 
 ## Planned
 
-**Show the privacy notice in a dialog rather than navigating away.** Today the
+### Rework for global reach, not the Philippines alone
+
+These four documents assume one controller under one law. The product is
+intended to be used internationally — and each white-labelled Host is its own
+controller in its own jurisdiction — so they need to become a jurisdiction-
+neutral core plus thin per-jurisdiction annexes carrying the local timelines,
+authority and lawful bases. Today a Host outside the Philippines has to mentally
+translate every page.
+
+**Do the inventory before the wording.** No accurate notice can be written for
+any jurisdiction until it is settled exactly what is collected, where it goes,
+who can read it and how long it is kept. The artefact for that is a **Record of
+Processing Activities**, which is worth doing first for two reasons: GDPR
+Article 30 requires one anyway, and it is the input counsel will ask for and
+cannot produce themselves. They know the law; they do not know that
+`screening_submissions.form_data` is a JSONB blob of household finances, or that
+chat content genuinely never reaches the server. With the ROPA in hand the
+notice becomes a translation job rather than an investigation.
+
+Per processing activity it should record: the data, the table/column or bucket,
+the purpose, who can access it, where it is stored geographically, the retention
+and whether anything enforces it, and who it is disclosed to. All of that is
+verifiable against the code and does not change by country — only the
+obligations attached to it do.
+
+Three things to settle early, because they change the scope rather than the
+wording:
+
+- **Which jurisdictions are actually in scope.** "Global" and "has EU users" are
+  very different cost profiles. With no EU users yet, the expensive obligations —
+  an Art. 27 EU representative, transfer impact assessments — do not bite, and
+  the work is making the structure cheap to extend rather than extending it now.
+- **Cross-border transfer.** The deployment runs in GCP `asia-southeast1`, and
+  the Philippines holds no EU adequacy decision, so EU users' data leaving the
+  EEA needs Standard Contractual Clauses. Paperwork, possibly a hosting decision;
+  not a code change.
+- **The Nostr tension, which is architectural rather than editorial.** Lawyer
+  profiles are published to public relays worldwide, permanently, with no
+  reliable delete. That is awkward to disclose under RA 10173 and harder to
+  defend against a GDPR Art. 17 erasure request from an EU-based lawyer. Prior
+  disclosure and consent is a serious argument, and the data is professional
+  rather than private, but the answer shapes the wording rather than the reverse.
+  Put it to counsel in the first conversation, not the fifth.
+
+Where the line sits: the ROPA, the neutral core and the annex *structure* are
+codebase work. Lawful bases, whether a given regime applies, transfer mechanisms
+and Art. 9 conditions are legal judgments that need someone accountable for them
+— and note that a circular number was cited wrongly once in drafting these
+documents (16-01 for 16-03), which is exactly the error multiplying
+jurisdictions multiplies.
+
+### Show the privacy notice in a dialog rather than navigating away
+
+Today the
 consent banner links to `/privacy`, which leaves whatever the person was doing.
 Reading it in place is better, particularly mid-signup.
 

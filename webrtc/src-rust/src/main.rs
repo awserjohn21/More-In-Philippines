@@ -102,9 +102,9 @@ use crate::components::database::database_query::{
     get_admin_calendar_events, get_all_unavailable_slots, get_approved_lawyers_resources,
     get_booking_by_id, get_lawyer_unavailable_slots, get_lawyers, get_my_bookings,
     get_my_client_bookings, get_my_unavailable_slots, get_paralegal_resources, get_rooms,
-    get_user_bookings_from_a_lawyer, get_users_table, join_room, leave_room, log_location,
-    release_slot, reserve_slot, store_probono_docs, update_admin_calendar_event,
-    update_task_status, update_unavailable_slot,
+    get_user_bookings_from_a_lawyer, get_users_table, join_room, leave_room, release_slot,
+    reserve_slot, store_probono_docs, update_admin_calendar_event, update_task_status,
+    update_unavailable_slot,
 };
 
 use crate::components::api::account_tour::{complete_account_tour, get_account_tour};
@@ -988,7 +988,6 @@ async fn main() -> std::io::Result<()> {
                     )
                     // AWS services
                     .route("/geocode", web::post().to(get_geocode_address))
-                    .route("/log_location", web::post().to(log_location)) // intentional: doc comment says no auth required
                     // Support Tickets — filing only. There is no more in-platform board
                     // (claim/unclaim/resolve/reassign/escalate/due-date) or Tech Admin role to
                     // operate it (issue #272 / AD-100); every ticket is filed as a GitHub issue

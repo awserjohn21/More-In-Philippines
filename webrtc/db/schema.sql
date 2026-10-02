@@ -1189,7 +1189,6 @@ CREATE TABLE public.users (
     lightning_contact text,
     consultation_fee_sats integer DEFAULT 1000,
     onchain_address text,
-    geohash character varying,
     is_super_admin boolean DEFAULT false NOT NULL,
     approval_status character varying(20) DEFAULT 'approved'::character varying NOT NULL,
     rejection_feedback text,
@@ -1571,7 +1570,7 @@ COPY public.user_invites (id, token_hash, invited_role, full_name, department, c
 -- Data for Name: users; Type: TABLE DATA; Schema: public; Owner: test_user
 --
 
-COPY public.users (id, npub, is_lawyer, lightning_contact, consultation_fee_sats, onchain_address, geohash, is_super_admin, approval_status, rejection_feedback, reviewed_at, profile_pic_url, live_check_photo, is_paralegal, btcpay_url, btcpay_store_id, btcpay_api_key_enc, created_at, last_login_at, nwc_connection_enc, bolt12_offer, previously_approved, deactivated_at, deactivated_by_user_id) FROM stdin;
+COPY public.users (id, npub, is_lawyer, lightning_contact, consultation_fee_sats, onchain_address, is_super_admin, approval_status, rejection_feedback, reviewed_at, profile_pic_url, live_check_photo, is_paralegal, btcpay_url, btcpay_store_id, btcpay_api_key_enc, created_at, last_login_at, nwc_connection_enc, bolt12_offer, previously_approved, deactivated_at, deactivated_by_user_id) FROM stdin;
 \.
 
 -- Fixtures are established accounts: mark every tour as already seen.
