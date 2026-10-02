@@ -15,6 +15,7 @@ import {
   useMediaQuery,
   useTheme,
 } from "@mui/material";
+import AccessTimeIcon from "@mui/icons-material/AccessTime";
 import CloseIcon from "@mui/icons-material/Close";
 import MicIcon from "@mui/icons-material/Mic";
 import MicOffIcon from "@mui/icons-material/MicOff";
@@ -27,6 +28,10 @@ import { fetchMetadata } from "../Utils/NostrUtilsGlobal";
 import { getNamespacedAccountInfo } from "../Utils/AuthContext";
 import { buildVideoConstraint } from "../Utils/buildVideoConstraint";
 import DeviceSettingsDialog from "./DeviceSettingsDialog";
+// The room's hard cap (`session_max_duration` in websockets/video_conference.rs) is kept equal to
+// the booked slot, so the slot length is the number to show. A hardcoded "30" here outlived the
+// cap's move to 50 and told clients their session would end twenty minutes early.
+import { SLOT_MINUTES } from "../Client/Calendar/bookingAvailability";
 
 interface JoinSessionPreviewProps {
   open: boolean;
@@ -497,10 +502,17 @@ export default function JoinSessionPreview({ open, room, counterpartName, date, 
           }
           label={<Typography variant="caption">Always show this preview when joining consultations</Typography>}
         />
-        <Typography variant="caption" sx={{ color: "rgba(251,243,234,0.6)", minWidth: 0 }}>
-          {[date, time].filter(Boolean).join(" · ")}{(date || time) ? " · " : ""}privileged &amp; confidential
-          {" · "}30-minute limit, ends automatically
-        </Typography>
+        {/* The limit gets its own line: at the tail of the caption it was the easiest part to miss,
+            and it is the one thing here that changes how the session behaves. */}
+        <Box sx={{ display: "flex", flexDirection: "column", gap: 0.25, minWidth: 0 }}>
+          <Typography variant="caption" sx={{ color: "rgba(251,243,234,0.6)" }}>
+            {[date, time].filter(Boolean).join(" · ")}{(date || time) ? " · " : ""}privileged &amp; confidential
+          </Typography>
+          <Typography variant="caption" sx={{ color: "rgba(251,243,234,0.85)", fontWeight: 500, display: "flex", alignItems: "center", gap: 0.5 }}>
+            <AccessTimeIcon sx={{ fontSize: 14, flexShrink: 0 }} />
+            {SLOT_MINUTES}-minute limit · ends automatically, with a warning 5 minutes before
+          </Typography>
+        </Box>
         <Button
           variant="contained"
           size="large"
