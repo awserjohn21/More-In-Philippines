@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE account_badges SET\n            nostr_delivery_status = 'pending',\n            nostr_delivery_attempts = GREATEST(nostr_delivery_attempts - 1, 0),\n            nostr_next_attempt_at = NOW() + ($1 || ' seconds')::interval\n         WHERE id = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "c7f0b220f1143464c3c3f66b8a3b993fc03eae56008ce242293b2a90e60e1be7"
+}
