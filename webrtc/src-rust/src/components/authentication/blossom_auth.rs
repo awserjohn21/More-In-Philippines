@@ -10,6 +10,7 @@ use actix_web::HttpRequest;
 use base64::Engine;
 use std::str::FromStr;
 
+use crate::components::authentication::chat_auth::chat_party_of;
 use crate::components::authentication::global_auth::verify_signature;
 use crate::components::errors::ApiError;
 use crate::components::structs::auth::NostrEventPayload;
@@ -52,6 +53,39 @@ pub fn hex_pubkey_to_npub(hex: &str) -> Result<String, ApiError> {
         .map_err(|_| ApiError::Internal("Failed to encode pubkey as npub".into()))
 }
 
+/// The longest a Blossom auth token may stay valid, from now. The frontend signs every token for
+/// exactly one hour (`AUTH_TTL_SECONDS` in `Utils/blossomAuth.ts`); without a cap, a token signed
+/// to expire decades out could be replayed indefinitely.
+const DEFAULT_MAX_AUTH_TTL_SECS: u64 = 3600;
+
+/// `BLOSSOM_MAX_AUTH_TTL_SECS`, or the 1-hour default when unset, empty or unparsable (empty
+/// matters: compose's `${VAR:-}` passes an empty string, not an unset one). Raised only by the
+/// CI/test compose, because `postman/collections/blossom.json` carries tokens pre-signed to
+/// expire in 2100 -- Postman can't Schnorr-sign fresh ones. Never set it in a deployed
+/// environment.
+fn max_auth_ttl_secs() -> u64 {
+    parse_max_auth_ttl(std::env::var("BLOSSOM_MAX_AUTH_TTL_SECS").ok().as_deref())
+}
+
+fn parse_max_auth_ttl(raw: Option<&str>) -> u64 {
+    raw.and_then(|v| v.trim().parse().ok())
+        .unwrap_or(DEFAULT_MAX_AUTH_TTL_SECS)
+}
+
+/// Requires the token's `x` tag to name `sha_hex`. For upload, which authorizes BEFORE reading
+/// the body (so an unauthenticated request never costs us the memory) and so can only check
+/// the hash once the bytes have been read and hashed.
+pub fn require_x_tag(tags: &[Vec<String>], sha_hex: &str) -> Result<(), ApiError> {
+    let x = tag_value(tags, "x")
+        .ok_or_else(|| ApiError::Unauthorized("Blossom auth event missing x tag".into()))?;
+    if !x.eq_ignore_ascii_case(sha_hex) {
+        return Err(ApiError::Unauthorized(
+            "Blossom auth event x tag does not match the request".into(),
+        ));
+    }
+    Ok(())
+}
+
 /// A structurally and cryptographically valid Blossom auth event, not yet resolved to a user.
 #[derive(Debug)]
 struct VerifiedBlossomEvent {
@@ -68,6 +102,23 @@ fn validate_blossom_token(
     expected_verb: &str,
     expected_hash: Option<&str>,
     our_host: &str,
+) -> Result<VerifiedBlossomEvent, ApiError> {
+    validate_blossom_token_with_ttl(
+        auth_header,
+        expected_verb,
+        expected_hash,
+        our_host,
+        max_auth_ttl_secs(),
+    )
+}
+
+/// [`validate_blossom_token`] with the lifetime cap passed in, so tests don't depend on the env.
+fn validate_blossom_token_with_ttl(
+    auth_header: Option<&str>,
+    expected_verb: &str,
+    expected_hash: Option<&str>,
+    our_host: &str,
+    max_ttl_secs: u64,
 ) -> Result<VerifiedBlossomEvent, ApiError> {
     let header =
         auth_header.ok_or_else(|| ApiError::Unauthorized("Missing Authorization header".into()))?;
@@ -109,6 +160,12 @@ fn validate_blossom_token(
             "Blossom auth event has expired".into(),
         ));
     }
+    // Same 60s skew allowance as `created_at` above.
+    if expiration > now.saturating_add(max_ttl_secs).saturating_add(60) {
+        return Err(ApiError::Unauthorized(
+            "Blossom auth event expires too far in the future".into(),
+        ));
+    }
 
     let t = tag_value(&event.tags, "t")
         .ok_or_else(|| ApiError::Unauthorized("Blossom auth event missing t tag".into()))?;
@@ -119,13 +176,7 @@ fn validate_blossom_token(
     }
 
     if let Some(expected_hash) = expected_hash {
-        let x = tag_value(&event.tags, "x")
-            .ok_or_else(|| ApiError::Unauthorized("Blossom auth event missing x tag".into()))?;
-        if !x.eq_ignore_ascii_case(expected_hash) {
-            return Err(ApiError::Unauthorized(
-                "Blossom auth event x tag does not match the request".into(),
-            ));
-        }
+        require_x_tag(&event.tags, expected_hash)?;
     }
 
     // Per-blob grant only -- deliberately not accepting BUD-11's server-wide grant, which would
@@ -159,7 +210,9 @@ fn validate_blossom_token(
 }
 
 /// Parses, verifies, and BUD-11-validates the `Authorization` header, then resolves the signing
-/// pubkey to a known MIL - Online user.
+/// pubkey to a known MIL - Online user who is allowed to chat -- the same rule as the 1:1 chat
+/// itself (`chat_auth::chat_party_of`: an active client or approved lawyer). Unknown key: 401.
+/// Known but not allowed (staff, a pending/rejected lawyer, a deactivated account): 403.
 ///
 /// - `expected_verb` is the value the event's `t` tag must carry (`"upload"`, `"get"`, or the
 ///   `"upload"` verb again for a mirror -- BUD-04 mirror auth reuses the same upload-scoped
@@ -184,10 +237,30 @@ pub async fn authorize_blossom_request(
     let npub = hex_pubkey_to_npub(&verified.pubkey)
         .map_err(|_| ApiError::Unauthorized("Blossom auth event has an invalid pubkey".into()))?;
 
-    let user = sqlx::query!("SELECT id FROM users WHERE npub = $1", npub)
-        .fetch_optional(pool)
-        .await?
-        .ok_or_else(|| ApiError::Unauthorized("Unknown MIL - Online user".into()))?;
+    let user = sqlx::query!(
+        r#"SELECT id, deactivated_at IS NULL AS "active!", is_lawyer, approval_status,
+                  is_super_admin, is_paralegal
+           FROM users WHERE npub = $1"#,
+        npub
+    )
+    .fetch_optional(pool)
+    .await?
+    .ok_or_else(|| ApiError::Unauthorized("Unknown MIL - Online user".into()))?;
+
+    if chat_party_of(
+        user.active,
+        user.is_lawyer,
+        &user.approval_status,
+        user.is_super_admin,
+        user.is_paralegal,
+    )
+    .is_none()
+    {
+        tracing::warn!(user_id = user.id, verb = %expected_verb, "[blossom] denied: account is not eligible for chat");
+        return Err(ApiError::Forbidden(
+            "Your account can't use chat attachments".into(),
+        ));
+    }
 
     tracing::info!(user_id = user.id, npub = %npub, verb = %expected_verb, "[blossom] request authorized");
 
@@ -398,5 +471,86 @@ mod tests {
         );
         assert!(validate_blossom_token(Some(&url_safe_header), "get", Some(HASH), HOST).is_ok());
         assert!(validate_blossom_token(Some(&header), "get", Some(HASH), HOST).is_ok());
+    }
+
+    // --- token lifetime cap ---------------------------------------------------------------
+    // The frontend signs every token for one hour; a token signed to expire far out would
+    // otherwise be replayable for as long as it says.
+
+    #[test]
+    fn accepts_a_token_at_the_frontends_one_hour_lifetime() {
+        let keys = Keys::generate();
+        let header = build_token(&keys, "get", Some(HASH), HOST, 3600, 0, |t| t);
+        assert!(
+            validate_blossom_token_with_ttl(Some(&header), "get", Some(HASH), HOST, 3600).is_ok()
+        );
+    }
+
+    #[test]
+    fn rejects_a_token_that_expires_too_far_in_the_future() {
+        let keys = Keys::generate();
+        let week = 7 * 24 * 3600;
+        let header = build_token(&keys, "get", Some(HASH), HOST, week, 0, |t| t);
+        let err = validate_blossom_token_with_ttl(Some(&header), "get", Some(HASH), HOST, 3600)
+            .unwrap_err();
+        assert!(
+            matches!(err, ApiError::Unauthorized(ref m) if m.contains("too far in the future")),
+            "{err:?}"
+        );
+    }
+
+    #[test]
+    fn a_raised_cap_accepts_the_committed_long_lived_postman_tokens() {
+        // What the CI compose's BLOSSOM_MAX_AUTH_TTL_SECS exists for.
+        let keys = Keys::generate();
+        let header = build_token(
+            &keys,
+            "get",
+            Some(HASH),
+            HOST,
+            75 * 365 * 24 * 3600,
+            0,
+            |t| t,
+        );
+        assert!(validate_blossom_token_with_ttl(
+            Some(&header),
+            "get",
+            Some(HASH),
+            HOST,
+            3_000_000_000
+        )
+        .is_ok());
+    }
+
+    #[test]
+    fn max_auth_ttl_defaults_to_one_hour_when_unset_empty_or_garbage() {
+        assert_eq!(parse_max_auth_ttl(None), 3600);
+        assert_eq!(parse_max_auth_ttl(Some("")), 3600); // compose's `${VAR:-}`
+        assert_eq!(parse_max_auth_ttl(Some("soon")), 3600);
+        assert_eq!(parse_max_auth_ttl(Some("-5")), 3600);
+        assert_eq!(parse_max_auth_ttl(Some(" 7200 ")), 7200);
+    }
+
+    // --- x tag, checked after the body on upload ------------------------------------------
+
+    #[test]
+    fn require_x_tag_matches_case_insensitively_and_rejects_missing_or_wrong() {
+        let tags = |x: Option<&str>| -> Vec<Vec<String>> {
+            let mut t = vec![vec!["t".to_owned(), "upload".to_owned()]];
+            if let Some(x) = x {
+                t.push(vec!["x".to_owned(), x.to_owned()]);
+            }
+            t
+        };
+        assert!(require_x_tag(&tags(Some(HASH)), HASH).is_ok());
+        assert!(require_x_tag(&tags(Some(&HASH.to_uppercase())), HASH).is_ok());
+        assert!(matches!(
+            require_x_tag(&tags(Some("deadbeef")), HASH),
+            Err(ApiError::Unauthorized(_))
+        ));
+        assert!(matches!(
+            require_x_tag(&tags(None), HASH),
+            Err(ApiError::Unauthorized(_))
+        ));
     }
 }

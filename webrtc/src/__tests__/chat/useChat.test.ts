@@ -38,8 +38,23 @@ jest.mock('../../components/Utils/nostrDmSocket', () => ({
 // Mocked so useChat's static import of it doesn't pull in the wasm/nostr-tools
 // chain (MlsChatSocket is covered by its own suite). The WS-focused tests here
 // never select the "mls" transport.
+// A plain function implementation (not one returning an object), so `new MlsChatSocket()`
+// yields a real instance of the mock -- useChat checks `instanceof MlsChatSocket` to pass each
+// message's own outcome callback. The MLS tests below drive `mockMls.handlers` / `mockMls.send`.
+const mockMls: {
+  handlers: ChatSocketHandlers | null;
+  send: jest.Mock;
+} = { handlers: null, send: jest.fn() };
 jest.mock('../../components/Utils/mlsChatSocket', () => ({
-  MlsChatSocket: jest.fn().mockImplementation(() => ({ send: jest.fn(), close: jest.fn() })),
+  MlsChatSocket: jest.fn().mockImplementation(function (
+    this: { send: unknown; close: unknown },
+    _peerNpub: string,
+    handlers: ChatSocketHandlers,
+  ) {
+    mockMls.handlers = handlers;
+    this.send = (...args: unknown[]) => mockMls.send(...args);
+    this.close = jest.fn();
+  }),
 }));
 
 // Mocked so useChat's WebAssembly feature-detect gate can be driven, and to keep
@@ -797,5 +812,130 @@ describe('useChat — Nostr transport', () => {
     });
 
     expect(mockNostrSend).not.toHaveBeenCalled();
+  });
+});
+
+
+// --- MLS: every message reports its own outcome -------------------------------------
+//
+// MLS can't say which message an error belongs to (and the shared inbox fans other
+// conversations' errors out to every socket), so the old "an error fails the first sending
+// bubble" rule blamed whatever was in flight -- and a retry of it then delivered a duplicate.
+// Each message now carries its own `onPublished` callback.
+
+describe('useChat — MLS per-message outcomes', () => {
+  type SendOpts = { onPublished?: (ok: boolean) => void; sentAtSecs?: number };
+  const lastSendOpts = (): SendOpts => mockMls.send.mock.calls.at(-1)?.[2] as SendOpts;
+
+  beforeEach(() => {
+    mockChatTransport = 'mls';
+    mockMls.handlers = null;
+    mockMls.send.mockReset().mockReturnValue(true);
+    mockGetCachedMessages.mockResolvedValue([]);
+    mockPutCachedMessages.mockResolvedValue(undefined);
+    mockGetNamespacedAccountInfo.mockReturnValue({ signerType: 'nsec', nsec: 'nsec1me' } as never);
+  });
+  afterEach(() => {
+    mockChatTransport = 'websocket';
+    jest.useRealTimers();
+  });
+
+  it('passes an outcome callback and the send time; published means "sent"', () => {
+    const { result } = renderHook(() => useChat('npub1peer', null));
+    act(() => {
+      result.current.sendMessage('hello');
+    });
+    const opts = lastSendOpts();
+    expect(typeof opts.onPublished).toBe('function');
+    expect(opts.sentAtSecs).toBe(Math.floor(Date.parse(result.current.messages[0].created_at) / 1000));
+
+    act(() => opts.onPublished?.(true));
+    expect(result.current.messages[0].status).toBe('sent');
+    expect(result.current.hasUnsent).toBe(false);
+  });
+
+  it('not published means "failed" -- for that message only', () => {
+    const { result } = renderHook(() => useChat('npub1peer', null));
+    act(() => {
+      result.current.sendMessage('first');
+    });
+    const firstOpts = lastSendOpts();
+    act(() => {
+      result.current.sendMessage('second');
+    });
+    act(() => firstOpts.onPublished?.(false));
+
+    const byBody = Object.fromEntries(result.current.messages.map((m) => [m.body, m.status]));
+    expect(byBody).toEqual({ first: 'failed', second: 'sending' });
+  });
+
+  it("another conversation's error doesn't fail the message in flight", () => {
+    const { result } = renderHook(() => useChat('npub1peer', null));
+    act(() => {
+      result.current.sendMessage('still queued');
+    });
+    act(() => mockMls.handlers?.onError?.('PROCESS_FAILED'));
+    act(() => mockMls.handlers?.onError?.('PUBLISH_FAILED'));
+    expect(result.current.messages[0].status).toBe('sending');
+  });
+
+  it("no 9s guess-timer: a message queued for a long handshake isn't failed by the clock", () => {
+    jest.useFakeTimers();
+    const { result } = renderHook(() => useChat('npub1peer', null));
+    act(() => mockMls.handlers?.onOpen?.());
+    act(() => {
+      result.current.sendMessage('slow');
+    });
+    act(() => {
+      jest.advanceTimersByTime(60_000);
+    });
+    expect(result.current.messages[0].status).toBe('sending');
+  });
+
+  it('retry keeps the original send time and its own outcome callback', () => {
+    const { result } = renderHook(() => useChat('npub1peer', null));
+    act(() => {
+      result.current.sendMessage('try me');
+    });
+    const original = result.current.messages[0];
+    act(() => lastSendOpts().onPublished?.(false));
+
+    act(() => {
+      result.current.retryMessage(original.clientId as string);
+    });
+    const retryOpts = lastSendOpts();
+    expect(retryOpts.sentAtSecs).toBe(Math.floor(Date.parse(original.created_at) / 1000));
+    expect(result.current.messages[0].created_at).toBe(original.created_at);
+
+    act(() => retryOpts.onPublished?.(true));
+    expect(result.current.messages[0].status).toBe('sent');
+  });
+
+  it("a published bubble is replaced by its real copy, not shown twice", () => {
+    const { result } = renderHook(() => useChat('npub1peer', null));
+    act(() => {
+      result.current.sendMessage('echo me');
+    });
+    act(() => lastSendOpts().onPublished?.(true));
+    act(() =>
+      mockMls.handlers?.onMessage?.({
+        id: 'real-1',
+        conversation_id: -1,
+        sender_user_id: 'my-own-hex',
+        body: 'echo me',
+        created_at: new Date().toISOString(),
+      } as ChatMessage),
+    );
+    expect(result.current.messages).toHaveLength(1);
+    expect(result.current.messages[0].id).toBe('real-1');
+  });
+
+  it('hasUnsent is true while a message is still waiting', () => {
+    const { result } = renderHook(() => useChat('npub1peer', null));
+    expect(result.current.hasUnsent).toBe(false);
+    act(() => {
+      result.current.sendMessage('waiting');
+    });
+    expect(result.current.hasUnsent).toBe(true);
   });
 });

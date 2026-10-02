@@ -117,7 +117,16 @@ async fn worker_loop(
     }
 
     loop {
-        match sweep(&pool, &maintainer_cfg, &host_cache, batch, max_attempts).await {
+        match sweep(
+            &pool,
+            &maintainer_cfg,
+            &host_cache,
+            batch,
+            max_attempts,
+            poll_ms,
+        )
+        .await
+        {
             Ok(0) => tokio::time::sleep(std::time::Duration::from_millis(poll_ms)).await,
             Ok(_) => {}
             Err(e) => {
@@ -148,6 +157,7 @@ async fn sweep(
     host_cache: &HostGithubConfigCache,
     batch: i64,
     max_attempts: i32,
+    poll_ms: u64,
 ) -> Result<usize, sqlx::Error> {
     let rows: Vec<TicketRow> = sqlx::query_as(
         "UPDATE support_tickets SET
@@ -177,7 +187,7 @@ async fn sweep(
     let count = rows.len();
 
     for row in rows {
-        deliver_one(pool, maintainer_cfg, host_cache, row, max_attempts).await;
+        deliver_one(pool, maintainer_cfg, host_cache, row, max_attempts, poll_ms).await;
         tokio::time::sleep(std::time::Duration::from_millis(INTER_REQUEST_PAUSE_MS)).await;
     }
 
@@ -190,6 +200,7 @@ async fn deliver_one(
     host_cache: &HostGithubConfigCache,
     row: TicketRow,
     max_attempts: i32,
+    poll_ms: u64,
 ) {
     let cfg = match row.target_repo.as_str() {
         "host" => host_cache.current(),
@@ -199,10 +210,11 @@ async fn deliver_one(
     let Some(cfg) = cfg else {
         // Not a delivery failure -- the destination simply isn't configured yet (the Host
         // hasn't set their repo, or the maintainer env vars are unset). Revert the claim
-        // (`sweep` already flipped this row to `in_flight`) back to `pending` without
-        // touching attempts/backoff -- retrying can't fix this on its own, and burning an
-        // attempt would eventually abandon a ticket that just needs its repo configured.
-        if let Err(e) = revert_to_pending_unconfigured(pool, row.id).await {
+        // (`sweep` already flipped this row to `in_flight` and charged an attempt) back to
+        // `pending`, giving the attempt back -- retrying can't fix this on its own, and burning
+        // attempts would eventually abandon a ticket that just needs its repo configured -- and
+        // not due again until the next poll, or the next sweep would re-claim it at once.
+        if let Err(e) = revert_to_pending_unconfigured(pool, row.id, poll_ms).await {
             error!(error = ?e, ticket_id = row.id, "[github_outbox] failed to revert unconfigured-target row to pending");
         }
         warn!(
@@ -359,15 +371,28 @@ async fn mark_failed(
 }
 
 /// Reverts a claimed row's `github_delivery_status` back to `pending` when its target repo
-/// isn't configured yet. Deliberately distinct from `mark_failed` -- no attempts increment, no
-/// backoff timer, no `github_last_error` write. An unconfigured repo isn't a delivery failure;
-/// it just isn't ready yet, and the row will be picked up again on the next sweep once the
-/// Host (or maintainer env) config lands. Does NOT reuse `github_delivery_status = 'skipped'`
-/// -- that value already means something else (migration 045's "pre-existing, historical,
-/// never file" marker).
-async fn revert_to_pending_unconfigured(pool: &PgPool, ticket_id: i64) -> Result<(), sqlx::Error> {
+/// isn't configured yet. Deliberately distinct from `mark_failed` -- no `github_last_error`
+/// write, and it hands back the attempt `sweep` charged when it claimed the row. An unconfigured
+/// repo isn't a delivery failure; it just isn't ready yet, and the row will be picked up again
+/// on a later sweep once the Host (or maintainer env) config lands. Does NOT reuse
+/// `github_delivery_status = 'skipped'` -- that value already means something else (migration
+/// 045's "pre-existing, historical, never file" marker).
+///
+/// Not due again until the next poll: put back as immediately due, the next sweep re-claimed it
+/// at once and the worker never slept -- a hot loop for as long as the repo stayed unconfigured.
+async fn revert_to_pending_unconfigured(
+    pool: &PgPool,
+    ticket_id: i64,
+    poll_ms: u64,
+) -> Result<(), sqlx::Error> {
+    let wait_secs = poll_ms.div_ceil(1000).max(1);
     sqlx::query!(
-        "UPDATE support_tickets SET github_delivery_status = 'pending' WHERE id = $1",
+        "UPDATE support_tickets SET
+            github_delivery_status = 'pending',
+            github_delivery_attempts = GREATEST(github_delivery_attempts - 1, 0),
+            github_next_attempt_at = NOW() + ($1 || ' seconds')::interval
+         WHERE id = $2",
+        wait_secs.to_string(),
         ticket_id
     )
     .execute(pool)

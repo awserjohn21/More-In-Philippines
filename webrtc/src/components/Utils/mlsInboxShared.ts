@@ -27,6 +27,17 @@ export interface GroupListenerHandlers {
   onError?: (code: string) => void;
 }
 
+/**
+ * Gets a decrypted message whose group has no open conversation listening -- a 1:1
+ * thread the user doesn't have open right now. Without one, such a message was
+ * decrypted and then simply dropped, so nothing (badge, conversation list, preview)
+ * learned it had arrived until the user happened to open that exact thread.
+ */
+export type UnroutedMessageHandler = (
+  msg: { id: string; sender: string; content: string; tags?: string[][]; createdAt: number },
+  mlsGroupId: string,
+) => void;
+
 export interface WelcomeListenerHandlers {
   /** `welcomeCreatedAt` is forwarded verbatim from the transport — see the
    * matching field on mlsTransport.ts's `InboxHandlers`. */
@@ -43,6 +54,9 @@ export interface SharedInbox {
    * membership themselves (mirroring `candidateGroupsWithPeer`) to decide
    * whether a given welcome is actually theirs. Returns an unregister fn. */
   registerWelcomeListener(handlers: WelcomeListenerHandlers): () => void;
+  /** Register for messages no conversation is listening to (see
+   * {@link UnroutedMessageHandler}). Returns an unregister fn. */
+  registerUnroutedListener(handler: UnroutedMessageHandler): () => void;
   /** Re-scan the engine's groups and (re)build the nostrGroupId→mlsGroupId map
    * used for message routing. Call after creating/joining a group. */
   refresh(): Promise<void>;
@@ -53,6 +67,7 @@ interface SharedInboxEntry {
   session: MlsSession;
   groupListeners: Map<string, GroupListenerHandlers>;
   welcomeListeners: Set<WelcomeListenerHandlers>;
+  unroutedListeners: Set<UnroutedMessageHandler>;
   nostrToMls: Map<string, string>;
   refCount: number;
 }
@@ -96,6 +111,7 @@ export function getSharedInbox(
       session,
       groupListeners: new Map(),
       welcomeListeners: new Set(),
+      unroutedListeners: new Set(),
       nostrToMls: new Map(),
       refCount: 0,
     };
@@ -123,7 +139,12 @@ export function getSharedInbox(
           }
           const listener = newEntry.groupListeners.get(mlsGroupId);
           if (!listener) {
-            log(`message for unrecognized group ${short(mlsGroupId)} dropped (no listener)`);
+            if (newEntry.unroutedListeners.size > 0) {
+              log(`message for group ${short(mlsGroupId)} has no open conversation; passing it to the background inbox`);
+              newEntry.unroutedListeners.forEach((h) => h(m, mlsGroupId));
+            } else {
+              log(`message for unrecognized group ${short(mlsGroupId)} dropped (no listener)`);
+            }
             return;
           }
           listener.onMessage?.(m);
@@ -152,6 +173,12 @@ export function getSharedInbox(
 
   return {
     registerGroupListener(mlsGroupId, handlers) {
+      // One listener per group: a second registration replaces the first, which then
+      // stops receiving. Never expected now that 1:1 and video-room groups are kept
+      // apart (mlsGroupKind.ts) -- warned (not debug) so it reaches support-ticket logs.
+      if (current.groupListeners.has(mlsGroupId)) {
+        console.warn(`[mls] a second listener replaced the first for group ${short(mlsGroupId)}`);
+      }
       current.groupListeners.set(mlsGroupId, handlers);
       current.refCount += 1;
       log(`listener registered for group ${short(mlsGroupId)}`);
@@ -159,7 +186,11 @@ export function getSharedInbox(
       return () => {
         if (unregistered) return;
         unregistered = true;
-        current.groupListeners.delete(mlsGroupId);
+        // Only remove our own listener: if another registration has since replaced it,
+        // deleting by key would silence that one too.
+        if (current.groupListeners.get(mlsGroupId) === handlers) {
+          current.groupListeners.delete(mlsGroupId);
+        }
         current.refCount -= 1;
         log(`listener unregistered for group ${short(mlsGroupId)}`);
         teardownIfUnused(current);
@@ -173,6 +204,18 @@ export function getSharedInbox(
         if (unregistered) return;
         unregistered = true;
         current.welcomeListeners.delete(handlers);
+        current.refCount -= 1;
+        teardownIfUnused(current);
+      };
+    },
+    registerUnroutedListener(handler) {
+      current.unroutedListeners.add(handler);
+      current.refCount += 1;
+      let unregistered = false;
+      return () => {
+        if (unregistered) return;
+        unregistered = true;
+        current.unroutedListeners.delete(handler);
         current.refCount -= 1;
         teardownIfUnused(current);
       };

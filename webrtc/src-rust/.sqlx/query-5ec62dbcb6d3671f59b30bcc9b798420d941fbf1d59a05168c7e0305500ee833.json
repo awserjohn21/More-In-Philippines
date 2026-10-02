@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE support_tickets SET\n            github_delivery_status = 'pending',\n            github_delivery_attempts = GREATEST(github_delivery_attempts - 1, 0),\n            github_next_attempt_at = NOW() + ($1 || ' seconds')::interval\n         WHERE id = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "5ec62dbcb6d3671f59b30bcc9b798420d941fbf1d59a05168c7e0305500ee833"
+}

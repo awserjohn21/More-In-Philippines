@@ -3,39 +3,151 @@
 //! Chat is deliberately *not* covered by `require_approved_lawyer_role`: clients are
 //! the other half of every conversation, so a lawyer-only guard would lock out every
 //! client caller (`Client/Calendar/calendar.tsx` posts to `/api/chat/send` when booking).
+//!
+//! The rule is one predicate, [`chat_party_of`], applied to **both** ends of a
+//! conversation: the caller (via [`chat_access_allowed`]) and the peer (via
+//! [`resolve_chat_peer`]). Any two eligible accounts may chat, whatever their roles.
 
 use actix_web::{http::StatusCode, web, HttpMessage};
+use sqlx::PgPool;
 use tracing::{error, warn};
 
 use crate::components::authentication::global_auth::error_response;
-use crate::components::authentication::lawyer_auth::is_approved_lawyer_cached;
-use crate::components::services::approval_cache::ApprovalCache;
+use crate::components::errors::ApiError;
 use crate::components::structs::auth::Claims;
 
-/// Shared chat access policy, in one place because two very different call sites need it:
-/// the `require_chat_participant` middleware below, and `ws_dm`, which is a plain handler
-/// performing a WebSocket upgrade and so can't be wrapped by scope middleware.
+/// What an account is, for chat purposes. `None` from [`chat_party_of`] means "may not chat".
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChatParty {
+    Client,
+    Lawyer,
+}
+
+/// The chat eligibility rule, read from the `users` row rather than the token.
 ///
-/// - `client` — always allowed. The role is bound at login and never client-supplied,
-///   the same trust level every other guard in this codebase places in `claims.role`.
-/// - `lawyer` — only when approved, via [`is_approved_lawyer_cached`]. Pending and rejected
-///   lawyers hold a full `lawyer`-role token by design (they need `/profile` to check
-///   status and resubmit), so the role alone proves nothing here.
-/// - anything else — denied. No other persona has chat UI; `super_admin` and `paralegal`
-///   both fall through to `false`.
+/// The token's role can't be trusted for this on its own: every account "holds" the client
+/// role (`unified_auth.rs`'s `holds_role`), so a rejected lawyer can log in through the legacy
+/// client endpoint and present a `client` token. And `Claims` carries no deactivation, so a
+/// suspended account's token keeps working until it expires -- the same reason
+/// `room_auth::room_access` checks `deactivated_at` live.
+///
+/// - deactivated -> no
+/// - approved lawyer -> `Lawyer`, checked before the staff flags so an approved lawyer who is
+///   also staff keeps lawyer chat, as a `lawyer` token already gave them
+/// - super admin / paralegal -> no; no staff persona has chat UI
+/// - pending or rejected lawyer -> no
+/// - anyone else -> `Client`
+pub fn chat_party_of(
+    active: bool,
+    is_lawyer: bool,
+    approval_status: &str,
+    is_super_admin: bool,
+    is_paralegal: bool,
+) -> Option<ChatParty> {
+    if !active {
+        None
+    } else if is_lawyer && approval_status == "approved" {
+        Some(ChatParty::Lawyer)
+    } else if is_super_admin || is_paralegal || is_lawyer {
+        None
+    } else {
+        Some(ChatParty::Client)
+    }
+}
+
+/// [`chat_party_of`] for a user id. A missing row is `None`: a deleted account may not chat.
+pub async fn chat_party(pool: &PgPool, user_id: i32) -> Result<Option<ChatParty>, sqlx::Error> {
+    let row = sqlx::query!(
+        r#"SELECT deactivated_at IS NULL AS "active!", is_lawyer, approval_status,
+                  is_super_admin, is_paralegal
+           FROM users WHERE id = $1"#,
+        user_id
+    )
+    .fetch_optional(pool)
+    .await?;
+
+    Ok(row.and_then(|r| {
+        chat_party_of(
+            r.active,
+            r.is_lawyer,
+            &r.approval_status,
+            r.is_super_admin,
+            r.is_paralegal,
+        )
+    }))
+}
+
+/// Shared chat access policy for the *caller*, in one place because two very different call
+/// sites need it: the `require_chat_participant` middleware below, and `ws_dm`, which is a
+/// plain handler performing a WebSocket upgrade and so can't be wrapped by scope middleware.
+///
+/// The token's role must be `client` or `lawyer` (no other persona has chat UI), and the
+/// account itself must pass [`chat_party_of`].
 ///
 /// `Ok(false)` means "definitively not allowed"; `Err` means "couldn't determine". Callers
 /// must map those to 403 and 500 respectively — never treat a DB failure as a decision.
-pub async fn chat_access_allowed(
-    cache: &ApprovalCache,
-    pool: &sqlx::PgPool,
-    claims: &Claims,
-) -> Result<bool, sqlx::Error> {
-    match claims.role.as_str() {
-        "client" => Ok(true),
-        "lawyer" => is_approved_lawyer_cached(cache, pool, claims.user_id).await,
-        _ => Ok(false),
+pub async fn chat_access_allowed(pool: &PgPool, claims: &Claims) -> Result<bool, sqlx::Error> {
+    if !matches!(claims.role.as_str(), "client" | "lawyer") {
+        return Ok(false);
     }
+    Ok(chat_party(pool, claims.user_id).await?.is_some())
+}
+
+/// Resolves the *peer* of a conversation the caller is opening or messaging, and enforces
+/// the same rule on them. Every path that can create a conversation goes through this.
+///
+/// An unknown npub and an ineligible one get the same 403 on purpose: answering 404 for one
+/// and 200 for the other would let anyone probe which npubs have accounts. The real reason
+/// is logged server-side only.
+pub async fn resolve_chat_peer(
+    pool: &PgPool,
+    caller_id: i32,
+    peer_npub: &str,
+) -> Result<i32, ApiError> {
+    let row = sqlx::query!(
+        r#"SELECT id, deactivated_at IS NULL AS "active!", is_lawyer, approval_status,
+                  is_super_admin, is_paralegal
+           FROM users WHERE npub = $1"#,
+        peer_npub
+    )
+    .fetch_optional(pool)
+    .await
+    .map_err(|e| {
+        error!(error = ?e, "[chat] peer lookup failed");
+        ApiError::Db(e)
+    })?;
+
+    let denied = || ApiError::Forbidden("You can't start a conversation with this account.".into());
+
+    let Some(peer) = row else {
+        warn!(caller_id, "[chat] peer denied: no account with that npub");
+        return Err(denied());
+    };
+    if peer.id == caller_id {
+        return Err(ApiError::BadRequest(
+            "Cannot open a conversation with yourself.".to_string(),
+        ));
+    }
+    if chat_party_of(
+        peer.active,
+        peer.is_lawyer,
+        &peer.approval_status,
+        peer.is_super_admin,
+        peer.is_paralegal,
+    )
+    .is_none()
+    {
+        warn!(
+            caller_id,
+            peer_id = peer.id,
+            active = peer.active,
+            is_lawyer = peer.is_lawyer,
+            approval_status = %peer.approval_status,
+            "[chat] peer denied: account is not eligible for chat"
+        );
+        return Err(denied());
+    }
+    Ok(peer.id)
 }
 
 /// `middleware::from_fn` guard for the `/api/chat` scope.
@@ -82,23 +194,7 @@ pub async fn require_chat_participant(
         }
     };
 
-    let cache = match req.app_data::<web::Data<ApprovalCache>>().cloned() {
-        Some(cache) => cache,
-        None => {
-            error!(
-                user_id = claims.user_id,
-                "[AUTH] missing ApprovalCache app_data for chat guard"
-            );
-            let resp = error_response(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "Server misconfiguration",
-                "SERVER_ERROR",
-            );
-            return Ok(req.into_response(resp).map_into_boxed_body());
-        }
-    };
-
-    match chat_access_allowed(cache.get_ref(), pool.get_ref(), &claims).await {
+    match chat_access_allowed(pool.get_ref(), &claims).await {
         Ok(true) => {}
         Ok(false) => {
             warn!(user_id = claims.user_id, role = %claims.role, "[AUTH] chat access denied");
@@ -121,4 +217,54 @@ pub async fn require_chat_participant(
     }
 
     next.call(req).await.map(|res| res.map_into_boxed_body())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{chat_party_of, ChatParty};
+
+    #[test]
+    fn clients_and_approved_lawyers_may_chat() {
+        assert_eq!(
+            chat_party_of(true, false, "approved", false, false),
+            Some(ChatParty::Client)
+        );
+        assert_eq!(
+            chat_party_of(true, true, "approved", false, false),
+            Some(ChatParty::Lawyer)
+        );
+    }
+
+    #[test]
+    fn unapproved_lawyers_may_not_chat() {
+        for status in ["pending", "rejected"] {
+            assert_eq!(
+                chat_party_of(true, true, status, false, false),
+                None,
+                "{status}"
+            );
+        }
+    }
+
+    #[test]
+    fn staff_may_not_chat() {
+        assert_eq!(chat_party_of(true, false, "approved", true, false), None);
+        assert_eq!(chat_party_of(true, false, "approved", false, true), None);
+        // A staff account that also applied as a lawyer and is still pending.
+        assert_eq!(chat_party_of(true, true, "pending", true, false), None);
+    }
+
+    #[test]
+    fn approved_lawyer_who_is_also_staff_keeps_lawyer_chat() {
+        assert_eq!(
+            chat_party_of(true, true, "approved", true, false),
+            Some(ChatParty::Lawyer)
+        );
+    }
+
+    #[test]
+    fn deactivated_accounts_may_not_chat() {
+        assert_eq!(chat_party_of(false, false, "approved", false, false), None);
+        assert_eq!(chat_party_of(false, true, "approved", false, false), None);
+    }
 }

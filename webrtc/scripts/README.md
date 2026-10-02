@@ -79,8 +79,20 @@ Versions follow [SemVer](https://semver.org) and MIL - Offline's convention: tag
 "MIL - Online 0.9.0 (alpha)". Cut one from GitHub → Actions → **Release** → Run workflow, with the
 version (no `v`) and a stage. It only accepts a commit that already passed CI on `main`, labels
 that commit's images in Artifact Registry with the version (nothing is rebuilt), and creates the
-tag and a GitHub Release with notes from the merged PRs. `1.0.0-rc.1`-style versions are marked
-pre-release; the rest become the repo's "latest" release.
+tag and a GitHub Release. `1.0.0-rc.1`-style versions are marked pre-release; the rest become the
+repo's "latest" release.
+
+The notes come from `release-notes.sh`: only the commits since the previous `v*` tag, grouped by
+their conventional-commit type into Breaking changes / Features / Fixes, with tests, docs and CI
+folded under "Other changes". Merge commits are left out. The workflow's optional **summary** input
+goes on top. Preview a release's notes locally before cutting it:
+
+```bash
+git fetch --tags
+bash webrtc/scripts/release-notes.sh v0.9.1 origin/main
+```
+
+This is why commit messages matter: a `fix(video): ...` subject is exactly the line QA reads.
 
 - `0.9.x`: QA builds. `1.0.0-rc.N`: launch candidates. `1.0.0`: launch.
 - Then: bug fix → PATCH, new feature → MINOR, a change that breaks the MIL - Offline app's use of

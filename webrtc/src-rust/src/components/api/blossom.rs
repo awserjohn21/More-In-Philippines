@@ -16,8 +16,9 @@ use tracing::{error, info, warn};
 
 use crate::components::api::chat::{ensure_participant, get_or_create_conversation};
 use crate::components::authentication::blossom_auth::{
-    authorize_blossom_request, hex_pubkey_to_npub, tag_value,
+    authorize_blossom_request, hex_pubkey_to_npub, require_x_tag, tag_value,
 };
+use crate::components::authentication::chat_auth::resolve_chat_peer;
 use crate::components::errors::ApiError;
 use crate::components::services::attachment_lifecycle::lifecycle_config;
 use crate::components::services::audit_log;
@@ -59,6 +60,12 @@ fn strip_extension(sha256_ext: &str) -> &str {
 /// Resolves the conversation a chat upload belongs to from its signed `p` tag (the recipient's
 /// hex pubkey) -- required, not optional. Without it the blob would only ever be fetchable by
 /// the uploader themselves, since the conversation-scoped `GET` check has nothing to scope by.
+///
+/// The recipient must be allowed to chat, exactly as for a text message: this goes through
+/// `chat_auth::resolve_chat_peer`, so an unknown or ineligible recipient gets the same 403
+/// (no probing which npubs exist) and naming yourself is a 400. The conversation is still
+/// created if new -- an MLS chat's first attachment can precede any other call that would
+/// create it -- but only ever between two accounts that may chat.
 async fn resolve_conversation(
     pool: &PgPool,
     uploader_user_id: i32,
@@ -68,13 +75,9 @@ async fn resolve_conversation(
         ApiError::BadRequest("Upload auth event missing p (recipient) tag".into())
     })?;
     let peer_npub = hex_pubkey_to_npub(peer_hex)?;
+    let peer_id = resolve_chat_peer(pool, uploader_user_id, &peer_npub).await?;
 
-    let peer = sqlx::query!("SELECT id FROM users WHERE npub = $1", peer_npub)
-        .fetch_optional(pool)
-        .await?
-        .ok_or_else(|| ApiError::BadRequest("Upload p tag names an unknown user".into()))?;
-
-    get_or_create_conversation(pool, uploader_user_id, peer.id)
+    get_or_create_conversation(pool, uploader_user_id, peer_id)
         .await
         .map_err(ApiError::Db)
 }
@@ -125,9 +128,11 @@ pub async fn preflight_upload(req: HttpRequest) -> HttpResponse {
     }
 }
 
-/// `PUT /media/upload` -- BUD-02. Streams the body while hashing (never buffers the whole
-/// request before checking size), authorizes via the signed kind-24242 event, resolves the
-/// conversation from the event's `p` tag, and writes the blob into `messaging_bucket()`.
+/// `PUT /media/upload` -- BUD-02. Authorizes via the signed kind-24242 event and resolves the
+/// conversation from its `p` tag BEFORE reading the body, so a request that isn't allowed never
+/// costs the memory of up to `MAX_UPLOAD_BYTES`. Then streams the body while hashing (capped as
+/// it goes), checks the token's `x` tag names that hash, and writes the blob into
+/// `messaging_bucket()`.
 pub async fn upload_blob(
     req: HttpRequest,
     mut payload: web::Payload,
@@ -158,6 +163,11 @@ pub async fn upload_blob(
         ));
     }
 
+    let host = our_host(&req);
+    // Everything about the token except its `x` tag, which needs the body's hash.
+    let auth = authorize_blossom_request(&req, pool.get_ref(), "upload", None, &host).await?;
+    let conversation_id = resolve_conversation(pool.get_ref(), auth.user_id, &auth.tags).await?;
+
     let mut hasher = Sha256::new();
     let mut bytes = Vec::with_capacity(content_length);
 
@@ -176,13 +186,10 @@ pub async fn upload_blob(
     }
 
     let sha_hex = hex::encode(hasher.finalize());
-    let host = our_host(&req);
+    require_x_tag(&auth.tags, &sha_hex)?;
 
-    let auth =
-        authorize_blossom_request(&req, pool.get_ref(), "upload", Some(&sha_hex), &host).await?;
-    let conversation_id = resolve_conversation(pool.get_ref(), auth.user_id, &auth.tags).await?;
-
-    blossom_store::put_blob(&sha_hex, bytes.clone())
+    let size_bytes = bytes.len();
+    blossom_store::put_blob(&sha_hex, bytes)
         .await
         .map_err(|e| {
             error!(error = ?e, sha256 = %sha_hex, "[blossom] failed to store uploaded blob");
@@ -192,7 +199,7 @@ pub async fn upload_blob(
     record_blob(
         pool.get_ref(),
         &sha_hex,
-        bytes.len() as i64,
+        size_bytes as i64,
         auth.user_id,
         conversation_id,
     )
@@ -200,7 +207,7 @@ pub async fn upload_blob(
 
     info!(
         sha256 = %sha_hex,
-        size_bytes = bytes.len(),
+        size_bytes,
         user_id = auth.user_id,
         conversation_id,
         "[blossom] direct PUT /media/upload stored in our storage"
@@ -209,7 +216,7 @@ pub async fn upload_blob(
     Ok(HttpResponse::Ok().json(serde_json::json!({
         "url": format!("{}/media/{}", base_url(&req), sha_hex),
         "sha256": sha_hex,
-        "size": bytes.len(),
+        "size": size_bytes,
     })))
 }
 
@@ -569,8 +576,11 @@ pub async fn mirror_blob(
 
     info!(url = %target, "[blossom] fetching bytes from nominated server");
 
+    // Bounded, like `verify_nominated_server`'s client: a target that stalls must not hold a
+    // backend worker (and the bytes read so far) open indefinitely.
     let client = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(30))
         .build()
         .map_err(|e| ApiError::Internal(format!("Failed to build mirror HTTP client: {e}")))?;
 
@@ -606,7 +616,8 @@ pub async fn mirror_blob(
         ));
     }
 
-    blossom_store::put_blob(&actual_sha, bytes.clone())
+    let size_bytes = bytes.len();
+    blossom_store::put_blob(&actual_sha, bytes)
         .await
         .map_err(|e| {
             error!(error = ?e, sha256 = %actual_sha, "[blossom] failed to store mirrored blob");
@@ -616,7 +627,7 @@ pub async fn mirror_blob(
     record_blob(
         pool.get_ref(),
         &actual_sha,
-        bytes.len() as i64,
+        size_bytes as i64,
         auth.user_id,
         conversation_id,
     )
@@ -624,7 +635,7 @@ pub async fn mirror_blob(
 
     info!(
         sha256 = %actual_sha,
-        size_bytes = bytes.len(),
+        size_bytes,
         source_url = %target,
         "[blossom] mirror complete -- blob now lives in our storage too"
     );
@@ -632,7 +643,7 @@ pub async fn mirror_blob(
     Ok(HttpResponse::Ok().json(serde_json::json!({
         "url": format!("{}/media/{}", base_url(&req), actual_sha),
         "sha256": actual_sha,
-        "size": bytes.len(),
+        "size": size_bytes,
     })))
 }
 
