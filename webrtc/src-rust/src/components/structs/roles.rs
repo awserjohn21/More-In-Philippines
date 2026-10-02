@@ -33,9 +33,51 @@ pub fn canonical_role(role: &str) -> &str {
     }
 }
 
+/// True when two role strings name the same role, treating the Host's two names as one. Compare roles
+/// with this rather than `==` whenever either side might be a stored literal (an eligibility ceiling, a
+/// constant list) and the other a role that has already been through [`canonical_role`]: those only
+/// agree by accident while [`HOST_ROLE`] happens to equal the literal.
+pub fn same_role(a: &str, b: &str) -> bool {
+    canonical_role(a) == canonical_role(b)
+}
+
+/// Whether `role` has a column in the tab-permission matrix: the Host (under either name) and the
+/// paralegal. Written as a predicate, not a lookup in a list of literals, so it keeps working when
+/// [`HOST_ROLE`] changes.
+pub fn is_valid_tab_role(role: &str) -> bool {
+    is_host_role(role) || role == "paralegal"
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn same_role_treats_the_hosts_two_names_as_one() {
+        assert!(same_role("host", "super_admin"));
+        assert!(same_role("super_admin", "host"));
+        assert!(same_role("host", HOST_ROLE));
+        assert!(same_role("paralegal", "paralegal"));
+        assert!(!same_role("paralegal", "host"));
+        assert!(!same_role("lawyer", "super_admin"));
+        assert!(!same_role("", "host"));
+    }
+
+    #[test]
+    fn only_the_host_and_the_paralegal_have_a_tab_column() {
+        for r in ["host", "super_admin", "paralegal", HOST_ROLE] {
+            assert!(
+                is_valid_tab_role(r),
+                "{r:?} should have a tab-matrix column"
+            );
+        }
+        for r in ["client", "lawyer", "tech", "", "Host", "admin"] {
+            assert!(
+                !is_valid_tab_role(r),
+                "{r:?} must not have a tab-matrix column"
+            );
+        }
+    }
 
     #[test]
     fn both_names_are_the_host() {

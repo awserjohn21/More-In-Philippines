@@ -725,6 +725,17 @@ psql "$SHARED" -c "select role, count(*) from users group by 1 order by 1;"   --
 The deploy VM applies **every** file in `db/migrations/` on a merge, so stages B and C are kept OUT of that folder
 until their turn — putting them there would collapse three releases back into one.
 
+**What stage A already guarantees (so stage B really is just data plus one constant).** Every site that takes a role
+already collapsed to `HOST_ROLE` and used to compare it to a literal `"super_admin"` now compares by canonical form,
+so it keeps working when `HOST_ROLE` changes: `tab_eligible` (`same_role` on both sides), the two tab-matrix
+validity checks (`is_valid_tab_role`, a predicate, not a list of literals), `is_valid_badge_type`, the login gate's
+role-not-held error and staff-badge backfill (`role_not_held_error`, `backfills_staff_badge`), and the refresh
+cookie name. `refresh_token` also re-mints the role through `canonical_role` instead of copying the old token's, so a
+continuously used Host session upgrades on its next refresh — without that the "30-day window" below would not be
+true, because each rotation would carry the old name forward. None of this was visible while the two names
+coincided, so stage B still needs a **flip drill** (build with `HOST_ROLE = "host"` against a scratch DB carrying the
+rewritten data, then run the unit tests, Newman and Jest) before it touches shared.
+
 **Stage B — flip the stored value (a later release, after A has been live).** Own migration (`082`) plus one code
 constant:
 - `UPDATE users SET role = 'host' WHERE role = 'super_admin'`; the same rename in `persona_tab_permissions.role`
@@ -734,11 +745,13 @@ constant:
   the ONLY part of that function still hard-coded to the old name).
 - Code: `HOST_ROLE` in `structs/roles.rs` -> `"host"`; the literal `'super_admin'` in the SQL of
   `super_admin_bootstrap.rs` (the INSERT / `ON CONFLICT … SET role`); the `INSERT`s that stamp `reporter_role` take it
-  from the JWT and need nothing. `Claims.role` minted becomes `host`; refresh tokens issued before the flip still carry
-  `super_admin` and keep working through `is_host_role` for up to the 30-day refresh window.
+  from the JWT and need nothing. `Claims.role` minted becomes `host`; tokens issued before the flip still carry
+  `super_admin` and keep working through `is_host_role` until their next refresh (which re-mints them as `host`) or
+  until they expire, at most 30 days.
 - Frontend needs nothing: `normalizeWireRole` already maps `host` onto the frozen `super_admin` context key.
-- `users.tours_completed` still holds `'super_admin'` for everyone, but `api/account_tour.rs` excludes the Host from
-  tours entirely (`TOURED_ROLES`), so that array cannot cause a replay. Rewriting it is cosmetic.
+- `users.tours_completed` still holds `'super_admin'` for everyone. `api/account_tour.rs` excludes the Host from
+  tours entirely (`TOURED_ROLES`), so it cannot cause a replay, but the design asks for the rewrite
+  (`array_replace(tours_completed, 'super_admin', 'host')`), and it is one statement, so do it.
 - Postman: `tab_permissions.json` already covers both names; switch the Host fixtures' forged role to `host`.
 
 **Stage C — drop the old name (after stage B plus the 30-day refresh window).** Remove `"super_admin"` from

@@ -26,6 +26,7 @@ use crate::components::structs::auth::{
     ChallengeQuery, ChallengeStore, Claims, NostrEventPayload, SignupRequest, UserInfo,
     VerifyLoginRequest,
 };
+use crate::components::structs::roles::canonical_role;
 
 static JWT_SECRET: OnceLock<String> = OnceLock::new();
 
@@ -799,7 +800,11 @@ pub async fn refresh_token(
 
     // At this point, the refresh token is valid. Issue a new access token (and rotate refresh token).
     let npub = claims.sub.clone();
-    let role = claims.role.clone();
+    // Re-mint under the canonical role instead of copying the old token's. Refresh tokens rotate with a
+    // fresh expiry each time, so copying would let a continuously used Host session carry an old name
+    // for ever; canonicalising upgrades it on its next refresh. A no-op while the Host's stored name and
+    // `HOST_ROLE` coincide, and every other role passes through unchanged.
+    let role = canonical_role(&claims.role).to_string();
 
     // Re-read approval_status fresh from the DB (rather than carrying over the old token's
     // value) so it doesn't stay stale for a full refresh-token lifetime (30 days) when it can
@@ -1034,4 +1039,48 @@ pub fn build_refresh_cookie(refresh_token: String, refresh_cookie_name: &str) ->
         // the real one. Search `; Partitioned"` to find them all.
         .expires(OffsetDateTime::now_utc() + Duration::hours(24 * 30))
         .finish()
+}
+
+#[cfg(test)]
+mod role_tests {
+    use super::*;
+
+    #[test]
+    fn the_hosts_refresh_cookie_keeps_its_name_under_either_role() {
+        // The cookie name is a wire value browsers already hold; renaming the role must not rename it.
+        assert_eq!(
+            refresh_cookie_name_for_role("super_admin"),
+            "refresh_token_super_admin"
+        );
+        assert_eq!(
+            refresh_cookie_name_for_role("host"),
+            "refresh_token_super_admin"
+        );
+    }
+
+    #[test]
+    fn other_roles_keep_their_own_refresh_cookies() {
+        assert_eq!(
+            refresh_cookie_name_for_role("lawyer"),
+            "refresh_token_lawyer"
+        );
+        assert_eq!(
+            refresh_cookie_name_for_role("paralegal"),
+            "refresh_token_paralegal"
+        );
+        assert_eq!(
+            refresh_cookie_name_for_role("client"),
+            "refresh_token_client"
+        );
+    }
+
+    #[test]
+    fn a_refreshed_role_is_re_minted_canonically_and_only_the_host_changes() {
+        // What `refresh_token` now does with the role it read off the old token.
+        let refreshed = |old: &str| canonical_role(old).to_string();
+        assert_eq!(refreshed("host"), refreshed("super_admin"));
+        assert_eq!(refreshed("lawyer"), "lawyer");
+        assert_eq!(refreshed("client"), "client");
+        assert_eq!(refreshed("paralegal"), "paralegal");
+    }
 }

@@ -13,9 +13,9 @@ use crate::components::authentication::global_auth::{check_auth_bearer, error_re
 use crate::components::errors::ApiError;
 use crate::components::services::audit_log::{log_event, LogEventParams};
 use crate::components::services::tab_access_cache::TabAccessCache;
-use crate::components::structs::roles::{canonical_role, is_host_role};
+use crate::components::structs::roles::{canonical_role, is_host_role, is_valid_tab_role};
 use crate::components::structs::tab_permissions::{
-    tab_eligible, TabPermissionRow, UpdateTabPermissionsRequest, VALID_TAB_KEYS, VALID_TAB_ROLES,
+    tab_eligible, TabPermissionRow, UpdateTabPermissionsRequest, VALID_TAB_KEYS,
 };
 
 /// GET /api/superadmin/tab_permissions — full matrix, `eligible` computed server-side from the
@@ -75,7 +75,7 @@ pub async fn update_tab_permissions(
     for update in &body.updates {
         // Stored in canonical form, whichever name the client used for the Host.
         let role = canonical_role(&update.role);
-        if !VALID_TAB_ROLES.contains(&role) {
+        if !is_valid_tab_role(role) {
             return Err(ApiError::BadRequest(
                 "role must be one of: super_admin, paralegal".into(),
             ));
@@ -174,7 +174,7 @@ pub async fn get_my_tab_permissions(
     let claims = check_auth_bearer(&req)?;
 
     let caller_role = canonical_role(&claims.role);
-    if !VALID_TAB_ROLES.contains(&caller_role) {
+    if !is_valid_tab_role(caller_role) {
         // Roles outside the dashboard-shell universe (client, lawyer) simply see no tabs.
         return Ok(HttpResponse::Ok().json(serde_json::json!({ "tab_keys": [] })));
     }

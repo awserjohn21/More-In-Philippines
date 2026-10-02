@@ -32,7 +32,7 @@ use crate::components::services::badge_issuance::{
     attempt_account_badge, attempt_account_badge_if_absent, has_active_badge,
 };
 use crate::components::structs::auth::{ChallengeStore, LoginUserRow, VerifyLoginRequest};
-use crate::components::structs::roles::{canonical_role, HOST_ROLE};
+use crate::components::structs::roles::{canonical_role, is_host_role, HOST_ROLE};
 
 use actix_web::cookie::Cookie;
 use chrono::{Duration as ChronoDuration, Utc};
@@ -89,6 +89,24 @@ fn holds_role(user: &LoginUserRow, role: &str) -> bool {
     }
 }
 
+/// The `(code, message)` for a login attempt as a role the account does not hold. Keyed by
+/// [`is_host_role`] rather than a literal, so the Host keeps its specific error under either name.
+fn role_not_held_error(role: &str) -> (&'static str, &'static str) {
+    if is_host_role(role) {
+        ("NOT_SUPER_ADMIN", "Not a super admin")
+    } else if role == "paralegal" {
+        ("NOT_PARALEGAL", "Not a paralegal")
+    } else {
+        ("NOT_AUTHORIZED", "Account does not hold this role")
+    }
+}
+
+/// Whether a successful login as `role` lazily backfills the account's platform badge (staff only;
+/// lawyers are badged at approval, and clients get none).
+fn backfills_staff_badge(role: &str) -> bool {
+    is_host_role(role) || role == "paralegal"
+}
+
 pub async fn fetch_login_user(
     pool: &sqlx::PgPool,
     npub: &str,
@@ -139,11 +157,7 @@ pub async fn gate_and_issue_session(
 ) -> Result<SessionGrant, ApiError> {
     // 1. Role check.
     if !holds_role(user, role) {
-        let (code, message) = match role {
-            "super_admin" => ("NOT_SUPER_ADMIN", "Not a super admin"),
-            "paralegal" => ("NOT_PARALEGAL", "Not a paralegal"),
-            _ => ("NOT_AUTHORIZED", "Account does not hold this role"),
-        };
+        let (code, message) = role_not_held_error(role);
         log_login_failure(pool, user, role, message).await;
         return Err(ApiError::role_not_held(code, message));
     }
@@ -165,7 +179,7 @@ pub async fn gate_and_issue_session(
     // 4. Badge backfill for accounts the issuance hooks missed. Best-effort throughout -- every
     //    call below swallows its own errors, so login can never fail on account of a badge.
     match role {
-        "super_admin" | "paralegal" => {
+        r if backfills_staff_badge(r) => {
             attempt_account_badge_if_absent(pool, &user.npub, role).await;
         }
         // Lawyers are normally badged in `approve_lawyer`, but that leaves two ways to end up
@@ -357,7 +371,7 @@ mod tests {
 
     #[test]
     fn resolves_each_role_from_the_column() {
-        assert_eq!(resolve_role(&row("super_admin")), "super_admin");
+        assert_eq!(resolve_role(&row("super_admin")), HOST_ROLE);
         assert_eq!(resolve_role(&row("paralegal")), "paralegal");
         assert_eq!(resolve_role(&row("lawyer")), "lawyer");
         assert_eq!(resolve_role(&row("client")), "client");
@@ -375,11 +389,36 @@ mod tests {
 
     #[test]
     fn the_host_resolves_and_holds_its_role_under_either_name() {
-        assert_eq!(resolve_role(&row("host")), "super_admin");
+        assert_eq!(resolve_role(&row("host")), HOST_ROLE);
         assert!(holds_role(&row("host"), "super_admin"));
         assert!(holds_role(&row("super_admin"), "host"));
         assert!(!holds_role(&row("paralegal"), "host"));
         assert!(!holds_role(&row("lawyer"), "super_admin"));
+    }
+
+    #[test]
+    fn the_host_gets_its_specific_error_under_either_name() {
+        assert_eq!(
+            role_not_held_error("super_admin"),
+            ("NOT_SUPER_ADMIN", "Not a super admin")
+        );
+        assert_eq!(
+            role_not_held_error("host"),
+            role_not_held_error("super_admin")
+        );
+        assert_eq!(role_not_held_error("paralegal").0, "NOT_PARALEGAL");
+        assert_eq!(role_not_held_error("lawyer").0, "NOT_AUTHORIZED");
+        assert_eq!(role_not_held_error("client").0, "NOT_AUTHORIZED");
+    }
+
+    #[test]
+    fn staff_get_a_badge_backfill_under_either_host_name() {
+        assert!(backfills_staff_badge("super_admin"));
+        assert!(backfills_staff_badge("host"));
+        assert!(backfills_staff_badge("paralegal"));
+        assert!(!backfills_staff_badge("lawyer"));
+        assert!(!backfills_staff_badge("client"));
+        assert!(!backfills_staff_badge("tech"));
     }
 
     #[test]

@@ -254,7 +254,9 @@ and merge fine. The rename should land as its own mechanical commit once #243 me
 PR #243 merged on 2026-07-30, so it no longer blocks anything, and the plan for the *value* `super_admin` -> `host`
 is staged so that nothing is ever stranded: stage A (migration 081 + `structs/roles.rs`) makes every check accept
 BOTH names while still storing and minting `super_admin`; stage B flips what is stored and minted; stage C drops the
-old name after the 30-day refresh-token window. The "frozen wire values" list below therefore needs one amendment:
+old name after the 30-day refresh-token window. Stage A is built so that stage B is only data plus one constant: every
+comparison that used to be against the literal goes through `structs/roles.rs`, and a refresh re-mints the role instead of
+copying it (details in the runbook). The "frozen wire values" list below therefore needs one amendment:
 the `"super_admin"` literal in the database and the JWT *is* changing, deliberately, behind a compatibility window.
 What stays frozen is the browser-side `AuthContextRole` / `accountInfo.super_admin` key, the `refresh_token_super_admin`
 cookie name, and the `/superadmin/*` / `/api/superadmin/*` URL prefixes — the browser maps a received `host` onto its

@@ -9,7 +9,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::components::structs::roles::canonical_role;
+use crate::components::structs::roles::same_role;
 
 pub const TAB_LAWYERS: &str = "lawyers";
 pub const TAB_SCHEDULE: &str = "schedule";
@@ -33,8 +33,10 @@ pub const VALID_TAB_KEYS: &[&str] = &[
     TAB_BRANDING,
 ];
 
-/// Roles the tab matrix applies to, in their canonical stored form (callers pass a role through
-/// `roles::canonical_role` first, so a `"host"` input matches `"super_admin"`).
+/// Roles the tab matrix has a column for, in their stored form. Test-only on purpose: production code asks
+/// `roles::is_valid_tab_role`, a predicate, because a list of literals silently stops matching the Host the
+/// moment `roles::HOST_ROLE` changes. The tests keep this list and assert it agrees with the predicate.
+#[cfg(test)]
 pub const VALID_TAB_ROLES: &[&str] = &["super_admin", "paralegal"];
 
 /// Hard, code-defined authorization CEILING. The Host-editable matrix can only RESTRICT
@@ -78,7 +80,7 @@ pub fn tab_eligible(tab_key: &str, role: &str) -> bool {
     TAB_ELIGIBILITY
         .iter()
         .find(|(t, _)| *t == tab_key)
-        .is_some_and(|(_, roles)| roles.contains(&canonical_role(role)))
+        .is_some_and(|(_, roles)| roles.iter().any(|r| same_role(r, role)))
 }
 
 /// One row in the full matrix, as returned by `GET /api/superadmin/tab_permissions`.
@@ -109,6 +111,7 @@ pub struct UpdateTabPermissionsRequest {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::components::structs::roles::is_valid_tab_role;
 
     #[test]
     fn eligibility_covers_exactly_valid_tab_keys() {
@@ -134,11 +137,36 @@ mod tests {
         for (tab, roles) in TAB_ELIGIBILITY {
             for role in *roles {
                 assert!(
-                    VALID_TAB_ROLES.contains(role),
+                    is_valid_tab_role(role),
                     "TAB_ELIGIBILITY[{tab}] contains unknown role {role}"
                 );
             }
         }
+    }
+
+    #[test]
+    fn the_stored_role_list_and_the_production_predicate_agree() {
+        for role in VALID_TAB_ROLES {
+            assert!(
+                is_valid_tab_role(role),
+                "{role} is listed but the predicate rejects it"
+            );
+        }
+    }
+
+    #[test]
+    fn eligibility_is_decided_by_role_not_by_which_name_the_host_is_spelled_with() {
+        // A ceiling written with one spelling must still match a role that arrives with the other. Both
+        // directions, for every tab: this is what makes flipping the Host's stored name safe.
+        for tab in VALID_TAB_KEYS {
+            assert_eq!(
+                tab_eligible(tab, "host"),
+                tab_eligible(tab, "super_admin"),
+                "{tab}"
+            );
+        }
+        assert!(tab_eligible("accounts", "host"));
+        assert!(!tab_eligible("accounts", "paralegal"));
     }
 
     #[test]
