@@ -122,9 +122,10 @@ async fn minimise_decided(pool: &PgPool, retention_secs: i64) {
             "Cleared the Annex B declaration from decided application #{id} \
              (client {client_id}, lawyer {lawyer_id}) after the retention window"
         );
-        // Category `other`: `audit_logs.category` is a DB CHECK that has silently dropped
-        // events three times when two branches each rewrote its literal list (see CLAUDE.md).
-        // Adding a value for one worker is not worth re-opening that, and the event type below
+        // Category `other`: `audit_logs.category` is a DB CHECK whose migrations each drop and
+        // re-add the constraint with a full literal list, so whichever runs last silently
+        // discards values it does not know about. That has cost three categories already.
+        // Adding one for a single worker is not worth re-opening it, and the event type below
         // carries the meaning anyway.
         log_event(
             pool,
