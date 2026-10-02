@@ -395,7 +395,7 @@ impl WebSocketManager {
         // Built here rather than inside the future: `source` is a borrow that does not outlive
         // this method, and the future has to be 'static.
         //
-        // Carrying the reason lets the client explain itself — "the 30 minutes are up" and "your
+        // Carrying the reason lets the client explain itself — "the time is up" and "your
         // lawyer ended the session" warrant different copy, and the overlay said the latter for
         // both until this was added.
         let session_ended_content =
@@ -1196,7 +1196,7 @@ impl Handler<RegisterSession> for WebSocketManager {
             // The host taking the room IS the session starting, so this is where the cap's clock
             // begins. `or_insert_with` makes every later arrival a no-op: a reload, a PeerJS
             // reconnect under a fresh peer id, or the lawyer stepping out and back all re-enter
-            // here, and none of them may hand the session another 30 minutes.
+            // here, and none of them may hand the session a fresh cap.
             let clock_is_new = {
                 let mut clocks = self
                     .session_clocks
@@ -2307,7 +2307,7 @@ impl StreamHandler<Result<ws::Message, ws::ProtocolError>> for WebSocketSession 
                                 // rooms.room_id (the owning lawyer's users.id) -- the same test
                                 // recording-start/stop already uses for the identical reason.
                                 // Trusting join.role let any client claim "admin", getting
-                                // written into host_peers and starting the 30-minute session
+                                // written into host_peers and starting the capped session
                                 // clock early -- and, since EndSession's own authorization also
                                 // reads host_peers, letting that same client later force-end
                                 // someone else's session too.

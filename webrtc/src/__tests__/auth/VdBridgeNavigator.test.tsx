@@ -3,10 +3,11 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 
 import VdBridgeNavigator from '../../components/Auth/VdBridgeNavigator';
-import { completeBridgeLogin } from '../../components/Auth/vdBridge';
+import { completeBridgeLogin, setBridgeConfirm } from '../../components/Auth/vdBridge';
 
 jest.mock('../../components/Auth/vdBridge', () => ({
   completeBridgeLogin: jest.fn(() => Promise.resolve('ok')),
+  setBridgeConfirm: jest.fn(),
 }));
 jest.mock('nostr-tools', () => ({
   nip19: { npubEncode: (hex: string) => `npub1${hex}${'0'.repeat(20)}` },
@@ -34,7 +35,7 @@ describe('VdBridgeNavigator ?vdlogin=', () => {
 
   it('asks before signing in, and signs in only on Continue', async () => {
     renderAt(`?vdlogin=${blob}`);
-    expect(await screen.findByText('Sign in from MIL - Offline?')).toBeInTheDocument();
+    expect(await screen.findByText('Sign in from the MoreInLaw app?')).toBeInTheDocument();
     expect(completeBridgeLogin).not.toHaveBeenCalled();
 
     await userEvent.click(screen.getByRole('button', { name: 'Continue' }));
@@ -55,7 +56,40 @@ describe('VdBridgeNavigator ?vdlogin=', () => {
 
   it('ignores a malformed link', () => {
     renderAt('?vdlogin=not-base64-json');
-    expect(screen.queryByText('Sign in from MIL - Offline?')).not.toBeInTheDocument();
+    expect(screen.queryByText('Sign in from the MoreInLaw app?')).not.toBeInTheDocument();
     expect(completeBridgeLogin).not.toHaveBeenCalled();
+  });
+});
+
+describe('VdBridgeNavigator in the MoreInLaw web view', () => {
+  const payload = { npub: 'npub1whatever', signature: 'sig', event: { pubkey: PUBKEY } };
+  const ask = () => {
+    const calls = (setBridgeConfirm as jest.Mock).mock.calls.filter(([fn]) => typeof fn === 'function');
+    return calls[calls.length - 1][0] as (p: typeof payload) => Promise<boolean>;
+  };
+
+  beforeEach(() => {
+    (completeBridgeLogin as jest.Mock).mockClear();
+    (setBridgeConfirm as jest.Mock).mockClear();
+    localStorage.clear();
+  });
+
+  it('asks the same question, and answers yes on Continue', async () => {
+    renderAt('');
+    const answer = ask()(payload);
+    expect(await screen.findByText('Sign in from the MoreInLaw app?')).toBeInTheDocument();
+    expect(screen.getByText(/The MoreInLaw app is signing you in/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Continue' }));
+    await expect(answer).resolves.toBe(true);
+    // The listener signs in once answered, not the dialog.
+    expect(completeBridgeLogin).not.toHaveBeenCalled();
+  });
+
+  it('answers no on Cancel', async () => {
+    renderAt('');
+    const answer = ask()(payload);
+    await screen.findByText('Sign in from the MoreInLaw app?');
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    await expect(answer).resolves.toBe(false);
   });
 });
