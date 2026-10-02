@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO lawyer_approval_requests (user_id, approval_status, previously_approved, reviewed_at)\n         VALUES ($1, 'approved', true, NOW())\n         ON CONFLICT (user_id) DO UPDATE\n            SET approval_status = 'approved', previously_approved = true,\n                reviewed_at = NOW(), updated_at = NOW()",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "8ddf102e5d602ac9ff74742ad2af445a4c53c1fe554c7361528338cb0fb7ac1d"
+}
