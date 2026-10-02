@@ -111,9 +111,6 @@ const SUBMISSION_COLUMNS: &str = "
     s.reviewer_notes,
     s.created_at,
     s.updated_at,
-    s.classification_label,
-    s.classification_confidence,
-    s.processing_state,
     s.form_data,
     pbc.code AS pro_bono_code,
     cu.npub AS client_npub
@@ -166,8 +163,6 @@ pub async fn create_screening_submission(
                 lawyer_id,
                 certificate_key,
                 status,
-                ml_model_version,
-                processing_state,
                 form_data
             )
             VALUES ($1, $2, $3, 'pending', $4, 'queued', $5)

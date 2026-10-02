@@ -39,9 +39,6 @@ export interface QueueRow {
   formData: unknown;
   /** One key for a submission, up to two for a legacy approval. */
   documentKeys: string[];
-  aiLabel: string | null;
-  aiConfidence: number | null;
-  processingState: string | null;
   reviewerNotes: string | null;
 }
 
@@ -80,9 +77,6 @@ export function submissionRow(item: ScreeningSubmission): QueueRow {
     hasForm: item.form_data !== null && item.form_data !== undefined,
     formData: item.form_data ?? null,
     documentKeys: item.certificate_key ? [item.certificate_key] : [],
-    aiLabel: item.classification_label ?? null,
-    aiConfidence: item.classification_confidence ?? null,
-    processingState: item.processing_state ?? null,
     reviewerNotes: item.reviewer_notes ?? null,
   };
 }
@@ -103,10 +97,6 @@ export function legacyRow(item: LegacyApproval): QueueRow {
     documentKeys: [item.document1, item.document2].filter(
       (key): key is string => typeof key === "string" && key.length > 0,
     ),
-    // Never AI-screened. Null lets the UI say "not screened" rather than "no result".
-    aiLabel: null,
-    aiConfidence: null,
-    processingState: null,
     reviewerNotes: null,
   };
 }

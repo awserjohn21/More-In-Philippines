@@ -43,8 +43,6 @@ const INSERT_SUBMISSION_SQL: &str = "INSERT INTO affidavit_screening_submissions
         address,
         lawyer_registry_website,
         status,
-        ml_model_version,
-        processing_state,
         verified_registry_url,
         generic_verification_state,
         selfie_key,
@@ -54,7 +52,6 @@ const INSERT_SUBMISSION_SQL: &str = "INSERT INTO affidavit_screening_submissions
     RETURNING
         id, lawyer_id, affidavit_key, id_card_key, full_name, country, address,
         lawyer_registry_website, status, reviewer_notes, created_at, updated_at,
-        classification_label, classification_confidence, compliance_fields, processing_state,
         face_match_distance, verified_registry_url,
         generic_verification_state, generic_verification_matched, generic_verification_confidence,
         generic_verification_source_url, generic_verification_checked_at";
@@ -288,8 +285,6 @@ pub async fn list_affidavit_submissions(
             id, lawyer_id, affidavit_key, id_card_key,
             full_name, country, address, lawyer_registry_website,
             status, reviewer_notes, created_at, updated_at,
-            classification_label, classification_confidence,
-            compliance_fields, processing_state,
             face_match_distance, verified_registry_url,
             generic_verification_state, generic_verification_matched, generic_verification_confidence,
             generic_verification_source_url, generic_verification_checked_at
@@ -340,8 +335,6 @@ pub async fn get_affidavit_submission(
             id, lawyer_id, affidavit_key, id_card_key,
             full_name, country, address, lawyer_registry_website,
             status, reviewer_notes, created_at, updated_at,
-            classification_label, classification_confidence,
-            compliance_fields, processing_state,
             face_match_distance, verified_registry_url,
             generic_verification_state, generic_verification_matched, generic_verification_confidence,
             generic_verification_source_url, generic_verification_checked_at
@@ -390,7 +383,6 @@ pub async fn get_affidavit_submission(
         None => Ok(HttpResponse::Ok().json(AffidavitStatusView {
             id: submission.id,
             status: submission.status,
-            processing_state: submission.processing_state,
             created_at: submission.created_at,
             updated_at: submission.updated_at,
         })),

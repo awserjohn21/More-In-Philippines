@@ -9,7 +9,7 @@ use secp256k1::SecretKey;
 use sqlx::postgres::PgPoolOptions;
 use std::collections::HashMap;
 use std::str::FromStr;
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
 use std::vec;
 use tokio_util::sync::CancellationToken;
 use tracing::{error, info};
@@ -124,9 +124,7 @@ use crate::components::api::host_group_roster::{
     get_host_group_roster, republish_host_group_roster,
 };
 use crate::components::api::host_org_directory::republish_host_org_directory;
-use crate::components::services::affidavit_processor::{
-    reconcile_stuck_affidavit_submissions, start_affidavit_worker,
-};
+use crate::components::services::affidavit_evidence_retention::start_affidavit_evidence_retention_worker;
 use crate::components::services::approval_cache::ApprovalCache;
 use crate::components::services::attachment_lifecycle::start_attachment_lifecycle_worker;
 use crate::components::services::challenge_sweeper::start_challenge_sweeper;
@@ -138,10 +136,6 @@ use crate::components::services::lawyer_cleanup_worker::start_lawyer_cleanup_wor
 use crate::components::services::lawyer_verification_worker::start_lawyer_verification_worker;
 use crate::components::services::log_ring_buffer;
 use crate::components::services::nostr_badge_outbox::start_nostr_badge_outbox_worker;
-use crate::components::services::screening_inference::GemmaOnnxClient;
-use crate::components::services::screening_processor::{
-    reconcile_stuck_screening_submissions, start_screening_worker,
-};
 use crate::components::services::screening_retention::start_screening_retention_worker;
 use crate::components::services::session_document_lifecycle::start_session_document_lifecycle_worker;
 use crate::components::services::super_admin_bootstrap::bootstrap_super_admin;
@@ -332,57 +326,10 @@ async fn main() -> std::io::Result<()> {
     if let Err(err) = reconcile_room_presence_on_startup(&pool).await {
         tracing::error!(error = %err, "[presence] startup reconciliation failed");
     }
-    if let Err(err) = reconcile_stuck_screening_submissions(&pool).await {
-        tracing::error!(error = %err, "[screening] startup reconciliation failed");
-    }
-    if let Err(err) = reconcile_stuck_affidavit_submissions(&pool).await {
-        tracing::error!(error = %err, "[affidavit] startup reconciliation failed");
-    }
 
-    // Cancelled on SIGTERM/SIGINT (see the signal-listener task below) so the ML workers
-    // stop pulling *new* queued submissions but finish whatever they're mid-inference on —
-    // otherwise a restart mid-job abandons that row at 'running' until the next boot's
-    // reconciliation pass (or worse, a citizen sees it stuck indefinitely).
+    // Cancelled on SIGTERM/SIGINT by the signal listener below, so background work stops
+    // taking on new jobs while finishing what it holds.
     let shutdown_token = CancellationToken::new();
-    let mut screening_worker_handle: Option<tokio::task::JoinHandle<()>> = None;
-    let mut affidavit_worker_handle: Option<tokio::task::JoinHandle<()>> = None;
-
-    // Load Gemma ONNX screening model (non-fatal if missing).
-    // Two separate client instances are created — one per worker — so their ONNX
-    // session mutexes are independent. This eliminates lock contention that previously
-    // caused the affidavit worker to wait up to 40 s for the cert worker to finish.
-    {
-        let model_dir = std::env::var("SCREENING_MODEL_DIR")
-            .unwrap_or_else(|_| "models/gemma4-e2b-onnx-q4".to_string());
-
-        match GemmaOnnxClient::load_from_dir(&model_dir) {
-            Ok(cert_client) => {
-                info!(path = %model_dir, "[screening] Gemma ONNX model loaded for cert screening");
-                screening_worker_handle = Some(start_screening_worker(
-                    pool.clone(),
-                    Arc::new(cert_client),
-                    shutdown_token.clone(),
-                ));
-            }
-            Err(e) => {
-                tracing::warn!(%e, "[screening] cert screening model not found — worker disabled");
-            }
-        }
-
-        match GemmaOnnxClient::load_from_dir(&model_dir) {
-            Ok(affidavit_client) => {
-                info!(path = %model_dir, "[affidavit] Gemma ONNX model loaded for affidavit screening");
-                affidavit_worker_handle = Some(start_affidavit_worker(
-                    pool.clone(),
-                    Arc::new(affidavit_client),
-                    shutdown_token.clone(),
-                ));
-            }
-            Err(e) => {
-                tracing::warn!(%e, "[affidavit] affidavit screening model not found — worker disabled");
-            }
-        }
-    }
 
     // The single shutdown-signal listener is wired up below, once the HTTP server's
     // `ServerHandle` exists — it drives both this token and actix's own graceful stop.
@@ -423,6 +370,7 @@ async fn main() -> std::io::Result<()> {
     // Consultation documents: erases soft-deleted files once their grace window is up, and
     // anything past the retention horizon. Same reason it always runs.
     start_screening_retention_worker(pool.clone());
+    start_affidavit_evidence_retention_worker(pool.clone());
     start_session_document_lifecycle_worker(pool.clone());
 
     // In-memory snapshot of `persona_tab_permissions`, backing the `tab_decision` authorization
@@ -1381,29 +1329,6 @@ async fn main() -> std::io::Result<()> {
     // Covers the server future resolving for a reason other than our own signal listener
     // (e.g. a fatal accept-loop error) — cancelling an already-cancelled token is a no-op.
     shutdown_token.cancel();
-
-    // Bounded backstop, not the expected path: each worker's own per-submission inference
-    // timeout (SCREENING_INFERENCE_TIMEOUT_SECS / AFFIDAVIT_INFERENCE_TIMEOUT_SECS) already
-    // guarantees the in-flight job it's draining finishes well within this window.
-    let drain_grace_secs = std::env::var("WORKER_SHUTDOWN_GRACE_SECS")
-        .ok()
-        .and_then(|v| v.parse::<u64>().ok())
-        .unwrap_or(300);
-
-    for (name, handle) in [
-        ("screening", screening_worker_handle),
-        ("affidavit", affidavit_worker_handle),
-    ] {
-        if let Some(handle) = handle {
-            match tokio::time::timeout(std::time::Duration::from_secs(drain_grace_secs), handle).await {
-                Ok(Ok(())) => info!("[{name}] worker drained cleanly"),
-                Ok(Err(e)) => error!("[{name}] worker task failed during shutdown drain: {e}"),
-                Err(_) => error!(
-                    "[{name}] worker did not finish draining within {drain_grace_secs}s — exiting anyway"
-                ),
-            }
-        }
-    }
 
     server_result
 }

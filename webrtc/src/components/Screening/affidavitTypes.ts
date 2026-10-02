@@ -39,12 +39,8 @@ export interface AffidavitScreeningSubmission {
   reviewer_notes?: string | null;
   created_at: string;
   updated_at?: string | null;
-  classification_label?: string | null;
-  classification_confidence?: number | null;
-  compliance_fields?: Record<string, boolean | null> | null;
   // ── Seal detection metadata ──
   seal_detection?: SealDetectionResult | null;
-  processing_state?: string | null;
   face_match_distance?: number | null;
   verified_registry_url?: string | null;
 }

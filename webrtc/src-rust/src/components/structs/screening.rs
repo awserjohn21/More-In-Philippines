@@ -40,9 +40,6 @@ pub struct ScreeningSubmission {
     pub reviewer_notes: Option<String>,
     pub created_at: DateTime<Utc>,
     pub updated_at: Option<DateTime<Utc>>,
-    pub classification_label: Option<String>,
-    pub classification_confidence: Option<f64>,
-    pub processing_state: Option<String>,
     /// The filled-in pro-bono form (migration 059). Deliberately opaque: the shape belongs to
     /// the submission flow and will churn while it is built, so the backend never deserializes
     /// it and a malformed blob cannot fail this query. NULL for a plain certificate submission,

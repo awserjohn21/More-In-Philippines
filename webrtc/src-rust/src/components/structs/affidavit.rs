@@ -37,7 +37,6 @@ pub struct ListAffidavitQuery {
 pub struct AffidavitStatusView {
     pub id: i64,
     pub status: String,
-    pub processing_state: Option<String>,
     pub created_at: chrono::DateTime<chrono::Utc>,
     pub updated_at: Option<chrono::DateTime<chrono::Utc>>,
 }
@@ -56,10 +55,6 @@ pub struct AffidavitScreeningSubmission {
     pub reviewer_notes: Option<String>,
     pub created_at: DateTime<Utc>,
     pub updated_at: Option<DateTime<Utc>>,
-    pub classification_label: Option<String>,
-    pub classification_confidence: Option<f64>,
-    pub compliance_fields: Option<serde_json::Value>,
-    pub processing_state: Option<String>,
     pub face_match_distance: Option<f64>,
     pub verified_registry_url: Option<String>,
     pub generic_verification_state: Option<String>,

@@ -1,0 +1,152 @@
+//! Destroys lawyer verification evidence once a decision has been made.
+//!
+//! The affidavit, identification card and verification photograph exist to answer one question —
+//! may this person practise here — and the reviewer answers it once. The decision survives
+//! (`status`, `reviewer_notes`, `reviewed_at`); the documents behind it do not.
+//!
+//! A worker rather than an inline delete: storage can be slow, down, or refuse while a bucket
+//! retention window is open, and none of that should fail a lawyer's approval.
+
+use sqlx::PgPool;
+use std::time::Duration;
+use tracing::{error, info, warn};
+
+use crate::components::services::audit_log::{log_event, LogEventParams};
+use crate::components::services::identity_store;
+
+/// Grace after the decision, so a disputed or mistaken one can still be looked at.
+const DEFAULT_GRACE_SECS: i64 = 7 * 24 * 3600;
+const DEFAULT_POLL_MS: u64 = 60 * 60 * 1000;
+const BATCH: i64 = 100;
+
+fn env_i64(key: &str, default: i64) -> i64 {
+    std::env::var(key)
+        .ok()
+        .and_then(|v| v.parse::<i64>().ok())
+        .filter(|v| *v > 0)
+        .unwrap_or(default)
+}
+
+/// Never fatal: a deployment that cannot destroy evidence should still serve, and say so.
+pub fn start_affidavit_evidence_retention_worker(pool: PgPool) {
+    let grace_secs = env_i64("AFFIDAVIT_EVIDENCE_GRACE_SECS", DEFAULT_GRACE_SECS);
+    let poll_ms = env_i64("AFFIDAVIT_EVIDENCE_POLL_MS", DEFAULT_POLL_MS as i64) as u64;
+
+    info!(grace_secs, poll_ms, "[affidavit_evidence] worker started");
+
+    tokio::spawn(async move {
+        let mut ticker = tokio::time::interval(Duration::from_millis(poll_ms));
+        loop {
+            ticker.tick().await;
+            erase_decided(&pool, grace_secs).await;
+        }
+    });
+}
+
+async fn erase_decided(pool: &PgPool, grace_secs: i64) {
+    // The COALESCE is what makes this idempotent -- an already-cleared row stops matching.
+    let rows = sqlx::query_as::<_, (i64, i32, Option<String>, Option<String>, Option<String>)>(
+        "SELECT id, lawyer_id, affidavit_key, id_card_key, selfie_key
+           FROM affidavit_screening_submissions
+          WHERE status <> 'pending'
+            AND updated_at < now() - ($1 || ' seconds')::interval
+            AND COALESCE(affidavit_key, id_card_key, selfie_key) IS NOT NULL
+          ORDER BY updated_at
+          LIMIT $2",
+    )
+    .bind(grace_secs.to_string())
+    .bind(BATCH)
+    .fetch_all(pool)
+    .await;
+
+    let rows = match rows {
+        Ok(rows) => rows,
+        Err(e) => {
+            error!(error = ?e, "[affidavit_evidence] sweep query failed");
+            return;
+        }
+    };
+
+    for (id, lawyer_id, affidavit, id_card, selfie) in rows {
+        erase_one(pool, id, lawyer_id, [affidavit, id_card, selfie]).await;
+    }
+}
+
+async fn erase_one(pool: &PgPool, id: i64, lawyer_id: i32, keys: [Option<String>; 3]) {
+    let keys: Vec<String> = keys.into_iter().flatten().collect();
+
+    // Objects before keys: clearing the keys first would strand bytes nothing points at and
+    // nothing will retry.
+    for key in &keys {
+        if let Err(e) = identity_store::delete(key).await {
+            warn!(submission_id = id, key = %key, error = %e,
+                  "[affidavit_evidence] delete failed, retrying next pass");
+            return;
+        }
+    }
+
+    if let Err(e) = sqlx::query(
+        "UPDATE affidavit_screening_submissions
+            SET affidavit_key = NULL, id_card_key = NULL, selfie_key = NULL
+          WHERE id = $1",
+    )
+    .bind(id)
+    .execute(pool)
+    .await
+    {
+        // Objects are gone, keys remain. `identity_store::delete` treats a missing object as
+        // success, so the next pass converges rather than wedging.
+        error!(submission_id = id, error = ?e,
+               "[affidavit_evidence] objects deleted but keys not cleared; next pass will finish");
+        return;
+    }
+
+    info!(
+        submission_id = id,
+        count = keys.len(),
+        "[affidavit_evidence] verification evidence destroyed"
+    );
+
+    let message = format!(
+        "Destroyed {} verification document(s) for decided affidavit submission #{id} (lawyer {lawyer_id})",
+        keys.len()
+    );
+    log_event(
+        pool,
+        LogEventParams {
+            category: "other",
+            event_type: "affidavit.evidence_destroyed",
+            severity: "info",
+            actor_user_id: None,
+            actor_npub: None,
+            actor_role: None,
+            message: &message,
+            details: None,
+        },
+    )
+    .await;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn grace_defaults_to_seven_days() {
+        assert_eq!(DEFAULT_GRACE_SECS, 604_800);
+    }
+
+    #[test]
+    fn a_nonsense_grace_falls_back_rather_than_wiping_immediately() {
+        // Zero or negative would destroy every decided submission's evidence at once, and it
+        // cannot be recovered.
+        std::env::set_var("AFFIDAVIT_EVIDENCE_TEST", "120");
+        assert_eq!(env_i64("AFFIDAVIT_EVIDENCE_TEST", 999), 120);
+
+        for bad in ["0", "-1", "", "soon"] {
+            std::env::set_var("AFFIDAVIT_EVIDENCE_TEST", bad);
+            assert_eq!(env_i64("AFFIDAVIT_EVIDENCE_TEST", 999), 999, "{bad:?}");
+        }
+        std::env::remove_var("AFFIDAVIT_EVIDENCE_TEST");
+    }
+}

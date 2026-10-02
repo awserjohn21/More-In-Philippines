@@ -11,9 +11,6 @@ export interface ScreeningSubmission {
   created_at: string;
   updated_at?: string | null;
   ocr_text?: string | null;
-  classification_label?: string | null;
-  classification_confidence?: number | null;
-  processing_state?: string | null;
   pro_bono_code?: string | null;
   /**
    * The filled-in pro-bono form. `unknown`, not a typed shape: the form belongs to the

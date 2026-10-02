@@ -16,9 +16,6 @@ const submission = (over: Partial<ScreeningSubmission> = {}): ScreeningSubmissio
   reviewer_notes: null,
   created_at: '2026-08-20T10:00:00Z',
   updated_at: null,
-  classification_label: 'certificate_of_indigency',
-  classification_confidence: 0.91,
-  processing_state: 'completed',
   ...over,
 });
 
@@ -74,8 +71,6 @@ describe('submissionRow', () => {
     const row = submissionRow(submission());
     expect(row.source).toBe('submission');
     expect(row.documentKeys).toEqual(['pro-bono-uploads/abc.jpg']);
-    expect(row.aiLabel).toBe('certificate_of_indigency');
-    expect(row.aiConfidence).toBe(0.91);
     expect(row.clientId).toBe(49);
   });
 
@@ -122,8 +117,6 @@ describe('legacyRow', () => {
     const row = legacyRow(approval());
     expect(row.clientId).toBeNull();
     expect(row.clientNpub).toBeNull();
-    expect(row.aiLabel).toBeNull();
-    expect(row.processingState).toBeNull();
     expect(row.hasForm).toBe(false);
   });
 });
