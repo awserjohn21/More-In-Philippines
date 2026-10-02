@@ -10,7 +10,7 @@ import {
   Typography,
 } from "@mui/material";
 import { nip19 } from "nostr-tools";
-import { completeBridgeLogin, type BridgeLoginPayload } from "./vdBridge";
+import { completeBridgeLogin, setBridgeConfirm, type BridgeLoginPayload } from "./vdBridge";
 import { LOGIN_POLICIES, type UnifiedLoginResponse } from "./loginPolicy";
 import { getAccountInfoKey, type AuthContextRole } from "../Utils/AuthContext";
 
@@ -55,7 +55,16 @@ function otherAccountsHere(pubkeyHex: string): string[] {
 */
 export default function VdBridgeNavigator() {
   const navigate = useNavigate();
-  const [pending, setPending] = useState<BridgeLoginPayload | null>(null);
+  /* `link` arrived as `?vdlogin=` in a browser tab; `app` from the MoreInLaw
+     app's own web view, whose listener waits on `answer`. */
+  const [pending, setPending] = useState<
+    { payload: BridgeLoginPayload; via: "link" | "app"; answer?: (ok: boolean) => void } | null
+  >(null);
+
+  useEffect(() => {
+    setBridgeConfirm((payload) => new Promise<boolean>((answer) => setPending({ payload, via: "app", answer })));
+    return () => setBridgeConfirm(null);
+  }, []);
 
   useEffect(() => {
     // Only the landing page moves on, to wherever a normal login sends that
@@ -131,7 +140,7 @@ export default function VdBridgeNavigator() {
       server lookup of names by npub is the existence oracle that
       `GET /api/lawyers/approval-status` deliberately refuses to be.
     */
-    setPending(payload);
+    setPending({ payload, via: "link" });
     // `navigate` is the only other value this effect closes over, and
     // react-router guarantees it stable for the life of the router, so
     // listing it does not turn "once" into "once per render" in practice.
@@ -139,23 +148,34 @@ export default function VdBridgeNavigator() {
 
   if (!pending) return null;
 
-  const npub = nip19.npubEncode(pending.event.pubkey);
-  const others = otherAccountsHere(pending.event.pubkey);
+  const npub = nip19.npubEncode(pending.payload.event.pubkey);
+  const others = otherAccountsHere(pending.payload.event.pubkey);
+  const fromLink = pending.via === "link";
   const confirm = () => {
-    const payload = pending;
+    const { payload, answer } = pending;
     setPending(null);
+    // From the app, its listener signs in once answered.
+    if (answer) return answer(true);
     completeBridgeLogin(payload).catch(() => {
       // `completeBridgeLogin` only rejects on a network failure or a
       // verification the backend refused; the portal's own login screen is
       // the fallback, same as for a malformed link.
     });
   };
+  const cancel = () => {
+    pending.answer?.(false);
+    setPending(null);
+  };
 
   return (
-    <Dialog open onClose={() => setPending(null)} maxWidth="xs" fullWidth>
-      <DialogTitle>Sign in from MIL - Offline?</DialogTitle>
+    <Dialog open onClose={cancel} maxWidth="xs" fullWidth>
+      <DialogTitle>Sign in from the MoreInLaw app?</DialogTitle>
       <DialogContent>
-        <Typography gutterBottom>This link signs this browser in to MIL - Online with the account:</Typography>
+        <Typography gutterBottom>
+          {fromLink
+            ? "This link signs this browser in to MIL - Online with the account:"
+            : "The MoreInLaw app is signing you in to MIL - Online with the account:"}
+        </Typography>
         <Typography sx={{ fontFamily: "monospace", fontWeight: 700, mb: 2 }}>{shortNpub(npub)}</Typography>
         {others.length > 0 && (
           <Alert severity="warning" sx={{ mb: 2 }}>
@@ -164,12 +184,13 @@ export default function VdBridgeNavigator() {
           </Alert>
         )}
         <Typography variant="body2">
-          Continue only if you just tapped Open in browser in your own MIL - Offline app. If someone sent you
-          this link, tap Cancel: it may sign you in to their account, and anything you upload would go to them.
+          {fromLink
+            ? "Continue only if you just tapped Open in browser in your own MoreInLaw app. If someone sent you this link, tap Cancel: it may sign you in to their account, and anything you upload would go to them."
+            : "Continue if this is your account. Cancel keeps MIL - Online signed out, and you can log in there yourself."}
         </Typography>
       </DialogContent>
       <DialogActions>
-        <Button onClick={() => setPending(null)}>Cancel</Button>
+        <Button onClick={cancel}>Cancel</Button>
         <Button variant="contained" onClick={confirm}>
           Continue
         </Button>
