@@ -155,7 +155,7 @@ export default function VdBridgeNavigator() {
     <Dialog open onClose={() => setPending(null)} maxWidth="xs" fullWidth>
       <DialogTitle>Sign in from MIL - Offline?</DialogTitle>
       <DialogContent>
-        <Typography gutterBottom>This link signs this browser in to MIL - Online with the account:</Typography>
+        <Typography gutterBottom>This link signs this browser in to MoreInLaw with the account:</Typography>
         <Typography sx={{ fontFamily: "monospace", fontWeight: 700, mb: 2 }}>{shortNpub(npub)}</Typography>
         {others.length > 0 && (
           <Alert severity="warning" sx={{ mb: 2 }}>

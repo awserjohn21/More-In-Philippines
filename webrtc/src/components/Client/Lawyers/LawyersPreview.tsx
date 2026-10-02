@@ -44,7 +44,7 @@ export const NOSTR_RELAYS = [
 const PLACEHOLDERS: Lawyer[] = Array.from({ length: 3 }, (_, i) => ({
   id: `ph-${i + 1}`,
   name: "Verified Attorney",
-  about: "Accepting new clients through Auto Drafter. Book a consultation to get started.",
+  about: "Accepting new clients through MoreInLaw. Book a consultation to get started.",
   image: "",
   location: "",
   npub: "",

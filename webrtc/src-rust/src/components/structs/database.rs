@@ -290,7 +290,7 @@ pub struct UpdatePaymentSettingsRequest {
     /// returned by the API. Omit (or send empty) to leave the stored key unchanged.
     pub btcpay_api_key: Option<String>,
     /// Nostr Wallet Connect (NIP-47) connection string, scoped read-only to
-    /// `lookup_invoice`. Lets MIL - Online auto-confirm Lightning payments to this
+    /// `lookup_invoice`. Lets MoreInLaw auto-confirm Lightning payments to this
     /// lawyer's own wallet even when it doesn't support LUD-21 `verify`. Write-only:
     /// encrypted at rest and never returned by the API. Omit (or send empty) to leave
     /// the stored connection unchanged.

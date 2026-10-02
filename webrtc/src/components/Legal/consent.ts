@@ -1,7 +1,7 @@
 /**
  * Consent for the browser storage that is genuinely optional.
  *
- * MIL - Online runs no analytics, no advertising and no third-party trackers, so almost
+ * MoreInLaw runs no analytics, no advertising and no third-party trackers, so almost
  * everything it stores is strictly necessary: the refresh-token cookie that keeps you signed
  * in, the account blob holding your Nostr identity, the IndexedDB rows holding your MLS chat
  * keys. None of that can be declined without declining the product, and a toggle pretending

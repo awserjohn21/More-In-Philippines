@@ -771,7 +771,7 @@ pub async fn add_booked_slot(
 
             // A proof key alongside any OTHER tier means the client didn't actually use
             // that tier's auto-verified path (e.g. lud21_direct) — they paid via the
-            // external-zap page instead, which settles outside MIL - Online entirely.
+            // external-zap page instead, which settles outside MoreInLaw entirely.
             // lud16_manual_confirm's own screenshot-upload alternative is exempted: that
             // tier is already an accurate label for it. Relabel so invoices.payment_tier
             // reflects what actually happened, not just what the invoice could have done.

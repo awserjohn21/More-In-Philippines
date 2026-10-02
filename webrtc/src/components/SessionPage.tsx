@@ -670,7 +670,7 @@ function SessionPage() {
           </DialogTitle>
           <DialogContent>
             <Typography variant="body2" color="text.secondary">
-              This is a <strong>private legal discussion</strong>. Only registered MIL - Online
+              This is a <strong>private legal discussion</strong>. Only registered MoreInLaw
               clients may join this session. Please log in or create a client account to continue.
             </Typography>
           </DialogContent>
@@ -912,7 +912,7 @@ function SessionPage() {
                 <Box sx={{ bgcolor: PARCHMENT, color: PARCHMENT_INK, borderRadius: 2, p: 4, flex: 1, minHeight: 0, overflowY: "auto" }}>
                   <Box sx={{ display: "flex", alignItems: "flex-start", gap: 1 }}>
                     <Typography variant="caption" sx={{ flex: 1, letterSpacing: "0.18em", opacity: 0.7 }}>
-                      AUTODRAFTER · PRIVILEGED &amp; CONFIDENTIAL
+                      MOREINLAW · PRIVILEGED &amp; CONFIDENTIAL
                     </Typography>
                     {stageLayoutControl(true)}
                     <Button size="small" onClick={() => presentDocument(null)} sx={{ color: PARCHMENT_INK, textTransform: "none" }}>

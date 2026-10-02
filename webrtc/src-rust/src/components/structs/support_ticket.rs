@@ -12,7 +12,7 @@ pub const VALID_SEVERITIES: &[&str] = &[
 /// even though there is no more in-platform SLA worker reading it.
 pub const URGENT_SEVERITIES: &[&str] = &["critical", "grave", "serious"];
 
-/// Which GitHub repo a ticket routes to: the MIL - Online maintainers' own repo (backend,
+/// Which GitHub repo a ticket routes to: the MoreInLaw maintainers' own repo (backend,
 /// codebase, security bugs) or this deployment's Host-configured repo (operational issues
 /// specific to this instance -- DB down, payments failing). See `guess_target_repo` and
 /// `services::github_issue_outbox`.
@@ -36,7 +36,7 @@ const SECURITY_KEYWORDS: &[&str] = &[
 ];
 
 /// Keyword list that routes to the Host repo -- issues specific to this deployment's own
-/// infrastructure/operations rather than the MIL - Online codebase itself. Checked only if no
+/// infrastructure/operations rather than the MoreInLaw codebase itself. Checked only if no
 /// security keyword matched.
 const OPERATIONAL_KEYWORDS: &[&str] = &[
     "database",

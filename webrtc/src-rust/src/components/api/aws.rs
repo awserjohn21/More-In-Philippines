@@ -432,7 +432,7 @@ pub async fn get_geocode_address(
             ("limit", "1"),
             ("addressdetails", "1"),
         ])
-        .header("User-Agent", "MIL-Online/1.0 (dev1@main-org.example)")
+        .header("User-Agent", "MoreInLaw/1.0 (dev1@main-org.example)")
         .send()
         .await;
 
