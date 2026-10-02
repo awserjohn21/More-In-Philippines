@@ -23,6 +23,7 @@ import SendIcon from '@mui/icons-material/Send';
 import api, { extractApiError } from '../Utils/apiClient';
 import { getActiveAuthContext } from '../Utils/AuthContext';
 import { showAlert } from '../Utils/AlertContext';
+import { UNSENT_WAITING_TEXT, confirmDiscardUnsent } from "../Chat/unsentGuard";
 import { CHAT_TRANSPORT } from '../../config/api';
 import PaymentModal from './Calendar/PaymentModal';
 import {
@@ -344,6 +345,7 @@ export default function BookingPage() {
     error: chatError,
     sendMessage: sendChat,
     retryMessage: retryChat,
+    hasUnsent: chatHasUnsent,
     resolvedPeerId,
     prepareAttachment,
     decryptAttachment,
@@ -814,7 +816,14 @@ export default function BookingPage() {
             }}
           >
             <Typography variant="subtitle2" sx={{ fontWeight: 600 }}>{lawyer.name}</Typography>
-            <Button size="small" onClick={() => setChatOpen(false)}>Close</Button>
+            <Button
+              size="small"
+              onClick={async () => {
+                if (await confirmDiscardUnsent(chatHasUnsent)) setChatOpen(false);
+              }}
+            >
+              Close
+            </Button>
           </Box>
 
           <Box
@@ -903,8 +912,7 @@ export default function BookingPage() {
           )}
           {chatError === 'MLS_HANDSHAKE_TIMEOUT' && chatStatus !== 'open' && (
             <Alert severity="info" sx={{ mx: 1.5, mt: 1 }}>
-              Still trying to reach the other party — your message will send as soon as they're
-              online.
+              {UNSENT_WAITING_TEXT}
             </Alert>
           )}
           <Box sx={{ px: 1.5, py: 1, borderTop: '1px solid', borderColor: 'divider', display: 'flex', alignItems: 'flex-end', gap: 1 }}>
