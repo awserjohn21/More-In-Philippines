@@ -65,6 +65,43 @@ const PUBLISH_RELAY_TIMEOUT_MS = 4_500;
  * relay filter.
  */
 const STALE_WELCOME_MAX_AGE_S = 24 * 60 * 60;
+/**
+ * How far back a (re)opened invite subscription asks relays for gift wraps.
+ *
+ * A relay-side `since` close to "now" drops fresh welcomes at random (see
+ * above): NIP-59 back-dates each wrap by up to 2 days. But every welcome this
+ * inbox would ACCEPT has a rumor no older than STALE_WELCOME_MAX_AGE_S, and its
+ * wrap is at most 2 days older than that -- so this bound loses nothing we'd
+ * keep. The extra hour covers nip59's rounding and other Marmot clients that
+ * randomize a little wider.
+ *
+ * It exists because of a reconnect bug in nostr-tools (2.25.1,
+ * abstract-relay.js `onopen`): on reconnect the library re-sends every
+ * subscription with `since = newest event seen + 1`. For gift wraps that newest
+ * timestamp is a random point up to 2 days back, so after one reconnect almost
+ * every NEW wrap is older than it and gets filtered out, on the relay and in the
+ * client. New conversations then never arrive until a reload -- the likely cause
+ * of the "chat stops working after an idle laptop/phone" reports. So the inbox
+ * re-opens this subscription itself, with this explicit bound (`openInbox`).
+ */
+const WELCOME_LOOKBACK_S = STALE_WELCOME_MAX_AGE_S + 2 * 24 * 60 * 60 + 60 * 60;
+/**
+ * How far back a RE-opened group-message subscription asks for kind-445 events.
+ * The same reconnect bug hits these too: a queued send or a resend keeps its
+ * original send time (`sentAtSecs`), so it can be older than the library's
+ * `since`. Only used when re-opening after a reconnect; `seen` skips anything
+ * already processed, before decryption.
+ */
+const GROUP_MESSAGE_LOOKBACK_S = 7 * 24 * 60 * 60;
+/** How often the inbox checks whether any relay has just reconnected. */
+const RECONNECT_POLL_MS = 30_000;
+/** Safety re-open of the invite subscription, for reconnects the poll can't see. */
+const WELCOME_RESUBSCRIBE_MS = 10 * 60_000;
+/** A superseded subscription is closed once its replacement has caught up (EOSE),
+ * or after this long if it never says so -- never before, so there is no gap. */
+const SUPERSEDED_SUB_CLOSE_MS = 10_000;
+/** Bursts of triggers (online + visible + reconnect at once) collapse into one. */
+const RESUBSCRIBE_DEBOUNCE_MS = 5_000;
 /** How often the inbox re-logs its relay connection status while open — see
  * the recurring `logConnectionStatus` call in `openInbox`. */
 const CONNECTION_STATUS_LOG_INTERVAL_MS = 5 * 60_000;
@@ -425,9 +462,12 @@ export function openInbox(
   handlers: InboxHandlers,
   pool: RelayPool = defaultPool(),
 ): Inbox {
+  type Closer = { close: () => void };
   const seen = new Set<string>();
-  const subs: { close: () => void }[] = [];
-  const subscribedGroups = new Set<string>();
+  /** One live kind-445 subscription per group, keyed by nostr group id. */
+  const groupSubs = new Map<string, Closer>();
+  let welcomeSub: Closer | null = null;
+  let closed = false;
 
   const onGroupMessage = async (e: NostrEvent) => {
     if (seen.has(e.id)) return;
@@ -448,80 +488,128 @@ export function openInbox(
     }
   };
 
-  const refresh = async () => {
-    const groups = await session.getGroups();
-    for (const g of groups) {
-      if (subscribedGroups.has(g.nostrGroupId)) continue;
-      subscribedGroups.add(g.nostrGroupId);
-      subs.push(
-        pool.subscribeMany(
-          relays,
-          { kinds: [KIND_GROUP_MESSAGE], "#h": [g.nostrGroupId] },
-          { onevent: onGroupMessage },
-        ),
-      );
+  const onWelcomeEvent = async (e: NostrEvent) => {
+    if (seen.has(e.id)) return;
+    seen.add(e.id);
+
+    // Unwrap on its own: failure here is expected steady-state noise
+    // (someone else's DM / not addressed to us). Not logged — an opened
+    // inbox subscription replays the last WELCOME_LOOKBACK_S of gift wraps
+    // relays hold for this pubkey, so most of what arrives here is backlog
+    // that was never meant for MLS in the first place.
+    let rumor: { kind: number } & Record<string, unknown>;
+    try {
+      rumor = nip59.unwrapEvent(e, ownSecretKey);
+    } catch {
+      return;
+    }
+    if (rumor.kind !== KIND_WELCOME) {
+      return; // e.g. a NIP-17 kind-14 DM sharing the 1059 gift-wrap kind
+    }
+    console.debug("[mls] gift wrap unwrapped — welcome", e.id);
+
+    // Reject stale welcomes BEFORE attempting to join: mdk-core caches a
+    // failed join ("previously failed to process") forever, so a dead
+    // welcome from an earlier (unpersisted) session would otherwise
+    // permanently poison retries of that exact event. Checked on the
+    // rumor's own created_at (real time), never the outer wrap's
+    // (NIP-59-randomized) timestamp — see STALE_WELCOME_MAX_AGE_S.
+    const createdAt = typeof rumor.created_at === "number" ? rumor.created_at : null;
+    if (createdAt !== null && Date.now() / 1000 - createdAt > STALE_WELCOME_MAX_AGE_S) {
+      console.debug("[mls] welcome is STALE (age", Math.round(Date.now() / 1000 - createdAt), "s), ignoring");
+      return;
+    }
+
+    // A welcome addressed to us: a failure joining is a REAL error, not
+    // noise — surface it instead of swallowing it as "not a welcome".
+    // Pass the REAL gift-wrap event id (`e.id`) as the join's dedup key
+    // -- see joinGroup's doc comment; every welcome on a shared/persisted
+    // engine must get its own real id or later ones silently reuse the
+    // first one's result.
+    try {
+      const res = await session.joinGroup(JSON.stringify(rumor), e.id);
+      await refresh();
+      console.debug("[mls] joined group via welcome", res.mlsGroupId);
+      handlers.onGroupJoined?.({ ...res, welcomeCreatedAt: createdAt ?? undefined });
+    } catch (err) {
+      // console.warn so this reaches clientLogBuffer.ts's ring buffer --
+      // a welcome addressed to us that fails to join is a real error.
+      console.warn("[mls] welcome received but joinGroup FAILED", err);
+      handlers.onError?.("MLS_JOIN_FAILED");
     }
   };
 
-  subs.push(
+  /**
+   * Opens a replacement for `prev` and closes `prev` only once the replacement has
+   * caught up (its EOSE), or after SUPERSEDED_SUB_CLOSE_MS -- so there is never a
+   * moment with neither listening. Duplicates from the overlap are dropped by
+   * `seen` before any unwrap or decrypt.
+   */
+  const replaceSub = (prev: Closer | null, open: (onCaughtUp: () => void) => Closer): Closer => {
+    let retired = false;
+    const retire = () => {
+      if (retired) return;
+      retired = true;
+      prev?.close();
+    };
+    const next = open(retire);
+    if (prev) setTimeout(retire, SUPERSEDED_SUB_CLOSE_MS);
+    return next;
+  };
+
+  const openWelcomeSub = (onCaughtUp?: () => void): Closer =>
     pool.subscribeMany(
       relays,
-      { kinds: [KIND_GIFT_WRAP], "#p": [ownPubkeyHex] },
       {
-        onevent: async (e) => {
-          if (seen.has(e.id)) return;
-          seen.add(e.id);
-
-          // Unwrap on its own: failure here is expected steady-state noise
-          // (someone else's DM / not addressed to us). Not logged — a fresh
-          // inbox subscription replays every gift wrap relays have ever seen
-          // for this pubkey (no `since` bound; see the comment on
-          // STALE_WELCOME_MAX_AGE_S for why), so most of what arrives here is
-          // backlog that was never meant for MLS in the first place.
-          let rumor: { kind: number } & Record<string, unknown>;
-          try {
-            rumor = nip59.unwrapEvent(e, ownSecretKey);
-          } catch {
-            return;
-          }
-          if (rumor.kind !== KIND_WELCOME) {
-            return; // e.g. a NIP-17 kind-14 DM sharing the 1059 gift-wrap kind
-          }
-          console.debug("[mls] gift wrap unwrapped — welcome", e.id);
-
-          // Reject stale welcomes BEFORE attempting to join: mdk-core caches a
-          // failed join ("previously failed to process") forever, so a dead
-          // welcome from an earlier (unpersisted) session would otherwise
-          // permanently poison retries of that exact event. Checked on the
-          // rumor's own created_at (real time), never the outer wrap's
-          // (NIP-59-randomized) timestamp — see STALE_WELCOME_MAX_AGE_S.
-          const createdAt = typeof rumor.created_at === "number" ? rumor.created_at : null;
-          if (createdAt !== null && Date.now() / 1000 - createdAt > STALE_WELCOME_MAX_AGE_S) {
-            console.debug("[mls] welcome is STALE (age", Math.round(Date.now() / 1000 - createdAt), "s), ignoring");
-            return;
-          }
-
-          // A welcome addressed to us: a failure joining is a REAL error, not
-          // noise — surface it instead of swallowing it as "not a welcome".
-          // Pass the REAL gift-wrap event id (`e.id`) as the join's dedup key
-          // -- see joinGroup's doc comment; every welcome on a shared/persisted
-          // engine must get its own real id or later ones silently reuse the
-          // first one's result.
-          try {
-            const res = await session.joinGroup(JSON.stringify(rumor), e.id);
-            await refresh();
-            console.debug("[mls] joined group via welcome", res.mlsGroupId);
-            handlers.onGroupJoined?.({ ...res, welcomeCreatedAt: createdAt ?? undefined });
-          } catch (err) {
-            // console.warn so this reaches clientLogBuffer.ts's ring buffer --
-            // a welcome addressed to us that fails to join is a real error.
-            console.warn("[mls] welcome received but joinGroup FAILED", err);
-            handlers.onError?.("MLS_JOIN_FAILED");
-          }
-        },
+        kinds: [KIND_GIFT_WRAP],
+        "#p": [ownPubkeyHex],
+        since: Math.floor(Date.now() / 1000) - WELCOME_LOOKBACK_S,
       },
-    ),
-  );
+      { onevent: (e) => void onWelcomeEvent(e), oneose: onCaughtUp },
+    );
+
+  const openGroupSub = (nostrGroupId: string, since?: number, onCaughtUp?: () => void): Closer =>
+    pool.subscribeMany(
+      relays,
+      { kinds: [KIND_GROUP_MESSAGE], "#h": [nostrGroupId], ...(since !== undefined ? { since } : {}) },
+      { onevent: onGroupMessage, oneose: onCaughtUp },
+    );
+
+  const refresh = async () => {
+    const groups = await session.getGroups();
+    if (closed) return;
+    for (const g of groups) {
+      if (groupSubs.has(g.nostrGroupId)) continue;
+      groupSubs.set(g.nostrGroupId, openGroupSub(g.nostrGroupId));
+    }
+  };
+
+  welcomeSub = openWelcomeSub();
+
+  /**
+   * Re-opens subscriptions with explicit lookbacks -- see WELCOME_LOOKBACK_S for
+   * the nostr-tools reconnect bug this works around. Group feeds are re-opened
+   * only after a real reconnect or coming back online (they are what replays
+   * could make expensive); the invite feed on every trigger.
+   */
+  let lastResubscribeAtMs = 0;
+  const resubscribe = (reason: string, includeGroups: boolean) => {
+    if (closed) return;
+    const now = Date.now();
+    if (!includeGroups && now - lastResubscribeAtMs < RESUBSCRIBE_DEBOUNCE_MS) return;
+    lastResubscribeAtMs = now;
+    console.debug(`[mls] re-opening inbox subscriptions (${reason})${includeGroups ? ", including group feeds" : ""}`);
+    welcomeSub = replaceSub(welcomeSub, (onCaughtUp) => openWelcomeSub(onCaughtUp));
+    if (includeGroups) {
+      const since = Math.floor(now / 1000) - GROUP_MESSAGE_LOOKBACK_S;
+      for (const [nostrGroupId, prev] of groupSubs) {
+        groupSubs.set(
+          nostrGroupId,
+          replaceSub(prev, (onCaughtUp) => openGroupSub(nostrGroupId, since, onCaughtUp)),
+        );
+      }
+    }
+  };
 
   // Subscribe to any groups already joined this session (e.g. as the creator).
   void refresh();
@@ -540,11 +628,39 @@ export function openInbox(
   // enough to run indefinitely for as long as the inbox is open.
   const statusInterval = setInterval(() => logConnectionStatus("inbox periodic check", pool), CONNECTION_STATUS_LOG_INTERVAL_MS);
 
+  // Reconnect detection: any relay going disconnected -> connected is exactly when
+  // the library re-sends our subscriptions with a `since` that filters new events.
+  let lastStatus = new Map(getRelayConnectionStatus(pool).map((r) => [r.url, r.connected]));
+  const reconnectPoll = setInterval(() => {
+    const current = getRelayConnectionStatus(pool);
+    const reconnected = current.some((r) => r.connected && lastStatus.get(r.url) === false);
+    lastStatus = new Map(current.map((r) => [r.url, r.connected]));
+    if (reconnected) resubscribe("a relay reconnected", true);
+  }, RECONNECT_POLL_MS);
+  // Also covers relays that failed their FIRST connect, which the library never retries.
+  const welcomeTick = setInterval(() => resubscribe("periodic", false), WELCOME_RESUBSCRIBE_MS);
+
+  const onOnline = () => resubscribe("browser back online", true);
+  const onVisible = () => {
+    if (document.visibilityState === "visible") resubscribe("tab visible again", false);
+  };
+  // Guarded: the verify scripts run this module under plain Node.
+  if (typeof window !== "undefined") window.addEventListener("online", onOnline);
+  if (typeof document !== "undefined") document.addEventListener("visibilitychange", onVisible);
+
   return {
     refresh,
     close: () => {
+      closed = true;
       clearInterval(statusInterval);
-      subs.forEach((s) => s.close());
+      clearInterval(reconnectPoll);
+      clearInterval(welcomeTick);
+      if (typeof window !== "undefined") window.removeEventListener("online", onOnline);
+      if (typeof document !== "undefined") document.removeEventListener("visibilitychange", onVisible);
+      welcomeSub?.close();
+      welcomeSub = null;
+      groupSubs.forEach((sub) => sub.close());
+      groupSubs.clear();
     },
   };
 }

@@ -7,6 +7,9 @@ import { getSharedInbox } from "../../components/Utils/mlsInboxShared";
 import { resolveMlsRelays } from "../../components/Utils/mlsTransport";
 import { showAlert } from "../../components/Utils/AlertContext";
 import { triggerUnreadRefresh } from "../../hooks/useUnreadMessages";
+import { putCachedMessages } from "../../components/Utils/chatCache";
+import { isRetiredRoomGroup } from "../../components/Utils/mlsChatSocket";
+import type { UnroutedMessageHandler } from "../../components/Utils/mlsInboxShared";
 
 let mockChatTransport: "websocket" | "nostr" | "mls" = "mls";
 jest.mock("../../config/api", () => ({
@@ -53,7 +56,27 @@ jest.mock("../../hooks/useUnreadMessages", () => ({
 jest.mock("nostr-tools", () => ({
 	nip19: {
 		decode: jest.fn(() => ({ type: "nsec", data: new Uint8Array(32) })),
+		npubEncode: jest.fn((hex: string) => `npub-${hex}`),
 	},
+}));
+
+jest.mock("../../components/Utils/chatCache", () => ({
+	putCachedMessages: jest.fn(async () => {}),
+}));
+
+// The real module pulls in the whole socket; presence only asks it one question.
+jest.mock("../../components/Utils/mlsChatSocket", () => ({
+	isRetiredRoomGroup: jest.fn(() => false),
+}));
+
+jest.mock("../../components/Utils/mlsChatMessage", () => ({
+	mlsToChatMessage: jest.fn((m: { id: string; sender: string; content: string }) => ({
+		id: m.id,
+		conversation_id: -1,
+		sender_user_id: m.sender,
+		body: m.content,
+		created_at: "2026-10-01T00:00:00.000Z",
+	})),
 }));
 
 const flush = async () => {
@@ -61,13 +84,28 @@ const flush = async () => {
 };
 
 let registerWelcomeListener: jest.Mock;
-let welcomeHandlers: { onGroupJoined?: () => void } | undefined;
+let welcomeHandlers: { onGroupJoined?: (info: { mlsGroupId: string }) => void } | undefined;
+let unroutedHandler: UnroutedMessageHandler | undefined;
+let sessionMessages: Record<string, { id: string; sender: string; content: string; tags?: string[][]; createdAt: number }[]>;
+
+const nowSecs = () => Math.floor(Date.now() / 1000);
+const fromPeer = (id: string, content = "hello", createdAt = nowSecs(), tags: string[][] = []) => ({
+	id,
+	sender: "peer",
+	content,
+	tags,
+	createdAt,
+});
 
 describe("MlsPresence", () => {
 	beforeEach(() => {
 		jest.clearAllMocks();
 		mockChatTransport = "mls";
 		welcomeHandlers = undefined;
+		unroutedHandler = undefined;
+		sessionMessages = {};
+		(isRetiredRoomGroup as jest.Mock).mockReturnValue(false);
+		(ensureOwnKeyPackagePublished as jest.Mock).mockResolvedValue(true);
 
 		// Re-set explicitly: jest.clearAllMocks() resets calls but NOT an
 		// implementation set without "Once", so a test that makes this reject
@@ -77,18 +115,32 @@ describe("MlsPresence", () => {
 		useTokenState.setState({ accessToken: "test-token", authContext: "lawyer" });
 		(getNamespacedAccountInfo as jest.Mock).mockReturnValue({ signerType: "nsec", nsec: "nsec1xxx" });
 
-		const session = { publicKeyHex: jest.fn(async () => "ownhex") };
+		const session = {
+			publicKeyHex: jest.fn(async () => "ownhex"),
+			getGroups: jest.fn(async () => [
+				{ mlsGroupId: "dm-1", nostrGroupId: "ng-dm", name: "Direct message", memberPubkeys: ["ownhex", "peer"] },
+				{ mlsGroupId: "room-1", nostrGroupId: "ng-room", name: "Room chat", memberPubkeys: ["ownhex", "peer"] },
+				{ mlsGroupId: "legacy-room", nostrGroupId: "ng-lr", name: "Direct message", memberPubkeys: ["ownhex", "peer"] },
+			]),
+			getMessages: jest.fn(async (id: string) => sessionMessages[id] ?? []),
+		};
 		(getSharedMlsSession as jest.Mock).mockResolvedValue(session);
 
 		registerWelcomeListener = jest.fn((handlers) => {
 			welcomeHandlers = handlers;
 			return jest.fn();
 		});
-		(getSharedInbox as jest.Mock).mockReturnValue({ registerWelcomeListener });
+		(getSharedInbox as jest.Mock).mockReturnValue({
+			registerWelcomeListener,
+			registerUnroutedListener: jest.fn((handler: UnroutedMessageHandler) => {
+				unroutedHandler = handler;
+				return jest.fn();
+			}),
+		});
 	});
 
 	afterEach(() => {
-		useTokenState.setState({ accessToken: null, authContext: null });
+		useTokenState.setState({ accessToken: null, authContext: null, npub: null });
 	});
 
 	it("does nothing without an access token", async () => {
@@ -141,18 +193,142 @@ describe("MlsPresence", () => {
 		jest.useRealTimers();
 	});
 
-	it("an incoming welcome for an arbitrary peer triggers an unread refresh and a debounced toast", async () => {
+	it("a welcome refreshes the badge but doesn't toast -- relays replay recent welcomes on every open", async () => {
 		render(<MlsPresence />);
 		await flush();
 
-		welcomeHandlers?.onGroupJoined?.();
+		welcomeHandlers?.onGroupJoined?.({ mlsGroupId: "dm-1" });
+		await flush();
 		expect(triggerUnreadRefresh).toHaveBeenCalledTimes(1);
+		expect(showAlert).not.toHaveBeenCalled();
+	});
+
+	it("a video-room chat line's welcome refreshes nothing", async () => {
+		render(<MlsPresence />);
+		await flush();
+
+		welcomeHandlers?.onGroupJoined?.({ mlsGroupId: "room-1" });
+		await flush();
+		expect(triggerUnreadRefresh).not.toHaveBeenCalled();
+		expect(showAlert).not.toHaveBeenCalled();
+	});
+
+	it("a welcome for a group it can't find still refreshes the badge", async () => {
+		render(<MlsPresence />);
+		await flush();
+
+		welcomeHandlers?.onGroupJoined?.({ mlsGroupId: "unknown-group" });
+		await flush();
+		expect(triggerUnreadRefresh).toHaveBeenCalledTimes(1);
+	});
+
+	// --- messages for a thread nobody has open --------------------------------------
+
+	it("records a background 1:1 message for the badge and list, and toasts once", async () => {
+		render(<MlsPresence />);
+		await flush();
+
+		unroutedHandler?.(fromPeer("m1"), "dm-1");
+		await flush();
+		expect(putCachedMessages).toHaveBeenCalledWith(
+			"npub-ownhex",
+			"npub-peer",
+			[expect.objectContaining({ id: "m1", body: "hello" })],
+		);
+		expect(triggerUnreadRefresh).toHaveBeenCalled();
 		expect(showAlert).toHaveBeenCalledWith("New message received", "info");
 
-		// A second welcome landing right after is debounced -- no toast spam.
-		welcomeHandlers?.onGroupJoined?.();
-		expect(triggerUnreadRefresh).toHaveBeenCalledTimes(2); // badge always refreshes
-		expect(showAlert).toHaveBeenCalledTimes(1); // toast doesn't
+		unroutedHandler?.(fromPeer("m2"), "dm-1");
+		await flush();
+		expect(putCachedMessages).toHaveBeenCalledTimes(2);
+		expect(showAlert).toHaveBeenCalledTimes(1); // debounced
+	});
+
+	it("history replayed from before presence started is recorded, but doesn't toast", async () => {
+		render(<MlsPresence />);
+		await flush();
+
+		unroutedHandler?.(fromPeer("old", "from last week", nowSecs() - 7 * 24 * 3600), "dm-1");
+		await flush();
+		expect(putCachedMessages).toHaveBeenCalledTimes(1);
+		expect(showAlert).not.toHaveBeenCalled();
+	});
+
+	it.each([
+		["our own echo", { ...fromPeer("own"), sender: "ownhex" }, "dm-1"],
+		["a delivery receipt", fromPeer("ack", "", nowSecs(), [["ack-of", "x"]]), "dm-1"],
+		["a room challenge", fromPeer("hello", "", nowSecs(), [["room-hello", "n"]]), "dm-1"],
+		["a blank message", fromPeer("blank", "   "), "dm-1"],
+		["a video-room group's message", fromPeer("r"), "room-1"],
+		["a group it doesn't know", fromPeer("u"), "unknown-group"],
+	])("ignores %s", async (_label, msg, group) => {
+		render(<MlsPresence />);
+		await flush();
+
+		unroutedHandler?.(msg, group);
+		await flush();
+		expect(putCachedMessages).not.toHaveBeenCalled();
+		expect(showAlert).not.toHaveBeenCalled();
+	});
+
+	it("ignores a retired room line's group", async () => {
+		(isRetiredRoomGroup as jest.Mock).mockReturnValue(true);
+		render(<MlsPresence />);
+		await flush();
+
+		unroutedHandler?.(fromPeer("late"), "dm-1");
+		await flush();
+		expect(putCachedMessages).not.toHaveBeenCalled();
+	});
+
+	it("ignores a pre-kind room group, recognised from the peer's challenges and lack of receipts", async () => {
+		sessionMessages["legacy-room"] = [fromPeer("h", "", nowSecs() - 60, [["room-hello", "n"]])];
+		render(<MlsPresence />);
+		await flush();
+
+		unroutedHandler?.(fromPeer("room-text", "hi everyone"), "legacy-room");
+		await flush();
+		expect(putCachedMessages).not.toHaveBeenCalled();
+	});
+
+	// --- restarts and key-package retries ---------------------------------------------
+
+	it("a token refresh doesn't restart presence; an account switch does", async () => {
+		useTokenState.setState({ npub: "npub-a" });
+		render(<MlsPresence />);
+		await flush();
+		expect(getSharedInbox).toHaveBeenCalledTimes(1);
+
+		useTokenState.setState({ accessToken: "refreshed-token" });
+		await flush();
+		expect(getSharedInbox).toHaveBeenCalledTimes(1);
+
+		useTokenState.setState({ npub: "npub-b" });
+		await flush();
+		expect(getSharedInbox).toHaveBeenCalledTimes(2);
+	});
+
+	it("keeps the inbox open but retries a rejected key package, warning after three", async () => {
+		jest.useFakeTimers();
+		(ensureOwnKeyPackagePublished as jest.Mock).mockResolvedValue(false);
+		render(<MlsPresence />);
+		await jest.advanceTimersByTimeAsync(0);
+		// Existing conversations must not go deaf just because publishing failed.
+		expect(getSharedInbox).toHaveBeenCalled();
+		expect(showAlert).not.toHaveBeenCalled();
+
+		await jest.advanceTimersByTimeAsync(5_000);
+		await jest.advanceTimersByTimeAsync(5_000);
+		expect(showAlert).toHaveBeenCalledWith(expect.stringContaining("can't reach its relays"), "warning");
+		const callsBeforeSuccess = (ensureOwnKeyPackagePublished as jest.Mock).mock.calls.length;
+
+		(ensureOwnKeyPackagePublished as jest.Mock).mockResolvedValue(true);
+		await jest.advanceTimersByTimeAsync(5_000);
+		await jest.advanceTimersByTimeAsync(20_000);
+		// One more attempt landed and the retrying stopped (only the 90s heartbeat remains).
+		expect((ensureOwnKeyPackagePublished as jest.Mock).mock.calls.length).toBe(callsBeforeSuccess + 1);
+		expect(showAlert).toHaveBeenCalledTimes(1);
+		jest.useRealTimers();
 	});
 
 	it("retries instead of dying when relay resolution throws", async () => {

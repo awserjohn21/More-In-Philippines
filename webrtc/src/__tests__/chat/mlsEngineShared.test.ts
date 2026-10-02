@@ -77,3 +77,57 @@ test("a rejected publish is not treated as a successful timestamped publish (sti
 	expect(second).toBe(true);
 	expect(publishKeyPackage).toHaveBeenCalledTimes(2);
 });
+
+test("a publish that THROWS is not memoized: the next call publishes again", async () => {
+	// Before the fix, a throw (not a `false`) before any successful publish stayed cached as a
+	// rejected promise forever -- every chat socket, room line and presence heartbeat then
+	// awaited the same rejection until a reload.
+	(publishKeyPackage as jest.Mock).mockRejectedValueOnce(new Error("createKeyPackage failed"));
+
+	expect(await ensureOwnKeyPackagePublished("nsec1", ["wss://r"])).toBe(false);
+	expect(await ensureOwnKeyPackagePublished("nsec1", ["wss://r"])).toBe(true);
+	expect(publishKeyPackage).toHaveBeenCalledTimes(2);
+});
+
+test("a new key package is saved before createKeyPackage returns, so it can't be published unsaved", async () => {
+	const { getSharedMlsSession } = await import("../../components/Utils/mlsEngineShared");
+	const { putCachedMlsSnapshot } = await import("../../components/Utils/mlsStateCache");
+	const order: string[] = [];
+	(putCachedMlsSnapshot as jest.Mock).mockImplementation(async () => {
+		order.push("persisted");
+	});
+
+	const session = await getSharedMlsSession("nsec1");
+	await session.createKeyPackage(["wss://r"]);
+	order.push("returned");
+
+	expect(order).toEqual(["persisted", "returned"]);
+});
+
+test("snapshot writes run one after another, in order", async () => {
+	const { getSharedMlsSession, drainMlsPersistence } = await import("../../components/Utils/mlsEngineShared");
+	const { putCachedMlsSnapshot } = await import("../../components/Utils/mlsStateCache");
+	const inner = makeSession();
+	let n = 0;
+	inner.exportSnapshot.mockImplementation(async () => `snap-${++n}`);
+	(createEngine as jest.Mock).mockResolvedValue(inner);
+	const written: string[] = [];
+	// The first write is slow; without serializing, the second would land first and the
+	// stored snapshot would end up being the OLDER one.
+	(putCachedMlsSnapshot as jest.Mock)
+		.mockImplementationOnce(async (_npub: string, hex: string) => {
+			await new Promise((r) => setTimeout(r, 20));
+			written.push(hex);
+		})
+		.mockImplementation(async (_npub: string, hex: string) => {
+			written.push(hex);
+		});
+
+	const session = await getSharedMlsSession("nsec1");
+	void session.createMessage("g", "one");
+	void session.createMessage("g", "two");
+	await new Promise((r) => setTimeout(r, 0));
+	await drainMlsPersistence();
+
+	expect(written).toEqual(["snap-1", "snap-2"]);
+});

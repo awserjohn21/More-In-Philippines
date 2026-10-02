@@ -7,8 +7,10 @@ name: Release
 #
 # Actions -> "Release" -> Run workflow (from main). It only releases a commit that already passed
 # CI on main -- and so already deployed to the test server. It never builds anything: it labels
-# the images that commit shipped with the version, then creates the tag and the GitHub Release,
-# with notes generated from the merged PRs. What QA tested is exactly what the version names.
+# the images that commit shipped with the version, then creates the tag and the GitHub Release.
+# What QA tested is exactly what the version names. The notes list only the commits since the
+# previous release, grouped into features and fixes (webrtc/scripts/release-notes.sh), under an
+# optional summary line typed in when the workflow is run.
 #
 # Numbering: 0.9.x during QA, 1.0.0-rc.N release candidates, 1.0.0 at launch. After that a bug
 # fix bumps PATCH, a new feature bumps MINOR, and a change that breaks how the MIL - Offline app
@@ -31,6 +33,9 @@ on:
       sha:
         description: "Full commit SHA to release. Leave empty for the latest commit on main."
         required: false
+      summary:
+        description: "Optional line at the top of the notes, e.g. what this release is for or what QA should test"
+        required: false
 
 jobs:
   release:
@@ -51,6 +56,7 @@ jobs:
       VERSION: ${{ inputs.version }}
       STAGE: ${{ inputs.stage }}
       INPUT_SHA: ${{ inputs.sha }}
+      SUMMARY: ${{ inputs.summary }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -98,6 +104,12 @@ jobs:
               core.setFailed(`No successful CI run on main for ${process.env.SHA}. Only a commit that passed CI and deployed can be released.`);
             }
 
+      # Before any labelling, so a failure here leaves nothing half-done.
+      - name: Write the release notes
+        run: |
+          bash webrtc/scripts/release-notes.sh "$TAG" "$SHA" > "$RUNNER_TEMP/release-notes.md"
+          cat "$RUNNER_TEMP/release-notes.md"
+
       - name: Sign in to Google Cloud as cd-deployer
         uses: google-github-actions/auth@v2
         with:
@@ -121,13 +133,14 @@ jobs:
             const { VERSION: version, TAG: tag, SHA: sha, STAGE: stage } = process.env;
             const prerelease = version.includes('-');
             const name = stage === 'stable' ? `MIL - Online ${version}` : `MIL - Online ${version} (${stage})`;
+            const body = require('fs').readFileSync(`${process.env.RUNNER_TEMP}/release-notes.md`, 'utf8');
             const { data } = await github.rest.repos.createRelease({
               owner: context.repo.owner,
               repo: context.repo.repo,
               tag_name: tag,
               target_commitish: sha,
               name,
-              generate_release_notes: true,
+              body,
               prerelease,
               make_latest: prerelease ? 'false' : 'true',
             });

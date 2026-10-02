@@ -20,7 +20,7 @@ jest.mock("nostr-tools", () => ({
 	nip59: { wrapEvent: jest.fn((rumor: unknown) => ({ ...(rumor as object), kind: 1059 })) },
 }));
 
-import { fetchPeerKeyPackage, publishKeyPackage, sendGroupMessage, type RelayPool } from "../../components/Utils/mlsTransport";
+import { fetchPeerKeyPackage, openInbox, publishKeyPackage, sendGroupMessage, type RelayPool } from "../../components/Utils/mlsTransport";
 import type { MlsSession } from "../../components/Utils/mlsEngine";
 import type { Event as NostrEvent } from "nostr-tools";
 
@@ -194,5 +194,129 @@ describe("sendGroupMessage returns on the first accept", () => {
 
 		await jest.advanceTimersByTimeAsync(5000); // past PUBLISH_RELAY_TIMEOUT_MS
 		expect(result).toBe(false);
+	});
+});
+
+
+// --- openInbox re-opens its subscriptions after reconnects --------------------------
+//
+// nostr-tools re-sends a subscription on reconnect with `since = newest event seen + 1`.
+// Gift wraps are back-dated up to 2 days (NIP-59), so after one reconnect new invites fell
+// before that `since` and never arrived until a reload. The inbox now re-opens its
+// subscriptions itself, with explicit lookbacks.
+
+describe("openInbox resubscription", () => {
+	type Sub = { filter: Record<string, unknown>; oneose?: () => void; close: jest.Mock };
+	let subs: Sub[];
+	let status: Map<string, boolean>;
+
+	const makePool = (): RelayPool & { listConnectionStatus: () => Map<string, boolean> } => ({
+		publish: () => [],
+		subscribeMany: (_relays, filter, handlers) => {
+			const sub: Sub = { filter: filter as Record<string, unknown>, oneose: handlers.oneose, close: jest.fn() };
+			subs.push(sub);
+			return { close: sub.close };
+		},
+		listConnectionStatus: () => status,
+	});
+	const session = {
+		getGroups: jest.fn(async () => [
+			{ mlsGroupId: "g1", nostrGroupId: "ng1", name: "Direct message", memberPubkeys: [] },
+		]),
+	} as unknown as MlsSession;
+	const welcomeSubs = () => subs.filter((x) => (x.filter.kinds as number[])[0] === 1059);
+	const groupSubs = () => subs.filter((x) => (x.filter.kinds as number[])[0] === 445);
+	const DAY = 24 * 60 * 60;
+
+	beforeEach(() => {
+		jest.useFakeTimers();
+		subs = [];
+		status = new Map([["wss://r", true]]);
+	});
+	afterEach(() => jest.useRealTimers());
+
+	const open = async () => {
+		const inbox = openInbox(session, "own", new Uint8Array(32), ["wss://r"], {}, makePool());
+		await jest.advanceTimersByTimeAsync(0); // initial refresh() subscribes the group feed
+		return inbox;
+	};
+
+	test("the invite subscription looks back exactly as far as an acceptable invite can be", async () => {
+		const inbox = await open();
+		const since = welcomeSubs()[0].filter.since as number;
+		const expected = Math.floor(Date.now() / 1000) - (DAY + 2 * DAY + 3600); // 24h stale + 2d NIP-59 + 1h
+		expect(Math.abs(since - expected)).toBeLessThanOrEqual(1);
+		expect(groupSubs()).toHaveLength(1);
+		expect(groupSubs()[0].filter.since).toBeUndefined();
+		inbox.close();
+	});
+
+	test("coming back online re-opens invites and group feeds; the old ones close once the new ones catch up", async () => {
+		const inbox = await open();
+		window.dispatchEvent(new Event("online"));
+
+		expect(welcomeSubs()).toHaveLength(2);
+		expect(groupSubs()).toHaveLength(2);
+		const reopenedGroup = groupSubs()[1];
+		expect(reopenedGroup.filter.since).toBeCloseTo(Math.floor(Date.now() / 1000) - 7 * DAY, -1);
+
+		// No gap: the old subscriptions stay open until their replacements reach EOSE.
+		expect(welcomeSubs()[0].close).not.toHaveBeenCalled();
+		welcomeSubs()[1].oneose?.();
+		reopenedGroup.oneose?.();
+		expect(welcomeSubs()[0].close).toHaveBeenCalled();
+		expect(groupSubs()[0].close).toHaveBeenCalled();
+		inbox.close();
+	});
+
+	test("a replacement that never reaches EOSE still retires the old subscription after a while", async () => {
+		const inbox = await open();
+		window.dispatchEvent(new Event("online"));
+		await jest.advanceTimersByTimeAsync(10_000);
+		expect(welcomeSubs()[0].close).toHaveBeenCalled();
+		inbox.close();
+	});
+
+	test("the tab becoming visible re-opens only the invite subscription", async () => {
+		const inbox = await open();
+		Object.defineProperty(document, "visibilityState", { value: "visible", configurable: true });
+		document.dispatchEvent(new Event("visibilitychange"));
+		expect(welcomeSubs()).toHaveLength(2);
+		expect(groupSubs()).toHaveLength(1);
+		inbox.close();
+	});
+
+	test("a relay going disconnected -> connected re-opens everything", async () => {
+		const inbox = await open();
+		status = new Map([["wss://r", false]]);
+		await jest.advanceTimersByTimeAsync(30_000);
+		expect(welcomeSubs()).toHaveLength(1); // a drop alone changes nothing yet
+
+		status = new Map([["wss://r", true]]);
+		await jest.advanceTimersByTimeAsync(30_000);
+		expect(welcomeSubs()).toHaveLength(2);
+		expect(groupSubs()).toHaveLength(2);
+		inbox.close();
+	});
+
+	test("the invite subscription is also re-opened on a slow safety tick", async () => {
+		const inbox = await open();
+		await jest.advanceTimersByTimeAsync(10 * 60_000);
+		expect(welcomeSubs().length).toBeGreaterThanOrEqual(2);
+		expect(groupSubs()).toHaveLength(1); // group feeds only re-open on a real reconnect
+		inbox.close();
+	});
+
+	test("nothing re-opens after the inbox is closed", async () => {
+		const inbox = await open();
+		inbox.close();
+		const count = subs.length;
+		window.dispatchEvent(new Event("online"));
+		status = new Map([["wss://r", false]]);
+		await jest.advanceTimersByTimeAsync(30_000);
+		status = new Map([["wss://r", true]]);
+		await jest.advanceTimersByTimeAsync(11 * 60_000);
+		expect(subs).toHaveLength(count);
+		expect(subs.every((x) => x.close.mock.calls.length > 0)).toBe(true);
 	});
 });

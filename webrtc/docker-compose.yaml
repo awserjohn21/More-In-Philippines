@@ -54,6 +54,10 @@ services:
       ATTACHMENT_LIFECYCLE_POLL_MS: ${ATTACHMENT_LIFECYCLE_POLL_MS:-}
       ATTACHMENT_WITHDRAWAL_AFTER_SECS: ${ATTACHMENT_WITHDRAWAL_AFTER_SECS:-}
       ATTACHMENT_ERASURE_AFTER_SECS: ${ATTACHMENT_ERASURE_AFTER_SECS:-}
+      # Blossom auth tokens may otherwise live at most 1 hour (blossom_auth.rs). Raised here ONLY
+      # because postman/collections/blossom.json carries tokens pre-signed to expire in 2100 --
+      # Postman can't Schnorr-sign fresh ones. Test compose only; never set it in a deployment.
+      BLOSSOM_MAX_AUTH_TTL_SECS: "3000000000"
       # Consultation-document sweeper, same parse-then-default handling.
       SESSION_DOCUMENT_LIFECYCLE_POLL_MS: ${SESSION_DOCUMENT_LIFECYCLE_POLL_MS:-}
       SESSION_DOCUMENT_DELETE_GRACE_SECS: ${SESSION_DOCUMENT_DELETE_GRACE_SECS:-}

@@ -24,7 +24,7 @@ const secretHex = () =>
 const session = (e: any) => ({
   publicKeyHex: async () => e.publicKeyHex(),
   createKeyPackage: async (r: string[]) => e.createKeyPackage(r),
-  createGroup: async (kp: string, r: string[]) => JSON.parse(e.createGroup(kp, r)),
+  createGroup: async (kp: string, r: string[], kind = "dm") => JSON.parse(e.createGroup(kp, r, kind)),
   joinGroup: async (w: string, wid: string) => JSON.parse(e.joinGroup(w, wid)),
   createMessage: async (id: string, t: string) => e.createMessage(id, t, "[]"),
   processMessage: async (j: string) => JSON.parse(e.processMessage(j)),

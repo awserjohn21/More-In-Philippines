@@ -144,3 +144,28 @@ describe("chatCache", () => {
 		});
 	});
 });
+
+describe("chatCache blank rows", () => {
+	// Older MLS builds cached video-room chat challenge traffic as empty messages (a 1:1 chat
+	// that had been wrongly joined to a room line's group). Nothing the composer sends is empty,
+	// so such rows are skipped on read: no empty bubbles, no blank previews, no phantom unread.
+	it("skips rows with no text and no attachment, everywhere they're read", async () => {
+		await putCachedMessages("npubBlank", "npubPeer", [
+			msg(1, "real", "2026-01-01T00:00:00.000Z"),
+			msg(2, "", "2026-01-02T00:00:00.000Z"),
+			msg(3, "   ", "2026-01-03T00:00:00.000Z"),
+		]);
+
+		expect((await getCachedMessages("npubBlank", "npubPeer")).map((m) => m.body)).toEqual(["real"]);
+		const activity = (await getCachedPeerActivity("npubBlank")).get("npubPeer");
+		expect(activity?.latest.body).toBe("real");
+		expect(activity?.messages).toHaveLength(1);
+	});
+
+	it("keeps an attachment-only message", async () => {
+		await putCachedMessages("npubAttach", "npubPeer", [
+			{ ...msg(1, "", "2026-01-01T00:00:00.000Z"), attachments: [{ url: "u" } as never] },
+		]);
+		expect(await getCachedMessages("npubAttach", "npubPeer")).toHaveLength(1);
+	});
+});

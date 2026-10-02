@@ -13,6 +13,7 @@ use serde_json::json;
 use sqlx::PgPool;
 use tracing::error;
 
+use crate::components::authentication::chat_auth::resolve_chat_peer;
 use crate::components::errors::ApiError;
 use crate::components::services::message_crypto::{self, ChatKey};
 use crate::components::structs::auth::Claims;
@@ -315,20 +316,7 @@ pub async fn send_message(
         return Err(ApiError::BadRequest("Message is too long.".to_string()));
     }
 
-    let peer = sqlx::query!("SELECT id FROM users WHERE npub = $1", body.peer_npub)
-        .fetch_optional(pool.get_ref())
-        .await
-        .map_err(|e| {
-            error!(error = ?e, "[chat] peer lookup failed");
-            ApiError::Db(e)
-        })?;
-    let recipient = match peer {
-        Some(r) => r.id,
-        None => return Err(ApiError::NotFound("No user with that npub.".to_string())),
-    };
-    if recipient == sender {
-        return Err(ApiError::BadRequest("Cannot message yourself.".to_string()));
-    }
+    let recipient = resolve_chat_peer(pool.get_ref(), sender, &body.peer_npub).await?;
 
     let conversation_id = get_or_create_conversation(pool.get_ref(), sender, recipient)
         .await
@@ -412,24 +400,7 @@ pub async fn conversation_with(
 ) -> Result<HttpResponse, ApiError> {
     let peer_npub = path.into_inner();
 
-    let peer = sqlx::query!("SELECT id FROM users WHERE npub = $1", peer_npub)
-        .fetch_optional(pool.get_ref())
-        .await
-        .map_err(|e| {
-            error!(error = ?e, "[chat] peer lookup failed");
-            ApiError::Db(e)
-        })?;
-
-    let peer_id = match peer {
-        Some(r) => r.id,
-        None => return Err(ApiError::NotFound("No user with that npub.".to_string())),
-    };
-
-    if peer_id == claims.user_id {
-        return Err(ApiError::BadRequest(
-            "Cannot open a conversation with yourself.".to_string(),
-        ));
-    }
+    let peer_id = resolve_chat_peer(pool.get_ref(), claims.user_id, &peer_npub).await?;
 
     let id = get_or_create_conversation(pool.get_ref(), claims.user_id, peer_id)
         .await
