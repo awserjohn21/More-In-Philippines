@@ -306,6 +306,19 @@ function App() {
             <Typography variant="caption" sx={{ color: onDarkDim }}>
               © All rights reserved
             </Typography>
+            <Typography
+              component="a"
+              href="/privacy"
+              variant="caption"
+              sx={{
+                color: onDarkDim,
+                textDecoration: 'underline',
+                textUnderlineOffset: 2,
+                '&:hover': { color: 'brand.goldBright' },
+              }}
+            >
+              Privacy
+            </Typography>
           </Box>
         </Container>
       </Box>

@@ -62,15 +62,16 @@ export default function PrivacyNoticeContent({ heading = true }: { heading?: boo
 
       <Section title="Who is responsible for your data">
         <P>
-          <strong>PLACEHOLDER — the Host operating this instance must complete this.</strong>{" "}
-          The organisation responsible is the law office or body running this deployment. Their
-          registered name, address, country, and the contact details of their data protection
-          officer or privacy contact belong here.
+          <strong>{productName}</strong> is responsible for your personal information on this
+          service.{" "}
+          <strong>PLACEHOLDER — the Host operating this instance must complete this:</strong>{" "}
+          registered name, address, country, and the contact details of the data protection
+          officer or privacy contact.
         </P>
         <P>
-          {productName} is software. Each deployment is operated independently and may be in a
-          different country, so the organisation you are dealing with — not the software's
-          authors — is accountable for your data and is who you contact about it.
+          Each deployment of this software is operated independently and may be in a different
+          country, so {productName} — not the software's authors — is accountable for your data
+          and is who you contact about it.
         </P>
       </Section>
 
@@ -101,7 +102,7 @@ export default function PrivacyNoticeContent({ heading = true }: { heading?: boo
         </P>
         <P>
           <strong>Lawyer verification</strong> — lawyers submit a sworn statement, professional
-          identification and a verification photograph, so the organisation can confirm they are
+          identification and a verification photograph, so {productName} can confirm they are
           entitled to practise.
         </P>
         <P>
@@ -125,8 +126,8 @@ export default function PrivacyNoticeContent({ heading = true }: { heading?: boo
               below becomes false and this notice must change with it. */}
           <strong>Messages are end-to-end encrypted.</strong> Chat between you and your lawyer —
           both in a consultation and outside one — is encrypted on your device and decrypted on
-          theirs. The servers carry the encrypted data and cannot read it. Neither the
-          organisation nor anyone operating the service can produce the contents of those
+          theirs. The servers carry the encrypted data and cannot read it. Neither
+          {productName} nor anyone operating the service can produce the contents of those
           messages, including if compelled to.
         </P>
         <P>
@@ -147,8 +148,8 @@ export default function PrivacyNoticeContent({ heading = true }: { heading?: boo
         <P>
           Lawyers' public profiles — name, biography, practice details — are published to a
           public, decentralised network so that they remain the lawyer's own and are not locked
-          inside this platform. <strong>This information is public, permanent, and outside the
-          organisation's control once published.</strong> Servers operated by third parties
+          inside this platform. <strong>This information is public, permanent, and outside
+          {productName}'s control once published.</strong> Servers operated by third parties
           worldwide may store and redistribute it, and it cannot reliably be deleted afterwards.
         </P>
         <P>
@@ -163,19 +164,19 @@ export default function PrivacyNoticeContent({ heading = true }: { heading?: boo
         </P>
         <P>
           Documents and images you upload are stored with a cloud storage provider engaged by
-          the organisation. Calls that cannot connect directly are relayed through a server the
-          organisation operates. The public network described above carries encrypted messages
+          {productName}. Calls that cannot connect directly are relayed through a server
+          {productName} operates. The public network described above carries encrypted messages
           and lawyers' public profiles.
         </P>
         <P>
-          The organisation may disclose information where the law requires it. It cannot
+          {productName} may disclose information where the law requires it. It cannot
           disclose message contents it is unable to read.
         </P>
       </Section>
 
       <Section title="Where your data is held">
         <P>
-          The organisation's servers and cloud storage may be located in a different country
+          {productName}'s servers and cloud storage may be located in a different country
           from your own, and your information may be transferred there and processed there. The
           Host named above can tell you which country, and what safeguards apply to that
           transfer under your local law.
@@ -209,10 +210,10 @@ export default function PrivacyNoticeContent({ heading = true }: { heading?: boo
           permanently erased about 6 months after that. Account records, applications and case
           documents are kept while your account is active and for as long as professional and
           legal obligations require — for legal records this is typically years, not months, and
-          is set by the organisation.
+          is set by {productName}.
         </P>
         <P>
-          The full schedule is maintained by the organisation; ask the privacy contact named
+          The full schedule is maintained by {productName}; ask the privacy contact named
           above for the current version.
         </P>
       </Section>
@@ -232,7 +233,7 @@ export default function PrivacyNoticeContent({ heading = true }: { heading?: boo
           you and obtain a copy; have inaccurate information corrected; object to how it is
           used; ask for it to be deleted or restricted; and receive it in a portable form. The
           exact rights, and how quickly they must be answered, depend on the law where you and
-          the organisation are located.
+          {productName} are located.
         </P>
         <P>
           To exercise any of these, contact the privacy contact above. If you are not
@@ -241,7 +242,7 @@ export default function PrivacyNoticeContent({ heading = true }: { heading?: boo
         </P>
         <P>
           Two limits worth stating plainly. Message contents cannot be produced, corrected or
-          deleted on request, because they are encrypted and unreadable to the organisation —
+          deleted on request, because they are encrypted and unreadable to {productName} —
           delete them on your own device. Information already published to the public network
           described above cannot be recalled.
         </P>
@@ -249,7 +250,7 @@ export default function PrivacyNoticeContent({ heading = true }: { heading?: boo
 
       <Section title="If something goes wrong">
         <P>
-          If a breach occurs that is likely to put you at risk, the organisation will notify the
+          If a breach occurs that is likely to put you at risk, {productName} will notify the
           relevant authority and the people affected without undue delay, and in any case within
           the period its local law requires — commonly 72 hours from becoming aware of it.
         </P>
