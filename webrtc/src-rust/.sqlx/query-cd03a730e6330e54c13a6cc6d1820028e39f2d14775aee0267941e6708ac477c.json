@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT s.client_id, s.lawyer_id\n         FROM slot_payments sp\n         JOIN lawyer_time_slots s ON s.id = sp.slot_id\n         WHERE sp.payment_proof_key = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "client_id",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 1,
+        "name": "lawyer_id",
+        "type_info": "Int8"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      true,
+      false
+    ]
+  },
+  "hash": "cd03a730e6330e54c13a6cc6d1820028e39f2d14775aee0267941e6708ac477c"
+}

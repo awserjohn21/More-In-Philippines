@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO lawyer_practice_areas (lawyer_id, practice_area_id)\n         SELECT $1, UNNEST($2::bigint[])\n         ON CONFLICT (lawyer_id, practice_area_id) DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Int8Array"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "be8c6469577bd8ee6b4c845d73c5a7acc162bdfb61bfd1304771b2f83c7e3718"
+}

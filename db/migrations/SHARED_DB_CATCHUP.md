@@ -309,3 +309,457 @@ CHECK (category IN ('auth','account_admin','ticket','sla','badge','session','oth
 **Nothing applies these automatically.** The backend has no `sqlx::migrate!`, CI replays
 `db/migrations/` only onto its own throwaway Postgres, and compose mounts `dump.sql` into fresh
 containers only. Merging a PR never touches shared — it is manual, every time.
+
+## Follow-on: migrations 070–074 (not verified against shared)
+
+Nothing below has been checked against or applied to shared; confirm what shared has first
+(`\dt`, `\d+ users` — never the `_sqlx_migrations` table, see `CLAUDE.md`). Apply in order.
+
+| Migration | What it does | Safe for shared? |
+|---|---|---|
+| `070_host_org_directory_state.sql` | Creates the singleton `host_org_directory_state` (kind-30778 bookkeeping), seeded with its `id = 1` row. Was missing from this runbook. | Additive. |
+| `071_host_branding.sql` | Creates the singleton `host_branding` (white-label name / colours / logo), seeded all-NULL so the app renders as before. | Additive. |
+| `072_user_guided_tour.sql` | Adds `users.tours_completed text[]` and **backfills every existing user as having seen every tour**, so only accounts created afterwards get the guided tour. `api/account_tour.rs` reads it through a runtime `sqlx::query_scalar`, so without the column the tour endpoints return a database error (the compiler will not warn you). | Additive column; the backfill rewrites that one column on every `users` row. |
+| `073_lawyer_fks_and_badge_backfill.sql` | Copies `lawyer_badges` rows that never reached `account_badges` (three approved lawyers at time of writing), adds `lawyer_id` FKs on `invoices` / `btcpay_onchain_payments` / `tickets` (`NOT VALID` then validated; orphans are reported, never deleted), and indexes the badge outbox poll. | **Yes** — additive. The restored badges have no `nostr_event_id`, so the outbox worker will publish them to relays once the backend runs. |
+| `074_drop_legacy_tables.sql` | Drops `lawyer_badges`, `split_payment_sessions` and `lawyer_time_slots.payment_session_id`. | **No — withheld from shared**, same reasoning as "Deliberately NOT applied" above: 19 real rows in `split_payment_sessions`, 8 values in `payment_session_id`. The deploy VM applies it automatically (after a `pg_dump`). Refuses to run if any `lawyer_badges` row lacks an `account_badges` row, so it cannot be applied before 073. |
+
+```bash
+pg_dump -Fc "$SHARED" > shared_auto_db_backup_$(date +%Y%m%d_%H%M)_pre073.dump
+for f in db/migrations/0{70,71,72,73}_*.sql ; do psql "$SHARED" -v ON_ERROR_STOP=1 -f "$f"; done
+# 074 intentionally not in the loop
+```
+
+Verify:
+
+```bash
+psql "$SHARED" -c "select to_regclass('public.host_branding'), to_regclass('public.host_org_directory_state');"
+psql "$SHARED" -c "select count(*) from lawyer_badges lb where not exists
+  (select 1 from account_badges ab where ab.npub = lb.npub);"   -- expect 0 after 073
+psql "$SHARED" -c "select conname, convalidated from pg_constraint
+  where conname in ('invoices_lawyer_id_fkey','btcpay_onchain_payments_lawyer_id_fkey','tickets_lawyer_id_fkey');"
+  -- expect 3 rows; convalidated = f means orphans exist (073 printed a NOTICE naming the table)
+```
+
+`cargo sqlx prepare` needs no re-run for 073/074: no `query!` macro touches the changed objects.
+
+## Follow-on: migration 075 (practice_areas + platform_payment_config) — apply BEFORE running new code
+
+`075_practice_areas_and_platform_payment_config.sql` is **additive and safe for shared**, but unlike
+most catch-ups the code depends on it hard. Run the new backend or paywall against a shared DB
+that does not have it yet and:
+
+- `GET /db_api/lawyers` **500s** (`relation "practice_areas" does not exist`) — that is the client
+  home page's lawyer list, plus the lawyer search and the Counsel directory;
+- `GET /db_api/user` fails for the same reason, so a lawyer's profile settings page breaks;
+- **invoice creation fails** — the paywall no longer writes `invoices.platform_wallet`, which is still
+  `NOT NULL` until 075 relaxes it, so every Lightning booking returns "Failed to store invoice".
+
+What it does: creates and seeds `practice_areas` (the original eight areas, plus any legacy value a
+lawyer already holds); adds `lawyer_practice_areas.practice_area_id` (backfilled by name, FK
+`ON DELETE RESTRICT`, unique per lawyer); creates the `platform_payment_config` singleton, seeded
+from the most recent invoice's wallet; and makes `invoices.platform_wallet` and
+`lawyer_practice_areas.practice_area` nullable. **Nothing is dropped** — those two old columns stay
+until a later contract migration, so an older image rolled back onto this schema still runs.
+
+```bash
+pg_dump -Fc "$SHARED" > shared_auto_db_backup_$(date +%Y%m%d_%H%M)_pre075.dump
+psql "$SHARED" -v ON_ERROR_STOP=1 -f db/migrations/075_practice_areas_and_platform_payment_config.sql
+```
+
+`cargo sqlx prepare` must be re-run afterwards if shared is the DB you prepare against: the
+practice-area queries in `database_admin.rs` and `database_query.rs` changed.
+
+Verify:
+
+```bash
+psql "$SHARED" -c "select count(*) from practice_areas;"            -- expect 8 (more only if lawyers held other values)
+psql "$SHARED" -c "select count(*) from lawyer_practice_areas where practice_area_id is null;"   -- expect 0
+psql "$SHARED" -c "select platform_wallet from platform_payment_config;"   -- a row, if any invoice existed; else the paywall writes it on boot
+psql "$SHARED" -c "select is_nullable from information_schema.columns
+  where table_name='invoices' and column_name='platform_wallet';"    -- expect YES
+```
+
+## Follow-on: migration 076 (matters + the case entity) — apply BEFORE running new code
+
+`076_matters_and_case_entity.sql` is **additive and safe for shared** (nothing is dropped or
+emptied), but the new backend depends on it hard. Run the new backend against a shared DB that
+does not have it yet and:
+
+- **`GET /db_api/lawyer_bookings` 500s** (`column s.matter_id does not exist`) — that is the
+  lawyer's Home tab and calendar, not just the Clients tab;
+- `GET /api/matters`, every `/api/referrals` route, `GET /db_api/approvals`,
+  `POST /db_api/approvals/:id/approve|reject`, `POST /db_api/pro_bono_store` and `GET /db_api/data`
+  fail with `relation ... does not exist`, because they now name `matters` / `probono_requests` /
+  `case_documents`.
+
+What it does: creates `matters` and backfills **one matter per (lawyer, client) pair that has a
+booked slot** (titled `Consultation matter`) — the same set the Clients tab used to derive in the
+browser, so the count of matters equals the count of distinct booked pairs; adds
+`lawyer_time_slots.matter_id` and a trigger (`trg_booking_attach_matter`) that attaches every slot
+that becomes `booked` to the client's open matter with that lawyer, or opens one; **renames**
+`approval` → `probono_requests` and `tickets` → `case_documents`, leaving a **view under each old
+name** so an older image keeps working; and adds `referrals.matter_id`, backfilled from each
+referral's booking.
+
+Renames are the part to be deliberate about on a shared DB: anything **outside this repo** that
+queries `approval` or `tickets` directly (a BI tool, a saved query, a cron job) keeps working
+through the views for selects, inserts and updates, but the views are dropped by the later
+contract migration. The views expose only the old columns.
+
+```bash
+pg_dump -Fc "$SHARED" > shared_auto_db_backup_$(date +%Y%m%d_%H%M)_pre076.dump
+psql "$SHARED" -v ON_ERROR_STOP=1 -f db/migrations/076_matters_and_case_entity.sql
+```
+
+`cargo sqlx prepare` must be re-run afterwards if shared is the DB you prepare against.
+
+Verify:
+
+```bash
+psql "$SHARED" -c "select count(*) from matters;"
+psql "$SHARED" -c "select count(*) from (select distinct lawyer_id, client_id from lawyer_time_slots
+  where status='booked' and client_id is not null) t;"               -- expect the same number as above
+psql "$SHARED" -c "select count(*) from lawyer_time_slots where status='booked'
+  and client_id is not null and matter_id is null;"                   -- expect 0
+psql "$SHARED" -c "select relname, relkind from pg_class where relname in
+  ('approval','probono_requests','tickets','case_documents') order by 1;"
+  -- expect approval=v, case_documents=r, probono_requests=r, tickets=v
+```
+
+### Applied to shared 2026-10-01: 072, 073, 074, 075, 076
+
+070 and 071 were already present. Backed up first (`pg_dump -Fc`, kept outside the repo), then applied
+in order with `ON_ERROR_STOP=1`. Results:
+
+- **072**: `users.tours_completed` added, 135 existing users backfilled as having seen every tour.
+- **073**: the `lawyer_badges` backfill was a no-op (nothing unmatched any more). All three `lawyer_id`
+  foreign keys are validated. Two were first left `NOT VALID` by orphan rows; those 4 test rows
+  (2 `btcpay_onchain_payments`, 2 `case_documents`) were deleted and the constraints validated.
+- **074**: applied by decision, after archiving. It dropped `lawyer_badges` (14 rows, all already in
+  `account_badges`), `split_payment_sessions` (19 rows, 2026-06-30..07-03, retired two-invoice flow) and
+  `lawyer_time_slots.payment_session_id` (7 slots 180,181,183-187 pointed at sessions; those 7 bookings
+  have no other payment record). Archived as CSV outside the repo, plus the pre-074 full dump.
+  **This overrides the earlier "deliberately NOT applied" note for these objects.**
+- **075**: 8 `practice_areas` seeded, no lawyer left without a `practice_area_id`.
+- **076**: `approval`/`tickets` are now views over `probono_requests`/`case_documents`. 20 matters created.
+
+**The 076 verify query's "expect the same count" does not hold on shared, and that is fine.** It reports
+20 matters against 27 booked (lawyer, client) pairs, and 40 booked slots with no `matter_id`. All 40
+point at a client id that no longer exists in `users` (`lawyer_time_slots` has no foreign keys), and the
+backfill joins `users` on both ids on purpose. Pairs where both users exist: 20 = 20 matters, and 0
+slots with both users present lack a matter.
+
+## Follow-on: migration 077 (users.role) — APPLIED 2026-10-01
+
+`077_users_role_column.sql` is the **expand** half of retiring `users.is_lawyer` / `is_paralegal` /
+`is_super_admin`. Additive and safe for shared: it adds `users.role` (CHECK `client`/`lawyer`/
+`paralegal`/`super_admin`, the current wire vocabulary — `super_admin`, not `host`), backfills it with
+`resolve_role`'s precedence (`super_admin > paralegal > lawyer > client`), and installs
+`trg_users_sync_role`, a two-way trigger that keeps the booleans and `role` agreeing. Nothing is dropped.
+
+Because of that trigger **an older backend image keeps working against this schema**: writing only the
+flags derives `role` from them, and writing `role` derives the flags. The new backend, on the other
+hand, selects `role` and fails with `column "role" does not exist` against a DB without 077 — apply it
+before running the new code, same as 075/076.
+
+**Applied to shared 2026-10-01** after a `pg_dump -Fc`. Result: 71 client, 58 lawyer, 4 paralegal, 2 super_admin
+(= 135 users), 0 rows where a flag disagrees with `role`, trigger enabled, `users_role_check` present.
+The compile check and `sqlx prepare --check` both pass against shared afterwards.
+
+Data note, checked on shared 2026-10-01: exactly 3 accounts hold more than one flag, all `test-cleanup-*`
+fixtures from May 2026 with no slots, matters, badges or affidavits (ids 456, 458, 462). They collapse
+by precedence and the secondary flag is cleared; the migration prints a NOTICE with the count.
+
+Behaviour that changes with the new code (not with the SQL): a paralegal or Host who applies as a lawyer
+(`POST /api/signup` with `is_lawyer`, or `POST /api/user_promote`), or who redeems a paralegal invite
+from a lawyer account, now gets **409 `ROLE_CONFLICT`** instead of having a second flag ORed on. Only a
+client can become a lawyer or paralegal.
+
+```bash
+pg_dump -Fc "$SHARED" > shared_auto_db_backup_$(date +%Y%m%d_%H%M)_pre077.dump
+psql "$SHARED" -v ON_ERROR_STOP=1 -f db/migrations/077_users_role_column.sql
+```
+
+`cargo sqlx prepare` must be re-run afterwards (already done against a scratch DB carrying 077; re-run if
+shared is the DB you prepare against).
+
+Verify:
+
+```bash
+psql "$SHARED" -c "select role, count(*) from users group by 1 order by 2 desc;"
+  -- expect client/lawyer/paralegal/super_admin, summing to the user count
+psql "$SHARED" -c "select count(*) from users where
+  (role='lawyer')<>is_lawyer or (role='paralegal')<>is_paralegal or (role='super_admin')<>is_super_admin;"  -- expect 0
+psql "$SHARED" -c "select tgname, tgenabled from pg_trigger where tgname='trg_users_sync_role';"
+```
+
+**Contract migration (078) is deliberately not in `db/migrations/` yet.** It drops the trigger and the
+three booleans and rebuilds `uq_users_lawyer_approved` against `role = 'lawyer'`. The deploy VM applies
+every file in that folder on merge to `main`, so shipping 078 alongside 077 would drop the columns an
+older, rollbackable image still reads. Land it in a later deploy, after the 077 code has been live and
+no rollback to a pre-077 image is wanted. Until then the API keeps emitting derived `is_lawyer` /
+`is_super_admin` booleans next to `role`.
+
+## Follow-on: migration 078 (lawyer_profiles + lawyer_payment_methods) — APPLIED 2026-10-01
+
+`078_lawyer_profiles_and_payment_methods.sql` is **phase 5a** (expand half). It moves the fee, the pro
+bono limit and the six wallet columns off `users` into `lawyer_profiles` / `lawyer_payment_methods`,
+re-points nine `lawyer_id` foreign keys at `lawyer_profiles(user_id)`, and updates 076's booking trigger
+to check `lawyer_profiles` instead of `users`. The five approval columns are phase 5b (079), not here.
+Nothing is dropped.
+
+**Applied to shared 2026-10-01** after a `pg_dump -Fc`. Result: 58 `lawyer_profiles` rows (= 58 lawyers), 4
+`lawyer_payment_methods` rows, 0 mismatches between the old `users` columns and the new tables, all nine
+foreign keys validated (`matters` RESTRICT, the rest CASCADE), no old `lawyer_id -> users` foreign keys left
+on those nine tables, the three sync triggers present. The compile check and `sqlx prepare --check` pass
+against shared afterwards.
+
+**Apply BEFORE running the new backend or paywall.** Without it they fail with `relation
+"lawyer_profiles" does not exist`: `GET /db_api/user`, `/db_api/users`, `PATCH /db_api/user/payment_settings`,
+login (`get_or_create_user`) and every paywall invoice, on-chain and pro bono route. The reverse is safe:
+an older image keeps working after 078, because two-way triggers mirror writes between the old `users`
+columns and the new tables (guarded with `pg_trigger_depth() = 0`, so they cannot recurse).
+
+Checked on shared 2026-10-01 before writing it: every `lawyer_id` in all nine tables belongs to a
+`role = 'lawyer'` account (0 violations), so all nine foreign keys should validate. 58 lawyers get a
+profile row; `lawyer_payment_methods` is lazy, so only the lawyers who configured something (3 with a
+BTCPay store, 2 on-chain, 1 NWC, 1 bolt12) get one. Clients, paralegals and the Host get no rows —
+their meaningless `consultation_fee_sats = 1000` / `probono_annual_limit = 60` stay on `users` until the
+contract migration and are no longer read.
+
+Behaviour that changes with the new code: reading the pro bono limit for an id that is not a lawyer used to
+return the default 60 and now answers "Lawyer not found"; and `consultation_fee_sats` / `onchain_address`
+in `UserInfo` are NULL for non-lawyers (they were 1000 / NULL). Neither is reachable through the UI.
+
+```bash
+pg_dump -Fc "$SHARED" > shared_auto_db_backup_$(date +%Y%m%d_%H%M)_pre078.dump
+psql "$SHARED" -v ON_ERROR_STOP=1 -f db/migrations/078_lawyer_profiles_and_payment_methods.sql
+```
+
+`cargo sqlx prepare` must be re-run afterwards if shared is the DB you prepare against (already done
+against a scratch DB carrying 078).
+
+Verify:
+
+```bash
+psql "$SHARED" -c "select (select count(*) from lawyer_profiles) profiles, (select count(*) from users where role='lawyer') lawyers;"   -- equal
+psql "$SHARED" -c "select count(*) from users u join lawyer_payment_methods p on p.user_id=u.id where
+  (u.onchain_address,u.btcpay_url,u.btcpay_store_id,u.btcpay_api_key_enc,u.nwc_connection_enc,u.bolt12_offer)
+  is distinct from (p.onchain_address,p.btcpay_url,p.btcpay_store_id,p.btcpay_api_key_enc,p.nwc_connection_enc,p.bolt12_offer);"  -- expect 0
+psql "$SHARED" -c "select conrelid::regclass, conname, convalidated from pg_constraint
+  where contype='f' and confrelid='public.lawyer_profiles'::regclass and conname like '%lawyer_profile_fkey' order by 1;"
+  -- expect 9 rows, all convalidated = t
+psql "$SHARED" -c "select tgname from pg_trigger where tgname like 'trg_%sync%' and not tgisinternal order by 1;"  -- 4 rows: these 3 plus 077's trg_users_sync_role
+```
+
+**The contract migration is deliberately not in `db/migrations/` yet** (same reasoning as 077): dropping the
+old `users` columns would break a rollback to a pre-078 image. It drops the three sync triggers above and the
+eight old columns together, and must follow 079's.
+
+## Follow-on: migration 079 (lawyer_approval_requests) — APPLIED 2026-10-01
+
+`079_lawyer_approval_requests.sql` is **phase 5b** (expand half): it moves `approval_status`,
+`rejection_feedback`, `reviewed_at` and `live_check_photo` off `users` into `lawyer_approval_requests`
+(one row per lawyer, `UNIQUE (user_id)`), and adds the view `account_approval`. **`previously_approved` stays
+on `users`** on purpose (the inactive-lawyer cleanup reads it; 66 clients already carry it as true, so a
+client promoted to lawyer later stays exempt, exactly as today). Nothing is dropped. **Requires 078** — the
+new table's foreign key points at `lawyer_profiles`.
+
+**Applied to shared 2026-10-01** after a `pg_dump -Fc`. Result: 58 `lawyer_approval_requests` rows (= 58 lawyers;
+34 approved / 20 pending / 4 rejected), 0 mismatches against the old `users` columns, `account_approval` has 135
+rows for 135 users (the 3 fixtures that read `pending` on `users` now read `approved`), both triggers present, 9
+selfies carried over. The compile check and `sqlx prepare --check` pass against shared afterwards.
+
+**Apply BEFORE running the new backend.** Without it the new code fails with `relation
+"lawyer_approval_requests" does not exist` / `"account_approval"` on every login, token refresh,
+`GET /db_api/user`, the Super Admin lawyer queue, approve/reject, the lawyers directory, referrals and the
+cleanup worker. The reverse is safe: an older image keeps working, because the sync trigger from 078 is
+extended and a second one mirrors the new table back to `users`, both guarded with `pg_trigger_depth() = 0`.
+
+Behaviour that changes with the new code:
+- **Paralegals are no longer gated on approval at login.** The old `pending` (200, no token) and `rejected`
+  (403) paths could not be reached by any real account — invites create paralegals `approved`, and the only
+  writers of `pending` are lawyer-only. On shared, 2 paralegals and 1 Host read `pending` today; all three
+  are `test-cleanup-*` fixtures (ids 456, 458, 462) and will simply be able to log in.
+- The paralegal roster, calendar-task assignee check and paralegal resource list no longer filter on
+  `approval_status`, for the same reason.
+- A lawyer can only be created together with their approval request (one transaction). Fail-closed: a lawyer
+  whose request row is missing reads `pending`, never `approved`, and is not a candidate for the cleanup
+  worker's deletion.
+
+Checked on shared 2026-10-01 before writing it: 58 lawyers, each with a `lawyer_profiles` row (the new table's
+foreign key target); 34 approved, 20 pending, 4 rejected.
+
+```bash
+pg_dump -Fc "$SHARED" > shared_auto_db_backup_$(date +%Y%m%d_%H%M)_pre079.dump
+psql "$SHARED" -v ON_ERROR_STOP=1 -f db/migrations/079_lawyer_approval_requests.sql
+```
+
+`cargo sqlx prepare` must be re-run afterwards if shared is the DB you prepare against (already done against a
+scratch DB carrying 079).
+
+Verify:
+
+```bash
+psql "$SHARED" -c "select (select count(*) from lawyer_approval_requests) requests, (select count(*) from users where role='lawyer') lawyers;"  -- equal
+psql "$SHARED" -c "select approval_status, count(*) from lawyer_approval_requests group by 1 order by 1;"   -- 34 approved / 20 pending / 4 rejected
+psql "$SHARED" -c "select count(*) from users u join lawyer_approval_requests r on r.user_id=u.id where
+  (u.approval_status,u.rejection_feedback,u.reviewed_at,u.live_check_photo)
+  is distinct from (r.approval_status,r.rejection_feedback,r.reviewed_at,r.live_check_photo);"   -- expect 0
+psql "$SHARED" -c "select (select count(*) from account_approval) view_rows, (select count(*) from users) users;"  -- equal
+psql "$SHARED" -c "select tgname from pg_trigger where tgname in ('trg_users_sync_lawyer_tables','trg_lawyer_approval_requests_sync_users') and not tgisinternal;"  -- 2 rows
+```
+
+**The contract migration is deliberately not in `db/migrations/` yet** (same reasoning as 077/078). It must
+drop, together: the five sync triggers (077's `trg_users_sync_role`; 078's `trg_users_sync_lawyer_tables`
+— which 079 extends in place — `trg_lawyer_profiles_sync_users` and `trg_lawyer_payment_methods_sync_users`;
+and 079's `trg_lawyer_approval_requests_sync_users`), the eight 078 columns, the four 079 columns, the
+three role booleans, `uq_users_lawyer_approved` (redundant: `npub` is already unique) and
+`idx_users_lawyer_cleanup_scan_v2` (rebuild the cleanup scan index against `lawyer_approval_requests`). The
+new code must not write any of the old columns by then — today it already doesn't.
+
+## Follow-on: migration 080 (slot_payments) — APPLIED 2026-10-01
+
+`080_slot_payments.sql` is **phase 6** (expand half). It moves the five payment-rail columns —
+`payment_tier`, `lightning_payment_hash`, `payment_proof_key`, `invoice_id`, `onchain_payment_id` — off
+`lawyer_time_slots` into `slot_payments` (PK `slot_id`, `ON DELETE CASCADE`, the two partial unique indexes
+moved across, plus an index on `payment_proof_key` for the document-access lookup). Nothing is dropped.
+Additive and safe for shared. **Requires nothing from 078/079**; it only touches `lawyer_time_slots`.
+
+**Applied to shared 2026-10-01** after a `pg_dump -Fc`. Result: 26 `slot_payments` rows (= the 26 slots that carried
+any payment data), 0 mismatches against the old columns, the five tier counts identical to before (`external_zap_only`
+12, `lud21_direct` 5, `lawyer_onchain_fallback` 4, `nip57_zap_verify` 4, `lud16_manual_confirm` 1), both triggers
+and all four indexes present, 279 slots (171 booked) unchanged. The compile check and `sqlx prepare --check` pass
+against shared afterwards. (The backup step took several minutes that time — `pg_dump` was just slow, with no
+lock waits — so give it room rather than re-running the migration.)
+
+**Apply BEFORE running the new backend.** Without it the new code fails with `relation "slot_payments" does not
+exist` on every slot listing (`/db_api/lawyer_bookings`, `/my_bookings`, `/get_my_bookings/{id}`,
+`/lawyer_unavailable_slots`), on `add_booked_slot`, on cancel/decline (the refund check) and on payment-proof
+downloads. The reverse is safe: an older image keeps working, because triggers mirror writes between the old
+columns and the new table in both directions (guarded with `pg_trigger_depth() = 0`).
+
+The paywall crate is **not** affected: its `payment_tier` / `invoice_id` belong to the `invoices` table, a
+different column with the same name. The plan estimated ~230 references and ~97 in the paywall; the real
+footprint is six slot `SELECT`s, the refund check, one lookup and the two statements in `add_booked_slot`, all
+compile-checked.
+
+Behaviour that changes with the new code:
+- **`GET /db_api/lawyer_unavailable_slots/{lawyer_id}` is unauthenticated and used to return every booked slot's
+  `payment_proof_key`, `lightning_payment_hash` and `payment_tier`.** It now returns those three as null (same JSON
+  shape). Nothing in the frontend reads them from that endpoint; they remain available to the booking's own
+  lawyer and client through the authenticated endpoints.
+- A booking's slot write and its payment record are separate statements in one transaction. A reused invoice still
+  fails the whole booking with 409 (`ux_slot_payments_invoice_id`).
+
+Checked on shared 2026-10-01 before writing it: 26 of 279 slots carry any payment data (booked 12, cancelled 14);
+tiers `external_zap_only` 12, `lud21_direct` 5, `lawyer_onchain_fallback` 4, `nip57_zap_verify` 4,
+`lud16_manual_confirm` 1; no foreign keys or CHECKs on the five columns.
+
+```bash
+pg_dump -Fc "$SHARED" > shared_auto_db_backup_$(date +%Y%m%d_%H%M)_pre080.dump
+psql "$SHARED" -v ON_ERROR_STOP=1 -f db/migrations/080_slot_payments.sql
+```
+
+`cargo sqlx prepare` must be re-run afterwards if shared is the DB you prepare against (already done against a
+scratch DB carrying 080).
+
+Verify:
+
+```bash
+psql "$SHARED" -c "select count(*) from slot_payments;"      -- expect 26
+psql "$SHARED" -c "select count(*) from lawyer_time_slots where payment_tier is not null or lightning_payment_hash is not null
+  or payment_proof_key is not null or invoice_id is not null or onchain_payment_id is not null;"      -- expect the same number
+psql "$SHARED" -c "select count(*) from lawyer_time_slots s join slot_payments p on p.slot_id=s.id where
+  (s.payment_tier,s.lightning_payment_hash,s.payment_proof_key,s.invoice_id,s.onchain_payment_id)
+  is distinct from (p.payment_tier,p.lightning_payment_hash,p.payment_proof_key,p.invoice_id,p.onchain_payment_id);"  -- expect 0
+psql "$SHARED" -c "select tgname from pg_trigger where tgname like '%slot_payments%' and not tgisinternal order by 1;"   -- 2 rows
+psql "$SHARED" -c "select indexname from pg_indexes where tablename='slot_payments' order by 1;"   -- pkey + 2 unique + proof_key
+```
+
+**The contract migration is deliberately not in `db/migrations/` yet.** It must drop the two triggers above, the
+five old columns, and `ux_lawyer_time_slots_invoice_id` / `ux_lawyer_time_slots_onchain_payment_id`; the new code
+never writes any of them.
+
+## Follow-on: migration 081 (role vocabulary, STAGE A of 3) — APPLIED 2026-10-01
+
+`081_role_vocabulary_accept_host_and_tech.sql` is **phase 7, stage A**: every role CHECK is widened to accept BOTH
+`super_admin` and `host`, plus the inert `tech`, and 077's flag trigger learns that `host` is also a Host. **No stored
+row changes**, no token changes, no behaviour changes. Additive, safe for shared, and an older image keeps working
+(it only ever writes `super_admin`, which is still accepted).
+
+Seven CHECKs, each rewritten as the full union of what any branch needs: `users_role_check`,
+`persona_tab_permissions_role_check` and its anti-lockout `…_super_admin_always_enabled` (now `role NOT IN
+('super_admin','host') OR enabled`), `support_tickets_reporter_role_check`, `account_badges_badge_type_check`,
+`admin_persona_profiles_role_check` (`paralegal`,`tech`) and `user_invites_invited_role_check` (`paralegal`,`tech`).
+`audit_logs.actor_role` has no CHECK.
+
+**Applied to shared 2026-10-01** after a `pg_dump -Fc`. Result: all 7 constraints present, validated, and listing both
+`super_admin` and `host` (the staff-profile and invite ones list `paralegal`, `tech`); roles unchanged (client 71, lawyer 58,
+paralegal 4, super_admin 2); the `is_*` flags agree with `role` on all 135 users; 077's `users_sync_role()` now recognises
+`host`. The compile check and `sqlx prepare --check` pass against shared afterwards.
+
+**Apply BEFORE the new backend ships**, not because the new code needs a column (it does not), but so that the
+database already accepts `host` by the time any release starts minting it.
+
+```bash
+pg_dump -Fc "$SHARED" > shared_auto_db_backup_$(date +%Y%m%d_%H%M)_pre081.dump
+psql "$SHARED" -v ON_ERROR_STOP=1 -f db/migrations/081_role_vocabulary_accept_host_and_tech.sql
+```
+
+`cargo sqlx prepare` was re-run (query text changed to `IN ('super_admin','host')`); re-run it if shared is the DB
+you prepare against.
+
+Verify:
+
+```bash
+psql "$SHARED" -c "select conrelid::regclass, conname, pg_get_constraintdef(oid) from pg_constraint
+  where conname in ('users_role_check','persona_tab_permissions_role_check','persona_tab_permissions_super_admin_always_enabled',
+  'support_tickets_reporter_role_check','account_badges_badge_type_check','admin_persona_profiles_role_check','user_invites_invited_role_check');"
+  -- 7 rows, each listing both super_admin and host (the last two list paralegal, tech)
+psql "$SHARED" -c "select role, count(*) from users group by 1 order by 1;"   -- unchanged: nothing was rewritten
+```
+
+### The three stages (only A is in `db/migrations/`)
+
+The deploy VM applies **every** file in `db/migrations/` on a merge, so stages B and C are kept OUT of that folder
+until their turn — putting them there would collapse three releases back into one.
+
+**What stage A already guarantees (so stage B really is just data plus one constant).** Every site that takes a role
+already collapsed to `HOST_ROLE` and used to compare it to a literal `"super_admin"` now compares by canonical form,
+so it keeps working when `HOST_ROLE` changes: `tab_eligible` (`same_role` on both sides), the two tab-matrix
+validity checks (`is_valid_tab_role`, a predicate, not a list of literals), `is_valid_badge_type`, the login gate's
+role-not-held error and staff-badge backfill (`role_not_held_error`, `backfills_staff_badge`), and the refresh
+cookie name. `refresh_token` also re-mints the role through `canonical_role` instead of copying the old token's, so a
+continuously used Host session upgrades on its next refresh — without that the "30-day window" below would not be
+true, because each rotation would carry the old name forward. None of this was visible while the two names
+coincided, so stage B still needs a **flip drill** (build with `HOST_ROLE = "host"` against a scratch DB carrying the
+rewritten data, then run the unit tests, Newman and Jest) before it touches shared.
+
+**Stage B — flip the stored value (a later release, after A has been live).** Own migration (`082`) plus one code
+constant:
+- `UPDATE users SET role = 'host' WHERE role = 'super_admin'`; the same rename in `persona_tab_permissions.role`
+  (all rows — there is no `host` row to collide with), `account_badges.badge_type` and `support_tickets.reporter_role`;
+  `audit_logs.actor_role` is history and may be backfilled or left.
+- `CREATE OR REPLACE FUNCTION users_sync_role()` with `from_flags` returning `'host'` (the flag -> role direction is
+  the ONLY part of that function still hard-coded to the old name).
+- Code: `HOST_ROLE` in `structs/roles.rs` -> `"host"`; the literal `'super_admin'` in the SQL of
+  `super_admin_bootstrap.rs` (the INSERT / `ON CONFLICT … SET role`); the `INSERT`s that stamp `reporter_role` take it
+  from the JWT and need nothing. `Claims.role` minted becomes `host`; tokens issued before the flip still carry
+  `super_admin` and keep working through `is_host_role` until their next refresh (which re-mints them as `host`) or
+  until they expire, at most 30 days.
+- Frontend needs nothing: `normalizeWireRole` already maps `host` onto the frozen `super_admin` context key.
+- `users.tours_completed` still holds `'super_admin'` for everyone. `api/account_tour.rs` excludes the Host from
+  tours entirely (`TOURED_ROLES`), so it cannot cause a replay, but the design asks for the rewrite
+  (`array_replace(tours_completed, 'super_admin', 'host')`), and it is one statement, so do it.
+- Postman: `tab_permissions.json` already covers both names; switch the Host fixtures' forged role to `host`.
+
+**Stage C — drop the old name (after stage B plus the 30-day refresh window).** Remove `"super_admin"` from
+`is_host_role`, from the seven CHECKs and from `VALID_TAB_ROLES` / `TAB_ELIGIBILITY` (both sides, in lockstep — the
+parity test guards it), and delete `normalizeWireRole`'s mapping once no browser can hold an old session.
+
+**Deliberately NOT part of this phase** (decided: value vocabulary only): identifiers, filenames and the 25 "Super
+Admin" UI strings (`SuperAdminMain.tsx`, `require_super_admin_role`, …), the `/superadmin/*` and `/api/superadmin/*`
+URL prefixes, the `accountInfo.super_admin` localStorage key, and the `refresh_token_super_admin` cookie name. The
+repo's own note (`webrtc/docs/Change-Code-docs.md`, "Super Admin vs Host") lists these as wire boundaries; PR #243,
+which blocked the mechanical rename, merged 2026-07-30 and no longer does.

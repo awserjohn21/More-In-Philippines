@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE lawyer_approval_requests lar\n         SET approval_status = 'rejected', rejection_feedback = $2, reviewed_at = NOW(),\n             updated_at = NOW()\n         FROM users u\n         WHERE u.id = lar.user_id AND u.npub = $1 AND u.role = 'lawyer'\n         RETURNING lar.user_id AS \"id!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id!",
+        "type_info": "Int4"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "121880ce3c25beda3888da99ed02f381c7ea64b005fb7823d2f5302dcd468e70"
+}

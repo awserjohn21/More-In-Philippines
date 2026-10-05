@@ -1,7 +1,7 @@
 //! Guided-tour state for the authenticated caller. Self-scoped by JWT; no IDOR surface.
 //!
 //! The role comes from the `users` row via `resolve_role`, never from `claims.role`:
-//! `/login/verify_lawyer` issues a lawyer-role token to accounts whose `is_lawyer` is false,
+//! `/login/verify_lawyer` issues a lawyer-role token to accounts whose `role` is not `lawyer`,
 //! so the claim would show the wrong tour and record it against the wrong role.
 //!
 //! Runtime `sqlx::query*` rather than the macros, matching `host_branding`, so a new column

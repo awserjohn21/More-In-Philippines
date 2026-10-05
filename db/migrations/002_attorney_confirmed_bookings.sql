@@ -8,9 +8,16 @@
 --
 -- Idempotent: safe to run on an existing auto_db.
 
-ALTER TABLE public.split_payment_sessions
-    ADD COLUMN IF NOT EXISTS attorney_confirmed boolean DEFAULT false,
-    ADD COLUMN IF NOT EXISTS attorney_declined  boolean DEFAULT false;
+-- Guarded: 074 drops split_payment_sessions, so a database built from a schema snapshot taken
+-- after that has no such table. Unguarded, this file fails on every fresh replay (CI tolerates
+-- it; deploy-migrate.sh does not, and would stop the deploy). 074 removes what this file adds.
+DO $$ BEGIN
+  IF to_regclass('public.split_payment_sessions') IS NOT NULL THEN
+    ALTER TABLE public.split_payment_sessions
+        ADD COLUMN IF NOT EXISTS attorney_confirmed boolean DEFAULT false,
+        ADD COLUMN IF NOT EXISTS attorney_declined  boolean DEFAULT false;
+  END IF;
+END $$;
 
 ALTER TABLE public.lawyer_time_slots
     ADD COLUMN IF NOT EXISTS payment_session_id integer;

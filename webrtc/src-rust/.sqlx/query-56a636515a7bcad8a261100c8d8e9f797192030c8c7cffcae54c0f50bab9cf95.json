@@ -1,0 +1,19 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO slot_payments\n                (slot_id, payment_tier, lightning_payment_hash, payment_proof_key, invoice_id,\n                 onchain_payment_id)\n         VALUES ($1, $2, $3, $4, $5, $6)\n         ON CONFLICT (slot_id) DO UPDATE\n            SET payment_tier           = EXCLUDED.payment_tier,\n                lightning_payment_hash = EXCLUDED.lightning_payment_hash,\n                payment_proof_key      = EXCLUDED.payment_proof_key,\n                invoice_id             = EXCLUDED.invoice_id,\n                onchain_payment_id     = EXCLUDED.onchain_payment_id",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Varchar",
+        "Text",
+        "Text",
+        "Int4",
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "56a636515a7bcad8a261100c8d8e9f797192030c8c7cffcae54c0f50bab9cf95"
+}

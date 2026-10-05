@@ -1,7 +1,37 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { completeBridgeLogin, type BridgeLoginPayload } from "./vdBridge";
-import { LOGIN_POLICIES, type UnifiedLoginResponse } from "./loginPolicy";
+import {
+  Alert,
+  Button,
+  Dialog,
+  DialogActions,
+  DialogContent,
+  DialogTitle,
+  Typography,
+} from "@mui/material";
+import { nip19 } from "nostr-tools";
+import { completeBridgeLogin, setBridgeConfirm, type BridgeLoginPayload } from "./vdBridge";
+import { LOGIN_POLICIES, type LoginRole, type UnifiedLoginResponse } from "./loginPolicy";
+import { getAccountInfoKey, normalizeWireRole, type AuthContextRole } from "../Utils/AuthContext";
+
+const ROLES: AuthContextRole[] = ["client", "lawyer", "paralegal", "super_admin"];
+
+const shortNpub = (npub: string) => `${npub.slice(0, 12)}…${npub.slice(-6)}`;
+
+/** npubs of accounts this browser already holds, other than `pubkeyHex`. */
+function otherAccountsHere(pubkeyHex: string): string[] {
+  const found = new Set<string>();
+  for (const role of ROLES) {
+    try {
+      const info = JSON.parse(localStorage.getItem(getAccountInfoKey(role)) ?? "null");
+      const pk = info?.pubkey;
+      if (typeof pk === "string" && pk && pk !== pubkeyHex) found.add(nip19.npubEncode(pk));
+    } catch {
+      /* unreadable entry: nothing to compare against */
+    }
+  }
+  return [...found];
+}
 
 /*
   The other half of `vdBridge.ts`'s success path, for BOTH delivery
@@ -25,6 +55,16 @@ import { LOGIN_POLICIES, type UnifiedLoginResponse } from "./loginPolicy";
 */
 export default function VdBridgeNavigator() {
   const navigate = useNavigate();
+  /* `link` arrived as `?vdlogin=` in a browser tab; `app` from the MoreInLaw
+     app's own web view, whose listener waits on `answer`. */
+  const [pending, setPending] = useState<
+    { payload: BridgeLoginPayload; via: "link" | "app"; answer?: (ok: boolean) => void } | null
+  >(null);
+
+  useEffect(() => {
+    setBridgeConfirm((payload) => new Promise<boolean>((answer) => setPending({ payload, via: "app", answer })));
+    return () => setBridgeConfirm(null);
+  }, []);
 
   useEffect(() => {
     // Only the landing page moves on, to wherever a normal login sends that
@@ -38,7 +78,7 @@ export default function VdBridgeNavigator() {
     const onBridgeAuthenticated = (ev: Event) => {
       const resp = (ev as CustomEvent<UnifiedLoginResponse>).detail;
       if (!resp || window.location.pathname !== "/") return;
-      const outcome = LOGIN_POLICIES[resp.role]?.resolve(resp, {
+      const outcome = LOGIN_POLICIES[normalizeWireRole(resp.role) as LoginRole]?.resolve(resp, {
         npub: resp.npub,
         redirect: null,
       });
@@ -80,20 +120,81 @@ export default function VdBridgeNavigator() {
     let payload: BridgeLoginPayload;
     try {
       payload = JSON.parse(atob(encoded));
+      if (typeof payload?.event?.pubkey !== "string") return;
     } catch {
       // Malformed or truncated (a share-sheet mangling the URL, say). Worst
       // case the lawyer sees the portal's own login screen, same as if this
       // parameter had never been there.
       return;
     }
-    completeBridgeLogin(payload).catch(() => {
-      // Same fallback as above; `completeBridgeLogin` itself only rejects on
-      // a network failure or a verification the backend refused.
-    });
+    /*
+      Asked, never silent. A valid blob cannot impersonate anyone, but anyone
+      can mint one for their OWN account and send it as a link: a client who
+      opened it would be signed into the sender's account without knowing,
+      and everything they then uploaded (a certificate of indigency, case
+      details in chat) would land where the sender can read it. So the
+      login waits for the person to confirm whose account this is.
+
+      The account is shown by its key, derived from the signed event, not by
+      a name: a name carried in the link is whatever its sender typed, and a
+      server lookup of names by npub is the existence oracle that
+      `GET /api/lawyers/approval-status` deliberately refuses to be.
+    */
+    setPending({ payload, via: "link" });
     // `navigate` is the only other value this effect closes over, and
     // react-router guarantees it stable for the life of the router, so
     // listing it does not turn "once" into "once per render" in practice.
   }, [navigate]);
 
-  return null;
+  if (!pending) return null;
+
+  const npub = nip19.npubEncode(pending.payload.event.pubkey);
+  const others = otherAccountsHere(pending.payload.event.pubkey);
+  const fromLink = pending.via === "link";
+  const confirm = () => {
+    const { payload, answer } = pending;
+    setPending(null);
+    // From the app, its listener signs in once answered.
+    if (answer) return answer(true);
+    completeBridgeLogin(payload).catch(() => {
+      // `completeBridgeLogin` only rejects on a network failure or a
+      // verification the backend refused; the portal's own login screen is
+      // the fallback, same as for a malformed link.
+    });
+  };
+  const cancel = () => {
+    pending.answer?.(false);
+    setPending(null);
+  };
+
+  return (
+    <Dialog open onClose={cancel} maxWidth="xs" fullWidth>
+      <DialogTitle>Sign in from the MoreInLaw app?</DialogTitle>
+      <DialogContent>
+        <Typography gutterBottom>
+          {fromLink
+            ? "This link signs this browser in to MIL - Online with the account:"
+            : "The MoreInLaw app is signing you in to MIL - Online with the account:"}
+        </Typography>
+        <Typography sx={{ fontFamily: "monospace", fontWeight: 700, mb: 2 }}>{shortNpub(npub)}</Typography>
+        {others.length > 0 && (
+          <Alert severity="warning" sx={{ mb: 2 }}>
+            This browser already holds a different account ({others.map(shortNpub).join(", ")}). Continuing
+            switches to the one above.
+          </Alert>
+        )}
+        <Typography variant="body2">
+          {fromLink
+            ? "Continue only if you just tapped Open in browser in your own MoreInLaw app. If someone sent you this link, tap Cancel: it may sign you in to their account, and anything you upload would go to them."
+            : "Continue if this is your account. Cancel keeps MIL - Online signed out, and you can log in there yourself."}
+        </Typography>
+      </DialogContent>
+      <DialogActions>
+        <Button onClick={cancel}>Cancel</Button>
+        <Button variant="contained" onClick={confirm}>
+          Continue
+        </Button>
+      </DialogActions>
+    </Dialog>
+  );
 }

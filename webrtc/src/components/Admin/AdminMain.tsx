@@ -120,7 +120,7 @@ const AdminMain = () => {
     // non-auth error path still has somewhere to go; surfacing it again is a follow-up.
     const [, setFetchError] = useState<string | null>(null)
     // null while /db_api/user is loading; false blocks dashboard content below with a notice
-    // instead — covers an unverified lawyer (is_lawyer=false) who reaches this route directly,
+    // instead — covers an unverified lawyer (role is not "lawyer") who reaches this route directly,
     // since ProtectedRoute's approval check alone can't tell them apart from an approved one.
     const [isLawyer, setIsLawyer] = useState<boolean | null>(null)
     const redirectedRef = useRef(false)
@@ -223,9 +223,10 @@ const AdminMain = () => {
                 const metadata = await fetchMetadata(pubkey as string)
                 db_result.data.user.name = metadata?.display_name || metadata?.name || shortNpub(npub)
                 if (mounted) setName(db_result.data.user.name)
-                // Fail open (undefined/null -> verified) so a data hiccup can't lock out a
-                // real approved lawyer; only an explicit false blocks the dashboard.
-                if (mounted) setIsLawyer(db_result.data.user.is_lawyer !== false)
+                // Fail open (missing role -> verified) so a data hiccup can't lock out a
+                // real approved lawyer; only an explicit non-lawyer role blocks the dashboard.
+                const role = db_result.data.user.role
+                if (mounted) setIsLawyer(role == null || role === "lawyer")
             } catch (error) {
                 handleCriticalFetchError(error)
             }

@@ -43,8 +43,11 @@ pub async fn open_refund_for_slot(
     cancelled_by: &str,
 ) -> Result<Option<i64>, sqlx::Error> {
     let slot = sqlx::query!(
-        "SELECT client_id, lawyer_id, payment_tier, payment_proof_key, invoice_id, onchain_payment_id
-         FROM public.lawyer_time_slots WHERE id = $1",
+        "SELECT s.client_id, s.lawyer_id, sp.payment_tier, sp.payment_proof_key, sp.invoice_id,
+                sp.onchain_payment_id
+         FROM public.lawyer_time_slots s
+         LEFT JOIN public.slot_payments sp ON sp.slot_id = s.id
+         WHERE s.id = $1",
         slot_id
     )
     .fetch_optional(&mut *conn)

@@ -50,6 +50,29 @@ describe("applyLoginSideEffects", () => {
     expect(getActiveAuthContext()).toBe("client");
   });
 
+  // The server is renaming the Host's role "super_admin" -> "host" in stages. The browser keeps its own
+  // context keys (accountInfo.super_admin is already in every Host's storage), so a "host" response must
+  // land in the same place a "super_admin" one does, and tell the caller it is the same role.
+  it("treats a 'host' response exactly like 'super_admin'", () => {
+    const fromHost = applyLoginSideEffects(
+      response({ role: "host" as never, npub: "npub1host" }),
+      nsecSigner({ npub: "npub1host" })
+    );
+
+    expect(fromHost).toBe("super_admin");
+    expect(getActiveAuthContext()).toBe("super_admin");
+    expect(localStorage.getItem(getAccountInfoKey("super_admin"))).not.toBeNull();
+    expect(localStorage.getItem("accountInfo.host")).toBeNull();
+  });
+
+  it("invalidates the cached tab matrix for a 'host' login, as for 'super_admin'", () => {
+    // Asserted on the store's state, not with a spy: Zustand copies functions into each new state
+    // object, so restoring a spy would leave a dead mock behind for every later test.
+    useTabPermissionState.setState({ status: "ready" });
+    applyLoginSideEffects(response({ role: "host" as never }), nsecSigner());
+    expect(useTabPermissionState.getState().status).toBe("idle");
+  });
+
   it("sets npub even for client — a gap the old CLogin.tsx had", () => {
     applyLoginSideEffects(response({ role: "client", npub: "npub1client" }), nsecSigner());
     expect(useTokenState.getState().npub).toBe("npub1client");

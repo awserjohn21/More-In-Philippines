@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO matters (client_id, lawyer_id, title)\n             VALUES ($1, $2, 'Pro bono request')\n             RETURNING id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int8"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Int4"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "0ad9fbeb5d988abffa89e447adbbaf49b11a6b64481a0c8d9cbafafc330cb21b"
+}

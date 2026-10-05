@@ -941,11 +941,17 @@ pub async fn forward_onchain_to_lawyer(
         .await
         .map_err(|e| format!("Failed to start transaction: {}", e))?;
 
-    let row = sqlx::query("SELECT onchain_address FROM users WHERE id = $1 FOR UPDATE")
-        .bind(lawyer_id)
-        .fetch_optional(&mut *tx)
-        .await
-        .map_err(|e| format!("DB error: {}", e))?;
+    // `FOR UPDATE OF u` keeps the lock on the lawyer's `users` row, as before; the address itself now
+    // lives on `lawyer_payment_methods` and a lawyer with no row there simply reads NULL.
+    let row = sqlx::query(
+        "SELECT lpm.onchain_address FROM users u \
+         LEFT JOIN lawyer_payment_methods lpm ON lpm.user_id = u.id \
+         WHERE u.id = $1 FOR UPDATE OF u",
+    )
+    .bind(lawyer_id)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(|e| format!("DB error: {}", e))?;
 
     let lawyer_address: String = match row {
         Some(r) => r

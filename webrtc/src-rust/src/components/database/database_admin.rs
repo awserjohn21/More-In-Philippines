@@ -16,7 +16,7 @@ pub async fn get_user_info(claims: Claims, pool: web::Data<sqlx::PgPool>) -> imp
     // Select directly (not via the shared UserInfo struct) so we can include the
     // payment columns the Lightning tab prefills without touching UserInfo's other callers.
     let result = sqlx::query_as!(UserInfo,
-        "SELECT id, npub, is_lawyer, approval_status, is_super_admin, rejection_feedback, profile_pic_url, lightning_contact, consultation_fee_sats, onchain_address FROM users WHERE npub = $1",
+        "SELECT u.id, u.npub, u.role, u.role = 'lawyer' AS \"is_lawyer!\", aa.approval_status AS \"approval_status!\", u.role IN ('super_admin', 'host') AS \"is_super_admin!\", aa.rejection_feedback, u.profile_pic_url, u.lightning_contact, lp.consultation_fee_sats, lpm.onchain_address FROM users u JOIN account_approval aa ON aa.user_id = u.id LEFT JOIN lawyer_profiles lp ON lp.user_id = u.id LEFT JOIN lawyer_payment_methods lpm ON lpm.user_id = u.id WHERE u.npub = $1",
         claims.sub
     )
     .fetch_one(pool.get_ref())
@@ -37,12 +37,14 @@ pub async fn get_user_info(claims: Claims, pool: web::Data<sqlx::PgPool>) -> imp
     // Same pattern for the NWC connection (`nwc_configured`); `bolt12_offer` is
     // non-secret and returned as-is.
     let btcpay = sqlx::query!(
-        r#"SELECT btcpay_url,
-                  btcpay_store_id,
-                  (btcpay_api_key_enc IS NOT NULL) AS "btcpay_configured!",
-                  (nwc_connection_enc IS NOT NULL) AS "nwc_configured!",
-                  bolt12_offer
-           FROM users WHERE npub = $1"#,
+        r#"SELECT lpm.btcpay_url,
+                  lpm.btcpay_store_id,
+                  (lpm.btcpay_api_key_enc IS NOT NULL) AS "btcpay_configured!",
+                  (lpm.nwc_connection_enc IS NOT NULL) AS "nwc_configured!",
+                  lpm.bolt12_offer
+           FROM users u
+           LEFT JOIN lawyer_payment_methods lpm ON lpm.user_id = u.id
+           WHERE u.npub = $1"#,
         claims.sub
     )
     .fetch_one(pool.get_ref())
@@ -57,7 +59,11 @@ pub async fn get_user_info(claims: Claims, pool: web::Data<sqlx::PgPool>) -> imp
     // Nostr `specialization` field) as the source of truth. Fetched separately for the same
     // reason as btcpay above — UserInfo is shared with other callers that don't need this.
     let practice_areas = sqlx::query!(
-        "SELECT practice_area FROM lawyer_practice_areas WHERE lawyer_id = $1 ORDER BY practice_area",
+        "SELECT pa.name
+           FROM lawyer_practice_areas lpa
+           JOIN practice_areas pa ON pa.id = lpa.practice_area_id
+          WHERE lpa.lawyer_id = $1
+          ORDER BY pa.name",
         user.id
     )
     .fetch_all(pool.get_ref())
@@ -67,7 +73,7 @@ pub async fn get_user_info(claims: Claims, pool: web::Data<sqlx::PgPool>) -> imp
         ApiError::Db(e)
     })?
     .into_iter()
-    .map(|row| row.practice_area)
+    .map(|row| row.name)
     .collect::<Vec<String>>();
 
     // Merge the BTCPay fields and practice areas onto the serialized UserInfo without
@@ -313,29 +319,64 @@ pub async fn update_payment_settings(
     // nwc_connection_enc) are COALESCE'd — for those, omitted/empty is the ONLY way to
     // say "keep existing", since the plaintext is never echoed back to the client for
     // a masked field to distinguish "untouched" from "intentionally cleared".
-    let result = sqlx::query!(
-        "UPDATE users
-         SET lightning_contact = $1,
-             consultation_fee_sats = COALESCE($2, consultation_fee_sats),
-             onchain_address = COALESCE($3, onchain_address),
-             btcpay_url = $4,
-             btcpay_store_id = $5,
-             btcpay_api_key_enc = COALESCE($6, btcpay_api_key_enc),
-             nwc_connection_enc = COALESCE($7, nwc_connection_enc),
-             bolt12_offer = $8
-         WHERE id = $9
-         RETURNING id",
-        lightning_contact,
-        body.consultation_fee_sats,
-        onchain_address,
-        btcpay_url,
-        btcpay_store_id,
-        btcpay_api_key_enc,
-        nwc_connection_enc,
-        bolt12_offer,
-        claims.user_id
-    )
-    .fetch_optional(pool.get_ref())
+    // `lightning_contact` stays on `users` (clients use it too); the fee and wallet columns live on
+    // `lawyer_profiles` / `lawyer_payment_methods`. One transaction, so a failure part-way can't
+    // leave a lawyer with a new fee but the old wallet.
+    let result: Result<Option<i32>, sqlx::Error> = async {
+        let mut tx = pool.begin().await?;
+
+        let found = sqlx::query_scalar!(
+            "UPDATE users SET lightning_contact = $1 WHERE id = $2 RETURNING id",
+            lightning_contact,
+            claims.user_id
+        )
+        .fetch_optional(&mut *tx)
+        .await?;
+        if found.is_none() {
+            return Ok(None);
+        }
+
+        // The profile row normally exists already (every lawyer gets one), but upsert so a lawyer
+        // saving settings can never fail on a missing row. 1000 is the long-standing default fee.
+        sqlx::query!(
+            "INSERT INTO lawyer_profiles (user_id, consultation_fee_sats)
+             VALUES ($1, COALESCE($2, 1000))
+             ON CONFLICT (user_id) DO UPDATE
+                SET consultation_fee_sats = COALESCE($2, lawyer_profiles.consultation_fee_sats),
+                    updated_at = now()",
+            claims.user_id,
+            body.consultation_fee_sats
+        )
+        .execute(&mut *tx)
+        .await?;
+
+        sqlx::query!(
+            "INSERT INTO lawyer_payment_methods
+                    (user_id, onchain_address, btcpay_url, btcpay_store_id, btcpay_api_key_enc,
+                     nwc_connection_enc, bolt12_offer)
+             VALUES ($1, $2, $3, $4, $5, $6, $7)
+             ON CONFLICT (user_id) DO UPDATE
+                SET onchain_address    = COALESCE($2, lawyer_payment_methods.onchain_address),
+                    btcpay_url         = $3,
+                    btcpay_store_id    = $4,
+                    btcpay_api_key_enc = COALESCE($5, lawyer_payment_methods.btcpay_api_key_enc),
+                    nwc_connection_enc = COALESCE($6, lawyer_payment_methods.nwc_connection_enc),
+                    bolt12_offer       = $7,
+                    updated_at         = now()",
+            claims.user_id,
+            onchain_address,
+            btcpay_url,
+            btcpay_store_id,
+            btcpay_api_key_enc,
+            nwc_connection_enc,
+            bolt12_offer
+        )
+        .execute(&mut *tx)
+        .await?;
+
+        tx.commit().await?;
+        Ok(found)
+    }
     .await;
 
     match result {
@@ -358,33 +399,59 @@ pub async fn update_payment_settings(
     }
 }
 
-/// Predefined practice-area vocabulary, mirrors `src/constants/practiceAreas.ts`.
-const PRACTICE_AREAS: [&str; 8] = [
-    "Corporate & M&A",
-    "Litigation",
-    "Family & Estate",
-    "Real Estate",
-    "Labor & Employment",
-    "Immigration",
-    "Criminal Defense",
-    "Bankruptcy",
-];
+/// The practice-area vocabulary, in the order the areas were added (which keeps the original
+/// eight in their original order). Public, like `GET /db_api/lawyers`: the client lawyer search
+/// needs it before anyone has logged in, and it carries nothing private.
+///
+/// This table is the single source of truth. It replaced three hand-kept copies -- a const here,
+/// `src/constants/practiceAreas.ts`, and a label map in `Client/Home.tsx` -- so adding an area is
+/// a row insert rather than a deploy.
+pub async fn get_practice_areas(pool: web::Data<sqlx::PgPool>) -> Result<HttpResponse, ApiError> {
+    let names = sqlx::query_scalar!("SELECT name FROM practice_areas ORDER BY id")
+        .fetch_all(pool.get_ref())
+        .await
+        .map_err(|e| {
+            error!(error = ?e, "failed to fetch practice areas");
+            ApiError::Db(e)
+        })?;
 
-/// Replaces the authenticated lawyer's selected practice areas.
+    Ok(HttpResponse::Ok().json(names))
+}
+
+/// Replaces the authenticated lawyer's selected practice areas with the submitted set.
+///
+/// Full-replacement semantics (hence PUT), applied as a diff so an area the lawyer kept keeps
+/// its row -- its `id` and `created_at` -- instead of being deleted and re-inserted on every
+/// save. Areas no longer submitted are deleted; new ones are inserted; duplicates in the
+/// request are ignored rather than failing the `(lawyer_id, practice_area_id)` unique key.
 ///
 /// Owner-scoped: rows are keyed by `claims.user_id`, never a client-supplied id.
-/// Lawyer-gated at the route level (`require_approved_lawyer_role`). Requires a valid
-/// Bearer token. The frontend is responsible for also publishing the same list into the
-/// lawyer's Nostr kind-0 `specialization` field.
+/// Lawyer-gated at the route level (`require_lawyer_role`). Requires a valid Bearer token.
+/// The frontend is responsible for also publishing the same list into the lawyer's Nostr
+/// kind-0 `specialization` field.
 pub async fn update_practice_areas(
     claims: Claims,
     pool: web::Data<sqlx::PgPool>,
     body: web::Json<UpdatePracticeAreasRequest>,
 ) -> Result<HttpResponse, ApiError> {
-    if let Some(bad) = body
-        .practice_areas
+    let mut wanted: Vec<String> = body.practice_areas.clone();
+    wanted.sort();
+    wanted.dedup();
+
+    let known = sqlx::query!(
+        "SELECT id, name FROM practice_areas WHERE name = ANY($1)",
+        &wanted
+    )
+    .fetch_all(pool.get_ref())
+    .await
+    .map_err(|e| {
+        error!(error = ?e, "failed to resolve practice areas");
+        ApiError::Db(e)
+    })?;
+
+    if let Some(bad) = wanted
         .iter()
-        .find(|area| !PRACTICE_AREAS.contains(&area.as_str()))
+        .find(|name| !known.iter().any(|k| &k.name == *name))
     {
         return Err(ApiError::BadRequest(format!(
             "Unknown practice area: {}",
@@ -392,35 +459,42 @@ pub async fn update_practice_areas(
         )));
     }
 
+    let ids: Vec<i64> = known.iter().map(|k| k.id).collect();
+
     let mut tx = pool.begin().await.map_err(|e| {
         error!(error = ?e, "failed to start transaction for practice areas update");
         ApiError::Db(e)
     })?;
 
+    // Also clears any row with no practice_area_id: one written by an image older than
+    // migration 075 that only knew the text column, which the new code can never display.
     sqlx::query!(
-        "DELETE FROM lawyer_practice_areas WHERE lawyer_id = $1",
-        claims.user_id
+        "DELETE FROM lawyer_practice_areas
+          WHERE lawyer_id = $1
+            AND (practice_area_id IS NULL OR practice_area_id <> ALL($2))",
+        claims.user_id,
+        &ids
     )
     .execute(&mut *tx)
     .await
     .map_err(|e| {
-        error!(error = ?e, "failed to clear practice areas");
+        error!(error = ?e, "failed to remove deselected practice areas");
         ApiError::Db(e)
     })?;
 
-    for area in &body.practice_areas {
-        sqlx::query!(
-            "INSERT INTO lawyer_practice_areas (lawyer_id, practice_area) VALUES ($1, $2)",
-            claims.user_id,
-            area
-        )
-        .execute(&mut *tx)
-        .await
-        .map_err(|e| {
-            error!(error = ?e, "failed to insert practice area");
-            ApiError::Db(e)
-        })?;
-    }
+    sqlx::query!(
+        "INSERT INTO lawyer_practice_areas (lawyer_id, practice_area_id)
+         SELECT $1, UNNEST($2::bigint[])
+         ON CONFLICT (lawyer_id, practice_area_id) DO NOTHING",
+        claims.user_id,
+        &ids
+    )
+    .execute(&mut *tx)
+    .await
+    .map_err(|e| {
+        error!(error = ?e, "failed to insert practice areas");
+        ApiError::Db(e)
+    })?;
 
     tx.commit().await.map_err(|e| {
         error!(error = ?e, "failed to commit practice areas update");
@@ -458,26 +532,35 @@ pub async fn get_user_room(
 
 /// Fetches ticket data associated with the authenticated lawyer.
 ///
-/// Returns a list of `DataInfo` objects (tickets) in JSON format.
+/// Returns the authenticated lawyer's case documents (`DataInfo`) in JSON format.
 /// Requires a valid Bearer token.
+///
+/// A document that belongs to a matter is owned through `matters.lawyer_id`, so it follows the
+/// matter when a referral hands it to another lawyer. A document with no matter (every row that
+/// predates matters, which carried only a `lawyer_id`) falls back to its own `lawyer_id`.
 pub async fn get_data(
     claims: Claims,
     pool: web::Data<sqlx::PgPool>,
 ) -> Result<HttpResponse, ApiError> {
     let result = sqlx::query_as!(
         DataInfo,
-        "Select id, ticket_number, name, description, docs, image, lawyer_id, created_at::date as created_at from tickets WHERE lawyer_id = $1",
+        r#"SELECT cd.id, cd.ticket_number, cd.name, cd.description, cd.docs, cd.image,
+                  COALESCE(m.lawyer_id, cd.lawyer_id) AS lawyer_id,
+                  cd.created_at::date AS created_at
+             FROM case_documents cd
+             LEFT JOIN matters m ON m.id = cd.matter_id
+            WHERE COALESCE(m.lawyer_id, cd.lawyer_id) = $1"#,
         claims.user_id
-    ).
-    fetch_all(pool.get_ref())
+    )
+    .fetch_all(pool.get_ref())
     .await;
 
-    let tickets = result.map_err(|e| {
-        error!(error = ?e, "database query failed while fetching tickets");
+    let documents = result.map_err(|e| {
+        error!(error = ?e, "database query failed while fetching case documents");
         ApiError::Db(e)
     })?;
 
-    Ok(HttpResponse::Ok().json(tickets))
+    Ok(HttpResponse::Ok().json(documents))
 }
 
 /// Fetches pending approval requests for the authenticated lawyer.
@@ -490,7 +573,7 @@ pub async fn fetch_approvals(
 ) -> Result<HttpResponse, ApiError> {
     let result = sqlx::query_as!(
         RequestApproval,
-        "Select id, lawyer_id, document1, document2, status, created_at::date as created_at, updated_at::date as updated_at from approval WHERE lawyer_id = $1",
+        "Select id, lawyer_id, client_id, matter_id, document1, document2, status, created_at::date as created_at, updated_at::date as updated_at from probono_requests WHERE lawyer_id = $1",
         claims.user_id
     ).
     fetch_all(pool.get_ref())
@@ -504,11 +587,17 @@ pub async fn fetch_approvals(
     Ok(HttpResponse::Ok().json(approvals))
 }
 
-/// Approves a specific approval request.
+/// Approves a specific pro-bono request, and opens the matter it becomes.
 ///
-/// Updates the request status to 'approved' and sets the `updated_at` timestamp.
-/// Route is gated by `require_approved_lawyer_role`; only the lawyer who owns the
-/// approval request may approve it.
+/// Sets the status to 'approved' and, when the request names its client, opens a `matters` row
+/// for that client with this lawyer and links it (`probono_requests.matter_id`) -- in one
+/// transaction, so a request is never approved without the case that follows from it, nor a case
+/// opened for a request that is not approved. A request filed before the client was recorded
+/// (`client_id` is NULL) is still approved, but has no one to open a matter for.
+///
+/// Approving twice is harmless: the second call sees the matter already linked and opens no
+/// second one. Route is gated by `require_approved_lawyer_role`; only the lawyer the request is
+/// addressed to may decide it.
 pub async fn approve_request(
     claims: Claims,
     pool: web::Data<sqlx::PgPool>,
@@ -516,31 +605,69 @@ pub async fn approve_request(
 ) -> Result<HttpResponse, ApiError> {
     let approval_id = path.into_inner();
 
-    let result = sqlx::query!(
-        "UPDATE approval SET status = 'approved', updated_at = NOW()
-         WHERE id = $1 AND lawyer_id = $2",
+    let mut tx = pool.begin().await.map_err(|e| {
+        error!(error = ?e, "failed to start transaction to approve request");
+        ApiError::Db(e)
+    })?;
+
+    let request = sqlx::query!(
+        "UPDATE probono_requests SET status = 'approved', updated_at = NOW()
+         WHERE id = $1 AND lawyer_id = $2
+         RETURNING client_id, matter_id",
         approval_id,
         claims.user_id
     )
-    .execute(pool.get_ref())
+    .fetch_optional(&mut *tx)
     .await
     .map_err(|e| {
         error!(error = ?e, "failed to approve request");
         ApiError::Db(e)
-    })?;
+    })?
+    .ok_or_else(|| ApiError::NotFound("Approval request not found".into()))?;
 
-    if result.rows_affected() == 0 {
-        return Err(ApiError::NotFound("Approval request not found".into()));
+    if let (Some(client_id), None) = (request.client_id, request.matter_id) {
+        let matter_id = sqlx::query_scalar!(
+            "INSERT INTO matters (client_id, lawyer_id, title)
+             VALUES ($1, $2, 'Pro bono request')
+             RETURNING id",
+            client_id,
+            claims.user_id
+        )
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(|e| {
+            error!(error = ?e, "failed to open matter for approved pro-bono request");
+            ApiError::Db(e)
+        })?;
+
+        sqlx::query!(
+            "UPDATE probono_requests SET matter_id = $1 WHERE id = $2",
+            matter_id,
+            approval_id
+        )
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| {
+            error!(error = ?e, "failed to link matter to pro-bono request");
+            ApiError::Db(e)
+        })?;
     }
+
+    tx.commit().await.map_err(|e| {
+        error!(error = ?e, "failed to commit pro-bono approval");
+        ApiError::Db(e)
+    })?;
 
     Ok(HttpResponse::Ok().json(serde_json::json!({ "message": "Approved" })))
 }
 
-/// Rejects a specific approval request.
+/// Rejects a specific pro-bono request.
 ///
-/// Updates the request status to 'rejected' and sets the `updated_at` timestamp.
-/// Route is gated by `require_approved_lawyer_role`; only the lawyer who owns the
-/// approval request may reject it.
+/// Sets the status to 'rejected'. A request that has already been approved and opened a matter
+/// cannot be rejected afterwards -- the matter exists and the database forbids a matter-backed
+/// request from leaving 'approved' (`probono_requests_matter_status_check`) -- so that case is a
+/// 409 with its own code, not a generic failure. Route is gated by
+/// `require_approved_lawyer_role`; only the lawyer the request is addressed to may decide it.
 pub async fn reject_request(
     claims: Claims,
     pool: web::Data<sqlx::PgPool>,
@@ -549,8 +676,8 @@ pub async fn reject_request(
     let approval_id = path.into_inner();
 
     let result = sqlx::query!(
-        "UPDATE approval SET status = 'rejected', updated_at = NOW()
-         WHERE id = $1 AND lawyer_id = $2",
+        "UPDATE probono_requests SET status = 'rejected', updated_at = NOW()
+         WHERE id = $1 AND lawyer_id = $2 AND matter_id IS NULL",
         approval_id,
         claims.user_id
     )
@@ -562,7 +689,32 @@ pub async fn reject_request(
     })?;
 
     if result.rows_affected() == 0 {
-        return Err(ApiError::NotFound("Approval request not found".into()));
+        // Nothing matched: either the request is not this lawyer's (or does not exist), or it is
+        // theirs but already opened a matter. Ownership is in the WHERE, so only the caller's own
+        // request can reach the second answer -- it does not leak which ids exist.
+        let already_approved = sqlx::query_scalar!(
+            r#"SELECT EXISTS(
+                 SELECT 1 FROM probono_requests
+                  WHERE id = $1 AND lawyer_id = $2 AND matter_id IS NOT NULL
+               ) AS "exists!""#,
+            approval_id,
+            claims.user_id
+        )
+        .fetch_one(pool.get_ref())
+        .await
+        .map_err(|e| {
+            error!(error = ?e, "failed to check pro-bono request state");
+            ApiError::Db(e)
+        })?;
+
+        return Err(if already_approved {
+            ApiError::ConflictWithCode(
+                "This request was already approved and its matter is open".into(),
+                "PROBONO_ALREADY_APPROVED",
+            )
+        } else {
+            ApiError::NotFound("Approval request not found".into())
+        });
     }
 
     Ok(HttpResponse::Ok().json(serde_json::json!({ "message": "Rejected" })))

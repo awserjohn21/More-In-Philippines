@@ -4,23 +4,28 @@
 //! naming a counterparty, and the counterparty lists what is addressed to them and answers it.
 //! The reuse is deliberate down to the CTE and the ownership-in-the-WHERE trick.
 //!
-//! The referred "matter" is a `lawyer_time_slots` booking, because that is the only row that
-//! already ties a lawyer to a specific client at a specific time — no case-file entity exists.
+//! The referred matter is a row in `matters` -- the case entity that ties a client to the lawyer
+//! handling their work. (It used to be a `lawyer_time_slots` booking, used as a stand-in because
+//! no case entity existed.)
 //!
-//! **Accepting records agreement only. It claims no time on the recipient's calendar.** Two
-//! reasons, and they are worth knowing before anyone "improves" this:
+//! **Accepting hands the matter over.** The referral is marked accepted and `matters.lawyer_id`
+//! moves to the recipient, in one transaction. `referrals` keeps the handover history, so the
+//! current owner is never ambiguous and the chain of custody is not lost. Documents follow the
+//! matter automatically: they are owned through `matters.lawyer_id`.
 //!
-//! 1. The client paid the *referring* lawyer for that slot. Moving the engagement without
-//!    moving the money would have the receiving lawyer work unpaid, and no fee-split mechanism
-//!    exists in the schema. That is a product decision, not a coding one.
-//! 2. Because nothing is claimed, a slot conflict cannot arise here at all. After an accept the
-//!    client books the receiving lawyer through the normal flow, which offers only their free
-//!    time — so `reserve_slot`'s existing partial unique index stays the single place that
-//!    arbitrates who holds a slot.
+//! **It still claims no time on the recipient's calendar, and it moves no money.** This is worth
+//! knowing before anyone "improves" it. The client paid the *referring* lawyer for their
+//! consultation slot; no fee-split mechanism exists in the schema, and the booking itself stays
+//! with the referring lawyer as history. Handing over the case therefore does not hand over what
+//! the client paid -- whether and how that is settled between the two lawyers is a product
+//! decision this code deliberately does not make. (Earlier versions of this module declined to
+//! move anything on accept, for exactly that reason; the schema design now specifies that accept
+//! moves the matter.) Because no time is claimed, a slot conflict cannot arise here, and
+//! `reserve_slot`'s partial unique index stays the single place that arbitrates who holds a slot.
 
 use actix_web::{web, HttpResponse};
 use chrono::Utc;
-use sqlx::{Postgres, QueryBuilder};
+use sqlx::{Postgres, QueryBuilder, Row};
 use tracing::error;
 
 use crate::components::errors::ApiError;
@@ -44,7 +49,7 @@ const REFERRAL_COLUMNS: &str = "
     r.id,
     r.referring_lawyer_id,
     r.referred_to_lawyer_id,
-    r.booking_id,
+    r.matter_id,
     r.note,
     r.status,
     r.created_at,
@@ -52,18 +57,18 @@ const REFERRAL_COLUMNS: &str = "
     rl.npub AS referring_lawyer_npub,
     tl.npub AS referred_to_lawyer_npub,
     cu.npub AS client_npub,
-    b.start_time AS booking_start_time,
-    b.end_time AS booking_end_time
+    m.title AS matter_title
     ";
 
-/// The joins every read needs. `cu` is a LEFT JOIN because `lawyer_time_slots.client_id` is
-/// nullable — an `unavailable` block has no client. Creation rejects those, so a referral always
-/// has one in practice, but a LEFT JOIN means a future exception cannot silently drop rows.
+/// The joins every read needs. `m` and `cu` are LEFT JOINs because `referrals.matter_id` is
+/// nullable until the contract migration -- a referral written by an image older than migration
+/// 076 has none -- and a LEFT JOIN means such a row shows up without its matter instead of being
+/// silently dropped from the list.
 const REFERRAL_JOINS: &str = "
     JOIN users rl ON rl.id = r.referring_lawyer_id
     JOIN users tl ON tl.id = r.referred_to_lawyer_id
-    JOIN lawyer_time_slots b ON b.id = r.booking_id
-    LEFT JOIN users cu ON cu.id = b.client_id
+    LEFT JOIN matters m ON m.id = r.matter_id
+    LEFT JOIN users cu ON cu.id = m.client_id
     ";
 
 pub async fn create_referral(
@@ -77,37 +82,38 @@ pub async fn create_referral(
         ));
     }
 
-    // The booking must be the caller's own and must have a client. Both conditions are in the
-    // SQL rather than in Rust, so a caller cannot refer someone else's matter by guessing an id,
-    // and an `unavailable` block — which has no client and is not a matter — is refused.
-    let owns_booking = sqlx::query_scalar::<_, i64>(
-        "SELECT COUNT(1)::bigint FROM lawyer_time_slots
-         WHERE id = $1 AND lawyer_id = $2 AND client_id IS NOT NULL AND status = 'booked'",
+    // The matter must be the caller's own and still open. Both conditions are in the SQL rather
+    // than in Rust, so a caller cannot refer someone else's matter by guessing an id, and a matter
+    // already closed -- or already handed to somebody else -- is refused.
+    let owns_matter = sqlx::query_scalar::<_, i64>(
+        "SELECT COUNT(1)::bigint FROM matters
+         WHERE id = $1 AND lawyer_id = $2 AND status = 'open'",
     )
-    .bind(payload.booking_id)
-    .bind(i64::from(claims.user_id))
+    .bind(payload.matter_id)
+    .bind(claims.user_id)
     .fetch_one(pool.get_ref())
     .await
     .map(|count| count > 0)
     .map_err(|e| {
-        error!(error = ?e, "failed to verify referred booking");
+        error!(error = ?e, "failed to verify referred matter");
         ApiError::Db(e)
     })?;
 
-    if !owns_booking {
-        // One message for "does not exist", "not yours" and "has no client": telling them apart
-        // would let a caller probe which booking ids exist.
+    if !owns_matter {
+        // One message for "does not exist", "not yours" and "not open": telling them apart would
+        // let a caller probe which matter ids exist.
         return Err(ApiError::BadRequest(
-            "That booking is not one of your matters".into(),
+            "That matter is not one of your open matters".into(),
         ));
     }
 
     // `approval_status = 'approved'` matches what GET /db_api/lawyers exposes, so the directory
     // a referral is made from and the check here cannot disagree about who is referable.
     let recipient_ok = sqlx::query_scalar::<_, i64>(
-        "SELECT COUNT(1)::bigint FROM users
-         WHERE id = $1 AND is_lawyer = true AND approval_status = 'approved'
-           AND deactivated_at IS NULL",
+        "SELECT COUNT(1)::bigint FROM users u
+         JOIN lawyer_approval_requests lar ON lar.user_id = u.id
+         WHERE u.id = $1 AND u.role = 'lawyer' AND lar.approval_status = 'approved'
+           AND u.deactivated_at IS NULL",
     )
     .bind(payload.referred_to_lawyer_id)
     .fetch_one(pool.get_ref())
@@ -131,10 +137,10 @@ pub async fn create_referral(
         .filter(|n| !n.is_empty());
 
     // Insert then re-select through the joins: RETURNING sees only `referrals`' own columns, so
-    // it cannot produce the npubs or booking times that `Referral` requires.
+    // it cannot produce the npubs or matter title that `Referral` requires.
     let query = format!(
         "WITH inserted AS (
-            INSERT INTO referrals (referring_lawyer_id, referred_to_lawyer_id, booking_id, note, status)
+            INSERT INTO referrals (referring_lawyer_id, referred_to_lawyer_id, matter_id, note, status)
             VALUES ($1, $2, $3, $4, 'pending')
             RETURNING *
         )
@@ -146,18 +152,18 @@ pub async fn create_referral(
     let result = sqlx::query_as::<_, Referral>(&query)
         .bind(claims.user_id)
         .bind(payload.referred_to_lawyer_id)
-        .bind(payload.booking_id)
+        .bind(payload.matter_id)
         .bind(note)
         .fetch_one(pool.get_ref())
         .await;
 
     let referral = match result {
         Ok(row) => row,
-        // uq_referral_booking_recipient. A 409 rather than a 400: the request was well-formed
+        // uq_referral_matter_recipient. A 409 rather than a 400: the request was well-formed
         // and it is the existing state that refuses it, which also lets the UI say "already
         // referred" instead of implying the input was wrong.
         Err(sqlx::Error::Database(db_err))
-            if db_err.constraint() == Some("uq_referral_booking_recipient") =>
+            if db_err.constraint() == Some("uq_referral_matter_recipient") =>
         {
             return Err(ApiError::ConflictWithCode(
                 "You have already referred this matter to that colleague".into(),
@@ -238,36 +244,87 @@ pub async fn respond_to_referral(
         ));
     }
 
+    let mut tx = pool.begin().await.map_err(|e| {
+        error!(error = ?e, "failed to start transaction to answer a referral");
+        ApiError::Db(e)
+    })?;
+
     // Ownership and state live in the WHERE, not in Rust: only the recipient can answer, and
     // only while it is still pending, so a second answer cannot overwrite the first.
-    let query = format!(
-        "WITH updated AS (
-            UPDATE referrals
+    let answered = sqlx::query(
+        "UPDATE referrals
             SET status = $1, responded_at = $2
-            WHERE id = $3 AND referred_to_lawyer_id = $4 AND status = 'pending'
-            RETURNING *
-        )
-        SELECT {REFERRAL_COLUMNS}
-        FROM updated r
-        {REFERRAL_JOINS}",
-    );
-
-    let updated = sqlx::query_as::<_, Referral>(&query)
-        .bind(&status)
-        .bind(Utc::now())
-        .bind(referral_id)
-        .bind(claims.user_id)
-        .fetch_optional(pool.get_ref())
-        .await
-        .map_err(|e| {
-            error!(error = ?e, "failed to respond to referral");
-            ApiError::Db(e)
-        })?;
+          WHERE id = $3 AND referred_to_lawyer_id = $4 AND status = 'pending'
+          RETURNING matter_id, referring_lawyer_id",
+    )
+    .bind(&status)
+    .bind(Utc::now())
+    .bind(referral_id)
+    .bind(claims.user_id)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(|e| {
+        error!(error = ?e, "failed to respond to referral");
+        ApiError::Db(e)
+    })?;
 
     // One 404 for "no such referral", "not addressed to you" and "already answered" — the same
     // collapse screening.rs makes, and for the same reason: distinguishing them would leak which
     // referral ids exist.
-    updated
-        .map(|referral| HttpResponse::Ok().json(referral))
-        .ok_or_else(|| ApiError::NotFound("Referral not found or already answered".into()))
+    let Some(answered) = answered else {
+        return Err(ApiError::NotFound(
+            "Referral not found or already answered".into(),
+        ));
+    };
+
+    if status == "accepted" {
+        let matter_id: Option<i64> = answered.get("matter_id");
+        let referring_lawyer_id: i32 = answered.get("referring_lawyer_id");
+
+        // Hand the matter over. The WHERE is what keeps this honest: it only moves a matter that
+        // is still open and still with the lawyer who made the referral. If that lawyer already
+        // referred it on and somebody else accepted first, this matches nothing and the accept is
+        // refused rather than quietly stealing a matter from its current owner.
+        if let Some(matter_id) = matter_id {
+            let moved = sqlx::query(
+                "UPDATE matters SET lawyer_id = $1, updated_at = NOW()
+                  WHERE id = $2 AND lawyer_id = $3 AND status = 'open'",
+            )
+            .bind(claims.user_id)
+            .bind(matter_id)
+            .bind(referring_lawyer_id)
+            .execute(&mut *tx)
+            .await
+            .map_err(|e| {
+                error!(error = ?e, matter_id, "failed to hand over matter");
+                ApiError::Db(e)
+            })?;
+
+            if moved.rows_affected() == 0 {
+                // Dropping `tx` rolls the referral answer back with it.
+                return Err(ApiError::ConflictWithCode(
+                    "This matter is no longer with the lawyer who referred it".into(),
+                    "MATTER_NOT_AVAILABLE",
+                ));
+            }
+        }
+    }
+
+    tx.commit().await.map_err(|e| {
+        error!(error = ?e, "failed to commit referral answer");
+        ApiError::Db(e)
+    })?;
+
+    let query =
+        format!("SELECT {REFERRAL_COLUMNS} FROM referrals r {REFERRAL_JOINS} WHERE r.id = $1",);
+    let referral = sqlx::query_as::<_, Referral>(&query)
+        .bind(referral_id)
+        .fetch_one(pool.get_ref())
+        .await
+        .map_err(|e| {
+            error!(error = ?e, "failed to reload answered referral");
+            ApiError::Db(e)
+        })?;
+
+    Ok(HttpResponse::Ok().json(referral))
 }

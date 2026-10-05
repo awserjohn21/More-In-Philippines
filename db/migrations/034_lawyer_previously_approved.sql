@@ -43,11 +43,21 @@ UPDATE public.users
  WHERE approval_status = 'approved'
    AND previously_approved = false;
 
-UPDATE public.users u
-   SET previously_approved = true
-  FROM public.lawyer_badges b
- WHERE b.npub = u.npub
-   AND u.previously_approved = false;
+-- Guarded: 074 drops lawyer_badges, so on a database built after that this table is gone.
+-- Unguarded, this statement aborts the whole file under `psql -v ON_ERROR_STOP=1` (the
+-- SHARED_DB_CATCHUP.md procedure) -- after ADD COLUMN but before the affidavit backfill below,
+-- leaving approved-then-rejected lawyers without the flag and exposed to the inactive-account
+-- cleanup worker. plpgsql plans lazily, so the static UPDATE is never parsed against a missing
+-- table unless the branch is taken.
+DO $$ BEGIN
+  IF to_regclass('public.lawyer_badges') IS NOT NULL THEN
+    UPDATE public.users u
+       SET previously_approved = true
+      FROM public.lawyer_badges b
+     WHERE b.npub = u.npub
+       AND u.previously_approved = false;
+  END IF;
+END $$;
 
 UPDATE public.users u
    SET previously_approved = true

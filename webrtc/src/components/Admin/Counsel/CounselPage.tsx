@@ -13,7 +13,7 @@ import { notifyLawyer, referralDmBody, referralAcceptedDmBody } from "../../Util
 import { convertToHex, fetchMetadata } from "../../Utils/NostrUtilsGlobal";
 import { showAlert } from "../../Utils/AlertContext";
 import { AccentCard } from "../../Utils/LawyerPrimitives";
-import { PRACTICE_AREAS } from "../../../constants/practiceAreas";
+import { usePracticeAreas } from "../../Utils/practiceAreas";
 
 interface Colleague {
   id: number;
@@ -27,12 +27,12 @@ interface Colleague {
   practiceAreas: string[];
 }
 
-/** One of my own bookings, offered as the matter to refer. */
-interface ReferableBooking {
+/** One of my own open matters, offered for referral. From `GET /api/matters?status=open`. */
+interface ReferableMatter {
   id: number;
   client_npub: string | null;
-  start_time: string;
-  status: string;
+  title: string;
+  created_at: string;
 }
 
 /** A referral row as `GET /api/referrals` returns it. */
@@ -40,14 +40,14 @@ interface Referral {
   id: number;
   referring_lawyer_id: number;
   referred_to_lawyer_id: number;
-  booking_id: number;
+  matter_id: number | null;
   note: string | null;
   status: "pending" | "accepted" | "declined";
   created_at: string;
   referring_lawyer_npub: string | null;
   referred_to_lawyer_npub: string | null;
   client_npub: string | null;
-  booking_start_time: string | null;
+  matter_title: string | null;
 }
 
 /**
@@ -57,19 +57,19 @@ interface Referral {
  * real Home-tab Requests rail, same accept/decline path. No separate
  * request/acceptance system was built, per the user's explicit direction.
  *
- * "Refer a matter" now persists (migration 064): a referral names a colleague and
- * one of the referring lawyer's own bookings, which stands in for the matter since
- * no case-file entity exists yet.
+ * "Refer a matter" persists (migration 064, rewired onto `matters` by 076): a referral
+ * names a colleague and one of the referring lawyer's own open matters.
  *
- * **Accepting settles nothing financially.** It records agreement and notifies the
- * recipient; the two lawyers then agree the fee between themselves in chat. The client
- * paid the referring lawyer and no fee-split mechanism exists — on-chain payouts
- * resolve the payee at forward time, but custodial Lightning captures the wallet on the
- * invoice and direct/split payments never touch the platform at all, so there is no one
- * mechanism to move money through. The UI says this in both directions rather than
+ * **Accepting hands the matter over, but settles nothing financially.** The matter moves
+ * to the recipient's caseload; the two lawyers then agree the fee between themselves in
+ * chat. The client paid the referring lawyer and no fee-split mechanism exists — on-chain
+ * payouts resolve the payee at forward time, but custodial Lightning captures the wallet
+ * on the invoice and direct/split payments never touch the platform at all, so there is
+ * no one mechanism to move money through. The UI says this in both directions rather than
  * implying a transfer that will not happen.
  */
 export default function CounselPage() {
+  const { areas: allAreas } = usePracticeAreas();
   const navigate = useNavigate();
   const [colleagues, setColleagues] = useState<Colleague[]>([]);
   const [loading, setLoading] = useState(true);
@@ -82,8 +82,8 @@ export default function CounselPage() {
   const [received, setReceived] = useState<Referral[]>([]);
   /** The colleague whose refer-a-matter dialog is open. */
   const [referTarget, setReferTarget] = useState<Colleague | null>(null);
-  const [myBookings, setMyBookings] = useState<ReferableBooking[]>([]);
-  const [chosenBooking, setChosenBooking] = useState<string>("");
+  const [myMatters, setMyMatters] = useState<ReferableMatter[]>([]);
+  const [chosenMatter, setChosenMatter] = useState<string>("");
   const [referNote, setReferNote] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [actingId, setActingId] = useState<number | null>(null);
@@ -143,8 +143,8 @@ export default function CounselPage() {
    *  always returns nothing is worse than no filter. */
   const availableAreas = useMemo(() => {
     const present = new Set(colleagues.flatMap((c) => c.practiceAreas));
-    return PRACTICE_AREAS.filter((a) => present.has(a));
-  }, [colleagues]);
+    return allAreas.filter((a) => present.has(a));
+  }, [colleagues, allAreas]);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -157,32 +157,32 @@ export default function CounselPage() {
   // Drop a filter that no longer matches anyone once the roster resolves, so the page
   // cannot get stuck showing an empty list under a selection the user cannot see.
   useEffect(() => {
-    if (area && !availableAreas.includes(area as typeof PRACTICE_AREAS[number])) setArea(null);
+    if (area && !availableAreas.includes(area)) setArea(null);
   }, [area, availableAreas]);
 
-  /** Opens the picker. The matter is one of my own bookings, so the list has to load first. */
+  /** Opens the picker. The matter is one of my own open matters, so the list has to load first.
+   *  The backend only accepts an open matter of mine, so asking for exactly those keeps the
+   *  picker from offering a choice that cannot be submitted. */
   const openReferDialog = async (c: Colleague) => {
     setReferTarget(c);
-    setChosenBooking("");
+    setChosenMatter("");
     setReferNote("");
     try {
-      const { data } = await api.get<ReferableBooking[]>("/db_api/lawyer_bookings");
-      // Only a booked slot with a client is a matter; the backend rejects anything else, so
-      // filtering here keeps the picker from offering a choice that cannot be submitted.
-      setMyBookings((data ?? []).filter((b) => b.status === "booked" && b.client_npub));
+      const { data } = await api.get<ReferableMatter[]>("/api/matters", { params: { status: "open" } });
+      setMyMatters(data ?? []);
     } catch (err) {
-      console.warn("Could not load bookings to refer", err);
-      setMyBookings([]);
+      console.warn("Could not load matters to refer", err);
+      setMyMatters([]);
     }
   };
 
   const submitReferral = async () => {
-    if (!referTarget || !chosenBooking) return;
+    if (!referTarget || !chosenMatter) return;
     setSubmitting(true);
     try {
       await api.post("/api/referrals", {
         referred_to_lawyer_id: referTarget.id,
-        booking_id: Number(chosenBooking),
+        matter_id: Number(chosenMatter),
         note: referNote.trim() || undefined,
       });
       // Best-effort nudge so it does not sit unseen until they next open this tab. Never
@@ -212,7 +212,7 @@ export default function CounselPage() {
       }
       showAlert(
         status === "accepted"
-          ? "Referral accepted. Settle the fee with the referring lawyer in chat — nothing is transferred automatically."
+          ? "Referral accepted — the matter is now in your caseload. Settle the fee with the referring lawyer in chat; nothing is transferred automatically."
           : "Referral declined.",
         status === "accepted" ? "success" : "info",
       );
@@ -336,9 +336,7 @@ export default function CounselPage() {
                           From {lawyerLabel(r.referring_lawyer_npub)}
                         </Typography>
                         <Typography variant="caption" color="text.secondary" sx={{ display: "block" }}>
-                          {r.booking_start_time
-                            ? `Matter booked ${new Date(r.booking_start_time).toLocaleString()}`
-                            : "Matter has no recorded time"}
+                          {r.matter_title ? `Matter: ${r.matter_title}` : "Matter no longer available"}
                           {r.client_npub ? ` · client ${r.client_npub.slice(0, 12)}…` : ""}
                         </Typography>
                         {r.note && (
@@ -374,8 +372,9 @@ export default function CounselPage() {
               </Stack>
               {/* Said once, here, because accepting is the moment the expectation forms. */}
               <Alert severity="info" sx={{ mt: 1.5 }}>
-                Accepting records the referral and tells the referring lawyer. The fee is settled
-                between the two of you in chat — nothing is transferred automatically.
+                Accepting moves the matter into your caseload and tells the referring lawyer. The
+                client paid them, and the fee is settled between the two of you in chat — nothing
+                is transferred automatically.
               </Alert>
             </Box>
           )}
@@ -499,12 +498,12 @@ export default function CounselPage() {
       <Dialog open={referTarget !== null} onClose={() => setReferTarget(null)} fullWidth maxWidth="sm">
         <DialogTitle>Refer a matter to {referTarget?.name}</DialogTitle>
         <DialogContent>
-          {/* The matter is one of my own bookings — that row is what ties a matter to a
-              specific client, since no case-file entity exists yet. */}
-          {myBookings.length === 0 ? (
+          {/* The matter is one of my own open matters — the case entity that ties a client to
+              the lawyer handling their work. */}
+          {myMatters.length === 0 ? (
             <Alert severity="info">
-              You have no booked matters to refer. A referral points at one of your own
-              bookings, which is what identifies the client and the engagement.
+              You have no open matters to refer. A matter opens when a client books a
+              consultation with you, and a referral hands one of them to a colleague.
             </Alert>
           ) : (
             <>
@@ -512,14 +511,15 @@ export default function CounselPage() {
                 select
                 fullWidth
                 label="Which matter"
-                value={chosenBooking}
-                onChange={(e) => setChosenBooking(e.target.value)}
+                value={chosenMatter}
+                onChange={(e) => setChosenMatter(e.target.value)}
                 sx={{ mt: 1, mb: 2 }}
               >
-                {myBookings.map((b) => (
-                  <MenuItem key={b.id} value={String(b.id)}>
-                    {new Date(b.start_time).toLocaleString()}
-                    {b.client_npub ? ` · ${b.client_npub.slice(0, 12)}…` : ""}
+                {myMatters.map((m) => (
+                  <MenuItem key={m.id} value={String(m.id)}>
+                    {m.title}
+                    {m.client_npub ? ` · ${m.client_npub.slice(0, 12)}…` : ""}
+                    {` · opened ${new Date(m.created_at).toLocaleDateString()}`}
                   </MenuItem>
                 ))}
               </TextField>
@@ -533,8 +533,9 @@ export default function CounselPage() {
                 slotProps={{ htmlInput: { maxLength: 1000 } }}
               />
               <Alert severity="info" sx={{ mt: 2 }}>
-                This records the referral and notifies {referTarget?.name}. The client's payment
-                stays with you — agree any fee between yourselves in chat.
+                This notifies {referTarget?.name}, and the matter moves to their caseload if they
+                accept. The client's payment stays with you — agree any fee between yourselves in
+                chat.
               </Alert>
             </>
           )}
@@ -543,7 +544,7 @@ export default function CounselPage() {
           <Button onClick={() => setReferTarget(null)}>Cancel</Button>
           <Button
             variant="contained"
-            disabled={!chosenBooking || submitting || myBookings.length === 0}
+            disabled={!chosenMatter || submitting || myMatters.length === 0}
             onClick={() => void submitReferral()}
           >
             {submitting ? "Sending…" : "Send referral"}

@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM lawyer_practice_areas\n          WHERE lawyer_id = $1\n            AND (practice_area_id IS NULL OR practice_area_id <> ALL($2))",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Int8Array"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "d81e4361ba4c56cecaefab7e1d179134a1e5512805f06b4dad8372845b732d86"
+}
