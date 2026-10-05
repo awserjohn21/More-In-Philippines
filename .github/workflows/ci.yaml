@@ -56,9 +56,11 @@ env:
   # load: rustc and npm SIGSEGVs, and a "crc32 mismatch" while buildx decompressed a layer. These
   # happen most on merge-to-main runs, when every job compiles at once next to MIL - Offline's
   # runners. Each cargo defaults to one rustc per thread, so three jobs used to ask for 48 at
-  # once. Four each keeps the machine below its thread count. Applies to every cargo invoked from
-  # a job step, wasm-pack's included; not to the docker builds, which run in their own containers.
-  CARGO_BUILD_JOBS: "4"
+  # once. Three each (code-quality, frontend's wasm build) leaves room for the 8-thread image build
+  # running beside them: 8 + 3 + 3 = 14 of 16, before MIL - Offline. Applies to every cargo invoked
+  # from a job step, wasm-pack's included; not to the docker builds, which run in their own
+  # containers (capped by cpuset-cpus below).
+  CARGO_BUILD_JOBS: "3"
   # Same rustc stack exhaustion the backend image hit (see Dockerfile.backend): the recursive HIR
   # walk over generated crates like aws-sdk-s3 segfaults on the default 8 MiB stack. Value per
   # rustc's own crash output. Workflow-wide so the wasm builds get it too.
