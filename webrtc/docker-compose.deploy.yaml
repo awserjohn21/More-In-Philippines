@@ -47,11 +47,11 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
     volumes:
       # Read ONLY when Postgres initialises an empty volume -- never on an existing database, so
-      # changing this has no effect on a server that already has data. Unset = dump.sql (the
-      # test snapshot, with test accounts). A new production server sets
-      # DB_INIT_FILE=prod-schema.sql: schema and reference rows only, no accounts (see
-      # scripts/make-prod-schema.sh); its Super Admin is added separately once it's up.
-      - ./db/${DB_INIT_FILE:-dump.sql}:/docker-entrypoint-initdb.d/01_schema.sql
+      # changing this has no effect on a server that already has data. Default prod-schema.sql:
+      # schema and reference rows, no accounts and no personal data, with deploy_migrations
+      # pre-filled so the first deploy runs only newer migrations (see scripts/make-prod-schema.sh).
+      # Never dump.sql: it is the CI fixture and carries 131 real users' data.
+      - ./db/${DB_INIT_FILE:-prod-schema.sql}:/docker-entrypoint-initdb.d/01_schema.sql
       - db_data:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U test_user -d autodrafter"]
@@ -76,6 +76,21 @@ services:
       # main.rs's hardcoded CORS fallback list is old dev-LAN IPs — useless here, must be
       # set explicitly to wherever Caddy is actually serving the frontend from.
       CORS_ALLOWED_ORIGINS: https://${DEPLOY_DOMAIN}
+      # Base URL baked into every Super Admin invite link. Without it the backend falls back to
+      # https://localhost:5173, so every paralegal invite would point at the recipient's own
+      # machine — a link that generates cleanly, looks plausible and goes nowhere.
+      FRONTEND_BASE_URL: https://${DEPLOY_DOMAIN}
+      # First boot only. A database created from db/schema.sql has no accounts, and Super
+      # Admin is the only role that can invite paralegals or configure the instance. Set this
+      # to your own npub before the first `up`, then remove it — it is ignored once any super
+      # admin exists, so it cannot be used to escalate later.
+      BOOTSTRAP_SUPER_ADMIN_NPUB: ${BOOTSTRAP_SUPER_ADMIN_NPUB:-}
+      # GitHub issue outbox. Optional, and empty is treated as unset: leave these out of
+      # .env.deploy and the worker logs once and never spawns, which is the correct behaviour
+      # for an environment with no real destination. Without them passed through at all,
+      # though, there was no way to switch it on — tickets would insert and never be delivered.
+      HOST_GITHUB_TOKEN: ${HOST_GITHUB_TOKEN:-}
+      HOST_GITHUB_REPO_URL: ${HOST_GITHUB_REPO_URL:-}
       # TURN. The backend mints short-lived relay credentials from this secret — it must be the
       # same value the coturn service below is started with, or every allocation is rejected
       # with a 401 that looks exactly like an unreachable server.
@@ -109,9 +124,6 @@ services:
       STORAGE_DOCUMENT_BUCKET: ${STORAGE_DOCUMENT_BUCKET:-}
       STORAGE_IDENTITY_BUCKET: ${STORAGE_IDENTITY_BUCKET:-}
       STORAGE_MESSAGING_BUCKET: ${STORAGE_MESSAGING_BUCKET:-}
-      # Where invite links point (Super Admin -> Paralegal invites, api/user_invites.rs). Without
-      # it the backend falls back to https://localhost:5173 and every invite link is dead.
-      FRONTEND_BASE_URL: https://${DEPLOY_DOMAIN}
       #
       # Optional, all off unless .env.deploy sets them. Each is passed as `${X:-}`, and every
       # reader treats an empty value exactly like an unset one, so leaving them out keeps
@@ -119,9 +131,8 @@ services:
       #   HOST_OPERATOR_NSEC + HOST_BADGE_RELAYS: Host-signed Nostr badges for approved lawyers,
       #     published to those public relays (services/nostr_badge.rs; skipped when unset).
       #   HOST_ORG_SLUG/NAME/URL: this Host's Global Server Directory entry (nostr_org_directory.rs).
-      #   HOST_GITHUB_TOKEN + HOST_GITHUB_REPO_URL: files support tickets as GitHub issues
-      #     (github_issue_outbox.rs). Can also be set from the dashboard instead, which stores
-      #     it in the database. Unset = the worker stays off.
+      #   (HOST_GITHUB_TOKEN / HOST_GITHUB_REPO_URL are passed further up, with the outbox note;
+      #    they can also be set from the dashboard, which stores them in the database.)
       #   LOG_FORMAT: "json" for one JSON object per log line (easier to search in Cloud
       #     Logging); anything else, or unset, is the human-readable format.
       HOST_OPERATOR_NSEC: ${HOST_OPERATOR_NSEC:-}
@@ -129,8 +140,6 @@ services:
       HOST_ORG_SLUG: ${HOST_ORG_SLUG:-}
       HOST_ORG_NAME: ${HOST_ORG_NAME:-}
       HOST_ORG_URL: ${HOST_ORG_URL:-}
-      HOST_GITHUB_TOKEN: ${HOST_GITHUB_TOKEN:-}
-      HOST_GITHUB_REPO_URL: ${HOST_GITHUB_REPO_URL:-}
       LOG_FORMAT: ${LOG_FORMAT:-}
       # Release label served by GET /api/version. Set per deploy by scripts/deploy-roll.sh
       # (from `git describe` in CD), never in .env.deploy, so it always matches the images.
@@ -141,6 +150,47 @@ services:
       timeout: 5s
       retries: 5
       start_period: 5s
+
+  # Lightning / on-chain payments, refunds and monthly pro bono codes. A second binary out of
+  # the SAME backend image (the workspace build already produces it), not a second build.
+  #
+  # It was absent from every compose file until now, so a deployment shipped with none of those
+  # routes answering — the frontend's calls to VITE_PAYWALL_SERVER_URL simply failed to
+  # connect, which reads as "pro bono code generation is broken" rather than as a missing
+  # service.
+  paywall:
+    # Same tag as the backend: CD pushes only per-commit tags, never :latest, so a fixed :latest
+    # here meant deploys never updated (or even created) this service.
+    image: ${AR_HOST}/backend:${IMAGE_TAG:-latest}
+    build:
+      context: .
+      dockerfile: Dockerfile.backend
+    command: ["./paywall"]
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      # Same database as the backend: pro_bono_codes, invoices and refunds are read by both.
+      DATABASE_URL: postgres://test_user:${POSTGRES_PASSWORD}@db:5432/autodrafter
+      USE_HTTPS: "false" # Caddy terminates TLS, same as the backend
+      JWT_SECRET: ${JWT_SECRET}
+      AUTODRAFTER_SECRET: ${AUTODRAFTER_SECRET}
+      # PAYMENT_GATE: unset means paid booking is refused and pro bono is the only route.
+      PAYMENTS_ENABLED: ${PAYMENTS_ENABLED:-}
+      # Paid booking only. Optional while PAYMENTS_ENABLED is off (the paywall starts without them
+      # and serves pro bono codes); all four are required once it is on, or the paywall refuses
+      # to start. Set them in .env.deploy when a server starts taking payments.
+      PLATFORM_WALLET: ${PLATFORM_WALLET:-}
+      BTCPAY_URL: ${BTCPAY_URL:-}
+      BTCPAY_API_KEY: ${BTCPAY_API_KEY:-}
+      BTCPAY_STORE_ID: ${BTCPAY_STORE_ID:-}
+    healthcheck:
+      # No /health route on this service, so the check is "is the port answering at all".
+      test: ["CMD-SHELL", "curl -sf http://localhost:8084/ -o /dev/null || curl -s http://localhost:8084/ -o /dev/null -w '%{http_code}' | grep -q '^[45]' || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
 
   yjs:
     image: ${AR_HOST}/yjs:${IMAGE_TAG:-latest}
@@ -229,6 +279,14 @@ services:
         VITE_API_URL: /backend
         VITE_WS_URL_QUILL: /yjs
         VITE_WS_URL_PEER: /peerjs
+        # The paywall (payments, refunds, pro bono codes) gets a path like the three above:
+        # caddy/routes.caddy sends /paywall/* to it. Without this the bundle bakes in api.ts's
+        # localhost:8084 default and every pro bono call goes to the visitor's own machine.
+        VITE_PAYWALL_SERVER_URL: /paywall
+        # Without this the bundle falls back to "websocket" — the transport whose messages the
+        # server can read, since it holds the at-rest key. mls is genuinely end-to-end: the
+        # backend only records that a conversation exists.
+        VITE_CHAT_TRANSPORT: mls
         # Spelled out explicitly rather than relying on the Dockerfile/code default --
         # the firm's policy is MLS for room chat; this is belt-and-suspenders so the
         # deploy config says what it means instead of depending on an implicit fallback.
@@ -254,6 +312,7 @@ services:
       # remove them together with the matching Caddyfile blocks and firewall rules.
       - "6969:6969"
       - "1234:1234"
+      - "8084:8084"
       - "9000:9000"
     volumes:
       # Persists Let's Encrypt certificates across container restarts — without this, every

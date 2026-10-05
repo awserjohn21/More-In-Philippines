@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Rolls the deploy VM to one image tag: back up, migrate, swap backend/web/yjs/peerjs, health-check,
+# Rolls the deploy VM to one image tag: back up, migrate, swap backend/paywall/web/yjs/peerjs, health-check,
 # and put the previous tag back if the new one doesn't come up.
 #
 # Runs on the deploy VM, as root, from /opt/autodrafter. Called over the IAP tunnel by the
@@ -20,7 +20,9 @@ cd /opt/autodrafter
 NEW_TAG="${1:?usage: deploy-roll.sh <image-tag> [release-label]}"
 NEW_VERSION="${2:-$NEW_TAG}"
 DC=(docker compose -f docker-compose.deploy.yaml --env-file .env.deploy)
-SERVICES=(backend web yjs peerjs)
+# paywall runs the second binary from the backend image (payments, refunds, pro bono codes).
+# It was missing here, so no deploy ever created or updated it.
+SERVICES=(backend paywall web yjs peerjs)
 DOMAIN=$(grep '^DEPLOY_DOMAIN=' .env.deploy | cut -d= -f2-)
 AR_HOST=$(grep '^AR_HOST=' .env.deploy | cut -d= -f2-)
 # Which Caddy config the web container runs (docker-compose.deploy.yaml). Unset = Caddyfile, the
@@ -67,12 +69,22 @@ yjs_status() {
     -H 'Sec-WebSocket-Key: ZGVwbG95LWhlYWx0aGNoZWNr' "$url" || true
 }
 
+# The paywall answers an unauthenticated settings request with its own 401; the SPA fallback
+# would answer 200, so this proves /paywall reaches the paywall service.
+paywall_status() {
+  local url
+  if [ "$CADDYFILE" = "Caddyfile.lb" ]; then url="http://127.0.0.1/paywall/probono-settings/0"
+  else url="https://$DOMAIN/paywall/probono-settings/0"; fi
+  curl -sS -o /dev/null -w '%{http_code}' --max-time 5 --resolve "$DOMAIN:443:127.0.0.1" "$url" || true
+}
+
 # Each check looks for that service's own answer, not just a 200: a missing route falls through to
 # the SPA, which answers 200 with index.html to everything.
 routes_ok() {
   [ "$(site /backend/health)" = "ok" ] \
     && [[ "$(site /peerjs/)" == *'"PeerJS Server"'* ]] \
-    && [ "$(yjs_status)" = "403" ]
+    && [ "$(yjs_status)" = "403" ] \
+    && [ "$(paywall_status)" = "401" ]
 }
 
 # Web images from before the path routes (anything older than caddy/routes.caddy) only have the
@@ -83,12 +95,14 @@ has_routes() {
   docker run --rm --entrypoint test "$AR_HOST/web:$1" -f /etc/caddy/routes.caddy 2>/dev/null
 }
 
-# The backend's own /health does a real SELECT 1; the site check goes through Caddy.
+# The backend's own /health does a real SELECT 1; the site check goes through Caddy. The paywall
+# has no /health route, so its container check is "does the port answer at all" (no -f).
 healthy() {
   local check_routes=false
   has_routes "$1" && check_routes=true
   for _ in $(seq 1 18); do # up to 90 s
     if "${DC[@]}" exec -T backend curl -fsS http://localhost:6969/health > /dev/null \
+      && "${DC[@]}" exec -T paywall curl -sS -o /dev/null http://localhost:8084/ \
       && site / > /dev/null \
       && { [ "$check_routes" = false ] || routes_ok; }; then
       return 0

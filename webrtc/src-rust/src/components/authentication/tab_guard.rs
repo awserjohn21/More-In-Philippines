@@ -13,6 +13,7 @@ use crate::components::authentication::global_auth::{check_auth_bearer, claims_f
 use crate::components::errors::ApiError;
 use crate::components::services::tab_access_cache::TabAccessCache;
 use crate::components::structs::auth::Claims;
+use crate::components::structs::roles::is_host_role;
 use crate::components::structs::tab_permissions::tab_eligible;
 
 /// Pure decision function -- no I/O, unit-testable without a database.
@@ -26,7 +27,7 @@ pub fn tab_decision(cache: Option<&TabAccessCache>, role: &str, tab_key: &str) -
     if !tab_eligible(tab_key, role) {
         return false;
     }
-    if role == "super_admin" {
+    if is_host_role(role) {
         return true;
     }
     match cache {
@@ -148,6 +149,34 @@ mod tests {
             assert!(tab_decision(Some(&cache), "super_admin", tab));
         }
         assert!(tab_decision(None, "super_admin", TAB_LAWYERS));
+    }
+
+    #[test]
+    fn the_host_is_decided_identically_under_either_name() {
+        // Stage A of the rename: both names are the Host, for every tab and with any cache state.
+        let cache = TabAccessCache::new();
+        for tab in VALID_TAB_KEYS {
+            assert_eq!(
+                tab_decision(Some(&cache), "host", tab),
+                tab_decision(Some(&cache), "super_admin", tab),
+                "host and super_admin must be decided the same for {tab}"
+            );
+            assert_eq!(tab_eligible(tab, "host"), tab_eligible(tab, "super_admin"));
+        }
+        assert!(tab_decision(None, "host", TAB_LAWYERS));
+    }
+
+    #[test]
+    fn tech_is_accepted_by_the_vocabulary_but_granted_nothing() {
+        // `tech` has no entry in TAB_ELIGIBILITY, so it is ineligible for every tab and denied everywhere.
+        let cache = TabAccessCache::new();
+        for tab in VALID_TAB_KEYS {
+            assert!(
+                !tab_eligible(tab, "tech"),
+                "tech must not be eligible for {tab}"
+            );
+            assert!(!tab_decision(Some(&cache), "tech", tab));
+        }
     }
 
     #[test]

@@ -55,7 +55,7 @@ schema_text() {
     --exclude-table=public._sqlx_migrations | grep -v '^\\\(un\)\?restrict '
 }
 WORK=$(mktemp -d)
-trap 'docker rm -f "$NAME" > /dev/null 2>&1 || true; rm -rf "$WORK"' EXIT
+trap 'docker rm -f -v "$NAME" > /dev/null 2>&1 || true; rm -rf "$WORK"' EXIT
 
 echo "==> starting a throwaway postgres:16"
 for _ in $(seq 1 60); do

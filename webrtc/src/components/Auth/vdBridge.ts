@@ -135,6 +135,14 @@ export async function completeBridgeLogin(payload: BridgeLoginPayload): Promise<
  * firing before the reply lands) cannot start two logins racing each other. */
 let handling = false;
 
+/** Set by VdBridgeNavigator, which owns the dialog: an embedded sign-in asks
+ * the person first, as the `?vdlogin=` link already does. */
+let askToConfirm: ((payload: BridgeLoginPayload) => Promise<boolean>) | null = null;
+
+export function setBridgeConfirm(ask: ((payload: BridgeLoginPayload) => Promise<boolean>) | null): void {
+  askToConfirm = ask;
+}
+
 export function installVdBridgeListener(): void {
   // Only meaningful when this app is embedded. Cheap to check, not a security
   // boundary: it just skips adding a listener that would never fire standalone.
@@ -150,8 +158,15 @@ export function installVdBridgeListener(): void {
       } as WindowPostMessageOptions);
     };
 
-    completeBridgeLogin(ev.data)
-      .then((status) => reply(status))
+    let confirmed: Promise<boolean> = Promise.resolve(true);
+    if (askToConfirm) {
+      // First, so the app lifts its "signing you in" cover, which would hide the question.
+      reply("confirm");
+      confirmed = askToConfirm(ev.data);
+    }
+
+    confirmed
+      .then((ok) => (ok ? completeBridgeLogin(ev.data).then((status) => reply(status)) : reply("cancelled")))
       .catch((err) => {
         reply("error", err?.response?.data?.message ?? err?.message ?? "bridge login failed");
       })

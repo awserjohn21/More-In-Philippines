@@ -1,8 +1,9 @@
-import { useEffect } from "react";
+import { useEffect, useMemo } from "react";
 import { Outlet } from "react-router-dom";
 import { ThemeProvider, CssBaseline } from "@mui/material";
 import { useThemeState } from "../States/ThemeState";
-import { lightTheme, darkTheme } from "../../theme";
+import { useBrandingState } from "../States/BrandingState";
+import { lightTheme, darkTheme, applyBranding } from "../../theme";
 
 /**
  * Supplies the mode-aware theme (+ a matching `CssBaseline`) to every
@@ -20,7 +21,19 @@ import { lightTheme, darkTheme } from "../../theme";
  */
 export default function AuthenticatedThemeProvider() {
   const mode = useThemeState((state) => state.mode);
-  const theme = mode === "dark" ? darkTheme : lightTheme;
+  const branding = useBrandingState((s) => s.branding);
+  const loadBranding = useBrandingState((s) => s.load);
+
+  useEffect(() => {
+    void loadBranding();
+  }, [loadBranding]);
+
+  // Memoised because `createTheme` on every render would hand ThemeProvider a new object each
+  // time and re-render the whole authenticated tree.
+  const theme = useMemo(
+    () => applyBranding(mode === "dark" ? darkTheme : lightTheme, branding),
+    [mode, branding],
+  );
 
   // CSS modules cannot read the MUI theme, and nothing marks the mode on the DOM, so every
   // `.module.css` in the app was pinned to its light-mode colours — a white modal with dark

@@ -30,7 +30,7 @@ pub async fn onchain_payment_forwarder(db: Pool<Postgres>) {
         sleep(check_interval).await;
         iteration += 1;
 
-        if iteration % 5 == 0 {
+        if iteration.is_multiple_of(5) {
             cleanup_expired_payments(&db).await;
         }
 

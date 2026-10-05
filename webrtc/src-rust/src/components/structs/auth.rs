@@ -78,15 +78,6 @@ impl ChallengeStore {
     }
 }
 
-/// Metadata used for digital signature verification.
-#[derive(Serialize, Deserialize, Debug)]
-pub struct CustomMetadata {
-    /// The public key associated with the metadata.
-    pubkey: String,
-    /// A list of tags representing attributes (e.g., ["attr", "is_lawyer", "true"]).
-    pub tags: Vec<Vec<String>>,
-}
-
 /// Simplified Nostr event used for authentication and metadata exchange.
 #[derive(Serialize, Deserialize, Debug)]
 pub struct NostrEventPayload {
@@ -102,57 +93,6 @@ pub struct NostrEventPayload {
     pub pubkey: String,
 }
 
-impl NostrEventPayload {
-    /// Push lawyer metadata \["attr", "is_lawyer", "true"\] to event tags
-    pub fn add_as_lawyer(&mut self) -> Result<String, Box<dyn std::error::Error>> {
-        if !(self.kind >= 10000 && self.kind <= 20000) {
-            return Err("Kind not set for custom metadata".into());
-        }
-
-        self.tags.push(vec![
-            "attr".to_string(),
-            "is_lawyer".to_string(),
-            "true".to_string(),
-        ]);
-        Ok("Added as lawyer".to_string())
-    }
-
-    /// Returns a tuple (CustomMetadata, Signature) from an event with attributes and attestation in tags
-    pub fn to_custom_metadata_struct_with_sig(
-        &self,
-    ) -> Result<(CustomMetadata, String), Box<dyn std::error::Error>> {
-        let (attr, signature) = match self.extract_metadata() {
-            Ok((attr, signature)) => (attr, signature),
-            Err(e) => return Err(e),
-        };
-        Ok((
-            CustomMetadata {
-                pubkey: self.pubkey.clone(),
-                tags: attr,
-            },
-            signature,
-        ))
-    }
-    /// Returns a tuple (Attribute Vector, Signature) from an event with attributes and attestation in tags
-    pub fn extract_metadata(
-        &self,
-    ) -> Result<(Vec<Vec<String>>, String), Box<dyn std::error::Error>> {
-        let mut metadata: Vec<Vec<String>> = vec![];
-        let mut signature: String = "".to_string();
-        for tag in self.tags.iter() {
-            if tag[0] == "attr" {
-                metadata.push(tag.clone());
-            } else if tag[0] == "attestation" {
-                signature = tag[2].to_string();
-            } else {
-                return Err(format!("Invalid attribute tag \"{}\"", tag[0].as_str()).into());
-            }
-        }
-
-        Ok((metadata, signature))
-    }
-}
-
 /// Default for `Claims.approval_status` when decoding a token minted before the field
 /// existed. `"approved"` avoids force-logging-out every existing session on deploy.
 fn default_claims_approval_status() -> String {
@@ -166,11 +106,12 @@ pub struct Claims {
     pub sub: String,
     /// Internal database ID of the user.
     pub user_id: i32,
-    /// User role (e.g., "user", "lawyer"). For the Host persona this is always the literal
-    /// `"super_admin"` -- the wire value, matched against `users.is_super_admin` and every
-    /// `role IN ('super_admin', ...)` DB CHECK constraint. "Host" is the product/UI name only;
-    /// see `webrtc/docs/Change-Code-docs.md` ("Super Admin vs Host") for why this value is
-    /// frozen and every other boundary that must keep using it.
+    /// User role (e.g., "client", "lawyer"). For the Host persona this is `structs::roles::HOST_ROLE`
+    /// (currently `"super_admin"`), matched against `users.role` and the role CHECK constraints.
+    /// "Host" is the product/UI name, and the stored value is being renamed to it in stages: until
+    /// stage C, a token may carry EITHER name, so never compare this to the literal -- use
+    /// `roles::is_host_role`. See `webrtc/docs/Change-Code-docs.md` ("Super Admin vs Host") and
+    /// `db/migrations/SHARED_DB_CATCHUP.md` for the stages and what stays frozen.
     pub role: String,
     /// Type of token ("access" or "refresh").
     pub token_type: String,
@@ -191,10 +132,11 @@ pub struct Claims {
 
 /// Everything the login gate needs, in one row.
 ///
-/// Deliberately separate from [`UserInfo`]: this carries every persona flag, none of which
-/// belong in the profile-shaped struct that `database_query`/`database_admin` select into.
-/// `query_as!` requires an exact column↔field match, so widening `UserInfo` would force every
-/// one of its ~6 call sites to grow columns it has no use for.
+/// Deliberately separate from [`UserInfo`]: this carries the account's `role` and the approval
+/// columns the gate reads, which don't belong in the profile-shaped struct that
+/// `database_query`/`database_admin` select into. `query_as!` requires an exact column↔field
+/// match, so widening `UserInfo` would force every one of its ~6 call sites to grow columns it
+/// has no use for.
 ///
 /// Deliberately does NOT carry `deactivated_at`: deactivation is checked via a fresh
 /// `ensure_account_active` DB read at login time (see `unified_auth::gate_and_issue_session`)
@@ -203,18 +145,23 @@ pub struct Claims {
 pub struct LoginUserRow {
     pub id: i32,
     pub npub: String,
-    pub is_lawyer: bool,
-    pub is_super_admin: bool,
-    pub is_paralegal: bool,
+    /// `users.role`: one of `client` / `lawyer` / `paralegal` / `super_admin`.
+    pub role: String,
     pub approval_status: String,
     pub rejection_feedback: Option<String>,
 }
 
 /// Essential user information for session state.
+///
+/// `role` is the source of truth. `is_lawyer` / `is_super_admin` are derived from it in the
+/// SELECT (`role = 'lawyer' AS "is_lawyer!"`) and still serialised, so existing clients keep
+/// working for one release; they are removed together with the `users` booleans in the contract
+/// migration. Nothing in the backend should read them to make a decision -- use `role`.
 #[derive(Serialize, Deserialize)]
 pub struct UserInfo {
     pub id: i32,
     pub npub: String,
+    pub role: String,
     pub is_lawyer: bool,
     pub approval_status: String,
     pub is_super_admin: bool,
@@ -394,29 +341,4 @@ pub struct InnerData {
 pub struct DocSigning {
     /// Path or identifier for the key file used for signing.
     pub key_file: String,
-}
-
-#[cfg(test)]
-mod tests {
-    use nostr::{event::kind, types::metadata};
-
-    use super::*;
-
-    #[test]
-    fn test_add_attr() {
-        let mut event: NostrEventPayload = NostrEventPayload {
-            kind: 1,
-            created_at: 123,
-            tags: vec![],
-            content: "".to_string(),
-            pubkey: "public key".to_string(),
-        };
-        event.add_as_lawyer();
-
-        println!("{:?}", event);
-
-        // let metadata_tag: MetadataTag = serde_json::from_str(json).unwrap();
-
-        println!("event: {:?}", event);
-    }
 }

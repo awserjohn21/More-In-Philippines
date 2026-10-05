@@ -26,6 +26,7 @@ use crate::components::structs::auth::{
     ChallengeQuery, ChallengeStore, Claims, NostrEventPayload, SignupRequest, UserInfo,
     VerifyLoginRequest,
 };
+use crate::components::structs::roles::canonical_role;
 
 static JWT_SECRET: OnceLock<String> = OnceLock::new();
 
@@ -36,7 +37,8 @@ pub fn jwt_secret() -> &'static str {
     JWT_SECRET.get_or_init(|| env::var("JWT_SECRET").expect("JWT_SECRET not set"))
 }
 
-/// Inserts a new user (npub, is_lawyer) into the database.
+/// Inserts a new user (npub, role) into the database -- `lawyer` when `is_lawyer` is requested,
+/// otherwise `client`.
 ///
 /// If the user is a lawyer, it also creates a dedicated room for them.
 /// Returns a JSON response with the user's ID, name, and lawyer status.
@@ -52,32 +54,99 @@ pub async fn register_user(
     // attested as a verified lawyer. On conflict we do NOT touch approval_status,
     // so an already-approved client upgrading to lawyer is not silently demoted
     // (the dedicated `promote_user` path handles that transition).
-    let user_result = sqlx::query!(
-        "
-        INSERT INTO users (npub, is_lawyer, approval_status, profile_pic_url, live_check_photo)
-        VALUES ($1, $2, CASE WHEN $2 THEN 'pending' ELSE 'approved' END, $3, $4)
-        ON CONFLICT (npub)
-        DO UPDATE SET
-            is_lawyer = users.is_lawyer OR EXCLUDED.is_lawyer,
-            approval_status = CASE
-                WHEN EXCLUDED.is_lawyer THEN 'pending'
-                ELSE users.approval_status
-            END,
-            profile_pic_url = COALESCE(EXCLUDED.profile_pic_url, users.profile_pic_url),
-            live_check_photo = COALESCE(EXCLUDED.live_check_photo, users.live_check_photo)
-        RETURNING id, npub, is_lawyer
-        ",
-        form.npub,
-        form.is_lawyer,
-        form.profile_pic_url.as_deref(),
-        form.live_check_photo.as_deref()
-    )
-    .fetch_one(pool.get_ref())
+    //
+    // `role` holds one value, so only a client (or an existing lawyer) can apply as a lawyer. A
+    // paralegal or Host who tries is refused up front with 409 `ROLE_CONFLICT`, before anything
+    // is written. Under the old independent flags the application was ORed on instead, and since
+    // `approval_status` is one column shared by every persona the 'pending' it set locked the
+    // account out of staff login.
+    if form.is_lawyer {
+        let held = sqlx::query_scalar!("SELECT role FROM users WHERE npub = $1", form.npub)
+            .fetch_optional(pool.get_ref())
+            .await;
+        match held {
+            Ok(Some(role)) if role != "client" && role != "lawyer" => {
+                return error_response(
+                    StatusCode::CONFLICT,
+                    "This account already holds a different role and cannot apply as a lawyer",
+                    "ROLE_CONFLICT",
+                );
+            }
+            Ok(_) => {}
+            Err(e) => {
+                error!(error = ?e, npub = %form.npub, "[AUTH] role lookup failed during registration");
+                return HttpResponse::InternalServerError().json(serde_json::json!({
+                    "error": "Failed to register user.",
+                    "code": "USER_REGISTER_FAILED"
+                }));
+            }
+        }
+    }
+
+    // One transaction for the user, the lawyer's profile row and their approval request. The sync
+    // trigger (migration 079) copies the new lawyer's `users.approval_status` -- the column default,
+    // 'approved' -- into the request row the moment the users row exists, and the upsert below is what
+    // makes it 'pending'. Outside a transaction that 'approved' would be briefly observable.
+    //
+    // Registering as a lawyer resets the request to 'pending' even for an existing lawyer; that is what
+    // the single-column version of this statement always did, preserved as it was.
+    let user_result = async {
+        let mut tx = pool.begin().await?;
+
+        let user = sqlx::query!(
+            "
+            INSERT INTO users (npub, role, profile_pic_url)
+            VALUES ($1, CASE WHEN $2 THEN 'lawyer' ELSE 'client' END, $3)
+            ON CONFLICT (npub)
+            DO UPDATE SET
+                role = CASE
+                    WHEN users.role = 'client' AND EXCLUDED.role = 'lawyer' THEN 'lawyer'
+                    ELSE users.role
+                END,
+                profile_pic_url = COALESCE(EXCLUDED.profile_pic_url, users.profile_pic_url)
+            RETURNING id, npub, role
+            ",
+            form.npub,
+            form.is_lawyer,
+            form.profile_pic_url.as_deref()
+        )
+        .fetch_one(&mut *tx)
+        .await?;
+
+        if form.is_lawyer && user.role == "lawyer" {
+            // Every lawyer owns a profile row (fee and pro bono limit live there, and the lawyer_id
+            // foreign keys point at it) and exactly one approval request.
+            sqlx::query!(
+                "INSERT INTO lawyer_profiles (user_id) VALUES ($1) ON CONFLICT (user_id) DO NOTHING",
+                user.id
+            )
+            .execute(&mut *tx)
+            .await?;
+
+            sqlx::query!(
+                "INSERT INTO lawyer_approval_requests (user_id, approval_status, live_check_photo)
+                 VALUES ($1, 'pending', $2)
+                 ON CONFLICT (user_id) DO UPDATE
+                    SET approval_status  = 'pending',
+                        live_check_photo = COALESCE(EXCLUDED.live_check_photo,
+                                                    lawyer_approval_requests.live_check_photo),
+                        updated_at       = now()",
+                user.id,
+                form.live_check_photo.as_deref()
+            )
+            .execute(&mut *tx)
+            .await?;
+        }
+
+        tx.commit().await?;
+        Ok::<_, sqlx::Error>(user)
+    }
     .await;
 
     match user_result {
         Ok(user) => {
-            if user.is_lawyer {
+            let is_lawyer = user.role == "lawyer";
+            if is_lawyer {
                 if let Err(e) = create_room_for_user(pool.get_ref(), user.id, &user.npub).await {
                     error!(error = ?e, user_id = user.id, npub = %user.npub, "[AUTH] room creation failed during registration");
                     return HttpResponse::InternalServerError().json(serde_json::json!({
@@ -101,17 +170,18 @@ pub async fn register_user(
             // 2026-07-24: a badge attests role and standing, and self-registration
             // vouches for nothing). Lawyers land 'pending' and receive the lawyer
             // badge only once approved, from the `approve_lawyer` chokepoint.
-            info!(user_id = user.id, npub = %user.npub, is_lawyer = user.is_lawyer, "[AUTH] user registered");
+            info!(user_id = user.id, npub = %user.npub, role = %user.role, "[AUTH] user registered");
 
             HttpResponse::Ok().json(serde_json::json!({
-                "message": if user.is_lawyer {
+                "message": if is_lawyer {
                     "Lawyer registered and room created successfully."
                 } else {
                     "User registered successfully (no room created)."
                 },
                 "user_id": user.id,
                 "user_name": user.npub,
-                "is_lawyer": user.is_lawyer
+                "role": user.role,
+                "is_lawyer": is_lawyer
             }))
         }
         Err(e) => {
@@ -331,7 +401,8 @@ pub fn verify_signature(event: &NostrEventPayload, sig_hex: &str) -> bool {
 pub fn refresh_cookie_name_for_role(role: &str) -> &'static str {
     match role {
         "lawyer" => "refresh_token_lawyer",
-        "super_admin" => "refresh_token_super_admin",
+        // The cookie name is a wire value browsers already hold, so the Host keeps it under either role.
+        "super_admin" | "host" => "refresh_token_super_admin",
         "paralegal" => "refresh_token_paralegal",
         _ => "refresh_token_client",
     }
@@ -421,31 +492,6 @@ pub async fn logout_user(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> imp
         .insert_header(("Set-Cookie", format!("{end_cookie}; Partitioned")))
         .json(serde_json::json!({ "message": "Logout successful" }))
 }
-
-/// Validates the `Authorization: Bearer <token>` header.
-///
-/// Decodes the JWT and returns the user `Claims`. This does not fall back to cookies.
-// pub fn check_auth_bearer(req: &HttpRequest) -> Result<Claims, actix_web::HttpResponse> {
-//     if let Some(auth_header) = req.headers().get("Authorization") {
-//         if let Ok(auth_str) = auth_header.to_str() {
-//             if auth_str.to_lowercase().starts_with("bearer ") {
-//                 let token = auth_str[7..].trim();
-//                 let secret = jwt_secret();
-//                 if let Ok(token_data) = decode::<Claims>(
-//                     token,
-//                     &DecodingKey::from_secret(secret.as_bytes()),
-//                     &Validation::default(),
-//                 ) {
-//                     return Ok(token_data.claims);
-//                 } else {
-//                     return Err(actix_web::HttpResponse::Unauthorized().body("Invalid token"));
-//                 }
-//             }
-//         }
-//     }
-
-//     Err(actix_web::HttpResponse::Unauthorized().body("Missing Authorization bearer token"))
-// }
 
 /// Decodes and validates a raw access-token string into `Claims`.
 ///
@@ -631,7 +677,7 @@ pub async fn refresh_token(
     // fallback would otherwise map garbage silently to `refresh_token_client`) so this fails
     // loud on an unrecognized role instead of guessing.
     let refresh_cookie_name = match auth_context.as_deref() {
-        Some(role @ ("lawyer" | "client" | "super_admin" | "paralegal")) => {
+        Some(role @ ("lawyer" | "client" | "super_admin" | "host" | "paralegal")) => {
             refresh_cookie_name_for_role(role)
         }
         _ => {
@@ -754,18 +800,25 @@ pub async fn refresh_token(
 
     // At this point, the refresh token is valid. Issue a new access token (and rotate refresh token).
     let npub = claims.sub.clone();
-    let role = claims.role.clone();
+    // Re-mint under the canonical role instead of copying the old token's. Refresh tokens rotate with a
+    // fresh expiry each time, so copying would let a continuously used Host session carry an old name
+    // for ever; canonicalising upgrades it on its next refresh. A no-op while the Host's stored name and
+    // `HOST_ROLE` coincide, and every other role passes through unchanged.
+    let role = canonical_role(&claims.role).to_string();
 
     // Re-read approval_status fresh from the DB (rather than carrying over the old token's
     // value) so it doesn't stay stale for a full refresh-token lifetime (30 days) when it can
     // instead be refreshed every access-token rotation.
-    let row = sqlx::query!("SELECT approval_status FROM users WHERE id = $1", user_id)
-        .fetch_optional(pool.get_ref())
-        .await
-        .map_err(|e| {
-            error!(error = ?e, user_id, "[AUTH] db error while refreshing approval status");
-            ApiError::Db(e)
-        })?;
+    let row = sqlx::query!(
+        "SELECT approval_status AS \"approval_status!\" FROM account_approval WHERE user_id = $1",
+        user_id
+    )
+    .fetch_optional(pool.get_ref())
+    .await
+    .map_err(|e| {
+        error!(error = ?e, user_id, "[AUTH] db error while refreshing approval status");
+        ApiError::Db(e)
+    })?;
 
     let approval_status = row
         .map(|r| r.approval_status)
@@ -882,7 +935,7 @@ pub async fn verify_challenge(
 pub async fn get_or_create_user(pool: &sqlx::PgPool, npub: &str) -> Result<UserInfo, ApiError> {
     if let Some(user) = sqlx::query_as!(
         UserInfo,
-        "SELECT id, npub, is_lawyer, approval_status, is_super_admin, rejection_feedback, profile_pic_url, lightning_contact, consultation_fee_sats, onchain_address FROM users WHERE npub = $1",
+        "SELECT u.id, u.npub, u.role, u.role = 'lawyer' AS \"is_lawyer!\", aa.approval_status AS \"approval_status!\", u.role IN ('super_admin', 'host') AS \"is_super_admin!\", aa.rejection_feedback, u.profile_pic_url, u.lightning_contact, lp.consultation_fee_sats, lpm.onchain_address FROM users u JOIN account_approval aa ON aa.user_id = u.id LEFT JOIN lawyer_profiles lp ON lp.user_id = u.id LEFT JOIN lawyer_payment_methods lpm ON lpm.user_id = u.id WHERE u.npub = $1",
         npub
     )
     .fetch_optional(pool)
@@ -894,7 +947,7 @@ pub async fn get_or_create_user(pool: &sqlx::PgPool, npub: &str) -> Result<UserI
     // Create new user if non existent
     let new_user = sqlx::query_as!(
         UserInfo,
-        "INSERT INTO users (npub, is_lawyer, approval_status) VALUES ($1, false, 'approved') RETURNING id, npub, is_lawyer, approval_status, is_super_admin, rejection_feedback, profile_pic_url, lightning_contact, consultation_fee_sats, onchain_address",
+        "INSERT INTO users (npub) VALUES ($1) RETURNING id, npub, role, role = 'lawyer' AS \"is_lawyer!\", 'approved'::text AS \"approval_status!\", role IN ('super_admin', 'host') AS \"is_super_admin!\", NULL::text AS \"rejection_feedback?\", profile_pic_url, lightning_contact, NULL::int4 AS \"consultation_fee_sats?\", NULL::text AS \"onchain_address?\"",
         npub
     )
     .fetch_one(pool)
@@ -986,4 +1039,48 @@ pub fn build_refresh_cookie(refresh_token: String, refresh_cookie_name: &str) ->
         // the real one. Search `; Partitioned"` to find them all.
         .expires(OffsetDateTime::now_utc() + Duration::hours(24 * 30))
         .finish()
+}
+
+#[cfg(test)]
+mod role_tests {
+    use super::*;
+
+    #[test]
+    fn the_hosts_refresh_cookie_keeps_its_name_under_either_role() {
+        // The cookie name is a wire value browsers already hold; renaming the role must not rename it.
+        assert_eq!(
+            refresh_cookie_name_for_role("super_admin"),
+            "refresh_token_super_admin"
+        );
+        assert_eq!(
+            refresh_cookie_name_for_role("host"),
+            "refresh_token_super_admin"
+        );
+    }
+
+    #[test]
+    fn other_roles_keep_their_own_refresh_cookies() {
+        assert_eq!(
+            refresh_cookie_name_for_role("lawyer"),
+            "refresh_token_lawyer"
+        );
+        assert_eq!(
+            refresh_cookie_name_for_role("paralegal"),
+            "refresh_token_paralegal"
+        );
+        assert_eq!(
+            refresh_cookie_name_for_role("client"),
+            "refresh_token_client"
+        );
+    }
+
+    #[test]
+    fn a_refreshed_role_is_re_minted_canonically_and_only_the_host_changes() {
+        // What `refresh_token` now does with the role it read off the old token.
+        let refreshed = |old: &str| canonical_role(old).to_string();
+        assert_eq!(refreshed("host"), refreshed("super_admin"));
+        assert_eq!(refreshed("lawyer"), "lawyer");
+        assert_eq!(refreshed("client"), "client");
+        assert_eq!(refreshed("paralegal"), "paralegal");
+    }
 }

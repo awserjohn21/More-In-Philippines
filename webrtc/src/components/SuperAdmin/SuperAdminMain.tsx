@@ -27,6 +27,7 @@ import ServerLogsPage from "./ServerLogs/ServerLogsPage";
 import TabPermissionsEditor from "./TabPermissions/TabPermissionsEditor";
 import ProfileBadge from "../ProfileSettings/components/ProfileBadge";
 import HostGithubConfigPanel from "./HostGithubConfig/HostGithubConfigPanel";
+import BrandingPanel from "./Branding/BrandingPanel";
 import { TAB_ORDER, TAB_META, TabKey } from "./tabCatalog";
 import { HostPageHeader } from "./hostChrome";
 
@@ -64,6 +65,7 @@ const TAB_RENDERERS: Record<TabKey, () => React.ReactNode> = {
     </>
   ),
   github_config: () => <HostGithubConfigPanel />,
+  branding: () => <BrandingPanel />,
 };
 
 const ROLE_LABELS: Record<string, string> = {
@@ -201,6 +203,7 @@ function SuperAdminMain() {
             return (
               <Button
                 key={key}
+                data-tour={`host-tab-${key}`}
                 startIcon={tab.icon}
                 onClick={() => handleNav(tab.path)}
                 sx={{

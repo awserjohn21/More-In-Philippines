@@ -1,13 +1,21 @@
-//! Background sweeper that erases consultation documents (`api::session_documents`).
+//! Lifecycle for consultation documents (`api::session_documents`).
+//!
+//! Two stages, because the storage bucket enforces a retention policy and a delete before it
+//! expires is refused outright (`RetentionPolicyNotMet`):
+//!
+//!   1. **Withdrawal, at session end.** `withdraw_ended_session` soft-deletes every document of
+//!      the session that just ended. `deleted_at` is what every read path filters on, so access
+//!      ends the moment the consultation does.
+//!   2. **Erasure, on the schedule the bucket permits.** The timed passes below delete the
+//!      storage object and then the row, once the retention window has elapsed.
+//!
+//! Access ending and bytes being destroyed are therefore different moments, and saying
+//! otherwise to a participant would describe a system this is not.
 //!
 //! An application sweep rather than a bucket lifecycle rule: a rule deletes bytes behind the
-//! database's back, after which a download presents a row whose object 404s. Two passes, both
-//! ending in real deletion — there is no self-service recovery UI here, so unlike
-//! `attachment_lifecycle` there is nothing between "swept" and "gone".
+//! database's back, after which a download presents a row whose object 404s.
 //!
-//! - **Grace**: a row soft-deleted (`deleted_at`) longer ago than `..._DELETE_GRACE_SECS` is
-//!   erased. The soft delete exists so destroying a contract on a mis-click is reversible for
-//!   a while; this ends that window.
+//! - **Grace**: a row soft-deleted longer ago than `..._DELETE_GRACE_SECS` is erased.
 //! - **Retention**: a row older than `..._RETENTION_SECS` is erased whatever its state.
 //!
 //! Both erase the storage object *before* the row, so a storage failure leaves a row the next
@@ -27,8 +35,15 @@ use tracing::{error, info, warn};
 use crate::components::services::audit_log::{log_event, LogEventParams};
 use crate::components::services::session_doc_store;
 
-/// Mis-click recovery only, so it is the shorter of the two by design: 30 days.
-const DEFAULT_DELETE_GRACE_SECS: i64 = 30 * 24 * 3600;
+/// Set above the documents bucket's own retention window (~186 days), not by recovery appetite.
+///
+/// A shorter grace does not delete anything sooner — the bucket refuses the delete until its
+/// policy expires — it just means the sweep attempts and fails every hour for months. One short
+/// run at a 1-second grace produced 262 `RetentionPolicyNotMet` warnings. Waiting until the
+/// delete can actually succeed is the same outcome without the noise.
+///
+/// Raise this if the bucket's policy is raised; the two are a pair.
+const DEFAULT_DELETE_GRACE_SECS: i64 = 200 * 24 * 3600;
 /// Outer horizon, 2 years. Must stay at or above the file-retention duty the practice is
 /// under — minimisation cannot delete a document a lawyer is still obliged to hold.
 const DEFAULT_RETENTION_SECS: i64 = 730 * 24 * 3600;
@@ -209,6 +224,70 @@ async fn erase_expired(pool: &PgPool, retention_secs: i64) {
         "Consultation document erased at the retention horizon",
     )
     .await;
+}
+
+/// Withdraw every document belonging to a session that has already ended, called from
+/// `end_session_for_room` once the epoch bump has landed.
+///
+/// **Withdrawn, not erased.** The documents bucket enforces a retention policy — a delete
+/// before it expires is refused with `RetentionPolicyNotMet`, so erasing here is not something
+/// the storage layer permits however the application asks. Soft-deleting instead makes the
+/// documents unreachable the moment the consultation ends (`deleted_at` is what every read
+/// path filters on), and leaves the bytes to `erase_soft_deleted` once retention allows.
+///
+/// That split is the honest one: access ends immediately, destruction happens on the schedule
+/// the bucket enforces. Anything that tells a participant the documents are "erased" at session
+/// end is describing a system this one is not.
+///
+/// "Ended" is expressed as `session_epoch < the room's current epoch` rather than as a list of
+/// ids: the bump is the single fact that defines a session being over, so a withdrawal that
+/// failed or was interrupted is simply retried by the next session's end, with no bookkeeping
+/// of its own. It also catches documents from sessions that ended before this existed.
+///
+/// One statement, not a batched loop: this sets a column rather than deleting storage objects,
+/// so there is no per-object work to pace and nothing to cap.
+pub async fn withdraw_ended_session(pool: &PgPool, room_id: i32) {
+    let result = sqlx::query(
+        "UPDATE public.session_documents
+            SET deleted_at = now()
+          WHERE room_id = $1
+            AND deleted_at IS NULL
+            AND session_epoch < (SELECT session_epoch FROM public.rooms WHERE room_id = $1)",
+    )
+    .bind(room_id)
+    .execute(pool)
+    .await;
+
+    match result {
+        Ok(done) if done.rows_affected() > 0 => {
+            info!(
+                room_id,
+                withdrawn = done.rows_affected(),
+                "[session_document_lifecycle] documents withdrawn at session end"
+            );
+            log_event(
+                pool,
+                LogEventParams {
+                    category: "session",
+                    event_type: "session_document.withdrawn_at_session_end",
+                    severity: "info",
+                    actor_user_id: None,
+                    actor_npub: None,
+                    actor_role: None,
+                    message: "Consultation documents withdrawn when the session ended",
+                    details: Some(serde_json::json!({
+                        "room_id": room_id,
+                        "withdrawn": done.rows_affected(),
+                    })),
+                },
+            )
+            .await;
+        }
+        Ok(_) => {}
+        Err(e) => {
+            error!(error = ?e, room_id, "[session_document_lifecycle] end-of-session withdrawal failed");
+        }
+    }
 }
 
 /// Object first, then the row: the reverse orphans bytes that nothing can ever find again.

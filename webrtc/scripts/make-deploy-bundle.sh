@@ -8,8 +8,10 @@
 # compose file, the relay config, the database init files, the deploy/backup scripts, the backup
 # timer, and the migrations. .env.deploy is never in it -- it lives only on each VM.
 #
-# "production" leaves out db/dump.sql: it's the test snapshot, full of test accounts, and
-# production starts from db/prod-schema.sql instead (DB_INIT_FILE in its .env.deploy).
+# Both modes ship the same files today; the mode is kept so each workflow states which server it
+# targets. db/dump.sql is in neither: it's the CI fixture and carries 131 real users' data, so it
+# must never reach a server. Every server starts from db/prod-schema.sql (docker-compose.deploy.yaml's
+# DB_INIT_FILE default), and only when its database volume is empty.
 #
 # Usage: bash webrtc/scripts/make-deploy-bundle.sh <output.tgz> [test|production]
 set -euo pipefail
@@ -33,7 +35,6 @@ files=(
   scripts/backup-to-gcs.sh
   deploy/systemd
 )
-[ "$MODE" = test ] && files+=(db/dump.sql)
 
 # webrtc/* lands at the bundle's top level; the root db/migrations lands at db/migrations, which
 # is where deploy-migrate.sh reads it from on the VM.

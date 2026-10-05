@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE users SET deactivated_at = NOW(), deactivated_by_user_id = $2\n         WHERE id = $1 AND deactivated_at IS NULL\n         RETURNING role",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "role",
+        "type_info": "Varchar"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Int4"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "253a908d856c9b079960cb1ef422b1dcc2a84a0aae150ef181692b0c57ae23f4"
+}

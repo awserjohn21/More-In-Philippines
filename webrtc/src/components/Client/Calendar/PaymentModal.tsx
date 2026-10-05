@@ -3,7 +3,7 @@ import { useState, useEffect, useRef } from "react";
 import axios from "axios";
 import {
 	Dialog, DialogTitle, DialogContent, IconButton, Box, Typography, Card,
-	Button, Stack, Alert, TextField, Checkbox,
+	Button, Stack, Alert, AlertTitle, TextField, Checkbox,
 	FormControlLabel, CircularProgress, LinearProgress, Divider,
 	useMediaQuery, useTheme,
 } from "@mui/material";
@@ -13,6 +13,10 @@ import BoltIcon from "@mui/icons-material/Bolt";
 import CurrencyBitcoinIcon from "@mui/icons-material/CurrencyBitcoin";
 import VolunteerActivismIcon from "@mui/icons-material/VolunteerActivism";
 import btcpayLogo from "../../../assets/btcpay-server.png";
+// PAYMENT_GATE
+import {
+	PAYMENTS_ENABLED, PAYMENTS_DISABLED_TITLE, PAYMENTS_DISABLED_BODY, NO_BOOKING_ROUTE_BODY,
+} from "./paymentsGate";
 import CheckCircleIcon from "@mui/icons-material/CheckCircle";
 import ErrorIcon from "@mui/icons-material/Error";
 import api, { extractApiError } from "../../Utils/apiClient";
@@ -145,7 +149,12 @@ export default function PaymentModal({
 	const isNarrow = useMediaQuery(theme.breakpoints.down("sm"));
 	// Start on the applying screen when a code was handed to us, so the payment-method choice
 	// never flashes up before being replaced.
-	const [step, setStep] = useState<PaymentStep>(autoProBonoCode ? 'probono-auto' : 'payment-choice');
+	// PAYMENT_GATE: with payments off a pro bono code is the only route, so skip the choice.
+	const [step, setStep] = useState<PaymentStep>(
+		autoProBonoCode ? 'probono-auto'
+			: !PAYMENTS_ENABLED && lawyerBadged ? 'probono-entry'
+				: 'payment-choice',
+	);
 	//const [invoiceData, setInvoiceData] = useState<InvoiceResponse | null>(null);
 	// When a persisted invoice is rehydrated after a reload, its own display fields
 	// (recorded at generation time) take precedence over the live props, since the
@@ -693,6 +702,8 @@ export default function PaymentModal({
                 </Card>
                 )}
 
+                {/* PAYMENT_GATE: the paid route, replaced by a notice while it is withheld. */}
+                {PAYMENTS_ENABLED ? (
                 <Card
                     variant="outlined"
                     sx={{ flex: 1, p: 3, cursor: "pointer", "&:hover": { borderColor: "primary.main" } }}
@@ -707,6 +718,12 @@ export default function PaymentModal({
                     <Typography variant="caption" sx={{ display: "block" }}>✓ Secure hosted checkout</Typography>
                     <Typography variant="caption" sx={{ display: "block" }}>✓ No processing fees</Typography>
                 </Card>
+                ) : (
+                <Alert severity="info" sx={{ flex: 1 }}>
+                    <AlertTitle>{PAYMENTS_DISABLED_TITLE}</AlertTitle>
+                    {lawyerBadged ? PAYMENTS_DISABLED_BODY : NO_BOOKING_ROUTE_BODY}
+                </Alert>
+                )}
                 </Stack>
                 <Button onClick={handleClose} sx={{ textTransform: "none", mt: 3 }}>← Cancel</Button>
             </>

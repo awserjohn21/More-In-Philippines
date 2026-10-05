@@ -167,8 +167,21 @@ for the next free number, not `ls db/migrations/`. As of this write-up its comme
 | `057, 058` | merged before #307 | `057_notification_types_drop_check.sql`, `058_probono_annual_limit.sql`. Both on disk now — an earlier revision of this doc said they were "taken on branches not visible from here". |
 | `060, 061, 062` | teammate-d-dev / teammate-a-dev | `060_blob_lifecycle_indexes.sql`, `061_audit_log_attachment_category.sql`, `062_notifications_dedupe_unique_index.sql` |
 | `064, 065, 066` | UI/UX-Rework | `064_counsel_referrals.sql`, `065_audit_log_session_and_attachment_categories.sql` (restores `session`, which `061` dropped), `066_session_documents.sql` |
+| `067, 068, 069, 070` | teammate-a-dev | `067_nip58_badge_award.sql`, `068_host_group_roster_state.sql`, `069_account_badges_nostr_outbox.sql`, `070_host_org_directory_state.sql`. Not on `main` — found by listing `origin/teammate-a-dev`, not from this table, which still advertised `067` as free. |
+| `071` | UI/UX-Rework | `071_host_branding.sql` — singleton white-label config (product name, three palette tokens, icon/logo) for the Super Admin branding tab. |
 
-Next free number: **067**.
+Next free number: **072**.
+
+**Check the branches, not just this line.** The "next free number" above is only as fresh as
+the last person to edit it, and `067`–`070` sat unrecorded here while they existed on
+`teammate-a-dev`. Before claiming a number:
+
+```bash
+git fetch --all
+for b in $(git branch -r | grep -v HEAD); do
+  git ls-tree -r --name-only "$b" -- db/migrations/ | grep -oE '0[0-9]{2}_'
+done | sort -Vu | tail -5
+```
 
 **`063` is absent from disk** — 062 jumps to 064. Either claimed on a branch that never merged
 or dropped. Ask on #253 before reusing it; a number that reappears later collides silently.
@@ -236,6 +249,18 @@ and merge fine. The rename should land as its own mechanical commit once #243 me
 > modify/delete conflict (git will ask whether to keep or discard the file — discard it, the
 > role is gone) and its edits to the other four files need re-review against the removal, not a
 > blind rebase. Coordinate before merging either.
+
+**Status (2026-10-01): the stored VALUE is being renamed in three stages; the identifier rename is still deferred.**
+PR #243 merged on 2026-07-30, so it no longer blocks anything, and the plan for the *value* `super_admin` -> `host`
+is staged so that nothing is ever stranded: stage A (migration 081 + `structs/roles.rs`) makes every check accept
+BOTH names while still storing and minting `super_admin`; stage B flips what is stored and minted; stage C drops the
+old name after the 30-day refresh-token window. Stage A is built so that stage B is only data plus one constant: every
+comparison that used to be against the literal goes through `structs/roles.rs`, and a refresh re-mints the role instead of
+copying it (details in the runbook). The "frozen wire values" list below therefore needs one amendment:
+the `"super_admin"` literal in the database and the JWT *is* changing, deliberately, behind a compatibility window.
+What stays frozen is the browser-side `AuthContextRole` / `accountInfo.super_admin` key, the `refresh_token_super_admin`
+cookie name, and the `/superadmin/*` / `/api/superadmin/*` URL prefixes — the browser maps a received `host` onto its
+existing key with `normalizeWireRole`. Runbook: `db/migrations/SHARED_DB_CATCHUP.md` ("migration 081").
 
 **What the eventual rename covers:** ~64 user-visible strings ("Super Admin" → "Host" in page
 headings, button labels, error messages) and ~286 identifiers/filenames — `SuperAdminMain.tsx` →

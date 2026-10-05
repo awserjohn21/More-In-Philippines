@@ -129,11 +129,18 @@ const NIP58_DEFINITION_SLUG: &str = "certified-moreinlawyer";
 /// send every approval: the `d` tag is constant, so a relay just supersedes
 /// the prior definition with (typically) identical content.
 fn build_badge_definition(keys: &Keys) -> Option<Event> {
-    let name = std::env::var("HOST_BADGE_NAME").ok().filter(|v| !v.trim().is_empty());
-    let description =
-        std::env::var("HOST_BADGE_DESCRIPTION").ok().filter(|v| !v.trim().is_empty());
-    let image_url = std::env::var("HOST_BADGE_IMAGE_URL").ok().filter(|v| !v.trim().is_empty());
-    let thumb_url = std::env::var("HOST_BADGE_THUMB_URL").ok().filter(|v| !v.trim().is_empty());
+    let name = std::env::var("HOST_BADGE_NAME")
+        .ok()
+        .filter(|v| !v.trim().is_empty());
+    let description = std::env::var("HOST_BADGE_DESCRIPTION")
+        .ok()
+        .filter(|v| !v.trim().is_empty());
+    let image_url = std::env::var("HOST_BADGE_IMAGE_URL")
+        .ok()
+        .filter(|v| !v.trim().is_empty());
+    let thumb_url = std::env::var("HOST_BADGE_THUMB_URL")
+        .ok()
+        .filter(|v| !v.trim().is_empty());
 
     let (name, description, image_url) = match (name, description, image_url) {
         (Some(n), Some(d), Some(i)) => (n, d, i),
@@ -144,7 +151,12 @@ fn build_badge_definition(keys: &Keys) -> Option<Event> {
     };
 
     let thumbnails = thumb_url
-        .map(|url| vec![(UncheckedUrl::from(url), Some(ImageDimensions::new(254, 254)))])
+        .map(|url| {
+            vec![(
+                UncheckedUrl::from(url),
+                Some(ImageDimensions::new(254, 254)),
+            )]
+        })
         .unwrap_or_default();
 
     let builder = EventBuilder::define_badge(
@@ -169,7 +181,8 @@ fn build_badge_definition(keys: &Keys) -> Option<Event> {
 /// `lawyer_pubkey`, referencing `definition`. Not addressable — the caller
 /// must only send this once per lawyer, ever (see the module doc).
 fn build_badge_award(keys: &Keys, definition: &Event, lawyer_pubkey: PublicKey) -> Option<Event> {
-    let builder = match EventBuilder::award_badge(definition, vec![Tag::public_key(lawyer_pubkey)]) {
+    let builder = match EventBuilder::award_badge(definition, vec![Tag::public_key(lawyer_pubkey)])
+    {
         Ok(b) => b,
         Err(e) => {
             error!(error = %e, "failed to build NIP-58 badge award");
@@ -308,12 +321,17 @@ pub async fn try_publish_badge(
                         let award_id_hex = award.id.to_hex();
                         match client.send_event(award).await {
                             Ok(_) => nip58_award_event_id = Some(award_id_hex),
-                            Err(e) => error!(error = %e, npub = lawyer_npub, "failed to publish NIP-58 badge award"),
+                            Err(e) => {
+                                error!(error = %e, npub = lawyer_npub, "failed to publish NIP-58 badge award")
+                            }
                         }
                     }
                 }
             } else {
-                warn!(npub = lawyer_npub, "failed to publish NIP-58 badge definition — skipping award");
+                warn!(
+                    npub = lawyer_npub,
+                    "failed to publish NIP-58 badge definition — skipping award"
+                );
             }
         }
     }
@@ -373,7 +391,10 @@ pub async fn revoke_lawyer_badge(pool: &PgPool, lawyer_npub: &str) {
             }
         }
         Err(BadgeError::Unconfigured) => {
-            warn!(npub = lawyer_npub, "Nostr badge revoke skipped: not configured");
+            warn!(
+                npub = lawyer_npub,
+                "Nostr badge revoke skipped: not configured"
+            );
         }
         Err(BadgeError::Permanent(msg)) | Err(BadgeError::Retryable(msg)) => {
             error!(npub = lawyer_npub, error = %msg, "failed to publish revoked badge to Nostr");

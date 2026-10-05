@@ -45,10 +45,10 @@ const MAX_QR_IMAGE_PIXELS: u64 = 25_000_000;
 /// the actual guards.
 /// Single source of truth for "is this user id an approved lawyer?".
 ///
-/// `is_lawyer = true` is part of the predicate, not just `approval_status`: a row that
+/// `role = 'lawyer'` is part of the predicate, not just `approval_status`: a row that
 /// was never promoted to lawyer must not pass no matter what its approval_status says.
 /// That matters because `get_or_create_user` inserts brand-new users as
-/// (is_lawyer = false, approval_status = 'approved'), so any npub that hits
+/// (role = 'client', approval_status = 'approved'), so any npub that hits
 /// /login/verify_lawyer gets a role="lawyer" token whose status already reads
 /// "approved". Filtering here means such a row yields no match and is denied.
 ///
@@ -61,7 +61,9 @@ const MAX_QR_IMAGE_PIXELS: u64 = 25_000_000;
 /// deny-or-allow decision.
 pub async fn is_approved_lawyer(pool: &sqlx::PgPool, user_id: i32) -> Result<bool, sqlx::Error> {
     let status = sqlx::query_scalar!(
-        "SELECT approval_status FROM users WHERE id = $1 AND is_lawyer = true",
+        "SELECT lar.approval_status FROM users u
+         JOIN lawyer_approval_requests lar ON lar.user_id = u.id
+         WHERE u.id = $1 AND u.role = 'lawyer'",
         user_id
     )
     .fetch_optional(pool)
@@ -96,7 +98,7 @@ pub async fn is_approved_lawyer_cached(
 
 /// `middleware::from_fn` guard for scopes that require an *approved* lawyer.
 ///
-/// Checks the caller's role is `lawyer`, then confirms the row is both `is_lawyer = true`
+/// Checks the caller's role is `lawyer`, then confirms the row is both `role = 'lawyer'`
 /// and `approval_status = 'approved'` via [`is_approved_lawyer`] — deliberately not
 /// read from the JWT, since the token's claims are minted at login and won't reflect an
 /// approval (or a promotion) that happened after the token was issued.
@@ -228,7 +230,7 @@ pub async fn require_lawyer_role(
 /// already marked as a lawyer in the DB, it returns a `needs_verification` status.
 ///
 /// Thin wrapper over the shared login core (`unified_auth::gate_and_issue_session`) for the
-/// `is_lawyer = true` path; kept for compatibility rather than routing every lawyer through
+/// `role = 'lawyer'` path; kept for compatibility rather than routing every lawyer through
 /// `/verify_unified`. Response shape is byte-identical to the pre-refactor handler.
 /// `get_or_create_user` is kept here deliberately, same reasoning as `client_auth::verify_login`.
 ///
@@ -252,7 +254,7 @@ pub async fn verify_lawyer_login(
     // A deactivated account keeps its row and its history but must not receive tokens.
     ensure_account_active(pool.get_ref(), user_info.id).await?;
 
-    if !user_info.is_lawyer {
+    if user_info.role != "lawyer" {
         // User exists but needs verification — this is the one non-approved case that
         // legitimately needs a token, to authenticate into /admin/verification.
         let (access_token_str, refresh_token_str) =
@@ -309,7 +311,7 @@ pub async fn verify_lawyer_login(
 
 /// Promotes a user to lawyer status by their npub.
 ///
-/// Sets `is_lawyer = true` in the DB and creates a dedicated room for them.
+/// Sets `role = 'lawyer'` in the DB and creates a dedicated room for them.
 /// Returns an error if the user is not found or is already a lawyer.
 pub async fn promote_user(
     req: HttpRequest,
@@ -323,7 +325,7 @@ pub async fn promote_user(
     debug!(npub = %claims.sub, "promoting user");
     let maybe_user = sqlx::query_as!(
         UserInfo,
-        "SELECT id, npub, is_lawyer, approval_status, is_super_admin, rejection_feedback, profile_pic_url, lightning_contact, consultation_fee_sats, onchain_address FROM users WHERE npub = $1",
+        "SELECT u.id, u.npub, u.role, u.role = 'lawyer' AS \"is_lawyer!\", aa.approval_status AS \"approval_status!\", u.role IN ('super_admin', 'host') AS \"is_super_admin!\", aa.rejection_feedback, u.profile_pic_url, u.lightning_contact, lp.consultation_fee_sats, lpm.onchain_address FROM users u JOIN account_approval aa ON aa.user_id = u.id LEFT JOIN lawyer_profiles lp ON lp.user_id = u.id LEFT JOIN lawyer_payment_methods lpm ON lpm.user_id = u.id WHERE u.npub = $1",
         claims.sub
     )
     .fetch_optional(pool.get_ref())
@@ -331,7 +333,7 @@ pub async fn promote_user(
 
     let user = match maybe_user {
         Ok(Some(user)) => {
-            tracing::info!(user_id = %user.id, user_npub = %user.npub, is_lawyer = %user.is_lawyer, "User found.");
+            tracing::info!(user_id = %user.id, user_npub = %user.npub, role = %user.role, "User found.");
             user
         }
         Ok(None) => {
@@ -340,21 +342,57 @@ pub async fn promote_user(
         Err(e) => return Err(ApiError::Db(e)),
     };
 
-    if user.is_lawyer {
+    if user.role == "lawyer" {
         return Ok(HttpResponse::Ok().json(serde_json::json!({
             "status": "error",
             "message": "User is already a lawyer"
         })));
     }
 
-    // Promote user to lawyer — set approval_status to pending (awaits Super Admin review)
+    // Only a client can be promoted. A paralegal or Host holds a different single role, and
+    // setting `approval_status = 'pending'` on them is what used to lock them out of staff login.
+    if user.role != "client" {
+        return Err(ApiError::ConflictWithCode(
+            "This account already holds a different role and cannot become a lawyer".into(),
+            "ROLE_CONFLICT",
+        ));
+    }
+
+    // Promote client to lawyer: the role, the profile row and a 'pending' approval request, in ONE
+    // transaction. The sync trigger (migration 079) copies the account's `users.approval_status` -- an
+    // existing client's 'approved' -- into the request row the moment the role flips, and the upsert
+    // below is what makes it 'pending'. Outside a transaction that 'approved' would be observable.
+    // `AND role = 'client'` makes the promotion a no-op if the role changed since the read above.
+    let mut tx = pool.begin().await.map_err(ApiError::Db)?;
+
     sqlx::query!(
-        "UPDATE users SET is_lawyer = TRUE, approval_status = 'pending' WHERE npub = $1",
+        "UPDATE users SET role = 'lawyer' WHERE npub = $1 AND role = 'client'",
         user.npub
     )
-    .execute(pool.get_ref())
+    .execute(&mut *tx)
     .await
     .map_err(ApiError::Db)?;
+
+    // Every lawyer owns a profile row (fee and pro bono limit live there, and the lawyer_id foreign
+    // keys point at it). Idempotent -- the sync trigger may already have created it.
+    sqlx::query!(
+        "INSERT INTO lawyer_profiles (user_id) VALUES ($1) ON CONFLICT (user_id) DO NOTHING",
+        user.id
+    )
+    .execute(&mut *tx)
+    .await
+    .map_err(ApiError::Db)?;
+
+    sqlx::query!(
+        "INSERT INTO lawyer_approval_requests (user_id, approval_status) VALUES ($1, 'pending')
+         ON CONFLICT (user_id) DO UPDATE SET approval_status = 'pending', updated_at = now()",
+        user.id
+    )
+    .execute(&mut *tx)
+    .await
+    .map_err(ApiError::Db)?;
+
+    tx.commit().await.map_err(ApiError::Db)?;
 
     // Call create_user_room here
     if let Err(e) = create_room_for_user(pool.get_ref(), user.id, &user.npub).await {

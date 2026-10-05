@@ -59,7 +59,7 @@ These two run on the **GCP test VM**, not on your machine. The CD `deploy` job i
 `git describe` (`v0.9.0`, or `v0.9.0-3-gabc1234` three commits later), which the backend reports
 at `GET /api/version` and the page puts in bug reports.
 
-- `deploy-roll.sh` backs up the database, runs `deploy-migrate.sh`, swaps backend/web/yjs/peerjs
+- `deploy-roll.sh` backs up the database, runs `deploy-migrate.sh`, swaps backend/paywall/web/yjs/peerjs
   to the new image tag, health-checks, and rolls back to the previous tag if the new one
   doesn't come up. `db` and `coturn` are never restarted. The health check goes through Caddy
   the way a browser does (HTTPS on the test server, plain HTTP on :80 when `.env.deploy` sets
@@ -97,14 +97,45 @@ gcloud compute ssh autodrafter-video-test --zone=us-west1-b --tunnel-through-iap
 sudo bash /opt/autodrafter/scripts/deploy-roll.sh <tag> [label]   # a commit SHA, or `latest`
 ```
 
+# `check-migrations.sh`
+
+Gives every new `db/migrations/*.sql` file the strict run `deploy-migrate.sh` will give it on the
+servers, before it gets there. CI's `migrations` job runs it on every PR and every push to
+`main`; run it yourself before pushing a migration (needs Docker and python3, about a minute):
+
+```bash
+bash webrtc/scripts/check-migrations.sh            # working tree vs origin/main
+bash webrtc/scripts/check-migrations.sh <base> <head>   # any two refs, e.g. a PR's range
+```
+
+It fails when:
+
+- a migration already on the base branch was edited or renamed (servers track them by name);
+- a new file has its own `BEGIN`/`COMMIT` or `CONCURRENTLY`;
+- a new file errors on top of the base branch's `dump.sql`, or errors when run a second time;
+- the result doesn't match `webrtc/db/dump.sql` structurally — i.e. the migration wasn't mirrored
+  into `dump.sql`, or was mirrored differently. The diff it prints shows which side has what.
+
 # Releases
 
 Versions follow [SemVer](https://semver.org) and MIL - Offline's convention: tag `v0.9.0`, title
 "MIL - Online 0.9.0 (alpha)". Cut one from GitHub → Actions → **Release** → Run workflow, with the
 version (no `v`) and a stage. It only accepts a commit that already passed CI on `main`, labels
 that commit's images in Artifact Registry with the version (nothing is rebuilt), and creates the
-tag and a GitHub Release with notes from the merged PRs. `1.0.0-rc.1`-style versions are marked
-pre-release; the rest become the repo's "latest" release.
+tag and a GitHub Release. `1.0.0-rc.1`-style versions are marked pre-release; the rest become the
+repo's "latest" release.
+
+The notes come from `release-notes.sh`: only the commits since the previous `v*` tag, grouped by
+their conventional-commit type into Breaking changes / Features / Fixes, with tests, docs and CI
+folded under "Other changes". Merge commits are left out. The workflow's optional **summary** input
+goes on top. Preview a release's notes locally before cutting it:
+
+```bash
+git fetch --tags
+bash webrtc/scripts/release-notes.sh v0.9.1 origin/main
+```
+
+This is why commit messages matter: a `fix(video): ...` subject is exactly the line QA reads.
 
 - `0.9.x`: QA builds. `1.0.0-rc.N`: launch candidates. `1.0.0`: launch.
 - Then: bug fix → PATCH, new feature → MINOR, a change that breaks the MIL - Offline app's use of

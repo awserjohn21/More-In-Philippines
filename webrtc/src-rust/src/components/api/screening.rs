@@ -135,7 +135,7 @@ pub async fn create_screening_submission(
     }
 
     let lawyer_exists = sqlx::query_scalar::<_, i64>(
-        "SELECT COUNT(1)::bigint FROM users WHERE id = $1 AND is_lawyer = true",
+        "SELECT COUNT(1)::bigint FROM users WHERE id = $1 AND role = 'lawyer'",
     )
     .bind(payload.lawyer_id)
     .fetch_one(pool.get_ref())

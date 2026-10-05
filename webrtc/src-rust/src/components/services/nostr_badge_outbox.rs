@@ -9,6 +9,8 @@
 //! `badge_request::approve` no longer publish inline, so a misconfigured Host key/relay set or a
 //! transient relay failure at approval time no longer permanently loses the publish.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use rand::Rng;
 use sqlx::PgPool;
 use tracing::{error, info, warn};
@@ -66,12 +68,14 @@ async fn worker_loop(pool: PgPool, poll_ms: u64, batch: i64, max_attempts: i32) 
     // A prior process crashing mid-delivery would otherwise strand rows in `in_flight` forever.
     match reset_stranded_in_flight(&pool).await {
         Ok(0) => {}
-        Ok(n) => warn!("[nostr_badge_outbox] reset {n} stranded in_flight badge(s) to pending on startup"),
+        Ok(n) => warn!(
+            "[nostr_badge_outbox] reset {n} stranded in_flight badge(s) to pending on startup"
+        ),
         Err(e) => error!("[nostr_badge_outbox] failed to reset stranded in_flight rows: {e}"),
     }
 
     loop {
-        match sweep(&pool, batch, max_attempts).await {
+        match sweep(&pool, batch, max_attempts, poll_ms).await {
             Ok(0) => tokio::time::sleep(std::time::Duration::from_millis(poll_ms)).await,
             Ok(_) => {}
             Err(e) => {
@@ -95,7 +99,23 @@ async fn reset_stranded_in_flight(pool: &PgPool) -> Result<u64, sqlx::Error> {
 /// Claims up to `batch` due rows, publishes each one, and writes the outcome back. Returns the
 /// number of rows claimed this cycle so the caller can poll immediately instead of sleeping when
 /// there's more work queued.
-async fn sweep(pool: &PgPool, batch: i64, max_attempts: i32) -> Result<usize, sqlx::Error> {
+async fn sweep(
+    pool: &PgPool,
+    batch: i64,
+    max_attempts: i32,
+    poll_ms: u64,
+) -> Result<usize, sqlx::Error> {
+    // Nothing to sign with or publish to: leave every pending badge untouched (no claim, no
+    // writes, no per-row warning) until the Host is configured. Without this the sweep claimed
+    // the batch, found it unconfigured, put it back as immediately due, and -- having "done"
+    // a batch -- looped again without sleeping: a warning every ~200ms and constant writes.
+    if !badge_publishing_configured() {
+        if !UNCONFIGURED_LOGGED.swap(true, Ordering::Relaxed) {
+            info!("[nostr_badge_outbox] badge publishing not configured -- pending badges wait until HOST_OPERATOR_NSEC and HOST_BADGE_RELAYS are set");
+        }
+        return Ok(0);
+    }
+
     let rows: Vec<BadgeRow> = sqlx::query_as(
         "UPDATE account_badges SET
             nostr_delivery_status = 'in_flight',
@@ -123,14 +143,14 @@ async fn sweep(pool: &PgPool, batch: i64, max_attempts: i32) -> Result<usize, sq
     let count = rows.len();
 
     for row in rows {
-        deliver_one(pool, row, max_attempts).await;
+        deliver_one(pool, row, max_attempts, poll_ms).await;
         tokio::time::sleep(std::time::Duration::from_millis(INTER_REQUEST_PAUSE_MS)).await;
     }
 
     Ok(count)
 }
 
-async fn deliver_one(pool: &PgPool, row: BadgeRow, max_attempts: i32) {
+async fn deliver_one(pool: &PgPool, row: BadgeRow, max_attempts: i32, poll_ms: u64) {
     match try_publish_badge(pool, &row.npub, "active").await {
         Ok(published) => {
             let event_id = published.event_id.clone();
@@ -160,7 +180,7 @@ async fn deliver_one(pool: &PgPool, row: BadgeRow, max_attempts: i32) {
             // Not a delivery failure — the Host key/relays simply aren't configured yet.
             // Revert the claim back to `pending` without touching attempts/backoff, same as
             // github_issue_outbox's unconfigured-target handling.
-            if let Err(e) = revert_to_pending_unconfigured(pool, row.id).await {
+            if let Err(e) = revert_to_pending_unconfigured(pool, row.id, poll_ms).await {
                 error!(error = ?e, badge_id = row.id, "[nostr_badge_outbox] failed to revert unconfigured row to pending");
             }
         }
@@ -180,7 +200,10 @@ async fn deliver_one(pool: &PgPool, row: BadgeRow, max_attempts: i32) {
                 }
                 warn!(
                     badge_id = row.id,
-                    npub = row.npub, attempts, permanent, "[nostr_badge_outbox] giving up on publishing this badge"
+                    npub = row.npub,
+                    attempts,
+                    permanent,
+                    "[nostr_badge_outbox] giving up on publishing this badge"
                 );
                 log_event(
                     pool,
@@ -207,7 +230,10 @@ async fn deliver_one(pool: &PgPool, row: BadgeRow, max_attempts: i32) {
                 }
                 warn!(
                     badge_id = row.id,
-                    npub = row.npub, attempts, backoff, "[nostr_badge_outbox] delivery failed, will retry"
+                    npub = row.npub,
+                    attempts,
+                    backoff,
+                    "[nostr_badge_outbox] delivery failed, will retry"
                 );
             }
         }
@@ -247,11 +273,26 @@ async fn mark_failed(
 }
 
 /// Reverts a claimed row's `nostr_delivery_status` back to `pending` when the Host key/relays
-/// aren't configured yet. Deliberately distinct from `mark_failed` — no attempts increment, no
-/// backoff timer, no `nostr_last_error` write.
-async fn revert_to_pending_unconfigured(pool: &PgPool, badge_id: i64) -> Result<(), sqlx::Error> {
+/// aren't usable (e.g. set but not a valid key -- the fully-unset case never claims rows, see
+/// `sweep`). Deliberately distinct from `mark_failed`: no `nostr_last_error` write, and it hands
+/// back the attempt `sweep` charged when it claimed the row, so a badge that only ever waited on
+/// configuration isn't abandoned early once it's fixed.
+///
+/// Not due again until the next poll: put back as immediately due, the next sweep re-claimed it
+/// at once, and the worker never slept -- a hot loop for as long as the Host stayed unconfigured.
+async fn revert_to_pending_unconfigured(
+    pool: &PgPool,
+    badge_id: i64,
+    poll_ms: u64,
+) -> Result<(), sqlx::Error> {
+    let wait_secs = poll_ms.div_ceil(1000).max(1);
     sqlx::query!(
-        "UPDATE account_badges SET nostr_delivery_status = 'pending' WHERE id = $1",
+        "UPDATE account_badges SET
+            nostr_delivery_status = 'pending',
+            nostr_delivery_attempts = GREATEST(nostr_delivery_attempts - 1, 0),
+            nostr_next_attempt_at = NOW() + ($1 || ' seconds')::interval
+         WHERE id = $2",
+        wait_secs.to_string(),
         badge_id
     )
     .execute(pool)
@@ -259,7 +300,30 @@ async fn revert_to_pending_unconfigured(pool: &PgPool, badge_id: i64) -> Result<
     Ok(())
 }
 
-async fn mark_abandoned(pool: &PgPool, badge_id: i64, error_message: &str) -> Result<(), sqlx::Error> {
+/// Logged once per process when publishing is unconfigured, instead of once per badge per sweep.
+static UNCONFIGURED_LOGGED: AtomicBool = AtomicBool::new(false);
+
+/// Whether there's a Host key and at least one relay to publish badges with. Reads the env only
+/// -- `nostr_keys::host_operator_keys()` warns on every call when the key is unset, which is
+/// right for a real publish attempt but would make this check itself spam the log.
+fn badge_publishing_configured() -> bool {
+    badge_publishing_configured_from(
+        std::env::var("HOST_OPERATOR_NSEC").ok().as_deref(),
+        std::env::var("HOST_BADGE_RELAYS").ok().as_deref(),
+    )
+}
+
+fn badge_publishing_configured_from(nsec: Option<&str>, relays: Option<&str>) -> bool {
+    let has_key = nsec.is_some_and(|v| !v.trim().is_empty());
+    let has_relay = relays.is_some_and(|v| v.split(',').any(|r| !r.trim().is_empty()));
+    has_key && has_relay
+}
+
+async fn mark_abandoned(
+    pool: &PgPool,
+    badge_id: i64,
+    error_message: &str,
+) -> Result<(), sqlx::Error> {
     let truncated: String = error_message.chars().take(500).collect();
     sqlx::query!(
         "UPDATE account_badges SET nostr_delivery_status = 'abandoned', nostr_last_error = $1
@@ -274,6 +338,19 @@ async fn mark_abandoned(pool: &PgPool, badge_id: i64, error_message: &str) -> Re
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn badge_publishing_needs_both_a_key_and_a_relay() {
+        use super::badge_publishing_configured_from as configured;
+        assert!(configured(Some("nsec1abc"), Some("wss://relay.one")));
+        assert!(configured(Some("nsec1abc"), Some(" , wss://relay.one ,")));
+        assert!(!configured(None, Some("wss://relay.one")));
+        assert!(!configured(Some("   "), Some("wss://relay.one")));
+        assert!(!configured(Some("nsec1abc"), None));
+        assert!(!configured(Some("nsec1abc"), Some(" , ,")));
+        assert!(!configured(None, None));
+    }
+
     use super::*;
 
     #[test]

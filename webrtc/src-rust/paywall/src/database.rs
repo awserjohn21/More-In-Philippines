@@ -22,6 +22,36 @@ impl Database {
         Ok(Self { pool })
     }
 
+    /// Records the platform's receiving wallet in the `platform_payment_config` singleton
+    /// (migration 075), so it is stored once rather than copied onto every invoice.
+    ///
+    /// `PLATFORM_WALLET` stays the source of truth: the row is reconciled to it on every start,
+    /// and only touched (and `updated_at` only moved) when the value actually differs.
+    ///
+    /// Never fatal. A database that has not had migration 075 yet has no such table, and a
+    /// missing bookkeeping row must not stop payments from being served -- the wallet is not
+    /// read back anywhere -- so a failure is logged and startup continues.
+    pub async fn record_platform_wallet(&self, platform_wallet: &str) {
+        let result = sqlx::query(
+            "INSERT INTO platform_payment_config (id, platform_wallet)
+             VALUES (1, $1)
+             ON CONFLICT (id) DO UPDATE
+                SET platform_wallet = EXCLUDED.platform_wallet, updated_at = CURRENT_TIMESTAMP
+              WHERE platform_payment_config.platform_wallet IS DISTINCT FROM EXCLUDED.platform_wallet",
+        )
+        .bind(platform_wallet)
+        .execute(&self.pool)
+        .await;
+
+        if let Err(e) = result {
+            tracing::warn!(
+                error = ?e,
+                "could not record the platform wallet in platform_payment_config \
+                 (has migration 075 been applied?); continuing"
+            );
+        }
+    }
+
     async fn create_tables(pool: &Pool<Postgres>) -> Result<(), AppError> {
         Self::create_invoices_table(pool).await?;
         Self::create_probono_codes_table(pool).await?;
@@ -38,7 +68,6 @@ impl Database {
                 id SERIAL PRIMARY KEY,
                 lawyer_id INTEGER NOT NULL,
                 lawyer_wallet TEXT NOT NULL,
-                platform_wallet TEXT NOT NULL,
                 user_invoice TEXT NOT NULL,
                 user_payment_hash TEXT NOT NULL,
                 consultation_fee_sats INTEGER NOT NULL,

@@ -32,7 +32,7 @@ import { useGeolocation } from '../../Utils/useGeolocation';
 import { rankRelays } from '../../Utils/relayScoring';
 import { sanitizeBio } from '../../Utils/NostrUtilsGlobal';
 import PublicNav from '../../Misc/PublicNav';
-import { PRACTICE_AREAS } from '../../../constants/practiceAreas';
+import { usePracticeAreas } from '../../Utils/practiceAreas';
 
 
 interface PlaceType {
@@ -98,6 +98,7 @@ const CONTENT_SX = {
  *  Geolocation uses watchPosition for accuracy; raw coordinates never leave the callback scope
  *  and are never stored in state, logged with coords, or sent to the server. */
 const LawyersPage: React.FC = () => {
+  const { areas: practiceAreaOptions } = usePracticeAreas();
   const navigate = useNavigate();
   const [lawyers, setLawyers] = useState<Lawyer[]>([]);
   const { status: locationStatus, geohash: clientGeohash, accuracyMeters: locationAccuracy } = useGeolocation();
@@ -684,7 +685,7 @@ const LawyersPage: React.FC = () => {
             <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} sx={{ alignItems: { sm: 'center' } }}>
               <Autocomplete
                 multiple
-                options={[...PRACTICE_AREAS]}
+                options={practiceAreaOptions}
                 value={selectedSpecializations}
                 onChange={(_, value) => setSelectedSpecializations(value)}
                 disabled={isLoading}

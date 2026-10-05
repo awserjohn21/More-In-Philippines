@@ -1,0 +1,101 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT m.id, m.client_id, cu.npub AS \"client_npub?\", m.lawyer_id, m.title,\n                  m.description, m.status, m.created_at, m.updated_at, m.closed_at,\n                  COALESCE(s.consultations, 0) AS \"consultations!\",\n                  s.last_consultation AS \"last_consultation?\",\n                  s.next_consultation AS \"next_consultation?\",\n                  COALESCE(s.awaiting_confirmation, 0) AS \"awaiting_confirmation!\"\n             FROM matters m\n             LEFT JOIN users cu ON cu.id = m.client_id\n             LEFT JOIN LATERAL (\n                   SELECT COUNT(*) AS consultations,\n                          MAX(ls.end_time)   FILTER (WHERE ls.end_time <= NOW()) AS last_consultation,\n                          MIN(ls.start_time) FILTER (WHERE ls.start_time > NOW()) AS next_consultation,\n                          COUNT(*) FILTER (WHERE ls.attorney_confirmed = false) AS awaiting_confirmation\n                     FROM lawyer_time_slots ls\n                    WHERE ls.matter_id = m.id\n                      AND ls.lawyer_id = m.lawyer_id\n                      AND ls.status = 'booked'\n                  ) s ON true\n            WHERE m.lawyer_id = $1\n              AND ($2::text IS NULL OR m.status = $2)\n            ORDER BY m.created_at DESC, m.id DESC",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 1,
+        "name": "client_id",
+        "type_info": "Int4"
+      },
+      {
+        "ordinal": 2,
+        "name": "client_npub?",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 3,
+        "name": "lawyer_id",
+        "type_info": "Int4"
+      },
+      {
+        "ordinal": 4,
+        "name": "title",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 5,
+        "name": "description",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 6,
+        "name": "status",
+        "type_info": "Varchar"
+      },
+      {
+        "ordinal": 7,
+        "name": "created_at",
+        "type_info": "Timestamptz"
+      },
+      {
+        "ordinal": 8,
+        "name": "updated_at",
+        "type_info": "Timestamptz"
+      },
+      {
+        "ordinal": 9,
+        "name": "closed_at",
+        "type_info": "Timestamptz"
+      },
+      {
+        "ordinal": 10,
+        "name": "consultations!",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 11,
+        "name": "last_consultation?",
+        "type_info": "Timestamptz"
+      },
+      {
+        "ordinal": 12,
+        "name": "next_consultation?",
+        "type_info": "Timestamptz"
+      },
+      {
+        "ordinal": 13,
+        "name": "awaiting_confirmation!",
+        "type_info": "Int8"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      false,
+      false,
+      true,
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "f15124d5d6ab04e8fbdf137a2ddfb3d325f662a324248c9e6a62feecf592e45c"
+}

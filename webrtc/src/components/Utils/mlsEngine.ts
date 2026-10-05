@@ -25,6 +25,7 @@
 import init, { MlsEngine as WasmMlsEngine } from "../../mls-wasm-pkg/mls_wasm.js";
 import type { EncryptedAttachment as WasmEncryptedAttachment } from "../../mls-wasm-pkg/mls_wasm.js";
 import wasmUrl from "../../mls-wasm-pkg/mls_wasm_bg.wasm?url";
+import { groupNameForKind, type MlsGroupKind } from "./mlsGroupKind";
 
 /**
  * A just-encrypted attachment (AD-101 M1). Opaque handle over the wasm
@@ -66,10 +67,11 @@ export interface MlsGroupInfo {
   nostrGroupId: string;
   name: string;
   /**
-   * Hex pubkeys of the group's admins. Every group this app creates is a 1:1
-   * direct message with both parties passed as admins (see MlsEngine::create_group
-   * on the Rust side), so this is a reliable way to find "the group with peer
-   * X" — not a dedicated membership field.
+   * Hex pubkeys of the group's admins. Every group this app creates is a 2-person
+   * group with both parties passed as admins (see MlsEngine::create_group on the
+   * Rust side), so this is a reliable way to find "the groups with peer X" — not
+   * a dedicated membership field. A 1:1 conversation and a video-room line with
+   * the same peer look identical here; tell them apart by `name` (mlsGroupKind.ts).
    */
   memberPubkeys: string[];
 }
@@ -82,7 +84,11 @@ export interface MlsSession {
   publicKeyHex(): Promise<string>;
   /** Signed kind-30443 key-package event JSON to publish. */
   createKeyPackage(relays: string[]): Promise<string>;
-  createGroup(peerKeyPackageEventJson: string, relays: string[]): Promise<MlsGroup>;
+  /**
+   * `kind` says what the group is for -- `"dm"` (1:1 Messages chat) or `"room"` (a
+   * video-room chat line) -- and becomes its name, which the peer receives in the welcome.
+   */
+  createGroup(peerKeyPackageEventJson: string, relays: string[], kind: MlsGroupKind): Promise<MlsGroup>;
   /**
    * `wrapperEventIdHex` should be the real kind-1059 gift-wrap event's id
    * (hex) whenever one exists (i.e. always, outside tests) -- it's mdk-core's
@@ -174,6 +180,20 @@ async function ensureInit(): Promise<void> {
 }
 
 /**
+ * Refuses to run against a stale `mls-wasm-pkg` build that predates group kinds.
+ * wasm-bindgen's generated JS ignores an extra argument rather than failing, so an old
+ * build would silently name every group "Direct message" -- and room lines, which only
+ * accept "Room chat" groups, would then never connect. Fail loudly instead.
+ * (`Function.length` is the generated method's declared parameter count.)
+ */
+function assertWasmTakesGroupKind(): void {
+  const createGroup = (WasmMlsEngine.prototype as { createGroup?: unknown }).createGroup;
+  if (typeof createGroup === "function" && createGroup.length < 3) {
+    throw new Error("MLS engine build is out of date (createGroup has no group kind) -- run `npm run build:mls`");
+  }
+}
+
+/**
  * Create an MLS session for the logged-in user from their secret key (hex,
  * `nsec`, or bech32). Instantiates the wasm on first call.
  *
@@ -183,6 +203,7 @@ async function ensureInit(): Promise<void> {
  */
 export async function createEngine(secretKey: string, snapshotHex?: string): Promise<MlsSession> {
   await ensureInit();
+  assertWasmTakesGroupKind();
   const inner = snapshotHex
     ? WasmMlsEngine.createWithSnapshot(secretKey, snapshotHex)
     : WasmMlsEngine.create(secretKey);
@@ -193,8 +214,16 @@ export async function createEngine(secretKey: string, snapshotHex?: string): Pro
     async createKeyPackage(relays) {
       return inner.createKeyPackage(relays);
     },
-    async createGroup(peerKeyPackageEventJson, relays) {
-      return JSON.parse(inner.createGroup(peerKeyPackageEventJson, relays)) as MlsGroup;
+    async createGroup(peerKeyPackageEventJson, relays, kind) {
+      const group = JSON.parse(inner.createGroup(peerKeyPackageEventJson, relays, kind)) as MlsGroup;
+      // Belt and braces for the guard above: if the name didn't land, the other chat could
+      // adopt this group. Logged, not thrown -- the group itself is valid.
+      const expected = groupNameForKind(kind);
+      const stored = (JSON.parse(inner.getGroups()) as MlsGroupInfo[]).find((g) => g.mlsGroupId === group.mlsGroupId);
+      if (stored && stored.name !== expected) {
+        console.warn(`[mls] new ${kind} group ${group.mlsGroupId} is named "${stored.name}", expected "${expected}"`);
+      }
+      return group;
     },
     async joinGroup(welcomeRumorJson, wrapperEventIdHex) {
       return JSON.parse(inner.joinGroup(welcomeRumorJson, wrapperEventIdHex)) as { mlsGroupId: string };

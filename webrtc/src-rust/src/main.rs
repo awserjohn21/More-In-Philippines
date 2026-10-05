@@ -80,6 +80,7 @@ use crate::components::api::affidavit_screening::{
     create_affidavit_submission, get_affidavit_submission, list_affidavit_submissions,
     update_selfie_key,
 };
+use crate::components::api::matters::list_matters;
 use crate::components::api::referrals::{create_referral, list_referrals, respond_to_referral};
 use crate::components::api::screening::{
     check_pro_bono_availability, create_screening_submission, list_screening_submissions,
@@ -94,8 +95,8 @@ use crate::components::database::booking_reschedule::{
     list_reschedule_requests, request_reschedule, withdraw_reschedule,
 };
 use crate::components::database::database_admin::{
-    approve_request, fetch_approvals, get_data, get_user_info, get_user_room, reject_request,
-    update_lightning_contact, update_payment_settings, update_practice_areas,
+    approve_request, fetch_approvals, get_data, get_practice_areas, get_user_info, get_user_room,
+    reject_request, update_lightning_contact, update_payment_settings, update_practice_areas,
 };
 use crate::components::database::database_query::{
     add_booked_slot, add_unavailable_slot, assign_task, cancel_unavailable_slot, confirm_booking,
@@ -108,6 +109,7 @@ use crate::components::database::database_query::{
     update_task_status, update_unavailable_slot,
 };
 
+use crate::components::api::account_tour::{complete_account_tour, get_account_tour};
 use crate::components::api::aws::{
     get_geocode_address, get_identity_upload_url, get_payment_proof_upload_url,
     get_pro_bono_upload_url, get_upload_url, sign_url,
@@ -116,6 +118,7 @@ use crate::components::api::blossom::{
     get_blob, list_conversation_attachments, mirror_blob, preflight_upload, restore_blob,
     upload_blob, verify_nominated_server,
 };
+use crate::components::api::host_branding::{get_host_branding, update_host_branding};
 use crate::components::api::host_github_config::{
     get_host_github_config, update_host_github_config,
 };
@@ -130,18 +133,19 @@ use crate::components::services::approval_cache::ApprovalCache;
 use crate::components::services::attachment_lifecycle::start_attachment_lifecycle_worker;
 use crate::components::services::challenge_sweeper::start_challenge_sweeper;
 use crate::components::services::github_issue_outbox::start_github_issue_outbox_worker;
-use crate::components::services::nostr_badge_outbox::start_nostr_badge_outbox_worker;
 use crate::components::services::host_github_config_cache::{
     start_host_github_config_refresher, HostGithubConfigCache,
 };
 use crate::components::services::lawyer_cleanup_worker::start_lawyer_cleanup_worker;
 use crate::components::services::lawyer_verification_worker::start_lawyer_verification_worker;
 use crate::components::services::log_ring_buffer;
+use crate::components::services::nostr_badge_outbox::start_nostr_badge_outbox_worker;
 use crate::components::services::screening_inference::GemmaOnnxClient;
 use crate::components::services::screening_processor::{
     reconcile_stuck_screening_submissions, start_screening_worker,
 };
 use crate::components::services::session_document_lifecycle::start_session_document_lifecycle_worker;
+use crate::components::services::super_admin_bootstrap::bootstrap_super_admin;
 use crate::components::services::tab_access_cache::{start_tab_access_refresher, TabAccessCache};
 
 /// Health check endpoint. Probes the database with a cheap `SELECT 1` and returns 200
@@ -306,6 +310,10 @@ async fn main() -> std::io::Result<()> {
                 format!("DB connection failed: {e}"),
             )
         })?;
+
+    // Before anything else touches the pool: a database created from db/schema.sql has no
+    // accounts, and no other path can make the first super admin.
+    bootstrap_super_admin(&pool).await;
 
     if let Err(err) = reconcile_room_presence_on_startup(&pool).await {
         tracing::error!(error = %err, "[presence] startup reconciliation failed");
@@ -801,10 +809,32 @@ async fn main() -> std::io::Result<()> {
                                 web::post().to(republish_host_org_directory),
                             ),
                     )
+                    // Host branding (white-labelling). The PUT is Super Admin only; the GET is
+                    // registered unauthenticated below, since the login page is branded too.
+                    .service(
+                        web::scope("/superadmin/host_branding")
+                            .wrap(from_fn(require_super_admin_role))
+                            .wrap(from_fn(bearer_auth_middleware))
+                            .route("", web::put().to(update_host_branding)),
+                    )
+                    .service(
+                        web::resource("/host_branding").route(web::get().to(get_host_branding)),
+                    )
                     .service(
                         web::resource("/tab_permissions/me")
                             .wrap(from_fn(bearer_auth_middleware))
                             .route(web::get().to(get_my_tab_permissions)),
+                    )
+                    // Guided tour — both self-scoped by JWT.
+                    .service(
+                        web::resource("/account/tour")
+                            .wrap(from_fn(bearer_auth_middleware))
+                            .route(web::get().to(get_account_tour)),
+                    )
+                    .service(
+                        web::resource("/account/tour/complete")
+                            .wrap(from_fn(bearer_auth_middleware))
+                            .route(web::post().to(complete_account_tour)),
                     )
                     // Structured audit log (gated paralegal/super_admin inline in the handler)
                     .service(
@@ -840,6 +870,15 @@ async fn main() -> std::io::Result<()> {
                                 web::get().to(download_session_document),
                             )
                             .route("/{room_id}/{id}", web::delete().to(delete_session_document)),
+                    )
+                    // The lawyer's own caseload. Same guard pair as /referrals below: bearer_auth
+                    // is the outer wrap (last .wrap wins) so claims exist before the approval
+                    // guard reads them.
+                    .service(
+                        web::scope("/matters")
+                            .wrap(from_fn(require_approved_lawyer_role))
+                            .wrap(from_fn(bearer_auth_middleware))
+                            .route("", web::get().to(list_matters)),
                     )
                     // Lawyer-to-lawyer matter referrals (Counsel tab). Every route is a
                     // privileged lawyer action — referring a client's matter, and answering
@@ -973,6 +1012,9 @@ async fn main() -> std::io::Result<()> {
                         web::get().to(get_lawyer_unavailable_slots),
                     ) // intentional: doc comment says public
                     .route("/lawyers", web::get().to(get_lawyers))
+                    // The practice-area vocabulary; public because the client lawyer search needs it
+                    // before login. Source of truth for every area picker and filter.
+                    .route("/practice_areas", web::get().to(get_practice_areas))
                     .route(
                         "/lawyers/resources",
                         web::get().to(get_approved_lawyers_resources),
@@ -1162,7 +1204,7 @@ async fn main() -> std::io::Result<()> {
                             .route("/user_room", web::get().to(get_user_room))
                             .route("/data", web::get().to(get_data))
                             .route("/approvals", web::get().to(fetch_approvals))
-                            // Returns the full users table, incl. is_super_admin and other
+                            // Returns the full users table, incl. role and other
                             // users' rejection_feedback — super_admin only, not merely any
                             // bearer token (no frontend caller found; only stale Postman
                             // fixtures assumed the old any-authenticated-role behavior).

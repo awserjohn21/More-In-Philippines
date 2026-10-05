@@ -6,6 +6,7 @@ mod encrypt;
 mod errors;
 mod handlers;
 mod models;
+mod payments_gate;
 mod services;
 mod utils;
 
@@ -62,6 +63,10 @@ async fn main() -> std::io::Result<()> {
         .await
         .expect("Failed to create btcpay_onchain_payments table");
 
+    if !config.platform_wallet.is_empty() {
+        db.record_platform_wallet(&config.platform_wallet).await;
+    }
+
     // Lightning invoice cleanup loop
     let db_clone = db.pool.clone();
     tokio::spawn(async move {
@@ -73,27 +78,34 @@ async fn main() -> std::io::Result<()> {
         }
     });
 
-    // On-chain payment forwarder
-    let db_clone = db.pool.clone();
-    tokio::spawn(async move {
-        loop {
-            eprintln!("[onchain forwarder] task started");
-            services::forwarder::onchain_payment_forwarder(db_clone.clone()).await;
-            eprintln!("[onchain forwarder] task exited unexpectedly — restarting in 5s");
-            tokio::time::sleep(tokio::time::Duration::from_secs(5)).await;
-        }
-    });
+    // The forwarders move paid bookings' money through BTCPay and read its settings themselves
+    // (panicking without them), so they only run when BTCPay is configured. Without it payments
+    // are off (Config::from_env enforces that), and there is nothing to forward.
+    if config.btcpay_configured {
+        // On-chain payment forwarder
+        let db_clone = db.pool.clone();
+        tokio::spawn(async move {
+            loop {
+                eprintln!("[onchain forwarder] task started");
+                services::forwarder::onchain_payment_forwarder(db_clone.clone()).await;
+                eprintln!("[onchain forwarder] task exited unexpectedly — restarting in 5s");
+                tokio::time::sleep(tokio::time::Duration::from_secs(5)).await;
+            }
+        });
 
-    // Lightning payment forwarder (retryable — mirrors the on-chain forwarder)
-    let db_clone = db.pool.clone();
-    tokio::spawn(async move {
-        loop {
-            eprintln!("[lightning forwarder] task started");
-            services::forwarder::lightning_payment_forwarder(db_clone.clone()).await;
-            eprintln!("[lightning forwarder] task exited unexpectedly — restarting in 5s");
-            tokio::time::sleep(tokio::time::Duration::from_secs(5)).await;
-        }
-    });
+        // Lightning payment forwarder (retryable — mirrors the on-chain forwarder)
+        let db_clone = db.pool.clone();
+        tokio::spawn(async move {
+            loop {
+                eprintln!("[lightning forwarder] task started");
+                services::forwarder::lightning_payment_forwarder(db_clone.clone()).await;
+                eprintln!("[lightning forwarder] task exited unexpectedly — restarting in 5s");
+                tokio::time::sleep(tokio::time::Duration::from_secs(5)).await;
+            }
+        });
+    } else {
+        eprintln!("[forwarders] not started: BTCPay isn't configured and payments are off");
+    }
 
     let use_https = std::env::var("USE_HTTPS").unwrap_or_else(|_| "true".to_string()) == "true";
 

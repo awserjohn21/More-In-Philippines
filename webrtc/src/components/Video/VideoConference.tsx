@@ -118,6 +118,7 @@ import { useDiagPanelToggle } from "./videoDiagVisibility";
 import { createSignalPacer, type SignalPacer } from "../Utils/signalPacer";
 import { stopAllLocalMediaTracks } from "../Utils/MediaTrackUtils";
 import { logSessionEvent } from "../Utils/sessionEvents";
+import { patchRecordingDuration } from "../Utils/recordingDuration";
 import { showAlert, showConfirm } from "../Utils/AlertContext";
 import { applyRnnoiseToStream } from "../Utils/NoiseSuppression";
 import { applyVoiceEnhancementToStream } from "../Utils/VoiceEnhancement";
@@ -1719,6 +1720,19 @@ interface DspChainResult {
  * caller commits the result via `commitDspChain` only after confirming, via the
  * generation counter, that no newer call has started since.
  */
+/**
+ * The End Session confirmation, in one place because the desktop bar and the phone's More menu
+ * both raise it and must not drift apart on an irreversible action.
+ *
+ * It names the document erasure explicitly. `confirmExit` appends the count and the prompt to
+ * download, but only when the room holds something — and a lawyer ending a session should be
+ * told what ending it destroys whether or not anything is in the list at that instant.
+ */
+const END_SESSION_TITLE = "End session for all?";
+const END_SESSION_BODY =
+  "This will immediately end the session for every participant, and close off this room's " +
+  "documents — nobody will be able to open them afterwards. This cannot be undone.";
+
 const buildDspChain = async (
   rawStream: MediaStream,
   prefs: { noiseCancellation: boolean; voiceEnhancement: boolean },
@@ -2369,28 +2383,71 @@ const buildDspChainSafe = async (
         ...destination.stream.getAudioTracks(),
       ]);
 
+      // MP4 first. A WebM from MediaRecorder is written without a duration in its header —
+      // it is a live stream, and the length is only known once recording stops — so QuickTime,
+      // Windows' default player and most phones either refuse it or play it unseekable. MP4
+      // with H.264/AAC is the format those players actually open, which is the whole point of
+      // handing a lawyer a file.
+      //
+      // Support is genuinely conditional (Chrome 126+, Safari; Firefox still records WebM
+      // only), so the WebM entries remain as a fallback rather than being replaced — a
+      // recording in a format the browser can produce beats no recording at all. The saved
+      // file's extension follows the blob's real type, so a fallback is still named honestly.
       const mimeTypes = [
+        "video/mp4;codecs=avc1.42E01E,mp4a.40.2",
+        "video/mp4;codecs=avc1,mp4a",
+        "video/mp4",
         "video/webm;codecs=vp9,opus",
         "video/webm;codecs=vp8,opus",
         "video/webm",
       ];
+      // Construct, do not merely ask. `isTypeSupported` is advisory and some browsers answer
+      // for a container they cannot actually mux — Firefox accepts no MP4 at all, and a
+      // constructor that throws after `getDisplayMedia` has already prompted leaves the user
+      // sharing their screen with nothing recording, which is exactly what recording "behaving
+      // like screen sharing" looks like. Falling through to the next candidate makes a
+      // too-optimistic answer cost nothing.
+      let recorder: MediaRecorder | null = null;
       let selectedMimeType = "";
       for (const mime of mimeTypes) {
-        if (MediaRecorder.isTypeSupported(mime)) {
+        if (!MediaRecorder.isTypeSupported(mime)) continue;
+        try {
+          recorder = new MediaRecorder(combinedStream, { mimeType: mime });
           selectedMimeType = mime;
           break;
+        } catch {
+          // Claimed support, refused the construction. Try the next one.
         }
       }
 
-      if (!selectedMimeType) {
-        showAlert("MediaRecorder not supported in this browser.", "danger");
+      if (!recorder) {
+        showAlert("This browser cannot record the session.", "danger");
+        // Release the capture. Without this the screen stays shared — the picker has already
+        // been accepted by the time we get here — and the only way out is the browser's own
+        // stop control, which is not obvious that it is needed.
         displayStream.getTracks().forEach((t) => t.stop());
         audioContext.close();
         return;
       }
 
-      const recorder = new MediaRecorder(combinedStream, { mimeType: selectedMimeType });
       mediaRecorderRef.current = recorder;
+
+      // Said at the start, not at download. Firefox cannot record MP4 at all, so its file is a
+      // WebM that Windows' player and QuickTime will not open — worth knowing while there is
+      // still time to switch browsers, rather than after an hour of privileged consultation.
+      // Keyed off what was actually negotiated, never a user-agent sniff, so it stops being
+      // shown the moment Firefox ships MP4.
+      const isWebm = !selectedMimeType.includes("mp4");
+      if (isWebm) {
+        showAlert(
+          "This browser records to .webm, which some media players cannot open. " +
+            "Chrome or Safari produce a .mp4.",
+          "warning",
+        );
+      }
+      // The clock the file itself does not keep: MediaRecorder writes its header before the
+      // length is knowable.
+      const startedAt = Date.now();
 
       recorder.ondataavailable = (e) => {
         if (e.data.size > 0) recordingChunksRef.current.push(e.data);
@@ -2402,10 +2459,21 @@ const buildDspChainSafe = async (
         // A zero-length blob means nothing was captured; don't claim there is a recording
         // to save, or leaving would warn about a file that doesn't exist.
         hasUnsavedRecordingRef.current = blob.size > 0;
-        onRecordingReady?.(blob);
         mediaRecorderRef.current = null;
-        recordingStopResolveRef.current?.();
-        recordingStopResolveRef.current = null;
+
+        // MediaRecorder writes the header before the recording has a length, so neither
+        // container states one: WebM omits Duration, MP4 writes a moov full of zeros ahead of
+        // its fragments. Both make the player guess, which is the scrub bar finishing early.
+        // Patched here rather than at download so the blob the room holds is already correct;
+        // returns the original on anything it cannot parse.
+        const ready = blob.size > 0 ? patchRecordingDuration(blob, Date.now() - startedAt) : Promise.resolve(blob);
+        void ready
+          .catch(() => blob)
+          .then((finalBlob) => {
+            onRecordingReady?.(finalBlob);
+            recordingStopResolveRef.current?.();
+            recordingStopResolveRef.current = null;
+          });
       };
 
       recorder.onerror = (e) => {
@@ -2426,8 +2494,21 @@ const buildDspChainSafe = async (
 
       displayStream.getVideoTracks()[0].onended = stopRecording;
     } catch (err: unknown) {
+      // Release anything already acquired. `getDisplayMedia` prompts before most of what
+      // follows can fail, so a throw after that point left the screen genuinely shared with
+      // nothing recording it — the user sees a sharing indicator, no file appears, and the
+      // only way out is the browser's own stop control.
+      recordingDisplayStreamRef.current?.getTracks().forEach((t) => t.stop());
+      recordingDisplayStreamRef.current = null;
+      recordingAudioContextRef.current?.close().catch(() => {});
+      recordingAudioContextRef.current = null;
+      recordingMixRef.current = null;
+      mediaRecorderRef.current = null;
+
       if (err instanceof Error && err.name !== "NotAllowedError") {
-        showAlert("Failed to start recording. Check browser permissions.", "warning");
+        // Not necessarily permissions: an unsupported container fails here too, and blaming
+        // permissions sends the user to fix something that was never wrong.
+        showAlert("Could not start recording in this browser.", "warning");
       }
     }
   };
@@ -2464,8 +2545,10 @@ const buildDspChainSafe = async (
     const warning = hasUnsavedRecordingRef.current
       ? " You have a recording that has not been downloaded yet — leaving discards it, and it cannot be recovered."
       : "";
-    // Composed in the parent, which is where the document list is. Empty for the room's own
-    // lawyer and for an empty room, so this adds nothing when there is nothing to lose.
+    // Composed in the parent, which is where the document list is. Empty only when the room
+    // holds nothing this leaver could lose — the lawyer is warned too now that ending the
+    // session erases the documents, where previously they were the one person it stayed
+    // silent for.
     return showConfirm(title, `${body}${warning}${documentExitNote ?? ""}`, confirmLabel, "Cancel");
   };
 
@@ -5326,10 +5409,17 @@ const buildDspChainSafe = async (
 
         {/* Right zone — session exit. flex:1 mirrors the left zone so the centre group stays
             centred. Desktop carries Leave and, for the lawyer, End Session; the phone bar
-            carries Leave alone (see below). */}
+            carries Leave alone (see below).
+            `ml` is a hard separation, not styling: the centre group is centred on the whole
+            bar while this zone is right-aligned, so once the panel narrows the shell the two
+            meet in the middle and Leave lands on top of the diagnostics button. A margin the
+            centred group cannot be pushed through is what keeps them apart at every width.
+            `flexShrink: 0` because these are the two destructive actions — they must never
+            compress into each other. */}
         <Box sx={{
           display: "flex", alignItems: "center", gap: 1,
           flex: { sm: 1 }, justifyContent: { sm: "flex-end" },
+          ml: { sm: 2 }, flexShrink: 0,
         }}>
         {/* On phones Leave becomes a circular icon matching the rest of the bar. As a
             full-width text button it wrapped onto its own row, which is what made the phone
@@ -5369,8 +5459,8 @@ const buildDspChainSafe = async (
                 variant="outlined" color="error" size="large" startIcon={<GavelIcon />}
                 onClick={async () => {
                   const confirmed = await confirmExit(
-                    "End session for all?",
-                    "This will immediately end the session for every participant. This cannot be undone.",
+                    END_SESSION_TITLE,
+                    END_SESSION_BODY,
                     "End Session",
                   );
                   if (confirmed) {
@@ -5471,8 +5561,8 @@ const buildDspChainSafe = async (
             onClick={async () => {
               setMoreAnchor(null);
               const confirmed = await confirmExit(
-                "End session for all?",
-                "This will immediately end the session for every participant. This cannot be undone.",
+                END_SESSION_TITLE,
+                END_SESSION_BODY,
                 "End Session",
               );
               if (confirmed) {

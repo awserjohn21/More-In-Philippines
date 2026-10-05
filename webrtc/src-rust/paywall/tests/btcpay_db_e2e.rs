@@ -25,6 +25,7 @@ async fn init_test_db() -> Pool<Postgres> {
         CREATE TEMP TABLE IF NOT EXISTS btcpay_onchain_payments (
             id SERIAL PRIMARY KEY,
             lawyer_id INTEGER NOT NULL,
+            client_id BIGINT,
             btcpay_invoice_id TEXT NOT NULL UNIQUE,
             address TEXT NOT NULL UNIQUE,
             txid TEXT,
@@ -65,6 +66,7 @@ async fn btcpay_onchain_create_and_fetch_roundtrip() {
     let pool = init_test_db().await;
 
     let lawyer_id = 1;
+    let client_id = 1001;
     let btcpay_invoice_id = unique_invoice_id();
     let address = "bcrt1qtestaddress1234567890fake".to_string();
     let expires_at = chrono::Utc::now() + chrono::Duration::hours(1);
@@ -72,6 +74,7 @@ async fn btcpay_onchain_create_and_fetch_roundtrip() {
     let payment_id = create_btcpay_onchain_payment(
         &pool,
         lawyer_id,
+        client_id,
         btcpay_invoice_id.clone(),
         address.clone(),
         expires_at,
@@ -89,7 +92,11 @@ async fn btcpay_onchain_create_and_fetch_roundtrip() {
     assert_eq!(payment.btcpay_invoice_id, btcpay_invoice_id);
     assert_eq!(payment.address, address);
     assert!(!payment.paid);
-    assert!(!payment.forwarded);
+    // `forwarded` is TRUE at creation, and this asserted the opposite until the invoice moved
+    // into the lawyer's own BTCPay store. There is nothing left for the platform to forward,
+    // so the row is marked forwarded to keep `onchain_payment_forwarder` from paying the
+    // lawyer a second time out of the platform wallet. See create_btcpay_onchain_payment.
+    assert!(payment.forwarded);
 }
 
 #[tokio::test]
@@ -97,6 +104,7 @@ async fn btcpay_onchain_update_and_error_recording() {
     let pool = init_test_db().await;
 
     let lawyer_id = 2;
+    let client_id = 1002;
     let btcpay_invoice_id = unique_invoice_id();
     let address = "bcrt1qtestaddress9876543210fake".to_string();
     let expires_at = chrono::Utc::now() + chrono::Duration::hours(1);
@@ -104,6 +112,7 @@ async fn btcpay_onchain_update_and_error_recording() {
     let payment_id = create_btcpay_onchain_payment(
         &pool,
         lawyer_id,
+        client_id,
         btcpay_invoice_id.clone(),
         address.clone(),
         expires_at,

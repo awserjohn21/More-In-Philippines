@@ -16,6 +16,7 @@ use crate::components::authentication::room_auth::{
     account_is_active, record_admission, room_access,
 };
 use crate::components::errors::ApiError;
+use crate::components::services::session_document_lifecycle::withdraw_ended_session;
 
 // Top-level imports and actor declarations stay the same
 
@@ -165,16 +166,22 @@ fn host_absence_grace() -> Duration {
 /// session time, because a pausable cap is an extension mechanism by another name. Only an
 /// explicit "End Session" stops it early.
 ///
-/// `SESSION_MAX_DURATION_SECS` exists to make the flow testable in a minute rather than half an
-/// hour. Deliberately **not** wired into `docker-compose.deploy.yaml` — the cap is policy, and a
-/// deployed override would be a hole in it.
+/// `SESSION_MAX_DURATION_SECS` exists to make the flow testable in a minute rather than the
+/// full length. Deliberately **not** wired into `docker-compose.deploy.yaml` — the cap is
+/// policy, and a deployed override would be a hole in it.
+///
+/// **50 minutes, to match the bookable slot.** Booking hands out 50-minute slots on the hour
+/// (`bookingAvailability.ts`'s `SLOT_MINUTES`, 08:00–08:50, 09:00–09:50, …), and a cap below
+/// the slot silently terminates a consultation the client paid for and was scheduled for —
+/// previously at 30 minutes, twenty minutes early. That ending is not cosmetic: it erases the
+/// session's documents (`erase_ended_session`). Keep the two numbers equal.
 fn session_max_duration() -> Duration {
     Duration::from_secs(
         std::env::var("SESSION_MAX_DURATION_SECS")
             .ok()
             .and_then(|v| v.parse::<u64>().ok())
             .filter(|v| *v > 0)
-            .unwrap_or(1800),
+            .unwrap_or(50 * 60),
     )
 }
 
@@ -388,21 +395,25 @@ impl WebSocketManager {
         // Built here rather than inside the future: `source` is a borrow that does not outlive
         // this method, and the future has to be 'static.
         //
-        // Carrying the reason lets the client explain itself — "the 30 minutes are up" and "your
+        // Carrying the reason lets the client explain itself — "the time is up" and "your
         // lawyer ended the session" warrant different copy, and the overlay said the latter for
         // both until this was added.
         let session_ended_content =
             json!({ "type": "session-ended", "reason": source }).to_string();
         actix::spawn(async move {
+            let mut epoch_bumped = false;
             if let Some(id) = room_id_i32 {
-                if let Err(e) = sqlx::query!(
+                match sqlx::query!(
                     "UPDATE rooms SET session_epoch = session_epoch + 1 WHERE room_id = $1",
                     id
                 )
                 .execute(&pool)
                 .await
                 {
-                    error!(error = ?e, room_id = id, "[session] failed to bump session epoch");
+                    Ok(_) => epoch_bumped = true,
+                    Err(e) => {
+                        error!(error = ?e, room_id = id, "[session] failed to bump session epoch");
+                    }
                 }
             }
 
@@ -413,6 +424,19 @@ impl WebSocketManager {
                     room_id: room_id_owned.clone(),
                     content: session_ended_content.clone(),
                 });
+            }
+
+            // Access to the session's documents ends with the session. The bytes outlive it —
+            // the bucket's retention policy refuses a delete until it expires — so this
+            // withdraws (soft-deletes) and the timed sweep erases once that is permitted.
+            //
+            // Gated on the bump actually landing, because it selects everything below the room's
+            // *current* epoch — after a failed bump that would mean the session still in
+            // progress, withdrawing live documents instead of finished ones.
+            if epoch_bumped {
+                if let Some(id) = room_id_i32 {
+                    withdraw_ended_session(&pool, id).await;
+                }
             }
         });
 
@@ -1172,7 +1196,7 @@ impl Handler<RegisterSession> for WebSocketManager {
             // The host taking the room IS the session starting, so this is where the cap's clock
             // begins. `or_insert_with` makes every later arrival a no-op: a reload, a PeerJS
             // reconnect under a fresh peer id, or the lawyer stepping out and back all re-enter
-            // here, and none of them may hand the session another 30 minutes.
+            // here, and none of them may hand the session a fresh cap.
             let clock_is_new = {
                 let mut clocks = self
                     .session_clocks
@@ -2283,7 +2307,7 @@ impl StreamHandler<Result<ws::Message, ws::ProtocolError>> for WebSocketSession 
                                 // rooms.room_id (the owning lawyer's users.id) -- the same test
                                 // recording-start/stop already uses for the identical reason.
                                 // Trusting join.role let any client claim "admin", getting
-                                // written into host_peers and starting the 30-minute session
+                                // written into host_peers and starting the capped session
                                 // clock early -- and, since EndSession's own authorization also
                                 // reads host_peers, letting that same client later force-end
                                 // someone else's session too.
@@ -2297,6 +2321,23 @@ impl StreamHandler<Result<ws::Message, ws::ProtocolError>> for WebSocketSession 
                         }
                     }
                     "end-session" => {
+                        // Proven from the JWT, not from `host_peers`. That map is seeded from
+                        // the `role` a client sends with its own join, so anyone claiming
+                        // "admin" became the host in it and could then end a consultation for
+                        // everyone. `rooms.room_id` IS the owning lawyer's `users.id`, so
+                        // host-ness is provable from the token alone — the same test the
+                        // recording guard already makes, and the reason it was added there.
+                        //
+                        // The manager-side `host_peers` check stays as defence in depth; this
+                        // is the one that cannot be spoofed.
+                        if !self.is_owning_lawyer() {
+                            warn!(
+                                room_id = self.room_id,
+                                user_id = self.user_id,
+                                "[session] end-session rejected: sender is not the room's lawyer"
+                            );
+                            return;
+                        }
                         if let Ok(es) = serde_json::from_str::<EndSessionMessage>(&text) {
                             info!(
                                 peer_id = es.peer_id,
@@ -2837,11 +2878,24 @@ mod tests {
     fn config_falls_back_on_absent_or_nonsense_values() {
         let _guard = ENV_TEST_LOCK.lock().unwrap_or_else(|p| p.into_inner());
         temp_env_var("SESSION_MAX_DURATION_SECS", "not-a-number", || {
-            assert_eq!(session_max_duration(), Duration::from_secs(1800));
+            assert_eq!(session_max_duration(), Duration::from_secs(50 * 60));
         });
         temp_env_var("SESSION_MAX_DURATION_SECS", "0", || {
-            assert_eq!(session_max_duration(), Duration::from_secs(1800));
+            assert_eq!(session_max_duration(), Duration::from_secs(50 * 60));
         });
+    }
+
+    /// The cap must not sit below the bookable slot. Booking hands out 50-minute slots
+    /// (`bookingAvailability.ts`'s `SLOT_MINUTES`); a shorter cap would force-end a
+    /// consultation the client booked and paid for, and that ending erases its documents.
+    ///
+    /// Pinned here because the two numbers live in different languages and nothing else
+    /// connects them — the previous 30-minute cap against a 50-minute slot is exactly the
+    /// silent mismatch this catches.
+    #[test]
+    fn the_cap_is_never_shorter_than_a_booked_slot() {
+        const SLOT_MINUTES: u64 = 50;
+        assert!(session_max_duration() >= Duration::from_secs(SLOT_MINUTES * 60));
     }
 
     /// Sets an env var for the duration of `body`, restoring whatever was there before.

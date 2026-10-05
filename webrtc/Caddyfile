@@ -36,6 +36,10 @@
 	reverse_proxy yjs:1234
 }
 
+{$DEPLOY_DOMAIN}:8084 {
+	reverse_proxy paywall:8084
+}
+
 {$DEPLOY_DOMAIN}:9000 {
 	reverse_proxy peerjs:9000
 }

@@ -7,6 +7,8 @@
 #   /yjs/*      -> yjs      (prefix stripped, and it MUST be: yjs-server.cjs takes the doc
 #                            name from the raw request path, so "yjs/<room>" would be refused)
 #   /peerjs*    -> peerjs   (not stripped: the PeerJS server itself is mounted at /peerjs)
+#   /paywall/*  -> paywall  (prefix stripped: its routes start at the root -- payments, refunds,
+#                            monthly pro bono codes)
 #   anything else -> the static SPA
 # The web build points the bundle at these paths (docker-compose.deploy.yaml, ci.yaml).
 
@@ -25,6 +27,10 @@ handle_path /yjs/* {
 @peerjs path /peerjs /peerjs/*
 handle @peerjs {
 	reverse_proxy peerjs:9000
+}
+
+handle_path /paywall/* {
+	reverse_proxy paywall:8084
 }
 
 # gzip stays static-only, as before: the proxied services were never compressed.

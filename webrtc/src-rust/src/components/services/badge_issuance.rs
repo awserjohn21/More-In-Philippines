@@ -23,10 +23,20 @@ use tracing::{error, warn};
 
 use crate::components::services::audit_log::{log_event, LogEventParams};
 use crate::components::services::badge_generator::generate_badge_image;
+use crate::components::structs::roles::canonical_role;
 
 /// The closed set of badge types, mirrored by the DB
 /// `account_badges_badge_type_check` constraint. Validated before any insert.
 pub const VALID_BADGE_TYPES: &[&str] = &["lawyer", "paralegal", "super_admin"];
+
+/// Whether `badge_type` is one we issue. Compared by canonical form, so the Host is valid under either name
+/// regardless of which one [`VALID_BADGE_TYPES`] happens to spell it with.
+pub fn is_valid_badge_type(badge_type: &str) -> bool {
+    let wanted = canonical_role(badge_type);
+    VALID_BADGE_TYPES
+        .iter()
+        .any(|t| canonical_role(t) == wanted)
+}
 
 /// Whether `npub` currently holds any active (non-revoked) account badge.
 ///
@@ -63,7 +73,10 @@ pub async fn attempt_account_badge_if_absent(pool: &PgPool, npub: &str, badge_ty
 /// Best-effort: all failures are logged and swallowed. Never returns an error to
 /// the caller so it can be dropped into any lifecycle path without risk.
 pub async fn attempt_account_badge(pool: &PgPool, npub: &str, badge_type: &str) {
-    if !VALID_BADGE_TYPES.contains(&badge_type) {
+    // The Host has two names while it is renamed (see `structs::roles`). Collapse to the stored one first,
+    // so a `host` input can never create a second badge row beside the existing `super_admin` one.
+    let badge_type = canonical_role(badge_type);
+    if !is_valid_badge_type(badge_type) {
         // Programming error — badge_type is server-derived, never client input.
         error!(
             npub,
@@ -195,4 +208,31 @@ async fn revoke_and_reissue(
 
     tx.commit().await?;
     Ok((revoked > 0, rec.badge_version))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_host_badge_is_valid_under_either_name() {
+        assert!(is_valid_badge_type("super_admin"));
+        assert!(is_valid_badge_type("host"));
+    }
+
+    #[test]
+    fn lawyer_and_paralegal_badges_are_valid() {
+        assert!(is_valid_badge_type("lawyer"));
+        assert!(is_valid_badge_type("paralegal"));
+    }
+
+    #[test]
+    fn nothing_else_has_a_badge() {
+        for t in ["client", "tech", "tech_admin", "end_user", "", "Host"] {
+            assert!(
+                !is_valid_badge_type(t),
+                "{t:?} must not be a valid badge type"
+            );
+        }
+    }
 }

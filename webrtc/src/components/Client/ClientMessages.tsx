@@ -17,6 +17,7 @@ import FolderOutlinedIcon from "@mui/icons-material/FolderOutlined";
 import api, { extractApiError } from "../Utils/apiClient";
 import { convertToHex, fetchMetadata } from "../Utils/NostrUtilsGlobal";
 import { showAlert } from "../Utils/AlertContext";
+import { UNSENT_WAITING_TEXT, confirmDiscardUnsent } from "../Chat/unsentGuard";
 import { useChat } from "../../hooks/useChat";
 import { CHAT_TRANSPORT } from "../../config/api";
 import type { ChatAttachment } from "../Utils/chatSocket";
@@ -126,7 +127,7 @@ export default function ClientMessages() {
 
   const activeConv = conversations.find((c) => c.peerNpub === selectedNpub) ?? null;
 
-  const { messages, status, error, sendMessage, retryMessage, resolvedPeerId, prepareAttachment, decryptAttachment } = useChat(
+  const { messages, status, error, sendMessage, retryMessage, hasUnsent, resolvedPeerId, prepareAttachment, decryptAttachment } = useChat(
     selectedNpub,
     activeConv?.peerUserId ?? null,
   );
@@ -371,6 +372,7 @@ export default function ClientMessages() {
   }, [loadConversations]);
 
   const selectConversation = useCallback(async (conv: Conversation) => {
+    if (conv.peerNpub !== selectedNpub && !(await confirmDiscardUnsent(hasUnsent))) return;
     setSelectedNpub(conv.peerNpub);
     setMobileView("thread");
 
@@ -394,7 +396,7 @@ export default function ClientMessages() {
     } catch {
       // Non-fatal
     }
-  }, []);
+  }, [selectedNpub, hasUnsent]);
 
   // ── deep-link from a notification (e.g. "refund pending" → this lawyer's thread) ──────
 
@@ -806,8 +808,7 @@ export default function ClientMessages() {
           )}
           {error === "MLS_HANDSHAKE_TIMEOUT" && status !== "open" && (
             <Alert severity="info" sx={{ mt: 1 }}>
-              Still trying to reach the other party — your message will send as soon as they're
-              online.
+              {UNSENT_WAITING_TEXT}
             </Alert>
           )}
         </Box>

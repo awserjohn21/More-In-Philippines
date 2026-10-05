@@ -1,6 +1,6 @@
 name: API Integration Tests
 
-# Four jobs run on every PR into main:
+# Five jobs run on every PR into main:
 #   build-backend     : builds the Rust backend Docker image once into the runner PC's shared
 #                       Docker daemon, so the expensive build only happens a single time per
 #                       run instead of once per matrix leg.
@@ -9,16 +9,18 @@ name: API Integration Tests
 #                       against the real API. Legs run in parallel (their own isolated DB
 #                       each) so splitting the old collection.json into per-domain files
 #                       doesn't add to total wall-clock. Highest-confidence check.
+#   migrations        : runs each new db/migrations file the way deploy-migrate.sh will on the
+#                       servers (strict, one transaction), and checks webrtc/db/dump.sql still
+#                       matches what the migrations produce. See scripts/check-migrations.sh.
 #   code-quality      : cargo fmt / clippy / test. Runs a postgres:16 service and loads
 #                       db/dump.sql into it, because `cargo sqlx prepare` needs real tables
 #                       to introspect -- so this is no longer a DB-free static-analysis job.
 #                       Only `cargo test` is a hard gate; fmt and clippy are
 #                       continue-on-error (see the steps for why).
-#   mls-wasm          : builds the MLS/mdk-core WebAssembly chat engine and runs its
-#                       verify scripts, including round-trips against live Nostr relays.
-# Jest and ESLint are NOT run here -- run them locally before pushing.
+#   frontend          : the deploy's own `npm run build` (mls-wasm + tsc + Vite), the MLS wasm
+#                       verify scripts, ESLint and Jest.
 #
-# A fifth job, deploy, runs only on pushes to main (i.e. after a merge), once the four above pass:
+# A sixth job, deploy, runs only on pushes to main (i.e. after a merge), once the five above pass:
 # it ships that commit to the GCP test VM. See the job's own comment at the bottom of this file,
 # and rollback.yaml for putting an earlier deploy back by hand.
 
@@ -50,6 +52,19 @@ concurrency:
 # removes these images (label ci.autodrafter=1) once they are a day old.
 env:
   BACKEND_IMAGE: auto_drafter_backend:ci-${{ github.run_id }}
+  # main-org (8 cores / 16 threads, non-ECC RAM) crashes compilers and corrupts data under peak
+  # load: rustc and npm SIGSEGVs, and a "crc32 mismatch" while buildx decompressed a layer. These
+  # happen most on merge-to-main runs, when every job compiles at once next to MIL - Offline's
+  # runners. Each cargo defaults to one rustc per thread, so three jobs used to ask for 48 at
+  # once. Three each (code-quality, frontend's wasm build) leaves room for the 8-thread image build
+  # running beside them: 8 + 3 + 3 = 14 of 16, before MIL - Offline. Applies to every cargo invoked
+  # from a job step, wasm-pack's included; not to the docker builds, which run in their own
+  # containers (capped by cpuset-cpus below).
+  CARGO_BUILD_JOBS: "3"
+  # Same rustc stack exhaustion the backend image hit (see Dockerfile.backend): the recursive HIR
+  # walk over generated crates like aws-sdk-s3 segfaults on the default 8 MiB stack. Value per
+  # rustc's own crash output. Workflow-wide so the wasm builds get it too.
+  RUST_MIN_STACK: "16777216"
 
 jobs:
   # Builds the backend image once for every integration-tests matrix leg. Previously each
@@ -69,8 +84,16 @@ jobs:
         uses: actions/checkout@v4
       # Docker is already installed on ubuntu-latest,
       # but this ensures compose v2 is available
+      # The image builds inside this builder container, so its CPU set is what the build sees:
+      # 8 of main-org's 16 threads, and cargo sizes its parallelism to that (one rustc per
+      # thread it can see). Uncapped, a dependency recompile took all 16 threads for minutes --
+      # the moment the PC crashed most -- and starved every other job, MIL - Offline's Forgejo
+      # runners included. Set here, not in Dockerfile.backend, because a Dockerfile change
+      # would throw away the cached dependency layer and force exactly that recompile.
       - name: Set up Docker
         uses: docker/setup-buildx-action@v3
+        with:
+          driver-opts: cpuset-cpus=0-7
 
       - name: Build backend image (with layer cache)
         uses: docker/build-push-action@v6
@@ -81,7 +104,11 @@ jobs:
           labels: ci.autodrafter=1            # lets the runner PC's nightly cleanup find these
           load: true                          # into the shared Docker daemon, where the legs use it
           cache-from: type=gha,scope=ad-backend
-          cache-to: type=gha,mode=max,scope=ad-backend
+          # ignore-error: a failed cache upload (GitHub's cache service timing out or rate-limiting)
+          # must not fail a build whose image is fine; the next build just starts colder. Same on
+          # the deploy job's two builds, where it would otherwise block a deploy. actions/cache
+          # already treats a failed save as a warning; buildx defaults to failing the step.
+          cache-to: type=gha,mode=max,scope=ad-backend,ignore-error=true
 
       # Clears dangling layers left by earlier builds (confirmed once: 10GB/92% reclaimable
       # on the old runner host). The per-run tagged images themselves are removed by the
@@ -107,11 +134,14 @@ jobs:
           - badges.json
           - blossom.json
           - booking.json
+          - booking_payments.json
           - chat.json
           - db_api.json
+          - host_branding.json
           - host_github_config.json
           - host_group_roster.json
           - invites.json
+          - matters.json
           - notifications.json
           - pro_bono.json
           - referrals.json
@@ -181,6 +211,39 @@ jobs:
           COMPOSE_PROJECT_NAME: ci-${{ github.run_id }}-${{ strategy.job-index }}
         run: cd webrtc && docker compose down -v --remove-orphans
 
+  # Gives every new db/migrations file the strict run deploy-migrate.sh will give it on the
+  # servers, and checks that webrtc/db/dump.sql -- what integration-tests and code-quality load,
+  # and what new databases are built from -- still matches what the migrations produce. Light:
+  # one throwaway postgres:16, nothing compiled. The four checks it makes, and why each exists,
+  # are in webrtc/scripts/check-migrations.sh; run it locally the same way before pushing.
+  migrations:
+    runs-on: [self-hosted, autodrafter]
+    steps:
+      # Full history, so the script can find the merge-base and read the base's dump.sql.
+      # blob:none skips old file contents (the repo carries large dumps); git fetches the few
+      # it reads on demand.
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          filter: blob:none
+
+      # The base is what the servers already have: on a PR, the target branch's tip; on a push to
+      # main, what main was before this push.
+      - name: Check new migrations against what the servers already have
+        env:
+          BASE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+        run: bash webrtc/scripts/check-migrations.sh "$BASE_SHA" HEAD
+
+      # The script removes its own Postgres container and volume on exit, but a cancelled run (a
+      # newer push to the same PR) can kill it before that. Same leak the network teardown in
+      # integration-tests exists for, on the same shared Docker daemon.
+      - name: Remove this run's throwaway Postgres
+        if: always()
+        run: |
+          ids=$(docker ps -aq --filter "label=ci.migcheck=${{ github.run_id }}")
+          [ -z "$ids" ] || docker rm -f -v $ids
+
   # Fast static analysis. Needs a throwaway DB solely to regenerate the sqlx
   # offline query cache -- no application code runs against it.
   code-quality:
@@ -193,7 +256,7 @@ jobs:
     # finalization) while compiling the large aws-sdk/nostr-sdk dependency graph -- this
     # runner is one of 4 self-hosted instances sharing a single physical machine (see the
     # CARGO_HOME/RUSTUP_HOME comment below), so a job here competes for RAM with whatever
-    # build-backend/integration-tests/mls-wasm are doing concurrently. Full DWARF debug
+    # build-backend/integration-tests/frontend are doing concurrently. Full DWARF debug
     # info is the single biggest memory cost of a debug build and is never inspected in
     # CI (no debugger attaches to a CI failure), so dropping it removes that pressure
     # without changing what gets compiled or how tests behave.
@@ -229,7 +292,7 @@ jobs:
           echo "PGPORT=${{ job.services.postgres.ports['5432'] }}" >> "$GITHUB_ENV"
           echo "DATABASE_URL=postgres://postgres:postgres@localhost:${{ job.services.postgres.ports['5432'] }}/postgres" >> "$GITHUB_ENV"
 
-      # code-quality and mls-wasm have no `needs:` between them, so with 4 self-hosted
+      # code-quality and frontend have no `needs:` between them, so with 4 self-hosted
       # runners sharing one $HOME, both can invoke rustup at the same instant on two
       # different runner instances -- a race on the shared ~/.cargo/~/.rustup that was
       # observed to corrupt/transiently delete the rustup binary. Giving this job its own
@@ -273,18 +336,24 @@ jobs:
       - name: Load schema into throwaway DB
         run: PGPASSWORD=postgres psql -h localhost -U postgres -d postgres -f ../db/dump.sql
 
-      # dump.sql is a point-in-time snapshot (see CLAUDE.md) -- tables/columns added by
-      # later migrations (user_invites, persona_tab_permissions, users.is_paralegal, etc.)
-      # aren't in it yet. Replay the root-level migrations on top so the schema matches
-      # what sqlx!/query_as! actually expect. Migrations are idempotent (IF NOT EXISTS /
-      # exception-guarded), and `|| true` per file tolerates 002_attorney_confirmed_bookings.sql,
-      # which references paywall-server's split_payment_sessions table -- out of scope here.
-      - name: Apply DB migrations on top of schema snapshot
+      # db/schema.sql is what a DEPLOYMENT loads; dump.sql is the CI fixture and carries real
+      # users' data, so it must never reach a host. Nothing else here exercises schema.sql, so
+      # without this it would rot silently the first time dump.sql changed. Own database, so a
+      # failure here cannot disturb the one the rest of this job uses.
+      - name: Verify the production schema loads
         run: |
-          for f in $(ls -1 ../../db/migrations/*.sql | sort -V); do
-            echo "Applying $f"
-            PGPASSWORD=postgres psql -h localhost -U postgres -d postgres -f "$f" || true
-          done
+          set -euo pipefail
+          export PGPASSWORD=postgres
+          psql -h localhost -U postgres -d postgres -c 'CREATE DATABASE schema_check;'
+          psql -h localhost -U postgres -d schema_check -v ON_ERROR_STOP=1 -q -f ../db/schema.sql
+          # Regenerating from dump.sql must be a no-op; a drifted schema.sql is the failure mode.
+          python3 ../scripts/make-schema.py
+          git diff --exit-code -- ../db/schema.sql
+
+      # No migration replay on top of dump.sql here any more. It used to run every file with
+      # plain `psql -f` and `|| true`, which hid every SQL error (7 files failed on every run,
+      # unseen). The `migrations` job now guarantees dump.sql already matches the migrations,
+      # so the schema loaded above is the one sqlx!/query_as! must compile against.
 
       # Regenerates webrtc/src-rust/.sqlx/ against the live schema above, so the
       # `SQLX_OFFLINE=true` steps below always see up-to-date query metadata
@@ -308,91 +377,23 @@ jobs:
         continue-on-error: true
         env:
           SQLX_OFFLINE: "true"
-        run: cargo clippy
+        run: cargo clippy --workspace --all-targets
 
       # Hard gate: all workspace unit tests must pass.
+      #
+      # `--workspace` is load-bearing. Plain `cargo test` builds only the root package, so the
+      # `paywall` member — 19 unit tests and four integration binaries — was never compiled
+      # here, let alone run. `paywall/tests/btcpay_db_e2e.rs` sat broken against a changed
+      # function signature for exactly that reason.
+      #
+      # The `*_e2e` binaries demand a live DATABASE_URL and are not run; `--no-run` still
+      # compiles them, which is what catches that class of rot.
       - name: Unit tests
         env:
           SQLX_OFFLINE: "true"
-        run: cargo test
-
-  # Builds the MLS/mdk-core WebAssembly module (AD-65 / M1) and runs its
-  # in-wasm round-trip smoke check, so the wasm build + getrandom/openmls-js
-  # feature wiring can't silently break. Independent of the Rust backend job.
-  mls-wasm:
-    runs-on: [self-hosted, autodrafter]
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      # Same shared-state race as code-quality: mls-wasm has no `needs:` on any other job,
-      # so it can invoke rustup at the same instant as code-quality on a different runner
-      # instance, racing on the shared ~/.cargo/~/.rustup. Isolating CARGO_HOME/RUSTUP_HOME
-      # to this job's own workspace removes the shared state instead of working around
-      # symptoms of the race.
-      - name: Ensure cargo/rustup are on PATH
         run: |
-          echo "$RUNNER_TEMP/cargo-home/bin" >> "$GITHUB_PATH"
-          echo "CARGO_HOME=$RUNNER_TEMP/cargo-home" >> "$GITHUB_ENV"
-          echo "RUSTUP_HOME=$RUNNER_TEMP/rustup-home" >> "$GITHUB_ENV"
-
-      - name: Install rustup itself into the isolated CARGO_HOME
-        run: curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --no-modify-path --default-toolchain stable
-
-      - name: Add wasm32 target
-        run: rustup target add wasm32-unknown-unknown
-
-      - name: Install wasm-pack
-        run: curl https://rustwasm.github.io/wasm-pack/installer/init.sh -sSf | sh
-
-      - name: Cache cargo registry + target
-        uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: webrtc/mls-wasm
-
-      - name: Setup Node
-        uses: actions/setup-node@v4
-        with:
-          node-version-file: webrtc/.nvmrc
-
-      # verify:mls-relay / verify:mls-stale-welcome import mlsTransport.ts,
-      # which pulls in nostr-tools -- needs node_modules present.
-      - name: Install Node dependencies
-        working-directory: webrtc
-        run: npm install
-
-      # Hard gate: the wasm must compile and a full MLS round-trip must decrypt
-      # correctly inside the wasm ("Hi Bob!").
-      - name: Build MLS wasm
-        working-directory: webrtc
-        run: npm run build:mls
-
-      - name: Verify MLS round-trip in wasm
-        working-directory: webrtc
-        run: npm run verify:mls
-
-      # Drives the mlsTransport relay layer + wasm engines through a full 1:1
-      # flow over an in-memory fake relay (key package -> group -> welcome ->
-      # message -> decrypt).
-      - name: Verify MLS relay transport (M3)
-        working-directory: webrtc
-        run: npm run verify:mls-relay
-
-      # Guards the live-bug fix: a decrypted welcome older than the staleness
-      # threshold must be rejected before joinGroup is ever attempted, checked
-      # on the rumor's real created_at (never the NIP-59-randomized outer wrap
-      # timestamp) with real gift-wrap crypto, not mocks.
-      - name: Verify stale-welcome rejection
-        working-directory: webrtc
-        run: npm run verify:mls-stale-welcome
-
-      # Guards the M2 persistence work: an engine's exported snapshot, fed
-      # into a brand-new engine (simulating a page reload discarding the one),
-      # must still decrypt a message sent afterwards by a peer who was never
-      # reloaded -- the real-world case, not just metadata surviving.
-      - name: Verify snapshot reload round-trip
-        working-directory: webrtc
-        run: npm run verify:mls-reload
+          cargo test --workspace --lib --bins
+          cargo test --workspace --no-run
 
   # The frontend's own gate: the exact `npm run build` the deploy runs (wasm + `tsc -b` + Vite),
   # plus lint and the Jest suite. Until this existed none of the three ran in CI, so a type error
@@ -405,8 +406,8 @@ jobs:
         uses: actions/checkout@v4
 
       # `npm run build` compiles mls-wasm first (tsc needs its generated types), so this job needs
-      # Rust too. Isolated CARGO_HOME/RUSTUP_HOME for the same reason as mls-wasm and
-      # code-quality: all three can start at once on different runners sharing ~/.cargo.
+      # Rust too. Isolated CARGO_HOME/RUSTUP_HOME for the same reason as code-quality: both can
+      # start at once on different runners sharing ~/.cargo.
       - name: Ensure cargo/rustup are on PATH
         run: |
           echo "$RUNNER_TEMP/cargo-home/bin" >> "$GITHUB_PATH"
@@ -442,6 +443,38 @@ jobs:
         working-directory: webrtc
         run: npm run build
 
+      # The MLS wasm checks used to be their own job, which compiled mls-wasm a second time at the
+      # same moment as the build above -- the duplicate compile on a machine that crashes under
+      # load. They run here now, against the package `npm run build` just produced.
+      #
+      # Hard gate: a full MLS round-trip must decrypt correctly inside the wasm ("Hi Bob!").
+      - name: Verify MLS round-trip in wasm
+        working-directory: webrtc
+        run: npm run verify:mls
+
+      # Drives the mlsTransport relay layer + wasm engines through a full 1:1
+      # flow over an in-memory fake relay (key package -> group -> welcome ->
+      # message -> decrypt).
+      - name: Verify MLS relay transport (M3)
+        working-directory: webrtc
+        run: npm run verify:mls-relay
+
+      # Guards the live-bug fix: a decrypted welcome older than the staleness
+      # threshold must be rejected before joinGroup is ever attempted, checked
+      # on the rumor's real created_at (never the NIP-59-randomized outer wrap
+      # timestamp) with real gift-wrap crypto, not mocks.
+      - name: Verify stale-welcome rejection
+        working-directory: webrtc
+        run: npm run verify:mls-stale-welcome
+
+      # Guards the M2 persistence work: an engine's exported snapshot, fed
+      # into a brand-new engine (simulating a page reload discarding the one),
+      # must still decrypt a message sent afterwards by a peer who was never
+      # reloaded -- the real-world case, not just metadata surviving.
+      - name: Verify snapshot reload round-trip
+        working-directory: webrtc
+        run: npm run verify:mls-reload
+
       # Errors fail the job; warnings don't.
       - name: Lint
         working-directory: webrtc
@@ -467,7 +500,7 @@ jobs:
   # Variables) when set, else the defaults in `env:` below -- not a GitHub environment, since
   # environments on private repos need a paid plan. None of these values is a secret.
   deploy:
-    needs: [build-backend, integration-tests, code-quality, mls-wasm, frontend]
+    needs: [build-backend, integration-tests, migrations, code-quality, frontend]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: [self-hosted, autodrafter]
     # One deploy at a time, and never cancel one halfway: a second merge waits its turn.
@@ -523,8 +556,11 @@ jobs:
           docker tag "$BACKEND_IMAGE" "$AR_HOST/backend:$TAG"
           docker push "$AR_HOST/backend:$TAG"
 
+      # Same 8-thread cap as build-backend: the web image compiles mls-wasm with cargo too.
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
+        with:
+          driver-opts: cpuset-cpus=0-7
       # Same build args as the `web` service in webrtc/docker-compose.deploy.yaml -- keep the two
       # in sync, since VITE_* values are baked into the bundle at build time. Paths only, never
       # the domain: that keeps this image deployable to production as-is (deploy-production.yaml).
@@ -539,10 +575,11 @@ jobs:
             VITE_API_URL=/backend
             VITE_WS_URL_QUILL=/yjs
             VITE_WS_URL_PEER=/peerjs
+            VITE_PAYWALL_SERVER_URL=/paywall
             VITE_ROOM_CHAT_TRANSPORT=mls
             VITE_APP_VERSION=${{ env.APP_VERSION }}
           cache-from: type=gha,scope=ad-web
-          cache-to: type=gha,mode=max,scope=ad-web
+          cache-to: type=gha,mode=max,scope=ad-web,ignore-error=true
       # yjs and peerjs are the same image with a different start command (see the compose file).
       - name: Build and push yjs + peerjs (one image, two names)
         uses: docker/build-push-action@v6
@@ -554,24 +591,65 @@ jobs:
             ${{ env.AR_HOST }}/yjs:${{ github.sha }}
             ${{ env.AR_HOST }}/peerjs:${{ github.sha }}
           cache-from: type=gha,scope=ad-node
-          cache-to: type=gha,mode=max,scope=ad-node
+          cache-to: type=gha,mode=max,scope=ad-node,ignore-error=true
 
       # .env.deploy is deliberately NOT in the bundle: it lives only on the VM.
+      # A login that does nothing (`true`), retried, before anything touches the VM. SSH over IAP
+      # with OS Login has refused a freshly registered key for a few seconds until it reached the
+      # VM ("Permission denied (publickey)"), failing the deploy on its first attempt. Every login
+      # in this job retries; see the deploy step for how its retry avoids running deploy-roll.sh twice.
+      - name: Check SSH to the VM works (3 tries)
+        run: |
+          for attempt in 1 2 3; do
+            if gcloud compute ssh "$VM" --zone="$ZONE" --tunnel-through-iap --quiet \
+                --strict-host-key-checking=no --command "true"; then
+              exit 0
+            fi
+            echo "::warning::SSH to $VM failed (attempt $attempt of 3)"
+            if [ "$attempt" -lt 3 ]; then sleep $((attempt * 20)); fi
+          done
+          echo "::error::Could not log in to $VM over IAP after 3 attempts. The server is untouched; check cd-deployer's OS Login role and the VM's disk."
+          exit 1
+
+      # Both commands are safe to repeat: scp overwrites the same file, and the unpack skips
+      # itself if an earlier attempt already unpacked and removed the archive.
       - name: Copy deploy files to the VM
         run: |
+          retry() {
+            for attempt in 1 2 3; do
+              "$@" && return 0
+              echo "::warning::$1 $2 failed (attempt $attempt of 3)"
+              if [ "$attempt" -lt 3 ]; then sleep $((attempt * 20)); fi
+            done
+            return 1
+          }
           # Same bundle script as deploy-production.yaml, so both VMs get the same layout.
           bash webrtc/scripts/make-deploy-bundle.sh "deploy-$TAG.tgz" test
-          gcloud compute scp "deploy-$TAG.tgz" "$VM:/tmp/" --zone="$ZONE" \
+          retry gcloud compute scp "deploy-$TAG.tgz" "$VM:/tmp/" --zone="$ZONE" \
             --tunnel-through-iap --quiet --strict-host-key-checking=no
-          gcloud compute ssh "$VM" --zone="$ZONE" --tunnel-through-iap --quiet \
+          retry gcloud compute ssh "$VM" --zone="$ZONE" --tunnel-through-iap --quiet \
             --strict-host-key-checking=no \
-            --command "sudo tar xzf /tmp/deploy-$TAG.tgz --no-same-owner -C /opt/autodrafter && rm /tmp/deploy-$TAG.tgz"
+            --command "if [ -f /tmp/deploy-$TAG.tgz ]; then sudo tar xzf /tmp/deploy-$TAG.tgz --no-same-owner -C /opt/autodrafter && rm -f /tmp/deploy-$TAG.tgz; fi"
 
+      # The refusal is intermittent: on 2026-10-02 the copy step logged in twice and this step's
+      # login was refused seconds later. So this login retries too, but only when ssh itself failed
+      # (exit 255: refused, or the connection dropped). Any other exit code is deploy-roll.sh's own
+      # result -- including a completed rollback -- and stands. flock on the VM makes a retry wait
+      # for a run that is somehow still going instead of starting a second backup and swap on top.
       - name: Back up, migrate, roll out, health-check (rolls back on failure)
         run: |
-          gcloud compute ssh "$VM" --zone="$ZONE" --tunnel-through-iap --quiet \
-            --strict-host-key-checking=no \
-            --command "sudo bash /opt/autodrafter/scripts/deploy-roll.sh $TAG $APP_VERSION"
+          for attempt in 1 2 3; do
+            status=0
+            gcloud compute ssh "$VM" --zone="$ZONE" --tunnel-through-iap --quiet \
+              --strict-host-key-checking=no \
+              --command "sudo flock /opt/autodrafter/.deploy.lock bash /opt/autodrafter/scripts/deploy-roll.sh $TAG $APP_VERSION" \
+              || status=$?
+            if [ "$status" -ne 255 ]; then exit "$status"; fi
+            echo "::warning::SSH to $VM failed before the deploy could start (attempt $attempt of 3)"
+            if [ "$attempt" -lt 3 ]; then sleep $((attempt * 20)); fi
+          done
+          echo "::error::Could not log in to $VM over IAP after 3 attempts. The server is untouched."
+          exit 255
 
       # Removes only the registry-named copy; the per-run $BACKEND_IMAGE is left for
       # main-org's nightly cleanup timer, like every other run's image.

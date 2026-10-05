@@ -9,9 +9,9 @@ use sqlx::FromRow;
 #[derive(Debug, Deserialize)]
 pub struct CreateReferralRequest {
     pub referred_to_lawyer_id: i32,
-    /// One of the *referring* lawyer's own bookings. Ownership is verified server-side; this
-    /// is what identifies the matter and its client.
-    pub booking_id: i64,
+    /// One of the *referring* lawyer's own open matters. Ownership is verified server-side;
+    /// this is what identifies the case and its client.
+    pub matter_id: i64,
     pub note: Option<String>,
 }
 
@@ -28,20 +28,22 @@ pub struct RespondReferralRequest {
     pub status: String,
 }
 
-/// A referral joined to the counterparty npubs and the referred booking.
+/// A referral joined to the counterparty npubs and the referred matter.
 ///
 /// The npubs are what the frontend needs to resolve a display name from Nostr — `users` has no
 /// name column, so every name in this app is resolved client-side from a kind-0 event.
 ///
-/// Both npub fields and the booking fields are `Option` despite their inner joins: every query
-/// decoding into this struct must return each field by name or `try_get` fails at runtime with
-/// `ColumnNotFound`, and `Option` is the cheap insurance against a future query that forgets one.
+/// The npub and matter fields are `Option` because the joins behind them are LEFT JOINs, and
+/// because every query decoding into this struct must return each field by name or `try_get`
+/// fails at runtime with `ColumnNotFound`; `Option` is the cheap insurance against a future query
+/// that forgets one. `matter_id` itself is nullable in the schema until the contract migration
+/// makes it NOT NULL, since a referral written by an image older than migration 076 has none.
 #[derive(Debug, Serialize, Deserialize, FromRow)]
 pub struct Referral {
     pub id: i64,
     pub referring_lawyer_id: i32,
     pub referred_to_lawyer_id: i32,
-    pub booking_id: i64,
+    pub matter_id: Option<i64>,
     pub note: Option<String>,
     pub status: String,
     pub created_at: DateTime<Utc>,
@@ -50,9 +52,9 @@ pub struct Referral {
     pub referring_lawyer_npub: Option<String>,
     /// Joined from `users` — who it was sent to.
     pub referred_to_lawyer_npub: Option<String>,
-    /// Joined from the referred booking, so a recipient can see the matter without a second
-    /// request: whose it is and when it is.
+    /// Joined from the referred matter's client, so a recipient can see whose matter it is
+    /// without a second request.
     pub client_npub: Option<String>,
-    pub booking_start_time: Option<DateTime<Utc>>,
-    pub booking_end_time: Option<DateTime<Utc>>,
+    /// Joined from the referred matter.
+    pub matter_title: Option<String>,
 }

@@ -25,7 +25,10 @@ pub(crate) async fn lawyer_btcpay_client(
     lawyer_id: i64,
 ) -> Result<BtcPayClient, HttpResponse> {
     let row = match sqlx::query(
-        "SELECT btcpay_url, btcpay_store_id, btcpay_api_key_enc FROM users WHERE id = $1",
+        "SELECT lpm.btcpay_url, lpm.btcpay_store_id, lpm.btcpay_api_key_enc \
+         FROM users u \
+         LEFT JOIN lawyer_payment_methods lpm ON lpm.user_id = u.id \
+         WHERE u.id = $1",
     )
     .bind(lawyer_id)
     .fetch_optional(&db.pool)
@@ -103,6 +106,11 @@ pub async fn generate_onchain_payment(
     db: web::Data<Database>,
     query: web::Json<serde_json::Value>,
 ) -> impl Responder {
+    // PAYMENT_GATE
+    if !crate::payments_gate::payments_enabled() {
+        return crate::payments_gate::payments_disabled_response();
+    }
+
     let claims = match crate::auth::check_auth_bearer(&req) {
         Ok(c) => c,
         Err(e) => return e.error_response(),
@@ -117,10 +125,13 @@ pub async fn generate_onchain_payment(
     // Verify lawyer exists and grab the consultation fee. On-chain readiness is no longer
     // gated on onchain_address (dormant) — it's the lawyer's BTCPay store config, checked
     // when we build the per-lawyer client below.
-    let row = match sqlx::query("SELECT id, consultation_fee_sats FROM users WHERE id = $1")
-        .bind(lawyer_id)
-        .fetch_optional(&db.pool)
-        .await
+    let row = match sqlx::query(
+        "SELECT u.id, lp.consultation_fee_sats FROM users u \
+         LEFT JOIN lawyer_profiles lp ON lp.user_id = u.id WHERE u.id = $1",
+    )
+    .bind(lawyer_id)
+    .fetch_optional(&db.pool)
+    .await
     {
         Ok(Some(r)) => r,
         Ok(None) => {
