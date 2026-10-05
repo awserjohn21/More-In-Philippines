@@ -142,7 +142,9 @@ services:
   # connect, which reads as "pro bono code generation is broken" rather than as a missing
   # service.
   paywall:
-    image: ${AR_HOST}/backend:latest
+    # Same tag as the backend: CD pushes only per-commit tags, never :latest, so a fixed :latest
+    # here meant deploys never updated (or even created) this service.
+    image: ${AR_HOST}/backend:${IMAGE_TAG:-latest}
     build:
       context: .
       dockerfile: Dockerfile.backend

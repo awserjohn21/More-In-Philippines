@@ -102,7 +102,11 @@ jobs:
           labels: ci.autodrafter=1            # lets the runner PC's nightly cleanup find these
           load: true                          # into the shared Docker daemon, where the legs use it
           cache-from: type=gha,scope=ad-backend
-          cache-to: type=gha,mode=max,scope=ad-backend
+          # ignore-error: a failed cache upload (GitHub's cache service timing out or rate-limiting)
+          # must not fail a build whose image is fine; the next build just starts colder. Same on
+          # the deploy job's two builds, where it would otherwise block a deploy. actions/cache
+          # already treats a failed save as a warning; buildx defaults to failing the step.
+          cache-to: type=gha,mode=max,scope=ad-backend,ignore-error=true
 
       # Clears dangling layers left by earlier builds (confirmed once: 10GB/92% reclaimable
       # on the old runner host). The per-run tagged images themselves are removed by the
@@ -569,10 +573,11 @@ jobs:
             VITE_API_URL=https://${{ env.DEPLOY_DOMAIN }}:6969
             VITE_WS_URL_QUILL=https://${{ env.DEPLOY_DOMAIN }}:1234
             VITE_WS_URL_PEER=https://${{ env.DEPLOY_DOMAIN }}:9000/peerjs
+            VITE_PAYWALL_SERVER_URL=https://${{ env.DEPLOY_DOMAIN }}:8084
             VITE_ROOM_CHAT_TRANSPORT=mls
             VITE_APP_VERSION=${{ env.APP_VERSION }}
           cache-from: type=gha,scope=ad-web
-          cache-to: type=gha,mode=max,scope=ad-web
+          cache-to: type=gha,mode=max,scope=ad-web,ignore-error=true
       # yjs and peerjs are the same image with a different start command (see the compose file).
       - name: Build and push yjs + peerjs (one image, two names)
         uses: docker/build-push-action@v6
@@ -584,7 +589,7 @@ jobs:
             ${{ env.AR_HOST }}/yjs:${{ github.sha }}
             ${{ env.AR_HOST }}/peerjs:${{ github.sha }}
           cache-from: type=gha,scope=ad-node
-          cache-to: type=gha,mode=max,scope=ad-node
+          cache-to: type=gha,mode=max,scope=ad-node,ignore-error=true
 
       # .env.deploy is deliberately NOT in the bundle: it lives only on the VM.
       # A login that does nothing (`true`), retried, before anything touches the VM. SSH over IAP
