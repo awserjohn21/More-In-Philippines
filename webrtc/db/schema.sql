@@ -1952,7 +1952,7 @@ ALTER TABLE ONLY public.lawyer_time_slots
 -- Name: notifications notifications_pkey; Type: CONSTRAINT; Schema: public; Owner: test_user
 --
 -- Declared by 053 but never mirrored here, so no database built from this file had it.
--- Restored by 082_repair_schema_drift.sql.
+-- Restored by 085_repair_schema_drift.sql.
 --
 
 ALTER TABLE ONLY public.notifications
