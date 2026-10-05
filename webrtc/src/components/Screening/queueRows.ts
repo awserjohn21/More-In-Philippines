@@ -111,6 +111,9 @@ export function buildQueue(submissions: ScreeningSubmission[], approvals: Legacy
   });
 }
 
+/** What `pro_bono_upload` issues. Anything else is a URL or a path the client made up. */
+const UPLOAD_KEY = /^pro-bono-uploads\/[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*$/;
+
 /**
  * Every uploaded file a reviewer may need to keep: the stored documents plus the signed
  * declaration, which lives inside `form_data` rather than in a column of its own.
@@ -121,6 +124,8 @@ export function savableFiles(row: QueueRow): { key: string; label: string }[] {
     label: row.documentKeys.length > 1 ? `document-${i + 1}` : "certificate",
   }));
   const signed = (row.formData as { signed_declaration_key?: unknown } | null)?.signed_declaration_key;
-  if (typeof signed === "string" && signed) files.push({ key: signed, label: "signed-declaration" });
+  // `form_data` is client-written and the document fetch follows URLs and presigns any key, so
+  // a value outside the upload shape must never reach it.
+  if (typeof signed === "string" && UPLOAD_KEY.test(signed) && !signed.includes("..")) files.push({ key: signed, label: "signed-declaration" });
   return files;
 }

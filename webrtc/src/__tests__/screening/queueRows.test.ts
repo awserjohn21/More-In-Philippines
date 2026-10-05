@@ -149,12 +149,22 @@ describe('buildQueue', () => {
 describe('savableFiles', () => {
   it('lists the certificate and the signed declaration held inside form_data', () => {
     const row = submissionRow(
-      submission({ form_data: { full_name: 'A', signed_declaration_key: 'pro-bono-uploads/signed.jpg' } }),
+      submission({ form_data: { full_name: 'A', signed_declaration_key: 'pro-bono-uploads/12/signed.jpg' } }),
     );
     expect(savableFiles(row)).toEqual([
       { key: 'pro-bono-uploads/abc.jpg', label: 'certificate' },
-      { key: 'pro-bono-uploads/signed.jpg', label: 'signed-declaration' },
+      { key: 'pro-bono-uploads/12/signed.jpg', label: 'signed-declaration' },
     ]);
+  });
+
+  it.each([
+    'https://evil.example/x.pdf',
+    'identity/lawyer-9/id-card.jpg',
+    'pro-bono-uploads/../identity/id-card.jpg',
+    '//evil.example/x',
+  ])('ignores a client-supplied signed key outside the upload shape: %s', (bad) => {
+    const row = submissionRow(submission({ form_data: { signed_declaration_key: bad } }));
+    expect(savableFiles(row).map((f) => f.key)).toEqual(['pro-bono-uploads/abc.jpg']);
   });
 
   it('is just the certificate when no signed copy was uploaded', () => {
