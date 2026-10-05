@@ -74,6 +74,15 @@ else
   echo "    new: $(echo $NEW)"
 fi
 
+# Nothing to run or compare when neither the migrations nor dump.sql changed: the result is the
+# base's own, which this check already passed when the base got it. Most PRs end here, without
+# loading two 42 MB dumps.
+if [ -z "$NEW" ] && [ "$(head_blob "$DUMP" || true)" = "$(git rev-parse "$BASE:$DUMP")" ]; then
+  [ "$failed" = 0 ] || exit 1
+  echo "==> OK: no migration or dump.sql changes to check"
+  exit 0
+fi
+
 # --- 2. house rules for new files -----------------------------------------------------------
 for name in $NEW; do
   code=$(head_show "$MIG/$name" | sed 's/--.*$//')
@@ -90,9 +99,15 @@ done
 # --- 3 and 4 need a database ----------------------------------------------------------------
 NAME="ad-migcheck-${GITHUB_RUN_ID:-local}-$$"
 WORK=$(mktemp -d)
-trap 'docker rm -f "$NAME" > /dev/null 2>&1 || true; rm -rf "$WORK"' EXIT
-docker run -d --rm --name "$NAME" -e POSTGRES_USER=test_user -e POSTGRES_PASSWORD=throwaway \
-  -e POSTGRES_DB=postgres postgres:16 > /dev/null
+# -v as well as -f: the postgres image keeps its data in an anonymous volume, and `docker rm`
+# without -v leaves it behind (~250 MB per run here). --rm alone would remove it, but only when
+# the container stops by itself, never when it is removed with -f like this.
+trap 'docker rm -f -v "$NAME" > /dev/null 2>&1 || true; rm -rf "$WORK"' EXIT
+# The label lets CI remove the container even if this script is killed before its trap runs (a
+# cancelled run). fsync and friends are off because the database is thrown away seconds later.
+docker run -d --rm --name "$NAME" --label "ci.migcheck=${GITHUB_RUN_ID:-local}" \
+  -e POSTGRES_USER=test_user -e POSTGRES_PASSWORD=throwaway -e POSTGRES_DB=postgres \
+  postgres:16 -c fsync=off -c synchronous_commit=off -c full_page_writes=off > /dev/null
 for _ in $(seq 1 60); do
   docker exec "$NAME" pg_isready -U test_user -q 2> /dev/null && break
   sleep 1

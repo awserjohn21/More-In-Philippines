@@ -229,6 +229,15 @@ jobs:
           BASE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
         run: bash webrtc/scripts/check-migrations.sh "$BASE_SHA" HEAD
 
+      # The script removes its own Postgres container and volume on exit, but a cancelled run (a
+      # newer push to the same PR) can kill it before that. Same leak the network teardown in
+      # integration-tests exists for, on the same shared Docker daemon.
+      - name: Remove this run's throwaway Postgres
+        if: always()
+        run: |
+          ids=$(docker ps -aq --filter "label=ci.migcheck=${{ github.run_id }}")
+          [ -z "$ids" ] || docker rm -f -v $ids
+
   # Fast static analysis. Needs a throwaway DB solely to regenerate the sqlx
   # offline query cache -- no application code runs against it.
   code-quality:
