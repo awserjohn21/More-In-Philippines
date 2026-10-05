@@ -2,6 +2,7 @@ import {
   buildQueue,
   legacyRow,
   normaliseStatus,
+  savableFiles,
   submissionRow,
   LegacyApproval,
 } from '../../components/Screening/queueRows';
@@ -142,5 +143,25 @@ describe('buildQueue', () => {
     expect(buildQueue([submission()], [])).toHaveLength(1);
     expect(buildQueue([], [approval()])).toHaveLength(1);
     expect(buildQueue([], [])).toEqual([]);
+  });
+});
+
+describe('savableFiles', () => {
+  it('lists the certificate and the signed declaration held inside form_data', () => {
+    const row = submissionRow(
+      submission({ form_data: { full_name: 'A', signed_declaration_key: 'pro-bono-uploads/signed.jpg' } }),
+    );
+    expect(savableFiles(row)).toEqual([
+      { key: 'pro-bono-uploads/abc.jpg', label: 'certificate' },
+      { key: 'pro-bono-uploads/signed.jpg', label: 'signed-declaration' },
+    ]);
+  });
+
+  it('is just the certificate when no signed copy was uploaded', () => {
+    expect(savableFiles(submissionRow(submission())).map((f) => f.key)).toEqual(['pro-bono-uploads/abc.jpg']);
+  });
+
+  it('numbers a legacy approval\'s two loose documents', () => {
+    expect(savableFiles(legacyRow(approval())).map((f) => f.label)).toEqual(['document-1', 'document-2']);
   });
 });

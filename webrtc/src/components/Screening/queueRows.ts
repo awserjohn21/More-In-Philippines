@@ -110,3 +110,17 @@ export function buildQueue(submissions: ScreeningSubmission[], approvals: Legacy
     return bt - at;
   });
 }
+
+/**
+ * Every uploaded file a reviewer may need to keep: the stored documents plus the signed
+ * declaration, which lives inside `form_data` rather than in a column of its own.
+ */
+export function savableFiles(row: QueueRow): { key: string; label: string }[] {
+  const files = row.documentKeys.map((key, i) => ({
+    key,
+    label: row.documentKeys.length > 1 ? `document-${i + 1}` : "certificate",
+  }));
+  const signed = (row.formData as { signed_declaration_key?: unknown } | null)?.signed_declaration_key;
+  if (typeof signed === "string" && signed) files.push({ key: signed, label: "signed-declaration" });
+  return files;
+}

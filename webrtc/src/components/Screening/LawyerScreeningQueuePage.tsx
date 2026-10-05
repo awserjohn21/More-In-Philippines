@@ -39,6 +39,10 @@ import {
 } from "./screeningApi";
 import SubmittedFormDialog from "./SubmittedFormDialog";
 import { renderAnnexB1, annexB1FileName } from "./annexB1";
+import { renderAnnexB, annexBFileName } from "./annexB";
+import { EMPTY_DECLARATION, type DeclarationDraft } from "./declarationForm";
+import { savableFiles } from "./queueRows";
+import { downloadStoredDocument } from "../Utils/documentViewer";
 import { downloadBlob } from "../Utils/downloadFile";
 import { buildQueue, QueueRow } from "./queueRows";
 import { ScreeningStatus } from "./types";
@@ -317,6 +321,32 @@ export default function LawyerScreeningQueuePage() {
     downloadBlob(pdfToBlob(doc), annexB1FileName(applicantName));
   };
 
+  /**
+   * The platform clears the form shortly after a decision, so this is the lawyer's copy.
+   * `EMPTY_DECLARATION` as the base so a submission that predates a field still renders it blank.
+   */
+  const downloadForm = async (row: QueueRow) => {
+    const draft = { ...EMPTY_DECLARATION, ...((row.formData ?? {}) as Partial<DeclarationDraft>) };
+    const { createPdfDoc, pdfToBlob } = await import("../Utils/pdfDocument");
+    downloadBlob(pdfToBlob(renderAnnexB(createPdfDoc(), draft)), annexBFileName(draft.full_name));
+  };
+
+  const downloadFiles = async (row: QueueRow) => {
+    setOpeningKey(row.key);
+    try {
+      for (const file of savableFiles(row)) {
+        if (!(await downloadStoredDocument(file.key, `request-${row.id}-${file.label}`))) {
+          showAlert(`Unable to fetch the ${file.label.replace("-", " ")}.`, "danger");
+        }
+      }
+    } catch (err) {
+      showAlert(extractApiError(err), "danger");
+      console.error("[LawyerScreeningQueuePage] failed to download files:", err);
+    } finally {
+      setOpeningKey(null);
+    }
+  };
+
   const decide = async (row: QueueRow, status: "approved" | "rejected", reviewerNotes: string) => {
     const actionLabel = status === "approved" ? "Approve" : "Reject";
     const confirmed = await showConfirm(
@@ -566,6 +596,32 @@ export default function LawyerScreeningQueuePage() {
                 >
                   Annex B-1
                 </Button>
+              )}
+              {row.hasForm && row.status === "approved" && (
+                <Button
+                  size="small"
+                  variant="outlined"
+                  onClick={() => void downloadForm(row)}
+                  aria-label={`Download application form PDF for request #${row.id}`}
+                >
+                  Form PDF
+                </Button>
+              )}
+              {row.status === "approved" && savableFiles(row).length > 0 && (
+                <Button
+                  size="small"
+                  variant="outlined"
+                  onClick={() => void downloadFiles(row)}
+                  disabled={isOpening}
+                  aria-label={`Download uploaded files for request #${row.id}`}
+                >
+                  {isOpening ? "Downloading..." : "Files"}
+                </Button>
+              )}
+              {row.hasForm && row.status === "approved" && (
+                <Typography variant="caption" color="text.secondary">
+                  The form is removed from the platform shortly after a decision. Download it now.
+                </Typography>
               )}
               {row.status === "pending" ? (
                 <>
