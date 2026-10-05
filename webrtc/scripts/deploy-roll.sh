@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Rolls the deploy VM to one image tag: back up, migrate, swap backend/web/yjs/peerjs, health-check,
+# Rolls the deploy VM to one image tag: back up, migrate, swap backend/paywall/web/yjs/peerjs, health-check,
 # and put the previous tag back if the new one doesn't come up.
 #
 # Runs on the deploy VM, as root, from /opt/autodrafter. Called over the IAP tunnel by the
@@ -20,7 +20,9 @@ cd /opt/autodrafter
 NEW_TAG="${1:?usage: deploy-roll.sh <image-tag> [release-label]}"
 NEW_VERSION="${2:-$NEW_TAG}"
 DC=(docker compose -f docker-compose.deploy.yaml --env-file .env.deploy)
-SERVICES=(backend web yjs peerjs)
+# paywall runs the second binary from the backend image (payments, refunds, pro bono codes).
+# It was missing here, so no deploy ever created or updated it.
+SERVICES=(backend paywall web yjs peerjs)
 DOMAIN=$(grep '^DEPLOY_DOMAIN=' .env.deploy | cut -d= -f2-)
 # `latest` is what the last manual deploy left, so the very first CD deploy still has somewhere
 # to roll back to.
@@ -43,10 +45,12 @@ roll() {
 }
 
 # The backend's own /health does a real SELECT 1; the site check goes through Caddy with
-# --resolve so it tests TLS and the real hostname without leaving the VM.
+# --resolve so it tests TLS and the real hostname without leaving the VM. The paywall has no
+# /health route, so its check is "does the port answer at all" (no -f: any HTTP status counts).
 healthy() {
   for _ in $(seq 1 18); do # up to 90 s
     if "${DC[@]}" exec -T backend curl -fsS http://localhost:6969/health > /dev/null \
+      && "${DC[@]}" exec -T paywall curl -sS -o /dev/null http://localhost:8084/ \
       && curl -fsS -o /dev/null --resolve "$DOMAIN:443:127.0.0.1" "https://$DOMAIN/"; then
       return 0
     fi

@@ -1191,6 +1191,16 @@ pub async fn check_payment(
                 // payment_hash was already fetched above)
                 let lawyer_amount: i32 = row.get("amount_forwarded_to_lawyer_sats");
 
+                // Only reachable for an invoice created while BTCPay was configured; a server
+                // running without it (payments off) says so instead of calling an empty URL.
+                if !config.btcpay_configured {
+                    return HttpResponse::ServiceUnavailable().json(json!({
+                        "error": "Payments aren't set up on this server, so this invoice can't be checked right now.",
+                        "code": "PAYMENTS_NOT_CONFIGURED",
+                        "details": {}
+                    }));
+                }
+
                 let btcpay = config.btcpay_client();
                 match btcpay.check_lightning_invoice(&payment_hash).await {
                     Ok(status) if matches!(status.status.as_str(), "Settled" | "Processing") => {

@@ -59,7 +59,7 @@ These two run on the **GCP test VM**, not on your machine. The CD `deploy` job i
 `git describe` (`v0.9.0`, or `v0.9.0-3-gabc1234` three commits later), which the backend reports
 at `GET /api/version` and the page puts in bug reports.
 
-- `deploy-roll.sh` backs up the database, runs `deploy-migrate.sh`, swaps backend/web/yjs/peerjs
+- `deploy-roll.sh` backs up the database, runs `deploy-migrate.sh`, swaps backend/paywall/web/yjs/peerjs
   to the new image tag, health-checks, and rolls back to the previous tag if the new one
   doesn't come up. `db` and `coturn` are never restarted.
 - `deploy-migrate.sh` applies each `db/migrations/*.sql` file the VM's `deploy_migrations`
@@ -72,6 +72,25 @@ To run one by hand on the VM (emergency only):
 gcloud compute ssh autodrafter-video-test --zone=us-west1-b --tunnel-through-iap
 sudo bash /opt/autodrafter/scripts/deploy-roll.sh <tag> [label]   # a commit SHA, or `latest`
 ```
+
+# `check-migrations.sh`
+
+Gives every new `db/migrations/*.sql` file the strict run `deploy-migrate.sh` will give it on the
+servers, before it gets there. CI's `migrations` job runs it on every PR and every push to
+`main`; run it yourself before pushing a migration (needs Docker and python3, about a minute):
+
+```bash
+bash webrtc/scripts/check-migrations.sh            # working tree vs origin/main
+bash webrtc/scripts/check-migrations.sh <base> <head>   # any two refs, e.g. a PR's range
+```
+
+It fails when:
+
+- a migration already on the base branch was edited or renamed (servers track them by name);
+- a new file has its own `BEGIN`/`COMMIT` or `CONCURRENTLY`;
+- a new file errors on top of the base branch's `dump.sql`, or errors when run a second time;
+- the result doesn't match `webrtc/db/dump.sql` structurally — i.e. the migration wasn't mirrored
+  into `dump.sql`, or was mirrored differently. The diff it prints shows which side has what.
 
 # Releases
 

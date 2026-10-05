@@ -147,7 +147,9 @@ services:
   # connect, which reads as "pro bono code generation is broken" rather than as a missing
   # service.
   paywall:
-    image: ${AR_HOST}/backend:latest
+    # Same tag as the backend: CD pushes only per-commit tags, never :latest, so a fixed :latest
+    # here meant deploys never updated (or even created) this service.
+    image: ${AR_HOST}/backend:${IMAGE_TAG:-latest}
     build:
       context: .
       dockerfile: Dockerfile.backend
@@ -163,6 +165,13 @@ services:
       AUTODRAFTER_SECRET: ${AUTODRAFTER_SECRET}
       # PAYMENT_GATE: unset means paid booking is refused and pro bono is the only route.
       PAYMENTS_ENABLED: ${PAYMENTS_ENABLED:-}
+      # Paid booking only. Optional while PAYMENTS_ENABLED is off (the paywall starts without them
+      # and serves pro bono codes); all four are required once it is on, or the paywall refuses
+      # to start. Set them in .env.deploy when a server starts taking payments.
+      PLATFORM_WALLET: ${PLATFORM_WALLET:-}
+      BTCPAY_URL: ${BTCPAY_URL:-}
+      BTCPAY_API_KEY: ${BTCPAY_API_KEY:-}
+      BTCPAY_STORE_ID: ${BTCPAY_STORE_ID:-}
     healthcheck:
       # No /health route on this service, so the check is "is the port answering at all".
       test: ["CMD-SHELL", "curl -sf http://localhost:8084/ -o /dev/null || curl -s http://localhost:8084/ -o /dev/null -w '%{http_code}' | grep -q '^[45]' || exit 1"]
