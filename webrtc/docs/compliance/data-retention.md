@@ -58,18 +58,25 @@ Worth stating separately, because "we have a lifecycle worker" is easy to hear a
 |---|---|
 | Chat attachments | **Yes** — `attachment_lifecycle.rs` |
 | Consultation documents | **Yes** — `session_document_lifecycle.rs` |
-| Certificates of indigency | **No** |
-| Lawyer affidavits | **No** |
-| Lawyer ID cards | **No** |
-| Verification selfies / `live_check_photo` | **No** |
+| Certificates of indigency | **File: no.** The form answers are swept (`screening_retention.rs`); the uploaded certificate and signed declaration are not |
+| Lawyer affidavits | **Yes, opt-in** — `affidavit_evidence_retention.rs`, but not before the bucket's retention has elapsed |
+| Lawyer ID cards | **Yes, opt-in** — same sweep and floor |
+| Verification selfies | **Yes, opt-in** — same sweep and floor. `live_check_photo` (a `users` column) is **not** swept |
 | Payment proof | **No** |
 | Ticket screenshots | **No** |
 | Profile images | **No** |
 
 The unswept ones are kept indefinitely. Several are the most sensitive objects the
-platform holds — identity documents and biometrics — and three of them
-(affidavit, ID card, selfie) are expected to disappear with the lawyer
-verification move, which is the cheapest way to close that row.
+platform holds — identity documents and biometrics.
+
+**The verification sweep cannot honour "7 days after the decision" on its own.** The
+identity bucket enforces a retention policy, so the earliest the objects can actually be
+deleted is about 187 days after submission, which is how long a rejected or approved
+lawyer's identity documents remain in the bucket. Until then nothing in the app can read
+them (the document endpoint only serves keys a table tracks, and role-restricted), but
+they exist. Closing that gap means either accepting it and saying so, or clearing the
+database pointers at the 7-day mark so the objects are unreachable at once, with a bucket
+lifecycle rule deleting them once the retention passes.
 
 Two constraints anyone adding a sweep will hit:
 
