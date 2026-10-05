@@ -16,6 +16,7 @@ import { nip19 } from "nostr-tools";
 import api from "../../Utils/apiClient";
 import { rankRelays } from "../../Utils/relayScoring";
 import { sanitizeBio } from "../../Utils/NostrUtilsGlobal";
+import VerifiedBadge from "../../Utils/VerifiedBadge";
 
 interface Lawyer {
   id: string;
@@ -203,24 +204,27 @@ export default function LawyersPreview() {
         <Grid key={lawyer.id} size={{ xs: 12, sm: 6, lg: 4 }}>
           <Card elevation={0} sx={CARD_SX}>
             <CardContent sx={CONTENT_SX}>
-              <Avatar
-                src={lawyer.image || undefined}
-                alt={lawyer.name}
-                sx={{
-                  width: 88,
-                  height: 88,
-                  mb: 1,
-                  border: "2px solid",
-                  borderColor: "primary.main",
-                  bgcolor: lawyer.isPlaceholder ? "primary.main" : undefined,
-                  color: "common.white",
-                  fontSize: "2rem",
-                }}
-              >
-                {lawyer.isPlaceholder
-                  ? <AccountCircleIcon sx={{ fontSize: 56 }} />
-                  : lawyer.name.charAt(0).toUpperCase()}
-              </Avatar>
+              {/* Placeholders are shown when the backend is unreachable; every real entry
+                  comes from /db_api/lawyers, which returns approved lawyers only. */}
+              <VerifiedBadge verified={!lawyer.isPlaceholder} avatarSize={88} sx={{ mb: 1 }}>
+                <Avatar
+                  src={lawyer.image || undefined}
+                  alt={lawyer.name}
+                  sx={{
+                    width: 88,
+                    height: 88,
+                    border: "2px solid",
+                    borderColor: "primary.main",
+                    bgcolor: lawyer.isPlaceholder ? "primary.main" : undefined,
+                    color: "common.white",
+                    fontSize: "2rem",
+                  }}
+                >
+                  {lawyer.isPlaceholder
+                    ? <AccountCircleIcon sx={{ fontSize: 56 }} />
+                    : lawyer.name.charAt(0).toUpperCase()}
+                </Avatar>
+              </VerifiedBadge>
 
               <Typography
                 variant="h6"

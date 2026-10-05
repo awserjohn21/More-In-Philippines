@@ -47,6 +47,7 @@ import { clearLastReadCache } from '../Utils/chatLastRead';
 import { resetSharedMlsEngine } from '../Utils/mlsEngineShared';
 import { resetIceServers } from '../Utils/iceServers';
 import { InitialsAvatar } from '../Utils/LawyerPrimitives';
+import VerifiedBadge from '../Utils/VerifiedBadge';
 import { useUnreadMessages } from '../../hooks/useUnreadMessages';
 import BrandGlyph from '../Misc/BrandGlyph';
 import { useProductName } from '../States/BrandingState';
@@ -121,6 +122,7 @@ export default function LawyerTopBar({ activeTab }: { activeTab: LawyerTab | nul
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [notifAnchor, setNotifAnchor] = useState<HTMLElement | null>(null);
   const [avatarAnchor, setAvatarAnchor] = useState<HTMLElement | null>(null);
+  const [isApproved, setIsApproved] = useState(false);
   const [displayName, setDisplayName] = useState('');
   // One source for the bell and both badges — the bar used to poll approvals on its own,
   // which could disagree with the Requests rail about what was outstanding.
@@ -155,6 +157,7 @@ export default function LawyerTopBar({ activeTab }: { activeTab: LawyerTab | nul
       try {
         const res = await api.get('/db_api/user');
         const npub = res.data.user?.npub;
+        if (mounted) setIsApproved(Boolean(res.data.user?.is_lawyer) && res.data.user?.approval_status === 'approved');
         if (npub) {
           const meta = await fetchMetadata(convertToHex(npub) as string).catch(() => null);
           const name = (meta as { display_name?: string; name?: string } | null)?.display_name
@@ -342,11 +345,13 @@ export default function LawyerTopBar({ activeTab }: { activeTab: LawyerTab | nul
           </IconButton>
 
           <IconButton onClick={(e) => setAvatarAnchor(e.currentTarget)} sx={{ p: 0 }} aria-label={displayName || 'Attorney'}>
-            <InitialsAvatar
-              name={displayName || 'Attorney'}
-              size={36}
-              sx={{ fontSize: '0.9rem', border: '1px solid rgba(255,255,255,0.2)' }}
-            />
+            <VerifiedBadge verified={isApproved} avatarSize={36}>
+              <InitialsAvatar
+                name={displayName || 'Attorney'}
+                size={36}
+                sx={{ fontSize: '0.9rem', border: '1px solid rgba(255,255,255,0.2)' }}
+              />
+            </VerifiedBadge>
           </IconButton>
 
           <Menu anchorEl={avatarAnchor} open={Boolean(avatarAnchor)} onClose={() => setAvatarAnchor(null)}>

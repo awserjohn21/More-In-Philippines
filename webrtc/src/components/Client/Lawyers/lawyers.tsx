@@ -28,6 +28,7 @@ import { SimplePool } from "nostr-tools";
 import { nip19 } from "nostr-tools";
 import * as geohash from 'ngeohash';
 import api from '../../Utils/apiClient';
+import VerifiedBadge from '../../Utils/VerifiedBadge';
 import { useGeolocation } from '../../Utils/useGeolocation';
 import { rankRelays } from '../../Utils/relayScoring';
 import { sanitizeBio } from '../../Utils/NostrUtilsGlobal';
@@ -379,20 +380,23 @@ const LawyersPage: React.FC = () => {
       }}
     >
       <CardContent sx={CONTENT_SX}>
-        <Avatar
-          src={lawyer.image || undefined}
-          alt={lawyer.name}
-          sx={{
-            width: 88,
-            height: 88,
-            flexShrink: 0,
-            border: "2px solid",
-            borderColor: "primary.main",
-            fontSize: "1.75rem",
-          }}
-        >
-          {lawyer.name.charAt(0).toUpperCase()}
-        </Avatar>
+        {/* /db_api/lawyers returns only lawyers with approval_status = 'approved'. */}
+        <VerifiedBadge verified avatarSize={88}>
+          <Avatar
+            src={lawyer.image || undefined}
+            alt={lawyer.name}
+            sx={{
+              width: 88,
+              height: 88,
+              flexShrink: 0,
+              border: "2px solid",
+              borderColor: "primary.main",
+              fontSize: "1.75rem",
+            }}
+          >
+            {lawyer.name.charAt(0).toUpperCase()}
+          </Avatar>
+        </VerifiedBadge>
 
         <Typography
           variant="h6"
