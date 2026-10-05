@@ -420,6 +420,7 @@ export default function AffidavitStatus({ npub }: AffidavitStatusProps) {
               </Alert>
             )}
 
+            {latest.affidavit_key ? (
             <Stack spacing={2}>
               <Box>
                 <Typography variant="caption" color="text.secondary" sx={{ display: "block", mb: 0.5, fontWeight: 600, textTransform: "uppercase", letterSpacing: 0.5 }}>
@@ -445,6 +446,11 @@ export default function AffidavitStatus({ npub }: AffidavitStatusProps) {
                 </Button>
               </Box>
             </Stack>
+            ) : (
+              <Alert severity="info">
+                The documents you submitted were removed from the platform after review.
+              </Alert>
+            )}
 
             {attemptCount >= MAX_AFFIDAVIT_ATTEMPTS ? (
               <Alert severity="warning" sx={{ mt: 3 }}>

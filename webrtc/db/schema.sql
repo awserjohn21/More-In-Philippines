@@ -4252,3 +4252,24 @@ UPDATE public.screening_submissions
 CREATE INDEX IF NOT EXISTS idx_screening_submissions_signed_declaration_key
     ON public.screening_submissions (signed_declaration_key)
     WHERE signed_declaration_key IS NOT NULL;
+
+-- ---------------------------------------------------------------------------
+-- Mirror of db/migrations/087_evidence_deletion_queue.sql. CI loads only this file, never
+-- db/migrations/.
+-- ---------------------------------------------------------------------------
+
+CREATE TABLE IF NOT EXISTS public.evidence_deletion_queue (
+    id           bigserial PRIMARY KEY,
+    bucket       text NOT NULL,
+    object_key   text NOT NULL,
+    source       text NOT NULL,
+    enqueued_at  timestamptz NOT NULL DEFAULT now(),
+    delete_after timestamptz NOT NULL,
+    deleted_at   timestamptz,
+    CONSTRAINT evidence_deletion_queue_bucket_check CHECK (bucket IN ('identity')),
+    CONSTRAINT evidence_deletion_queue_object_unique UNIQUE (bucket, object_key)
+);
+
+CREATE INDEX IF NOT EXISTS idx_evidence_deletion_queue_due
+    ON public.evidence_deletion_queue (delete_after)
+    WHERE deleted_at IS NULL;

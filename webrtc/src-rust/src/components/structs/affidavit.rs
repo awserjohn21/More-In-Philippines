@@ -45,8 +45,9 @@ pub struct AffidavitStatusView {
 pub struct AffidavitScreeningSubmission {
     pub id: i64,
     pub lawyer_id: Option<i32>,
-    pub affidavit_key: String,
-    pub id_card_key: String,
+    /// NULL once the evidence sweep has unlinked a decided submission's files.
+    pub affidavit_key: Option<String>,
+    pub id_card_key: Option<String>,
     pub full_name: String,
     pub country: String,
     pub address: String,

@@ -25,7 +25,7 @@ and this file should be edited to say so.
 | Data | Retention | Where |
 |---|---|---|
 | Pro bono declarations (`form_data`) | Soft-deleted at the decision (approve or reject), **hard-deleted 7 days later** | `services/screening_retention.rs`, `SCREENING_FORM_RETENTION_SECS`, stamp in `screening_submissions.form_soft_deleted_at`. Until the hard delete the form is recoverable (clear the stamp) and the lawyer can download it, so the record stays with the professional obliged to keep it. Pre-deploy database dumps keep a deleted form until they rotate out. **The uploaded certificate and signed declaration are not yet covered**, see below |
-| Lawyer verification evidence (affidavit, ID, selfie) | Deleted **7 days after the decision, but not before the identity bucket's 6-month retention has elapsed (if it is locked, see below)** (about 187 days after submission) | `services/affidavit_evidence_retention.rs`, `AFFIDAVIT_EVIDENCE_GRACE_SECS`, `AFFIDAVIT_EVIDENCE_BUCKET_RETENTION_SECS`. GCS refuses an earlier delete, so the effective minimum is the bucket's policy, not 7 days. The buckets have soft delete on, so a deleted object stays recoverable for the soft-delete window |
+| Lawyer verification evidence (affidavit, ID, selfie) | **Unreachable 7 days after the decision; physically deleted when the bucket's retention allows (about 187 days after submission)** | `services/affidavit_evidence_retention.rs`. Stage A clears the database keys and queues the object in `evidence_deletion_queue` (migration 087) in one transaction; stage B deletes it once `delete_after` passes. `AFFIDAVIT_EVIDENCE_GRACE_SECS` is how long reviewers can keep viewing it; `AFFIDAVIT_EVIDENCE_BUCKET_RETENTION_SECS` must stay above the bucket's retention policy. Soft delete on the bucket keeps a deleted object recoverable for its window |
 | Consultation documents | Withdrawn at session end; erased on the bucket's schedule | `services/session_document_lifecycle.rs`, `SESSION_DOCUMENT_DELETE_GRACE_SECS` / `_RETENTION_SECS` |
 | Chat attachments — unaccessed | Withdrawn from active storage after **7 days** without access | `services/attachment_lifecycle.rs`, `ATTACHMENT_WITHDRAWAL_AFTER_SECS` (604,800) |
 | Chat attachments — withdrawn | Storage object **erased** ~**182 days** after withdrawal | same file, `ATTACHMENT_ERASURE_AFTER_SECS` (15,724,800) |
@@ -69,14 +69,13 @@ Worth stating separately, because "we have a lifecycle worker" is easy to hear a
 The unswept ones are kept indefinitely. Several are the most sensitive objects the
 platform holds — identity documents and biometrics.
 
-**The verification sweep cannot honour "7 days after the decision" on its own.** The
-identity bucket enforces a retention policy, so the earliest the objects can actually be
-deleted is about 187 days after submission, which is how long a rejected or approved
-lawyer's identity documents remain in the bucket. Until then nothing in the app can read
-them (the document endpoint only serves keys a table tracks, and role-restricted), but
-they exist. Closing that gap means either accepting it and saying so, or clearing the
-database pointers at the 7-day mark so the objects are unreachable at once, with a bucket
-lifecycle rule deleting them once the retention passes.
+**Verification evidence is unlinked at 7 days but deleted later.** The identity bucket enforces
+a retention policy, so the earliest the objects can actually be deleted is about 187 days after
+submission. At 7 days after the decision the sweep clears the database keys, so nothing in the
+app can read the files (the document endpoint only serves keys a table tracks), and queues the
+object in `evidence_deletion_queue` with the earliest time the bucket accepts the delete. Until
+then the objects exist, visible only to a bucket admin. A bucket lifecycle rule is still worth
+adding as a backstop for anything that was never queued.
 
 Two constraints anyone adding a sweep will hit:
 
