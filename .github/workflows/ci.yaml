@@ -557,21 +557,62 @@ jobs:
           cache-to: type=gha,mode=max,scope=ad-node
 
       # .env.deploy is deliberately NOT in the bundle: it lives only on the VM.
+      # A login that does nothing (`true`), retried, before anything touches the VM. SSH over IAP
+      # with OS Login has refused a freshly registered key for a few seconds until it reached the
+      # VM ("Permission denied (publickey)"), failing the deploy on its first attempt. Every login
+      # in this job retries; see the deploy step for how its retry avoids running deploy-roll.sh twice.
+      - name: Check SSH to the VM works (3 tries)
+        run: |
+          for attempt in 1 2 3; do
+            if gcloud compute ssh "$VM" --zone="$ZONE" --tunnel-through-iap --quiet \
+                --strict-host-key-checking=no --command "true"; then
+              exit 0
+            fi
+            echo "::warning::SSH to $VM failed (attempt $attempt of 3)"
+            if [ "$attempt" -lt 3 ]; then sleep $((attempt * 20)); fi
+          done
+          echo "::error::Could not log in to $VM over IAP after 3 attempts. The server is untouched; check cd-deployer's OS Login role and the VM's disk."
+          exit 1
+
+      # Both commands are safe to repeat: scp overwrites the same file, and the unpack skips
+      # itself if an earlier attempt already unpacked and removed the archive.
       - name: Copy deploy files to the VM
         run: |
+          retry() {
+            for attempt in 1 2 3; do
+              "$@" && return 0
+              echo "::warning::$1 $2 failed (attempt $attempt of 3)"
+              if [ "$attempt" -lt 3 ]; then sleep $((attempt * 20)); fi
+            done
+            return 1
+          }
           tar czf "deploy-$TAG.tgz" -C webrtc docker-compose.deploy.yaml coturn db/dump.sql \
             scripts/deploy-migrate.sh scripts/deploy-roll.sh -C .. db/migrations
-          gcloud compute scp "deploy-$TAG.tgz" "$VM:/tmp/" --zone="$ZONE" \
+          retry gcloud compute scp "deploy-$TAG.tgz" "$VM:/tmp/" --zone="$ZONE" \
             --tunnel-through-iap --quiet --strict-host-key-checking=no
-          gcloud compute ssh "$VM" --zone="$ZONE" --tunnel-through-iap --quiet \
+          retry gcloud compute ssh "$VM" --zone="$ZONE" --tunnel-through-iap --quiet \
             --strict-host-key-checking=no \
-            --command "sudo tar xzf /tmp/deploy-$TAG.tgz --no-same-owner -C /opt/autodrafter && rm /tmp/deploy-$TAG.tgz"
+            --command "if [ -f /tmp/deploy-$TAG.tgz ]; then sudo tar xzf /tmp/deploy-$TAG.tgz --no-same-owner -C /opt/autodrafter && rm -f /tmp/deploy-$TAG.tgz; fi"
 
+      # The refusal is intermittent: on 2026-10-02 the copy step logged in twice and this step's
+      # login was refused seconds later. So this login retries too, but only when ssh itself failed
+      # (exit 255: refused, or the connection dropped). Any other exit code is deploy-roll.sh's own
+      # result -- including a completed rollback -- and stands. flock on the VM makes a retry wait
+      # for a run that is somehow still going instead of starting a second backup and swap on top.
       - name: Back up, migrate, roll out, health-check (rolls back on failure)
         run: |
-          gcloud compute ssh "$VM" --zone="$ZONE" --tunnel-through-iap --quiet \
-            --strict-host-key-checking=no \
-            --command "sudo bash /opt/autodrafter/scripts/deploy-roll.sh $TAG $APP_VERSION"
+          for attempt in 1 2 3; do
+            status=0
+            gcloud compute ssh "$VM" --zone="$ZONE" --tunnel-through-iap --quiet \
+              --strict-host-key-checking=no \
+              --command "sudo flock /opt/autodrafter/.deploy.lock bash /opt/autodrafter/scripts/deploy-roll.sh $TAG $APP_VERSION" \
+              || status=$?
+            if [ "$status" -ne 255 ]; then exit "$status"; fi
+            echo "::warning::SSH to $VM failed before the deploy could start (attempt $attempt of 3)"
+            if [ "$attempt" -lt 3 ]; then sleep $((attempt * 20)); fi
+          done
+          echo "::error::Could not log in to $VM over IAP after 3 attempts. The server is untouched."
+          exit 255
 
       # Removes only the registry-named copy; the per-run $BACKEND_IMAGE is left for
       # main-org's nightly cleanup timer, like every other run's image.
