@@ -1,6 +1,6 @@
 name: API Integration Tests
 
-# Four jobs run on every PR into main:
+# Five jobs run on every PR into main:
 #   build-backend     : builds the Rust backend Docker image once into the runner PC's shared
 #                       Docker daemon, so the expensive build only happens a single time per
 #                       run instead of once per matrix leg.
@@ -9,6 +9,9 @@ name: API Integration Tests
 #                       against the real API. Legs run in parallel (their own isolated DB
 #                       each) so splitting the old collection.json into per-domain files
 #                       doesn't add to total wall-clock. Highest-confidence check.
+#   migrations        : runs each new db/migrations file the way deploy-migrate.sh will on the
+#                       servers (strict, one transaction), and checks webrtc/db/dump.sql still
+#                       matches what the migrations produce. See scripts/check-migrations.sh.
 #   code-quality      : cargo fmt / clippy / test. Runs a postgres:16 service and loads
 #                       db/dump.sql into it, because `cargo sqlx prepare` needs real tables
 #                       to introspect -- so this is no longer a DB-free static-analysis job.
@@ -17,7 +20,7 @@ name: API Integration Tests
 #   frontend          : the deploy's own `npm run build` (mls-wasm + tsc + Vite), the MLS wasm
 #                       verify scripts, ESLint and Jest.
 #
-# A fifth job, deploy, runs only on pushes to main (i.e. after a merge), once the four above pass:
+# A sixth job, deploy, runs only on pushes to main (i.e. after a merge), once the five above pass:
 # it ships that commit to the GCP test VM. See the job's own comment at the bottom of this file,
 # and rollback.yaml for putting an earlier deploy back by hand.
 
@@ -202,6 +205,39 @@ jobs:
           COMPOSE_PROJECT_NAME: ci-${{ github.run_id }}-${{ strategy.job-index }}
         run: cd webrtc && docker compose down -v --remove-orphans
 
+  # Gives every new db/migrations file the strict run deploy-migrate.sh will give it on the
+  # servers, and checks that webrtc/db/dump.sql -- what integration-tests and code-quality load,
+  # and what new databases are built from -- still matches what the migrations produce. Light:
+  # one throwaway postgres:16, nothing compiled. The four checks it makes, and why each exists,
+  # are in webrtc/scripts/check-migrations.sh; run it locally the same way before pushing.
+  migrations:
+    runs-on: [self-hosted, autodrafter]
+    steps:
+      # Full history, so the script can find the merge-base and read the base's dump.sql.
+      # blob:none skips old file contents (the repo carries large dumps); git fetches the few
+      # it reads on demand.
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          filter: blob:none
+
+      # The base is what the servers already have: on a PR, the target branch's tip; on a push to
+      # main, what main was before this push.
+      - name: Check new migrations against what the servers already have
+        env:
+          BASE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+        run: bash webrtc/scripts/check-migrations.sh "$BASE_SHA" HEAD
+
+      # The script removes its own Postgres container and volume on exit, but a cancelled run (a
+      # newer push to the same PR) can kill it before that. Same leak the network teardown in
+      # integration-tests exists for, on the same shared Docker daemon.
+      - name: Remove this run's throwaway Postgres
+        if: always()
+        run: |
+          ids=$(docker ps -aq --filter "label=ci.migcheck=${{ github.run_id }}")
+          [ -z "$ids" ] || docker rm -f -v $ids
+
   # Fast static analysis. Needs a throwaway DB solely to regenerate the sqlx
   # offline query cache -- no application code runs against it.
   code-quality:
@@ -308,18 +344,10 @@ jobs:
           python3 ../scripts/make-schema.py
           git diff --exit-code -- ../db/schema.sql
 
-      # dump.sql is a point-in-time snapshot (see CLAUDE.md) -- tables/columns added by
-      # later migrations (user_invites, persona_tab_permissions, users.is_paralegal, etc.)
-      # aren't in it yet. Replay the root-level migrations on top so the schema matches
-      # what sqlx!/query_as! actually expect. Migrations are idempotent (IF NOT EXISTS /
-      # exception-guarded), and `|| true` per file tolerates 002_attorney_confirmed_bookings.sql,
-      # which references paywall-server's split_payment_sessions table -- out of scope here.
-      - name: Apply DB migrations on top of schema snapshot
-        run: |
-          for f in $(ls -1 ../../db/migrations/*.sql | sort -V); do
-            echo "Applying $f"
-            PGPASSWORD=postgres psql -h localhost -U postgres -d postgres -f "$f" || true
-          done
+      # No migration replay on top of dump.sql here any more. It used to run every file with
+      # plain `psql -f` and `|| true`, which hid every SQL error (7 files failed on every run,
+      # unseen). The `migrations` job now guarantees dump.sql already matches the migrations,
+      # so the schema loaded above is the one sqlx!/query_as! must compile against.
 
       # Regenerates webrtc/src-rust/.sqlx/ against the live schema above, so the
       # `SQLX_OFFLINE=true` steps below always see up-to-date query metadata
@@ -453,7 +481,7 @@ jobs:
         working-directory: webrtc
         run: npm test -- --ci --maxWorkers=2
 
-  # CD: after every merge to main, and only once all four jobs above passed on that exact
+  # CD: after every merge to main, and only once all five jobs above passed on that exact
   # commit, ship it to the test VM. Never runs on pull requests. Full setup and reasoning: the
   # "MIL - Online CD Build Guide" artifact; the VM side is webrtc/scripts/deploy-roll.sh.
   #
@@ -466,7 +494,7 @@ jobs:
   # Variables) when set, else the defaults in `env:` below -- not a GitHub environment, since
   # environments on private repos need a paid plan. None of these values is a secret.
   deploy:
-    needs: [build-backend, integration-tests, code-quality, frontend]
+    needs: [build-backend, integration-tests, migrations, code-quality, frontend]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: [self-hosted, autodrafter]
     # One deploy at a time, and never cancel one halfway: a second merge waits its turn.
@@ -559,21 +587,62 @@ jobs:
           cache-to: type=gha,mode=max,scope=ad-node
 
       # .env.deploy is deliberately NOT in the bundle: it lives only on the VM.
+      # A login that does nothing (`true`), retried, before anything touches the VM. SSH over IAP
+      # with OS Login has refused a freshly registered key for a few seconds until it reached the
+      # VM ("Permission denied (publickey)"), failing the deploy on its first attempt. Every login
+      # in this job retries; see the deploy step for how its retry avoids running deploy-roll.sh twice.
+      - name: Check SSH to the VM works (3 tries)
+        run: |
+          for attempt in 1 2 3; do
+            if gcloud compute ssh "$VM" --zone="$ZONE" --tunnel-through-iap --quiet \
+                --strict-host-key-checking=no --command "true"; then
+              exit 0
+            fi
+            echo "::warning::SSH to $VM failed (attempt $attempt of 3)"
+            if [ "$attempt" -lt 3 ]; then sleep $((attempt * 20)); fi
+          done
+          echo "::error::Could not log in to $VM over IAP after 3 attempts. The server is untouched; check cd-deployer's OS Login role and the VM's disk."
+          exit 1
+
+      # Both commands are safe to repeat: scp overwrites the same file, and the unpack skips
+      # itself if an earlier attempt already unpacked and removed the archive.
       - name: Copy deploy files to the VM
         run: |
+          retry() {
+            for attempt in 1 2 3; do
+              "$@" && return 0
+              echo "::warning::$1 $2 failed (attempt $attempt of 3)"
+              if [ "$attempt" -lt 3 ]; then sleep $((attempt * 20)); fi
+            done
+            return 1
+          }
           tar czf "deploy-$TAG.tgz" -C webrtc docker-compose.deploy.yaml coturn db/dump.sql \
             scripts/deploy-migrate.sh scripts/deploy-roll.sh -C .. db/migrations
-          gcloud compute scp "deploy-$TAG.tgz" "$VM:/tmp/" --zone="$ZONE" \
+          retry gcloud compute scp "deploy-$TAG.tgz" "$VM:/tmp/" --zone="$ZONE" \
             --tunnel-through-iap --quiet --strict-host-key-checking=no
-          gcloud compute ssh "$VM" --zone="$ZONE" --tunnel-through-iap --quiet \
+          retry gcloud compute ssh "$VM" --zone="$ZONE" --tunnel-through-iap --quiet \
             --strict-host-key-checking=no \
-            --command "sudo tar xzf /tmp/deploy-$TAG.tgz --no-same-owner -C /opt/autodrafter && rm /tmp/deploy-$TAG.tgz"
+            --command "if [ -f /tmp/deploy-$TAG.tgz ]; then sudo tar xzf /tmp/deploy-$TAG.tgz --no-same-owner -C /opt/autodrafter && rm -f /tmp/deploy-$TAG.tgz; fi"
 
+      # The refusal is intermittent: on 2026-10-02 the copy step logged in twice and this step's
+      # login was refused seconds later. So this login retries too, but only when ssh itself failed
+      # (exit 255: refused, or the connection dropped). Any other exit code is deploy-roll.sh's own
+      # result -- including a completed rollback -- and stands. flock on the VM makes a retry wait
+      # for a run that is somehow still going instead of starting a second backup and swap on top.
       - name: Back up, migrate, roll out, health-check (rolls back on failure)
         run: |
-          gcloud compute ssh "$VM" --zone="$ZONE" --tunnel-through-iap --quiet \
-            --strict-host-key-checking=no \
-            --command "sudo bash /opt/autodrafter/scripts/deploy-roll.sh $TAG $APP_VERSION"
+          for attempt in 1 2 3; do
+            status=0
+            gcloud compute ssh "$VM" --zone="$ZONE" --tunnel-through-iap --quiet \
+              --strict-host-key-checking=no \
+              --command "sudo flock /opt/autodrafter/.deploy.lock bash /opt/autodrafter/scripts/deploy-roll.sh $TAG $APP_VERSION" \
+              || status=$?
+            if [ "$status" -ne 255 ]; then exit "$status"; fi
+            echo "::warning::SSH to $VM failed before the deploy could start (attempt $attempt of 3)"
+            if [ "$attempt" -lt 3 ]; then sleep $((attempt * 20)); fi
+          done
+          echo "::error::Could not log in to $VM over IAP after 3 attempts. The server is untouched."
+          exit 255
 
       # Removes only the registry-named copy; the per-run $BACKEND_IMAGE is left for
       # main-org's nightly cleanup timer, like every other run's image.

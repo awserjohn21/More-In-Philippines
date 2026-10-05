@@ -73,6 +73,25 @@ gcloud compute ssh autodrafter-video-test --zone=us-west1-b --tunnel-through-iap
 sudo bash /opt/autodrafter/scripts/deploy-roll.sh <tag> [label]   # a commit SHA, or `latest`
 ```
 
+# `check-migrations.sh`
+
+Gives every new `db/migrations/*.sql` file the strict run `deploy-migrate.sh` will give it on the
+servers, before it gets there. CI's `migrations` job runs it on every PR and every push to
+`main`; run it yourself before pushing a migration (needs Docker and python3, about a minute):
+
+```bash
+bash webrtc/scripts/check-migrations.sh            # working tree vs origin/main
+bash webrtc/scripts/check-migrations.sh <base> <head>   # any two refs, e.g. a PR's range
+```
+
+It fails when:
+
+- a migration already on the base branch was edited or renamed (servers track them by name);
+- a new file has its own `BEGIN`/`COMMIT` or `CONCURRENTLY`;
+- a new file errors on top of the base branch's `dump.sql`, or errors when run a second time;
+- the result doesn't match `webrtc/db/dump.sql` structurally — i.e. the migration wasn't mirrored
+  into `dump.sql`, or was mirrored differently. The diff it prints shows which side has what.
+
 # Releases
 
 Versions follow [SemVer](https://semver.org) and MIL - Offline's convention: tag `v0.9.0`, title
