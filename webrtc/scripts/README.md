@@ -59,7 +59,7 @@ These two run on the **GCP test VM**, not on your machine. The CD `deploy` job i
 `git describe` (`v0.9.0`, or `v0.9.0-3-gabc1234` three commits later), which the backend reports
 at `GET /api/version` and the page puts in bug reports.
 
-- `deploy-roll.sh` backs up the database, runs `deploy-migrate.sh`, swaps backend/web/yjs/peerjs
+- `deploy-roll.sh` backs up the database, runs `deploy-migrate.sh`, swaps backend/paywall/web/yjs/peerjs
   to the new image tag, health-checks, and rolls back to the previous tag if the new one
   doesn't come up. `db` and `coturn` are never restarted.
 - `deploy-migrate.sh` applies each `db/migrations/*.sql` file the VM's `deploy_migrations`

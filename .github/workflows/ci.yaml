@@ -573,6 +573,7 @@ jobs:
             VITE_API_URL=https://${{ env.DEPLOY_DOMAIN }}:6969
             VITE_WS_URL_QUILL=https://${{ env.DEPLOY_DOMAIN }}:1234
             VITE_WS_URL_PEER=https://${{ env.DEPLOY_DOMAIN }}:9000/peerjs
+            VITE_PAYWALL_SERVER_URL=https://${{ env.DEPLOY_DOMAIN }}:8084
             VITE_ROOM_CHAT_TRANSPORT=mls
             VITE_APP_VERSION=${{ env.APP_VERSION }}
           cache-from: type=gha,scope=ad-web
