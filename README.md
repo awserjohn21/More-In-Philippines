@@ -1,6 +1,6 @@
-# MIL - Online
+# MoreInLaw
 
-MIL - Online is a document and collaboration platform for law firms. Lawyers and clients meet
+MoreInLaw is a document and collaboration platform for law firms. Lawyers and clients meet
 over video, write documents together in real time, chat, book consultations, and pay by
 Bitcoin. Staff use a shared dashboard to approve lawyers and review legal-aid applications.
 
