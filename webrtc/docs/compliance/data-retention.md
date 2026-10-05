@@ -24,7 +24,8 @@ and this file should be edited to say so.
 
 | Data | Retention | Where |
 |---|---|---|
-| Pro bono declarations (`form_data`) | Cleared **90 days** after the application is decided | `services/screening_retention.rs`, `SCREENING_FORM_RETENTION_SECS`. The reviewing lawyer can download the form and Annex B-1, so the record stays with the professional obliged to keep it — this ends the platform's custody, not the record. **The uploaded certificate file is not yet covered**, see below |
+| Pro bono declarations (`form_data`) | Cleared **1 day** after the application is decided | `services/screening_retention.rs`, `SCREENING_FORM_RETENTION_SECS`. The reviewing lawyer can download the form and Annex B-1, so the record stays with the professional obliged to keep it — this ends the platform's custody, not the record. **The uploaded certificate file is not yet covered**, see below |
+| Lawyer verification evidence (affidavit, ID, selfie) | Destroyed **7 days** after the decision | `services/affidavit_evidence_retention.rs`, `AFFIDAVIT_EVIDENCE_GRACE_SECS` |
 | Consultation documents | Withdrawn at session end; erased on the bucket's schedule | `services/session_document_lifecycle.rs`, `SESSION_DOCUMENT_DELETE_GRACE_SECS` / `_RETENTION_SECS` |
 | Chat attachments — unaccessed | Withdrawn from active storage after **7 days** without access | `services/attachment_lifecycle.rs`, `ATTACHMENT_WITHDRAWAL_AFTER_SECS` (604,800) |
 | Chat attachments — withdrawn | Storage object **erased** ~**182 days** after withdrawal | same file, `ATTACHMENT_ERASURE_AFTER_SECS` (15,724,800) |
@@ -34,6 +35,11 @@ and this file should be edited to say so.
 | Account invites | **168 hours** (7 days) by default, or until revoked | `INVITE_TOKEN_TTL_HOURS` |
 | In-process server log buffer | Bounded ring buffer, WARN and above, lost on restart | `services/log_ring_buffer.rs` |
 | Client-side error buffer | In memory only, ~50 entries, lost on page close | `ErrorHandling/clientLogBuffer.ts` |
+
+The two decided-application sweeps (`screening_retention`, `affidavit_evidence_retention`)
+are **off by default** because they destroy data irreversibly: a deployment must set
+`SCREENING_RETENTION_ENABLED=true` / `AFFIDAVIT_EVIDENCE_RETENTION_ENABLED=true` for the
+periods above to be enforced. Until then they are policy, not practice.
 
 The three `ATTACHMENT_*` values are env-tunable so a full withdraw → restore →
 erase cycle can be exercised in one sitting during testing. **Never lower them in

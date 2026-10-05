@@ -369,9 +369,11 @@ async fn main() -> std::io::Result<()> {
 
     // Consultation documents: erases soft-deleted files once their grace window is up, and
     // anything past the retention horizon. Same reason it always runs.
+    start_session_document_lifecycle_worker(pool.clone());
+    // These two destroy data irreversibly, so each is opt-in (`*_ENABLED=true`) and logs
+    // that it is off otherwise.
     start_screening_retention_worker(pool.clone());
     start_affidavit_evidence_retention_worker(pool.clone());
-    start_session_document_lifecycle_worker(pool.clone());
 
     // In-memory snapshot of `persona_tab_permissions`, backing the `tab_decision` authorization
     // check. Built ONCE here (not inside the app factory) and cloned as an `Arc` into every

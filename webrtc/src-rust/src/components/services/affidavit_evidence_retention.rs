@@ -27,8 +27,23 @@ fn env_i64(key: &str, default: i64) -> i64 {
         .unwrap_or(default)
 }
 
+/// Opt-in: this deletes objects from the identity bucket irreversibly, and the same binary is
+/// run for development against shared databases and storage.
+fn enabled() -> bool {
+    matches!(
+        std::env::var("AFFIDAVIT_EVIDENCE_RETENTION_ENABLED").as_deref(),
+        Ok("true" | "1")
+    )
+}
+
 /// Never fatal: a deployment that cannot destroy evidence should still serve, and say so.
 pub fn start_affidavit_evidence_retention_worker(pool: PgPool) {
+    if !enabled() {
+        info!(
+            "[affidavit_evidence] disabled; set AFFIDAVIT_EVIDENCE_RETENTION_ENABLED=true to run"
+        );
+        return;
+    }
     let grace_secs = env_i64("AFFIDAVIT_EVIDENCE_GRACE_SECS", DEFAULT_GRACE_SECS);
     let poll_ms = env_i64("AFFIDAVIT_EVIDENCE_POLL_MS", DEFAULT_POLL_MS as i64) as u64;
 
@@ -172,6 +187,23 @@ async fn erase_one(pool: &PgPool, id: i64, lawyer_id: i32, keys: [Option<String>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sweep_is_off_unless_explicitly_enabled() {
+        std::env::remove_var("AFFIDAVIT_EVIDENCE_RETENTION_ENABLED");
+        assert!(!enabled());
+        for (v, want) in [
+            ("true", true),
+            ("1", true),
+            ("false", false),
+            ("yes", false),
+            ("", false),
+        ] {
+            std::env::set_var("AFFIDAVIT_EVIDENCE_RETENTION_ENABLED", v);
+            assert_eq!(enabled(), want, "{v:?}");
+        }
+        std::env::remove_var("AFFIDAVIT_EVIDENCE_RETENTION_ENABLED");
+    }
 
     #[test]
     fn grace_defaults_to_seven_days() {

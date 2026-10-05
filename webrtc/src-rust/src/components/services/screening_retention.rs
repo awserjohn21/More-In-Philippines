@@ -36,10 +36,9 @@ use tracing::{error, info};
 
 use crate::components::services::audit_log::{log_event, LogEventParams};
 
-/// 90 days after the decision. Long enough for an appeal or a complaint to arrive and be
-/// answered against the real submission; short enough that a two-year-old granted application
-/// is not still carrying a household's income on file.
-const DEFAULT_FORM_RETENTION_SECS: i64 = 90 * 24 * 3600;
+/// One day after the decision: long enough for the lawyer to download the form, short enough
+/// that the platform does not keep a household's income on file.
+const DEFAULT_FORM_RETENTION_SECS: i64 = 24 * 3600;
 
 /// Hourly. The window is measured in months, so there is nothing to gain from sweeping often,
 /// and a quiet worker is easier to read past in the logs.
@@ -56,9 +55,22 @@ fn env_i64(key: &str, default: i64) -> i64 {
         .unwrap_or(default)
 }
 
+/// Opt-in: the sweep irreversibly clears data, and this binary is also what developers run
+/// against shared databases.
+fn enabled() -> bool {
+    matches!(
+        std::env::var("SCREENING_RETENTION_ENABLED").as_deref(),
+        Ok("true" | "1")
+    )
+}
+
 /// Spawns the sweep. Never fatal: a deployment that cannot minimise should still serve, and say
 /// why in the log.
 pub fn start_screening_retention_worker(pool: PgPool) {
+    if !enabled() {
+        info!("[screening_retention] disabled; set SCREENING_RETENTION_ENABLED=true to run");
+        return;
+    }
     let retention_secs = env_i64("SCREENING_FORM_RETENTION_SECS", DEFAULT_FORM_RETENTION_SECS);
     let poll_ms = env_i64("SCREENING_RETENTION_POLL_MS", DEFAULT_POLL_MS as i64) as u64;
 
@@ -149,8 +161,25 @@ mod tests {
     use super::*;
 
     #[test]
-    fn retention_defaults_to_ninety_days() {
-        assert_eq!(DEFAULT_FORM_RETENTION_SECS, 7_776_000);
+    fn sweep_is_off_unless_explicitly_enabled() {
+        std::env::remove_var("SCREENING_RETENTION_ENABLED");
+        assert!(!enabled());
+        for (v, want) in [
+            ("true", true),
+            ("1", true),
+            ("false", false),
+            ("yes", false),
+            ("", false),
+        ] {
+            std::env::set_var("SCREENING_RETENTION_ENABLED", v);
+            assert_eq!(enabled(), want, "{v:?}");
+        }
+        std::env::remove_var("SCREENING_RETENTION_ENABLED");
+    }
+
+    #[test]
+    fn retention_defaults_to_one_day() {
+        assert_eq!(DEFAULT_FORM_RETENTION_SECS, 86_400);
     }
 
     #[test]
