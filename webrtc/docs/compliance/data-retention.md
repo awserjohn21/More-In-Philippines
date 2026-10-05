@@ -25,7 +25,7 @@ and this file should be edited to say so.
 | Data | Retention | Where |
 |---|---|---|
 | Pro bono declarations (`form_data`) | Soft-deleted at the decision (approve or reject), **hard-deleted 7 days later** | `services/screening_retention.rs`, `SCREENING_FORM_RETENTION_SECS`, stamp in `screening_submissions.form_soft_deleted_at`. Until the hard delete the form is recoverable (clear the stamp) and the lawyer can download it, so the record stays with the professional obliged to keep it. Pre-deploy database dumps keep a deleted form until they rotate out. **The uploaded certificate and signed declaration are not yet covered**, see below |
-| Lawyer verification evidence (affidavit, ID, selfie) | Destroyed **7 days** after the decision | `services/affidavit_evidence_retention.rs`, `AFFIDAVIT_EVIDENCE_GRACE_SECS` |
+| Lawyer verification evidence (affidavit, ID, selfie) | Deleted **7 days after the decision, but not before the identity bucket's 6-month retention has elapsed (if it is locked, see below)** (about 187 days after submission) | `services/affidavit_evidence_retention.rs`, `AFFIDAVIT_EVIDENCE_GRACE_SECS`, `AFFIDAVIT_EVIDENCE_BUCKET_RETENTION_SECS`. GCS refuses an earlier delete, so the effective minimum is the bucket's policy, not 7 days. The buckets have soft delete on, so a deleted object stays recoverable for the soft-delete window |
 | Consultation documents | Withdrawn at session end; erased on the bucket's schedule | `services/session_document_lifecycle.rs`, `SESSION_DOCUMENT_DELETE_GRACE_SECS` / `_RETENTION_SECS` |
 | Chat attachments — unaccessed | Withdrawn from active storage after **7 days** without access | `services/attachment_lifecycle.rs`, `ATTACHMENT_WITHDRAWAL_AFTER_SECS` (604,800) |
 | Chat attachments — withdrawn | Storage object **erased** ~**182 days** after withdrawal | same file, `ATTACHMENT_ERASURE_AFTER_SECS` (15,724,800) |
@@ -35,6 +35,8 @@ and this file should be edited to say so.
 | Account invites | **168 hours** (7 days) by default, or until revoked | `INVITE_TOKEN_TTL_HOURS` |
 | In-process server log buffer | Bounded ring buffer, WARN and above, lost on restart | `services/log_ring_buffer.rs` |
 | Client-side error buffer | In memory only, ~50 entries, lost on page close | `ErrorHandling/clientLogBuffer.ts` |
+
+**Bucket facts (Cloud Console, 2026-10-05):** three of the four buckets, including the chat-attachment bucket, carry a **locked 6-month retention policy**, so no object in them can be deleted, by us or by anyone, until 6 months after upload, and the lock cannot be shortened. The fourth has none. All four have soft delete. **None has a lifecycle rule**, so nothing deletes objects automatically once the retention passes: files the app never explicitly deletes (the pro bono certificate and signed declaration, any orphaned object) stay indefinitely. *Which bucket is the unlocked one still needs confirming against the bucket names.*
 
 The two decided-application sweeps (`screening_retention`, `affidavit_evidence_retention`)
 are **off by default** because they destroy data irreversibly: a deployment must set

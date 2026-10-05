@@ -16,6 +16,12 @@ use crate::components::services::identity_store;
 
 /// Grace after the decision, so a disputed or mistaken one can still be looked at.
 const DEFAULT_GRACE_SECS: i64 = 7 * 24 * 3600;
+/// The identity bucket holds a locked ~6-month retention policy: a delete before it expires is
+/// refused (`RetentionPolicyNotMet`), and a sweep that kept trying would warn on every row each
+/// hour and never get past its first `BATCH`. So a row is only eligible once it is this old,
+/// measured from creation as a stand-in for the upload. Same 187-day floor as
+/// `attachment_lifecycle`; raise both together if the bucket's policy is raised.
+const DEFAULT_BUCKET_RETENTION_SECS: i64 = 187 * 24 * 3600;
 const DEFAULT_POLL_MS: u64 = 60 * 60 * 1000;
 const BATCH: i64 = 100;
 
@@ -45,20 +51,27 @@ pub fn start_affidavit_evidence_retention_worker(pool: PgPool) {
         return;
     }
     let grace_secs = env_i64("AFFIDAVIT_EVIDENCE_GRACE_SECS", DEFAULT_GRACE_SECS);
+    let bucket_retention_secs = env_i64(
+        "AFFIDAVIT_EVIDENCE_BUCKET_RETENTION_SECS",
+        DEFAULT_BUCKET_RETENTION_SECS,
+    );
     let poll_ms = env_i64("AFFIDAVIT_EVIDENCE_POLL_MS", DEFAULT_POLL_MS as i64) as u64;
 
-    info!(grace_secs, poll_ms, "[affidavit_evidence] worker started");
+    info!(
+        grace_secs,
+        bucket_retention_secs, poll_ms, "[affidavit_evidence] worker started"
+    );
 
     tokio::spawn(async move {
         let mut ticker = tokio::time::interval(Duration::from_millis(poll_ms));
         loop {
             ticker.tick().await;
-            erase_decided(&pool, grace_secs).await;
+            erase_decided(&pool, grace_secs, bucket_retention_secs).await;
         }
     });
 }
 
-async fn erase_decided(pool: &PgPool, grace_secs: i64) {
+async fn erase_decided(pool: &PgPool, grace_secs: i64, bucket_retention_secs: i64) {
     // The COALESCE is what makes this idempotent -- an already-cleared row stops matching.
     let rows = sqlx::query_as::<_, (i64, i32, Option<String>, Option<String>, Option<String>)>(
         // `substr(..., 1024)` rather than the column: a key is at most a few dozen characters,
@@ -72,12 +85,14 @@ async fn erase_decided(pool: &PgPool, grace_secs: i64) {
            FROM affidavit_screening_submissions
           WHERE status <> 'pending'
             AND updated_at < now() - ($1 || ' seconds')::interval
+            AND created_at < now() - ($3 || ' seconds')::interval
             AND COALESCE(affidavit_key, id_card_key, selfie_key) IS NOT NULL
           ORDER BY updated_at
           LIMIT $2",
     )
     .bind(grace_secs.to_string())
     .bind(BATCH)
+    .bind(bucket_retention_secs.to_string())
     .fetch_all(pool)
     .await;
 
@@ -203,6 +218,12 @@ mod tests {
             assert_eq!(enabled(), want, "{v:?}");
         }
         std::env::remove_var("AFFIDAVIT_EVIDENCE_RETENTION_ENABLED");
+    }
+
+    #[test]
+    fn the_default_floor_clears_a_six_month_bucket_policy() {
+        // 6 months is at most 186 days; the floor must sit above it or deletes are refused.
+        assert!(DEFAULT_BUCKET_RETENTION_SECS > 186 * 24 * 3600);
     }
 
     #[test]
