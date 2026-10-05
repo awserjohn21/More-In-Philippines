@@ -11,23 +11,25 @@
 //! B-1 certification from their queue, so the record continues to exist with the professional
 //! who is obliged to keep it. This sweep ends the platform's custody, not the record.
 //!
-//! **Decided submissions only.** A pending application still needs its contents. The clock
-//! starts at `updated_at`, which the decision sets, so the window is "time since the decision"
-//! rather than time since submission — a slow review does not eat into it.
+//! **Two stages.** The decision (approve or reject) soft-deletes the form by stamping
+//! `form_soft_deleted_at` (`api/screening.rs`); the form stays in place and restorable, by
+//! clearing that column, while the lawyer downloads it. This sweep hard-deletes it once the
+//! window has passed. The clock is that stamp, not `updated_at`, which any later write to the
+//! row would reset.
 //!
-//! What survives: who applied, to whom, the outcome, when, the reviewer's notes, and the pro
-//! bono code. Enough to answer "was this granted, by whom, when" without holding the household
-//! finances that justified it.
+//! What survives: who applied, to whom, the outcome, when, the reviewer's notes, the pro bono
+//! code and the file keys. Enough to answer "was this granted, by whom, when" without holding
+//! the household finances that justified it.
 //!
-//! **The certificate file is not yet covered.** `certificate_key` is `NOT NULL` and the
-//! document bucket enforces its own retention window, so erasing the uploaded certificate needs
-//! a schema change and a bucket-aware second stage — see the note at the end of this comment.
-//! Until that lands, this removes the structured copy of the applicant's finances while the
-//! scanned certificate remains. That is a partial measure and worth stating plainly rather than
-//! describing the data as gone.
+//! **Database backups are not swept.** The pre-deploy `pg_dump`s keep a cleared form until they
+//! rotate out, so erasure is complete only after that.
+//!
+//! **The uploaded files are not covered here.** The certificate and the signed declaration stay
+//! in the document bucket, which enforces its own retention window, so erasing them needs a
+//! bucket-aware second stage. Their keys are columns and survive this sweep.
 //!
 //! Degrades cleanly on the frontend: `queueRows.ts` computes `hasForm` from `form_data` being
-//! present, and a false `hasForm` hides both the "Form" viewer and the Annex B-1 download, so a
+//! present, and a false `hasForm` hides both the "Form" viewer and the downloads, so a
 //! minimised row renders as a decided application without an attached declaration.
 
 use sqlx::PgPool;
@@ -36,9 +38,10 @@ use tracing::{error, info};
 
 use crate::components::services::audit_log::{log_event, LogEventParams};
 
-/// One day after the decision: long enough for the lawyer to download the form, short enough
-/// that the platform does not keep a household's income on file.
-const DEFAULT_FORM_RETENTION_SECS: i64 = 24 * 3600;
+/// Seven days after the decision: long enough for the lawyer to download the form and for a
+/// mistaken decision to be caught, short enough that the platform does not keep a household's
+/// income on file. The frontend notice repeats this (`FORM_RETENTION_DAYS` in `queueRows.ts`).
+const DEFAULT_FORM_RETENTION_SECS: i64 = 7 * 24 * 3600;
 
 /// Hourly. The window is measured in months, so there is nothing to gain from sweeping often,
 /// and a quiet worker is easier to read past in the logs.
@@ -88,7 +91,7 @@ pub fn start_screening_retention_worker(pool: PgPool) {
     });
 }
 
-/// Clears `form_data` on submissions decided longer ago than the retention window.
+/// Clears `form_data` on submissions soft-deleted longer ago than the retention window.
 ///
 /// `form_data IS NOT NULL` in the predicate is what makes this idempotent — an already-minimised
 /// row is not matched again, so the sweep does not re-log the same submission every hour.
@@ -99,10 +102,9 @@ async fn minimise_decided(pool: &PgPool, retention_secs: i64) {
           WHERE id IN (
               SELECT id
                 FROM screening_submissions
-               WHERE status <> 'pending'
-                 AND form_data IS NOT NULL
-                 AND updated_at < now() - ($1 || ' seconds')::interval
-               ORDER BY updated_at
+               WHERE form_data IS NOT NULL
+                 AND form_soft_deleted_at < now() - ($1 || ' seconds')::interval
+               ORDER BY form_soft_deleted_at
                LIMIT $2
           )
       RETURNING id, client_id, lawyer_id",
@@ -178,8 +180,8 @@ mod tests {
     }
 
     #[test]
-    fn retention_defaults_to_one_day() {
-        assert_eq!(DEFAULT_FORM_RETENTION_SECS, 86_400);
+    fn retention_defaults_to_seven_days() {
+        assert_eq!(DEFAULT_FORM_RETENTION_SECS, 604_800);
     }
 
     #[test]

@@ -3,6 +3,7 @@ import {
   legacyRow,
   normaliseStatus,
   savableFiles,
+  formRemovalDate,
   submissionRow,
   LegacyApproval,
 } from '../../components/Screening/queueRows';
@@ -147,14 +148,19 @@ describe('buildQueue', () => {
 });
 
 describe('savableFiles', () => {
-  it('lists the certificate and the signed declaration held inside form_data', () => {
-    const row = submissionRow(
-      submission({ form_data: { full_name: 'A', signed_declaration_key: 'pro-bono-uploads/12/signed.jpg' } }),
-    );
+  it('lists the certificate and the signed declaration column', () => {
+    const row = submissionRow(submission({ signed_declaration_key: 'pro-bono-uploads/12/signed.jpg' }));
     expect(savableFiles(row)).toEqual([
       { key: 'pro-bono-uploads/abc.jpg', label: 'certificate' },
       { key: 'pro-bono-uploads/12/signed.jpg', label: 'signed-declaration' },
     ]);
+  });
+
+  it('ignores a key left in form_data: only the tracked column is served', () => {
+    const row = submissionRow(
+      submission({ form_data: { signed_declaration_key: 'pro-bono-uploads/12/signed.jpg' } }),
+    );
+    expect(savableFiles(row).map((f) => f.key)).toEqual(['pro-bono-uploads/abc.jpg']);
   });
 
   it.each([
@@ -162,8 +168,8 @@ describe('savableFiles', () => {
     'identity/lawyer-9/id-card.jpg',
     'pro-bono-uploads/../identity/id-card.jpg',
     '//evil.example/x',
-  ])('ignores a client-supplied signed key outside the upload shape: %s', (bad) => {
-    const row = submissionRow(submission({ form_data: { signed_declaration_key: bad } }));
+  ])('ignores a signed key outside the upload shape: %s', (bad) => {
+    const row = submissionRow(submission({ signed_declaration_key: bad }));
     expect(savableFiles(row).map((f) => f.key)).toEqual(['pro-bono-uploads/abc.jpg']);
   });
 
@@ -171,7 +177,19 @@ describe('savableFiles', () => {
     expect(savableFiles(submissionRow(submission())).map((f) => f.key)).toEqual(['pro-bono-uploads/abc.jpg']);
   });
 
-  it('numbers a legacy approval\'s two loose documents', () => {
+  it("numbers a legacy approval's two loose documents", () => {
     expect(savableFiles(legacyRow(approval())).map((f) => f.label)).toEqual(['document-1', 'document-2']);
+  });
+});
+
+describe('formRemovalDate', () => {
+  it('is the soft-delete stamp plus the retention window', () => {
+    const row = submissionRow(submission({ form_soft_deleted_at: '2026-10-01T00:00:00Z' }));
+    expect(formRemovalDate(row)?.toISOString()).toBe('2026-10-08T00:00:00.000Z');
+  });
+
+  it('is null when the row was never stamped or the stamp is unreadable', () => {
+    expect(formRemovalDate(submissionRow(submission()))).toBeNull();
+    expect(formRemovalDate(submissionRow(submission({ form_soft_deleted_at: 'nope' })))).toBeNull();
   });
 });

@@ -41,7 +41,7 @@ import SubmittedFormDialog from "./SubmittedFormDialog";
 import { renderAnnexB1, annexB1FileName } from "./annexB1";
 import { renderAnnexB, annexBFileName } from "./annexB";
 import { EMPTY_DECLARATION, type DeclarationDraft } from "./declarationForm";
-import { savableFiles } from "./queueRows";
+import { formRemovalDate, savableFiles } from "./queueRows";
 import { downloadStoredDocument } from "../Utils/documentViewer";
 import { downloadBlob } from "../Utils/downloadFile";
 import { buildQueue, QueueRow } from "./queueRows";
@@ -620,7 +620,12 @@ export default function LawyerScreeningQueuePage() {
               )}
               {row.hasForm && row.status === "approved" && (
                 <Typography variant="caption" color="text.secondary">
-                  The form is removed from the platform shortly after a decision. Download it now.
+                  {(() => {
+                    const on = formRemovalDate(row);
+                    return on
+                      ? `The form is removed from the platform on ${on.toLocaleDateString()}. Download it before then.`
+                      : "The form is removed from the platform shortly after a decision. Download it before then.";
+                  })()}
                 </Typography>
               )}
               {row.status === "pending" ? (

@@ -112,9 +112,45 @@ const SUBMISSION_COLUMNS: &str = "
     s.created_at,
     s.updated_at,
     s.form_data,
+    s.signed_declaration_key,
+    s.form_soft_deleted_at,
     pbc.code AS pro_bono_code,
     cu.npub AS client_npub
     ";
+
+/// A key `pro_bono_upload` issued to this user: `pro-bono-uploads/<user_id>/<name>`.
+fn is_own_upload_key(key: &str, user_id: i32) -> bool {
+    key.strip_prefix(&format!("pro-bono-uploads/{user_id}/"))
+        .is_some_and(|name| {
+            !name.is_empty()
+                && name != "."
+                && name != ".."
+                && name
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+        })
+}
+
+fn insert_submission_sql() -> String {
+    format!(
+        "WITH inserted AS (
+            INSERT INTO screening_submissions (
+                client_id,
+                lawyer_id,
+                certificate_key,
+                status,
+                form_data,
+                signed_declaration_key
+            )
+            VALUES ($1, $2, $3, 'pending', $4, $5)
+            RETURNING *
+        )
+        SELECT {SUBMISSION_COLUMNS}
+        FROM inserted s
+        LEFT JOIN pro_bono_codes pbc ON pbc.screening_submission_id = s.id
+        JOIN users cu ON cu.id = s.client_id",
+    )
+}
 
 pub async fn create_screening_submission(
     claims: Claims,
@@ -149,6 +185,21 @@ pub async fn create_screening_submission(
         ));
     }
 
+    // Only the uploader's own prefix: the key is later presigned for the lawyer, so a client must
+    // not be able to point it at someone else's object.
+    let signed_key = payload
+        .signed_declaration_key
+        .as_deref()
+        .map(str::trim)
+        .filter(|k| !k.is_empty());
+    if let Some(key) = signed_key {
+        if !is_own_upload_key(key, claims.user_id) {
+            return Err(ApiError::BadRequest(
+                "signed_declaration_key is not one of your uploads".into(),
+            ));
+        }
+    }
+
     // Client note is accepted for API compatibility but not persisted in this phase.
     let _client_note = payload.note.as_deref();
 
@@ -156,31 +207,15 @@ pub async fn create_screening_submission(
     // columns, so it cannot produce `cu.npub` or `pbc.code` — and every query decoding into
     // `ScreeningSubmission` must return each of its fields by name or `try_get` fails at
     // runtime with ColumnNotFound.
-    let query = format!(
-        "WITH inserted AS (
-            INSERT INTO screening_submissions (
-                client_id,
-                lawyer_id,
-                certificate_key,
-                status,
-                form_data
-            )
-            VALUES ($1, $2, $3, 'pending', $4, 'queued', $5)
-            RETURNING *
-        )
-        SELECT {SUBMISSION_COLUMNS}
-        FROM inserted s
-        LEFT JOIN pro_bono_codes pbc ON pbc.screening_submission_id = s.id
-        JOIN users cu ON cu.id = s.client_id",
-    );
+    let query = insert_submission_sql();
 
     let result = sqlx::query_as::<_, ScreeningSubmission>(&query)
         .bind(claims.user_id)
         .bind(payload.lawyer_id)
         .bind(payload.certificate_key.trim())
-        .bind("gemma-4-e2b-it")
         // Passed straight through, never deserialised — see CreateSubmissionRequest.
         .bind(payload.form_data.clone())
+        .bind(signed_key)
         .fetch_one(pool.get_ref())
         .await;
 
@@ -300,7 +335,8 @@ pub async fn update_screening_decision(
         SET
             status = $1,
             reviewer_notes = $2,
-            updated_at = NOW()
+            updated_at = NOW(),
+            form_soft_deleted_at = NOW()
         WHERE id = $3
           AND lawyer_id = $4
           AND status = 'pending'
@@ -430,4 +466,51 @@ pub async fn update_screening_decision(
     tx.commit().await.map_err(ApiError::Db)?;
 
     Ok(HttpResponse::Ok().json(submission))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// (column count, VALUES expression count) of the first INSERT in `sql`. A mismatch is a
+    /// runtime SQL error that `cargo check` cannot see, which is how this once shipped.
+    fn insert_arity(sql: &str) -> (usize, usize) {
+        let cols = sql.split_once('(').unwrap().1.split_once(')').unwrap().0;
+        let vals = sql
+            .split_once("VALUES (")
+            .unwrap()
+            .1
+            .split_once(')')
+            .unwrap()
+            .0;
+        let n = |s: &str| s.split(',').filter(|p| !p.trim().is_empty()).count();
+        (n(cols), n(vals))
+    }
+
+    #[test]
+    fn insert_has_a_value_for_every_column() {
+        let sql = insert_submission_sql();
+        let inner = sql
+            .split_once("INSERT INTO screening_submissions")
+            .unwrap()
+            .1;
+        let (cols, vals) = insert_arity(inner);
+        assert_eq!(cols, vals);
+    }
+
+    #[test]
+    fn signed_key_must_sit_under_the_callers_own_prefix() {
+        assert!(is_own_upload_key("pro-bono-uploads/12/abc.jpg", 12));
+        for bad in [
+            "pro-bono-uploads/13/abc.jpg",
+            "pro-bono-uploads/12/",
+            "pro-bono-uploads/12/../13/abc.jpg",
+            "pro-bono-uploads/12/..",
+            "pro-bono-uploads/12/a/b.jpg",
+            "https://evil.example/x.jpg",
+            "identity/12/abc.jpg",
+        ] {
+            assert!(!is_own_upload_key(bad, 12), "{bad:?}");
+        }
+    }
 }

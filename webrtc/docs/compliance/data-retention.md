@@ -24,7 +24,7 @@ and this file should be edited to say so.
 
 | Data | Retention | Where |
 |---|---|---|
-| Pro bono declarations (`form_data`) | Cleared **1 day** after the application is decided | `services/screening_retention.rs`, `SCREENING_FORM_RETENTION_SECS`. The reviewing lawyer can download the form and Annex B-1, so the record stays with the professional obliged to keep it — this ends the platform's custody, not the record. **The uploaded certificate file is not yet covered**, see below |
+| Pro bono declarations (`form_data`) | Soft-deleted at the decision (approve or reject), **hard-deleted 7 days later** | `services/screening_retention.rs`, `SCREENING_FORM_RETENTION_SECS`, stamp in `screening_submissions.form_soft_deleted_at`. Until the hard delete the form is recoverable (clear the stamp) and the lawyer can download it, so the record stays with the professional obliged to keep it. Pre-deploy database dumps keep a deleted form until they rotate out. **The uploaded certificate and signed declaration are not yet covered**, see below |
 | Lawyer verification evidence (affidavit, ID, selfie) | Destroyed **7 days** after the decision | `services/affidavit_evidence_retention.rs`, `AFFIDAVIT_EVIDENCE_GRACE_SECS` |
 | Consultation documents | Withdrawn at session end; erased on the bucket's schedule | `services/session_document_lifecycle.rs`, `SESSION_DOCUMENT_DELETE_GRACE_SECS` / `_RETENTION_SECS` |
 | Chat attachments — unaccessed | Withdrawn from active storage after **7 days** without access | `services/attachment_lifecycle.rs`, `ATTACHMENT_WITHDRAWAL_AFTER_SECS` (604,800) |

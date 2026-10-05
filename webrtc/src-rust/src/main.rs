@@ -586,10 +586,9 @@ async fn main() -> std::io::Result<()> {
                             .wrap(from_fn(bearer_auth_middleware))
                             .route(web::post().to(get_payment_proof_upload_url)),
                     )
-                    // Presigns a GET for a caller-supplied S3 key with no ownership check —
-                    // bearer auth alone doesn't fully close that (any authenticated caller can
-                    // still request any key), but it kills the anonymous document-key oracle
-                    // this endpoint used to be. See CLAUDE.md security review notes.
+                    // Presigns a GET for a caller-supplied key, but only one a table tracks and
+                    // the caller may read: `resolve_document_access` in `api/aws.rs` denies an
+                    // untracked key, so a new document column needs a lookup there too.
                     .service(
                         web::resource("/get_document")
                             .wrap(from_fn(bearer_auth_middleware))

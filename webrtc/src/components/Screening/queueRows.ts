@@ -39,6 +39,10 @@ export interface QueueRow {
   formData: unknown;
   /** One key for a submission, up to two for a legacy approval. */
   documentKeys: string[];
+  /** Tracked server-side, so the document endpoint will serve it. */
+  signedDeclarationKey: string | null;
+  /** When the form was soft-deleted (the decision); null if it was never stamped. */
+  formDeletedAt: string | null;
   reviewerNotes: string | null;
 }
 
@@ -77,6 +81,8 @@ export function submissionRow(item: ScreeningSubmission): QueueRow {
     hasForm: item.form_data !== null && item.form_data !== undefined,
     formData: item.form_data ?? null,
     documentKeys: item.certificate_key ? [item.certificate_key] : [],
+    signedDeclarationKey: item.signed_declaration_key ?? null,
+    formDeletedAt: item.form_soft_deleted_at ?? null,
     reviewerNotes: item.reviewer_notes ?? null,
   };
 }
@@ -97,6 +103,8 @@ export function legacyRow(item: LegacyApproval): QueueRow {
     documentKeys: [item.document1, item.document2].filter(
       (key): key is string => typeof key === "string" && key.length > 0,
     ),
+    signedDeclarationKey: null,
+    formDeletedAt: null,
     reviewerNotes: null,
   };
 }
@@ -114,18 +122,28 @@ export function buildQueue(submissions: ScreeningSubmission[], approvals: Legacy
 /** What `pro_bono_upload` issues. Anything else is a URL or a path the client made up. */
 const UPLOAD_KEY = /^pro-bono-uploads\/[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*$/;
 
-/**
- * Every uploaded file a reviewer may need to keep: the stored documents plus the signed
- * declaration, which lives inside `form_data` rather than in a column of its own.
- */
+/** Days after the decision that the backend hard-deletes the form. Keep in step with
+ * `DEFAULT_FORM_RETENTION_SECS` in `services/screening_retention.rs`. */
+export const FORM_RETENTION_DAYS = 7;
+
+/** When the form will be removed, or null if the row was never stamped. */
+export function formRemovalDate(row: QueueRow): Date | null {
+  if (!row.formDeletedAt) return null;
+  const at = new Date(row.formDeletedAt);
+  if (Number.isNaN(at.getTime())) return null;
+  return new Date(at.getTime() + FORM_RETENTION_DAYS * 24 * 3600 * 1000);
+}
+
+/** Every uploaded file a reviewer may need to keep: the stored documents plus the signed
+ * declaration. Shape-checked as well as server-tracked, since the document fetch follows URLs. */
 export function savableFiles(row: QueueRow): { key: string; label: string }[] {
   const files = row.documentKeys.map((key, i) => ({
     key,
     label: row.documentKeys.length > 1 ? `document-${i + 1}` : "certificate",
   }));
-  const signed = (row.formData as { signed_declaration_key?: unknown } | null)?.signed_declaration_key;
-  // `form_data` is client-written and the document fetch follows URLs and presigns any key, so
-  // a value outside the upload shape must never reach it.
-  if (typeof signed === "string" && UPLOAD_KEY.test(signed) && !signed.includes("..")) files.push({ key: signed, label: "signed-declaration" });
+  const signed = row.signedDeclarationKey;
+  if (signed && UPLOAD_KEY.test(signed) && !signed.includes("..")) {
+    files.push({ key: signed, label: "signed-declaration" });
+  }
   return files;
 }

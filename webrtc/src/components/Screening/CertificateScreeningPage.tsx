@@ -257,6 +257,7 @@ export default function CertificateScreeningPage() {
         certificate_key: certificateKey,
         note: note.trim() || undefined,
         form_data: buildFormData(declaration, signedKey),
+        signed_declaration_key: signedKey,
       });
 
       setSubmissions((prev) => [created, ...prev]);
