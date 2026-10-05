@@ -48,7 +48,7 @@ const INSERT_SUBMISSION_SQL: &str = "INSERT INTO affidavit_screening_submissions
         selfie_key,
         face_match_distance
     )
-    VALUES ($1, $2, $3, $4, $5, $6, $7, 'pending', $8, 'queued', $9, $10, $11, $12)
+    VALUES ($1, $2, $3, $4, $5, $6, $7, 'pending', $8, $9, $10, $11)
     RETURNING
         id, lawyer_id, affidavit_key, id_card_key, full_name, country, address,
         lawyer_registry_website, status, reviewer_notes, created_at, updated_at,
@@ -87,7 +87,6 @@ where
         .bind(payload.country.trim())
         .bind(payload.address.trim())
         .bind(payload.lawyer_registry_website.as_deref().map(str::trim))
-        .bind("gemma-4-e2b-it")
         .bind(payload.verified_registry_url.as_deref().map(str::trim))
         .bind(generic_state)
         .bind(payload.selfie_key.as_deref().map(str::trim))
@@ -506,4 +505,26 @@ pub async fn update_selfie_key(
     })?;
 
     Ok(HttpResponse::Ok().json(serde_json::json!({ "status": "ok" })))
+}
+
+#[cfg(test)]
+mod insert_tests {
+    use super::*;
+
+    /// A mismatch between the column list and VALUES is a runtime SQL error that `cargo check`
+    /// cannot see, which is how a leftover from the removed AI columns once shipped.
+    #[test]
+    fn insert_has_a_value_for_every_column() {
+        let sql = INSERT_SUBMISSION_SQL;
+        let cols = sql.split_once('(').unwrap().1.split_once(')').unwrap().0;
+        let vals = sql
+            .split_once("VALUES (")
+            .unwrap()
+            .1
+            .split_once(')')
+            .unwrap()
+            .0;
+        let n = |s: &str| s.split(',').filter(|p| !p.trim().is_empty()).count();
+        assert_eq!(n(cols), n(vals));
+    }
 }

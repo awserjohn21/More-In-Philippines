@@ -75,7 +75,7 @@ pub async fn list_pending(
          LEFT JOIN LATERAL (
              SELECT id, full_name, country, lawyer_registry_website,
                     created_at, status, selfie_key, affidavit_key, id_card_key,
-                    face_match_distance, verified_registry_url, compliance_fields
+                    face_match_distance, verified_registry_url
              FROM affidavit_screening_submissions
              WHERE lawyer_id = u.id
              ORDER BY created_at DESC
@@ -139,7 +139,7 @@ pub async fn get_detail(
     let submissions_result = sqlx::query_as::<_, AffidavitSubmissionHistoryItem>(
         "SELECT id, status, reviewer_notes, full_name, country, lawyer_registry_website,
                 created_at, affidavit_key, id_card_key, selfie_key,
-                face_match_distance, verified_registry_url, compliance_fields,
+                face_match_distance, verified_registry_url,
                 generic_verification_state, generic_verification_matched, generic_verification_confidence,
                 generic_verification_source_url, generic_verification_checked_at
          FROM affidavit_screening_submissions
