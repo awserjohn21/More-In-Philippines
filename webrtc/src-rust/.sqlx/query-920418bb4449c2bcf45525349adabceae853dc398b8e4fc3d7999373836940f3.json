@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE users SET role = 'lawyer' WHERE npub = $1 AND role = 'client'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "920418bb4449c2bcf45525349adabceae853dc398b8e4fc3d7999373836940f3"
+}

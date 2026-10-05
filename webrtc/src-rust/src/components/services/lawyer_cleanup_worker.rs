@@ -111,11 +111,10 @@ async fn sweep(pool: &PgPool, inactive_days: i64) -> Result<usize, sqlx::Error> 
     let candidate_ids = sqlx::query_scalar!(
         r#"
         SELECT u.id FROM users u
-         WHERE u.is_lawyer = true
-           AND u.is_super_admin = false
-           AND u.is_paralegal = false
+         JOIN lawyer_approval_requests lar ON lar.user_id = u.id
+         WHERE u.role = 'lawyer'
            AND u.previously_approved = false
-           AND u.approval_status IN ('pending', 'rejected')
+           AND lar.approval_status IN ('pending', 'rejected')
            AND GREATEST(u.created_at, COALESCE(u.last_login_at, u.created_at))
                  < NOW() - make_interval(days => $1::int)
          ORDER BY GREATEST(u.created_at, COALESCE(u.last_login_at, u.created_at)) ASC
@@ -186,15 +185,14 @@ async fn sweep(pool: &PgPool, inactive_days: i64) -> Result<usize, sqlx::Error> 
         let verified = sqlx::query!(
             r#"
             SELECT u.id, u.npub FROM users u
+             JOIN lawyer_approval_requests lar ON lar.user_id = u.id
              WHERE u.id = $1
-               AND u.is_lawyer = true
-               AND u.is_super_admin = false
-               AND u.is_paralegal = false
+               AND u.role = 'lawyer'
                AND u.previously_approved = false
-               AND u.approval_status IN ('pending', 'rejected')
+               AND lar.approval_status IN ('pending', 'rejected')
                AND GREATEST(u.created_at, COALESCE(u.last_login_at, u.created_at))
                      < NOW() - make_interval(days => $2::int)
-             FOR UPDATE SKIP LOCKED
+             FOR UPDATE OF u, lar SKIP LOCKED
             "#,
             user_id,
             inactive_days as i32
@@ -285,11 +283,10 @@ async fn reserve_breaker_budget(
     let pool_size = sqlx::query!(
         r#"
         SELECT COUNT(*) as "count!" FROM users u
-         WHERE u.is_lawyer = true
-           AND u.is_super_admin = false
-           AND u.is_paralegal = false
+         JOIN lawyer_approval_requests lar ON lar.user_id = u.id
+         WHERE u.role = 'lawyer'
            AND u.previously_approved = false
-           AND u.approval_status IN ('pending', 'rejected')
+           AND lar.approval_status IN ('pending', 'rejected')
            AND GREATEST(u.created_at, COALESCE(u.last_login_at, u.created_at))
                  < NOW() - make_interval(days => $1::int)
         "#,

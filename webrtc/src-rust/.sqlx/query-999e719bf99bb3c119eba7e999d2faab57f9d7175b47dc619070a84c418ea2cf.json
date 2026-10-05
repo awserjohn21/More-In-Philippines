@@ -1,0 +1,22 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT lawyer_id FROM probono_requests WHERE document1 = $1 OR document2 = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "lawyer_id",
+        "type_info": "Int4"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "999e719bf99bb3c119eba7e999d2faab57f9d7175b47dc619070a84c418ea2cf"
+}

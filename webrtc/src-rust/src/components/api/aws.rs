@@ -326,7 +326,10 @@ async fn resolve_document_access(
     // Payment proofs: strictly the booking's own client and lawyer — no super_admin
     // override, by design. Even Super Admin can't view these through this endpoint.
     if let Some(row) = sqlx::query!(
-        "SELECT client_id, lawyer_id FROM lawyer_time_slots WHERE payment_proof_key = $1",
+        "SELECT s.client_id, s.lawyer_id
+         FROM slot_payments sp
+         JOIN lawyer_time_slots s ON s.id = sp.slot_id
+         WHERE sp.payment_proof_key = $1",
         key
     )
     .fetch_optional(pool)
@@ -366,7 +369,7 @@ async fn resolve_document_access(
     // direct role check rather than `tab_decision` — unlike `lawyers` below, this isn't
     // Host-toggleable via the tab permissions matrix.
     if let Some(row) = sqlx::query!(
-        "SELECT lawyer_id FROM approval WHERE document1 = $1 OR document2 = $1",
+        "SELECT lawyer_id FROM probono_requests WHERE document1 = $1 OR document2 = $1",
         key
     )
     .fetch_optional(pool)
@@ -374,7 +377,7 @@ async fn resolve_document_access(
     {
         let allowed = row.lawyer_id == claims.user_id
             || claims.role == "paralegal"
-            || claims.role == "super_admin";
+            || crate::components::structs::roles::is_host_role(&claims.role);
         return Ok(Some((allowed, storage::document_bucket())));
     }
 

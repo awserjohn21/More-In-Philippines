@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { Navigate, useLocation } from "react-router-dom";
 import api from "../Utils/apiClient";
+import { normalizeWireRole } from "../Utils/AuthContext";
 
 interface GuestOnlyRouteProps {
   children: React.ReactElement;
@@ -29,7 +30,7 @@ const GuestOnlyRoute: React.FC<GuestOnlyRouteProps> = ({
     api
       .get(`/api/verify_bearer`)
       .then((resp) => {
-        setRole(resp?.data?.role ?? null);
+        setRole(resp?.data?.role ? normalizeWireRole(resp.data.role) : null);
         setApprovalStatus(resp?.data?.approval_status ?? null);
         setIsGuest(false);
       })

@@ -108,6 +108,11 @@ pub struct LawyerTimeSlotWithClientNpub {
     /// Nullable only because the underlying column has no NOT NULL constraint (it's
     /// DEFAULT CURRENT_TIMESTAMP-backed in practice); every real row has one.
     pub created_at: Option<DateTime<Utc>>,
+    /// The matter this booking belongs to. Set by the `trg_booking_attach_matter` trigger when
+    /// a booking with a client becomes `booked`, so it is only `None` for a booking written
+    /// before matters existed and not caught by the backfill. Lets the Clients tab attach a
+    /// booking awaiting confirmation to its matter by key instead of by guessing from the client.
+    pub matter_id: Option<i64>,
 }
 
 /// A client's own booking, enriched with the lawyer's npub so the client view can
@@ -360,8 +365,13 @@ pub struct DeclineBookingRequest {
 pub struct RequestApproval {
     /// Unique identifier for the approval request.
     pub id: i64,
-    /// ID of the lawyer seeking approval.
+    /// ID of the lawyer the request is addressed to and who decides it. (Despite the old
+    /// comment, this table was never lawyer-account approval: it is a pro-bono request.)
     pub lawyer_id: i64,
+    /// The client who asked. `None` for requests filed before the client was recorded.
+    pub client_id: Option<i32>,
+    /// The matter opened when the lawyer approved it; `None` until then.
+    pub matter_id: Option<i64>,
     /// Path to the first supporting document.
     pub document1: Option<String>,
     /// Path to the second supporting document.

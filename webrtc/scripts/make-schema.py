@@ -21,6 +21,15 @@ KEEP = {
     "lawyer_cleanup_worker_config",  # worker singleton
 }
 
+# Tables whose INSERT statements in the dump are seed data an instance needs, not test fixtures.
+# Every other INSERT in dump.sql is a fixture (test users, rooms, blobs, pro bono codes) and is
+# dropped. Keep a table here when its migration seeds rows with INSERT ... ON CONFLICT DO NOTHING:
+#   practice_areas           the vocabulary every area picker and the lawyer filter read; empty, a
+#                            fresh instance offers no practice areas at all
+#   host_group_roster_state  singleton whose writer is `UPDATE ... WHERE id = 1`; with no row it
+#   host_org_directory_state silently records nothing
+KEEP_INSERTS = {"practice_areas", "host_group_roster_state", "host_org_directory_state"}
+
 HEADER = """--
 -- MIL - Online production schema.
 --
@@ -31,7 +40,8 @@ HEADER = """--
 -- dump.sql is the CI fixture and must never be loaded into a deployment.
 --
 -- Rows kept: persona_tab_permissions, host_branding, host_github_config,
--- lawyer_cleanup_worker_config — an instance does not function without them.
+-- lawyer_cleanup_worker_config, and the seed INSERTs for practice_areas, host_group_roster_state
+-- and host_org_directory_state — an instance does not function without them.
 --
 -- A database loaded from this file has NO super admin. Set BOOTSTRAP_SUPER_ADMIN_NPUB
 -- before first boot; see docker-compose.deploy.yaml.
@@ -40,13 +50,14 @@ HEADER = """--
 """
 
 COPY_RE = re.compile(r"^COPY public\.(\w+) \(")
+INSERT_RE = re.compile(r"^INSERT INTO public\.(\w+)")
 BANNER_RE = re.compile(r"^-- ={10,}")
 OWNER_RE = re.compile(r"^ALTER .* OWNER TO ")
 
 
 def build(lines: list[str]) -> tuple[str, dict]:
     out: list[str] = []
-    stats = {"emptied": 0, "kept": [], "inserts": 0, "fixture_notes": 0, "owners": 0}
+    stats = {"emptied": 0, "kept": [], "inserts": 0, "kept_inserts": 0, "fixture_notes": 0, "owners": 0}
     i = 0
     while i < len(lines):
         line = lines[i]
@@ -83,12 +94,19 @@ def build(lines: list[str]) -> tuple[str, dict]:
             i = j + 1
             continue
 
-        # Every INSERT in the dump is a test fixture (test users, rooms, blobs, pro bono codes).
-        if line.startswith("INSERT INTO public."):
+        # Every INSERT in the dump is a test fixture (test users, rooms, blobs, pro bono codes)
+        # unless its table is in KEEP_INSERTS.
+        m = INSERT_RE.match(line)
+        if m:
+            start = i
             while i < len(lines) and not lines[i].rstrip().endswith(";"):
                 i += 1
             i += 1
-            stats["inserts"] += 1
+            if m.group(1) in KEEP_INSERTS:
+                out.extend(lines[start:i])
+                stats["kept_inserts"] += 1
+            else:
+                stats["inserts"] += 1
             continue
 
         # Fixture-only backfill; there are no users here to backfill.
@@ -119,7 +137,8 @@ def main() -> int:
     text, stats = build(dump.read_text(encoding="utf8", errors="ignore").split("\n"))
     schema.write_text(text, encoding="utf8")
 
-    print(f"emptied {stats['emptied']} tables, dropped {stats['inserts']} INSERT statements, "
+    print(f"emptied {stats['emptied']} tables, dropped {stats['inserts']} INSERT statements "
+          f"(kept {stats['kept_inserts']} seed INSERTs), "
           f"{stats['fixture_notes']} fixture notes, {stats['owners']} OWNER TO lines")
     print(f"kept rows in: {', '.join(sorted(stats['kept']))}")
     print(f"{schema} — {len(text.encode()):,} bytes (dump.sql: {dump.stat().st_size:,})")

@@ -1,0 +1,22 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT pa.name\n           FROM lawyer_practice_areas lpa\n           JOIN practice_areas pa ON pa.id = lpa.practice_area_id\n          WHERE lpa.lawyer_id = $1\n          ORDER BY pa.name",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "name",
+        "type_info": "Varchar"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "bd729649e834ea41b3ce1a0891b0c9f95f004dd5fd726f5c39dff54b502c14ad"
+}

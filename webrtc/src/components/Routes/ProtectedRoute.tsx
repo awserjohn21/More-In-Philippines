@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { Navigate, useLocation } from "react-router-dom";
 import api from "../Utils/apiClient";
-import { getActiveAuthContext } from "../Utils/AuthContext";
+import { getActiveAuthContext, normalizeWireRole } from "../Utils/AuthContext";
 import { silentLogin } from "../Utils/silentReauth";
 import { useTokenState } from "../States/AuthStates";
 import { useTabPermissionState } from "../States/TabPermissionStates";
@@ -42,7 +42,7 @@ const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
           headers: requestedContext ? { "X-Auth-Context": requestedContext } : undefined,
         });
         if (cancelled) return;
-        const role = resp?.data?.role as
+        const role = (resp?.data?.role ? normalizeWireRole(resp.data.role) : undefined) as
           | "client"
           | "lawyer"
           | "super_admin"

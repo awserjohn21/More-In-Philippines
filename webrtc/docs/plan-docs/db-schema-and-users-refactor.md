@@ -11,6 +11,16 @@ what's live, what's only designed, what's legacy, and what breaks if you touch i
 Each table below is grouped by domain, with a one-line purpose note, its columns as a table, and
 its keys/constraints as a bullet list underneath.
 
+## Schema diagram (before refactor, 2026-09-30)
+
+ER diagram of the live schema at migrations 001-072, saved before any refactor migration (073+)
+was applied. It is the baseline for judging the refactor: the goal is fewer cross-table edges
+fanning into `users` (lawyer-scoped tables should reference `lawyer_profiles`, not `users`) and
+one consistent role vocabulary. An "after" diagram should be saved beside it as
+`images/schema-after-refactor.png` once the last phase lands.
+
+![Schema before refactor](images/schema-before-refactor.png)
+
 ## 1. Existing tables
 
 ### Core identity
@@ -872,64 +882,105 @@ deliberately says nothing about what exists today. This section is the gap betwe
 
 ### Designed but not built — tables
 
-None of these exist in `dump.sql` or any migration:
+Built so far: `practice_areas` and `platform_payment_config` (075), and `matters` (076); see the
+"Built" sections below. The rest do not exist in `dump.sql` or any migration:
 
 | Designed table | Where its data lives today |
 |---|---|
 | `lawyer_profiles` | the 14 lawyer-only columns on `users` |
 | `lawyer_payment_methods` | `users.onchain_address`, `btcpay_*`, `nwc_connection_enc`, `bolt12_offer` |
 | `lawyer_approval_requests` | `users.approval_status`, `rejection_feedback`, `reviewed_at`, `live_check_photo`, `previously_approved` |
-| `practice_areas` | nothing — the vocabulary is a hardcoded 8-value list in Rust + TS |
-| `platform_payment_config` | `invoices.platform_wallet`, repeated on every row |
+| ~~`practice_areas`~~ | **built (075)** — see "Built: expand phase of 075" below |
+| ~~`platform_payment_config`~~ | **built (075)** — see below |
 | `slot_payments` | the five payment-rail columns on `lawyer_time_slots` |
-| `matters` | nothing — there is no case/matter entity at all (see below) |
+| ~~`matters`~~ | **built (076)** — see "The case/matter entity" below |
 
 `lawyer_profiles`, `lawyer_payment_methods` and `lawyer_approval_requests` are all part of the
-one `users` split described in Sections 2-3; the other four are independent.
+one `users` split described in Sections 2-3; the others are independent.
 
-### The missing case/matter entity
+### Built: expand phase of 075 (2026-09-30)
 
-The schema has no row that says "this client's case, handled by this lawyer". Three features
-work around that in three different ways:
+`practice_areas` is seeded with the original eight areas and is now the only vocabulary: it
+replaced a const in `database_admin.rs`, `src/constants/practiceAreas.ts` (deleted) and a
+slug→label map in `Client/Home.tsx`. `GET /db_api/practice_areas` (public) serves it; every picker
+and filter reads it through `Utils/practiceAreas.ts`. `lawyer_practice_areas.practice_area_id` →
+`practice_areas(id) ON DELETE RESTRICT`, `UNIQUE (lawyer_id, practice_area_id)`. The API still
+speaks area *names* (`?specialization=Litigation`, `practice_areas: ["Litigation"]`), so nothing
+downstream changed shape. `PUT /db_api/user/practice_areas` stays PUT but now applies a diff, so a
+kept area keeps its `id` and `created_at`. The client home filter gains a **Bankruptcy** chip it
+never had.
 
-- **`referrals`** uses a `lawyer_time_slots` booking as a stand-in. Migration 064's own header
-  says why: *"The booking is the matter: `lawyer_time_slots` is the only row that already ties a
-  lawyer to a specific client at a specific time… That deliberately avoids inventing a case-file
-  table ahead of a need — the Clients tab wants one too, and it is a larger decision than this
-  button."*
-- **`tickets`** (case documents) is scoped to `lawyer_id` only. The client is implicit — whoever
-  happens to be in the session when a document is loaded into the shared editor.
-- **`approval`** (pro-bono requests) records no client at all, which is why the newer pro-bono
-  form had to land on `screening_submissions.form_data` instead.
+`platform_payment_config` is a singleton recording the platform's receiving wallet. **The
+`PLATFORM_WALLET` env var is still the source of truth**: the paywall reconciles the row to it on
+every start, never fatally. Worth knowing: the wallet was write-only — copied onto every invoice,
+never read back, and the platform fee is forced to 0 — so nothing consumes this table yet.
 
-`new-db-design.md` resolves all three with a `matters` table (client, current lawyer, title,
-status) and rewires them onto it:
+**Expand/contract, not drop.** `deploy-migrate.sh` requires migrations to stay additive so an image
+can be rolled back onto the new schema, so 075 only *adds*. Still present, now nullable, and no
+longer written by new code: `lawyer_practice_areas.practice_area` (with its old unique index
+`uq_lawyer_practice_areas_lawyer_area`) and `invoices.platform_wallet`. **A later contract
+migration must drop both**, once no image that reads them can be rolled back to. The same rule
+applies to every remaining phase that moves a column.
 
-| Designed change | Live today |
+### The case/matter entity — built: expand phase of 076 (2026-09-30)
+
+There used to be no row saying "this client's case, handled by this lawyer", and three features
+worked around that in three different ways (`referrals` used a booking as a stand-in, `tickets`
+was scoped to `lawyer_id` with the client implicit, `approval` recorded no client at all). The
+frontend worked around it too: the Clients tab fetched every booking and grouped it by
+`client_id` in the browser. `matters` (client, the lawyer handling it *now*, title, status) now
+carries all of it.
+
+| Designed change | State after 076 |
 |---|---|
-| `case_documents.matter_id NOT NULL`, no `lawyer_id` | `tickets.lawyer_id`, no matter |
-| `referrals.matter_id` replaces `booking_id` | `referrals.booking_id → lawyer_time_slots` |
-| `probono_requests.client_id` + nullable `matter_id` | `approval.lawyer_id` only |
-| `lawyer_time_slots.matter_id` (nullable) | no such column |
+| `matters` table | **built.** Backfilled with one matter per (lawyer, client) pair that has a booked slot — the set the Clients tab used to derive in the browser. |
+| `lawyer_time_slots.matter_id` (nullable) | **built**, backfilled, and kept true by trigger `trg_booking_attach_matter`: a slot that becomes `booked` for a client joins their open matter with that lawyer or opens one. A trigger because both the main backend and the paywall book slots. |
+| `referrals.matter_id` replaces `booking_id` | **built.** `matter_id` added and backfilled; `booking_id` kept, nullable. Accepting a referral now **moves `matters.lawyer_id`** to the recipient (the referral is the audit trail). |
+| `probono_requests.client_id` + nullable `matter_id` | **built** as a rename of `approval`. `store_probono_docs` now records the caller as `client_id`; approving opens a matter; rejecting a request that already opened one is a 409. |
+| `case_documents.matter_id`, no `lawyer_id` | **built** as a rename of `tickets`, `matter_id` nullable, `lawyer_id` kept. Read path is `COALESCE(matters.lawyer_id, case_documents.lawyer_id)`, so a document follows its matter when a referral hands it over. |
 
-This is the largest un-built item in the design and it is not a mechanical migration: the
-`tickets` read path (`SELECT … WHERE lawyer_id = $1`) becomes a join through `matters`, and
-existing `tickets`/`approval` rows have no matter to attach to, so a backfill has to invent one
-per lawyer/client pair or leave them orphaned. Sequence it before the `users` split, not after —
-both touch the same lawyer-scoped reads.
+Old names survive as **views** (`approval`, `tickets`) so an image rolled back onto the new schema
+keeps working; plain single-table views are auto-updatable, so selects, inserts and updates pass
+through. Frontend: the Clients tab now reads `GET /api/matters`, whose per-matter statistics
+(consultations, last/next, awaiting confirmation) are computed in SQL and were checked against the
+old browser grouping with zero mismatches; the Counsel referral picker lists open matters.
+
+**Behaviour changes to be aware of**
+
+- **Accepting a referral moves the matter.** The previous code deliberately moved nothing, for a
+  stated reason: the client paid the referring lawyer and no fee-split mechanism exists, so handing
+  over the case does not hand over the money. The schema design specifies the move, so it now
+  happens, in one transaction, refused with 409 `MATTER_NOT_AVAILABLE` if the matter has already
+  moved on. The UI says plainly that no money moves. Whether and how the two lawyers settle the
+  fee remains unbuilt.
+- **A lawyer who is handling matters cannot be hard-deleted** (409 `ACCOUNT_HAS_MATTERS`;
+  `matters.lawyer_id` is RESTRICT by design). Because matters are created automatically from
+  bookings, this now covers any lawyer who has ever had a booked client. There is no
+  reassign-matters tool other than referring them on.
+- There is **no UI or endpoint to rename or close a matter**, and none to create a case document
+  (`case_documents` has never had an insert path). Both are left as they were.
+
+**Pending contract migration (blocked on a decision).** Dropping the two views, `referrals.booking_id`
+(and `uq_referral_booking_recipient`), and `case_documents.lawyer_id` is mechanical. Tightening to
+the design's `NOT NULL` is not: `probono_requests.client_id` has **5 legacy rows with no client**
+(random-UUID document keys, nothing recoverable), and `case_documents.matter_id` has **22 legacy
+rows** that carry only a `lawyer_id`. Options: delete the legacy rows, invent an "Unfiled" matter
+per lawyer to hold them, or amend the design to keep those columns nullable.
 
 ### Designed but not built — renames
 
 | Live name | Designed name | Notes |
 |---|---|---|
-| `approval` | `probono_requests` | it's the pro-bono request table, not lawyer approval |
-| `tickets` | `case_documents` | per-lawyer case material, unrelated to `support_tickets` |
+| ~~`approval`~~ | `probono_requests` | **done (076)** — it's the pro-bono request table, not lawyer approval |
+| ~~`tickets`~~ | `case_documents` | **done (076)** — per-lawyer case material, unrelated to `support_tickets` |
 | role `super_admin` | `host` | matches the "Host Dashboard" / `HOST_*` vocabulary already used everywhere else |
 | role `tech_admin` | `tech` | reserved only — see below |
 
-Renaming `tickets` is **not** a cleanup. It is compile-time-bound via `query_as!`, routed, and
-consumed by two frontend surfaces and a CI collection, so a rename is a coordinated
-migration + `dump.sql` + Rust + TS + Postman change.
+`approval` → `probono_requests` and `tickets` → `case_documents` were done in 076, each leaving a
+compatibility view under the old name. Renaming `tickets` was **not** a cleanup: it is
+compile-time-bound via `query_as!`, routed, and consumed by two frontend surfaces and a CI
+collection, so it was a coordinated migration + `dump.sql` + Rust + TS + Postman change. The HTTP
+paths (`/db_api/approvals`, `/db_api/data`) deliberately keep their names.
 
 ### The `tech` role is reserved, not real
 
@@ -952,12 +1003,17 @@ actually do — it has no tabs in `TAB_ELIGIBILITY` and no ticket board to opera
 Nine FKs in the design are written against `lawyer_profiles(user_id)`; live they all point at
 `users(id)`. That's a mechanical consequence of the un-built split, not a real divergence.
 
-Three are genuinely missing at any target and are worth fixing independently of the split:
+Three were genuinely missing at any target. **Fixed by migration 073** (2026-09-30), each as
+`FOREIGN KEY (lawyer_id) REFERENCES users(id) ON DELETE CASCADE`, re-pointed at
+`lawyer_profiles(user_id)` when that table exists:
 
-- `invoices.lawyer_id` — no FK at all
-- `btcpay_onchain_payments.lawyer_id` — no FK at all
-- `tickets.lawyer_id` — no FK at all; `api/user_deletion.rs:21` classes it as a table whose rows
-  must be deleted by hand or they orphan silently
+- `invoices.lawyer_id`
+- `btcpay_onchain_payments.lawyer_id`
+- `tickets.lawyer_id`
+
+`api/user_deletion.rs` still deletes these by hand on purpose — the shared DB lags the migration
+set, and new code on a database without 073 would otherwise orphan rows. Remove those three
+statements once every database has 073.
 
 The design also adds constraints live is missing: `UNIQUE (sha256)` on `blobs`, `UNIQUE
 (user_a_id, user_b_id)` on `conversations`, the `chat_messages.conversation_id` FK, both
@@ -983,58 +1039,59 @@ literals — `onchain_success` and `refund_settled` — so the real domain is 13
 mirrors the list by hand in `Utils/notificationsApi.ts`. Nothing keeps the three in sync; only a
 Postman allowlist assertion catches drift.
 
-## 6. Legacy — drop candidates
+## 6. Legacy — dropped (migrations 073 / 074, 2026-09-30)
 
-### `split_payment_sessions` — safe to drop
+Split in two so the safe half can reach shared without the destructive half:
+`073_lawyer_fks_and_badge_backfill.sql` is additive; `074_drop_legacy_tables.sql` is not, and is
+**withheld from the shared LAN DB** (see `SHARED_DB_CATCHUP.md`).
 
-No insert, select or update anywhere. The only reference is a defensive `DELETE` in
-`api/user_deletion.rs:166`, itself behind a runtime `to_regclass` existence check.
+### `split_payment_sessions` — dropped by 074
 
-- Drop `lawyer_time_slots.payment_session_id` and `uq_lawyer_time_slots_payment_session` with it —
-  they point into this table and have zero code references.
-- The shared LAN dev DB holds **19 real rows**; `SHARED_DB_CATCHUP.md` deliberately does not
-  apply this drop there.
-- Stale comment to fix: `api/user_deletion.rs:23` claims the table isn't in `dump.sql`. It is,
-  at line 962 — which makes that runtime guard dead weight on any tracked-schema database.
+No insert, select or update anywhere; the only reference was a defensive `DELETE` behind a
+`to_regclass` check in `api/user_deletion.rs`, now removed. 074 also drops
+`lawyer_time_slots.payment_session_id` and `uq_lawyer_time_slots_payment_session`, which pointed
+into it with zero code references. Shared holds **19 real rows** and **8** `payment_session_id`
+values, which is why 074 is not applied there. `002_attorney_confirmed_bookings.sql` is now
+guarded so it no longer fails on a database without the table.
 
-### `lawyer_badges` — droppable only after two fixes
+### `lawyer_badges` — backfilled by 073, dropped by 074
 
-Superseded by `account_badges`. No Rust query, no frontend, no Postman, no paywall reference, no
-`.sqlx` cache entry. But:
+Superseded by `account_badges` (018). The table held 14 rows, three of which — npubs
+`npub1m06uyl6…`, `npub19m8l9f4…`, `npub1jr3jq35…`, all approved lawyers — had no
+`account_badges` counterpart because 018's one-time copy ran before they were badged; they
+already 404'd on `GET /api/account/badge`. 073 copies them (only npubs with *no* `account_badges`
+row at all, so a deliberately revoked badge is never resurrected). They have no `nostr_event_id`,
+so the outbox worker publishes them to relays once the backend runs. 074 refuses to drop the
+table while any such row remains. Migration 034's bare `UPDATE … FROM lawyer_badges` is now
+guarded, so `psql -v ON_ERROR_STOP=1` no longer aborts it mid-file.
 
-1. **Three rows were never migrated.** The table holds 14 rows (the "29" often quoted is the
-   sequence value). Three have no `account_badges` counterpart at all — npubs `npub1m06uyl6…`,
-   `npub19m8l9f4…`, `npub1jr3jq35…` — all currently-approved lawyers, issued after migration
-   018's one-time backfill had already run. They already 404 on `GET /api/account/badge`;
-   dropping the table makes that permanent and unrecoverable. Re-run 018's backfill block (it is
-   `NOT EXISTS`-guarded, so a no-op for the other 11) against local **and** shared first, and
-   check shared's real row count — `SHARED_DB_CATCHUP.md` never audited this table.
-2. **Migration 034 references it unguarded.**
-   `db/migrations/034_lawyer_previously_approved.sql:46-50` does a bare
-   `UPDATE ... FROM public.lawyer_badges`. CI tolerates a failure there (`|| true`, no
-   `ON_ERROR_STOP`), but `SHARED_DB_CATCHUP.md`'s documented `psql -v ON_ERROR_STOP=1` procedure
-   would abort 034 mid-file — after adding `previously_approved` but before the
-   `affidavit_screening_submissions` backfill — leaving approved-then-rejected lawyers without
-   the flag and exposed to the inactive-account auto-deletion worker. That is the exact Critical
-   finding 034 exists to close. Guard the block (same `information_schema`/`to_regclass` pattern
-   as 018) before dropping.
-
-Also clean up on drop: the comment at `api/user_deletion.rs:14`, `webrtc/db/004_lawyer_badges.sql`,
-and the stale claim at `docs/screening/AFFIDAVIT_OF_LAWYER_SCREENING.md:209` that approval writes
-`lawyer_badges` (it writes `account_badges`, via `services/badge_issuance.rs:181`).
+Also removed: `webrtc/db/004_lawyer_badges.sql`, the stale comments in `api/user_deletion.rs`,
+and the stale claims in `docs/screening/AFFIDAVIT_OF_LAWYER_SCREENING.md` and
+`docs/badges/lawyer-badge-architecture.md`.
 
 ### Not a drop candidate
 
 `tickets` — see Section 1. Live on both read and write paths, two frontend consumers, CI-asserted,
-22 rows of real data.
+22 rows of real data. (Renamed to `case_documents` in phase 3, not dropped.)
 
 ## 7. Migration housekeeping
 
-- **066 is unclaimed.** `066_nip58_badge_award.sql` was renamed to `067` in commit `004aeea4`,
-  leaving a gap. 070's own header notes 066 is "likely claimed by an in-flight branch not in this
-  tree" and warns its own number was never cross-checked against the issue-#253 registry.
+- **Numbering as of 2026-09-30:** 001–076 present. 066 is `session_documents`, 071
+  `host_branding`, 072 `user_guided_tour`. (An earlier revision said 066 was unclaimed; it was
+  taken once `UI/UX-Rework` merged.) Re-`git fetch` and check every branch before claiming a
+  number (issue #253).
 - Pre-existing gaps at **028** and **030**; duplicate-numbered pair at **050**
   (`050_blossom_attachments.sql`, `050_ticket_attached_logs.sql`).
-- `SHARED_DB_CATCHUP.md` has catch-up sections through 069 but **none for 070** — worth adding.
-- Migration 069 added no index on `account_badges.nostr_next_attempt_at` even though a poll
-  worker scans it; `support_tickets` has a partial index for the identical pattern.
+- `SHARED_DB_CATCHUP.md` now has sections for 070–076.
+- **Three artifacts per schema change, not two:** the migration, the hand-maintained appendix at
+  the end of `webrtc/db/dump.sql`, and `webrtc/db/schema.sql`, which is *generated* from
+  `dump.sql` by `python3 webrtc/scripts/make-schema.py` (deployments load it; CI fails if the
+  committed copy drifts). Re-run the script and commit both files.
+- **The deploy VM applies `db/migrations/*.sql` automatically on merge to `main`**
+  (`deploy-migrate.sh`, each file in one transaction). That is why 002 and 034 needed guards:
+  an unguarded reference to a dropped table aborts the file and blocks the deploy.
+- Eight old migrations (007, 008, 013, 019, 021, 022, 024, 036) already fail when replayed on
+  top of the current `dump.sql`; CI tolerates it with `|| true`. Phase 1 adds none.
+- Three paywall e2e tests (`btcpay_db_e2e` ×2, `invoice_service_e2e::check_expiration…`) fail
+  independently of the schema: they build their own `TEMP` tables with `TIMESTAMP` columns that
+  shadow the real `timestamptz` ones. Confirmed identical on a database without 073/074.

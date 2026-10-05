@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE probono_requests SET status = 'rejected', updated_at = NOW()\n         WHERE id = $1 AND lawyer_id = $2 AND matter_id IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "0956be18b0ea6e10a95cc88bc3497cb4fc45afde482deff80523edd5dd066fa8"
+}

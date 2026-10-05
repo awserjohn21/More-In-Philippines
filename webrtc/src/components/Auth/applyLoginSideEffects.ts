@@ -9,7 +9,7 @@
 
 import { useAffidavitState, useTokenState } from "../States/AuthStates";
 import { useTabPermissionState } from "../States/TabPermissionStates";
-import { setNamespacedAccountInfo } from "../Utils/AuthContext";
+import { normalizeWireRole, setNamespacedAccountInfo } from "../Utils/AuthContext";
 import { LoginSigner } from "../Utils/nostrLogin";
 import { LOGIN_POLICIES, LoginRole, UnifiedLoginResponse } from "./loginPolicy";
 
@@ -25,7 +25,8 @@ export function applyLoginSideEffects(
     signerType: LoginSigner["signerType"] | "vd-bridge";
   }
 ): LoginRole {
-  const policy = LOGIN_POLICIES[resp.role];
+  const role = normalizeWireRole(resp.role) as LoginRole;
+  const policy = LOGIN_POLICIES[role];
   const { setAccessToken, setNpub, setAuthContext } = useTokenState.getState();
 
   // A staff `pending_approval` carries no token by design; everything else does.
@@ -51,9 +52,9 @@ export function applyLoginSideEffects(
 
   // Drop any tab matrix cached for a previous session in this tab, so the dashboard fetches a
   // fresh one instead of rendering against stale permissions.
-  if (HOST_ROLES.includes(resp.role)) {
+  if (HOST_ROLES.includes(role)) {
     useTabPermissionState.getState().invalidate();
   }
 
-  return resp.role;
+  return role;
 }

@@ -24,7 +24,8 @@ pub async fn get_approval_status(
     query: web::Query<ApprovalStatusQuery>,
 ) -> Result<HttpResponse, ApiError> {
     match sqlx::query!(
-        "SELECT approval_status FROM users WHERE npub = $1",
+        "SELECT aa.approval_status AS \"approval_status!\"
+         FROM users u JOIN account_approval aa ON aa.user_id = u.id WHERE u.npub = $1",
         query.npub
     )
     .fetch_optional(pool.get_ref())
@@ -53,7 +54,8 @@ pub async fn get_my_approval_status(
     pool: web::Data<PgPool>,
 ) -> Result<HttpResponse, ApiError> {
     match sqlx::query!(
-        "SELECT approval_status, rejection_feedback FROM users WHERE id = $1",
+        "SELECT approval_status AS \"approval_status!\", rejection_feedback
+         FROM account_approval WHERE user_id = $1",
         claims.user_id
     )
     .fetch_optional(pool.get_ref())

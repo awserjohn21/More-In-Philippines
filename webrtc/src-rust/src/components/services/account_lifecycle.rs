@@ -131,7 +131,7 @@ pub async fn deactivate_account(
     let deactivated = sqlx::query!(
         "UPDATE users SET deactivated_at = NOW(), deactivated_by_user_id = $2
          WHERE id = $1 AND deactivated_at IS NULL
-         RETURNING is_lawyer, is_paralegal, is_super_admin",
+         RETURNING role",
         target_user_id,
         actor.user_id
     )
@@ -143,9 +143,7 @@ pub async fn deactivate_account(
     })?;
     // Only staff/lawyer accounts are roster members (kind-30000 host-group roster) --
     // deactivating a client, which happens far more often, must not trigger a republish.
-    let roster_eligible = deactivated
-        .map(|r| r.is_lawyer || r.is_paralegal || r.is_super_admin)
-        .unwrap_or(false);
+    let roster_eligible = deactivated.map(|r| r.role != "client").unwrap_or(false);
 
     // Revoke the session in the same transaction -- a deactivation that leaves a usable
     // refresh token behind is not a deactivation.
@@ -199,7 +197,7 @@ pub async fn reactivate_account(
 ) -> Result<(), ApiError> {
     let reactivated = sqlx::query!(
         "UPDATE users SET deactivated_at = NULL, deactivated_by_user_id = NULL WHERE id = $1
-         RETURNING is_lawyer, is_paralegal, is_super_admin",
+         RETURNING role",
         target_user_id
     )
     .fetch_optional(pool)
@@ -210,9 +208,7 @@ pub async fn reactivate_account(
     })?;
     // Only staff/lawyer accounts are roster members (kind-30000 host-group roster) --
     // reactivating a client must not trigger a republish.
-    let roster_eligible = reactivated
-        .map(|r| r.is_lawyer || r.is_paralegal || r.is_super_admin)
-        .unwrap_or(false);
+    let roster_eligible = reactivated.map(|r| r.role != "client").unwrap_or(false);
 
     log_event(
         pool,
@@ -261,6 +257,30 @@ pub async fn hard_delete_account(
             "This account has {history} activity record(s) and cannot be deleted. \
              Deactivate it instead so the audit trail stays intact."
         )));
+    }
+
+    // `matters.lawyer_id` is RESTRICT on purpose: a lawyer who is handling matters cannot be
+    // erased out from under the clients those matters belong to. The foreign key would refuse the
+    // DELETE below anyway, but as an opaque database error; checking first gives the admin an
+    // answer they can act on. Closed matters count too -- the history is the point.
+    let has_matters = sqlx::query_scalar!(
+        r#"SELECT EXISTS(SELECT 1 FROM matters WHERE lawyer_id = $1) AS "exists!""#,
+        target_user_id
+    )
+    .fetch_one(pool)
+    .await
+    .map_err(|e| {
+        error!(error = ?e, target_user_id, "[ACCOUNT] DB error checking for matters");
+        ApiError::Db(e)
+    })?;
+
+    if has_matters {
+        return Err(ApiError::ConflictWithCode(
+            "This lawyer is handling matters and cannot be deleted. Hand them over first, \
+             or deactivate the account instead."
+                .into(),
+            "ACCOUNT_HAS_MATTERS",
+        ));
     }
 
     let result = sqlx::query!("DELETE FROM users WHERE id = $1", target_user_id)

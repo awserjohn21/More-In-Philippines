@@ -79,6 +79,7 @@ use crate::components::api::affidavit_screening::{
     create_affidavit_submission, get_affidavit_submission, list_affidavit_submissions,
     update_selfie_key,
 };
+use crate::components::api::matters::list_matters;
 use crate::components::api::referrals::{create_referral, list_referrals, respond_to_referral};
 use crate::components::api::screening::{
     check_pro_bono_availability, create_screening_submission, list_screening_submissions,
@@ -93,8 +94,8 @@ use crate::components::database::booking_reschedule::{
     list_reschedule_requests, request_reschedule, withdraw_reschedule,
 };
 use crate::components::database::database_admin::{
-    approve_request, fetch_approvals, get_data, get_user_info, get_user_room, reject_request,
-    update_lightning_contact, update_payment_settings, update_practice_areas,
+    approve_request, fetch_approvals, get_data, get_practice_areas, get_user_info, get_user_room,
+    reject_request, update_lightning_contact, update_payment_settings, update_practice_areas,
 };
 use crate::components::database::database_query::{
     add_booked_slot, add_unavailable_slot, assign_task, cancel_unavailable_slot, confirm_booking,
@@ -836,6 +837,15 @@ async fn main() -> std::io::Result<()> {
                             )
                             .route("/{room_id}/{id}", web::delete().to(delete_session_document)),
                     )
+                    // The lawyer's own caseload. Same guard pair as /referrals below: bearer_auth
+                    // is the outer wrap (last .wrap wins) so claims exist before the approval
+                    // guard reads them.
+                    .service(
+                        web::scope("/matters")
+                            .wrap(from_fn(require_approved_lawyer_role))
+                            .wrap(from_fn(bearer_auth_middleware))
+                            .route("", web::get().to(list_matters)),
+                    )
                     // Lawyer-to-lawyer matter referrals (Counsel tab). Every route is a
                     // privileged lawyer action — referring a client's matter, and answering
                     // one — so the approval guard sits on the whole scope rather than one
@@ -965,6 +975,9 @@ async fn main() -> std::io::Result<()> {
                         web::get().to(get_lawyer_unavailable_slots),
                     ) // intentional: doc comment says public
                     .route("/lawyers", web::get().to(get_lawyers))
+                    // The practice-area vocabulary; public because the client lawyer search needs it
+                    // before login. Source of truth for every area picker and filter.
+                    .route("/practice_areas", web::get().to(get_practice_areas))
                     .route(
                         "/lawyers/resources",
                         web::get().to(get_approved_lawyers_resources),
@@ -1154,7 +1167,7 @@ async fn main() -> std::io::Result<()> {
                             .route("/user_room", web::get().to(get_user_room))
                             .route("/data", web::get().to(get_data))
                             .route("/approvals", web::get().to(fetch_approvals))
-                            // Returns the full users table, incl. is_super_admin and other
+                            // Returns the full users table, incl. role and other
                             // users' rejection_feedback — super_admin only, not merely any
                             // bearer token (no frontend caller found; only stale Postman
                             // fixtures assumed the old any-authenticated-role behavior).

@@ -214,8 +214,10 @@ pub async fn create_affidavit_submission(
                 ));
             }
 
-            sqlx::query!(
-                "UPDATE users SET approval_status = 'pending', reviewed_at = NULL, last_login_at = NOW() WHERE id = $1 AND approval_status = 'rejected'",
+            let requeued = sqlx::query!(
+                "UPDATE lawyer_approval_requests
+                 SET approval_status = 'pending', reviewed_at = NULL, updated_at = NOW()
+                 WHERE user_id = $1 AND approval_status = 'rejected'",
                 id
             )
             .execute(&mut *tx)
@@ -224,6 +226,18 @@ pub async fn create_affidavit_submission(
                 error!(error = ?e, "DB error requeuing lawyer for review");
                 ApiError::Db(e)
             })?;
+
+            // Bumped only when the request really was requeued, as before: it resets the inactive-
+            // lawyer cleanup clock, which a resubmission against an already-pending request must not.
+            if requeued.rows_affected() > 0 {
+                sqlx::query!("UPDATE users SET last_login_at = NOW() WHERE id = $1", id)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(|e| {
+                        error!(error = ?e, "DB error resetting inactivity clock on requeue");
+                        ApiError::Db(e)
+                    })?;
+            }
 
             let submission = insert_submission(&mut *tx, &payload, lawyer_id)
                 .await

@@ -1,6 +1,6 @@
 //! Server-side publishing of the NIP-51 kind-30000 "host group roster" (Follow Set) — a
-//! Host-signed, publicly-readable list of this Host's staff and lawyers (`is_lawyer`,
-//! `is_paralegal`, or `is_super_admin`; clients are deliberately excluded), as discovery/
+//! Host-signed, publicly-readable list of this Host's staff and lawyers (`role` of
+//! `lawyer`, `paralegal` or `super_admin`; clients are deliberately excluded), as discovery/
 //! membership metadata for a future MLS-based host-group chat feature (not built yet — this
 //! module only covers the roster layer). Clients were never meant to be members of that chat,
 //! and including them would churn the roster on every client signup for no benefit — narrowed
@@ -50,7 +50,7 @@ pub async fn fetch_roster_members(pool: &PgPool) -> Result<Vec<HostGroupRosterMe
     sqlx::query_as::<_, HostGroupRosterMember>(
         "SELECT id AS user_id, npub FROM users
          WHERE deactivated_at IS NULL
-           AND (is_lawyer = true OR is_paralegal = true OR is_super_admin = true)
+           AND role IN ('lawyer', 'paralegal', 'super_admin', 'host')
          ORDER BY id",
     )
     .fetch_all(pool)

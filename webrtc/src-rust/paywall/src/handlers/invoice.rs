@@ -118,7 +118,13 @@ pub async fn generate_invoice(
     let lawyer_id = query.lawyer_id;
 
     let lawyer_result =
-        sqlx::query("SELECT lightning_contact, consultation_fee_sats, nwc_connection_enc, bolt12_offer, npub FROM users WHERE id = $1")
+        sqlx::query(
+            "SELECT u.lightning_contact, lp.consultation_fee_sats, lpm.nwc_connection_enc, lpm.bolt12_offer, u.npub \
+             FROM users u \
+             LEFT JOIN lawyer_profiles lp ON lp.user_id = u.id \
+             LEFT JOIN lawyer_payment_methods lpm ON lpm.user_id = u.id \
+             WHERE u.id = $1",
+        )
             .bind(lawyer_id)
             .fetch_one(&db.pool)
             .await;
@@ -181,20 +187,22 @@ pub async fn generate_invoice(
     let total_amount_sats = consultation_fee_sats;
 
     //CHANGES: SQL Query inserts first before generating qr
-    // Store invoice — same schema, no changes needed
+    // The platform wallet is not stored per invoice: it is one value for the whole instance and
+    // lives in `platform_payment_config` (migration 075), written at startup by
+    // `Database::record_platform_wallet`. `lawyer_wallet` stays because it really is per-invoice
+    // history -- it is the payout address the lawyer had when this invoice was made.
     let row = sqlx::query(
         "INSERT INTO invoices (
-            lawyer_id, client_id, lawyer_wallet, platform_wallet, user_invoice, user_payment_hash,
+            lawyer_id, client_id, lawyer_wallet, user_invoice, user_payment_hash,
             consultation_fee_sats, platform_fee_sats, amount_forwarded_to_lawyer_sats,
             total_amount_sats, paid, forwarded_to_lawyer
         )
-        VALUES ($1, $2, $3, $4, '', '', $5, $6, $7, $8, FALSE, FALSE)
+        VALUES ($1, $2, $3, '', '', $4, $5, $6, $7, FALSE, FALSE)
         RETURNING id, created_at",
     )
     .bind(lawyer_id as i32)
     .bind(client_id)
     .bind(&lawyer_wallet)
-    .bind(&config.platform_wallet)
     .bind(consultation_fee_sats)
     .bind(platform_fee_sats)
     .bind(amount_forwarded_to_lawyer_sats)
@@ -894,14 +902,15 @@ pub async fn check_payment(
                     };
 
                     let nwc_lawyer_id: i32 = row.get("lawyer_id");
-                    let nwc_enc: Option<Vec<u8>> =
-                        sqlx::query("SELECT nwc_connection_enc FROM users WHERE id = $1")
-                            .bind(nwc_lawyer_id)
-                            .fetch_optional(&db.pool)
-                            .await
-                            .ok()
-                            .flatten()
-                            .and_then(|r| r.try_get("nwc_connection_enc").unwrap_or(None));
+                    let nwc_enc: Option<Vec<u8>> = sqlx::query(
+                        "SELECT nwc_connection_enc FROM lawyer_payment_methods WHERE user_id = $1",
+                    )
+                    .bind(nwc_lawyer_id)
+                    .fetch_optional(&db.pool)
+                    .await
+                    .ok()
+                    .flatten()
+                    .and_then(|r| r.try_get("nwc_connection_enc").unwrap_or(None));
 
                     let connection =
                         match nwc_enc.and_then(|enc| nwc_service::decrypt_connection(&enc).ok()) {
@@ -1705,7 +1714,7 @@ pub async fn confirm_offer_payment(
     let created_at: chrono::DateTime<chrono::Utc> = row.get("created_at");
 
     let nwc_enc: Option<Vec<u8>> =
-        sqlx::query("SELECT nwc_connection_enc FROM users WHERE id = $1")
+        sqlx::query("SELECT nwc_connection_enc FROM lawyer_payment_methods WHERE user_id = $1")
             .bind(lawyer_id)
             .fetch_optional(&db.pool)
             .await

@@ -15,6 +15,7 @@ pub mod host_group_roster;
 pub mod host_org_directory;
 pub mod lawyer_cleanup_settings;
 pub mod lawyer_onboarding;
+pub mod matters;
 pub mod notifications;
 pub mod referrals;
 pub mod rooms;

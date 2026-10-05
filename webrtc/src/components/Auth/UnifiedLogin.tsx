@@ -27,7 +27,8 @@ import {
   signerFromNsec,
 } from "../Utils/nostrLogin";
 import { applyLoginSideEffects } from "./applyLoginSideEffects";
-import { LOGIN_POLICIES, sanitizeRedirect, UnifiedLoginResponse } from "./loginPolicy";
+import { normalizeWireRole } from "../Utils/AuthContext";
+import { LOGIN_POLICIES, LoginRole, sanitizeRedirect, UnifiedLoginResponse } from "./loginPolicy";
 
 /**
  * The one login page.
@@ -92,7 +93,10 @@ function UnifiedLogin() {
 
       applyLoginSideEffects(resp, signer);
 
-      const outcome = LOGIN_POLICIES[resp.role].resolve(resp, { npub: signer.npub, redirect });
+      const outcome = LOGIN_POLICIES[normalizeWireRole(resp.role) as LoginRole].resolve(resp, {
+        npub: signer.npub,
+        redirect,
+      });
       if (outcome.kind === "panel") {
         setTerminal({ panel: outcome.panel, message: outcome.message });
         return;

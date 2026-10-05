@@ -15,12 +15,11 @@
 //!   random key would silently mint an account. Unknown npubs get `USER_NOT_FOUND` and the
 //!   frontend hands off to signup carrying the key the user already holds.
 //! * **No `needs_verification`.** That branch only ever fired for a flag-less npub hitting the
-//!   lawyer endpoint. `register_user` sets `is_lawyer` at signup, so a real lawyer application
-//!   resolves to `lawyer` on its own; a flag-less npub is a client, and the client->lawyer
+//!   lawyer endpoint. `register_user` sets `role = 'lawyer'` at signup, so a real lawyer application
+//!   resolves to `lawyer` on its own; an unrecognised npub is a client, and the client->lawyer
 //!   upgrade path is `POST /api/user_promote`. The branch stays in the `/verify_lawyer` wrapper.
 
 use actix_web::{web, HttpResponse};
-use tracing::warn;
 
 use crate::components::authentication::global_auth::{
     build_refresh_cookie, create_jwt, extract_jti, refresh_cookie_name_for_role, verify_challenge,
@@ -33,6 +32,7 @@ use crate::components::services::badge_issuance::{
     attempt_account_badge, attempt_account_badge_if_absent, has_active_badge,
 };
 use crate::components::structs::auth::{ChallengeStore, LoginUserRow, VerifyLoginRequest};
+use crate::components::structs::roles::{canonical_role, is_host_role, HOST_ROLE};
 
 use actix_web::cookie::Cookie;
 use chrono::{Duration as ChronoDuration, Utc};
@@ -41,60 +41,70 @@ use chrono::{Duration as ChronoDuration, Utc};
 /// endpoint into the shape below, the legacy wrappers into their existing ones.
 pub enum LoginStatus {
     Ok,
-    /// Staff awaiting approval. Deliberately carries no token.
+    /// Lawyer awaiting approval. Still carries a token: a pending lawyer needs a session to reach
+    /// `/profile` and see their status. (Paralegals used to be gated here too, with no token; they
+    /// have no approval state now -- see `gate_and_issue_session`.)
     PendingApproval,
-    /// Lawyer only. Rejected staff get a 403 instead; a rejected lawyer needs a session to
-    /// reach `/profile` and resubmit.
+    /// Lawyer only: a rejected lawyer needs a session to reach `/profile` and resubmit.
     Rejected,
 }
 
 pub struct SessionGrant {
     pub role: &'static str,
     pub status: LoginStatus,
-    /// `None` only for a staff `PendingApproval`.
+    /// Always `Some` today. It stays an `Option` because the response and the legacy wrappers are
+    /// written against that shape, and a future gate may withhold a token again.
     pub access_token: Option<String>,
     pub refresh_cookie: Option<Cookie<'static>>,
     pub approval_status: String,
     pub rejection_feedback: Option<String>,
 }
 
-/// Resolves the session role from the persona flags.
+/// Resolves the session role from `users.role`.
 ///
-/// The platform has one role per account, but the schema permits several (the flags are
-/// independent booleans, `redeem_invite` ORs them on, `promote_user` sets `is_lawyer` on an
-/// existing row). This is written as a total function with fixed precedence so that state is
-/// deterministic rather than undefined -- not because multi-role is a supported feature.
+/// The column is a single value, so there is nothing to resolve -- this only normalises an
+/// unrecognised value (the CHECK constraint should make that impossible) to the least-privileged
+/// role rather than letting it through as a string the guards have never seen. It used to apply a
+/// fixed precedence over three independent booleans (`super_admin > paralegal > lawyer`); that
+/// precedence now lives in migration 077's backfill and the transition-window trigger.
 pub fn resolve_role(user: &LoginUserRow) -> &'static str {
-    if user.is_super_admin {
-        "super_admin"
-    } else if user.is_paralegal {
-        "paralegal"
-    } else if user.is_lawyer {
-        "lawyer"
-    } else {
-        "client"
+    match user.role.as_str() {
+        // Either name for the Host resolves to the one value that is minted into tokens.
+        "super_admin" | "host" => HOST_ROLE,
+        "paralegal" => "paralegal",
+        "lawyer" => "lawyer",
+        // Includes `tech`: the vocabulary accepts it, but it is granted nothing, so an account that
+        // holds it gets the least-privileged session until someone defines what it is for.
+        _ => "client",
     }
 }
 
-/// True when the row carries more than one persona flag. Should never happen; worth a warning
-/// if it does, because `approval_status` is a single column shared by every persona and
-/// `promote_user` sets it to `'pending'` -- so a staff account that also applied to be a lawyer
-/// would lock itself out of staff login.
-fn has_multiple_personas(user: &LoginUserRow) -> bool {
-    let flags = [user.is_super_admin, user.is_paralegal, user.is_lawyer];
-    flags.iter().filter(|f| **f).count() > 1
-}
-
-/// True when the account holds `role`. Keeps the legacy wrappers honest against
-/// `resolve_role`'s precedence winner.
+/// True when the account holds `role`. Keeps the legacy per-role wrappers honest: each demands
+/// the role its own endpoint is named for. A client session is open to every account.
 fn holds_role(user: &LoginUserRow, role: &str) -> bool {
     match role {
-        "super_admin" => user.is_super_admin,
-        "paralegal" => user.is_paralegal,
-        "lawyer" => user.is_lawyer,
         "client" => true,
-        _ => false,
+        // Compared by canonical form, so the Host holds the Host role under either name.
+        other => canonical_role(&user.role) == canonical_role(other),
     }
+}
+
+/// The `(code, message)` for a login attempt as a role the account does not hold. Keyed by
+/// [`is_host_role`] rather than a literal, so the Host keeps its specific error under either name.
+fn role_not_held_error(role: &str) -> (&'static str, &'static str) {
+    if is_host_role(role) {
+        ("NOT_SUPER_ADMIN", "Not a super admin")
+    } else if role == "paralegal" {
+        ("NOT_PARALEGAL", "Not a paralegal")
+    } else {
+        ("NOT_AUTHORIZED", "Account does not hold this role")
+    }
+}
+
+/// Whether a successful login as `role` lazily backfills the account's platform badge (staff only;
+/// lawyers are badged at approval, and clients get none).
+fn backfills_staff_badge(role: &str) -> bool {
+    is_host_role(role) || role == "paralegal"
 }
 
 pub async fn fetch_login_user(
@@ -103,9 +113,8 @@ pub async fn fetch_login_user(
 ) -> Result<Option<LoginUserRow>, ApiError> {
     let user = sqlx::query_as!(
         LoginUserRow,
-        "SELECT id, npub, is_lawyer, is_super_admin, is_paralegal, approval_status,
-                rejection_feedback
-         FROM users WHERE npub = $1",
+        "SELECT u.id, u.npub, u.role, aa.approval_status AS \"approval_status!\", aa.rejection_feedback
+         FROM users u JOIN account_approval aa ON aa.user_id = u.id WHERE u.npub = $1",
         npub
     )
     .fetch_optional(pool)
@@ -117,14 +126,22 @@ pub async fn fetch_login_user(
 /// The shared login core. Every login handler -- unified and legacy -- goes through this and
 /// nothing else, so the two can't drift.
 ///
-/// The per-role gate below is exactly today's behaviour, divergences and all:
+/// The per-role gate below:
 ///
-/// | role        | flag missing         | pending                  | rejected  |
+/// | role        | role not held        | pending                  | rejected  |
 /// |-------------|----------------------|--------------------------|-----------|
-/// | super_admin | 403 NOT_SUPER_ADMIN  | ignored -> ok            | ignored -> ok |
-/// | paralegal   | 403 NOT_PARALEGAL    | 200 pending, no token    | 403 REJECTED |
+/// | super_admin | 403 NOT_SUPER_ADMIN  | n/a (no approval state)  | n/a       |
+/// | paralegal   | 403 NOT_PARALEGAL    | n/a (no approval state)  | n/a       |
 /// | lawyer      | 403 (unified) *      | 200 pending + token      | 200 rejected + token |
 /// | client      | n/a                  | n/a                      | n/a       |
+///
+/// Only lawyers have an approval workflow (`lawyer_approval_requests`); the `approval_status` the
+/// other roles carry is the view `account_approval`'s constant 'approved'. A paralegal used to be
+/// gated on 'pending' (200, no token) and 'rejected' (403 REJECTED), but nothing could ever write
+/// either state to a paralegal: invites create them 'approved' and the only writers of 'pending' are
+/// lawyer-only. Those arms were reachable solely through the multi-persona state that `users.role`
+/// made unrepresentable, where a paralegal who also applied as a lawyer locked themselves out of
+/// staff login. They are deleted, not left as dead code.
 ///
 /// \* the legacy `/verify_lawyer` wrapper handles its `needs_verification` case before calling
 /// this; see the module docs.
@@ -138,23 +155,9 @@ pub async fn gate_and_issue_session(
     user: &LoginUserRow,
     role: &'static str,
 ) -> Result<SessionGrant, ApiError> {
-    if has_multiple_personas(user) {
-        warn!(
-            npub = %user.npub,
-            user_id = user.id,
-            resolved_role = role,
-            "[AUTH] account carries multiple persona flags; role resolution fell back to \
-             precedence and the shared approval_status column may gate it unexpectedly"
-        );
-    }
-
-    // 1. Role-flag check.
+    // 1. Role check.
     if !holds_role(user, role) {
-        let (code, message) = match role {
-            "super_admin" => ("NOT_SUPER_ADMIN", "Not a super admin"),
-            "paralegal" => ("NOT_PARALEGAL", "Not a paralegal"),
-            _ => ("NOT_AUTHORIZED", "Account does not hold this role"),
-        };
+        let (code, message) = role_not_held_error(role);
         log_login_failure(pool, user, role, message).await;
         return Err(ApiError::role_not_held(code, message));
     }
@@ -162,38 +165,21 @@ pub async fn gate_and_issue_session(
     // 2. A deactivated account keeps its row and its history but must not receive tokens.
     ensure_account_active(pool, user.id).await?;
 
-    // 3. Approval gate. Only staff are blocked here; see the table above.
+    // 3. Approval gate. Only lawyers have an approval state; see the table above.
     let status = match role {
-        "paralegal" => match user.approval_status.as_str() {
-            "pending" => {
-                return Ok(SessionGrant {
-                    role,
-                    status: LoginStatus::PendingApproval,
-                    access_token: None,
-                    refresh_cookie: None,
-                    approval_status: user.approval_status.clone(),
-                    rejection_feedback: user.rejection_feedback.clone(),
-                });
-            }
-            "rejected" => {
-                log_login_failure(pool, user, role, "Account rejected").await;
-                return Err(ApiError::role_not_held("REJECTED", "Account rejected"));
-            }
-            _ => LoginStatus::Ok,
-        },
         "lawyer" => match user.approval_status.as_str() {
             "pending" => LoginStatus::PendingApproval,
             "rejected" => LoginStatus::Rejected,
             _ => LoginStatus::Ok,
         },
-        // super_admin and client are never gated on approval_status.
+        // super_admin, paralegal and client have no approval state to gate on.
         _ => LoginStatus::Ok,
     };
 
     // 4. Badge backfill for accounts the issuance hooks missed. Best-effort throughout -- every
     //    call below swallows its own errors, so login can never fail on account of a badge.
     match role {
-        "super_admin" | "paralegal" => {
+        r if backfills_staff_badge(r) => {
             attempt_account_badge_if_absent(pool, &user.npub, role).await;
         }
         // Lawyers are normally badged in `approve_lawyer`, but that leaves two ways to end up
@@ -373,53 +359,78 @@ pub async fn verify_unified_login(
 mod tests {
     use super::*;
 
-    fn row(is_super_admin: bool, is_paralegal: bool, is_lawyer: bool) -> LoginUserRow {
+    fn row(role: &str) -> LoginUserRow {
         LoginUserRow {
             id: 1,
             npub: "npub1test".into(),
-            is_lawyer,
-            is_super_admin,
-            is_paralegal,
+            role: role.into(),
             approval_status: "approved".into(),
             rejection_feedback: None,
         }
     }
 
     #[test]
-    fn resolves_each_persona_from_its_own_flag() {
-        assert_eq!(resolve_role(&row(true, false, false)), "super_admin");
-        assert_eq!(resolve_role(&row(false, true, false)), "paralegal");
-        assert_eq!(resolve_role(&row(false, false, true)), "lawyer");
+    fn resolves_each_role_from_the_column() {
+        assert_eq!(resolve_role(&row("super_admin")), HOST_ROLE);
+        assert_eq!(resolve_role(&row("paralegal")), "paralegal");
+        assert_eq!(resolve_role(&row("lawyer")), "lawyer");
+        assert_eq!(resolve_role(&row("client")), "client");
     }
 
     #[test]
-    fn no_flags_resolves_to_client() {
-        assert_eq!(resolve_role(&row(false, false, false)), "client");
+    fn an_unrecognised_role_resolves_to_the_least_privileged() {
+        // The CHECK constraint makes this unreachable, but a value the guards have never seen
+        // must not be passed through as if it were privileged.
+        assert_eq!(resolve_role(&row("admin")), "client");
+        assert_eq!(resolve_role(&row("")), "client");
+        // `tech` is accepted by the schema but granted nothing.
+        assert_eq!(resolve_role(&row("tech")), "client");
     }
 
     #[test]
-    fn multiple_flags_resolve_by_precedence() {
-        // Shouldn't occur in practice, but must be deterministic if it ever does.
-        assert_eq!(resolve_role(&row(true, false, true)), "super_admin");
-        assert_eq!(resolve_role(&row(false, true, true)), "paralegal");
+    fn the_host_resolves_and_holds_its_role_under_either_name() {
+        assert_eq!(resolve_role(&row("host")), HOST_ROLE);
+        assert!(holds_role(&row("host"), "super_admin"));
+        assert!(holds_role(&row("super_admin"), "host"));
+        assert!(!holds_role(&row("paralegal"), "host"));
+        assert!(!holds_role(&row("lawyer"), "super_admin"));
     }
 
     #[test]
-    fn detects_multi_persona_rows() {
-        assert!(!has_multiple_personas(&row(false, true, false)));
-        assert!(!has_multiple_personas(&row(false, false, false)));
-        assert!(has_multiple_personas(&row(true, false, true)));
+    fn the_host_gets_its_specific_error_under_either_name() {
+        assert_eq!(
+            role_not_held_error("super_admin"),
+            ("NOT_SUPER_ADMIN", "Not a super admin")
+        );
+        assert_eq!(
+            role_not_held_error("host"),
+            role_not_held_error("super_admin")
+        );
+        assert_eq!(role_not_held_error("paralegal").0, "NOT_PARALEGAL");
+        assert_eq!(role_not_held_error("lawyer").0, "NOT_AUTHORIZED");
+        assert_eq!(role_not_held_error("client").0, "NOT_AUTHORIZED");
     }
 
     #[test]
-    fn holds_role_matches_the_flag_not_the_precedence_winner() {
-        // A super admin who is also a lawyer resolves to super_admin, but the legacy
-        // /verify_lawyer wrapper must still accept them as a lawyer.
-        let u = row(true, false, true);
-        assert!(holds_role(&u, "lawyer"));
+    fn staff_get_a_badge_backfill_under_either_host_name() {
+        assert!(backfills_staff_badge("super_admin"));
+        assert!(backfills_staff_badge("host"));
+        assert!(backfills_staff_badge("paralegal"));
+        assert!(!backfills_staff_badge("lawyer"));
+        assert!(!backfills_staff_badge("client"));
+        assert!(!backfills_staff_badge("tech"));
+    }
+
+    #[test]
+    fn holds_role_is_exact_for_everything_but_client() {
+        // A super admin is no longer also a lawyer: the legacy /verify_lawyer wrapper must
+        // refuse them, where the old independent flags let them through.
+        let u = row("super_admin");
         assert!(holds_role(&u, "super_admin"));
+        assert!(!holds_role(&u, "lawyer"));
         assert!(!holds_role(&u, "paralegal"));
         // Every account can hold a client session.
-        assert!(holds_role(&row(false, false, false), "client"));
+        assert!(holds_role(&row("client"), "client"));
+        assert!(holds_role(&u, "client"));
     }
 }
