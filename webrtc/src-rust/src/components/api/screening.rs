@@ -185,8 +185,15 @@ pub async fn create_screening_submission(
         ));
     }
 
-    // Only the uploader's own prefix: the key is later presigned for the lawyer, so a client must
-    // not be able to point it at someone else's object.
+    // Only the uploader's own prefix, for both keys: each is later presigned for the client and
+    // the lawyer (`resolve_document_access` trusts the row), so a client must not be able to
+    // register someone else's object as their own upload.
+    if !is_own_upload_key(payload.certificate_key.trim(), claims.user_id) {
+        return Err(ApiError::BadRequest(
+            "certificate_key is not one of your uploads".into(),
+        ));
+    }
+
     let signed_key = payload
         .signed_declaration_key
         .as_deref()
@@ -496,6 +503,18 @@ mod tests {
             .1;
         let (cols, vals) = insert_arity(inner);
         assert_eq!(cols, vals);
+    }
+
+    #[test]
+    fn the_certificate_key_gets_the_same_ownership_rule() {
+        // Both client-written keys are presigned for the client and lawyer later, so they must
+        // be held to one rule; a gap on either is the other's bypass.
+        assert!(is_own_upload_key(
+            "pro-bono-uploads/49/happy-path-test.pdf",
+            49
+        ));
+        assert!(!is_own_upload_key("cert-uploads/test.pdf", 49));
+        assert!(!is_own_upload_key("pro-bono-uploads/50/not-mine.jpg", 49));
     }
 
     #[test]
