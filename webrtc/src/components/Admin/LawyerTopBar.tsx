@@ -34,6 +34,7 @@ import DarkModeOutlinedIcon from '@mui/icons-material/DarkModeOutlined';
 import FactCheckOutlinedIcon from '@mui/icons-material/FactCheckOutlined';
 import PersonOutlineIcon from '@mui/icons-material/PersonOutlined';
 import LogoutIcon from '@mui/icons-material/Logout';
+import PrivacyTipOutlinedIcon from '@mui/icons-material/PrivacyTipOutlined';
 import api from '../Utils/apiClient';
 import { convertToHex, fetchMetadata } from '../Utils/NostrUtilsGlobal';
 import { showAlert } from '../Utils/AlertContext';
@@ -353,6 +354,10 @@ export default function LawyerTopBar({ activeTab }: { activeTab: LawyerTab | nul
             <MenuItem onClick={() => { setAvatarAnchor(null); navigate('/admin/profile'); }}>
               <ListItemIcon><PersonOutlineIcon fontSize="small" /></ListItemIcon>
               Profile
+            </MenuItem>
+            <MenuItem onClick={() => { setAvatarAnchor(null); navigate('/privacy'); }}>
+              <ListItemIcon><PrivacyTipOutlinedIcon fontSize="small" /></ListItemIcon>
+              Privacy Notice
             </MenuItem>
             <MenuItem onClick={() => { setAvatarAnchor(null); handleLogout(); }}>
               <ListItemIcon><LogoutIcon fontSize="small" /></ListItemIcon>

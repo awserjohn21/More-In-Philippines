@@ -53,8 +53,6 @@ pub async fn list_pending(
             s.full_name,
             s.country,
             s.lawyer_registry_website,
-            s.classification_label,
-            s.classification_confidence,
             s.created_at,
             s.id AS submission_id,
             s.status AS submission_status,
@@ -63,7 +61,6 @@ pub async fn list_pending(
             s.id_card_key,
             s.face_match_distance,
             s.verified_registry_url,
-            s.compliance_fields,
             EXISTS (
                 SELECT 1 FROM account_badges ab
                 WHERE ab.npub = u.npub AND ab.badge_type = 'lawyer' AND ab.revoked_at IS NULL
@@ -77,9 +74,8 @@ pub async fn list_pending(
          JOIN account_approval aa ON aa.user_id = u.id
          LEFT JOIN LATERAL (
              SELECT id, full_name, country, lawyer_registry_website,
-                    classification_label, classification_confidence,
                     created_at, status, selfie_key, affidavit_key, id_card_key,
-                    face_match_distance, verified_registry_url, compliance_fields
+                    face_match_distance, verified_registry_url
              FROM affidavit_screening_submissions
              WHERE lawyer_id = u.id
              ORDER BY created_at DESC
@@ -142,9 +138,8 @@ pub async fn get_detail(
 
     let submissions_result = sqlx::query_as::<_, AffidavitSubmissionHistoryItem>(
         "SELECT id, status, reviewer_notes, full_name, country, lawyer_registry_website,
-                classification_label, classification_confidence,
                 created_at, affidavit_key, id_card_key, selfie_key,
-                face_match_distance, verified_registry_url, compliance_fields,
+                face_match_distance, verified_registry_url,
                 generic_verification_state, generic_verification_matched, generic_verification_confidence,
                 generic_verification_source_url, generic_verification_checked_at
          FROM affidavit_screening_submissions
@@ -167,12 +162,9 @@ pub async fn get_detail(
                 "id": s.id,
                 "status": s.status,
                 "reviewer_notes": s.reviewer_notes,
-                "classification_label": s.classification_label,
-                "classification_confidence": s.classification_confidence,
                 "created_at": s.created_at,
                 "face_match_distance": s.face_match_distance,
                 "verified_registry_url": s.verified_registry_url,
-                "compliance_fields": s.compliance_fields,
                 "generic_verification_state": s.generic_verification_state,
                 "generic_verification_matched": s.generic_verification_matched,
                 "generic_verification_confidence": s.generic_verification_confidence,
@@ -206,8 +198,6 @@ pub async fn get_detail(
         "full_name": latest_submission.map(|s| s.full_name.clone()),
         "country": latest_submission.map(|s| s.country.clone()),
         "lawyer_registry_website": latest_submission.and_then(|s| s.lawyer_registry_website.clone()),
-        "classification_label": latest_submission.and_then(|s| s.classification_label.clone()),
-        "classification_confidence": latest_submission.and_then(|s| s.classification_confidence),
         "created_at": latest_submission.map(|s| s.created_at),
         "submission_id": latest_submission.map(|s| s.id),
         "submission_status": latest_submission.map(|s| s.status.clone()),
@@ -222,7 +212,6 @@ pub async fn get_detail(
         "selfie_url": selfie_url,
         "face_match_distance": latest_submission.and_then(|s| s.face_match_distance),
         "verified_registry_url": latest_submission.and_then(|s| s.verified_registry_url.clone()),
-        "compliance_fields": latest_submission.and_then(|s| s.compliance_fields.clone()),
         "submissions": submission_history,
     })))
 }

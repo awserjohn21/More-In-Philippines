@@ -11,7 +11,7 @@ const FONT_BOLD: &[u8] = include_bytes!("../../../assets/fonts/LiberationSans-Bo
 // its tokens by hand. Keep them in step with `src/theme.ts` if that palette moves.
 //
 // Was Material indigo on pure white with `#FFD700` gold — a palette from nowhere in this
-// product, which made the badge the one artifact that did not look like MIL - Online.
+// product, which made the badge the one artifact that did not look like MoreInLaw.
 
 /// Badge ground — the Host Dashboard brief's `--badge-bg`, a deeper teal than the app's ink.
 const GROUND: Rgb<u8> = Rgb([23, 65, 79]); // #17414F
@@ -71,7 +71,7 @@ fn abbrev_npub(npub: &str) -> String {
     format!("{}...{}", &npub[..12], &npub[npub.len() - 6..])
 }
 
-/// Per-role header label and accent color. Gold stays the default MIL - Online
+/// Per-role header label and accent color. Gold stays the default MoreInLaw
 /// mark; internal roles get a distinct accent so the cards read apart at a
 /// glance while the layout, fonts, and border stay identical. `badge_type` is
 /// the server-validated closed enum (see `account_badges_badge_type_check`);

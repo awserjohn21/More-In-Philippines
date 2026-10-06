@@ -272,7 +272,7 @@ export default function WalletSettings({
       >
         <Typography variant="body2" color="text.secondary">
           {isLawyer
-            ? "These wallets receive clients' booking payments — directly to you, never through MIL - Online. Lightning is used for instant payments when your wallet supports it; otherwise (and whenever a client pays on-chain directly) it settles as an on-chain invoice on your own BTCPay store. Set your consultation fee below."
+            ? "These wallets receive clients' booking payments — directly to you, never through MoreInLaw. Lightning is used for instant payments when your wallet supports it; otherwise (and whenever a client pays on-chain directly) it settles as an on-chain invoice on your own BTCPay store. Set your consultation fee below."
             : "A Lightning address (lud16) lets others send you Bitcoin — e.g. tips or zaps. This is optional; leave it empty if you don't use Lightning."}
         </Typography>
       </Box>
@@ -382,7 +382,7 @@ export default function WalletSettings({
               Nostr Wallet Connect (NWC)
             </Typography>
             <Typography variant="body2" color="text.secondary" sx={{ mb: 0.5 }}>
-              Optional. Lets MIL - Online confirm Lightning payments automatically even if your
+              Optional. Lets MoreInLaw confirm Lightning payments automatically even if your
               wallet doesn't support instant confirmation (LUD-21) — without needing a whole
               separate BTCPay store. Works with Alby Hub, Mutiny, Coinos, and other NWC-capable
               wallets. Grant a read-only connection scoped to <code>lookup_invoice</code> only —
@@ -434,7 +434,7 @@ export default function WalletSettings({
               Optional. A reusable Lightning offer for wallets that support paying BOLT12
               directly, advertised alongside the invoice above as an alternate way to pay. This
               doesn't affect automatic payment confirmation — payments made via this offer still
-              rely on NWC matching (if configured) or manual confirmation, since MIL - Online can't
+              rely on NWC matching (if configured) or manual confirmation, since MoreInLaw can't
               see the invoice your wallet generates for it.
             </Typography>
             <Typography variant="caption" color="text.secondary" sx={{ display: "block", mb: 0.5 }}>

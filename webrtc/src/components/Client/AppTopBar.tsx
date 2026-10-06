@@ -31,6 +31,7 @@ import NotificationsOutlinedIcon from '@mui/icons-material/NotificationsOutlined
 import LightModeOutlinedIcon from '@mui/icons-material/LightModeOutlined';
 import DarkModeOutlinedIcon from '@mui/icons-material/DarkModeOutlined';
 import LogoutIcon from '@mui/icons-material/Logout';
+import PrivacyTipOutlinedIcon from '@mui/icons-material/PrivacyTipOutlined';
 import api from '../Utils/apiClient';
 import { convertToHex, fetchMetadata } from '../Utils/NostrUtilsGlobal';
 import { useTokenState } from '../States/AuthStates';
@@ -212,6 +213,8 @@ export default function AppTopBar({ activeTab }: { activeTab: ClientTab }) {
       case 'manual_rejected':
       case 'reschedule_accepted':
       case 'reschedule_declined':
+      case 'booking_reminder':
+      case 'booking_rescheduled':
         // Rejections/reschedule decisions land here too: /consultations is where the
         // client sees the booking's current state (new time, or that it's unchanged) and
         // can act further. Deliberately no clipboard write — nothing actionable to copy.
@@ -400,6 +403,10 @@ export default function AppTopBar({ activeTab }: { activeTab: ClientTab }) {
             <MenuItem onClick={() => { setAvatarAnchor(null); navigate('/profile'); }}>
               <ListItemIcon><PersonOutlineIcon fontSize="small" /></ListItemIcon>
               Profile
+            </MenuItem>
+            <MenuItem onClick={() => { setAvatarAnchor(null); navigate('/privacy'); }}>
+              <ListItemIcon><PrivacyTipOutlinedIcon fontSize="small" /></ListItemIcon>
+              Privacy Notice
             </MenuItem>
             <MenuItem onClick={() => { setAvatarAnchor(null); handleLogout(); }}>
               <ListItemIcon><LogoutIcon fontSize="small" /></ListItemIcon>

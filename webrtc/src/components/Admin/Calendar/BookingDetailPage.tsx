@@ -16,6 +16,7 @@ import { extractApiError } from "../../Utils/apiClient";
 import { resolveDocumentUrl } from "../../Utils/documentViewer";
 import { AccentCard } from "../../Utils/LawyerPrimitives";
 import BookingActionButtons from "./BookingActionButtons";
+import RescheduleDialog from "../../Client/Calendar/RescheduleDialog";
 
 /** A single lawyer's booking, as returned by GET /db_api/lawyer_bookings[/:id]. */
 export interface LawyerBooking {
@@ -52,6 +53,16 @@ export default function BookingDetailPage() {
   const [proofUrl, setProofUrl] = useState<string | null>(null);
   const [proofLoading, setProofLoading] = useState(false);
   const [proofError, setProofError] = useState<string | null>(null);
+  const [lawyerId, setLawyerId] = useState<number | null>(null);
+  const [rescheduleOpen, setRescheduleOpen] = useState(false);
+
+  // The reschedule picker needs the lawyer's own id for their availability.
+  useEffect(() => {
+    api
+      .get<{ user?: { id?: number } }>("/db_api/user")
+      .then(({ data }) => setLawyerId(data.user?.id ?? null))
+      .catch(() => setLawyerId(null));
+  }, []);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -185,8 +196,27 @@ export default function BookingDetailPage() {
                 <BookingActionButtons bookingId={booking.id} onActed={load} />
               </Box>
             )}
+
+            {/* Lawyers move a booking rather than cancel it; the client is notified. */}
+            {booking.status === "booked" && new Date(booking.start_time) > new Date() && lawyerId !== null && (
+              <Box sx={{ mt: 1.25 }}>
+                <Button size="small" variant="outlined" onClick={() => setRescheduleOpen(true)}>
+                  Reschedule
+                </Button>
+              </Box>
+            )}
           </CardContent>
         </AccentCard>
+      )}
+      {booking && lawyerId !== null && (
+        <RescheduleDialog
+          open={rescheduleOpen}
+          onClose={() => setRescheduleOpen(false)}
+          slotId={booking.id}
+          lawyerId={lawyerId}
+          onSubmitted={load}
+          asLawyer
+        />
       )}
     </Container>
   );

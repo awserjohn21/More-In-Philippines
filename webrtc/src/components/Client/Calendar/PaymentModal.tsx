@@ -338,16 +338,17 @@ export default function PaymentModal({
 
     const bookSlotWithMonthlyProBono = async (codeId: number) => {
         try {
-        await bookSlot();
+        const bookingId = await bookSlot();
         confirmedRef.current = true;
 
+        // The booking id lets the paywall confirm this booking as it redeems the code.
         await paywallFetch(`/use-monthly-probono-code`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
             code_id: codeId,
             user_id: userId,
-            booking_id: null,
+            booking_id: bookingId,
             }),
         });
 
@@ -410,11 +411,12 @@ export default function PaymentModal({
         return;
         }
         // UTC end-to-end: send proper UTC ISO strings (backend columns are now `timestamptz`).
-        await api.post('/db_api/add_booked_slot', {
+        const { data } = await api.post<{ id?: number | null }>('/db_api/add_booked_slot', {
         start_time: ctxStartISO,
         end_time: ctxEndISO,
         lawyer_id: parseInt(lawyerId),
         });
+        return data?.id ?? null;
     };
 
 

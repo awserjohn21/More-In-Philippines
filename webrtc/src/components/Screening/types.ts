@@ -11,9 +11,6 @@ export interface ScreeningSubmission {
   created_at: string;
   updated_at?: string | null;
   ocr_text?: string | null;
-  classification_label?: string | null;
-  classification_confidence?: number | null;
-  processing_state?: string | null;
   pro_bono_code?: string | null;
   /**
    * The filled-in pro-bono form. `unknown`, not a typed shape: the form belongs to the
@@ -22,6 +19,10 @@ export interface ScreeningSubmission {
    * submission, which is how the two are told apart.
    */
   form_data?: unknown;
+  /** The signed declaration's own column; the document endpoint only serves tracked keys. */
+  signed_declaration_key?: string | null;
+  /** Set at the decision; the form is hard-deleted `FORM_RETENTION_DAYS` after it. */
+  form_soft_deleted_at?: string | null;
 }
 
 export interface CreateSubmissionRequest {
@@ -34,6 +35,8 @@ export interface CreateSubmissionRequest {
    * belongs to the form and will churn, and the backend stores it without deserialising.
    */
   form_data?: unknown;
+  /** Storage key of the signed, printed declaration, when one was uploaded. */
+  signed_declaration_key?: string;
 }
 
 export interface UpdateDecisionRequest {

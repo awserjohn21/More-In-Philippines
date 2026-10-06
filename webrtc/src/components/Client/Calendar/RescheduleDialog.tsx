@@ -36,12 +36,15 @@ export default function RescheduleDialog({
   slotId,
   lawyerId,
   onSubmitted,
+  asLawyer = false,
 }: {
   open: boolean;
   onClose: () => void;
   slotId: number;
   lawyerId: number;
   onSubmitted: () => void;
+  /** The lawyer moves the booking outright; a client only requests a new time. */
+  asLawyer?: boolean;
 }) {
   const [selectedDate, setSelectedDate] = useState<Date | null>(null);
   const [selectedSlot, setSelectedSlot] = useState<TimeSlot | null>(null);
@@ -90,11 +93,19 @@ export default function RescheduleDialog({
     if (!selectedSlot) return;
     setSubmitting(true);
     try {
-      await api.post(`/db_api/booking/${slotId}/reschedule`, {
-        start_time: selectedSlot.startTime.toISOString(),
-        end_time: selectedSlot.endTime.toISOString(),
-      });
-      showAlert('Reschedule requested. Your lawyer will need to accept it.', 'success');
+      await api.post(
+        asLawyer ? `/db_api/lawyer/booking/${slotId}/reschedule` : `/db_api/booking/${slotId}/reschedule`,
+        {
+          start_time: selectedSlot.startTime.toISOString(),
+          end_time: selectedSlot.endTime.toISOString(),
+        },
+      );
+      showAlert(
+        asLawyer
+          ? 'Booking moved. The client has been notified.'
+          : 'Reschedule requested. Your lawyer will need to accept it.',
+        'success',
+      );
       onSubmitted();
       onClose();
     } catch (err) {
@@ -106,7 +117,7 @@ export default function RescheduleDialog({
 
   return (
     <Dialog open={open} onClose={onClose} maxWidth="sm" fullWidth>
-      <DialogTitle>Request a new time</DialogTitle>
+      <DialogTitle>{asLawyer ? 'Move this booking' : 'Request a new time'}</DialogTitle>
       <DialogContent>
         <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
           Your booking won't move until your lawyer accepts this request.
@@ -145,7 +156,7 @@ export default function RescheduleDialog({
           disabled={!selectedSlot || submitting}
           onClick={handleSubmit}
         >
-          Request reschedule
+          {asLawyer ? 'Move booking' : 'Request reschedule'}
         </Button>
       </DialogActions>
     </Dialog>

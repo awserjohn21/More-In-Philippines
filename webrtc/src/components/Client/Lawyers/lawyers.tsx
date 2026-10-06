@@ -30,7 +30,7 @@ import * as geohash from 'ngeohash';
 import api from '../../Utils/apiClient';
 import { useGeolocation } from '../../Utils/useGeolocation';
 import { rankRelays } from '../../Utils/relayScoring';
-import { sanitizeBio } from '../../Utils/NostrUtilsGlobal';
+import { resolveDisplayName, sanitizeBio } from '../../Utils/NostrUtilsGlobal';
 import PublicNav from '../../Misc/PublicNav';
 import { usePracticeAreas } from '../../Utils/practiceAreas';
 
@@ -262,7 +262,7 @@ const LawyersPage: React.FC = () => {
                     if (l.id !== match.id.toString()) return l;
                     return {
                       ...l,
-                      name: meta.displayName || meta.name || meta.username || l.name,
+                      name: resolveDisplayName(meta) || meta.username || l.name,
                       image: meta.picture || meta.profileUrl || l.image,
                       about: sanitizeBio(meta.about || meta.bio || l.about),
                       address: meta.address || undefined,
