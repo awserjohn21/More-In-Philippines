@@ -145,6 +145,7 @@ use crate::components::services::screening_processor::{
     reconcile_stuck_screening_submissions, start_screening_worker,
 };
 use crate::components::services::session_document_lifecycle::start_session_document_lifecycle_worker;
+use crate::components::services::status_monitor::start_status_monitor;
 use crate::components::services::super_admin_bootstrap::bootstrap_super_admin;
 use crate::components::services::tab_access_cache::{start_tab_access_refresher, TabAccessCache};
 
@@ -410,6 +411,9 @@ async fn main() -> std::io::Result<()> {
     // anything past the retention horizon. Same reason it always runs.
     start_session_document_lifecycle_worker(pool.clone());
 
+    // Public status page samples. Always runs: every probe has a default target.
+    start_status_monitor(pool.clone());
+
     // In-memory snapshot of `persona_tab_permissions`, backing the `tab_decision` authorization
     // check. Built ONCE here (not inside the app factory) and cloned as an `Arc` into every
     // worker's `app_data` below — building it inside the factory would give each worker its
@@ -601,6 +605,8 @@ async fn main() -> std::io::Result<()> {
                 web::scope("/api")
                     // Open: which release is running, and nothing else.
                     .route("/version", web::get().to(version))
+                    // Open: the status page must load when sign-in is what is down.
+                    .configure(crate::components::api::status::configure)
                     // Open by necessity: both are reached during signup, before a token
                     // exists. Handler docs state what that leaves exposed.
                     .route("/upload", web::post().to(get_upload_url))

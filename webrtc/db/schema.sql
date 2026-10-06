@@ -4276,3 +4276,35 @@ BEGIN
   NEW.is_lawyer      := (NEW.role = 'lawyer');
   RETURN NEW;
 END $$;
+
+
+-- Mirror of db/migrations/089_service_status.sql: probe samples and hand-posted incidents
+-- behind the public status page.
+
+CREATE TABLE IF NOT EXISTS public.service_status_samples (
+    id          bigserial PRIMARY KEY,
+    component   text NOT NULL,
+    status      text NOT NULL CHECK (status IN ('up', 'degraded', 'down')),
+    latency_ms  integer,
+    detail      text,
+    checked_at  timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_service_status_samples_component_checked_at
+    ON public.service_status_samples (component, checked_at DESC);
+
+CREATE TABLE IF NOT EXISTS public.service_incidents (
+    id           bigserial PRIMARY KEY,
+    title        text NOT NULL,
+    body         text NOT NULL DEFAULT '',
+    impact       text NOT NULL DEFAULT 'minor' CHECK (impact IN ('minor', 'major', 'critical', 'maintenance')),
+    state        text NOT NULL DEFAULT 'investigating'
+                 CHECK (state IN ('investigating', 'identified', 'monitoring', 'resolved')),
+    component    text,
+    started_at   timestamptz NOT NULL DEFAULT now(),
+    resolved_at  timestamptz,
+    updated_at   timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_service_incidents_started_at
+    ON public.service_incidents (started_at DESC);
