@@ -7,6 +7,7 @@ pub mod badge_generator;
 pub mod badge_issuance;
 pub mod badge_request;
 pub mod blossom_store;
+pub mod booking_reminder;
 pub mod challenge_sweeper;
 pub mod github_issue;
 pub mod github_issue_outbox;

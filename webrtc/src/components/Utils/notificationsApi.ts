@@ -22,6 +22,8 @@ export const NOTIFICATION_TYPES = [
   'refund_pending',
   'booking_created',
   'refund_settled',
+  'booking_reminder',
+  'booking_rescheduled',
 ] as const;
 
 export type NotificationType = (typeof NOTIFICATION_TYPES)[number];
@@ -46,6 +48,8 @@ export interface NotificationBodyPayload {
   amount_sats?: number;
   /** onchain_success only. */
   txid?: string;
+  /** booking_reminder / booking_rescheduled: the booking's (new) start. */
+  start_time?: string;
 }
 
 /**

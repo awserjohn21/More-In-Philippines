@@ -90,8 +90,8 @@ use crate::components::api::session_documents::{
     upload_session_document,
 };
 use crate::components::database::booking_reschedule::{
-    accept_reschedule, cancel_booking_as_client, decline_reschedule, list_owed_refunds,
-    list_reschedule_requests, request_reschedule, withdraw_reschedule,
+    accept_reschedule, cancel_booking_as_client, decline_reschedule, lawyer_reschedule,
+    list_owed_refunds, list_reschedule_requests, request_reschedule, withdraw_reschedule,
 };
 use crate::components::database::database_admin::{
     approve_request, fetch_approvals, get_data, get_practice_areas, get_user_info, get_user_room,
@@ -128,6 +128,7 @@ use crate::components::api::host_org_directory::republish_host_org_directory;
 use crate::components::services::affidavit_evidence_retention::start_affidavit_evidence_retention_worker;
 use crate::components::services::approval_cache::ApprovalCache;
 use crate::components::services::attachment_lifecycle::start_attachment_lifecycle_worker;
+use crate::components::services::booking_reminder::start_booking_reminder_worker;
 use crate::components::services::challenge_sweeper::start_challenge_sweeper;
 use crate::components::services::github_issue_outbox::start_github_issue_outbox_worker;
 use crate::components::services::host_github_config_cache::{
@@ -371,6 +372,8 @@ async fn main() -> std::io::Result<()> {
     // Consultation documents: erases soft-deleted files once their grace window is up, and
     // anything past the retention horizon. Same reason it always runs.
     start_session_document_lifecycle_worker(pool.clone());
+    // Hour-before reminders for both parties to a booking.
+    start_booking_reminder_worker(pool.clone());
     // These two destroy data irreversibly, so each is opt-in (`*_ENABLED=true`) and logs
     // that it is off otherwise.
     start_screening_retention_worker(pool.clone());
@@ -1115,6 +1118,12 @@ async fn main() -> std::io::Result<()> {
                                 web::scope("/refunds/owed/{client_npub}")
                                     .wrap(from_fn(require_approved_lawyer_role))
                                     .route("", web::get().to(list_owed_refunds)),
+                            )
+                            // The lawyer moving their own booking (they reschedule, never cancel).
+                            .service(
+                                web::scope("/lawyer/booking/{slot_id}/reschedule")
+                                    .wrap(from_fn(require_approved_lawyer_role))
+                                    .route("", web::post().to(lawyer_reschedule)),
                             )
                             // Lawyer's accept/decline for a pending reschedule request (list
                             // above lives on /lawyer_bookings/reschedule_requests).

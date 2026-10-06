@@ -937,7 +937,7 @@ pub async fn add_booked_slot(
             error!(error = ?e, "booking commit failed");
             ApiError::Db(e)
         })?;
-        return Ok(HttpResponse::Ok().json(serde_json::json!({ "status": "ok" })));
+        return Ok(HttpResponse::Ok().json(serde_json::json!({ "status": "ok", "id": row.id })));
     }
 
     // Idempotent: this client already has it booked (e.g. a duplicate confirm) → success.
@@ -962,7 +962,8 @@ pub async fn add_booked_slot(
             error!(error = ?e, "booking commit failed");
             ApiError::Db(e)
         })?;
-        return Ok(HttpResponse::Ok().json(serde_json::json!({ "status": "ok" })));
+        return Ok(HttpResponse::Ok()
+            .json(serde_json::json!({ "status": "ok", "id": already.as_ref().map(|r| r.id) })));
     }
 
     // Fallback (no hold — e.g. pro-bono path that skipped reserve, or hold swept away).
@@ -1058,8 +1059,9 @@ pub async fn add_booked_slot(
         ApiError::Db(e)
     })?;
 
-    if inserted.is_some() {
-        Ok(HttpResponse::Ok().json(serde_json::json!({ "status": "ok" })))
+    // The id lets the pro bono step tie its code redemption to this booking.
+    if let Some(row) = inserted {
+        Ok(HttpResponse::Ok().json(serde_json::json!({ "status": "ok", "id": row.id })))
     } else {
         Err(ApiError::Conflict(
             "This slot is no longer available.".into(),

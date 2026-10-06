@@ -50,7 +50,8 @@ describe('useLawyerNotifications', () => {
     await waitFor(() => expect(result.current.loading).toBe(false));
     expect(result.current.total).toBe(1);
     expect(result.current.bookings).toBe(1);
-    expect(result.current.items[0]).toMatchObject({ kind: 'booking', href: '/admin/bookings' });
+    // The booking's own page: the /admin/bookings list route no longer exists.
+    expect(result.current.items[0]).toMatchObject({ kind: 'booking', href: `/admin/bookings/${booking().id}` });
     expect(result.current.items[0].detail).toContain('Land dispute');
   });
 
