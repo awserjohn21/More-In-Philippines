@@ -1,0 +1,76 @@
+name: Corpus sync
+
+# Every Monday 8:00 AM PHT (00:00 UTC): cut this app's source into the corpus MIL - Offline's
+# drafting helper searches, and publish it to the corpus bucket. Setup: webrtc/docs/vd-corpus/corpus-sync-runbook.md
+on:
+  schedule:
+    - cron: "0 0 * * 1"
+  workflow_dispatch:
+
+concurrency:
+  group: corpus-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    # Workload Identity trusts this repo's main branch only; any other ref would fail at sign-in.
+    if: github.ref == 'refs/heads/main'
+    runs-on: [self-hosted, autodrafter]
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      CARGO_BUILD_JOBS: 3
+      GCP_WIF_PROVIDER: ${{ vars.GCP_WIF_PROVIDER || 'projects/751206866646/locations/global/workloadIdentityPools/github/providers/autodrafter-repo' }}
+      GCP_DEPLOY_SA: ${{ vars.GCP_DEPLOY_SA || 'cd-deployer@white-list-504802-c8.iam.gserviceaccount.com' }}
+      CORPUS_BUCKET: ${{ vars.CORPUS_BUCKET || 'autodrafter-vd-corpus' }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      # Same isolated toolchain as the code-quality job: the runners share one $HOME, and two
+      # runner instances invoking rustup at once corrupted the shared one.
+      - name: Ensure cargo/rustup are on PATH
+        run: |
+          echo "$RUNNER_TEMP/cargo-home/bin" >> "$GITHUB_PATH"
+          echo "CARGO_HOME=$RUNNER_TEMP/cargo-home" >> "$GITHUB_ENV"
+          echo "RUSTUP_HOME=$RUNNER_TEMP/rustup-home" >> "$GITHUB_ENV"
+
+      - name: Install rustup itself into the isolated CARGO_HOME
+        run: curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --no-modify-path --default-toolchain stable
+
+      # Fails here, before sign-in, if the cutter's tests or the corpus self-check fail.
+      - name: Cut the corpus
+        run: bash webrtc/scripts/cut-corpus.sh "$RUNNER_TEMP/corpus"
+
+      - name: Sign in to Google Cloud as cd-deployer
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ env.GCP_WIF_PROVIDER }}
+          service_account: ${{ env.GCP_DEPLOY_SA }}
+      - name: Set up gcloud
+        uses: google-github-actions/setup-gcloud@v2
+
+      # --no-clobber: cd-deployer can add objects but not overwrite them, and a re-run on the
+      # same commit has nothing new to say.
+      - name: Upload the corpus
+        run: |
+          gcloud storage cp --no-clobber "$RUNNER_TEMP/corpus/source_corpus.json" \
+            "gs://$CORPUS_BUCKET/corpus/$GITHUB_SHA/source_corpus.json"
+
+      # Last, so the helper only ever sees a pointer to a corpus that finished uploading.
+      - name: Publish latest.json
+        run: |
+          source "$RUNNER_TEMP/corpus/meta.env"
+          jq -n \
+            --arg ad_sha "$GITHUB_SHA" \
+            --arg path "corpus/$GITHUB_SHA/source_corpus.json" \
+            --arg sha256 "$SHA256" \
+            --arg synced_at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            --argjson bytes "$BYTES" \
+            --argjson format_version "$FORMAT_VERSION" \
+            --argjson chunks "$CHUNKS" \
+            '{ad_sha: $ad_sha, format_version: $format_version, path: $path, bytes: $bytes, sha256: $sha256, chunks: $chunks, synced_at: $synced_at}' \
+            > "$RUNNER_TEMP/latest.json"
+          cat "$RUNNER_TEMP/latest.json"
+          gcloud storage cp "$RUNNER_TEMP/latest.json" "gs://$CORPUS_BUCKET/corpus/latest.json"
