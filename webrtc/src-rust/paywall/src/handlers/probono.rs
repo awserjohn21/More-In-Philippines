@@ -675,6 +675,28 @@ pub async fn use_monthly_probono_code(
 
     match usage_result {
         Ok(_) => {
+            // A redeemed code is the server-side proof a pro bono booking needs, so the booking it
+            // was redeemed for is confirmed here, in the same transaction. Ownership is repeated in
+            // the WHERE rather than trusted from the check above, which ran outside this transaction.
+            if let Some(booking_id) = booking_id {
+                if let Err(e) = sqlx::query(
+                    "UPDATE lawyer_time_slots SET attorney_confirmed = TRUE
+                     WHERE id = $1 AND client_id = $2 AND lawyer_id = $3 AND status = 'booked'",
+                )
+                .bind(booking_id)
+                .bind(user_id as i64)
+                .bind(lawyer_id as i64)
+                .execute(&mut *tx)
+                .await
+                {
+                    eprintln!("❌ Failed to confirm pro bono booking: {:?}", e);
+                    let _ = tx.rollback().await;
+                    return HttpResponse::InternalServerError().json(json!({
+                        "error": "Failed to complete booking"
+                    }));
+                }
+            }
+
             if let Err(e) = tx.commit().await {
                 eprintln!("❌ Failed to commit transaction: {:?}", e);
                 return HttpResponse::InternalServerError().json(json!({

@@ -29,8 +29,9 @@ export interface CreateAffidavitSubmissionRequest {
 export interface AffidavitScreeningSubmission {
   id: number;
   lawyer_id?: number | null;
-  affidavit_key: string;
-  id_card_key: string;
+  /** Null once the evidence sweep has unlinked a decided submission's files. */
+  affidavit_key: string | null;
+  id_card_key: string | null;
   full_name: string;
   country: string;
   address: string;
@@ -39,12 +40,8 @@ export interface AffidavitScreeningSubmission {
   reviewer_notes?: string | null;
   created_at: string;
   updated_at?: string | null;
-  classification_label?: string | null;
-  classification_confidence?: number | null;
-  compliance_fields?: Record<string, boolean | null> | null;
   // ── Seal detection metadata ──
   seal_detection?: SealDetectionResult | null;
-  processing_state?: string | null;
   face_match_distance?: number | null;
   verified_registry_url?: string | null;
 }

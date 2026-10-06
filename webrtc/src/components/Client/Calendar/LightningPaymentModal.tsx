@@ -80,7 +80,7 @@ export interface LightningInvoiceResponse {
   bolt12_qr_svg: string | null;
   // Lawyer's own wallet provider's public pay/zap page (e.g. https://getalby.com/name),
   // only set when the lawyer's lightning address is on an allowlisted domain. Payment
-  // there settles outside MIL - Online entirely, so it can't be auto-verified — the UI
+  // there settles outside MoreInLaw entirely, so it can't be auto-verified — the UI
   // routes straight to manual proof review instead of polling.
   external_zap_url: string | null;
   // Display name of the provider above (e.g. "Alby"), for UI copy.
@@ -306,7 +306,7 @@ export default function LightningPaymentModal({
       <Stack spacing={2}>
         <Alert severity="info">
           This lawyer's wallet doesn't support instant Lightning confirmation, so pay this on-chain
-          Bitcoin address instead — it goes directly to the lawyer, not through MIL - Online.
+          Bitcoin address instead — it goes directly to the lawyer, not through MoreInLaw.
         </Alert>
         <Typography variant="subtitle2" align="center">
           Consultation fee: {inv.total_amount_sats.toLocaleString()} sats
@@ -368,7 +368,7 @@ export default function LightningPaymentModal({
   const hasZap = Boolean(inv.external_zap_url && inv.external_zap_provider);
 
   // Zap view: the lawyer's own wallet provider hosts a public pay page (e.g.
-  // getalby.com/name). Payment there settles entirely outside MIL - Online, so unlike
+  // getalby.com/name). Payment there settles entirely outside MoreInLaw, so unlike
   // the bolt11/bolt12 views above there's nothing to auto-poll or preimage-check —
   // this reuses the manual screenshot-proof UI only (same handleProofFileChange /
   // uploadPaymentProof / onProofSubmitted as the lud16_manual_confirm tier).
@@ -377,7 +377,7 @@ export default function LightningPaymentModal({
       <Stack spacing={2}>
         <Alert severity="warning">
           This opens {inv.external_zap_provider}&apos;s own payment page in a new tab — payment
-          happens outside MIL - Online and can&apos;t be verified automatically. After paying,
+          happens outside MoreInLaw and can&apos;t be verified automatically. After paying,
           come back here and upload a screenshot so the lawyer can confirm your booking.
         </Alert>
         <Typography variant="subtitle2">

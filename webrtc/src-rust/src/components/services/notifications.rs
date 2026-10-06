@@ -45,6 +45,10 @@ pub enum NotifType {
     /// auto-verified). Distinct from `PaymentVerified`, which tells the CLIENT their
     /// payment cleared; this tells the LAWYER a new booking exists at all.
     BookingCreated,
+    /// A booked consultation starts within the hour; sent to both parties.
+    BookingReminder,
+    /// The lawyer moved a booking to a new time.
+    BookingRescheduled,
 }
 
 impl NotifType {
@@ -62,6 +66,8 @@ impl NotifType {
             Self::BookingCancelled => "booking_cancelled",
             Self::RefundPending => "refund_pending",
             Self::BookingCreated => "booking_created",
+            Self::BookingReminder => "booking_reminder",
+            Self::BookingRescheduled => "booking_rescheduled",
         }
     }
 
@@ -81,6 +87,8 @@ impl NotifType {
             Self::BookingCancelled => "Booking cancelled",
             Self::RefundPending => "Refund pending",
             Self::BookingCreated => "New booking",
+            Self::BookingReminder => "Consultation starts within the hour",
+            Self::BookingRescheduled => "Booking rescheduled",
         }
     }
 }

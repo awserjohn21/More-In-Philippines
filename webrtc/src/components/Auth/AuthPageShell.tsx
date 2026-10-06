@@ -142,7 +142,7 @@ export default function AuthPageShell({
               width: "160%",
               height: "1px",
               // brand.gold, not a private constant: applyBranding rewrites that token, so the
-              // hairlines follow a Host's highlight colour instead of staying MIL - Online's.
+              // hairlines follow a Host's highlight colour instead of staying MoreInLaw's.
               background: (t) =>
                 `linear-gradient(90deg, transparent 0%, ${alpha(t.palette.brand?.gold ?? "#A9752A", line.opacity)} 50%, transparent 100%)`,
               animation: `${hairlineDrift(line.angle, line.travel)} ${line.duration} ease-in-out infinite`,
