@@ -41,6 +41,7 @@ import AppTopBar, { type ClientTab } from '../Client/AppTopBar';
 import LawyerTopBar, { type LawyerTab } from '../Admin/LawyerTopBar';
 import ProBonoDownloadReminder from '../Screening/ProBonoDownloadReminder';
 const Placeholder = lazy(() => import('../Misc/Placeholder'));
+const StatusPage = lazy(() => import('../Status/StatusPage'));
 // import Step1 from '../components/Auth/credsVerification';
 // import Step2 from '../components/Auth/idVerification';
 // import Step3 from '../components/Auth/faceVerification';
@@ -123,6 +124,15 @@ function Main() {
           element={<Signup />}
         />
         <Route path='/feed' element={<Feed />} />
+        {/* Public on purpose: it has to load when sign-in is the thing that is down. */}
+        <Route
+          path="/status"
+          element={
+            <Suspense fallback={null}>
+              <StatusPage />
+            </Suspense>
+          }
+        />
         {/* <Route path='/admin' element={<AdminMain />} /> */}
         <Route path='/lawyers' element={<LawyersPage />} />
         {/* <Route path='/admin/dashboard' element={<AdminMain />} /> */}

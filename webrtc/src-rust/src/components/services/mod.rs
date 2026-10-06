@@ -28,6 +28,7 @@ pub mod refunds;
 pub mod screening_retention;
 pub mod session_doc_store;
 pub mod session_document_lifecycle;
+pub mod status_monitor;
 pub mod storage;
 pub mod super_admin_bootstrap;
 pub mod tab_access_cache;

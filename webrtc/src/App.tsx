@@ -20,6 +20,7 @@ import api from './components/Utils/apiClient';
 import CounselCarousel from './components/Client/Lawyers/CounselCarousel';
 import Logomark from './components/Misc/Logomark';
 import PublicNav from './components/Misc/PublicNav';
+import StatusLink from './components/Status/StatusLink';
 import { goToAnchor } from './components/Misc/anchorNav';
 
 const PILLARS = [
@@ -319,6 +320,8 @@ function App() {
             >
               Privacy
             </Typography>
+            <Box sx={{ flex: 1 }} />
+            <StatusLink color={onDarkDim} />
           </Box>
         </Container>
       </Box>
