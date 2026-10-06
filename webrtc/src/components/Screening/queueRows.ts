@@ -147,3 +147,18 @@ export function savableFiles(row: QueueRow): { key: string; label: string }[] {
   }
   return files;
 }
+
+/**
+ * Approved applications whose form is still held, so the lawyer can still download it, and the
+ * earliest removal date among them. Drives the lawyer-wide download reminder.
+ */
+export function formsAwaitingDownload(items: ScreeningSubmission[]): { ids: number[]; earliest: Date | null } {
+  const rows = items
+    .filter((item) => normaliseStatus(item.status) === "approved")
+    .map(submissionRow)
+    .filter((row) => row.hasForm && row.formDeletedAt);
+  const dates = rows.map(formRemovalDate).filter((d): d is Date => d !== null);
+  const earliest = dates.length ? new Date(Math.min(...dates.map((d) => d.getTime()))) : null;
+  return { ids: rows.map((row) => row.id), earliest };
+}
+

@@ -39,6 +39,7 @@ import { HOST_ROUTES, TAB_ELIGIBILITY } from '../SuperAdmin/tabCatalog';
 import AcceptInvitePage from '../Auth/AcceptInvitePage';
 import AppTopBar, { type ClientTab } from '../Client/AppTopBar';
 import LawyerTopBar, { type LawyerTab } from '../Admin/LawyerTopBar';
+import ProBonoDownloadReminder from '../Screening/ProBonoDownloadReminder';
 const Placeholder = lazy(() => import('../Misc/Placeholder'));
 // import Step1 from '../components/Auth/credsVerification';
 // import Step2 from '../components/Auth/idVerification';
@@ -95,6 +96,7 @@ function LawyerLayout() {
   return (
     <>
       <LawyerTopBar activeTab={activeTab} />
+      <ProBonoDownloadReminder />
       <Outlet />
     </>
   );

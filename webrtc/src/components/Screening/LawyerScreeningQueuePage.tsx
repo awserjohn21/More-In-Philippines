@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import {
   Alert,
   Box,
@@ -10,6 +10,7 @@ import {
   CircularProgress,
   Container,
   Divider,
+  Link,
   Stack,
   TextField,
   Tooltip,
@@ -41,7 +42,7 @@ import SubmittedFormDialog from "./SubmittedFormDialog";
 import { renderAnnexB1, annexB1FileName } from "./annexB1";
 import { renderAnnexB, annexBFileName } from "./annexB";
 import { EMPTY_DECLARATION, type DeclarationDraft } from "./declarationForm";
-import { formRemovalDate, savableFiles } from "./queueRows";
+import { savableFiles } from "./queueRows";
 import { downloadStoredDocument } from "../Utils/documentViewer";
 import { downloadBlob } from "../Utils/downloadFile";
 import { buildQueue, QueueRow } from "./queueRows";
@@ -94,52 +95,6 @@ function typeChip(row: QueueRow) {
   return <SoftChip label="Certificate of indigency" tone="default" />;
 }
 
-/** One button per document — a legacy request carries up to two. */
-function DocumentButtons({
-  row,
-  fullWidth,
-  busy,
-  opening,
-  onOpen,
-}: {
-  row: QueueRow;
-  fullWidth: boolean;
-  busy: boolean;
-  opening: boolean;
-  onOpen: (row: QueueRow, fileKey: string) => void;
-}) {
-  if (row.documentKeys.length === 0) {
-    return (
-      <Typography variant="caption" color="text.secondary">
-        No document attached
-      </Typography>
-    );
-  }
-
-  const many = row.documentKeys.length > 1;
-  return (
-    <>
-      {row.documentKeys.map((fileKey, index) => (
-        <Button
-          key={fileKey}
-          size="small"
-          variant="outlined"
-          fullWidth={fullWidth}
-          onClick={() => onOpen(row, fileKey)}
-          disabled={busy}
-          aria-label={
-            many
-              ? `Open document ${index + 1} for request #${row.id}`
-              : `Open document for request #${row.id}`
-          }
-        >
-          {opening ? "Opening..." : many ? `Doc ${index + 1}` : "Open"}
-        </Button>
-      ))}
-    </>
-  );
-}
-
 /**
  * The lawyer's eligibility inbox: certificate-of-indigency submissions and legacy pro-bono
  * requests in one queue. Merged from the former `/lawyer/screening` and `/admin/approvals`
@@ -162,7 +117,12 @@ export default function LawyerScreeningQueuePage() {
   // The row whose application form is open for reading. Held by key, not by value, so a
   // refresh behind the dialog shows the reloaded row instead of a stale copy of it.
   const [formKey, setFormKey] = useState<string | null>(null);
-  const [activeFilter, setActiveFilter] = useState<QueueFilter>("pending");
+  const [searchParams] = useSearchParams();
+  // `?filter=approved` is where the download reminder sends the lawyer.
+  const [activeFilter, setActiveFilter] = useState<QueueFilter>(() => {
+    const requested = searchParams.get("filter");
+    return STATUS_FILTERS.some((f) => f.value === requested) ? (requested as QueueFilter) : "pending";
+  });
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [notesByKey, setNotesByKey] = useState<Record<string, string>>({});
   const [namesByNpub, setNamesByNpub] = useState<Record<string, string>>({});
@@ -373,7 +333,12 @@ export default function LawyerScreeningQueuePage() {
         setItems((prev) =>
           prev.map((item) =>
             item.key === row.key
-              ? { ...item, status: updated.status, reviewerNotes: updated.reviewer_notes ?? null }
+              ? {
+                  ...item,
+                  status: updated.status,
+                  reviewerNotes: updated.reviewer_notes ?? null,
+                  formDeletedAt: updated.form_soft_deleted_at ?? null,
+                }
               : item,
           ),
         );
@@ -381,6 +346,8 @@ export default function LawyerScreeningQueuePage() {
           ...prev,
           [row.key]: updated.reviewer_notes ?? reviewerNotes,
         }));
+        // Straight to the downloads: the form is removed shortly after this decision.
+        if (status === "approved") setFormKey(row.key);
 
         // An approval claims a pro-bono code, and the code is useless to the applicant unless
         // they are told it. The decision response is the only place it appears, so the DM is
@@ -463,14 +430,27 @@ export default function LawyerScreeningQueuePage() {
         minWidth: 130,
         flex: 0.5,
         valueGetter: (_, row) => applicantLabel(row, namesByNpub),
-        renderCell: (params: GridRenderCellParams<QueueRow>) =>
-          params.row.source === "legacy_approval" ? (
-            <Tooltip title="Legacy request — the applicant was not recorded on this table.">
-              <span>—</span>
-            </Tooltip>
-          ) : (
-            <span>{applicantLabel(params.row, namesByNpub)}</span>
-          ),
+        renderCell: (params: GridRenderCellParams<QueueRow>) => (
+          <Stack spacing={0.25} sx={{ py: 0.5 }}>
+            {params.row.source === "legacy_approval" ? (
+              <Tooltip title="Legacy request — the applicant was not recorded on this table.">
+                <span>—</span>
+              </Tooltip>
+            ) : (
+              <span>{applicantLabel(params.row, namesByNpub)}</span>
+            )}
+            {/* A link, not a button: the row's only action buttons are the decision. */}
+            <Link
+              component="button"
+              variant="caption"
+              onClick={() => setFormKey(params.row.key)}
+              aria-label={`View application for request #${params.row.id}`}
+              sx={{ alignSelf: "flex-start" }}
+            >
+              View application
+            </Link>
+          </Stack>
+        ),
       },
       {
         field: "createdAt",
@@ -569,65 +549,6 @@ export default function LawyerScreeningQueuePage() {
 
           return (
             <Stack direction={isMobile ? "column" : "row"} spacing={0.75} sx={{ width: "100%" }}>
-              <DocumentButtons
-                row={row}
-                fullWidth={false}
-                busy={isProcessing || isOpening}
-                opening={isOpening}
-                onOpen={openDocument}
-              />
-              {row.hasForm && (
-                <Button
-                  size="small"
-                  variant="outlined"
-                  onClick={() => setFormKey(row.key)}
-                  disabled={isProcessing}
-                  aria-label={`View application form for request #${row.id}`}
-                >
-                  Form
-                </Button>
-              )}
-              {row.hasForm && row.status === "approved" && (
-                <Button
-                  size="small"
-                  variant="outlined"
-                  onClick={() => void downloadAnnexB1(row)}
-                  aria-label={`Download Annex B-1 certification for request #${row.id}`}
-                >
-                  Annex B-1
-                </Button>
-              )}
-              {row.hasForm && row.status === "approved" && (
-                <Button
-                  size="small"
-                  variant="outlined"
-                  onClick={() => void downloadForm(row)}
-                  aria-label={`Download application form PDF for request #${row.id}`}
-                >
-                  Form PDF
-                </Button>
-              )}
-              {row.status === "approved" && savableFiles(row).length > 0 && (
-                <Button
-                  size="small"
-                  variant="outlined"
-                  onClick={() => void downloadFiles(row)}
-                  disabled={isOpening}
-                  aria-label={`Download uploaded files for request #${row.id}`}
-                >
-                  {isOpening ? "Downloading..." : "Files"}
-                </Button>
-              )}
-              {row.hasForm && row.status === "approved" && (
-                <Typography variant="caption" color="text.secondary">
-                  {(() => {
-                    const on = formRemovalDate(row);
-                    return on
-                      ? `The form is removed from the platform on ${on.toLocaleDateString()}. Download it before then.`
-                      : "The form is removed from the platform shortly after a decision. Download it before then.";
-                  })()}
-                </Typography>
-              )}
               {row.status === "pending" ? (
                 <>
                   <Button
@@ -646,11 +567,20 @@ export default function LawyerScreeningQueuePage() {
                     variant="contained"
                     onClick={() => decide(row, "rejected", notes)}
                     disabled={isProcessing || isOpening}
-                    aria-label={`Reject request #${row.id}`}
+                    aria-label={`Deny request #${row.id}`}
                   >
-                    {isProcessing ? "Saving..." : "Reject"}
+                    {isProcessing ? "Saving..." : "Deny"}
                   </Button>
                 </>
+              ) : row.status === "approved" ? (
+                <Button
+                  size="small"
+                  variant="outlined"
+                  onClick={() => setFormKey(row.key)}
+                  aria-label={`Downloads for request #${row.id}`}
+                >
+                  Downloads
+                </Button>
               ) : null}
             </Stack>
           );
@@ -865,26 +795,17 @@ export default function LawyerScreeningQueuePage() {
                         </Typography>
                       )}
 
+                      <Link
+                        component="button"
+                        variant="body2"
+                        onClick={() => setFormKey(item.key)}
+                        aria-label={`View application for request #${item.id}`}
+                        sx={{ alignSelf: "flex-start" }}
+                      >
+                        View application
+                      </Link>
+
                       <Stack spacing={0.75}>
-                        <DocumentButtons
-                          row={item}
-                          fullWidth
-                          busy={isProcessing || isOpening}
-                          opening={isOpening}
-                          onOpen={openDocument}
-                        />
-                        {item.hasForm && (
-                          <Button
-                            size="small"
-                            variant="outlined"
-                            onClick={() => setFormKey(item.key)}
-                            disabled={isProcessing}
-                            aria-label={`View application form for request #${item.id}`}
-                            fullWidth
-                          >
-                            View application form
-                          </Button>
-                        )}
                         {item.status === "pending" ? (
                           <>
                             <Button
@@ -904,12 +825,22 @@ export default function LawyerScreeningQueuePage() {
                               variant="contained"
                               onClick={() => decide(item, "rejected", noteValue)}
                               disabled={isProcessing || isOpening}
-                              aria-label={`Reject request #${item.id}`}
+                              aria-label={`Deny request #${item.id}`}
                               fullWidth
                             >
-                              {isProcessing ? "Saving..." : "Reject"}
+                              {isProcessing ? "Saving..." : "Deny"}
                             </Button>
                           </>
+                        ) : item.status === "approved" ? (
+                          <Button
+                            size="small"
+                            variant="outlined"
+                            onClick={() => setFormKey(item.key)}
+                            aria-label={`Downloads for request #${item.id}`}
+                            fullWidth
+                          >
+                            Downloads
+                          </Button>
                         ) : null}
                       </Stack>
                     </Stack>
@@ -984,6 +915,10 @@ export default function LawyerScreeningQueuePage() {
         open={formRow !== null}
         onClose={() => setFormKey(null)}
         onOpenDocument={openDocument}
+        downloading={formRow !== null && openingKey === formRow.key}
+        onDownloadAnnexB1={downloadAnnexB1}
+        onDownloadForm={downloadForm}
+        onDownloadFiles={downloadFiles}
       />
     </Container>
   );

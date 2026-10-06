@@ -72,7 +72,7 @@ function renderQueue() {
 }
 
 const openForm = () =>
-  fireEvent.click(screen.getByRole("button", { name: "View application form for request #12" }));
+  fireEvent.click(screen.getByRole("button", { name: "View application for request #12" }));
 
 describe("LawyerScreeningQueuePage — reading the submitted application", () => {
   beforeEach(() => {
@@ -88,22 +88,51 @@ describe("LawyerScreeningQueuePage — reading the submitted application", () =>
     }));
   });
 
-  it("offers the form only when one was submitted", async () => {
+  it("opens a certificate-only request to its certificate, saying there is no form", async () => {
     mockedList.mockResolvedValue([submission()]);
     renderQueue();
 
-    // A bare certificate upload has nothing to read, so the affordance would be a dead end.
     await screen.findByRole("button", { name: "Approve request #12" });
-    expect(
-      screen.queryByRole("button", { name: "View application form for request #12" }),
-    ).not.toBeInTheDocument();
+    openForm();
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText(/no application form attached/i)).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "Open certificate" })).toBeInTheDocument();
+  });
+
+  it("offers only Approve and Deny on a pending request", async () => {
+    mockedList.mockResolvedValue([submission({ form_data: { full_name: "Juan" } })]);
+    renderQueue();
+
+    await screen.findByRole("button", { name: "Approve request #12" });
+    expect(screen.getByRole("button", { name: "Deny request #12" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Downloads for request #12" })).not.toBeInTheDocument();
+  });
+
+  it("puts the downloads for an approved request in the popup", async () => {
+    mockedList.mockResolvedValue([
+      submission({
+        status: "approved",
+        form_data: { full_name: "Juan" },
+        form_soft_deleted_at: "2026-10-01T00:00:00Z",
+      }),
+    ]);
+    renderQueue();
+
+    // The queue opens on Pending.
+    fireEvent.click(await screen.findByRole("button", { name: /^Approved/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "Downloads for request #12" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByRole("button", { name: "Annex B-1 (PDF)" })).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "Application form (PDF)" })).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "Uploaded files" })).toBeInTheDocument();
+    expect(within(dialog).getByText(/removed from the platform on/i)).toBeInTheDocument();
   });
 
   it("shows the submitted answers", async () => {
     mockedList.mockResolvedValue([submission({ form_data: FORM })]);
     renderQueue();
 
-    await screen.findByRole("button", { name: "View application form for request #12" });
+    await screen.findByRole("button", { name: "View application for request #12" });
     openForm();
 
     const dialog = await screen.findByRole("dialog");
@@ -124,7 +153,7 @@ describe("LawyerScreeningQueuePage — reading the submitted application", () =>
     mockedList.mockResolvedValue([submission({ form_data: FORM })]);
     renderQueue();
 
-    await screen.findByRole("button", { name: "View application form for request #12" });
+    await screen.findByRole("button", { name: "View application for request #12" });
     openForm();
     const dialog = await screen.findByRole("dialog");
 
@@ -139,7 +168,7 @@ describe("LawyerScreeningQueuePage — reading the submitted application", () =>
     mockedList.mockResolvedValue([submission({ form_data: {} })]);
     renderQueue();
 
-    await screen.findByRole("button", { name: "View application form for request #12" });
+    await screen.findByRole("button", { name: "View application for request #12" });
     openForm();
 
     expect(
@@ -153,7 +182,7 @@ describe("LawyerScreeningQueuePage — reading the submitted application", () =>
     mockedList.mockResolvedValue([submission({ form_data: "a bare string" })]);
     renderQueue();
 
-    await screen.findByRole("button", { name: "View application form for request #12" });
+    await screen.findByRole("button", { name: "View application for request #12" });
     openForm();
 
     expect(await screen.findByText(/not in the expected format/)).toBeInTheDocument();
@@ -166,7 +195,7 @@ describe("LawyerScreeningQueuePage — reading the submitted application", () =>
     window.open = jest.fn();
     renderQueue();
 
-    await screen.findByRole("button", { name: "View application form for request #12" });
+    await screen.findByRole("button", { name: "View application for request #12" });
     openForm();
     const dialog = await screen.findByRole("dialog");
 
@@ -180,7 +209,7 @@ describe("LawyerScreeningQueuePage — reading the submitted application", () =>
     mockedList.mockResolvedValue([submission({ form_data: FORM })]);
     renderQueue();
 
-    await screen.findByRole("button", { name: "View application form for request #12" });
+    await screen.findByRole("button", { name: "View application for request #12" });
     openForm();
     const dialog = await screen.findByRole("dialog");
 

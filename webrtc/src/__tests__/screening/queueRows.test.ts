@@ -4,6 +4,7 @@ import {
   normaliseStatus,
   savableFiles,
   formRemovalDate,
+  formsAwaitingDownload,
   submissionRow,
   LegacyApproval,
 } from '../../components/Screening/queueRows';
@@ -193,3 +194,23 @@ describe('formRemovalDate', () => {
     expect(formRemovalDate(submissionRow(submission({ form_soft_deleted_at: 'nope' })))).toBeNull();
   });
 });
+
+describe('formsAwaitingDownload', () => {
+  it('counts approved forms still held, with the earliest removal date', () => {
+    const result = formsAwaitingDownload([
+      submission({ id: 1, status: 'approved', form_data: { a: 1 }, form_soft_deleted_at: '2026-10-03T00:00:00Z' }),
+      submission({ id: 2, status: 'approved', form_data: { a: 1 }, form_soft_deleted_at: '2026-10-01T00:00:00Z' }),
+      // Already hard-deleted, still pending, and a plain certificate: none count.
+      submission({ id: 3, status: 'approved', form_data: null, form_soft_deleted_at: '2026-09-01T00:00:00Z' }),
+      submission({ id: 4, status: 'pending', form_data: { a: 1 } }),
+      submission({ id: 5, status: 'approved' }),
+    ]);
+    expect(result.ids).toEqual([1, 2]);
+    expect(result.earliest?.toISOString()).toBe('2026-10-08T00:00:00.000Z');
+  });
+
+  it('is empty when nothing is waiting', () => {
+    expect(formsAwaitingDownload([])).toEqual({ ids: [], earliest: null });
+  });
+});
+
