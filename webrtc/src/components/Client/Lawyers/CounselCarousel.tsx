@@ -20,6 +20,7 @@ import { SimplePool, nip19 } from "nostr-tools";
 import api from "../../Utils/apiClient";
 import { rankRelays } from "../../Utils/relayScoring";
 import { NOSTR_RELAYS } from "./LawyersPreview";
+import { resolveDisplayName } from "../../Utils/NostrUtilsGlobal";
 
 interface Counsel {
   id: string;
@@ -145,7 +146,7 @@ export default function CounselCarousel() {
                     }
                     return {
                       ...l,
-                      name: meta.displayName || meta.name || meta.username || l.name,
+                      name: resolveDisplayName(meta) || meta.username || l.name,
                       image: meta.picture || meta.profileUrl || l.image,
                       location: meta.address || l.location,
                     };

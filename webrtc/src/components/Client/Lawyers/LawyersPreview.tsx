@@ -15,7 +15,7 @@ import { SimplePool } from "nostr-tools";
 import { nip19 } from "nostr-tools";
 import api from "../../Utils/apiClient";
 import { rankRelays } from "../../Utils/relayScoring";
-import { sanitizeBio } from "../../Utils/NostrUtilsGlobal";
+import { sanitizeBio, resolveDisplayName } from "../../Utils/NostrUtilsGlobal";
 
 interface Lawyer {
   id: string;
@@ -44,7 +44,7 @@ export const NOSTR_RELAYS = [
 const PLACEHOLDERS: Lawyer[] = Array.from({ length: 3 }, (_, i) => ({
   id: `ph-${i + 1}`,
   name: "Verified Attorney",
-  about: "Accepting new clients through Auto Drafter. Book a consultation to get started.",
+  about: "Accepting new clients through MoreInLaw. Book a consultation to get started.",
   image: "",
   location: "",
   npub: "",
@@ -146,7 +146,7 @@ export default function LawyersPreview() {
                     }
                     return {
                       ...l,
-                      name: meta.displayName || meta.name || meta.username || l.name,
+                      name: resolveDisplayName(meta) || meta.username || l.name,
                       image: meta.picture || meta.profileUrl || l.image,
                       about: sanitizeBio(meta.about || meta.bio || l.about),
                       location: meta.address || l.location,

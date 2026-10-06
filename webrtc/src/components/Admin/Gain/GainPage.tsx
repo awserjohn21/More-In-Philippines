@@ -33,7 +33,7 @@ const STATUS_COLOR: Record<OnchainPayment['status'], 'success' | 'info' | 'warni
  * page never sums `lawyer_amount_sats`.
  *
  * The pro-bono generator reuses the real, already backend-wired
- * `MonthlyProBonoCodeManager` (also embedded in Profile settings).
+ * `MonthlyProBonoCodeManager`, the only place codes are generated.
  *
  * The payment log is real data from `GET /user-onchain-payments` (paywall
  * server), capped server-side at the 5 most recent — no fabricated rows, no

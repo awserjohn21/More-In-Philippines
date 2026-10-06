@@ -2,6 +2,9 @@ import {
   buildQueue,
   legacyRow,
   normaliseStatus,
+  savableFiles,
+  formRemovalDate,
+  formsAwaitingDownload,
   submissionRow,
   LegacyApproval,
 } from '../../components/Screening/queueRows';
@@ -16,9 +19,6 @@ const submission = (over: Partial<ScreeningSubmission> = {}): ScreeningSubmissio
   reviewer_notes: null,
   created_at: '2026-08-20T10:00:00Z',
   updated_at: null,
-  classification_label: 'certificate_of_indigency',
-  classification_confidence: 0.91,
-  processing_state: 'completed',
   ...over,
 });
 
@@ -74,8 +74,6 @@ describe('submissionRow', () => {
     const row = submissionRow(submission());
     expect(row.source).toBe('submission');
     expect(row.documentKeys).toEqual(['pro-bono-uploads/abc.jpg']);
-    expect(row.aiLabel).toBe('certificate_of_indigency');
-    expect(row.aiConfidence).toBe(0.91);
     expect(row.clientId).toBe(49);
   });
 
@@ -122,8 +120,6 @@ describe('legacyRow', () => {
     const row = legacyRow(approval());
     expect(row.clientId).toBeNull();
     expect(row.clientNpub).toBeNull();
-    expect(row.aiLabel).toBeNull();
-    expect(row.processingState).toBeNull();
     expect(row.hasForm).toBe(false);
   });
 });
@@ -151,3 +147,70 @@ describe('buildQueue', () => {
     expect(buildQueue([], [])).toEqual([]);
   });
 });
+
+describe('savableFiles', () => {
+  it('lists the certificate and the signed declaration column', () => {
+    const row = submissionRow(submission({ signed_declaration_key: 'pro-bono-uploads/12/signed.jpg' }));
+    expect(savableFiles(row)).toEqual([
+      { key: 'pro-bono-uploads/abc.jpg', label: 'certificate' },
+      { key: 'pro-bono-uploads/12/signed.jpg', label: 'signed-declaration' },
+    ]);
+  });
+
+  it('ignores a key left in form_data: only the tracked column is served', () => {
+    const row = submissionRow(
+      submission({ form_data: { signed_declaration_key: 'pro-bono-uploads/12/signed.jpg' } }),
+    );
+    expect(savableFiles(row).map((f) => f.key)).toEqual(['pro-bono-uploads/abc.jpg']);
+  });
+
+  it.each([
+    'https://evil.example/x.pdf',
+    'identity/lawyer-9/id-card.jpg',
+    'pro-bono-uploads/../identity/id-card.jpg',
+    '//evil.example/x',
+  ])('ignores a signed key outside the upload shape: %s', (bad) => {
+    const row = submissionRow(submission({ signed_declaration_key: bad }));
+    expect(savableFiles(row).map((f) => f.key)).toEqual(['pro-bono-uploads/abc.jpg']);
+  });
+
+  it('is just the certificate when no signed copy was uploaded', () => {
+    expect(savableFiles(submissionRow(submission())).map((f) => f.key)).toEqual(['pro-bono-uploads/abc.jpg']);
+  });
+
+  it("numbers a legacy approval's two loose documents", () => {
+    expect(savableFiles(legacyRow(approval())).map((f) => f.label)).toEqual(['document-1', 'document-2']);
+  });
+});
+
+describe('formRemovalDate', () => {
+  it('is the soft-delete stamp plus the retention window', () => {
+    const row = submissionRow(submission({ form_soft_deleted_at: '2026-10-01T00:00:00Z' }));
+    expect(formRemovalDate(row)?.toISOString()).toBe('2026-10-08T00:00:00.000Z');
+  });
+
+  it('is null when the row was never stamped or the stamp is unreadable', () => {
+    expect(formRemovalDate(submissionRow(submission()))).toBeNull();
+    expect(formRemovalDate(submissionRow(submission({ form_soft_deleted_at: 'nope' })))).toBeNull();
+  });
+});
+
+describe('formsAwaitingDownload', () => {
+  it('counts approved forms still held, with the earliest removal date', () => {
+    const result = formsAwaitingDownload([
+      submission({ id: 1, status: 'approved', form_data: { a: 1 }, form_soft_deleted_at: '2026-10-03T00:00:00Z' }),
+      submission({ id: 2, status: 'approved', form_data: { a: 1 }, form_soft_deleted_at: '2026-10-01T00:00:00Z' }),
+      // Already hard-deleted, still pending, and a plain certificate: none count.
+      submission({ id: 3, status: 'approved', form_data: null, form_soft_deleted_at: '2026-09-01T00:00:00Z' }),
+      submission({ id: 4, status: 'pending', form_data: { a: 1 } }),
+      submission({ id: 5, status: 'approved' }),
+    ]);
+    expect(result.ids).toEqual([1, 2]);
+    expect(result.earliest?.toISOString()).toBe('2026-10-08T00:00:00.000Z');
+  });
+
+  it('is empty when nothing is waiting', () => {
+    expect(formsAwaitingDownload([])).toEqual({ ids: [], earliest: null });
+  });
+});
+

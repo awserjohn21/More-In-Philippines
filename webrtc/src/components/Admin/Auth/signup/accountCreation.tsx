@@ -124,7 +124,7 @@ const AccountCreation = () => {
             // must only be issued once a Super Admin / Paralegal approves the
             // application — issuance now happens server-side from the approval
             // chokepoint. Publishing it at signup would broadcast an
-            // MIL-Online-attested lawyer claim for an unvetted account.
+            // MoreInLaw-attested lawyer claim for an unvetted account.
             // Only the public profile metadata (kind 0) is published now.
             try {
                 // Geocoding is best-effort enrichment for "Lawyers near you" distance sorting
@@ -301,7 +301,7 @@ const AccountCreation = () => {
                         <Typography variant="body2" color="text.secondary">
                             {hasPendingKey
                                 ? "The key you signed in with isn't registered yet — we'll create your lawyer account with it."
-                                : "MIL - Online uses Nostr — a decentralized protocol. Your keys are generated locally and never stored on our servers."}
+                                : "MoreInLaw uses Nostr — a decentralized protocol. Your keys are generated locally and never stored on our servers."}
                         </Typography>
                     </Box>
                     <Button fullWidth variant="contained" onClick={handleSignup} sx={authButtonSx}>

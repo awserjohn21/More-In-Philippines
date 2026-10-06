@@ -16,6 +16,10 @@ pub struct CreateSubmissionRequest {
     /// here would put every field revision through a backend change for no gain — nothing on
     /// this side reads it, and the reviewer renders it structurally.
     pub form_data: Option<serde_json::Value>,
+    /// The signed, printed declaration the client uploaded, if any. A column of its own (not a
+    /// key inside `form_data`) so document access can be checked against it: a key nothing
+    /// tracks is never presigned.
+    pub signed_declaration_key: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -40,14 +44,15 @@ pub struct ScreeningSubmission {
     pub reviewer_notes: Option<String>,
     pub created_at: DateTime<Utc>,
     pub updated_at: Option<DateTime<Utc>>,
-    pub classification_label: Option<String>,
-    pub classification_confidence: Option<f64>,
-    pub processing_state: Option<String>,
     /// The filled-in pro-bono form (migration 059). Deliberately opaque: the shape belongs to
     /// the submission flow and will churn while it is built, so the backend never deserializes
     /// it and a malformed blob cannot fail this query. NULL for a plain certificate submission,
     /// which is how a reader tells the two apart.
     pub form_data: Option<serde_json::Value>,
+    pub signed_declaration_key: Option<String>,
+    /// Set when the lawyer decides. The form stays readable (and restorable by clearing this)
+    /// until the retention sweep hard-deletes it a few days later.
+    pub form_soft_deleted_at: Option<DateTime<Utc>>,
     /// The code reserved for this applicant when the lawyer approved it (migration 051).
     /// NULL until then — the join is LEFT precisely because a pending submission has none.
     pub pro_bono_code: Option<String>,

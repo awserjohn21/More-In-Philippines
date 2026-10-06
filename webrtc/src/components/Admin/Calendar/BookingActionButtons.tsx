@@ -8,6 +8,7 @@ import {
   DialogContentText,
   DialogTitle,
   TextField,
+  Typography,
 } from '@mui/material';
 import api from '../../Utils/apiClient';
 import { extractApiError } from '../../Utils/apiClient';
@@ -58,6 +59,11 @@ export default function BookingActionButtons({
 
   return (
     <>
+      {/* Bookings confirm themselves when the server can verify the payment or pro bono code;
+          only the rest reach a lawyer, who checks the proof by eye. */}
+      <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 1 }}>
+        The payment or pro bono code couldn't be verified automatically. Check the proof, then verify or reject.
+      </Typography>
       <Box sx={{ display: 'flex', gap: 1 }}>
         <Button
           variant="contained"
@@ -65,7 +71,7 @@ export default function BookingActionButtons({
           disabled={acting}
           onClick={() => act('confirm')}
         >
-          {acting ? 'Working…' : 'Confirm'}
+          {acting ? 'Working…' : 'Verify'}
         </Button>
         <Button
           variant="outlined"
@@ -74,7 +80,7 @@ export default function BookingActionButtons({
           disabled={acting}
           onClick={() => setDeclineOpen(true)}
         >
-          Decline
+          Reject
         </Button>
       </Box>
 

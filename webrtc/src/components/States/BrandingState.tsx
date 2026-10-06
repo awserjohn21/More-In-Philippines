@@ -21,7 +21,7 @@ export const EMPTY_BRANDING: HostBranding = {
 };
 
 /** The name shown wherever branding has not been set. */
-export const DEFAULT_PRODUCT_NAME = "MIL - Online";
+export const DEFAULT_PRODUCT_NAME = "MoreInLaw";
 
 interface BrandingStore {
   branding: HostBranding;

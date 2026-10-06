@@ -173,8 +173,8 @@ export default function VdBridgeNavigator() {
       <DialogContent>
         <Typography gutterBottom>
           {fromLink
-            ? "This link signs this browser in to MIL - Online with the account:"
-            : "The MoreInLaw app is signing you in to MIL - Online with the account:"}
+            ? "This link signs this browser in to MoreInLaw with the account:"
+            : "The MoreInLaw app is signing you in to MoreInLaw with the account:"}
         </Typography>
         <Typography sx={{ fontFamily: "monospace", fontWeight: 700, mb: 2 }}>{shortNpub(npub)}</Typography>
         {others.length > 0 && (
@@ -186,7 +186,7 @@ export default function VdBridgeNavigator() {
         <Typography variant="body2">
           {fromLink
             ? "Continue only if you just tapped Open in browser in your own MoreInLaw app. If someone sent you this link, tap Cancel: it may sign you in to their account, and anything you upload would go to them."
-            : "Continue if this is your account. Cancel keeps MIL - Online signed out, and you can log in there yourself."}
+            : "Continue if this is your account. Cancel keeps MoreInLaw signed out, and you can log in there yourself."}
         </Typography>
       </DialogContent>
       <DialogActions>

@@ -10,7 +10,7 @@ import {
   Stack,
   Typography,
 } from "@mui/material";
-import { QueueRow } from "./queueRows";
+import { QueueRow, formRemovalDate, savableFiles } from "./queueRows";
 import {
   FormField,
   isEmptyForm,
@@ -84,17 +84,27 @@ export default function SubmittedFormDialog({
   open,
   onClose,
   onOpenDocument,
+  downloading = false,
+  onDownloadAnnexB1,
+  onDownloadForm,
+  onDownloadFiles,
 }: {
   row: QueueRow | null;
   applicant: string;
   open: boolean;
   onClose: () => void;
   onOpenDocument?: (row: QueueRow, fileKey: string) => void;
+  downloading?: boolean;
+  onDownloadAnnexB1?: (row: QueueRow) => void;
+  onDownloadForm?: (row: QueueRow) => void;
+  onDownloadFiles?: (row: QueueRow) => void;
 }) {
   if (!row) return null;
 
   const fields = toFormFields(row.formData);
-  const certificateKey = row.documentKeys[0];
+  const files = savableFiles(row);
+  const removal = formRemovalDate(row);
+  const approved = row.status === "approved";
 
   return (
     <Dialog open={open} onClose={onClose} fullWidth maxWidth="md" scroll="paper">
@@ -110,6 +120,42 @@ export default function SubmittedFormDialog({
       <Divider />
 
       <DialogContent>
+        {approved && (
+          <Box sx={{ mb: 2, p: 1.5, borderRadius: 1, bgcolor: "action.hover" }}>
+            <Typography variant="subtitle2" sx={{ fontWeight: 700, mb: 1 }}>
+              Downloads
+            </Typography>
+            <Stack direction={{ xs: "column", sm: "row" }} spacing={1}>
+              {row.hasForm && onDownloadAnnexB1 && (
+                <Button variant="contained" size="small" onClick={() => onDownloadAnnexB1(row)}>
+                  Annex B-1 (PDF)
+                </Button>
+              )}
+              {row.hasForm && onDownloadForm && (
+                <Button variant="outlined" size="small" onClick={() => onDownloadForm(row)}>
+                  Application form (PDF)
+                </Button>
+              )}
+              {files.length > 0 && onDownloadFiles && (
+                <Button
+                  variant="outlined"
+                  size="small"
+                  onClick={() => onDownloadFiles(row)}
+                  disabled={downloading}
+                >
+                  {downloading ? "Downloading..." : "Uploaded files"}
+                </Button>
+              )}
+            </Stack>
+            {row.hasForm && (
+              <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 1 }}>
+                {removal
+                  ? `The form is removed from the platform on ${removal.toLocaleDateString()}. Download it before then.`
+                  : "The form is removed from the platform shortly after a decision. Download it before then."}
+              </Typography>
+            )}
+          </Box>
+        )}
         {!row.hasForm ? (
           <Alert severity="info">
             This submission is a certificate upload with no application form attached.
@@ -150,13 +196,16 @@ export default function SubmittedFormDialog({
 
       <Divider />
       <DialogActions sx={{ px: 3, py: 1.5 }}>
-        {certificateKey && onOpenDocument && (
-          // The point of reading the form is to check it against the document, so the
-          // certificate is reachable without closing this first.
-          <Button onClick={() => onOpenDocument(row, certificateKey)} sx={{ mr: "auto" }}>
-            Open certificate
-          </Button>
-        )}
+        {/* The point of reading the form is to check it against the documents, so they are
+            reachable without closing this first. */}
+        <Box sx={{ mr: "auto", display: "flex", gap: 1, flexWrap: "wrap" }}>
+          {onOpenDocument &&
+            files.map((file) => (
+              <Button key={file.key} onClick={() => onOpenDocument(row, file.key)}>
+                Open {file.label.replace(/-/g, " ")}
+              </Button>
+            ))}
+        </Box>
         <Button onClick={onClose} variant="contained">
           Close
         </Button>

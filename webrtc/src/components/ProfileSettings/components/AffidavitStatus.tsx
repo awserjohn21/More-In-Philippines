@@ -413,18 +413,14 @@ export default function AffidavitStatus({ npub }: AffidavitStatusProps) {
               </Alert>
             )}
 
-            {(latest.processing_state === "queued" || latest.processing_state === "running") ? (
+            {latest.status === "pending" && (
               <Alert severity="info" icon={<CircularProgress size={18} />} sx={{ mb: 2 }}>
-                Your affidavit is still being reviewed by our automated screening — this usually takes a
-                few moments. No action needed; check back shortly.
+                Your affidavit is waiting to be reviewed. A person checks each one, so this can
+                take longer than a few moments. No action needed.
               </Alert>
-            ) : latest.processing_state === "failed" ? (
-              <Alert severity="warning" sx={{ mb: 2 }}>
-                Automated screening couldn't complete for this submission. A Super Admin will still
-                review it manually.
-              </Alert>
-            ) : null}
+            )}
 
+            {latest.affidavit_key ? (
             <Stack spacing={2}>
               <Box>
                 <Typography variant="caption" color="text.secondary" sx={{ display: "block", mb: 0.5, fontWeight: 600, textTransform: "uppercase", letterSpacing: 0.5 }}>
@@ -450,6 +446,11 @@ export default function AffidavitStatus({ npub }: AffidavitStatusProps) {
                 </Button>
               </Box>
             </Stack>
+            ) : (
+              <Alert severity="info">
+                The documents you submitted were removed from the platform after review.
+              </Alert>
+            )}
 
             {attemptCount >= MAX_AFFIDAVIT_ATTEMPTS ? (
               <Alert severity="warning" sx={{ mt: 3 }}>

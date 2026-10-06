@@ -76,7 +76,7 @@ const LAWYER_STEPS: TourStep[] = [
   {
     title: "Pro bono codes",
     body:
-      "Generate codes from your profile and give them to clients who need a free consultation. " +
+      "Generate codes from the Gain tab and give them to clients who need a free consultation. " +
       "Right now that's the only way a booking can be made.",
   },
 ];

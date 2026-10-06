@@ -105,10 +105,10 @@ function ServerSettings() {
         }}
       >
         <Typography variant="body2" color="text.secondary">
-          Controls where your files are stored. Auto Drafter uses Blossom servers by
+          Controls where your files are stored. MoreInLaw uses Blossom servers by
           default; you may switch to private servers if you prefer. This applies to your
           profile picture and banner, and to <strong>attachments you send in encrypted
-          chat</strong> — Auto Drafter still keeps its own copy of every chat attachment for
+          chat</strong> — MoreInLaw still keeps its own copy of every chat attachment for
           you and your conversation partner either way, but the file also passes through
           whichever server is preferred below. It does not affect other file submissions
           (certificates, affidavits, payment proof).
@@ -248,7 +248,7 @@ function ServerSettings() {
               fullWidth
               disabled={verifying}
               error={!!verifyError}
-              helperText="Blossom servers are not monitored by Auto Drafter. Only add if you control and maintain the server."
+              helperText="Blossom servers are not monitored by MoreInLaw. Only add if you control and maintain the server."
             />
             <Button
               type="submit"
