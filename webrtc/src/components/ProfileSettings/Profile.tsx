@@ -17,6 +17,7 @@ import DescriptionIcon from "@mui/icons-material/Description";
 import MilitaryTechIcon from "@mui/icons-material/MilitaryTech";
 
 import { convertToHex, fetchMetadata, sanitizeBio } from "../Utils/NostrUtilsGlobal";
+import VerifiedBadge from "../Utils/VerifiedBadge";
 import api from "../Utils/apiClient";
 
 import AccountSettings from "./components/Account";
@@ -157,17 +158,19 @@ function Profile() {
                         }}
                     />
                     <Box sx={{ textAlign: "center", mt: -7, pb: 3 }}>
-                        <Avatar
-                            src={preview || picture || defaultProfilePic}
-                            sx={{
-                                width: 100,
-                                height: 100,
-                                border: "4px solid",
-                                borderColor: "background.paper",
-                                mx: "auto",
-                                boxShadow: 8,
-                            }}
-                        />
+                        <VerifiedBadge verified={isLawyer && approvalStatus === "approved"} avatarSize={100}>
+                            <Avatar
+                                src={preview || picture || defaultProfilePic}
+                                sx={{
+                                    width: 100,
+                                    height: 100,
+                                    border: "4px solid",
+                                    borderColor: "background.paper",
+                                    mx: "auto",
+                                    boxShadow: 8,
+                                }}
+                            />
+                        </VerifiedBadge>
                         <Typography sx={{ fontFamily: '"Cormorant Garamond", serif', fontWeight: 500, fontSize: "1.5rem", mt: 1 }}>
                             {name || "Loading…"}
                         </Typography>
