@@ -24,9 +24,11 @@ name: API Integration Tests
 # runs frontend alone, a backend-only PR skips frontend, a docs-only PR runs none of them. Pushes
 # to main always run all five.
 #
-# A sixth job, deploy, runs only on pushes to main (i.e. after a merge), once the five above pass:
-# it ships that commit to the GCP test VM. See the job's own comment at the bottom of this file,
-# and rollback.yaml for putting an earlier deploy back by hand.
+# A sixth job, deploy, runs only when a pull request is merged into main, once the five above
+# pass: it ships that commit to the GCP test VM. A small job beside it, merged-pr, checks the push
+# really was a pull request merge, so a commit pushed straight to main (or edited on GitHub's
+# website) is tested but never deployed. See both jobs' comments at the bottom of this file, and
+# rollback.yaml for putting an earlier deploy back by hand.
 
 on:
   push:
@@ -626,8 +628,49 @@ jobs:
         working-directory: webrtc
         run: npm test -- --ci --maxWorkers=2
 
-  # CD: after every merge to main, and only once all five jobs above passed on that exact
-  # commit, ship it to the test VM. Never runs on pull requests. Full setup and reasoning: the
+  # Deploy ships only what was merged from a pull request. GitHub starts this workflow the same
+  # way for a merge and for a commit pushed straight to main (a file edited on GitHub's website,
+  # or `git push origin main`), so this job asks GitHub which pull request, if any, produced the
+  # pushed commit. A direct push still runs every check, but this job fails with a note saying
+  # why and deploy doesn't run; the change ships with the next merged pull request. GitHub's own
+  # guard (a branch rule requiring pull requests) needs a paid plan on a private repo, so the
+  # check lives here, and it stays useful as a backup if that rule is ever turned on.
+  #
+  # It fails rather than skipping deploy so that a green push run on main keeps meaning "this
+  # commit deployed" -- release.yaml relies on exactly that. If GitHub can't be asked at all, it
+  # fails too: nothing deploys by accident, and "Re-run failed jobs" tries again.
+  merged-pr:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: [self-hosted, autodrafter]
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - name: Check this commit was merged from a pull request
+        uses: actions/github-script@v7
+        with:
+          retries: 3 # transient GitHub API errors
+          script: |
+            const sha = context.sha;
+            // A fresh merge commit can take a moment to show up against its pull request.
+            for (let attempt = 1; attempt <= 3; attempt++) {
+              const { data: pulls } = await github.rest.repos.listPullRequestsAssociatedWithCommit({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                commit_sha: sha,
+              });
+              const pr = pulls.find(p => p.merged_at && p.merge_commit_sha === sha && p.base.ref === 'main');
+              if (pr) {
+                core.notice(`Merge of pull request #${pr.number}, so deploy runs.`, { title: 'Deploy' });
+                return;
+              }
+              if (attempt < 3) await new Promise(resolve => setTimeout(resolve, 10000));
+            }
+            core.setFailed(`${sha.slice(0, 8)} was pushed straight to main, not merged from a pull request, so it was tested but not deployed. It will ship with the next merged pull request. To deploy a change, open a pull request and merge it.`);
+
+  # CD: after every pull request merged into main (merged-pr confirms it was one), and only once
+  # all five jobs above passed on that exact commit, ship it to the test VM. Never runs on pull
+  # requests, or for a commit pushed straight to main. Full setup and reasoning: the
   # "MIL - Online CD Build Guide" artifact; the VM side is webrtc/scripts/deploy-roll.sh.
   #
   # Signs in to Google Cloud as cd-deployer through Workload Identity Federation (no stored key;
@@ -639,7 +682,7 @@ jobs:
   # Variables) when set, else the defaults in `env:` below -- not a GitHub environment, since
   # environments on private repos need a paid plan. None of these values is a secret.
   deploy:
-    needs: [build-backend, integration-tests, migrations, code-quality, frontend]
+    needs: [merged-pr, build-backend, integration-tests, migrations, code-quality, frontend]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: [self-hosted, autodrafter]
     # One deploy at a time, and never cancel one halfway: a second merge waits its turn.
