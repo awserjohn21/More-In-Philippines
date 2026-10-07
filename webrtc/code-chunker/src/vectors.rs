@@ -156,7 +156,7 @@ fn normalize(vector: &mut [f32]) {
     }
 }
 
-/// Embeds every chunk in file order. VD's `semantic.rs::embed_corpus`, with the model load
+/// Embeds every chunk in file order. VD's chunk embedding in `semantic.rs`, with the model load
 /// from `load_embedder` and no progress bookkeeping.
 pub fn embed_chunks(chunks: &[Chunk], model_cache: &Path) -> Result<TurboQuantIndex, String> {
     let options = TextInitOptions::new(EmbeddingModel::AllMiniLML6V2)
