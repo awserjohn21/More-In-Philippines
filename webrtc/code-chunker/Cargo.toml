@@ -1,0 +1,25 @@
+[package]
+name = "code-chunker"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+name = "code_chunker"
+path = "src/lib.rs"
+
+[[bin]]
+name = "code-chunker"
+path = "src/main.rs"
+
+[features]
+# Embedding pulls in onnxruntime, so the plain cut stays light and only the Monday job asks for it.
+embed = ["dep:fastembed", "dep:turbovec"]
+
+[dependencies]
+serde_json = "1"
+# Exact pins: the vectors must be what MIL - Offline's own build would produce.
+fastembed = { version = "=6.0.3", optional = true }
+turbovec = { version = "=1.0.0", optional = true }
+
+[dev-dependencies]
+tempfile = "3"
