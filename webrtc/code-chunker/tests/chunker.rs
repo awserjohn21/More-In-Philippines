@@ -1,4 +1,4 @@
-use code_cutter::{chunk_source, code_before_tests, cut, to_json, Rules, AD_RULES};
+use code_chunker::{chunk_source, code_before_tests, cut, to_json, Rules, AD_RULES};
 use std::fs;
 use std::path::Path;
 use std::process::Command;
@@ -9,7 +9,7 @@ fn write(root: &Path, rel: &str, text: &str) {
     fs::write(path, text).unwrap();
 }
 
-fn files(chunks: &[code_cutter::Chunk]) -> Vec<String> {
+fn files(chunks: &[code_chunker::Chunk]) -> Vec<String> {
     let mut names: Vec<String> = chunks.iter().map(|c| c.file.clone()).collect();
     names.dedup();
     names
@@ -189,7 +189,7 @@ fn leading_blank_run_moves_start_line() {
 
 #[test]
 fn json_shape_and_key_order() {
-    let chunks = vec![code_cutter::Chunk {
+    let chunks = vec![code_chunker::Chunk {
         file: "src/a.rs".into(),
         chunk: 0,
         start_line: 3,
@@ -209,7 +209,7 @@ fn multibyte_line_chunks_by_bytes() {
 }
 
 fn bin() -> Command {
-    Command::new(env!("CARGO_BIN_EXE_code-cutter"))
+    Command::new(env!("CARGO_BIN_EXE_code-chunker"))
 }
 
 #[test]
@@ -233,7 +233,7 @@ fn cli_missing_root_fails() {
 }
 
 #[test]
-fn cli_empty_corpus_fails() {
+fn cli_empty_chunks_fails() {
     let dir = tempfile::tempdir().unwrap();
     fs::create_dir_all(dir.path().join("r")).unwrap();
     fs::create_dir_all(dir.path().join("u")).unwrap();
@@ -254,7 +254,7 @@ fn cli_empty_corpus_fails() {
 }
 
 #[test]
-fn cli_writes_corpus_and_prints_format_version() {
+fn cli_writes_chunks_and_prints_format_version() {
     let dir = tempfile::tempdir().unwrap();
     write(dir.path(), "r/a.rs", "fn a() {}\n");
     write(dir.path(), "u/b.ts", "export const b = 1;\n");

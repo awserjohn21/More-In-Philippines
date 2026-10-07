@@ -1,11 +1,14 @@
-//! Cuts this app's source into the search corpus MIL - Offline's drafting helper reads: Rust
+//! Cuts this app's source into the chunks MIL - Offline's drafting helper reads: Rust
 //! files labelled `src/…` and frontend files labelled `ui/…`, split into overlapping chunks
 //! with their real start line, tests blanked out. The chunking, the test blanking and the JSON
 //! shape are copied from MIL - Offline's `build.rs` and must stay compatible with its
-//! `rag_source`; bump `FORMAT_VERSION` when either changes. If the corpus is wrong, a bug
+//! `rag_source`; bump `FORMAT_VERSION` when either changes. If the chunks are wrong, a bug
 //! report finds no code, or the wrong code, to draft a fix from.
 
 use std::path::{Path, PathBuf};
+
+#[cfg(feature = "embed")]
+pub mod vectors;
 
 /// Bump when the JSON shape or the chunking changes, so a loader can refuse a mismatch.
 pub const FORMAT_VERSION: u32 = 1;
@@ -26,6 +29,7 @@ pub const AD_RULES: Rules<'static> = Rules {
     ui_skip_suffixes: &[".test.ts", ".test.tsx", ".spec.ts", ".spec.tsx"],
 };
 
+#[derive(Clone)]
 pub struct Chunk {
     pub file: String,
     pub chunk: usize,
@@ -154,7 +158,7 @@ enum Lexed {
 /// Braces inside strings, character literals and comments do not count. The
 /// end used to be the first `}` in column zero, and a test module holding a
 /// fixture string of Rust code ended there, leaving the rest of the module in
-/// the corpus to be searched and sent.
+/// the chunks to be searched and sent.
 fn item_end(lines: &[&str], from: usize) -> usize {
     let (mut depth, mut opened, mut state) = (0usize, false, Lexed::Code);
     for (at, line) in lines.iter().enumerate().skip(from) {
@@ -246,7 +250,7 @@ fn item_end(lines: &[&str], from: usize) -> usize {
 
 fn collect_rust_sources(dir: &Path, rules: &Rules, out: &mut Vec<PathBuf>) {
     let Ok(entries) = std::fs::read_dir(dir) else {
-        return; // a smaller corpus, not a failed build
+        return; // fewer chunks, not a failed build
     };
     for entry in entries.flatten() {
         let path = entry.path();
@@ -266,7 +270,7 @@ fn collect_rust_sources(dir: &Path, rules: &Rules, out: &mut Vec<PathBuf>) {
 }
 
 /// `*.local.ts` files are never indexed: they are git-ignored fixtures seeded
-/// from a real client matter. Indexed, that text would ship inside the corpus and
+/// from a real client matter. Indexed, that text would ship inside the chunks and
 /// could be named in a pull request published to public relays.
 fn collect_frontend_sources(dir: &Path, rules: &Rules, out: &mut Vec<PathBuf>) {
     let Ok(entries) = std::fs::read_dir(dir) else {
@@ -295,7 +299,7 @@ fn collect_frontend_sources(dir: &Path, rules: &Rules, out: &mut Vec<PathBuf>) {
 
 /// `ui/` rather than the frontend's own `src/`, which would collide with the Rust side's.
 /// Forward slashes, to match the paths a captured panic reports. A missing root gives a
-/// smaller corpus; the command-line tool rejects that before calling this.
+/// set of chunks; the command-line tool rejects that before calling this.
 pub fn cut(rust_root: &Path, ui_root: &Path, rules: &Rules) -> Vec<Chunk> {
     let mut rust: Vec<PathBuf> = vec![];
     collect_rust_sources(rust_root, rules, &mut rust);
@@ -322,7 +326,7 @@ pub fn cut(rust_root: &Path, ui_root: &Path, rules: &Rules) -> Vec<Chunk> {
             (path, label)
         }));
 
-    let mut corpus: Vec<Chunk> = vec![];
+    let mut all_chunks: Vec<Chunk> = vec![];
     for (path, display) in labelled {
         let Ok(text) = std::fs::read_to_string(&path) else {
             continue;
@@ -343,7 +347,7 @@ pub fn cut(rust_root: &Path, ui_root: &Path, rules: &Rules) -> Vec<Chunk> {
                 Some((start_line + first, lines[first..=last].join("\n")))
             });
         for (index, (start_line, content)) in chunks.enumerate() {
-            corpus.push(Chunk {
+            all_chunks.push(Chunk {
                 file: display.clone(),
                 chunk: index,
                 start_line,
@@ -351,10 +355,10 @@ pub fn cut(rust_root: &Path, ui_root: &Path, rules: &Rules) -> Vec<Chunk> {
             });
         }
     }
-    corpus
+    all_chunks
 }
 
-/// Keys in the order MIL - Offline's corpus writes them, so the two files compare byte for byte.
+/// Keys in the order MIL - Offline's own chunker writes them, so the two files compare byte for byte.
 pub fn to_json(chunks: &[Chunk]) -> String {
     let objects: Vec<serde_json::Value> = chunks
         .iter()
@@ -367,5 +371,5 @@ pub fn to_json(chunks: &[Chunk]) -> String {
             })
         })
         .collect();
-    serde_json::to_string(&objects).expect("encode corpus")
+    serde_json::to_string(&objects).expect("encode chunks")
 }
