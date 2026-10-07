@@ -94,23 +94,63 @@ jobs:
           done
           echo "All four images for $SHA are in the registry."
 
+      # A login that does nothing (`true`), retried, before anything touches the VM. SSH over IAP
+      # with OS Login has refused a freshly registered key for a few seconds until it reached the
+      # VM ("Permission denied (publickey)"); the test server's deploys hit it, so every login here
+      # retries the same way ci.yaml's deploy job does.
+      - name: Check SSH to the VM works (3 tries)
+        run: |
+          for attempt in 1 2 3; do
+            if gcloud compute ssh "$VM" --zone="$ZONE" --tunnel-through-iap --quiet \
+                --strict-host-key-checking=no --command "true"; then
+              exit 0
+            fi
+            echo "::warning::SSH to $VM failed (attempt $attempt of 3)"
+            if [ "$attempt" -lt 3 ]; then sleep $((attempt * 20)); fi
+          done
+          echo "::error::Could not log in to $VM over IAP after 3 attempts. Production is untouched; check cd-deployer's OS Login role on $VM and the VM's disk."
+          exit 1
+
       # .env.deploy is deliberately NOT in the bundle: it lives only on the VM.
+      # Both commands are safe to repeat: scp overwrites the same file, and the unpack skips
+      # itself if an earlier attempt already unpacked and removed the archive.
       - name: Copy deploy files to the VM
         run: |
+          retry() {
+            for attempt in 1 2 3; do
+              "$@" && return 0
+              echo "::warning::$1 $2 failed (attempt $attempt of 3)"
+              if [ "$attempt" -lt 3 ]; then sleep $((attempt * 20)); fi
+            done
+            return 1
+          }
           bash webrtc/scripts/make-deploy-bundle.sh "deploy-$SHA.tgz" production
-          gcloud compute scp "deploy-$SHA.tgz" "$VM:/tmp/" --zone="$ZONE" \
+          retry gcloud compute scp "deploy-$SHA.tgz" "$VM:/tmp/" --zone="$ZONE" \
             --tunnel-through-iap --quiet --strict-host-key-checking=no
-          gcloud compute ssh "$VM" --zone="$ZONE" --tunnel-through-iap --quiet \
+          retry gcloud compute ssh "$VM" --zone="$ZONE" --tunnel-through-iap --quiet \
             --strict-host-key-checking=no \
-            --command "sudo tar xzf /tmp/deploy-$SHA.tgz --no-same-owner -C /opt/autodrafter && rm /tmp/deploy-$SHA.tgz"
+            --command "if [ -f /tmp/deploy-$SHA.tgz ]; then sudo tar xzf /tmp/deploy-$SHA.tgz --no-same-owner -C /opt/autodrafter && rm -f /tmp/deploy-$SHA.tgz; fi"
 
       # Same script as the test server: backup, migrate, roll, health-check through Caddy on :80
       # (CADDYFILE=Caddyfile.lb in production's .env.deploy), and automatic rollback on failure.
+      # The login retries only when ssh itself failed (exit 255: refused, or the connection
+      # dropped). Any other exit code is deploy-roll.sh's own result -- including a completed
+      # rollback -- and stands. flock on the VM makes a retry wait for a run that is somehow still
+      # going instead of starting a second backup and swap on top of it.
       - name: Back up, migrate, roll out, health-check (rolls back on failure)
         run: |
-          gcloud compute ssh "$VM" --zone="$ZONE" --tunnel-through-iap --quiet \
-            --strict-host-key-checking=no \
-            --command "sudo bash /opt/autodrafter/scripts/deploy-roll.sh $SHA $APP_VERSION"
+          for attempt in 1 2 3; do
+            status=0
+            gcloud compute ssh "$VM" --zone="$ZONE" --tunnel-through-iap --quiet \
+              --strict-host-key-checking=no \
+              --command "sudo flock /opt/autodrafter/.deploy.lock bash /opt/autodrafter/scripts/deploy-roll.sh $SHA $APP_VERSION" \
+              || status=$?
+            if [ "$status" -ne 255 ]; then exit "$status"; fi
+            echo "::warning::SSH to $VM failed before the deploy could start (attempt $attempt of 3)"
+            if [ "$attempt" -lt 3 ]; then sleep $((attempt * 20)); fi
+          done
+          echo "::error::The deploy's SSH connection to $VM failed 3 times (exit 255). If it dropped part-way rather than being refused, check what is running on $VM (sudo docker compose ps in /opt/autodrafter) before running this again."
+          exit 255
 
       - name: Clean up this job's local files
         if: always()
