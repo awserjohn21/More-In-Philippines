@@ -75,8 +75,8 @@ const CSignup = () => {
                 </Typography>
                 <Typography variant="body2" color="text.secondary" sx={{ mb: 3 }}>
                     {pendingKeyNpub
-                        ? "That key isn't registered on MIL - Online yet. How will you be using MIL - Online?"
-                        : "How will you be using MIL - Online?"}
+                        ? "That key isn't registered on MoreInLaw yet. How will you be using MoreInLaw?"
+                        : "How will you be using MoreInLaw?"}
                 </Typography>
 
                 <Box sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}>

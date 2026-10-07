@@ -84,6 +84,11 @@ services:
       # Admin is the only role that can invite paralegals or configure the instance. Set this
       # to your own npub before the first `up`, then remove it — it is ignored once any super
       # admin exists, so it cannot be used to escalate later.
+      #
+      # LIST TWO, comma-separated: your own npub and a backup you control separately. Nothing
+      # in the app can create a second super admin (invites only issue paralegal), and this
+      # variable goes inert the moment the first one exists — so a lost key means hand-written
+      # SQL against production. First boot is the only cheap moment to buy that insurance.
       BOOTSTRAP_SUPER_ADMIN_NPUB: ${BOOTSTRAP_SUPER_ADMIN_NPUB:-}
       # GitHub issue outbox. Optional, and empty is treated as unset: leave these out of
       # .env.deploy and the worker logs once and never spawns, which is the correct behaviour
@@ -212,12 +217,20 @@ services:
     build:
       context: .
       dockerfile: Dockerfile.node-services
-    # No --sslkey/--sslcert: dropping both cleanly falls through to plain HTTP internally
-    # (verified against the installed peerjs CLI's own source — providing only ONE of the
-    # two flags is a hard error, so it's important these stay both-absent, not one-absent).
-    command: npx peerjs --port 9000 --path /peerjs
+    # peerjs-server.cjs, NOT `npx peerjs`: the stock CLI has no authentication of any kind —
+    # no token, no origin check, no room validation — and this port is published publicly by
+    # Caddy. The hardened server verifies the JWT and asks the backend whether the caller may
+    # enter that room. Peer ids must be `<roomId>-<epoch>-<uuid>` (VideoConference.tsx).
+    command: node peerjs-server.cjs
     depends_on:
       - backend
+    environment:
+      HOST: "0.0.0.0"
+      PEER_PORT: "9000"
+      PEER_PATH: /peerjs
+      JWT_SECRET: ${JWT_SECRET}
+      API_URL: http://backend:6969 # plain HTTP internally, matching backend's USE_HTTPS=false
+      USE_HTTPS: "false" # Caddy terminates TLS externally; see peerjs-server.cjs's USE_HTTPS toggle
 
   # TURN relay. Lets two participants who can't reach each other directly — most often one on
   # mobile data behind Carrier-Grade NAT — connect by relaying through this server instead.

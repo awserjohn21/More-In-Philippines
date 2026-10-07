@@ -215,7 +215,7 @@ describe("LawyerScreeningQueuePage — the pro-bono code on a decision", () => {
     });
     renderQueue();
 
-    fireEvent.click(await screen.findByRole("button", { name: "Reject request #12" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Deny request #12" }));
     await waitFor(() => expect(mockedDecide).toHaveBeenCalled());
 
     await waitFor(() => expect(mockedAlert).toHaveBeenCalledWith(expect.any(String), "success"));

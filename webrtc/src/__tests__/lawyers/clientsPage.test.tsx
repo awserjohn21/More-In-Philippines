@@ -122,8 +122,8 @@ describe("Clients tab, built on matters", () => {
     const consultation = cards.find((c) => within(c).queryByText(/Consultation matter/));
     const proBono = cards.find((c) => within(c).queryByText(/Pro bono request/));
 
-    expect(within(proBono!).getByText("Awaiting your confirmation")).toBeInTheDocument();
-    expect(within(consultation!).queryByText("Awaiting your confirmation")).not.toBeInTheDocument();
+    expect(within(proBono!).getByText("Needs verification")).toBeInTheDocument();
+    expect(within(consultation!).queryByText("Needs verification")).not.toBeInTheDocument();
   });
 
   it("still renders every matter when the bookings request fails, just without pending requests", async () => {
@@ -131,7 +131,7 @@ describe("Clients tab, built on matters", () => {
     render(<ClientsPage />);
 
     expect(await screen.findAllByText("Maria Santos")).toHaveLength(2);
-    expect(screen.queryByText("Awaiting your confirmation")).not.toBeInTheDocument();
+    expect(screen.queryByText("Needs verification")).not.toBeInTheDocument();
   });
 
   it("says so when the lawyer has no matters", async () => {
@@ -145,12 +145,12 @@ describe("Clients tab, built on matters", () => {
     wireApi({ matters: [MATTER_A], bookings: [BOOKING({ id: 5 })] });
     render(<ClientsPage />);
 
-    await screen.findByText("Awaiting your confirmation");
+    await screen.findByText("Needs verification");
     expect(screen.getByText("1 awaiting your confirmation")).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+    fireEvent.click(screen.getByRole("button", { name: "Verify" }));
 
-    await waitFor(() => expect(screen.queryByText("Awaiting your confirmation")).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByText("Needs verification")).not.toBeInTheDocument());
     expect(mockedApi.post).toHaveBeenCalledWith("/db_api/confirm_booking/5");
     expect(screen.queryByText(/awaiting your confirmation/)).not.toBeInTheDocument();
     expect(showAlert).toHaveBeenCalledWith("Booking confirmed", "success");

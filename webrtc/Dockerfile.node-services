@@ -14,8 +14,8 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev
 
-COPY yjs-server.cjs ./
+COPY yjs-server.cjs peerjs-server.cjs ./
 
 # No default CMD — docker-compose.deploy.yaml sets the command per service:
 #   yjs:    node yjs-server.cjs
-#   peerjs: npx peerjs --port 9000 --path /peerjs   (no --sslkey/--sslcert: Caddy terminates TLS)
+#   peerjs: node peerjs-server.cjs                  (USE_HTTPS=false: Caddy terminates TLS)

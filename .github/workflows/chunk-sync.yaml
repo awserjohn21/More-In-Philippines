@@ -1,0 +1,81 @@
+name: Chunk sync
+
+# Every Monday 8:00 AM PHT (00:00 UTC): cut this app's source into the chunks MIL - Offline's
+# drafting helper searches, and publish it to the chunk bucket. Setup: webrtc/docs/vd-chunk/chunk-sync-runbook.md
+on:
+  schedule:
+    - cron: "0 0 * * 1"
+  workflow_dispatch:
+
+concurrency:
+  group: chunk-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    # Workload Identity trusts this repo's main branch only; any other ref would fail at sign-in.
+    if: github.ref == 'refs/heads/main'
+    runs-on: [self-hosted, autodrafter]
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      CARGO_BUILD_JOBS: 3
+      GCP_WIF_PROVIDER: ${{ vars.GCP_WIF_PROVIDER || 'projects/751206866646/locations/global/workloadIdentityPools/github/providers/autodrafter-repo' }}
+      GCP_DEPLOY_SA: ${{ vars.GCP_DEPLOY_SA || 'cd-deployer@white-list-504802-c8.iam.gserviceaccount.com' }}
+      CHUNK_BUCKET: ${{ vars.CHUNK_BUCKET || 'moreinlaw-chunk' }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      # Same isolated toolchain as the code-quality job: the runners share one $HOME, and two
+      # runner instances invoking rustup at once corrupted the shared one.
+      - name: Ensure cargo/rustup are on PATH
+        run: |
+          echo "$RUNNER_TEMP/cargo-home/bin" >> "$GITHUB_PATH"
+          echo "CARGO_HOME=$RUNNER_TEMP/cargo-home" >> "$GITHUB_ENV"
+          echo "RUSTUP_HOME=$RUNNER_TEMP/rustup-home" >> "$GITHUB_ENV"
+
+      - name: Install rustup itself into the isolated CARGO_HOME
+        run: curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --no-modify-path --default-toolchain stable
+
+      # Fails here, before sign-in, if the chunker's tests or the chunk self-check fail.
+      - name: Cut the chunks
+        run: bash webrtc/scripts/chunker.sh "$RUNNER_TEMP/chunk"
+
+      - name: Sign in to Google Cloud as cd-deployer
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ env.GCP_WIF_PROVIDER }}
+          service_account: ${{ env.GCP_DEPLOY_SA }}
+      - name: Set up gcloud
+        uses: google-github-actions/setup-gcloud@v2
+
+      # --no-clobber: cd-deployer can add objects but not overwrite them, and a re-run on the
+      # same commit has nothing new to say.
+      - name: Upload the chunks and their vectors
+        run: |
+          gcloud storage cp --no-clobber "$RUNNER_TEMP/chunk/chunk.json" \
+            "gs://$CHUNK_BUCKET/chunk/$GITHUB_SHA/chunk.json"
+          gcloud storage cp --no-clobber "$RUNNER_TEMP/chunk/chunk.bin" \
+            "gs://$CHUNK_BUCKET/chunk/$GITHUB_SHA/chunk.bin"
+
+      # Last, so the helper only ever sees a pointer to chunks that finished uploading.
+      - name: Publish latest.json
+        run: |
+          source "$RUNNER_TEMP/chunk/meta.env"
+          jq -n \
+            --arg ad_sha "$GITHUB_SHA" \
+            --arg path "chunk/$GITHUB_SHA/chunk.json" \
+            --arg bin_path "chunk/$GITHUB_SHA/chunk.bin" \
+            --arg bin_sha256 "$BIN_SHA256" \
+            --argjson bin_bytes "$BIN_BYTES" \
+            --arg sha256 "$SHA256" \
+            --arg synced_at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            --argjson bytes "$BYTES" \
+            --argjson format_version "$FORMAT_VERSION" \
+            --argjson chunks "$CHUNKS" \
+            '{ad_sha: $ad_sha, format_version: $format_version, path: $path, bin_path: $bin_path, bin_bytes: $bin_bytes, bin_sha256: $bin_sha256, bytes: $bytes, sha256: $sha256, chunks: $chunks, synced_at: $synced_at}' \
+            > "$RUNNER_TEMP/latest.json"
+          cat "$RUNNER_TEMP/latest.json"
+          gcloud storage cp "$RUNNER_TEMP/latest.json" "gs://$CHUNK_BUCKET/chunk/latest.json"

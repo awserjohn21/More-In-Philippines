@@ -1,7 +1,7 @@
 //! Server-side Nostr badge publishing (Contact Lawyers only).
 //!
 //! The verified-lawyer badge is published from the backend at the approval
-//! chokepoint — never from the client at signup — so an MIL-Online-attested
+//! chokepoint — never from the client at signup — so an MoreInLaw-attested
 //! lawyer claim is only ever broadcast for a vetted account.
 //!
 //! Two-tier signing (decided): the event is **Host-authored** — signed with the
@@ -14,7 +14,7 @@
 //!
 //! Proprietary kind, closed federation (decided 2026-07-27): the Global Server
 //! Directory and lawyer multi-homing are designed to work only between
-//! MIL - Online instances (including white-labelled ones under a firm's own
+//! MoreInLaw instances (including white-labelled ones under a firm's own
 //! branding), so this event being unrecognised by third-party Nostr apps is
 //! intentional, not a gap to migrate away via NIP-58.
 //!
@@ -113,7 +113,7 @@ use tracing::{error, info, warn};
 
 use super::nostr_keys::host_operator_keys;
 
-/// Proprietary MIL - Online attestation kind (not part of any NIP). Parameterized
+/// Proprietary MoreInLaw attestation kind (not part of any NIP). Parameterized
 /// replaceable (30000-39999) — see the module doc for why this replaced 10777.
 const BADGE_KIND: u16 = 30777;
 

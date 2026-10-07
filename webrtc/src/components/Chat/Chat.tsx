@@ -2,7 +2,7 @@ import { useState, useEffect, useRef, useMemo } from "react";
 import { useParams } from "react-router-dom";
 import * as Y from "yjs";
 import { ROOM_CHAT_TRANSPORT } from "../../config/api";
-import { Box, IconButton, InputBase, Link, Stack, Tooltip, Typography } from "@mui/material";
+import { Box, Button, IconButton, InputBase, Link, Stack, Tooltip, Typography } from "@mui/material";
 import SendIcon from "@mui/icons-material/Send";
 import LockOutlinedIcon from "@mui/icons-material/LockOutlined";
 import NetworkCheckIcon from "@mui/icons-material/NetworkCheck";
@@ -582,15 +582,21 @@ const ChatSidebar = ({ userName, isActive, onUnreadChange, role, sessionEpoch }:
             >
               {/* span: MUI Tooltip needs a mountable child, and a disabled button fires no events. */}
               <span style={{ marginLeft: ROOM_CHAT_TRANSPORT === "mls" ? 0 : "auto" }}>
-                <IconButton
+                {/* Labelled rather than a bare icon. Nothing else recovers this conversation --
+                    the transcript is not kept on the server and the room's documents go when the
+                    session ends -- so a lawyer has to be able to find it without hunting, and
+                    before they hang up. */}
+                <Button
                   size="small"
+                  variant="outlined"
+                  startIcon={<DownloadOutlinedIcon sx={{ fontSize: 16 }} />}
                   onClick={handleExportTranscript}
                   disabled={displayMessages.length === 0}
                   aria-label="Save chat transcript"
-                  sx={{ color: "text.disabled", "&:hover": { color: "text.primary" } }}
+                  sx={{ whiteSpace: "nowrap", py: 0.25, px: 1, fontSize: "0.72rem" }}
                 >
-                  <DownloadOutlinedIcon sx={{ fontSize: 16 }} />
-                </IconButton>
+                  Save chat
+                </Button>
               </span>
             </Tooltip>
           )}

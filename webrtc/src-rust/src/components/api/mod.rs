@@ -3,7 +3,6 @@
 pub mod account_admin;
 pub mod account_tour;
 pub mod affidavit_screening;
-pub mod ai_chat;
 pub mod approval_status;
 pub mod audit_logs;
 pub mod aws;
@@ -23,6 +22,7 @@ pub mod rooms;
 pub mod screening;
 pub mod session_documents;
 pub mod session_events;
+pub mod status;
 pub mod support_tickets;
 pub mod tab_permissions;
 pub mod turn;

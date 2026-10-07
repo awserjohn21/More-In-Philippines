@@ -121,7 +121,7 @@ function AcceptInvitePage() {
         {!loadError && metadata && metadata.status === "pending" && !result && (
           <Stack spacing={2}>
             <Typography variant="body1">
-              You've been invited to join MIL - Online as a{" "}
+              You've been invited to join MoreInLaw as a{" "}
               <strong>{ROLE_LABELS[metadata.invited_role] ?? metadata.invited_role}</strong>,{" "}
               {metadata.full_name}.
             </Typography>

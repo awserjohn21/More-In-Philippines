@@ -22,7 +22,6 @@ import {
 import ArrowBackOutlinedIcon from "@mui/icons-material/ArrowBackOutlined";
 import CloudUploadOutlinedIcon from "@mui/icons-material/CloudUploadOutlined";
 import { showAlert } from "../Utils/AlertContext";
-import { getAiDisplayCompact } from "./aiClassificationDisplay";
 import { extractApiError } from "../Utils/apiClient";
 import { createScreeningSubmission, fetchLawyers, listScreeningSubmissions, uploadScreeningImage } from "./screeningApi";
 import { convertToHex, fetchMetadata } from "../Utils/NostrUtilsGlobal";
@@ -68,14 +67,6 @@ function lawyerLabel(lawyer: { name?: string; npub: string }): string {
   // Shared fallback: this used to carry its own third copy of the truncation, with different
   // lengths and an ASCII "..." where everywhere else uses "…".
   return lawyer.name || shortNpub(lawyer.npub);
-}
-
-/** Maps Bootstrap badge variant string (from getAiDisplayCompact) to MUI Chip color. */
-function toChipColor(variant: string): "default" | "warning" | "success" | "error" {
-  if (variant === "success") return "success";
-  if (variant === "warning") return "warning";
-  if (variant === "danger") return "error";
-  return "default";
 }
 
 /** Client page for submitting Certificate of Indigency images and viewing review status. */
@@ -266,6 +257,7 @@ export default function CertificateScreeningPage() {
         certificate_key: certificateKey,
         note: note.trim() || undefined,
         form_data: buildFormData(declaration, signedKey),
+        signed_declaration_key: signedKey,
       });
 
       setSubmissions((prev) => [created, ...prev]);
@@ -675,47 +667,6 @@ export default function CertificateScreeningPage() {
                       >
                         {new Date(submission.created_at).toLocaleString()}
                       </Typography>
-
-                      {/* AI analysis result */}
-                      <Box sx={{ display: "flex", alignItems: "center", gap: 1, flexWrap: "wrap" }}>
-                        <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 600 }}>
-                          AI:
-                        </Typography>
-
-                        {(!submission.processing_state ||
-                          submission.processing_state === "queued") && (
-                          <Chip label="Queued" size="small" />
-                        )}
-
-                        {submission.processing_state === "running" && (
-                          <Chip
-                            label="Analysing…"
-                            size="small"
-                            icon={<CircularProgress size={10} color="inherit" />}
-                          />
-                        )}
-
-                        {submission.processing_state === "completed" &&
-                          submission.classification_label &&
-                          (() => {
-                            const { variant, message } = getAiDisplayCompact(
-                              submission.classification_label,
-                              submission.classification_confidence
-                            );
-                            return (
-                              <Chip
-                                label={message}
-                                size="small"
-                                color={toChipColor(variant)}
-                                sx={{ fontWeight: 500 }}
-                              />
-                            );
-                          })()}
-
-                        {submission.processing_state === "failed" && (
-                          <Chip label="AI check failed" size="small" color="error" />
-                        )}
-                      </Box>
 
                       {/* Reviewer notes — progressive disclosure, only shown when present */}
                       {submission.reviewer_notes && (
