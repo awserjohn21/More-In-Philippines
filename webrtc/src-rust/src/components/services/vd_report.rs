@@ -75,7 +75,7 @@ pub fn rumor_content(input: &ReportInput, chunk_sha: Option<&str>) -> Value {
     })
 }
 
-/// Error-level browser log lines from the ticket's snapshot. Lines without a level count when
+/// Error-level and fatal (error-boundary crash) browser log lines from the ticket's snapshot. Lines without a level count when
 /// they came from an uncaught error, since those carry no level of their own.
 fn client_errors(attached_logs: Option<&Value>) -> Vec<String> {
     let Some(entries) = attached_logs
@@ -90,6 +90,7 @@ fn client_errors(attached_logs: Option<&Value>) -> Vec<String> {
             let level = entry.get("level").and_then(Value::as_str).unwrap_or("");
             let source = entry.get("source").and_then(Value::as_str).unwrap_or("");
             level.eq_ignore_ascii_case("error")
+                || level.eq_ignore_ascii_case("fatal")
                 || (level.is_empty() && matches!(source, "window.onerror" | "unhandledrejection"))
         })
         .filter_map(|entry| entry.get("message").and_then(Value::as_str))
@@ -167,6 +168,16 @@ mod tests {
             errors,
             json!(["TypeError: x is undefined", "second", "uncaught"])
         );
+    }
+
+    #[test]
+    fn fatal_lines_count_as_errors() {
+        let logs = json!({"client": [
+            {"level": "fatal", "message": "boundary crash"},
+            {"level": "FATAL", "message": "second crash"},
+        ]});
+        let errors = rumor_content(&input("normal", Some(&logs)), None)["errors"].clone();
+        assert_eq!(errors, json!(["boundary crash", "second crash"]));
     }
 
     #[test]
