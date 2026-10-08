@@ -696,7 +696,6 @@ jobs:
     # below, so CD works before anyone adds the variables. None of these is a secret.
     env:
       AR_HOST: ${{ vars.AR_HOST || 'asia-southeast1-docker.pkg.dev/white-list-504802-c8/autodrafter-video-test' }}
-      DEPLOY_DOMAIN: ${{ vars.DEPLOY_DOMAIN || '203-0-113-10.sslip.io' }}
       GCP_WIF_PROVIDER: ${{ vars.GCP_WIF_PROVIDER || 'projects/751206866646/locations/global/workloadIdentityPools/github/providers/autodrafter-repo' }}
       GCP_DEPLOY_SA: ${{ vars.GCP_DEPLOY_SA || 'cd-deployer@white-list-504802-c8.iam.gserviceaccount.com' }}
       VM: ${{ vars.VM_NAME || 'autodrafter-video-test' }}
@@ -745,7 +744,8 @@ jobs:
         with:
           driver-opts: cpuset-cpus=0-7
       # Same build args as the `web` service in webrtc/docker-compose.deploy.yaml -- keep the two
-      # in sync, since VITE_* values are baked into the bundle at build time.
+      # in sync, since VITE_* values are baked into the bundle at build time. Paths only, never
+      # the domain: that keeps this image deployable to production as-is (deploy-production.yaml).
       - name: Build and push web
         uses: docker/build-push-action@v6
         with:
@@ -754,10 +754,10 @@ jobs:
           push: true
           tags: ${{ env.AR_HOST }}/web:${{ github.sha }}
           build-args: |
-            VITE_API_URL=https://${{ env.DEPLOY_DOMAIN }}:6969
-            VITE_WS_URL_QUILL=https://${{ env.DEPLOY_DOMAIN }}:1234
-            VITE_WS_URL_PEER=https://${{ env.DEPLOY_DOMAIN }}:9000/peerjs
-            VITE_PAYWALL_SERVER_URL=https://${{ env.DEPLOY_DOMAIN }}:8084
+            VITE_API_URL=/backend
+            VITE_WS_URL_QUILL=/yjs
+            VITE_WS_URL_PEER=/peerjs
+            VITE_PAYWALL_SERVER_URL=/paywall
             VITE_ROOM_CHAT_TRANSPORT=mls
             VITE_APP_VERSION=${{ env.APP_VERSION }}
           cache-from: type=gha,scope=ad-web
@@ -805,8 +805,8 @@ jobs:
             done
             return 1
           }
-          tar czf "deploy-$TAG.tgz" -C webrtc docker-compose.deploy.yaml coturn db/dump.sql \
-            scripts/deploy-migrate.sh scripts/deploy-roll.sh -C .. db/migrations
+          # Same bundle script as deploy-production.yaml, so both VMs get the same layout.
+          bash webrtc/scripts/make-deploy-bundle.sh "deploy-$TAG.tgz" test
           retry gcloud compute scp "deploy-$TAG.tgz" "$VM:/tmp/" --zone="$ZONE" \
             --tunnel-through-iap --quiet --strict-host-key-checking=no
           retry gcloud compute ssh "$VM" --zone="$ZONE" --tunnel-through-iap --quiet \

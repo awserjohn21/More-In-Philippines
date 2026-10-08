@@ -121,7 +121,9 @@ const groupId = group.mlsGroupId;
 // --- 1. Full pipeline: encrypt -> upload -> send -> receive -> fetch -> decrypt --------------
 const plaintext = new TextEncoder().encode(`AD-101 M7 verification blob ${Date.now()}`);
 const attachment = await alice.encryptAttachment(groupId, plaintext, "text/plain", "m7-check.txt", 25_000_000);
-const ciphertext: Uint8Array = attachment.ciphertext;
+// ArrayBuffer-backed (wasm-bindgen copies it out of wasm memory); saying so lets it be a fetch()
+// body under TypeScript 5.7+, whose plain `Uint8Array` also admits SharedArrayBuffer.
+const ciphertext: Uint8Array<ArrayBuffer> = attachment.ciphertext;
 const ciphertextSha = attachment.ciphertextSha256();
 
 async function uploadTo(server: string, sk: string, peerPubHex: string) {

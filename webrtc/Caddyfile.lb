@@ -1,0 +1,28 @@
+# Caddyfile.lb — PRODUCTION config, for a VM behind Google's HTTPS load balancer (and Cloud
+# Armor). Selected with CADDYFILE=Caddyfile.lb in that VM's .env.deploy; the test server keeps
+# using Caddyfile, which terminates HTTPS itself.
+#
+# Here the load balancer terminates HTTPS and holds the certificate, then forwards plain HTTP
+# to this VM on port 80 over Google's network. So:
+#   - no automatic HTTPS: no certificate lives on this VM, and ACME couldn't reach it anyway,
+#     since DNS points at the load balancer;
+#   - the site address is `:80`, not the domain: Google's health checks don't send the domain as
+#     the Host header, so a domain-keyed site would answer them with nothing and the load
+#     balancer would mark the VM unhealthy;
+#   - trusted_proxies lists Google's front-end ranges (the same ones the firewall lets in), so
+#     Caddy passes on the load balancer's X-Forwarded-Proto: https instead of overwriting it with
+#     http. Without it the backend would believe every request was plain HTTP (Blossom
+#     descriptor URLs, blossom.rs base_url()). Anyone else's X-Forwarded-* is still replaced.
+{
+	auto_https off
+	servers {
+		trusted_proxies static 130.211.0.0/22 35.191.0.0/16
+	}
+}
+
+:80 {
+	# Browsers only ever reach this site over HTTPS through the load balancer, so tell them to
+	# never try plain HTTP. No includeSubDomains: other subdomains aren't ours to promise for.
+	header Strict-Transport-Security "max-age=31536000"
+	import /etc/caddy/routes.caddy
+}

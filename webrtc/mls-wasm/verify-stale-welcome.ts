@@ -32,6 +32,14 @@ const session = (sk: string) => {
     processMessage: async (j: string) => JSON.parse(e.processMessage(j)),
     getGroups: async () => JSON.parse(e.getGroups()),
     getMessages: async (id: string) => JSON.parse(e.getMessages(id)),
+    // Not exercised here, but part of MlsSession (same pass-throughs as verify-media.ts /
+    // verify-reload.ts), so this adapter type-checks against what mlsTransport expects.
+    exportSnapshot: async () => e.exportSnapshot(),
+    encryptAttachment: async (id: string, bytes: Uint8Array, mime: string, filename: string, maxSize: number) =>
+      e.encryptAttachment(id, bytes, mime, filename, maxSize),
+    imetaTag: async (id: string, attachment: any, url: string) => e.imetaTag(id, attachment, url),
+    decryptAttachment: async (id: string, imetaTagJson: string, ciphertext: Uint8Array) =>
+      e.decryptAttachment(id, imetaTagJson, ciphertext),
   };
 };
 
