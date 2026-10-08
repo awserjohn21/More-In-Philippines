@@ -1,6 +1,6 @@
 /** Module-level ring buffer of recent client-side log lines, buffered in-memory (not
- * persisted). Installed once at app root via `installGlobalErrorListeners()`. Consumed by
- * EscalationWidget when auto-attaching logs to a filed ticket, and mirrors what
+ * persisted). Installed once at app root via `installGlobalErrorListeners()`. Read by
+ * `vdBridge.ts` to answer the MoreInLaw app's error-lines request, and mirrors what
  * `services::log_ring_buffer` does on the backend for server logs.
  *
  * Replaces `errorRingBuffer.ts`: entries are now structured (`ClientLogEntry`) instead of bare
@@ -249,7 +249,7 @@ export function clearClientLogs(): void {
   buffer = [];
 }
 
-/** One line per entry: "<ts>  LEVEL  message". Used by the EscalationWidget preview and the
+/** One line per entry: "<ts>  LEVEL  message". Used by the log previews and the
  * ticket detail modal so both render identically. */
 export function formatLogEntries(entries: ClientLogEntry[]): string {
   return entries.map((e) => `${e.ts}  ${e.level.toUpperCase()}  ${e.message}`).join("\n");

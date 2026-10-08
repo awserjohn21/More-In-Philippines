@@ -10,6 +10,7 @@ pub mod blossom_store;
 pub mod booking_reminder;
 pub mod challenge_sweeper;
 pub mod chunk_store;
+pub mod gcs_signer;
 pub mod github_issue;
 pub mod github_issue_outbox;
 pub mod host_github_config_cache;
