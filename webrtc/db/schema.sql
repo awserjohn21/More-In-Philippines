@@ -144,6 +144,12 @@ CREATE TABLE public.affidavit_screening_submissions (
     generic_verification_checked_at timestamp with time zone,
     face_match_distance double precision,
     verified_registry_url text,
+    wrapped_file_key bytea,
+    key_version smallint,
+    key_destroyed_at timestamp with time zone,
+    reviewed_hash text,
+    manifest jsonb,
+    manifest_event_id text,
     CONSTRAINT affidavit_screening_status_check CHECK (((status)::text = ANY (ARRAY[('pending'::character varying)::text, ('approved'::character varying)::text, ('rejected'::character varying)::text])))
 );
 
@@ -2098,6 +2104,13 @@ CREATE INDEX idx_admin_persona_profiles_user_id ON public.admin_persona_profiles
 --
 
 CREATE INDEX idx_affidavit_screening_lawyer_status ON public.affidavit_screening_submissions USING btree (lawyer_id, status, created_at DESC);
+
+
+--
+-- Name: idx_affidavit_submission_manifest_event; Type: INDEX; Schema: public; Owner: test_user
+--
+
+CREATE UNIQUE INDEX idx_affidavit_submission_manifest_event ON public.affidavit_screening_submissions USING btree (manifest_event_id) WHERE (manifest_event_id IS NOT NULL);
 --
 -- Name: idx_audit_logs_category; Type: INDEX; Schema: public; Owner: test_user
 --

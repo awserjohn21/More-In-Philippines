@@ -212,9 +212,14 @@ async fn unlink_one(
             .execute(&mut *tx)
             .await?;
         }
+        // Destroying the wrapped key (crypto-shredding) makes the queued ciphertext unreadable
+        // now, months before the bucket's locked retention allows the delete.
         sqlx::query(
             "UPDATE affidavit_screening_submissions
-                SET affidavit_key = NULL, id_card_key = NULL, selfie_key = NULL
+                SET affidavit_key = NULL, id_card_key = NULL, selfie_key = NULL,
+                    key_destroyed_at = COALESCE(key_destroyed_at,
+                        CASE WHEN wrapped_file_key IS NOT NULL THEN now() END),
+                    wrapped_file_key = NULL
               WHERE id = $1",
         )
         .bind(id)

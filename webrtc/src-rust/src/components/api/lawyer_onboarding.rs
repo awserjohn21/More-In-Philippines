@@ -9,6 +9,8 @@ use crate::components::services::account_lifecycle::{check_removal_guards, hard_
 use crate::components::services::approval_cache::ApprovalCache;
 use crate::components::services::badge_issuance::{attempt_account_badge, has_active_badge};
 use crate::components::services::badge_request;
+use crate::components::services::evidence_keys::{self, EvidenceKeyError};
+use crate::components::services::identity_store;
 use crate::components::services::nostr_roster::sync_host_group_roster;
 use crate::components::services::storage;
 use crate::components::structs::auth::{
@@ -141,7 +143,8 @@ pub async fn get_detail(
                 created_at, affidavit_key, id_card_key, selfie_key,
                 face_match_distance, verified_registry_url,
                 generic_verification_state, generic_verification_matched, generic_verification_confidence,
-                generic_verification_source_url, generic_verification_checked_at
+                generic_verification_source_url, generic_verification_checked_at,
+                wrapped_file_key IS NOT NULL AS encrypted
          FROM affidavit_screening_submissions
          WHERE lawyer_id = $1
          ORDER BY created_at DESC",
@@ -179,6 +182,18 @@ pub async fn get_detail(
     // to happen for that one, not the whole history.
     let latest_submission = submissions.first();
     let (id_card_url, affidavit_url, selfie_url) = match latest_submission {
+        // Ciphertext can't be presigned; point at the decrypting endpoint instead.
+        Some(s) if s.encrypted => {
+            let url = |key: &Option<String>, kind: &str| {
+                key.as_ref()
+                    .map(|_| format!("/api/superadmin/lawyers/{npub}/evidence/{}/{kind}", s.id))
+            };
+            (
+                url(&s.id_card_key, "id_card"),
+                url(&s.affidavit_key, "affidavit"),
+                url(&s.selfie_key, "selfie"),
+            )
+        }
         Some(s) => (
             resolve_image_key(&s.id_card_key).await,
             resolve_image_key(&s.affidavit_key).await,
@@ -210,10 +225,90 @@ pub async fn get_detail(
         "id_card_url": id_card_url,
         "affidavit_url": affidavit_url,
         "selfie_url": selfie_url,
+        "evidence_encrypted": latest_submission.is_some_and(|s| s.encrypted),
         "face_match_distance": latest_submission.and_then(|s| s.face_match_distance),
         "verified_registry_url": latest_submission.and_then(|s| s.verified_registry_url.clone()),
         "submissions": submission_history,
     })))
+}
+
+/// The image/PDF types the identity upload allow-list accepts, sniffed from the decrypted bytes
+/// so a stored file can never be served as HTML or script.
+fn sniff_evidence_type(bytes: &[u8]) -> Option<&'static str> {
+    match bytes {
+        [b'%', b'P', b'D', b'F', ..] => Some("application/pdf"),
+        [0x89, b'P', b'N', b'G', ..] => Some("image/png"),
+        [0xFF, 0xD8, 0xFF, ..] => Some("image/jpeg"),
+        [b'R', b'I', b'F', b'F', _, _, _, _, b'W', b'E', b'B', b'P', ..] => Some("image/webp"),
+        _ => None,
+    }
+}
+
+/// GET /api/superadmin/lawyers/{npub}/evidence/{submission_id}/{kind} — decrypts one evidence
+/// file in memory for the reviewer. The bucket holds only ciphertext, so presigned links can't
+/// serve it. Auth: `require_tab_lawyers` on the enclosing scope.
+pub async fn get_evidence(
+    pool: web::Data<PgPool>,
+    path: web::Path<(String, i64, String)>,
+) -> Result<HttpResponse, ApiError> {
+    let (npub, submission_id, kind) = path.into_inner();
+    let column = match kind.as_str() {
+        "affidavit" => "affidavit_key",
+        "id_card" => "id_card_key",
+        "selfie" => "selfie_key",
+        _ => return Err(ApiError::NotFound("Unknown evidence kind".into())),
+    };
+
+    // `column` comes from the fixed match above, never from the request.
+    let row = sqlx::query_as::<_, (Option<String>, Option<Vec<u8>>, Option<i16>, bool)>(&format!(
+        "SELECT s.{column}, s.wrapped_file_key, s.key_version, s.key_destroyed_at IS NOT NULL
+           FROM affidavit_screening_submissions s
+           JOIN users u ON u.id = s.lawyer_id
+          WHERE s.id = $1 AND u.npub = $2"
+    ))
+    .bind(submission_id)
+    .bind(&npub)
+    .fetch_optional(pool.get_ref())
+    .await?
+    .ok_or_else(|| ApiError::NotFound("Submission not found".into()))?;
+
+    let (object_key, wrapped, version) = match row {
+        (_, _, _, true) => return Err(ApiError::evidence_destroyed()),
+        (Some(k), Some(w), Some(v), false) => (k, w, v),
+        _ => {
+            return Err(ApiError::NotFound(
+                "No encrypted evidence of this kind".into(),
+            ))
+        }
+    };
+
+    let object = identity_store::get(&object_key).await.map_err(|e| {
+        error!(submission_id, error = %e, "failed to read encrypted evidence");
+        ApiError::Upstream("Evidence storage is unavailable".into())
+    })?;
+    let plaintext = evidence_keys::decrypt_evidence(&wrapped, version, &object).map_err(|e| {
+        error!(submission_id, error = %e, "failed to decrypt evidence");
+        match e {
+            EvidenceKeyError::Unconfigured => {
+                ApiError::ServiceUnavailable("Encrypted evidence is not configured".into())
+            }
+            _ => ApiError::Internal("Evidence could not be decrypted".into()),
+        }
+    })?;
+    let content_type = sniff_evidence_type(&plaintext).ok_or_else(|| {
+        error!(
+            submission_id,
+            "decrypted evidence is not an accepted file type"
+        );
+        ApiError::Internal("Evidence is not a supported file type".into())
+    })?;
+
+    Ok(HttpResponse::Ok()
+        .content_type(content_type)
+        .insert_header(("Cache-Control", "no-store"))
+        .insert_header(("X-Content-Type-Options", "nosniff"))
+        .insert_header(("Content-Security-Policy", "default-src 'none'; sandbox"))
+        .body(plaintext))
 }
 
 /// Resolves the most recent submission id for a lawyer by user id. Used as the implicit

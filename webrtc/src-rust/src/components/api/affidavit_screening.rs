@@ -65,6 +65,77 @@ const INSERT_SUBMISSION_SQL: &str = "INSERT INTO affidavit_screening_submissions
 /// a submission never exists for an applicant who failed identity, so it can arrive with
 /// its selfie already attached. The PATCH remains for re-persisting against an existing
 /// linked row.
+/// Run inside the transaction that inserts a lawyer's submission: serializes concurrent
+/// submissions, enforces the attempt cap, and requeues a rejected lawyer for review.
+///
+/// The cap counts only attempts since the lawyer's last approved submission, so verifying
+/// again (a new key, a long absence) doesn't use up attempts.
+pub(crate) async fn begin_linked_attempt(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    id: i32,
+) -> Result<(), ApiError> {
+    sqlx::query!(
+        "SELECT pg_advisory_xact_lock($1, $2)",
+        ADVISORY_LOCK_CLASS_AFFIDAVIT_CAP,
+        id
+    )
+    .execute(&mut **tx)
+    .await
+    .map_err(|e| {
+        error!(error = ?e, "DB error acquiring advisory lock");
+        ApiError::Db(e)
+    })?;
+
+    let (attempts,): (i64,) = sqlx::query_as(
+        "SELECT COUNT(*) FROM affidavit_screening_submissions
+          WHERE lawyer_id = $1
+            AND created_at > COALESCE(
+                (SELECT max(created_at) FROM affidavit_screening_submissions
+                  WHERE lawyer_id = $1 AND status = 'approved'),
+                '-infinity')",
+    )
+    .bind(id)
+    .fetch_one(&mut **tx)
+    .await
+    .map_err(|e| {
+        error!(error = ?e, "DB error counting affidavit submissions");
+        ApiError::Db(e)
+    })?;
+
+    if attempts >= MAX_AFFIDAVIT_ATTEMPTS {
+        return Err(ApiError::ConflictWithCode(
+            "You've reached the maximum number of affidavit submissions. Please contact support for manual review.".into(),
+            "RESUBMIT_LIMIT_REACHED",
+        ));
+    }
+
+    let requeued = sqlx::query!(
+        "UPDATE lawyer_approval_requests
+         SET approval_status = 'pending', reviewed_at = NULL, updated_at = NOW()
+         WHERE user_id = $1 AND approval_status = 'rejected'",
+        id
+    )
+    .execute(&mut **tx)
+    .await
+    .map_err(|e| {
+        error!(error = ?e, "DB error requeuing lawyer for review");
+        ApiError::Db(e)
+    })?;
+
+    // Bumped only when the request really was requeued, as before: it resets the inactive-
+    // lawyer cleanup clock, which a resubmission against an already-pending request must not.
+    if requeued.rows_affected() > 0 {
+        sqlx::query!("UPDATE users SET last_login_at = NOW() WHERE id = $1", id)
+            .execute(&mut **tx)
+            .await
+            .map_err(|e| {
+                error!(error = ?e, "DB error resetting inactivity clock on requeue");
+                ApiError::Db(e)
+            })?;
+    }
+    Ok(())
+}
+
 async fn insert_submission<'e, E>(
     executor: E,
     payload: &CreateAffidavitSubmissionRequest,

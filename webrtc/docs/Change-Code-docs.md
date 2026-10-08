@@ -169,8 +169,11 @@ for the next free number, not `ls db/migrations/`. As of this write-up its comme
 | `064, 065, 066` | UI/UX-Rework | `064_counsel_referrals.sql`, `065_audit_log_session_and_attachment_categories.sql` (restores `session`, which `061` dropped), `066_session_documents.sql` |
 | `067, 068, 069, 070` | teammate-a-dev | `067_nip58_badge_award.sql`, `068_host_group_roster_state.sql`, `069_account_badges_nostr_outbox.sql`, `070_host_org_directory_state.sql`. Not on `main` — found by listing `origin/teammate-a-dev`, not from this table, which still advertised `067` as free. |
 | `071` | UI/UX-Rework | `071_host_branding.sql` — singleton white-label config (product name, three palette tokens, icon/logo) for the Super Admin branding tab. |
+| `089` | main (service status) | `089_service_status.sql` — the public status page. Never registered on #253. |
+| `090` | lawyer-verification | `090_affidavit_evidence_keys.sql` — wrapped per-submission file key, key version, destroyed-at and reviewed hash on `affidavit_screening_submissions`. (072–088 were taken without rows here; 082 is held for the stage-B role flip.) |
+| `091` | lawyer-verification | `091_affidavit_submission_manifest.sql` — the signed VD manifest (minus the wrapped key) and a unique manifest event id against replays. |
 
-Next free number: **072**.
+Next free number: **092**.
 
 **Check the branches, not just this line.** The "next free number" above is only as fresh as
 the last person to edit it, and `067`–`070` sat unrecorded here while they existed on

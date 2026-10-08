@@ -23,7 +23,7 @@ use crate::components::api::chat::{
     conversation_with, list_conversations, list_messages, mark_read, send_message,
 };
 use crate::components::api::lawyer_onboarding::{
-    approve_badge_request, approve_lawyer, delete_lawyer, get_detail, list_pending,
+    approve_badge_request, approve_lawyer, delete_lawyer, get_detail, get_evidence, list_pending,
     reject_badge_request, reject_lawyer,
 };
 use crate::components::authentication::chat_auth::require_chat_participant;
@@ -284,6 +284,9 @@ async fn main() -> std::io::Result<()> {
             "CHAT_ENCRYPTION_KEY not set or invalid. Expected a 32-byte key as 64-char hex.",
         )
     })?);
+
+    components::services::evidence_keys::init()
+        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
 
     // Initialize database pool
     let db_url = std::env::var("DATABASE_URL").map_err(|e| {
@@ -696,6 +699,10 @@ async fn main() -> std::io::Result<()> {
                             .route(
                                 "/{npub}/badge_request/reject",
                                 web::post().to(reject_badge_request),
+                            )
+                            .route(
+                                "/{npub}/evidence/{submission_id}/{kind}",
+                                web::get().to(get_evidence),
                             )
                             .route("/{npub}", web::get().to(get_detail)),
                     )

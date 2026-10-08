@@ -9,6 +9,7 @@ pub mod badge_request;
 pub mod blossom_store;
 pub mod booking_reminder;
 pub mod challenge_sweeper;
+pub mod evidence_keys;
 pub mod github_issue;
 pub mod github_issue_outbox;
 pub mod host_github_config_cache;

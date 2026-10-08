@@ -1,4 +1,4 @@
-//! Deletion for the identity bucket (affidavits, ID cards, verification photographs).
+//! Reads and deletion for the identity bucket (affidavits, ID cards, verification photographs).
 //!
 //! Uploads reach that bucket through presigned URLs in `api/aws.rs`, which gave it no delete
 //! path at all — the objects were unreachable once written. This supplies one, for
@@ -26,15 +26,59 @@ fn local_fs_path(key: &str) -> std::path::PathBuf {
 /// codebase -- and a panic in a background worker takes the process with it.
 const MAX_KEY_LEN: usize = 1024;
 
-/// Idempotent: already-gone is `Ok(())`, so a retry after a partial failure converges.
-pub async fn delete(key: &str) -> Result<(), IdentityStoreError> {
+/// Evidence is decrypted in memory, so reads are capped well above any real scan.
+const MAX_OBJECT_BYTES: u64 = 25 * 1024 * 1024;
+
+fn check_key(key: &str) -> Result<(), IdentityStoreError> {
     if key.is_empty() || key.len() > MAX_KEY_LEN || key.contains("://") || key.starts_with("data:")
     {
         return Err(IdentityStoreError::Backend(format!(
-            "refusing to delete: not an object key (len {})",
+            "refusing: not an object key (len {})",
             key.len()
         )));
     }
+    Ok(())
+}
+
+/// Reads a whole object, refusing anything over `MAX_OBJECT_BYTES`.
+pub async fn get(key: &str) -> Result<Vec<u8>, IdentityStoreError> {
+    check_key(key)?;
+    let too_large =
+        |len: u64| IdentityStoreError::Backend(format!("object too large ({len} bytes)"));
+
+    if use_local_fs_store() {
+        let path = local_fs_path(key);
+        let len = tokio::fs::metadata(&path).await?.len();
+        if len > MAX_OBJECT_BYTES {
+            return Err(too_large(len));
+        }
+        return Ok(tokio::fs::read(path).await?);
+    }
+
+    let out = build_client()
+        .await
+        .get_object()
+        .bucket(identity_bucket())
+        .key(key)
+        .send()
+        .await
+        .map_err(|e| IdentityStoreError::Backend(e.to_string()))?;
+    let len = out.content_length().unwrap_or(0).max(0) as u64;
+    if len > MAX_OBJECT_BYTES {
+        return Err(too_large(len));
+    }
+    Ok(out
+        .body
+        .collect()
+        .await
+        .map_err(|e| IdentityStoreError::Backend(e.to_string()))?
+        .into_bytes()
+        .to_vec())
+}
+
+/// Idempotent: already-gone is `Ok(())`, so a retry after a partial failure converges.
+pub async fn delete(key: &str) -> Result<(), IdentityStoreError> {
+    check_key(key)?;
 
     if use_local_fs_store() {
         return match tokio::fs::remove_file(local_fs_path(key)).await {
@@ -73,6 +117,7 @@ mod tests {
             "x".repeat(MAX_KEY_LEN + 1).as_str(),
         ] {
             assert!(delete(bad).await.is_err(), "{:.40} should be refused", bad);
+            assert!(get(bad).await.is_err(), "{:.40} should be refused", bad);
         }
     }
 }

@@ -59,6 +59,8 @@ interface LawyerDetail {
   id_card_url: string | null;
   affidavit_url: string | null;
   selfie_url: string | null;
+  /** The three URLs point at the decrypting endpoint, not presigned links. */
+  evidence_encrypted?: boolean;
   face_match_distance: number | null;
   verified_registry_url: string | null;
   compliance_fields: ComplianceFields | null;
@@ -292,11 +294,34 @@ function LawyerReviewDetail() {
 
   useEffect(() => {
     if (!npub) return;
+    // Encrypted evidence is decrypted by an authed endpoint, which <img src> can't call, so it
+    // is fetched here and shown through object URLs that are revoked on leave.
+    const objectUrls: string[] = [];
+    let cancelled = false;
+    const toObjectUrl = async (url: string | null) => {
+      if (!url) return null;
+      const blob = (await api.get<Blob>(url, { responseType: "blob" })).data;
+      const objectUrl = URL.createObjectURL(blob);
+      objectUrls.push(objectUrl);
+      return objectUrl;
+    };
     api
-      .get(`/api/superadmin/lawyers/${encodeURIComponent(npub)}`)
-      .then((r) => setLawyer(r.data))
-      .catch((e) => setFetchError(extractApiError(e)))
-      .finally(() => setLoading(false));
+      .get<LawyerDetail>(`/api/superadmin/lawyers/${encodeURIComponent(npub)}`)
+      .then(async ({ data }) => {
+        if (data.evidence_encrypted) {
+          [data.id_card_url, data.affidavit_url, data.selfie_url] = await Promise.all(
+            [data.id_card_url, data.affidavit_url, data.selfie_url].map(toObjectUrl),
+          );
+        }
+        if (cancelled) objectUrls.forEach(URL.revokeObjectURL);
+        else setLawyer(data);
+      })
+      .catch((e) => { if (!cancelled) setFetchError(extractApiError(e)); })
+      .finally(() => { if (!cancelled) setLoading(false); });
+    return () => {
+      cancelled = true;
+      objectUrls.forEach(URL.revokeObjectURL);
+    };
   }, [npub]);
 
   const handleApprove = async () => {

@@ -248,6 +248,8 @@ pub struct AffidavitSubmissionHistoryItem {
     pub generic_verification_confidence: Option<f64>,
     pub generic_verification_source_url: Option<String>,
     pub generic_verification_checked_at: Option<DateTime<Utc>>,
+    /// The keys point at ciphertext under a still-live file key.
+    pub encrypted: bool,
 }
 
 /// Detailed information about a signed-up lawyer.

@@ -129,6 +129,16 @@ impl ApiError {
         }
     }
 
+    /// 410 — the submission's file key was destroyed after the decision; its files can never
+    /// be read again.
+    pub fn evidence_destroyed() -> Self {
+        ApiError::Coded {
+            status: StatusCode::GONE,
+            code: "EVIDENCE_DESTROYED",
+            message: "This verification evidence has been destroyed.".into(),
+        }
+    }
+
     /// 404 — the blob exists in storage but has been lifecycle-withdrawn (AD-101 Phase 6).
     /// Distinct from a generic `NotFound` so the frontend can tell "gone forever" apart from
     /// "withdrawn, and the current user can self-service restore it" — see
