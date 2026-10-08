@@ -37,7 +37,6 @@ pub struct ListAffidavitQuery {
 pub struct AffidavitStatusView {
     pub id: i64,
     pub status: String,
-    pub processing_state: Option<String>,
     pub created_at: chrono::DateTime<chrono::Utc>,
     pub updated_at: Option<chrono::DateTime<chrono::Utc>>,
 }
@@ -46,8 +45,9 @@ pub struct AffidavitStatusView {
 pub struct AffidavitScreeningSubmission {
     pub id: i64,
     pub lawyer_id: Option<i32>,
-    pub affidavit_key: String,
-    pub id_card_key: String,
+    /// NULL once the evidence sweep has unlinked a decided submission's files.
+    pub affidavit_key: Option<String>,
+    pub id_card_key: Option<String>,
     pub full_name: String,
     pub country: String,
     pub address: String,
@@ -56,10 +56,6 @@ pub struct AffidavitScreeningSubmission {
     pub reviewer_notes: Option<String>,
     pub created_at: DateTime<Utc>,
     pub updated_at: Option<DateTime<Utc>>,
-    pub classification_label: Option<String>,
-    pub classification_confidence: Option<f64>,
-    pub compliance_fields: Option<serde_json::Value>,
-    pub processing_state: Option<String>,
     pub face_match_distance: Option<f64>,
     pub verified_registry_url: Option<String>,
     pub generic_verification_state: Option<String>,

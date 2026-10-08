@@ -31,7 +31,7 @@ const SEVERITIES = [
  * untouched dropdown and a legacy client that doesn't send this field behave identically.
  * The reporter's choice here is final -- the backend doesn't silently override it. */
 const TARGET_REPOS = [
-  { value: "maintainer", label: "MIL - Online developers (software bug)" },
+  { value: "maintainer", label: "MoreInLaw developers (software bug)" },
   { value: "host", label: "This deployment's operator (account/data/service issue)" },
 ];
 

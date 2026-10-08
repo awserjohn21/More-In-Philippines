@@ -1,6 +1,6 @@
 import { SvgIcon, type SvgIconProps } from '@mui/material';
 
-/** MIL - Online brand mark (scale + circular arrows), drawn as an SvgIcon so it's a drop-in
+/** MoreInLaw brand mark (scale + circular arrows), drawn as an SvgIcon so it's a drop-in
  *  replacement for MUI's BalanceIcon — same sx/fontSize/color API, fill inherits currentColor. */
 export default function BrandMark(props: SvgIconProps) {
   return (

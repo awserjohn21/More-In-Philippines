@@ -18,10 +18,16 @@ const readEnv = (value: string | undefined, fallback: string, name?: string) => 
 	const onLocalhost =
 		typeof window === "undefined" ||
 		["localhost", "127.0.0.1", "::1", ""].includes(window.location.hostname);
-	if (!onLocalhost) {
+	// Only the variables passed a `name` are ones a deployment MUST set; their fallback really
+	// is a localhost URL and really does point at the visitor's own machine. The unnamed callers
+	// -- transport modes, feature flags, the STUN list -- have fallbacks that ARE the intended
+	// production values, so warning about them was pure noise, and claiming a value of `false`
+	// or `mls` "points at this browser's own machine" was simply false. It sent at least one
+	// person hunting a misconfiguration while the actual fault was an unrelated render crash.
+	if (!onLocalhost && name) {
 		console.error(
-			`[config] ${name ?? "a VITE_* variable"} was not set at build time — falling back to ` +
-				`${fallback}, which points at this browser's own machine. This build is misconfigured.`,
+			`[config] ${name} was not set at build time — falling back to ${fallback}, which ` +
+				`points at this browser's own machine. This build is misconfigured.`,
 		);
 	}
 	return normalized ? normalized : fallback;
@@ -102,7 +108,9 @@ export const CHAT_BLOSSOM_URL = trimTrailingSlash(readEnv(import.meta.env.VITE_C
  *  - "nostr" — NIP-17 gift-wrapped DMs (T5), the earlier E2E design.
  *  - "websocket" — the WebSocket+Postgres transport. Server-held key, so the platform CAN
  *    read it. Must be asked for by name.
- * "nostr" and "mls" both require an nsec-based login (no NIP-07 signer).
+ * "nostr" and "mls" currently require an nsec login. That is this implementation, not
+ * MLS: the Nostr secret is used only to sign the key package and to wrap/unwrap
+ * welcomes, all of which NIP-07 can do. Extension support is scoped, not blocked.
  *
  * An unrecognized value resolves to "mls" rather than falling through to "websocket": a typo
  * in a deploy env must not silently downgrade privileged client communications to a transport

@@ -20,6 +20,7 @@ import api from './components/Utils/apiClient';
 import CounselCarousel from './components/Client/Lawyers/CounselCarousel';
 import Logomark from './components/Misc/Logomark';
 import PublicNav from './components/Misc/PublicNav';
+import StatusLink from './components/Status/StatusLink';
 import { goToAnchor } from './components/Misc/anchorNav';
 
 const PILLARS = [
@@ -52,7 +53,7 @@ const STEPS = [
   {
     n: '02',
     title: 'Auto-draft',
-    body: "MIL - Online assembles affidavits, pleadings, and filings from your firm's templates — in minutes, not days.",
+    body: "MoreInLaw assembles affidavits, pleadings, and filings from your firm's templates — in minutes, not days.",
   },
   {
     n: '03',
@@ -72,7 +73,7 @@ const HERO_SUB_SIZE = 'clamp(1.05rem, 2.2vw, 1.6rem)';
 const SECTION_H2_SIZE = 'clamp(2rem, 4vw, 3.2rem)';
 
 /** Landing page: auto-redirects logged-in users by role; otherwise shows the
- *  public "choose your counsel" marketing storefront (MIL - Online brand). */
+ *  public "choose your counsel" marketing storefront (MoreInLaw brand). */
 function App() {
   const navigate = useNavigate();
   const theme = useTheme();
@@ -169,7 +170,7 @@ function App() {
                 mx: 'auto',
               }}
             >
-              Book a virtual consultation with MIL - Online counsel — pick a specialist below,
+              Book a virtual consultation with MoreInLaw counsel — pick a specialist below,
               settle in Bitcoin, and get court-ready drafts in minutes.
             </Typography>
             <Button
@@ -306,6 +307,21 @@ function App() {
             <Typography variant="caption" sx={{ color: onDarkDim }}>
               © All rights reserved
             </Typography>
+            <Typography
+              component="a"
+              href="/privacy"
+              variant="caption"
+              sx={{
+                color: onDarkDim,
+                textDecoration: 'underline',
+                textUnderlineOffset: 2,
+                '&:hover': { color: 'brand.goldBright' },
+              }}
+            >
+              Privacy
+            </Typography>
+            <Box sx={{ flex: 1 }} />
+            <StatusLink color={onDarkDim} />
           </Box>
         </Container>
       </Box>

@@ -80,6 +80,23 @@ export const convertToHex = (npub: string): string | null => {
  * through — but it is a publish-path bug, not something to "fix" by narrowing this type, which
  * would only hide which readers are affected.
  */
+/**
+ * The display name from whichever of the three keys a profile actually carries.
+ *
+ * `publishMetadata` (nsec) writes `displayName` and `display_name`;
+ * `publishMetadataExtension` writes `display_name` and `DisplayName`. A reader that checks only
+ * `displayName` therefore finds nothing on an extension-signed profile and falls through to the
+ * raw npub -- which is exactly what the lawyer list did.
+ *
+ * `display_name` is checked first: it is the NIP-01 convention and the one key both publish
+ * paths agree on.
+ */
+export function resolveDisplayName(meta: Metadata | null | undefined): string | undefined {
+  if (!meta) return undefined;
+  const candidates = [meta.display_name, meta.DisplayName, meta.displayName, meta.name];
+  return candidates.find((v) => typeof v === "string" && v.trim().length > 0)?.trim();
+}
+
 export interface Metadata {
   display_name?: string;
   DisplayName?: string;

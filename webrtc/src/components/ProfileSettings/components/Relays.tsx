@@ -53,7 +53,7 @@ function RelaySettings() {
         }}
       >
         <Typography variant="body2" color="text.secondary">
-          These relays are pre-configured for stable access to the Auto Drafter network.
+          These relays are pre-configured for stable access to the MoreInLaw network.
           No changes are required for the platform to work.
         </Typography>
       </Box>

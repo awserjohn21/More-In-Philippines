@@ -1,4 +1,5 @@
 import api from "./apiClient";
+import { downloadBlob } from "./downloadFile";
 
 /**
  * Resolves a stored file reference to a viewable, non-shareable blob: URL.
@@ -9,7 +10,7 @@ import api from "./apiClient";
  * URL out of the browser chrome entirely — it's scoped to this tab/session
  * and dies when revoked or the page unloads.
  */
-export async function resolveDocumentUrl(fileKey: string): Promise<string | undefined> {
+async function fetchDocumentBlob(fileKey: string): Promise<Blob | undefined> {
   let url: string | undefined;
 
   if (/^https?:\/\//i.test(fileKey)) {
@@ -22,6 +23,26 @@ export async function resolveDocumentUrl(fileKey: string): Promise<string | unde
 
   const res = await fetch(url);
   if (!res.ok) throw new Error(`Failed to fetch document (${res.status})`);
-  const blob = await res.blob();
-  return URL.createObjectURL(blob);
+  return res.blob();
+}
+
+export async function resolveDocumentUrl(fileKey: string): Promise<string | undefined> {
+  const blob = await fetchDocumentBlob(fileKey);
+  return blob ? URL.createObjectURL(blob) : undefined;
+}
+
+const EXTENSIONS: Record<string, string> = {
+  "application/pdf": "pdf",
+  "image/jpeg": "jpg",
+  "image/png": "png",
+  "image/webp": "webp",
+};
+
+/** Saves a stored file to disk. Returns false when the key resolves to nothing. */
+export async function downloadStoredDocument(fileKey: string, baseName: string): Promise<boolean> {
+  const blob = await fetchDocumentBlob(fileKey);
+  if (!blob) return false;
+  const ext = EXTENSIONS[blob.type];
+  downloadBlob(blob, ext ? `${baseName}.${ext}` : baseName);
+  return true;
 }

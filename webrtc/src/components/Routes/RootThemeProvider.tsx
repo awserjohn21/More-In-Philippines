@@ -11,7 +11,7 @@ import { lightTheme, applyBranding } from "../../theme";
  * screens and the invite-redemption page render under — the pages a client sees *before* they
  * have an account, and therefore the ones where a firm's own colours matter most. Until now
  * they took `lightTheme` verbatim and a white-labelled instance still greeted visitors in
- * MIL - Online's palette.
+ * MoreInLaw's palette.
  *
  * Always light: there is no mode toggle before login, and the toggle's store is per-account.
  * Authenticated routes re-apply the same branding over whichever mode is chosen, so a value

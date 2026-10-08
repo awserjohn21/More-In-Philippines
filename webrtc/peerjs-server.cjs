@@ -14,6 +14,7 @@
 // deny-and-destroy shape. Policy lives in the Rust backend; this process verifies the
 // signature locally and asks.
 const https = require('https');
+const http = require('http');
 const fs = require('fs');
 const path = require('path');
 // Same reasoning as yjs-server.cjs: load webrtc/.env from __dirname so cwd doesn't matter,
@@ -26,10 +27,88 @@ const { ExpressPeerServer } = require('peer');
 
 const host = process.env.HOST || '0.0.0.0';
 const port = parseInt(process.env.PEER_PORT || '9000', 10);
+// Mirrors yjs-server.cjs and the Rust backend's USE_HTTPS toggle: local dev terminates TLS
+// itself (default, unchanged), but behind Caddy this process speaks plain HTTP on its internal
+// port. Certs are read only when actually needed -- a deploy with USE_HTTPS=false must never
+// depend on local mkcert files existing.
+const useHttps = (process.env.USE_HTTPS ?? 'true') !== 'false';
 const certFile = process.env.SSL_CERT || './localhost+2.pem';
 const keyFile = process.env.SSL_KEY || './localhost+2-key.pem';
 const apiUrl = (process.env.API_URL || 'https://localhost:6969').replace(/\/+$/, '');
 const peerPath = process.env.PEER_PATH || '/peerjs';
+
+// The backend speaks TLS with an mkcert certificate in local dev, and Node -- unlike a browser
+// the developer already clicked through -- rejects it. `resolveAccess` fails closed, so the
+// policy lookup throwing means every CLIENT is denied while the HOST sails through, because the
+// host path short-circuits on `roomId === userId` and never calls the backend at all. The
+// symptom is a room where the lawyer connects and the client sits at "Connecting...", reported
+// as "far side sent no candidates -- a signaling failure, not a NAT one".
+//
+// Two things this deliberately does NOT do, both of which an earlier version got wrong:
+//
+//   * It does not test the URL with `startsWith`. `https://localhost.attacker.example` begins
+//     with `https://localhost`, so a prefix test is an allowlist bypass, not an allowlist. The
+//     hostname is parsed and compared exactly.
+//   * It does not set NODE_TLS_REJECT_UNAUTHORIZED. That is process-wide and would disable
+//     certificate checking for every outbound connection this process ever makes. The relaxed
+//     agent below is handed to the one backend request and nothing else.
+//
+// A deployment sets API_URL to http://backend:6969 (plain HTTP inside the compose network,
+// Caddy terminates TLS at the edge), so none of this is reachable there.
+const apiIsLoopbackTls = (() => {
+  try {
+    const u = new URL(apiUrl);
+    return u.protocol === 'https:' && ['localhost', '127.0.0.1', '[::1]', '::1'].includes(u.hostname);
+  } catch {
+    return false;
+  }
+})();
+
+/** Relaxed ONLY for the loopback dev backend; undefined everywhere else, so the default
+ *  verifying agent is used. */
+const policyAgent = apiIsLoopbackTls ? new https.Agent({ rejectUnauthorized: false }) : undefined;
+
+if (apiIsLoopbackTls) {
+  console.warn(
+    `[peerjs] ${apiUrl} is loopback over TLS -- accepting its self-signed certificate for the ` +
+      'room-policy call only. Local development; a remote https:// API_URL gets no exemption.',
+  );
+}
+
+/**
+ * GET returning { ok, status, body }, so the policy call can carry `policyAgent`.
+ *
+ * Node's global fetch takes no `agent`, and the alternative -- a process-wide TLS escape
+ * hatch -- is exactly what must not happen here. Hand-rolled for the same reason verifyToken
+ * above is: one small request shape, against pulling in a dependency.
+ */
+function getJson(url, { headers, timeoutMs }) {
+  return new Promise((resolve, reject) => {
+    const u = new URL(url);
+    const lib = u.protocol === 'https:' ? https : http;
+    const req = lib.request(
+      u,
+      { method: 'GET', headers, agent: u.protocol === 'https:' ? policyAgent : undefined },
+      (res) => {
+        let body = '';
+        res.setEncoding('utf8');
+        res.on('data', (chunk) => {
+          body += chunk;
+        });
+        res.on('end', () =>
+          resolve({
+            ok: res.statusCode >= 200 && res.statusCode < 300,
+            status: res.statusCode,
+            json: () => JSON.parse(body),
+          }),
+        );
+      },
+    );
+    req.setTimeout(timeoutMs, () => req.destroy(new Error(`timed out after ${timeoutMs}ms`)));
+    req.on('error', reject);
+    req.end();
+  });
+}
 
 const jwtSecret = process.env.JWT_SECRET;
 if (!jwtSecret) {
@@ -45,28 +124,49 @@ if (!jwtSecret) {
 // algorithm-confusion attacks are structurally impossible here.
 
 /** Verifies an HS256 access token and returns its claims, or null. */
+/** `verifyToken` returns one of these instead of a bare null, so a 401 can say which of its
+ *  six failure modes fired -- they need very different fixes, and one shared message sent
+ *  operators hunting a network fault when the real cause was a stale token or a mismatched
+ *  secret. */
+const reject = (reason) => ({ claims: null, reason });
+
 const verifyToken = (token) => {
   const parts = token.split('.');
-  if (parts.length !== 3) return null;
+  if (parts.length !== 3) return reject('malformed (not three dot-separated segments)');
 
   const expected = Buffer.from(
     crypto.createHmac('sha256', jwtSecret).update(`${parts[0]}.${parts[1]}`).digest('base64url'),
   );
   const actual = Buffer.from(parts[2]);
-  if (actual.length !== expected.length || !crypto.timingSafeEqual(actual, expected)) return null;
+  if (actual.length !== expected.length || !crypto.timingSafeEqual(actual, expected)) {
+    // Overwhelmingly means this process and the backend disagree about JWT_SECRET, which is
+    // worth saying outright -- it is otherwise indistinguishable from a forged token, and an
+    // operator chasing a mismatched .env gets no hint at all.
+    return reject('signature does not verify (JWT_SECRET mismatch with the backend?)');
+  }
 
   let claims;
   try {
     claims = JSON.parse(Buffer.from(parts[1], 'base64url').toString());
   } catch {
-    return null;
+    return reject('payload is not JSON');
   }
-  if (claims.token_type !== 'access') return null;
+  if (claims.token_type !== 'access') {
+    return reject(`token_type is "${claims.token_type}", expected "access"`);
+  }
   // 30s of leeway, matching yjs-server.cjs: this process and the Rust backend may sit on
   // different hosts, and a 5-minute token leaves no room for clock skew.
-  if (typeof claims.exp !== 'number' || claims.exp * 1000 + 30_000 <= Date.now()) return null;
-  if (!Number.isInteger(claims.user_id)) return null;
-  return claims;
+  if (typeof claims.exp !== 'number') return reject('no expiry claim');
+  if (claims.exp * 1000 + 30_000 <= Date.now()) {
+    // The ordinary one: access tokens live ~5 minutes, so a tab that sat idle, or a client
+    // that connected while the backend was still starting and could not refresh, lands here.
+    // Both recover on their own once a refresh succeeds -- a burst of these during startup is
+    // not a fault.
+    const agoSecs = Math.round((Date.now() - claims.exp * 1000) / 1000);
+    return reject(`expired ${agoSecs}s ago (client should refresh and retry)`);
+  }
+  if (!Number.isInteger(claims.user_id)) return reject('no usable user_id claim');
+  return { claims, reason: null };
 };
 
 // ── Peer ids ─────────────────────────────────────────────────────────────────
@@ -107,9 +207,9 @@ const resolveAccess = async (userId, roomId, token) => {
 
   let access = 'none';
   try {
-    const res = await fetch(`${apiUrl}/api/rooms/${roomId}/access`, {
+    const res = await getJson(`${apiUrl}/api/rooms/${roomId}/access`, {
       headers: { Authorization: `Bearer ${token}` },
-      signal: AbortSignal.timeout(3000),
+      timeoutMs: 3000,
     });
     // The endpoint answers 200 for allow *and* deny, so any non-2xx means the policy
     // could not run -- treat it as broken, not as a decision.
@@ -142,10 +242,12 @@ setInterval(() => {
 
 // ── Server ───────────────────────────────────────────────────────────────────
 const app = express();
-const server = https.createServer(
-  { key: fs.readFileSync(keyFile), cert: fs.readFileSync(certFile) },
-  app,
-);
+const server = useHttps
+  ? https.createServer(
+      { key: fs.readFileSync(keyFile), cert: fs.readFileSync(certFile) },
+      app,
+    )
+  : http.createServer(app);
 
 /**
  * `noServer: true` is the whole trick. `peer` otherwise passes `{ server }` straight to
@@ -184,8 +286,9 @@ server.on('upgrade', async (req, socket, head) => {
   // The access token rides in `token` because the PeerJS client sends no other
   // caller-controlled parameter on the handshake.
   const token = url.searchParams.get('token');
-  const claims = token && verifyToken(token);
-  if (!claims) return deny(socket, 401, `room ${roomId}: missing or invalid token`);
+  const verified = token ? verifyToken(token) : reject('no token on the connection');
+  const claims = verified.claims;
+  if (!claims) return deny(socket, 401, `room ${roomId}: ${verified.reason}`);
 
   const access = await resolveAccess(claims.user_id, roomId, token);
   if (access === 'none') {
@@ -207,5 +310,6 @@ server.on('upgrade', async (req, socket, head) => {
 });
 
 server.listen(port, host, () => {
-  console.log(`[peerjs] authenticated signaling server on wss://${host}:${port}${peerPath}`);
+  const scheme = useHttps ? 'wss' : 'ws';
+  console.log(`[peerjs] authenticated signaling server on ${scheme}://${host}:${port}${peerPath}`);
 });

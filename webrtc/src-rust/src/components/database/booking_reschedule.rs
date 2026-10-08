@@ -72,6 +72,16 @@ async fn slot_conflicts(
     Ok(calendar_conflict)
 }
 
+/// The dedupe index allows one reminder per booking, so a moved booking must lose its old one
+/// to be reminded again at the new time.
+async fn clear_reminders(conn: &mut sqlx::PgConnection, slot_id: i64) -> Result<(), sqlx::Error> {
+    sqlx::query("DELETE FROM public.notifications WHERE notif_type = 'booking_reminder' AND reference_id = $1")
+        .bind(slot_id)
+        .execute(&mut *conn)
+        .await?;
+    Ok(())
+}
+
 /// POST /db_api/booking/{slot_id}/reschedule — a client proposes a new time for their own
 /// booking. The booking's actual time is untouched until the lawyer accepts. Fails fast on
 /// an obvious overlap, but that check is advisory: `accept_reschedule` re-checks inside its
@@ -368,6 +378,13 @@ pub async fn accept_reschedule(
         }
     })?;
 
+    clear_reminders(&mut tx, request.slot_id)
+        .await
+        .map_err(|e| {
+            error!(error = ?e, "failed to clear reminders on reschedule accept");
+            ApiError::Db(e)
+        })?;
+
     sqlx::query!(
         "UPDATE public.booking_reschedule_requests SET status = 'accepted', decided_at = now(), updated_at = now()
          WHERE id = $1",
@@ -591,4 +608,164 @@ pub async fn list_owed_refunds(
 /// True if a Postgres error is a unique-constraint violation (SQLSTATE 23505).
 fn is_unique_violation(e: &sqlx::Error) -> bool {
     matches!(e, sqlx::Error::Database(db_err) if db_err.code().as_deref() == Some("23505"))
+}
+
+#[derive(serde::Deserialize)]
+pub struct LawyerRescheduleBody {
+    pub start_time: chrono::DateTime<Utc>,
+    pub end_time: chrono::DateTime<Utc>,
+}
+
+/// POST /db_api/lawyer/booking/{slot_id}/reschedule — the lawyer moves one of their own
+/// bookings. Lawyers reschedule rather than cancel; the client is told the new time.
+pub async fn lawyer_reschedule(
+    req: HttpRequest,
+    pool: web::Data<sqlx::PgPool>,
+    slot_id: web::Path<i64>,
+    body: web::Json<LawyerRescheduleBody>,
+) -> Result<HttpResponse, ApiError> {
+    let claims = claims_from_req(&req).map_err(|e| ApiError::Unauthorized(e.to_string()))?;
+    let lawyer_id = i64::from(claims.user_id);
+    let slot_id = slot_id.into_inner();
+
+    if body.end_time <= body.start_time {
+        return Err(ApiError::BadRequest(
+            "The end time must be after the start time".into(),
+        ));
+    }
+    if body.start_time <= Utc::now() {
+        return Err(ApiError::BadRequest(
+            "The new time must be in the future".into(),
+        ));
+    }
+
+    let mut tx = pool.begin().await.map_err(|e| {
+        error!(error = ?e, "failed to begin lawyer_reschedule tx");
+        ApiError::Db(e)
+    })?;
+
+    // Same per-lawyer lock as accept_reschedule: overlapping moves must not both pass the check.
+    sqlx::query("SELECT pg_advisory_xact_lock($1, $2)")
+        .bind(ADVISORY_LOCK_CLASS_LAWYER_SLOTS)
+        .bind(claims.user_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| {
+            error!(error = ?e, "failed to take lawyer slot lock on lawyer reschedule");
+            ApiError::Db(e)
+        })?;
+
+    let client_id: Option<i64> = sqlx::query_scalar(
+        "SELECT client_id FROM public.lawyer_time_slots
+         WHERE id = $1 AND lawyer_id = $2 AND status = 'booked' AND start_time > now()
+         FOR UPDATE",
+    )
+    .bind(slot_id)
+    .bind(lawyer_id)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(|e| {
+        error!(error = ?e, "failed to load booking for lawyer reschedule");
+        ApiError::Db(e)
+    })?
+    .ok_or_else(|| ApiError::NotFound("Booking not found or already started".into()))?;
+
+    if slot_conflicts(
+        &mut tx,
+        lawyer_id,
+        body.start_time,
+        body.end_time,
+        Some(slot_id),
+    )
+    .await
+    .map_err(|e| {
+        error!(error = ?e, "failed to check conflict on lawyer reschedule");
+        ApiError::Db(e)
+    })? {
+        return Err(ApiError::ConflictWithCode(
+            "That time overlaps another booking or a blocked time".into(),
+            "SLOT_CONFLICT",
+        ));
+    }
+
+    sqlx::query(
+        "UPDATE public.lawyer_time_slots SET start_time = $1, end_time = $2, updated_at = now()
+         WHERE id = $3",
+    )
+    .bind(body.start_time)
+    .bind(body.end_time)
+    .bind(slot_id)
+    .execute(&mut *tx)
+    .await
+    .map_err(|e| {
+        error!(error = ?e, "failed to move booking on lawyer reschedule");
+        if is_unique_violation(&e) {
+            ApiError::ConflictWithCode("That time overlaps another booking".into(), "SLOT_CONFLICT")
+        } else {
+            ApiError::Db(e)
+        }
+    })?;
+
+    // A pending client request for this booking is superseded by the lawyer's own move.
+    sqlx::query(
+        "UPDATE public.booking_reschedule_requests
+            SET status = 'declined', decided_at = now(), updated_at = now()
+          WHERE slot_id = $1 AND status = 'pending'",
+    )
+    .bind(slot_id)
+    .execute(&mut *tx)
+    .await
+    .map_err(|e| {
+        error!(error = ?e, "failed to supersede pending reschedule request");
+        ApiError::Db(e)
+    })?;
+
+    clear_reminders(&mut tx, slot_id).await.map_err(|e| {
+        error!(error = ?e, "failed to clear reminders on lawyer reschedule");
+        ApiError::Db(e)
+    })?;
+
+    if let Some(client_id) = client_id {
+        // One per booking under the dedupe index: replace an earlier move's notice so the
+        // client hears about this one.
+        sqlx::query(
+            "DELETE FROM public.notifications
+              WHERE recipient_user_id = $1 AND notif_type = 'booking_rescheduled' AND reference_id = $2",
+        )
+        .bind(client_id as i32)
+        .bind(slot_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| {
+            error!(error = ?e, "failed to clear earlier booking_rescheduled notification");
+            ApiError::Db(e)
+        })?;
+
+        let body_json = serde_json::json!({
+            "lawyer_npub": claims.sub,
+            "start_time": body.start_time,
+        })
+        .to_string();
+        create_notification(
+            &mut *tx,
+            CreateNotificationParams {
+                recipient_user_id: client_id as i32,
+                notif_type: NotifType::BookingRescheduled,
+                body: Some(&body_json),
+                reference_id: Some(slot_id),
+            },
+        )
+        .await
+        .map_err(|e| {
+            error!(error = ?e, "failed to write booking_rescheduled notification");
+            ApiError::Db(e)
+        })?;
+    }
+
+    tx.commit().await.map_err(|e| {
+        error!(error = ?e, "lawyer_reschedule commit failed");
+        ApiError::Db(e)
+    })?;
+
+    Ok(HttpResponse::Ok().json(serde_json::json!({ "status": "rescheduled" })))
 }

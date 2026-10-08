@@ -68,7 +68,7 @@ function PendingRequest({
     <Box sx={{ border: "1px solid", borderColor: "warning.main", borderRadius: 1, p: 1.5, display: "flex", flexDirection: "column", gap: 1 }}>
       <Box>
         <Typography variant="caption" color="warning.main" sx={{ display: "block", textTransform: "uppercase", letterSpacing: "0.1em", fontSize: "0.65rem", fontWeight: 600 }}>
-          Awaiting your confirmation
+          Needs verification
         </Typography>
         <Typography variant="body2" sx={{ fontWeight: 500 }}>
           {timeFmt.format(new Date(booking.start_time))}
@@ -93,10 +93,10 @@ function PendingRequest({
 
       <Box sx={{ display: "flex", gap: 1 }}>
         <Button size="small" variant="contained" disabled={busy} onClick={() => onDecide(booking.id, "confirm")} sx={{ textTransform: "none" }}>
-          Confirm
+          Verify
         </Button>
         <Button size="small" variant="outlined" color="error" disabled={busy} onClick={() => onDecide(booking.id, "decline")} sx={{ textTransform: "none" }}>
-          Decline
+          Reject
         </Button>
       </Box>
     </Box>
@@ -235,7 +235,8 @@ export default function ClientsPage() {
               No matters yet — one opens here once a client books a consultation with you.
             </Typography>
           ) : (
-            <Box sx={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(min(300px, 100%),1fr))", gap: 2 }}>
+            <Box sx={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(min(300px, 100%),1fr))", gap: 2, alignItems: "start" }}>
+              {/* `start`: a card with several pending requests must not stretch its row-mates. */}
               {clients.map((c) => (
                 <AccentCard key={c.id}>
                   <CardContent sx={{ display: "flex", flexDirection: "column", gap: 1.75, flex: 1 }}>

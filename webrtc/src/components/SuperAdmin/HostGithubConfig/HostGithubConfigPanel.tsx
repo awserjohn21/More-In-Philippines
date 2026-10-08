@@ -80,7 +80,7 @@ function HostGithubConfigPanel() {
       <Typography variant="body2" color="text.secondary" sx={{ mb: 3, mt: -2 }}>
         Operational issues reported by staff and users — the database or payments being down —
         are filed as GitHub issues to this deployment's own repo. Software and security bugs
-        always go to the MIL - Online maintainers' repo instead.
+        always go to the MoreInLaw maintainers' repo instead.
       </Typography>
 
       {error ? (

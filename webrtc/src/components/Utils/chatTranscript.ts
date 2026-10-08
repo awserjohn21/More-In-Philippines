@@ -32,7 +32,7 @@ export interface TranscriptMeta {
 }
 
 /** Used wherever branding has not been set. Mirrors BrandingState's own default. */
-const DEFAULT_NAME = "MIL - Online";
+const DEFAULT_NAME = "MoreInLaw";
 
 /** `2026-09-22 14:03:07` in the exporter's own timezone — a record is read by a human, locally. */
 function stamp(ms: number): string {

@@ -352,6 +352,18 @@ async fn resolve_document_access(
         return Ok(Some((allowed, storage::document_bucket())));
     }
 
+    // A runtime query rather than `query!`, so no `.sqlx` cache entry is needed for it.
+    if let Some((client_id, lawyer_id)) = sqlx::query_as::<_, (i32, i32)>(
+        "SELECT client_id, lawyer_id FROM screening_submissions WHERE signed_declaration_key = $1",
+    )
+    .bind(key)
+    .fetch_optional(pool)
+    .await?
+    {
+        let allowed = client_id == claims.user_id || lawyer_id == claims.user_id;
+        return Ok(Some((allowed, storage::document_bucket())));
+    }
+
     if let Some(row) = sqlx::query!(
         "SELECT lawyer_id FROM affidavit_screening_submissions
          WHERE selfie_key = $1 OR affidavit_key = $1 OR id_card_key = $1",
@@ -435,7 +447,7 @@ pub async fn get_geocode_address(
             ("limit", "1"),
             ("addressdetails", "1"),
         ])
-        .header("User-Agent", "MIL-Online/1.0 (dev1@main-org.example)")
+        .header("User-Agent", "MoreInLaw/1.0 (dev1@main-org.example)")
         .send()
         .await;
 

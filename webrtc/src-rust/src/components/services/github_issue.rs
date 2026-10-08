@@ -236,7 +236,7 @@ fn build_issue_body(ctx: &TicketIssueContext<'_>) -> String {
     let ticket_body = truncate_chars(ctx.body, NARRATIVE_FIELD_BUDGET);
 
     let mut body = format!(
-        "**MIL - Online support ticket #{}** — severity `{}`, reported by `{}` at {}\n\n{}",
+        "**MoreInLaw support ticket #{}** — severity `{}`, reported by `{}` at {}\n\n{}",
         ctx.ticket_id,
         ctx.severity,
         ctx.reporter_role,

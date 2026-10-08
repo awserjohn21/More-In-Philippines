@@ -751,7 +751,7 @@ pub async fn verify_id(
 // `sign_lawyer` removal above — nothing in the codebase called them (confirmed:
 // no route registration, no other caller), and no verifier endpoint has ever
 // consumed their AUTODRAFTER_SECRET-signature check. Badge verification does not
-// need an MIL-Online-hosted endpoint at all — the Nostr layer is verified by
+// need an MoreInLaw-hosted endpoint at all — the Nostr layer is verified by
 // checking the event's own signature against the issuing Host's key (see
 // `services::nostr_badge`), not by asking this server.
 
