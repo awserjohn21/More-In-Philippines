@@ -87,10 +87,11 @@ To cut it locally without uploading: `bash webrtc/scripts/chunker.sh /tmp/chunk`
 
 ## If the run fails
 
-- **Before "Sign in to Google Cloud"**: the chunker's tests, the embedding step, or the chunk self-check failed. Nothing was uploaded.
+- **During "Cut the chunks"**: the chunker's tests, the embedding step, or the chunk self-check failed. Nothing was uploaded.
   The self-check fails on test files in the chunks, on a size outside 1–20 MB, or on a missing `src/main.rs` or `ui/` file.
 - **During upload**: `latest.json` isn't written (it is written last, after both files), so the helper keeps last week's chunks.
-- **A re-run on the same commit** keeps the existing chunks and rewrites `latest.json` with the same content.
+- **A re-run on the same commit** stops early when `latest.json` already names that commit. Tick **force** in Run workflow to cut and publish it again.
+- **A corrupt toolchain or build**, or wanting a newer Rust: delete `~/.cache/autodrafter-chunk-sync` on the runner. The next run reinstalls and rebuilds (about 5 minutes longer once). The Rust version is otherwise frozen at whatever the first run installed.
 
 ## Keeping in step with MIL - Offline
 
