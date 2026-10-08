@@ -24,6 +24,7 @@ pub mod session_documents;
 pub mod session_events;
 pub mod status;
 pub mod support_tickets;
+pub mod vd_chunk;
 pub mod tab_permissions;
 pub mod turn;
 pub mod user_deletion;
