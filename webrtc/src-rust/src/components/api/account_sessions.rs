@@ -100,7 +100,7 @@ async fn report_lost_device(
             npub: &claims.sub,
             role: &role,
         };
-        // false just means they were not verified; sessions are still ended below.
+        // None just means they were not verified; sessions are still ended below.
         revoke_lawyer(
             pool.get_ref(),
             cache.get_ref(),

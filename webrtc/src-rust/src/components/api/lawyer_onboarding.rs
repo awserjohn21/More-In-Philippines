@@ -556,7 +556,7 @@ pub async fn revoke_lawyer_verification(
         npub: &claims.sub,
         role: &claims.role,
     };
-    let revoked = revoke_lawyer(
+    let bookings = revoke_lawyer(
         pool.get_ref(),
         cache.get_ref(),
         user_id,
@@ -568,14 +568,15 @@ pub async fn revoke_lawyer_verification(
     .map_err(|e| {
         error!(error = ?e, user_id, "DB error revoking lawyer");
         ApiError::Db(e)
+    })?
+    .ok_or_else(|| {
+        ApiError::ConflictWithCode("Lawyer is not currently verified".into(), "NOT_VERIFIED")
     })?;
-    if !revoked {
-        return Err(ApiError::ConflictWithCode(
-            "Lawyer is not currently verified".into(),
-            "NOT_VERIFIED",
-        ));
-    }
-    Ok(HttpResponse::Ok().json(serde_json::json!({ "status": "revoked" })))
+    // Bookings are held; the Host handles them by hand.
+    Ok(HttpResponse::Ok().json(serde_json::json!({
+        "status": "revoked",
+        "upcoming_bookings": bookings,
+    })))
 }
 
 /// DELETE /api/superadmin/lawyers/{npub}/delete
