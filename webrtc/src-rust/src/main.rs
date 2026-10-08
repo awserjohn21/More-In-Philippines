@@ -24,7 +24,7 @@ use crate::components::api::chat::{
 };
 use crate::components::api::lawyer_onboarding::{
     approve_badge_request, approve_lawyer, delete_lawyer, get_detail, get_evidence, list_pending,
-    reject_badge_request, reject_lawyer, revoke_lawyer_verification,
+    reject_badge_request, reject_lawyer, reopen_submission, revoke_lawyer_verification,
 };
 use crate::components::authentication::chat_auth::require_chat_participant;
 use crate::components::authentication::client_auth::verify_login;
@@ -702,6 +702,10 @@ async fn main() -> std::io::Result<()> {
                             .route("/{npub}/approve", web::post().to(approve_lawyer))
                             .route("/{npub}/reject", web::post().to(reject_lawyer))
                             .route("/{npub}/revoke", web::post().to(revoke_lawyer_verification))
+                            .route(
+                                "/{npub}/submissions/{submission_id}/reopen",
+                                web::post().to(reopen_submission),
+                            )
                             .route("/{npub}/delete", web::delete().to(delete_lawyer))
                             .route(
                                 "/{npub}/badge_request/approve",

@@ -421,7 +421,40 @@ pub async fn approve_lawyer(
         ApiError::Db(e)
     })?;
 
-    // Re-approval after a revocation restores verification.
+    let submission_id = match &body {
+        Some(b) => b.submission_id,
+        None => resolve_latest_submission_id(user_id, &mut *tx)
+            .await
+            .map_err(|e| {
+                error!(error = ?e, user_id, "DB error resolving latest submission for approval");
+                ApiError::Db(e)
+            })?,
+    };
+
+    // A revoked lawyer is re-approved only on a new pending submission, never on the evidence
+    // (or key) that was revoked. Returning drops the transaction, undoing the upsert above.
+    let revoked_without_new: bool = sqlx::query_scalar(
+        "SELECT lar.verification_status = 'revoked'
+                AND NOT EXISTS (SELECT 1 FROM affidavit_screening_submissions s
+                                 WHERE s.id = $2 AND s.lawyer_id = lar.user_id
+                                   AND s.status = 'pending')
+           FROM lawyer_approval_requests lar WHERE lar.user_id = $1",
+    )
+    .bind(user_id)
+    .bind(submission_id)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(|e| {
+        error!(error = ?e, user_id, "DB error checking revoked lawyer before approval");
+        ApiError::Db(e)
+    })?;
+    if revoked_without_new {
+        return Err(ApiError::ConflictWithCode(
+            "A revoked lawyer needs a new submission before approval".into(),
+            "NEW_SUBMISSION_REQUIRED",
+        ));
+    }
+
     sqlx::query(
         "UPDATE lawyer_approval_requests SET verification_status = 'active' WHERE user_id = $1",
     )
@@ -432,16 +465,6 @@ pub async fn approve_lawyer(
         error!(error = ?e, user_id, "DB error restoring lawyer verification");
         ApiError::Db(e)
     })?;
-
-    let submission_id = match &body {
-        Some(b) => b.submission_id,
-        None => resolve_latest_submission_id(user_id, &mut *tx)
-            .await
-            .map_err(|e| {
-                error!(error = ?e, user_id, "DB error resolving latest submission for approval");
-                ApiError::Db(e)
-            })?,
-    };
 
     if let Some(submission_id) = submission_id {
         sqlx::query!(
@@ -462,7 +485,6 @@ pub async fn approve_lawyer(
         ApiError::Db(e)
     })?;
 
-    // Cached until the renewal worker evicts it on expiry (`services::lawyer_renewal`).
     cache.mark_approved(user_id);
 
     // Issue the platform badge from this approval chokepoint (best-effort,
@@ -626,9 +648,8 @@ pub async fn reject_lawyer(
         ApiError::Db(e)
     })?;
 
-    // Approval is terminal: once a lawyer is approved, they can never be rejected
-    // afterward (this is also what makes it safe to cache "approved" permanently — see
-    // `ApprovalCache`). Check current status inside the same transaction before writing.
+    // An approved lawyer is revoked (`/revoke`), never rejected. Checked inside the same
+    // transaction before writing.
     let current_status = sqlx::query_scalar!(
         "SELECT lar.approval_status
          FROM users u JOIN lawyer_approval_requests lar ON lar.user_id = u.id
@@ -698,25 +719,8 @@ pub async fn reject_lawyer(
             error!(error = ?e, submission_id, "DB error rejecting submission");
             ApiError::Db(e)
         })?;
-
-        // A rejected submission is unreadable from now on: destroying its wrapped key is the
-        // erasure, since the bucket's locked retention keeps the ciphertext for months.
-        // `reviewed_hash` (the record of what was reviewed) was set at ingest and stays.
-        // Plaintext legacy rows (no wrapped key) are untouched and left to the retention sweep.
-        sqlx::query(
-            "UPDATE affidavit_screening_submissions
-                SET key_destroyed_at = now(),
-                    wrapped_file_key = NULL
-              WHERE id = $1 AND lawyer_id = $2 AND wrapped_file_key IS NOT NULL",
-        )
-        .bind(submission_id)
-        .bind(user_id)
-        .execute(&mut *tx)
-        .await
-        .map_err(|e| {
-            error!(error = ?e, submission_id, "DB error destroying evidence key on rejection");
-            ApiError::Db(e)
-        })?;
+        // The key is kept for the appeal window (`/reopen`); the retention worker's
+        // `shred_decided_keys` destroys it after the grace period, as for approvals.
     }
 
     tx.commit().await.map_err(|e| {
@@ -731,6 +735,107 @@ pub async fn reject_lawyer(
         "status": "ok",
         "message": "Lawyer rejected"
     })))
+}
+
+/// POST /api/superadmin/lawyers/{npub}/submissions/{submission_id}/reopen
+///
+/// Appeal window: puts a rejected submission and its lawyer back to `pending` while the
+/// evidence key still exists (`shred_decided_keys` destroys it after the grace period). Only
+/// the lawyer's latest submission, so a reopen never jumps a newer one.
+pub async fn reopen_submission(
+    claims: Claims,
+    pool: web::Data<PgPool>,
+    path: web::Path<(String, i64)>,
+) -> Result<HttpResponse, ApiError> {
+    let (npub, submission_id) = path.into_inner();
+
+    let mut tx = pool.begin().await.map_err(|e| {
+        error!(error = ?e, "DB error starting transaction");
+        ApiError::Db(e)
+    })?;
+
+    // (user_id, submission status, key destroyed, is latest, lawyer approval status)
+    let row: Option<(i32, String, bool, bool, String)> = sqlx::query_as(
+        "SELECT u.id, s.status::text, s.key_destroyed_at IS NOT NULL,
+                s.id = (SELECT MAX(l.id) FROM affidavit_screening_submissions l
+                         WHERE l.lawyer_id = u.id),
+                lar.approval_status::text
+           FROM users u
+           JOIN affidavit_screening_submissions s ON s.lawyer_id = u.id AND s.id = $2
+           JOIN lawyer_approval_requests lar ON lar.user_id = u.id
+          WHERE u.npub = $1 AND u.role = 'lawyer'
+          FOR UPDATE OF s, lar",
+    )
+    .bind(&npub)
+    .bind(submission_id)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(|e| {
+        error!(error = ?e, "DB error loading submission to reopen");
+        ApiError::Db(e)
+    })?;
+
+    let Some((user_id, status, destroyed, latest, approval)) = row else {
+        return Err(ApiError::NotFound("Submission not found".into()));
+    };
+    if destroyed {
+        return Err(ApiError::evidence_destroyed());
+    }
+    if status != "rejected" || !latest || approval != "rejected" {
+        return Err(ApiError::ConflictWithCode(
+            "Only the lawyer's latest rejected submission can be reopened".into(),
+            "NOT_REOPENABLE",
+        ));
+    }
+
+    sqlx::query(
+        "UPDATE affidavit_screening_submissions SET status = 'pending', updated_at = NOW()
+          WHERE id = $1",
+    )
+    .bind(submission_id)
+    .execute(&mut *tx)
+    .await
+    .map_err(|e| {
+        error!(error = ?e, submission_id, "DB error reopening submission");
+        ApiError::Db(e)
+    })?;
+    sqlx::query(
+        "UPDATE lawyer_approval_requests
+            SET approval_status = 'pending', rejection_feedback = NULL, updated_at = NOW()
+          WHERE user_id = $1",
+    )
+    .bind(user_id)
+    .execute(&mut *tx)
+    .await
+    .map_err(|e| {
+        error!(error = ?e, user_id, "DB error reopening lawyer approval");
+        ApiError::Db(e)
+    })?;
+
+    tx.commit().await.map_err(|e| {
+        error!(error = ?e, "DB error committing reopen");
+        ApiError::Db(e)
+    })?;
+
+    log_event(
+        pool.get_ref(),
+        LogEventParams {
+            category: "account_admin",
+            event_type: "lawyer.submission_reopened",
+            severity: "info",
+            actor_user_id: Some(claims.user_id),
+            actor_npub: Some(&claims.sub),
+            actor_role: Some(&claims.role),
+            message: "Rejected verification submission reopened",
+            details: Some(serde_json::json!({
+                "lawyer_user_id": user_id,
+                "submission_id": submission_id,
+            })),
+        },
+    )
+    .await;
+
+    Ok(HttpResponse::Ok().json(serde_json::json!({ "status": "pending" })))
 }
 
 #[derive(serde::Deserialize)]
