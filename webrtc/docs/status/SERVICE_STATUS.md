@@ -12,8 +12,9 @@ on: its database (sign-in and data), the video call servers, the storage for
 chat attachments, and the Nostr relays that carry messages. For each one it
 writes down a single line: working, slow or not working, and how long the
 check took. The status page only ever reads those lines back. It shows the
-latest state of each part, a bar of the last 90 days, and any incident someone
-has posted. Nobody updates the page by hand, so it cannot drift from what the
+latest state of each part, a bar of the last 90 days, and any incident: one
+opens by itself when a part has been down for five minutes, and closes when it
+answers again. Nobody updates the page by hand, so it cannot drift from what the
 checks actually saw.
 
 ## One minute, step by step
@@ -72,8 +73,11 @@ checks actually saw.
   hosts and ports. Visitors see what they would notice instead, such as
   "Calls connect, but shared notes during a call may not load." Relay
   addresses are public already and stay. A test guards this.
-- **Relays are judged as a group.** All reachable is up, none is down, some
-  is degraded: messages still get through the relays that answer.
+- **Relays are judged by whether messages get through.** Three or more of
+  five answering is up, with a note naming any that did not; one or two is
+  degraded; none is down. A message needs only one relay both sides share,
+  so counting a single dead relay as degraded kept the page amber for weeks
+  while messages were delivered.
 - **A part's key never changes; its label can.** History is stored under the
   key (`api`, `video`, `storage`, `relays`), so renaming "Chat attachments"
   is free, but renaming `storage` would orphan its 90 days.
@@ -82,8 +86,11 @@ checks actually saw.
 - **Phones show 30 days, desktops 90.** Ninety bars are too thin to tap on a
   phone. Uptime is worked out from the days actually shown, so the
   percentage matches the bar beside it.
-- **Incidents are posted with SQL for now.** They are rare, and an admin
-  screen is the first gap listed at the end.
+- **Outages post their own incident.** Five minutes of down checks in a row
+  opens one under a fixed title ("Video consultations cannot connect"), and
+  the first check that is not down resolves it. Five minutes, not one check,
+  so a blip never posts a public incident. The monitor only ever closes its
+  own incidents, found by that title; anything posted by hand is left alone.
 
 ## How it fits together
 
@@ -122,7 +129,7 @@ status_monitor.rs  --every 60 s-->  service_status_samples  --read-->  GET /api/
 | `api` | API and sign-in | `SELECT 1` on the database | answer over 1 s | error or timeout |
 | `video` | Video consultations | PeerJS (call signalling) and Yjs (shared notes) answer over HTTP | Yjs unreachable, or slower than 2 s | PeerJS unreachable |
 | `storage` | Chat attachments | existence check in the messaging bucket (works with S3 and the local-disk fallback) | slower than 2 s | error or timeout |
-| `relays` | Nostr relays | each relay's NIP-11 info document over HTTPS | some relays unreachable, or slower than 2 s | none reachable |
+| `relays` | Nostr relays | each relay's NIP-11 info document over HTTPS | fewer than three of five reachable, or slower than 2 s | none reachable |
 
 The relay list defaults to the five relays the web app uses. Rename a label in
 `COMPONENTS` freely; never change a key, or that component's history is
@@ -162,7 +169,11 @@ A test in `status.rs` guards this.
 
 ## Incidents
 
-Posted by hand for now:
+**Automatic:** when a part has been down for five checks in a row (five
+minutes), the monitor opens an incident with impact `major` and a fixed title
+per part, and resolves it on the first check that is not down.
+
+**By hand,** for anything the checks cannot see, such as planned maintenance:
 
 ```sql
 INSERT INTO service_incidents (title, body, impact, state, component)
