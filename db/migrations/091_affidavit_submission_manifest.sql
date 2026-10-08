@@ -1,7 +1,8 @@
 -- The signed manifest behind a VD submission (lawyer verification via VD).
 --
--- `manifest` is the lawyer-signed event minus `wrapped_file_key`, kept as proof of what was
--- submitted; dropping the wrapped key means a later leak of the service key unlocks nothing.
+-- `manifest` is the full lawyer-signed event, kept as verifiable proof of what was submitted.
+-- The wrapped key travels outside it (the event commits to it by hash), so a later leak of the
+-- service key unlocks nothing.
 -- The unique event id stops a replayed manifest from creating a second submission.
 
 ALTER TABLE public.affidavit_screening_submissions

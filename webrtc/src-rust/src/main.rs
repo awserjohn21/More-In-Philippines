@@ -135,6 +135,7 @@ use crate::components::services::host_github_config_cache::{
     start_host_github_config_refresher, HostGithubConfigCache,
 };
 use crate::components::services::lawyer_cleanup_worker::start_lawyer_cleanup_worker;
+use crate::components::services::lawyer_renewal::start_lawyer_renewal_worker;
 use crate::components::services::lawyer_verification_worker::start_lawyer_verification_worker;
 use crate::components::services::log_ring_buffer;
 use crate::components::services::nostr_badge_outbox::start_nostr_badge_outbox_worker;
@@ -429,9 +430,10 @@ async fn main() -> std::io::Result<()> {
     // Unconditional, no external client to load, same category as the SLA worker above.
     start_challenge_sweeper(store.clone());
 
-    // Permanent, insert-only cache of approved-lawyer user ids (see
-    // `services::approval_cache` for why no TTL/invalidation is needed).
+    // Per-process cache of approved-lawyer user ids; the renewal worker evicts expired entries
+    // (see `services::approval_cache`).
     let approval_cache = web::Data::new(ApprovalCache::new());
+    start_lawyer_renewal_worker(pool.clone(), approval_cache.clone().into_inner());
 
     // Frontend origins allowed to call this API. Overridable via CORS_ALLOWED_ORIGINS (comma-separated)
     // so a new dev's LAN IP doesn't require editing source — just set it in .env. Falls back to the
@@ -622,6 +624,7 @@ async fn main() -> std::io::Result<()> {
                     // level of generic nesting crashes rustc's macro expander outright. See
                     // api/turn.rs::configure for the full explanation.
                     .configure(crate::components::api::turn::configure)
+                    .configure(crate::components::api::lawyer_verification::configure)
                     // Client-reported room activity (recording + document actions). Bearer
                     // only: every role that can be in a room is a legitimate caller, and the
                     // handler authorization-checks the room itself.

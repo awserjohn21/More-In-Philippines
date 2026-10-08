@@ -55,13 +55,10 @@ fn enabled() -> bool {
 }
 
 /// Never fatal: a deployment that cannot destroy evidence should still serve, and say so.
+/// Key shredding always runs: it only clears a DB column, and without it an approved submission
+/// would stay readable for good. Unlinking and deleting objects stay opt-in.
 pub fn start_affidavit_evidence_retention_worker(pool: PgPool) {
-    if !enabled() {
-        info!(
-            "[affidavit_evidence] disabled; set AFFIDAVIT_EVIDENCE_RETENTION_ENABLED=true to run"
-        );
-        return;
-    }
+    let delete_objects = enabled();
     let grace_secs = env_i64("AFFIDAVIT_EVIDENCE_GRACE_SECS", DEFAULT_GRACE_SECS);
     let bucket_retention_secs = env_i64(
         "AFFIDAVIT_EVIDENCE_BUCKET_RETENTION_SECS",
@@ -69,19 +66,57 @@ pub fn start_affidavit_evidence_retention_worker(pool: PgPool) {
     );
     let poll_ms = env_i64("AFFIDAVIT_EVIDENCE_POLL_MS", DEFAULT_POLL_MS as i64) as u64;
 
-    info!(
-        grace_secs,
-        bucket_retention_secs, poll_ms, "[affidavit_evidence] worker started"
-    );
+    if delete_objects {
+        info!(
+            grace_secs,
+            bucket_retention_secs, poll_ms, "[affidavit_evidence] worker started"
+        );
+    } else {
+        info!(
+            grace_secs,
+            poll_ms,
+            "[affidavit_evidence] shredding keys only; set AFFIDAVIT_EVIDENCE_RETENTION_ENABLED=true to also delete objects"
+        );
+    }
 
     tokio::spawn(async move {
         let mut ticker = tokio::time::interval(Duration::from_millis(poll_ms));
         loop {
             ticker.tick().await;
-            unlink_decided(&pool, grace_secs, bucket_retention_secs).await;
-            destroy_due(&pool).await;
+            shred_decided_keys(&pool, grace_secs).await;
+            if delete_objects {
+                unlink_decided(&pool, grace_secs, bucket_retention_secs).await;
+                destroy_due(&pool).await;
+            }
         }
     });
+}
+
+/// Destroys the wrapped key of every submission decided more than the grace ago. The objects
+/// stay linked (stage A handles them when enabled) but can no longer be decrypted.
+async fn shred_decided_keys(pool: &PgPool, grace_secs: i64) {
+    let result = sqlx::query(
+        "UPDATE affidavit_screening_submissions
+            SET key_destroyed_at = now(), wrapped_file_key = NULL
+          WHERE status <> 'pending'
+            AND wrapped_file_key IS NOT NULL
+            AND updated_at < now() - ($1 || ' seconds')::interval",
+    )
+    .bind(grace_secs.to_string())
+    .execute(pool)
+    .await;
+    match result {
+        Ok(r) if r.rows_affected() > 0 => {
+            info!(
+                shredded = r.rows_affected(),
+                "[affidavit_evidence] evidence keys destroyed"
+            )
+        }
+        Ok(_) => {}
+        Err(e) => {
+            error!(error = ?e, "[affidavit_evidence] key shredding failed; next pass retries")
+        }
+    }
 }
 
 type Candidate = (

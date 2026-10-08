@@ -12,6 +12,10 @@ use super::storage::{build_client, identity_bucket, local_fs_store_root, use_loc
 pub enum IdentityStoreError {
     #[error("identity store backend error: {0}")]
     Backend(String),
+    #[error("object not found")]
+    NotFound,
+    #[error("object too large ({0} bytes)")]
+    TooLarge(u64),
     #[error(transparent)]
     Io(#[from] std::io::Error),
 }
@@ -43,12 +47,17 @@ fn check_key(key: &str) -> Result<(), IdentityStoreError> {
 /// Reads a whole object, refusing anything over `MAX_OBJECT_BYTES`.
 pub async fn get(key: &str) -> Result<Vec<u8>, IdentityStoreError> {
     check_key(key)?;
-    let too_large =
-        |len: u64| IdentityStoreError::Backend(format!("object too large ({len} bytes)"));
+    let too_large = IdentityStoreError::TooLarge;
 
     if use_local_fs_store() {
         let path = local_fs_path(key);
-        let len = tokio::fs::metadata(&path).await?.len();
+        let len = match tokio::fs::metadata(&path).await {
+            Ok(m) => m.len(),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                return Err(IdentityStoreError::NotFound)
+            }
+            Err(e) => return Err(e.into()),
+        };
         if len > MAX_OBJECT_BYTES {
             return Err(too_large(len));
         }
@@ -62,7 +71,13 @@ pub async fn get(key: &str) -> Result<Vec<u8>, IdentityStoreError> {
         .key(key)
         .send()
         .await
-        .map_err(|e| IdentityStoreError::Backend(e.to_string()))?;
+        .map_err(|e| {
+            if e.as_service_error().is_some_and(|s| s.is_no_such_key()) {
+                IdentityStoreError::NotFound
+            } else {
+                IdentityStoreError::Backend(e.to_string())
+            }
+        })?;
     let len = out.content_length().unwrap_or(0).max(0) as u64;
     if len > MAX_OBJECT_BYTES {
         return Err(too_large(len));

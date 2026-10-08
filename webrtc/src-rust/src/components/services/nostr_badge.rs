@@ -29,6 +29,9 @@
 //! gives each (Host, lawyer) pair its own slot. This is a NIP-01 addressable-kind
 //! mechanic, not a NIP-58 adoption — the kind stays proprietary and closed.
 //!
+//! `active` events carry a NIP-40 `["expiration", <unix>]` tag: `last_renewed_at` plus the
+//! renewal window (`services::lawyer_renewal`). `revoked` events never expire.
+//!
 //! Being addressable also gives revocation real teeth: re-publishing to the same
 //! `(pubkey, kind, d)` *supersedes* the prior event on every conforming relay, so
 //! the `["status", "active"|"revoked"]` tag lets a verifier read current state
@@ -111,6 +114,7 @@ use nostr_sdk::prelude::*;
 use sqlx::PgPool;
 use tracing::{error, info, warn};
 
+use super::lawyer_renewal::{badge_expiration_unix, renewal_window_secs};
 use super::nostr_keys::host_operator_keys;
 
 /// Proprietary MoreInLaw attestation kind (not part of any NIP). Parameterized
@@ -262,12 +266,43 @@ pub async fn try_publish_badge(
         .map_err(|e| BadgeError::Permanent(format!("failed to build role tag: {e}")))?;
     let status_tag = Tag::parse(&["status", status])
         .map_err(|e| BadgeError::Permanent(format!("failed to build status tag: {e}")))?;
-    let tags = vec![
+    let mut tags = vec![
         Tag::identifier(lawyer_hex.clone()), // ["d", <lawyer hex>] — per-(Host,lawyer) slot
         Tag::public_key(lawyer_pubkey),      // ["p", <lawyer hex>] — subject, standard lookup
         role_tag,
         status_tag,
     ];
+    // ["x", <reviewed hash>] of the latest approved submission, on `revoked` too: lets anyone
+    // holding the original files confirm they are what was approved. Absent for lawyers
+    // approved before encrypted submissions. A read error retries: publishing without the tag
+    // would replace an event that has it.
+    let reviewed = latest_reviewed_hash(pool, lawyer_npub)
+        .await
+        .map_err(|e| BadgeError::Retryable(format!("failed to read reviewed hash: {e}")))?;
+    if let Some(hash) = reviewed {
+        let x_tag = Tag::parse(&["x", &hash])
+            .map_err(|e| BadgeError::Permanent(format!("failed to build x tag: {e}")))?;
+        tags.push(x_tag);
+    }
+
+    // NIP-40 expiration on active badges: renewal window from the last signed-challenge login,
+    // so a lawyer who stops logging in drops off relays' view of the badge on their own.
+    if status == "active" {
+        let renewed: Option<chrono::DateTime<chrono::Utc>> = sqlx::query_scalar(
+            "SELECT lar.last_renewed_at FROM lawyer_approval_requests lar
+             JOIN users u ON u.id = lar.user_id WHERE u.npub = $1",
+        )
+        .bind(lawyer_npub)
+        .fetch_optional(pool)
+        .await
+        .map_err(|e| BadgeError::Retryable(format!("failed to read last_renewed_at: {e}")))?
+        .flatten();
+        let base = renewed.unwrap_or_else(chrono::Utc::now).timestamp();
+        let expires = badge_expiration_unix(base, renewal_window_secs());
+        let exp_tag = Tag::parse(&["expiration", &expires.to_string()])
+            .map_err(|e| BadgeError::Permanent(format!("failed to build expiration tag: {e}")))?;
+        tags.push(exp_tag);
+    }
 
     let event = EventBuilder::new(Kind::Custom(BADGE_KIND), "", tags)
         .to_event(&keys)
@@ -344,6 +379,24 @@ pub async fn try_publish_badge(
         nip58_award_event_id,
         nip58_badge_coordinate,
     })
+}
+
+/// `reviewed_hash` of the lawyer's most recently approved submission, if it has one.
+async fn latest_reviewed_hash(
+    pool: &PgPool,
+    lawyer_npub: &str,
+) -> Result<Option<String>, sqlx::Error> {
+    sqlx::query_scalar::<_, String>(
+        "SELECT s.reviewed_hash
+           FROM affidavit_screening_submissions s
+           JOIN users u ON u.id = s.lawyer_id
+          WHERE u.npub = $1 AND s.status = 'approved' AND s.reviewed_hash IS NOT NULL
+          ORDER BY s.updated_at DESC
+          LIMIT 1",
+    )
+    .bind(lawyer_npub)
+    .fetch_optional(pool)
+    .await
 }
 
 /// Persists a successful [`try_publish_badge`] result onto the active

@@ -141,6 +141,7 @@ jobs:
           - host_github_config.json
           - host_group_roster.json
           - invites.json
+          - lawyer_verification.json
           - matters.json
           - notifications.json
           - pro_bono.json

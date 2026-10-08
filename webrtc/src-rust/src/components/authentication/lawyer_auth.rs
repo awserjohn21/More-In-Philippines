@@ -24,6 +24,7 @@ use crate::components::authentication::unified_auth::{
 use crate::components::database::database_query::create_room_for_user;
 use crate::components::services::account_lifecycle::ensure_account_active;
 use crate::components::services::approval_cache::ApprovalCache;
+use crate::components::services::lawyer_renewal::renewal_window_secs;
 use crate::components::structs::auth::{
     Base64Request, ChallengeStore, Claims, InnerData, OuterResponse, Payload, UserInfo,
     VerificationResponse, VerifyLoginRequest,
@@ -60,26 +61,28 @@ const MAX_QR_IMAGE_PIXELS: u64 = 25_000_000;
 /// callers must keep those distinct (403 vs. 500) and never collapse an error into a
 /// deny-or-allow decision.
 pub async fn is_approved_lawyer(pool: &sqlx::PgPool, user_id: i32) -> Result<bool, sqlx::Error> {
-    let status = sqlx::query_scalar!(
-        "SELECT lar.approval_status FROM users u
-         JOIN lawyer_approval_requests lar ON lar.user_id = u.id
-         WHERE u.id = $1 AND u.role = 'lawyer'",
-        user_id
+    // Runtime query: also requires an unrevoked, unexpired verification window.
+    sqlx::query_scalar(
+        "SELECT EXISTS (
+             SELECT 1 FROM users u
+             JOIN lawyer_approval_requests lar ON lar.user_id = u.id
+             WHERE u.id = $1 AND u.role = 'lawyer'
+               AND lar.approval_status = 'approved'
+               AND lar.verification_status = 'active'
+               AND lar.last_renewed_at > now() - make_interval(secs => $2::double precision)
+         )",
     )
-    .fetch_optional(pool)
-    .await?;
-
-    Ok(matches!(status, Some(s) if s == "approved"))
+    .bind(user_id)
+    .bind(renewal_window_secs() as f64)
+    .fetch_one(pool)
+    .await
 }
 
-/// Same predicate as [`is_approved_lawyer`], fronted by a permanent, insert-only cache.
+/// Same predicate as [`is_approved_lawyer`], fronted by a per-process cache of `true` results.
 ///
-/// Safe to cache forever with no TTL/invalidation: `reject_lawyer` (see
-/// `api/lawyer_onboarding.rs`) refuses to reject a lawyer whose `approval_status` is
-/// already `'approved'`, so `approved` is a one-way, terminal state. A cached `true`
-/// can therefore never go stale. A pending/rejected lawyer isn't cached — only the
-/// moment they're approved (`approve_lawyer` calls `cache.mark_approved`) — so this
-/// still hits the DB on every check until that happens once.
+/// Approval lapses when the renewal window passes; `services::lawyer_renewal` evicts the entry
+/// then (and revocation will too), so a stale `true` lasts at most one worker poll. A
+/// not-yet-approved lawyer is never cached and hits the DB on every check.
 pub async fn is_approved_lawyer_cached(
     cache: &ApprovalCache,
     pool: &sqlx::PgPool,

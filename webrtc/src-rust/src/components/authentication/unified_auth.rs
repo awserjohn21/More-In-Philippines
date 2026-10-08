@@ -201,6 +201,7 @@ pub async fn gate_and_issue_session(
             if !has_active_badge(pool, &user.npub).await.unwrap_or(true) {
                 attempt_account_badge(pool, &user.npub, "lawyer").await;
             }
+            renew_lawyer_verification(pool, user.id, &user.npub).await;
         }
         // End-users get no badge (migration 020), and an unapproved lawyer is not yet vouched for.
         _ => {}
@@ -286,6 +287,37 @@ pub async fn gate_and_issue_session(
         approval_status: user.approval_status.clone(),
         rejection_feedback: user.rejection_feedback.clone(),
     })
+}
+
+/// Signed-challenge login renews the lawyer's verification window and, if the badge was last
+/// published over 24h ago, re-arms the outbox so the kind-30777 expiration tag moves forward.
+/// Best-effort: never fails the login. Token refresh does not come through here.
+async fn renew_lawyer_verification(pool: &sqlx::PgPool, user_id: i32, npub: &str) {
+    if let Err(e) = sqlx::query(
+        "UPDATE lawyer_approval_requests SET last_renewed_at = now()
+         WHERE user_id = $1 AND approval_status = 'approved' AND verification_status = 'active'",
+    )
+    .bind(user_id)
+    .execute(pool)
+    .await
+    {
+        tracing::error!(error = ?e, user_id, "failed to renew lawyer verification");
+        return;
+    }
+    // Delivered rows only; nostr_last_attempt_at is set when the outbox claims the row.
+    if let Err(e) = sqlx::query(
+        "UPDATE account_badges SET nostr_delivery_status = 'pending',
+                nostr_delivery_attempts = 0, nostr_next_attempt_at = now()
+         WHERE npub = $1 AND badge_type = 'lawyer' AND revoked_at IS NULL
+           AND nostr_delivery_status = 'delivered'
+           AND (nostr_last_attempt_at IS NULL OR nostr_last_attempt_at < now() - interval '24 hours')",
+    )
+    .bind(npub)
+    .execute(pool)
+    .await
+    {
+        tracing::error!(error = ?e, user_id, "failed to re-arm badge publish after renewal");
+    }
 }
 
 async fn log_login_failure(pool: &sqlx::PgPool, user: &LoginUserRow, role: &str, message: &str) {

@@ -60,9 +60,8 @@ const INSERT_SUBMISSION_SQL: &str = "INSERT INTO affidavit_screening_submissions
 /// submissions, enforces the attempt cap, and requeues a rejected lawyer for review.
 ///
 /// The cap counts only attempts since the lawyer's last approved submission, so verifying
-/// again (a new key, a long absence) doesn't use up attempts. For the VD ingest endpoint
-/// (verification plan, step 2); the in-app flow keeps its own inline copy until it is retired.
-#[allow(dead_code)]
+/// again (a new key, a long absence) doesn't use up attempts. Used by the signed-manifest
+/// ingest; the in-app flow keeps its own inline copy until it is retired.
 pub(crate) async fn begin_linked_attempt(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     id: i32,

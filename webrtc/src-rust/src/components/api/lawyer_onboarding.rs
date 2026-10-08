@@ -235,7 +235,7 @@ pub async fn get_detail(
 
 /// The image/PDF types the identity upload allow-list accepts, sniffed from the decrypted bytes
 /// so a stored file can never be served as HTML or script.
-fn sniff_evidence_type(bytes: &[u8]) -> Option<&'static str> {
+pub(crate) fn sniff_evidence_type(bytes: &[u8]) -> Option<&'static str> {
     match bytes {
         [b'%', b'P', b'D', b'F', ..] => Some("application/pdf"),
         [0x89, b'P', b'N', b'G', ..] => Some("image/png"),
@@ -449,8 +449,7 @@ pub async fn approve_lawyer(
         ApiError::Db(e)
     })?;
 
-    // Approval is terminal (see the guard in `reject_lawyer`), so it's safe to cache
-    // permanently the moment it happens — no TTL/invalidation needed.
+    // Cached until the renewal worker evicts it on expiry (`services::lawyer_renewal`).
     cache.mark_approved(user_id);
 
     // Issue the platform badge from this approval chokepoint (best-effort,
@@ -619,13 +618,12 @@ pub async fn reject_lawyer(
         })?;
 
         // A rejected submission is unreadable from now on: destroying its wrapped key is the
-        // erasure, since the bucket's locked retention keeps the ciphertext for months. The
-        // manifest's hash is kept first, as the record of what was reviewed. Plaintext legacy
-        // rows (no wrapped key) are untouched and left to the retention sweep.
+        // erasure, since the bucket's locked retention keeps the ciphertext for months.
+        // `reviewed_hash` (the record of what was reviewed) was set at ingest and stays.
+        // Plaintext legacy rows (no wrapped key) are untouched and left to the retention sweep.
         sqlx::query(
             "UPDATE affidavit_screening_submissions
-                SET reviewed_hash = COALESCE(reviewed_hash, encode(sha256(convert_to(manifest::text, 'UTF8')), 'hex')),
-                    key_destroyed_at = now(),
+                SET key_destroyed_at = now(),
                     wrapped_file_key = NULL
               WHERE id = $1 AND lawyer_id = $2 AND wrapped_file_key IS NOT NULL",
         )

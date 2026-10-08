@@ -172,8 +172,9 @@ for the next free number, not `ls db/migrations/`. As of this write-up its comme
 | `089` | main (service status) | `089_service_status.sql` — the public status page. Never registered on #253. |
 | `090` | lawyer-verification | `090_affidavit_evidence_keys.sql` — wrapped per-submission file key, key version, destroyed-at and reviewed hash on `affidavit_screening_submissions`. (072–088 were taken without rows here; 082 is held for the stage-B role flip.) |
 | `091` | lawyer-verification | `091_affidavit_submission_manifest.sql` — the signed VD manifest (minus the wrapped key) and a unique manifest event id against replays. |
+| `092` | lawyer-verification | `092_lawyer_verification_renewal.sql` — `verification_status` and `last_renewed_at` on `lawyer_approval_requests`, plus a trigger that restarts the 30-day window on approval. |
 
-Next free number: **092**.
+`093` is taken on another branch (2026-10-08). Next free number: **094**.
 
 **Check the branches, not just this line.** The "next free number" above is only as fresh as
 the last person to edit it, and `067`–`070` sat unrecorded here while they existed on
