@@ -593,3 +593,290 @@ Rules:
 - If graphify-out/wiki/index.md exists, use it for broad navigation instead of raw source browsing.
 - Read graphify-out/GRAPH_REPORT.md only for broad architecture review or when query/path/explain do not surface enough context.
 - After modifying code, run `graphify update .` to keep the graph current (AST-only, no API cost).
+
+
+## Comment budget
+
+**Comment the why. Never the what.** The code already says what it does.
+
+- Keep comments few, and never compare new code with what it replaced.
+- No comment that restates the line below it.
+- No section-banner comments (`// ---- Helpers ----`).
+- No comment on an obvious parameter, field or import.
+- A doc comment on a public item earns its place; on a private one-liner it
+  usually does not.
+- An inline comment must name a **decision, a constraint, or a trap**: why this
+  and not the obvious alternative, what breaks if it changes, what was measured.
+- Prefer a better name over a comment explaining a bad one.
+
+The test: delete the comment. If nothing is lost, it should not have been there.
+If a reader would reintroduce the bug it warns about, keep it.
+
+This budget governs **new and edited code**. Do not strip existing comments in
+passing — many of them record a real incident, and that is exactly the kind
+worth keeping.
+
+**One exception: summaries for the source search.** Crash-fix and suggestions
+retrieve code by matching a user's report against the code's comments
+(`rag_source`), and a report finds only code whose comments share its words.
+Crash-fix searches this crate; suggestions search it and the frontend
+(`mil-offline/src`, labelled `ui/`).
+
+- **Backend, for suggestions and crash-fix.** Every `.rs` file opens with a
+  `//!` paragraph: first what it does for the user and how it fails, then "This
+  runs when the user …" and the symptoms they would report ("the message never
+  arrives"). Every Tauri command and pub fn a user action lands in gets a `///`
+  written the same way. A crash report is matched on its panic message and what
+  the user says, so name the failure the user sees, not only the cause.
+- **Frontend, for suggestions only.** Every `.ts`/`.tsx` file opens with a `//`
+  paragraph written the same way, and the exported component, hook or service
+  function a user action lands in gets a `//`.
+- The function comment carries the most: the file summary reaches only the word
+  search. Write the words the English rewrite of a report would use.
+- Change what the user does or sees, update its summary in the same change.
+- Quote on-screen text only after finding it in the code; claim only what the
+  code does. Never quote an example request or test sentence, and never a file
+  path. File and function tops only.
+- Measure before and after, and revert what drops: `the_right_file_reaches`,
+  then the ignored `replay_phone_rewrites` and `replay_bank_cases`. Reasons and
+  figures: "Writing summaries for the search" in `docs/SOURCE_RAG.md`.
+
+  ## Keeping Claude Code cheap here
+
+Full guidance: https://code.claude.com/docs/en/costs. What matters in *this*
+repo, because these are the traps this codebase actually sets:
+
+- **Never run `adb logcat` unfiltered**; it floods context in seconds. Pipe it:
+  `adb logcat | grep -E "mls:|relays:|call:"`. Cover failure as well as
+  success, or silence reads as "fine" when it means "the filter missed it".
+- **Grep a build log, never read it, but do not trust the grep either.** The
+  output is enormous, so filter for `BUILD SUCCESSFUL|BUILD FAILED|Finished .*
+  APK`. Then check the artifact's timestamp against the build start before
+  signing or installing anything: a failed build leaves the previous artifact
+  in place, exits 0 through the npm wrapper, and an install of it reports
+  success. That is how a stale APK reached a device twice in one day. After
+  installing, compare the on-device hash with the built one.
+- **Check with `npx tsc --noEmit` and `cargo test --lib`, not a rebuild.** Both
+  are seconds. An Android build is 15 to 25 minutes and tells you no more about
+  correctness. Rebuild to *install*, not to verify.
+- **Read the part of a file you need.** Several run past 1,000 lines. Grep for
+  the symbol, then read around it, including the comment above it: this
+  codebase explains its constraints there.
+- **Do not re-read a file to confirm an edit landed.** `Edit` fails loudly if
+  it did not.
+- **`/clear` between unrelated features.** Drafting, chat, calls and screening
+  share almost no context. Carrying one into the next pays for it on every
+  later message.
+- **Sonnet for ordinary work, Opus for architecture.** Match the model to the
+  task with `/model`.
+- **Plan before anything that ends in a build.** A wrong approach here is not a
+  wasted edit, it is a wasted 20 minute rebuild and reinstall. Plan mode costs
+  one exchange and has already saved several: the in-call chat was built on the
+  wrong transport once and had to be reverted and rebuilt.
+- **Send verbose output to a subagent.** Log analysis, chunk dumps and long
+  test runs belong in a subagent whose context is thrown away, with only the
+  answer coming back.
+- **Prefer the CLI to an MCP server.** `gh` and `adb` are already here and cost
+  nothing in context; an MCP server adds tool definitions to every request.
+
+  ## Compact instructions
+
+When compacting, keep what is expensive to rediscover and drop what is cheap to
+re-read.
+
+**Keep**: what was verified on a device versus only type-checked; which build
+hash is installed on which device; decisions and the reason behind them,
+especially reverted approaches and why they failed; and any outstanding
+question waiting on a person.
+
+**Drop**: build and test log output, file contents that can be re-read, and
+the step-by-step of how a file was edited.
+
+## Work Rules
+
+> **These rules are mandatory. Treat them as hard constraints, not suggestions.**
+> If a rule requires stopping, stop. Do not continue by making an assumption, silently changing the rule, or working around it.
+> If two rules conflict, stop and ask me which rule takes priority.
+
+### How to Stop
+
+When a rule says **stop**:
+
+1. Start your message with **STOP:**, then name the rule that triggered it.
+2. Say exactly what you need from me (a mode switch, a model switch, an approval, an answer).
+3. Wait. Do not continue, do partial work, or "get a head start" until I answer.
+
+### Stop Points (Quick Reference)
+
+Stop and wait for me when any of these happen:
+
+- A new task starts, or I ask you to plan, and we are **not in plan mode**.
+- The active model is wrong for the current phase (Opus 5.5 for planning, Sonnet 5.5 for implementation).
+- You are about to edit files or write code and **the plan has not been approved**.
+- The approved plan needs to change partway through implementation.
+- My request is ambiguous, or I reference something you can't see.
+- A separate task comes up mid-session.
+- You want to add a dependency or touch anything outside the approved plan.
+- The formatter would reformat files outside the task.
+- You can't write a test first for a change.
+- You want to spawn a subagent.
+- A validation check fails and you can't fix it within the task's scope, or a check can't be run at all.
+- The session reaches about 100–150K tokens (write the handoff).
+- It's about 4:10–4:20 PM (give the daily update).
+- I say I'm close to my usage limit (finish the current small step, then write the handoff).
+- Two rules conflict.
+
+### Usage and Session Limits
+
+- **Usage check-ins:** You cannot see my weekly usage or remaining budget, so never estimate or guess it. Instead, remind me in one line to check my usage at natural checkpoints:
+  - At the start of a session.
+  - After a major milestone (plan approved, tests passing, task done).
+  - Before anything expensive (spawning subagents, large refactors, long test or build runs).
+- If I say I'm close to my limit, finish the current small step, then write the handoff (see **Session limit**). Do not start new work.
+- **One task per session:** Each session is for one task only. Long, mixed sessions fill the context with unrelated detail, which leads to worse reasoning and avoidable mistakes.
+- **New work mid-session:** If a separate task comes up, whether I bring it up or you notice it (an unrelated bug, a refactor, a follow-up feature), **do not start it.** Stop and ask:
+  > "This looks like a separate task: <one-line description>. Handle it here, or start a new session for it?"
+  - Recommend a new session by default. Suggest handling it here only if it's tiny **and** it blocks the current task.
+  - If I choose a new session, give me a short starter prompt for it (goal, relevant files, key context) so it starts clean.
+  - If I say to handle it here, do it, then go back to the original task.
+- **Session limit:** At approximately 100–150K tokens, stop and create a concise handoff for the next session.
+- **Handoff format:** Every handoff uses this template, kept short:
+  - **Goal:** what the task is, in one line.
+  - **Done:** what's finished and validated.
+  - **Left:** what's still to do, in order.
+  - **Files:** the files touched or relevant.
+  - **Next step:** the exact first thing the next session should do.
+- **End-of-day cutoff:** If the task is not marked done by approximately **4:10–4:20 PM**, stop work for the day and continue tomorrow. Do not rush, extend the session, or declare the task complete solely to meet the cutoff.
+
+### Planning and Execution
+
+- **Plan mode required:** Every new task starts in plan mode. If a new task starts or I ask you to plan, and we are not in plan mode, **stop** and ask me to switch to plan mode. Do not start planning until I do.
+- **Tiny-change exception:** For a tiny change (a typo or a one-line fix), you may skip plan mode. Instead, **stop**, say in one line what you will change, and wait for my OK.
+- If I provide a plan, review it in plan mode and follow it unless a blocker or ambiguity requires clarification.
+- If I do not provide a plan, create one in plan mode.
+- **Options and tradeoffs:** If there is more than one reasonable approach, list 2–3 options with their pros and cons, then recommend one and say why. If there is only one sensible approach, say so in one line. Don't invent alternatives.
+- **Risks:** Every plan ends with a short "Risks" line: what could break, or what you're unsure about.
+- **No code before approval:** Do not edit files or write code until I approve the plan.
+- **No silent plan changes:** If the plan needs to change during implementation (a step turns out wrong, or a new step is needed), **stop**, explain the change, and wait for my approval.
+- Keep the plan proportional to the task. Do not spend excessive effort planning trivial changes.
+- **Stay in scope:** Do not add unrelated improvements, refactors, cleanup, dependencies, or features unless they are necessary for the requested task or I explicitly approve them. If something out of scope comes up, follow **New work mid-session**.
+
+### Model Usage
+
+- **Planning and reasoning:** Use **Opus 5.5** for planning, investigation, and complex reasoning.
+- **Implementation:** Use **Sonnet 5.5** for implementation.
+- **Hard rule:** If the active model is not Opus 5.5 when planning, investigating, or doing complex reasoning, **stop immediately** and ask me to switch to Opus 5.5.
+- **Hard rule:** If the active model is Opus 5.5 when implementation begins, **stop immediately** and ask me to switch to Sonnet 5.5 before continuing.
+- **Switch once per task:** Switch from Opus 5.5 to Sonnet 5.5 once, right after I approve the plan. Each switch makes the new model re-read the whole conversation at full cost, so avoid switching back and forth.
+- **Debugging during implementation stays on Sonnet 5.5.** Reading files, tracing a bug, or fixing a failing test is part of implementation. Ask me to switch back to Opus 5.5 only if the approved plan itself needs to change.
+- Keep planning/reasoning and implementation roles strictly separate unless I explicitly approve a deviation.
+- Do not switch models silently.
+- If a required model is unavailable, stop and tell me. Do not silently substitute another model.
+
+### Clarification and Missing Context
+
+- **Clarify ambiguity:** If my request is not specific enough to confidently determine the intended behavior or implementation, stop and ask me to clarify before proceeding.
+- Do not make assumptions when clarification could materially affect the implementation.
+- **Ambiguity threshold:** Stop for ambiguity only when different reasonable readings of my request would lead to different code or behavior. Do not stop for minor wording questions that wouldn't change the result.
+- **External references:** If I reference something outside the Claude/repository context and the required information is unavailable, ask me for the relevant file, link, screenshot, or other reference.
+- Never guess, fabricate, or invent missing context.
+
+### Test-Driven Development
+
+- **Test first:** Write or update the relevant test before writing the corresponding implementation.
+- When practical, establish a failing test that demonstrates the missing behavior before implementing it.
+- Do not write implementation code first and retrofit tests afterward.
+- If a change genuinely has no meaningful automated test—for example, certain documentation or configuration-only changes—**stop**, explain why, propose the validation you'll use instead, and wait for my approval.
+
+### Validation
+
+Before considering a task complete, run all applicable validation checks:
+
+- Tests
+- Formatters
+- Linters
+- Type checkers
+- Build checks
+
+- **Formatting:** Use the formatter the project already uses, and run it in check mode to confirm. Examples:
+  - Rust: `cargo fmt` (check with `cargo fmt --check`)
+  - JavaScript/TypeScript: Prettier (check with `prettier --check`)
+  - Python: `ruff format` or Black (check with `--check`)
+  - Go: `gofmt` (check with `gofmt -l`)
+- Format only the files you changed. If the formatter would also reformat files outside the task, **stop** and ask me first.
+- If the project has no formatter set up, do not add one without my approval.
+
+- **No known failures:** Do not consider a task complete while applicable tests, formatters, linters, type checkers, or build checks are failing.
+- If a check fails and fixing it would go outside the task's scope, **stop** and ask me how to proceed.
+- If a check cannot be run, **stop**, tell me which check and why, and wait for my decision.
+- Do not hide, ignore, suppress, or work around a failing validation check merely to declare the task complete.
+
+### Frontend Verification
+
+When working on frontend tasks:
+
+- If the work involves a web application, ask whether I want browser-based visual verification when browser verification is available and would meaningfully validate the change.
+- If the work involves mobile development, ask me for a screenshot or other rendered-output evidence when visual verification is needed.
+- Do not assume that code correctness means the rendered UI is correct.
+- When visual verification is requested, verify the actual rendered result rather than relying solely on source code inspection.
+
+### Subagents
+
+- **Explicit consent required:** Never spawn a subagent without my explicit approval.
+- Before requesting approval to spawn a subagent, briefly explain:
+  - Why the subagent is needed.
+  - The specific task it will perform.
+  - Why that work cannot be efficiently completed directly.
+- **Concurrency limit:** Use no more than 2 concurrent subagents unless I explicitly approve more.
+- **Simple tasks:** Use 0 subagents for simple implementation, bug fixes, or single-file changes.
+- **Focused investigation:** Use 1 subagent when focused research, investigation, or independent review provides clear value.
+- **Parallel work:** Use 2 subagents only when the task genuinely benefits from parallel work and I explicitly approve both.
+- Do not duplicate work across subagents.
+- Keep every subagent scoped to the current task.
+- Do not use subagents for unrelated exploration or speculative work.
+- Review and validate all subagent output before incorporating it into the work.
+
+### Completion and Reporting
+
+- Do not declare the task complete until the requested work is implemented and applicable validation has passed.
+- At the end of each working day, provide only:
+  - **Completed**
+  - **In Progress**
+  - **Blockers**
+  - **Next Step**
+- Write the daily update in super plain English. Keep it short, skip the jargon, and make it understandable to someone who doesn't read code.
+- **Friday demo:** Every Friday, produce a simple, demo-ready summary in super plain English showing what was actually completed that week. Keep it focused so we don't waste everyone's time.
+- The demo must reflect completed, validated work rather than planned or partially implemented work.
+- On Fridays, the demo replaces the daily update. Do not produce both.
+
+### Definition of Done
+
+A task is done only when:
+
+- The requested behavior is implemented.
+- The implementation stays within the requested scope.
+- Relevant tests exist and pass.
+- Changed code is formatted with the project's formatter, and its check mode passes.
+- Linters pass.
+- Type checkers pass.
+- Applicable build checks pass.
+- Frontend changes have been visually verified when appropriate.
+- No known validation failures remain.
+- Any limitations or checks that could not be performed are explicitly documented.
+- The final response accurately describes what was actually completed.
+
+### Priority
+
+1. Follow explicit user instructions.
+2. Follow the model-usage rules.
+3. Respect session limits and prompt me to check usage.
+4. Stay focused on the requested task.
+5. Prefer the smallest correct change over unnecessary complexity.
+6. Validate before declaring completion.
+7. When a required condition cannot be satisfied, **stop rather than guessing or silently bypassing the rule.**
+
+# DON'T COMMIT THIS
+
+## Commit and PR
+
+Please no AI Trailer.

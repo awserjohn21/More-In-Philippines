@@ -4276,3 +4276,29 @@ BEGIN
   NEW.is_lawyer      := (NEW.role = 'lawyer');
   RETURN NEW;
 END $$;
+
+
+-- ============================================================
+-- Mirror of db/migrations/090_vd_report_outbox.sql. Outbox columns for sending tickets to the
+-- reporter's MIL - Offline phone.
+-- ============================================================
+
+ALTER TABLE public.support_tickets
+    ADD COLUMN IF NOT EXISTS vd_delivery_status VARCHAR(20) NOT NULL DEFAULT 'skipped',
+    ADD COLUMN IF NOT EXISTS vd_delivery_attempts INTEGER NOT NULL DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS vd_last_attempt_at TIMESTAMP WITH TIME ZONE,
+    ADD COLUMN IF NOT EXISTS vd_next_attempt_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    ADD COLUMN IF NOT EXISTS vd_last_error TEXT;
+
+ALTER TABLE public.support_tickets ALTER COLUMN vd_delivery_status SET DEFAULT 'pending';
+
+DO $$ BEGIN
+    ALTER TABLE public.support_tickets
+        ADD CONSTRAINT support_tickets_vd_delivery_status_check
+            CHECK (vd_delivery_status IN ('pending', 'in_flight', 'delivered', 'failed', 'abandoned', 'no_npub', 'skipped'));
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+
+CREATE INDEX IF NOT EXISTS idx_support_tickets_vd_outbox
+    ON public.support_tickets (vd_next_attempt_at)
+    WHERE vd_delivery_status IN ('pending', 'failed');
