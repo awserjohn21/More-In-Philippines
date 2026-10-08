@@ -40,18 +40,18 @@ services:
     image: postgres:16
     environment:
       POSTGRES_DB: autodrafter
-      # MUST be test_user, not a made-up name: db/dump.sql is a pg_dump snapshot whose 275
-      # `ALTER TABLE ... OWNER TO test_user;` statements hardcode this exact role name —
-      # see scripts/setup-docker.sh for the identical issue this fixed for .env.test.
+      # Keep test_user: DATABASE_URL below, every psql call in scripts/ and the live test
+      # server's volume all use this role name. (db/dump.sql itself now has only 3
+      # `OWNER TO test_user` statements left; the old "275" note is out of date.)
       POSTGRES_USER: test_user
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
     volumes:
-      # schema.sql, NOT dump.sql. dump.sql is the CI fixture and carries 131 real users, 157
-      # affidavit submissions, chat messages and payment history — loading it here seeds a
-      # host's instance with other people's personal data, and with super_admin rows nobody
-      # here holds the key for. schema.sql is the same structure with the data removed.
-      # Only runs on an empty data directory, so an existing deployment is unaffected.
-      - ./db/schema.sql:/docker-entrypoint-initdb.d/01_schema.sql
+      # Read ONLY when Postgres initialises an empty volume -- never on an existing database, so
+      # changing this has no effect on a server that already has data. Default prod-schema.sql:
+      # schema and reference rows, no accounts and no personal data, with deploy_migrations
+      # pre-filled so the first deploy runs only newer migrations (see scripts/make-prod-schema.sh).
+      # Never dump.sql: it is the CI fixture and carries 131 real users' data.
+      - ./db/${DB_INIT_FILE:-prod-schema.sql}:/docker-entrypoint-initdb.d/01_schema.sql
       - db_data:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U test_user -d autodrafter"]
@@ -129,6 +129,23 @@ services:
       STORAGE_DOCUMENT_BUCKET: ${STORAGE_DOCUMENT_BUCKET:-}
       STORAGE_IDENTITY_BUCKET: ${STORAGE_IDENTITY_BUCKET:-}
       STORAGE_MESSAGING_BUCKET: ${STORAGE_MESSAGING_BUCKET:-}
+      #
+      # Optional, all off unless .env.deploy sets them. Each is passed as `${X:-}`, and every
+      # reader treats an empty value exactly like an unset one, so leaving them out keeps
+      # today's behaviour:
+      #   HOST_OPERATOR_NSEC + HOST_BADGE_RELAYS: Host-signed Nostr badges for approved lawyers,
+      #     published to those public relays (services/nostr_badge.rs; skipped when unset).
+      #   HOST_ORG_SLUG/NAME/URL: this Host's Global Server Directory entry (nostr_org_directory.rs).
+      #   (HOST_GITHUB_TOKEN / HOST_GITHUB_REPO_URL are passed further up, with the outbox note;
+      #    they can also be set from the dashboard, which stores them in the database.)
+      #   LOG_FORMAT: "json" for one JSON object per log line (easier to search in Cloud
+      #     Logging); anything else, or unset, is the human-readable format.
+      HOST_OPERATOR_NSEC: ${HOST_OPERATOR_NSEC:-}
+      HOST_BADGE_RELAYS: ${HOST_BADGE_RELAYS:-}
+      HOST_ORG_SLUG: ${HOST_ORG_SLUG:-}
+      HOST_ORG_NAME: ${HOST_ORG_NAME:-}
+      HOST_ORG_URL: ${HOST_ORG_URL:-}
+      LOG_FORMAT: ${LOG_FORMAT:-}
       # Bucket the Monday chunk-sync job publishes to; GET /api/vd/chunk presigns links into it.
       # Empty = unset: the endpoint answers 204 (no chunks yet).
       CHUNK_BUCKET: ${CHUNK_BUCKET:-}
@@ -271,20 +288,29 @@ services:
       context: .
       dockerfile: Dockerfile.frontend
       args:
-        VITE_API_URL: https://${DEPLOY_DOMAIN}:6969
-        VITE_WS_URL_QUILL: https://${DEPLOY_DOMAIN}:1234
-        VITE_WS_URL_PEER: https://${DEPLOY_DOMAIN}:9000/peerjs
-        # Without this the bundle bakes in api.ts's localhost:8084 default and every payment,
-        # refund and pro bono call in a deployment goes to the visitor's own machine.
-        VITE_PAYWALL_SERVER_URL: https://${DEPLOY_DOMAIN}:8084
+        # Paths only, no domain: the browser resolves them against whatever site served it
+        # (src/config/wsUrl.ts resolveAgainstPage), so the SAME web image runs on the test server
+        # and on production -- production deploys the exact images the test server ran. Keep in
+        # sync with the "Build and push web" step in .github/workflows/ci.yaml.
+        VITE_API_URL: /backend
+        VITE_WS_URL_QUILL: /yjs
+        VITE_WS_URL_PEER: /peerjs
+        # The paywall (payments, refunds, pro bono codes) gets a path like the three above:
+        # caddy/routes.caddy sends /paywall/* to it. Without this the bundle bakes in api.ts's
+        # localhost:8084 default and every pro bono call goes to the visitor's own machine.
+        VITE_PAYWALL_SERVER_URL: /paywall
         # Without this the bundle falls back to "websocket" — the transport whose messages the
         # server can read, since it holds the at-rest key. mls is genuinely end-to-end: the
         # backend only records that a conversation exists.
         VITE_CHAT_TRANSPORT: mls
-        # The in-room sidebar is a separate transport. Default is a shared Y.Array with no
-        # encryption beyond transport TLS; mls fans pairwise E2E lines to each participant.
+        # Spelled out explicitly rather than relying on the Dockerfile/code default --
+        # the firm's policy is MLS for room chat; this is belt-and-suspenders so the
+        # deploy config says what it means instead of depending on an implicit fallback.
         VITE_ROOM_CHAT_TRANSPORT: mls
         VITE_APP_VERSION: ${APP_VERSION:-unknown}
+    # Which Caddy config runs: unset = Caddyfile (the test server, Caddy's own HTTPS);
+    # CADDYFILE=Caddyfile.lb on production, behind Google's load balancer. Both are in the image.
+    command: caddy run --config /etc/caddy/${CADDYFILE:-Caddyfile} --adapter caddyfile
     depends_on:
       - backend
       - yjs
@@ -297,8 +323,9 @@ services:
     ports:
       - "80:80"
       - "443:443"
-      # Caddy fronts backend/Yjs/PeerJS on their own ports too (see Caddyfile) — each needs
-      # its own host port mapping, not just 80/443.
+      # TRANSITIONAL: the bundle now reaches backend/Yjs/PeerJS by path on 443. These three
+      # stay only so a cached older bundle or a rollback to a pre-path commit keeps working;
+      # remove them together with the matching Caddyfile blocks and firewall rules.
       - "6969:6969"
       - "1234:1234"
       - "8084:8084"

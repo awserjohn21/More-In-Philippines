@@ -64,4 +64,7 @@ RUN npm run build
 # separately-built Caddy container the static files.
 FROM caddy:2-alpine
 COPY --from=build /app/dist /usr/share/caddy
-COPY Caddyfile /etc/caddy/Caddyfile
+# Both configs ship in every image; CADDYFILE in .env.deploy picks one (docker-compose.deploy.yaml).
+# Caddyfile = test server (Caddy's own HTTPS), Caddyfile.lb = production behind the load balancer.
+COPY Caddyfile Caddyfile.lb /etc/caddy/
+COPY caddy/routes.caddy /etc/caddy/routes.caddy
