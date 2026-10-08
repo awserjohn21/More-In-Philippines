@@ -68,6 +68,7 @@ use crate::components::api::session_events::record_session_event;
 // merge keeps that removal — the tab is gone from both TAB_ELIGIBILITY mirrors, so its routes
 // would sit behind a guard that fails closed.
 use crate::components::api::support_tickets::create_ticket;
+use crate::components::api::vd_chunk::get_chunk;
 use crate::components::api::tab_permissions::{
     get_my_tab_permissions, get_tab_permissions, update_tab_permissions,
 };
@@ -139,6 +140,7 @@ use crate::components::services::lawyer_verification_worker::start_lawyer_verifi
 use crate::components::services::log_ring_buffer;
 use crate::components::services::nostr_badge_outbox::start_nostr_badge_outbox_worker;
 use crate::components::services::screening_retention::start_screening_retention_worker;
+use crate::components::services::vd_report_outbox::start_vd_report_outbox_worker;
 use crate::components::services::session_document_lifecycle::start_session_document_lifecycle_worker;
 use crate::components::services::status_monitor::start_status_monitor;
 use crate::components::services::super_admin_bootstrap::bootstrap_super_admin;
@@ -364,6 +366,10 @@ async fn main() -> std::io::Result<()> {
     // unconditionally -- resolves whether HOST_OPERATOR_NSEC/HOST_BADGE_RELAYS are configured
     // per attempt and reverts to `pending` (no wasted attempts) when they aren't.
     start_nostr_badge_outbox_worker(pool.clone());
+
+    // Sends each new support ticket, sealed, to the reporter's own MIL - Offline phone. Idles
+    // while HOST_OPERATOR_NSEC is unset (dev, CI).
+    start_vd_report_outbox_worker(pool.clone());
 
     // Chat attachment lifecycle sweeper (AD-101 Phase 6): withdraws unaccessed attachments,
     // then permanently erases long-withdrawn ones. Always runs -- unlike the screening workers,
@@ -969,6 +975,13 @@ async fn main() -> std::io::Result<()> {
                             .wrap(Governor::new(&ticket_governor_conf))
                             .wrap(from_fn(bearer_auth_middleware))
                             .route("", web::post().to(create_ticket)),
+                    )
+                    // Download links for the newest MIL - Online code chunks, for a signed-in
+                    // MIL - Offline phone (any role); see api/vd_chunk.rs.
+                    .service(
+                        web::scope("/vd")
+                            .wrap(from_fn(bearer_auth_middleware))
+                            .route("/chunk", web::get().to(get_chunk)),
                     ),
             )
             // NOTE: the top-level `/sign_lawyer` route (a second, unauthenticated

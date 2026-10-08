@@ -6,6 +6,11 @@ on:
   schedule:
     - cron: "0 0 * * 1"
   workflow_dispatch:
+    inputs:
+      force:
+        description: Cut and publish again even if this commit is already the published one
+        type: boolean
+        default: false
 
 concurrency:
   group: chunk-sync
@@ -28,20 +33,17 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      # Same isolated toolchain as the code-quality job: the runners share one $HOME, and two
-      # runner instances invoking rustup at once corrupted the shared one.
+      # Its own toolchain and target dir, kept on the runner between runs: a cold build of
+      # onnxruntime and friends is most of this job's time. Not the shared ~/.cargo, which two
+      # runner instances invoking rustup at once corrupted; the concurrency group above means
+      # only one run ever uses this one. Delete the directory to pick up a newer Rust.
       - name: Ensure cargo/rustup are on PATH
         run: |
-          echo "$RUNNER_TEMP/cargo-home/bin" >> "$GITHUB_PATH"
-          echo "CARGO_HOME=$RUNNER_TEMP/cargo-home" >> "$GITHUB_ENV"
-          echo "RUSTUP_HOME=$RUNNER_TEMP/rustup-home" >> "$GITHUB_ENV"
-
-      - name: Install rustup itself into the isolated CARGO_HOME
-        run: curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --no-modify-path --default-toolchain stable
-
-      # Fails here, before sign-in, if the chunker's tests or the chunk self-check fail.
-      - name: Cut the chunks
-        run: bash webrtc/scripts/chunker.sh "$RUNNER_TEMP/chunk"
+          cache="$HOME/.cache/autodrafter-chunk-sync"
+          echo "$cache/cargo/bin" >> "$GITHUB_PATH"
+          echo "CARGO_HOME=$cache/cargo" >> "$GITHUB_ENV"
+          echo "RUSTUP_HOME=$cache/rustup" >> "$GITHUB_ENV"
+          echo "CARGO_TARGET_DIR=$cache/target" >> "$GITHUB_ENV"
 
       - name: Sign in to Google Cloud as cd-deployer
         uses: google-github-actions/auth@v2
@@ -51,9 +53,33 @@ jobs:
       - name: Set up gcloud
         uses: google-github-actions/setup-gcloud@v2
 
+      # Signed in before the cut so a commit that is already published costs seconds, not a
+      # rebuild. Any failure to read latest.json (first run, bad JSON) means "not published".
+      - name: Skip if this commit is already published
+        id: check
+        env:
+          FORCE: ${{ inputs.force }}
+        run: |
+          published=$(gcloud storage cat "gs://$CHUNK_BUCKET/chunk/latest.json" 2>/dev/null | jq -r '.ad_sha' 2>/dev/null || true)
+          if [ "$FORCE" != "true" ] && [ "$published" = "$GITHUB_SHA" ]; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            echo "::notice::$GITHUB_SHA is already published; nothing to do (run with force to override)"
+          fi
+
+      - name: Install rustup itself into the isolated CARGO_HOME
+        if: steps.check.outputs.skip != 'true'
+        run: |
+          [ -x "$CARGO_HOME/bin/rustup" ] || curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --no-modify-path --default-toolchain stable
+
+      # Fails here, before anything is uploaded, if the chunker's tests or the chunk self-check fail.
+      - name: Cut the chunks
+        if: steps.check.outputs.skip != 'true'
+        run: bash webrtc/scripts/chunker.sh "$RUNNER_TEMP/chunk"
+
       # --no-clobber: cd-deployer can add objects but not overwrite them, and a re-run on the
       # same commit has nothing new to say.
       - name: Upload the chunks and their vectors
+        if: steps.check.outputs.skip != 'true'
         run: |
           gcloud storage cp --no-clobber "$RUNNER_TEMP/chunk/chunk.json" \
             "gs://$CHUNK_BUCKET/chunk/$GITHUB_SHA/chunk.json"
@@ -62,6 +88,7 @@ jobs:
 
       # Last, so the helper only ever sees a pointer to chunks that finished uploading.
       - name: Publish latest.json
+        if: steps.check.outputs.skip != 'true'
         run: |
           source "$RUNNER_TEMP/chunk/meta.env"
           jq -n \

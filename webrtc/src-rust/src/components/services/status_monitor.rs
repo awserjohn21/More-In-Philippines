@@ -73,10 +73,11 @@ fn by_latency(elapsed: Duration, slow_ms: u128) -> Health {
     }
 }
 
-/// All reachable is up, none reachable is down, anything between is degraded: users on one
-/// dead relay still get their events through the others.
+/// Up while three in five answer, down when none do, degraded between. A message needs one
+/// relay both sides share, so a dead relay is lost redundancy, not lost service; counting
+/// it as degraded kept the page amber for weeks over one relay that had gone for good.
 pub fn relay_health(reachable: usize, total: usize) -> Health {
-    if total == 0 || reachable == total {
+    if total == 0 || reachable * 5 >= total * 3 {
         Health::Up
     } else if reachable == 0 {
         Health::Down
@@ -232,6 +233,102 @@ async fn probe_relays(client: &reqwest::Client) -> Sample {
     }
 }
 
+/// Consecutive down checks, one a minute, before an incident is opened by itself.
+const DOWN_CHECKS_TO_OPEN: usize = 5;
+
+#[derive(Debug, PartialEq)]
+pub enum IncidentStep {
+    Open,
+    Resolve,
+    Nothing,
+}
+
+/// What to do about a component's automatic incident, from its latest checks (newest first).
+///
+/// Opens after five minutes down rather than on one failed check, so a blip never posts a
+/// public incident; closes on the first check that is not down, so the page stops
+/// reporting an outage as soon as the probe sees the part answer again.
+pub fn incident_step(recent: &[&str], open: bool) -> IncidentStep {
+    if open {
+        return match recent.first() {
+            Some(&"down") | None => IncidentStep::Nothing,
+            Some(_) => IncidentStep::Resolve,
+        };
+    }
+    if recent.len() >= DOWN_CHECKS_TO_OPEN
+        && recent[..DOWN_CHECKS_TO_OPEN].iter().all(|s| *s == "down")
+    {
+        IncidentStep::Open
+    } else {
+        IncidentStep::Nothing
+    }
+}
+
+/// The title an automatic incident is posted under. Also how it is found again to resolve,
+/// so an incident an operator posted by hand is never closed by the monitor.
+pub fn incident_title(component: &str) -> &'static str {
+    match component {
+        "api" => "Signing in and loading data are failing",
+        "video" => "Video consultations cannot connect",
+        "storage" => "Sending files in chat is failing",
+        "relays" => "Chat messages cannot reach any relay",
+        _ => "A service is not responding",
+    }
+}
+
+/// Opens or resolves the component's automatic incident from its recorded checks.
+async fn track_incident(pool: &sqlx::PgPool, component: &str) {
+    let title = incident_title(component);
+    let recent: Result<Vec<(String,)>, _> = sqlx::query_as(
+        "SELECT status FROM service_status_samples WHERE component = $1 \
+         ORDER BY checked_at DESC LIMIT $2",
+    )
+    .bind(component)
+    .bind(DOWN_CHECKS_TO_OPEN as i64)
+    .fetch_all(pool)
+    .await;
+    let open: Result<Option<(i64,)>, _> = sqlx::query_as(
+        "SELECT id FROM service_incidents \
+         WHERE component = $1 AND title = $2 AND resolved_at IS NULL LIMIT 1",
+    )
+    .bind(component)
+    .bind(title)
+    .fetch_optional(pool)
+    .await;
+    let (Ok(recent), Ok(open)) = (recent, open) else {
+        warn!(
+            component,
+            "[status_monitor] could not read checks or incidents"
+        );
+        return;
+    };
+    let statuses: Vec<&str> = recent.iter().map(|(s,)| s.as_str()).collect();
+    let result = match incident_step(&statuses, open.is_some()) {
+        IncidentStep::Open => sqlx::query(
+            "INSERT INTO service_incidents (title, body, impact, state, component) \
+             VALUES ($1, $2, 'major', 'investigating', $3)",
+        )
+        .bind(title)
+        .bind("Detected automatically after five minutes of failed checks. It closes by itself once the checks pass again.")
+        .bind(component)
+        .execute(pool)
+        .await
+        .map(|_| info!(component, "[status_monitor] incident opened")),
+        IncidentStep::Resolve => sqlx::query(
+            "UPDATE service_incidents SET state = 'resolved', resolved_at = now(), updated_at = now() \
+             WHERE id = $1",
+        )
+        .bind(open.map(|(id,)| id))
+        .execute(pool)
+        .await
+        .map(|_| info!(component, "[status_monitor] incident resolved")),
+        IncidentStep::Nothing => Ok(()),
+    };
+    if let Err(e) = result {
+        warn!(component, error = %e, "[status_monitor] incident update failed");
+    }
+}
+
 async fn record(pool: &sqlx::PgPool, sample: &Sample) {
     let result = sqlx::query(
         "INSERT INTO service_status_samples (component, status, latency_ms, detail) \
@@ -275,6 +372,7 @@ pub fn start_status_monitor(pool: sqlx::PgPool) {
             );
             for sample in [&api, &video, &storage, &relays] {
                 record(&pool, sample).await;
+                track_incident(&pool, sample.component).await;
             }
             // Hourly is plenty: a day's backlog is 5,760 rows.
             if ticks % 60 == 0 {
@@ -298,11 +396,54 @@ pub fn start_status_monitor(pool: sqlx::PgPool) {
 mod tests {
     use super::*;
 
+    /// Messages need one relay both sides share, so a dead relay in five is
+    /// redundancy lost, not service lost. Counting it as degraded kept the page
+    /// amber for weeks over one relay that had gone for good.
     #[test]
-    fn relay_health_is_degraded_when_only_some_answer() {
+    fn relays_are_up_while_enough_answer_to_deliver() {
         assert_eq!(relay_health(5, 5), Health::Up);
-        assert_eq!(relay_health(3, 5), Health::Degraded);
+        assert_eq!(relay_health(4, 5), Health::Up);
+        assert_eq!(relay_health(3, 5), Health::Up);
+        assert_eq!(relay_health(2, 5), Health::Degraded);
         assert_eq!(relay_health(0, 5), Health::Down);
+        assert_eq!(relay_health(0, 0), Health::Up);
+    }
+
+    #[test]
+    fn an_incident_opens_after_five_minutes_down() {
+        let down = ["down"; 5];
+        assert_eq!(incident_step(&down, false), IncidentStep::Open);
+        assert_eq!(incident_step(&down[..4], false), IncidentStep::Nothing);
+        assert_eq!(
+            incident_step(&["down", "down", "up", "down", "down"], false),
+            IncidentStep::Nothing
+        );
+        // Already open: one incident per outage, not one per minute.
+        assert_eq!(incident_step(&down, true), IncidentStep::Nothing);
+    }
+
+    #[test]
+    fn an_incident_resolves_on_the_first_check_that_is_not_down() {
+        assert_eq!(
+            incident_step(&["up", "down", "down"], true),
+            IncidentStep::Resolve
+        );
+        assert_eq!(
+            incident_step(&["degraded", "down"], true),
+            IncidentStep::Resolve
+        );
+        assert_eq!(
+            incident_step(&["down", "down"], true),
+            IncidentStep::Nothing
+        );
+        assert_eq!(incident_step(&["up"], false), IncidentStep::Nothing);
+    }
+
+    #[test]
+    fn every_component_has_an_incident_title() {
+        for (key, _) in COMPONENTS {
+            assert!(!incident_title(key).is_empty(), "{key}");
+        }
     }
 
     #[test]

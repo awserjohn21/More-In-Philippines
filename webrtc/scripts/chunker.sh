@@ -15,8 +15,10 @@ out_dir=$(cd "$out_dir" && pwd)
 chunks="$out_dir/chunk.json"
 vectors="$out_dir/chunk.bin"
 
-(cd code-chunker && cargo test --quiet --features embed && cargo build --release --quiet --features embed)
-chunker=code-chunker/target/release/code-chunker
+# Tests run in release so the build after them reuses the same compiled dependencies (onnxruntime
+# and friends are the slow part) instead of compiling them a second time in the debug profile.
+(cd code-chunker && cargo test --release --quiet --features embed && cargo build --release --quiet --features embed)
+chunker=${CARGO_TARGET_DIR:-code-chunker/target}/release/code-chunker
 
 rm -f "$chunks" "$vectors"
 "$chunker" --rust src-rust/src --ui src --out "$chunks"

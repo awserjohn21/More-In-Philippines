@@ -33,10 +33,27 @@ handle_path /paywall/* {
 	reverse_proxy paywall:8084
 }
 
-# gzip stays static-only, as before: the proxied services were never compressed.
+# The static SPA. root and gzip sit inside these two blocks, not at the top, so they stay
+# static-only, as before: the proxied services above were never compressed.
+#
+# Build files are named by their content, so one never changes under its name: kept a year.
+# A missing one is a real 404, never index.html served as a script: a browser holding a page
+# from an earlier deploy asked for scripts that were gone, got HTML back, refused to run it,
+# and showed a blank page.
+handle /assets/* {
+	root * /usr/share/caddy
+	encode gzip
+	@built file
+	header @built Cache-Control "public, max-age=31536000, immutable"
+	file_server
+}
+
+# The app shell is revalidated on every load. Sent with no Cache-Control, the MoreInLaw app's
+# WebView kept a stale copy, and after a redeploy the status page opened blank.
 handle {
 	root * /usr/share/caddy
-	try_files {path} /index.html
 	encode gzip
+	header Cache-Control "no-cache"
+	try_files {path} /index.html
 	file_server
 }
