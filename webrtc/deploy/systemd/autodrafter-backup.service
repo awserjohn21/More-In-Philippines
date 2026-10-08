@@ -1,0 +1,16 @@
+# Nightly database backup to Cloud Storage (scripts/backup-to-gcs.sh). PRODUCTION VM ONLY.
+# Started by autodrafter-backup.timer; see that file for how to install both.
+[Unit]
+Description=MIL - Online nightly database backup to Cloud Storage
+Wants=network-online.target
+After=network-online.target docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/bash /opt/autodrafter/scripts/backup-to-gcs.sh
+# Stay out of the way of live calls and page loads while it runs.
+Nice=10
+IOSchedulingClass=idle
+# A dump of today's size takes seconds; anything near an hour means something is stuck.
+TimeoutStartSec=1h

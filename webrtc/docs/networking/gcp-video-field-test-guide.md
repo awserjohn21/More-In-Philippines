@@ -22,6 +22,10 @@ from "the VM exists and is running."
 
 ## 2. What's actually running
 
+Everything the browser uses is on **one port, 443**, routed by path (see `Caddyfile`). Caddy
+still also answers on the old ports 6969/1234/9000, only so a cached older bundle or a
+rollback keeps working; those are due to be removed.
+
 ```
                      ┌─────────────────────────────────────────┐
                      │   autodrafter-video-test (GCP VM)        │
@@ -29,10 +33,10 @@ from "the VM exists and is running."
                      │                                           │
   Browser  ───────►  │  Caddy (ports 80/443)                    │
                      │    │                                     │
-                     │    ├──► web (frontend, static)            │
-                     │    ├──► backend :6969  (Rust/Actix, DB)   │
-                     │    ├──► yjs :1234       (doc sync)         │
-                     │    └──► peerjs :9000    (call signaling)   │
+                     │    ├──► /          web (frontend, static) │
+                     │    ├──► /backend/  backend (Rust/Actix)   │
+                     │    ├──► /yjs/      yjs (doc sync)         │
+                     │    └──► /peerjs    peerjs (call signaling)│
                      │                                           │
                      │  db :5432 (Postgres, container-local)      │
                      └─────────────────────────────────────────┘
@@ -115,14 +119,14 @@ Understanding this is what makes the rest of this guide — and any connection p
 ever debug — make sense. Five things happen, in order, every time two people join a call:
 
 1. **Both people join the "room."** Each browser opens a WebSocket to your **backend**
-   (`/ws/{room}`, port 6969) — this is how the app knows who's present. Works over any network,
+   (`/backend/ws/{room}` on 443) — this is how the app knows who's present. Works over any network,
    no complications, because it's a normal direct connection to one known server.
 2. **Each browser asks a STUN server "what's my public address?"** STUN is not run by you —
    it's a small, free service out on the internet whose only job is to answer that one
    question. Your own router or carrier can't be asked directly; STUN is an outside witness
    that reports back what it saw.
 3. **Each side hands its discovered address to the other — through your `PeerJS` signaling
-   server** (port 9000). The two browsers still can't reach each other directly at this point,
+   server** (`/peerjs` on 443). The two browsers still can't reach each other directly at this point,
    so this exchange rides through a server they're both already connected to.
 4. **Both browsers attempt a direct connection to each other**, using the addresses just
    exchanged. If it succeeds, video and audio flow **peer-to-peer** from here on — your VM is
@@ -272,8 +276,8 @@ cellular participant has actually connected. The diagnostics verdicts to look fo
 | Artifact Registry | `asia-southeast1-docker.pkg.dev/white-list-504802-c8/autodrafter-video-test` |
 | Compose file | `docker-compose.deploy.yaml` |
 | Env file | `.env.deploy` (gitignored — never commit) |
-| Signaling (presence/rooms) | your Rust backend, port 6969, `/ws/{room}` |
-| Signaling (call handshake) | your PeerJS server, port 9000 |
+| Signaling (presence/rooms) | your Rust backend, `https://DOMAIN/backend/ws/{room}` |
+| Signaling (call handshake) | your PeerJS server, `https://DOMAIN/peerjs` |
 | STUN | external, not self-hosted — `VITE_STUN_URLS` in `src/config/api.ts` |
 | TURN | self-hosted `coturn` on this VM, port 3478 — implemented, not yet deployed; see part 7 |
 
