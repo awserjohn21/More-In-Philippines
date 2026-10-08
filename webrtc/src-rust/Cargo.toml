@@ -83,9 +83,6 @@ openssl = "0.10"
 watch = "0.2.3"
 
 # Screening: Gemma-4 ONNX inference
-ort = { version = "2.0.0-rc.12", features = ["load-dynamic"] }
-tokenizers = { version = "0.21", default-features = false, features = ["onig"] }
-ndarray = "0.17"
 
 # AWS Dependencies
 aws-config = "=1.8.18"

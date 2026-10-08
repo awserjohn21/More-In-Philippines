@@ -182,6 +182,25 @@ export default function NotificationBody({
         </Caption>
       );
 
+    case 'booking_reminder': {
+      const at = parsed.start_time ? new Date(parsed.start_time).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : null;
+      const who = clientName ?? (lawyerName ? `Atty. ${lawyerName}` : null);
+      return (
+        <Caption>
+          {`Your consultation${who ? ` with ${who}` : ''} starts${at ? ` at ${at}` : ' within the hour'}.`}
+        </Caption>
+      );
+    }
+
+    case 'booking_rescheduled': {
+      const at = parsed.start_time ? new Date(parsed.start_time).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : null;
+      return (
+        <Caption>
+          {`${lawyerName ? `Atty. ${lawyerName}` : 'Your lawyer'} moved your consultation${at ? ` to ${at}` : ''}.`}
+        </Caption>
+      );
+    }
+
     case 'refund_settled':
       return (
         <Box>

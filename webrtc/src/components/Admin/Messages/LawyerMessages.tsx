@@ -13,7 +13,6 @@ import ForumOutlinedIcon from "@mui/icons-material/ForumOutlined";
 import CurrencyBitcoinIcon from "@mui/icons-material/CurrencyBitcoin";
 import DrawOutlinedIcon from "@mui/icons-material/DrawOutlined";
 import ReplayIcon from "@mui/icons-material/Replay";
-import AutoAwesomeIcon from "@mui/icons-material/AutoAwesome";
 import FolderOutlinedIcon from "@mui/icons-material/FolderOutlined";
 import api, { extractApiError } from "../../Utils/apiClient";
 import { convertToHex, fetchMetadata } from "../../Utils/NostrUtilsGlobal";
@@ -835,16 +834,15 @@ export default function LawyerMessages() {
           }}
         >
           {/* Action pills. "Refund" is real — it opens RefundModal against this
-              conversation's client. The other three have no backend yet (no amount
-              entry, no upload, no AI model), so clicking shows an honest "not wired
-              up" toast rather than inserting a fabricated invoice/contract card or a
-              canned AI reply. "Attach" isn't here — that's the AttachmentPicker below. */}
+              conversation's client. The other two have no backend yet (no amount entry,
+              no upload), so clicking shows an honest "not wired up" toast rather than
+              inserting a fabricated invoice or contract card. "Attach" isn't here —
+              that's the AttachmentPicker below. */}
           <Stack direction="row" spacing={1} sx={{ mb: 1.25, flexWrap: "wrap", gap: 1 }}>
             {[
               { label: "Invoice", icon: <CurrencyBitcoinIcon sx={{ fontSize: 14 }} />, color: "warning.main" },
               { label: "Contract", icon: <DrawOutlinedIcon sx={{ fontSize: 14 }} />, color: "primary.main" },
               { label: "Refund", icon: <ReplayIcon sx={{ fontSize: 14 }} />, color: "info.main" },
-              { label: "AI assist", icon: <AutoAwesomeIcon sx={{ fontSize: 14 }} />, color: "success.main" },
             ].map((pill) => (
               <Chip
                 key={pill.label}

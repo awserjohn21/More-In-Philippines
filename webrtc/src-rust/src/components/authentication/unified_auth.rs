@@ -318,7 +318,7 @@ pub async fn verify_unified_login(
 
     let user = fetch_login_user(pool.get_ref(), &form.npub)
         .await?
-        .ok_or_else(|| ApiError::user_not_found("This key isn't registered on MIL - Online"))?;
+        .ok_or_else(|| ApiError::user_not_found("This key isn't registered on MoreInLaw"))?;
 
     let role = resolve_role(&user);
     let grant = gate_and_issue_session(pool.get_ref(), &user, role).await?;

@@ -1,4 +1,4 @@
-use actix_web::{web, HttpRequest, HttpResponse, Responder};
+use actix_web::{web, HttpRequest, HttpResponse};
 use sqlx::types::Json;
 
 use crate::components::authentication::calendar_task_guard::{
@@ -237,17 +237,6 @@ pub async fn get_lawyers(
     })?;
 
     Ok(HttpResponse::Ok().json(lawyers))
-}
-
-#[derive(serde::Deserialize)]
-pub struct LocationLog {
-    pub geohash: String,
-}
-
-/// Logs an approximate visitor geohash to stdout. No DB write, no auth required.
-pub async fn log_location(body: web::Json<LocationLog>) -> impl Responder {
-    info!("[LOCATION] Visitor geohash: {}", body.geohash);
-    HttpResponse::Ok().json(serde_json::json!({ "ok": true }))
 }
 
 /// Placeholder: returns "API test endpoint". Used for lawyer calendar; Bearer required.
@@ -789,7 +778,7 @@ pub async fn add_booked_slot(
 
             // A proof key alongside any OTHER tier means the client didn't actually use
             // that tier's auto-verified path (e.g. lud21_direct) — they paid via the
-            // external-zap page instead, which settles outside MIL - Online entirely.
+            // external-zap page instead, which settles outside MoreInLaw entirely.
             // lud16_manual_confirm's own screenshot-upload alternative is exempted: that
             // tier is already an accurate label for it. Relabel so invoices.payment_tier
             // reflects what actually happened, not just what the invoice could have done.
@@ -948,7 +937,7 @@ pub async fn add_booked_slot(
             error!(error = ?e, "booking commit failed");
             ApiError::Db(e)
         })?;
-        return Ok(HttpResponse::Ok().json(serde_json::json!({ "status": "ok" })));
+        return Ok(HttpResponse::Ok().json(serde_json::json!({ "status": "ok", "id": row.id })));
     }
 
     // Idempotent: this client already has it booked (e.g. a duplicate confirm) → success.
@@ -973,7 +962,8 @@ pub async fn add_booked_slot(
             error!(error = ?e, "booking commit failed");
             ApiError::Db(e)
         })?;
-        return Ok(HttpResponse::Ok().json(serde_json::json!({ "status": "ok" })));
+        return Ok(HttpResponse::Ok()
+            .json(serde_json::json!({ "status": "ok", "id": already.as_ref().map(|r| r.id) })));
     }
 
     // Fallback (no hold — e.g. pro-bono path that skipped reserve, or hold swept away).
@@ -1069,8 +1059,9 @@ pub async fn add_booked_slot(
         ApiError::Db(e)
     })?;
 
-    if inserted.is_some() {
-        Ok(HttpResponse::Ok().json(serde_json::json!({ "status": "ok" })))
+    // The id lets the pro bono step tie its code redemption to this booking.
+    if let Some(row) = inserted {
+        Ok(HttpResponse::Ok().json(serde_json::json!({ "status": "ok", "id": row.id })))
     } else {
         Err(ApiError::Conflict(
             "This slot is no longer available.".into(),

@@ -865,7 +865,7 @@ export default function Calendar() {
             <ChevronLeftIcon />
           </IconButton>
           <Typography variant="h6" sx={{ fontWeight: 700, flexGrow: 1 }}>
-            Auto Drafter
+            MoreInLaw
           </Typography>
           <Button color="inherit" onClick={() => navigate("/lawyers")} sx={{ mr: 1 }}>
             Find a Lawyer

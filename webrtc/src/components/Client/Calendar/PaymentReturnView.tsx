@@ -43,7 +43,7 @@ export default function PaymentReturnView({
   // A payment-proof screenshot means the client paid somewhere check-payment can't see —
   // either the lud16_manual_confirm tier (no preimage ever exposed), or the external-zap
   // page offered alongside ANY tier (lud21_direct included): paying there settles outside
-  // MIL - Online entirely, so the original invoice's own verify_url/check-payment poll would
+  // MoreInLaw entirely, so the original invoice's own verify_url/check-payment poll would
   // never resolve, regardless of how strong that tier's auto-verification normally is. Not
   // gated on paymentTier — a proof screenshot always means "needs the lawyer's manual
   // review," whatever tier the invoice itself was assigned (matches calendar.tsx's

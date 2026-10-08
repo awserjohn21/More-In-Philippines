@@ -13,17 +13,16 @@ import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import ManageAccountsIcon from "@mui/icons-material/ManageAccounts";
 import RouterIcon from "@mui/icons-material/Router";
 import WalletIcon from "@mui/icons-material/Wallet";
-import CalendarMonthIcon from "@mui/icons-material/CalendarMonth";
 import DescriptionIcon from "@mui/icons-material/Description";
 import MilitaryTechIcon from "@mui/icons-material/MilitaryTech";
 
 import { convertToHex, fetchMetadata, sanitizeBio } from "../Utils/NostrUtilsGlobal";
+import VerifiedBadge from "../Utils/VerifiedBadge";
 import api from "../Utils/apiClient";
 
 import AccountSettings from "./components/Account";
 import NostrSettings from "./components/NostrSettings";
 import WalletSettings from "./components/Wallet";
-import ProBonoCodeManager from "./components/ProBonoCodeManager";
 import AffidavitStatus from "./components/AffidavitStatus";
 import ProfileBadge from "./components/ProfileBadge";
 
@@ -51,7 +50,6 @@ function Profile() {
     const [nwcConfigured, setNwcConfigured] = useState(false);
     const [bolt12Offer, setBolt12Offer] = useState("");
     const [bio, setBio] = useState("");
-    const [lawyerId, setLawyerId] = useState<number | null>(null);
     const [isLawyer, setIsLawyer] = useState(false);
     const [approvalStatus, setApprovalStatus] = useState<string | null>(null);
     const [rejectionFeedback, setRejectionFeedback] = useState<string | null>(null);
@@ -68,7 +66,6 @@ function Profile() {
             try {
                 const db_result = await api.get(`/db_api/user`);
                 const user = db_result.data.user;
-                setLawyerId(user.id);
                 setIsLawyer(user.role === "lawyer");
                 setApprovalStatus(user.approval_status ?? null);
                 setRejectionFeedback(user.rejection_feedback ?? null);
@@ -161,17 +158,19 @@ function Profile() {
                         }}
                     />
                     <Box sx={{ textAlign: "center", mt: -7, pb: 3 }}>
-                        <Avatar
-                            src={preview || picture || defaultProfilePic}
-                            sx={{
-                                width: 100,
-                                height: 100,
-                                border: "4px solid",
-                                borderColor: "background.paper",
-                                mx: "auto",
-                                boxShadow: 8,
-                            }}
-                        />
+                        <VerifiedBadge verified={isLawyer && approvalStatus === "approved"} avatarSize={100}>
+                            <Avatar
+                                src={preview || picture || defaultProfilePic}
+                                sx={{
+                                    width: 100,
+                                    height: 100,
+                                    border: "4px solid",
+                                    borderColor: "background.paper",
+                                    mx: "auto",
+                                    boxShadow: 8,
+                                }}
+                            />
+                        </VerifiedBadge>
                         <Typography sx={{ fontFamily: '"Cormorant Garamond", serif', fontWeight: 500, fontSize: "1.5rem", mt: 1 }}>
                             {name || "Loading…"}
                         </Typography>
@@ -214,9 +213,6 @@ function Profile() {
                             shifting Verification's positional index). */}
                         {isLawyer && (
                             <Tab value={3} icon={<MilitaryTechIcon />} iconPosition="start" label="Badge" sx={tabSx} />
-                        )}
-                        {isLawyer && (
-                            <Tab value={4} icon={<CalendarMonthIcon />} iconPosition="start" label="Pro Bono" sx={tabSx} />
                         )}
                         {(isLawyer || needsVerification) && (
                             <Tab value={5} icon={<DescriptionIcon />} iconPosition="start" label="Verification" sx={tabSx} />
@@ -270,9 +266,7 @@ function Profile() {
                             />
                         )}
                         {activeTab === 3 && isLawyer && <ProfileBadge />}
-                        {activeTab === 4 && isLawyer && lawyerId !== null && (
-                            <ProBonoCodeManager lawyerId={lawyerId} />
-                        )}
+                        {/* Value 4 was Pro Bono; codes are generated from the Gain tab only. */}
                         {activeTab === 5 && (isLawyer || needsVerification) && (
                             <AffidavitStatus npub={npub} />
                         )}

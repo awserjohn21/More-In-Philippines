@@ -157,7 +157,7 @@ function SuperAdminMain() {
                 color: IVORY, lineHeight: 1.15, textTransform: "uppercase",
               }}
             >
-              MIL - Online
+              MoreInLaw
             </Typography>
             <Typography
               sx={{
@@ -424,7 +424,7 @@ function SuperAdminMain() {
                 textTransform: "uppercase", color: IVORY,
               }}
             >
-              MIL - Online
+              MoreInLaw
             </Typography>
           </Toolbar>
         </AppBar>

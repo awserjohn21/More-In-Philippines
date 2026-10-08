@@ -39,9 +39,10 @@ export interface QueueRow {
   formData: unknown;
   /** One key for a submission, up to two for a legacy approval. */
   documentKeys: string[];
-  aiLabel: string | null;
-  aiConfidence: number | null;
-  processingState: string | null;
+  /** Tracked server-side, so the document endpoint will serve it. */
+  signedDeclarationKey: string | null;
+  /** When the form was soft-deleted (the decision); null if it was never stamped. */
+  formDeletedAt: string | null;
   reviewerNotes: string | null;
 }
 
@@ -80,9 +81,8 @@ export function submissionRow(item: ScreeningSubmission): QueueRow {
     hasForm: item.form_data !== null && item.form_data !== undefined,
     formData: item.form_data ?? null,
     documentKeys: item.certificate_key ? [item.certificate_key] : [],
-    aiLabel: item.classification_label ?? null,
-    aiConfidence: item.classification_confidence ?? null,
-    processingState: item.processing_state ?? null,
+    signedDeclarationKey: item.signed_declaration_key ?? null,
+    formDeletedAt: item.form_soft_deleted_at ?? null,
     reviewerNotes: item.reviewer_notes ?? null,
   };
 }
@@ -103,10 +103,8 @@ export function legacyRow(item: LegacyApproval): QueueRow {
     documentKeys: [item.document1, item.document2].filter(
       (key): key is string => typeof key === "string" && key.length > 0,
     ),
-    // Never AI-screened. Null lets the UI say "not screened" rather than "no result".
-    aiLabel: null,
-    aiConfidence: null,
-    processingState: null,
+    signedDeclarationKey: null,
+    formDeletedAt: null,
     reviewerNotes: null,
   };
 }
@@ -120,3 +118,47 @@ export function buildQueue(submissions: ScreeningSubmission[], approvals: Legacy
     return bt - at;
   });
 }
+
+/** What `pro_bono_upload` issues. Anything else is a URL or a path the client made up. */
+const UPLOAD_KEY = /^pro-bono-uploads\/[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*$/;
+
+/** Days after the decision that the backend hard-deletes the form. Keep in step with
+ * `DEFAULT_FORM_RETENTION_SECS` in `services/screening_retention.rs`. */
+export const FORM_RETENTION_DAYS = 7;
+
+/** When the form will be removed, or null if the row was never stamped. */
+export function formRemovalDate(row: QueueRow): Date | null {
+  if (!row.formDeletedAt) return null;
+  const at = new Date(row.formDeletedAt);
+  if (Number.isNaN(at.getTime())) return null;
+  return new Date(at.getTime() + FORM_RETENTION_DAYS * 24 * 3600 * 1000);
+}
+
+/** Every uploaded file a reviewer may need to keep: the stored documents plus the signed
+ * declaration. Shape-checked as well as server-tracked, since the document fetch follows URLs. */
+export function savableFiles(row: QueueRow): { key: string; label: string }[] {
+  const files = row.documentKeys.map((key, i) => ({
+    key,
+    label: row.documentKeys.length > 1 ? `document-${i + 1}` : "certificate",
+  }));
+  const signed = row.signedDeclarationKey;
+  if (signed && UPLOAD_KEY.test(signed) && !signed.includes("..")) {
+    files.push({ key: signed, label: "signed-declaration" });
+  }
+  return files;
+}
+
+/**
+ * Approved applications whose form is still held, so the lawyer can still download it, and the
+ * earliest removal date among them. Drives the lawyer-wide download reminder.
+ */
+export function formsAwaitingDownload(items: ScreeningSubmission[]): { ids: number[]; earliest: Date | null } {
+  const rows = items
+    .filter((item) => normaliseStatus(item.status) === "approved")
+    .map(submissionRow)
+    .filter((row) => row.hasForm && row.formDeletedAt);
+  const dates = rows.map(formRemovalDate).filter((d): d is Date => d !== null);
+  const earliest = dates.length ? new Date(Math.min(...dates.map((d) => d.getTime()))) : null;
+  return { ids: rows.map((row) => row.id), earliest };
+}
+
