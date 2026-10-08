@@ -6,6 +6,7 @@ import UnifiedLogin from '../Auth/UnifiedLogin';
 import { ROLE_HOME } from '../Auth/loginPolicy';
 import ProtectedRoute from './ProtectedRoute';
 import AuthenticatedThemeProvider from './AuthenticatedThemeProvider';
+import PrivacyNotice from "../Legal/PrivacyNotice";
 import App from '../../App';
 import SessionPage from '../SessionPage';
 import AdminMain from '../Admin/AdminMain';
@@ -38,7 +39,9 @@ import { HOST_ROUTES, TAB_ELIGIBILITY } from '../SuperAdmin/tabCatalog';
 import AcceptInvitePage from '../Auth/AcceptInvitePage';
 import AppTopBar, { type ClientTab } from '../Client/AppTopBar';
 import LawyerTopBar, { type LawyerTab } from '../Admin/LawyerTopBar';
+import ProBonoDownloadReminder from '../Screening/ProBonoDownloadReminder';
 const Placeholder = lazy(() => import('../Misc/Placeholder'));
+const StatusPage = lazy(() => import('../Status/StatusPage'));
 // import Step1 from '../components/Auth/credsVerification';
 // import Step2 from '../components/Auth/idVerification';
 // import Step3 from '../components/Auth/faceVerification';
@@ -94,6 +97,7 @@ function LawyerLayout() {
   return (
     <>
       <LawyerTopBar activeTab={activeTab} />
+      <ProBonoDownloadReminder />
       <Outlet />
     </>
   );
@@ -107,6 +111,9 @@ function Main() {
       <VdBridgeNavigator />
       <Routes>
         <Route path="/" element={<App />} />
+        {/* Public and unauthenticated on purpose: a privacy notice nobody can read
+            without an account is not a notice. */}
+        <Route path="/privacy" element={<PrivacyNotice />} />
         <Route path="/session/:room" element={<SessionPage />} />
         {/* Legacy per-role login paths. Kept as redirects rather than deleted: they are the
             `fallbackPath` of ~13 ProtectedRoute call sites plus tabCatalog/SuperAdminMain, and
@@ -117,6 +124,15 @@ function Main() {
           element={<Signup />}
         />
         <Route path='/feed' element={<Feed />} />
+        {/* Public on purpose: it has to load when sign-in is the thing that is down. */}
+        <Route
+          path="/status"
+          element={
+            <Suspense fallback={null}>
+              <StatusPage />
+            </Suspense>
+          }
+        />
         {/* <Route path='/admin' element={<AdminMain />} /> */}
         <Route path='/lawyers' element={<LawyersPage />} />
         {/* <Route path='/admin/dashboard' element={<AdminMain />} /> */}

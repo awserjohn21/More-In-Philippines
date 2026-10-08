@@ -19,7 +19,7 @@ import { fetchNotifications, markNotificationRead, type NotificationItem } from 
  * "gone once handled" rule the other sources get for free from their own queries.
  */
 
-export type LawyerNotificationKind = "booking" | "pro_bono" | "referral" | "reschedule" | "cancellation" | "refund";
+export type LawyerNotificationKind = "booking" | "pro_bono" | "referral" | "reschedule" | "cancellation" | "refund" | "reminder";
 
 /** Notification-table types surfaced in this bell — see notificationsApi.ts's NOTIFICATION_TYPES
  *  for the full wire contract. The two `reschedule_*` outcome types are excluded because they're
@@ -30,6 +30,7 @@ export type LawyerNotificationKind = "booking" | "pro_bono" | "referral" | "resc
  *  `true` from the moment it's inserted — so for those, this is the only thing that tells the
  *  lawyer anything landed on their calendar at all. */
 const RELEVANT_NOTIF_TYPES = new Set([
+  "booking_reminder",
   "reschedule_requested",
   "booking_cancelled",
   "refund_pending",
@@ -118,14 +119,16 @@ export function useLawyerNotifications() {
         next.push({
           id: `booking-${b.id}`,
           kind: "booking",
-          title: "New booking request",
+          // Only bookings the server could not verify are still unconfirmed.
+          title: "Booking needs verification",
           detail: start
             ? `Consultation on ${start.toLocaleString(undefined, {
                 month: "short", day: "numeric", hour: "numeric", minute: "2-digit",
               })}${b.reason ? ` — ${b.reason}` : ""}`
             : b.reason ?? "Awaiting your decision",
           at: start,
-          href: "/admin/bookings",
+          // The /admin/bookings list page no longer exists; its route renders nothing.
+          href: `/admin/bookings/${b.id}`,
         });
       }
     }
@@ -195,10 +198,23 @@ export function useLawyerNotifications() {
           } catch { return undefined; }
         })();
         const [kind, title, detail, href]: [LawyerNotificationKind, string, string, string] =
-          n.notif_type === "reschedule_requested"
-            ? ["reschedule", "Reschedule requested", "A client requested a new time for their booking.", "/admin"]
+          n.notif_type === "booking_reminder"
+            ? [
+                "reminder",
+                "Consultation starts within the hour",
+                "A booked consultation is about to begin.",
+                n.reference_id != null ? `/admin/bookings/${n.reference_id}` : "/admin/dashboard",
+              ]
+            : n.notif_type === "reschedule_requested"
+            ? [
+                "reschedule",
+                "Reschedule requested",
+                "A client requested a new time for their booking.",
+                n.reference_id != null ? `/admin/bookings/${n.reference_id}` : "/admin/dashboard",
+              ]
             : n.notif_type === "booking_cancelled"
-              ? ["cancellation", "Booking cancelled", "A client cancelled their booking.", "/admin"]
+              // `/admin` is the login redirect, not the lawyer's home.
+              ? ["cancellation", "Booking cancelled", "A client cancelled their booking.", "/admin/dashboard"]
               : n.notif_type === "booking_created"
                 ? ["booking", "New booking confirmed", "A client booked and paid — no action needed.", "/admin/dashboard"]
                 : [

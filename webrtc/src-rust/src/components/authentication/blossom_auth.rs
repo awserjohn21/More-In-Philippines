@@ -210,7 +210,7 @@ fn validate_blossom_token_with_ttl(
 }
 
 /// Parses, verifies, and BUD-11-validates the `Authorization` header, then resolves the signing
-/// pubkey to a known MIL - Online user who is allowed to chat -- the same rule as the 1:1 chat
+/// pubkey to a known MoreInLaw user who is allowed to chat -- the same rule as the 1:1 chat
 /// itself (`chat_auth::chat_party_of`: an active client or approved lawyer). Unknown key: 401.
 /// Known but not allowed (staff, a pending/rejected lawyer, a deactivated account): 403.
 ///
@@ -248,7 +248,7 @@ pub async fn authorize_blossom_request(
     )
     .fetch_optional(pool)
     .await?
-    .ok_or_else(|| ApiError::Unauthorized("Unknown MIL - Online user".into()))?;
+    .ok_or_else(|| ApiError::Unauthorized("Unknown MoreInLaw user".into()))?;
 
     if chat_party_of(
         user.active,

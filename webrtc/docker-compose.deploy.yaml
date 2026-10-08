@@ -84,6 +84,11 @@ services:
       # Admin is the only role that can invite paralegals or configure the instance. Set this
       # to your own npub before the first `up`, then remove it — it is ignored once any super
       # admin exists, so it cannot be used to escalate later.
+      #
+      # LIST TWO, comma-separated: your own npub and a backup you control separately. Nothing
+      # in the app can create a second super admin (invites only issue paralegal), and this
+      # variable goes inert the moment the first one exists — so a lost key means hand-written
+      # SQL against production. First boot is the only cheap moment to buy that insurance.
       BOOTSTRAP_SUPER_ADMIN_NPUB: ${BOOTSTRAP_SUPER_ADMIN_NPUB:-}
       # GitHub issue outbox. Optional, and empty is treated as unset: leave these out of
       # .env.deploy and the worker logs once and never spawns, which is the correct behaviour
@@ -124,6 +129,9 @@ services:
       STORAGE_DOCUMENT_BUCKET: ${STORAGE_DOCUMENT_BUCKET:-}
       STORAGE_IDENTITY_BUCKET: ${STORAGE_IDENTITY_BUCKET:-}
       STORAGE_MESSAGING_BUCKET: ${STORAGE_MESSAGING_BUCKET:-}
+      # Bucket the Monday chunk-sync job publishes to; GET /api/vd/chunk presigns links into it.
+      # Empty = unset: the endpoint answers 204 (no chunks yet).
+      CHUNK_BUCKET: ${CHUNK_BUCKET:-}
       # Release label served by GET /api/version. Set per deploy by scripts/deploy-roll.sh
       # (from `git describe` in CD), never in .env.deploy, so it always matches the images.
       APP_VERSION: ${APP_VERSION:-unknown}
@@ -142,7 +150,9 @@ services:
   # connect, which reads as "pro bono code generation is broken" rather than as a missing
   # service.
   paywall:
-    image: ${AR_HOST}/backend:latest
+    # Same tag as the backend: CD pushes only per-commit tags, never :latest, so a fixed :latest
+    # here meant deploys never updated (or even created) this service.
+    image: ${AR_HOST}/backend:${IMAGE_TAG:-latest}
     build:
       context: .
       dockerfile: Dockerfile.backend
@@ -158,6 +168,13 @@ services:
       AUTODRAFTER_SECRET: ${AUTODRAFTER_SECRET}
       # PAYMENT_GATE: unset means paid booking is refused and pro bono is the only route.
       PAYMENTS_ENABLED: ${PAYMENTS_ENABLED:-}
+      # Paid booking only. Optional while PAYMENTS_ENABLED is off (the paywall starts without them
+      # and serves pro bono codes); all four are required once it is on, or the paywall refuses
+      # to start. Set them in .env.deploy when a server starts taking payments.
+      PLATFORM_WALLET: ${PLATFORM_WALLET:-}
+      BTCPAY_URL: ${BTCPAY_URL:-}
+      BTCPAY_API_KEY: ${BTCPAY_API_KEY:-}
+      BTCPAY_STORE_ID: ${BTCPAY_STORE_ID:-}
     healthcheck:
       # No /health route on this service, so the check is "is the port answering at all".
       test: ["CMD-SHELL", "curl -sf http://localhost:8084/ -o /dev/null || curl -s http://localhost:8084/ -o /dev/null -w '%{http_code}' | grep -q '^[45]' || exit 1"]
@@ -186,12 +203,20 @@ services:
     build:
       context: .
       dockerfile: Dockerfile.node-services
-    # No --sslkey/--sslcert: dropping both cleanly falls through to plain HTTP internally
-    # (verified against the installed peerjs CLI's own source — providing only ONE of the
-    # two flags is a hard error, so it's important these stay both-absent, not one-absent).
-    command: npx peerjs --port 9000 --path /peerjs
+    # peerjs-server.cjs, NOT `npx peerjs`: the stock CLI has no authentication of any kind —
+    # no token, no origin check, no room validation — and this port is published publicly by
+    # Caddy. The hardened server verifies the JWT and asks the backend whether the caller may
+    # enter that room. Peer ids must be `<roomId>-<epoch>-<uuid>` (VideoConference.tsx).
+    command: node peerjs-server.cjs
     depends_on:
       - backend
+    environment:
+      HOST: "0.0.0.0"
+      PEER_PORT: "9000"
+      PEER_PATH: /peerjs
+      JWT_SECRET: ${JWT_SECRET}
+      API_URL: http://backend:6969 # plain HTTP internally, matching backend's USE_HTTPS=false
+      USE_HTTPS: "false" # Caddy terminates TLS externally; see peerjs-server.cjs's USE_HTTPS toggle
 
   # TURN relay. Lets two participants who can't reach each other directly — most often one on
   # mobile data behind Carrier-Grade NAT — connect by relaying through this server instead.

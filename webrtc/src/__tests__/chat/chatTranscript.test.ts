@@ -62,12 +62,12 @@ describe("white-labelled exports", () => {
   it("heads the transcript with the host's name, not the platform's", () => {
     const out = buildChatTranscript([{ sender: "A", text: "hi" }], { ...META, productName: "main-dev Law" });
     expect(out).toContain("main-dev Law — session chat transcript");
-    expect(out).not.toContain("MIL - Online");
+    expect(out).not.toContain("MoreInLaw");
   });
 
   it("falls back to the built-in name when branding sets none", () => {
-    expect(buildChatTranscript([], META)).toContain("MIL - Online — session chat transcript");
-    expect(buildChatTranscript([], { ...META, productName: "   " })).toContain("MIL - Online —");
+    expect(buildChatTranscript([], META)).toContain("MoreInLaw — session chat transcript");
+    expect(buildChatTranscript([], { ...META, productName: "   " })).toContain("MoreInLaw —");
   });
 
   it("names the file after the host too", () => {
@@ -79,14 +79,14 @@ describe("white-labelled exports", () => {
 
 describe("transcriptFileName", () => {
   it("embeds room and timestamp", () => {
-    expect(transcriptFileName("room-abc", EXPORTED_AT)).toBe("autodrafter-chat-room-abc-20260922-1403.txt");
+    expect(transcriptFileName("room-abc", EXPORTED_AT)).toBe("moreinlaw-chat-room-abc-20260922-1403.txt");
   });
 
   it("strips characters a filesystem would reject from a room id", () => {
-    expect(transcriptFileName('a/b:c*d e', EXPORTED_AT)).toBe("autodrafter-chat-a-b-c-d-e-20260922-1403.txt");
+    expect(transcriptFileName('a/b:c*d e', EXPORTED_AT)).toBe("moreinlaw-chat-a-b-c-d-e-20260922-1403.txt");
   });
 
   it("falls back to 'session' when the room id sanitizes to nothing", () => {
-    expect(transcriptFileName("///", EXPORTED_AT)).toBe("autodrafter-chat-session-20260922-1403.txt");
+    expect(transcriptFileName("///", EXPORTED_AT)).toBe("moreinlaw-chat-session-20260922-1403.txt");
   });
 });

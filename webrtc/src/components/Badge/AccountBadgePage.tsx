@@ -69,7 +69,7 @@ export default function AccountBadgePage() {
         // The badge is a base64 data URL — trigger a download to the device.
         const link = document.createElement("a");
         link.href = badge.badge_image;
-        link.download = `autodrafter-${badge.badge_type}-badge.jpg`;
+        link.download = `moreinlaw-${badge.badge_type}-badge.jpg`;
         document.body.appendChild(link);
         link.click();
         document.body.removeChild(link);
