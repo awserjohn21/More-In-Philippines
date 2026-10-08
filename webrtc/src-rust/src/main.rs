@@ -68,6 +68,7 @@ use crate::components::api::session_events::record_session_event;
 // merge keeps that removal — the tab is gone from both TAB_ELIGIBILITY mirrors, so its routes
 // would sit behind a guard that fails closed.
 use crate::components::api::support_tickets::create_ticket;
+use crate::components::api::vd_chunk::get_chunk;
 use crate::components::api::tab_permissions::{
     get_my_tab_permissions, get_tab_permissions, update_tab_permissions,
 };
@@ -969,6 +970,13 @@ async fn main() -> std::io::Result<()> {
                             .wrap(Governor::new(&ticket_governor_conf))
                             .wrap(from_fn(bearer_auth_middleware))
                             .route("", web::post().to(create_ticket)),
+                    )
+                    // Download links for the newest MIL - Online code chunks, for a signed-in
+                    // MIL - Offline phone (any role); see api/vd_chunk.rs.
+                    .service(
+                        web::scope("/vd")
+                            .wrap(from_fn(bearer_auth_middleware))
+                            .route("/chunk", web::get().to(get_chunk)),
                     ),
             )
             // NOTE: the top-level `/sign_lawyer` route (a second, unauthenticated
