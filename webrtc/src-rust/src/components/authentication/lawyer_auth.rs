@@ -80,9 +80,9 @@ pub async fn is_approved_lawyer(pool: &sqlx::PgPool, user_id: i32) -> Result<boo
 
 /// Same predicate as [`is_approved_lawyer`], fronted by a per-process cache of `true` results.
 ///
-/// Approval lapses when the renewal window passes; `services::lawyer_renewal` evicts the entry
-/// then (and revocation will too), so a stale `true` lasts at most one worker poll. A
-/// not-yet-approved lawyer is never cached and hits the DB on every check.
+/// Approval lapses or is revoked; entries expire after the cache TTL (5 min) and are also
+/// evicted on revocation and by `services::lawyer_renewal`. A not-yet-approved lawyer is never
+/// cached and hits the DB on every check.
 pub async fn is_approved_lawyer_cached(
     cache: &ApprovalCache,
     pool: &sqlx::PgPool,

@@ -1,6 +1,7 @@
 //! API handlers: AI chat, AWS S3 presigning (upload, pro bono, get document).
 
 pub mod account_admin;
+pub mod account_sessions;
 pub mod account_tour;
 pub mod affidavit_screening;
 pub mod approval_status;

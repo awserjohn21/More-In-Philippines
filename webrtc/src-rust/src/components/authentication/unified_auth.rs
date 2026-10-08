@@ -165,6 +165,21 @@ pub async fn gate_and_issue_session(
     // 2. A deactivated account keeps its row and its history but must not receive tokens.
     ensure_account_active(pool, user.id).await?;
 
+    // A revoked lawyer cannot take a lawyer session until a new verification is approved.
+    if role == "lawyer" {
+        let revoked: Option<String> = sqlx::query_scalar(
+            "SELECT verification_status FROM lawyer_approval_requests WHERE user_id = $1",
+        )
+        .bind(user.id)
+        .fetch_optional(pool)
+        .await?;
+        if revoked.as_deref() == Some("revoked") {
+            let err = ApiError::verification_revoked();
+            log_login_failure(pool, user, role, "Lawyer verification revoked").await;
+            return Err(err);
+        }
+    }
+
     // 3. Approval gate. Only lawyers have an approval state; see the table above.
     let status = match role {
         "lawyer" => match user.approval_status.as_str() {

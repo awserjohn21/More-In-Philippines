@@ -8,6 +8,8 @@
 //! now the *only* caller of `nostr_badge::try_publish_badge` — `approve_lawyer` and
 //! `badge_request::approve` no longer publish inline, so a misconfigured Host key/relay set or a
 //! transient relay failure at approval time no longer permanently loses the publish.
+//! Revocation (`lawyer_revocation`) sets `revoked_at` and re-queues the row; the worker then
+//! publishes `status: revoked` for it.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -35,6 +37,7 @@ struct BadgeRow {
     id: i64,
     npub: String,
     nostr_delivery_attempts: i32,
+    revoked: bool,
 }
 
 /// Starts the Nostr badge outbox worker. Runs unconditionally — like the GitHub outbox, it
@@ -122,16 +125,21 @@ async fn sweep(
             nostr_last_attempt_at = NOW(),
             nostr_delivery_attempts = nostr_delivery_attempts + 1
          WHERE id IN (
-             SELECT id FROM account_badges
-             WHERE badge_type = 'lawyer'
-               AND revoked_at IS NULL
-               AND nostr_delivery_status IN ('pending', 'failed')
-               AND nostr_next_attempt_at <= NOW()
-             ORDER BY nostr_next_attempt_at
+             SELECT b.id FROM account_badges b
+             WHERE b.badge_type = 'lawyer'
+               AND b.nostr_delivery_status IN ('pending', 'failed')
+               AND b.nostr_next_attempt_at <= NOW()
+               AND (b.revoked_at IS NULL
+                    -- a revoked row is published only while it is the npub's newest lawyer row
+                    OR NOT EXISTS (
+                        SELECT 1 FROM account_badges n
+                        WHERE n.npub = b.npub AND n.badge_type = 'lawyer'
+                          AND (n.revoked_at IS NULL OR n.id > b.id)))
+             ORDER BY b.nostr_next_attempt_at
              LIMIT $1
-             FOR UPDATE SKIP LOCKED
+             FOR UPDATE OF b SKIP LOCKED
          )
-         RETURNING id, npub, nostr_delivery_attempts",
+         RETURNING id, npub, nostr_delivery_attempts, (revoked_at IS NOT NULL) AS revoked",
     )
     .bind(batch)
     .fetch_all(pool)
@@ -151,10 +159,11 @@ async fn sweep(
 }
 
 async fn deliver_one(pool: &PgPool, row: BadgeRow, max_attempts: i32, poll_ms: u64) {
-    match try_publish_badge(pool, &row.npub, "active").await {
+    let status = if row.revoked { "revoked" } else { "active" };
+    match try_publish_badge(pool, &row.npub, status).await {
         Ok(published) => {
             let event_id = published.event_id.clone();
-            if let Err(e) = record_publish_success(pool, &row.npub, &published).await {
+            if let Err(e) = record_publish_success(pool, row.id, &published).await {
                 error!(error = ?e, badge_id = row.id, "[nostr_badge_outbox] failed to record delivered badge");
                 return;
             }
@@ -162,12 +171,20 @@ async fn deliver_one(pool: &PgPool, row: BadgeRow, max_attempts: i32, poll_ms: u
                 pool,
                 LogEventParams {
                     category: "badge",
-                    event_type: "badge.nostr_delivered",
+                    event_type: if row.revoked {
+                        "badge.nostr_revoked_delivered"
+                    } else {
+                        "badge.nostr_delivered"
+                    },
                     severity: "info",
                     actor_user_id: None,
                     actor_npub: Some(&row.npub),
                     actor_role: Some("lawyer"),
-                    message: "Lawyer badge published to Nostr",
+                    message: if row.revoked {
+                        "Lawyer badge revocation published to Nostr"
+                    } else {
+                        "Lawyer badge published to Nostr"
+                    },
                     details: Some(serde_json::json!({
                         "badge_id": row.id,
                         "event_id": event_id,

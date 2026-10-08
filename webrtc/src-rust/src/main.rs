@@ -24,7 +24,7 @@ use crate::components::api::chat::{
 };
 use crate::components::api::lawyer_onboarding::{
     approve_badge_request, approve_lawyer, delete_lawyer, get_detail, get_evidence, list_pending,
-    reject_badge_request, reject_lawyer,
+    reject_badge_request, reject_lawyer, revoke_lawyer_verification,
 };
 use crate::components::authentication::chat_auth::require_chat_participant;
 use crate::components::authentication::client_auth::verify_login;
@@ -625,6 +625,7 @@ async fn main() -> std::io::Result<()> {
                     // api/turn.rs::configure for the full explanation.
                     .configure(crate::components::api::turn::configure)
                     .configure(crate::components::api::lawyer_verification::configure)
+                    .configure(crate::components::api::account_sessions::configure)
                     // Client-reported room activity (recording + document actions). Bearer
                     // only: every role that can be in a room is a legitimate caller, and the
                     // handler authorization-checks the room itself.
@@ -700,6 +701,7 @@ async fn main() -> std::io::Result<()> {
                             .route("", web::get().to(list_pending))
                             .route("/{npub}/approve", web::post().to(approve_lawyer))
                             .route("/{npub}/reject", web::post().to(reject_lawyer))
+                            .route("/{npub}/revoke", web::post().to(revoke_lawyer_verification))
                             .route("/{npub}/delete", web::delete().to(delete_lawyer))
                             .route(
                                 "/{npub}/badge_request/approve",

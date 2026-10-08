@@ -177,6 +177,15 @@ impl ApiError {
         }
     }
 
+    /// 403 — a revoked lawyer logging in as a lawyer; they may still take a client session.
+    pub fn verification_revoked() -> Self {
+        ApiError::Coded {
+            status: StatusCode::FORBIDDEN,
+            code: "VERIFICATION_REVOKED",
+            message: "Your lawyer verification was revoked. Submit a new verification to use your lawyer account.".into(),
+        }
+    }
+
     /// 409 — the manifest names a service key version the server no longer holds.
     pub fn service_key_stale() -> Self {
         ApiError::Coded {

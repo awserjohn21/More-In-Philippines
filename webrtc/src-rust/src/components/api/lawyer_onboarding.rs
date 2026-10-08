@@ -12,6 +12,7 @@ use crate::components::services::badge_issuance::{attempt_account_badge, has_act
 use crate::components::services::badge_request;
 use crate::components::services::evidence_keys::{self, EvidenceKeyError};
 use crate::components::services::identity_store;
+use crate::components::services::lawyer_revocation::{revoke_lawyer, RevocationActor};
 use crate::components::services::nostr_roster::sync_host_group_roster;
 use crate::components::services::storage;
 use crate::components::structs::auth::{
@@ -420,6 +421,18 @@ pub async fn approve_lawyer(
         ApiError::Db(e)
     })?;
 
+    // Re-approval after a revocation restores verification.
+    sqlx::query(
+        "UPDATE lawyer_approval_requests SET verification_status = 'active' WHERE user_id = $1",
+    )
+    .bind(user_id)
+    .execute(&mut *tx)
+    .await
+    .map_err(|e| {
+        error!(error = ?e, user_id, "DB error restoring lawyer verification");
+        ApiError::Db(e)
+    })?;
+
     let submission_id = match &body {
         Some(b) => b.submission_id,
         None => resolve_latest_submission_id(user_id, &mut *tx)
@@ -472,6 +485,75 @@ pub async fn approve_lawyer(
         "status": "ok",
         "message": "Lawyer approved"
     })))
+}
+
+/// Optional free-text note stored on the revocation audit entry.
+#[derive(serde::Deserialize, Default)]
+pub struct RevokeLawyerRequest {
+    #[serde(default)]
+    pub reason: Option<String>,
+}
+
+const MAX_REVOKE_NOTE_LEN: usize = 500;
+
+/// Trims the note; blank becomes `None`, over `MAX_REVOKE_NOTE_LEN` chars is a 400.
+fn clean_revoke_note(raw: Option<&str>) -> Result<Option<String>, ApiError> {
+    let note = raw.map(str::trim).filter(|s| !s.is_empty());
+    match note {
+        Some(n) if n.chars().count() > MAX_REVOKE_NOTE_LEN => Err(ApiError::BadRequest(format!(
+            "Reason must be at most {MAX_REVOKE_NOTE_LEN} characters"
+        ))),
+        other => Ok(other.map(str::to_string)),
+    }
+}
+
+/// POST /api/superadmin/lawyers/{npub}/revoke
+pub async fn revoke_lawyer_verification(
+    claims: Claims,
+    pool: web::Data<PgPool>,
+    cache: web::Data<ApprovalCache>,
+    path: web::Path<String>,
+    body: Option<web::Json<RevokeLawyerRequest>>,
+) -> Result<HttpResponse, ApiError> {
+    let npub = path.into_inner();
+    let note = clean_revoke_note(body.as_deref().and_then(|b| b.reason.as_deref()))?;
+
+    let user_id: i32 =
+        sqlx::query_scalar("SELECT id FROM users WHERE npub = $1 AND role = 'lawyer'")
+            .bind(&npub)
+            .fetch_optional(pool.get_ref())
+            .await
+            .map_err(|e| {
+                error!(error = ?e, "DB error looking up lawyer to revoke");
+                ApiError::Db(e)
+            })?
+            .ok_or_else(|| ApiError::NotFound("User not found".into()))?;
+
+    let actor = RevocationActor {
+        user_id: claims.user_id,
+        npub: &claims.sub,
+        role: &claims.role,
+    };
+    let revoked = revoke_lawyer(
+        pool.get_ref(),
+        cache.get_ref(),
+        user_id,
+        "host_revoked",
+        Some(actor),
+        note.as_deref(),
+    )
+    .await
+    .map_err(|e| {
+        error!(error = ?e, user_id, "DB error revoking lawyer");
+        ApiError::Db(e)
+    })?;
+    if !revoked {
+        return Err(ApiError::ConflictWithCode(
+            "Lawyer is not currently verified".into(),
+            "NOT_VERIFIED",
+        ));
+    }
+    Ok(HttpResponse::Ok().json(serde_json::json!({ "status": "revoked" })))
 }
 
 /// DELETE /api/superadmin/lawyers/{npub}/delete
@@ -713,4 +795,21 @@ pub async fn reject_badge_request(
         "status": "ok",
         "message": "Badge request rejected"
     })))
+}
+
+#[cfg(test)]
+mod revoke_note_tests {
+    use super::*;
+
+    #[test]
+    fn note_is_trimmed_and_bounded() {
+        assert_eq!(clean_revoke_note(None).unwrap(), None);
+        assert_eq!(clean_revoke_note(Some("  ")).unwrap(), None);
+        assert_eq!(
+            clean_revoke_note(Some(" x ")).unwrap().as_deref(),
+            Some("x")
+        );
+        assert!(clean_revoke_note(Some(&"a".repeat(500))).is_ok());
+        assert!(clean_revoke_note(Some(&"a".repeat(501))).is_err());
+    }
 }

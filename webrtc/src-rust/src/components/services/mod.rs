@@ -16,6 +16,7 @@ pub mod host_github_config_cache;
 pub mod identity_store;
 pub mod lawyer_cleanup_worker;
 pub mod lawyer_renewal;
+pub mod lawyer_revocation;
 pub mod lawyer_scraper;
 pub mod lawyer_verification_worker;
 pub mod log_ring_buffer;
