@@ -133,7 +133,10 @@ pub fn wrap_for_storage(file_key: &[u8; KEY_LEN]) -> Result<(Vec<u8>, i16), Evid
 }
 
 /// Decrypts one evidence object with its (unwrapped) file key.
-pub fn decrypt_object(file_key: &[u8; KEY_LEN], object: &[u8]) -> Result<Vec<u8>, EvidenceKeyError> {
+pub fn decrypt_object(
+    file_key: &[u8; KEY_LEN],
+    object: &[u8],
+) -> Result<Vec<u8>, EvidenceKeyError> {
     open(file_key, object)
 }
 
@@ -165,9 +168,18 @@ mod tests {
 
         let mut tampered = object.clone();
         *tampered.last_mut().unwrap() ^= 1;
-        assert!(matches!(open(&file_key, &tampered), Err(EvidenceKeyError::Invalid)));
-        assert!(matches!(open(&[8u8; KEY_LEN], &object), Err(EvidenceKeyError::Invalid)));
-        assert!(matches!(open(&file_key, &[0u8; 10]), Err(EvidenceKeyError::Invalid)));
+        assert!(matches!(
+            open(&file_key, &tampered),
+            Err(EvidenceKeyError::Invalid)
+        ));
+        assert!(matches!(
+            open(&[8u8; KEY_LEN], &object),
+            Err(EvidenceKeyError::Invalid)
+        ));
+        assert!(matches!(
+            open(&file_key, &[0u8; 10]),
+            Err(EvidenceKeyError::Invalid)
+        ));
     }
 
     #[test]
