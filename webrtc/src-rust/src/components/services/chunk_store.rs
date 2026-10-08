@@ -11,7 +11,7 @@ use aws_sdk_s3::operation::get_object::GetObjectError;
 use serde::Deserialize;
 use tracing::error;
 
-use crate::components::services::storage;
+use crate::components::services::{gcs_signer, storage};
 
 pub const LATEST_KEY: &str = "chunk/latest.json";
 
@@ -28,11 +28,21 @@ pub struct LatestChunk {
     pub synced_at: String,
 }
 
+fn non_blank(value: Option<String>) -> Option<String> {
+    value
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty())
+}
+
 pub fn chunk_bucket() -> Option<String> {
-    std::env::var("CHUNK_BUCKET")
-        .ok()
-        .map(|b| b.trim().to_string())
-        .filter(|b| !b.is_empty())
+    non_blank(std::env::var("CHUNK_BUCKET").ok())
+}
+
+/// The service account whose identity signs chunk links and reads the pointer. Set on the deploy
+/// VM so no storage key is needed; unset in local development and CI, which keep the S3-interop
+/// client.
+pub fn chunk_signing_sa() -> Option<String> {
+    non_blank(std::env::var("CHUNK_SIGNING_SA").ok())
 }
 
 /// `Ok(None)` when no bucket is configured or `latest.json` doesn't exist yet.
@@ -40,6 +50,12 @@ pub async fn fetch_latest() -> Result<Option<LatestChunk>, String> {
     let Some(bucket) = chunk_bucket() else {
         return Ok(None);
     };
+    if chunk_signing_sa().is_some() {
+        return match gcs_signer::read_object(&bucket, LATEST_KEY).await? {
+            Some(raw) => parse_latest(&raw).map(Some),
+            None => Ok(None),
+        };
+    }
     let client = storage::build_client().await;
     let output = match client
         .get_object()
@@ -92,6 +108,16 @@ mod tests {
     fn a_pointer_missing_the_vectors_file_is_rejected() {
         let old = r#"{"ad_sha":"abc","format_version":3,"path":"p","bytes":1,"sha256":"s","synced_at":"t"}"#;
         assert!(parse_latest(old.as_bytes()).is_err());
+    }
+
+    #[test]
+    fn a_blank_signer_counts_as_unset() {
+        assert_eq!(non_blank(None), None);
+        assert_eq!(non_blank(Some("  ".into())), None);
+        assert_eq!(
+            non_blank(Some(" sa@x.iam ".into())),
+            Some("sa@x.iam".into())
+        );
     }
 
     #[test]
