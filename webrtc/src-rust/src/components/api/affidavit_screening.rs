@@ -109,12 +109,13 @@ pub(crate) async fn begin_linked_attempt(
         ));
     }
 
-    let requeued = sqlx::query!(
+    // Runtime query: moving this out of its handler changed the text the `.sqlx` cache is keyed on.
+    let requeued = sqlx::query(
         "UPDATE lawyer_approval_requests
          SET approval_status = 'pending', reviewed_at = NULL, updated_at = NOW()
          WHERE user_id = $1 AND approval_status = 'rejected'",
-        id
     )
+    .bind(id)
     .execute(&mut **tx)
     .await
     .map_err(|e| {
