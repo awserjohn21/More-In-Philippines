@@ -129,6 +129,9 @@ services:
       STORAGE_DOCUMENT_BUCKET: ${STORAGE_DOCUMENT_BUCKET:-}
       STORAGE_IDENTITY_BUCKET: ${STORAGE_IDENTITY_BUCKET:-}
       STORAGE_MESSAGING_BUCKET: ${STORAGE_MESSAGING_BUCKET:-}
+      # Lawyer verification via VD: both unset (or empty) disables encrypted submissions.
+      EVIDENCE_MASTER_KEY: ${EVIDENCE_MASTER_KEY:-}
+      EVIDENCE_SERVICE_NSEC: ${EVIDENCE_SERVICE_NSEC:-}
       # Release label served by GET /api/version. Set per deploy by scripts/deploy-roll.sh
       # (from `git describe` in CD), never in .env.deploy, so it always matches the images.
       APP_VERSION: ${APP_VERSION:-unknown}

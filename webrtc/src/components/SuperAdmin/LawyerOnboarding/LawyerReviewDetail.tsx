@@ -254,6 +254,7 @@ function LawyerReviewDetail() {
   const [lawyer, setLawyer] = useState<LawyerDetail | null>(null);
   const [loading, setLoading] = useState(true);
   const [fetchError, setFetchError] = useState<string | null>(null);
+  const [evidenceMissing, setEvidenceMissing] = useState(false);
 
   const [lightbox, setLightbox] = useState<string | null>(null);
   const [zoomLevel, setZoomLevel] = useState(1);
@@ -309,9 +310,14 @@ function LawyerReviewDetail() {
       .get<LawyerDetail>(`/api/superadmin/lawyers/${encodeURIComponent(npub)}`)
       .then(async ({ data }) => {
         if (data.evidence_encrypted) {
-          [data.id_card_url, data.affidavit_url, data.selfie_url] = await Promise.all(
+          // Settled, not all-or-nothing: one destroyed or missing file must not blank the page.
+          const results = await Promise.allSettled(
             [data.id_card_url, data.affidavit_url, data.selfie_url].map(toObjectUrl),
           );
+          [data.id_card_url, data.affidavit_url, data.selfie_url] = results.map((r) =>
+            r.status === "fulfilled" ? r.value : null,
+          );
+          if (!cancelled) setEvidenceMissing(results.some((r) => r.status === "rejected"));
         }
         if (cancelled) objectUrls.forEach(URL.revokeObjectURL);
         else setLawyer(data);
@@ -418,6 +424,14 @@ function LawyerReviewDetail() {
             </CardContent>
           </Card>
         </Grid>
+        {evidenceMissing && (
+          <Grid size={{ xs: 12 }}>
+            <Alert severity="info">
+              Some verification files couldn't be shown. They are removed from the platform after a
+              decision, or storage was unavailable.
+            </Alert>
+          </Grid>
+        )}
         <Grid size={{ xs: 12, sm: 4 }}>
           <ImageCard label="ID Card / Registry Photo" src={lawyer.id_card_url} icon={<BadgeIcon sx={{ fontSize: 40 }} />} onImageClick={setLightbox} />
         </Grid>

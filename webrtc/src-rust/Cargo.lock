@@ -5922,6 +5922,7 @@ dependencies = [
  "warp",
  "watch",
  "wiremock",
+ "zeroize",
 ]
 
 [[package]]

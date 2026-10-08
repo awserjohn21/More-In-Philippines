@@ -7,6 +7,7 @@ use crate::components::authentication::global_auth::check_auth_bearer;
 use crate::components::errors::ApiError;
 use crate::components::services::account_lifecycle::{check_removal_guards, hard_delete_account};
 use crate::components::services::approval_cache::ApprovalCache;
+use crate::components::services::audit_log::{log_event, LogEventParams};
 use crate::components::services::badge_issuance::{attempt_account_badge, has_active_badge};
 use crate::components::services::badge_request;
 use crate::components::services::evidence_keys::{self, EvidenceKeyError};
@@ -14,7 +15,7 @@ use crate::components::services::identity_store;
 use crate::components::services::nostr_roster::sync_host_group_roster;
 use crate::components::services::storage;
 use crate::components::structs::auth::{
-    AffidavitSubmissionHistoryItem, PendingLawyerItem, ReviewLawyerRequest,
+    AffidavitSubmissionHistoryItem, Claims, PendingLawyerItem, ReviewLawyerRequest,
 };
 
 /// Returns the image URL for Super Admin display.
@@ -248,6 +249,7 @@ fn sniff_evidence_type(bytes: &[u8]) -> Option<&'static str> {
 /// file in memory for the reviewer. The bucket holds only ciphertext, so presigned links can't
 /// serve it. Auth: `require_tab_lawyers` on the enclosing scope.
 pub async fn get_evidence(
+    claims: Claims,
     pool: web::Data<PgPool>,
     path: web::Path<(String, i64, String)>,
 ) -> Result<HttpResponse, ApiError> {
@@ -260,8 +262,19 @@ pub async fn get_evidence(
     };
 
     // `column` comes from the fixed match above, never from the request.
-    let row = sqlx::query_as::<_, (Option<String>, Option<Vec<u8>>, Option<i16>, bool)>(&format!(
-        "SELECT s.{column}, s.wrapped_file_key, s.key_version, s.key_destroyed_at IS NOT NULL
+    #[allow(clippy::type_complexity)]
+    let row = sqlx::query_as::<
+        _,
+        (
+            Option<String>,
+            Option<Vec<u8>>,
+            Option<i16>,
+            Option<String>,
+            bool,
+        ),
+    >(&format!(
+        "SELECT s.{column}, s.wrapped_file_key, s.key_version, s.manifest_event_id,
+                s.key_destroyed_at IS NOT NULL
            FROM affidavit_screening_submissions s
            JOIN users u ON u.id = s.lawyer_id
           WHERE s.id = $1 AND u.npub = $2"
@@ -272,9 +285,9 @@ pub async fn get_evidence(
     .await?
     .ok_or_else(|| ApiError::NotFound("Submission not found".into()))?;
 
-    let (object_key, wrapped, version) = match row {
-        (_, _, _, true) => return Err(ApiError::evidence_destroyed()),
-        (Some(k), Some(w), Some(v), false) => (k, w, v),
+    let (object_key, wrapped, version, binding) = match row {
+        (_, _, _, _, true) => return Err(ApiError::evidence_destroyed()),
+        (Some(k), Some(w), Some(v), Some(b), false) => (k, w, v, b),
         _ => {
             return Err(ApiError::NotFound(
                 "No encrypted evidence of this kind".into(),
@@ -286,15 +299,16 @@ pub async fn get_evidence(
         error!(submission_id, error = %e, "failed to read encrypted evidence");
         ApiError::Upstream("Evidence storage is unavailable".into())
     })?;
-    let plaintext = evidence_keys::decrypt_evidence(&wrapped, version, &object).map_err(|e| {
-        error!(submission_id, error = %e, "failed to decrypt evidence");
-        match e {
-            EvidenceKeyError::Unconfigured => {
-                ApiError::ServiceUnavailable("Encrypted evidence is not configured".into())
+    let plaintext =
+        evidence_keys::decrypt_evidence(&wrapped, version, &binding, &object).map_err(|e| {
+            error!(submission_id, error = %e, "failed to decrypt evidence");
+            match e {
+                EvidenceKeyError::Unconfigured => {
+                    ApiError::ServiceUnavailable("Encrypted evidence is not configured".into())
+                }
+                _ => ApiError::Internal("Evidence could not be decrypted".into()),
             }
-            _ => ApiError::Internal("Evidence could not be decrypted".into()),
-        }
-    })?;
+        })?;
     let content_type = sniff_evidence_type(&plaintext).ok_or_else(|| {
         error!(
             submission_id,
@@ -302,6 +316,23 @@ pub async fn get_evidence(
         );
         ApiError::Internal("Evidence is not a supported file type".into())
     })?;
+
+    // Identity documents are the most sensitive thing held; every decrypted view is recorded.
+    let message = format!("Viewed {kind} evidence for submission #{submission_id}");
+    log_event(
+        pool.get_ref(),
+        LogEventParams {
+            category: "other",
+            event_type: "evidence.viewed",
+            severity: "info",
+            actor_user_id: Some(claims.user_id),
+            actor_npub: Some(&claims.sub),
+            actor_role: Some(&claims.role),
+            message: &message,
+            details: Some(serde_json::json!({ "submission_id": submission_id, "kind": kind })),
+        },
+    )
+    .await;
 
     Ok(HttpResponse::Ok()
         .content_type(content_type)
@@ -584,6 +615,26 @@ pub async fn reject_lawyer(
         .await
         .map_err(|e| {
             error!(error = ?e, submission_id, "DB error rejecting submission");
+            ApiError::Db(e)
+        })?;
+
+        // A rejected submission is unreadable from now on: destroying its wrapped key is the
+        // erasure, since the bucket's locked retention keeps the ciphertext for months. The
+        // manifest's hash is kept first, as the record of what was reviewed. Plaintext legacy
+        // rows (no wrapped key) are untouched and left to the retention sweep.
+        sqlx::query(
+            "UPDATE affidavit_screening_submissions
+                SET reviewed_hash = COALESCE(reviewed_hash, encode(sha256(convert_to(manifest::text, 'UTF8')), 'hex')),
+                    key_destroyed_at = now(),
+                    wrapped_file_key = NULL
+              WHERE id = $1 AND lawyer_id = $2 AND wrapped_file_key IS NOT NULL",
+        )
+        .bind(submission_id)
+        .bind(user_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| {
+            error!(error = ?e, submission_id, "DB error destroying evidence key on rejection");
             ApiError::Db(e)
         })?;
     }

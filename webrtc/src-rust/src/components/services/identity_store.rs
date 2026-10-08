@@ -67,13 +67,21 @@ pub async fn get(key: &str) -> Result<Vec<u8>, IdentityStoreError> {
     if len > MAX_OBJECT_BYTES {
         return Err(too_large(len));
     }
-    Ok(out
-        .body
-        .collect()
+    // The length header can be missing or wrong, so the cap is enforced on what is actually read.
+    let mut body = out.body;
+    let mut buf = Vec::with_capacity(len as usize);
+    while let Some(chunk) = body
+        .try_next()
         .await
         .map_err(|e| IdentityStoreError::Backend(e.to_string()))?
-        .into_bytes()
-        .to_vec())
+    {
+        let read = (buf.len() + chunk.len()) as u64;
+        if read > MAX_OBJECT_BYTES {
+            return Err(too_large(read));
+        }
+        buf.extend_from_slice(&chunk);
+    }
+    Ok(buf)
 }
 
 /// Idempotent: already-gone is `Ok(())`, so a retry after a partial failure converges.

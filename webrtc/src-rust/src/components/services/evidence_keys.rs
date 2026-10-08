@@ -6,17 +6,19 @@
 //! what makes a decided submission unreadable before its bytes can be deleted.
 //!
 //! Wrapped keys and evidence objects share one layout: 12-byte nonce, then AES-256-GCM
-//! ciphertext and tag.
+//! ciphertext and tag. A wrapped key is bound (as AAD) to its submission's manifest event id, so a
+//! key moved to another row won't open.
 
 use std::sync::OnceLock;
 
 use aes_gcm::{
-    aead::{Aead, AeadCore, KeyInit, OsRng},
+    aead::{Aead, AeadCore, KeyInit, OsRng, Payload},
     Aes256Gcm, Key, Nonce,
 };
 use nostr::nips::nip19::ToBech32;
 use nostr::{Keys, PublicKey};
 use tracing::warn;
+use zeroize::Zeroizing;
 
 /// Version stamped as `key_version` on rows wrapped under the current master key.
 pub const KEY_VERSION: i16 = 1;
@@ -46,19 +48,26 @@ struct Config {
 static CONFIG: OnceLock<Config> = OnceLock::new();
 
 fn parse_key(hex_key: &str) -> Option<[u8; KEY_LEN]> {
-    hex::decode(hex_key.trim()).ok()?.try_into().ok()
+    let bytes = Zeroizing::new(hex::decode(hex_key.trim()).ok()?);
+    bytes.as_slice().try_into().ok()
+}
+
+fn key_binding(manifest_event_id: &str) -> Vec<u8> {
+    format!("moreinlaw/evidence-key/v{KEY_VERSION}/{manifest_event_id}").into_bytes()
 }
 
 /// Loads both keys once. Unset is allowed (nothing encrypted can exist without them); set but
 /// malformed is a startup error, so a typo can't silently disable verification.
 pub fn init() -> Result<(), String> {
-    let master = match std::env::var("EVIDENCE_MASTER_KEY") {
-        Err(_) => None,
-        Ok(v) => Some(parse_key(&v).ok_or("EVIDENCE_MASTER_KEY must be 64-char hex (32 bytes)")?),
+    // Empty counts as unset: docker-compose.deploy.yaml passes `${VAR:-}`, which sets it to "".
+    let read = |name: &str| std::env::var(name).ok().filter(|v| !v.trim().is_empty());
+    let master = match read("EVIDENCE_MASTER_KEY") {
+        None => None,
+        Some(v) => Some(parse_key(&v).ok_or("EVIDENCE_MASTER_KEY must be 64-char hex (32 bytes)")?),
     };
-    let service = match std::env::var("EVIDENCE_SERVICE_NSEC") {
-        Err(_) => None,
-        Ok(v) => Some(
+    let service = match read("EVIDENCE_SERVICE_NSEC") {
+        None => None,
+        Some(v) => Some(
             Keys::parse(v.trim()).map_err(|_| "EVIDENCE_SERVICE_NSEC is not a valid secret key")?,
         ),
     };
@@ -94,21 +103,33 @@ pub fn service_npub() -> Option<String> {
     service_keys().ok()?.public_key().to_bech32().ok()
 }
 
-fn seal(key: &[u8; KEY_LEN], plaintext: &[u8]) -> Result<Vec<u8>, EvidenceKeyError> {
+fn seal(key: &[u8; KEY_LEN], plaintext: &[u8], aad: &[u8]) -> Result<Vec<u8>, EvidenceKeyError> {
     let nonce = Aes256Gcm::generate_nonce(&mut OsRng);
     let ciphertext = Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(key))
-        .encrypt(&nonce, plaintext)
+        .encrypt(
+            &nonce,
+            Payload {
+                msg: plaintext,
+                aad,
+            },
+        )
         .map_err(|_| EvidenceKeyError::Invalid)?;
     Ok([nonce.as_slice(), &ciphertext].concat())
 }
 
-fn open(key: &[u8; KEY_LEN], blob: &[u8]) -> Result<Vec<u8>, EvidenceKeyError> {
+fn open(key: &[u8; KEY_LEN], blob: &[u8], aad: &[u8]) -> Result<Vec<u8>, EvidenceKeyError> {
     if blob.len() < NONCE_LEN + TAG_LEN {
         return Err(EvidenceKeyError::Invalid);
     }
     let (nonce, ciphertext) = blob.split_at(NONCE_LEN);
     Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(key))
-        .decrypt(Nonce::from_slice(nonce), ciphertext)
+        .decrypt(
+            Nonce::from_slice(nonce),
+            Payload {
+                msg: ciphertext,
+                aad,
+            },
+        )
         .map_err(|_| EvidenceKeyError::Invalid)
 }
 
@@ -117,19 +138,31 @@ fn open(key: &[u8; KEY_LEN], blob: &[u8]) -> Result<Vec<u8>, EvidenceKeyError> {
 pub fn unwrap_from_vd(
     wrap_pubkey_hex: &str,
     payload: &str,
-) -> Result<[u8; KEY_LEN], EvidenceKeyError> {
+) -> Result<Zeroizing<[u8; KEY_LEN]>, EvidenceKeyError> {
     let sender = PublicKey::from_hex(wrap_pubkey_hex).map_err(|_| EvidenceKeyError::Invalid)?;
     let secret = service_keys()?
         .secret_key()
         .map_err(|_| EvidenceKeyError::Unconfigured)?;
-    let hex_key = nostr::nips::nip44::decrypt(secret, &sender, payload)
-        .map_err(|_| EvidenceKeyError::Invalid)?;
-    parse_key(&hex_key).ok_or(EvidenceKeyError::Invalid)
+    let hex_key = Zeroizing::new(
+        nostr::nips::nip44::decrypt(secret, &sender, payload)
+            .map_err(|_| EvidenceKeyError::Invalid)?,
+    );
+    parse_key(&hex_key)
+        .map(Zeroizing::new)
+        .ok_or(EvidenceKeyError::Invalid)
 }
 
-/// Wraps a file key under the current master key, for storage on the submission row.
-pub fn wrap_for_storage(file_key: &[u8; KEY_LEN]) -> Result<(Vec<u8>, i16), EvidenceKeyError> {
-    Ok((seal(master_key(KEY_VERSION)?, file_key)?, KEY_VERSION))
+/// Wraps a file key under the current master key, bound to the submission's manifest event id.
+pub fn wrap_for_storage(
+    file_key: &[u8; KEY_LEN],
+    manifest_event_id: &str,
+) -> Result<(Vec<u8>, i16), EvidenceKeyError> {
+    let wrapped = seal(
+        master_key(KEY_VERSION)?,
+        file_key,
+        &key_binding(manifest_event_id),
+    )?;
+    Ok((wrapped, KEY_VERSION))
 }
 
 /// Decrypts one evidence object with its (unwrapped) file key.
@@ -137,19 +170,27 @@ pub fn decrypt_object(
     file_key: &[u8; KEY_LEN],
     object: &[u8],
 ) -> Result<Vec<u8>, EvidenceKeyError> {
-    open(file_key, object)
+    open(file_key, object, b"")
 }
 
 /// Unwraps a stored file key and decrypts one of its evidence objects.
 pub fn decrypt_evidence(
     wrapped_key: &[u8],
     key_version: i16,
+    manifest_event_id: &str,
     object: &[u8],
 ) -> Result<Vec<u8>, EvidenceKeyError> {
-    let file_key: [u8; KEY_LEN] = open(master_key(key_version)?, wrapped_key)?
-        .try_into()
-        .map_err(|_| EvidenceKeyError::Invalid)?;
-    open(&file_key, object)
+    let raw = Zeroizing::new(open(
+        master_key(key_version)?,
+        wrapped_key,
+        &key_binding(manifest_event_id),
+    )?);
+    let file_key: Zeroizing<[u8; KEY_LEN]> = Zeroizing::new(
+        raw.as_slice()
+            .try_into()
+            .map_err(|_| EvidenceKeyError::Invalid)?,
+    );
+    open(&file_key, object, b"")
 }
 
 #[cfg(test)]
@@ -160,24 +201,37 @@ mod tests {
     fn round_trip_and_tamper_detection() {
         let master = [7u8; KEY_LEN];
         let file_key = [9u8; KEY_LEN];
-        let wrapped = seal(&master, &file_key).unwrap();
-        let object = seal(&file_key, b"%PDF-1.7 affidavit").unwrap();
+        let binding = key_binding("event-a");
+        let wrapped = seal(&master, &file_key, &binding).unwrap();
+        let object = seal(&file_key, b"%PDF-1.7 affidavit", b"").unwrap();
 
-        let unwrapped: [u8; KEY_LEN] = open(&master, &wrapped).unwrap().try_into().unwrap();
-        assert_eq!(open(&unwrapped, &object).unwrap(), b"%PDF-1.7 affidavit");
+        let unwrapped: [u8; KEY_LEN] = open(&master, &wrapped, &binding)
+            .unwrap()
+            .try_into()
+            .unwrap();
+        assert_eq!(
+            open(&unwrapped, &object, b"").unwrap(),
+            b"%PDF-1.7 affidavit"
+        );
+
+        // A wrapped key copied onto another submission's row doesn't open there.
+        assert!(matches!(
+            open(&master, &wrapped, &key_binding("event-b")),
+            Err(EvidenceKeyError::Invalid)
+        ));
 
         let mut tampered = object.clone();
         *tampered.last_mut().unwrap() ^= 1;
         assert!(matches!(
-            open(&file_key, &tampered),
+            open(&file_key, &tampered, b""),
             Err(EvidenceKeyError::Invalid)
         ));
         assert!(matches!(
-            open(&[8u8; KEY_LEN], &object),
+            open(&[8u8; KEY_LEN], &object, b""),
             Err(EvidenceKeyError::Invalid)
         ));
         assert!(matches!(
-            open(&file_key, &[0u8; 10]),
+            open(&file_key, &[0u8; 10], b""),
             Err(EvidenceKeyError::Invalid)
         ));
     }
