@@ -40,7 +40,6 @@ import AcceptInvitePage from '../Auth/AcceptInvitePage';
 import AppTopBar, { type ClientTab } from '../Client/AppTopBar';
 import LawyerTopBar, { type LawyerTab } from '../Admin/LawyerTopBar';
 import ProBonoDownloadReminder from '../Screening/ProBonoDownloadReminder';
-const Placeholder = lazy(() => import('../Misc/Placeholder'));
 const StatusPage = lazy(() => import('../Status/StatusPage'));
 // import Step1 from '../components/Auth/credsVerification';
 // import Step2 from '../components/Auth/idVerification';
@@ -186,14 +185,6 @@ function Main() {
             The `/superadmin/*` path prefix and the `"super_admin"` role string below are both
             frozen wire values, kept even though the product/UI term is "Host" — see
             webrtc/docs/Change-Code-docs.md ("Super Admin vs Host"). */}
-        <Route
-          path='/misc'
-          element={
-            <Suspense fallback={null}>
-              <Placeholder />
-            </Suspense>
-          }
-        />
         <Route path='/superadmin/login' element={<RedirectToLogin />} />
         <Route
           path='/superadmin'

@@ -1,7 +1,7 @@
 import { render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 
-import LawyersPreview from '../../components/Client/Lawyers/LawyersPreview';
+import LawyerShowcase from '../../components/Client/Lawyers/LawyerShowcase';
 import api from '../../components/Utils/apiClient';
 import { directoryLawyerName } from '../../components/Utils/npubDisplay';
 
@@ -18,8 +18,9 @@ jest.mock('nostr-tools', () => ({
   },
 }));
 
-jest.mock('../../components/Utils/relayScoring', () => ({
-  rankRelays: jest.fn().mockResolvedValue(['wss://relay.test']),
+jest.mock('../../components/Utils/NostrUtilsGlobal', () => ({
+  ...jest.requireActual('../../components/Utils/NostrUtilsGlobal'),
+  reachableProfileRelays: jest.fn().mockResolvedValue(['wss://relay.test']),
 }));
 
 jest.mock('../../components/Utils/apiClient', () => ({
@@ -42,7 +43,7 @@ describe('lawyer name fallback when no relay profile arrives', () => {
 
     render(
       <MemoryRouter>
-        <LawyersPreview />
+        <LawyerShowcase />
       </MemoryRouter>,
     );
 
