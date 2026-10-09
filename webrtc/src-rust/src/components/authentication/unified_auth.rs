@@ -22,7 +22,8 @@
 use actix_web::{web, HttpResponse};
 
 use crate::components::authentication::global_auth::{
-    build_refresh_cookie, create_jwt, extract_jti, refresh_cookie_name_for_role, verify_challenge,
+    build_refresh_cookie, create_jwt, extract_jti, refresh_cookie_name_for_role,
+    set_refresh_cookie, verify_challenge,
 };
 use crate::components::enums::auth::TokenType;
 use crate::components::errors::ApiError;
@@ -348,8 +349,7 @@ pub async fn verify_unified_login(
 
     let mut response = HttpResponse::Ok();
     if let Some(cookie) = grant.refresh_cookie {
-        // `; Partitioned` by hand: build_refresh_cookie says why.
-        response.insert_header(("Set-Cookie", format!("{cookie}; Partitioned")));
+        set_refresh_cookie(&mut response, &cookie);
     }
 
     Ok(response.json(body))
