@@ -7,7 +7,7 @@ import { stepsForRole, stepsPresentIn, isTourRole, type TourStep } from "./tourS
 /**
  * One-time walkthrough for accounts that have never seen one.
  *
- * Mounted once at the root beside `EscalationWidget`. The server decides whether a tour is
+ * Mounted once at the root beside `<Routes/>`. The server decides whether a tour is
  * owed and for which role; this renders it and reports completion. Dismissing counts as
  * completing — otherwise anyone who closes it gets it again forever.
  */
