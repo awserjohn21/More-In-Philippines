@@ -16,7 +16,7 @@ use crate::components::services::audit_log::{log_event, LogEventParams};
 
 use crate::components::authentication::global_auth::{
     build_refresh_cookie, claims_from_req, error_response, get_or_create_user, issue_token,
-    verify_challenge,
+    set_refresh_cookie, verify_challenge,
 };
 use crate::components::authentication::unified_auth::{
     fetch_login_user, gate_and_issue_session, LoginStatus,
@@ -264,16 +264,15 @@ pub async fn verify_lawyer_login(
             issue_token(&pool, &user_info, "lawyer").await?;
         let refresh_cookie = build_refresh_cookie(refresh_token_str, "refresh_token_lawyer");
 
-        return Ok(HttpResponse::Ok()
-            // `; Partitioned` by hand: build_refresh_cookie says why.
-            .insert_header(("Set-Cookie", format!("{refresh_cookie}; Partitioned")))
-            .json(serde_json::json!({
-                "status": "needs_verification",
-                "message": "Lawyer verification required",
-                "redirect_to": "/admin/verification",
-                "npub": user_info.npub,
-                "token": access_token_str
-            })));
+        let mut response = HttpResponse::Ok();
+        set_refresh_cookie(&mut response, &refresh_cookie);
+        return Ok(response.json(serde_json::json!({
+            "status": "needs_verification",
+            "message": "Lawyer verification required",
+            "redirect_to": "/admin/verification",
+            "npub": user_info.npub,
+            "token": access_token_str
+        })));
     }
 
     // Re-fetch as a `LoginUserRow` for the shared core below — `get_or_create_user` returns
@@ -305,8 +304,7 @@ pub async fn verify_lawyer_login(
 
     let mut response = HttpResponse::Ok();
     if let Some(cookie) = grant.refresh_cookie {
-        // `; Partitioned` by hand: build_refresh_cookie says why.
-        response.insert_header(("Set-Cookie", format!("{cookie}; Partitioned")));
+        set_refresh_cookie(&mut response, &cookie);
     }
 
     Ok(response.json(body))

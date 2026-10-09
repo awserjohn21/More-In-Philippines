@@ -18,9 +18,7 @@ import PlaceOutlinedIcon from "@mui/icons-material/PlaceOutlined";
 import AccountCircleIcon from "@mui/icons-material/AccountCircle";
 import { SimplePool, nip19 } from "nostr-tools";
 import api from "../../Utils/apiClient";
-import { rankRelays } from "../../Utils/relayScoring";
-import { NOSTR_RELAYS } from "./LawyersPreview";
-import { resolveDisplayName } from "../../Utils/NostrUtilsGlobal";
+import { reachableProfileRelays, resolveDisplayName } from "../../Utils/NostrUtilsGlobal";
 import { directoryLawyerName } from "../../Utils/npubDisplay";
 
 interface Counsel {
@@ -128,13 +126,17 @@ export default function CounselCarousel() {
 
         if (authors.length === 0) return;
 
-        const relays = await rankRelays(pool, NOSTR_RELAYS);
+        const relays = await reachableProfileRelays();
+        const newestAt = new Map<string, number>();
         const sub = pool.subscribeMany(
           relays,
           { kinds: [0], authors },
           {
             onevent: (event) => {
               if (cancelled) return;
+              // Several relays can return different edits of one profile; the newest must win.
+              if (event.created_at < (newestAt.get(event.pubkey) ?? -1)) return;
+              newestAt.set(event.pubkey, event.created_at);
               try {
                 const meta = JSON.parse(event.content);
                 setCounsel((prev) =>

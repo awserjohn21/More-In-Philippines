@@ -130,9 +130,100 @@ export const looksLikeImageReference = (value?: string): boolean =>
 export const sanitizeBio = (value?: string): string =>
   looksLikeImageReference(value) ? "" : (value ?? "");
 
+/**
+ * The relays a profile (kind 0) is published to and read from: the defaults plus the user's own.
+ *
+ * One list for both directions, and read in full (see `reachableProfileRelays`). Publishing used
+ * to go to the 3 fastest of the author's relays and reading to the 3 fastest of a different
+ * list, and "fastest" changes with the network, so a profile often sat where the reader never
+ * looked and the lawyer showed as a bare npub.
+ */
+export function profileRelays(): string[] {
+  return Array.from(new Set([...DEFAULT_RELAYS, ...getRelays()])).filter((url) => !isRetiredRelay(url));
+}
+
+/** Every currently reachable relay of `profileRelays()` (dead ones dropped, none capped). */
+export async function reachableProfileRelays(): Promise<string[]> {
+  const list = profileRelays();
+  return rankRelays(pool, list, list.length);
+}
+
+/** Keeps the newest kind-0 per author: the last event to *arrive* can be an older edit. */
+function newestProfiles(events: { pubkey: string; created_at: number; content: string }[]): Map<string, Metadata> {
+  const newest = new Map<string, { created_at: number; content: string }>();
+  for (const ev of events) {
+    const current = newest.get(ev.pubkey);
+    if (!current || ev.created_at > current.created_at) newest.set(ev.pubkey, ev);
+  }
+  const result = new Map<string, Metadata>();
+  for (const [pubkey, ev] of newest) {
+    try {
+      result.set(pubkey, JSON.parse(ev.content) as Metadata);
+    } catch {
+      // Malformed profile content: leave that author as a miss.
+    }
+  }
+  return result;
+}
+
+/** Relays cap how many authors one filter may name, so a long roster goes out in slices. */
+const PROFILE_BATCH_SIZE = 50;
+
+async function queryProfiles(pubkeys: string[]): Promise<Map<string, Metadata>> {
+  const relays = await reachableProfileRelays();
+  const batches: string[][] = [];
+  for (let i = 0; i < pubkeys.length; i += PROFILE_BATCH_SIZE) {
+    batches.push(pubkeys.slice(i, i + PROFILE_BATCH_SIZE));
+  }
+  const events = (
+    await Promise.all(
+      batches.map((authors) =>
+        pool.querySync(relays, { kinds: [kinds.Metadata], authors }, { maxWait: 5000 }).catch(() => []),
+      ),
+    )
+  ).flat();
+  const found = newestProfiles(events);
+  for (const [pubkey, meta] of found) writeProfile(pubkey, meta);
+  return found;
+}
+
+/**
+ * Kind-0 metadata for many pubkeys in one relay round trip.
+ *
+ * Resolving a roster with one `fetchMetadata` per lawyer opened N requests per relay at once, and
+ * public relays refuse that ("too many concurrent REQs"), so even lawyers who had published a
+ * profile came back as bare npubs. Same cache and stale-while-revalidate rule as `fetchMetadata`;
+ * a miss is not cached. Pubkeys with no profile are absent from the result.
+ */
+export const fetchMetadataMany = async (pubkeys: string[]): Promise<Map<string, Metadata>> => {
+  const result = new Map<string, Metadata>();
+  const misses: string[] = [];
+  const stale: string[] = [];
+
+  for (const pubkey of new Set(pubkeys)) {
+    const cached = readProfile(pubkey);
+    if (cached) {
+      result.set(pubkey, cached.meta);
+      if (cached.stale) stale.push(pubkey);
+    } else {
+      misses.push(pubkey);
+    }
+  }
+
+  if (stale.length > 0) {
+    void queryProfiles(stale).catch(() => {
+      // Keep serving the cached copies; the next call retries.
+    });
+  }
+  if (misses.length > 0) {
+    for (const [pubkey, meta] of await queryProfiles(misses)) result.set(pubkey, meta);
+  }
+  return result;
+};
+
 /** Fetches kind-0 metadata for pubkey across all relays; returns the newest event's content by created_at, or null. */
 const fetchMetadataFromRelays = async (pubkey: string): Promise<Metadata | null> => {
-  const relays = await rankRelays(pool, getRelays());
+  const relays = await reachableProfileRelays();
   const event = await pool.get(relays, {
     kinds: [kinds.Metadata],
     authors: [pubkey],

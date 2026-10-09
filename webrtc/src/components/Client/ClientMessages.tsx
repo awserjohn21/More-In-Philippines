@@ -15,7 +15,7 @@ import AddCommentOutlinedIcon from "@mui/icons-material/AddCommentOutlined";
 import LockOutlinedIcon from "@mui/icons-material/LockOutlined";
 import FolderOutlinedIcon from "@mui/icons-material/FolderOutlined";
 import api, { extractApiError } from "../Utils/apiClient";
-import { convertToHex, fetchMetadata } from "../Utils/NostrUtilsGlobal";
+import { convertToHex, fetchMetadata, fetchMetadataMany } from "../Utils/NostrUtilsGlobal";
 import { directoryLawyerName } from "../Utils/npubDisplay";
 import { showAlert } from "../Utils/AlertContext";
 import { UNSENT_WAITING_TEXT, confirmDiscardUnsent } from "../Chat/unsentGuard";
@@ -329,21 +329,22 @@ export default function ClientMessages() {
       const rows = (data ?? []).filter((l) => l.npub);
       // Show the roster immediately; names resolve in as Nostr answers.
       setLawyerOptions(rows.map((l) => ({ npub: l.npub, name: directoryLawyerName(l) })));
-      await Promise.all(
-        rows.map(async (l) => {
-          try {
-            const meta = await fetchMetadata(convertToHex(l.npub) as string);
+      // One batched lookup: a request per lawyer is refused by public relays.
+      const hexByNpub = new Map<string, string>();
+      for (const l of rows) {
+        const hex = convertToHex(l.npub);
+        if (hex) hexByNpub.set(l.npub, hex);
+      }
+      const profiles = await fetchMetadataMany([...hexByNpub.values()]).catch(() => null);
+      if (profiles) {
+        setLawyerOptions((prev) =>
+          prev.map((o) => {
+            const meta = profiles.get(hexByNpub.get(o.npub) ?? "");
             const name = meta?.display_name || meta?.name;
-            if (name?.trim()) {
-              setLawyerOptions((prev) =>
-                prev.map((o) => (o.npub === l.npub ? { ...o, name: name.trim() } : o)),
-              );
-            }
-          } catch {
-            /* leave the npub as the label */
-          }
-        }),
-      );
+            return name?.trim() ? { ...o, name: name.trim() } : o;
+          }),
+        );
+      }
     } catch {
       setLawyerOptions([]);
     } finally {
