@@ -487,10 +487,9 @@ pub async fn logout_user(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> imp
         .expires(OffsetDateTime::now_utc() - Duration::seconds(1))
         .finish();
 
-    HttpResponse::Ok()
-        // `; Partitioned` by hand: build_refresh_cookie says why.
-        .insert_header(("Set-Cookie", format!("{end_cookie}; Partitioned")))
-        .json(serde_json::json!({ "message": "Logout successful" }))
+    let mut response = HttpResponse::Ok();
+    set_refresh_cookie(&mut response, &end_cookie);
+    response.json(serde_json::json!({ "message": "Logout successful" }))
 }
 
 /// Decodes and validates a raw access-token string into `Claims`.
@@ -653,53 +652,9 @@ pub async fn extract_jti(token: &str) -> Option<String> {
     }
 }
 
-/// Handler for token refresh requests.
-///
-/// Validates the `refresh_token` cookie, checks its JTI against the database,
-/// issues a new pair of access and refresh tokens (rotation), and updates the DB.
-pub async fn refresh_token(
-    req: HttpRequest,
-    pool: web::Data<sqlx::PgPool>,
-) -> Result<HttpResponse, ApiError> {
-    let auth_context = req
-        .headers()
-        .get("X-Auth-Context")
-        .and_then(|v| v.to_str().ok())
-        .map(|s| s.to_lowercase());
-
-    // `X-Auth-Context` only selects *which* cookie to read -- it carries no authority of its
-    // own. The role that actually gets minted below comes from `claims.role`, decoded out of
-    // whichever cookie this picks, and the *response* cookie name is re-derived from that same
-    // `claims.role` at the end of this function. Sending `X-Auth-Context: super_admin` with
-    // only a `client` cookie set fails at the "No refresh token cookie" check just below --
-    // there is no escalation surface here, only a lookup key. Kept as an explicit allowlist
-    // (rather than passing the header straight to `refresh_cookie_name_for_role`, whose `_ =>`
-    // fallback would otherwise map garbage silently to `refresh_token_client`) so this fails
-    // loud on an unrecognized role instead of guessing.
-    let refresh_cookie_name = match auth_context.as_deref() {
-        Some(role @ ("lawyer" | "client" | "super_admin" | "host" | "paralegal")) => {
-            refresh_cookie_name_for_role(role)
-        }
-        _ => {
-            warn!("[AUTH] refresh request missing or invalid X-Auth-Context header");
-            return Err(ApiError::Unauthorized("Missing auth context".into()));
-        }
-    };
-
-    // Read cookie
-    let cookie = match req.cookie(refresh_cookie_name) {
-        Some(c) => c,
-        None => {
-            warn!(
-                cookie = refresh_cookie_name,
-                "[AUTH] refresh cookie missing"
-            );
-            return Err(ApiError::Unauthorized("No refresh token cookie".into()));
-        }
-    };
-
-    let token_str = cookie.value();
-
+/// Checks one refresh-token string end to end: signature and expiry, token type, that the account
+/// is still active, and that its jti is the one stored for the user and not expired.
+async fn validate_refresh_token(pool: &sqlx::PgPool, token_str: &str) -> Result<Claims, ApiError> {
     info!(
         token_len = token_str.len(),
         "[AUTH] refresh token request received"
@@ -736,7 +691,7 @@ pub async fn refresh_token(
     // `users` row is never re-read. Deleting the account now cascades its refresh_tokens row
     // away (migration 022), so this is belt-and-braces for the delete case and the primary
     // enforcement point for deactivation.
-    ensure_account_active(pool.get_ref(), user_id).await?;
+    ensure_account_active(pool, user_id).await?;
 
     // Ensure JTI exists in token
     let jti = match claims.jti.clone() {
@@ -752,7 +707,7 @@ pub async fn refresh_token(
         "SELECT token_hash, expires_at FROM refresh_tokens WHERE user_id = $1",
         user_id as i64
     )
-    .fetch_optional(pool.get_ref())
+    .fetch_optional(pool)
     .await
     .map_err(|e| {
         error!(error = ?e, user_id, "[AUTH] db error while checking refresh token");
@@ -780,7 +735,7 @@ pub async fn refresh_token(
         "SELECT (EXTRACT(EPOCH FROM expires_at))::bigint FROM refresh_tokens WHERE user_id = $1",
         user_id as i64
     )
-    .fetch_optional(pool.get_ref())
+    .fetch_optional(pool)
     .await
     .map_err(|e| {
         error!(error = ?e, user_id, "[AUTH] db error while reading refresh token expiry");
@@ -797,6 +752,71 @@ pub async fn refresh_token(
         warn!(user_id, "[AUTH] refresh token expiry missing");
         return Err(ApiError::Unauthorized("Refresh token expired".into()));
     }
+
+    Ok(claims)
+}
+
+/// Handler for token refresh requests.
+///
+/// Validates the `refresh_token` cookie, checks its JTI against the database,
+/// issues a new pair of access and refresh tokens (rotation), and updates the DB.
+pub async fn refresh_token(
+    req: HttpRequest,
+    pool: web::Data<sqlx::PgPool>,
+) -> Result<HttpResponse, ApiError> {
+    let auth_context = req
+        .headers()
+        .get("X-Auth-Context")
+        .and_then(|v| v.to_str().ok())
+        .map(|s| s.to_lowercase());
+
+    // `X-Auth-Context` only selects *which* cookie to read -- it carries no authority of its
+    // own. The role that actually gets minted below comes from `claims.role`, decoded out of
+    // whichever cookie this picks, and the *response* cookie name is re-derived from that same
+    // `claims.role` at the end of this function. Sending `X-Auth-Context: super_admin` with
+    // only a `client` cookie set fails at the "No refresh token cookie" check just below --
+    // there is no escalation surface here, only a lookup key. Kept as an explicit allowlist
+    // (rather than passing the header straight to `refresh_cookie_name_for_role`, whose `_ =>`
+    // fallback would otherwise map garbage silently to `refresh_token_client`) so this fails
+    // loud on an unrecognized role instead of guessing.
+    let refresh_cookie_name = match auth_context.as_deref() {
+        Some(role @ ("lawyer" | "client" | "super_admin" | "host" | "paralegal")) => {
+            refresh_cookie_name_for_role(role)
+        }
+        _ => {
+            warn!("[AUTH] refresh request missing or invalid X-Auth-Context header");
+            return Err(ApiError::Unauthorized("Missing auth context".into()));
+        }
+    };
+
+    let candidates = refresh_cookie_candidates(&req, refresh_cookie_name);
+    if candidates.is_empty() {
+        warn!(
+            cookie = refresh_cookie_name,
+            "[AUTH] refresh cookie missing"
+        );
+        return Err(ApiError::Unauthorized("No refresh token cookie".into()));
+    }
+
+    // A browser can hold two cookies of this name (see `refresh_cookie_set_cookie_values`), and
+    // the stale one may come first. Each candidate is fully validated, so trying them all can only
+    // find the one real session, never accept a bad one.
+    let mut last_err = None;
+    let mut validated = None;
+    for token_str in &candidates {
+        match validate_refresh_token(pool.get_ref(), token_str).await {
+            Ok(claims) => {
+                validated = Some(claims);
+                break;
+            }
+            Err(e) => last_err = Some(e),
+        }
+    }
+    let claims = match validated {
+        Some(c) => c,
+        None => return Err(last_err.expect("candidates is non-empty")),
+    };
+    let user_id = claims.user_id;
 
     // At this point, the refresh token is valid. Issue a new access token (and rotate refresh token).
     let npub = claims.sub.clone();
@@ -890,10 +910,9 @@ pub async fn refresh_token(
         .expires(OffsetDateTime::now_utc() + Duration::days(30))
         .finish();
 
-    Ok(HttpResponse::Ok()
-        // `; Partitioned` by hand: build_refresh_cookie says why.
-        .insert_header(("Set-Cookie", format!("{refresh_cookie}; Partitioned")))
-        .json(serde_json::json!({"token": new_access})))
+    let mut response = HttpResponse::Ok();
+    set_refresh_cookie(&mut response, &refresh_cookie);
+    Ok(response.json(serde_json::json!({"token": new_access})))
 }
 
 /// Builds a `{error, code}` JSON response for handlers that don't go through `ApiError`.
@@ -1027,18 +1046,58 @@ pub fn build_refresh_cookie(refresh_token: String, refresh_cookie_name: &str) ->
         .http_only(true)
         .same_site(SameSite::None)
         .secure(true)
-        // Also `Partitioned` (CHIPS), but not from here: actix-web's vendored
-        // `cookie` crate (0.16) has no builder method for it, so each caller
-        // appends `; Partitioned` to the Set-Cookie header by hand.
+        // Also `Partitioned` (CHIPS), but not from here: actix-web's vendored `cookie` crate
+        // (0.16) has no builder method for it. Send the cookie through `set_refresh_cookie`,
+        // which adds it (and retires the unpartitioned copy), never as a bare header.
         //
-        // Why: inside another site's iframe (MIL - Offline's in-app browser),
-        // Android's WebView drops a third-party cookie unless it is
-        // `Partitioned`, so every reload signed the user out. Opened directly,
-        // nothing changes. Every place that sets or clears this cookie must
-        // add it, or the browser sees two different cookies and logout misses
-        // the real one. Search `; Partitioned"` to find them all.
+        // Why: inside another site's iframe (MIL - Offline's in-app browser), Android's WebView
+        // drops a third-party cookie unless it is `Partitioned`, so every reload signed the user
+        // out. Opened directly, nothing changes.
         .expires(OffsetDateTime::now_utc() + Duration::hours(24 * 30))
         .finish()
+}
+
+/// The `Set-Cookie` values for a refresh cookie: first a clearing header for the *unpartitioned*
+/// copy, then the real cookie, `Partitioned`.
+///
+/// Chrome keys a partitioned cookie separately from an unpartitioned one of the same name, so a
+/// browser that signed in before cookies became `Partitioned` still holds the old copy, which
+/// nothing else ever replaces or clears. It rides along on every request, ahead of the new one,
+/// and a reload then presented a stale token and landed back on the login page. Clearing it here
+/// retires it on the next login, refresh or logout. The order is load-bearing: a browser that
+/// ignores `Partitioned` sees "clear, then set" for one cookie and keeps the new one.
+pub fn refresh_cookie_set_cookie_values(cookie: &Cookie<'_>) -> [String; 2] {
+    let legacy = Cookie::build(cookie.name().to_owned(), "")
+        .path("/")
+        .http_only(true)
+        .same_site(SameSite::None)
+        .secure(true)
+        .max_age(Duration::seconds(0))
+        .expires(OffsetDateTime::now_utc() - Duration::seconds(1))
+        .finish();
+    [legacy.to_string(), format!("{cookie}; Partitioned")]
+}
+
+/// Adds the refresh cookie headers from [`refresh_cookie_set_cookie_values`]. Uses `append_header`:
+/// `insert_header` replaces, which would silently drop the clearing header.
+pub fn set_refresh_cookie(response: &mut actix_web::HttpResponseBuilder, cookie: &Cookie<'_>) {
+    for value in refresh_cookie_set_cookie_values(cookie) {
+        response.append_header(("Set-Cookie", value));
+    }
+}
+
+/// Every value the browser sent under `name`, in header order. Duplicates exist when a stale
+/// unpartitioned copy sits beside a partitioned one; `HttpRequest::cookie` would return only the
+/// first.
+pub fn refresh_cookie_candidates(req: &HttpRequest, name: &str) -> Vec<String> {
+    match req.cookies() {
+        Ok(cookies) => cookies
+            .iter()
+            .filter(|c| c.name() == name)
+            .map(|c| c.value().to_owned())
+            .collect(),
+        Err(_) => Vec::new(),
+    }
 }
 
 #[cfg(test)]
@@ -1082,5 +1141,43 @@ mod role_tests {
         assert_eq!(refreshed("lawyer"), "lawyer");
         assert_eq!(refreshed("client"), "client");
         assert_eq!(refreshed("paralegal"), "paralegal");
+    }
+}
+
+#[cfg(test)]
+mod refresh_cookie_tests {
+    use super::*;
+
+    fn live_cookie() -> Cookie<'static> {
+        build_refresh_cookie("tok".into(), "refresh_token_client")
+    }
+
+    #[test]
+    fn a_refresh_cookie_is_sent_with_a_clearing_header_for_the_legacy_copy_first() {
+        let values = refresh_cookie_set_cookie_values(&live_cookie());
+        assert_eq!(values.len(), 2);
+
+        let (legacy, live) = (&values[0], &values[1]);
+        assert!(legacy.starts_with("refresh_token_client=;"), "{legacy}");
+        assert!(legacy.contains("Max-Age=0"), "{legacy}");
+        assert!(!legacy.contains("Partitioned"), "{legacy}");
+
+        assert!(live.starts_with("refresh_token_client=tok;"), "{live}");
+        assert!(live.ends_with("; Partitioned"), "{live}");
+    }
+
+    #[actix_web::test]
+    async fn every_same_name_cookie_is_a_refresh_candidate_in_header_order() {
+        let req = actix_web::test::TestRequest::default()
+            .insert_header((
+                "Cookie",
+                "a=1; refresh_token_client=old; refresh_token_client=new; refresh_token_lawyer=x",
+            ))
+            .to_http_request();
+        assert_eq!(
+            refresh_cookie_candidates(&req, "refresh_token_client"),
+            vec!["old".to_string(), "new".to_string()]
+        );
+        assert!(refresh_cookie_candidates(&req, "refresh_token_paralegal").is_empty());
     }
 }
