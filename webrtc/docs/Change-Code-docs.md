@@ -169,6 +169,7 @@ for the next free number, not `ls db/migrations/`. As of this write-up its comme
 | `064, 065, 066` | UI/UX-Rework | `064_counsel_referrals.sql`, `065_audit_log_session_and_attachment_categories.sql` (restores `session`, which `061` dropped), `066_session_documents.sql` |
 | `067, 068, 069, 070` | teammate-a-dev | `067_nip58_badge_award.sql`, `068_host_group_roster_state.sql`, `069_account_badges_nostr_outbox.sql`, `070_host_org_directory_state.sql`. Not on `main` — found by listing `origin/teammate-a-dev`, not from this table, which still advertised `067` as free. |
 | `071` | UI/UX-Rework | `071_host_branding.sql` — singleton white-label config (product name, three palette tokens, icon/logo) for the Super Admin branding tab. |
+| `095` | probono-hash-codes | `095_probono_code_hash.sql` — `pro_bono_codes.code_hash` (unique), `code_kind`, `code_issued_at_unix`, `code_nonce`; `code` nullable; backfills legacy hashes. |
 
 Next free number: **072**.
 

@@ -11,7 +11,6 @@ export interface ScreeningSubmission {
   created_at: string;
   updated_at?: string | null;
   ocr_text?: string | null;
-  pro_bono_code?: string | null;
   /**
    * The filled-in pro-bono form. `unknown`, not a typed shape: the form belongs to the
    * submission flow and will churn while it is built, so readers must narrow it themselves

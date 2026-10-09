@@ -21,6 +21,7 @@ import CheckCircleIcon from "@mui/icons-material/CheckCircle";
 import ErrorIcon from "@mui/icons-material/Error";
 import api, { extractApiError } from "../../Utils/apiClient";
 import { paywallFetch } from "../../Utils/paywallClient";
+import { isProBonoCodeFormat } from "../../Utils/proBonoCode";
 import { PendingPayment, persistPendingPayment, updatePendingPayment, clearPendingPayment, isLightningResumable, type PaymentMethod } from "./pendingPayment";
 import { notifyLawyer, bookingDmBody } from "../../Utils/notifyMessaging";
 import LightningPaymentModal, { type LightningInvoiceResponse } from "./LightningPaymentModal";
@@ -289,8 +290,8 @@ export default function PaymentModal({
         if (verifying) return;
         const trimmedCode = (overrideCode ?? proBonoCode).trim();
 
-        if (trimmedCode.length !== 64 || !trimmedCode.match(/^[0-9a-fA-F]+$/)) {
-        setErrorMessage("Invalid code format (must be 64 hex characters)");
+        if (!isProBonoCodeFormat(trimmedCode)) {
+        setErrorMessage("Invalid code format (expected XXXX-XXXX-XXXX-XXXX)");
         return;
         }
 
@@ -832,25 +833,25 @@ export default function PaymentModal({
             {step === "probono-entry" && (
             <>
                 <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-                Enter the 64-character code from your lawyer. Valid for the current month,
+                Enter your pro bono code (XXXX-XXXX-XXXX-XXXX). Valid for the current month,
                 one booking per month across all lawyers.
                 </Typography>
                 <TextField
                 fullWidth
                 label="Pro Bono Code"
-                placeholder="Enter 64-character code"
+                placeholder="XXXX-XXXX-XXXX-XXXX"
                 value={proBonoCode}
                 onChange={(e) => { setProBonoCode(e.target.value); setErrorMessage(""); }}
-                slotProps={{ htmlInput: { maxLength: 64, style: { fontFamily: "monospace", fontSize: "0.85rem" } } }}
+                slotProps={{ htmlInput: { maxLength: 64, autoCapitalize: "characters", style: { fontFamily: "monospace", fontSize: "0.85rem" } } }}
                 disabled={verifying}
-                helperText="Must be exactly 64 hexadecimal characters (0-9, a-f)"
+                helperText="16 letters and digits, with or without dashes"
                 sx={{ mb: 2 }}
                 />
                 {errorMessage && <Alert severity="error" sx={{ mb: 2, whiteSpace: "pre-line" }}>{errorMessage}</Alert>}
                 <Stack spacing={1}>
                 <Button
                     variant="contained" color="success"
-                    disabled={verifying || proBonoCode.trim().length !== 64}
+                    disabled={verifying || !isProBonoCodeFormat(proBonoCode)}
                     // Wrapped, not passed directly: the function now takes an optional override
                     // code, and React would hand it the click event as that argument.
                     onClick={() => validateMonthlyProBonoCode()}

@@ -4471,3 +4471,32 @@ CREATE INDEX IF NOT EXISTS idx_service_incidents_started_at
     ON public.service_incidents (started_at DESC);
 
 -- =====================================================
+
+-- Mirror of db/migrations/095_probono_code_hash.sql. Pro bono codes are stored as a hash plus
+-- the HMAC inputs; CI loads only this file, never db/migrations/.
+
+ALTER TABLE public.pro_bono_codes
+    ADD COLUMN IF NOT EXISTS code_hash TEXT,
+    ADD COLUMN IF NOT EXISTS code_kind TEXT NOT NULL DEFAULT 'legacy',
+    ADD COLUMN IF NOT EXISTS code_issued_at_unix BIGINT,
+    ADD COLUMN IF NOT EXISTS code_nonce TEXT;
+
+ALTER TABLE public.pro_bono_codes ALTER COLUMN code DROP NOT NULL;
+
+DO $$ BEGIN
+    ALTER TABLE public.pro_bono_codes
+        ADD CONSTRAINT pro_bono_codes_code_kind_check
+        CHECK (code_kind IN ('legacy', 'direct', 'submission'));
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+
+UPDATE public.pro_bono_codes
+SET code_hash = encode(
+        sha256(convert_to(
+            translate(upper(regexp_replace(code, '[[:space:]-]', '', 'g')), 'OIL', '011'),
+            'UTF8')),
+        'hex')
+WHERE code_hash IS NULL AND code IS NOT NULL;
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_pro_bono_codes_code_hash
+    ON public.pro_bono_codes (code_hash);
