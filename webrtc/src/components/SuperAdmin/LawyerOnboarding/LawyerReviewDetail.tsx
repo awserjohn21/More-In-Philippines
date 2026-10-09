@@ -3,7 +3,7 @@ import { useNavigate, useParams } from "react-router-dom";
 import {
   Box, Typography, Button, Stack, Chip, LinearProgress,
   Card, CardContent, Divider, TextField, Alert,
-  Avatar, Grid, Dialog, DialogContent, IconButton, Slider, Skeleton, List,
+  Avatar, Grid, Dialog, DialogContent, DialogTitle, DialogActions, IconButton, Slider, Skeleton, List,
 } from "@mui/material";
 import CheckCircleIcon from "@mui/icons-material/CheckCircle";
 import CancelIcon from "@mui/icons-material/Cancel";
@@ -16,7 +16,7 @@ import DescriptionIcon from "@mui/icons-material/Description";
 import CloseIcon from "@mui/icons-material/Close";
 import ZoomInIcon from "@mui/icons-material/ZoomIn";
 import ZoomOutIcon from "@mui/icons-material/ZoomOut";
-import api, { extractApiError } from "../../Utils/apiClient";
+import api, { extractApiError, extractApiErrorCode } from "../../Utils/apiClient";
 import { showAlert } from "../../Utils/AlertContext";
 import { lastActiveLabel } from "./lastActive";
 import { HostPageHeader } from "../hostChrome";
@@ -71,6 +71,40 @@ interface LawyerDetail {
   generic_verification_checked_at?: string | null;
   submissions: SubmissionHistoryItem[];
 }
+
+interface UpcomingBooking {
+  slot_id: number;
+  client_id: number;
+  start_time: string;
+  end_time: string;
+  status: string;
+}
+
+interface IbpCheckResult {
+  valid: boolean;
+  name: string | null;
+  roll_number: string | null;
+  photo_base64: string | null;
+  registry_url: string | null;
+  linking_enabled: boolean;
+  existing_account: null | { npub: string; approval_status: string; verification_status: string };
+}
+
+const REOPEN_ERRORS: Record<string, string> = {
+  EVIDENCE_DESTROYED: "The evidence for this submission has been deleted, so it can no longer be reopened.",
+  NOT_REOPENABLE: "This submission can't be reopened (it is not rejected, or the appeal window has passed).",
+};
+
+const IBP_ERRORS: Record<string, string> = {
+  EVIDENCE_DESTROYED: "The evidence for this submission has been deleted, so the IBP check can't run.",
+};
+
+const LINK_ERRORS: Record<string, string> = {
+  NOT_LINKABLE: "The existing account can't be linked right now.",
+  ROLL_NUMBER_MISMATCH: "The roll numbers of the two accounts don't match.",
+  NEW_ACCOUNT_NOT_EMPTY: "This new account already has data, so it can't be replaced.",
+  ROLL_LINKING_DISABLED: "Roll-number linking is turned off on this server.",
+};
 
 /** Same threshold face-api.js uses client-side in FaceMatch.ts/faceVerification.tsx. */
 const FACE_MATCH_THRESHOLD = 0.5;
@@ -264,6 +298,19 @@ function LawyerReviewDetail() {
   const [showRejectForm, setShowRejectForm] = useState(false);
   const [rejectFeedback, setRejectFeedback] = useState("");
   const [acting, setActing] = useState(false);
+  // Bumped after a revoke/reopen so the page re-reads without flashing the skeleton.
+  const [reloadKey, setReloadKey] = useState(0);
+
+  const [revokeOpen, setRevokeOpen] = useState(false);
+  const [revokeReason, setRevokeReason] = useState("");
+  const [revoking, setRevoking] = useState(false);
+  const [heldBookings, setHeldBookings] = useState<UpcomingBooking[] | null>(null);
+  const [reopening, setReopening] = useState(false);
+  const [ibpChecking, setIbpChecking] = useState(false);
+  const [ibpResult, setIbpResult] = useState<IbpCheckResult | null>(null);
+  const [ibpError, setIbpError] = useState<string | null>(null);
+  const [linkOpen, setLinkOpen] = useState(false);
+  const [linking, setLinking] = useState(false);
 
   useEffect(() => {
     if (zoomLevel === 1) setOffset({ x: 0, y: 0 });
@@ -328,7 +375,7 @@ function LawyerReviewDetail() {
       cancelled = true;
       objectUrls.forEach(URL.revokeObjectURL);
     };
-  }, [npub]);
+  }, [npub, reloadKey]);
 
   const handleApprove = async () => {
     if (!npub || !lawyer) return;
@@ -367,6 +414,85 @@ function LawyerReviewDetail() {
     }
   };
 
+  const handleRevoke = async () => {
+    if (!npub) return;
+    setRevoking(true);
+    try {
+      const { data } = await api.post<{ status: string; upcoming_bookings: UpcomingBooking[] }>(
+        `/api/superadmin/lawyers/${encodeURIComponent(npub)}/revoke`,
+        revokeReason.trim() ? { reason: revokeReason.trim() } : {},
+      );
+      setHeldBookings(data.upcoming_bookings ?? []);
+      setReloadKey((k) => k + 1);
+    } catch (e: unknown) {
+      showAlert(
+        extractApiErrorCode(e) === "NOT_VERIFIED" ? "This lawyer is not currently verified." : extractApiError(e),
+        "danger",
+      );
+    } finally {
+      setRevoking(false);
+    }
+  };
+
+  const closeRevoke = () => {
+    if (revoking) return;
+    setRevokeOpen(false);
+    setRevokeReason("");
+    setHeldBookings(null);
+  };
+
+  const handleReopen = async (submissionId: number) => {
+    if (!npub) return;
+    setReopening(true);
+    try {
+      await api.post(
+        `/api/superadmin/lawyers/${encodeURIComponent(npub)}/submissions/${submissionId}/reopen`,
+      );
+      showAlert("Submission reopened for appeal.", "success");
+      setReloadKey((k) => k + 1);
+    } catch (e: unknown) {
+      showAlert(REOPEN_ERRORS[extractApiErrorCode(e) ?? ""] ?? extractApiError(e), "danger");
+    } finally {
+      setReopening(false);
+    }
+  };
+
+  const handleIbpCheck = async (submissionId: number) => {
+    if (!npub) return;
+    setIbpChecking(true);
+    setIbpError(null);
+    try {
+      const { data } = await api.post<IbpCheckResult>(
+        `/api/superadmin/lawyers/${encodeURIComponent(npub)}/submissions/${submissionId}/ibp_check`,
+      );
+      setIbpResult(data);
+    } catch (e: unknown) {
+      setIbpError(IBP_ERRORS[extractApiErrorCode(e) ?? ""] ?? extractApiError(e));
+    } finally {
+      setIbpChecking(false);
+    }
+  };
+
+  const handleLink = async () => {
+    const existing = ibpResult?.existing_account;
+    if (!npub || !lawyer || !existing || lawyer.submission_id == null) return;
+    setLinking(true);
+    try {
+      const { data } = await api.post<{ status: string; npub: string }>(
+        `/api/superadmin/lawyers/${encodeURIComponent(existing.npub)}/link`,
+        { new_npub: npub, submission_id: lawyer.submission_id },
+      );
+      setLinkOpen(false);
+      setIbpResult(null);
+      showAlert("Accounts linked.", "success");
+      navigate(`/superadmin/lawyers/${encodeURIComponent(data.npub)}`);
+    } catch (e: unknown) {
+      showAlert(LINK_ERRORS[extractApiErrorCode(e) ?? ""] ?? extractApiError(e), "danger");
+    } finally {
+      setLinking(false);
+    }
+  };
+
   if (loading) return <DetailSkeleton />;
 
   if (fetchError || !lawyer) {
@@ -382,6 +508,13 @@ function LawyerReviewDetail() {
 
   const confidence = lawyer.classification_confidence;
   const isPending = lawyer.approval_status === "pending";
+  const isApproved = lawyer.approval_status === "approved";
+  // The detail payload's top-level submission fields describe the latest submission.
+  const canReopen =
+    lawyer.submission_status === "rejected" &&
+    lawyer.submission_id != null &&
+    !evidenceMissing &&
+    !!(lawyer.id_card_url || lawyer.selfie_url || lawyer.affidavit_url);
 
   return (
     // No page padding or centring of its own: this renders inside the dashboard shell,
@@ -665,6 +798,104 @@ function LawyerReviewDetail() {
         </Card>
       )}
 
+      {/* IBP registry check: compares the registry record against this submission. */}
+      {isPending && lawyer.submission_id != null && (
+        <Card variant="outlined" sx={{ mb: 3 }}>
+          <CardContent>
+            <Stack direction="row" sx={{ alignItems: "center", justifyContent: "space-between", mb: ibpResult || ibpError ? 1.5 : 0 }}>
+              <Typography variant="subtitle2">IBP registry</Typography>
+              <Button
+                size="small"
+                variant="outlined"
+                onClick={() => handleIbpCheck(lawyer.submission_id!)}
+                disabled={ibpChecking}
+                sx={{ textTransform: "none" }}
+              >
+                {ibpChecking ? "Checking…" : ibpResult ? "Re-check IBP registry" : "Check IBP registry"}
+              </Button>
+            </Stack>
+            {ibpError && <Alert severity="error">{ibpError}</Alert>}
+            {ibpResult && (
+              <Stack spacing={2}>
+                {!ibpResult.valid && (
+                  <Alert severity="warning">No valid registry record was found for this submission.</Alert>
+                )}
+                <Grid container spacing={2}>
+                  <Grid size={{ xs: 12, sm: 4 }}>
+                    <ImageCard
+                      label="Registry Photo"
+                      src={ibpResult.photo_base64 ? `data:image/jpeg;base64,${ibpResult.photo_base64}` : null}
+                      icon={<PersonIcon sx={{ fontSize: 40 }} />}
+                      onImageClick={setLightbox}
+                    />
+                  </Grid>
+                  <Grid size={{ xs: 12, sm: 4 }}>
+                    <ImageCard label="ID Card" src={lawyer.id_card_url} icon={<BadgeIcon sx={{ fontSize: 40 }} />} onImageClick={setLightbox} />
+                  </Grid>
+                  <Grid size={{ xs: 12, sm: 4 }}>
+                    <ImageCard label="Live-check Photo" src={lawyer.selfie_url} icon={<CameraAltIcon sx={{ fontSize: 40 }} />} onImageClick={setLightbox} />
+                  </Grid>
+                </Grid>
+                <Box sx={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 2 }}>
+                  <Box>
+                    <Typography variant="caption" color="text.secondary">Registry name</Typography>
+                    <Typography variant="body2">{ibpResult.name ?? "—"}</Typography>
+                  </Box>
+                  <Box>
+                    <Typography variant="caption" color="text.secondary">Roll number</Typography>
+                    <Typography variant="body2">{ibpResult.roll_number ?? "—"}</Typography>
+                  </Box>
+                </Box>
+                {ibpResult.registry_url && (
+                  <Box>
+                    <Button
+                      size="small"
+                      variant="outlined"
+                      endIcon={<OpenInNewIcon sx={{ fontSize: 14 }} />}
+                      href={toExternalUrl(ibpResult.registry_url)}
+                      target="_blank"
+                      rel="noreferrer"
+                      sx={{ textTransform: "none" }}
+                    >
+                      Open registry record
+                    </Button>
+                  </Box>
+                )}
+                {ibpResult.existing_account && (
+                  <Alert
+                    severity="warning"
+                    action={
+                      <Button
+                        color="inherit"
+                        size="small"
+                        onClick={() => setLinkOpen(true)}
+                        sx={{ textTransform: "none", fontWeight: 600 }}
+                      >
+                        Link to this account
+                      </Button>
+                    }
+                  >
+                    <Typography variant="subtitle2">Possible existing account</Typography>
+                    <Typography variant="body2" sx={{ fontFamily: "monospace", wordBreak: "break-all" }}>
+                      {ibpResult.existing_account.npub}
+                    </Typography>
+                    <Typography variant="body2">
+                      Approval: {ibpResult.existing_account.approval_status} · Verification:{" "}
+                      {ibpResult.existing_account.verification_status}
+                    </Typography>
+                  </Alert>
+                )}
+                {!ibpResult.linking_enabled && (
+                  <Typography variant="caption" color="text.secondary">
+                    Roll-number matching is off, so existing accounts are not looked up.
+                  </Typography>
+                )}
+              </Stack>
+            )}
+          </CardContent>
+        </Card>
+      )}
+
       {/* Section 3 — Decision panel */}
       {isPending && !showRejectForm && (
         <Stack spacing={2}>
@@ -733,6 +964,30 @@ function LawyerReviewDetail() {
         </Card>
       )}
 
+      {canReopen && (
+        <Button
+          variant="outlined"
+          onClick={() => handleReopen(lawyer.submission_id!)}
+          disabled={reopening}
+          sx={{ textTransform: "none", mt: 2 }}
+        >
+          {reopening ? "Reopening…" : "Reopen for appeal"}
+        </Button>
+      )}
+
+      {isApproved && (
+        <Box sx={{ mt: 2 }}>
+          <Button
+            variant="outlined"
+            color="error"
+            onClick={() => setRevokeOpen(true)}
+            sx={{ textTransform: "none" }}
+          >
+            Revoke verification
+          </Button>
+        </Box>
+      )}
+
       {!isPending && (
         <Alert
           severity={lawyer.approval_status === "approved" ? "success" : "error"}
@@ -742,6 +997,90 @@ function LawyerReviewDetail() {
           {lawyer.reviewed_at ? ` on ${new Date(lawyer.reviewed_at).toLocaleDateString()}` : ""}.
         </Alert>
       )}
+
+      <Dialog open={revokeOpen} onClose={closeRevoke} fullWidth maxWidth="sm">
+        <DialogTitle>{heldBookings ? "Verification revoked" : "Revoke verification"}</DialogTitle>
+        <DialogContent>
+          {heldBookings ? (
+            <Stack spacing={1.5}>
+              <Alert severity="success">Verification revoked.</Alert>
+              {heldBookings.length === 0 ? (
+                <Typography variant="body2">This lawyer had no upcoming bookings.</Typography>
+              ) : (
+                <>
+                  <Typography variant="body2">
+                    These bookings are on hold — handle them manually.
+                  </Typography>
+                  <List disablePadding sx={{ border: "1px solid", borderColor: "divider", borderRadius: 1 }}>
+                    {heldBookings.map((b) => (
+                      <Box key={b.slot_id} sx={{ p: 1.5 }}>
+                        <Typography variant="body2">
+                          {new Date(b.start_time).toLocaleString()} – {new Date(b.end_time).toLocaleTimeString()}
+                        </Typography>
+                        <Typography variant="caption" color="text.secondary">
+                          Slot {b.slot_id} · client {b.client_id} · {b.status}
+                        </Typography>
+                      </Box>
+                    ))}
+                  </List>
+                </>
+              )}
+            </Stack>
+          ) : (
+            <Stack spacing={2} sx={{ pt: 1 }}>
+              <Alert severity="warning">
+                This ends the lawyer's sessions, publishes a revoked badge, and requires them to
+                submit a new verification before they can act as a lawyer again.
+              </Alert>
+              <TextField
+                label="Reason (optional)"
+                fullWidth
+                multiline
+                minRows={2}
+                value={revokeReason}
+                onChange={(e) => setRevokeReason(e.target.value)}
+                slotProps={{ htmlInput: { maxLength: 500 } }}
+              />
+            </Stack>
+          )}
+        </DialogContent>
+        <DialogActions>
+          {heldBookings ? (
+            <Button onClick={closeRevoke} sx={{ textTransform: "none" }}>Close</Button>
+          ) : (
+            <>
+              <Button onClick={closeRevoke} disabled={revoking} sx={{ textTransform: "none" }}>Cancel</Button>
+              <Button color="error" variant="contained" onClick={handleRevoke} disabled={revoking} sx={{ textTransform: "none" }}>
+                {revoking ? "Revoking…" : "Revoke"}
+              </Button>
+            </>
+          )}
+        </DialogActions>
+      </Dialog>
+
+      <Dialog open={linkOpen} onClose={() => !linking && setLinkOpen(false)} fullWidth maxWidth="sm">
+        <DialogTitle>Link to existing account</DialogTitle>
+        <DialogContent>
+          <Stack spacing={1.5} sx={{ pt: 1 }}>
+            <Typography variant="body2">
+              The existing account, with its bookings, payments and matters, moves to this new key.
+              This new, empty account is removed.
+            </Typography>
+            <Alert severity="warning">
+              The old key's badge is revoked, and E2E chat history encrypted to the old key is lost.
+            </Alert>
+            <Typography variant="body2" sx={{ fontFamily: "monospace", wordBreak: "break-all" }}>
+              {ibpResult?.existing_account?.npub}
+            </Typography>
+          </Stack>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setLinkOpen(false)} disabled={linking} sx={{ textTransform: "none" }}>Cancel</Button>
+          <Button variant="contained" onClick={handleLink} disabled={linking} sx={{ textTransform: "none" }}>
+            {linking ? "Linking…" : "Link accounts"}
+          </Button>
+        </DialogActions>
+      </Dialog>
 
       {/* Lightbox. Deliberately theme-independent: a scanned ID or affidavit is read against
           black in either mode, the same as any image viewer, so these literals are the design

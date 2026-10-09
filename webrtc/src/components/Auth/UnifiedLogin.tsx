@@ -101,7 +101,12 @@ function UnifiedLogin() {
         setTerminal({ panel: outcome.panel, message: outcome.message });
         return;
       }
-      if (outcome.alert) {
+      if (resp.verification_revoked) {
+        showAlert(
+          "Your lawyer verification was revoked. You're signed in as a client. Submit a new verification in the VD app to use your lawyer account again.",
+          "warning",
+        );
+      } else if (outcome.alert) {
         showAlert(outcome.alert.message, outcome.alert.variant);
       }
       navigate(outcome.to);
