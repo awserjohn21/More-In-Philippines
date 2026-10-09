@@ -1,9 +1,10 @@
 # Chunk sync runbook
 
-Every Monday at 8:00 AM PHT the **Chunk sync** workflow (`.github/workflows/chunk-sync.yaml`)
-cuts MIL - Online's source into a set of search chunks (`chunk.json`), works out its search vectors
+After every pull request merged into `main`, once deploy succeeds, the `chunk-sync` job of the CI
+workflow (`.github/workflows/ci.yaml`) cuts MIL - Online's source into a set of search chunks (`chunk.json`), works out its search vectors
 (`chunk.bin`, about 5 minutes, so phones don't have to) and publishes both to a private bucket,
-where MIL - Offline picks them up. The chunker is `webrtc/code-chunker`; the script that runs it
+where MIL - Offline picks them up. It does nothing when the chunked source (`webrtc/src-rust/src`,
+`webrtc/src`, `webrtc/code-chunker`, `webrtc/scripts/chunker.sh`) is unchanged since the published commit. The chunker is `webrtc/code-chunker`; the script that runs it
 and checks its output is `webrtc/scripts/chunker.sh`. The first run downloads a ~90 MB embedding
 model into `~/.cache/code-chunker` on the runner (override with `CHUNKER_MODEL_CACHE`).
 
@@ -20,14 +21,14 @@ gcloud storage buckets create gs://moreinlaw-chunk \
   --public-access-prevention
 ```
 
-## 2. Delete old chunks after 60 days
+## 2. Delete old chunks after 30 days
 
-`latest.json` is rewritten every week, so its age keeps resetting; only old `chunk/<sha>/` objects expire.
+`latest.json` and the live `chunk/<sha>/` are replaced on every merge that changes the chunked source, so only a 30-day stretch with no such merge expires the live copy (the endpoint then answers 204 until the next one).
 
 ```bash
 cat > lifecycle.json <<'JSON'
 {"rule": [{"action": {"type": "Delete"},
-           "condition": {"age": 60, "matchesPrefix": ["chunk/"]}}]}
+           "condition": {"age": 30, "matchesPrefix": ["chunk/"]}}]}
 JSON
 gcloud storage buckets update gs://moreinlaw-chunk --lifecycle-file=lifecycle.json
 ```
@@ -76,8 +77,8 @@ same name from `CHUNK_BUCKET` in `.env.deploy`.
 
 ## Running it by hand
 
-Schedules and manual runs only work from the default branch, so this waits until the workflow is
-merged to `main`. Then: Actions → **Chunk sync** → Run workflow.
+It runs only on pushes to `main`. To publish again, re-run the `chunk-sync` job from that commit's CI
+run (it skips itself if the chunked source is unchanged since the published commit).
 
 To check the result:
 
@@ -96,8 +97,8 @@ To cut it locally without uploading: `bash webrtc/scripts/chunker.sh /tmp/chunk`
 
 - **During "Cut the chunks"**: the chunker's tests, the embedding step, or the chunk self-check failed. Nothing was uploaded.
   The self-check fails on test files in the chunks, on a size outside 1–20 MB, or on a missing `src/main.rs` or `ui/` file.
-- **During upload**: `latest.json` isn't written (it is written last, after both files), so the helper keeps last week's chunks.
-- **A re-run on the same commit** stops early when `latest.json` already names that commit. Tick **force** in Run workflow to cut and publish it again.
+- **During upload**: `latest.json` isn't written (it is written last, after both files), so the helper keeps the previous chunks.
+- **A re-run** stops early when the chunked source is unchanged since the commit `latest.json` names.
 - **A corrupt toolchain or build**, or wanting a newer Rust: delete `~/.cache/autodrafter-chunk-sync` on the runner. The next run reinstalls and rebuilds (about 5 minutes longer once). The Rust version is otherwise frozen at whatever the first run installed.
 
 ## Keeping in step with MIL - Offline

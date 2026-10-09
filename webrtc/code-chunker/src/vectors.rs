@@ -3,7 +3,7 @@
 //! quietly computes its own, which is slow but gives the right answers, so a mistake here shows
 //! up as a long wait on the phone after the weekly sync rather than as a visible error.
 //!
-//! This runs in the Monday code sync, after the code is cut. Everything here is a copy of how
+//! This runs in the CI chunk-sync job, after the code is cut. Everything here is a copy of how
 //! MIL - Offline's `rag_source` (`semantic.rs`, `index.rs`, `hash.rs`, `rag_parameters.rs`) turns
 //! code into vectors and writes them down; each copy must stay equal to its original, or the
 //! phone will reject the file.
