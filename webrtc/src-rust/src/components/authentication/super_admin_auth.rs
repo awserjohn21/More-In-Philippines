@@ -1,7 +1,9 @@
 use actix_web::{http::StatusCode, web, HttpMessage, HttpResponse};
 use tracing::warn;
 
-use crate::components::authentication::global_auth::{error_response, verify_challenge};
+use crate::components::authentication::global_auth::{
+    error_response, set_refresh_cookie, verify_challenge,
+};
 use crate::components::authentication::unified_auth::{fetch_login_user, gate_and_issue_session};
 use crate::components::errors::ApiError;
 use crate::components::structs::auth::{ChallengeStore, Claims, VerifyLoginRequest};
@@ -77,8 +79,7 @@ pub async fn verify_super_admin_login(
 
     let mut response = HttpResponse::Ok();
     if let Some(cookie) = grant.refresh_cookie {
-        // `; Partitioned` by hand: build_refresh_cookie says why.
-        response.insert_header(("Set-Cookie", format!("{cookie}; Partitioned")));
+        set_refresh_cookie(&mut response, &cookie);
     }
 
     Ok(response.json(serde_json::json!({

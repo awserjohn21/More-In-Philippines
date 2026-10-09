@@ -4,7 +4,7 @@
 
 use actix_web::{web, HttpResponse};
 
-use crate::components::authentication::global_auth::verify_challenge;
+use crate::components::authentication::global_auth::{set_refresh_cookie, verify_challenge};
 use crate::components::authentication::unified_auth::{
     fetch_login_user, gate_and_issue_session, LoginStatus,
 };
@@ -55,8 +55,7 @@ pub async fn verify_paralegal_login(
 
     let mut response = HttpResponse::Ok();
     if let Some(cookie) = grant.refresh_cookie {
-        // `; Partitioned` by hand: build_refresh_cookie says why.
-        response.insert_header(("Set-Cookie", format!("{cookie}; Partitioned")));
+        set_refresh_cookie(&mut response, &cookie);
     }
 
     Ok(response.json(body))

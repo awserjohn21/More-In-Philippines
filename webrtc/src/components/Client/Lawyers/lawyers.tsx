@@ -30,8 +30,7 @@ import * as geohash from 'ngeohash';
 import api from '../../Utils/apiClient';
 import VerifiedBadge from '../../Utils/VerifiedBadge';
 import { useGeolocation } from '../../Utils/useGeolocation';
-import { rankRelays } from '../../Utils/relayScoring';
-import { resolveDisplayName, sanitizeBio } from '../../Utils/NostrUtilsGlobal';
+import { reachableProfileRelays, resolveDisplayName, sanitizeBio } from '../../Utils/NostrUtilsGlobal';
 import PublicNav from '../../Misc/PublicNav';
 import { usePracticeAreas } from '../../Utils/practiceAreas';
 
@@ -210,19 +209,6 @@ const LawyersPage: React.FC = () => {
 
     const fetchNostrProfiles = async (apiData: { npub: string; id: number }[]): Promise<void> => {
       const pool = new SimplePool();
-      const relays = [
-        "wss://relay.damus.io",
-        "wss://eden.nostr.land",
-        "wss://nos.lol",
-        "wss://nostr.wine",
-        "wss://nostr.bitcoiner.social",
-        "wss://feeds.nostr.band",
-        "wss://relay.snort.social",
-        "wss://nostr.oxtr.dev",
-        "wss://relay.primal.net",
-        "wss://purplerelay.com",
-      ];
-
       const authors = apiData
         .map(l => {
           try {
@@ -234,15 +220,16 @@ const LawyersPage: React.FC = () => {
 
       if (authors.length === 0) return;
 
-      // Rank to the fastest reachable relays; a dead relay (e.g.
-      // feeds.nostr.band) scores Infinity and is dropped.
-      const rankedRelays = await rankRelays(pool, relays);
+      // Every reachable profile relay, not the fastest three: the profile was published to a
+      // different set, and "fastest" changes run to run. A dead relay is still dropped.
+      const rankedRelays = await reachableProfileRelays();
       // A newer selectedSpecializations change superseded this fetch while ranking was in
       // flight -- don't open a subscription this effect no longer cares about (P13).
       if (cancelled) { pool.close(rankedRelays); return; }
 
       return new Promise(resolve => {
         let done = false;
+        const newestAt = new Map<string, number>();
         const finish = () => { if (!done) { done = true; resolve(); } };
 
         try {
@@ -251,6 +238,9 @@ const LawyersPage: React.FC = () => {
               // A stale profile-enrichment event must not patch a roster a newer fetch has
               // already replaced (same root cause as fetchLawyers' own guard below).
               if (cancelled) return;
+              // Several relays can return different edits of one profile; the newest must win.
+              if (ev.created_at < (newestAt.get(ev.pubkey) ?? -1)) return;
+              newestAt.set(ev.pubkey, ev.created_at);
               try {
                 const meta = JSON.parse(ev.content);
                 const match = apiData.find(l => {

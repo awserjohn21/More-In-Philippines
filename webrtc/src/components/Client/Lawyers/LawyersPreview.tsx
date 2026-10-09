@@ -14,8 +14,7 @@ import AccountCircleIcon from "@mui/icons-material/AccountCircle";
 import { SimplePool } from "nostr-tools";
 import { nip19 } from "nostr-tools";
 import api from "../../Utils/apiClient";
-import { rankRelays } from "../../Utils/relayScoring";
-import { sanitizeBio, resolveDisplayName } from "../../Utils/NostrUtilsGlobal";
+import { sanitizeBio, resolveDisplayName, reachableProfileRelays } from "../../Utils/NostrUtilsGlobal";
 import VerifiedBadge from "../../Utils/VerifiedBadge";
 
 interface Lawyer {
@@ -32,15 +31,6 @@ interface Lawyer {
 }
 
 type Phase = "loading" | "fallback" | "loaded";
-
-/** Shared with CounselCarousel.tsx, which imports this rather than keeping its own copy. */
-export const NOSTR_RELAYS = [
-  "wss://relay.damus.io",
-  "wss://nos.lol",
-  "wss://nostr.wine",
-  "wss://feeds.nostr.band",
-  "wss://relay.snort.social",
-];
 
 const PLACEHOLDERS: Lawyer[] = Array.from({ length: 3 }, (_, i) => ({
   id: `ph-${i + 1}`,
@@ -128,13 +118,17 @@ export default function LawyersPreview() {
 
         if (authors.length === 0) return;
 
-        const relays = await rankRelays(pool, NOSTR_RELAYS);
+        const relays = await reachableProfileRelays();
+        const newestAt = new Map<string, number>();
         const sub = pool.subscribeMany(
           relays,
           { kinds: [0], authors },
           {
             onevent: (event) => {
               if (cancelled) return;
+              // Several relays can return different edits of one profile; the newest must win.
+              if (event.created_at < (newestAt.get(event.pubkey) ?? -1)) return;
+              newestAt.set(event.pubkey, event.created_at);
               try {
                 const meta = JSON.parse(event.content);
                 setLawyers((prev) =>
