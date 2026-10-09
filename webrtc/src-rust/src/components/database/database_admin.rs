@@ -574,7 +574,7 @@ pub async fn fetch_approvals(
 ) -> Result<HttpResponse, ApiError> {
     let result = sqlx::query_as!(
         RequestApproval,
-        "Select id, lawyer_id, client_id, matter_id, document1, document2, status, created_at::date as created_at, updated_at::date as updated_at from probono_requests WHERE lawyer_id = $1",
+        r#"Select id, lawyer_id, client_id AS "client_id?", matter_id, document1, document2, status, created_at::date as created_at, updated_at::date as updated_at from probono_requests WHERE lawyer_id = $1"#,
         claims.user_id
     ).
     fetch_all(pool.get_ref())

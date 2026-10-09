@@ -12,8 +12,10 @@ use serde::Serialize;
 use tracing::error;
 
 use crate::components::errors::ApiError;
-use crate::components::services::chunk_store::{chunk_bucket, fetch_latest, LatestChunk};
-use crate::components::services::storage;
+use crate::components::services::chunk_store::{
+    chunk_bucket, chunk_signing_sa, fetch_latest, LatestChunk,
+};
+use crate::components::services::{gcs_signer, storage};
 
 const LINK_TTL: Duration = Duration::from_secs(15 * 60);
 
@@ -86,9 +88,29 @@ pub async fn get_chunk() -> Result<impl Responder, ApiError> {
         Err(message) => return Err(ApiError::Internal(message)),
     };
 
-    let client = storage::build_client().await;
-    let json_url = presign_get(&client, &bucket, &latest.path).await?;
-    let bin_url = presign_get(&client, &bucket, &latest.bin_path).await?;
+    let (json_url, bin_url) = match chunk_signing_sa() {
+        Some(sa) => {
+            let sign = |key: String| {
+                let (bucket, sa) = (bucket.clone(), sa.clone());
+                async move {
+                    gcs_signer::presign_get(&bucket, &key, &sa, LINK_TTL)
+                        .await
+                        .map_err(ApiError::Internal)
+                }
+            };
+            (
+                sign(latest.path.clone()).await?,
+                sign(latest.bin_path.clone()).await?,
+            )
+        }
+        None => {
+            let client = storage::build_client().await;
+            (
+                presign_get(&client, &bucket, &latest.path).await?,
+                presign_get(&client, &bucket, &latest.bin_path).await?,
+            )
+        }
+    };
     Ok(HttpResponse::Ok().json(response_for(&latest, json_url, bin_url)))
 }
 

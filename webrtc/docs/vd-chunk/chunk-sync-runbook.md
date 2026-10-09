@@ -52,14 +52,21 @@ If the first run fails with a 403 on `storage.objects.get` during the chunk uplo
 
 ## 4. The reader account
 
+The backend signs phone download links as the VM's own service account, so no key is stored
+anywhere (the org policy `iam.disableServiceAccountKeyCreation` forbids creating one). The VM
+runs as `751206866646-compute@developer.gserviceaccount.com`; it needs:
+
 ```bash
-gcloud iam service-accounts create vd-helper-reader --project=white-list-504802-c8
+SA=751206866646-compute@developer.gserviceaccount.com
+gcloud services enable iamcredentials.googleapis.com --project=white-list-504802-c8
 gcloud storage buckets add-iam-policy-binding gs://moreinlaw-chunk \
-  --member="serviceAccount:vd-helper-reader@white-list-504802-c8.iam.gserviceaccount.com" \
-  --role=roles/storage.objectViewer
+  --member="serviceAccount:$SA" --role=roles/storage.objectViewer
+gcloud iam service-accounts add-iam-policy-binding $SA \
+  --member="serviceAccount:$SA" --role=roles/iam.serviceAccountTokenCreator
 ```
 
-Its key is created later, when the helper is set up. Don't create one now.
+Then set `CHUNK_SIGNING_SA=$SA` in `.env.deploy` on the VM. With it unset the backend falls back
+to the `STORAGE_*` key, which is what local development and CI use.
 
 ## 5. Optional repository variable
 
