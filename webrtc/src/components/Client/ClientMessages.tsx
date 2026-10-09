@@ -20,6 +20,7 @@ import { showAlert } from "../Utils/AlertContext";
 import { UNSENT_WAITING_TEXT, confirmDiscardUnsent } from "../Chat/unsentGuard";
 import { useChat } from "../../hooks/useChat";
 import { CHAT_TRANSPORT } from "../../config/api";
+import { chatEncryptionLabel } from "../Utils/chatEncryptionLabel";
 import type { ChatAttachment } from "../Utils/chatSocket";
 import { getCachedPeerActivity } from "../Utils/chatCache";
 import { markPeerReadAt, migrateMissingLastReadMarkers, unreadCountsFromActivity } from "../Utils/chatLastRead";
@@ -639,11 +640,8 @@ export default function ClientMessages() {
           <Box sx={{ display: "flex", justifyContent: "center", mb: 1 }}>
             <Chip
               icon={<LockOutlinedIcon sx={{ fontSize: "14px !important" }} />}
-              // Deliberately NOT "end-to-end": the server holds the key and can
-              // decrypt for compliance/audit export (message_crypto.rs). Claiming
-              // end-to-end here would misstate real confidentiality to a client
-              // discussing privileged matters. Same wording as the Lawyer View.
-              label="ENCRYPTED AT REST"
+              // Same wording as the Lawyer View; see chatEncryptionLabel.
+              label={chatEncryptionLabel(CHAT_TRANSPORT).chip}
               size="small"
               sx={{
                 bgcolor: "background.paper",

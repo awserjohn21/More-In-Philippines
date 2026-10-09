@@ -20,6 +20,7 @@ import { showAlert } from "../../Utils/AlertContext";
 import { UNSENT_WAITING_TEXT, confirmDiscardUnsent } from "../../Chat/unsentGuard";
 import { useChat } from "../../../hooks/useChat";
 import { CHAT_TRANSPORT } from "../../../config/api";
+import { chatEncryptionLabel } from "../../Utils/chatEncryptionLabel";
 import type { ChatAttachment } from "../../Utils/chatSocket";
 import { getCachedPeerActivity } from "../../Utils/chatCache";
 import { markPeerReadAt, migrateMissingLastReadMarkers, unreadCountsFromActivity } from "../../Utils/chatLastRead";
@@ -560,7 +561,7 @@ export default function LawyerMessages() {
             Select a conversation to read messages
           </Typography>
           <Typography variant="caption" color="text.disabled">
-            Messages are encrypted at rest on the MIL - Offline backend
+            {chatEncryptionLabel(CHAT_TRANSPORT).caption}
           </Typography>
         </Box>
       );
@@ -657,11 +658,10 @@ export default function LawyerMessages() {
           <Box sx={{ display: "flex", justifyContent: "center", mb: 1 }}>
             <Chip
               icon={<LockOutlinedIcon sx={{ fontSize: "14px !important" }} />}
-              // Not "end-to-end" — the server holds the key and can decrypt
-              // for compliance/audit export (see message_crypto.rs). Saying
-              // "end-to-end" here would misrepresent real confidentiality to
-              // a lawyer relying on it for privileged communication.
-              label="ENCRYPTED AT REST"
+              // Only the websocket transport is platform-readable (message_crypto.rs);
+              // claiming end-to-end there would overstate confidentiality, and under
+              // the default MLS, "at rest" would understate it.
+              label={chatEncryptionLabel(CHAT_TRANSPORT).chip}
               size="small"
               sx={{
                 bgcolor: "background.paper",

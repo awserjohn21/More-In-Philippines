@@ -20,7 +20,7 @@ use crate::components::authentication::blossom_auth::{
 };
 use crate::components::authentication::chat_auth::resolve_chat_peer;
 use crate::components::errors::ApiError;
-use crate::components::services::attachment_lifecycle::lifecycle_config;
+use crate::components::services::attachment_lifecycle::{lifecycle_config, restore_withdrawn};
 use crate::components::services::audit_log;
 use crate::components::services::blossom_store;
 use crate::components::structs::auth::Claims;
@@ -400,14 +400,9 @@ pub async fn restore_blob(
     }
 
     if row.withdrawn_at.is_some() {
-        // Also bumps `last_accessed_at` -- otherwise the sweeper's withdrawal check would find
-        // this row "unaccessed" again on its very next pass and immediately re-withdraw it.
-        sqlx::query!(
-            "UPDATE blobs SET withdrawn_at = NULL, last_accessed_at = now() WHERE sha256 = $1",
-            sha_hex
-        )
-        .execute(pool.get_ref())
-        .await?;
+        if !restore_withdrawn(pool.get_ref(), &sha_hex).await? {
+            return Err(ApiError::NotFound("Blob not found".into()));
+        }
 
         info!(sha256 = %sha_hex, user_id = auth.user_id, "[blossom] attachment self-service restored");
 
@@ -601,14 +596,13 @@ pub async fn mirror_blob(
 
     let target = url::Url::parse(&body.url)
         .map_err(|_| ApiError::BadRequest("Invalid mirror target URL".into()))?;
-    assert_safe_mirror_target(&target).await?;
+    let vetted_addrs = assert_safe_mirror_target(&target).await?;
 
     info!(url = %target, "[blossom] fetching bytes from nominated server");
 
     // Bounded, like `verify_nominated_server`'s client: a target that stalls must not hold a
     // backend worker (and the bytes read so far) open indefinitely.
-    let client = reqwest::Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
+    let client = pinned_client_builder(&target, &vetted_addrs)
         .timeout(Duration::from_secs(30))
         .build()
         .map_err(|e| ApiError::Internal(format!("Failed to build mirror HTTP client: {e}")))?;
@@ -720,10 +714,9 @@ pub async fn verify_nominated_server(
         ));
     }
 
-    assert_safe_mirror_target(&target).await?;
+    let vetted_addrs = assert_safe_mirror_target(&target).await?;
 
-    let client = reqwest::Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
+    let client = pinned_client_builder(&target, &vetted_addrs)
         .timeout(Duration::from_secs(5))
         .build()
         .map_err(|e| ApiError::Internal(format!("Failed to build verification client: {e}")))?;
@@ -754,12 +747,27 @@ pub async fn verify_nominated_server(
     Ok(HttpResponse::Ok().json(serde_json::json!({ "ok": true })))
 }
 
+/// Client that connects only to the addresses `assert_safe_mirror_target` already vetted.
+/// Without the pin, reqwest resolves the hostname again at connect time, and a DNS answer that
+/// flips from a public to an internal address between the check and the fetch (rebinding)
+/// defeats the guard.
+fn pinned_client_builder(
+    target: &url::Url,
+    vetted: &[std::net::SocketAddr],
+) -> reqwest::ClientBuilder {
+    let builder = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none());
+    match target.host_str() {
+        Some(host) => builder.resolve_to_addrs(host, vetted),
+        None => builder,
+    }
+}
+
 /// Resolves `url`'s host via DNS and rejects loopback/link-local/private/unspecified/multicast
 /// addresses. Checked against the *resolved* IP, not the hostname string, so `localhost`,
 /// `127.0.0.1`, a bare private IP, or a hostname that merely resolves to one are all caught the
 /// same way. Combined with refusing all redirects (see caller), this is what makes fetching a
 /// user-supplied URL safe to do from our own infrastructure.
-async fn assert_safe_mirror_target(url: &url::Url) -> Result<(), ApiError> {
+async fn assert_safe_mirror_target(url: &url::Url) -> Result<Vec<std::net::SocketAddr>, ApiError> {
     if url.scheme() != "http" && url.scheme() != "https" {
         return Err(ApiError::BadRequest(
             "Mirror target must be http or https".into(),
@@ -775,36 +783,34 @@ async fn assert_safe_mirror_target(url: &url::Url) -> Result<(), ApiError> {
         .await
         .map_err(|_| ApiError::BadRequest("Could not resolve mirror target host".into()))?;
 
-    let mut resolved_any = false;
+    let mut vetted = Vec::new();
     for addr in addrs {
-        resolved_any = true;
         if is_disallowed_ip(&addr.ip()) {
             return Err(ApiError::BadRequest(
                 "Mirror target resolves to a disallowed address".into(),
             ));
         }
+        vetted.push(addr);
     }
 
-    if !resolved_any {
+    if vetted.is_empty() {
         return Err(ApiError::BadRequest(
             "Mirror target host did not resolve".into(),
         ));
     }
 
-    Ok(())
+    Ok(vetted)
 }
 
 fn is_disallowed_ip(ip: &std::net::IpAddr) -> bool {
     match ip {
-        std::net::IpAddr::V4(v4) => {
-            v4.is_loopback()
-                || v4.is_private()
-                || v4.is_link_local()
-                || v4.is_unspecified()
-                || v4.is_multicast()
-                || v4.is_broadcast()
-        }
+        std::net::IpAddr::V4(v4) => is_disallowed_v4(v4),
         std::net::IpAddr::V6(v6) => {
+            // `::ffff:127.0.0.1` reaches the IPv4 loopback through a dual-stack socket, so it
+            // has to be judged by the IPv4 rules, not slip past as an unrecognised v6 address.
+            if let Some(v4) = v6.to_ipv4_mapped() {
+                return is_disallowed_v4(&v4);
+            }
             v6.is_loopback()
                 || v6.is_unspecified()
                 || v6.is_multicast()
@@ -814,9 +820,45 @@ fn is_disallowed_ip(ip: &std::net::IpAddr) -> bool {
     }
 }
 
+fn is_disallowed_v4(v4: &std::net::Ipv4Addr) -> bool {
+    let o = v4.octets();
+    v4.is_loopback()
+        || v4.is_private()
+        || v4.is_link_local()
+        || v4.is_unspecified()
+        || v4.is_multicast()
+        || v4.is_broadcast()
+        || (o[0] == 100 && (o[1] & 0xc0) == 64) // carrier-grade NAT, 100.64.0.0/10
+}
+
 #[cfg(test)]
 mod tests {
-    use super::forwarded_prefix;
+    use super::{forwarded_prefix, is_disallowed_ip};
+    use std::net::IpAddr;
+
+    #[test]
+    fn disallowed_ip_blocks_ipv4_mapped_and_shared_space() {
+        for blocked in [
+            "127.0.0.1",
+            "10.0.0.1",
+            "169.254.169.254",
+            "100.64.0.1",
+            "100.127.255.254",
+            "::ffff:127.0.0.1",
+            "::ffff:10.0.0.1",
+            "::ffff:169.254.169.254",
+            "::ffff:100.64.0.1",
+            "::1",
+            "fd00::1",
+        ] {
+            let ip: IpAddr = blocked.parse().unwrap();
+            assert!(is_disallowed_ip(&ip), "should block {blocked}");
+        }
+        for allowed in ["8.8.8.8", "100.63.255.255", "100.128.0.1", "::ffff:8.8.8.8"] {
+            let ip: IpAddr = allowed.parse().unwrap();
+            assert!(!is_disallowed_ip(&ip), "should allow {allowed}");
+        }
+    }
 
     #[test]
     fn forwarded_prefix_accepts_plain_paths_only() {
