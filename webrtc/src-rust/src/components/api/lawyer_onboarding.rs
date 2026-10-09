@@ -208,7 +208,10 @@ pub async fn get_detail(
     // resolution (a presign + fresh S3 client per key once S3 is restored) only ever needs
     // to happen for that one, not the whole history.
     let latest_submission = submissions.first();
+    // Approved files were released to the lawyer as the watermarked copy: no viewer links.
+    let evidence_released = latest_submission.is_some_and(|s| s.status == "approved");
     let (id_card_url, affidavit_url, selfie_url) = match latest_submission {
+        _ if evidence_released => (None, None, None),
         // Ciphertext can't be presigned; point at the decrypting endpoint instead.
         Some(s) if s.encrypted => {
             let url = |key: &Option<String>, kind: &str| {
@@ -227,6 +230,22 @@ pub async fn get_detail(
             resolve_image_key(&s.selfie_key).await,
         ),
         None => (None, None, None),
+    };
+
+    // What AD keeps of an approved submission: the watermarked copy's hash, else the reviewed hash.
+    let approved_hash: Option<String> = match latest_submission {
+        Some(s) if evidence_released => sqlx::query_scalar(
+            "SELECT COALESCE(watermark_hash, reviewed_hash) FROM affidavit_screening_submissions
+              WHERE id = $1",
+        )
+        .bind(s.id)
+        .fetch_one(pool.get_ref())
+        .await
+        .map_err(|e| {
+            error!(error = ?e, "DB error fetching approved submission hash");
+            ApiError::Db(e)
+        })?,
+        _ => None,
     };
 
     // The approved copy this submission's affidavit and ID card match: an exact hash match, or
@@ -312,6 +331,8 @@ pub async fn get_detail(
         "affidavit_url": affidavit_url,
         "selfie_url": selfie_url,
         "evidence_encrypted": latest_submission.is_some_and(|s| s.encrypted),
+        "evidence_released": evidence_released,
+        "approved_hash": approved_hash,
         "face_match_distance": latest_submission.and_then(|s| s.face_match_distance),
         "verified_registry_url": latest_submission.and_then(|s| s.verified_registry_url.clone()),
         "watermark_match": watermark_match,
@@ -380,10 +401,11 @@ pub async fn get_evidence(
             Option<i16>,
             Option<String>,
             bool,
+            bool,
         ),
     >(&format!(
         "SELECT s.{column}, s.wrapped_file_key, s.key_version, s.manifest_event_id,
-                s.key_destroyed_at IS NOT NULL
+                s.key_destroyed_at IS NOT NULL, s.status = 'approved'
            FROM affidavit_screening_submissions s
            JOIN users u ON u.id = s.lawyer_id
           WHERE s.id = $1 AND u.npub = $2"
@@ -394,9 +416,11 @@ pub async fn get_evidence(
     .await?
     .ok_or_else(|| ApiError::NotFound("Submission not found".into()))?;
 
+    // Approved evidence went to the lawyer as the watermarked copy; reviewers no longer see it.
     let (object_key, wrapped, version, binding) = match row {
-        (_, _, _, _, true) => return Err(ApiError::evidence_destroyed()),
-        (Some(k), Some(w), Some(v), Some(b), false) => (k, w, v, b),
+        (_, _, _, _, true, _) => return Err(ApiError::evidence_destroyed()),
+        (_, _, _, _, _, true) => return Err(ApiError::evidence_released()),
+        (Some(k), Some(w), Some(v), Some(b), false, false) => (k, w, v, b),
         _ => {
             return Err(ApiError::NotFound(
                 "No encrypted evidence of this kind".into(),

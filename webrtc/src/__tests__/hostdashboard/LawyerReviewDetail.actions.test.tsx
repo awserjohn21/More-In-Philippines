@@ -29,8 +29,6 @@ function detail(overrides: Record<string, unknown> = {}) {
     full_name: 'Atty Test',
     country: 'Philippines',
     lawyer_registry_website: null,
-    classification_label: null,
-    classification_confidence: null,
     created_at: '2026-06-16T00:00:00Z',
     account_created_at: '2026-06-16T00:00:00Z',
     last_login_at: null,
@@ -42,7 +40,6 @@ function detail(overrides: Record<string, unknown> = {}) {
     selfie_url: 'data:image/png;base64,AA==',
     face_match_distance: null,
     verified_registry_url: null,
-    compliance_fields: null,
     submissions: [],
     ...overrides,
   };
@@ -193,5 +190,22 @@ describe('LawyerReviewDetail actions', () => {
     expect(await screen.findByText(/Watermark issued by another instance/)).toBeInTheDocument();
     expect(screen.getByText(/verify with that Host/)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Link to this account' })).not.toBeInTheDocument();
+  });
+
+  it('an approved application shows the released record, not the documents', async () => {
+    renderPage(
+      detail({
+        approval_status: 'approved',
+        submission_status: 'approved',
+        evidence_released: true,
+        approved_hash: 'ab'.repeat(32),
+        id_card_url: null,
+        selfie_url: null,
+      })
+    );
+    expect(await screen.findByText('Documents released to the lawyer')).toBeInTheDocument();
+    expect(screen.getByText('ab'.repeat(32))).toBeInTheDocument();
+    expect(screen.queryByText('ID Card / Registry Photo')).not.toBeInTheDocument();
+    expect(screen.queryByText('AI Affidavit Screening')).not.toBeInTheDocument();
   });
 });

@@ -149,6 +149,17 @@ impl ApiError {
         }
     }
 
+    /// 410 — the submission was approved and its files released to the lawyer as the
+    /// watermarked copy; reviewers keep only the hash.
+    pub fn evidence_released() -> Self {
+        ApiError::Coded {
+            status: StatusCode::GONE,
+            code: "EVIDENCE_RELEASED",
+            message: "Approved evidence was released to the lawyer and is no longer viewable here."
+                .into(),
+        }
+    }
+
     /// 404 — the approved lawyer's watermarked copy has not been produced (yet).
     pub fn watermark_not_ready() -> Self {
         ApiError::Coded {

@@ -21,22 +21,16 @@ import { showAlert } from "../../Utils/AlertContext";
 import { lastActiveLabel } from "./lastActive";
 import { HostPageHeader } from "../hostChrome";
 
-/** Per-clause AI compliance checklist, mirroring affidavitScreening.tsx's renderComplianceFields. */
-type ComplianceFields = Record<string, boolean | null>;
-
 interface SubmissionHistoryItem {
   id: number;
   status: string;
   reviewer_notes: string | null;
-  classification_label: string | null;
-  classification_confidence: number | null;
   created_at: string;
   id_card_url: string | null;
   affidavit_url: string | null;
   selfie_url: string | null;
   face_match_distance: number | null;
   verified_registry_url: string | null;
-  compliance_fields: ComplianceFields | null;
 }
 
 interface LawyerDetail {
@@ -48,11 +42,12 @@ interface LawyerDetail {
   verification_status?: string | null;
   last_renewed_at?: string | null;
   verification_expires_at?: string | null;
+  /** Approved: files went to the lawyer as the watermarked copy; only the hash is kept. */
+  evidence_released?: boolean;
+  approved_hash?: string | null;
   full_name: string | null;
   country: string | null;
   lawyer_registry_website: string | null;
-  classification_label: string | null;
-  classification_confidence: number | null;
   created_at: string | null;
   account_created_at: string | null;
   last_login_at: string | null;
@@ -66,7 +61,6 @@ interface LawyerDetail {
   evidence_encrypted?: boolean;
   face_match_distance: number | null;
   verified_registry_url: string | null;
-  compliance_fields: ComplianceFields | null;
   generic_verification_state?: string | null;
   generic_verification_matched?: boolean | null;
   generic_verification_confidence?: number | null;
@@ -124,22 +118,6 @@ const LINK_ERRORS: Record<string, string> = {
 /** Same threshold face-api.js uses client-side in FaceMatch.ts/faceVerification.tsx. */
 const FACE_MATCH_THRESHOLD = 0.5;
 
-const COMPLIANCE_LABELS_PH: Record<string, string> = {
-  opening_declaration: "Opening Declaration",
-  clause_1_identity:   "Para 1: Identity (IBP Card)",
-  clause_2_standing:   "Para 2: Active Standing",
-  clause_3_purpose:    "Para 3: Purpose",
-  clause_4_oath:       "Para 4: Oath / Affirmation",
-  closing:             "Closing (IN WITNESS WHEREOF)",
-  signature_block:     "Signature Block (Affiant)",
-  notary_jurat:        "Notary Jurat (Subscribed & Sworn)",
-  notary_registry:     "Notarial Registry (Doc./Page/Book No.)",
-};
-const COMPLIANCE_LABELS_OTHER: Record<string, string> = {
-  ...COMPLIANCE_LABELS_PH,
-  clause_1_identity: "Para 1: Identity (Lawyer ID Card)",
-};
-
 const toExternalUrl = (url: string) =>
   /^https?:\/\//i.test(url) ? url : `https://${url}`;
 
@@ -166,38 +144,6 @@ function FaceMatchChip({ distance }: { distance: number | null }) {
       size="small"
       color={passed ? "success" : "error"}
     />
-  );
-}
-
-function ComplianceChecklist({ fields, country }: { fields: ComplianceFields | null; country: string | null }) {
-  if (!fields) return null;
-  const labels = country === "Philippines" ? COMPLIANCE_LABELS_PH : COMPLIANCE_LABELS_OTHER;
-  return (
-    <List
-      disablePadding
-      sx={{ border: "1px solid", borderColor: "divider", borderRadius: 1, overflow: "hidden" }}
-    >
-      {Object.entries(labels).map(([key, label], idx, arr) => {
-        const val = fields[key] ?? null;
-        const isLast = idx === arr.length - 1;
-        // Palette `.light` entries are alpha tints in this theme, so they read correctly on
-        // either ground. The opaque pastels these replaced stayed pale in dark mode, putting
-        // near-white text on a near-white row.
-        let bgcolor = "warning.light";
-        let icon: React.ReactNode = null;
-        if (val === true) { bgcolor = "success.light"; icon = <CheckCircleIcon fontSize="small" color="success" />; }
-        if (val === false) { bgcolor = "error.light"; icon = <CancelIcon fontSize="small" color="error" />; }
-        return (
-          <Box key={key}>
-            <Box sx={{ bgcolor, py: 1, px: 2, display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-              <Typography variant="body2">{label}</Typography>
-              {icon}
-            </Box>
-            {!isLast && <Divider />}
-          </Box>
-        );
-      })}
-    </List>
   );
 }
 
@@ -528,7 +474,6 @@ function LawyerReviewDetail() {
     );
   }
 
-  const confidence = lawyer.classification_confidence;
   const isPending = lawyer.approval_status === "pending";
   const isApproved = lawyer.approval_status === "approved";
   const isRevoked = lawyer.verification_status === "revoked";
@@ -595,6 +540,31 @@ function LawyerReviewDetail() {
             </CardContent>
           </Card>
         </Grid>
+        {lawyer.evidence_released ? (
+          <Grid size={{ xs: 12, sm: 8 }}>
+            <Card variant="outlined" sx={{ height: "100%" }}>
+              <CardContent>
+                <Typography variant="subtitle2" sx={{ mb: 1 }}>
+                  Documents released to the lawyer
+                </Typography>
+                <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
+                  This application was approved
+                  {lawyer.reviewed_at ? ` on ${new Date(lawyer.reviewed_at).toLocaleDateString()}` : ""}. The
+                  affidavit and IBP card were handed to the lawyer as a watermarked copy and are no
+                  longer viewable here. The platform keeps only this fingerprint, which the lawyer's
+                  copy must match if it is presented again:
+                </Typography>
+                <Typography
+                  component="code"
+                  sx={{ display: "block", fontFamily: "monospace", fontSize: "0.8rem", wordBreak: "break-all", bgcolor: "brand.surface2", p: 1, borderRadius: 1 }}
+                >
+                  {lawyer.approved_hash ?? "Not recorded (approved before encrypted submissions)"}
+                </Typography>
+              </CardContent>
+            </Card>
+          </Grid>
+        ) : (
+          <>
         {evidenceMissing && (
           <Grid size={{ xs: 12 }}>
             <Alert severity="info">
@@ -615,6 +585,8 @@ function LawyerReviewDetail() {
             <FaceMatchChip distance={lawyer.face_match_distance} />
           </Stack>
         </Grid>
+          </>
+        )}
       </Grid>
 
       {/* Section 2 — Submission details */}
@@ -676,7 +648,7 @@ function LawyerReviewDetail() {
                 </Box>
               </Box>
             )}
-            {lawyer.affidavit_url && (
+            {!lawyer.evidence_released && lawyer.affidavit_url && (
               <Box>
                 <Button
                   variant="outlined"
@@ -690,44 +662,6 @@ function LawyerReviewDetail() {
               </Box>
             )}
           </Stack>
-        </CardContent>
-      </Card>
-
-      {/* AI Classification */}
-      <Card variant="outlined" sx={{ mb: 4 }}>
-        <CardContent>
-          <Typography variant="subtitle2" sx={{ mb: 1.5 }}>
-            AI Affidavit Screening
-          </Typography>
-          <Stack direction="row" spacing={2} sx={{ alignItems: "center", mb: 1.5 }}>
-            <Typography variant="body2" color="text.secondary">Label:</Typography>
-            {lawyer.classification_label ? (
-              <Chip label={lawyer.classification_label} size="small" />
-            ) : (
-              <Typography variant="body2">—</Typography>
-            )}
-          </Stack>
-          {confidence != null && (
-            <Box>
-              <Typography variant="body2" color="text.secondary" sx={{ mb: 0.5 }}>
-                Confidence: {(confidence * 100).toFixed(1)}%
-              </Typography>
-              <LinearProgress variant="determinate" value={confidence * 100} sx={{ height: 8, borderRadius: 4 }} />
-            </Box>
-          )}
-          {confidence == null && lawyer.classification_label == null && (
-            <Typography variant="body2" color="text.secondary">
-              AI screening not yet completed for this submission.
-            </Typography>
-          )}
-          {lawyer.compliance_fields && (
-            <Box sx={{ mt: 2 }}>
-              <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
-                Per-clause compliance
-              </Typography>
-              <ComplianceChecklist fields={lawyer.compliance_fields} country={lawyer.country} />
-            </Box>
-          )}
         </CardContent>
       </Card>
 
