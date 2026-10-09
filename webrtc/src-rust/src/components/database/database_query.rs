@@ -174,6 +174,7 @@ pub struct LawyersFilterQuery {
 }
 
 pub async fn get_lawyers(
+    req: HttpRequest,
     pool: web::Data<sqlx::PgPool>,
     query: web::Query<LawyersFilterQuery>,
 ) -> Result<HttpResponse, ApiError> {
@@ -220,10 +221,17 @@ pub async fn get_lawyers(
         .await
     };
 
-    let lawyers = result.map_err(|e| {
+    let mut lawyers = result.map_err(|e| {
         error!(error = ?e, "database query failed while fetching lawyers");
         ApiError::Db(e)
     })?;
+
+    // The verified name comes from identity evidence: signed-in users only, not the public list.
+    if check_auth_bearer(&req).is_err() {
+        for l in &mut lawyers {
+            l.verified_name = None;
+        }
+    }
 
     Ok(HttpResponse::Ok().json(lawyers))
 }
