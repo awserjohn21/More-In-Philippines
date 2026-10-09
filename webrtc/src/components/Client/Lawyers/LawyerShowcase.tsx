@@ -1,0 +1,191 @@
+import { useEffect, useRef, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { Alert, Box, IconButton, Typography, useMediaQuery, useTheme } from '@mui/material';
+import ChevronLeftIcon from '@mui/icons-material/ChevronLeft';
+import ChevronRightIcon from '@mui/icons-material/ChevronRight';
+import { SimplePool, nip19 } from 'nostr-tools';
+import api from '../../Utils/apiClient';
+import { reachableProfileRelays, resolveDisplayName, sanitizeBio } from '../../Utils/NostrUtilsGlobal';
+import { LawyerCard, LawyerCardSkeleton, type Lawyer } from './LawyerCard';
+
+const MAX_LAWYERS = 12;
+const CARD_W = 248;
+
+/** Landing-page lawyer listing: approved lawyers from `/db_api/lawyers`, enriched with Nostr
+ *  kind-0 profiles (same source as `/lawyers`), in a snap-scrolling row. */
+export default function LawyerShowcase() {
+  const navigate = useNavigate();
+  const theme = useTheme();
+  const showArrows = useMediaQuery(theme.breakpoints.up('md'));
+  const [lawyers, setLawyers] = useState<Lawyer[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(false);
+  const scroller = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    let pool: SimplePool | null = null;
+
+    (async () => {
+      try {
+        const resp = await api.get('/db_api/lawyers');
+        if (cancelled) return;
+        const raw: { id: number; npub: string; specialization?: string[]; has_badge?: boolean }[] =
+          (resp.data ?? []).slice(0, MAX_LAWYERS);
+        setLawyers(
+          raw.map((l) => ({
+            id: String(l.id),
+            npub: l.npub,
+            name: l.npub.length > 12 ? `${l.npub.slice(0, 8)}…${l.npub.slice(-4)}` : l.npub,
+            image: '',
+            specialization: l.specialization,
+            hasBadge: l.has_badge,
+          })),
+        );
+        setLoading(false);
+
+        const authors = raw
+          .map((l) => {
+            try {
+              const { type, data } = nip19.decode(l.npub);
+              return type === 'npub' ? (data as string) : null;
+            } catch {
+              return null;
+            }
+          })
+          .filter((pk): pk is string => pk !== null);
+        if (authors.length === 0) return;
+
+        pool = new SimplePool();
+        // The same relay list profiles are published to, so a saved profile is found.
+        const relays = await reachableProfileRelays();
+        if (cancelled) {
+          pool.close(relays);
+          return;
+        }
+        const newestAt = new Map<string, number>();
+        const sub = pool.subscribeMany(
+          relays,
+          { kinds: [0], authors },
+          {
+            onevent: (ev) => {
+              if (cancelled) return;
+              // Relays can return different edits of one profile; the newest must win.
+              if (ev.created_at < (newestAt.get(ev.pubkey) ?? -1)) return;
+              newestAt.set(ev.pubkey, ev.created_at);
+              try {
+                const meta = JSON.parse(ev.content);
+                setLawyers((prev) =>
+                  prev.map((l) => {
+                    try {
+                      if ((nip19.decode(l.npub ?? '').data as string) !== ev.pubkey) return l;
+                    } catch {
+                      return l;
+                    }
+                    return {
+                      ...l,
+                      name: resolveDisplayName(meta) || meta.username || l.name,
+                      image: meta.picture || meta.profileUrl || l.image,
+                      about: sanitizeBio(meta.about || meta.bio || l.about || ''),
+                      address: meta.address || l.address,
+                    };
+                  }),
+                );
+              } catch {
+                // malformed metadata: skip
+              }
+            },
+            oneose: () => sub.close(),
+          },
+        );
+        setTimeout(() => {
+          sub.close();
+          pool?.close(relays);
+        }, 8000);
+      } catch {
+        if (!cancelled) {
+          setError(true);
+          setLoading(false);
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const scrollBy = (dir: 1 | -1) =>
+    scroller.current?.scrollBy({ left: dir * (CARD_W + 16) * 2, behavior: 'smooth' });
+
+  const book = (l: Lawyer) => navigate(`/lawyers/${l.id}/bookings`, { state: { lawyer: l } });
+
+  if (error) return <Alert severity="warning">Could not load lawyers right now. Try the full list.</Alert>;
+
+  if (!loading && lawyers.length === 0) {
+    return <Typography color="text.secondary" sx={{ textAlign: 'center' }}>No lawyers are available yet.</Typography>;
+  }
+
+  return (
+    <Box sx={{ position: 'relative' }}>
+      {showArrows && !loading && lawyers.length > 3 && (
+        <>
+          <IconButton
+            aria-label="Previous lawyers"
+            onClick={() => scrollBy(-1)}
+            sx={{ ...arrowSx, left: -12 }}
+          >
+            <ChevronLeftIcon />
+          </IconButton>
+          <IconButton aria-label="Next lawyers" onClick={() => scrollBy(1)} sx={{ ...arrowSx, right: -12 }}>
+            <ChevronRightIcon />
+          </IconButton>
+        </>
+      )}
+      {/* Focusable so keyboard users can scroll it with the arrow keys. */}
+      <Box
+        ref={scroller}
+        role="list"
+        aria-label="Verified lawyers"
+        aria-busy={loading}
+        tabIndex={0}
+        sx={{
+          display: 'flex',
+          gap: 2,
+          overflowX: 'auto',
+          scrollSnapType: 'x mandatory',
+          scrollbarWidth: 'thin',
+          scrollbarColor: (t) => `${t.palette.primary.main} transparent`,
+          // Room for the hover lift and ring so they are not clipped by the scroll box.
+          py: 1,
+          px: 0.5,
+          borderRadius: 3,
+          '&:focus-visible': { outline: '2px solid', outlineColor: 'primary.main', outlineOffset: 2 },
+          '@media (prefers-reduced-motion: reduce)': { scrollBehavior: 'auto' },
+        }}
+      >
+        {(loading ? Array.from({ length: 4 }, () => null) : lawyers).map((l, i) => (
+          <Box
+            key={l?.id ?? `sk-${i}`}
+            role={l ? 'listitem' : undefined}
+            sx={{ flex: `0 0 ${CARD_W}px`, maxWidth: '80vw', scrollSnapAlign: 'start' }}
+          >
+            {l ? <LawyerCard lawyer={l} index={i} onBook={book} compact /> : <LawyerCardSkeleton compact />}
+          </Box>
+        ))}
+      </Box>
+    </Box>
+  );
+}
+
+const arrowSx = {
+  position: 'absolute',
+  top: '50%',
+  transform: 'translateY(-50%)',
+  zIndex: 2,
+  bgcolor: 'background.paper',
+  border: '1px solid',
+  borderColor: 'divider',
+  boxShadow: 2,
+  '&:hover': { bgcolor: 'background.paper', borderColor: 'primary.main' },
+} as const;
