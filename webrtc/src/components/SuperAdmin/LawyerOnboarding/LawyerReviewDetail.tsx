@@ -45,6 +45,9 @@ interface LawyerDetail {
   approval_status: string;
   rejection_feedback: string | null;
   reviewed_at: string | null;
+  verification_status?: string | null;
+  last_renewed_at?: string | null;
+  verification_expires_at?: string | null;
   full_name: string | null;
   country: string | null;
   lawyer_registry_website: string | null;
@@ -509,6 +512,10 @@ function LawyerReviewDetail() {
   const confidence = lawyer.classification_confidence;
   const isPending = lawyer.approval_status === "pending";
   const isApproved = lawyer.approval_status === "approved";
+  const isRevoked = lawyer.verification_status === "revoked";
+  const expiresAt = lawyer.verification_expires_at ? new Date(lawyer.verification_expires_at) : null;
+  // Lapsed is not revoked: the next lawyer login renews it.
+  const isLapsed = isApproved && !!expiresAt && expiresAt.getTime() < Date.now();
   // The detail payload's top-level submission fields describe the latest submission.
   const canReopen =
     lawyer.submission_status === "rejected" &&
@@ -531,8 +538,20 @@ function LawyerReviewDetail() {
       <HostPageHeader
         title={lawyer.full_name ?? "Unnamed legacy record"}
         eyebrow="Application review"
-        right={statusChip(lawyer.approval_status)}
+        right={
+          <Stack direction="row" spacing={1}>
+            {statusChip(lawyer.approval_status)}
+            {isRevoked && <Chip label="Revoked" size="small" color="error" variant="outlined" />}
+            {isLapsed && <Chip label="Lapsed" size="small" color="warning" variant="outlined" />}
+          </Stack>
+        }
       />
+
+      {isRevoked && (
+        <Alert severity="warning" sx={{ mb: 2 }}>
+          This lawyer's verification was revoked. Only a new submission can be approved.
+        </Alert>
+      )}
 
       {/* Section 1 — Identity images */}
       <Grid container spacing={2} sx={{ mb: 3 }}>
@@ -995,6 +1014,14 @@ function LawyerReviewDetail() {
         >
           This application was {lawyer.approval_status}
           {lawyer.reviewed_at ? ` on ${new Date(lawyer.reviewed_at).toLocaleDateString()}` : ""}.
+          {isApproved && expiresAt && (
+            <>
+              {" "}
+              {isLapsed
+                ? `Verification lapsed on ${expiresAt.toLocaleDateString()}; it renews at the lawyer's next login.`
+                : `Verified until ${expiresAt.toLocaleDateString()}, renewed at each lawyer login.`}
+            </>
+          )}
         </Alert>
       )}
 

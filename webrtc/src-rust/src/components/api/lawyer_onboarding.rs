@@ -14,6 +14,7 @@ use crate::components::services::badge_issuance::{attempt_account_badge, has_act
 use crate::components::services::badge_request;
 use crate::components::services::evidence_keys::{self, EvidenceKeyError};
 use crate::components::services::identity_store;
+use crate::components::services::lawyer_renewal::renewal_window_secs;
 use crate::components::services::lawyer_revocation::{revoke_lawyer, RevocationActor};
 use crate::components::services::nostr_roster::sync_host_group_roster;
 use crate::components::services::roll_number;
@@ -143,6 +144,26 @@ pub async fn get_detail(
         }
     };
 
+    let verification: Option<(String, Option<chrono::DateTime<chrono::Utc>>)> = sqlx::query_as(
+        "SELECT verification_status, last_renewed_at FROM lawyer_approval_requests
+          WHERE user_id = $1",
+    )
+    .bind(user.id)
+    .fetch_optional(pool.get_ref())
+    .await
+    .map_err(|e| {
+        error!(error = ?e, "DB error fetching lawyer verification state");
+        ApiError::Db(e)
+    })?;
+    let (verification_status, last_renewed_at) = match verification {
+        Some((status, renewed)) => (Some(status), renewed),
+        None => (None, None),
+    };
+    // Only meaningful while approved: the window the renewal worker and guards enforce.
+    let verification_expires_at = last_renewed_at
+        .filter(|_| user.approval_status == "approved")
+        .map(|t| t + chrono::Duration::seconds(renewal_window_secs()));
+
     let submissions_result = sqlx::query_as::<_, AffidavitSubmissionHistoryItem>(
         "SELECT id, status, reviewer_notes, full_name, country, lawyer_registry_website,
                 created_at, affidavit_key, id_card_key, selfie_key,
@@ -213,6 +234,9 @@ pub async fn get_detail(
         "approval_status": user.approval_status,
         "rejection_feedback": user.rejection_feedback,
         "reviewed_at": user.reviewed_at,
+        "verification_status": verification_status,
+        "last_renewed_at": last_renewed_at,
+        "verification_expires_at": verification_expires_at,
         "account_created_at": user.account_created_at,
         "last_login_at": user.last_login_at,
         "full_name": latest_submission.map(|s| s.full_name.clone()),
