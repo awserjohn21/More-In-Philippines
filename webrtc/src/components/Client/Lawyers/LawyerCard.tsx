@@ -12,6 +12,7 @@ import {
 import { keyframes } from '@mui/system';
 import PlaceOutlinedIcon from '@mui/icons-material/PlaceOutlined';
 import VerifiedBadge from '../../Utils/VerifiedBadge';
+import { useProductName } from '../../States/BrandingState';
 
 export interface Lawyer {
   id: string;
@@ -41,6 +42,7 @@ const enter = keyframes`
 `;
 
 const MAX_AREAS = 3;
+const MAX_AREAS_COMPACT = 2;
 
 const cardSx = {
   border: '1px solid',
@@ -59,18 +61,24 @@ const cardSx = {
   },
 } as const;
 
-/** Shared by the landing showcase and the `/lawyers` directory. Only approved lawyers are
- *  ever listed, so the avatar check is unconditional. */
+/** Shared by the landing showcase (`compact`: no bio or address, so the landing page fits one
+ *  screen) and the `/lawyers` directory. Only approved lawyers are listed, so the avatar check
+ *  is unconditional. */
 export function LawyerCard({
   lawyer,
   onBook,
   index = 0,
+  compact = false,
 }: {
   lawyer: Lawyer;
   onBook: (lawyer: Lawyer) => void;
   index?: number;
+  compact?: boolean;
 }) {
+  const productName = useProductName();
   const areas = lawyer.specialization ?? [];
+  const maxAreas = compact ? MAX_AREAS_COMPACT : MAX_AREAS;
+  const avatar = compact ? 48 : 64;
   const hasDistance = lawyer.distance !== undefined && isFinite(lawyer.distance) && lawyer.distance < 50;
 
   return (
@@ -87,25 +95,26 @@ export function LawyerCard({
         },
       }}
     >
-      <CardContent sx={{ p: 2.5, display: 'flex', flexDirection: 'column', gap: 1.5, flexGrow: 1 }}>
+      <CardContent sx={{ p: compact ? 2 : 2.5, display: 'flex', flexDirection: 'column', gap: compact ? 1.25 : 1.5, flexGrow: 1 }}>
         <Stack direction="row" spacing={2} sx={{ alignItems: 'center' }}>
-          <VerifiedBadge verified avatarSize={64}>
+          <VerifiedBadge verified avatarSize={avatar}>
             <Avatar
               src={lawyer.image || undefined}
-              alt={lawyer.name}
-              sx={{ width: 64, height: 64, bgcolor: 'brand.band', color: 'primary.main', fontSize: '1.5rem' }}
+              alt=""
+              sx={{ width: avatar, height: avatar, bgcolor: 'brand.band', color: 'primary.main', fontSize: compact ? '1.2rem' : '1.5rem' }}
             >
               {lawyer.name.charAt(0).toUpperCase()}
             </Avatar>
           </VerifiedBadge>
           <Box sx={{ minWidth: 0 }}>
+            {/* Body face, not the display serif: names must stay legible at card size. */}
             <Typography
-              variant="h6"
-              sx={{ fontWeight: 700, lineHeight: 1.25, wordBreak: 'break-word', display: 'flex', alignItems: 'center', gap: 0.5 }}
+              component="h3"
+              sx={{ fontSize: compact ? '1rem' : '1.1rem', fontWeight: 700, lineHeight: 1.3, wordBreak: 'break-word', display: 'flex', alignItems: 'center', gap: 0.5 }}
             >
               {lawyer.name}
               {lawyer.hasBadge && (
-                <Box component="img" src="/badges/badge.svg" alt="Certified MoreInLawyer" sx={{ width: 20, height: 20, flexShrink: 0 }} />
+                <Box component="img" src="/badges/badge.svg" alt={`Certified by ${productName}`} sx={{ width: 20, height: 20, flexShrink: 0 }} />
               )}
             </Typography>
             {hasDistance && (
@@ -116,14 +125,16 @@ export function LawyerCard({
 
         {areas.length > 0 && (
           <Stack direction="row" useFlexGap sx={{ flexWrap: 'wrap', gap: 0.75 }}>
-            {areas.slice(0, MAX_AREAS).map((a) => (
-              <Chip key={a} label={a} size="small" variant="outlined" />
+            {areas.slice(0, maxAreas).map((a) => (
+              <Chip key={a} label={a} size="small" variant="outlined" sx={{ color: 'text.primary' }} />
             ))}
-            {areas.length > MAX_AREAS && <Chip label={`+${areas.length - MAX_AREAS}`} size="small" />}
+            {areas.length > maxAreas && (
+              <Chip label={`+${areas.length - maxAreas}`} size="small" aria-label={`${areas.length - maxAreas} more practice areas`} />
+            )}
           </Stack>
         )}
 
-        {lawyer.about && (
+        {!compact && lawyer.about && (
           <Typography
             variant="body2"
             color="text.secondary"
@@ -133,7 +144,7 @@ export function LawyerCard({
           </Typography>
         )}
 
-        {lawyer.address && (
+        {!compact && lawyer.address && (
           <Stack direction="row" spacing={0.5} sx={{ alignItems: 'flex-start' }}>
             <PlaceOutlinedIcon sx={{ fontSize: '0.95rem', color: 'text.secondary', mt: '2px', flexShrink: 0 }} />
             <Typography variant="caption" color="text.secondary" sx={{ lineHeight: 1.5 }}>
@@ -147,9 +158,10 @@ export function LawyerCard({
             variant="contained"
             fullWidth
             onClick={() => onBook(lawyer)}
-            sx={{ borderRadius: 999, textTransform: 'uppercase', letterSpacing: '0.06em', fontWeight: 700, minHeight: 44 }}
+            aria-label={`Book appointment with ${lawyer.name}`}
+            sx={{ borderRadius: 999, letterSpacing: '0.02em', fontWeight: 700, minHeight: 44 }}
           >
-            Book Appointment
+            {compact ? 'Book' : 'Book appointment'}
           </Button>
         </Box>
       </CardContent>
@@ -157,12 +169,13 @@ export function LawyerCard({
   );
 }
 
-export function LawyerCardSkeleton() {
+export function LawyerCardSkeleton({ compact = false }: { compact?: boolean }) {
+  const avatar = compact ? 48 : 64;
   return (
-    <Card elevation={0} sx={{ ...cardSx, '&:hover, &:focus-within': { transform: 'none' } }}>
-      <CardContent sx={{ p: 2.5, display: 'flex', flexDirection: 'column', gap: 1.5 }}>
+    <Card elevation={0} aria-hidden sx={{ ...cardSx, '&:hover, &:focus-within': { transform: 'none' } }}>
+      <CardContent sx={{ p: compact ? 2 : 2.5, display: 'flex', flexDirection: 'column', gap: 1.5 }}>
         <Stack direction="row" spacing={2} sx={{ alignItems: 'center' }}>
-          <Skeleton variant="circular" width={64} height={64} sx={{ flexShrink: 0 }} />
+          <Skeleton variant="circular" width={avatar} height={avatar} sx={{ flexShrink: 0 }} />
           <Skeleton variant="text" width="55%" height={30} />
         </Stack>
         <Skeleton variant="text" width="90%" />

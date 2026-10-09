@@ -9,7 +9,7 @@ import { reachableProfileRelays, resolveDisplayName, sanitizeBio } from '../../U
 import { LawyerCard, LawyerCardSkeleton, type Lawyer } from './LawyerCard';
 
 const MAX_LAWYERS = 12;
-const CARD_W = 300;
+const CARD_W = 248;
 
 /** Landing-page lawyer listing: approved lawyers from `/db_api/lawyers`, enriched with Nostr
  *  kind-0 profiles (same source as `/lawyers`), in a snap-scrolling row. */
@@ -121,6 +121,7 @@ export default function LawyerShowcase() {
   const book = (l: Lawyer) => navigate(`/lawyers/${l.id}/bookings`, { state: { lawyer: l } });
 
   if (error) return <Alert severity="warning">Could not load lawyers right now. Try the full list.</Alert>;
+
   if (!loading && lawyers.length === 0) {
     return <Typography color="text.secondary" sx={{ textAlign: 'center' }}>No lawyers are available yet.</Typography>;
   }
@@ -132,34 +133,44 @@ export default function LawyerShowcase() {
           <IconButton
             aria-label="Previous lawyers"
             onClick={() => scrollBy(-1)}
-            sx={{ ...arrowSx, left: -20 }}
+            sx={{ ...arrowSx, left: -12 }}
           >
             <ChevronLeftIcon />
           </IconButton>
-          <IconButton aria-label="Next lawyers" onClick={() => scrollBy(1)} sx={{ ...arrowSx, right: -20 }}>
+          <IconButton aria-label="Next lawyers" onClick={() => scrollBy(1)} sx={{ ...arrowSx, right: -12 }}>
             <ChevronRightIcon />
           </IconButton>
         </>
       )}
+      {/* Focusable so keyboard users can scroll it with the arrow keys. */}
       <Box
         ref={scroller}
+        role="list"
+        aria-label="Verified lawyers"
+        aria-busy={loading}
+        tabIndex={0}
         sx={{
           display: 'flex',
           gap: 2,
           overflowX: 'auto',
           scrollSnapType: 'x mandatory',
           scrollbarWidth: 'thin',
+          scrollbarColor: (t) => `${t.palette.primary.main} transparent`,
           // Room for the hover lift and ring so they are not clipped by the scroll box.
           py: 1,
           px: 0.5,
+          borderRadius: 3,
+          '&:focus-visible': { outline: '2px solid', outlineColor: 'primary.main', outlineOffset: 2 },
+          '@media (prefers-reduced-motion: reduce)': { scrollBehavior: 'auto' },
         }}
       >
         {(loading ? Array.from({ length: 4 }, () => null) : lawyers).map((l, i) => (
           <Box
             key={l?.id ?? `sk-${i}`}
-            sx={{ flex: `0 0 ${CARD_W}px`, maxWidth: '85vw', scrollSnapAlign: 'start' }}
+            role={l ? 'listitem' : undefined}
+            sx={{ flex: `0 0 ${CARD_W}px`, maxWidth: '80vw', scrollSnapAlign: 'start' }}
           >
-            {l ? <LawyerCard lawyer={l} index={i} onBook={book} /> : <LawyerCardSkeleton />}
+            {l ? <LawyerCard lawyer={l} index={i} onBook={book} compact /> : <LawyerCardSkeleton compact />}
           </Box>
         ))}
       </Box>
