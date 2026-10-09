@@ -167,7 +167,7 @@ Backend will be at `http://localhost:6969`. Point `VITE_API_URL` to that.
 
 Set `DATABASE_URL`, `JWT_SECRET`, and `AUTODRAFTER_SECRET`, then build and run the Rust server (see `src-rust/` and any backend README or Makefile).
 
-`AUTODRAFTER_SECRET` is required for `/api/badge` and lawyer attestation signing. It must be a valid 32-byte secp256k1 private key in hex format.
+`AUTODRAFTER_SECRET` is the maintainer key. It signs Host-level directory announcements and is required at startup. It must be a valid 32-byte secp256k1 private key in hex format. Lawyer badges are signed with the Host's own key, `HOST_OPERATOR_NSEC`, instead.
 
 ### 5. Optional: Yjs WebSocket server (collaborative editing)
 
@@ -277,4 +277,4 @@ webrtc/
 
 ## License
 
-Private. See repository or root MIL - Online repo for license details.
+See [License](../README.md#license) in the root README.
