@@ -368,7 +368,19 @@ pub async fn verify_unified_login(
         .ok_or_else(|| ApiError::user_not_found("This key isn't registered on MoreInLaw"))?;
 
     let role = resolve_role(&user);
-    let grant = gate_and_issue_session(pool.get_ref(), &user, role).await?;
+    // A revoked lawyer still gets a client session on the web; the 403 stays for lawyer-only
+    // callers (`verify_lawyer_login`).
+    let mut verification_revoked = false;
+    let grant = match gate_and_issue_session(pool.get_ref(), &user, role).await {
+        Err(ApiError::Coded {
+            code: "VERIFICATION_REVOKED",
+            ..
+        }) if role == "lawyer" => {
+            verification_revoked = true;
+            gate_and_issue_session(pool.get_ref(), &user, "client").await?
+        }
+        other => other?,
+    };
 
     let status = match grant.status {
         LoginStatus::Ok => "ok",
@@ -391,6 +403,7 @@ pub async fn verify_unified_login(
         "token": grant.access_token,
         "approval_status": grant.approval_status,
         "rejection_feedback": grant.rejection_feedback,
+        "verification_revoked": verification_revoked,
     });
 
     let mut response = HttpResponse::Ok();

@@ -627,20 +627,13 @@ async fn request_api() -> Result<String, Box<dyn std::error::Error>> {
     }
 }
 
-/// Verifies a user's IBP ID via a scanned QR code image.
-///
-/// Decodes the QR, obtains an API key from IBP, and performs the verification request.
-pub async fn verify_id(
-    pool: Option<web::Data<PgPool>>,
-    req: web::Json<Base64Request>,
-) -> Result<HttpResponse, ApiError> {
-    debug!("verifying ID");
-
+/// Looks up a base64 ID-card image on the IBP registry: decodes its QR, then fetches and parses
+/// the verification page.
+pub(crate) async fn lookup_ibp(data: String) -> Result<VerificationResponse, ApiError> {
     // decode_qr is CPU-bound (image decode + QR scan) and synchronous — run it on the
     // blocking thread pool so a worst-case-but-under-the-cap image can't stall the async
     // reactor thread this request is running on, which would also stall every other
     // request multiplexed on that same worker.
-    let data = req.data.clone();
     // decode_qr's error type (`Box<dyn Error>`) isn't `Send`, so it can't cross the
     // web::block thread boundary directly — stringify it inside the closure instead.
     let base_url = web::block(move || decode_qr(&data).map_err(|e| e.to_string()))
@@ -670,7 +663,7 @@ pub async fn verify_id(
             ApiError::Upstream("Failed to reach IBP verification service".into())
         })?;
 
-    let outcome = match response.status().as_u16() {
+    match response.status().as_u16() {
         200 => {
             let body = response.text().await.map_err(|e| {
                 error!(err = %e, "Failed to read IBP response body");
@@ -709,7 +702,19 @@ pub async fn verify_id(
                 "Verification service returned an unexpected error".into(),
             ))
         }
-    };
+    }
+}
+
+/// Verifies a user's IBP ID via a scanned QR code image.
+///
+/// Decodes the QR, obtains an API key from IBP, and performs the verification request.
+pub async fn verify_id(
+    pool: Option<web::Data<PgPool>>,
+    req: web::Json<Base64Request>,
+) -> Result<HttpResponse, ApiError> {
+    debug!("verifying ID");
+
+    let outcome = lookup_ibp(req.data.clone()).await;
 
     if let Some(ref p) = pool {
         let (matched, name_opt, roll_opt) = match &outcome {
@@ -729,7 +734,7 @@ pub async fn verify_id(
                 details: Some(json!({
                     "matched": matched,
                     "name": name_opt,
-                    "roll_number": roll_opt,
+                    "roll_number_present": roll_opt.is_some(),
                     "method": "ibp"
                 })),
             },

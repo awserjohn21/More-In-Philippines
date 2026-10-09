@@ -1,9 +1,11 @@
 use actix_web::{web, HttpRequest, HttpResponse};
+use base64::{engine::general_purpose, Engine as _};
 use sqlx::PgPool;
 use tracing::error;
 
 use crate::components::api::aws::presign_document_key;
 use crate::components::authentication::global_auth::check_auth_bearer;
+use crate::components::authentication::lawyer_auth::lookup_ibp;
 use crate::components::errors::ApiError;
 use crate::components::services::account_lifecycle::{check_removal_guards, hard_delete_account};
 use crate::components::services::approval_cache::ApprovalCache;
@@ -14,6 +16,7 @@ use crate::components::services::evidence_keys::{self, EvidenceKeyError};
 use crate::components::services::identity_store;
 use crate::components::services::lawyer_revocation::{revoke_lawyer, RevocationActor};
 use crate::components::services::nostr_roster::sync_host_group_roster;
+use crate::components::services::roll_number;
 use crate::components::services::storage;
 use crate::components::structs::auth::{
     AffidavitSubmissionHistoryItem, Claims, PendingLawyerItem, ReviewLawyerRequest,
@@ -246,6 +249,29 @@ pub(crate) fn sniff_evidence_type(bytes: &[u8]) -> Option<&'static str> {
     }
 }
 
+/// Reads one encrypted evidence object and decrypts it in memory.
+async fn read_evidence(
+    submission_id: i64,
+    object_key: &str,
+    wrapped: &[u8],
+    version: i16,
+    binding: &str,
+) -> Result<Vec<u8>, ApiError> {
+    let object = identity_store::get(object_key).await.map_err(|e| {
+        error!(submission_id, error = %e, "failed to read encrypted evidence");
+        ApiError::Upstream("Evidence storage is unavailable".into())
+    })?;
+    evidence_keys::decrypt_evidence(wrapped, version, binding, &object).map_err(|e| {
+        error!(submission_id, error = %e, "failed to decrypt evidence");
+        match e {
+            EvidenceKeyError::Unconfigured => {
+                ApiError::ServiceUnavailable("Encrypted evidence is not configured".into())
+            }
+            _ => ApiError::Internal("Evidence could not be decrypted".into()),
+        }
+    })
+}
+
 /// GET /api/superadmin/lawyers/{npub}/evidence/{submission_id}/{kind} — decrypts one evidence
 /// file in memory for the reviewer. The bucket holds only ciphertext, so presigned links can't
 /// serve it. Auth: `require_tab_lawyers` on the enclosing scope.
@@ -296,20 +322,7 @@ pub async fn get_evidence(
         }
     };
 
-    let object = identity_store::get(&object_key).await.map_err(|e| {
-        error!(submission_id, error = %e, "failed to read encrypted evidence");
-        ApiError::Upstream("Evidence storage is unavailable".into())
-    })?;
-    let plaintext =
-        evidence_keys::decrypt_evidence(&wrapped, version, &binding, &object).map_err(|e| {
-            error!(submission_id, error = %e, "failed to decrypt evidence");
-            match e {
-                EvidenceKeyError::Unconfigured => {
-                    ApiError::ServiceUnavailable("Encrypted evidence is not configured".into())
-                }
-                _ => ApiError::Internal("Evidence could not be decrypted".into()),
-            }
-        })?;
+    let plaintext = read_evidence(submission_id, &object_key, &wrapped, version, &binding).await?;
     let content_type = sniff_evidence_type(&plaintext).ok_or_else(|| {
         error!(
             submission_id,
@@ -455,6 +468,57 @@ pub async fn approve_lawyer(
         ));
     }
 
+    // The roll number on the approved submission must not already belong to another account;
+    // that account is linked to this key instead (`link_lawyer_key`).
+    if let Some(sid) = submission_id {
+        let hash: Option<String> = sqlx::query_scalar(
+            "SELECT roll_number_hmac FROM affidavit_screening_submissions
+              WHERE id = $1 AND lawyer_id = $2",
+        )
+        .bind(sid)
+        .bind(user_id)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(|e| {
+            error!(error = ?e, user_id, "DB error reading submission roll number hash");
+            ApiError::Db(e)
+        })?
+        .flatten();
+        if let Some(hash) = hash {
+            let taken: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM lawyer_profiles
+                                 WHERE roll_number_hmac = $1 AND user_id <> $2)",
+            )
+            .bind(&hash)
+            .bind(user_id)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(|e| {
+                error!(error = ?e, user_id, "DB error checking roll number owner");
+                ApiError::Db(e)
+            })?;
+            if taken {
+                return Err(ApiError::ConflictWithCode(
+                    "This roll number belongs to another account; link it instead".into(),
+                    "POSSIBLE_EXISTING_ACCOUNT",
+                ));
+            }
+            sqlx::query(
+                "INSERT INTO lawyer_profiles (user_id, roll_number_hmac) VALUES ($1, $2)
+                 ON CONFLICT (user_id) DO UPDATE
+                    SET roll_number_hmac = EXCLUDED.roll_number_hmac, updated_at = NOW()",
+            )
+            .bind(user_id)
+            .bind(&hash)
+            .execute(&mut *tx)
+            .await
+            .map_err(|e| {
+                error!(error = ?e, user_id, "DB error storing roll number hash");
+                ApiError::Db(e)
+            })?;
+        }
+    }
+
     sqlx::query(
         "UPDATE lawyer_approval_requests SET verification_status = 'active' WHERE user_id = $1",
     )
@@ -507,6 +571,356 @@ pub async fn approve_lawyer(
         "status": "ok",
         "message": "Lawyer approved"
     })))
+}
+
+/// POST /api/superadmin/lawyers/{npub}/submissions/{submission_id}/ibp_check
+///
+/// Reads the roll number off the submission's ID card via the IBP registry, stores its keyed
+/// hash on the submission and reports any other account holding the same roll number. The
+/// number itself is returned to the reviewer but never stored or logged.
+pub async fn ibp_check(
+    claims: Claims,
+    pool: web::Data<PgPool>,
+    path: web::Path<(String, i64)>,
+) -> Result<HttpResponse, ApiError> {
+    let (npub, submission_id) = path.into_inner();
+
+    #[allow(clippy::type_complexity)]
+    let row: Option<(
+        i32,
+        Option<String>,
+        Option<Vec<u8>>,
+        Option<i16>,
+        Option<String>,
+        bool,
+    )> = sqlx::query_as(
+        "SELECT u.id, s.id_card_key, s.wrapped_file_key, s.key_version, s.manifest_event_id,
+                s.key_destroyed_at IS NOT NULL
+           FROM affidavit_screening_submissions s
+           JOIN users u ON u.id = s.lawyer_id
+          WHERE s.id = $1 AND u.npub = $2 AND u.role = 'lawyer'",
+    )
+    .bind(submission_id)
+    .bind(&npub)
+    .fetch_optional(pool.get_ref())
+    .await
+    .map_err(|e| {
+        error!(error = ?e, "DB error loading submission for IBP check");
+        ApiError::Db(e)
+    })?;
+    let (lawyer_id, object_key, wrapped, version, binding) = match row {
+        None => return Err(ApiError::NotFound("Submission not found".into())),
+        Some((_, _, _, _, _, true)) => return Err(ApiError::evidence_destroyed()),
+        Some((id, Some(k), Some(w), Some(v), Some(b), false)) => (id, k, w, v, b),
+        Some(_) => {
+            return Err(ApiError::NotFound(
+                "No encrypted evidence of this kind".into(),
+            ))
+        }
+    };
+
+    let image = read_evidence(submission_id, &object_key, &wrapped, version, &binding).await?;
+    let result = lookup_ibp(general_purpose::STANDARD.encode(&image)).await?;
+
+    let hash = if result.valid {
+        result
+            .roll_number
+            .as_deref()
+            .and_then(roll_number::hmac_hex)
+    } else {
+        None
+    };
+    let mut existing: Option<(String, String, String)> = None;
+    if let Some(hash) = &hash {
+        sqlx::query(
+            "UPDATE affidavit_screening_submissions SET roll_number_hmac = $1 WHERE id = $2",
+        )
+        .bind(hash)
+        .bind(submission_id)
+        .execute(pool.get_ref())
+        .await
+        .map_err(|e| {
+            error!(error = ?e, submission_id, "DB error storing roll number hash");
+            ApiError::Db(e)
+        })?;
+        existing = sqlx::query_as(
+            "SELECT u.npub, COALESCE(lar.approval_status::text, 'pending'),
+                    COALESCE(lar.verification_status::text, 'active')
+               FROM lawyer_profiles lp
+               JOIN users u ON u.id = lp.user_id AND u.role = 'lawyer'
+               LEFT JOIN lawyer_approval_requests lar ON lar.user_id = u.id
+              WHERE lp.roll_number_hmac = $1 AND lp.user_id <> $2",
+        )
+        .bind(hash)
+        .bind(lawyer_id)
+        .fetch_optional(pool.get_ref())
+        .await
+        .map_err(|e| {
+            error!(error = ?e, "DB error looking up roll number owner");
+            ApiError::Db(e)
+        })?;
+    }
+    let existing_npub = existing.as_ref().map(|e| e.0.clone());
+
+    let message = format!("IBP check on submission #{submission_id}");
+    log_event(
+        pool.get_ref(),
+        LogEventParams {
+            category: "account_admin",
+            event_type: "lawyer.ibp_checked",
+            severity: "info",
+            actor_user_id: Some(claims.user_id),
+            actor_npub: Some(&claims.sub),
+            actor_role: Some(&claims.role),
+            message: &message,
+            details: Some(serde_json::json!({
+                "lawyer_user_id": lawyer_id,
+                "submission_id": submission_id,
+                "valid": result.valid,
+                "existing_account_npub": existing_npub,
+            })),
+        },
+    )
+    .await;
+
+    Ok(HttpResponse::Ok().json(serde_json::json!({
+        "valid": result.valid,
+        "name": result.name,
+        "roll_number": result.roll_number,
+        "photo_base64": result.photo_base64,
+        "registry_url": result.registry_url,
+        "linking_enabled": roll_number::enabled(),
+        "existing_account": existing.map(|(npub, approval, verification)| serde_json::json!({
+            "npub": npub,
+            "approval_status": approval,
+            "verification_status": verification,
+        })),
+    })))
+}
+
+#[derive(serde::Deserialize)]
+pub struct LinkKeyRequest {
+    pub new_npub: String,
+    pub submission_id: i64,
+}
+
+/// POST /api/superadmin/lawyers/{old_npub}/link
+///
+/// Moves a lawyer's account onto the key they re-registered with. The new account must be empty;
+/// its pending submission (matched to the old account by roll number) becomes the old account's
+/// approved one, the old key's badge is retired for revocation, and the old row takes the new npub.
+pub async fn link_lawyer_key(
+    claims: Claims,
+    pool: web::Data<PgPool>,
+    cache: web::Data<ApprovalCache>,
+    path: web::Path<String>,
+    body: web::Json<LinkKeyRequest>,
+) -> Result<HttpResponse, ApiError> {
+    let old_npub = path.into_inner();
+    let new_npub = body.new_npub.trim().to_string();
+    let submission_id = body.submission_id;
+    if old_npub == new_npub {
+        return Err(ApiError::BadRequest(
+            "The new key must differ from the old one".into(),
+        ));
+    }
+    let db = |what: &'static str| {
+        move |e: sqlx::Error| {
+            error!(error = ?e, "DB error {what}");
+            ApiError::Db(e)
+        }
+    };
+
+    let mut tx = pool
+        .begin()
+        .await
+        .map_err(db("starting link transaction"))?;
+
+    let users: Vec<(i32, String, bool)> = sqlx::query_as(
+        "SELECT id, npub, previously_approved FROM users
+          WHERE npub = ANY($1) AND role = 'lawyer' ORDER BY id FOR UPDATE",
+    )
+    .bind(vec![old_npub.clone(), new_npub.clone()])
+    .fetch_all(&mut *tx)
+    .await
+    .map_err(db("locking accounts to link"))?;
+    let find = |npub: &str| users.iter().find(|u| u.1 == npub);
+    let (Some(old), Some(new)) = (find(&old_npub), find(&new_npub)) else {
+        return Err(ApiError::NotFound("Lawyer account not found".into()));
+    };
+    if !roll_number::enabled() {
+        return Err(ApiError::roll_linking_disabled());
+    }
+    let (old_id, new_id, new_previously_approved) = (old.0, new.0, new.2);
+
+    sqlx::query(
+        "SELECT user_id FROM lawyer_approval_requests
+          WHERE user_id = ANY($1) ORDER BY user_id FOR UPDATE",
+    )
+    .bind(vec![old_id, new_id])
+    .fetch_all(&mut *tx)
+    .await
+    .map_err(db("locking approval rows to link"))?;
+
+    let not_linkable = || {
+        ApiError::ConflictWithCode(
+            "That submission can't be used to link accounts".into(),
+            "NOT_LINKABLE",
+        )
+    };
+    let sub: Option<(Option<String>, Option<String>, bool)> = sqlx::query_as(
+        "SELECT status::text, roll_number_hmac, wrapped_file_key IS NOT NULL
+           FROM affidavit_screening_submissions WHERE id = $1 AND lawyer_id = $2",
+    )
+    .bind(submission_id)
+    .bind(new_id)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(db("loading linking submission"))?;
+    let sub_hash = match sub {
+        Some((Some(status), Some(hash), true)) if status == "pending" => hash,
+        _ => return Err(not_linkable()),
+    };
+
+    let old_hash: Option<String> =
+        sqlx::query_scalar("SELECT roll_number_hmac FROM lawyer_profiles WHERE user_id = $1")
+            .bind(old_id)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(db("reading old roll number hash"))?
+            .flatten();
+    let matched_by = match old_hash {
+        Some(h) if h != sub_hash => {
+            return Err(ApiError::ConflictWithCode(
+                "The roll numbers of the two accounts differ".into(),
+                "ROLL_NUMBER_MISMATCH",
+            ))
+        }
+        Some(_) => "roll_number",
+        None => "reviewer",
+    };
+
+    let has_history: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM lawyer_time_slots WHERE lawyer_id = $1 OR client_id = $1)
+             OR EXISTS (SELECT 1 FROM matters WHERE lawyer_id = $1 OR client_id = $1)
+             OR EXISTS (SELECT 1 FROM invoices WHERE lawyer_id = $1 OR client_id = $1)",
+    )
+    .bind(new_id as i64)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(db("probing new account history"))?;
+    if new_previously_approved || has_history {
+        return Err(ApiError::ConflictWithCode(
+            "The new account already has activity".into(),
+            "NEW_ACCOUNT_NOT_EMPTY",
+        ));
+    }
+
+    // The old key's badge is retired, not dropped: the outbox still publishes its revocation.
+    let reviewed: Option<String> = sqlx::query_scalar(
+        "SELECT reviewed_hash FROM affidavit_screening_submissions
+          WHERE lawyer_id = $1 AND status = 'approved' AND reviewed_hash IS NOT NULL
+          ORDER BY updated_at DESC LIMIT 1",
+    )
+    .bind(old_id)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(db("reading old reviewed hash"))?;
+    sqlx::query(
+        "UPDATE account_badges
+            SET revoked_at = now(), retired_npub = $2, retired_reviewed_hash = $3,
+                nostr_delivery_status = 'pending', nostr_delivery_attempts = 0,
+                nostr_next_attempt_at = now(), nostr_last_error = NULL
+          WHERE npub = $1 AND badge_type = 'lawyer' AND revoked_at IS NULL",
+    )
+    .bind(&old_npub)
+    .bind(&old_npub)
+    .bind(&reviewed)
+    .execute(&mut *tx)
+    .await
+    .map_err(db("retiring old badge"))?;
+
+    sqlx::query("UPDATE affidavit_screening_submissions SET lawyer_id = $1 WHERE lawyer_id = $2")
+        .bind(old_id)
+        .bind(new_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(db("moving submissions"))?;
+    // The new row goes first: users.npub is unique.
+    sqlx::query("DELETE FROM users WHERE id = $1")
+        .bind(new_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(db("removing the new account"))?;
+    sqlx::query("UPDATE users SET npub = $1 WHERE id = $2")
+        .bind(&new_npub)
+        .bind(old_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(db("re-keying the account"))?;
+    sqlx::query(
+        "UPDATE lawyer_approval_requests
+            SET approval_status = 'approved', verification_status = 'active',
+                last_renewed_at = now(), reviewed_at = now(), rejection_feedback = NULL,
+                updated_at = now()
+          WHERE user_id = $1",
+    )
+    .bind(old_id)
+    .execute(&mut *tx)
+    .await
+    .map_err(db("approving the linked account"))?;
+    sqlx::query(
+        "UPDATE affidavit_screening_submissions SET status = 'approved', updated_at = now()
+          WHERE id = $1",
+    )
+    .bind(submission_id)
+    .execute(&mut *tx)
+    .await
+    .map_err(db("approving the linking submission"))?;
+    sqlx::query(
+        "INSERT INTO lawyer_profiles (user_id, roll_number_hmac) VALUES ($1, $2)
+         ON CONFLICT (user_id) DO UPDATE
+            SET roll_number_hmac = EXCLUDED.roll_number_hmac, updated_at = now()",
+    )
+    .bind(old_id)
+    .bind(&sub_hash)
+    .execute(&mut *tx)
+    .await
+    .map_err(db("storing roll number hash"))?;
+    sqlx::query("DELETE FROM refresh_tokens WHERE user_id = $1")
+        .bind(old_id as i64)
+        .execute(&mut *tx)
+        .await
+        .map_err(db("ending old sessions"))?;
+
+    tx.commit().await.map_err(db("committing link"))?;
+
+    cache.remove(old_id);
+    attempt_account_badge(pool.get_ref(), &new_npub, "lawyer").await;
+    sync_host_group_roster(pool.get_ref(), old_id).await;
+
+    log_event(
+        pool.get_ref(),
+        LogEventParams {
+            category: "account_admin",
+            event_type: "lawyer.key_linked",
+            severity: "warning",
+            actor_user_id: Some(claims.user_id),
+            actor_npub: Some(&claims.sub),
+            actor_role: Some(&claims.role),
+            message: "Lawyer account linked to a new key",
+            details: Some(serde_json::json!({
+                "user_id": old_id,
+                "old_npub": old_npub,
+                "new_npub": new_npub,
+                "submission_id": submission_id,
+                "matched_by": matched_by,
+            })),
+        },
+    )
+    .await;
+
+    Ok(HttpResponse::Ok().json(serde_json::json!({ "status": "linked", "npub": new_npub })))
 }
 
 /// Optional free-text note stored on the revocation audit entry.

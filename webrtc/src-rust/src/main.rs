@@ -23,8 +23,9 @@ use crate::components::api::chat::{
     conversation_with, list_conversations, list_messages, mark_read, send_message,
 };
 use crate::components::api::lawyer_onboarding::{
-    approve_badge_request, approve_lawyer, delete_lawyer, get_detail, get_evidence, list_pending,
-    reject_badge_request, reject_lawyer, reopen_submission, revoke_lawyer_verification,
+    approve_badge_request, approve_lawyer, delete_lawyer, get_detail, get_evidence, ibp_check,
+    link_lawyer_key, list_pending, reject_badge_request, reject_lawyer, reopen_submission,
+    revoke_lawyer_verification,
 };
 use crate::components::authentication::chat_auth::require_chat_participant;
 use crate::components::authentication::client_auth::verify_login;
@@ -288,6 +289,8 @@ async fn main() -> std::io::Result<()> {
     })?);
 
     components::services::evidence_keys::init()
+        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+    components::services::roll_number::init()
         .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
 
     // Initialize database pool
@@ -706,6 +709,11 @@ async fn main() -> std::io::Result<()> {
                                 "/{npub}/submissions/{submission_id}/reopen",
                                 web::post().to(reopen_submission),
                             )
+                            .route(
+                                "/{npub}/submissions/{submission_id}/ibp_check",
+                                web::post().to(ibp_check),
+                            )
+                            .route("/{npub}/link", web::post().to(link_lawyer_key))
                             .route("/{npub}/delete", web::delete().to(delete_lawyer))
                             .route(
                                 "/{npub}/badge_request/approve",

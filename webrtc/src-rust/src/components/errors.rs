@@ -177,6 +177,15 @@ impl ApiError {
         }
     }
 
+    /// 503 — `ROLL_NUMBER_HMAC_KEY` is unset, so roll numbers can't be matched or accounts linked.
+    pub fn roll_linking_disabled() -> Self {
+        ApiError::Coded {
+            status: StatusCode::SERVICE_UNAVAILABLE,
+            code: "ROLL_LINKING_DISABLED",
+            message: "Linking accounts by roll number is not configured.".into(),
+        }
+    }
+
     /// 403 — a revoked lawyer logging in as a lawyer; they may still take a client session.
     pub fn verification_revoked() -> Self {
         ApiError::Coded {

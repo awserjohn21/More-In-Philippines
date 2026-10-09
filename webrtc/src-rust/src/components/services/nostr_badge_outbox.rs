@@ -38,6 +38,9 @@ struct BadgeRow {
     npub: String,
     nostr_delivery_attempts: i32,
     revoked: bool,
+    /// Set when the row was retired by a key re-link: `npub` is then the old key.
+    retired: bool,
+    retired_reviewed_hash: Option<String>,
 }
 
 /// Starts the Nostr badge outbox worker. Runs unconditionally — like the GitHub outbox, it
@@ -133,13 +136,16 @@ async fn sweep(
                     -- a revoked row is published only while it is the npub's newest lawyer row
                     OR NOT EXISTS (
                         SELECT 1 FROM account_badges n
-                        WHERE n.npub = b.npub AND n.badge_type = 'lawyer'
+                        WHERE COALESCE(n.retired_npub, n.npub) = COALESCE(b.retired_npub, b.npub)
+                          AND n.badge_type = 'lawyer'
                           AND (n.revoked_at IS NULL OR n.id > b.id)))
              ORDER BY b.nostr_next_attempt_at
              LIMIT $1
              FOR UPDATE OF b SKIP LOCKED
          )
-         RETURNING id, npub, nostr_delivery_attempts, (revoked_at IS NOT NULL) AS revoked",
+         RETURNING id, COALESCE(retired_npub, npub) AS npub, nostr_delivery_attempts,
+                   (revoked_at IS NOT NULL) AS revoked, (retired_npub IS NOT NULL) AS retired,
+                   retired_reviewed_hash",
     )
     .bind(batch)
     .fetch_all(pool)
@@ -160,7 +166,8 @@ async fn sweep(
 
 async fn deliver_one(pool: &PgPool, row: BadgeRow, max_attempts: i32, poll_ms: u64) {
     let status = if row.revoked { "revoked" } else { "active" };
-    match try_publish_badge(pool, &row.npub, status).await {
+    let reviewed_override = row.retired.then(|| row.retired_reviewed_hash.clone());
+    match try_publish_badge(pool, &row.npub, status, reviewed_override).await {
         Ok(published) => {
             let event_id = published.event_id.clone();
             if let Err(e) = record_publish_success(pool, row.id, &published).await {

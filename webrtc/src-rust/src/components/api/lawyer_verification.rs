@@ -25,6 +25,7 @@ use crate::components::services::evidence_keys::{
     decrypt_object, service_npub, unwrap_from_vd, wrap_for_storage, KEY_LEN, SERVICE_KEY_VERSION,
 };
 use crate::components::services::identity_store::{self, IdentityStoreError};
+use crate::components::services::lawyer_renewal::renewal_window_secs;
 use crate::components::services::lawyer_scraper::is_covered_by_dedicated_integration;
 use crate::components::services::storage;
 use crate::components::structs::auth::Claims;
@@ -48,6 +49,7 @@ pub fn configure(cfg: &mut web::ServiceConfig) {
     cfg.service(
         web::scope("/lawyer_verification")
             .wrap(from_fn(bearer_auth_middleware))
+            .route("/status", web::get().to(get_status))
             .route("/service_key", web::get().to(get_service_key))
             .route("/upload_urls", web::post().to(post_upload_urls))
             .route("/submissions", web::post().to(post_submission)),
@@ -320,6 +322,82 @@ async fn load_caller(pool: &PgPool, claims: &Claims) -> Result<Caller, ApiError>
         user_id: claims.user_id,
         pubkey,
     })
+}
+
+/// The caller's verification state, folded to one word. Pure so the precedence is testable.
+fn verification_state(
+    approval: &str,
+    verification: &str,
+    has_pending_submission: bool,
+    submission_count: i64,
+    within_window: bool,
+) -> &'static str {
+    match (approval, verification) {
+        (_, "revoked") if has_pending_submission => "pending",
+        (_, "revoked") => "revoked",
+        ("approved", _) if within_window => "active",
+        ("approved", _) => "expired",
+        ("rejected", _) => "rejected",
+        _ if submission_count > 0 => "pending",
+        _ => "none",
+    }
+}
+
+/// GET /api/lawyer_verification/status
+/// Unlike the submission endpoints, this also answers for an approved lawyer.
+pub async fn get_status(claims: Claims, pool: web::Data<PgPool>) -> Result<HttpResponse, ApiError> {
+    #[allow(clippy::type_complexity)]
+    let row: Option<(
+        String,
+        bool,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<chrono::DateTime<chrono::Utc>>,
+        bool,
+        i64,
+    )> = sqlx::query_as(
+        "SELECT u.role, (u.deactivated_at IS NOT NULL), lar.approval_status::text,
+                lar.verification_status::text, lar.rejection_feedback, lar.last_renewed_at,
+                EXISTS (SELECT 1 FROM affidavit_screening_submissions s
+                         WHERE s.lawyer_id = u.id AND s.status = 'pending'),
+                (SELECT COUNT(*) FROM affidavit_screening_submissions s WHERE s.lawyer_id = u.id)
+           FROM users u
+           LEFT JOIN lawyer_approval_requests lar ON lar.user_id = u.id
+          WHERE u.id = $1",
+    )
+    .bind(claims.user_id)
+    .fetch_optional(pool.get_ref())
+    .await
+    .map_err(|e| {
+        error!(error = ?e, "DB error loading verification status");
+        ApiError::Db(e)
+    })?;
+    let Some((role, deactivated, approval, verification, feedback, renewed, pending, count)) = row
+    else {
+        return Err(ApiError::Forbidden("Not allowed".into()));
+    };
+    if role != "lawyer" || deactivated {
+        return Err(ApiError::Forbidden("Not allowed".into()));
+    }
+
+    let window = renewal_window_secs();
+    let expires = renewed.map(|t| t + chrono::Duration::seconds(window));
+    // No renewal stamp yet counts as current; there is nothing to expire from.
+    let within_window = expires.is_none_or(|e| e > chrono::Utc::now());
+    let approval = approval.as_deref().unwrap_or("pending");
+    let verification = verification.as_deref().unwrap_or("active");
+    let status = verification_state(approval, verification, pending, count, within_window);
+    let expires_at = matches!(status, "active" | "expired")
+        .then_some(expires)
+        .flatten()
+        .map(|e| e.to_rfc3339_opts(chrono::SecondsFormat::Secs, true));
+    let rejection_feedback = (status == "rejected").then_some(feedback).flatten();
+    Ok(HttpResponse::Ok().json(serde_json::json!({
+        "status": status,
+        "expires_at": expires_at,
+        "rejection_feedback": rejection_feedback,
+    })))
 }
 
 /// GET /api/lawyer_verification/service_key
@@ -841,6 +919,38 @@ mod tests {
         assert_eq!(
             verify_object(&recovered, &ct, &o).unwrap_err().0,
             "type_mismatch"
+        );
+    }
+
+    #[test]
+    fn verification_state_precedence() {
+        assert_eq!(
+            verification_state("pending", "revoked", true, 2, true),
+            "pending"
+        );
+        assert_eq!(
+            verification_state("pending", "revoked", false, 2, true),
+            "revoked"
+        );
+        assert_eq!(
+            verification_state("approved", "active", false, 1, true),
+            "active"
+        );
+        assert_eq!(
+            verification_state("approved", "active", false, 1, false),
+            "expired"
+        );
+        assert_eq!(
+            verification_state("rejected", "active", false, 1, true),
+            "rejected"
+        );
+        assert_eq!(
+            verification_state("pending", "active", true, 1, true),
+            "pending"
+        );
+        assert_eq!(
+            verification_state("pending", "active", false, 0, true),
+            "none"
         );
     }
 }

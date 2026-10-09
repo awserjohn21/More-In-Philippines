@@ -232,6 +232,7 @@ pub async fn try_publish_badge(
     pool: &PgPool,
     lawyer_npub: &str,
     status: &str,
+    reviewed_override: Option<Option<String>>,
 ) -> Result<PublishedBadge, BadgeError> {
     // Per-Host operator key. Absent in dev / unconfigured Hosts → nowhere to
     // publish yet (the platform badge still exists); do not fall back to any
@@ -276,9 +277,14 @@ pub async fn try_publish_badge(
     // holding the original files confirm they are what was approved. Absent for lawyers
     // approved before encrypted submissions. A read error retries: publishing without the tag
     // would replace an event that has it.
-    let reviewed = latest_reviewed_hash(pool, lawyer_npub)
-        .await
-        .map_err(|e| BadgeError::Retryable(format!("failed to read reviewed hash: {e}")))?;
+    // A retired row (the key was re-linked) carries its own hash: the old key no longer maps to a
+    // user to look it up from.
+    let reviewed = match reviewed_override {
+        Some(hash) => hash,
+        None => latest_reviewed_hash(pool, lawyer_npub)
+            .await
+            .map_err(|e| BadgeError::Retryable(format!("failed to read reviewed hash: {e}")))?,
+    };
     if let Some(hash) = reviewed {
         let x_tag = Tag::parse(&["x", &hash])
             .map_err(|e| BadgeError::Permanent(format!("failed to build x tag: {e}")))?;
