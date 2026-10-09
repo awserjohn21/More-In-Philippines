@@ -91,7 +91,7 @@ fn master_key(version: i16) -> Result<&'static [u8; KEY_LEN], EvidenceKeyError> 
         .ok_or(EvidenceKeyError::Unconfigured)
 }
 
-fn service_keys() -> Result<&'static Keys, EvidenceKeyError> {
+pub fn service_keys() -> Result<&'static Keys, EvidenceKeyError> {
     config()
         .and_then(|c| c.service.as_ref())
         .ok_or(EvidenceKeyError::Unconfigured)
@@ -165,6 +165,57 @@ pub fn wrap_for_storage(
     Ok((wrapped, KEY_VERSION))
 }
 
+/// A fresh random file key for an object AD itself encrypts.
+pub fn generate_file_key() -> Zeroizing<[u8; KEY_LEN]> {
+    let key = Aes256Gcm::generate_key(&mut OsRng);
+    Zeroizing::new(key.into())
+}
+
+/// Encrypts one object under a file key: 12-byte nonce, then ciphertext and tag (empty AAD),
+/// the layout VD uses for what it sends us.
+pub fn encrypt_object(
+    file_key: &[u8; KEY_LEN],
+    plaintext: &[u8],
+) -> Result<Vec<u8>, EvidenceKeyError> {
+    seal(file_key, plaintext, b"")
+}
+
+/// Wraps a file key with NIP-44 v2 from the service key to `recipient` (VD's wrapping in
+/// reverse); the NIP-44 plaintext is the key as 64-char hex.
+pub fn wrap_to_recipient(
+    file_key: &[u8; KEY_LEN],
+    recipient: &PublicKey,
+) -> Result<String, EvidenceKeyError> {
+    let secret = service_keys()?
+        .secret_key()
+        .map_err(|_| EvidenceKeyError::Unconfigured)?;
+    let hex_key = Zeroizing::new(hex::encode(file_key));
+    nostr::nips::nip44::encrypt(
+        secret,
+        recipient,
+        hex_key.as_str(),
+        nostr::nips::nip44::Version::V2,
+    )
+    .map_err(|_| EvidenceKeyError::Invalid)
+}
+
+/// Unwraps a file key stored by `wrap_for_storage`.
+pub fn unwrap_from_storage(
+    wrapped_key: &[u8],
+    key_version: i16,
+    manifest_event_id: &str,
+) -> Result<Zeroizing<[u8; KEY_LEN]>, EvidenceKeyError> {
+    let raw = Zeroizing::new(open(
+        master_key(key_version)?,
+        wrapped_key,
+        &key_binding(manifest_event_id),
+    )?);
+    raw.as_slice()
+        .try_into()
+        .map(Zeroizing::new)
+        .map_err(|_| EvidenceKeyError::Invalid)
+}
+
 /// Decrypts one evidence object with its (unwrapped) file key.
 pub fn decrypt_object(
     file_key: &[u8; KEY_LEN],
@@ -180,16 +231,7 @@ pub fn decrypt_evidence(
     manifest_event_id: &str,
     object: &[u8],
 ) -> Result<Vec<u8>, EvidenceKeyError> {
-    let raw = Zeroizing::new(open(
-        master_key(key_version)?,
-        wrapped_key,
-        &key_binding(manifest_event_id),
-    )?);
-    let file_key: Zeroizing<[u8; KEY_LEN]> = Zeroizing::new(
-        raw.as_slice()
-            .try_into()
-            .map_err(|_| EvidenceKeyError::Invalid)?,
-    );
+    let file_key = unwrap_from_storage(wrapped_key, key_version, manifest_event_id)?;
     open(&file_key, object, b"")
 }
 
@@ -234,6 +276,38 @@ mod tests {
             open(&file_key, &[0u8; 10], b""),
             Err(EvidenceKeyError::Invalid)
         ));
+    }
+
+    #[test]
+    fn wrap_to_recipient_round_trips_to_the_lawyer() {
+        // `wrap_to_recipient` reads the configured service key, so this exercises the same
+        // primitive directly: service -> lawyer wrap, lawyer unwraps with the service pubkey.
+        let service = Keys::generate();
+        let lawyer = Keys::generate();
+        let file_key = [3u8; KEY_LEN];
+        let payload = nostr::nips::nip44::encrypt(
+            service.secret_key().unwrap(),
+            &lawyer.public_key(),
+            hex::encode(file_key),
+            nostr::nips::nip44::Version::V2,
+        )
+        .unwrap();
+        let hex_key = nostr::nips::nip44::decrypt(
+            lawyer.secret_key().unwrap(),
+            &service.public_key(),
+            &payload,
+        )
+        .unwrap();
+        assert_eq!(parse_key(&hex_key), Some(file_key));
+    }
+
+    #[test]
+    fn generated_keys_are_fresh_and_objects_round_trip() {
+        let (a, b) = (generate_file_key(), generate_file_key());
+        assert_ne!(*a, *b);
+        let object = encrypt_object(&a, b"stamped").unwrap();
+        assert_eq!(decrypt_object(&a, &object).unwrap(), b"stamped");
+        assert!(decrypt_object(&b, &object).is_err());
     }
 
     #[test]

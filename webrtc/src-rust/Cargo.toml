@@ -57,6 +57,8 @@ bardecoder = "0.5"
 image = "0.24"
 imageproc = "0.23"
 rusttype = "0.9"
+# Stamps each page of the lawyer's watermarked verification copy (services/watermark.rs).
+lopdf = "0.45"
 base64 = "0.21"
 scraper = "0.20"
 strsim = "0.11"
@@ -89,6 +91,7 @@ watch = "0.2.3"
 aws-config = "=1.8.18"
 aws-sdk-s3 = "=1.137.0"
 geohash = "=0.13.2"
+qrcode = { version = "0.14.1", default-features = false }
 
 [dev-dependencies]
 wiremock = "0.6"

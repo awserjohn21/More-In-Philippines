@@ -22,12 +22,14 @@ use crate::components::authentication::global_auth::bearer_auth_middleware;
 use crate::components::errors::ApiError;
 use crate::components::services::audit_log::{log_event, LogEventParams};
 use crate::components::services::evidence_keys::{
-    decrypt_object, service_npub, unwrap_from_vd, wrap_for_storage, KEY_LEN, SERVICE_KEY_VERSION,
+    decrypt_object, service_npub, unwrap_from_storage, unwrap_from_vd, wrap_for_storage,
+    wrap_to_recipient, KEY_LEN, SERVICE_KEY_VERSION,
 };
 use crate::components::services::identity_store::{self, IdentityStoreError};
 use crate::components::services::lawyer_renewal::renewal_window_secs;
 use crate::components::services::lawyer_scraper::is_covered_by_dedicated_integration;
 use crate::components::services::storage;
+use crate::components::services::watermark;
 use crate::components::structs::auth::Claims;
 
 use actix_web::middleware::from_fn;
@@ -52,7 +54,8 @@ pub fn configure(cfg: &mut web::ServiceConfig) {
             .route("/status", web::get().to(get_status))
             .route("/service_key", web::get().to(get_service_key))
             .route("/upload_urls", web::post().to(post_upload_urls))
-            .route("/submissions", web::post().to(post_submission)),
+            .route("/submissions", web::post().to(post_submission))
+            .route("/watermarked_copy", web::get().to(get_watermarked_copy)),
     );
 }
 
@@ -253,11 +256,21 @@ pub fn verify_manifest(
 
 /// Checks one downloaded ciphertext against its manifest entry, decrypting under the file key.
 /// The plaintext is dropped (zeroized) here; only its hash and sniffed type are compared.
+#[cfg(test)]
 pub fn verify_object(
     file_key: &[u8; KEY_LEN],
     ciphertext: &[u8],
     obj: &ManifestObject,
 ) -> Result<(), ManifestRejection> {
+    verify_object_plain(file_key, ciphertext, obj).map(|_| ())
+}
+
+/// `verify_object`, handing back the verified plaintext for the caller to inspect.
+fn verify_object_plain(
+    file_key: &[u8; KEY_LEN],
+    ciphertext: &[u8],
+    obj: &ManifestObject,
+) -> Result<Zeroizing<Vec<u8>>, ManifestRejection> {
     if sha256_hex(ciphertext) != obj.sha256_ciphertext {
         return Err(ManifestRejection("ciphertext_hash_mismatch"));
     }
@@ -268,7 +281,7 @@ pub fn verify_object(
         return Err(ManifestRejection("plaintext_hash_mismatch"));
     }
     match sniff_evidence_type(&plaintext) {
-        Some(t) if t == obj.mime => Ok(()),
+        Some(t) if t == obj.mime => Ok(plaintext),
         _ => Err(ManifestRejection("type_mismatch")),
     }
 }
@@ -413,6 +426,141 @@ pub async fn get_service_key(
     })))
 }
 
+const COPY_URL_TTL_SECS: u64 = 600;
+
+/// GET /api/lawyer_verification/watermarked_copy
+///
+/// The approved lawyer's stamped affidavit and ID card: ciphertext under a fresh file key, the
+/// key NIP-44 wrapped from the service key to the lawyer's own key, and 10-minute download
+/// links. Available until the evidence shred destroys the key.
+pub async fn get_watermarked_copy(
+    claims: Claims,
+    pool: web::Data<PgPool>,
+) -> Result<HttpResponse, ApiError> {
+    let pool = pool.get_ref();
+    let who: Option<(String, String, bool, Option<String>)> = sqlx::query_as(
+        "SELECT u.npub, u.role, (u.deactivated_at IS NOT NULL), a.approval_status::text
+           FROM users u LEFT JOIN account_approval a ON a.user_id = u.id
+          WHERE u.id = $1",
+    )
+    .bind(claims.user_id)
+    .fetch_optional(pool)
+    .await
+    .map_err(|e| {
+        error!(error = ?e, "DB error loading watermarked copy caller");
+        ApiError::Db(e)
+    })?;
+    let Some((npub, role, deactivated, approval)) = who else {
+        return Err(ApiError::Forbidden("Not allowed".into()));
+    };
+    if role != "lawyer" || deactivated || approval.as_deref() != Some("approved") {
+        return Err(ApiError::Forbidden("Not allowed".into()));
+    }
+
+    #[allow(clippy::type_complexity)]
+    let row: Option<(
+        i64,
+        Option<Vec<u8>>,
+        Option<i16>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<serde_json::Value>,
+    )> = sqlx::query_as(
+        "SELECT id, watermark_file_key, watermark_key_version, manifest_event_id,
+                watermark_affidavit_key, watermark_id_card_key, watermark_files
+           FROM affidavit_screening_submissions
+          WHERE lawyer_id = $1 AND status = 'approved' AND watermark_hash IS NOT NULL
+          ORDER BY updated_at DESC LIMIT 1",
+    )
+    .bind(claims.user_id)
+    .fetch_optional(pool)
+    .await
+    .map_err(|e| {
+        error!(error = ?e, "DB error loading watermarked copy");
+        ApiError::Db(e)
+    })?;
+    let Some((submission_id, wrapped, version, binding, affidavit_key, id_card_key, files)) = row
+    else {
+        return Err(ApiError::watermark_not_ready());
+    };
+    let (Some(wrapped), Some(version), Some(binding)) = (wrapped, version, binding) else {
+        return Err(ApiError::evidence_destroyed());
+    };
+    let service = service_npub().ok_or_else(ApiError::verification_disabled)?;
+
+    let internal = |what: &'static str| {
+        move |e: &dyn std::fmt::Debug| {
+            error!(error = ?e, submission_id, "watermarked copy: {what}");
+            ApiError::Internal("Failed to prepare the watermarked copy".into())
+        }
+    };
+    let file_key = unwrap_from_storage(&wrapped, version, &binding)
+        .map_err(|e| internal("unwrapping stored key")(&e))?;
+    let lawyer = PublicKey::parse(&npub).map_err(|e| internal("stored npub")(&e))?;
+    let wrapped_file_key =
+        wrap_to_recipient(&file_key, &lawyer).map_err(|e| internal("wrapping to lawyer")(&e))?;
+
+    let meta = files
+        .as_ref()
+        .and_then(|f| f.as_array())
+        .cloned()
+        .unwrap_or_default();
+    let mut out = Vec::with_capacity(2);
+    for (kind, key) in [("affidavit", affidavit_key), ("id_card", id_card_key)] {
+        let (Some(key), Some(m)) = (key, meta.iter().find(|m| m["kind"].as_str() == Some(kind)))
+        else {
+            return Err(ApiError::evidence_destroyed());
+        };
+        let url = presign_get(&key)
+            .await
+            .map_err(|e| internal("presigning")(&e))?;
+        out.push(serde_json::json!({
+            "kind": kind,
+            "mime": m["mime"],
+            "url": url,
+            "sha256": m["sha256"],
+        }));
+    }
+
+    log_event(
+        pool,
+        LogEventParams {
+            category: "other",
+            event_type: "lawyer.watermark_fetched",
+            severity: "info",
+            actor_user_id: Some(claims.user_id),
+            actor_npub: Some(&claims.sub),
+            actor_role: Some(&claims.role),
+            message: "Lawyer fetched the watermarked copy",
+            details: Some(serde_json::json!({ "submission_id": submission_id })),
+        },
+    )
+    .await;
+
+    Ok(HttpResponse::Ok()
+        .insert_header(("Cache-Control", "no-store"))
+        .json(serde_json::json!({
+            "wrapped_file_key": wrapped_file_key,
+            "service_npub": service,
+            "files": out,
+        })))
+}
+
+async fn presign_get(key: &str) -> Result<String, String> {
+    let cfg = PresigningConfig::expires_in(std::time::Duration::from_secs(COPY_URL_TTL_SECS))
+        .map_err(|e| e.to_string())?;
+    storage::build_client()
+        .await
+        .get_object()
+        .bucket(storage::identity_bucket())
+        .key(key)
+        .presigned(cfg)
+        .await
+        .map(|p| p.uri().to_string())
+        .map_err(|e| e.to_string())
+}
+
 /// POST /api/lawyer_verification/upload_urls
 pub async fn post_upload_urls(
     claims: Claims,
@@ -497,7 +645,8 @@ pub async fn post_submission(
         .map_err(|_| ManifestRejection("unwrap_failed"))?;
 
     // All storage I/O and decryption happens before the transaction, so no lock is held on it.
-    for obj in &manifest.objects {
+    let mut stamped_candidates: Vec<Zeroizing<Vec<u8>>> = Vec::with_capacity(2);
+    for (i, obj) in manifest.objects.iter().enumerate() {
         let ciphertext = identity_store::get(&obj.key).await.map_err(|e| match e {
             IdentityStoreError::NotFound => ApiError::manifest_invalid("object_missing"),
             IdentityStoreError::TooLarge(_) => ApiError::manifest_invalid("too_large"),
@@ -506,10 +655,59 @@ pub async fn post_submission(
                 ApiError::Upstream("Evidence storage is unavailable".into())
             }
         })?;
-        verify_object(&file_key, &ciphertext, obj)?;
+        let plain = verify_object_plain(&file_key, &ciphertext, obj)?;
+        // Affidavit and ID card only: the selfie is never stamped.
+        if i < 2 {
+            stamped_candidates.push(plain);
+        }
     }
 
     let reviewed = reviewed_hash(&manifest.objects);
+    // Resubmitting a stamped copy this instance handed out: remember which approval it is. An
+    // exact copy matches by hash; a re-photographed or re-encoded one by its signed QR. A QR that
+    // does not verify counts as no watermark.
+    let [affidavit, id_card, _] = &manifest.objects;
+    let stamped_hash =
+        watermark::combined_hash(&affidavit.sha256_plaintext, &id_card.sha256_plaintext);
+    let mut matched_watermark: Option<i64> = sqlx::query_scalar(
+        "SELECT id FROM affidavit_screening_submissions
+          WHERE watermark_hash = $1 ORDER BY updated_at DESC LIMIT 1",
+    )
+    .bind(&stamped_hash)
+    .fetch_optional(pool)
+    .await
+    .map_err(|e| {
+        error!(error = ?e, "DB error matching watermark hash");
+        ApiError::Db(e)
+    })?;
+    let qr = web::block(move || {
+        stamped_candidates
+            .iter()
+            .find_map(|p| watermark::recognise(p))
+    })
+    .await
+    .map_err(|e| {
+        error!(error = ?e, "stamp QR scan failed to run");
+        ApiError::Internal("Failed to inspect evidence".into())
+    })?;
+    let watermark_issuer = qr.as_ref().map(|q| q.k.clone());
+    if let Some(q) = qr.filter(|q| watermark::is_this_instance(&q.k)) {
+        if matched_watermark.is_none() {
+            matched_watermark = sqlx::query_scalar(
+                "SELECT s.id FROM affidavit_screening_submissions s
+                   JOIN users u ON u.id = s.lawyer_id
+                  WHERE s.id = $1 AND s.watermark_hash IS NOT NULL AND u.npub = $2",
+            )
+            .bind(q.s)
+            .bind(watermark::npub_of(&q.l).unwrap_or_default())
+            .fetch_optional(pool)
+            .await
+            .map_err(|e| {
+                error!(error = ?e, "DB error matching stamp QR");
+                ApiError::Db(e)
+            })?;
+        }
+    }
     let (wrapped, key_version) = wrap_for_storage(&file_key, &event_id).map_err(|e| {
         error!(error = ?e, "failed to wrap evidence key for storage");
         ApiError::Internal("Failed to store evidence key".into())
@@ -548,8 +746,8 @@ pub async fn post_submission(
         "INSERT INTO affidavit_screening_submissions (
             lawyer_id, affidavit_key, id_card_key, selfie_key, full_name, country, address,
             status, generic_verification_state, wrapped_file_key, key_version, reviewed_hash,
-            manifest, manifest_event_id)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, 'pending', $8, $9, $10, $11, $12, $13)
+            manifest, manifest_event_id, matched_watermark_submission_id, watermark_issuer)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, 'pending', $8, $9, $10, $11, $12, $13, $14, $15)
          RETURNING id",
     )
     .bind(caller.user_id)
@@ -565,6 +763,8 @@ pub async fn post_submission(
     .bind(&reviewed)
     .bind(&manifest_json)
     .bind(&event_id)
+    .bind(matched_watermark)
+    .bind(&watermark_issuer)
     .fetch_one(&mut *tx)
     .await;
     let (submission_id,) = inserted.map_err(|e| {

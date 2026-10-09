@@ -99,6 +99,31 @@ pub async fn get(key: &str) -> Result<Vec<u8>, IdentityStoreError> {
     Ok(buf)
 }
 
+/// Writes a whole object (ciphertext only), replacing any existing one.
+pub async fn put(key: &str, body: Vec<u8>) -> Result<(), IdentityStoreError> {
+    check_key(key)?;
+
+    if use_local_fs_store() {
+        let path = local_fs_path(key);
+        if let Some(dir) = path.parent() {
+            tokio::fs::create_dir_all(dir).await?;
+        }
+        return Ok(tokio::fs::write(path, body).await?);
+    }
+
+    build_client()
+        .await
+        .put_object()
+        .bucket(identity_bucket())
+        .key(key)
+        .content_type("application/octet-stream")
+        .body(body.into())
+        .send()
+        .await
+        .map_err(|e| IdentityStoreError::Backend(e.to_string()))?;
+    Ok(())
+}
+
 /// Idempotent: already-gone is `Ok(())`, so a retry after a partial failure converges.
 pub async fn delete(key: &str) -> Result<(), IdentityStoreError> {
     check_key(key)?;

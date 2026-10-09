@@ -19,6 +19,7 @@ use crate::components::services::lawyer_revocation::{revoke_lawyer, RevocationAc
 use crate::components::services::nostr_roster::sync_host_group_roster;
 use crate::components::services::roll_number;
 use crate::components::services::storage;
+use crate::components::services::watermark;
 use crate::components::structs::auth::{
     AffidavitSubmissionHistoryItem, Claims, PendingLawyerItem, ReviewLawyerRequest,
 };
@@ -228,6 +229,62 @@ pub async fn get_detail(
         None => (None, None, None),
     };
 
+    // The approved copy this submission's affidavit and ID card match: an exact hash match, or
+    // a stamp QR that verified. `issuer_this_instance` is false when the QR names a key that is
+    // not ours, in which case there is no local account to point at.
+    let watermark_match = match latest_submission {
+        Some(s) => {
+            #[allow(clippy::type_complexity)]
+            let row: Option<(
+                Option<String>,
+                Option<String>,
+                Option<String>,
+                Option<String>,
+                Option<bool>,
+            )> = sqlx::query_as(
+                "SELECT sub.watermark_issuer, mu.npub, a.approval_status::text,
+                        lar.verification_status, mu.id = sub.lawyer_id
+                   FROM affidavit_screening_submissions sub
+                   LEFT JOIN affidavit_screening_submissions m
+                          ON m.id = sub.matched_watermark_submission_id
+                   LEFT JOIN users mu ON mu.id = m.lawyer_id
+                   LEFT JOIN account_approval a ON a.user_id = mu.id
+                   LEFT JOIN lawyer_approval_requests lar ON lar.user_id = mu.id
+                  WHERE sub.id = $1",
+            )
+            .bind(s.id)
+            .fetch_optional(pool.get_ref())
+            .await
+            .map_err(|e| {
+                error!(error = ?e, "DB error fetching watermark match");
+                ApiError::Db(e)
+            })?;
+            row.and_then(|(issuer, npub, approval, verification, same)| {
+                let ours = issuer.as_deref().is_none_or(watermark::is_this_instance);
+                match (npub, ours) {
+                    (Some(npub), true) => Some(serde_json::json!({
+                        "npub": npub,
+                        "approval_status": approval,
+                        "verification_status": verification,
+                        "same_account": same.unwrap_or(false),
+                        "issuer": issuer,
+                        "issuer_this_instance": true,
+                    })),
+                    _ if !ours => Some(serde_json::json!({
+                        "npub": null,
+                        "approval_status": null,
+                        "verification_status": null,
+                        "same_account": false,
+                        "issuer": issuer,
+                        "issuer_this_instance": false,
+                    })),
+                    _ => None,
+                }
+            })
+        }
+        None => None,
+    };
+
     Ok(HttpResponse::Ok().json(serde_json::json!({
         "user_id": user.id,
         "npub": user.npub,
@@ -257,6 +314,7 @@ pub async fn get_detail(
         "evidence_encrypted": latest_submission.is_some_and(|s| s.encrypted),
         "face_match_distance": latest_submission.and_then(|s| s.face_match_distance),
         "verified_registry_url": latest_submission.and_then(|s| s.verified_registry_url.clone()),
+        "watermark_match": watermark_match,
         "submissions": submission_history,
     })))
 }
@@ -274,7 +332,7 @@ pub(crate) fn sniff_evidence_type(bytes: &[u8]) -> Option<&'static str> {
 }
 
 /// Reads one encrypted evidence object and decrypts it in memory.
-async fn read_evidence(
+pub(crate) async fn read_evidence(
     submission_id: i64,
     object_key: &str,
     wrapped: &[u8],
@@ -569,6 +627,11 @@ pub async fn approve_lawyer(
 
     cache.mark_approved(user_id);
 
+    // The lawyer's stamped copy and its hash, before the badge so its first publish carries them.
+    if let Some(sid) = submission_id {
+        watermark::issue_on_approval(pool.get_ref(), user_id, &npub, sid).await;
+    }
+
     // Issue the platform badge from this approval chokepoint (best-effort,
     // non-fatal). Both Super Admin and Paralegal approvals reach here, so both
     // issue the lawyer badge (the route's role guard is the gate). The new row
@@ -836,8 +899,9 @@ pub async fn link_lawyer_key(
 
     // The old key's badge is retired, not dropped: the outbox still publishes its revocation.
     let reviewed: Option<String> = sqlx::query_scalar(
-        "SELECT reviewed_hash FROM affidavit_screening_submissions
-          WHERE lawyer_id = $1 AND status = 'approved' AND reviewed_hash IS NOT NULL
+        "SELECT COALESCE(watermark_hash, reviewed_hash) FROM affidavit_screening_submissions
+          WHERE lawyer_id = $1 AND status = 'approved'
+            AND COALESCE(watermark_hash, reviewed_hash) IS NOT NULL
           ORDER BY updated_at DESC LIMIT 1",
     )
     .bind(old_id)
@@ -914,6 +978,7 @@ pub async fn link_lawyer_key(
     tx.commit().await.map_err(db("committing link"))?;
 
     cache.remove(old_id);
+    watermark::issue_on_approval(pool.get_ref(), old_id, &new_npub, submission_id).await;
     attempt_account_badge(pool.get_ref(), &new_npub, "lawyer").await;
     sync_host_group_roster(pool.get_ref(), old_id).await;
 

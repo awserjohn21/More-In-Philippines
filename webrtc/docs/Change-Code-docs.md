@@ -176,8 +176,9 @@ for the next free number, not `ls db/migrations/`. As of this write-up its comme
 | `093` | lawyer-verification | `093_lawyer_roll_number_link.sql` — keyed hash of the IBP roll number on `lawyer_profiles` and submissions, `account_badges.retired_npub`, and `ON UPDATE CASCADE` on the badge `npub` FKs so a confirmed link can move a lawyer to a new key. (The other branch that held 093 moved off it, 2026-10-08.) |
 | `094` | lawyer-verification | `094_affidavit_evidence_keys.sql` — wrapped per-submission file key, key version, destroyed-at and reviewed hash on `affidavit_screening_submissions`. Registered as 090; renumbered before merge because main's `090_vd_report_outbox.sql` took 090. No dependency on 091–093. |
 | `095` | probono-hash-codes | `095_probono_code_hash.sql` — hashed pro bono codes (HMAC issued, only the SHA-256 stored). |
+| `096` | lawyer-verification | `096_affidavit_watermark.sql` — watermark hash, wrapped key and object keys of the stamped copy on `affidavit_screening_submissions`, plus the ingest match pointer. |
 
-Next free number: **096**.
+Next free number: **097**.
 
 **Check the branches, not just this line.** The "next free number" above is only as fresh as
 the last person to edit it, and `067`–`070` sat unrecorded here while they existed on

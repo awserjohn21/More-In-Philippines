@@ -129,4 +129,69 @@ describe('LawyerReviewDetail actions', () => {
       )
     );
   });
+
+  it('a watermark match shows the guidance and offers linking to another account', async () => {
+    renderPage(
+      detail({
+        approval_status: 'pending',
+        submission_status: 'pending',
+        watermark_match: {
+          npub: 'npub1old',
+          approval_status: 'approved',
+          verification_status: 'active',
+          same_account: false,
+          issuer_this_instance: true,
+        },
+      })
+    );
+    expect(await screen.findByText(/Matches the approved watermarked copy of/)).toBeInTheDocument();
+    expect(screen.getByText('npub1old')).toBeInTheDocument();
+    expect(screen.getByText('Compare the fresh selfie with the stamped ID.')).toBeInTheDocument();
+
+    mockedApi.post.mockResolvedValueOnce({ data: { status: 'linked', npub: 'npub1old' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Link to this account' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Link accounts' }));
+    await waitFor(() =>
+      expect(mockedApi.post).toHaveBeenCalledWith('/api/superadmin/lawyers/npub1old/link', {
+        new_npub: 'npub1lawyer',
+        submission_id: 7,
+      })
+    );
+  });
+
+  it('a same-account match offers no link', async () => {
+    renderPage(
+      detail({
+        approval_status: 'pending',
+        watermark_match: {
+          npub: 'npub1lawyer',
+          approval_status: 'approved',
+          verification_status: 'active',
+          same_account: true,
+          issuer_this_instance: true,
+        },
+      })
+    );
+    expect(await screen.findByText(/Matches the approved watermarked copy of/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Link to this account' })).not.toBeInTheDocument();
+  });
+
+  it('a stamp from another instance says to verify with that Host', async () => {
+    renderPage(
+      detail({
+        approval_status: 'pending',
+        watermark_match: {
+          npub: null,
+          approval_status: null,
+          verification_status: null,
+          same_account: false,
+          issuer: 'abcdef0123456789',
+          issuer_this_instance: false,
+        },
+      })
+    );
+    expect(await screen.findByText(/Watermark issued by another instance/)).toBeInTheDocument();
+    expect(screen.getByText(/verify with that Host/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Link to this account' })).not.toBeInTheDocument();
+  });
 });

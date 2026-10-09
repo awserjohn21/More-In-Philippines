@@ -149,6 +149,15 @@ impl ApiError {
         }
     }
 
+    /// 404 — the approved lawyer's watermarked copy has not been produced (yet).
+    pub fn watermark_not_ready() -> Self {
+        ApiError::Coded {
+            status: StatusCode::NOT_FOUND,
+            code: "WATERMARK_NOT_READY",
+            message: "The watermarked copy is not ready.".into(),
+        }
+    }
+
     /// 422 — the lawyer-verification manifest or its evidence failed a check; `reason` names which.
     pub fn manifest_invalid(reason: &'static str) -> Self {
         ApiError::CodedWithReason {

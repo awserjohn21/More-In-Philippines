@@ -72,7 +72,19 @@ interface LawyerDetail {
   generic_verification_confidence?: number | null;
   generic_verification_source_url?: string | null;
   generic_verification_checked_at?: string | null;
+  /** The approved stamped copy this submission's files match (hash, or a verified stamp QR). */
+  watermark_match?: WatermarkMatch | null;
   submissions: SubmissionHistoryItem[];
+}
+
+interface WatermarkMatch {
+  /** Null when another instance issued the stamp. */
+  npub: string | null;
+  approval_status: string | null;
+  verification_status: string | null;
+  same_account: boolean;
+  issuer?: string | null;
+  issuer_this_instance: boolean;
 }
 
 interface UpcomingBooking {
@@ -476,8 +488,15 @@ function LawyerReviewDetail() {
     }
   };
 
+  // The account to link: the IBP roll-number match, else the owner of a matching stamped copy
+  // issued by this instance under another key.
+  const wm = lawyer?.watermark_match;
+  const watermarkLinkNpub =
+    wm && wm.issuer_this_instance && !wm.same_account ? wm.npub : null;
+  const linkTargetNpub = ibpResult?.existing_account?.npub ?? watermarkLinkNpub;
+
   const handleLink = async () => {
-    const existing = ibpResult?.existing_account;
+    const existing = linkTargetNpub ? { npub: linkTargetNpub } : null;
     if (!npub || !lawyer || !existing || lawyer.submission_id == null) return;
     setLinking(true);
     try {
@@ -817,6 +836,44 @@ function LawyerReviewDetail() {
         </Card>
       )}
 
+      {/* The files are a copy this instance stamped: the fresh selfie is the check. */}
+      {lawyer.watermark_match &&
+        (lawyer.watermark_match.issuer_this_instance ? (
+          <Alert
+            severity="info"
+            sx={{ mb: 3 }}
+            action={
+              isPending && watermarkLinkNpub ? (
+                <Button
+                  color="inherit"
+                  size="small"
+                  onClick={() => setLinkOpen(true)}
+                  sx={{ textTransform: "none", fontWeight: 600 }}
+                >
+                  Link to this account
+                </Button>
+              ) : undefined
+            }
+          >
+            <Typography variant="subtitle2">
+              Matches the approved watermarked copy of{" "}
+              <Box component="span" sx={{ fontFamily: "monospace", wordBreak: "break-all" }}>
+                {lawyer.watermark_match.npub}
+              </Box>
+              {lawyer.watermark_match.same_account ? " (this account)" : ""}
+            </Typography>
+            <Typography variant="body2">Compare the fresh selfie with the stamped ID.</Typography>
+          </Alert>
+        ) : (
+          <Alert severity="warning" sx={{ mb: 3 }}>
+            <Typography variant="subtitle2">
+              Watermark issued by another instance (
+              {(lawyer.watermark_match.issuer ?? "unknown key").slice(0, 12)}…) — verify with that Host.
+            </Typography>
+            <Typography variant="body2">Compare the fresh selfie with the stamped ID.</Typography>
+          </Alert>
+        ))}
+
       {/* IBP registry check: compares the registry record against this submission. */}
       {isPending && lawyer.submission_id != null && (
         <Card variant="outlined" sx={{ mb: 3 }}>
@@ -1097,7 +1154,7 @@ function LawyerReviewDetail() {
               The old key's badge is revoked, and E2E chat history encrypted to the old key is lost.
             </Alert>
             <Typography variant="body2" sx={{ fontFamily: "monospace", wordBreak: "break-all" }}>
-              {ibpResult?.existing_account?.npub}
+              {linkTargetNpub}
             </Typography>
           </Stack>
         </DialogContent>

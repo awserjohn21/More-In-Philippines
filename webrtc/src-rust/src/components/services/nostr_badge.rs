@@ -273,9 +273,9 @@ pub async fn try_publish_badge(
         role_tag,
         status_tag,
     ];
-    // ["x", <reviewed hash>] of the latest approved submission, on `revoked` too: lets anyone
-    // holding the original files confirm they are what was approved. Absent for lawyers
-    // approved before encrypted submissions. A read error retries: publishing without the tag
+    // ["x", <watermark hash, else reviewed hash>] of the latest approved submission, on `revoked`
+    // too: lets anyone holding the stamped copy (or the original files) confirm they are what was
+    // approved. Absent for lawyers approved before encrypted submissions. A read error retries: publishing without the tag
     // would replace an event that has it.
     // A retired row (the key was re-linked) carries its own hash: the old key no longer maps to a
     // user to look it up from.
@@ -387,16 +387,18 @@ pub async fn try_publish_badge(
     })
 }
 
-/// `reviewed_hash` of the lawyer's most recently approved submission, if it has one.
+/// The `x` value: `watermark_hash` of the lawyer's most recently approved submission, falling
+/// back to its `reviewed_hash` (no stamped copy yet, or approved before there were any).
 async fn latest_reviewed_hash(
     pool: &PgPool,
     lawyer_npub: &str,
 ) -> Result<Option<String>, sqlx::Error> {
     sqlx::query_scalar::<_, String>(
-        "SELECT s.reviewed_hash
+        "SELECT COALESCE(s.watermark_hash, s.reviewed_hash)
            FROM affidavit_screening_submissions s
            JOIN users u ON u.id = s.lawyer_id
-          WHERE u.npub = $1 AND s.status = 'approved' AND s.reviewed_hash IS NOT NULL
+          WHERE u.npub = $1 AND s.status = 'approved'
+            AND COALESCE(s.watermark_hash, s.reviewed_hash) IS NOT NULL
           ORDER BY s.updated_at DESC
           LIMIT 1",
     )

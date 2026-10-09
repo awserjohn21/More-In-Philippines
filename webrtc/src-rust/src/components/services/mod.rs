@@ -40,3 +40,4 @@ pub mod super_admin_bootstrap;
 pub mod tab_access_cache;
 pub mod vd_report;
 pub mod vd_report_outbox;
+pub mod watermark;

@@ -4545,4 +4545,23 @@ ALTER TABLE public.account_badges
     ADD CONSTRAINT account_badges_npub_fkey FOREIGN KEY (npub) REFERENCES public.users(npub)
         ON DELETE CASCADE ON UPDATE CASCADE;
 
+-- ---------------------------------------------------------------------------
+-- Mirror of db/migrations/096_affidavit_watermark.sql. Watermarked-copy hash, wrapped key and
+-- object keys on submissions, plus the ingest match pointer.
+-- ---------------------------------------------------------------------------
+
+ALTER TABLE public.affidavit_screening_submissions
+    ADD COLUMN IF NOT EXISTS watermark_hash                  text,
+    ADD COLUMN IF NOT EXISTS watermark_file_key              bytea,
+    ADD COLUMN IF NOT EXISTS watermark_key_version           smallint,
+    ADD COLUMN IF NOT EXISTS watermark_affidavit_key         text,
+    ADD COLUMN IF NOT EXISTS watermark_id_card_key           text,
+    ADD COLUMN IF NOT EXISTS watermark_files                 jsonb,
+    ADD COLUMN IF NOT EXISTS matched_watermark_submission_id bigint,
+    ADD COLUMN IF NOT EXISTS watermark_issuer               text;
+
+CREATE INDEX IF NOT EXISTS idx_affidavit_submissions_watermark_hash
+    ON public.affidavit_screening_submissions (watermark_hash)
+    WHERE watermark_hash IS NOT NULL;
+
 -- =====================================================

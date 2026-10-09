@@ -92,9 +92,11 @@ pub fn start_affidavit_evidence_retention_worker(pool: PgPool) {
     });
 }
 
-/// Destroys the wrapped key of every submission decided more than the grace ago. The objects
-/// stay linked (stage A handles them when enabled) but can no longer be decrypted.
+/// Destroys the wrapped key of every submission decided more than the grace ago, and the
+/// watermarked copy's key with it (its hash stays). The objects stay linked (stage A handles them
+/// when enabled) but can no longer be decrypted.
 async fn shred_decided_keys(pool: &PgPool, grace_secs: i64) {
+    shred_watermark_keys(pool, grace_secs).await;
     let result = sqlx::query(
         "UPDATE affidavit_screening_submissions
             SET key_destroyed_at = now(), wrapped_file_key = NULL
@@ -115,6 +117,31 @@ async fn shred_decided_keys(pool: &PgPool, grace_secs: i64) {
         Ok(_) => {}
         Err(e) => {
             error!(error = ?e, "[affidavit_evidence] key shredding failed; next pass retries")
+        }
+    }
+}
+
+async fn shred_watermark_keys(pool: &PgPool, grace_secs: i64) {
+    let result = sqlx::query(
+        "UPDATE affidavit_screening_submissions
+            SET watermark_file_key = NULL
+          WHERE status <> 'pending'
+            AND watermark_file_key IS NOT NULL
+            AND updated_at < now() - ($1 || ' seconds')::interval",
+    )
+    .bind(grace_secs.to_string())
+    .execute(pool)
+    .await;
+    match result {
+        Ok(r) if r.rows_affected() > 0 => {
+            info!(
+                shredded = r.rows_affected(),
+                "[affidavit_evidence] watermark keys destroyed"
+            )
+        }
+        Ok(_) => {}
+        Err(e) => {
+            error!(error = ?e, "[affidavit_evidence] watermark key shredding failed; next pass retries")
         }
     }
 }
@@ -169,6 +196,7 @@ async fn unlink_decided(pool: &PgPool, grace_secs: i64, bucket_retention_secs: i
             lawyer_id,
             [affidavit, id_card, selfie],
             delete_after,
+            bucket_retention_secs,
         )
         .await;
     }
@@ -228,14 +256,34 @@ async fn unlink_one(
     lawyer_id: Option<i32>,
     keys: [Option<String>; 3],
     delete_after: DateTime<Utc>,
+    bucket_retention_secs: i64,
 ) {
-    let objects = queueable(&keys);
+    let mut objects = queueable(&keys);
 
     // Queue and clear together: either both happen or neither, so a failure can never leave
     // objects with no record of them, or keys pointing at nothing.
     let result: Result<(), sqlx::Error> = async {
         let mut tx = pool.begin().await?;
-        for key in &objects {
+        // The watermarked copy was written at approval, not at submission, so its bucket
+        // retention runs from the decision.
+        let stamped: Option<(Option<String>, Option<String>, DateTime<Utc>)> = sqlx::query_as(
+            "SELECT watermark_affidavit_key, watermark_id_card_key,
+                    updated_at + ($2 || ' seconds')::interval
+               FROM affidavit_screening_submissions WHERE id = $1 FOR UPDATE",
+        )
+        .bind(id)
+        .bind(bucket_retention_secs.to_string())
+        .fetch_optional(&mut *tx)
+        .await?;
+        let mut queue: Vec<(String, DateTime<Utc>)> =
+            objects.iter().map(|k| (k.clone(), delete_after)).collect();
+        if let Some((a, i, stamped_after)) = stamped {
+            for key in [a, i].into_iter().flatten() {
+                objects.push(key.clone());
+                queue.push((key, stamped_after));
+            }
+        }
+        for (key, after) in &queue {
             sqlx::query(
                 "INSERT INTO evidence_deletion_queue (bucket, object_key, source, delete_after)
                  VALUES ('identity', $1, $2, GREATEST(now(), $3))
@@ -243,7 +291,7 @@ async fn unlink_one(
             )
             .bind(key)
             .bind(format!("affidavit_submission:{id}"))
-            .bind(delete_after)
+            .bind(after)
             .execute(&mut *tx)
             .await?;
         }
@@ -254,7 +302,9 @@ async fn unlink_one(
                 SET affidavit_key = NULL, id_card_key = NULL, selfie_key = NULL,
                     key_destroyed_at = COALESCE(key_destroyed_at,
                         CASE WHEN wrapped_file_key IS NOT NULL THEN now() END),
-                    wrapped_file_key = NULL
+                    wrapped_file_key = NULL,
+                    watermark_affidavit_key = NULL, watermark_id_card_key = NULL,
+                    watermark_file_key = NULL
               WHERE id = $1",
         )
         .bind(id)
