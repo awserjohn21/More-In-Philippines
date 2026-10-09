@@ -1,0 +1,174 @@
+import {
+  Avatar,
+  Box,
+  Button,
+  Card,
+  CardContent,
+  Chip,
+  Skeleton,
+  Stack,
+  Typography,
+} from '@mui/material';
+import { keyframes } from '@mui/system';
+import PlaceOutlinedIcon from '@mui/icons-material/PlaceOutlined';
+import VerifiedBadge from '../../Utils/VerifiedBadge';
+
+export interface Lawyer {
+  id: string;
+  name: string;
+  image: string;
+  about?: string;
+  npub?: string;
+  address?: string;
+  label?: {
+    country?: string;
+    region?: string;
+    sub_region?: string;
+    municipality?: string;
+    neighborhood?: string;
+    street?: string;
+  };
+  geohash?: string;
+  distance?: number;
+  specialization?: string[];
+  /** Active (non-revoked) verified-lawyer badge (`account_badges`). */
+  hasBadge?: boolean;
+}
+
+const enter = keyframes`
+  from { opacity: 0; transform: translateY(10px); }
+  to   { opacity: 1; transform: translateY(0); }
+`;
+
+const MAX_AREAS = 3;
+
+const cardSx = {
+  border: '1px solid',
+  borderColor: 'divider',
+  borderRadius: 3,
+  bgcolor: 'brand.card',
+  height: '100%',
+  display: 'flex',
+  flexDirection: 'column',
+  overflow: 'hidden',
+  transition: 'box-shadow 180ms ease, transform 180ms ease, border-color 180ms ease',
+  '&:hover, &:focus-within': {
+    boxShadow: 6,
+    borderColor: 'primary.main',
+    transform: 'translateY(-2px)',
+  },
+} as const;
+
+/** Shared by the landing showcase and the `/lawyers` directory. Only approved lawyers are
+ *  ever listed, so the avatar check is unconditional. */
+export function LawyerCard({
+  lawyer,
+  onBook,
+  index = 0,
+}: {
+  lawyer: Lawyer;
+  onBook: (lawyer: Lawyer) => void;
+  index?: number;
+}) {
+  const areas = lawyer.specialization ?? [];
+  const hasDistance = lawyer.distance !== undefined && isFinite(lawyer.distance) && lawyer.distance < 50;
+
+  return (
+    <Card
+      elevation={0}
+      sx={{
+        ...cardSx,
+        animation: `${enter} 260ms ease-out both`,
+        animationDelay: `${index * 60}ms`,
+        '@media (prefers-reduced-motion: reduce)': {
+          animation: 'none',
+          transition: 'none',
+          '&:hover, &:focus-within': { transform: 'none' },
+        },
+      }}
+    >
+      <CardContent sx={{ p: 2.5, display: 'flex', flexDirection: 'column', gap: 1.5, flexGrow: 1 }}>
+        <Stack direction="row" spacing={2} sx={{ alignItems: 'center' }}>
+          <VerifiedBadge verified avatarSize={64}>
+            <Avatar
+              src={lawyer.image || undefined}
+              alt={lawyer.name}
+              sx={{ width: 64, height: 64, bgcolor: 'brand.band', color: 'primary.main', fontSize: '1.5rem' }}
+            >
+              {lawyer.name.charAt(0).toUpperCase()}
+            </Avatar>
+          </VerifiedBadge>
+          <Box sx={{ minWidth: 0 }}>
+            <Typography
+              variant="h6"
+              sx={{ fontWeight: 700, lineHeight: 1.25, wordBreak: 'break-word', display: 'flex', alignItems: 'center', gap: 0.5 }}
+            >
+              {lawyer.name}
+              {lawyer.hasBadge && (
+                <Box component="img" src="/badges/badge.svg" alt="Certified MoreInLawyer" sx={{ width: 20, height: 20, flexShrink: 0 }} />
+              )}
+            </Typography>
+            {hasDistance && (
+              <Chip label={`${lawyer.distance!.toFixed(1)} km away`} size="small" color="success" variant="outlined" sx={{ mt: 0.5 }} />
+            )}
+          </Box>
+        </Stack>
+
+        {areas.length > 0 && (
+          <Stack direction="row" useFlexGap sx={{ flexWrap: 'wrap', gap: 0.75 }}>
+            {areas.slice(0, MAX_AREAS).map((a) => (
+              <Chip key={a} label={a} size="small" variant="outlined" />
+            ))}
+            {areas.length > MAX_AREAS && <Chip label={`+${areas.length - MAX_AREAS}`} size="small" />}
+          </Stack>
+        )}
+
+        {lawyer.about && (
+          <Typography
+            variant="body2"
+            color="text.secondary"
+            sx={{ display: '-webkit-box', WebkitBoxOrient: 'vertical', WebkitLineClamp: 3, overflow: 'hidden', lineHeight: 1.6 }}
+          >
+            {lawyer.about}
+          </Typography>
+        )}
+
+        {lawyer.address && (
+          <Stack direction="row" spacing={0.5} sx={{ alignItems: 'flex-start' }}>
+            <PlaceOutlinedIcon sx={{ fontSize: '0.95rem', color: 'text.secondary', mt: '2px', flexShrink: 0 }} />
+            <Typography variant="caption" color="text.secondary" sx={{ lineHeight: 1.5 }}>
+              {lawyer.address}
+            </Typography>
+          </Stack>
+        )}
+
+        <Box sx={{ mt: 'auto', pt: 1 }}>
+          <Button
+            variant="contained"
+            fullWidth
+            onClick={() => onBook(lawyer)}
+            sx={{ borderRadius: 999, textTransform: 'uppercase', letterSpacing: '0.06em', fontWeight: 700, minHeight: 44 }}
+          >
+            Book Appointment
+          </Button>
+        </Box>
+      </CardContent>
+    </Card>
+  );
+}
+
+export function LawyerCardSkeleton() {
+  return (
+    <Card elevation={0} sx={{ ...cardSx, '&:hover, &:focus-within': { transform: 'none' } }}>
+      <CardContent sx={{ p: 2.5, display: 'flex', flexDirection: 'column', gap: 1.5 }}>
+        <Stack direction="row" spacing={2} sx={{ alignItems: 'center' }}>
+          <Skeleton variant="circular" width={64} height={64} sx={{ flexShrink: 0 }} />
+          <Skeleton variant="text" width="55%" height={30} />
+        </Stack>
+        <Skeleton variant="text" width="90%" />
+        <Skeleton variant="text" width="70%" />
+        <Skeleton variant="rounded" width="100%" height={44} sx={{ mt: 1 }} />
+      </CardContent>
+    </Card>
+  );
+}

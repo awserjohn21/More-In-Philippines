@@ -5,11 +5,7 @@ import {
   Container,
   Typography,
   Grid,
-  Card,
-  CardContent,
-  Avatar,
   Button,
-  Skeleton,
   Alert,
   Stack,
   IconButton,
@@ -19,79 +15,19 @@ import {
   LinearProgress,
   Divider,
 } from '@mui/material';
-import { keyframes } from '@mui/system';
-import type { Theme } from '@mui/material/styles';
 import ClearIcon from '@mui/icons-material/Clear';
 import MyLocationIcon from '@mui/icons-material/MyLocation';
-import PlaceIcon from '@mui/icons-material/Place';
 import { SimplePool } from "nostr-tools";
 import { nip19 } from "nostr-tools";
 import * as geohash from 'ngeohash';
 import api from '../../Utils/apiClient';
-import VerifiedBadge from '../../Utils/VerifiedBadge';
 import { useGeolocation } from '../../Utils/useGeolocation';
 import { rankRelays } from '../../Utils/relayScoring';
 import { resolveDisplayName, sanitizeBio } from '../../Utils/NostrUtilsGlobal';
 import PublicNav from '../../Misc/PublicNav';
+import { LawyerCard, LawyerCardSkeleton, type Lawyer } from './LawyerCard';
 import { usePracticeAreas } from '../../Utils/practiceAreas';
 
-
-interface PlaceType {
-  country?: string;
-  region?: string;
-  sub_region?: string;
-  municipality?: string;
-  neighborhood?: string;
-  street?: string;
-}
-
-interface Lawyer {
-  id: string;
-  name: string;
-  image: string;
-  about?: string;
-  npub?: string;
-  address?: string;
-  label?: PlaceType;
-  geohash?: string;
-  distance?: number;
-  specialization?: string[];
-  /** Whether this lawyer has an active (non-revoked) verified-lawyer badge (`account_badges`). */
-  hasBadge?: boolean;
-}
-
-const lawyerCardEnter = keyframes`
-  from { opacity: 0; transform: translateY(10px); }
-  to   { opacity: 1; transform: translateY(0); }
-`;
-
-const CARD_SX = {
-  border: "1px solid",
-  borderColor: "divider",
-  borderRadius: 3,
-  bgcolor: "brand.card",
-  boxShadow: (theme: Theme) => theme.shadows[3],
-  height: "100%",
-  display: "flex",
-  flexDirection: "column",
-  overflow: "hidden",
-  transition: "box-shadow 180ms ease, transform 180ms ease, border-color 180ms ease",
-  "&:hover": {
-    boxShadow: (theme: Theme) => theme.shadows[8],
-    borderColor: "primary.main",
-    transform: "translateY(-2px)",
-  },
-} as const;
-
-const CONTENT_SX = {
-  p: { xs: 3, sm: 4 },
-  display: "flex",
-  flexDirection: "column",
-  alignItems: "center",
-  textAlign: "center",
-  gap: 1.5,
-  flexGrow: 1,
-} as const;
 
 /** Public lawyers directory: fetches from API, enriches with Nostr kind-0 metadata.
  *  Skeletons held until profiles resolve (oneose or 6 s) to prevent npub flash.
@@ -353,126 +289,6 @@ const LawyersPage: React.FC = () => {
 
   // --- Sub-components ---
 
-  const SkeletonCard = () => (
-    <Card elevation={0} sx={CARD_SX}>
-      <CardContent sx={{ ...CONTENT_SX, gap: 1.5 }}>
-        <Skeleton variant="circular" width={88} height={88} sx={{ flexShrink: 0 }} />
-        <Skeleton variant="text" width="55%" height={30} />
-        <Skeleton variant="text" width="90%" />
-        <Skeleton variant="text" width="75%" />
-        <Skeleton variant="text" width="60%" />
-        <Skeleton variant="rounded" width="100%" height={44} sx={{ mt: 1 }} />
-      </CardContent>
-    </Card>
-  );
-
-  const LawyerCard = ({ lawyer, index = 0 }: { lawyer: Lawyer; index?: number }) => (
-    <Card
-      elevation={0}
-      sx={{
-        ...CARD_SX,
-        animation: `${lawyerCardEnter} 260ms ease-out both`,
-        animationDelay: `${index * 60}ms`,
-        "@media (prefers-reduced-motion: reduce)": {
-          animation: "none",
-          animationDelay: "0ms",
-        },
-      }}
-    >
-      <CardContent sx={CONTENT_SX}>
-        {/* /db_api/lawyers returns only lawyers with approval_status = 'approved'. */}
-        <VerifiedBadge verified avatarSize={88}>
-          <Avatar
-            src={lawyer.image || undefined}
-            alt={lawyer.name}
-            sx={{
-              width: 88,
-              height: 88,
-              flexShrink: 0,
-              border: "2px solid",
-              borderColor: "primary.main",
-              fontSize: "1.75rem",
-            }}
-          >
-            {lawyer.name.charAt(0).toUpperCase()}
-          </Avatar>
-        </VerifiedBadge>
-
-        <Typography
-          variant="h6"
-          sx={{
-            fontWeight: 700, lineHeight: 1.3, wordBreak: "break-word", width: "100%",
-            display: "flex", alignItems: "center", gap: 0.5,
-          }}
-        >
-          {lawyer.name}
-          {lawyer.hasBadge && (
-            <Box
-              component="img"
-              src="/badges/badge.svg"
-              alt="Certified MoreInLawyer"
-              sx={{ width: 20, height: 20, flexShrink: 0 }}
-            />
-          )}
-        </Typography>
-
-        {lawyer.distance !== undefined && isFinite(lawyer.distance) && lawyer.distance < 50 && (
-          <Chip
-            label={`${lawyer.distance.toFixed(1)} km away`}
-            size="small"
-            color="success"
-            variant="outlined"
-          />
-        )}
-
-        {lawyer.specialization && lawyer.specialization.length > 0 && (
-          <Typography variant="caption" color="text.secondary">
-            {lawyer.specialization.join(", ")}
-          </Typography>
-        )}
-
-        {lawyer.about && (
-          <Typography
-            variant="body2"
-            color="text.secondary"
-            sx={{
-              display: "-webkit-box",
-              WebkitBoxOrient: "vertical",
-              WebkitLineClamp: 3,
-              overflow: "hidden",
-              lineHeight: 1.65,
-              width: "100%",
-            }}
-          >
-            {lawyer.about}
-          </Typography>
-        )}
-
-        {lawyer.address && (
-          <Stack direction="row" spacing={0.5} sx={{ width: "100%", alignItems: "flex-start" }}>
-            <PlaceIcon sx={{ fontSize: "0.875rem", color: "text.secondary", mt: "1px", flexShrink: 0 }} />
-            <Typography variant="caption" color="text.secondary" sx={{ lineHeight: 1.5 }}>
-              {lawyer.address}
-            </Typography>
-          </Stack>
-        )}
-
-        <Box sx={{ mt: "auto", pt: 2, width: "100%" }}>
-          <Button
-            variant="contained"
-            size="large"
-            fullWidth
-            onClick={() => handleSelectLawyer(lawyer)}
-            sx={{ borderRadius: 5, textTransform: "uppercase", letterSpacing: "0.08em", fontWeight: 700 }}
-          >
-            Book Appointment
-          </Button>
-        </Box>
-      </CardContent>
-    </Card>
-  );
-
-
   // --- Render ---
 
   return (
@@ -561,7 +377,7 @@ const LawyersPage: React.FC = () => {
               <Grid container spacing={3}>
                 {nearbyLawyers.map((lawyer, i) => (
                   <Grid key={`nearby-${lawyer.id}`} size={{ xs: 12, sm: 6, lg: 4 }}>
-                    <LawyerCard lawyer={lawyer} index={i} />
+                    <LawyerCard lawyer={lawyer} index={i} onBook={handleSelectLawyer} />
                   </Grid>
                 ))}
               </Grid>
@@ -728,7 +544,7 @@ const LawyersPage: React.FC = () => {
             <Grid container spacing={3}>
               {Array.from({ length: 3 }).map((_, i) => (
                 <Grid key={i} size={{ xs: 12, sm: 6, lg: 4 }}>
-                  <SkeletonCard />
+                  <LawyerCardSkeleton />
                 </Grid>
               ))}
             </Grid>
@@ -777,7 +593,7 @@ const LawyersPage: React.FC = () => {
               <Grid container spacing={3}>
                 {displayedLawyers.map((lawyer, i) => (
                   <Grid key={lawyer.id} size={{ xs: 12, sm: 6, lg: 4 }}>
-                    <LawyerCard lawyer={lawyer} index={i} />
+                    <LawyerCard lawyer={lawyer} index={i} onBook={handleSelectLawyer} />
                   </Grid>
                 ))}
               </Grid>
