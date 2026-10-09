@@ -764,7 +764,7 @@ URL prefixes, the `accountInfo.super_admin` localStorage key, and the `refresh_t
 repo's own note (`webrtc/docs/Change-Code-docs.md`, "Super Admin vs Host") lists these as wire boundaries; PR #243,
 which blocked the mechanical rename, merged 2026-07-30 and no longer does.
 
-## Applied to shared 2026-10-09: 083–087, 089–094 (088 still held)
+## Applied to shared 2026-10-09: 082–087, 089–094 (088 still held)
 
 Backup first: `~/db_backups/shared_auto_db_20261009_0952_pre083-093.dump` on the operator's machine
 (`pg_dump -Fc`). Applied in version order with `psql -v ON_ERROR_STOP=1 -f`: 083, 084, 085, 086,
@@ -772,5 +772,6 @@ Backup first: `~/db_backups/shared_auto_db_20261009_0952_pre083-093.dump` on the
 093 first failed on `lawyer_badges` (dropped by 074); that block was removed from 093 and its
 dump mirror before the branch merged, and the fixed 093 re-ran cleanly. Verified by checking the
 objects each creates (verification columns, `evidence_deletion_queue`, `service_status_samples`,
-`support_tickets.vd_delivery_status`). Not applied: `082_lar_previously_approved.sql` (main's; the
-owner reports 082 is already in use on this database), and 088 stays held until no branch reads the AI columns.
+`support_tickets.vd_delivery_status`). `082_lar_previously_approved.sql` (main's; the shared DB had no record
+or column for it) was applied last, after 094; nothing later redefines its two trigger functions,
+so the order makes no difference. 088 stays held until no branch reads the AI columns.
