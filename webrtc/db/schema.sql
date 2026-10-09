@@ -4500,3 +4500,18 @@ WHERE code_hash IS NULL AND code IS NOT NULL;
 
 CREATE UNIQUE INDEX IF NOT EXISTS uq_pro_bono_codes_code_hash
     ON public.pro_bono_codes (code_hash);
+
+-- Mirror of db/migrations/098_host_branding_welcome_line.sql: host-set landing page welcome
+-- line, capped at 160 characters.
+
+ALTER TABLE public.host_branding ADD COLUMN IF NOT EXISTS welcome_line TEXT;
+
+DO $$
+BEGIN
+    ALTER TABLE public.host_branding
+        ADD CONSTRAINT host_branding_welcome_line_len CHECK (
+            welcome_line IS NULL OR char_length(welcome_line) BETWEEN 1 AND 160
+        );
+EXCEPTION
+    WHEN duplicate_object THEN NULL;
+END $$;

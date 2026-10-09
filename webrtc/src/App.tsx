@@ -16,6 +16,7 @@ function App() {
   const navigate = useNavigate();
   const theme = useTheme();
   const productName = useProductName();
+  const welcomeLine = useBrandingState((s) => s.branding.welcome_line);
   const logo = useBrandingState((s) => s.branding.logo_data_url);
   const [checking, setChecking] = useState(true);
 
@@ -83,9 +84,11 @@ function App() {
           >
             {productName}
           </Typography>
-          <Typography sx={{ fontSize: 'clamp(1.05rem, 2vw, 1.25rem)', color: 'text.secondary', lineHeight: 1.5, mb: 2.5 }}>
-            Verified counsel and court-ready document drafting, in one private workspace.
-          </Typography>
+          {welcomeLine && (
+            <Typography sx={{ fontSize: 'clamp(1.05rem, 2vw, 1.25rem)', color: 'text.secondary', lineHeight: 1.5, mb: 2.5 }}>
+              {welcomeLine}
+            </Typography>
+          )}
           <Stack direction="row" spacing={1.5} sx={{ justifyContent: 'center' }}>
             <Button variant="contained" onClick={() => navigate('/login')} sx={{ borderRadius: 999, px: 4, minHeight: 44, fontWeight: 600 }}>
               Log In
