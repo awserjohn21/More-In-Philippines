@@ -16,6 +16,7 @@ import { nip19 } from "nostr-tools";
 import api from "../../Utils/apiClient";
 import { rankRelays } from "../../Utils/relayScoring";
 import { sanitizeBio, resolveDisplayName } from "../../Utils/NostrUtilsGlobal";
+import { directoryLawyerName } from "../../Utils/npubDisplay";
 import VerifiedBadge from "../../Utils/VerifiedBadge";
 
 interface Lawyer {
@@ -92,7 +93,7 @@ export default function LawyersPreview() {
         const resp = await api.get("/db_api/lawyers");
         if (cancelled) return;
 
-        const raw: { id: number; npub: string; specialization?: string[]; has_badge?: boolean }[] = resp.data ?? [];
+        const raw: { id: number; npub: string; specialization?: string[]; has_badge?: boolean; nostr_display_name?: string | null; verified_name?: string | null }[] = resp.data ?? [];
         if (raw.length === 0) {
           setLawyers(PLACEHOLDERS);
           setPhase("fallback");
@@ -102,7 +103,7 @@ export default function LawyersPreview() {
         const initial: Lawyer[] = raw.slice(0, 6).map((l) => ({
           id: String(l.id),
           npub: l.npub,
-          name: l.npub.length > 12 ? `${l.npub.slice(0, 8)}…${l.npub.slice(-4)}` : l.npub,
+          name: directoryLawyerName(l),
           image: "",
           about: "",
           location: "",

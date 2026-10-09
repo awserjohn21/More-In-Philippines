@@ -21,6 +21,7 @@ import api from "../../Utils/apiClient";
 import { rankRelays } from "../../Utils/relayScoring";
 import { NOSTR_RELAYS } from "./LawyersPreview";
 import { resolveDisplayName } from "../../Utils/NostrUtilsGlobal";
+import { directoryLawyerName } from "../../Utils/npubDisplay";
 
 interface Counsel {
   id: string;
@@ -94,7 +95,7 @@ export default function CounselCarousel() {
         const resp = await api.get("/db_api/lawyers");
         if (cancelled) return;
 
-        const raw: { id: number; npub: string; has_badge?: boolean }[] = resp.data ?? [];
+        const raw: { id: number; npub: string; has_badge?: boolean; nostr_display_name?: string | null; verified_name?: string | null }[] = resp.data ?? [];
         if (raw.length === 0) {
           setCounsel(PLACEHOLDERS);
           setPhase("fallback");
@@ -104,7 +105,7 @@ export default function CounselCarousel() {
         const initial: Counsel[] = raw.map((l) => ({
           id: String(l.id),
           npub: l.npub,
-          name: l.npub.length > 12 ? `${l.npub.slice(0, 8)}…${l.npub.slice(-4)}` : l.npub,
+          name: directoryLawyerName(l),
           image: "",
           location: "",
           hasBadge: l.has_badge,

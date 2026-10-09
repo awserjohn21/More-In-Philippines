@@ -187,46 +187,35 @@ pub async fn get_lawyers(
         .map(String::from)
         .collect();
 
+    const SELECT_LAWYERS: &str = r#"SELECT u.id, u.npub,
+                      COALESCE(array_agg(pa.name) FILTER (WHERE pa.name IS NOT NULL), '{}') AS specialization,
+                      COALESCE(bool_or(ab.id IS NOT NULL), false) AS has_badge,
+                      lp.verified_name, lp.nostr_display_name
+               FROM users u
+               JOIN lawyer_approval_requests lar
+                 ON lar.user_id = u.id AND lar.approval_status = 'approved'
+               LEFT JOIN lawyer_profiles lp ON lp.user_id = u.id
+               LEFT JOIN lawyer_practice_areas lpa ON lpa.lawyer_id = u.id
+               LEFT JOIN practice_areas pa ON pa.id = lpa.practice_area_id
+               LEFT JOIN account_badges ab
+                      ON ab.npub = u.npub AND ab.badge_type = 'lawyer' AND ab.revoked_at IS NULL
+               WHERE u.role = 'lawyer'"#;
+    const GROUP_LAWYERS: &str = " GROUP BY u.id, u.npub, lp.verified_name, lp.nostr_display_name";
+
     let result = if areas.is_empty() {
-        sqlx::query_as!(
-            LawyerWithSpecialization,
-            r#"SELECT u.id, u.npub,
-                      COALESCE(array_agg(pa.name) FILTER (WHERE pa.name IS NOT NULL), '{}') AS "specialization!",
-                      bool_or(ab.id IS NOT NULL) AS "has_badge!"
-               FROM users u
-               JOIN lawyer_approval_requests lar
-                 ON lar.user_id = u.id AND lar.approval_status = 'approved'
-               LEFT JOIN lawyer_practice_areas lpa ON lpa.lawyer_id = u.id
-               LEFT JOIN practice_areas pa ON pa.id = lpa.practice_area_id
-               LEFT JOIN account_badges ab
-                      ON ab.npub = u.npub AND ab.badge_type = 'lawyer' AND ab.revoked_at IS NULL
-               WHERE u.role = 'lawyer'
-               GROUP BY u.id, u.npub"#
-        )
-        .fetch_all(pool.get_ref())
-        .await
+        sqlx::query_as::<_, LawyerWithSpecialization>(&format!("{SELECT_LAWYERS}{GROUP_LAWYERS}"))
+            .fetch_all(pool.get_ref())
+            .await
     } else {
-        sqlx::query_as!(
-            LawyerWithSpecialization,
-            r#"SELECT u.id, u.npub,
-                      COALESCE(array_agg(pa.name) FILTER (WHERE pa.name IS NOT NULL), '{}') AS "specialization!",
-                      bool_or(ab.id IS NOT NULL) AS "has_badge!"
-               FROM users u
-               JOIN lawyer_approval_requests lar
-                 ON lar.user_id = u.id AND lar.approval_status = 'approved'
-               LEFT JOIN lawyer_practice_areas lpa ON lpa.lawyer_id = u.id
-               LEFT JOIN practice_areas pa ON pa.id = lpa.practice_area_id
-               LEFT JOIN account_badges ab
-                      ON ab.npub = u.npub AND ab.badge_type = 'lawyer' AND ab.revoked_at IS NULL
-               WHERE u.role = 'lawyer'
+        sqlx::query_as::<_, LawyerWithSpecialization>(&format!(
+            "{SELECT_LAWYERS}
                  AND EXISTS (
                    SELECT 1 FROM lawyer_practice_areas pa2
                    JOIN practice_areas p2 ON p2.id = pa2.practice_area_id
                    WHERE pa2.lawyer_id = u.id AND p2.name = ANY($1)
-                 )
-               GROUP BY u.id, u.npub"#,
-            &areas
-        )
+                 ){GROUP_LAWYERS}"
+        ))
+        .bind(&areas)
         .fetch_all(pool.get_ref())
         .await
     };

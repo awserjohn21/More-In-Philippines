@@ -33,7 +33,7 @@ import {
   type PendingPayment,
 } from './Calendar/pendingPayment';
 import { DEFAULT_RELAYS, convertToHex, fetchMetadata } from '../Utils/NostrUtilsGlobal';
-import { shortNpub } from '../Utils/npubDisplay';
+import { directoryLawyerName } from '../Utils/npubDisplay';
 import { useHolidays } from '../Calendar/useHolidays';
 import { detectUserCountry } from '../Calendar/timezone';
 import { useChat } from '../../hooks/useChat';
@@ -245,7 +245,7 @@ export default function BookingPage() {
     setLawyerResolving(true);
     (async () => {
       try {
-        const { data } = await api.get<{ id: number; npub: string }[]>('/db_api/lawyers');
+        const { data } = await api.get<{ id: number; npub: string; nostr_display_name?: string | null; verified_name?: string | null }[]>('/db_api/lawyers');
         const match = (data ?? []).find((l) => String(l.id) === lawyerId);
         if (!match) return;
         const hex = convertToHex(match.npub);
@@ -253,7 +253,7 @@ export default function BookingPage() {
         if (cancelled) return;
         setResolvedLawyer({
           id: String(match.id),
-          name: meta?.display_name || meta?.name || shortNpub(match.npub),
+          name: meta?.display_name || meta?.name || directoryLawyerName(match),
           npub: match.npub,
           image: meta?.picture,
           address: meta?.address,

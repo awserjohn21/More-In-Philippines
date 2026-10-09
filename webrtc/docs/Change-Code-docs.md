@@ -177,8 +177,9 @@ for the next free number, not `ls db/migrations/`. As of this write-up its comme
 | `094` | lawyer-verification | `094_affidavit_evidence_keys.sql` — wrapped per-submission file key, key version, destroyed-at and reviewed hash on `affidavit_screening_submissions`. Registered as 090; renumbered before merge because main's `090_vd_report_outbox.sql` took 090. No dependency on 091–093. |
 | `095` | probono-hash-codes | `095_probono_code_hash.sql` — hashed pro bono codes (HMAC issued, only the SHA-256 stored). |
 | `096` | lawyer-verification | `096_affidavit_watermark.sql` — watermark hash, wrapped key and object keys of the stamped copy on `affidavit_screening_submissions`, plus the ingest match pointer. |
+| `097` | lawyer-verification | `097_lawyer_display_names.sql` — `verified_name` (set at approval), `nostr_display_name` and its timestamp on `lawyer_profiles`; backfills `verified_name` for approved lawyers. |
 
-Next free number: **097**.
+Next free number: **098**.
 
 **Check the branches, not just this line.** The "next free number" above is only as fresh as
 the last person to edit it, and `067`–`070` sat unrecorded here while they existed on

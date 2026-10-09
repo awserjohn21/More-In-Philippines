@@ -465,6 +465,27 @@ where
 }
 
 /// POST /api/superadmin/lawyers/{npub}/approve
+/// Records the name verified at approval, from the approved submission's `full_name`. Runs
+/// inside the approval transaction; an empty name leaves any earlier one in place.
+async fn store_verified_name(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    user_id: i32,
+    submission_id: i64,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO lawyer_profiles (user_id, verified_name)
+         SELECT $1, btrim(full_name) FROM affidavit_screening_submissions
+          WHERE id = $2 AND lawyer_id = $1 AND btrim(full_name) <> ''
+         ON CONFLICT (user_id) DO UPDATE
+            SET verified_name = EXCLUDED.verified_name, updated_at = NOW()",
+    )
+    .bind(user_id)
+    .bind(submission_id)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
 pub async fn approve_lawyer(
     _req: HttpRequest,
     pool: web::Data<PgPool>,
@@ -618,6 +639,12 @@ pub async fn approve_lawyer(
             error!(error = ?e, submission_id, "DB error approving submission");
             ApiError::Db(e)
         })?;
+        store_verified_name(&mut tx, user_id, submission_id)
+            .await
+            .map_err(|e| {
+                error!(error = ?e, submission_id, "DB error storing verified name");
+                ApiError::Db(e)
+            })?;
     }
 
     tx.commit().await.map_err(|e| {
@@ -959,6 +986,9 @@ pub async fn link_lawyer_key(
     .execute(&mut *tx)
     .await
     .map_err(db("approving the linking submission"))?;
+    store_verified_name(&mut tx, old_id, submission_id)
+        .await
+        .map_err(db("storing verified name"))?;
     sqlx::query(
         "INSERT INTO lawyer_profiles (user_id, roll_number_hmac) VALUES ($1, $2)
          ON CONFLICT (user_id) DO UPDATE

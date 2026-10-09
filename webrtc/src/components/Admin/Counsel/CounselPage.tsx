@@ -11,6 +11,7 @@ import PlaceOutlinedIcon from "@mui/icons-material/PlaceOutlined";
 import api, { extractApiError, extractApiErrorCode } from "../../Utils/apiClient";
 import { notifyLawyer, referralDmBody, referralAcceptedDmBody } from "../../Utils/notifyMessaging";
 import { convertToHex, fetchMetadata } from "../../Utils/NostrUtilsGlobal";
+import { directoryLawyerName } from "../../Utils/npubDisplay";
 import { showAlert } from "../../Utils/AlertContext";
 import { AccentCard } from "../../Utils/LawyerPrimitives";
 import { usePracticeAreas } from "../../Utils/practiceAreas";
@@ -110,7 +111,7 @@ export default function CounselPage() {
         const { data: userRes } = await api.get("/db_api/user");
         const ownNpub: string | undefined = userRes?.user?.npub;
 
-        const { data: raw } = await api.get<{ npub: string; id: number; specialization?: string[] }[]>(
+        const { data: raw } = await api.get<{ npub: string; id: number; specialization?: string[]; nostr_display_name?: string | null; verified_name?: string | null }[]>(
           "/db_api/lawyers",
         );
         const others = (raw ?? []).filter((l) => l.npub !== ownNpub);
@@ -122,7 +123,7 @@ export default function CounselPage() {
             return {
               id: l.id,
               npub: l.npub,
-              name: meta?.display_name || meta?.name || l.npub,
+              name: meta?.display_name || meta?.name || directoryLawyerName(l),
               image: meta?.picture || undefined,
               location: meta?.address || undefined,
               practiceAreas: l.specialization ?? [],

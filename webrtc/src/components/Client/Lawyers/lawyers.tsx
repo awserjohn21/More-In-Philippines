@@ -32,6 +32,7 @@ import VerifiedBadge from '../../Utils/VerifiedBadge';
 import { useGeolocation } from '../../Utils/useGeolocation';
 import { rankRelays } from '../../Utils/relayScoring';
 import { resolveDisplayName, sanitizeBio } from '../../Utils/NostrUtilsGlobal';
+import { directoryLawyerName } from '../../Utils/npubDisplay';
 import PublicNav from '../../Misc/PublicNav';
 import { usePracticeAreas } from '../../Utils/practiceAreas';
 
@@ -295,10 +296,10 @@ const LawyersPage: React.FC = () => {
         // request's response resolved last won, even a since-superseded one).
         if (cancelled) return;
         if (response.status === 200) {
-          const data: { npub: string; id: number; specialization?: string[]; has_badge?: boolean }[] = response.data ?? [];
+          const data: { npub: string; id: number; specialization?: string[]; has_badge?: boolean; nostr_display_name?: string | null; verified_name?: string | null }[] = response.data ?? [];
           setLawyers(data.map(l => ({
             id: l.id.toString(),
-            name: l.npub.length > 12 ? `${l.npub.slice(0, 8)}…${l.npub.slice(-5)}` : l.npub,
+            name: directoryLawyerName(l),
             image: '',
             about: '',
             npub: l.npub,
