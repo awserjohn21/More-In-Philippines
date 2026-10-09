@@ -27,6 +27,7 @@ Rust service for payments.
 16. [Tests](#tests)
 17. [File tree](#file-tree)
 18. [Version history](#version-history)
+19. [License](#license)
 
 ## What it does
 
@@ -244,9 +245,11 @@ Details: `webrtc/docs/badges/lawyer-badge-architecture.md`.
 
 ## Support tickets and audit log
 
-Anyone signed in can report a problem from a floating "Report an Issue" button. The report
-carries a title, body, severity, and details collected automatically (browser, current page,
-recent errors).
+Problems and ideas are reported from the MoreInLaw mobile app. The web app's floating "Report an
+Issue" button was removed. The server still takes a report at `POST /api/tickets` from any signed-in
+role, rate-limited, with a title, body, severity, and optional logs and screenshot. When
+`HOST_OPERATOR_NSEC` is set, each new report is also sent, sealed over Nostr, to the reporter's own
+phone, where the app drafts a fix.
 
 Every report becomes a GitHub issue in one of two repositories:
 
@@ -583,10 +586,16 @@ MIL-Online/
 - **Badges** — platform badges for staff and lawyers, plus a signed Nostr badge for lawyers.
 - **Tab permissions became a real permission check** — with a fixed ceiling and Super Admin
   lockout protection.
-- **Support tickets and audit log** — one report button for every role, and a structured trail of
-  security events.
+- **Support tickets and audit log** — reports now come from the MoreInLaw mobile app, and a
+  structured trail of security events.
 - **Local AI screening** — on-device model for certificates and affidavits, with a person still
   deciding.
 - **Private chat moved to MLS** — replacing an earlier Nostr direct-message design.
 - **Payments** — retry loop for Lightning payments that were received but not forwarded.
 - **Lawyer sign-up** — checks Philippine bar credentials against the IBP listing.
+
+## License
+
+No licence has been granted yet: there is no `LICENSE` file, so all rights are reserved. The plan
+is to release MoreInLaw under the MIT License. `docs/OPEN_SOURCE_LICENSE_AUDIT.md` lists what has
+to be done first.

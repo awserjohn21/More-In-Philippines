@@ -5,7 +5,7 @@ import { buildBlossomAuth, sha256Hex } from "./blossomAuth";
 import { getNamespacedAccountInfo } from "./AuthContext";
 
 import { useNostrState } from "../States/NostrStates";
-import { DEFAULT_SERVERS, DEFAULT_RELAYS } from "./NostrUtilsGlobal";
+import { DEFAULT_SERVERS, DEFAULT_RELAYS, reachableProfileRelays } from "./NostrUtilsGlobal";
 import { rankRelays } from "./relayScoring";
 import { invalidateProfile } from "./nostrProfileCache";
 
@@ -94,7 +94,7 @@ export const publishMetadata = async (nsec: string, options: PublishMetadataOpti
 
   const signedEvent = finalizeEvent(event, data);
 
-  assertPublished(await Promise.allSettled(pool.publish(await rankRelays(pool, getRelays()), signedEvent)))
+  assertPublished(await Promise.allSettled(pool.publish(await reachableProfileRelays(), signedEvent)))
   // The author would otherwise keep reading their own pre-edit profile out of the cache
   // for up to its TTL — the "I saved it and nothing changed" report.
   invalidateProfile(pubkey);

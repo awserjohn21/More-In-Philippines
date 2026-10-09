@@ -27,7 +27,7 @@ import * as geohash from 'ngeohash';
 import api from '../Utils/apiClient';
 import { usePracticeAreas } from '../Utils/practiceAreas';
 import { useGeolocation } from '../Utils/useGeolocation';
-import { convertToHex, fetchMetadata, sanitizeBio } from '../Utils/NostrUtilsGlobal';
+import { convertToHex, fetchMetadataMany, sanitizeBio } from '../Utils/NostrUtilsGlobal';
 import { displayNameFromMetadata, shortNpub } from '../Utils/npubDisplay';
 import JoinSessionPreview from '../Video/JoinSessionPreview';
 import { useMyConsultations } from './useMyConsultations';
@@ -834,32 +834,34 @@ function CHome() {
         // Because this is the most-visited surface, routing it through the cache also warms it
         // for everywhere else: booking, the screening picker and chat now start with the names
         // already in hand instead of resolving them again.
-        await Promise.all(
-          initial.map(async (l) => {
+        //
+        // One batched lookup, not one per lawyer: N simultaneous requests are refused by public
+        // relays ("too many concurrent REQs"), which left the refused lawyers as raw npubs.
+        try {
+          const hexByNpub = new Map<string, string>();
+          for (const l of initial) {
             const hex = convertToHex(l.npub!);
-            if (!hex) return;
-            try {
-              const meta = await fetchMetadata(hex);
-              if (cancelled || !meta) return;
-              setLawyers(prev =>
-                prev.map(entry =>
-                  entry.npub === l.npub
-                    ? {
-                        ...entry,
-                        name: displayNameFromMetadata(meta) ?? entry.name,
-                        image: meta.picture || entry.image,
-                        about: sanitizeBio(meta.about || entry.about),
-                        address: meta.address || entry.address,
-                        geohash: meta.geohash || entry.geohash,
-                      }
-                    : entry
-                )
-              );
-            } catch {
-              // One unreachable profile leaves its fallback; it is not a roster failure.
-            }
-          })
-        );
+            if (hex) hexByNpub.set(l.npub!, hex);
+          }
+          const profiles = await fetchMetadataMany([...hexByNpub.values()]);
+          if (cancelled) return;
+          setLawyers(prev =>
+            prev.map(entry => {
+              const meta = entry.npub ? profiles.get(hexByNpub.get(entry.npub) ?? '') : undefined;
+              if (!meta) return entry;
+              return {
+                ...entry,
+                name: displayNameFromMetadata(meta) ?? entry.name,
+                image: meta.picture || entry.image,
+                about: sanitizeBio(meta.about || entry.about),
+                address: meta.address || entry.address,
+                geohash: meta.geohash || entry.geohash,
+              };
+            })
+          );
+        } catch {
+          // Unreachable relays leave the fallback names; that is not a roster failure.
+        }
       } catch {
         if (!cancelled) {
           if (!hadCache) {

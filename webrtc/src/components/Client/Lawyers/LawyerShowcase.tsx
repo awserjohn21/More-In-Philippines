@@ -5,17 +5,8 @@ import ChevronLeftIcon from '@mui/icons-material/ChevronLeft';
 import ChevronRightIcon from '@mui/icons-material/ChevronRight';
 import { SimplePool, nip19 } from 'nostr-tools';
 import api from '../../Utils/apiClient';
-import { rankRelays } from '../../Utils/relayScoring';
-import { resolveDisplayName, sanitizeBio } from '../../Utils/NostrUtilsGlobal';
+import { reachableProfileRelays, resolveDisplayName, sanitizeBio } from '../../Utils/NostrUtilsGlobal';
 import { LawyerCard, LawyerCardSkeleton, type Lawyer } from './LawyerCard';
-
-const NOSTR_RELAYS = [
-  'wss://relay.damus.io',
-  'wss://nos.lol',
-  'wss://nostr.wine',
-  'wss://feeds.nostr.band',
-  'wss://relay.snort.social',
-];
 
 const MAX_LAWYERS = 12;
 const CARD_W = 300;
@@ -66,17 +57,22 @@ export default function LawyerShowcase() {
         if (authors.length === 0) return;
 
         pool = new SimplePool();
-        const relays = await rankRelays(pool, NOSTR_RELAYS);
+        // The same relay list profiles are published to, so a saved profile is found.
+        const relays = await reachableProfileRelays();
         if (cancelled) {
           pool.close(relays);
           return;
         }
+        const newestAt = new Map<string, number>();
         const sub = pool.subscribeMany(
           relays,
           { kinds: [0], authors },
           {
             onevent: (ev) => {
               if (cancelled) return;
+              // Relays can return different edits of one profile; the newest must win.
+              if (ev.created_at < (newestAt.get(ev.pubkey) ?? -1)) return;
+              newestAt.set(ev.pubkey, ev.created_at);
               try {
                 const meta = JSON.parse(ev.content);
                 setLawyers((prev) =>

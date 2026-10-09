@@ -480,14 +480,16 @@ pub async fn redeem_invite(
         );
     }
 
-    HttpResponse::Ok()
-        // `; Partitioned` by hand: build_refresh_cookie says why.
-        .insert_header(("Set-Cookie", format!("{refresh_cookie}; Partitioned")))
-        .json(serde_json::json!({
-            "status": "ok",
-            "npub": user.npub,
-            "role": invite.invited_role,
-            "token": access_token,
-            "approval_status": "approved",
-        }))
+    let mut response = HttpResponse::Ok();
+    crate::components::authentication::global_auth::set_refresh_cookie(
+        &mut response,
+        &refresh_cookie,
+    );
+    response.json(serde_json::json!({
+        "status": "ok",
+        "npub": user.npub,
+        "role": invite.invited_role,
+        "token": access_token,
+        "approval_status": "approved",
+    }))
 }
