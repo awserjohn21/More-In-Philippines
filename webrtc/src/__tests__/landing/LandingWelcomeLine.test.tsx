@@ -53,3 +53,11 @@ describe("landing page welcome line", () => {
     expect(screen.queryByText(/for organizations/i)).toBeNull();
   });
 });
+
+describe("landing page footer", () => {
+  it("links to the About & licences page", async () => {
+    renderApp();
+    const link = await screen.findByRole("link", { name: "About" });
+    expect(link).toHaveAttribute("href", "/about");
+  });
+});

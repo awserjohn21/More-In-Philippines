@@ -133,6 +133,19 @@ function App() {
             >
               Privacy
             </Typography>
+            <Typography
+              component="a"
+              href="/about"
+              variant="caption"
+              sx={{
+                color: 'text.secondary',
+                textDecoration: 'underline',
+                textUnderlineOffset: 2,
+                '&:hover': { color: 'primary.main' },
+              }}
+            >
+              About
+            </Typography>
             <Box sx={{ flex: 1 }} />
             <StatusLink color={theme.palette.text.secondary} />
           </Box>

@@ -141,6 +141,11 @@ export default function PublicNav() {
                 <ListItemText primary="Browse Attorneys" />
               </ListItemButton>
             </ListItem>
+            <ListItem disablePadding>
+              <ListItemButton onClick={() => { setDrawerOpen(false); navigate('/about'); }}>
+                <ListItemText primary="About" />
+              </ListItemButton>
+            </ListItem>
           </List>
           <Box sx={{ px: 2, pt: 1, display: 'flex', flexDirection: 'column', gap: 1 }}>
             {accountHome ? (
