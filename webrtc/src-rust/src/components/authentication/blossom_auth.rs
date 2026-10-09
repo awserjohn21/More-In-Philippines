@@ -238,9 +238,12 @@ pub async fn authorize_blossom_request(
         .map_err(|_| ApiError::Unauthorized("Blossom auth event has an invalid pubkey".into()))?;
 
     let user = sqlx::query!(
-        r#"SELECT id, deactivated_at IS NULL AS "active!", is_lawyer, approval_status,
-                  is_super_admin, is_paralegal
-           FROM users WHERE npub = $1"#,
+        r#"SELECT u.id, u.deactivated_at IS NULL AS "active!", u.role = 'lawyer' AS "is_lawyer!",
+                  aa.approval_status AS "approval_status!",
+                  u.role IN ('super_admin', 'host') AS "is_super_admin!",
+                  u.role IN ('paralegal', 'tech') AS "is_paralegal!"
+           FROM users u JOIN account_approval aa ON aa.user_id = u.id
+           WHERE u.npub = $1"#,
         npub
     )
     .fetch_optional(pool)

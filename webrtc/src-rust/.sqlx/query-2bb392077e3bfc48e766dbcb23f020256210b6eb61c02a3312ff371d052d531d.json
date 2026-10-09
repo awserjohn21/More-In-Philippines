@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM case_documents\n         WHERE matter_id IN (SELECT id FROM matters WHERE lawyer_id = $1 OR client_id = $1)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "2bb392077e3bfc48e766dbcb23f020256210b6eb61c02a3312ff371d052d531d"
+}

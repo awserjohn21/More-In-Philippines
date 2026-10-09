@@ -113,7 +113,7 @@ async fn sweep(pool: &PgPool, inactive_days: i64) -> Result<usize, sqlx::Error> 
         SELECT u.id FROM users u
          JOIN lawyer_approval_requests lar ON lar.user_id = u.id
          WHERE u.role = 'lawyer'
-           AND u.previously_approved = false
+           AND lar.previously_approved = false
            AND lar.approval_status IN ('pending', 'rejected')
            AND GREATEST(u.created_at, COALESCE(u.last_login_at, u.created_at))
                  < NOW() - make_interval(days => $1::int)
@@ -188,7 +188,7 @@ async fn sweep(pool: &PgPool, inactive_days: i64) -> Result<usize, sqlx::Error> 
              JOIN lawyer_approval_requests lar ON lar.user_id = u.id
              WHERE u.id = $1
                AND u.role = 'lawyer'
-               AND u.previously_approved = false
+               AND lar.previously_approved = false
                AND lar.approval_status IN ('pending', 'rejected')
                AND GREATEST(u.created_at, COALESCE(u.last_login_at, u.created_at))
                      < NOW() - make_interval(days => $2::int)
@@ -285,7 +285,7 @@ async fn reserve_breaker_budget(
         SELECT COUNT(*) as "count!" FROM users u
          JOIN lawyer_approval_requests lar ON lar.user_id = u.id
          WHERE u.role = 'lawyer'
-           AND u.previously_approved = false
+           AND lar.previously_approved = false
            AND lar.approval_status IN ('pending', 'rejected')
            AND GREATEST(u.created_at, COALESCE(u.last_login_at, u.created_at))
                  < NOW() - make_interval(days => $1::int)

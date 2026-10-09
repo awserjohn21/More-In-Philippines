@@ -1,0 +1,20 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT u.npub FROM users u JOIN lawyer_approval_requests lar ON lar.user_id = u.id\n         WHERE u.role = 'lawyer' AND lar.approval_status = 'approved' ORDER BY u.id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "npub",
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "8c0f62393dc580e038456c954584f26abfdeb35e01cc865fb16191310c3cb641"
+}

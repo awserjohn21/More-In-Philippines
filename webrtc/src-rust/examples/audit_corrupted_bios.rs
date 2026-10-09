@@ -75,7 +75,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let pool = PgPoolOptions::new().connect(&database_url).await?;
 
     let npubs: Vec<String> = sqlx::query_scalar!(
-        "SELECT npub FROM users WHERE is_lawyer = true AND approval_status = 'approved' ORDER BY id"
+        "SELECT u.npub FROM users u JOIN lawyer_approval_requests lar ON lar.user_id = u.id
+         WHERE u.role = 'lawyer' AND lar.approval_status = 'approved' ORDER BY u.id"
     )
     .fetch_all(&pool)
     .await?;

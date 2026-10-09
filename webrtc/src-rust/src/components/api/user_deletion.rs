@@ -174,13 +174,17 @@ pub async fn delete_user_cascade(
         ApiError::Db(e)
     })?;
 
-    sqlx::query!("DELETE FROM case_documents WHERE lawyer_id = $1", user_id)
-        .execute(&mut **tx)
-        .await
-        .map_err(|e| {
-            error!(error = ?e, user_id, "Failed to delete case_documents");
-            ApiError::Db(e)
-        })?;
+    sqlx::query!(
+        "DELETE FROM case_documents
+         WHERE matter_id IN (SELECT id FROM matters WHERE lawyer_id = $1 OR client_id = $1)",
+        user_id
+    )
+    .execute(&mut **tx)
+    .await
+    .map_err(|e| {
+        error!(error = ?e, user_id, "Failed to delete case_documents");
+        ApiError::Db(e)
+    })?;
 
     sqlx::query!("DELETE FROM users WHERE id = $1", user_id)
         .execute(&mut **tx)

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT cd.id, cd.ticket_number, cd.name, cd.description, cd.docs, cd.image,\n                  COALESCE(m.lawyer_id, cd.lawyer_id) AS lawyer_id,\n                  cd.created_at::date AS created_at\n             FROM case_documents cd\n             LEFT JOIN matters m ON m.id = cd.matter_id\n            WHERE COALESCE(m.lawyer_id, cd.lawyer_id) = $1",
+  "query": "SELECT cd.id, cd.ticket_number, cd.name, cd.description, cd.docs, cd.image,\n                  m.lawyer_id AS \"lawyer_id?\",\n                  cd.created_at::date AS created_at\n             FROM case_documents cd\n             JOIN matters m ON m.id = cd.matter_id\n            WHERE m.lawyer_id = $1",
   "describe": {
     "columns": [
       {
@@ -35,7 +35,7 @@
       },
       {
         "ordinal": 6,
-        "name": "lawyer_id",
+        "name": "lawyer_id?",
         "type_info": "Int4"
       },
       {
@@ -56,9 +56,9 @@
       true,
       true,
       true,
-      null,
+      false,
       null
     ]
   },
-  "hash": "14dfaee93aefc96663678c0e527ff00935c3700f02bef6cd2841834144787510"
+  "hash": "05c3d07a56787d95f4615b4feae5d5366094bf833f4fc1f708e33bd5438f1527"
 }

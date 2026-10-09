@@ -257,13 +257,10 @@ pub async fn approve_lawyer(
         ApiError::Db(e)
     })?;
 
-    // `previously_approved` stays on `users` (the inactive-lawyer cleanup reads it there); the
-    // approval itself is the lawyer's request row. `users` is written first so the lock order is
-    // always users -> request, matching what the cleanup worker's SKIP LOCKED scan takes.
-    let updated_user = sqlx::query!(
-        "UPDATE users SET previously_approved = true
-         WHERE npub = $1 AND role = 'lawyer'
-         RETURNING id",
+    // `previously_approved` is a latch on the lawyer's request row. A plain SELECT finds the lawyer
+    // (404 for anyone who is not one); the request row is then the only thing written.
+    let user_id = sqlx::query_scalar!(
+        "SELECT id FROM users WHERE npub = $1 AND role = 'lawyer'",
         npub
     )
     .fetch_optional(&mut *tx)
@@ -271,20 +268,17 @@ pub async fn approve_lawyer(
     .map_err(|e| {
         error!(error = ?e, "DB error approving lawyer");
         ApiError::Db(e)
-    })?;
-
-    let user_id = match updated_user {
-        Some(r) => r.id,
-        None => return Err(ApiError::NotFound("User not found".into())),
-    };
+    })?
+    .ok_or_else(|| ApiError::NotFound("User not found".into()))?;
 
     // Upsert, not UPDATE: a lawyer is guaranteed a request row, but approval must not 404 on a
     // missing one -- that would leave the account unapprovable by anyone.
     sqlx::query!(
-        "INSERT INTO lawyer_approval_requests (user_id, approval_status, reviewed_at)
-         VALUES ($1, 'approved', NOW())
+        "INSERT INTO lawyer_approval_requests (user_id, approval_status, previously_approved, reviewed_at)
+         VALUES ($1, 'approved', true, NOW())
          ON CONFLICT (user_id) DO UPDATE
-            SET approval_status = 'approved', reviewed_at = NOW(), updated_at = NOW()",
+            SET approval_status = 'approved', previously_approved = true,
+                reviewed_at = NOW(), updated_at = NOW()",
         user_id
     )
     .execute(&mut *tx)
