@@ -4,15 +4,12 @@ import { useProductName } from "../States/BrandingState";
 /**
  * The privacy notice itself, with no page chrome.
  *
- * Shared by the `/privacy` route and the dialog the consent banner opens, so the two cannot
- * drift apart — two copies of a legal notice, disagreeing, is the failure worth engineering
- * against.
+ * Kept separate from the `/privacy` page wrapper so the notice can be rendered anywhere,
+ * including outside the Router.
  *
- * **Must stay free of react-router.** The consent banner is mounted in `main.tsx` beside
- * `<Routes />`, which is where the Router lives, so this renders with no router context. A
- * `RouterLink` or `useNavigate` here throws during the root render and white-screens the whole
- * application — that has already happened once (`1460908f`). This is also why `PublicNav`
- * stays in the page wrapper rather than here: it calls `useNavigate`.
+ * **Keep it free of react-router.** It once rendered beside `<Routes />` with no router context,
+ * where a `RouterLink` or `useNavigate` white-screened the whole application (`1460908f`). This
+ * is also why `PublicNav` stays in the page wrapper rather than here: it calls `useNavigate`.
  *
  * Written to be jurisdiction-neutral. The product is deployed by independent Hosts in
  * different countries, so the notice describes what the software does — which is the same
@@ -199,8 +196,8 @@ export default function PrivacyNoticeContent({ heading = true }: { heading?: boo
         </P>
         <P>
           <strong>Diagnostics (optional)</strong> — call quality statistics, kept locally so a
-          problem you report can be investigated. You are asked about this on your first visit
-          and may decline or change your mind; declining deletes anything already collected.
+          problem you report can be investigated. Off by default; collected only when you turn
+          them on, for example through a diagnostics link support sends you.
         </P>
       </Section>
 
