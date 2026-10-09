@@ -14,29 +14,18 @@
 # backend and Yjs already run in plain HTTP/WS internally when USE_HTTPS=false — Caddy is
 # the only thing terminating TLS. PeerJS's deploy invocation (docker-compose.deploy.yaml)
 # drops its local dev script's --sslkey/--sslcert flags to speak plain HTTP internally too.
+#
+# ONE PORT, PATH ROUTING. Everything the browser needs is served from the main site by path;
+# the routes live in caddy/routes.caddy, shared with Caddyfile.lb (production, behind Google's
+# load balancer). This file is the TEST SERVER's config: Caddy terminates HTTPS itself. Which
+# one runs is picked by CADDYFILE in .env.deploy (unset = this file).
+#
+# The :6969 / :1234 / :9000 blocks below are TRANSITIONAL. They keep a browser holding a cached
+# older bundle, or a rollback to a pre-path commit, working. Remove them (and their port
+# mappings and firewall rules) once the path layout is confirmed on the test server.
 
 {$DEPLOY_DOMAIN} {
-	root * /usr/share/caddy
-	encode gzip
-
-	# Build files are named by their content, so one never changes under its name:
-	# kept a year. A missing one is a real 404, never index.html served as a script:
-	# a browser holding a page from an earlier deploy asked for scripts that were
-	# gone, got HTML back, refused to run it, and showed a blank page.
-	handle /assets/* {
-		@built file
-		header @built Cache-Control "public, max-age=31536000, immutable"
-		file_server
-	}
-
-	# The app shell is revalidated on every load. Sent with no Cache-Control, the
-	# MoreInLaw app's WebView kept a stale copy, and after a redeploy the status
-	# page opened blank.
-	handle {
-		header Cache-Control "no-cache"
-		try_files {path} /index.html
-		file_server
-	}
+	import /etc/caddy/routes.caddy
 }
 
 {$DEPLOY_DOMAIN}:6969 {

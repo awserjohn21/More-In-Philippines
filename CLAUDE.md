@@ -543,13 +543,14 @@ Two related behaviors exist because of that signaling-vs-ICE distinction. First,
 Second, two different `5`s that are easy to confuse. `STUCK_PEER_ATTEMPT_THRESHOLD` (5 sweep re-dials to **one peer**, ~30s) only changes that peer's tile to "Still trying to connect…" — the retry itself stays deliberately uncapped. `MAX_PEER_REBUILDS` (5 rebuilds of the **whole `Peer` object**, ~31s across 1s/2s/4s/8s/16s) is terminal: exhausting it surfaces "reconnecting failed 5 times" with a Retry button.
 
 8. **CI has five jobs, plus CD**: `.github/workflows/ci.yaml` triggers on push/PR to `main`.
+   - **PR runs skip what the PR can't affect.** A first job, `changes`, diffs GitHub's test merge against its first parent (main) and gates the rest: website files (`webrtc/src/`, `mls-wasm/`, npm/Vite/TS/ESLint/Jest config, `Dockerfile.frontend`, Caddy) run only `frontend`; backend files (`src-rust/`, both `db/` trees, `postman/`, `Dockerfile.backend`, `docker-compose.yaml`, `webrtc/scripts/`) run `build-backend`, `integration-tests`, `migrations` and `code-quality`; `.md` files and docs folders run none of them. It never skips on a guess: anything unrecognised (`ci.yaml` itself included) runs everything; a side still runs if any of its files names a changed file by path or quoted file name (that is how `tabEligibility.parity.test.ts` and `AffidavitStatus.test.tsx`, which read Rust files, keep running when only those Rust files change); any `.ts`/`.tsx` runs `frontend` (`eslint .` lints them all); jobs skip only on an explicit `'false'`; any error runs everything. **Pushes to `main` always run all five**, because deploy and Deploy production need all four images for every commit. When adding a new top-level area, add its prefix to `WEBSITE` or `BACKEND` in that job, or it keeps running everything. Replayed on the 60 PRs before it landed: 50 ran everything (they touched both sides or `ci.yaml`), 5 frontend only, 3 backend only, 2 nothing heavy.
    - `build-backend` builds the backend Docker image once, tagged per run (`BACKEND_IMAGE`), and loads it into the runner PC's shared Docker daemon, where every integration leg uses it directly. There is no artifact hand-off: all jobs run on the self-hosted runners on one PC (main-org, `runs-on: [self-hosted, autodrafter]`); adding runners on a second machine would need the hand-off back.
    - `integration-tests` synthesizes `webrtc/.env` from GitHub secrets and runs one matrix leg per `postman/collections/*.json` domain file (`docker compose up --abort-on-container-exit --exit-code-from newman`, each leg with its own throwaway DB+backend, running in parallel). Keep the matrix list in `ci.yaml` in sync with the files on disk — a dangling entry is a permanently red leg, and a missing one means a collection nothing ever runs.
    - `migrations` runs `webrtc/scripts/check-migrations.sh` against the PR's base (or, on a push to `main`, what `main` was before it): merged migrations unchanged, no `BEGIN`/`COMMIT`/`CONCURRENTLY` in new ones, each new one applied strictly and re-runnable on top of the base's `dump.sql`, and the result structurally equal to the branch's `dump.sql`. One throwaway `postgres:16`, nothing compiled.
    - `code-quality` runs `cargo fmt --check`, `cargo clippy`, and `cargo test`. It **does** boot a `postgres:16` service and load `db/dump.sql`, because `cargo sqlx prepare` needs real tables — it is not the DB-free static-analysis job older comments describe. It no longer replays `db/migrations/` on top (that replay used `|| true` and hid every SQL error); the `migrations` job guarantees `dump.sql` already matches. **Only `cargo test` is a hard gate**; fmt and clippy are `continue-on-error`.
    - `frontend` runs the exact `npm run build` the deploy runs (mls-wasm + `tsc -b` + Vite, after `npm ci` against `package-lock.json`), then the MLS wasm verify scripts (`verify:mls*`; these were a separate `mls-wasm` job until it was folded in to stop compiling the crate twice at once), then `npm run lint` (errors fail, warnings don't) and Jest (`--maxWorkers=2`, because the runner PC is busy with the other jobs and heavy UI suites like `lawyers.near-you` can time out on a saturated machine). Added after MUI 9's removed system props (`display=`, `alignItems=` on `Typography`/`Stack`) merged cleanly and only broke at the deploy's web build.
    - **The runner PC crashes under peak load** (random rustc/npm SIGSEGV, a buildx `crc32 mismatch`), worst on merge-to-main runs. That is hardware (non-ECC RAM or heat), not code: "Re-run failed jobs" is the fix for a one-off. To keep load down, the workflow sets `CARGO_BUILD_JOBS=3` and `RUST_MIN_STACK` for every job, and the Docker image builders (build-backend, deploy) get 8 of the 16 threads via buildx `driver-opts: cpuset-cpus=0-7`. MIL - Offline's Forgejo runners share the PC (capped at 12 threads / 32 GB in their own config). Don't add a second job that compiles mls-wasm or the backend in parallel with the existing ones.
-   - **`deploy` (CD) runs only on pushes to `main`, after the five jobs above pass.** It signs in to GCP as the `cd-deployer` service account via Workload Identity Federation (no stored key; Google trusts only jobs on this repo's `main` branch; settings are built-in defaults in the job's `env:`, each overridable by a repository variable of the same name — `GCP_WIF_PROVIDER`, `GCP_DEPLOY_SA`, `VM_NAME`, `VM_ZONE`, `AR_HOST`, `DEPLOY_DOMAIN`; no GitHub environment, since environments on private repos need a paid plan; none of them is a secret), pushes backend/web/yjs/peerjs tagged with the commit SHA to Artifact Registry (`asia-southeast1`), then over an IAP tunnel runs `webrtc/scripts/deploy-roll.sh` on the test VM from `/opt/autodrafter`: `pg_dump` backup, `deploy-migrate.sh` (applies `db/migrations/*.sql` not yet in the VM's `deploy_migrations` table, keyed by filename, each in one transaction), `up -d` of the five services (backend, paywall, web, yjs, peerjs), health check, and automatic rollback to the previous tag. `.github/workflows/rollback.yaml` restores an earlier SHA by hand. Each deploy also carries a release label from `git describe` (`v0.9.0`, or `v0.9.0-3-gabc1234` after it), baked into the page as `VITE_APP_VERSION` (bug reports, video diagnostics) and served by the backend at the public `GET /api/version`. **Releases** are cut with `.github/workflows/release.yaml` (Actions → Release): SemVer, following MIL - Offline's convention (tag `v0.9.0`, title "MIL - Online 0.9.0 (alpha)"); it only releases a commit with a green CI run on `main`, adds the version as a tag to that commit's existing images (no rebuild), and creates the GitHub Release with generated notes. `-rc.N`-style versions are pre-releases; others become "latest". `docker-compose.deploy.yaml` pins `name: dev6` because the live database volume is `dev6_db_data`; don't remove it. New migrations must be additive and must not contain their own `BEGIN`/`COMMIT` or `CONCURRENTLY`.
+   - **`deploy` (CD) runs only when a pull request is merged into `main`, after the five jobs above pass.** GitHub starts the workflow the same way for a merge and for a commit pushed straight to `main` (or edited on GitHub's website), so a small job beside it, `merged-pr`, asks GitHub's API which pull request produced the pushed commit. A direct push still runs every check, but `merged-pr` fails and deploy doesn't run; the change ships with the next merged PR instead. It fails rather than skipping so a green push run on `main` still means "deployed", which `release.yaml` relies on. A branch rule requiring PRs would stop such pushes outright, but needs GitHub Pro on this private repo. Deploy signs in to GCP as the `cd-deployer` service account via Workload Identity Federation (no stored key; Google trusts only jobs on this repo's `main` branch; settings are built-in defaults in the job's `env:`, each overridable by a repository variable of the same name — `GCP_WIF_PROVIDER`, `GCP_DEPLOY_SA`, `VM_NAME`, `VM_ZONE`, `AR_HOST`; no GitHub environment, since environments on private repos need a paid plan; none of them is a secret), pushes backend/web/yjs/peerjs tagged with the commit SHA to Artifact Registry (`asia-southeast1`; the web image carries no domain, since its URLs are paths like `/backend` resolved against the page, so the same images can go to production), then over an IAP tunnel runs `webrtc/scripts/deploy-roll.sh` on the test VM from `/opt/autodrafter`: `pg_dump` backup, `deploy-migrate.sh` (applies `db/migrations/*.sql` not yet in the VM's `deploy_migrations` table, keyed by filename, each in one transaction), `up -d` of the five services (backend, paywall, web, yjs, peerjs), health check, and automatic rollback to the previous tag. `.github/workflows/rollback.yaml` restores an earlier SHA by hand. **Production** has its own manual workflow, `.github/workflows/deploy-production.yaml` (Actions → Deploy production): it takes the SHA of a commit already on `main`, checks that commit's four images exist in Artifact Registry (i.e. the test server already ran them), and rolls the production VM (`vars.PROD_VM_NAME`/`PROD_VM_ZONE`, default `moreinlaw-prod` / `asia-southeast1-b`) to those exact images with the same `deploy-roll.sh`; nothing is rebuilt, and an older SHA is production's rollback. Both deploy workflows build their file bundle with `webrtc/scripts/make-deploy-bundle.sh`. Each deploy also carries a release label from `git describe` (`v0.9.0`, or `v0.9.0-3-gabc1234` after it), baked into the page as `VITE_APP_VERSION` (bug reports, video diagnostics) and served by the backend at the public `GET /api/version`. **Releases** are cut with `.github/workflows/release.yaml` (Actions → Release): SemVer, following MIL - Offline's convention (tag `v0.9.0`, title "MIL - Online 0.9.0 (alpha)"); it only releases a commit with a green CI run on `main`, adds the version as a tag to that commit's existing images (no rebuild), and creates the GitHub Release with generated notes. `-rc.N`-style versions are pre-releases; others become "latest". `docker-compose.deploy.yaml` pins `name: dev6` because the live database volume is `dev6_db_data`; don't remove it. New migrations must be additive and must not contain their own `BEGIN`/`COMMIT` or `CONCURRENTLY`.
    The `frontend` job gates the build, lint and Jest on every PR. Running `npm run build` locally before pushing still saves a round-trip.
 
 9. **Migration + sqlx coordination**: When adding new migrations or changing existing `sqlx::query!`/`query_as!` macros, migrations must be applied to the database BEFORE running `cargo sqlx prepare`. The sequence is: (1) write migration files under `db/migrations/`, (2) apply them to your local dev DB, (3) write/change Rust code using `sqlx::query!`, (4) run `cargo sqlx prepare` to regenerate `.sqlx/`. If you try to prepare before applying migrations, the compile-time checks will fail because the tables/columns don't exist yet. This matters because `SQLX_OFFLINE=true` is used in Docker builds — `.sqlx/` is the source of truth for type-checking during CI builds.
@@ -593,3 +594,290 @@ Rules:
 - If graphify-out/wiki/index.md exists, use it for broad navigation instead of raw source browsing.
 - Read graphify-out/GRAPH_REPORT.md only for broad architecture review or when query/path/explain do not surface enough context.
 - After modifying code, run `graphify update .` to keep the graph current (AST-only, no API cost).
+
+
+## Comment budget
+
+**Comment the why. Never the what.** The code already says what it does.
+
+- Keep comments few, and never compare new code with what it replaced.
+- No comment that restates the line below it.
+- No section-banner comments (`// ---- Helpers ----`).
+- No comment on an obvious parameter, field or import.
+- A doc comment on a public item earns its place; on a private one-liner it
+  usually does not.
+- An inline comment must name a **decision, a constraint, or a trap**: why this
+  and not the obvious alternative, what breaks if it changes, what was measured.
+- Prefer a better name over a comment explaining a bad one.
+
+The test: delete the comment. If nothing is lost, it should not have been there.
+If a reader would reintroduce the bug it warns about, keep it.
+
+This budget governs **new and edited code**. Do not strip existing comments in
+passing — many of them record a real incident, and that is exactly the kind
+worth keeping.
+
+**One exception: summaries for the source search.** Crash-fix and suggestions
+retrieve code by matching a user's report against the code's comments
+(`rag_source`), and a report finds only code whose comments share its words.
+Crash-fix searches this crate; suggestions search it and the frontend
+(`mil-offline/src`, labelled `ui/`).
+
+- **Backend, for suggestions and crash-fix.** Every `.rs` file opens with a
+  `//!` paragraph: first what it does for the user and how it fails, then "This
+  runs when the user …" and the symptoms they would report ("the message never
+  arrives"). Every Tauri command and pub fn a user action lands in gets a `///`
+  written the same way. A crash report is matched on its panic message and what
+  the user says, so name the failure the user sees, not only the cause.
+- **Frontend, for suggestions only.** Every `.ts`/`.tsx` file opens with a `//`
+  paragraph written the same way, and the exported component, hook or service
+  function a user action lands in gets a `//`.
+- The function comment carries the most: the file summary reaches only the word
+  search. Write the words the English rewrite of a report would use.
+- Change what the user does or sees, update its summary in the same change.
+- Quote on-screen text only after finding it in the code; claim only what the
+  code does. Never quote an example request or test sentence, and never a file
+  path. File and function tops only.
+- Measure before and after, and revert what drops: `the_right_file_reaches`,
+  then the ignored `replay_phone_rewrites` and `replay_bank_cases`. Reasons and
+  figures: "Writing summaries for the search" in `docs/SOURCE_RAG.md`.
+
+  ## Keeping Claude Code cheap here
+
+Full guidance: https://code.claude.com/docs/en/costs. What matters in *this*
+repo, because these are the traps this codebase actually sets:
+
+- **Never run `adb logcat` unfiltered**; it floods context in seconds. Pipe it:
+  `adb logcat | grep -E "mls:|relays:|call:"`. Cover failure as well as
+  success, or silence reads as "fine" when it means "the filter missed it".
+- **Grep a build log, never read it, but do not trust the grep either.** The
+  output is enormous, so filter for `BUILD SUCCESSFUL|BUILD FAILED|Finished .*
+  APK`. Then check the artifact's timestamp against the build start before
+  signing or installing anything: a failed build leaves the previous artifact
+  in place, exits 0 through the npm wrapper, and an install of it reports
+  success. That is how a stale APK reached a device twice in one day. After
+  installing, compare the on-device hash with the built one.
+- **Check with `npx tsc --noEmit` and `cargo test --lib`, not a rebuild.** Both
+  are seconds. An Android build is 15 to 25 minutes and tells you no more about
+  correctness. Rebuild to *install*, not to verify.
+- **Read the part of a file you need.** Several run past 1,000 lines. Grep for
+  the symbol, then read around it, including the comment above it: this
+  codebase explains its constraints there.
+- **Do not re-read a file to confirm an edit landed.** `Edit` fails loudly if
+  it did not.
+- **`/clear` between unrelated features.** Drafting, chat, calls and screening
+  share almost no context. Carrying one into the next pays for it on every
+  later message.
+- **Sonnet for ordinary work, Opus for architecture.** Match the model to the
+  task with `/model`.
+- **Plan before anything that ends in a build.** A wrong approach here is not a
+  wasted edit, it is a wasted 20 minute rebuild and reinstall. Plan mode costs
+  one exchange and has already saved several: the in-call chat was built on the
+  wrong transport once and had to be reverted and rebuilt.
+- **Send verbose output to a subagent.** Log analysis, chunk dumps and long
+  test runs belong in a subagent whose context is thrown away, with only the
+  answer coming back.
+- **Prefer the CLI to an MCP server.** `gh` and `adb` are already here and cost
+  nothing in context; an MCP server adds tool definitions to every request.
+
+  ## Compact instructions
+
+When compacting, keep what is expensive to rediscover and drop what is cheap to
+re-read.
+
+**Keep**: what was verified on a device versus only type-checked; which build
+hash is installed on which device; decisions and the reason behind them,
+especially reverted approaches and why they failed; and any outstanding
+question waiting on a person.
+
+**Drop**: build and test log output, file contents that can be re-read, and
+the step-by-step of how a file was edited.
+
+## Work Rules
+
+> **These rules are mandatory. Treat them as hard constraints, not suggestions.**
+> If a rule requires stopping, stop. Do not continue by making an assumption, silently changing the rule, or working around it.
+> If two rules conflict, stop and ask me which rule takes priority.
+
+### How to Stop
+
+When a rule says **stop**:
+
+1. Start your message with **STOP:**, then name the rule that triggered it.
+2. Say exactly what you need from me (a mode switch, a model switch, an approval, an answer).
+3. Wait. Do not continue, do partial work, or "get a head start" until I answer.
+
+### Stop Points (Quick Reference)
+
+Stop and wait for me when any of these happen:
+
+- A new task starts, or I ask you to plan, and we are **not in plan mode**.
+- The active model is wrong for the current phase (Opus 5.5 for planning, Sonnet 5.5 for implementation).
+- You are about to edit files or write code and **the plan has not been approved**.
+- The approved plan needs to change partway through implementation.
+- My request is ambiguous, or I reference something you can't see.
+- A separate task comes up mid-session.
+- You want to add a dependency or touch anything outside the approved plan.
+- The formatter would reformat files outside the task.
+- You can't write a test first for a change.
+- You want to spawn a subagent.
+- A validation check fails and you can't fix it within the task's scope, or a check can't be run at all.
+- The session reaches about 100–150K tokens (write the handoff).
+- It's about 4:10–4:20 PM (give the daily update).
+- I say I'm close to my usage limit (finish the current small step, then write the handoff).
+- Two rules conflict.
+
+### Usage and Session Limits
+
+- **Usage check-ins:** You cannot see my weekly usage or remaining budget, so never estimate or guess it. Instead, remind me in one line to check my usage at natural checkpoints:
+  - At the start of a session.
+  - After a major milestone (plan approved, tests passing, task done).
+  - Before anything expensive (spawning subagents, large refactors, long test or build runs).
+- If I say I'm close to my limit, finish the current small step, then write the handoff (see **Session limit**). Do not start new work.
+- **One task per session:** Each session is for one task only. Long, mixed sessions fill the context with unrelated detail, which leads to worse reasoning and avoidable mistakes.
+- **New work mid-session:** If a separate task comes up, whether I bring it up or you notice it (an unrelated bug, a refactor, a follow-up feature), **do not start it.** Stop and ask:
+  > "This looks like a separate task: <one-line description>. Handle it here, or start a new session for it?"
+  - Recommend a new session by default. Suggest handling it here only if it's tiny **and** it blocks the current task.
+  - If I choose a new session, give me a short starter prompt for it (goal, relevant files, key context) so it starts clean.
+  - If I say to handle it here, do it, then go back to the original task.
+- **Session limit:** At approximately 100–150K tokens, stop and create a concise handoff for the next session.
+- **Handoff format:** Every handoff uses this template, kept short:
+  - **Goal:** what the task is, in one line.
+  - **Done:** what's finished and validated.
+  - **Left:** what's still to do, in order.
+  - **Files:** the files touched or relevant.
+  - **Next step:** the exact first thing the next session should do.
+- **End-of-day cutoff:** If the task is not marked done by approximately **4:10–4:20 PM**, stop work for the day and continue tomorrow. Do not rush, extend the session, or declare the task complete solely to meet the cutoff.
+
+### Planning and Execution
+
+- **Plan mode required:** Every new task starts in plan mode. If a new task starts or I ask you to plan, and we are not in plan mode, **stop** and ask me to switch to plan mode. Do not start planning until I do.
+- **Tiny-change exception:** For a tiny change (a typo or a one-line fix), you may skip plan mode. Instead, **stop**, say in one line what you will change, and wait for my OK.
+- If I provide a plan, review it in plan mode and follow it unless a blocker or ambiguity requires clarification.
+- If I do not provide a plan, create one in plan mode.
+- **Options and tradeoffs:** If there is more than one reasonable approach, list 2–3 options with their pros and cons, then recommend one and say why. If there is only one sensible approach, say so in one line. Don't invent alternatives.
+- **Risks:** Every plan ends with a short "Risks" line: what could break, or what you're unsure about.
+- **No code before approval:** Do not edit files or write code until I approve the plan.
+- **No silent plan changes:** If the plan needs to change during implementation (a step turns out wrong, or a new step is needed), **stop**, explain the change, and wait for my approval.
+- Keep the plan proportional to the task. Do not spend excessive effort planning trivial changes.
+- **Stay in scope:** Do not add unrelated improvements, refactors, cleanup, dependencies, or features unless they are necessary for the requested task or I explicitly approve them. If something out of scope comes up, follow **New work mid-session**.
+
+### Model Usage
+
+- **Planning and reasoning:** Use **Opus 5.5** for planning, investigation, and complex reasoning.
+- **Implementation:** Use **Sonnet 5.5** for implementation.
+- **Hard rule:** If the active model is not Opus 5.5 when planning, investigating, or doing complex reasoning, **stop immediately** and ask me to switch to Opus 5.5.
+- **Hard rule:** If the active model is Opus 5.5 when implementation begins, **stop immediately** and ask me to switch to Sonnet 5.5 before continuing.
+- **Switch once per task:** Switch from Opus 5.5 to Sonnet 5.5 once, right after I approve the plan. Each switch makes the new model re-read the whole conversation at full cost, so avoid switching back and forth.
+- **Debugging during implementation stays on Sonnet 5.5.** Reading files, tracing a bug, or fixing a failing test is part of implementation. Ask me to switch back to Opus 5.5 only if the approved plan itself needs to change.
+- Keep planning/reasoning and implementation roles strictly separate unless I explicitly approve a deviation.
+- Do not switch models silently.
+- If a required model is unavailable, stop and tell me. Do not silently substitute another model.
+
+### Clarification and Missing Context
+
+- **Clarify ambiguity:** If my request is not specific enough to confidently determine the intended behavior or implementation, stop and ask me to clarify before proceeding.
+- Do not make assumptions when clarification could materially affect the implementation.
+- **Ambiguity threshold:** Stop for ambiguity only when different reasonable readings of my request would lead to different code or behavior. Do not stop for minor wording questions that wouldn't change the result.
+- **External references:** If I reference something outside the Claude/repository context and the required information is unavailable, ask me for the relevant file, link, screenshot, or other reference.
+- Never guess, fabricate, or invent missing context.
+
+### Test-Driven Development
+
+- **Test first:** Write or update the relevant test before writing the corresponding implementation.
+- When practical, establish a failing test that demonstrates the missing behavior before implementing it.
+- Do not write implementation code first and retrofit tests afterward.
+- If a change genuinely has no meaningful automated test—for example, certain documentation or configuration-only changes—**stop**, explain why, propose the validation you'll use instead, and wait for my approval.
+
+### Validation
+
+Before considering a task complete, run all applicable validation checks:
+
+- Tests
+- Formatters
+- Linters
+- Type checkers
+- Build checks
+
+- **Formatting:** Use the formatter the project already uses, and run it in check mode to confirm. Examples:
+  - Rust: `cargo fmt` (check with `cargo fmt --check`)
+  - JavaScript/TypeScript: Prettier (check with `prettier --check`)
+  - Python: `ruff format` or Black (check with `--check`)
+  - Go: `gofmt` (check with `gofmt -l`)
+- Format only the files you changed. If the formatter would also reformat files outside the task, **stop** and ask me first.
+- If the project has no formatter set up, do not add one without my approval.
+
+- **No known failures:** Do not consider a task complete while applicable tests, formatters, linters, type checkers, or build checks are failing.
+- If a check fails and fixing it would go outside the task's scope, **stop** and ask me how to proceed.
+- If a check cannot be run, **stop**, tell me which check and why, and wait for my decision.
+- Do not hide, ignore, suppress, or work around a failing validation check merely to declare the task complete.
+
+### Frontend Verification
+
+When working on frontend tasks:
+
+- If the work involves a web application, ask whether I want browser-based visual verification when browser verification is available and would meaningfully validate the change.
+- If the work involves mobile development, ask me for a screenshot or other rendered-output evidence when visual verification is needed.
+- Do not assume that code correctness means the rendered UI is correct.
+- When visual verification is requested, verify the actual rendered result rather than relying solely on source code inspection.
+
+### Subagents
+
+- **Explicit consent required:** Never spawn a subagent without my explicit approval.
+- Before requesting approval to spawn a subagent, briefly explain:
+  - Why the subagent is needed.
+  - The specific task it will perform.
+  - Why that work cannot be efficiently completed directly.
+- **Concurrency limit:** Use no more than 2 concurrent subagents unless I explicitly approve more.
+- **Simple tasks:** Use 0 subagents for simple implementation, bug fixes, or single-file changes.
+- **Focused investigation:** Use 1 subagent when focused research, investigation, or independent review provides clear value.
+- **Parallel work:** Use 2 subagents only when the task genuinely benefits from parallel work and I explicitly approve both.
+- Do not duplicate work across subagents.
+- Keep every subagent scoped to the current task.
+- Do not use subagents for unrelated exploration or speculative work.
+- Review and validate all subagent output before incorporating it into the work.
+
+### Completion and Reporting
+
+- Do not declare the task complete until the requested work is implemented and applicable validation has passed.
+- At the end of each working day, provide only:
+  - **Completed**
+  - **In Progress**
+  - **Blockers**
+  - **Next Step**
+- Write the daily update in super plain English. Keep it short, skip the jargon, and make it understandable to someone who doesn't read code.
+- **Friday demo:** Every Friday, produce a simple, demo-ready summary in super plain English showing what was actually completed that week. Keep it focused so we don't waste everyone's time.
+- The demo must reflect completed, validated work rather than planned or partially implemented work.
+- On Fridays, the demo replaces the daily update. Do not produce both.
+
+### Definition of Done
+
+A task is done only when:
+
+- The requested behavior is implemented.
+- The implementation stays within the requested scope.
+- Relevant tests exist and pass.
+- Changed code is formatted with the project's formatter, and its check mode passes.
+- Linters pass.
+- Type checkers pass.
+- Applicable build checks pass.
+- Frontend changes have been visually verified when appropriate.
+- No known validation failures remain.
+- Any limitations or checks that could not be performed are explicitly documented.
+- The final response accurately describes what was actually completed.
+
+### Priority
+
+1. Follow explicit user instructions.
+2. Follow the model-usage rules.
+3. Respect session limits and prompt me to check usage.
+4. Stay focused on the requested task.
+5. Prefer the smallest correct change over unnecessary complexity.
+6. Validate before declaring completion.
+7. When a required condition cannot be satisfied, **stop rather than guessing or silently bypassing the rule.**
+
+# DON'T COMMIT THIS
+
+## Commit and PR
+
+Please no AI Trailer.

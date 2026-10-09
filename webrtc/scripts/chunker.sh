@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Cuts this app's source into the chunks MIL - Offline's drafting helper searches, and
-# refuses to produce one that leaks tests or looks wrong. The Monday chunk-sync workflow
-# runs it; it can be run by hand too.
+# refuses to produce one that leaks tests or looks wrong. The chunk-sync job in CI
+# runs it after every deploy; it can be run by hand too.
 #
 # Usage (from anywhere): webrtc/scripts/chunker.sh <out-dir>
 # Writes <out-dir>/chunk.json, <out-dir>/chunk.bin (its search vectors) and <out-dir>/meta.env.
@@ -15,8 +15,10 @@ out_dir=$(cd "$out_dir" && pwd)
 chunks="$out_dir/chunk.json"
 vectors="$out_dir/chunk.bin"
 
-(cd code-chunker && cargo test --quiet --features embed && cargo build --release --quiet --features embed)
-chunker=code-chunker/target/release/code-chunker
+# Tests run in release so the build after them reuses the same compiled dependencies (onnxruntime
+# and friends are the slow part) instead of compiling them a second time in the debug profile.
+(cd code-chunker && cargo test --release --quiet --features embed && cargo build --release --quiet --features embed)
+chunker=${CARGO_TARGET_DIR:-code-chunker/target}/release/code-chunker
 
 rm -f "$chunks" "$vectors"
 "$chunker" --rust src-rust/src --ui src --out "$chunks"

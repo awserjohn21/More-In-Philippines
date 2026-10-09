@@ -75,6 +75,7 @@ use crate::components::api::tab_permissions::{
 use crate::components::api::user_invites::{
     create_invite, get_invite, list_invites, redeem_invite, revoke_invite,
 };
+use crate::components::api::vd_chunk::get_chunk;
 
 use crate::components::api::affidavit_screening::{
     create_affidavit_submission, get_affidavit_submission, list_affidavit_submissions,
@@ -145,6 +146,7 @@ use crate::components::services::session_document_lifecycle::start_session_docum
 use crate::components::services::status_monitor::start_status_monitor;
 use crate::components::services::super_admin_bootstrap::bootstrap_super_admin;
 use crate::components::services::tab_access_cache::{start_tab_access_refresher, TabAccessCache};
+use crate::components::services::vd_report_outbox::start_vd_report_outbox_worker;
 
 /// Health check endpoint. Probes the database with a cheap `SELECT 1` and returns 200
 /// with body "ok" only if it succeeds; returns 503 (via `ApiError::ServiceUnavailable`)
@@ -371,6 +373,10 @@ async fn main() -> std::io::Result<()> {
     // unconditionally -- resolves whether HOST_OPERATOR_NSEC/HOST_BADGE_RELAYS are configured
     // per attempt and reverts to `pending` (no wasted attempts) when they aren't.
     start_nostr_badge_outbox_worker(pool.clone());
+
+    // Sends each new support ticket, sealed, to the reporter's own MIL - Offline phone. Idles
+    // while HOST_OPERATOR_NSEC is unset (dev, CI).
+    start_vd_report_outbox_worker(pool.clone());
 
     // Chat attachment lifecycle sweeper (AD-101 Phase 6): withdraws unaccessed attachments,
     // then permanently erases long-withdrawn ones. Always runs -- unlike the screening workers,
@@ -993,6 +999,13 @@ async fn main() -> std::io::Result<()> {
                             .wrap(Governor::new(&ticket_governor_conf))
                             .wrap(from_fn(bearer_auth_middleware))
                             .route("", web::post().to(create_ticket)),
+                    )
+                    // Download links for the newest MIL - Online code chunks, for a signed-in
+                    // MIL - Offline phone (any role); see api/vd_chunk.rs.
+                    .service(
+                        web::scope("/vd")
+                            .wrap(from_fn(bearer_auth_middleware))
+                            .route("/chunk", web::get().to(get_chunk)),
                     ),
             )
             // NOTE: the top-level `/sign_lawyer` route (a second, unauthenticated

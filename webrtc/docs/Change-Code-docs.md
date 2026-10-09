@@ -170,13 +170,14 @@ for the next free number, not `ls db/migrations/`. As of this write-up its comme
 | `067, 068, 069, 070` | teammate-a-dev | `067_nip58_badge_award.sql`, `068_host_group_roster_state.sql`, `069_account_badges_nostr_outbox.sql`, `070_host_org_directory_state.sql`. Not on `main` — found by listing `origin/teammate-a-dev`, not from this table, which still advertised `067` as free. |
 | `071` | UI/UX-Rework | `071_host_branding.sql` — singleton white-label config (product name, three palette tokens, icon/logo) for the Super Admin branding tab. |
 | `089` | main (service status) | `089_service_status.sql` — the public status page. Never registered on #253. |
-| `090` | lawyer-verification | `090_affidavit_evidence_keys.sql` — wrapped per-submission file key, key version, destroyed-at and reviewed hash on `affidavit_screening_submissions`. (072–088 were taken without rows here; 082 is held for the stage-B role flip.) |
+| `090` | main (VD report outbox) | `090_vd_report_outbox.sql` — MIL - Offline delivery columns on `support_tickets`. Merged without a row here or on #253, after `lawyer-verification` had registered 090, so that branch's file moved to 094. |
 | `091` | lawyer-verification | `091_affidavit_submission_manifest.sql` — the signed VD manifest (minus the wrapped key) and a unique manifest event id against replays. |
 | `092` | lawyer-verification | `092_lawyer_verification_renewal.sql` — `verification_status` and `last_renewed_at` on `lawyer_approval_requests`, plus a trigger that restarts the 30-day window on approval. |
-
 | `093` | lawyer-verification | `093_lawyer_roll_number_link.sql` — keyed hash of the IBP roll number on `lawyer_profiles` and submissions, `account_badges.retired_npub`, and `ON UPDATE CASCADE` on the badge `npub` FKs so a confirmed link can move a lawyer to a new key. (The other branch that held 093 moved off it, 2026-10-08.) |
+| `094` | lawyer-verification | `094_affidavit_evidence_keys.sql` — wrapped per-submission file key, key version, destroyed-at and reviewed hash on `affidavit_screening_submissions`. Registered as 090; renumbered before merge because main's `090_vd_report_outbox.sql` took 090. No dependency on 091–093. |
+| `095` | probono-hash-codes | `095_probono_code_hash.sql` — hashed pro bono codes (HMAC issued, only the SHA-256 stored). |
 
-Next free number: **094**.
+Next free number: **096**.
 
 **Check the branches, not just this line.** The "next free number" above is only as fresh as
 the last person to edit it, and `067`–`070` sat unrecorded here while they existed on

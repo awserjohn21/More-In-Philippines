@@ -4297,6 +4297,151 @@ BEGIN
 END $$;
 
 -- ---------------------------------------------------------------------------
+-- Mirror of db/migrations/082_lar_previously_approved.sql. previously_approved moves onto
+-- lawyer_approval_requests (clients/paralegals/Host reset to false); users.previously_approved stays until the
+-- contract migration, kept in step by the extended two-way triggers. CI loads only this file.
+-- ---------------------------------------------------------------------------
+ALTER TABLE public.lawyer_approval_requests
+    ADD COLUMN IF NOT EXISTS previously_approved BOOLEAN NOT NULL DEFAULT false;
+
+-- Backfill BEFORE the triggers are extended, so the trigger is not what does the work.
+UPDATE public.lawyer_approval_requests lar
+   SET previously_approved = u.previously_approved
+  FROM public.users u
+ WHERE u.id = lar.user_id
+   AND u.previously_approved
+   AND NOT lar.previously_approved;
+
+-- Only lawyers have an approval to latch. Runs before the extended trigger exists, and `previously_approved`
+-- is not in the old trigger's column list, so it fires nothing.
+UPDATE public.users
+   SET previously_approved = false
+ WHERE role <> 'lawyer'
+   AND previously_approved;
+
+-- ---------------------------------------------------------------------------
+-- users -> lawyer tables: now mirrors previously_approved too. (Same function as 078/079, one column added.)
+-- ---------------------------------------------------------------------------
+CREATE OR REPLACE FUNCTION public.users_sync_lawyer_tables() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+  IF NEW.role <> 'lawyer' THEN
+    RETURN NULL;
+  END IF;
+
+  INSERT INTO public.lawyer_profiles (user_id, consultation_fee_sats, probono_annual_limit)
+  VALUES (NEW.id, NEW.consultation_fee_sats, NEW.probono_annual_limit)
+  ON CONFLICT (user_id) DO UPDATE
+     SET consultation_fee_sats = EXCLUDED.consultation_fee_sats,
+         probono_annual_limit  = EXCLUDED.probono_annual_limit,
+         updated_at            = now()
+   WHERE (lawyer_profiles.consultation_fee_sats, lawyer_profiles.probono_annual_limit)
+         IS DISTINCT FROM (EXCLUDED.consultation_fee_sats, EXCLUDED.probono_annual_limit);
+
+  -- Lazy: only create the payment row once there is something to put in it.
+  IF EXISTS (SELECT 1 FROM public.lawyer_payment_methods WHERE user_id = NEW.id)
+     OR NEW.onchain_address IS NOT NULL OR NEW.btcpay_url IS NOT NULL
+     OR NEW.btcpay_store_id IS NOT NULL OR NEW.btcpay_api_key_enc IS NOT NULL
+     OR NEW.nwc_connection_enc IS NOT NULL OR NEW.bolt12_offer IS NOT NULL THEN
+    INSERT INTO public.lawyer_payment_methods
+           (user_id, onchain_address, btcpay_url, btcpay_store_id, btcpay_api_key_enc,
+            nwc_connection_enc, bolt12_offer)
+    VALUES (NEW.id, NEW.onchain_address, NEW.btcpay_url, NEW.btcpay_store_id,
+            NEW.btcpay_api_key_enc, NEW.nwc_connection_enc, NEW.bolt12_offer)
+    ON CONFLICT (user_id) DO UPDATE
+       SET onchain_address    = EXCLUDED.onchain_address,
+           btcpay_url         = EXCLUDED.btcpay_url,
+           btcpay_store_id    = EXCLUDED.btcpay_store_id,
+           btcpay_api_key_enc = EXCLUDED.btcpay_api_key_enc,
+           nwc_connection_enc = EXCLUDED.nwc_connection_enc,
+           bolt12_offer       = EXCLUDED.bolt12_offer,
+           updated_at         = now()
+     WHERE (lawyer_payment_methods.onchain_address, lawyer_payment_methods.btcpay_url,
+            lawyer_payment_methods.btcpay_store_id, lawyer_payment_methods.btcpay_api_key_enc,
+            lawyer_payment_methods.nwc_connection_enc, lawyer_payment_methods.bolt12_offer)
+           IS DISTINCT FROM
+           (EXCLUDED.onchain_address, EXCLUDED.btcpay_url, EXCLUDED.btcpay_store_id,
+            EXCLUDED.btcpay_api_key_enc, EXCLUDED.nwc_connection_enc, EXCLUDED.bolt12_offer);
+  END IF;
+
+  INSERT INTO public.lawyer_approval_requests
+         (user_id, approval_status, rejection_feedback, reviewed_at, live_check_photo,
+          previously_approved)
+  VALUES (NEW.id, NEW.approval_status, NEW.rejection_feedback, NEW.reviewed_at, NEW.live_check_photo,
+          NEW.previously_approved)
+  ON CONFLICT (user_id) DO UPDATE
+     SET approval_status     = EXCLUDED.approval_status,
+         rejection_feedback  = EXCLUDED.rejection_feedback,
+         reviewed_at         = EXCLUDED.reviewed_at,
+         live_check_photo    = EXCLUDED.live_check_photo,
+         previously_approved = EXCLUDED.previously_approved,
+         updated_at          = now()
+   WHERE (lawyer_approval_requests.approval_status, lawyer_approval_requests.rejection_feedback,
+          lawyer_approval_requests.reviewed_at, lawyer_approval_requests.live_check_photo,
+          lawyer_approval_requests.previously_approved)
+         IS DISTINCT FROM
+         (EXCLUDED.approval_status, EXCLUDED.rejection_feedback, EXCLUDED.reviewed_at,
+          EXCLUDED.live_check_photo, EXCLUDED.previously_approved);
+
+  RETURN NULL;
+END $$;
+
+-- A trigger's column list cannot be altered in place; previously_approved joins the others.
+DROP TRIGGER IF EXISTS trg_users_sync_lawyer_tables ON public.users;
+CREATE TRIGGER trg_users_sync_lawyer_tables
+    AFTER INSERT OR UPDATE OF role, is_lawyer, consultation_fee_sats, probono_annual_limit,
+                              onchain_address, btcpay_url, btcpay_store_id, btcpay_api_key_enc,
+                              nwc_connection_enc, bolt12_offer,
+                              approval_status, rejection_feedback, reviewed_at, live_check_photo,
+                              previously_approved
+    ON public.users
+    FOR EACH ROW WHEN (pg_trigger_depth() = 0)
+    EXECUTE FUNCTION public.users_sync_lawyer_tables();
+
+-- ---------------------------------------------------------------------------
+-- lawyer tables -> users: so a rolled-back image reads the current latch.
+-- ---------------------------------------------------------------------------
+CREATE OR REPLACE FUNCTION public.lawyer_approval_requests_sync_users() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+  UPDATE public.users
+     SET approval_status     = NEW.approval_status,
+         rejection_feedback  = NEW.rejection_feedback,
+         reviewed_at         = NEW.reviewed_at,
+         live_check_photo    = NEW.live_check_photo,
+         previously_approved = NEW.previously_approved
+   WHERE id = NEW.user_id
+     AND (approval_status, rejection_feedback, reviewed_at, live_check_photo, previously_approved)
+         IS DISTINCT FROM
+         (NEW.approval_status, NEW.rejection_feedback, NEW.reviewed_at, NEW.live_check_photo,
+          NEW.previously_approved);
+  RETURN NULL;
+END $$;
+
+-- Mirror of db/migrations/090_vd_report_outbox.sql. Outbox columns for sending tickets to the
+-- reporter's MIL - Offline phone.
+-- ============================================================
+
+ALTER TABLE public.support_tickets
+    ADD COLUMN IF NOT EXISTS vd_delivery_status VARCHAR(20) NOT NULL DEFAULT 'skipped',
+    ADD COLUMN IF NOT EXISTS vd_delivery_attempts INTEGER NOT NULL DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS vd_last_attempt_at TIMESTAMP WITH TIME ZONE,
+    ADD COLUMN IF NOT EXISTS vd_next_attempt_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    ADD COLUMN IF NOT EXISTS vd_last_error TEXT;
+
+ALTER TABLE public.support_tickets ALTER COLUMN vd_delivery_status SET DEFAULT 'pending';
+
+DO $$ BEGIN
+    ALTER TABLE public.support_tickets
+        ADD CONSTRAINT support_tickets_vd_delivery_status_check
+            CHECK (vd_delivery_status IN ('pending', 'in_flight', 'delivered', 'failed', 'abandoned', 'no_npub', 'skipped'));
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+
+CREATE INDEX IF NOT EXISTS idx_support_tickets_vd_outbox
+    ON public.support_tickets (vd_next_attempt_at)
+    WHERE vd_delivery_status IN ('pending', 'failed');
+-- ---------------------------------------------------------------------------
 -- Mirror of db/migrations/086_screening_form_lifecycle.sql. CI loads only this file, never
 -- db/migrations/. After the COPY above, so the backfills see the fixture's rows.
 -- ---------------------------------------------------------------------------
@@ -4400,7 +4545,4 @@ ALTER TABLE public.account_badges
     ADD CONSTRAINT account_badges_npub_fkey FOREIGN KEY (npub) REFERENCES public.users(npub)
         ON DELETE CASCADE ON UPDATE CASCADE;
 
-ALTER TABLE public.lawyer_badges DROP CONSTRAINT IF EXISTS lawyer_badges_npub_fkey;
-ALTER TABLE public.lawyer_badges
-    ADD CONSTRAINT lawyer_badges_npub_fkey FOREIGN KEY (npub) REFERENCES public.users(npub)
-        ON DELETE CASCADE ON UPDATE CASCADE;
+-- =====================================================

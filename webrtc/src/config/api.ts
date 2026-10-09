@@ -1,4 +1,4 @@
-const trimTrailingSlash = (value: string) => value.replace(/\/+$/, "");
+import { resolveAgainstPage, toWebSocketBaseUrl, trimTrailingSlash } from "./wsUrl";
 
 /**
  * A `VITE_*` value, or the local-development fallback.
@@ -33,43 +33,9 @@ const readEnv = (value: string | undefined, fallback: string, name?: string) => 
 	return normalized ? normalized : fallback;
 };
 
-/**
- * True when the app itself is served over TLS. Everything the room carries — documents,
- * chat, the access token in the socket query string — is privileged, so a plaintext
- * WebSocket from a secure page is a misconfiguration, not a preference.
- */
-const pageIsSecure =
-	typeof window !== "undefined" && window.location?.protocol === "https:";
-
-const toWebSocketBaseUrl = (rawUrl: string, envVarName: string) => {
-	const parsedUrl = new URL(rawUrl);
-
-	if (parsedUrl.protocol === "http:") {
-		parsedUrl.protocol = "ws:";
-	} else if (parsedUrl.protocol === "https:") {
-		parsedUrl.protocol = "wss:";
-	}
-
-	// This maps http→ws and https→wss; it does not *upgrade*. An env var that already
-	// says `ws://` stays plaintext, and so does the localhost fallback — which is fine in
-	// dev over http, and a silent downgrade of every session document in production.
-	// Browsers block ws:// from an https:// page anyway, so the alternative to failing
-	// here is an opaque "connection failed" with no stated cause. Fail loud instead, per
-	// the error-handling contract's startup-misconfiguration rule.
-	if (pageIsSecure && parsedUrl.protocol === "ws:") {
-		throw new Error(
-			`[config] ${envVarName} resolves to an insecure ws:// URL (${parsedUrl.origin}) ` +
-				`while the app is served over HTTPS. Set ${envVarName} to an https:// or wss:// ` +
-				`origin — session documents and access tokens travel over this socket.`,
-		);
-	}
-
-	parsedUrl.pathname = "";
-	parsedUrl.search = "";
-	parsedUrl.hash = "";
-
-	return trimTrailingSlash(parsedUrl.toString());
-};
+/** Like readEnv, for URLs: a path-only value (`/backend`) resolves against the page's origin. */
+const readUrlEnv = (value: string | undefined, fallback: string, name?: string) =>
+	resolveAgainstPage(readEnv(value, fallback, name));
 
 const getDefaultPeerPath = (pathname: string) => {
 	if (!pathname || pathname === "/") {
@@ -80,15 +46,15 @@ const getDefaultPeerPath = (pathname: string) => {
 };
 
 /** API base URL (from VITE_API_URL). */
-export const API_URL = trimTrailingSlash(readEnv(import.meta.env.VITE_API_URL, "http://localhost:6969", "VITE_API_URL"));
+export const API_URL = trimTrailingSlash(readUrlEnv(import.meta.env.VITE_API_URL, "http://localhost:6969", "VITE_API_URL"));
 /** WebSocket URL for Yjs collaborative editor (from VITE_WS_URL_QUILL). */
 export const WS_URL_YJS = toWebSocketBaseUrl(
-	readEnv(import.meta.env.VITE_WS_URL_QUILL, "ws://localhost:1234", "VITE_WS_URL_QUILL"),
+	readUrlEnv(import.meta.env.VITE_WS_URL_QUILL, "ws://localhost:1234", "VITE_WS_URL_QUILL"),
 	"VITE_WS_URL_QUILL",
 );
 /** WebSocket base URL for room presence. Defaults to the API origin when unset. */
 export const PRESENCE_WS_URL = toWebSocketBaseUrl(
-	readEnv(import.meta.env.VITE_WS_URL_PRESENCE, API_URL),
+	readUrlEnv(import.meta.env.VITE_WS_URL_PRESENCE, API_URL),
 	"VITE_WS_URL_PRESENCE",
 );
 /** WebSocket base URL for the encrypted 1:1 chat. Shares the Rust backend origin. */
@@ -100,7 +66,7 @@ export const CHAT_WS_URL = PRESENCE_WS_URL;
  * user-editable Blossom server list (`getServers()`/`Servers.tsx`) — chat attachments are
  * privileged client documents and must not be silently routable to a third-party host.
  */
-export const CHAT_BLOSSOM_URL = trimTrailingSlash(readEnv(import.meta.env.VITE_CHAT_BLOSSOM_URL, API_URL));
+export const CHAT_BLOSSOM_URL = trimTrailingSlash(readUrlEnv(import.meta.env.VITE_CHAT_BLOSSOM_URL, API_URL));
 /**
  * 1:1 client↔lawyer DM transport (from VITE_CHAT_TRANSPORT):
  *  - "mls" (default, incl. unset or unrecognized) — Marmot/MLS over WebAssembly (AD-65).
@@ -144,7 +110,7 @@ export const ROOM_CHAT_TRANSPORT: "yjs" | "mls" = ((): "yjs" | "mls" => {
 	return value === "yjs" ? "yjs" : "mls";
 })();
 
-const parsedPeerUrl = new URL(readEnv(import.meta.env.VITE_WS_URL_PEER, "ws://localhost:9000/peerjs"));
+const parsedPeerUrl = new URL(readUrlEnv(import.meta.env.VITE_WS_URL_PEER, "ws://localhost:9000/peerjs"));
 
 /**
  * STUN server list (from VITE_STUN_URLS, comma-separated `stun:host:port` entries).
@@ -238,5 +204,5 @@ export const PEER_CONFIG = {
 };
 /** Paywall / Lightning server URL (from VITE_PAYWALL_SERVER_URL). */
 export const PAYWALL_SERVER_URL = trimTrailingSlash(
-	readEnv(import.meta.env.VITE_PAYWALL_SERVER_URL, "http://localhost:8084", "VITE_PAYWALL_SERVER_URL"),
+	readUrlEnv(import.meta.env.VITE_PAYWALL_SERVER_URL, "http://localhost:8084", "VITE_PAYWALL_SERVER_URL"),
 );

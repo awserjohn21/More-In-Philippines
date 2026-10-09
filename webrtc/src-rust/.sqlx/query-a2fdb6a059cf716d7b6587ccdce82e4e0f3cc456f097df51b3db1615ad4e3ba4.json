@@ -1,0 +1,52 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT u.id, u.deactivated_at IS NULL AS \"active!\", u.role = 'lawyer' AS \"is_lawyer!\",\n                  aa.approval_status AS \"approval_status!\",\n                  u.role IN ('super_admin', 'host') AS \"is_super_admin!\",\n                  u.role IN ('paralegal', 'tech') AS \"is_paralegal!\"\n           FROM users u JOIN account_approval aa ON aa.user_id = u.id\n           WHERE u.npub = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int4"
+      },
+      {
+        "ordinal": 1,
+        "name": "active!",
+        "type_info": "Bool"
+      },
+      {
+        "ordinal": 2,
+        "name": "is_lawyer!",
+        "type_info": "Bool"
+      },
+      {
+        "ordinal": 3,
+        "name": "approval_status!",
+        "type_info": "Varchar"
+      },
+      {
+        "ordinal": 4,
+        "name": "is_super_admin!",
+        "type_info": "Bool"
+      },
+      {
+        "ordinal": 5,
+        "name": "is_paralegal!",
+        "type_info": "Bool"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      null,
+      null,
+      true,
+      null,
+      null
+    ]
+  },
+  "hash": "a2fdb6a059cf716d7b6587ccdce82e4e0f3cc456f097df51b3db1615ad4e3ba4"
+}

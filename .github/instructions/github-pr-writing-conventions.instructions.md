@@ -33,6 +33,7 @@ Write the PR body in GitHub-flavored Markdown. Keep it concise, organized, and a
 - Write for both developers and an attorney stakeholder.
 - Prefer short bullet points over prose paragraphs.
 - Keep the body easy to scan; avoid turning the PR into a design document.
+- Include database migration number if applicable.
 
 ### 📋 Summary
 

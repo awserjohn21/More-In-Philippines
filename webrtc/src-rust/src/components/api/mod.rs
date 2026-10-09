@@ -30,3 +30,4 @@ pub mod tab_permissions;
 pub mod turn;
 pub mod user_deletion;
 pub mod user_invites;
+pub mod vd_chunk;

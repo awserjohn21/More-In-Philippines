@@ -46,9 +46,38 @@ fn our_host(req: &HttpRequest) -> String {
     req.connection_info().host().to_string()
 }
 
+/// Absolute base for the descriptor `url`s this server hands out. Behind the deploy's Caddy the
+/// backend is served at `https://D/backend/...` with the prefix stripped before it gets here,
+/// so Caddy passes it back as `X-Forwarded-Prefix` -- without it the descriptor would point at
+/// `https://D/media/<sha>`, which is the SPA, not this server.
 fn base_url(req: &HttpRequest) -> String {
     let conn = req.connection_info();
-    format!("{}://{}", conn.scheme(), conn.host())
+    let prefix = forwarded_prefix(
+        req.headers()
+            .get("x-forwarded-prefix")
+            .and_then(|v| v.to_str().ok()),
+    );
+    format!("{}://{}{}", conn.scheme(), conn.host(), prefix)
+}
+
+/// Accepts only a plain `/segment[/segment]` path; anything else (empty, relative, `..`, odd
+/// characters) is ignored rather than echoed into a URL.
+fn forwarded_prefix(header: Option<&str>) -> &str {
+    let Some(raw) = header else { return "" };
+    let prefix = raw.trim_end_matches('/');
+    let valid = prefix.starts_with('/')
+        && prefix[1..].split('/').all(|seg| {
+            !seg.is_empty()
+                && seg != ".."
+                && seg
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.')
+        });
+    if valid {
+        prefix
+    } else {
+        ""
+    }
 }
 
 /// Strips a `.ext` suffix some clients append to the sha256 in a `GET`/`HEAD` path -- the
@@ -781,6 +810,31 @@ fn is_disallowed_ip(ip: &std::net::IpAddr) -> bool {
                 || v6.is_multicast()
                 || (v6.segments()[0] & 0xfe00) == 0xfc00 // unique local, fc00::/7
                 || (v6.segments()[0] & 0xffc0) == 0xfe80 // link-local, fe80::/10
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::forwarded_prefix;
+
+    #[test]
+    fn forwarded_prefix_accepts_plain_paths_only() {
+        assert_eq!(forwarded_prefix(None), "");
+        assert_eq!(forwarded_prefix(Some("/backend")), "/backend");
+        assert_eq!(forwarded_prefix(Some("/backend/")), "/backend");
+        assert_eq!(forwarded_prefix(Some("/a/b-c_d")), "/a/b-c_d");
+        for bad in [
+            "",
+            "/",
+            "backend",
+            "//evil.example",
+            "/../x",
+            "/a b",
+            "/a?x=1",
+            "https://x",
+        ] {
+            assert_eq!(forwarded_prefix(Some(bad)), "", "should reject {bad:?}");
         }
     }
 }

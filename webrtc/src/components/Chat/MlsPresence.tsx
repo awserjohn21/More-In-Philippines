@@ -32,8 +32,7 @@ const KEY_PACKAGE_FAILURES_BEFORE_WARNING = 3;
 const FRESH_MESSAGE_SLACK_MS = 120_000;
 
 /**
- * Mounted once at the app root (see `main.tsx`), a sibling of `<Routes/>` like
- * `EscalationWidget` — runs for the whole authenticated session regardless of
+ * Mounted once at the app root (see `main.tsx`), a sibling of `<Routes/>` — runs for the whole authenticated session regardless of
  * which page is open, not just while a `MlsChatSocket` happens to be open on
  * the Messages page.
  *

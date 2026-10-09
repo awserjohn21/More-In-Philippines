@@ -19,8 +19,3 @@ ALTER TABLE public.account_badges DROP CONSTRAINT IF EXISTS account_badges_npub_
 ALTER TABLE public.account_badges
     ADD CONSTRAINT account_badges_npub_fkey FOREIGN KEY (npub) REFERENCES public.users(npub)
         ON DELETE CASCADE ON UPDATE CASCADE;
-
-ALTER TABLE public.lawyer_badges DROP CONSTRAINT IF EXISTS lawyer_badges_npub_fkey;
-ALTER TABLE public.lawyer_badges
-    ADD CONSTRAINT lawyer_badges_npub_fkey FOREIGN KEY (npub) REFERENCES public.users(npub)
-        ON DELETE CASCADE ON UPDATE CASCADE;
