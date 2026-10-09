@@ -1,5 +1,5 @@
-//! Reads the pointer to the newest MIL - Online code chunks that the Monday job publishes to the
-//! chunk bucket (`chunk/latest.json`, written by `chunk-sync.yaml`). MIL - Offline phones sync
+//! Reads the pointer to the newest MIL - Online code chunks that the CI chunk-sync job publishes to the
+//! chunk bucket (`chunk/latest.json`, written by the `chunk-sync` job in `ci.yaml`). MIL - Offline phones sync
 //! from it to draft fixes for reports, so when it can't be read a phone shows its sync icon as
 //! failed and reports are drafted against stale or missing code.
 //!
