@@ -12,16 +12,31 @@ use crate::services::probono::lawyer_has_active_badge;
 use crate::services::probono_code as codes;
 use crate::utils::{get_month_name, is_code_valid_for_current_period};
 
+/// Parses the JSON body after the auth check: as an extractor it ran first, so a request with
+/// no token and a bad body got 400 instead of 401.
+fn parse_body<T: serde::de::DeserializeOwned>(body: &[u8]) -> Result<T, HttpResponse> {
+    serde_json::from_slice(body).map_err(|_| {
+        HttpResponse::BadRequest().json(json!({
+            "error": "The request body is missing a field or is not valid JSON.",
+            "code": "INVALID_BODY"
+        }))
+    })
+}
+
 #[post("/generate-monthly-probono-code")]
 pub async fn generate_monthly_probono_code(
     http_req: HttpRequest,
     db: web::Data<Database>,
     config: web::Data<Config>,
-    req: web::Json<GenerateMonthlyProBonoRequest>,
+    body: web::Bytes,
 ) -> impl Responder {
     let claims = match crate::auth::check_auth_bearer(&http_req) {
         Ok(c) => c,
         Err(e) => return e.error_response(),
+    };
+    let req: GenerateMonthlyProBonoRequest = match parse_body(&body) {
+        Ok(r) => r,
+        Err(resp) => return resp,
     };
     // Only the lawyer themselves can mint a code attributed to their own account —
     // previously `lawyer_id` was trusted straight from the request body, so anyone
@@ -230,11 +245,15 @@ pub async fn update_probono_limit(
     http_req: HttpRequest,
     db: web::Data<Database>,
     lawyer_id: web::Path<i32>,
-    req: web::Json<UpdateProBonoLimitRequest>,
+    body: web::Bytes,
 ) -> impl Responder {
     let claims = match crate::auth::check_auth_bearer(&http_req) {
         Ok(c) => c,
         Err(e) => return e.error_response(),
+    };
+    let req: UpdateProBonoLimitRequest = match parse_body(&body) {
+        Ok(r) => r,
+        Err(resp) => return resp,
     };
     if claims.role != "lawyer" || claims.user_id != *lawyer_id {
         return HttpResponse::Forbidden().json(json!({
@@ -365,11 +384,15 @@ pub async fn get_lawyer_monthly_probono_codes(
 pub async fn validate_monthly_probono_code(
     http_req: HttpRequest,
     db: web::Data<Database>,
-    req: web::Json<ValidateMonthlyProBonoRequest>,
+    body: web::Bytes,
 ) -> impl Responder {
     let claims = match crate::auth::check_auth_bearer(&http_req) {
         Ok(c) => c,
         Err(e) => return e.error_response(),
+    };
+    let req: ValidateMonthlyProBonoRequest = match parse_body(&body) {
+        Ok(r) => r,
+        Err(resp) => return resp,
     };
     // Derived from the token, not the request body — otherwise any caller could probe
     // whether an arbitrary other user has already used a pro-bono code this month.
@@ -544,11 +567,15 @@ pub async fn validate_monthly_probono_code(
 pub async fn use_monthly_probono_code(
     http_req: HttpRequest,
     db: web::Data<Database>,
-    req: web::Json<serde_json::Value>,
+    body: web::Bytes,
 ) -> impl Responder {
     let claims = match crate::auth::check_auth_bearer(&http_req) {
         Ok(c) => c,
         Err(e) => return e.error_response(),
+    };
+    let req: serde_json::Value = match parse_body(&body) {
+        Ok(r) => r,
+        Err(resp) => return resp,
     };
     // user_id is derived from the token, never trusted from the body — this endpoint
     // mutates state (burns a code, records usage), so a client-supplied user_id would
