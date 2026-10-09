@@ -29,6 +29,9 @@ name: API Integration Tests
 # really was a pull request merge, so a commit pushed straight to main (or edited on GitHub's
 # website) is tested but never deployed. See both jobs' comments at the bottom of this file, and
 # rollback.yaml for putting an earlier deploy back by hand.
+#
+# A seventh job, chunk-sync, runs after deploy and publishes the code chunks MIL - Offline
+# searches, unless the chunked source is unchanged.
 
 on:
   push:
@@ -841,3 +844,99 @@ jobs:
           docker rmi "$AR_HOST/backend:$TAG" || true
           rm -f "deploy-$TAG.tgz"
           docker image prune -f --filter "until=1h"
+
+  # Last, after deploy: the chunks MIL - Offline's drafting helper searches are cut from the
+  # code that just shipped, so a report's chunkSha matches what the server runs. Skips itself
+  # when nothing it chunks changed. Setup: webrtc/docs/vd-chunk/chunk-sync-runbook.md
+  chunk-sync:
+    needs: deploy
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: [self-hosted, autodrafter]
+    concurrency:
+      group: chunk-sync
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      CARGO_BUILD_JOBS: 3
+      GCP_WIF_PROVIDER: ${{ vars.GCP_WIF_PROVIDER || 'projects/751206866646/locations/global/workloadIdentityPools/github/providers/autodrafter-repo' }}
+      GCP_DEPLOY_SA: ${{ vars.GCP_DEPLOY_SA || 'cd-deployer@white-list-504802-c8.iam.gserviceaccount.com' }}
+      CHUNK_BUCKET: ${{ vars.CHUNK_BUCKET || 'moreinlaw-chunk' }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      # Its own toolchain and target dir, kept on the runner between runs: a cold build of
+      # onnxruntime and friends is most of this job's time. Not the shared ~/.cargo, which two
+      # runner instances invoking rustup at once corrupted; the concurrency group above means
+      # only one run ever uses this one. Delete the directory to pick up a newer Rust.
+      - name: Ensure cargo/rustup are on PATH
+        run: |
+          cache="$HOME/.cache/autodrafter-chunk-sync"
+          echo "$cache/cargo/bin" >> "$GITHUB_PATH"
+          echo "CARGO_HOME=$cache/cargo" >> "$GITHUB_ENV"
+          echo "RUSTUP_HOME=$cache/rustup" >> "$GITHUB_ENV"
+          echo "CARGO_TARGET_DIR=$cache/target" >> "$GITHUB_ENV"
+
+      - name: Sign in to Google Cloud as cd-deployer
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ env.GCP_WIF_PROVIDER }}
+          service_account: ${{ env.GCP_DEPLOY_SA }}
+      - name: Set up gcloud
+        uses: google-github-actions/setup-gcloud@v2
+
+      # Signed in before the cut so an unchanged source costs seconds, not a rebuild. Any failure
+      # to decide (first run, bad JSON, the published commit gone from the remote) means publish.
+      - name: Skip if the chunked source is already published
+        id: check
+        run: |
+          published=$(gcloud storage cat "gs://$CHUNK_BUCKET/chunk/latest.json" 2>/dev/null | jq -r '.ad_sha' 2>/dev/null || true)
+          if [ -n "$published" ] && git fetch --no-tags --depth=1 origin "$published" 2>/dev/null \
+              && git diff --quiet "$published" "$GITHUB_SHA" -- \
+                webrtc/src-rust/src webrtc/src webrtc/code-chunker webrtc/scripts/chunker.sh; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            echo "::notice::Chunked source unchanged since $published; nothing to publish"
+          fi
+
+      - name: Install rustup itself into the isolated CARGO_HOME
+        if: steps.check.outputs.skip != 'true'
+        run: |
+          [ -x "$CARGO_HOME/bin/rustup" ] || curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --no-modify-path --default-toolchain stable
+
+      # Fails here, before anything is uploaded, if the chunker's tests or the chunk self-check fail.
+      - name: Cut the chunks
+        if: steps.check.outputs.skip != 'true'
+        run: bash webrtc/scripts/chunker.sh "$RUNNER_TEMP/chunk"
+
+      # --no-clobber: cd-deployer can add objects but not overwrite them, and a re-run on the
+      # same commit has nothing new to say.
+      - name: Upload the chunks and their vectors
+        if: steps.check.outputs.skip != 'true'
+        run: |
+          gcloud storage cp --no-clobber "$RUNNER_TEMP/chunk/chunk.json" \
+            "gs://$CHUNK_BUCKET/chunk/$GITHUB_SHA/chunk.json"
+          gcloud storage cp --no-clobber "$RUNNER_TEMP/chunk/chunk.bin" \
+            "gs://$CHUNK_BUCKET/chunk/$GITHUB_SHA/chunk.bin"
+
+      # Last, so the helper only ever sees a pointer to chunks that finished uploading.
+      - name: Publish latest.json
+        if: steps.check.outputs.skip != 'true'
+        run: |
+          source "$RUNNER_TEMP/chunk/meta.env"
+          jq -n \
+            --arg ad_sha "$GITHUB_SHA" \
+            --arg path "chunk/$GITHUB_SHA/chunk.json" \
+            --arg bin_path "chunk/$GITHUB_SHA/chunk.bin" \
+            --arg bin_sha256 "$BIN_SHA256" \
+            --argjson bin_bytes "$BIN_BYTES" \
+            --arg sha256 "$SHA256" \
+            --arg synced_at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            --argjson bytes "$BYTES" \
+            --argjson format_version "$FORMAT_VERSION" \
+            --argjson chunks "$CHUNKS" \
+            '{ad_sha: $ad_sha, format_version: $format_version, path: $path, bin_path: $bin_path, bin_bytes: $bin_bytes, bin_sha256: $bin_sha256, bytes: $bytes, sha256: $sha256, chunks: $chunks, synced_at: $synced_at}' \
+            > "$RUNNER_TEMP/latest.json"
+          cat "$RUNNER_TEMP/latest.json"
+          gcloud storage cp "$RUNNER_TEMP/latest.json" "gs://$CHUNK_BUCKET/chunk/latest.json"
