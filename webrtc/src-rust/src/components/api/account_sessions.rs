@@ -17,11 +17,17 @@ use crate::components::services::lawyer_revocation::{revoke_lawyer, RevocationAc
 use crate::components::structs::auth::Claims;
 
 pub fn configure(cfg: &mut web::ServiceConfig) {
+    // Resources, not a `/account` scope: a scope claims the whole prefix and would 404 the
+    // other `/account/*` routes registered after it (badge, tour).
     cfg.service(
-        web::scope("/account")
+        web::resource("/account/sign_out_everywhere")
             .wrap(from_fn(bearer_auth_middleware))
-            .route("/sign_out_everywhere", web::post().to(sign_out_everywhere))
-            .route("/report_lost_device", web::post().to(report_lost_device)),
+            .route(web::post().to(sign_out_everywhere)),
+    )
+    .service(
+        web::resource("/account/report_lost_device")
+            .wrap(from_fn(bearer_auth_middleware))
+            .route(web::post().to(report_lost_device)),
     );
 }
 
