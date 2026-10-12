@@ -175,9 +175,10 @@ for the next free number, not `ls db/migrations/`. As of this write-up its comme
 | `092` | lawyer-verification | `092_lawyer_verification_renewal.sql` — `verification_status` and `last_renewed_at` on `lawyer_approval_requests`, plus a trigger that restarts the 30-day window on approval. |
 | `093` | lawyer-verification | `093_lawyer_roll_number_link.sql` — keyed hash of the IBP roll number on `lawyer_profiles` and submissions, `account_badges.retired_npub`, and `ON UPDATE CASCADE` on the badge `npub` FKs so a confirmed link can move a lawyer to a new key. (The other branch that held 093 moved off it, 2026-10-08.) |
 | `094` | lawyer-verification | `094_affidavit_evidence_keys.sql` — wrapped per-submission file key, key version, destroyed-at and reviewed hash on `affidavit_screening_submissions`. Registered as 090; renumbered before merge because main's `090_vd_report_outbox.sql` took 090. No dependency on 091–093. |
-| `095` | probono-hash-codes | `095_probono_code_hash.sql` — hashed pro bono codes (HMAC issued, only the SHA-256 stored). |
+| `095` | probono-hash-codes | `095_probono_code_hash.sql` — `pro_bono_codes.code_hash` (unique), `code_kind`, `code_issued_at_unix`, `code_nonce`; `code` nullable; backfills legacy hashes. |
 | `096` | lawyer-verification | `096_affidavit_watermark.sql` — watermark hash, wrapped key and object keys of the stamped copy on `affidavit_screening_submissions`, plus the ingest match pointer. |
 | `097` | lawyer-verification | `097_lawyer_display_names.sql` — `verified_name` (set at approval), `nostr_display_name` and its timestamp on `lawyer_profiles`; backfills `verified_name` for approved lawyers. |
+| `098` | probono-hash-codes (landing follow-up) | `098_host_branding_welcome_line.sql` — adds `host_branding.welcome_line` (≤160 chars), the host-set line under the instance name on the landing page. |
 | `099` | lawyer-verification | `099_lawyer_key_compromised.sql` — widens the `verification_status` CHECK on `lawyer_approval_requests` with `compromised`, for a key reported lost. |
 
 Next free number: **100**.

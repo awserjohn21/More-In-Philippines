@@ -31,7 +31,8 @@ import { paywallFetch } from "../../Utils/paywallClient";
 
 interface MonthlyProBonoCode {
   id: number;
-  code: string;
+  /** Recomputed server-side; null when it cannot be (e.g. the issuing key is not configured). */
+  code: string | null;
   description: string | null;
   valid_month: number;
   valid_year: number;
@@ -174,7 +175,8 @@ export default function MonthlyProBonoCodeManager({ lawyerId, surface = "sage" }
     }
   };
 
-  const copyToClipboard = (code: string) => {
+  const copyToClipboard = (code: string | null) => {
+    if (!code) return;
     navigator.clipboard.writeText(code);
     setCopiedCode(code);
     setTimeout(() => setCopiedCode(null), 2000);
@@ -352,7 +354,7 @@ export default function MonthlyProBonoCodeManager({ lawyerId, surface = "sage" }
             <>
               <Box sx={{ display: "flex", gap: 1, alignItems: "center", mb: 1 }}>
                 <TextField
-                  value={activeCode.code}
+                  value={activeCode.code ?? "Unavailable"}
                   fullWidth
                   size="small"
                   slotProps={{
@@ -364,6 +366,7 @@ export default function MonthlyProBonoCodeManager({ lawyerId, surface = "sage" }
                 />
                 <IconButton
                   size="small"
+                  disabled={!activeCode.code}
                   onClick={() => copyToClipboard(activeCode.code)}
                   sx={{
                     border: "1px solid",
@@ -503,6 +506,7 @@ export default function MonthlyProBonoCodeManager({ lawyerId, surface = "sage" }
                 secondaryAction={
                   <IconButton
                     size="small"
+                    disabled={!code.code}
                     onClick={() => copyToClipboard(code.code)}
                     sx={{
                       color: copiedCode === code.code ? "success.main" : "text.secondary",
@@ -559,6 +563,7 @@ export default function MonthlyProBonoCodeManager({ lawyerId, surface = "sage" }
                 secondaryAction={
                   <IconButton
                     size="small"
+                    disabled={!code.code}
                     onClick={() => copyToClipboard(code.code)}
                     sx={{
                       color: copiedCode === code.code ? "success.main" : "text.secondary",

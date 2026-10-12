@@ -4392,6 +4392,7 @@ dependencies = [
  "dotenv",
  "env_logger",
  "hex",
+ "hmac 0.12.1",
  "jsonwebtoken 11.0.0",
  "lightning-invoice",
  "nostr-sdk 0.30.0",

@@ -13,7 +13,7 @@ use crate::components::errors::ApiError;
 use crate::components::services::audit_log::{log_event, LogEventParams};
 use crate::components::structs::host_branding::{
     validate_color, validate_icon_key, validate_logo_data_url, validate_product_name,
-    HostBrandingResponse, UpdateHostBrandingRequest,
+    validate_welcome_line, HostBrandingResponse, UpdateHostBrandingRequest,
 };
 
 type BrandingRow = (
@@ -23,9 +23,11 @@ type BrandingRow = (
     Option<String>,
     Option<String>,
     Option<String>,
+    Option<String>,
 );
 
-const SELECT_COLS: &str = "product_name, accent_color, sidebar_color, highlight_color, \
+const SELECT_COLS: &str =
+    "product_name, welcome_line, accent_color, sidebar_color, highlight_color, \
                            icon_key, logo_data_url";
 
 async fn load(pool: &PgPool) -> Result<HostBrandingResponse, ApiError> {
@@ -40,10 +42,18 @@ async fn load(pool: &PgPool) -> Result<HostBrandingResponse, ApiError> {
     })?;
 
     // A missing row is the default branding, not an error: the instance simply looks as built.
-    let (product_name, accent_color, sidebar_color, highlight_color, icon_key, logo_data_url) =
-        row.unwrap_or_default();
+    let (
+        product_name,
+        welcome_line,
+        accent_color,
+        sidebar_color,
+        highlight_color,
+        icon_key,
+        logo_data_url,
+    ) = row.unwrap_or_default();
     Ok(HostBrandingResponse {
         product_name,
+        welcome_line,
         accent_color,
         sidebar_color,
         highlight_color,
@@ -78,6 +88,8 @@ pub async fn update_host_branding(
     let claims = check_auth_bearer(&req)?;
 
     let name = validate_product_name(body.product_name.as_ref()).map_err(ApiError::BadRequest)?;
+    let welcome =
+        validate_welcome_line(body.welcome_line.as_ref()).map_err(ApiError::BadRequest)?;
     let accent = validate_color(body.accent_color.as_ref(), "Accent colour")
         .map_err(ApiError::BadRequest)?;
     let sidebar = validate_color(body.sidebar_color.as_ref(), "Sidebar colour")
@@ -88,6 +100,7 @@ pub async fn update_host_branding(
     let logo = validate_logo_data_url(body.logo_data_url.as_ref()).map_err(ApiError::BadRequest)?;
 
     let (name_set, name_val) = name.to_bind();
+    let (welcome_set, welcome_val) = welcome.to_bind();
     let (accent_set, accent_val) = accent.to_bind();
     let (sidebar_set, sidebar_val) = sidebar.to_bind();
     let (highlight_set, highlight_val) = highlight.to_bind();
@@ -99,8 +112,8 @@ pub async fn update_host_branding(
     sqlx::query(
         "INSERT INTO host_branding (id, product_name, accent_color, sidebar_color,
                                     highlight_color, icon_key, logo_data_url,
-                                    updated_by_user_id, updated_at)
-         VALUES (1, $2, $4, $6, $8, $10, $12, $13, now())
+                                    welcome_line, updated_by_user_id, updated_at)
+         VALUES (1, $2, $4, $6, $8, $10, $12, $15, $13, now())
          ON CONFLICT (id) DO UPDATE SET
              product_name    = CASE WHEN $1  THEN $2  ELSE host_branding.product_name    END,
              accent_color    = CASE WHEN $3  THEN $4  ELSE host_branding.accent_color    END,
@@ -108,6 +121,7 @@ pub async fn update_host_branding(
              highlight_color = CASE WHEN $7  THEN $8  ELSE host_branding.highlight_color END,
              icon_key        = CASE WHEN $9  THEN $10 ELSE host_branding.icon_key        END,
              logo_data_url   = CASE WHEN $11 THEN $12 ELSE host_branding.logo_data_url   END,
+             welcome_line    = CASE WHEN $14 THEN $15 ELSE host_branding.welcome_line    END,
              updated_by_user_id = $13,
              updated_at         = now()",
     )
@@ -124,6 +138,8 @@ pub async fn update_host_branding(
     .bind(logo_set)
     .bind(logo_val)
     .bind(claims.user_id)
+    .bind(welcome_set)
+    .bind(welcome_val)
     .execute(pool.get_ref())
     .await
     .map_err(|e| {
@@ -144,6 +160,7 @@ pub async fn update_host_branding(
             message: "Host branding updated",
             details: Some(serde_json::json!({
                 "product_name_changed": name_set,
+                "welcome_line_changed": welcome_set,
                 "accent_changed": accent_set,
                 "sidebar_changed": sidebar_set,
                 "highlight_changed": highlight_set,

@@ -16,7 +16,7 @@ cd "$(dirname "$0")/.."
 trap 'docker compose --env-file .env.test down -v' EXIT
 
 echo "==> Booting test-db + backend (fresh reset, stay up for the whole run)"
-docker compose --env-file .env.test up -d --wait test-db backend
+docker compose --env-file .env.test up -d --wait test-db backend paywall
 
 for collection in postman/collections/*.json; do
   name="$(basename "$collection")"

@@ -19,6 +19,7 @@ pub mod lawyer_onboarding;
 pub mod lawyer_verification;
 pub mod matters;
 pub mod notifications;
+pub mod probono_codes;
 pub mod profile_display_name;
 pub mod referrals;
 pub mod rooms;

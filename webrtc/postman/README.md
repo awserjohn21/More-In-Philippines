@@ -227,6 +227,13 @@ checks Docker is installed/running and creates the `.env.test` file this depends
 - Runs one job per collection file, in parallel
 - Each job gets its own fresh, throwaway `test-db` + `backend`
 
+**Paywall service (`pro_bono.json`):** the pro bono issue/validate/redeem routes live in the
+separate `paywall` binary (`{{paywallUrl}}`, port 8084), declared under the compose profile
+`paywall` so only this collection pays for it. CI sets `COMPOSE_PROFILES=paywall` for that
+leg and `run-all.sh` starts it by name; for a manual single-collection run add
+`COMPOSE_PROFILES=paywall` to the command below. Both services need `PROBONO_CODE_HMAC_KEY`
+(set by `setup-docker.sh` in `.env.test`).
+
 **Running a single collection manually** (e.g. while iterating on one handler):
 
 ```bash

@@ -37,15 +37,9 @@ jest.mock("../../components/Client/useLawyerDisplayName", () => ({
   useLawyerDisplayName: () => null,
 }));
 
-const copyTextToClipboard = jest.fn<Promise<boolean>, [string]>(() => Promise.resolve(true));
-jest.mock("../../components/Utils/clipboard", () => ({
-  __esModule: true,
-  copyTextToClipboard: (text: string) => copyTextToClipboard(text),
-}));
-
 const mockedApi = api as unknown as { get: jest.Mock; post: jest.Mock };
 
-const CODE = "a".repeat(64);
+const CODE = "ABCD-EFGH-JKMN-PQRS";
 
 /** One unread `probono_approved` row, shaped as GET /api/notifications returns it. */
 function approvedNotification(body: Record<string, unknown>) {
@@ -82,7 +76,6 @@ async function openBellAndTapTheRow() {
 describe("client pro-bono approval notification", () => {
   beforeEach(() => {
     mockNavigate.mockReset();
-    copyTextToClipboard.mockClear();
     mockedApi.get.mockReset();
     mockedApi.post.mockResolvedValue({ data: {} });
     window.matchMedia = jest.fn().mockImplementation((query: string) => ({
@@ -96,34 +89,29 @@ describe("client pro-bono approval notification", () => {
     }));
   });
 
-  it("navigates to booking with the code in state, not the URL", async () => {
-    mockNotifications([approvedNotification({ code: CODE, lawyer_npub: "npub1atty", lawyer_id: 3 })]);
+  it("navigates to booking flagged as an approval, with no code in state or URL", async () => {
+    mockNotifications([approvedNotification({ lawyer_npub: "npub1atty", lawyer_id: 3 })]);
 
     await openBellAndTapTheRow();
 
-    // `location.state`, not a query param: a pro-bono code is single-use and must not end up
-    // in a URL that gets copied, shared or logged.
+    // The code is fetched on the booking page after login; nothing about it rides in
+    // the URL or the router state.
     await waitFor(() =>
-      expect(mockNavigate).toHaveBeenCalledWith("/book/3", { state: { proBonoCode: CODE } }),
+      expect(mockNavigate).toHaveBeenCalledWith("/book/3", { state: { proBonoApproved: true } }),
     );
-    // Routing replaces the copy, rather than doing both — a clipboard write the client
-    // never asked for is noise once they are already on the page that spends the code.
-    expect(copyTextToClipboard).not.toHaveBeenCalled();
   });
 
-  it("falls back to copying the code when the body names no lawyer to book with", async () => {
-    // Rows written before `lawyer_id` was included in the body, and any body that fails to
-    // parse — there is nothing to route to, so the code itself is what gets handed over.
-    mockNotifications([approvedNotification({ code: CODE, lawyer_npub: "npub1atty" })]);
+  it("does not navigate when the body names no lawyer to book with", async () => {
+    mockNotifications([approvedNotification({ lawyer_npub: "npub1atty" })]);
 
     await openBellAndTapTheRow();
 
-    await waitFor(() => expect(copyTextToClipboard).toHaveBeenCalledWith(CODE));
+    await waitFor(() => expect(mockedApi.post).toHaveBeenCalled());
     expect(mockNavigate).not.toHaveBeenCalledWith(expect.stringContaining("/book/"), expect.anything());
   });
 
-  it("says what the tap will do, so the outcome is not a surprise", async () => {
-    mockNotifications([approvedNotification({ code: CODE, lawyer_npub: "npub1atty", lawyer_id: 3 })]);
+  it("says what the tap will do and never shows a code", async () => {
+    mockNotifications([approvedNotification({ lawyer_npub: "npub1atty", lawyer_id: 3 })]);
 
     render(
       <MemoryRouter>
@@ -132,6 +120,7 @@ describe("client pro-bono approval notification", () => {
     );
     fireEvent.click(await screen.findByLabelText("Notifications"));
 
-    expect(await screen.findByText("Tap to book — code applied automatically")).toBeInTheDocument();
+    expect(await screen.findByText("Tap to book — your code is applied automatically")).toBeInTheDocument();
+    expect(screen.queryByText(CODE)).not.toBeInTheDocument();
   });
 });

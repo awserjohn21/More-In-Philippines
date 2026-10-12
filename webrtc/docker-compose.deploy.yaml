@@ -73,6 +73,7 @@ services:
       JWT_SECRET: ${JWT_SECRET}
       AUTODRAFTER_SECRET: ${AUTODRAFTER_SECRET}
       CHAT_ENCRYPTION_KEY: ${CHAT_ENCRYPTION_KEY}
+      PROBONO_CODE_HMAC_KEY: ${PROBONO_CODE_HMAC_KEY:-}
       # main.rs's hardcoded CORS fallback list is old dev-LAN IPs — useless here, must be
       # set explicitly to wherever Caddy is actually serving the frontend from.
       CORS_ALLOWED_ORIGINS: https://${DEPLOY_DOMAIN}
@@ -191,6 +192,7 @@ services:
       USE_HTTPS: "false" # Caddy terminates TLS, same as the backend
       JWT_SECRET: ${JWT_SECRET}
       AUTODRAFTER_SECRET: ${AUTODRAFTER_SECRET}
+      PROBONO_CODE_HMAC_KEY: ${PROBONO_CODE_HMAC_KEY:-}
       # PAYMENT_GATE: unset means paid booking is refused and pro bono is the only route.
       PAYMENTS_ENABLED: ${PAYMENTS_ENABLED:-}
       # Paid booking only. Optional while PAYMENTS_ENABLED is off (the paywall starts without them

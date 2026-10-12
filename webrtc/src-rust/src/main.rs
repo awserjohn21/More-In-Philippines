@@ -42,6 +42,7 @@ use crate::components::authentication::super_admin_auth::{
 use crate::components::authentication::tab_guard::{require_tab_lawyers, require_tab_schedule};
 use crate::components::authentication::unified_auth::verify_unified_login;
 use crate::components::services::message_crypto::{self, ChatKey};
+use crate::components::services::probono_code::CodeKey;
 use crate::components::structs::auth::ChallengeStore;
 use crate::components::websockets::chat::{ws_dm, ChatManager};
 use crate::components::websockets::video_conference::{
@@ -62,6 +63,7 @@ use crate::components::api::lawyer_cleanup_settings::{
 use crate::components::api::notifications::{
     get_unread_count, list_notifications, mark_notification_read,
 };
+use crate::components::api::probono_codes::{list_probono_codes, ProbonoCodeKey};
 use crate::components::api::rooms::get_room_access;
 use crate::components::api::session_events::record_session_event;
 // `superadmin_screening`'s imports are deliberately absent: `dedf7e6` removed the firm-wide
@@ -294,6 +296,15 @@ async fn main() -> std::io::Result<()> {
         .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
     components::services::roll_number::init()
         .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+    // Pro bono code HMAC key. Unset only disables issuing new codes; a set-but-malformed
+    // value fails the boot.
+    let probono_key = ProbonoCodeKey(
+        CodeKey::from_env().map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?,
+    );
+    if probono_key.0.is_none() {
+        tracing::warn!("PROBONO_CODE_HMAC_KEY not set: approving pro bono requests is disabled");
+    }
+
     crate::components::services::storage::check_messaging_bucket()
         .map_err(|msg| std::io::Error::new(std::io::ErrorKind::InvalidInput, msg))?;
 
@@ -546,6 +557,7 @@ async fn main() -> std::io::Result<()> {
             .app_data(web::Data::new(server.clone()))
             .app_data(web::Data::new(chat_server.clone()))
             .app_data(web::Data::new(chat_key.clone()))
+            .app_data(web::Data::new(probono_key.clone()))
             .app_data(web::Data::new(pool.clone()))
             .app_data(tab_access_cache.clone())
             .app_data(host_github_config_cache.clone())
@@ -1266,6 +1278,12 @@ async fn main() -> std::io::Result<()> {
                             .wrap(from_fn(require_approved_lawyer_role))
                             .route(web::post().to(update_screening_decision)),
                     ),
+            )
+            // A client's own reserved codes / a lawyer's issued codes, recomputed on demand.
+            .service(
+                web::scope("/probono/codes")
+                    .wrap(from_fn(bearer_auth_middleware))
+                    .route("", web::get().to(list_probono_codes)),
             )
             // Read-only, non-sensitive (just a boolean) — any authenticated role can check
             // whether a given lawyer currently has pro bono stock, e.g. the booking page

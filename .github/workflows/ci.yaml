@@ -315,6 +315,7 @@ jobs:
           USE_HTTPS=${{ secrets.USE_HTTPS }}
           AUTODRAFTER_SECRET=${{ secrets.AUTODRAFTER_SECRET }}
           CHAT_ENCRYPTION_KEY=${{ secrets.CHAT_ENCRYPTION_KEY || '0000000000000000000000000000000000000000000000000000000000000000' }}
+          PROBONO_CODE_HMAC_KEY=${{ secrets.PROBONO_CODE_HMAC_KEY || '1111111111111111111111111111111111111111111111111111111111111111' }}
           EOF
 
       - name: Run integration tests (${{ matrix.collection }})
@@ -333,6 +334,8 @@ jobs:
           # containers/networks/volumes would share the same default project name and
           # collide with each other instead of staying isolated.
           COMPOSE_PROJECT_NAME: ci-${{ github.run_id }}-${{ strategy.job-index }}
+          # The paywall service (pro bono issue/redeem) is only needed by this collection.
+          COMPOSE_PROFILES: ${{ matrix.collection == 'pro_bono.json' && 'paywall' || '' }}
         run: |
           cd webrtc && docker compose up \
             --no-build \

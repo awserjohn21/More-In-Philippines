@@ -1,12 +1,5 @@
 // src/utils.rs
 use chrono::Datelike;
-use rand::Rng;
-
-pub fn generate_pro_bono_code() -> String {
-    let mut rng = rand::thread_rng();
-    let bytes: Vec<u8> = (0..32).map(|_| rng.gen()).collect();
-    hex::encode(bytes)
-}
 
 pub fn get_month_name(month: i32) -> &'static str {
     match month {
@@ -31,8 +24,4 @@ pub fn is_code_valid_for_current_period(code_month: i32, code_year: i32) -> bool
     let current_month = now.month() as i32;
     let current_year = now.year();
     code_month == current_month && code_year == current_year
-}
-
-pub fn validate_hex_string(s: &str, expected_len: usize) -> bool {
-    s.len() == expected_len && s.chars().all(|c| c.is_ascii_hexdigit())
 }
