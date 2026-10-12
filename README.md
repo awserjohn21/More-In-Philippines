@@ -551,7 +551,6 @@ MIL-Online/
     │   ├── main.tsx            # entry point
     │   ├── App.tsx             # root component and routing
     │   ├── config/api.ts       # reads VITE_* settings
-    │   ├── constants/texts.ts  # long fixed strings
     │   └── components/
     │       ├── Routes/         # router and route guards
     │       ├── SessionPage.tsx # a session: document, video, chat
