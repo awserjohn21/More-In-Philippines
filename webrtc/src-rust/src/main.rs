@@ -299,6 +299,9 @@ async fn main() -> std::io::Result<()> {
         tracing::warn!("PROBONO_CODE_HMAC_KEY not set: approving pro bono requests is disabled");
     }
 
+    crate::components::services::storage::check_messaging_bucket()
+        .map_err(|msg| std::io::Error::new(std::io::ErrorKind::InvalidInput, msg))?;
+
     // Initialize database pool
     let db_url = std::env::var("DATABASE_URL").map_err(|e| {
         std::io::Error::new(

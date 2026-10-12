@@ -26,6 +26,7 @@ import { getActiveAuthContext } from '../Utils/AuthContext';
 import { showAlert } from '../Utils/AlertContext';
 import { UNSENT_WAITING_TEXT, confirmDiscardUnsent } from "../Chat/unsentGuard";
 import { CHAT_TRANSPORT } from '../../config/api';
+import { chatEncryptionLabel } from '../Utils/chatEncryptionLabel';
 import PaymentModal from './Calendar/PaymentModal';
 import {
   readPendingPayment,
@@ -865,7 +866,7 @@ export default function BookingPage() {
                   }}
                 >
                   <Typography variant="body2">
-                    Encrypted at rest — send a message to ask a question before you book.
+                    {chatEncryptionLabel(CHAT_TRANSPORT).phrase} — send a message to ask a question before you book.
                   </Typography>
                 </Box>
 
