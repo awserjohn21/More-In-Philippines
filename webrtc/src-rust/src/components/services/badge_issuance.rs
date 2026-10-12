@@ -128,7 +128,8 @@ pub async fn attempt_account_badge(pool: &PgPool, npub: &str, badge_type: &str) 
         None
     };
 
-    let image_bytes = generate_badge_image(&row.full_name, npub, Utc::now(), badge_type);
+    let (name, product) = badge_card_text(pool, npub, &row.full_name).await;
+    let image_bytes = generate_badge_image(&name, npub, Utc::now(), badge_type, &product);
     let b64 = general_purpose::STANDARD.encode(&image_bytes);
     let badge_data = format!("data:image/jpeg;base64,{}", b64);
 
@@ -235,4 +236,67 @@ mod tests {
             );
         }
     }
+}
+
+/// Name and instance name printed on a badge card: the verified name when there is one, else
+/// `fallback_name`; the Host's product name, else MoreInLaw. Read errors fall back silently,
+/// because a badge picture is never worth failing a request over.
+pub(crate) async fn badge_card_text(
+    pool: &PgPool,
+    npub: &str,
+    fallback_name: &str,
+) -> (String, String) {
+    let verified: Option<String> = sqlx::query_scalar(
+        "SELECT NULLIF(btrim(lp.verified_name), '') FROM users u
+           JOIN lawyer_profiles lp ON lp.user_id = u.id WHERE u.npub = $1",
+    )
+    .bind(npub)
+    .fetch_optional(pool)
+    .await
+    .ok()
+    .flatten()
+    .flatten();
+    let product: Option<String> = sqlx::query_scalar(
+        "SELECT NULLIF(btrim(product_name), '') FROM host_branding WHERE id = 1",
+    )
+    .fetch_optional(pool)
+    .await
+    .ok()
+    .flatten()
+    .flatten();
+    (
+        verified.unwrap_or_else(|| fallback_name.to_string()),
+        product.unwrap_or_else(|| "MoreInLaw".to_string()),
+    )
+}
+
+/// Renders the caller's badge from current data (name, instance name), so a card issued before
+/// a rename or before verification never shows stale text. `None` only if the user is gone.
+pub(crate) async fn render_badge_data_url(
+    pool: &PgPool,
+    npub: &str,
+    badge_type: &str,
+    issued_at: chrono::DateTime<Utc>,
+) -> Option<String> {
+    // Same sources issuance uses: latest application, staff profile, else the npub.
+    let fallback: String = sqlx::query_scalar(
+        "SELECT COALESCE(
+                (SELECT NULLIF(btrim(full_name), '') FROM affidavit_screening_submissions
+                  WHERE lawyer_id = u.id ORDER BY created_at DESC LIMIT 1),
+                (SELECT NULLIF(btrim(full_name), '') FROM admin_persona_profiles
+                  WHERE user_id = u.id ORDER BY id DESC LIMIT 1),
+                u.npub)
+           FROM users u WHERE u.npub = $1",
+    )
+    .bind(npub)
+    .fetch_optional(pool)
+    .await
+    .ok()
+    .flatten()?;
+    let (name, product) = badge_card_text(pool, npub, &fallback).await;
+    let bytes = generate_badge_image(&name, npub, issued_at, badge_type, &product);
+    Some(format!(
+        "data:image/jpeg;base64,{}",
+        general_purpose::STANDARD.encode(&bytes)
+    ))
 }
