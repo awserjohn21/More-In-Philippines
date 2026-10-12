@@ -4,8 +4,8 @@
  * The regression this guards: every caller inside the app navigates with
  * `state: { lawyer }`, so the page took that as given and rendered "No attorney selected.
  * Please start booking again from the Dashboard." for anyone who arrived any other way.
- * The pro-bono approval notification is exactly that case — it carries only the reserved
- * code — so the whole point of that flow ("pick a time and the code is applied for you")
+ * The pro-bono approval notification is exactly that case — it carries only an approval
+ * flag and the lawyer's id — so the whole point of that flow ("pick a time and the code is applied for you")
  * landed on a dead end telling the client to start over. A reloaded or shared /book/:id
  * link had the same problem.
  *
@@ -96,6 +96,11 @@ function mockEndpoints(lawyers: { id: number; npub: string }[]) {
       return Promise.resolve({ data: { lawyer_badged: true } });
     }
     if (url.startsWith('/db_api/get_my_bookings/')) return Promise.resolve({ data: [] });
+    if (url === '/probono/codes') {
+      return Promise.resolve({
+        data: [{ id: 1, lawyer_id: 3, valid_month: 10, valid_year: 2026, is_used: false, code: 'ABCD-EFGH-JKMN-PQRS' }],
+      });
+    }
     return Promise.resolve({ data: {} });
   });
 }
@@ -117,15 +122,24 @@ describe('BookingPage reached without a lawyer in location.state', () => {
     localStorage.clear();
   });
 
-  it('resolves the lawyer from the URL when the pro-bono notification sends only a code', async () => {
+  it('resolves the lawyer from the URL when the pro-bono notification sends no lawyer', async () => {
     mockEndpoints([{ id: 3, npub: 'npub1atty' }]);
 
-    renderAt({ proBonoCode: 'a'.repeat(64) });
+    renderAt({ proBonoApproved: true });
 
     // The name proves it resolved id -> npub -> kind-0 metadata. It renders in more than
     // one place (header and booking summary), so this asserts presence, not uniqueness.
     expect((await screen.findAllByText('Atty. Reyes')).length).toBeGreaterThan(0);
     expect(screen.queryByText(DEAD_END)).not.toBeInTheDocument();
+  });
+
+  it('fetches the reserved code from the server and offers to apply it', async () => {
+    mockEndpoints([{ id: 3, npub: 'npub1atty' }]);
+
+    renderAt({ proBonoApproved: true });
+
+    expect(await screen.findByText(/Pro bono approved/)).toBeInTheDocument();
+    expect(mockedApi.get).toHaveBeenCalledWith('/probono/codes', { params: { lawyer_id: 3 } });
   });
 
   it('resolves the lawyer for a plain shared or reloaded link with no state at all', async () => {
@@ -140,7 +154,7 @@ describe('BookingPage reached without a lawyer in location.state', () => {
   it('still refuses an id that matches no lawyer, rather than pretending', async () => {
     mockEndpoints([{ id: 99, npub: 'npub1someoneelse' }]);
 
-    renderAt({ proBonoCode: 'a'.repeat(64) });
+    renderAt({ proBonoApproved: true });
 
     expect(await screen.findByText(DEAD_END)).toBeInTheDocument();
   });

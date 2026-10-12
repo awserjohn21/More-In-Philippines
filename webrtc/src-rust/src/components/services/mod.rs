@@ -26,6 +26,7 @@ pub mod nostr_keys;
 pub mod nostr_org_directory;
 pub mod nostr_roster;
 pub mod notifications;
+pub mod probono_code;
 pub mod refunds;
 pub mod screening_retention;
 pub mod session_doc_store;

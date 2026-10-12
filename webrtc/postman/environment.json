@@ -7,6 +7,12 @@
 			"value": "http://localhost:6969",
 			"type": "default",
 			"enabled": true
+		},
+		{
+			"key": "paywallUrl",
+			"value": "http://localhost:8084",
+			"type": "default",
+			"enabled": true
 		}
 	],
 	"color": null,

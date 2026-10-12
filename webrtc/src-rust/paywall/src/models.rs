@@ -90,7 +90,7 @@ pub struct UpdateProBonoLimitRequest {
 #[derive(Serialize)]
 pub struct MonthlyProBonoCode {
     pub id: i32,
-    pub code: String,
+    pub code: Option<String>,
     pub description: Option<String>,
     pub valid_month: i32,
     pub valid_year: i32,

@@ -41,6 +41,7 @@ import AppTopBar, { type ClientTab } from '../Client/AppTopBar';
 import LawyerTopBar, { type LawyerTab } from '../Admin/LawyerTopBar';
 import ProBonoDownloadReminder from '../Screening/ProBonoDownloadReminder';
 const StatusPage = lazy(() => import('../Status/StatusPage'));
+const AboutPage = lazy(() => import('../About/AboutPage'));
 // import Step1 from '../components/Auth/credsVerification';
 // import Step2 from '../components/Auth/idVerification';
 // import Step3 from '../components/Auth/faceVerification';
@@ -129,6 +130,14 @@ function Main() {
           element={
             <Suspense fallback={null}>
               <StatusPage />
+            </Suspense>
+          }
+        />
+        <Route
+          path="/about"
+          element={
+            <Suspense fallback={null}>
+              <AboutPage />
             </Suspense>
           }
         />

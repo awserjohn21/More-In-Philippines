@@ -171,7 +171,7 @@ impl Database {
             r#"
             CREATE TABLE IF NOT EXISTS pro_bono_codes (
                 id SERIAL PRIMARY KEY,
-                code TEXT NOT NULL UNIQUE,
+                code TEXT UNIQUE,
                 lawyer_id INTEGER NOT NULL,
                 description TEXT,
                 valid_month INTEGER NOT NULL CHECK (valid_month BETWEEN 1 AND 12),
@@ -180,6 +180,10 @@ impl Database {
                 used_by_user_id INTEGER,
                 created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP,
                 used_at TIMESTAMPTZ,
+                code_hash TEXT UNIQUE,
+                code_kind TEXT NOT NULL DEFAULT 'legacy',
+                code_issued_at_unix BIGINT,
+                code_nonce TEXT,
                 CONSTRAINT fk_lawyer FOREIGN KEY (lawyer_id) REFERENCES users(id) ON DELETE CASCADE,
                 CONSTRAINT fk_used_by_user FOREIGN KEY (used_by_user_id) REFERENCES users(id) ON DELETE SET NULL
             )

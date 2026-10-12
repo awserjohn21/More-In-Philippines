@@ -3,6 +3,7 @@ import react from '@vitejs/plugin-react'
 import fs from 'fs'
 import path from 'path'
 import { execFileSync } from 'child_process'
+import { ossNotices } from './vite-plugins/ossNotices'
 
 /**
  * Stops a file-watcher error from taking the dev server down with it.
@@ -72,7 +73,7 @@ export default defineConfig(({ command }) => {
     : undefined
 
   return {
-    plugins: [react(), surviveWatcherErrors(), emptyOutDirDespiteNfs()],
+    plugins: [react(), ossNotices(), surviveWatcherErrors(), emptyOutDirDespiteNfs()],
     server: {
       host: true,
       https,

@@ -23,7 +23,6 @@ jest.mock('../../components/Utils/apiClient', () => ({
 }));
 
 const mockedApi = api as unknown as { get: jest.Mock; post: jest.Mock };
-let mockWriteText: jest.Mock;
 
 const renderTopBar = () =>
   render(
@@ -39,7 +38,7 @@ const NOTIFICATIONS = [
     id: 1,
     notif_type: 'probono_approved',
     title: 'Pro bono request approved',
-    body: JSON.stringify({ code: 'ABC123-XYZ', lawyer_npub: 'npub1notarealnpub' }),
+    body: JSON.stringify({ lawyer_npub: 'npub1notarealnpub', lawyer_id: 3 }),
     reference_id: 10,
     created_at: '2026-08-01T00:00:00Z',
     read_at: null,
@@ -199,59 +198,21 @@ describe('AppTopBar notifications bell', () => {
     });
   });
 
-  it('renders the pro bono code chip with no unresolved lawyer name yet', async () => {
+  it('renders the pro bono approval with no code and routes the tap to booking', async () => {
     const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
     renderTopBar();
 
     await waitFor(() => expect(mockedApi.get).toHaveBeenCalledWith('/api/notifications/unread_count'));
     await user.click(screen.getByLabelText('Notifications'));
 
-    expect(await screen.findByText('ABC123-XYZ')).toBeInTheDocument();
-    // No unresolved lawyer name yet (fake npub fails Nostr decode) -> generic fallback label.
-    expect(screen.getByText('Your pro bono code:')).toBeInTheDocument();
-    expect(screen.getByText('Tap to copy')).toBeInTheDocument();
-  });
+    // No unresolved lawyer name yet (fake npub fails Nostr decode) -> generic copy.
+    expect(await screen.findByText('Your pro bono request was approved.')).toBeInTheDocument();
+    expect(screen.queryByText('ABC123-XYZ')).not.toBeInTheDocument();
 
-  it('copies the code when the whole notification row is tapped (works without a precise tap on a small button)', async () => {
-    const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
-
-    if (!navigator.clipboard) {
-      Object.defineProperty(navigator, 'clipboard', { value: {}, configurable: true });
-    }
-    mockWriteText = jest.fn().mockResolvedValue(undefined);
-    (navigator.clipboard as unknown as { writeText: typeof mockWriteText }).writeText = mockWriteText;
-
-    renderTopBar();
-
-    await waitFor(() => expect(mockedApi.get).toHaveBeenCalledWith('/api/notifications/unread_count'));
-    await user.click(screen.getByLabelText('Notifications'));
-
-    const row = await screen.findByText('Pro bono request approved');
-    await user.click(row);
-
-    expect(mockWriteText).toHaveBeenCalledWith('ABC123-XYZ');
-    expect(await screen.findByText('Copied!')).toBeInTheDocument();
-  });
-
-  it('falls back to the legacy copy path and still confirms when the Clipboard API is unavailable (e.g. mobile/insecure context)', async () => {
-    const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
-
-    Object.defineProperty(navigator, 'clipboard', { value: undefined, configurable: true });
-    // jsdom doesn't implement execCommand at all (not even a stub), so it can't be spied on —
-    // define it directly, matching the legacy fallback path a real old/insecure-context browser exercises.
-    const execCommandMock = jest.fn().mockReturnValue(true);
-    (document as unknown as { execCommand: typeof execCommandMock }).execCommand = execCommandMock;
-
-    renderTopBar();
-
-    await waitFor(() => expect(mockedApi.get).toHaveBeenCalledWith('/api/notifications/unread_count'));
-    await user.click(screen.getByLabelText('Notifications'));
-
-    const row = await screen.findByText('Pro bono request approved');
-    await user.click(row);
-
-    expect(execCommandMock).toHaveBeenCalledWith('copy');
-    expect(await screen.findByText('Copied!')).toBeInTheDocument();
+    await user.click(screen.getByText('Pro bono request approved'));
+    await waitFor(() => {
+      expect(mockNavigate).toHaveBeenCalledWith('/book/3', { state: { proBonoApproved: true } });
+    });
   });
 
   it('shows the Messages tab badge from live conversation unread counts', async () => {

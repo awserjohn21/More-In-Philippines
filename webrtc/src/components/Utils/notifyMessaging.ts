@@ -59,8 +59,8 @@ export function referralAcceptedDmBody(): string {
     + "the client's payment stays with you, so agree the split directly.";
 }
 
-export function probonoApprovedDmBody(code: string): string {
-  return `Greetings! I approved your pro bono request. Your pro bono code is: ${code}\n\nEnter this pro bono code when you book a consultation with me; it covers the consultation fee.`;
+export function probonoApprovedDmBody(): string {
+  return `Greetings! I approved your pro bono request. Open your notifications in the app to book a consultation with me; your pro bono code is applied there and covers the consultation fee.`;
 }
 
 export function refundSentDmBody(args: { amountSats: number }): string {
