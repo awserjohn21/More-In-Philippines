@@ -5,6 +5,8 @@
 
 import { render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
+import { ThemeProvider } from "@mui/material/styles";
+import { lightTheme } from "../../theme";
 import App from "../../App";
 import { EMPTY_BRANDING, useBrandingState } from "../../components/States/BrandingState";
 
@@ -23,9 +25,11 @@ jest.mock("../../components/Status/StatusLink", () => ({
 
 const renderApp = () =>
   render(
-    <MemoryRouter>
-      <App />
-    </MemoryRouter>,
+    <ThemeProvider theme={lightTheme}>
+      <MemoryRouter>
+        <App />
+      </MemoryRouter>
+    </ThemeProvider>,
   );
 
 describe("landing page welcome line", () => {

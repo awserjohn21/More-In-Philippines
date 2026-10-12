@@ -8,12 +8,13 @@ import api from '../../Utils/apiClient';
 import { reachableProfileRelays, resolveDisplayName, sanitizeBio } from '../../Utils/NostrUtilsGlobal';
 import { LawyerCard, LawyerCardSkeleton, type Lawyer } from './LawyerCard';
 
-const MAX_LAWYERS = 12;
+const COLLAPSED_MAX = 12;
 const CARD_W = 248;
 
 /** Landing-page lawyer listing: approved lawyers from `/db_api/lawyers`, enriched with Nostr
- *  kind-0 profiles (same source as `/lawyers`), in a snap-scrolling row. */
-export default function LawyerShowcase() {
+ *  kind-0 profiles (same source as `/lawyers`). A snap-scrolling row, or with `expanded` a
+ *  responsive grid of every lawyer. */
+export default function LawyerShowcase({ expanded = false, id }: { expanded?: boolean; id?: string }) {
   const navigate = useNavigate();
   const theme = useTheme();
   const showArrows = useMediaQuery(theme.breakpoints.up('md'));
@@ -31,7 +32,7 @@ export default function LawyerShowcase() {
         const resp = await api.get('/db_api/lawyers');
         if (cancelled) return;
         const raw: { id: number; npub: string; specialization?: string[]; has_badge?: boolean }[] =
-          (resp.data ?? []).slice(0, MAX_LAWYERS);
+          (resp.data ?? []);
         setLawyers(
           raw.map((l) => ({
             id: String(l.id),
@@ -122,13 +123,15 @@ export default function LawyerShowcase() {
 
   if (error) return <Alert severity="warning">Could not load lawyers right now. Try the full list.</Alert>;
 
+  const shown = expanded ? lawyers : lawyers.slice(0, COLLAPSED_MAX);
+
   if (!loading && lawyers.length === 0) {
     return <Typography color="text.secondary" sx={{ textAlign: 'center' }}>No lawyers are available yet.</Typography>;
   }
 
   return (
-    <Box sx={{ position: 'relative' }}>
-      {showArrows && !loading && lawyers.length > 3 && (
+    <Box id={id} sx={{ position: 'relative' }}>
+      {!expanded && showArrows && !loading && lawyers.length > 3 && (
         <>
           <IconButton
             aria-label="Previous lawyers"
@@ -148,12 +151,13 @@ export default function LawyerShowcase() {
         role="list"
         aria-label="Verified lawyers"
         aria-busy={loading}
-        tabIndex={0}
+        tabIndex={expanded ? undefined : 0}
         sx={{
-          display: 'flex',
+          display: expanded ? 'grid' : 'flex',
+          gridTemplateColumns: `repeat(auto-fill, minmax(${CARD_W}px, 1fr))`,
           gap: 2,
-          overflowX: 'auto',
-          scrollSnapType: 'x mandatory',
+          overflowX: expanded ? 'visible' : 'auto',
+          scrollSnapType: expanded ? 'none' : 'x mandatory',
           scrollbarWidth: 'thin',
           scrollbarColor: (t) => `${t.palette.primary.main} transparent`,
           // Room for the hover lift and ring so they are not clipped by the scroll box.
@@ -164,11 +168,11 @@ export default function LawyerShowcase() {
           '@media (prefers-reduced-motion: reduce)': { scrollBehavior: 'auto' },
         }}
       >
-        {(loading ? Array.from({ length: 4 }, () => null) : lawyers).map((l, i) => (
+        {(loading ? Array.from({ length: 4 }, () => null) : shown).map((l, i) => (
           <Box
             key={l?.id ?? `sk-${i}`}
             role={l ? 'listitem' : undefined}
-            sx={{ flex: `0 0 ${CARD_W}px`, maxWidth: '80vw', scrollSnapAlign: 'start' }}
+            sx={expanded ? { minWidth: 0 } : { flex: `0 0 ${CARD_W}px`, maxWidth: '80vw', scrollSnapAlign: 'start' }}
           >
             {l ? <LawyerCard lawyer={l} index={i} onBook={book} compact /> : <LawyerCardSkeleton compact />}
           </Box>
