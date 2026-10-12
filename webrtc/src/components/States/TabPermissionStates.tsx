@@ -5,14 +5,14 @@ import { useTokenState } from "./AuthStates";
 import { AuthContextRole, getActiveAuthContext } from "../Utils/AuthContext";
 import { TAB_ELIGIBILITY, TabKey } from "../SuperAdmin/tabCatalog";
 
-// Module-scope single-flight dedupe: SuperAdminMain and TabGuard both call load() on mount,
-// and without this they'd fire two identical GETs. Mirrors the module-scope helper pattern
+// Module-scope single-flight dedupe: several components call load() on mount, and without
+// this they'd fire identical GETs. Mirrors the module-scope helper pattern
 // already used in NostrStates.tsx.
 let inflight: Promise<void> | null = null;
 
 /**
  * Zustand store for the Host Dashboard tab-authorization matrix. Single source of truth for
- * both the sidebar (SuperAdminMain) and non-shell route gating (TabGuard) — see
+ * the sidebar (SuperAdminMain) and the tab-permissions editor — see
  * TabPermissionTypes.tsx for why `status` is a 4-value enum.
  */
 export const useTabPermissionState = create<TabPermissionState>((set, get) => ({
@@ -67,7 +67,7 @@ export const useTabPermissionState = create<TabPermissionState>((set, get) => ({
 // AuthStates.tsx pulled this module in, every test would transitively load the real
 // `apiClient.ts` -> `config/api.ts`, which uses `import.meta.env` and crashes under Jest's
 // CJS transform. This module (and apiClient) is only ever evaluated when something that
-// actually needs it (SuperAdminMain, TabGuard, the editor) imports it.
+// actually needs it (SuperAdminMain, the editor) imports it.
 useTokenState.subscribe((state, prevState) => {
   if (state.authContext !== prevState.authContext) {
     // Role switch (including logout via `setAuthContext(null)`): invalidate so the next

@@ -775,3 +775,11 @@ objects each creates (verification columns, `evidence_deletion_queue`, `service_
 `support_tickets.vd_delivery_status`). `082_lar_previously_approved.sql` (main's; the shared DB had no record
 or column for it) was applied last, after 094; nothing later redefines its two trigger functions,
 so the order makes no difference. 088 stays held until no branch reads the AI columns.
+
+## Applied to shared 2026-10-12: 088 (and 095–099 earlier)
+
+`088_drop_ai_screening_columns.sql` was held while other branches still read the AI columns; none
+do now. Backup first: `~/db_backups/shared_auto_db_20261012_1633_pre088.dump`. Applied under its
+own number (it is merged and frozen, so it is never renumbered); verified by the 13 AI columns
+being gone from `affidavit_screening_submissions` and `screening_submissions`.
+
