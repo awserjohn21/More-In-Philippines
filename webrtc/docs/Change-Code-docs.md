@@ -178,8 +178,9 @@ for the next free number, not `ls db/migrations/`. As of this write-up its comme
 | `095` | probono-hash-codes | `095_probono_code_hash.sql` — hashed pro bono codes (HMAC issued, only the SHA-256 stored). |
 | `096` | lawyer-verification | `096_affidavit_watermark.sql` — watermark hash, wrapped key and object keys of the stamped copy on `affidavit_screening_submissions`, plus the ingest match pointer. |
 | `097` | lawyer-verification | `097_lawyer_display_names.sql` — `verified_name` (set at approval), `nostr_display_name` and its timestamp on `lawyer_profiles`; backfills `verified_name` for approved lawyers. |
+| `099` | lawyer-verification | `099_lawyer_key_compromised.sql` — widens the `verification_status` CHECK on `lawyer_approval_requests` with `compromised`, for a key reported lost. |
 
-Next free number: **098**.
+Next free number: **100**.
 
 **Check the branches, not just this line.** The "next free number" above is only as fresh as
 the last person to edit it, and `067`–`070` sat unrecorded here while they existed on

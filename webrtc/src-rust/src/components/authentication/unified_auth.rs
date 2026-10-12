@@ -174,6 +174,11 @@ pub async fn gate_and_issue_session(
         .bind(user.id)
         .fetch_optional(pool)
         .await?;
+        if revoked.as_deref() == Some("compromised") {
+            let err = ApiError::key_compromised();
+            log_login_failure(pool, user, role, "Lawyer key reported lost").await;
+            return Err(err);
+        }
         if revoked.as_deref() == Some("revoked") {
             let err = ApiError::verification_revoked();
             log_login_failure(pool, user, role, "Lawyer verification revoked").await;
@@ -372,12 +377,14 @@ pub async fn verify_unified_login(
     // A revoked lawyer still gets a client session on the web; the 403 stays for lawyer-only
     // callers (`verify_lawyer_login`).
     let mut verification_revoked = false;
+    let mut key_compromised = false;
     let grant = match gate_and_issue_session(pool.get_ref(), &user, role).await {
         Err(ApiError::Coded {
-            code: "VERIFICATION_REVOKED",
+            code: code @ ("VERIFICATION_REVOKED" | "KEY_COMPROMISED"),
             ..
         }) if role == "lawyer" => {
             verification_revoked = true;
+            key_compromised = code == "KEY_COMPROMISED";
             gate_and_issue_session(pool.get_ref(), &user, "client").await?
         }
         other => other?,
@@ -405,6 +412,7 @@ pub async fn verify_unified_login(
         "approval_status": grant.approval_status,
         "rejection_feedback": grant.rejection_feedback,
         "verification_revoked": verification_revoked,
+        "key_compromised": key_compromised,
     });
 
     let mut response = HttpResponse::Ok();

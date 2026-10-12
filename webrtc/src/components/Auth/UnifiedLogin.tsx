@@ -101,7 +101,12 @@ function UnifiedLogin() {
         setTerminal({ panel: outcome.panel, message: outcome.message });
         return;
       }
-      if (resp.verification_revoked) {
+      if (resp.key_compromised) {
+        showAlert(
+          "This key was reported lost. You're signed in as a client. Verify again in the VD app with a new key; your account will be linked.",
+          "warning",
+        );
+      } else if (resp.verification_revoked) {
         showAlert(
           "Your lawyer verification was revoked. You're signed in as a client. Submit a new verification in the VD app to use your lawyer account again.",
           "warning",

@@ -2,6 +2,7 @@ import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 
+import { showAlert } from "../../components/Utils/AlertContext";
 import UnifiedLogin from "../../components/Auth/UnifiedLogin";
 import { applyLoginSideEffects } from "../../components/Auth/applyLoginSideEffects";
 import {
@@ -12,6 +13,8 @@ import {
 } from "../../components/Utils/nostrLogin";
 
 const mockNavigate = jest.fn();
+
+jest.mock("../../components/Utils/AlertContext", () => ({ showAlert: jest.fn() }));
 
 jest.mock("react-router-dom", () => {
   const actual = jest.requireActual("react-router-dom");
@@ -138,6 +141,32 @@ describe("UnifiedLogin", () => {
     await user.click(screen.getByRole("button", { name: /log in/i }));
 
     await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith("/admin/dashboard"));
+  });
+
+  it("tells a lawyer whose key was reported lost to verify with a new key", async () => {
+    const user = userEvent.setup();
+    mockPerformNostrLogin.mockResolvedValue({
+      status: "ok",
+      role: "client",
+      message: "Login successful",
+      npub: "npub1abc",
+      token: "tok",
+      approval_status: "approved",
+      rejection_feedback: null,
+      verification_revoked: true,
+      key_compromised: true,
+    });
+
+    renderAt("/login");
+
+    await user.type(screen.getByLabelText(/secret key/i, { selector: "input" }), "nsec1secret");
+    await user.click(screen.getByRole("button", { name: /log in/i }));
+
+    await waitFor(() => expect(mockNavigate).toHaveBeenCalled());
+    expect(showAlert).toHaveBeenCalledWith(
+      expect.stringMatching(/This key was reported lost\. You're signed in as a client/),
+      "warning"
+    );
   });
 
   it("a pending paralegal sees an in-page panel instead of navigating", async () => {

@@ -510,6 +510,30 @@ async fn store_verified_name(
     Ok(())
 }
 
+fn key_compromised_conflict() -> ApiError {
+    ApiError::ConflictWithCode(
+        "This key was reported lost and can't be verified again".into(),
+        "KEY_COMPROMISED",
+    )
+}
+
+async fn key_is_compromised(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    user_id: i32,
+) -> Result<bool, ApiError> {
+    sqlx::query_scalar::<_, bool>(
+        "SELECT EXISTS (SELECT 1 FROM lawyer_approval_requests
+                         WHERE user_id = $1 AND verification_status = 'compromised')",
+    )
+    .bind(user_id)
+    .fetch_one(&mut **tx)
+    .await
+    .map_err(|e| {
+        error!(error = ?e, user_id, "DB error checking compromised key");
+        ApiError::Db(e)
+    })
+}
+
 pub async fn approve_lawyer(
     _req: HttpRequest,
     pool: web::Data<PgPool>,
@@ -537,6 +561,10 @@ pub async fn approve_lawyer(
         ApiError::Db(e)
     })?
     .ok_or_else(|| ApiError::NotFound("User not found".into()))?;
+
+    if key_is_compromised(&mut tx, user_id).await? {
+        return Err(key_compromised_conflict());
+    }
 
     // Upsert, not UPDATE: a lawyer is guaranteed a request row, but approval must not 404 on a
     // missing one -- that would leave the account unapprovable by anyone.
@@ -884,6 +912,9 @@ pub async fn link_lawyer_key(
         return Err(ApiError::roll_linking_disabled());
     }
     let (old_id, new_id, new_previously_approved) = (old.0, new.0, new.2);
+    if key_is_compromised(&mut tx, new_id).await? {
+        return Err(key_compromised_conflict());
+    }
 
     sqlx::query(
         "SELECT user_id FROM lawyer_approval_requests
@@ -1065,6 +1096,9 @@ pub async fn link_lawyer_key(
 pub struct RevokeLawyerRequest {
     #[serde(default)]
     pub reason: Option<String>,
+    /// The key was lost or stolen: it can never be verified again.
+    #[serde(default)]
+    pub lost_device: bool,
 }
 
 const MAX_REVOKE_NOTE_LEN: usize = 500;
@@ -1111,7 +1145,11 @@ pub async fn revoke_lawyer_verification(
         pool.get_ref(),
         cache.get_ref(),
         user_id,
-        "host_revoked",
+        if body.as_deref().is_some_and(|b| b.lost_device) {
+            "lost_device"
+        } else {
+            "host_revoked"
+        },
         Some(actor),
         note.as_deref(),
     )
@@ -1330,6 +1368,9 @@ pub async fn reopen_submission(
     let Some((user_id, status, destroyed, latest, approval)) = row else {
         return Err(ApiError::NotFound("Submission not found".into()));
     };
+    if key_is_compromised(&mut tx, user_id).await? {
+        return Err(key_compromised_conflict());
+    }
     if destroyed {
         return Err(ApiError::evidence_destroyed());
     }

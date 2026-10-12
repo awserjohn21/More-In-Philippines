@@ -12,7 +12,12 @@ jest.mock('../../components/Utils/apiClient', () => ({
 }));
 jest.mock('../../components/Utils/AlertContext', () => ({ showAlert: jest.fn() }));
 jest.mock('../../components/SuperAdmin/hostChrome', () => ({
-  HostPageHeader: ({ title }: { title: string }) => <h1>{title}</h1>,
+  HostPageHeader: ({ title, right }: { title: string; right?: React.ReactNode }) => (
+    <header>
+      <h1>{title}</h1>
+      {right}
+    </header>
+  ),
 }));
 
 import { showAlert } from '../../components/Utils/AlertContext';
@@ -84,6 +89,27 @@ describe('LawyerReviewDetail actions', () => {
     expect(mockedApi.post).toHaveBeenCalledWith(
       '/api/superadmin/lawyers/npub1lawyer/revoke',
       { reason: 'lost licence' }
+    );
+  });
+
+  it('shows the key-reported-lost chip and guidance for a compromised key', async () => {
+    renderPage(detail({ approval_status: 'pending', verification_status: 'compromised' }));
+    expect(await screen.findByText('Key reported lost')).toBeInTheDocument();
+    expect(screen.getByText(/can't be verified again\. Ask the lawyer to verify with a new key/)).toBeInTheDocument();
+  });
+
+  it('the lost-key checkbox sends lost_device: true', async () => {
+    renderPage(detail());
+    mockedApi.post.mockResolvedValue({ data: { status: 'revoked', upcoming_bookings: [] } });
+    fireEvent.click(await screen.findByRole('button', { name: 'Revoke verification' }));
+    fireEvent.click(screen.getByLabelText(/Lost or stolen key/));
+    fireEvent.click(screen.getByRole('button', { name: 'Revoke' }));
+
+    await waitFor(() =>
+      expect(mockedApi.post).toHaveBeenCalledWith(
+        '/api/superadmin/lawyers/npub1lawyer/revoke',
+        { lost_device: true }
+      )
     );
   });
 

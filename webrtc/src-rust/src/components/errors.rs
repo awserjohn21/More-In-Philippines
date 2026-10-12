@@ -215,6 +215,15 @@ impl ApiError {
         }
     }
 
+    /// 403 — the key was reported lost; it can never be verified again.
+    pub fn key_compromised() -> Self {
+        ApiError::Coded {
+            status: StatusCode::FORBIDDEN,
+            code: "KEY_COMPROMISED",
+            message: "This key was reported lost. Verify again with a new key; your account can be linked to it.".into(),
+        }
+    }
+
     /// 409 — the manifest names a service key version the server no longer holds.
     pub fn service_key_stale() -> Self {
         ApiError::Coded {

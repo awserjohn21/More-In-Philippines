@@ -305,8 +305,10 @@ struct Caller {
 /// Reads eligibility from the DB, not the token: a lawyer account that is active and not yet
 /// approved.
 async fn load_caller(pool: &PgPool, claims: &Claims) -> Result<Caller, ApiError> {
-    let row: Option<(String, String, bool, Option<String>)> = sqlx::query_as(
-        "SELECT u.npub, u.role, (u.deactivated_at IS NOT NULL), a.approval_status::text
+    let row: Option<(String, String, bool, Option<String>, bool)> = sqlx::query_as(
+        "SELECT u.npub, u.role, (u.deactivated_at IS NOT NULL), a.approval_status::text,
+                EXISTS (SELECT 1 FROM lawyer_approval_requests l
+                         WHERE l.user_id = u.id AND l.verification_status = 'compromised')
            FROM users u
            LEFT JOIN account_approval a ON a.user_id = u.id
           WHERE u.id = $1",
@@ -318,11 +320,14 @@ async fn load_caller(pool: &PgPool, claims: &Claims) -> Result<Caller, ApiError>
         error!(error = ?e, "DB error loading verification caller");
         ApiError::Db(e)
     })?;
-    let Some((npub, role, deactivated, approval)) = row else {
+    let Some((npub, role, deactivated, approval, compromised)) = row else {
         return Err(ApiError::Forbidden("Not allowed".into()));
     };
     if role != "lawyer" || deactivated {
         return Err(ApiError::Forbidden("Not allowed".into()));
+    }
+    if compromised {
+        return Err(ApiError::key_compromised());
     }
     if approval.as_deref() == Some("approved") {
         return Err(ApiError::already_verified());
@@ -346,6 +351,8 @@ fn verification_state(
     within_window: bool,
 ) -> &'static str {
     match (approval, verification) {
+        // A lost key stays revoked even with a stray pending submission.
+        (_, "compromised") => "revoked",
         (_, "revoked") if has_pending_submission => "pending",
         (_, "revoked") => "revoked",
         ("approved", _) if within_window => "active",
@@ -1119,6 +1126,14 @@ mod tests {
         assert_eq!(
             verify_object(&recovered, &ct, &o).unwrap_err().0,
             "type_mismatch"
+        );
+    }
+
+    #[test]
+    fn compromised_key_reads_as_revoked() {
+        assert_eq!(
+            verification_state("pending", "compromised", true, 2, true),
+            "revoked"
         );
     }
 

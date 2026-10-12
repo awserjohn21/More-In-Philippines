@@ -4,6 +4,7 @@ import {
   Box, Typography, Button, Stack, Chip, LinearProgress,
   Card, CardContent, Divider, TextField, Alert,
   Avatar, Grid, Dialog, DialogContent, DialogTitle, DialogActions, IconButton, Slider, Skeleton, List,
+  Checkbox, FormControlLabel,
 } from "@mui/material";
 import CheckCircleIcon from "@mui/icons-material/CheckCircle";
 import CancelIcon from "@mui/icons-material/Cancel";
@@ -99,9 +100,13 @@ interface IbpCheckResult {
   existing_account: null | { npub: string; approval_status: string; verification_status: string };
 }
 
+const KEY_COMPROMISED_MESSAGE =
+  "This key was reported lost and can't be verified again. Ask the lawyer to verify with a new key, then link this account.";
+
 const REOPEN_ERRORS: Record<string, string> = {
   EVIDENCE_DESTROYED: "The evidence for this submission has been deleted, so it can no longer be reopened.",
   NOT_REOPENABLE: "This submission can't be reopened (it is not rejected, or the appeal window has passed).",
+  KEY_COMPROMISED: KEY_COMPROMISED_MESSAGE,
 };
 
 const IBP_ERRORS: Record<string, string> = {
@@ -113,6 +118,7 @@ const LINK_ERRORS: Record<string, string> = {
   ROLL_NUMBER_MISMATCH: "The roll numbers of the two accounts don't match.",
   NEW_ACCOUNT_NOT_EMPTY: "This new account already has data, so it can't be replaced.",
   ROLL_LINKING_DISABLED: "Roll-number linking is turned off on this server.",
+  KEY_COMPROMISED: "That new account's key was reported lost, so it can't be linked.",
 };
 
 /** Same threshold face-api.js uses client-side in FaceMatch.ts/faceVerification.tsx. */
@@ -264,6 +270,7 @@ function LawyerReviewDetail() {
 
   const [revokeOpen, setRevokeOpen] = useState(false);
   const [revokeReason, setRevokeReason] = useState("");
+  const [lostKey, setLostKey] = useState(false);
   const [revoking, setRevoking] = useState(false);
   const [heldBookings, setHeldBookings] = useState<UpcomingBooking[] | null>(null);
   const [reopening, setReopening] = useState(false);
@@ -348,7 +355,10 @@ function LawyerReviewDetail() {
       showAlert(`${lawyer.full_name ?? npub} approved successfully.`, "success");
       navigate("/superadmin/lawyers");
     } catch (e: unknown) {
-      showAlert(extractApiError(e), "danger");
+      showAlert(
+        extractApiErrorCode(e) === "KEY_COMPROMISED" ? KEY_COMPROMISED_MESSAGE : extractApiError(e),
+        "danger",
+      );
     } finally {
       setActing(false);
     }
@@ -381,7 +391,10 @@ function LawyerReviewDetail() {
     try {
       const { data } = await api.post<{ status: string; upcoming_bookings: UpcomingBooking[] }>(
         `/api/superadmin/lawyers/${encodeURIComponent(npub)}/revoke`,
-        revokeReason.trim() ? { reason: revokeReason.trim() } : {},
+        {
+          ...(revokeReason.trim() ? { reason: revokeReason.trim() } : {}),
+          ...(lostKey ? { lost_device: true } : {}),
+        },
       );
       setHeldBookings(data.upcoming_bookings ?? []);
       setReloadKey((k) => k + 1);
@@ -399,6 +412,7 @@ function LawyerReviewDetail() {
     if (revoking) return;
     setRevokeOpen(false);
     setRevokeReason("");
+    setLostKey(false);
     setHeldBookings(null);
   };
 
@@ -476,6 +490,7 @@ function LawyerReviewDetail() {
 
   const isPending = lawyer.approval_status === "pending";
   const isApproved = lawyer.approval_status === "approved";
+  const isCompromised = lawyer.verification_status === "compromised";
   const isRevoked = lawyer.verification_status === "revoked";
   const expiresAt = lawyer.verification_expires_at ? new Date(lawyer.verification_expires_at) : null;
   // Lapsed is not revoked: the next lawyer login renews it.
@@ -505,12 +520,18 @@ function LawyerReviewDetail() {
         right={
           <Stack direction="row" spacing={1}>
             {statusChip(lawyer.approval_status)}
+            {isCompromised && <Chip label="Key reported lost" size="small" color="error" />}
             {isRevoked && <Chip label="Revoked" size="small" color="error" variant="outlined" />}
             {isLapsed && <Chip label="Lapsed" size="small" color="warning" variant="outlined" />}
           </Stack>
         }
       />
 
+      {isCompromised && (
+        <Alert severity="error" sx={{ mb: 2 }}>
+          This key can't be verified again. Ask the lawyer to verify with a new key, then link this account.
+        </Alert>
+      )}
       {isRevoked && (
         <Alert severity="warning" sx={{ mb: 2 }}>
           This lawyer's verification was revoked. Only a new submission can be approved.
@@ -985,7 +1006,7 @@ function LawyerReviewDetail() {
         </Button>
       )}
 
-      {isApproved && (
+      {(isApproved || isRevoked) && (
         <Box sx={{ mt: 2 }}>
           <Button
             variant="outlined"
@@ -1058,6 +1079,10 @@ function LawyerReviewDetail() {
                 value={revokeReason}
                 onChange={(e) => setRevokeReason(e.target.value)}
                 slotProps={{ htmlInput: { maxLength: 500 } }}
+              />
+              <FormControlLabel
+                control={<Checkbox checked={lostKey} onChange={(e) => setLostKey(e.target.checked)} />}
+                label="Lost or stolen key — never allow this key again"
               />
             </Stack>
           )}

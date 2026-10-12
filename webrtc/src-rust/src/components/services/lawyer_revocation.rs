@@ -18,6 +18,11 @@ pub struct RevocationActor<'a> {
     pub role: &'a str,
 }
 
+/// Reasons that mark the key itself as lost or stolen.
+fn is_compromised_reason(reason: &str) -> bool {
+    reason == "lost_device"
+}
+
 /// Revokes `user_id`'s verification and returns their upcoming client bookings.
 /// `Ok(None)` means they were not currently verified.
 pub async fn revoke_lawyer(
@@ -30,12 +35,22 @@ pub async fn revoke_lawyer(
 ) -> Result<Option<Vec<serde_json::Value>>, sqlx::Error> {
     let mut tx = pool.begin().await?;
 
+    // A lost key is never verified again; it may escalate an already revoked lawyer.
+    let compromised = is_compromised_reason(reason);
     let revoked = sqlx::query(
         "UPDATE lawyer_approval_requests
-            SET approval_status = 'pending', verification_status = 'revoked', updated_at = now()
-          WHERE user_id = $1 AND approval_status = 'approved' AND verification_status = 'active'",
+            SET approval_status = 'pending', verification_status = $2, updated_at = now()
+          WHERE user_id = $1
+            AND ((approval_status = 'approved' AND verification_status = 'active')
+                 OR ($3 AND verification_status = 'revoked'))",
     )
     .bind(user_id)
+    .bind(if compromised {
+        "compromised"
+    } else {
+        "revoked"
+    })
+    .bind(compromised)
     .execute(&mut *tx)
     .await?
     .rows_affected();
@@ -82,6 +97,7 @@ pub async fn revoke_lawyer(
                 "lawyer_user_id": user_id,
                 "lawyer_npub": npub,
                 "reason": reason,
+                "compromised": compromised,
                 "note": note,
                 "upcoming_bookings": bookings,
             })),
@@ -115,5 +131,17 @@ async fn upcoming_bookings(pool: &PgPool, user_id: i32) -> Vec<serde_json::Value
             error!(error = ?e, user_id, "failed to list bookings of a revoked lawyer");
             Vec::new()
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_compromised_reason;
+
+    #[test]
+    fn only_lost_device_marks_the_key_compromised() {
+        assert!(is_compromised_reason("lost_device"));
+        assert!(!is_compromised_reason("host_revoked"));
+        assert!(!is_compromised_reason("inactive"));
     }
 }

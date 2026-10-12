@@ -4585,3 +4585,14 @@ EXCEPTION WHEN duplicate_object THEN NULL;
 END $$;
 
 -- Backfill: the verified name of an already approved lawyer, from the latest approved submission.
+
+-- 099_lawyer_key_compromised
+ALTER TABLE public.lawyer_approval_requests
+    DROP CONSTRAINT IF EXISTS lawyer_approval_requests_verification_status_check;
+
+DO $$ BEGIN
+    ALTER TABLE public.lawyer_approval_requests
+        ADD CONSTRAINT lawyer_approval_requests_verification_status_check
+            CHECK (verification_status IN ('active', 'revoked', 'compromised'));
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
