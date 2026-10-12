@@ -23,7 +23,6 @@ export interface UnifiedLoginResponse {
   /** Set when a lawyer account was downgraded to a client session by a revocation. */
   verification_revoked?: boolean;
   /** Set with `verification_revoked` when the key was reported lost. */
-  key_compromised?: boolean;
 }
 
 export type AlertVariant = "success" | "warning" | "danger";

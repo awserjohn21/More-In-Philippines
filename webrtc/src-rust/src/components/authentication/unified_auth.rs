@@ -166,24 +166,23 @@ pub async fn gate_and_issue_session(
     // 2. A deactivated account keeps its row and its history but must not receive tokens.
     ensure_account_active(pool, user.id).await?;
 
-    // A revoked lawyer cannot take a lawyer session until a new verification is approved.
-    if role == "lawyer" {
-        let revoked: Option<String> = sqlx::query_scalar(
-            "SELECT verification_status FROM lawyer_approval_requests WHERE user_id = $1",
-        )
-        .bind(user.id)
-        .fetch_optional(pool)
-        .await?;
-        if revoked.as_deref() == Some("compromised") {
-            let err = ApiError::key_compromised();
-            log_login_failure(pool, user, role, "Lawyer key reported lost").await;
-            return Err(err);
-        }
-        if revoked.as_deref() == Some("revoked") {
-            let err = ApiError::verification_revoked();
-            log_login_failure(pool, user, role, "Lawyer verification revoked").await;
-            return Err(err);
-        }
+    // A key reported lost may be in someone else's hands: no session of any role. A merely
+    // revoked lawyer is refused only a lawyer session until a new verification is approved.
+    let verification: Option<String> = sqlx::query_scalar(
+        "SELECT verification_status FROM lawyer_approval_requests WHERE user_id = $1",
+    )
+    .bind(user.id)
+    .fetch_optional(pool)
+    .await?;
+    if verification.as_deref() == Some("compromised") {
+        let err = ApiError::key_compromised();
+        log_login_failure(pool, user, role, "Key reported lost").await;
+        return Err(err);
+    }
+    if role == "lawyer" && verification.as_deref() == Some("revoked") {
+        let err = ApiError::verification_revoked();
+        log_login_failure(pool, user, role, "Lawyer verification revoked").await;
+        return Err(err);
     }
 
     // 3. Approval gate. Only lawyers have an approval state; see the table above.
@@ -376,15 +375,14 @@ pub async fn verify_unified_login(
     let role = resolve_role(&user);
     // A revoked lawyer still gets a client session on the web; the 403 stays for lawyer-only
     // callers (`verify_lawyer_login`).
+    // A compromised key gets no fallback: KEY_COMPROMISED is returned as is.
     let mut verification_revoked = false;
-    let mut key_compromised = false;
     let grant = match gate_and_issue_session(pool.get_ref(), &user, role).await {
         Err(ApiError::Coded {
-            code: code @ ("VERIFICATION_REVOKED" | "KEY_COMPROMISED"),
+            code: "VERIFICATION_REVOKED",
             ..
         }) if role == "lawyer" => {
             verification_revoked = true;
-            key_compromised = code == "KEY_COMPROMISED";
             gate_and_issue_session(pool.get_ref(), &user, "client").await?
         }
         other => other?,
@@ -412,7 +410,6 @@ pub async fn verify_unified_login(
         "approval_status": grant.approval_status,
         "rejection_feedback": grant.rejection_feedback,
         "verification_revoked": verification_revoked,
-        "key_compromised": key_compromised,
     });
 
     let mut response = HttpResponse::Ok();
