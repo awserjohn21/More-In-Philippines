@@ -278,11 +278,11 @@ pub(crate) async fn render_badge_data_url(
     badge_type: &str,
     issued_at: chrono::DateTime<Utc>,
 ) -> Option<String> {
-    // Same sources issuance uses: latest application, staff profile, else the npub.
+    // Approved applications only: a later pending or rejected one must not rename a certified card.
     let fallback: String = sqlx::query_scalar(
         "SELECT COALESCE(
                 (SELECT NULLIF(btrim(full_name), '') FROM affidavit_screening_submissions
-                  WHERE lawyer_id = u.id ORDER BY created_at DESC LIMIT 1),
+                  WHERE lawyer_id = u.id AND status = 'approved' ORDER BY created_at DESC LIMIT 1),
                 (SELECT NULLIF(btrim(full_name), '') FROM admin_persona_profiles
                   WHERE user_id = u.id ORDER BY id DESC LIMIT 1),
                 u.npub)
