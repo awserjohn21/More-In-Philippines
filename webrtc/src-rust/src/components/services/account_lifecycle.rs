@@ -45,6 +45,19 @@ const HISTORY_PROBES: &[(&str, &str)] = &[
     ("persona_tab_permissions", "updated_by_user_id"),
 ];
 
+/// Tables whose FK is `ON DELETE CASCADE`, so a hard delete would silently erase the other
+/// party's side of the record rather than anonymise it. Kept apart from `HISTORY_PROBES` because
+/// the drift test there mirrors migration 022's `SET NULL` set exactly. A conversation covers
+/// its `chat_messages` and the attachments uploaded into it.
+const CASCADE_HISTORY_PROBES: &[(&str, &str)] = &[
+    ("conversations", "user_a_id"),
+    ("conversations", "user_b_id"),
+];
+
+fn history_probes() -> impl Iterator<Item = &'static (&'static str, &'static str)> {
+    HISTORY_PROBES.iter().chain(CASCADE_HISTORY_PROBES)
+}
+
 /// Guard shared by every "remove this admin account" entry point (`account_admin`'s
 /// deactivate/reactivate/delete, `lawyer_onboarding::delete_lawyer`): removing your own account
 /// locks you out mid-request.
@@ -102,7 +115,7 @@ pub async fn ensure_account_active(pool: &PgPool, user_id: i32) -> Result<(), Ap
 /// hardcoded here, never caller-supplied, so there is no injection surface.
 async fn history_row_count(pool: &PgPool, user_id: i32) -> Result<i64, sqlx::Error> {
     let mut total = 0_i64;
-    for (table, column) in HISTORY_PROBES {
+    for (table, column) in history_probes() {
         let sql = format!("SELECT COUNT(*) FROM {table} WHERE {column} = $1");
         total += sqlx::query_scalar::<_, i64>(&sql)
             .bind(user_id)
@@ -405,6 +418,17 @@ mod tests {
              either add the new (table, column) to HISTORY_PROBES, or extend \
              DELIBERATE_EXCLUSIONS here with a comment explaining why it's safe to skip"
         );
+    }
+
+    #[test]
+    fn cascade_probes_refuse_delete_for_accounts_with_conversations() {
+        for column in ["user_a_id", "user_b_id"] {
+            assert!(
+                CASCADE_HISTORY_PROBES.contains(&("conversations", column)),
+                "conversations.{column} is ON DELETE CASCADE; a hard delete would erase the chat"
+            );
+        }
+        assert!(history_probes().count() > HISTORY_PROBES.len());
     }
 
     #[test]

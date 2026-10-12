@@ -294,6 +294,8 @@ async fn main() -> std::io::Result<()> {
         .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
     components::services::roll_number::init()
         .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+    crate::components::services::storage::check_messaging_bucket()
+        .map_err(|msg| std::io::Error::new(std::io::ErrorKind::InvalidInput, msg))?;
 
     // Initialize database pool
     let db_url = std::env::var("DATABASE_URL").map_err(|e| {
