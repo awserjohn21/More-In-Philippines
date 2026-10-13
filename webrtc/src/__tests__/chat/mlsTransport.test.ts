@@ -153,6 +153,23 @@ describe("publish per-relay timeout", () => {
 		await jest.advanceTimersByTimeAsync(5000);
 		expect(await resultP).toBe(false);
 	});
+
+	test("resolves true as soon as one relay accepts, without waiting on a dead one", async () => {
+		// Chat setup waits on this publish, so the slowest relay used to set the pace of
+		// every chat open.
+		jest.useFakeTimers();
+		const pool: RelayPool = {
+			publish: () => [Promise.resolve("ok"), new Promise<string>(() => {})],
+			subscribeMany: () => ({ close: jest.fn() }),
+		};
+
+		let result: boolean | undefined;
+		void publishKeyPackage(session, ["wss://good", "wss://dead"], pool).then((ok) => {
+			result = ok;
+		});
+		await jest.advanceTimersByTimeAsync(0);
+		expect(result).toBe(true);
+	});
 });
 
 describe("sendGroupMessage returns on the first accept", () => {

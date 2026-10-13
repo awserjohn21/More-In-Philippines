@@ -31,7 +31,7 @@ jest.mock("../../components/Utils/AuthContext", () => ({
 	getNamespacedAccountInfo: jest.fn(() => ({})),
 }));
 
-import { fetchDmRelays, DEFAULT_RELAYS } from "../../components/Utils/NostrUtilsGlobal";
+import { fetchDmRelays, DEFAULT_RELAYS, __resetDmRelayCache } from "../../components/Utils/NostrUtilsGlobal";
 
 /** A relay that connects and serves one kind-10050 event carrying `rTags`. */
 const relayServing = (rTags: string[]) => ({
@@ -52,6 +52,7 @@ describe("relay discovery falls back across relays", () => {
 	beforeEach(() => {
 		jest.clearAllMocks();
 		jest.useFakeTimers();
+		__resetDmRelayCache(); // every test looks up the same pubkey
 	});
 
 	afterEach(() => {

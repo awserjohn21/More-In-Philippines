@@ -41,8 +41,10 @@ import {
  * exists; sends before then are queued and flushed on ready.
  *
  * MLS crypto is in the wasm `mlsEngine`; relay I/O + NIP-59 gift-wrap is
- * `mlsTransport`. State is session-only (M2 deferred) so the handshake re-runs
- * each session and needs both parties to connect. Connection-state polling /
+ * `mlsTransport`. Engine state survives reloads (`mlsEngineShared` /
+ * `mlsStateCache`), so an existing conversation resumes; starting a NEW one
+ * still needs both parties online within STALE_KEY_PACKAGE_MAX_AGE_S of each
+ * other. Connection-state polling /
  * `onReconnected` parity is left to M6. NIP-07 signers are unsupported (MLS needs
  * raw nsec bytes), matching the NIP-17 transport.
  */
@@ -55,13 +57,20 @@ const KEY_PACKAGE_RETRY_MS = 3_000;
  */
 const HANDSHAKE_TIMEOUT_MS = 60_000;
 /**
- * MLS state is session-only (no persistence, M2 deferred), and mdk-core mints a
- * fresh random `d` tag on every key-package publish (NIP-33 addressable, so it
- * never replaces the previous one — old key packages stay fetchable forever).
- * A key package older than this is almost certainly a leftover from an earlier
- * page load whose in-memory store no longer exists, not the peer's current
- * session — treat it as "not found yet" rather than joining against dead
- * key material. Generous enough for a peer who opened slightly before us.
+ * mdk-core mints a fresh random `d` tag on every key-package publish (NIP-33
+ * addressable, so it never replaces the previous one — old key packages stay
+ * fetchable forever). MLS state survives a reload, but logging out deletes it,
+ * and the peer may since have switched device or cleared their browser, so an
+ * older key package can belong to keys that no longer exist. We can't tell
+ * which, so only a package young enough to come from a session that is live
+ * right now is trusted; anything older is "not found yet" rather than a group
+ * the peer may never be able to join. Generous enough for a peer who opened
+ * slightly before us.
+ *
+ * Trade-off, deliberately kept: a NEW conversation can't start with someone who
+ * hasn't been online in the last few minutes. Relaxing this was considered and
+ * declined (2026-10-09): a group built on dead keys is exactly the split-chat
+ * failure this file guards against everywhere else.
  */
 const STALE_KEY_PACKAGE_MAX_AGE_S = 180;
 /**
@@ -410,34 +419,17 @@ export class MlsChatSocket {
       return;
     }
 
-    await this.publishOwnKeyPackage(nsec);
+    // Our key package only lets a peer start a NEW group with us, so resuming from local
+    // state must not wait on its publish (up to PUBLISH_RELAY_TIMEOUT_MS, or retrying
+    // forever while relays reject it). DM lines wait only before establishGroup. Room
+    // lines never resume, so they wait up front.
+    const keyPackageReady = this.publishOwnKeyPackage(nsec).then(() => this.startKeyPackageHeartbeat(nsec));
+    if (!this.resumeExisting) {
+      await keyPackageReady;
+    }
     if (this.closed) {
       return;
     }
-    this.heartbeatTimer = setInterval(() => {
-      log("heartbeat: refreshing own key package");
-      void ensureOwnKeyPackagePublished(nsec, this.relays)
-        .then(() => log("heartbeat: key package refresh check done"))
-        .catch((e) => log("heartbeat: key package refresh check threw:", e));
-    }, KEY_PACKAGE_REFRESH_MS);
-
-    // A backgrounded tab's timers (this heartbeat included) can be throttled
-    // by the browser to well under KEY_PACKAGE_REFRESH_MS, so relying on the
-    // interval alone means a tab that was hidden for a while doesn't catch up
-    // until its next (possibly delayed) tick. Forcing a check the moment the
-    // tab is foregrounded again closes that gap immediately instead of
-    // waiting on the throttled interval. The underlying relay connection
-    // itself no longer needs a manual kick here -- `defaultPool()`'s
-    // `enableReconnect`/`enablePing` (mlsTransport.ts) already detects a dead
-    // connection and re-fires every open subscription on reconnect.
-    this.visibilityHandler = () => {
-      if (document.visibilityState !== "visible") return;
-      log("tab foregrounded -- forcing key package refresh check");
-      void ensureOwnKeyPackagePublished(nsec, this.relays)
-        .then(() => log("foreground refresh check done"))
-        .catch((e) => log("foreground refresh check threw:", e));
-    };
-    document.addEventListener("visibilitychange", this.visibilityHandler);
 
     this.sharedInbox = getSharedInbox(session, ownPubkeyHex, this.ownSk as Uint8Array, this.relays);
     // Every welcome this user's shared inbox sees is broadcast to every open
@@ -473,6 +465,10 @@ export class MlsChatSocket {
         log("found existing group with this peer from restored session", existingGroupId);
         this.markReady(existingGroupId);
       }
+      await keyPackageReady;
+      if (this.closed) {
+        return;
+      }
     } else {
       // Room lines: adopt a group this SESSION already joined with this peer.
       //
@@ -497,6 +493,36 @@ export class MlsChatSocket {
     }
 
     void this.establishGroup();
+  }
+
+  private startKeyPackageHeartbeat(nsec: string): void {
+    if (this.closed) {
+      return;
+    }
+    this.heartbeatTimer = setInterval(() => {
+      log("heartbeat: refreshing own key package");
+      void ensureOwnKeyPackagePublished(nsec, this.relays)
+        .then(() => log("heartbeat: key package refresh check done"))
+        .catch((e) => log("heartbeat: key package refresh check threw:", e));
+    }, KEY_PACKAGE_REFRESH_MS);
+
+    // A backgrounded tab's timers (this heartbeat included) can be throttled
+    // by the browser to well under KEY_PACKAGE_REFRESH_MS, so relying on the
+    // interval alone means a tab that was hidden for a while doesn't catch up
+    // until its next (possibly delayed) tick. Forcing a check the moment the
+    // tab is foregrounded again closes that gap immediately instead of
+    // waiting on the throttled interval. The underlying relay connection
+    // itself no longer needs a manual kick here -- `defaultPool()`'s
+    // `enableReconnect`/`enablePing` (mlsTransport.ts) already detects a dead
+    // connection and re-fires every open subscription on reconnect.
+    this.visibilityHandler = () => {
+      if (document.visibilityState !== "visible") return;
+      log("tab foregrounded -- forcing key package refresh check");
+      void ensureOwnKeyPackagePublished(nsec, this.relays)
+        .then(() => log("foreground refresh check done"))
+        .catch((e) => log("foreground refresh check threw:", e));
+    };
+    document.addEventListener("visibilitychange", this.visibilityHandler);
   }
 
   /**
@@ -934,9 +960,8 @@ export class MlsChatSocket {
       // per-session by live latency -- exactly the kind of independent,
       // non-deterministic choice that causes that divergence -- so room-chat
       // lines use the static pool directly instead of ranking it. Also skips
-      // the per-party NIP-17 relay discovery (fetchDmRelays), which costs ~6s
-      // (two sequential lookups against a single hardcoded relay with no
-      // connect timeout, so it can hang) and would only be unioned into
+      // the per-party NIP-17 relay discovery (fetchDmRelays), which costs up to
+      // ~6s on a cache miss (two 3s lookups) and would only be unioned into
       // DEFAULT_RELAYS anyway.
       //
       // Trade-off worth knowing when debugging a delivery complaint: because

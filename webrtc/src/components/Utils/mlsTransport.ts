@@ -315,9 +315,11 @@ export async function publishKeyPackage(
   pool: RelayPool = defaultPool(),
 ): Promise<boolean> {
   const event = JSON.parse(await session.createKeyPackage(relays)) as NostrEvent;
-  const results = await Promise.all(settleWithTimeout(pool.publish(relays, event), PUBLISH_RELAY_TIMEOUT_MS));
-  logPerRelayPublishResult("key package publish", relays, results);
-  return anyAccepted(results);
+  const settled = settleWithTimeout(pool.publish(relays, event), PUBLISH_RELAY_TIMEOUT_MS);
+  // First accept, as in sendGroupMessage: chat setup awaits this, and one relay holding
+  // the package is all a peer needs, so the slowest relay must not set the pace.
+  void Promise.all(settled).then((results) => logPerRelayPublishResult("key package publish", relays, results));
+  return firstAccepted(settled);
 }
 
 export interface FetchedKeyPackage {

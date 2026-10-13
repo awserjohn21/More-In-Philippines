@@ -399,18 +399,50 @@ export const fetchRelays = async () => {
 };
 
 /**
- * Fetches a pubkey's NIP-17 DM relay list (kind 10050), falling back to
- * their general relay list (kind 10002) if they haven't published one.
- * Returns `[]` if neither exists — callers apply their own final fallback
- * (e.g. DEFAULT_RELAYS), since "what did I find" and "what should I use"
- * are different concerns for a caller looking up an arbitrary peer.
+ * Relay lists are cached for DM_RELAY_CACHE_TTL_MS, empty results included: every 1:1
+ * chat open awaits this for both parties, and an account with no published list (most
+ * of ours) waits out both 3s lookups. A list published meanwhile shows up within the
+ * TTL; callers always union DEFAULT_RELAYS, so staleness costs redundancy, never
+ * reachability.
  */
-export const fetchDmRelays = async (pubkeyHex: string): Promise<string[]> => {
+const DM_RELAY_CACHE_TTL_MS = 10 * 60_000;
+const dmRelayCache = new Map<string, { at: number; relays: Promise<string[]> }>();
+
+export function __resetDmRelayCache(): void {
+  dmRelayCache.clear();
+}
+
+const lookupDmRelays = async (pubkeyHex: string): Promise<string[]> => {
   const dmRelays = await fetchRTagsForKind(pubkeyHex, 10050);
   if (dmRelays.length > 0) {
     return dmRelays;
   }
   return fetchRTagsForKind(pubkeyHex, 10002);
+};
+
+/**
+ * Fetches a pubkey's NIP-17 DM relay list (kind 10050), falling back to
+ * their general relay list (kind 10002) if they haven't published one.
+ * Returns `[]` if neither exists — callers apply their own final fallback
+ * (e.g. DEFAULT_RELAYS), since "what did I find" and "what should I use"
+ * are different concerns for a caller looking up an arbitrary peer.
+ * Cached per pubkey (see DM_RELAY_CACHE_TTL_MS); the returned array is shared, so
+ * callers must not mutate it.
+ */
+export const fetchDmRelays = (pubkeyHex: string): Promise<string[]> => {
+  const cached = dmRelayCache.get(pubkeyHex);
+  if (cached && Date.now() - cached.at < DM_RELAY_CACHE_TTL_MS) {
+    return cached.relays;
+  }
+  const entry = { at: Date.now(), relays: lookupDmRelays(pubkeyHex) };
+  dmRelayCache.set(pubkeyHex, entry);
+  // A failed lookup is not cached, so the next caller retries instead of inheriting it.
+  entry.relays.catch(() => {
+    if (dmRelayCache.get(pubkeyHex) === entry) {
+      dmRelayCache.delete(pubkeyHex);
+    }
+  });
+  return entry.relays;
 };
 
 /** Fetches the user's media server list (kind 10063) from the primary relay. */

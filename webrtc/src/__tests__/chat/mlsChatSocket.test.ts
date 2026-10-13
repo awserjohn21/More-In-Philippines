@@ -995,6 +995,67 @@ test("recognizes a group with this peer already restored from a snapshot, instea
 	expect(putCachedActiveGroupId).toHaveBeenCalledWith("npubOWN", "hexPEER", "restored-group-1");
 });
 
+describe("resuming a conversation does not wait on our key-package publish", () => {
+	// Resuming needs only local state; our key package is for peers starting a NEW group
+	// with us. Awaiting its publish first held every reloaded chat at "connecting" for as
+	// long as the slowest relay took to answer.
+	const hangPublish = () => (publishKeyPackage as jest.Mock).mockImplementation(() => new Promise<boolean>(() => {}));
+	afterEach(() => (publishKeyPackage as jest.Mock).mockImplementation(async () => true));
+
+	test("a restored conversation opens and replays its history while the publish is still pending", async () => {
+		hangPublish();
+		const session = makeSession("aaa");
+		session.getGroups.mockResolvedValue([
+			{ mlsGroupId: "restored-group-1", nostrGroupId: "ng1", name: "Direct message", memberPubkeys: ["aaa", "hexPEER"] },
+		]);
+		session.getMessages.mockResolvedValue([
+			{ id: "evt1", sender: "hexPEER", content: "before reload", tags: [], createdAt: 1700000000 },
+		]);
+		(createEngine as jest.Mock).mockResolvedValue(session);
+		const handlers = makeHandlers();
+		new MlsChatSocket("npubPEER", handlers);
+		await flush();
+
+		expect(publishKeyPackage).toHaveBeenCalled();
+		expect(handlers.onOpen).toHaveBeenCalledTimes(1);
+		expect(handlers.onHistory).toHaveBeenCalledWith([expect.objectContaining({ id: "evt1", body: "before reload" })]);
+		expect(fetchPeerKeyPackage).not.toHaveBeenCalled();
+		expect(session.createGroup).not.toHaveBeenCalled();
+	});
+
+	test("with nothing to resume, the handshake still waits for the publish", async () => {
+		hangPublish();
+		const session = makeSession("aaa"); // initiator, would fetch immediately
+		(createEngine as jest.Mock).mockResolvedValue(session);
+		(fetchPeerKeyPackage as jest.Mock).mockResolvedValue(freshKp());
+		const handlers = makeHandlers();
+		new MlsChatSocket("npubPEER", handlers);
+		await flush();
+
+		expect(fetchPeerKeyPackage).not.toHaveBeenCalled();
+		expect(session.createGroup).not.toHaveBeenCalled();
+		expect(handlers.onOpen).not.toHaveBeenCalled();
+	});
+
+	test("a welcome that arrives while the publish is pending is still accepted", async () => {
+		hangPublish();
+		const session = makeSession("zzz");
+		(createEngine as jest.Mock).mockResolvedValue(session);
+		const handlers = makeHandlers();
+		new MlsChatSocket("npubPEER", handlers);
+		await flush();
+
+		session.getGroups.mockResolvedValue([
+			{ mlsGroupId: "group-1", nostrGroupId: "ng1", name: "Direct message", memberPubkeys: ["zzz", "hexPEER"] },
+		]);
+		welcomeHandlers?.onGroupJoined?.({ mlsGroupId: "group-1" });
+		await flush();
+
+		expect(handlers.onOpen).toHaveBeenCalledTimes(1);
+		expect(registerGroupListener).toHaveBeenCalledWith("group-1", expect.any(Object));
+	});
+});
+
 test("resumes the group recorded as active when several groups share this peer's exact membership", async () => {
 	// The silent split-brain bug: every time a peer logs back in with wiped state they create a
 	// new group and abandon the old one, and the abandoned one stays in our engine forever with
