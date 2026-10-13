@@ -16,26 +16,17 @@ import {
   Divider,
   useTheme,
   useMediaQuery,
+  alpha,
 } from '@mui/material';
 import MenuIcon from '@mui/icons-material/Menu';
 import Logomark from './Logomark';
-import { goToAnchor } from './anchorNav';
 import { useTokenState } from '../States/AuthStates';
 import { ROLE_HOME } from '../Auth/loginPolicy';
-
-const NAV_LINKS = [
-  { label: 'Counsel', anchor: '#counsel' },
-  { label: 'Principles', anchor: '#product' },
-  { label: 'How It Works', anchor: '#how' },
-];
 
 /**
  * The landing page's own sticky nav (App.tsx), lifted out so other public
  * pages reached directly from it — `/lawyers` — can carry the exact same
- * bar instead of inventing separate chrome. Section links (Counsel/
- * Principles/How It Works) resolve via `goToAnchor`, which scrolls in
- * place on the landing page itself or navigates to `/` first from
- * anywhere else.
+ * bar instead of inventing separate chrome.
  */
 export default function PublicNav() {
   const navigate = useNavigate();
@@ -50,18 +41,13 @@ export default function PublicNav() {
   const authContext = useTokenState((s) => s.authContext);
   const accountHome = accessToken && authContext ? ROLE_HOME[authContext] : null;
 
-  const goAnchor = (anchor: string) => {
-    setDrawerOpen(false);
-    goToAnchor(navigate, anchor);
-  };
-
   return (
     <>
       <AppBar
         position="sticky"
         elevation={0}
         sx={{
-          bgcolor: 'rgba(247,237,228,0.86)',
+          bgcolor: (t) => alpha(t.palette.background.default, 0.86),
           backdropFilter: 'blur(8px)',
           borderBottom: '1px solid',
           borderColor: 'divider',
@@ -69,7 +55,7 @@ export default function PublicNav() {
       >
         <Container maxWidth="lg">
           <Toolbar disableGutters sx={{ justifyContent: 'space-between', minHeight: { xs: 60, md: 68 } }}>
-            <Box sx={{ cursor: 'pointer' }} onClick={() => goAnchor('#counsel')}>
+            <Box sx={{ cursor: 'pointer' }} onClick={() => navigate('/')}>
               <Logomark color={theme.palette.text.primary} />
             </Box>
 
@@ -108,16 +94,8 @@ export default function PublicNav() {
               </Stack>
             ) : (
               <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
-                {NAV_LINKS.map((l) => (
-                  <Button key={l.label} onClick={() => goAnchor(l.anchor)} sx={{ color: 'text.secondary', textTransform: 'uppercase', fontWeight: 500, fontSize: '0.78rem', letterSpacing: '0.08em' }}>
-                    {l.label}
-                  </Button>
-                ))}
                 <Button onClick={() => navigate('/lawyers')} sx={{ color: 'text.secondary', textTransform: 'uppercase', fontWeight: 500, fontSize: '0.78rem', letterSpacing: '0.08em' }}>
                   Browse Attorneys
-                </Button>
-                <Button onClick={() => navigate('/admin')} sx={{ color: 'text.secondary', textTransform: 'uppercase', fontWeight: 500, fontSize: '0.78rem', letterSpacing: '0.08em' }}>
-                  For Organizations
                 </Button>
                 {accountHome ? (
                   <Button
@@ -158,21 +136,14 @@ export default function PublicNav() {
           </Box>
           <Divider />
           <List>
-            {NAV_LINKS.map((l) => (
-              <ListItem key={l.label} disablePadding>
-                <ListItemButton onClick={() => goAnchor(l.anchor)}>
-                  <ListItemText primary={l.label} />
-                </ListItemButton>
-              </ListItem>
-            ))}
             <ListItem disablePadding>
               <ListItemButton onClick={() => { setDrawerOpen(false); navigate('/lawyers'); }}>
                 <ListItemText primary="Browse Attorneys" />
               </ListItemButton>
             </ListItem>
             <ListItem disablePadding>
-              <ListItemButton onClick={() => { setDrawerOpen(false); navigate('/admin'); }}>
-                <ListItemText primary="For Organizations" />
+              <ListItemButton onClick={() => { setDrawerOpen(false); navigate('/about'); }}>
+                <ListItemText primary="About" />
               </ListItemButton>
             </ListItem>
           </List>

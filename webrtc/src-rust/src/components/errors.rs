@@ -83,6 +83,16 @@ pub enum ApiError {
         code: &'static str,
         message: String,
     },
+
+    /// Like `Coded`, plus a fixed `details.reason` slug saying which check failed. The reason
+    /// is a static string so request input or internals can never reach the response.
+    #[error("{message}")]
+    CodedWithReason {
+        status: StatusCode,
+        code: &'static str,
+        reason: &'static str,
+        message: String,
+    },
 }
 
 impl ApiError {
@@ -129,6 +139,118 @@ impl ApiError {
         }
     }
 
+    /// 410 — the submission's file key was destroyed after the decision; its files can never
+    /// be read again.
+    pub fn evidence_destroyed() -> Self {
+        ApiError::Coded {
+            status: StatusCode::GONE,
+            code: "EVIDENCE_DESTROYED",
+            message: "This verification evidence has been destroyed.".into(),
+        }
+    }
+
+    /// 410 — the submission was approved and its files released to the lawyer as the
+    /// watermarked copy; reviewers keep only the hash.
+    pub fn evidence_released() -> Self {
+        ApiError::Coded {
+            status: StatusCode::GONE,
+            code: "EVIDENCE_RELEASED",
+            message: "Approved evidence was released to the lawyer and is no longer viewable here."
+                .into(),
+        }
+    }
+
+    /// 404 — the approved lawyer's watermarked copy has not been produced (yet).
+    pub fn watermark_not_ready() -> Self {
+        ApiError::Coded {
+            status: StatusCode::NOT_FOUND,
+            code: "WATERMARK_NOT_READY",
+            message: "The watermarked copy is not ready.".into(),
+        }
+    }
+
+    /// 422 — the lawyer-verification manifest or its evidence failed a check; `reason` names which.
+    pub fn manifest_invalid(reason: &'static str) -> Self {
+        ApiError::CodedWithReason {
+            status: StatusCode::UNPROCESSABLE_ENTITY,
+            code: "MANIFEST_INVALID",
+            reason,
+            message: "The verification submission is not valid.".into(),
+        }
+    }
+
+    /// 503 — evidence keys are not configured, so lawyer verification is off.
+    pub fn verification_disabled() -> Self {
+        ApiError::Coded {
+            status: StatusCode::SERVICE_UNAVAILABLE,
+            code: "VERIFICATION_DISABLED",
+            message: "Lawyer verification is not available.".into(),
+        }
+    }
+
+    /// 409 — the caller is already an approved lawyer.
+    pub fn already_verified() -> Self {
+        ApiError::Coded {
+            status: StatusCode::CONFLICT,
+            code: "ALREADY_VERIFIED",
+            message: "This account is already verified.".into(),
+        }
+    }
+
+    /// 503 — `ROLL_NUMBER_HMAC_KEY` is unset, so roll numbers can't be matched or accounts linked.
+    pub fn roll_linking_disabled() -> Self {
+        ApiError::Coded {
+            status: StatusCode::SERVICE_UNAVAILABLE,
+            code: "ROLL_LINKING_DISABLED",
+            message: "Linking accounts by roll number is not configured.".into(),
+        }
+    }
+
+    /// 403 — a revoked lawyer logging in as a lawyer; they may still take a client session.
+    pub fn verification_revoked() -> Self {
+        ApiError::Coded {
+            status: StatusCode::FORBIDDEN,
+            code: "VERIFICATION_REVOKED",
+            message: "Your lawyer verification was revoked. Submit a new verification to use your lawyer account.".into(),
+        }
+    }
+
+    /// 403 — the key was reported lost; it can never be verified again.
+    pub fn key_compromised() -> Self {
+        ApiError::Coded {
+            status: StatusCode::FORBIDDEN,
+            code: "KEY_COMPROMISED",
+            message: "This key was reported lost. Verify again with a new key; your account can be linked to it.".into(),
+        }
+    }
+
+    /// 409 — the manifest names a service key version the server no longer holds.
+    pub fn service_key_stale() -> Self {
+        ApiError::Coded {
+            status: StatusCode::CONFLICT,
+            code: "SERVICE_KEY_STALE",
+            message: "The verification key has changed; fetch it again and resubmit.".into(),
+        }
+    }
+
+    /// 409 — this signed manifest was already ingested.
+    pub fn manifest_replayed() -> Self {
+        ApiError::Coded {
+            status: StatusCode::CONFLICT,
+            code: "MANIFEST_REPLAYED",
+            message: "This submission was already received.".into(),
+        }
+    }
+
+    /// 409 — the lawyer already has a submission awaiting review.
+    pub fn submission_pending() -> Self {
+        ApiError::Coded {
+            status: StatusCode::CONFLICT,
+            code: "SUBMISSION_PENDING",
+            message: "You already have a submission awaiting review.".into(),
+        }
+    }
+
     /// 404 — the blob exists in storage but has been lifecycle-withdrawn (AD-101 Phase 6).
     /// Distinct from a generic `NotFound` so the frontend can tell "gone forever" apart from
     /// "withdrawn, and the current user can self-service restore it" — see
@@ -164,6 +286,7 @@ impl ResponseError for ApiError {
             ApiError::TokenCreation(_) => StatusCode::INTERNAL_SERVER_ERROR,
             ApiError::ServiceUnavailable(_) => StatusCode::SERVICE_UNAVAILABLE,
             ApiError::Coded { status, .. } => *status,
+            ApiError::CodedWithReason { status, .. } => *status,
         }
     }
 
@@ -188,6 +311,7 @@ impl ResponseError for ApiError {
             ApiError::TokenCreation(_) => "TOKEN_CREATION_FAILED",
             ApiError::ServiceUnavailable(_) => "SERVICE_UNAVAILABLE",
             ApiError::Coded { code, .. } => code,
+            ApiError::CodedWithReason { code, .. } => code,
         };
 
         // Never leak raw DB/internal error text to the client — log it, return a generic message.
@@ -207,9 +331,13 @@ impl ResponseError for ApiError {
             other => other.to_string(),
         };
 
-        HttpResponse::build(self.status_code()).json(serde_json::json!({
+        let mut body = serde_json::json!({
             "error": message,
             "code": code,
-        }))
+        });
+        if let ApiError::CodedWithReason { reason, .. } = self {
+            body["details"] = serde_json::json!({ "reason": reason });
+        }
+        HttpResponse::build(self.status_code()).json(body)
     }
 }

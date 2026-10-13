@@ -21,10 +21,12 @@ import CardGiftcardIcon from '@mui/icons-material/CardGiftcard';
 import ChatBubbleOutlineIcon from '@mui/icons-material/ChatBubbleOutlined';
 import SendIcon from '@mui/icons-material/Send';
 import api, { extractApiError } from '../Utils/apiClient';
+import { fetchMyProBonoCodes } from '../Utils/proBonoCode';
 import { getActiveAuthContext } from '../Utils/AuthContext';
 import { showAlert } from '../Utils/AlertContext';
 import { UNSENT_WAITING_TEXT, confirmDiscardUnsent } from "../Chat/unsentGuard";
 import { CHAT_TRANSPORT } from '../../config/api';
+import { chatEncryptionLabel } from '../Utils/chatEncryptionLabel';
 import PaymentModal from './Calendar/PaymentModal';
 import {
   readPendingPayment,
@@ -33,7 +35,7 @@ import {
   type PendingPayment,
 } from './Calendar/pendingPayment';
 import { DEFAULT_RELAYS, convertToHex, fetchMetadata } from '../Utils/NostrUtilsGlobal';
-import { shortNpub } from '../Utils/npubDisplay';
+import { directoryLawyerName } from '../Utils/npubDisplay';
 import { useHolidays } from '../Calendar/useHolidays';
 import { detectUserCountry } from '../Calendar/timezone';
 import { useChat } from '../../hooks/useChat';
@@ -152,17 +154,33 @@ export default function BookingPage() {
   const doneCta = isLawyerCaller ? 'Back to Counsel' : 'View My Consultations';
   const donePath = isLawyerCaller ? '/admin/counsel' : '/consultations';
   /**
-   * Set when the client arrived from their "pro bono approved" notification, which carries the
-   * code the lawyer's approval reserved for them. Its presence turns the payment step into an
-   * automatic redemption: they pick a time, and the code is applied without them ever seeing
-   * the method choice or the code input.
+   * Set when the client arrived from their "pro bono approved" notification. The code the
+   * approval reserved is fetched from the server (it is not carried in the notification) and,
+   * once loaded, turns the payment step into an automatic redemption: they pick a time, and
+   * the code is applied without them ever seeing the method choice or the code input.
    *
    * Lawyer callers are excluded for the same reason the Pro Bono Code option is above — a
    * lawyer booking a colleague has no pro-bono entitlement of their own to spend.
    */
-  const autoProBonoCode = isLawyerCaller
-    ? null
-    : (location.state as { proBonoCode?: string } | null)?.proBonoCode ?? null;
+  const arrivedFromApproval =
+    !isLawyerCaller && Boolean((location.state as { proBonoApproved?: boolean } | null)?.proBonoApproved);
+  const [autoProBonoCode, setAutoProBonoCode] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!arrivedFromApproval || !lawyerId) return;
+    let cancelled = false;
+    fetchMyProBonoCodes(Number(lawyerId))
+      .then((codes) => {
+        if (!cancelled) setAutoProBonoCode(codes.find((c) => !c.is_used && c.code)?.code ?? null);
+      })
+      .catch((err) => {
+        // Not fatal: the client can still type the code on the payment step.
+        if (!cancelled) console.error('Failed to load pro bono code:', extractApiError(err));
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [arrivedFromApproval, lawyerId]);
 
   const [step, setStep] = useState<Step>('schedule');
   const [unavailableSlots, setUnavailableSlots] = useState<UnavailableSlot[]>([]);
@@ -245,7 +263,7 @@ export default function BookingPage() {
     setLawyerResolving(true);
     (async () => {
       try {
-        const { data } = await api.get<{ id: number; npub: string }[]>('/db_api/lawyers');
+        const { data } = await api.get<{ id: number; npub: string; nostr_display_name?: string | null; verified_name?: string | null }[]>('/db_api/lawyers');
         const match = (data ?? []).find((l) => String(l.id) === lawyerId);
         if (!match) return;
         const hex = convertToHex(match.npub);
@@ -253,7 +271,7 @@ export default function BookingPage() {
         if (cancelled) return;
         setResolvedLawyer({
           id: String(match.id),
-          name: meta?.display_name || meta?.name || shortNpub(match.npub),
+          name: meta?.display_name || meta?.name || directoryLawyerName(match),
           npub: match.npub,
           image: meta?.picture,
           address: meta?.address,
@@ -848,7 +866,7 @@ export default function BookingPage() {
                   }}
                 >
                   <Typography variant="body2">
-                    Encrypted at rest — send a message to ask a question before you book.
+                    {chatEncryptionLabel(CHAT_TRANSPORT).phrase} — send a message to ask a question before you book.
                   </Typography>
                 </Box>
 

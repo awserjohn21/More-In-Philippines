@@ -29,6 +29,9 @@
 //! gives each (Host, lawyer) pair its own slot. This is a NIP-01 addressable-kind
 //! mechanic, not a NIP-58 adoption — the kind stays proprietary and closed.
 //!
+//! `active` events carry a NIP-40 `["expiration", <unix>]` tag: `last_renewed_at` plus the
+//! renewal window (`services::lawyer_renewal`). `revoked` events never expire.
+//!
 //! Being addressable also gives revocation real teeth: re-publishing to the same
 //! `(pubkey, kind, d)` *supersedes* the prior event on every conforming relay, so
 //! the `["status", "active"|"revoked"]` tag lets a verifier read current state
@@ -89,10 +92,10 @@
 //! platform badge is later revoked (`revoked_at` set, kind 30777 superseded to
 //! `status: revoked`) will still have a **permanent** kind-8 award — and, if
 //! they clicked Accept, a kind-30008 acceptance — visible on relays forever.
-//! This is the same class of accepted gap as [`revoke_lawyer_badge`] being dead
-//! code today, just larger in blast radius (a permanent non-addressable event
-//! plus a third-party-rendered profile chip, instead of one stale addressable
-//! event). See `docs/badges/nip58-migration-feasibility.md`'s revocation
+//! The addressable kind-30777 event is superseded to `revoked` by the outbox
+//! (`services::lawyer_revocation` queues it), but the kind-8 award and
+//! kind-30008 acceptance are permanent non-addressable events plus a
+//! third-party-rendered profile chip. See `docs/badges/nip58-migration-feasibility.md`'s revocation
 //! section. The platform (`revoked_at`) stays authoritative for gating
 //! regardless — nothing in this module's revocation gap affects access control.
 //!
@@ -111,6 +114,7 @@ use nostr_sdk::prelude::*;
 use sqlx::PgPool;
 use tracing::{error, info, warn};
 
+use super::lawyer_renewal::{badge_expiration_unix, renewal_window_secs};
 use super::nostr_keys::host_operator_keys;
 
 /// Proprietary MoreInLaw attestation kind (not part of any NIP). Parameterized
@@ -228,6 +232,7 @@ pub async fn try_publish_badge(
     pool: &PgPool,
     lawyer_npub: &str,
     status: &str,
+    reviewed_override: Option<Option<String>>,
 ) -> Result<PublishedBadge, BadgeError> {
     // Per-Host operator key. Absent in dev / unconfigured Hosts → nowhere to
     // publish yet (the platform badge still exists); do not fall back to any
@@ -262,12 +267,48 @@ pub async fn try_publish_badge(
         .map_err(|e| BadgeError::Permanent(format!("failed to build role tag: {e}")))?;
     let status_tag = Tag::parse(&["status", status])
         .map_err(|e| BadgeError::Permanent(format!("failed to build status tag: {e}")))?;
-    let tags = vec![
+    let mut tags = vec![
         Tag::identifier(lawyer_hex.clone()), // ["d", <lawyer hex>] — per-(Host,lawyer) slot
         Tag::public_key(lawyer_pubkey),      // ["p", <lawyer hex>] — subject, standard lookup
         role_tag,
         status_tag,
     ];
+    // ["x", <watermark hash, else reviewed hash>] of the latest approved submission, on `revoked`
+    // too: lets anyone holding the stamped copy (or the original files) confirm they are what was
+    // approved. Absent for lawyers approved before encrypted submissions. A read error retries: publishing without the tag
+    // would replace an event that has it.
+    // A retired row (the key was re-linked) carries its own hash: the old key no longer maps to a
+    // user to look it up from.
+    let reviewed = match reviewed_override {
+        Some(hash) => hash,
+        None => latest_reviewed_hash(pool, lawyer_npub)
+            .await
+            .map_err(|e| BadgeError::Retryable(format!("failed to read reviewed hash: {e}")))?,
+    };
+    if let Some(hash) = reviewed {
+        let x_tag = Tag::parse(&["x", &hash])
+            .map_err(|e| BadgeError::Permanent(format!("failed to build x tag: {e}")))?;
+        tags.push(x_tag);
+    }
+
+    // NIP-40 expiration on active badges: renewal window from the last signed-challenge login,
+    // so a lawyer who stops logging in drops off relays' view of the badge on their own.
+    if status == "active" {
+        let renewed: Option<chrono::DateTime<chrono::Utc>> = sqlx::query_scalar(
+            "SELECT lar.last_renewed_at FROM lawyer_approval_requests lar
+             JOIN users u ON u.id = lar.user_id WHERE u.npub = $1",
+        )
+        .bind(lawyer_npub)
+        .fetch_optional(pool)
+        .await
+        .map_err(|e| BadgeError::Retryable(format!("failed to read last_renewed_at: {e}")))?
+        .flatten();
+        let base = renewed.unwrap_or_else(chrono::Utc::now).timestamp();
+        let expires = badge_expiration_unix(base, renewal_window_secs());
+        let exp_tag = Tag::parse(&["expiration", &expires.to_string()])
+            .map_err(|e| BadgeError::Permanent(format!("failed to build expiration tag: {e}")))?;
+        tags.push(exp_tag);
+    }
 
     let event = EventBuilder::new(Kind::Custom(BADGE_KIND), "", tags)
         .to_event(&keys)
@@ -346,58 +387,49 @@ pub async fn try_publish_badge(
     })
 }
 
-/// Persists a successful [`try_publish_badge`] result onto the active
-/// `account_badges` row and marks it delivered. COALESCE preserves
-/// `nip58_award_event_id`/`nip58_badge_coordinate` already set from a prior
-/// attempt (e.g. this call is a "revoked" republish, or NIP-58 env vars are
+/// The `x` value: `watermark_hash` of the lawyer's most recently approved submission, falling
+/// back to its `reviewed_hash` (no stamped copy yet, or approved before there were any).
+async fn latest_reviewed_hash(
+    pool: &PgPool,
+    lawyer_npub: &str,
+) -> Result<Option<String>, sqlx::Error> {
+    sqlx::query_scalar::<_, String>(
+        "SELECT COALESCE(s.watermark_hash, s.reviewed_hash)
+           FROM affidavit_screening_submissions s
+           JOIN users u ON u.id = s.lawyer_id
+          WHERE u.npub = $1 AND s.status = 'approved'
+            AND COALESCE(s.watermark_hash, s.reviewed_hash) IS NOT NULL
+          ORDER BY s.updated_at DESC
+          LIMIT 1",
+    )
+    .bind(lawyer_npub)
+    .fetch_optional(pool)
+    .await
+}
+
+/// Persists a successful [`try_publish_badge`] result onto the `account_badges` row `badge_id`
+/// and marks it delivered. COALESCE preserves `nip58_award_event_id`/`nip58_badge_coordinate`
+/// already set from a prior attempt (e.g. this is a "revoked" republish, or NIP-58 env vars are
 /// unset this time but were set previously).
 pub async fn record_publish_success(
     pool: &PgPool,
-    lawyer_npub: &str,
+    badge_id: i64,
     published: &PublishedBadge,
 ) -> Result<(), sqlx::Error> {
-    sqlx::query!(
+    sqlx::query(
         "UPDATE account_badges
          SET nostr_event_id = $1,
              nip58_award_event_id = COALESCE($3, nip58_award_event_id),
              nip58_badge_coordinate = COALESCE($4, nip58_badge_coordinate),
              nostr_delivery_status = 'delivered',
              nostr_last_error = NULL
-         WHERE npub = $2 AND badge_type = 'lawyer' AND revoked_at IS NULL",
-        published.event_id,
-        lawyer_npub,
-        published.nip58_award_event_id,
-        published.nip58_badge_coordinate,
+         WHERE id = $2",
     )
+    .bind(&published.event_id)
+    .bind(badge_id)
+    .bind(&published.nip58_award_event_id)
+    .bind(&published.nip58_badge_coordinate)
     .execute(pool)
     .await?;
     Ok(())
-}
-
-/// Re-publish the same addressable event with `status: revoked`, superseding the
-/// active-status event on every conforming relay. Not yet wired to a caller —
-/// there is no lawyer badge revocation entrypoint today — but the addressable
-/// kind exists specifically so this becomes possible without any further schema
-/// or event-shape change once one is added. Unlike the `active` path, this is
-/// still a direct best-effort call (never returns an error) rather than routed
-/// through `services::nostr_badge_outbox` — nothing calls it yet, so there's no
-/// real reliability requirement to build for.
-#[allow(dead_code)]
-pub async fn revoke_lawyer_badge(pool: &PgPool, lawyer_npub: &str) {
-    match try_publish_badge(pool, lawyer_npub, "revoked").await {
-        Ok(published) => {
-            if let Err(e) = record_publish_success(pool, lawyer_npub, &published).await {
-                error!(error = ?e, npub = lawyer_npub, "failed to write back revoked badge event id");
-            }
-        }
-        Err(BadgeError::Unconfigured) => {
-            warn!(
-                npub = lawyer_npub,
-                "Nostr badge revoke skipped: not configured"
-            );
-        }
-        Err(BadgeError::Permanent(msg)) | Err(BadgeError::Retryable(msg)) => {
-            error!(npub = lawyer_npub, error = %msg, "failed to publish revoked badge to Nostr");
-        }
-    }
 }

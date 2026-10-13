@@ -37,3 +37,17 @@ export function displayNameFromMetadata(
   const name = meta.display_name || meta.DisplayName || meta.displayName || meta.name;
   return name && name.trim() ? name.trim() : null;
 }
+
+/**
+ * First-paint name for a directory lawyer, before any relay answers: the name the lawyer last
+ * saved through MIL - Online, then the name verified at approval, then a shortened npub.
+ * A live kind-0 name replaces it when one arrives.
+ */
+export function directoryLawyerName(l: {
+  npub: string;
+  nostr_display_name?: string | null;
+  verified_name?: string | null;
+}): string {
+  const stored = [l.nostr_display_name, l.verified_name].find((v) => v && v.trim());
+  return stored ? stored.trim() : shortNpub(l.npub);
+}

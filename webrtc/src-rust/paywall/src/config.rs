@@ -1,6 +1,7 @@
 // src/config.rs
 use crate::payments_gate::payments_enabled;
 use crate::services::btcpay::BtcPayClient;
+use crate::services::probono_code::CodeKey;
 use nostr_sdk::Keys;
 use reqwest::Client;
 use std::collections::HashMap;
@@ -39,11 +40,17 @@ pub struct Config {
     // advertised nostrPubkey, stored per-invoice), never this key, so it doesn't need to
     // be stable across restarts or tied to any real identity.
     pub nostr_zapper_keys: Keys,
+
+    // HMAC key for pro bono codes (PROBONO_CODE_HMAC_KEY). None = issuing answers 503;
+    // redeeming stored codes needs no key.
+    pub probono_code_key: Option<CodeKey>,
 }
 
 impl Config {
     pub fn from_env() -> Result<Self, String> {
         let database_url = env::var("DATABASE_URL").map_err(|_| "DATABASE_URL must be set")?;
+
+        let probono_code_key = CodeKey::from_env()?;
 
         let payment = payment_settings(|name| env::var(name).ok(), payments_enabled())?;
 
@@ -73,6 +80,7 @@ impl Config {
             verify_rate_limit: Arc::new(Mutex::new(HashMap::new())),
             http_client,
             nostr_zapper_keys: Keys::generate(),
+            probono_code_key,
         })
     }
 

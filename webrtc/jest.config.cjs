@@ -41,6 +41,7 @@ module.exports = {
     // `config/api.ts` reads Vite's `import.meta.env`, which Jest's CommonJS runtime can't
     // parse. Swap in static dev defaults.
     '^.*/config/api$': '<rootDir>/src/test/apiConfigMock.ts',
+    '^virtual:oss-notices$': '<rootDir>/src/test/ossNoticesMock.ts',
   },
   testPathIgnorePatterns: ['/node_modules/', '/dist/'],
   clearMocks: true,

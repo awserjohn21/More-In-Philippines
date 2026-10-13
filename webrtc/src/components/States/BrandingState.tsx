@@ -4,6 +4,7 @@ import api from "../Utils/apiClient";
 /** Mirrors the backend `HostBrandingResponse`. `null` on a field means "built-in default". */
 export interface HostBranding {
   product_name: string | null;
+  welcome_line: string | null;
   accent_color: string | null;
   sidebar_color: string | null;
   highlight_color: string | null;
@@ -13,6 +14,7 @@ export interface HostBranding {
 
 export const EMPTY_BRANDING: HostBranding = {
   product_name: null,
+  welcome_line: null,
   accent_color: null,
   sidebar_color: null,
   highlight_color: null,

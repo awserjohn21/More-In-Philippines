@@ -5,6 +5,7 @@ use tracing::error;
 use crate::components::authentication::global_auth::claims_from_req;
 use crate::components::errors::ApiError;
 use crate::components::services::badge_issuance::has_active_badge;
+use crate::components::services::badge_issuance::render_badge_data_url;
 use crate::components::services::badge_request::{
     latest_request_status, log_requested, RequestStatus,
 };
@@ -34,7 +35,10 @@ pub async fn get_account_badge(
     .await
     {
         Ok(Some(row)) => Ok(HttpResponse::Ok().json(serde_json::json!({
-            "badge_image":   row.badge_image,
+            // Drawn from current data; the stored copy is only the issuance record.
+            "badge_image":   render_badge_data_url(pool.get_ref(), &claims.sub, &row.badge_type, row.issued_at)
+                .await
+                .unwrap_or(row.badge_image),
             "badge_type":    row.badge_type,
             "issued_at":     row.issued_at,
             "badge_version": row.badge_version,
@@ -76,7 +80,9 @@ pub async fn get_lawyer_badge(req: HttpRequest, pool: web::Data<PgPool>) -> impl
     .await
     {
         Ok(Some(row)) => Ok(HttpResponse::Ok().json(serde_json::json!({
-            "badge_image":   row.badge_image,
+            "badge_image":   render_badge_data_url(pool.get_ref(), &claims.sub, "lawyer", row.issued_at)
+                .await
+                .unwrap_or(row.badge_image),
             "issued_at":     row.issued_at,
             "badge_version": row.badge_version,
         }))),

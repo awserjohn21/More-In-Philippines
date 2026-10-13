@@ -259,6 +259,68 @@ struct ErasableRow {
     uploader_user_id: i32,
 }
 
+enum EraseOutcome {
+    Erased,
+    /// Restored, or already removed, between the sweep's SELECT and this row's turn.
+    Skipped,
+    StorageFailed(blossom_store::BlobStoreError),
+}
+
+/// Re-checks eligibility under a row lock, deletes the storage object, then the row. The lock is
+/// what makes a concurrent `restore_withdrawn` wait and then find nothing to restore; without it a
+/// restore could report success for a file this sweep goes on to erase.
+async fn erase_one<F, Fut>(
+    pool: &PgPool,
+    sha256: &str,
+    erasure_after_secs: i64,
+    delete_object: F,
+) -> Result<EraseOutcome, sqlx::Error>
+where
+    F: FnOnce() -> Fut,
+    Fut: std::future::Future<Output = Result<(), blossom_store::BlobStoreError>>,
+{
+    let mut tx = pool.begin().await?;
+    let still_eligible = sqlx::query_scalar::<_, i64>(
+        "SELECT id FROM blobs
+         WHERE sha256 = $1
+           AND withdrawn_at IS NOT NULL
+           AND withdrawn_at < now() - ($2 || ' seconds')::interval
+         FOR UPDATE",
+    )
+    .bind(sha256)
+    .bind(erasure_after_secs.to_string())
+    .fetch_optional(&mut *tx)
+    .await?;
+    if still_eligible.is_none() {
+        return Ok(EraseOutcome::Skipped);
+    }
+
+    if let Err(e) = delete_object().await {
+        return Ok(EraseOutcome::StorageFailed(e));
+    }
+
+    sqlx::query("DELETE FROM blobs WHERE sha256 = $1")
+        .bind(sha256)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(EraseOutcome::Erased)
+}
+
+/// Clears the withdrawal on a blob. `false` means there was nothing to restore: the row is gone
+/// (erased) or was never withdrawn. Also bumps `last_accessed_at` -- otherwise the withdrawal
+/// sweep would find the row "unaccessed" again on its very next pass and re-withdraw it.
+pub async fn restore_withdrawn(pool: &PgPool, sha256: &str) -> Result<bool, sqlx::Error> {
+    let result = sqlx::query(
+        "UPDATE blobs SET withdrawn_at = NULL, last_accessed_at = now()
+         WHERE sha256 = $1 AND withdrawn_at IS NOT NULL",
+    )
+    .bind(sha256)
+    .execute(pool)
+    .await?;
+    Ok(result.rows_affected() > 0)
+}
+
 /// Sweep 2: permanently erase every blob withdrawn for longer than `erasure_after_secs`.
 /// Deletes the storage object first, then the `blobs` row -- if the storage delete fails, the
 /// row survives so the next sweep retries rather than leaking an orphaned object with no
@@ -291,25 +353,35 @@ async fn erase_withdrawn(pool: &PgPool, erasure_after_secs: i64) {
         "[attachment_lifecycle] erasing withdrawn attachments"
     );
     for row in rows {
-        if let Err(e) = blossom_store::delete_blob(&row.sha256).await {
-            warn!(
-                error = ?e,
-                sha256 = %row.sha256,
-                "[attachment_lifecycle] failed to delete blob from storage, will retry next sweep"
-            );
-            continue;
-        }
-
-        if let Err(e) = sqlx::query!("DELETE FROM blobs WHERE sha256 = $1", row.sha256)
-            .execute(pool)
-            .await
+        match erase_one(pool, &row.sha256, erasure_after_secs, || {
+            blossom_store::delete_blob(&row.sha256)
+        })
+        .await
         {
-            error!(
-                error = ?e,
-                sha256 = %row.sha256,
-                "[attachment_lifecycle] storage object erased but failed to delete its blobs row"
-            );
-            continue;
+            Ok(EraseOutcome::Erased) => {}
+            Ok(EraseOutcome::Skipped) => {
+                info!(
+                    sha256 = %row.sha256,
+                    "[attachment_lifecycle] blob restored or gone since selection, not erasing"
+                );
+                continue;
+            }
+            Ok(EraseOutcome::StorageFailed(e)) => {
+                warn!(
+                    error = ?e,
+                    sha256 = %row.sha256,
+                    "[attachment_lifecycle] failed to delete blob from storage, will retry next sweep"
+                );
+                continue;
+            }
+            Err(e) => {
+                error!(
+                    error = ?e,
+                    sha256 = %row.sha256,
+                    "[attachment_lifecycle] erasure failed on the blobs row"
+                );
+                continue;
+            }
         }
 
         log_event(
@@ -332,6 +404,111 @@ async fn erase_withdrawn(pool: &PgPool, erasure_after_secs: i64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+
+    async fn local_pool() -> PgPool {
+        let url = std::env::var("DATABASE_URL").expect("DATABASE_URL for the ignored DB tests");
+        PgPool::connect(&url).await.unwrap()
+    }
+
+    /// Inserts a blob withdrawn long ago; the caller deletes it again, so the local DB is left as found.
+    async fn insert_withdrawn_blob(pool: &PgPool, sha: &str) {
+        sqlx::query(
+            "INSERT INTO blobs (sha256, size_bytes, mime_type, uploader_user_id, withdrawn_at)
+             SELECT $1, 1, 'text/plain', (SELECT MIN(id) FROM users), now() - interval '1 year'",
+        )
+        .bind(sha)
+        .execute(pool)
+        .await
+        .unwrap();
+    }
+
+    async fn row_exists(pool: &PgPool, sha: &str) -> bool {
+        sqlx::query_scalar::<_, bool>("SELECT EXISTS (SELECT 1 FROM blobs WHERE sha256 = $1)")
+            .bind(sha)
+            .fetch_one(pool)
+            .await
+            .unwrap()
+    }
+
+    /// Needs a local Postgres: `DATABASE_URL=... cargo test --bins -- --ignored erase_`
+    #[tokio::test]
+    #[ignore]
+    async fn erase_skips_a_blob_restored_since_it_was_selected() {
+        let pool = local_pool().await;
+        let sha = format!("test-erase-skip-{}", std::process::id());
+        insert_withdrawn_blob(&pool, &sha).await;
+        restore_withdrawn(&pool, &sha).await.unwrap();
+
+        let deleted = Arc::new(AtomicBool::new(false));
+        let flag = deleted.clone();
+        let outcome = erase_one(&pool, &sha, 60, || async move {
+            flag.store(true, Ordering::SeqCst);
+            Ok(())
+        })
+        .await
+        .unwrap();
+
+        let still_there = row_exists(&pool, &sha).await;
+        sqlx::query("DELETE FROM blobs WHERE sha256 = $1")
+            .bind(&sha)
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert!(matches!(outcome, EraseOutcome::Skipped));
+        assert!(
+            !deleted.load(Ordering::SeqCst),
+            "storage object must survive a restore"
+        );
+        assert!(still_there);
+    }
+
+    /// The race itself: a restore that lands while the object is being deleted must lose.
+    #[tokio::test]
+    #[ignore]
+    async fn erase_blocks_a_concurrent_restore_until_the_row_is_gone() {
+        let pool = local_pool().await;
+        let sha = format!("test-erase-race-{}", std::process::id());
+        insert_withdrawn_blob(&pool, &sha).await;
+
+        let (storage_reached, reached_rx) = tokio::sync::oneshot::channel::<()>();
+        let (release, release_rx) = tokio::sync::oneshot::channel::<()>();
+        let erase_pool = pool.clone();
+        let erase_sha = sha.clone();
+        let erase = tokio::spawn(async move {
+            erase_one(&erase_pool, &erase_sha, 60, || async move {
+                let _ = storage_reached.send(());
+                let _ = release_rx.await;
+                Ok(())
+            })
+            .await
+        });
+        reached_rx.await.unwrap();
+
+        let restore_pool = pool.clone();
+        let restore_sha = sha.clone();
+        let restore =
+            tokio::spawn(async move { restore_withdrawn(&restore_pool, &restore_sha).await });
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        assert!(
+            !restore.is_finished(),
+            "restore must wait for the erase's row lock"
+        );
+
+        release.send(()).unwrap();
+        let outcome = erase.await.unwrap().unwrap();
+        let restored = restore.await.unwrap().unwrap();
+        let leftover = row_exists(&pool, &sha).await;
+        sqlx::query("DELETE FROM blobs WHERE sha256 = $1")
+            .bind(&sha)
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert!(matches!(outcome, EraseOutcome::Erased));
+        assert!(!restored, "restore must report the file gone, not restored");
+        assert!(!leftover);
+    }
 
     /// The defect this module was left with after `e727265` fixed its sibling: `-100` parses
     /// as a perfectly good i64, and in SQL `withdrawn_at < now() - ('-100 seconds')::interval`

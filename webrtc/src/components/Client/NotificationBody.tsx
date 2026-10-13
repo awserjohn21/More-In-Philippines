@@ -44,13 +44,7 @@ function Caption({ children }: { children: React.ReactNode }) {
  *    resolve (unreachable relay, no kind-0 profile), and "Atty. undefined" is worse than
  *    a sentence that simply doesn't mention them.
  */
-export default function NotificationBody({
-  n,
-  copied,
-}: {
-  n: NotificationItem;
-  copied: boolean;
-}) {
+export default function NotificationBody({ n }: { n: NotificationItem }) {
   const parsed = parseNotificationBody(n.body);
   const lawyerName = useLawyerDisplayName(parsed?.lawyer_npub);
   // Same lookup, just keyed off the client's npub — used by the reverse-direction
@@ -65,9 +59,7 @@ export default function NotificationBody({
     case 'probono_approved':
       return (
         <ProBonoNotificationBody
-          code={parsed.code ?? ''}
           lawyerName={lawyerName}
-          copied={copied}
           // Same condition AppTopBar's handler routes on, so the caption always describes
           // what the tap will actually do.
           canBook={typeof parsed.lawyer_id === 'number'}

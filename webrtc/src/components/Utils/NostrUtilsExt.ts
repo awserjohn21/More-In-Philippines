@@ -5,7 +5,7 @@ import { buildBlossomAuth, sha256Hex } from "./blossomAuth";
 
 import { useNostrState } from "../States/NostrStates";
 import { PublishMetadataOptions } from "./NostrUtilsMan";
-import { DEFAULT_RELAYS } from "./NostrUtilsGlobal";
+import { DEFAULT_RELAYS, reachableProfileRelays } from "./NostrUtilsGlobal";
 import { rankRelays } from "./relayScoring";
 import { invalidateProfile } from "./nostrProfileCache";
 
@@ -17,14 +17,6 @@ function getServers(): string[] {
   const backup = JSON.parse(localStorage.getItem("servers") || "[]");
 
   return state.servers.length > 0 ? state.servers : backup;
-}
-
-/** Gets the current relay list from state or localStorage. */
-function getRelays(): string[] {
-  const state = useNostrState.getState();
-  const backup = JSON.parse(localStorage.getItem("relays") || "[]");
-
-  return state.relays.length > 0 ? state.relays : backup;
 }
 
 /** Throws if no relay in `results` accepted the publish. */
@@ -82,7 +74,7 @@ export const publishMetadataExtension = async (options: PublishMetadataOptions) 
     // Sign the event
     const signedEvent = await nostrExtension.signEvent(event);
 
-    const relays = getRelays();
+    const relays = await reachableProfileRelays();
 
     assertPublished(await Promise.allSettled(pool.publish(relays, signedEvent)))
     // Same reason as the nsec path: drop the stale copy the author just replaced.

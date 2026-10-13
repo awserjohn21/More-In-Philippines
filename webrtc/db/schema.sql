@@ -144,6 +144,12 @@ CREATE TABLE public.affidavit_screening_submissions (
     generic_verification_checked_at timestamp with time zone,
     face_match_distance double precision,
     verified_registry_url text,
+    wrapped_file_key bytea,
+    key_version smallint,
+    key_destroyed_at timestamp with time zone,
+    reviewed_hash text,
+    manifest jsonb,
+    manifest_event_id text,
     CONSTRAINT affidavit_screening_status_check CHECK (((status)::text = ANY (ARRAY[('pending'::character varying)::text, ('approved'::character varying)::text, ('rejected'::character varying)::text])))
 );
 
@@ -2098,6 +2104,13 @@ CREATE INDEX idx_admin_persona_profiles_user_id ON public.admin_persona_profiles
 --
 
 CREATE INDEX idx_affidavit_screening_lawyer_status ON public.affidavit_screening_submissions USING btree (lawyer_id, status, created_at DESC);
+
+
+--
+-- Name: idx_affidavit_submission_manifest_event; Type: INDEX; Schema: public; Owner: test_user
+--
+
+CREATE UNIQUE INDEX idx_affidavit_submission_manifest_event ON public.affidavit_screening_submissions USING btree (manifest_event_id) WHERE (manifest_event_id IS NOT NULL);
 --
 -- Name: idx_audit_logs_category; Type: INDEX; Schema: public; Owner: test_user
 --
@@ -4061,6 +4074,46 @@ SELECT u.id AS user_id,
   LEFT JOIN public.lawyer_approval_requests lar ON lar.user_id = u.id;
 
 -- ---------------------------------------------------------------------------
+-- Mirror of db/migrations/092_lawyer_verification_renewal.sql. Renewal window columns on
+-- lawyer_approval_requests; runs after the 079 backfill above so the approved lawyers loaded by COPY
+-- get last_renewed_at.
+-- ---------------------------------------------------------------------------
+
+ALTER TABLE public.lawyer_approval_requests
+    ADD COLUMN IF NOT EXISTS verification_status VARCHAR(20) NOT NULL DEFAULT 'active',
+    ADD COLUMN IF NOT EXISTS last_renewed_at TIMESTAMPTZ;
+
+DO $$ BEGIN
+    ALTER TABLE public.lawyer_approval_requests
+        ADD CONSTRAINT lawyer_approval_requests_verification_status_check
+            CHECK (verification_status IN ('active', 'revoked'));
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+
+-- Starts every approved lawyer's window today, so the deploy logs nobody out.
+UPDATE public.lawyer_approval_requests
+   SET last_renewed_at = now()
+ WHERE approval_status = 'approved' AND last_renewed_at IS NULL;
+
+-- A fresh approval starts a fresh window. BEFORE trigger on this table only: the 078/079 sync
+-- triggers write approval_status through, and this one just stamps the row they are writing.
+CREATE OR REPLACE FUNCTION public.lawyer_approval_requests_stamp_renewal() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+  IF NEW.approval_status = 'approved'
+     AND (TG_OP = 'INSERT' OR OLD.approval_status IS DISTINCT FROM 'approved') THEN
+    NEW.last_renewed_at := now();
+  END IF;
+  RETURN NEW;
+END $$;
+
+DROP TRIGGER IF EXISTS trg_lawyer_approval_requests_stamp_renewal ON public.lawyer_approval_requests;
+CREATE TRIGGER trg_lawyer_approval_requests_stamp_renewal
+    BEFORE INSERT OR UPDATE OF approval_status ON public.lawyer_approval_requests
+    FOR EACH ROW
+    EXECUTE FUNCTION public.lawyer_approval_requests_stamp_renewal();
+
+-- ---------------------------------------------------------------------------
 -- Mirror of db/migrations/080_slot_payments.sql. slot_payments takes the five payment-rail columns off
 -- lawyer_time_slots; the old columns stay until the contract migration, kept in step by triggers in both
 -- directions. CI loads only this file. The COPY above loads lawyer_time_slots with the OLD column list, so
@@ -4367,7 +4420,7 @@ END $$;
 
 <<<<<<< HEAD
 -- ---------------------------------------------------------------------------
--- Mirror of db/migrations/083_role_vocabulary_flip_to_host.sql. Stage B of the super_admin -> host rename: stored Host rows become 'host' (users, tab matrix, badges, tickets, tours).
+-- Mirror of db/migrations/100_role_vocabulary_flip_to_host.sql. Stage B of the super_admin -> host rename: stored Host rows become 'host' (users, tab matrix, badges, tickets, tours).
 -- CI loads only this file.
 -- ---------------------------------------------------------------------------
 CREATE OR REPLACE FUNCTION public.users_sync_role() RETURNS trigger
@@ -4411,7 +4464,7 @@ UPDATE public.users
  WHERE 'super_admin' = ANY (tours_completed);
 
 -- ---------------------------------------------------------------------------
--- Mirror of db/migrations/084_drop_superseded_structures.sql. Drops the approval/tickets compatibility views, referrals.booking_id, lawyer_practice_areas.practice_area, invoices.platform_wallet.
+-- Mirror of db/migrations/101_drop_superseded_structures.sql. Drops the approval/tickets compatibility views, referrals.booking_id, lawyer_practice_areas.practice_area, invoices.platform_wallet.
 -- CI loads only this file.
 -- ---------------------------------------------------------------------------
 DROP VIEW IF EXISTS public.approval;
@@ -4425,7 +4478,7 @@ ALTER TABLE public.lawyer_practice_areas DROP COLUMN IF EXISTS practice_area;
 ALTER TABLE public.invoices DROP COLUMN IF EXISTS platform_wallet;
 
 -- ---------------------------------------------------------------------------
--- Mirror of db/migrations/085_tighten_not_null_and_drop_case_documents_lawyer_id.sql. NOT NULL on probono_requests.client_id / case_documents.matter_id / referrals.matter_id; drops case_documents.lawyer_id.
+-- Mirror of db/migrations/102_tighten_not_null_and_drop_case_documents_lawyer_id.sql. NOT NULL on probono_requests.client_id / case_documents.matter_id / referrals.matter_id; drops case_documents.lawyer_id.
 -- CI loads only this file.
 -- ---------------------------------------------------------------------------
 -- Fixture hygiene (dump.sql only, NOT in the migration): the pre-matters rows in this fixture are test data with no
@@ -4490,7 +4543,7 @@ DO $$ BEGIN
 END $$;
 
 -- ---------------------------------------------------------------------------
--- Mirror of db/migrations/086_drop_users_legacy_columns.sql. users drops the sync triggers and the 16 columns that moved to users.role / lawyer_profiles / lawyer_payment_methods / lawyer_approval_requests.
+-- Mirror of db/migrations/103_drop_users_legacy_columns.sql. users drops the sync triggers and the 16 columns that moved to users.role / lawyer_profiles / lawyer_payment_methods / lawyer_approval_requests.
 -- CI loads only this file.
 -- ---------------------------------------------------------------------------
 DROP TRIGGER IF EXISTS trg_users_sync_role                    ON public.users;
@@ -4527,7 +4580,7 @@ ALTER TABLE public.users
     DROP COLUMN IF EXISTS previously_approved;
 
 -- ---------------------------------------------------------------------------
--- Mirror of db/migrations/087_drop_slot_payment_columns.sql. lawyer_time_slots drops the five payment columns now in slot_payments.
+-- Mirror of db/migrations/104_drop_slot_payment_columns.sql. lawyer_time_slots drops the five payment columns now in slot_payments.
 -- CI loads only this file.
 -- ---------------------------------------------------------------------------
 DROP TRIGGER IF EXISTS trg_lawyer_time_slots_sync_slot_payments ON public.lawyer_time_slots;
@@ -4652,4 +4705,120 @@ CREATE TABLE IF NOT EXISTS public.service_incidents (
 CREATE INDEX IF NOT EXISTS idx_service_incidents_started_at
     ON public.service_incidents (started_at DESC);
 
+-- ---------------------------------------------------------------------------
+-- Mirror of db/migrations/093_lawyer_roll_number_link.sql. Roll-number hash columns, retired badge
+-- columns, and the badge npub FKs re-added with ON UPDATE CASCADE.
+-- ---------------------------------------------------------------------------
+
+ALTER TABLE public.lawyer_profiles ADD COLUMN IF NOT EXISTS roll_number_hmac TEXT;
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_lawyer_profiles_roll_number_hmac
+    ON public.lawyer_profiles (roll_number_hmac)
+    WHERE roll_number_hmac IS NOT NULL;
+
+ALTER TABLE public.affidavit_screening_submissions ADD COLUMN IF NOT EXISTS roll_number_hmac TEXT;
+
+ALTER TABLE public.account_badges
+    ADD COLUMN IF NOT EXISTS retired_npub TEXT,
+    ADD COLUMN IF NOT EXISTS retired_reviewed_hash TEXT;
+
+ALTER TABLE public.account_badges DROP CONSTRAINT IF EXISTS account_badges_npub_fkey;
+ALTER TABLE public.account_badges
+    ADD CONSTRAINT account_badges_npub_fkey FOREIGN KEY (npub) REFERENCES public.users(npub)
+        ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- ---------------------------------------------------------------------------
+-- Mirror of db/migrations/096_affidavit_watermark.sql. Watermarked-copy hash, wrapped key and
+-- object keys on submissions, plus the ingest match pointer.
+-- ---------------------------------------------------------------------------
+
+ALTER TABLE public.affidavit_screening_submissions
+    ADD COLUMN IF NOT EXISTS watermark_hash                  text,
+    ADD COLUMN IF NOT EXISTS watermark_file_key              bytea,
+    ADD COLUMN IF NOT EXISTS watermark_key_version           smallint,
+    ADD COLUMN IF NOT EXISTS watermark_affidavit_key         text,
+    ADD COLUMN IF NOT EXISTS watermark_id_card_key           text,
+    ADD COLUMN IF NOT EXISTS watermark_files                 jsonb,
+    ADD COLUMN IF NOT EXISTS matched_watermark_submission_id bigint,
+    ADD COLUMN IF NOT EXISTS watermark_issuer               text;
+
+CREATE INDEX IF NOT EXISTS idx_affidavit_submissions_watermark_hash
+    ON public.affidavit_screening_submissions (watermark_hash)
+    WHERE watermark_hash IS NOT NULL;
+
 -- =====================================================
+
+-- ---------------------------------------------------------------------------
+-- Mirror of db/migrations/097_lawyer_display_names.sql. Verified name and stored Nostr display
+-- name on lawyer_profiles, with the backfill of verified_name for approved lawyers.
+-- ---------------------------------------------------------------------------
+
+ALTER TABLE public.lawyer_profiles
+    ADD COLUMN IF NOT EXISTS verified_name TEXT,
+    ADD COLUMN IF NOT EXISTS nostr_display_name TEXT,
+    ADD COLUMN IF NOT EXISTS nostr_display_name_updated_at TIMESTAMPTZ;
+
+DO $$
+BEGIN
+    ALTER TABLE public.lawyer_profiles
+        ADD CONSTRAINT lawyer_profiles_nostr_display_name_len
+        CHECK (nostr_display_name IS NULL OR char_length(nostr_display_name) <= 100);
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+
+-- Backfill: the verified name of an already approved lawyer, from the latest approved submission.
+
+-- 099_lawyer_key_compromised
+ALTER TABLE public.lawyer_approval_requests
+    DROP CONSTRAINT IF EXISTS lawyer_approval_requests_verification_status_check;
+
+DO $$ BEGIN
+    ALTER TABLE public.lawyer_approval_requests
+        ADD CONSTRAINT lawyer_approval_requests_verification_status_check
+            CHECK (verification_status IN ('active', 'revoked', 'compromised'));
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+
+-- Mirror of db/migrations/095_probono_code_hash.sql. Pro bono codes are stored as a hash plus
+-- the HMAC inputs; CI loads only this file, never db/migrations/.
+
+ALTER TABLE public.pro_bono_codes
+    ADD COLUMN IF NOT EXISTS code_hash TEXT,
+    ADD COLUMN IF NOT EXISTS code_kind TEXT NOT NULL DEFAULT 'legacy',
+    ADD COLUMN IF NOT EXISTS code_issued_at_unix BIGINT,
+    ADD COLUMN IF NOT EXISTS code_nonce TEXT;
+
+ALTER TABLE public.pro_bono_codes ALTER COLUMN code DROP NOT NULL;
+
+DO $$ BEGIN
+    ALTER TABLE public.pro_bono_codes
+        ADD CONSTRAINT pro_bono_codes_code_kind_check
+        CHECK (code_kind IN ('legacy', 'direct', 'submission'));
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+
+UPDATE public.pro_bono_codes
+SET code_hash = encode(
+        sha256(convert_to(
+            translate(upper(regexp_replace(code, '[[:space:]-]', '', 'g')), 'OIL', '011'),
+            'UTF8')),
+        'hex')
+WHERE code_hash IS NULL AND code IS NOT NULL;
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_pro_bono_codes_code_hash
+    ON public.pro_bono_codes (code_hash);
+
+-- Mirror of db/migrations/098_host_branding_welcome_line.sql: host-set landing page welcome
+-- line, capped at 160 characters.
+
+ALTER TABLE public.host_branding ADD COLUMN IF NOT EXISTS welcome_line TEXT;
+
+DO $$
+BEGIN
+    ALTER TABLE public.host_branding
+        ADD CONSTRAINT host_branding_welcome_line_len CHECK (
+            welcome_line IS NULL OR char_length(welcome_line) BETWEEN 1 AND 160
+        );
+EXCEPTION
+    WHEN duplicate_object THEN NULL;
+END $$;

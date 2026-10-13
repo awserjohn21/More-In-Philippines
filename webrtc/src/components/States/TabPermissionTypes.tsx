@@ -4,8 +4,8 @@ export type TabPermissionStatus = "idle" | "loading" | "ready" | "error";
 
 /**
  * State and actions for the Host Dashboard's tab-visibility/authorization matrix
- * (`GET /api/tab_permissions/me`). Shared by `SuperAdminMain` (sidebar + pane gating) and
- * `TabGuard` (non-shell route gating) so both read one fetched copy and can never disagree.
+ * (`GET /api/tab_permissions/me`), read by `SuperAdminMain` (sidebar + pane gating) and the
+ * tab-permissions editor from one fetched copy.
  *
  * `status` is a 4-value enum specifically so "still loading" and "fetch failed" and
  * "genuinely zero grants" can never collapse into the same on-screen state — that collapse

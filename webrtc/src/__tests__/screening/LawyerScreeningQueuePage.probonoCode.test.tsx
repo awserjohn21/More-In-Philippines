@@ -38,7 +38,7 @@ jest.mock("../../components/Utils/documentViewer", () => ({
 jest.mock("../../components/Utils/notifyMessaging", () => ({
   __esModule: true,
   notifyClient: jest.fn(() => Promise.resolve(true)),
-  probonoApprovedDmBody: jest.fn((code: string) => `code is: ${code}`),
+  probonoApprovedDmBody: jest.fn(() => "approved, see the app"),
 }));
 
 const mockedList = listScreeningSubmissions as jest.Mock;
@@ -176,30 +176,23 @@ describe("LawyerScreeningQueuePage — the pro-bono code on a decision", () => {
     expect(await screen.findByText("Gain page")).toBeInTheDocument();
   });
 
-  it("sends the applicant their code once the approval is recorded", async () => {
-    // The decision response is the only place the claimed code appears, so if the page does
-    // not pass it on, the applicant is approved and never learns the code they were approved for.
+  it("tells the applicant to check the app once the approval is recorded, without any code", async () => {
+    // The decision response no longer carries the code; it is shown in-app after login.
     mockedDecide.mockResolvedValue({
       ...SUBMISSION,
       status: "approved",
-      pro_bono_code: "PB-2026-09-004",
       client_npub: SUBMISSION.client_npub,
     });
     renderQueue();
     await approve();
 
     await waitFor(() =>
-      expect(mockedNotify).toHaveBeenCalledWith(
-        SUBMISSION.client_npub,
-        expect.stringContaining("PB-2026-09-004"),
-      ),
+      expect(mockedNotify).toHaveBeenCalledWith(SUBMISSION.client_npub, "approved, see the app"),
     );
   });
 
-  it("sends nothing when the decision carried no code", async () => {
-    // A plain certificate approval on a backend without code reservation claims nothing, so
-    // there is no code to pass on and a DM would be an empty promise to the applicant.
-    mockedDecide.mockResolvedValue({ ...SUBMISSION, status: "approved" });
+  it("sends nothing when the decision names no applicant npub", async () => {
+    mockedDecide.mockResolvedValue({ ...SUBMISSION, status: "approved", client_npub: null });
     renderQueue();
     await approve();
 
@@ -211,7 +204,6 @@ describe("LawyerScreeningQueuePage — the pro-bono code on a decision", () => {
     mockedDecide.mockResolvedValue({
       ...SUBMISSION,
       status: "rejected",
-      pro_bono_code: "PB-2026-09-004",
     });
     renderQueue();
 
@@ -230,7 +222,6 @@ describe("LawyerScreeningQueuePage — the pro-bono code on a decision", () => {
     mockedDecide.mockResolvedValue({
       ...SUBMISSION,
       status: "approved",
-      pro_bono_code: "PB-2026-09-004",
       client_npub: SUBMISSION.client_npub,
     });
     const onUnhandled = jest.fn();
