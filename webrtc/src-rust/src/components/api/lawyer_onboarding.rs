@@ -566,6 +566,45 @@ pub async fn approve_lawyer(
         return Err(key_compromised_conflict());
     }
 
+    let submission_id = match &body {
+        Some(b) => b.submission_id,
+        None => resolve_latest_submission_id(user_id, &mut *tx)
+            .await
+            .map_err(|e| {
+                error!(error = ?e, user_id, "DB error resolving latest submission for approval");
+                ApiError::Db(e)
+            })?,
+    };
+
+    // A revoked lawyer is re-approved only on a new pending submission, never on the evidence
+    // (or key) that was revoked. "New" means sent after their last verification: the old
+    // approval flow never closed submissions, so a pre-approval one can still be `pending`.
+    // Checked before the upsert below, whose trigger restamps `last_renewed_at`. A lawyer with
+    // no request row yet can't have been revoked.
+    let revoked_without_new: bool = sqlx::query_scalar(
+        "SELECT lar.verification_status = 'revoked'
+                AND NOT EXISTS (SELECT 1 FROM affidavit_screening_submissions s
+                                 WHERE s.id = $2 AND s.lawyer_id = lar.user_id
+                                   AND s.status = 'pending'
+                                   AND s.created_at > COALESCE(lar.last_renewed_at, '-infinity'))
+           FROM lawyer_approval_requests lar WHERE lar.user_id = $1",
+    )
+    .bind(user_id)
+    .bind(submission_id)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(|e| {
+        error!(error = ?e, user_id, "DB error checking revoked lawyer before approval");
+        ApiError::Db(e)
+    })?
+    .unwrap_or(false);
+    if revoked_without_new {
+        return Err(ApiError::ConflictWithCode(
+            "A revoked lawyer needs a new submission before approval".into(),
+            "NEW_SUBMISSION_REQUIRED",
+        ));
+    }
+
     // Upsert, not UPDATE: a lawyer is guaranteed a request row, but approval must not 404 on a
     // missing one -- that would leave the account unapprovable by anyone.
     sqlx::query!(
@@ -582,40 +621,6 @@ pub async fn approve_lawyer(
         error!(error = ?e, user_id, "DB error approving lawyer");
         ApiError::Db(e)
     })?;
-
-    let submission_id = match &body {
-        Some(b) => b.submission_id,
-        None => resolve_latest_submission_id(user_id, &mut *tx)
-            .await
-            .map_err(|e| {
-                error!(error = ?e, user_id, "DB error resolving latest submission for approval");
-                ApiError::Db(e)
-            })?,
-    };
-
-    // A revoked lawyer is re-approved only on a new pending submission, never on the evidence
-    // (or key) that was revoked. Returning drops the transaction, undoing the upsert above.
-    let revoked_without_new: bool = sqlx::query_scalar(
-        "SELECT lar.verification_status = 'revoked'
-                AND NOT EXISTS (SELECT 1 FROM affidavit_screening_submissions s
-                                 WHERE s.id = $2 AND s.lawyer_id = lar.user_id
-                                   AND s.status = 'pending')
-           FROM lawyer_approval_requests lar WHERE lar.user_id = $1",
-    )
-    .bind(user_id)
-    .bind(submission_id)
-    .fetch_one(&mut *tx)
-    .await
-    .map_err(|e| {
-        error!(error = ?e, user_id, "DB error checking revoked lawyer before approval");
-        ApiError::Db(e)
-    })?;
-    if revoked_without_new {
-        return Err(ApiError::ConflictWithCode(
-            "A revoked lawyer needs a new submission before approval".into(),
-            "NEW_SUBMISSION_REQUIRED",
-        ));
-    }
 
     // The roll number on the approved submission must not already belong to another account;
     // that account is linked to this key instead (`link_lawyer_key`).
