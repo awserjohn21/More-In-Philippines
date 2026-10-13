@@ -29,6 +29,7 @@ const relayAnswering = (rTags: string[] | null) => ({
 describe("fetchDmRelays caching", () => {
 	beforeEach(() => {
 		__resetDmRelayCache();
+		sessionStorage.clear();
 		connect.mockReset();
 	});
 	afterEach(() => jest.useRealTimers());
@@ -97,5 +98,47 @@ describe("fetchDmRelays caching", () => {
 		await fetchDmRelays("aa");
 		await fetchDmRelays("dd");
 		expect(connect).toHaveBeenCalledTimes(2);
+	});
+
+	// A reload empties memory but not session storage, so the list survives it.
+	test("a reload within ten minutes reuses the list without looking it up again", async () => {
+		connect.mockResolvedValue(relayAnswering(["wss://dm.example"]));
+		expect(await fetchDmRelays("aa")).toEqual(["wss://dm.example"]);
+
+		__resetDmRelayCache();
+		expect(await fetchDmRelays("aa")).toEqual(["wss://dm.example"]);
+		expect(connect).toHaveBeenCalledTimes(1);
+	});
+
+	test("after a reload, a list older than ten minutes is looked up again", async () => {
+		jest.useFakeTimers();
+		connect.mockResolvedValue(relayAnswering(["wss://old.example"]));
+		const first = fetchDmRelays("cc");
+		await jest.advanceTimersByTimeAsync(0);
+		expect(await first).toEqual(["wss://old.example"]);
+
+		__resetDmRelayCache();
+		jest.setSystemTime(Date.now() + 11 * 60_000);
+		connect.mockResolvedValue(relayAnswering(["wss://new.example"]));
+		const second = fetchDmRelays("cc");
+		await jest.advanceTimersByTimeAsync(0);
+		expect(await second).toEqual(["wss://new.example"]);
+		expect(connect).toHaveBeenCalledTimes(2);
+	});
+
+	test("blocked storage still returns the looked-up list", async () => {
+		const getItem = jest.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
+			throw new Error("blocked");
+		});
+		const setItem = jest.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+			throw new Error("blocked");
+		});
+		try {
+			connect.mockResolvedValue(relayAnswering(["wss://dm.example"]));
+			expect(await fetchDmRelays("ff")).toEqual(["wss://dm.example"]);
+		} finally {
+			getItem.mockRestore();
+			setItem.mockRestore();
+		}
 	});
 });

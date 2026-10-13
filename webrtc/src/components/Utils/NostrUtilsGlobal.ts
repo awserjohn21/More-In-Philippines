@@ -372,6 +372,11 @@ async function fetchRTagsForKind(pubkeyHex: string, kind: number, timeoutMs = 30
           earlyResolve();
         }
       },
+      // The relay has sent everything it holds: an account with no list ends here, not on
+      // the timer, which stays only for a relay that never answers.
+      oneose() {
+        earlyResolve();
+      },
     });
 
     await Promise.race([done, new Promise<void>((res) => setTimeout(res, timeoutMs))]);
@@ -408,8 +413,32 @@ export const fetchRelays = async () => {
 const DM_RELAY_CACHE_TTL_MS = 10 * 60_000;
 const dmRelayCache = new Map<string, { at: number; relays: Promise<string[]> }>();
 
+/** Memory only: tests use this to simulate a page reload, which keeps session storage. */
 export function __resetDmRelayCache(): void {
   dmRelayCache.clear();
+}
+
+/** Survives a reload, which would otherwise repeat every lookup. Public data, per tab. */
+const dmRelaySessionKey = (pubkeyHex: string) => `ad-dm-relays:${pubkeyHex}`;
+
+function readSessionDmRelays(pubkeyHex: string): { at: number; relays: string[] } | null {
+  try {
+    const raw = sessionStorage.getItem(dmRelaySessionKey(pubkeyHex));
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { at?: unknown; relays?: unknown };
+    if (typeof parsed.at !== "number" || !Array.isArray(parsed.relays)) return null;
+    return { at: parsed.at, relays: parsed.relays.filter((r): r is string => typeof r === "string") };
+  } catch {
+    return null;
+  }
+}
+
+function writeSessionDmRelays(pubkeyHex: string, at: number, relays: string[]): void {
+  try {
+    sessionStorage.setItem(dmRelaySessionKey(pubkeyHex), JSON.stringify({ at, relays }));
+  } catch {
+    // Blocked or full storage only costs a lookup on the next reload.
+  }
 }
 
 const lookupDmRelays = async (pubkeyHex: string): Promise<string[]> => {
@@ -434,8 +463,15 @@ export const fetchDmRelays = (pubkeyHex: string): Promise<string[]> => {
   if (cached && Date.now() - cached.at < DM_RELAY_CACHE_TTL_MS) {
     return cached.relays;
   }
+  const stored = readSessionDmRelays(pubkeyHex);
+  if (stored && Date.now() - stored.at < DM_RELAY_CACHE_TTL_MS) {
+    const restored = { at: stored.at, relays: Promise.resolve(stored.relays) };
+    dmRelayCache.set(pubkeyHex, restored);
+    return restored.relays;
+  }
   const entry = { at: Date.now(), relays: lookupDmRelays(pubkeyHex) };
   dmRelayCache.set(pubkeyHex, entry);
+  void entry.relays.then((relays) => writeSessionDmRelays(pubkeyHex, entry.at, relays), () => {});
   // A failed lookup is not cached, so the next caller retries instead of inheriting it.
   entry.relays.catch(() => {
     if (dmRelayCache.get(pubkeyHex) === entry) {

@@ -56,6 +56,7 @@ import { copyTextToClipboard } from '../Utils/clipboard';
 import { showAlert } from '../Utils/AlertContext';
 import BrandGlyph from '../Misc/BrandGlyph';
 import { useProductName } from '../States/BrandingState';
+import { confirmLogoutClearsChat } from '../Chat/chatLogoutGuard';
 
 export type ClientTab = 'home' | 'consultations' | 'messages';
 
@@ -244,6 +245,7 @@ export default function AppTopBar({ activeTab }: { activeTab: ClientTab }) {
   // chat/MLS caches — this must run even if the API call fails, so a user can never
   // get stuck signed in locally after clicking logout.
   const handleLogout = async () => {
+    if (!(await confirmLogoutClearsChat())) return;
     const npub = useTokenState.getState().npub;
     const cleanup = () => {
       useTokenState.getState().clearAccessToken();

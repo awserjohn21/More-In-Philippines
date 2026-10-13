@@ -52,6 +52,7 @@ import VerifiedBadge from '../Utils/VerifiedBadge';
 import { useUnreadMessages } from '../../hooks/useUnreadMessages';
 import BrandGlyph from '../Misc/BrandGlyph';
 import { useProductName } from '../States/BrandingState';
+import { confirmLogoutClearsChat } from '../Chat/chatLogoutGuard';
 
 export type LawyerTab = 'home' | 'schedule' | 'clients' | 'chat' | 'counsel' | 'gain';
 
@@ -184,6 +185,7 @@ export default function LawyerTopBar({ activeTab }: { activeTab: LawyerTab | nul
   };
 
   const handleLogout = async () => {
+    if (!(await confirmLogoutClearsChat())) return;
     const npub = useTokenState.getState().npub;
     try {
       await api.post('/api/logout', {}, { withCredentials: true });

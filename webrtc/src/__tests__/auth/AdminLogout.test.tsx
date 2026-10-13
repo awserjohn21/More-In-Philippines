@@ -6,6 +6,8 @@ import AdminMain from '../../components/Admin/AdminMain';
 import LawyerTopBar from '../../components/Admin/LawyerTopBar';
 import api from '../../components/Utils/apiClient';
 import { useLoginState, useTokenState } from '../../components/States/AuthStates';
+jest.mock('../../components/Chat/chatLogoutGuard', () => ({ confirmLogoutClearsChat: jest.fn() }));
+import { confirmLogoutClearsChat } from '../../components/Chat/chatLogoutGuard';
 
 // Track redirects without using a real browser history.
 const mockNavigate = jest.fn();
@@ -39,6 +41,7 @@ describe('Admin logout', () => {
   beforeEach(() => {
     // Start each test with clean redirect and shared API setup.
     mockNavigate.mockReset();
+    (confirmLogoutClearsChat as jest.Mock).mockResolvedValue(true);
     mockedApi.get.mockImplementation((url: string) => {
       if (url === '/db_api/approvals') {
         return Promise.resolve({ data: [] });
@@ -86,6 +89,27 @@ describe('Admin logout', () => {
     expect(useTokenState.getState().accessToken).toBeNull();
     expect(localStorage.getItem('accountInfo')).toBeNull();
     expect(mockNavigate).toHaveBeenCalledWith('/admin');
+  });
+
+  it('cancelling the chat-history warning keeps the lawyer signed in', async () => {
+    useTokenState.setState({ accessToken: 'admin-token' });
+    localStorage.setItem('accountInfo', JSON.stringify({ pubkey: 'pubkey-hex' }));
+    (confirmLogoutClearsChat as jest.Mock).mockResolvedValue(false);
+
+    render(
+      <MemoryRouter>
+        <LawyerTopBar activeTab="home" />
+        <AdminMain />
+      </MemoryRouter>
+    );
+    await userEvent.click(await screen.findByRole('button', { name: 'Lawyer Alice' }));
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Logout' }));
+
+    await waitFor(() => expect(confirmLogoutClearsChat).toHaveBeenCalled());
+    expect(mockedApi.post).not.toHaveBeenCalledWith('/api/logout', {}, { withCredentials: true });
+    expect(useTokenState.getState().accessToken).toBe('admin-token');
+    expect(localStorage.getItem('accountInfo')).not.toBeNull();
+    expect(mockNavigate).not.toHaveBeenCalledWith('/admin');
   });
 
   it('still clears local admin state when logout fails', async () => {

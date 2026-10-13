@@ -42,6 +42,16 @@ const relayServing = (rTags: string[]) => ({
 	close: jest.fn(),
 });
 
+/** A relay that connects, has no matching event, and says so with EOSE. */
+const relayReportingNothing = () => ({
+	subscribe: (_filters: unknown, handlers: { oneose?: () => void }) => {
+		// A plain promise, not queueMicrotask: fake timers hold that back until the next tick.
+		void Promise.resolve().then(() => handlers.oneose?.());
+		return { close: jest.fn() };
+	},
+	close: jest.fn(),
+});
+
 /** A relay that connects but has no matching event (a brand-new account). */
 const relayServingNothing = () => ({
 	subscribe: () => ({ close: jest.fn() }),
@@ -53,6 +63,7 @@ describe("relay discovery falls back across relays", () => {
 		jest.clearAllMocks();
 		jest.useFakeTimers();
 		__resetDmRelayCache(); // every test looks up the same pubkey
+		sessionStorage.clear();
 	});
 
 	afterEach(() => {
@@ -94,5 +105,20 @@ describe("relay discovery falls back across relays", () => {
 
 		await expect(promise).resolves.toEqual([]);
 		expect(connect).toHaveBeenCalledTimes(2); // one per kind, not one per relay
+	});
+
+	it("finishes as soon as the relay says it has no list, instead of waiting out the timer", async () => {
+		// Most of our accounts never publish a relay list, so this is the common case: two
+		// lookups that used to cost 3s each before every chat could open.
+		connect.mockResolvedValue(relayReportingNothing());
+
+		let result: string[] | undefined;
+		void fetchDmRelays("abc123").then((r) => {
+			result = r;
+		});
+		await jest.advanceTimersByTimeAsync(10); // far short of the 3s timer
+
+		expect(result).toEqual([]);
+		expect(connect).toHaveBeenCalledTimes(2);
 	});
 });

@@ -29,6 +29,7 @@ import { clearLastReadCache } from "../../Utils/chatLastRead";
 import { resetSharedMlsEngine } from "../../Utils/mlsEngineShared";
 import { resetIceServers } from "../../Utils/iceServers";
 import { usePracticeAreas } from "../../Utils/practiceAreas";
+import { confirmLogoutClearsChat } from "../../Chat/chatLogoutGuard";
 
 interface Props {
   name: string;
@@ -99,6 +100,7 @@ export default function AccountSettings({
 
   /** Calls logout API and navigates to /admin. Same logic as AdminMain.tsx's onLogout. */
   const onLogout = async () => {
+    if (!(await confirmLogoutClearsChat())) return;
     const loggedOutNpub = useTokenState.getState().npub;
     try {
       await api.post(`/api/logout`, {}, { withCredentials: true });
