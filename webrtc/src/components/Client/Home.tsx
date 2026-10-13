@@ -28,7 +28,7 @@ import api from '../Utils/apiClient';
 import { usePracticeAreas } from '../Utils/practiceAreas';
 import { useGeolocation } from '../Utils/useGeolocation';
 import { convertToHex, fetchMetadataMany, sanitizeBio } from '../Utils/NostrUtilsGlobal';
-import { displayNameFromMetadata, shortNpub } from '../Utils/npubDisplay';
+import { displayNameFromMetadata, directoryLawyerName } from '../Utils/npubDisplay';
 import JoinSessionPreview from '../Video/JoinSessionPreview';
 import { useMyConsultations } from './useMyConsultations';
 import RescheduleDialog from './Calendar/RescheduleDialog';
@@ -810,12 +810,12 @@ function CHome() {
         const params = selectedArea === ALL_AREAS ? {} : { specialization: selectedArea };
         const resp = await api.get('/db_api/lawyers', { params });
         if (cancelled) return;
-        const raw: { id: number; npub: string; has_badge?: boolean }[] = resp.data ?? [];
+        const raw: { id: number; npub: string; has_badge?: boolean; nostr_display_name?: string | null; verified_name?: string | null }[] = resp.data ?? [];
 
         const initial: Lawyer[] = raw.map(l => ({
           id: String(l.id),
           npub: l.npub,
-          name: shortNpub(l.npub),
+          name: directoryLawyerName(l),
           image: '',
           hasBadge: l.has_badge,
         }));

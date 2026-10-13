@@ -153,6 +153,11 @@ services:
       # Service account that signs the chunk links through IAM, so they don't depend on a
       # person's storage key. Empty = keep the STORAGE_* key path (local dev, CI).
       CHUNK_SIGNING_SA: ${CHUNK_SIGNING_SA:-}
+      # Lawyer verification via VD: both unset (or empty) disables encrypted submissions.
+      EVIDENCE_MASTER_KEY: ${EVIDENCE_MASTER_KEY:-}
+      EVIDENCE_SERVICE_NSEC: ${EVIDENCE_SERVICE_NSEC:-}
+      # Never rotate without re-keying stored roll-number hashes. Unset disables account linking.
+      ROLL_NUMBER_HMAC_KEY: ${ROLL_NUMBER_HMAC_KEY:-}
       # Release label served by GET /api/version. Set per deploy by scripts/deploy-roll.sh
       # (from `git describe` in CD), never in .env.deploy, so it always matches the images.
       APP_VERSION: ${APP_VERSION:-unknown}

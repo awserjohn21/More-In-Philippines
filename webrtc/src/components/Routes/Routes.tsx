@@ -18,14 +18,12 @@ import CHome from '../Client/Home';
 import ConsultationsPage from '../Client/Consultations';
 import ClientMessages from '../Client/ClientMessages';
 import BookingPage from '../Client/BookingPage';
-import Feed from '../Feed/feed';
 import Calendar from '../Client/Calendar/calendar';
 import PaymentReturn from '../Client/Calendar/PaymentReturn';
 import LawyersPage from '../Client/Lawyers/lawyers';
 import LawyerCalendar from '../Admin/Calendar/LawyerCalendar';
 import BookingDetailPage from '../Admin/Calendar/BookingDetailPage';
 import Profile from '../ProfileSettings/Profile';
-import AccountBadgePage from '../Badge/AccountBadgePage';
 import CertificateScreeningPage from '../Screening/CertificateScreeningPage';
 import LawyerScreeningQueuePage from '../Screening/LawyerScreeningQueuePage';
 import LawyerMessages from '../Admin/Messages/LawyerMessages';
@@ -123,7 +121,6 @@ function Main() {
           path="/admin/signup"
           element={<Signup />}
         />
-        <Route path='/feed' element={<Feed />} />
         {/* Public on purpose: it has to load when sign-in is the thing that is down. */}
         <Route
           path="/status"
@@ -145,22 +142,6 @@ function Main() {
         <Route path='/lawyers' element={<LawyersPage />} />
         {/* <Route path='/admin/dashboard' element={<AdminMain />} /> */}
         {/* <Route path='/admin/verification' element={<Verification />} /> */}
-
-
-        {/* Account badge — self-scoped; any badged role sees their own badge. No "client"
-            here: the end-user badge was removed 2026-07-24 (self-registration vouches for
-            nothing), so plain clients have no badge to see. */}
-        <Route
-          path="/badge"
-          element={
-            <ProtectedRoute
-              fallbackPath='/admin'
-              allowedRoles={["lawyer", "super_admin", "paralegal"]}
-            >
-              <AccountBadgePage />
-            </ProtectedRoute>
-          }
-        />
 
 
         {/* <Route path='/signup/credsverification' element={<Step1 />} />

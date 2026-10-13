@@ -364,15 +364,18 @@ async fn resolve_document_access(
         return Ok(Some((allowed, storage::document_bucket())));
     }
 
-    if let Some(row) = sqlx::query!(
+    // Encrypted evidence is excluded: a presigned link would only return ciphertext. Reviewers
+    // read it through `get_evidence`, and the key falls through to the deny at the end.
+    if let Some((lawyer_id,)) = sqlx::query_as::<_, (Option<i32>,)>(
         "SELECT lawyer_id FROM affidavit_screening_submissions
-         WHERE selfie_key = $1 OR affidavit_key = $1 OR id_card_key = $1",
-        key
+         WHERE (selfie_key = $1 OR affidavit_key = $1 OR id_card_key = $1)
+           AND wrapped_file_key IS NULL AND key_destroyed_at IS NULL",
     )
+    .bind(key)
     .fetch_optional(pool)
     .await?
     {
-        let allowed = row.lawyer_id == Some(claims.user_id)
+        let allowed = lawyer_id == Some(claims.user_id)
             || tab_decision(Some(tab_cache), &claims.role, "lawyers");
         return Ok(Some((allowed, storage::identity_bucket())));
     }

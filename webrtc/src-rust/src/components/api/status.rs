@@ -221,7 +221,11 @@ fn public_detail(key: &str, status: &str, detail: Option<String>) -> Option<Stri
         "relays" => return detail,
         "api" if down => "Signing in and loading data are failing.".to_string(),
         "api" => "Signing in and loading data may be slow.".to_string(),
-        "video" if detail.as_deref().is_some_and(|d| d.starts_with("shared documents")) => {
+        "video"
+            if detail
+                .as_deref()
+                .is_some_and(|d| d.starts_with("shared documents")) =>
+        {
             "Calls connect, but shared notes during a call may not load.".to_string()
         }
         "video" if down => "Video consultations cannot connect right now.".to_string(),
@@ -251,11 +255,17 @@ mod tests {
 
     #[test]
     fn public_detail_never_shows_internal_hosts() {
-        let raw = Some("shared documents unreachable: error sending request for url (http://yjs:1234/)".to_string());
+        let raw = Some(
+            "shared documents unreachable: error sending request for url (http://yjs:1234/)"
+                .to_string(),
+        );
         let shown = super::public_detail("video", "degraded", raw).unwrap();
         assert!(!shown.contains("http") && !shown.contains("1234"));
         assert_eq!(super::public_detail("api", "up", Some("x".into())), None);
         let relays = Some("4/5 relays reachable; unreachable: wss://relay.example".to_string());
-        assert_eq!(super::public_detail("relays", "degraded", relays.clone()), relays);
+        assert_eq!(
+            super::public_detail("relays", "degraded", relays.clone()),
+            relays
+        );
     }
 }

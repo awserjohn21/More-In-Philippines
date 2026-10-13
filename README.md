@@ -59,10 +59,11 @@ Four processes run during development. Keeping them separate makes it clear whic
 | PeerJS server | 9000 | Introduces video peers to each other | New calls can't start; existing ones may continue |
 | Rust backend | 6969 | API, database, login | API calls fail |
 
-The payment service (port 8084) runs separately and is only needed when testing payments.
+The payment service (paywall, port 8084) is a separate Rust program, needed for pro bono codes
+and payments.
 
-Start all of the first three with `npm run dev`, or one at a time with `npm run frontend`,
-`npm run yjs`, `npm run peerjs`.
+`npm run dev` starts all five: the four above and the paywall. Or start them one at a time with
+`npm run frontend`, `npm run yjs`, `npm run peerjs`, `npm run backend` and `npm run paywall`.
 
 ## Tech stack
 
@@ -360,31 +361,42 @@ optional — leave them out and those features switch themselves off rather than
 
 ### 3. Make local HTTPS certificates
 
+Run these in `webrtc/`:
+
 ```sh
 mkcert -install
-mkcert localhost 127.0.0.1 ::1
+mkcert -cert-file localhost+2.pem -key-file localhost+2-key.pem localhost 127.0.0.1 ::1
 ```
 
-This writes `localhost+2.pem` and `localhost+2-key.pem` into `webrtc/`.
+Always pass `-cert-file` and `-key-file`. Every service (Vite, Yjs, PeerJS, the backend and the
+paywall) looks for exactly `localhost+2.pem` and `localhost+2-key.pem`, but mkcert names its files
+after the number of addresses you give it: add one address and it writes `localhost+3.pem`,
+which nothing finds. The fixed names keep them right however many addresses you list.
 
-If `cargo run` later fails to find a certificate, it is looking relative to `src-rust/`. Link them:
-
-```sh
-cd src-rust
-ln -s ../localhost+2.pem localhost+2.pem
-ln -s ../localhost+2-key.pem localhost+2-key.pem
-cd ..
-```
+Leave both files in `webrtc/`. The backend and the paywall are started from `src-rust/` and look
+in `webrtc/` on their own, so no links are needed. To keep the files elsewhere, set
+`TLS_CERT_PATH` and `TLS_KEY_PATH` (backend and paywall) and `SSL_CERT` and `SSL_KEY` (Yjs and
+PeerJS). To skip HTTPS entirely, set `USE_HTTPS=false`.
 
 **Testing from a phone on the same network** needs three extra things, because the certificate
-above only covers `localhost`:
+above only covers this computer:
 
-1. Include your machine's network address when creating it:
-   `mkcert localhost 127.0.0.1 ::1 192.168.x.x`. Redo the links above if you use them.
+1. Add your computer's network address, with the same fixed names:
+   `mkcert -cert-file localhost+2.pem -key-file localhost+2-key.pem localhost 127.0.0.1 ::1 192.168.x.x`
 2. Install mkcert's root certificate on the phone. Find it with `mkcert -CAROOT`, copy
    `rootCA.pem` across, and trust it in the phone's settings.
 3. Add the phone's exact address to `CORS_ALLOWED_ORIGINS`. A missing entry looks like a network
    error at login and is easy to mistake for a certificate problem.
+
+**If something still fails:**
+
+| What you see | Cause and fix |
+|---|---|
+| Browser says the connection is not private | The mkcert root isn't trusted. Run `mkcert -install` again. On Linux, install `libnss3-tools` first (`sudo apt install libnss3-tools`) so Chrome and Firefox get it, then restart the browser |
+| A service exits saying it can't load `localhost+2.pem` | The files are missing or named `localhost+3.pem`. Recreate them with the fixed-name command above, in `webrtc/` |
+| Works on this computer, fails on the phone | Your network address isn't in the certificate, the phone doesn't trust `rootCA.pem`, or the address is missing from `CORS_ALLOWED_ORIGINS` |
+| It worked yesterday and fails today | Your network address changed. Recreate the certificate with the new address |
+| A client stuck on "Connecting..." in a video room | Yjs or PeerJS can't reach the backend over HTTPS. Check `VITE_API_URL` and that the backend is running |
 
 ### 4. Install dependencies
 
@@ -417,17 +429,24 @@ up, including the changes deliberately left out because they would delete real r
 
 ### 6. Run it
 
-Three terminals, all from `webrtc/`:
+From `webrtc/`, one command starts everything (frontend, Yjs, PeerJS, backend and paywall):
 
 ```sh
-npm run dev                  # frontend, Yjs, and PeerJS together
-
-cd src-rust && cargo run     # backend on 6969
-
-cd src-rust/paywall && cargo run   # payments on 8084, only if you need it
+npm run dev
 ```
 
-If a port is stuck from a previous run, `npm run kill-ports` clears 1234, 5173, 9000, and 6969.
+Use either `npm run dev` or separate terminals, never both: `npm run dev` already runs the
+backend and the paywall, so an extra `cargo run` fails with port 6969 (or 8084) in use. To watch
+the backend's logs on their own, run the pieces separately instead:
+
+```sh
+npm run frontend & npm run yjs & npm run peerjs   # terminal 1
+npm run backend                                   # terminal 2 (cargo run on 6969)
+npm run paywall                                   # terminal 3 (8084, payments and pro bono)
+```
+
+If a port is stuck from a previous run, `npm run kill-ports` clears 1234, 5173, 9000, 6969 and
+8084.
 
 ## Tests
 
@@ -532,7 +551,6 @@ MIL-Online/
     │   ├── main.tsx            # entry point
     │   ├── App.tsx             # root component and routing
     │   ├── config/api.ts       # reads VITE_* settings
-    │   ├── constants/texts.ts  # long fixed strings
     │   └── components/
     │       ├── Routes/         # router and route guards
     │       ├── SessionPage.tsx # a session: document, video, chat
