@@ -4595,6 +4595,7 @@ DO $$ BEGIN
         ADD CONSTRAINT lawyer_approval_requests_verification_status_check
             CHECK (verification_status IN ('active', 'revoked', 'compromised'));
 EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
 
 -- Mirror of db/migrations/095_probono_code_hash.sql. Pro bono codes are stored as a hash plus
 -- the HMAC inputs; CI loads only this file, never db/migrations/.
