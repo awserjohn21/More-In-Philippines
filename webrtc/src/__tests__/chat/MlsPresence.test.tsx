@@ -6,7 +6,8 @@ import { getSharedMlsSession, ensureOwnKeyPackagePublished } from "../../compone
 import { getSharedInbox } from "../../components/Utils/mlsInboxShared";
 import { resolveMlsRelays } from "../../components/Utils/mlsTransport";
 import { showAlert } from "../../components/Utils/AlertContext";
-import { triggerUnreadRefresh } from "../../hooks/useUnreadMessages";
+import { notifyConversationListChanged, triggerUnreadRefresh } from "../../hooks/useUnreadMessages";
+import { markChatOpen } from "../../components/Chat/openChats";
 import { putCachedMessages } from "../../components/Utils/chatCache";
 import { isRetiredRoomGroup } from "../../components/Utils/mlsChatSocket";
 import type { UnroutedMessageHandler } from "../../components/Utils/mlsInboxShared";
@@ -51,6 +52,7 @@ jest.mock("../../components/Utils/AlertContext", () => ({
 
 jest.mock("../../hooks/useUnreadMessages", () => ({
 	triggerUnreadRefresh: jest.fn(),
+	notifyConversationListChanged: jest.fn(),
 }));
 
 jest.mock("nostr-tools", () => ({
@@ -200,6 +202,8 @@ describe("MlsPresence", () => {
 		welcomeHandlers?.onGroupJoined?.({ mlsGroupId: "dm-1" });
 		await flush();
 		expect(triggerUnreadRefresh).toHaveBeenCalledTimes(1);
+		// A new conversation must show up in the Messages list straight away, not on its poll.
+		expect(notifyConversationListChanged).toHaveBeenCalledTimes(1);
 		expect(showAlert).not.toHaveBeenCalled();
 	});
 
@@ -210,6 +214,7 @@ describe("MlsPresence", () => {
 		welcomeHandlers?.onGroupJoined?.({ mlsGroupId: "room-1" });
 		await flush();
 		expect(triggerUnreadRefresh).not.toHaveBeenCalled();
+		expect(notifyConversationListChanged).not.toHaveBeenCalled();
 		expect(showAlert).not.toHaveBeenCalled();
 	});
 
@@ -236,12 +241,30 @@ describe("MlsPresence", () => {
 			[expect.objectContaining({ id: "m1", body: "hello" })],
 		);
 		expect(triggerUnreadRefresh).toHaveBeenCalled();
+		// The list must update with the pop-up, not up to 15s later.
+		expect(notifyConversationListChanged).toHaveBeenCalledTimes(1);
 		expect(showAlert).toHaveBeenCalledWith("New message received", "info");
 
 		unroutedHandler?.(fromPeer("m2"), "dm-1");
 		await flush();
 		expect(putCachedMessages).toHaveBeenCalledTimes(2);
 		expect(showAlert).toHaveBeenCalledTimes(1); // debounced
+	});
+
+	it("no pop-up for a message from the person whose chat is on screen; it's still recorded", async () => {
+		const unmark = markChatOpen("peer");
+		try {
+			render(<MlsPresence />);
+			await flush();
+
+			unroutedHandler?.(fromPeer("m1"), "dm-1");
+			await flush();
+			expect(putCachedMessages).toHaveBeenCalledTimes(1);
+			expect(notifyConversationListChanged).toHaveBeenCalledTimes(1);
+			expect(showAlert).not.toHaveBeenCalled();
+		} finally {
+			unmark();
+		}
 	});
 
 	it("history replayed from before presence started is recorded, but doesn't toast", async () => {

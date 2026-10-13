@@ -13,7 +13,8 @@ import { putCachedMessages } from "../Utils/chatCache";
 import { resolveMlsRelays } from "../Utils/mlsTransport";
 import { fetchDmRelays, DEFAULT_RELAYS } from "../Utils/NostrUtilsGlobal";
 import { showAlert } from "../Utils/AlertContext";
-import { triggerUnreadRefresh } from "../../hooks/useUnreadMessages";
+import { notifyConversationListChanged, triggerUnreadRefresh } from "../../hooks/useUnreadMessages";
+import { isChatOpenWith } from "./openChats";
 
 const log = (...args: unknown[]) => console.debug("[mls-presence]", ...args);
 
@@ -180,6 +181,7 @@ export default function MlsPresence() {
             // says nothing about whether anything new just arrived.
             log("welcome received in the background; refreshing unread badge");
             triggerUnreadRefresh();
+            notifyConversationListChanged();
           })();
         },
       });
@@ -215,7 +217,9 @@ export default function MlsPresence() {
             await putCachedMessages(nip19.npubEncode(ownPubkeyHex), nip19.npubEncode(peerHex), [mlsToChatMessage(msg)]);
             log("background message recorded for the conversation list and badge");
             triggerUnreadRefresh();
-            if (msg.createdAt * 1000 >= startedAtMs - FRESH_MESSAGE_SLACK_MS) {
+            notifyConversationListChanged();
+            // No pop-up for the chat already on screen: the message shows there itself.
+            if (msg.createdAt * 1000 >= startedAtMs - FRESH_MESSAGE_SLACK_MS && !isChatOpenWith(peerHex)) {
               toastNewMessage();
             }
           } catch (e) {

@@ -34,7 +34,7 @@ import { AttachmentArchivePanel } from "../../Chat/AttachmentArchivePanel";
 import { useConversationAttachments } from "../../Chat/useConversationAttachments";
 import { buildArchiveRows } from "../../Utils/attachmentArchive";
 import { useTokenState } from "../../States/AuthStates";
-import { triggerUnreadRefresh } from "../../../hooks/useUnreadMessages";
+import { triggerUnreadRefresh, useConversationListChanged } from "../../../hooks/useUnreadMessages";
 import RefundModal from "./RefundModal";
 
 /** Background poll cadence so unread counts / new conversations stay fresh. */
@@ -144,6 +144,8 @@ export default function LawyerMessages() {
   const { messages, status, error, sendMessage, retryMessage, hasUnsent, resolvedPeerId, prepareAttachment, decryptAttachment } = useChat(
     selectedNpub,
     activeConv?.peerUserId ?? null,
+    // On a phone the chat stays connected behind the conversation list, but isn't on screen.
+    { visible: !isMobile || mobileView === "thread" },
   );
 
   // The MLS transport queues a send while the handshake is still in flight
@@ -257,6 +259,9 @@ export default function LawyerMessages() {
     return () => clearInterval(interval);
   }, [loadConversations]);
 
+  // A message for another conversation updates the list with its pop-up, not on the next poll.
+  useConversationListChanged(() => loadConversations(false));
+
   // Resolve real display names via Nostr kind-0 metadata (same pattern used
   // everywhere else in the app) — conversations start out showing a
   // shortened npub as a placeholder until this resolves.
@@ -300,24 +305,30 @@ export default function LawyerMessages() {
     // An attachment-only message has an empty body; without a stand-in the row would fall back
     // to its "No messages" placeholder, which reads as though nothing was ever sent.
     const preview = latest.body || (latest.attachments?.length ? "Attachment" : "");
+    const threadVisible = !isMobile || mobileView === "thread";
     setConversations((prev) => {
-      const updated = prev.map((c) =>
-        c.peerNpub === selectedNpub && (!c.lastMessageAt || new Date(latest.created_at) > new Date(c.lastMessageAt))
+      const updated = prev.map((row) => {
+        if (row.peerNpub !== selectedNpub) return row;
+        // An open, visible thread has nothing unread. A background reload can still count its
+        // newest message, e.g. the first one after a split chat heals, and the timestamp check
+        // below would then leave that count standing.
+        const c = threadVisible && row.unread > 0 ? { ...row, unread: 0 } : row;
+        return !c.lastMessageAt || new Date(latest.created_at) > new Date(c.lastMessageAt)
           ? {
               ...c,
               lastMessageAt: latest.created_at,
               lastBody: preview,
               lastMessageIsMine: resolvedPeerId !== null ? latest.sender_user_id !== resolvedPeerId : true,
             }
-          : c,
-      );
+          : c;
+      });
       return [...updated].sort((a, b) => {
         if (!a.lastMessageAt) return 1;
         if (!b.lastMessageAt) return -1;
         return new Date(b.lastMessageAt).getTime() - new Date(a.lastMessageAt).getTime();
       });
     });
-  }, [selectedNpub, messages, resolvedPeerId]);
+  }, [selectedNpub, messages, resolvedPeerId, isMobile, mobileView]);
 
   // Advances this device's local last-read marker as new messages arrive while the thread stays
   // open -- not just once on select -- otherwise a message that arrives while open would show as

@@ -9,6 +9,7 @@ import { useTokenState } from "../components/States/AuthStates";
 import { getCurrentUserId, getNamespacedAccountInfo } from "../components/Utils/AuthContext";
 import { convertToHex } from "../components/Utils/NostrUtilsGlobal";
 import { CHAT_TRANSPORT } from "../config/api";
+import { markChatOpen } from "../components/Chat/openChats";
 
 export type ChatStatus = "idle" | "connecting" | "open" | "closed" | "unavailable";
 
@@ -82,9 +83,22 @@ const sortMessages = (list: ChatMessage[]) => {
  *
  * History pagination (`loadOlder`) and mark-as-read go through the REST API and
  * are handled by the consuming component, which holds the conversation id.
+ *
+ * `visible: false` tells it the chat is connected but not on screen (the Messages page's
+ * phone list view), so the "New message received" pop-up still shows for that person.
  */
-export function useChat(peerNpub: string | null, peerUserId: string | number | null = null) {
+export function useChat(
+	peerNpub: string | null,
+	peerUserId: string | number | null = null,
+	{ visible = true }: { visible?: boolean } = {},
+) {
 	const [messages, setMessages] = useState<ChatMessage[]>([]);
+
+	useEffect(() => {
+		const peerHex = peerNpub && visible ? convertToHex(peerNpub) : null;
+		if (!peerHex) return;
+		return markChatOpen(peerHex);
+	}, [peerNpub, visible]);
 	// Clears `messages` the instant `peerNpub` changes, synchronously during render -- not in
 	// an effect. An effect-based reset (further below) still runs, but one render later: it
 	// would leave exactly one committed render where `peerNpub` already names the new peer

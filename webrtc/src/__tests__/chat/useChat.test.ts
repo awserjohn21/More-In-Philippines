@@ -1,6 +1,7 @@
 import { act, renderHook } from '@testing-library/react';
 
 import { useChat } from '../../hooks/useChat';
+import { isChatOpenWith } from '../../components/Chat/openChats';
 import { ChatSocket } from '../../components/Utils/chatSocket';
 import type { ChatSocketHandlers, ChatMessage } from '../../components/Utils/chatSocket';
 import { NostrDmSocket } from '../../components/Utils/nostrDmSocket';
@@ -93,6 +94,39 @@ const mockPutCachedMessages = putCachedMessages as jest.MockedFunction<typeof pu
 const mockGetNamespacedAccountInfo = getNamespacedAccountInfo as jest.MockedFunction<
   typeof getNamespacedAccountInfo
 >;
+
+// The "New message received" pop-up is skipped for a chat the user is already looking at, so
+// useChat must say which chat is on screen.
+describe('useChat marks its chat as on screen', () => {
+  beforeEach(() => {
+    mockChatTransport = 'websocket';
+    mockGetCachedMessages.mockResolvedValue([]);
+    mockGetNamespacedAccountInfo.mockReturnValue({});
+  });
+
+  test('while it is active, and no longer once it is gone', () => {
+    const { unmount } = renderHook(() => useChat('npub1peer', 42));
+    expect(isChatOpenWith('hex-npub1peer')).toBe(true);
+    unmount();
+    expect(isChatOpenWith('hex-npub1peer')).toBe(false);
+  });
+
+  test('not while the page says it is hidden (the phone list view)', () => {
+    const { unmount } = renderHook(() => useChat('npub1peer', 42, { visible: false }));
+    expect(isChatOpenWith('hex-npub1peer')).toBe(false);
+    unmount();
+  });
+
+  test('the mark follows a change of person', () => {
+    const { rerender, unmount } = renderHook(({ npub }) => useChat(npub, 42), {
+      initialProps: { npub: 'npub1peer' },
+    });
+    rerender({ npub: 'npub1other' });
+    expect(isChatOpenWith('hex-npub1peer')).toBe(false);
+    expect(isChatOpenWith('hex-npub1other')).toBe(true);
+    unmount();
+  });
+});
 
 describe('useChat optimistic send', () => {
   beforeEach(() => {
