@@ -15,8 +15,10 @@ import { useNewMessageAnnouncements, type NewMessageAnnouncement } from "./newMe
 const SHOW_MS = 6_000;
 
 interface Notice extends NewMessageAnnouncement {
-  /** Restarts the card (and its timer) when a newer message replaces it. */
-  shownAt: number;
+  /** Messages from this person while the card has been showing. */
+  count: number;
+  /** Changes with every message, restarting the card and its timer. */
+  id: number;
 }
 
 export function NewMessageCard({ messagesPath }: { messagesPath: string }) {
@@ -25,6 +27,7 @@ export function NewMessageCard({ messagesPath }: { messagesPath: string }) {
   const navigate = useNavigate();
   const location = useLocation();
   const [notice, setNotice] = useState<Notice | null>(null);
+  const nextIdRef = useRef(0);
 
   // Read inside the announcement handler, so a message that arrives on the Messages page
   // never surfaces later, after the user has moved on.
@@ -36,7 +39,13 @@ export function NewMessageCard({ messagesPath }: { messagesPath: string }) {
   useNewMessageAnnouncements(
     useCallback((announcement: NewMessageAnnouncement) => {
       if (onMessagesPageRef.current) return;
-      setNotice({ ...announcement, shownAt: Date.now() });
+      nextIdRef.current += 1;
+      const id = nextIdRef.current;
+      setNotice((current) => ({
+        ...announcement,
+        count: current?.peerHex === announcement.peerHex ? current.count + 1 : 1,
+        id,
+      }));
     }, []),
   );
 
@@ -52,7 +61,7 @@ export function NewMessageCard({ messagesPath }: { messagesPath: string }) {
 
   return (
     <Snackbar
-      key={notice?.shownAt}
+      key={notice?.id}
       open={notice !== null}
       autoHideDuration={SHOW_MS}
       onClose={(_, reason) => {
@@ -84,7 +93,7 @@ export function NewMessageCard({ messagesPath }: { messagesPath: string }) {
             <Box component="strong" sx={{ fontWeight: 600 }}>
               {name}
             </Box>{" "}
-            sent you a message
+            sent you {!notice || notice.count === 1 ? "a message" : `${notice.count} messages`}
           </Typography>
           <Typography variant="caption" color="text.secondary">
             {isPhone ? "Tap" : "Click"} to open the conversation

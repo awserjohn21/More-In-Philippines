@@ -73,3 +73,50 @@ test("on the Messages page it takes the notice but shows nothing", () => {
 	expect(taken).toBe(true);
 	expect(screen.queryByText("Saul Goodman")).not.toBeInTheDocument();
 });
+
+// Several messages from the same person become one card that counts them, instead of a
+// card that looks like a single message each time.
+describe("counting messages from the same person", () => {
+	const KIM = { peerHex: "bb".repeat(32), peerNpub: "npub1kimwexler000000000000000000000000000000000000000000000" };
+
+	beforeEach(() => {
+		(readProfile as jest.Mock).mockImplementation((hex: string) => ({
+			meta: { display_name: hex === KIM.peerHex ? "Kim Wexler" : "Saul Goodman" },
+			stale: false,
+		}));
+	});
+
+	test("two messages from Saul say 2 messages", () => {
+		renderAt("/home");
+		act(() => {
+			announceNewMessage(SAUL);
+			announceNewMessage(SAUL);
+		});
+		expect(screen.getByText(/sent you 2 messages/)).toBeInTheDocument();
+	});
+
+	test("a message from someone else starts a fresh card for them", () => {
+		renderAt("/home");
+		act(() => {
+			announceNewMessage(SAUL);
+			announceNewMessage(SAUL);
+			announceNewMessage(KIM);
+		});
+		expect(screen.getByText("Kim Wexler")).toBeInTheDocument();
+		expect(screen.getByText(/sent you a message/)).toBeInTheDocument();
+	});
+
+	test("after the card is closed, the next message from Saul counts from one again", async () => {
+		renderAt("/home");
+		act(() => {
+			announceNewMessage(SAUL);
+			announceNewMessage(SAUL);
+		});
+		fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+		await waitFor(() => expect(screen.queryByText("Saul Goodman")).not.toBeInTheDocument());
+		act(() => {
+			announceNewMessage(SAUL);
+		});
+		expect(screen.getByText(/sent you a message/)).toBeInTheDocument();
+	});
+});
