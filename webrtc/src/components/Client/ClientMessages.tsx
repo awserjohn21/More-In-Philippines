@@ -13,6 +13,9 @@ import SendIcon from "@mui/icons-material/Send";
 import ForumOutlinedIcon from "@mui/icons-material/ForumOutlined";
 import AddCommentOutlinedIcon from "@mui/icons-material/AddCommentOutlined";
 import LockOutlinedIcon from "@mui/icons-material/LockOutlined";
+import NetworkCheckIcon from "@mui/icons-material/NetworkCheck";
+import ChatDiagPanel from "../Chat/ChatDiagPanel";
+import { useChatDiagToggle } from "../Chat/chatDiagVisibility";
 import FolderOutlinedIcon from "@mui/icons-material/FolderOutlined";
 import api, { extractApiError } from "../Utils/apiClient";
 import { convertToHex, fetchMetadata, fetchMetadataMany } from "../Utils/NostrUtilsGlobal";
@@ -127,6 +130,7 @@ export default function ClientMessages() {
   const threadRef = useRef<HTMLDivElement>(null);
 
   const activeConv = conversations.find((c) => c.peerNpub === selectedNpub) ?? null;
+  const { visible: diagVisible, toggle: toggleDiag } = useChatDiagToggle();
 
   const { messages, status, error, sendMessage, retryMessage, hasUnsent, resolvedPeerId, prepareAttachment, decryptAttachment } = useChat(
     selectedNpub,
@@ -637,7 +641,7 @@ export default function ClientMessages() {
             bgcolor: "background.default",
           }}
         >
-          <Box sx={{ display: "flex", justifyContent: "center", mb: 1 }}>
+          <Box sx={{ display: "flex", justifyContent: "center", alignItems: "center", mb: 1 }}>
             <Chip
               icon={<LockOutlinedIcon sx={{ fontSize: "14px !important" }} />}
               // Same wording as the Lawyer View; see chatEncryptionLabel.
@@ -653,7 +657,24 @@ export default function ClientMessages() {
                 fontWeight: 600,
               }}
             />
+            {CHAT_TRANSPORT === "mls" && (
+              <Tooltip title={diagVisible ? "Hide connection details" : "Show connection details"}>
+                <IconButton
+                  size="small"
+                  onClick={toggleDiag}
+                  aria-label="Chat connection details"
+                  aria-pressed={diagVisible}
+                  sx={{ ml: 0.5, color: diagVisible ? "primary.main" : "text.disabled" }}
+                >
+                  <NetworkCheckIcon sx={{ fontSize: 15 }} />
+                </IconButton>
+              </Tooltip>
+            )}
           </Box>
+          <ChatDiagPanel
+            kind="dm"
+            peers={activeConv ? [{ npub: activeConv.peerNpub, label: activeConv.displayName }] : []}
+          />
 
           {isLoading && <CircularProgress size={24} sx={{ alignSelf: "center", mt: 2 }} />}
           {messages.map((msg) => {

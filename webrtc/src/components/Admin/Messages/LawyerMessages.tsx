@@ -9,6 +9,9 @@ import {
 import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import SendIcon from "@mui/icons-material/Send";
 import LockOutlinedIcon from "@mui/icons-material/LockOutlined";
+import NetworkCheckIcon from "@mui/icons-material/NetworkCheck";
+import ChatDiagPanel from "../../Chat/ChatDiagPanel";
+import { useChatDiagToggle } from "../../Chat/chatDiagVisibility";
 import ForumOutlinedIcon from "@mui/icons-material/ForumOutlined";
 import CurrencyBitcoinIcon from "@mui/icons-material/CurrencyBitcoin";
 import DrawOutlinedIcon from "@mui/icons-material/DrawOutlined";
@@ -135,6 +138,7 @@ export default function LawyerMessages() {
   const threadRef = useRef<HTMLDivElement>(null);
 
   const activeConv = conversations.find((c) => c.peerNpub === selectedNpub) ?? null;
+  const { visible: diagVisible, toggle: toggleDiag } = useChatDiagToggle();
 
   // Live thread for the selected conversation (history + realtime over WebSocket).
   const { messages, status, error, sendMessage, retryMessage, hasUnsent, resolvedPeerId, prepareAttachment, decryptAttachment } = useChat(
@@ -655,7 +659,7 @@ export default function LawyerMessages() {
             bgcolor: "background.default",
           }}
         >
-          <Box sx={{ display: "flex", justifyContent: "center", mb: 1 }}>
+          <Box sx={{ display: "flex", justifyContent: "center", alignItems: "center", mb: 1 }}>
             <Chip
               icon={<LockOutlinedIcon sx={{ fontSize: "14px !important" }} />}
               // Only the websocket transport is platform-readable (message_crypto.rs);
@@ -673,7 +677,24 @@ export default function LawyerMessages() {
                 fontWeight: 600,
               }}
             />
+            {CHAT_TRANSPORT === "mls" && (
+              <Tooltip title={diagVisible ? "Hide connection details" : "Show connection details"}>
+                <IconButton
+                  size="small"
+                  onClick={toggleDiag}
+                  aria-label="Chat connection details"
+                  aria-pressed={diagVisible}
+                  sx={{ ml: 0.5, color: diagVisible ? "primary.main" : "text.disabled" }}
+                >
+                  <NetworkCheckIcon sx={{ fontSize: 15 }} />
+                </IconButton>
+              </Tooltip>
+            )}
           </Box>
+          <ChatDiagPanel
+            kind="dm"
+            peers={activeConv ? [{ npub: activeConv.peerNpub, label: activeConv.displayName }] : []}
+          />
 
           {messages.map((msg, i) => {
             const isMe = resolvedPeerId !== null ? msg.sender_user_id !== resolvedPeerId : true;

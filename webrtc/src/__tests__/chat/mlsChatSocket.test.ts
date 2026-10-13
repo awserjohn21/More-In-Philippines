@@ -90,7 +90,11 @@ import { getCachedActiveGroupId, putCachedActiveGroupId } from "../../components
 import { getNamespacedAccountInfo } from "../../components/Utils/AuthContext";
 import { fetchDmRelays } from "../../components/Utils/NostrUtilsGlobal";
 import { forgetChatLine, getChatLineDiag } from "../../components/Utils/chatDiagnostics";
-import type { GroupListenerHandlers, WelcomeListenerHandlers } from "../../components/Utils/mlsInboxShared";
+import type {
+	GroupListenerHandlers,
+	UnroutedMessageHandler,
+	WelcomeListenerHandlers,
+} from "../../components/Utils/mlsInboxShared";
 import type { ChatSocketHandlers } from "../../components/Utils/chatSocket";
 
 const flush = async () => {
@@ -146,6 +150,8 @@ let groupHandlersByGroupId: Map<string, GroupListenerHandlers>;
 let registerGroupListener: jest.Mock;
 let registerWelcomeListener: jest.Mock;
 let refreshMock: jest.Mock;
+let unroutedHandler: UnroutedMessageHandler | undefined;
+let registerUnroutedListener: jest.Mock;
 
 beforeEach(() => {
 	jest.clearAllMocks();
@@ -170,9 +176,15 @@ beforeEach(() => {
 		welcomeHandlers = handlers;
 		return jest.fn();
 	});
+	unroutedHandler = undefined;
+	registerUnroutedListener = jest.fn((handler: UnroutedMessageHandler) => {
+		unroutedHandler = handler;
+		return jest.fn();
+	});
 	(getSharedInbox as jest.Mock).mockReturnValue({
 		registerGroupListener,
 		registerWelcomeListener,
+		registerUnroutedListener,
 		refresh: refreshMock,
 	});
 
@@ -2661,4 +2673,190 @@ test("a 1:1 chat never shows room challenge traffic, in history or live", async 
 	// The peer's receipts mark this as a real conversation, so the challenge didn't move it.
 	expect(registerGroupListener).toHaveBeenCalledTimes(1);
 	jest.useRealTimers();
+});
+
+// The 1:1 split found 2026-10-13: the chat sat on one group while the peer wrote in another, so
+// their messages reached only the background notification. The diagnostics panel must show it.
+describe("1:1 group diagnostics", () => {
+	const dmGroup = (mlsGroupId: string, name = DM_GROUP_NAME) => ({
+		mlsGroupId,
+		nostrGroupId: `n-${mlsGroupId}`,
+		name,
+		memberPubkeys: ["aaa", "hexPEER"],
+	});
+	const peerMessage = (over: Partial<{ sender: string; tags: string[][]; createdAt: number }> = {}) => ({
+		id: "stray-1",
+		sender: "hexPEER",
+		content: "hello from the other group",
+		tags: [] as string[][],
+		createdAt: Math.floor(Date.now() / 1000),
+		...over,
+	});
+
+	beforeEach(() => forgetChatLine("hexPEER"));
+
+	const openOnRecordedGroup = async (groups = [dmGroup("group-a"), dmGroup("group-b")]) => {
+		const session = makeSession("aaa");
+		session.getGroups.mockResolvedValue(groups);
+		(getCachedActiveGroupId as jest.Mock).mockResolvedValue("group-a");
+		(createEngine as jest.Mock).mockResolvedValue(session);
+		const handlers = makeHandlers();
+		new MlsChatSocket("npubPEER", handlers);
+		await flush();
+		return { session, handlers };
+	};
+
+	test("opening records how many groups exist with them and that the recorded one was resumed", async () => {
+		await openOnRecordedGroup();
+		expect(getChatLineDiag("hexPEER")).toMatchObject({
+			groupId: "group-a",
+			groupsWithPeer: 2,
+			groupChosenBy: "recorded",
+		});
+	});
+
+	test("an older peer message on another 1:1 group is counted as stray, and the chat stays put", async () => {
+		const { session } = await openOnRecordedGroup();
+		const now = Math.floor(Date.now() / 1000);
+		session.getMessages.mockImplementation(async (id: string) =>
+			id === "group-a" ? [{ id: "a1", sender: "hexPEER", content: "newer, here", tags: [], createdAt: now }] : [],
+		);
+		unroutedHandler?.(peerMessage({ createdAt: now - 60 }), "group-b");
+		await flush();
+
+		expect(getChatLineDiag("hexPEER")).toMatchObject({
+			groupId: "group-a",
+			strayMessages: 1,
+			lastStrayGroupId: "group-b",
+		});
+		expect(registerGroupListener).not.toHaveBeenCalledWith("group-b", expect.anything());
+	});
+
+	test("receipts, other people's messages and video-room groups are not counted as stray", async () => {
+		await openOnRecordedGroup([dmGroup("group-a"), dmGroup("group-b"), dmGroup("room-c", ROOM_GROUP_NAME)]);
+		unroutedHandler?.(peerMessage({ tags: [["ack-of", "x"]] }), "group-b");
+		unroutedHandler?.(peerMessage({ sender: "someoneElse" }), "group-b");
+		unroutedHandler?.(peerMessage(), "room-c");
+		await flush();
+
+		expect(getChatLineDiag("hexPEER")?.strayMessages).toBe(0);
+		expect(registerGroupListener).not.toHaveBeenCalledWith("group-b", expect.anything());
+		expect(registerGroupListener).not.toHaveBeenCalledWith("room-c", expect.anything());
+	});
+
+	test("closing the chat stops listening for stray messages", async () => {
+		const unregister = jest.fn();
+		registerUnroutedListener.mockImplementation((handler: UnroutedMessageHandler) => {
+			unroutedHandler = handler;
+			return unregister;
+		});
+		const session = makeSession("aaa");
+		session.getGroups.mockResolvedValue([dmGroup("group-a")]);
+		(createEngine as jest.Mock).mockResolvedValue(session);
+		const socket = new MlsChatSocket("npubPEER", makeHandlers());
+		await flush();
+		socket.close();
+
+		expect(unregister).toHaveBeenCalledTimes(1);
+	});
+});
+
+// The fix for that split: a 1:1 chat follows the peer to the group where they most recently
+// typed something. Receipts and automatic re-sends never move it, so two apps can't bounce
+// each other between groups.
+describe("1:1 chat follows the peer to their newest group", () => {
+	const dmGroup = (mlsGroupId: string) => ({
+		mlsGroupId,
+		nostrGroupId: `n-${mlsGroupId}`,
+		name: DM_GROUP_NAME,
+		memberPubkeys: ["aaa", "hexPEER"],
+	});
+	type Msg = { id: string; sender: string; content: string; tags: string[][]; createdAt: number };
+	const msg = (id: string, sender: string, createdAt: number, content = `message ${id}`, tags: string[][] = []): Msg => ({
+		id,
+		sender,
+		content,
+		tags,
+		createdAt,
+	});
+
+	beforeEach(() => forgetChatLine("hexPEER"));
+
+	const open = async (history: Record<string, Msg[]>) => {
+		const session = makeSession("aaa");
+		session.getGroups.mockResolvedValue([dmGroup("group-a"), dmGroup("group-b")]);
+		session.getMessages.mockImplementation(async (id: string) => history[id] ?? []);
+		(getCachedActiveGroupId as jest.Mock).mockResolvedValue("group-a");
+		(createEngine as jest.Mock).mockResolvedValue(session);
+		const handlers = makeHandlers();
+		new MlsChatSocket("npubPEER", handlers);
+		await flush();
+		return { session, handlers };
+	};
+
+	test("opening: the peer only wrote in another group, so the chat opens there and re-sends what got stuck", async () => {
+		const { session, handlers } = await open({
+			"group-a": [msg("evt-stuck", "aaa", 50, "stuck in the old group")],
+			"group-b": [msg("evt-saul", "hexPEER", 100, "from the new group")],
+		});
+
+		expect(registerGroupListener).toHaveBeenCalledWith("group-b", expect.any(Object));
+		expect(registerGroupListener).not.toHaveBeenCalledWith("group-a", expect.anything());
+		expect(handlers.onOpen).toHaveBeenCalledTimes(1);
+		expect(session.createMessage).toHaveBeenCalledWith(
+			"group-b",
+			"stuck in the old group",
+			JSON.stringify([["resent-of", "evt-stuck"]]),
+			50,
+		);
+		expect(getChatLineDiag("hexPEER")).toMatchObject({ groupId: "group-b", groupChosenBy: "followed-peer" });
+	});
+
+	test("opening: the recorded group still wins when the peer wrote there most recently", async () => {
+		await open({
+			"group-a": [msg("a1", "hexPEER", 200)],
+			"group-b": [msg("b1", "hexPEER", 100)],
+		});
+
+		expect(registerGroupListener).toHaveBeenCalledWith("group-a", expect.any(Object));
+		expect(registerGroupListener).not.toHaveBeenCalledWith("group-b", expect.anything());
+		expect(getChatLineDiag("hexPEER")).toMatchObject({ groupId: "group-a", groupChosenBy: "recorded" });
+	});
+
+	test("live: the peer writes on another group, so the open chat moves there and shows it", async () => {
+		const history: Record<string, Msg[]> = { "group-a": [msg("a1", "hexPEER", 100)] };
+		const { handlers } = await open(history);
+		expect(registerGroupListener).toHaveBeenCalledWith("group-a", expect.any(Object));
+
+		const fresh = msg("b1", "hexPEER", 200, "written on the new group");
+		history["group-b"] = [fresh];
+		unroutedHandler?.(fresh, "group-b");
+		await flush();
+
+		expect(registerGroupListener).toHaveBeenCalledWith("group-b", expect.any(Object));
+		// The earlier conversation is carried over from the old group, so it doesn't vanish.
+		expect(handlers.onHistory).toHaveBeenLastCalledWith([
+			expect.objectContaining({ id: "a1" }),
+			expect.objectContaining({ id: "b1", body: "written on the new group" }),
+		]);
+		expect(getChatLineDiag("hexPEER")).toMatchObject({ groupId: "group-b", groupChosenBy: "followed-peer" });
+	});
+
+	test("live: an automatic re-send from the peer on another group does not move the chat", async () => {
+		await open({ "group-a": [msg("a1", "hexPEER", 100)] });
+
+		unroutedHandler?.(msg("b1", "hexPEER", 200, "resent", [["resent-of", "x"]]), "group-b");
+		await flush();
+
+		expect(registerGroupListener).not.toHaveBeenCalledWith("group-b", expect.anything());
+	});
+
+	test("live: a peer message older than their newest one here does not move the chat", async () => {
+		await open({ "group-a": [msg("a1", "hexPEER", 300)] });
+
+		unroutedHandler?.(msg("b1", "hexPEER", 200), "group-b");
+		await flush();
+
+		expect(registerGroupListener).not.toHaveBeenCalledWith("group-b", expect.anything());
+	});
 });

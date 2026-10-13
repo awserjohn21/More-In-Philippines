@@ -21,7 +21,12 @@ import {
 import { getSharedInbox, type SharedInbox } from "./mlsInboxShared";
 import { RESENT_OF_TAG, mlsToChatMessage } from "./mlsChatMessage";
 import { getCachedActiveGroupId, putCachedActiveGroupId } from "./mlsStateCache";
-import { recordChatGhostDropped, recordChatStage } from "./chatDiagnostics";
+import {
+  recordChatGhostDropped,
+  recordChatGroupChoice,
+  recordChatStage,
+  recordChatStrayMessage,
+} from "./chatDiagnostics";
 import {
   fetchPeerKeyPackage,
   sendWelcome,
@@ -237,6 +242,10 @@ export const MLS_GROUP_NOT_READY_MESSAGE = "MLS group is not ready yet";
 
 const delay = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+/** Something a person typed, as opposed to traffic an app sends on its own. */
+const isTypedMessage = (m: { tags?: string[][] }): boolean =>
+  !isAckMessage(m) && !isRoomControlMessage(m) && !(m.tags ?? []).some((t) => t[0] === RESENT_OF_TAG);
+
 const log = (...args: unknown[]) => console.debug("[mls]", ...args);
 
 export class MlsChatSocket {
@@ -253,6 +262,7 @@ export class MlsChatSocket {
   private sharedInbox: SharedInbox | null = null;
   private unregisterWelcome: (() => void) | null = null;
   private unregisterGroup: (() => void) | null = null;
+  private unregisterUnrouted: (() => void) | null = null;
   private relays: string[] = [];
   private groupId: string | null = null;
   /** When `groupId` was last set — distinguishes glare from a real restart in
@@ -284,6 +294,8 @@ export class MlsChatSocket {
   private establishing = false;
   /** DM lines: a `recheckDmGroup` is running, so a burst of challenges triggers one. */
   private dmRecheckInFlight = false;
+  /** DM lines: a `followPeerIfMoved` is running, so a burst of their messages moves us once. */
+  private followInFlight = false;
   private opened = false;
   private closed = false;
   /** Keeps this user's own key package fresh for as long as this socket stays
@@ -446,6 +458,13 @@ export class MlsChatSocket {
         this.handlers.onError?.(code);
       },
     });
+    if (this.resumeExisting) {
+      this.unregisterUnrouted = this.sharedInbox.registerUnroutedListener((msg, mlsGroupId) => {
+        if (msg.sender === this.peerPubkeyHex && !isAckMessage(msg) && !isRoomControlMessage(msg)) {
+          void this.noteStrayMessage(session, ownPubkeyHex, mlsGroupId, msg);
+        }
+      });
+    }
 
     // A group with this peer may already exist in a restored snapshot (AD-65
     // M2) -- e.g. this exact chat, from before a reload. `this.groupId` is
@@ -460,10 +479,10 @@ export class MlsChatSocket {
     // back up whatever this pair last had — `establishGroup()` below will
     // unconditionally create/join a brand new group instead.
     if (this.resumeExisting) {
-      const existingGroupId = await this.resolveResumableGroup(session, ownPubkeyHex);
-      if (existingGroupId) {
-        log("found existing group with this peer from restored session", existingGroupId);
-        this.markReady(existingGroupId);
+      const existing = await this.resolveResumableGroup(session, ownPubkeyHex);
+      if (existing) {
+        log("found existing group with this peer from restored session", existing.groupId);
+        this.markReady(existing.groupId, "joined", existing.carryOverFrom);
       }
       await keyPackageReady;
       if (this.closed) {
@@ -606,18 +625,33 @@ export class MlsChatSocket {
    * only be as bad as the old behavior, never worse, and an exact-millisecond
    * tie between two genuinely distinct abandoned groups should be rare.
    */
-  private async resolveResumableGroup(session: MlsSession, ownPubkeyHex: string): Promise<string | null> {
+  private async resolveResumableGroup(
+    session: MlsSession,
+    ownPubkeyHex: string,
+  ): Promise<{ groupId: string; carryOverFrom?: string } | null> {
     const candidates = await this.candidateGroupsWithPeer(session, ownPubkeyHex);
+    const peerHex = this.peerPubkeyHex as string;
     if (candidates.length <= 1) {
-      return candidates[0] ?? null;
+      if (candidates.length === 1) recordChatGroupChoice(peerHex, "only-one", 1);
+      return candidates[0] ? { groupId: candidates[0] } : null;
     }
     log(`${candidates.length} groups exist with this peer; resolving which one is live`);
 
     if (this.ownNpub) {
       const pinned = await getCachedActiveGroupId(this.ownNpub, this.peerPubkeyHex as string);
       if (pinned && candidates.includes(pinned)) {
+        // The pointer only records where WE last were. A peer who started fresh (logout,
+        // new browser) invites us into a new group, and if this chat wasn't open then, the
+        // pointer still names the old one, which the peer no longer reads.
+        const moved = await this.groupPeerMovedTo(session, candidates, pinned);
+        if (moved) {
+          log(`the peer last wrote in ${moved}, not in the recorded ${pinned}; following them`);
+          recordChatGroupChoice(peerHex, "followed-peer", candidates.length);
+          return { groupId: moved, carryOverFrom: pinned };
+        }
         log("resuming the group last recorded as active for this peer", pinned);
-        return pinned;
+        recordChatGroupChoice(peerHex, "recorded", candidates.length);
+        return { groupId: pinned };
       }
       if (pinned) {
         // Pointer names a group this engine no longer has -- e.g. the snapshot
@@ -634,7 +668,35 @@ export class MlsChatSocket {
     );
     byActivity.sort((a, b) => b.lastActivityAt - a.lastActivityAt);
     log("no usable pointer; resuming the most recently active candidate", byActivity[0].mlsGroupId);
-    return byActivity[0].mlsGroupId;
+    recordChatGroupChoice(peerHex, "most-recent-activity", candidates.length);
+    return { groupId: byActivity[0].mlsGroupId };
+  }
+
+  /**
+   * Newest `createdAt` of something the peer typed in a group. Receipts, automatic re-sends
+   * and room traffic are left out: apps send those on their own, and letting them move a
+   * chat would let two apps bounce each other between groups.
+   */
+  private async peerLastSpokeAt(session: MlsSession, mlsGroupId: string): Promise<number> {
+    try {
+      const messages = await session.getMessages(mlsGroupId);
+      return messages
+        .filter((m) => m.sender === this.peerPubkeyHex && isTypedMessage(m))
+        .reduce((latest, m) => Math.max(latest, m.createdAt), Number.NEGATIVE_INFINITY);
+    } catch (e) {
+      log("could not read messages while looking for the peer's latest", mlsGroupId, e);
+      return Number.NEGATIVE_INFINITY;
+    }
+  }
+
+  /** The candidate where the peer typed something more recently than in `current`, if any. */
+  private async groupPeerMovedTo(session: MlsSession, candidates: string[], current: string): Promise<string | null> {
+    const spokeAt = await Promise.all(
+      candidates.map(async (mlsGroupId) => ({ mlsGroupId, at: await this.peerLastSpokeAt(session, mlsGroupId) })),
+    );
+    const currentAt = spokeAt.find((c) => c.mlsGroupId === current)?.at ?? Number.NEGATIVE_INFINITY;
+    const newest = spokeAt.reduce((best, c) => (c.at > best.at ? c : best));
+    return newest.at > currentAt ? newest.mlsGroupId : null;
   }
 
   /** Newest real message `createdAt` in a group, or `-Infinity` if it has none.
@@ -825,7 +887,66 @@ export class MlsChatSocket {
     } else {
       log("joined group via welcome", mlsGroupId);
     }
+    if (this.resumeExisting) recordChatGroupChoice(this.peerPubkeyHex as string, "invite");
     this.markReady(mlsGroupId);
+  }
+
+  /**
+   * DM lines, diagnostics only: the peer wrote on another 1:1 group with us, so this chat
+   * and theirs are on different groups and their messages never reach it. Warned (not
+   * debug) so it lands in support-ticket logs.
+   */
+  private async noteStrayMessage(
+    session: MlsSession,
+    ownPubkeyHex: string,
+    mlsGroupId: string,
+    msg: { sender: string; tags?: string[][]; createdAt: number },
+  ): Promise<void> {
+    if (this.closed || mlsGroupId === this.groupId) {
+      return;
+    }
+    try {
+      const group = await this.groupMatchesPeer(session, ownPubkeyHex, mlsGroupId);
+      if (!group || (await this.isRoomGroupForThisDm(session, group))) {
+        return;
+      }
+      console.warn(`[mls] the peer wrote on ${mlsGroupId}, but this chat is on ${this.groupId}: the chat is split`);
+      recordChatStrayMessage(this.peerPubkeyHex as string, mlsGroupId);
+      await this.followPeerIfMoved(session, mlsGroupId, msg);
+    } catch (e) {
+      log("could not check a message from another group", mlsGroupId, e);
+    }
+  }
+
+  /**
+   * DM lines: the peer just typed something on `mlsGroupId`, a 1:1 group with us other than
+   * the one this chat is on. If it is newer than anything they typed here, they have moved
+   * (typically after starting fresh), so follow them. `markReady` re-reads the new group's
+   * history and re-sends whatever they never acknowledged here.
+   */
+  private async followPeerIfMoved(
+    session: MlsSession,
+    mlsGroupId: string,
+    msg: { sender: string; tags?: string[][]; createdAt: number },
+  ): Promise<void> {
+    const current = this.groupId;
+    if (this.followInFlight || !current || !isTypedMessage(msg)) {
+      return;
+    }
+    this.followInFlight = true;
+    try {
+      if (msg.createdAt <= (await this.peerLastSpokeAt(session, current))) {
+        return;
+      }
+      if (this.closed || this.groupId !== current) {
+        return;
+      }
+      console.warn(`[mls] following the peer from ${current} to ${mlsGroupId}, where they just wrote`);
+      recordChatGroupChoice(this.peerPubkeyHex as string, "followed-peer");
+      this.markReady(mlsGroupId);
+    } finally {
+      this.followInFlight = false;
+    }
   }
 
   /**
@@ -1057,6 +1178,7 @@ export class MlsChatSocket {
         recordChatStage(this.peerPubkeyHex, "creating-group");
         const group = await this.session.createGroup(fetched.eventJson, this.relays, this.resumeExisting ? "dm" : "room");
         log("group created", group.mlsGroupId);
+        if (this.resumeExisting) recordChatGroupChoice(this.peerPubkeyHex, "created");
         recordChatStage(this.peerPubkeyHex, "creating-group", { groupId: group.mlsGroupId });
         this.markReady(group.mlsGroupId, "created"); // registers this group's listener + refreshes the shared inbox
         // Welcomes carry the group's ratchet tree and are large — a single relay
@@ -1092,7 +1214,7 @@ export class MlsChatSocket {
    * `origin` says whether we built this group or joined someone else's; only
    * room lines use it (see `groupOrigin`).
    */
-  private markReady(groupId: string, origin: "created" | "joined" = "joined"): void {
+  private markReady(groupId: string, origin: "created" | "joined" = "joined", carryOverFrom?: string): void {
     if (this.closed || this.groupId === groupId) {
       return;
     }
@@ -1193,7 +1315,7 @@ export class MlsChatSocket {
       if (this.ownNpub) {
         void putCachedActiveGroupId(this.ownNpub, this.peerPubkeyHex as string, groupId);
       }
-      void this.replayAndRecover(groupId, previousGroupId);
+      void this.replayAndRecover(groupId, previousGroupId ?? carryOverFrom ?? null);
     }
   }
 
@@ -1229,7 +1351,7 @@ export class MlsChatSocket {
         return;
       }
       if (next) {
-        this.markReady(next);
+        this.markReady(next.groupId, "joined", next.carryOverFrom);
       } else {
         void this.establishGroup();
       }
@@ -1917,6 +2039,7 @@ export class MlsChatSocket {
     }
     this.unregisterWelcome?.();
     this.unregisterGroup?.();
+    this.unregisterUnrouted?.();
     this.handlers.onClose?.();
   }
 }

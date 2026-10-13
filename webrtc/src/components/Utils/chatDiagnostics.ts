@@ -51,7 +51,20 @@ export type ChatVerdict =
   | "relays-unreachable"
   | "timed-out"
   | "failed"
+  /** 1:1 only: open, but the peer is writing in a different group with us, so their
+   * messages reach only the background notification, never this chat. */
+  | "split"
   | "unknown";
+
+/** Why a 1:1 line sits on its current group. */
+export type ChatGroupChoice =
+  | "only-one"
+  | "recorded"
+  | "most-recent-activity"
+  | "invite"
+  | "created"
+  /** Moved to the group where the peer most recently typed something. */
+  | "followed-peer";
 
 export interface ChatLineDiag {
   peerPubkeyHex: string;
@@ -73,6 +86,12 @@ export interface ChatLineDiag {
    * them — stale invites the relays were still serving. Nonzero means recovery
    * happened, not that anything is wrong now. */
   ghostsDropped: number;
+  /** 1:1 groups with this peer when the line resolved one; null until then. */
+  groupsWithPeer: number | null;
+  groupChosenBy: ChatGroupChoice | null;
+  /** Peer messages that arrived on another 1:1 group since the current one was set. */
+  strayMessages: number;
+  lastStrayGroupId: string | null;
 }
 
 export interface ChatStageDetail {
@@ -97,7 +116,24 @@ const blank = (peerPubkeyHex: string, now: number): ChatLineDiag => ({
   peerKeyPackageStale: false,
   groupId: null,
   ghostsDropped: 0,
+  groupsWithPeer: null,
+  groupChosenBy: null,
+  strayMessages: 0,
+  lastStrayGroupId: null,
 });
+
+const lineFor = (peerPubkeyHex: string, now: number): ChatLineDiag => {
+  let rec = lines.get(peerPubkeyHex);
+  if (!rec) {
+    if (lines.size >= MAX_TRACKED_LINES) {
+      const oldest = [...lines.entries()].sort((a, b) => a[1].firstSeenAt - b[1].firstSeenAt)[0];
+      if (oldest) lines.delete(oldest[0]);
+    }
+    rec = blank(peerPubkeyHex, now);
+    lines.set(peerPubkeyHex, rec);
+  }
+  return rec;
+};
 
 /**
  * Records a handshake stage transition. Safe to call from anywhere, including
@@ -112,15 +148,7 @@ export function recordChatStage(
   try {
     if (!peerPubkeyHex) return;
     const now = Date.now();
-    let rec = lines.get(peerPubkeyHex);
-    if (!rec) {
-      if (lines.size >= MAX_TRACKED_LINES) {
-        const oldest = [...lines.entries()].sort((a, b) => a[1].firstSeenAt - b[1].firstSeenAt)[0];
-        if (oldest) lines.delete(oldest[0]);
-      }
-      rec = blank(peerPubkeyHex, now);
-      lines.set(peerPubkeyHex, rec);
-    }
+    const rec = lineFor(peerPubkeyHex, now);
     // Once a line has a group ("confirming") or is open, only a move between
     // those two, or an outright failure, may change its stage. The
     // welcome-send retry loop legitimately runs AFTER the group is ready, so
@@ -147,7 +175,11 @@ export function recordChatStage(
       rec.timeToConnectMs = now - rec.firstSeenAt;
       rec.lastError = null;
     }
-    if (detail.groupId) rec.groupId = detail.groupId;
+    if (detail.groupId && detail.groupId !== rec.groupId) {
+      rec.groupId = detail.groupId;
+      rec.strayMessages = 0;
+      rec.lastStrayGroupId = null;
+    }
     if (detail.error) rec.lastError = detail.error;
   } catch {
     // Diagnostics must never break chat.
@@ -167,6 +199,30 @@ export function recordChatGhostDropped(peerPubkeyHex: string): void {
     rec.stage = "awaiting-invite";
     rec.stageStartedAt = Date.now();
     rec.groupId = null;
+  } catch {
+    // Diagnostics must never break chat.
+  }
+}
+
+/** Records how a 1:1 line picked its current group. */
+export function recordChatGroupChoice(peerPubkeyHex: string, chosenBy: ChatGroupChoice, groupsWithPeer?: number): void {
+  try {
+    if (!peerPubkeyHex) return;
+    const rec = lineFor(peerPubkeyHex, Date.now());
+    rec.groupChosenBy = chosenBy;
+    if (groupsWithPeer !== undefined) rec.groupsWithPeer = groupsWithPeer;
+  } catch {
+    // Diagnostics must never break chat.
+  }
+}
+
+/** Records a peer message that arrived on a 1:1 group other than the line's current one. */
+export function recordChatStrayMessage(peerPubkeyHex: string, groupId: string): void {
+  try {
+    const rec = lines.get(peerPubkeyHex);
+    if (!rec || groupId === rec.groupId) return;
+    rec.strayMessages += 1;
+    rec.lastStrayGroupId = groupId;
   } catch {
     // Diagnostics must never break chat.
   }
@@ -205,7 +261,7 @@ export function classifyChatVerdict(
   now: number = Date.now(),
   opts: ClassifyOpts = {},
 ): ChatVerdict {
-  if (rec.stage === "open") return "connected";
+  if (rec.stage === "open") return rec.strayMessages > 0 ? "split" : "connected";
   if (rec.stage === "failed") return "failed";
   // A dead relay set explains every other stalled stage, so it outranks them —
   // but only when we actually know the relay count.
@@ -245,6 +301,7 @@ export const CHAT_VERDICT_TEXT: Record<ChatVerdict, string> = {
   "relays-unreachable": "no chat relay is reachable",
   "timed-out": "handshake overdue — still retrying",
   failed: "handshake failed",
+  split: "they're writing in a different encrypted group, so their messages won't show here",
   unknown: "state not yet known",
 };
 
@@ -260,6 +317,7 @@ export const CHAT_VERDICT_USER_COPY: Record<ChatVerdict, string> = {
   "relays-unreachable": "Can't reach the chat network",
   "timed-out": "Taking longer than expected",
   failed: "Couldn't connect",
+  split: "Out of sync with them",
   unknown: "Checking…",
 };
 
@@ -287,6 +345,9 @@ export function formatChatDiagnostics(
         rec.ghostsDropped > 0 ? `ghost×${rec.ghostsDropped}` : null,
         rec.lastError ? `err=${rec.lastError}` : null,
         rec.groupId ? `group=${rec.groupId.slice(0, 8)}` : null,
+        rec.groupsWithPeer !== null ? `groups=${rec.groupsWithPeer}` : null,
+        rec.groupChosenBy ? `chosen=${rec.groupChosenBy}` : null,
+        rec.strayMessages > 0 ? `stray×${rec.strayMessages}@${(rec.lastStrayGroupId ?? "").slice(0, 8)}` : null,
       ].filter(Boolean);
       return (
         `${label} (${peerPubkeyHex.slice(0, 8)}) — ${verdict}: ${CHAT_VERDICT_TEXT[verdict]} · ${timing}` +
