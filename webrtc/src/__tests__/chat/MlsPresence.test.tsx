@@ -1,4 +1,4 @@
-import { render } from "@testing-library/react";
+import { render, renderHook } from "@testing-library/react";
 import MlsPresence from "../../components/Chat/MlsPresence";
 import { useTokenState } from "../../components/States/AuthStates";
 import { getNamespacedAccountInfo } from "../../components/Utils/AuthContext";
@@ -8,6 +8,7 @@ import { resolveMlsRelays } from "../../components/Utils/mlsTransport";
 import { showAlert } from "../../components/Utils/AlertContext";
 import { notifyConversationListChanged, triggerUnreadRefresh } from "../../hooks/useUnreadMessages";
 import { markChatOpen } from "../../components/Chat/openChats";
+import { useNewMessageAnnouncements } from "../../components/Chat/newMessageNotice";
 import { putCachedMessages } from "../../components/Utils/chatCache";
 import { isRetiredRoomGroup } from "../../components/Utils/mlsChatSocket";
 import type { UnroutedMessageHandler } from "../../components/Utils/mlsInboxShared";
@@ -249,6 +250,22 @@ describe("MlsPresence", () => {
 		await flush();
 		expect(putCachedMessages).toHaveBeenCalledTimes(2);
 		expect(showAlert).toHaveBeenCalledTimes(1); // debounced
+	});
+
+	it("hands a background message to the new-message card when one is on screen, instead of the plain alert", async () => {
+		const onAnnouncement = jest.fn();
+		const card = renderHook(() => useNewMessageAnnouncements(onAnnouncement));
+		try {
+			render(<MlsPresence />);
+			await flush();
+
+			unroutedHandler?.(fromPeer("m1"), "dm-1");
+			await flush();
+			expect(onAnnouncement).toHaveBeenCalledWith({ peerHex: "peer", peerNpub: "npub-peer" });
+			expect(showAlert).not.toHaveBeenCalled();
+		} finally {
+			card.unmount();
+		}
 	});
 
 	it("no pop-up for a message from the person whose chat is on screen; it's still recorded", async () => {

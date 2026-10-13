@@ -1,5 +1,6 @@
 import { lazy, Suspense } from 'react';
 import { BrowserRouter as Router, Routes, Route, Outlet, useLocation, Navigate } from 'react-router-dom';
+import { NewMessageCard } from '../Chat/NewMessageCard';
 import GuestOnlyRoute from './GuestOnlyRoute';
 import RedirectToLogin from './RedirectToLogin';
 import UnifiedLogin from '../Auth/UnifiedLogin';
@@ -67,6 +68,7 @@ function ClientLayout() {
   return (
     <>
       <AppTopBar activeTab={activeTab} />
+      <NewMessageCard messagesPath="/messages" />
       <Outlet />
     </>
   );
@@ -98,6 +100,7 @@ function LawyerLayout() {
     <>
       <LawyerTopBar activeTab={activeTab} />
       <ProBonoDownloadReminder />
+      <NewMessageCard messagesPath="/admin/messages" />
       <Outlet />
     </>
   );

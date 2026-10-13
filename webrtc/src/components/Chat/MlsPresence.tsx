@@ -15,6 +15,7 @@ import { fetchDmRelays, DEFAULT_RELAYS } from "../Utils/NostrUtilsGlobal";
 import { showAlert } from "../Utils/AlertContext";
 import { notifyConversationListChanged, triggerUnreadRefresh } from "../../hooks/useUnreadMessages";
 import { isChatOpenWith } from "./openChats";
+import { announceNewMessage } from "./newMessageNotice";
 
 const log = (...args: unknown[]) => console.debug("[mls-presence]", ...args);
 
@@ -214,13 +215,18 @@ export default function MlsPresence() {
               roomGroupVerdicts.set(mlsGroupId, isRoom);
             }
             if (isRoom || cancelled) return;
-            await putCachedMessages(nip19.npubEncode(ownPubkeyHex), nip19.npubEncode(peerHex), [mlsToChatMessage(msg)]);
+            const peerNpub = nip19.npubEncode(peerHex);
+            await putCachedMessages(nip19.npubEncode(ownPubkeyHex), peerNpub, [mlsToChatMessage(msg)]);
             log("background message recorded for the conversation list and badge");
             triggerUnreadRefresh();
             notifyConversationListChanged();
-            // No pop-up for the chat already on screen: the message shows there itself.
+            // No pop-up for the chat already on screen: the message shows there itself. The
+            // card in the client/lawyer layouts can open the chat; a page without one gets the
+            // plain alert, so no message goes unannounced.
             if (msg.createdAt * 1000 >= startedAtMs - FRESH_MESSAGE_SLACK_MS && !isChatOpenWith(peerHex)) {
-              toastNewMessage();
+              if (!announceNewMessage({ peerHex, peerNpub })) {
+                toastNewMessage();
+              }
             }
           } catch (e) {
             log("could not record a background message:", e);
