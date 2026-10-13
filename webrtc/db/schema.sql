@@ -4418,7 +4418,6 @@ BEGIN
   RETURN NULL;
 END $$;
 
-<<<<<<< HEAD
 -- ---------------------------------------------------------------------------
 -- Mirror of db/migrations/100_role_vocabulary_flip_to_host.sql. Stage B of the super_admin -> host rename: stored Host rows become 'host' (users, tab matrix, badges, tickets, tours).
 -- CI loads only this file.
@@ -4598,8 +4597,6 @@ ALTER TABLE public.lawyer_time_slots
     DROP COLUMN IF EXISTS invoice_id,
     DROP COLUMN IF EXISTS onchain_payment_id;
 
-=======
->>>>>>> 69d90bb85992471deb225ed99adceaa98ea86c83
 -- Mirror of db/migrations/090_vd_report_outbox.sql. Outbox columns for sending tickets to the
 -- reporter's MIL - Offline phone.
 -- ============================================================
