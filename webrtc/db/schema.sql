@@ -4754,3 +4754,14 @@ BEGIN
 EXCEPTION
     WHEN duplicate_object THEN NULL;
 END $$;
+
+-- ---------------------------------------------------------------------------
+-- Fixture data only, no structural change: give the pre-matters rows this fixture carries an owner, so
+-- the NOT NULL migration (102) applies cleanly on top of it instead of falling back to a NOT VALID check.
+-- Requests 1-5 keep their ids (the approvals Postman collection addresses them) and are attributed to a
+-- fixture client; case documents with no matter have no recoverable owner and are test data, so they go.
+-- The shared dev DB gets the same result from the hand-run db/one-off/2026-10-02-legacy-rows.sql, which
+-- archives what it removes. Never part of a migration: it would delete rows on a real server.
+-- ---------------------------------------------------------------------------
+UPDATE public.probono_requests SET client_id = 108 WHERE client_id IS NULL;
+DELETE FROM public.case_documents WHERE matter_id IS NULL;
