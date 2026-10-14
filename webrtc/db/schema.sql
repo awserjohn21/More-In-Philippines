@@ -4418,6 +4418,120 @@ BEGIN
   RETURN NULL;
 END $$;
 
+-- ---------------------------------------------------------------------------
+-- Mirror of db/migrations/100_role_vocabulary_flip_to_host.sql. Stage B of the super_admin -> host rename: stored Host rows become 'host' (users, tab matrix, badges, tickets, tours).
+-- CI loads only this file.
+-- ---------------------------------------------------------------------------
+CREATE OR REPLACE FUNCTION public.users_sync_role() RETURNS trigger
+LANGUAGE plpgsql AS $$
+DECLARE
+  from_flags text := CASE
+                       WHEN NEW.is_super_admin THEN 'host'
+                       WHEN NEW.is_paralegal   THEN 'paralegal'
+                       WHEN NEW.is_lawyer      THEN 'lawyer'
+                       ELSE 'client'
+                     END;
+BEGIN
+  IF TG_OP = 'INSERT' THEN
+    IF NEW.role = 'client' AND from_flags <> 'client' THEN
+      NEW.role := from_flags;
+    END IF;
+  ELSIF NEW.role IS NOT DISTINCT FROM OLD.role
+        AND (NEW.is_super_admin, NEW.is_paralegal, NEW.is_lawyer)
+            IS DISTINCT FROM (OLD.is_super_admin, OLD.is_paralegal, OLD.is_lawyer) THEN
+    NEW.role := from_flags;
+  END IF;
+
+  NEW.is_super_admin := (NEW.role IN ('super_admin', 'host'));
+  NEW.is_paralegal   := (NEW.role = 'paralegal');
+  NEW.is_lawyer      := (NEW.role = 'lawyer');
+  RETURN NEW;
+END $$;
+
+UPDATE public.users SET role = 'host' WHERE role = 'super_admin';
+
+UPDATE public.persona_tab_permissions SET role = 'host' WHERE role = 'super_admin';
+
+UPDATE public.account_badges SET badge_type = 'host' WHERE badge_type = 'super_admin';
+
+UPDATE public.support_tickets SET reporter_role = 'host' WHERE reporter_role = 'super_admin';
+
+-- The design stores the tour role under the new name too. (api/account_tour.rs excludes the Host from tours,
+-- so the old value could never cause a replay; this is only vocabulary.)
+UPDATE public.users
+   SET tours_completed = array_replace(tours_completed, 'super_admin', 'host')
+ WHERE 'super_admin' = ANY (tours_completed);
+
+-- ---------------------------------------------------------------------------
+-- Mirror of db/migrations/101_drop_superseded_structures.sql. Drops the approval/tickets compatibility views, referrals.booking_id, lawyer_practice_areas.practice_area, invoices.platform_wallet.
+-- CI loads only this file.
+-- ---------------------------------------------------------------------------
+DROP VIEW IF EXISTS public.approval;
+DROP VIEW IF EXISTS public.tickets;
+
+-- (dropping the column also drops uq_referral_booking_recipient, a UNIQUE constraint over it)
+ALTER TABLE public.referrals DROP COLUMN IF EXISTS booking_id;
+
+ALTER TABLE public.lawyer_practice_areas DROP COLUMN IF EXISTS practice_area;
+
+ALTER TABLE public.invoices DROP COLUMN IF EXISTS platform_wallet;
+
+-- ---------------------------------------------------------------------------
+-- Mirror of db/migrations/103_drop_users_legacy_columns.sql. users drops the sync triggers and the 16 columns that moved to users.role / lawyer_profiles / lawyer_payment_methods / lawyer_approval_requests.
+-- CI loads only this file.
+-- ---------------------------------------------------------------------------
+DROP TRIGGER IF EXISTS trg_users_sync_role                    ON public.users;
+DROP TRIGGER IF EXISTS trg_users_sync_lawyer_tables           ON public.users;
+DROP TRIGGER IF EXISTS trg_lawyer_profiles_sync_users         ON public.lawyer_profiles;
+DROP TRIGGER IF EXISTS trg_lawyer_payment_methods_sync_users  ON public.lawyer_payment_methods;
+DROP TRIGGER IF EXISTS trg_lawyer_approval_requests_sync_users ON public.lawyer_approval_requests;
+
+DROP FUNCTION IF EXISTS public.users_sync_role();
+DROP FUNCTION IF EXISTS public.users_sync_lawyer_tables();
+DROP FUNCTION IF EXISTS public.lawyer_profiles_sync_users();
+DROP FUNCTION IF EXISTS public.lawyer_payment_methods_sync_users();
+DROP FUNCTION IF EXISTS public.lawyer_approval_requests_sync_users();
+
+DROP INDEX IF EXISTS public.uq_users_lawyer_approved;
+DROP INDEX IF EXISTS public.idx_users_lawyer_cleanup_scan_v2;
+
+ALTER TABLE public.users
+    DROP COLUMN IF EXISTS is_lawyer,
+    DROP COLUMN IF EXISTS is_paralegal,
+    DROP COLUMN IF EXISTS is_super_admin,
+    DROP COLUMN IF EXISTS consultation_fee_sats,
+    DROP COLUMN IF EXISTS probono_annual_limit,
+    DROP COLUMN IF EXISTS onchain_address,
+    DROP COLUMN IF EXISTS btcpay_url,
+    DROP COLUMN IF EXISTS btcpay_store_id,
+    DROP COLUMN IF EXISTS btcpay_api_key_enc,
+    DROP COLUMN IF EXISTS nwc_connection_enc,
+    DROP COLUMN IF EXISTS bolt12_offer,
+    DROP COLUMN IF EXISTS approval_status,
+    DROP COLUMN IF EXISTS rejection_feedback,
+    DROP COLUMN IF EXISTS reviewed_at,
+    DROP COLUMN IF EXISTS live_check_photo,
+    DROP COLUMN IF EXISTS previously_approved;
+
+-- ---------------------------------------------------------------------------
+-- Mirror of db/migrations/104_drop_slot_payment_columns.sql. lawyer_time_slots drops the five payment columns now in slot_payments.
+-- CI loads only this file.
+-- ---------------------------------------------------------------------------
+DROP TRIGGER IF EXISTS trg_lawyer_time_slots_sync_slot_payments ON public.lawyer_time_slots;
+DROP TRIGGER IF EXISTS trg_slot_payments_sync_lawyer_time_slots ON public.slot_payments;
+DROP FUNCTION IF EXISTS public.lawyer_time_slots_sync_slot_payments();
+DROP FUNCTION IF EXISTS public.slot_payments_sync_lawyer_time_slots();
+
+DROP INDEX IF EXISTS public.ux_lawyer_time_slots_invoice_id;
+DROP INDEX IF EXISTS public.ux_lawyer_time_slots_onchain_payment_id;
+
+ALTER TABLE public.lawyer_time_slots
+    DROP COLUMN IF EXISTS payment_tier,
+    DROP COLUMN IF EXISTS lightning_payment_hash,
+    DROP COLUMN IF EXISTS payment_proof_key,
+    DROP COLUMN IF EXISTS invoice_id,
+    DROP COLUMN IF EXISTS onchain_payment_id;
+
 -- Mirror of db/migrations/090_vd_report_outbox.sql. Outbox columns for sending tickets to the
 -- reporter's MIL - Offline phone.
 -- ============================================================
