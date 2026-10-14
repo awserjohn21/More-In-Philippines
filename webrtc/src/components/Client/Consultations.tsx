@@ -129,19 +129,17 @@ export default function ConsultationsPage() {
 
             {upNext && <UpNextCard consultation={upNext} />}
 
-            {/* Pending verification section */}
-            <Box data-testid="pending-verification-section" sx={{ mb: 4 }}>
-              <Typography variant="h6" sx={{ mb: 2 }}>
-                Pending verification <Typography component="span" variant="body2" color="text.secondary">· {pendingVerification.length}</Typography>
-              </Typography>
-              {pendingVerification.length === 0 ? (
-                <Typography variant="body2" color="text.secondary">Nothing here yet.</Typography>
-              ) : (
+            {/* Pending verification section: only shown when there is something to verify */}
+            {pendingVerification.length > 0 && (
+              <Box data-testid="pending-verification-section" sx={{ mb: 4 }}>
+                <Typography variant="h6" sx={{ mb: 2 }}>
+                  Pending verification <Typography component="span" variant="body2" color="text.secondary">· {pendingVerification.length}</Typography>
+                </Typography>
                 <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: 'repeat(auto-fill, minmax(262px, 1fr))' }, gap: 2 }}>
                   {pendingVerification.map(c => <ConsultationCard key={c.id} consultation={c} onChanged={refetch} />)}
                 </Box>
-              )}
-            </Box>
+              </Box>
+            )}
 
             {/* Scheduled section */}
             <Box data-testid="scheduled-section" sx={{ mb: 4 }}>

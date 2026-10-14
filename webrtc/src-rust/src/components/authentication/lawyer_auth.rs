@@ -259,7 +259,7 @@ pub async fn verify_lawyer_login(
 
     if user_info.role != "lawyer" {
         // User exists but needs verification — this is the one non-approved case that
-        // legitimately needs a token, to authenticate into /admin/verification.
+        // legitimately needs a token, to authenticate into /admin/signup.
         let (access_token_str, refresh_token_str) =
             issue_token(&pool, &user_info, "lawyer").await?;
         let refresh_cookie = build_refresh_cookie(refresh_token_str, "refresh_token_lawyer");
@@ -269,7 +269,7 @@ pub async fn verify_lawyer_login(
         return Ok(response.json(serde_json::json!({
             "status": "needs_verification",
             "message": "Lawyer verification required",
-            "redirect_to": "/admin/verification",
+            "redirect_to": "/admin/signup",
             "npub": user_info.npub,
             "token": access_token_str
         })));

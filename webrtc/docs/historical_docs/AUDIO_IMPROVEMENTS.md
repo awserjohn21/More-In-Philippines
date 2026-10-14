@@ -1,3 +1,5 @@
+> **Historical.** A dated working note kept for history; it describes the code as it was then. Current setup and architecture are in the root `README.md` and `webrtc/docs/`.
+
 # Audio Processing Improvements — Noise Cancellation & Voice Enhancement
 
 ## Why we made these changes

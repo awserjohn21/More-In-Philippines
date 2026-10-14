@@ -180,8 +180,13 @@ for the next free number, not `ls db/migrations/`. As of this write-up its comme
 | `097` | lawyer-verification | `097_lawyer_display_names.sql` — `verified_name` (set at approval), `nostr_display_name` and its timestamp on `lawyer_profiles`; backfills `verified_name` for approved lawyers. |
 | `098` | probono-hash-codes (landing follow-up) | `098_host_branding_welcome_line.sql` — adds `host_branding.welcome_line` (≤160 chars), the host-set line under the instance name on the landing page. |
 | `099` | lawyer-verification | `099_lawyer_key_compromised.sql` — widens the `verification_status` CHECK on `lawyer_approval_requests` with `compromised`, for a key reported lost. |
+| `100` | teammate-e / teammate-a-dev | `100_role_vocabulary_flip_to_host.sql` — role vocabulary stage B: the stored value flips from `super_admin` to `host`; both names stay accepted until stage C. |
+| `101` | teammate-e / teammate-a-dev | `101_drop_superseded_structures.sql` — contract part 1 of 4: drops the unread `approval` / `tickets` views, `referrals.booking_id`, `lawyer_practice_areas.practice_area`, `invoices.platform_wallet`, and other superseded structures. |
+| `102` | teammate-e / teammate-a-dev | **Reserved, not on disk.** The NOT NULL / `case_documents.lawyer_id` tightening was deferred out of deploy 2 (a49cb462) because it needs a one-off cleanup of rows on the shared dev DB first. |
+| `103` | teammate-e / teammate-a-dev | `103_drop_users_legacy_columns.sql` — contract part 3 of 4: drops the legacy `users` columns, the role/lawyer sync triggers and their indexes. |
+| `104` | teammate-e / teammate-a-dev | `104_drop_slot_payment_columns.sql` — contract part 4 of 4: drops the five payment-rail columns from `lawyer_time_slots` (now only in `slot_payments`). |
 
-Next free number: **100**.
+Next free number: **105**.
 
 **Check the branches, not just this line.** The "next free number" above is only as fresh as
 the last person to edit it, and `067`–`070` sat unrecorded here while they existed on
