@@ -80,6 +80,12 @@ describe("CSignup — role chooser", () => {
     expect(screen.queryByText(/full name/i)).not.toBeInTheDocument();
   });
 
+  it("names the product MoreInLaw in the header", () => {
+    renderAt(CSignup, "/signup");
+    expect(screen.getByText("MOREINLAW")).toBeInTheDocument();
+    expect(screen.queryByText(/auto ?drafter/i)).not.toBeInTheDocument();
+  });
+
   it("shows the chooser when a pending key is present too, not the name form", () => {
     usePendingKeyState.getState().setPendingKey({ npub: "npub1abc", nsec: "nsec1abc", signerType: "nsec" });
     renderAt(CSignup, "/signup");

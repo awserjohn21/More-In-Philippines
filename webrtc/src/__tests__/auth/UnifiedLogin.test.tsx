@@ -10,6 +10,7 @@ import {
   signerFromExtension,
   signerFromNsec,
 } from "../../components/Utils/nostrLogin";
+import { EMPTY_BRANDING, useBrandingState } from "../../components/States/BrandingState";
 
 const mockNavigate = jest.fn();
 
@@ -270,5 +271,21 @@ describe("UnifiedLogin", () => {
       expect.objectContaining({ role: "client" }),
       extensionSigner
     );
+  });
+});
+
+describe("UnifiedLogin header", () => {
+  afterEach(() => useBrandingState.setState({ branding: EMPTY_BRANDING, loaded: false }));
+
+  it("names the product MoreInLaw, in the portal bars' capitals", () => {
+    renderAt("/login");
+    expect(screen.getByText("MOREINLAW")).toBeInTheDocument();
+    expect(screen.queryByText(/auto ?drafter/i)).not.toBeInTheDocument();
+  });
+
+  it("shows a Host's own name instead", () => {
+    useBrandingState.getState().set({ ...EMPTY_BRANDING, product_name: "Cruz Law" });
+    renderAt("/login");
+    expect(screen.getByText("CRUZ LAW")).toBeInTheDocument();
   });
 });

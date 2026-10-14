@@ -31,6 +31,8 @@ import { markPeerReadAt, migrateMissingLastReadMarkers, unreadCountsFromActivity
 import { ciphertextHashFromUrl } from "../Utils/blossomBlob";
 import { AttachmentPicker, type AttachmentPickerHandle } from "../Chat/AttachmentPicker";
 import { AttachmentBubble } from "../Chat/AttachmentBubble";
+import { ownBubbleColors } from "../Chat/messageBubble";
+import MessageMeta from "../Chat/MessageMeta";
 import { AttachmentArchivePanel } from "../Chat/AttachmentArchivePanel";
 import { useConversationAttachments } from "../Chat/useConversationAttachments";
 import { buildArchiveRows } from "../Utils/attachmentArchive";
@@ -111,6 +113,7 @@ function mapConversation(row: ConversationApiRow): Conversation {
 export default function ClientMessages() {
   const theme = useTheme();
   const isMobile = useMediaQuery(theme.breakpoints.down("md"));
+  const ownBubble = ownBubbleColors(theme);
 
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [loadPhase, setLoadPhase] = useState<"loading" | "error" | "empty" | "loaded">("loading");
@@ -702,7 +705,9 @@ export default function ClientMessages() {
                   // Champagne bubble for own messages and a tail on the sender's
                   // side — same treatment as the Lawyer View's Messages tab.
                   borderRadius: isMine ? "18px 18px 4px 18px" : "18px 18px 18px 4px",
-                  bgcolor: isMine ? "brand.gold" : "background.paper",
+                  border: "1px solid",
+                  borderColor: isMine ? ownBubble.borderColor : "transparent",
+                  bgcolor: isMine ? ownBubble.bgcolor : "background.paper",
                   color: "text.primary",
                   boxShadow: "0 1px 2px rgba(0,0,0,0.08)",
                   wordBreak: "break-word",
@@ -722,78 +727,11 @@ export default function ClientMessages() {
                   </Stack>
                 )}
                 {msg.body && <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap' }}>{msg.body}</Typography>}
-                <Typography
-                  variant="caption"
-                  sx={{
-                    display: "block",
-                    mt: 0.5,
-                    textAlign: "right",
-                    color: "text.disabled",
-                    fontSize: "0.68rem",
-                  }}
-                >
-                  {formatTimestamp(msg.created_at)}
-                </Typography>
-                {msg.status === "sending" && (
-                  <Typography
-                    variant="caption"
-                    sx={{
-                      display: "block",
-                      mt: 0.25,
-                      textAlign: "right",
-                      fontStyle: "italic",
-                      color: "text.disabled",
-                      fontSize: "0.68rem",
-                    }}
-                  >
-                    Sending…
-                  </Typography>
-                )}
-                {msg.status === "failed" && (
-                  <Typography
-                    variant="caption"
-                    onClick={() => msg.clientId && retryMessage(msg.clientId)}
-                    sx={{
-                      display: "block",
-                      mt: 0.25,
-                      textAlign: "right",
-                      fontSize: "0.68rem",
-                      color: "error.main",
-                      cursor: "pointer",
-                      textDecoration: "underline",
-                    }}
-                  >
-                    Failed — tap to retry
-                  </Typography>
-                )}
-                {msg.status === "sent" && (
-                  <Typography
-                    variant="caption"
-                    sx={{
-                      display: "block",
-                      mt: 0.25,
-                      textAlign: "right",
-                      color: "text.disabled",
-                      fontSize: "0.68rem",
-                    }}
-                  >
-                    Sent
-                  </Typography>
-                )}
-                {msg.status === "delivered" && (
-                  <Typography
-                    variant="caption"
-                    sx={{
-                      display: "block",
-                      mt: 0.25,
-                      textAlign: "right",
-                      color: "text.disabled",
-                      fontSize: "0.68rem",
-                    }}
-                  >
-                    Delivered
-                  </Typography>
-                )}
+                <MessageMeta
+                  time={formatTimestamp(msg.created_at)}
+                  status={msg.status}
+                  onRetry={() => msg.clientId && retryMessage(msg.clientId)}
+                />
               </Box>
             );
           })}

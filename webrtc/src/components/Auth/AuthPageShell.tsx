@@ -3,7 +3,7 @@ import { Box, Button, Card, CardContent, Typography } from "@mui/material";
 import { alpha, keyframes } from "@mui/material/styles";
 import ArrowBackIosNewIcon from "@mui/icons-material/ArrowBackIosNew";
 import BrandGlyph from "../Misc/BrandGlyph";
-import { useProductName, DEFAULT_PRODUCT_NAME } from "../States/BrandingState";
+import { useProductName } from "../States/BrandingState";
 
 // Matches theme.ts's light-mode brand.gold — hardcoded rather than read via
 // useTheme() because every auth page renders under the app's root lightTheme
@@ -47,9 +47,7 @@ export default function AuthPageShell({
   children: React.ReactNode;
   maxWidth?: number;
 }) {
-  const name = useProductName();
-  // The unbranded wordmark has always been two words; only a real brand replaces it.
-  const displayName = name === DEFAULT_PRODUCT_NAME ? "AUTO DRAFTER" : name.toUpperCase();
+  const displayName = useProductName().toUpperCase();
 
   return (
     <Box sx={{ minHeight: "100vh", display: "flex", flexDirection: "column" }}>
