@@ -1,8 +1,11 @@
 import { nip19 } from "nostr-tools";
-import { type ChatAttachment, type ChatSocketHandlers } from "./chatSocket";
+import { parseImetaTag, type ChatAttachment, type ChatSocketHandlers } from "./chatSocket";
 import { convertToHex, fetchDmRelays, DEFAULT_RELAYS } from "./NostrUtilsGlobal";
 import { getNamespacedAccountInfo } from "./AuthContext";
-import { CHAT_OFFLINE_DELIVERY } from "../../config/api";
+import { CHAT_BLOSSOM_URL, CHAT_OFFLINE_DELIVERY } from "../../config/api";
+import { ciphertextHashFromUrl, fetchEncryptedBlob, uploadAttachmentBlob } from "./blossomBlob";
+import { resolveAttachmentType } from "./attachmentPolicy";
+import { showAlert } from "./AlertContext";
 import type { EncryptedAttachment, MlsGroup, MlsGroupInfo, MlsMessage, MlsSession } from "./mlsEngine";
 import {
   ACK_OF_TAG,
@@ -1527,8 +1530,12 @@ export class MlsChatSocket {
         log("failed to inspect abandoned group for undelivered messages", abandonedGroupId, e);
       }
     }
-    await this.loadHistory(groupId, abandonedGroupId);
-    await this.resendUndelivered(undelivered);
+    try {
+      await this.loadHistory(groupId, abandonedGroupId);
+      await this.resendUndelivered(undelivered, abandonedGroupId);
+    } finally {
+      this.handlers.onRecovered?.();
+    }
   }
 
   /** RESENT_OF_TAG-resolved id: a message's original identity, whether or not it is
@@ -1809,12 +1816,9 @@ export class MlsChatSocket {
    * already read, so this is a real design goal here, not an afterthought excused
    * by the dedup safety net.
    *
-   * Text only, not attachments: an attachment's `imeta` tag is encrypted against
-   * the OLD group's exporter secret and can't just be copied into a new group's
-   * message -- doing that correctly needs the original plaintext bytes, which this
-   * socket doesn't hold onto. Skipped rather than resent wrong. Only messages WE
-   * sent -- resending something the peer sent US back to them is pointless, they
-   * already have it.
+   * Messages with files are included: `resendUndelivered` re-locks each file for the new
+   * group. Only messages WE sent -- resending something the peer sent US back to them is
+   * pointless, they already have it.
    */
   private async collectUndeliveredOwnMessages(abandonedGroupId: string): Promise<MlsMessage[]> {
     if (!this.session || this.closed || !this.ownPubkeyHex) {
@@ -1831,23 +1835,11 @@ export class MlsChatSocket {
     const ownUnacked = messages.filter(
       (m) =>
         m.sender === this.ownPubkeyHex &&
-        m.content.trim().length > 0 &&
+        (m.content.trim().length > 0 || hasAttachment(m)) &&
         !isAckMessage(m) &&
         !this.deliveredMessageIds.has(this.canonicalId(m)),
     );
-    // Attachment-carrying messages are silently unresendable (see the doc comment above) --
-    // console.warn, not the module's console.debug `log`, so this actually reaches
-    // clientLogBuffer.ts's ring buffer (and hence a support ticket's attached logs): without
-    // it there is otherwise NO trace anywhere that one of the user's own attachments never
-    // reached the peer.
-    const strandedAttachments = ownUnacked.filter(hasAttachment);
-    if (strandedAttachments.length > 0) {
-      console.warn(
-        `[mls] ${strandedAttachments.length} own attachment message(s) in abandoned group ${abandonedGroupId} were never acknowledged by the peer and cannot be resent (attachment ciphertext is bound to the old group) -- will not reach the peer`,
-      );
-    }
     const undelivered = ownUnacked
-      .filter((m) => !hasAttachment(m))
       // getMessages returns newest-first; resend oldest-first so publishing order
       // matches the original send order too (each one also carries its own
       // original createdAt -- see resendUndelivered -- so this ordering is
@@ -1870,14 +1862,37 @@ export class MlsChatSocket {
    * genuinely-undelivered messages doesn't trigger the same relay
    * rate-limiting a rapid manual resend would.
    */
-  private async resendUndelivered(messages: MlsMessage[]): Promise<void> {
+  private async resendUndelivered(messages: MlsMessage[], abandonedGroupId: string | null): Promise<void> {
     if (messages.length === 0 || this.closed) {
       return;
     }
     log(`resending ${messages.length} undelivered own message(s) into group`, this.groupId);
+    let toldAboutAFile = false;
     for (const m of messages) {
       if (this.closed) {
         return;
+      }
+      let attachments: ChatAttachment[] | undefined;
+      const fileTags = (m.tags ?? []).filter((t) => t[0] === "imeta");
+      if (fileTags.length > 0) {
+        try {
+          attachments = await Promise.all(fileTags.map((tag) => this.relockFile(tag, abandonedGroupId)));
+        } catch (e) {
+          // console.warn so it reaches the support-ticket log buffer. Not sent without its file:
+          // a caption arriving alone would read as if the file were never meant to be there.
+          console.warn(`[mls] a file in message ${m.id} could not be sent again into the new room`, e);
+          if (!toldAboutAFile) {
+            toldAboutAFile = true;
+            showAlert(
+              "A file you sent couldn't be delivered after the other person signed back in. Please send it again.",
+              "warning",
+            );
+          }
+          continue;
+        }
+        if (this.closed) {
+          return;
+        }
       }
       // A message that is itself already a redelivery keeps pointing at the
       // FIRST event id, so repeated recoveries all collapse onto one message
@@ -1887,9 +1902,38 @@ export class MlsChatSocket {
       // resolves resent-of back to originalId before the recipient's sendAck
       // ever runs, so this needs no special-casing beyond canonicalId.
       const originalId = this.canonicalId(m);
-      this.publish(m.content, undefined, m.createdAt, originalId);
+      this.publish(m.content, attachments, m.createdAt, originalId);
       await delay(RESEND_THROTTLE_MS);
     }
+  }
+
+  /**
+   * A file from the abandoned group, locked again for the current one: the encrypted copy is
+   * downloaded, opened with the old group's keys (still on this device; only the other side
+   * lost them) and uploaded again under the new group's.
+   */
+  private async relockFile(tag: string[], abandonedGroupId: string | null): Promise<ChatAttachment> {
+    const old = parseImetaTag(tag);
+    const nsec = getNamespacedAccountInfo().nsec as string | undefined;
+    const session = this.session;
+    const groupId = this.groupId;
+    const peerHex = this.peerPubkeyHex;
+    if (!old || !nsec || !session || !groupId || !peerHex || !abandonedGroupId) {
+      throw new Error("can't re-send this file here");
+    }
+    const ciphertext = await fetchEncryptedBlob(old.url, CHAT_BLOSSOM_URL, ciphertextHashFromUrl(old.url), nsec);
+    const bytes = await session.decryptAttachment(abandonedGroupId, old.imetaTagJson, ciphertext);
+    const type = resolveAttachmentType(old.filename, bytes);
+    if (!type.ok) {
+      throw new Error(type.reason);
+    }
+    const relocked = await session.encryptAttachment(groupId, bytes, type.mime, old.filename, type.maxBytes);
+    const url = await uploadAttachmentBlob(relocked.ciphertext, relocked.ciphertextSha256(), nsec, peerHex);
+    const fresh = parseImetaTag(JSON.parse(await session.imetaTag(groupId, relocked, url)) as string[]);
+    if (!fresh) {
+      throw new Error("the new file reference was malformed");
+    }
+    return fresh;
   }
 
   /**

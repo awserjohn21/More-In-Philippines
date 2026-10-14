@@ -38,21 +38,34 @@ test(`catches up to ${CATCH_UP_CONCURRENCY} conversations at once, and the next 
 	peers(CATCH_UP_CONCURRENCY + 1).forEach((npub) => catchUp.enqueue(npub));
 	expect(started()).toEqual(peers(CATCH_UP_CONCURRENCY));
 
-	sockets[0].handlers.onOpen?.();
+	sockets[0].handlers.onRecovered?.();
 	jest.advanceTimersByTime(CATCH_UP_SETTLE_MS);
 	expect(sockets[0].close).toHaveBeenCalledTimes(1);
 	expect(started()).toEqual(peers(CATCH_UP_CONCURRENCY + 1));
 	catchUp.stop();
 });
 
-test("a catch-up ends shortly after its chat connects, not at the time limit", () => {
+test("a catch-up ends shortly after it has finished sending again, not at the time limit", () => {
 	const catchUp = createDmCatchUp({ onMessage: jest.fn(), createSocket });
 	catchUp.enqueue("npubA");
-	sockets[0].handlers.onOpen?.();
+	sockets[0].handlers.onRecovered?.();
 
 	jest.advanceTimersByTime(CATCH_UP_SETTLE_MS - 1);
 	expect(sockets[0].close).not.toHaveBeenCalled();
 	jest.advanceTimersByTime(1);
+	expect(sockets[0].close).toHaveBeenCalledTimes(1);
+	catchUp.stop();
+});
+
+test("a catch-up that connected but is still sending a file again is not closed yet", () => {
+	const catchUp = createDmCatchUp({ onMessage: jest.fn(), createSocket });
+	catchUp.enqueue("npubA");
+	sockets[0].handlers.onOpen?.();
+	jest.advanceTimersByTime(CATCH_UP_SETTLE_MS);
+	expect(sockets[0].close).not.toHaveBeenCalled();
+
+	sockets[0].handlers.onRecovered?.();
+	jest.advanceTimersByTime(CATCH_UP_SETTLE_MS);
 	expect(sockets[0].close).toHaveBeenCalledTimes(1);
 	catchUp.stop();
 });
@@ -72,7 +85,7 @@ test("a conversation with new activity jumps to the front of the queue", () => {
 	peers(CATCH_UP_CONCURRENCY + 2).forEach((npub) => catchUp.enqueue(npub));
 	catchUp.enqueue("npubUrgent", { urgent: true });
 
-	sockets[0].handlers.onOpen?.();
+	sockets[0].handlers.onRecovered?.();
 	jest.advanceTimersByTime(CATCH_UP_SETTLE_MS);
 	expect(started()[CATCH_UP_CONCURRENCY]).toBe("npubUrgent");
 	catchUp.stop();
@@ -85,7 +98,7 @@ test("a conversation already queued moves to the front when it becomes urgent", 
 	const last = all[all.length - 1];
 	catchUp.enqueue(last, { urgent: true });
 
-	sockets[0].handlers.onOpen?.();
+	sockets[0].handlers.onRecovered?.();
 	jest.advanceTimersByTime(CATCH_UP_SETTLE_MS);
 	expect(started()[CATCH_UP_CONCURRENCY]).toBe(last);
 	expect(started().filter((npub) => npub === last)).toHaveLength(1);

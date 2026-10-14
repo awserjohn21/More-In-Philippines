@@ -846,4 +846,82 @@ mod tests {
             "decryption must still succeed after the group epoch has moved on"
         );
     }
+
+    // A file sent while the other person was logged out. Their logout erased the keys to the
+    // old room, so the sender re-locks the file for the new room from the copy it can still
+    // open. Only the encrypted file and the old room's keys are needed, never the original.
+    #[test]
+    fn a_file_from_the_old_room_can_be_relocked_for_the_new_room() {
+        let relays = vec!["ws://localhost:8080".to_owned()];
+        let alice = MlsEngine::create(&Keys::generate().secret_key().to_secret_hex()).unwrap();
+        let bob_keys = Keys::generate();
+        let bob = MlsEngine::create(&bob_keys.secret_key().to_secret_hex()).unwrap();
+
+        let old_room = alice
+            .create_group(
+                &bob.create_key_package(relays.clone()).unwrap(),
+                relays.clone(),
+                "dm",
+            )
+            .unwrap();
+        let old_room: serde_json::Value = serde_json::from_str(&old_room).unwrap();
+        let old_room_id = old_room["mlsGroupId"].as_str().unwrap().to_owned();
+        bob.join_group(old_room["welcomeRumors"][0].as_str().unwrap(), "")
+            .unwrap();
+
+        let plaintext = b"signed contract, sent while Bob was logged out";
+        let sent = alice
+            .encrypt_attachment(
+                &old_room_id,
+                plaintext,
+                "application/pdf",
+                "contract.pdf",
+                25_000_000,
+            )
+            .unwrap();
+        let sent_tag = alice
+            .imeta_tag(&old_room_id, &sent, "https://blossom.example/old")
+            .unwrap();
+        let tags_json =
+            json!([serde_json::from_str::<Vec<String>>(&sent_tag).unwrap()]).to_string();
+        alice
+            .create_message(&old_room_id, "here it is", &tags_json, None)
+            .unwrap();
+
+        // Bob logs out and back in: same identity, a brand-new engine with no rooms.
+        let bob_again = MlsEngine::create(&bob_keys.secret_key().to_secret_hex()).unwrap();
+        let new_room = alice
+            .create_group(
+                &bob_again.create_key_package(relays.clone()).unwrap(),
+                relays,
+                "dm",
+            )
+            .unwrap();
+        let new_room: serde_json::Value = serde_json::from_str(&new_room).unwrap();
+        let new_room_id = new_room["mlsGroupId"].as_str().unwrap().to_owned();
+        bob_again
+            .join_group(new_room["welcomeRumors"][0].as_str().unwrap(), "")
+            .unwrap();
+
+        let recovered = alice
+            .decrypt_attachment(&old_room_id, &sent_tag, &sent.ciphertext())
+            .unwrap();
+        let relocked = alice
+            .encrypt_attachment(
+                &new_room_id,
+                &recovered,
+                "application/pdf",
+                "contract.pdf",
+                25_000_000,
+            )
+            .unwrap();
+        let relocked_tag = alice
+            .imeta_tag(&new_room_id, &relocked, "https://blossom.example/new")
+            .unwrap();
+
+        let opened = bob_again
+            .decrypt_attachment(&new_room_id, &relocked_tag, &relocked.ciphertext())
+            .unwrap();
+        assert_eq!(opened, plaintext);
+    }
 }

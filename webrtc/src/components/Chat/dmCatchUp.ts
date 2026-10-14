@@ -6,7 +6,8 @@
  * opening that chat first.
  *
  * After a logout every conversation needs it at once, so several run in parallel and each ends
- * shortly after its chat connects: the last conversation in a long list must not wait minutes.
+ * shortly after its chat has re-sent what was stuck: the last conversation in a long list must
+ * not wait minutes.
  */
 import { MlsChatSocket } from "../Utils/mlsChatSocket";
 import { convertToHex } from "../Utils/NostrUtilsGlobal";
@@ -15,7 +16,7 @@ import { isChatOpenWith } from "./openChats";
 
 /** Cap for a catch-up whose chat never connects, e.g. the other person's key can't be found. */
 export const CATCH_UP_MS = 45_000;
-/** After the chat connects: time for the invitation, the history read and the re-sends. */
+/** After the re-sends finish: time for the other side's receipts and any last invitation. */
 export const CATCH_UP_SETTLE_MS = 10_000;
 export const CATCH_UP_CONCURRENCY = 4;
 
@@ -59,7 +60,8 @@ export function createDmCatchUp({
       console.warn(`[mls] catch-up started for ${peerNpub.slice(0, 16)}…`);
       const socket = createSocket(peerNpub, {
         onMessage: (message) => onMessage(peerNpub, message),
-        onOpen: () => {
+        // Not onOpen: a file being sent again can still be uploading long after the chat connects.
+        onRecovered: () => {
           const entry = running.get(peerNpub);
           if (!entry) return;
           clearTimeout(entry.timer);

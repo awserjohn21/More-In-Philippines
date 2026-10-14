@@ -56,6 +56,12 @@ jest.mock("../../components/Utils/mlsInboxShared", () => ({
 jest.mock("../../components/Utils/AuthContext", () => ({
 	getNamespacedAccountInfo: jest.fn(),
 }));
+jest.mock("../../components/Utils/blossomBlob", () => ({
+	fetchEncryptedBlob: jest.fn(async () => new Uint8Array([7])),
+	uploadAttachmentBlob: jest.fn(async () => "https://blossom.test/media/newsha"),
+	ciphertextHashFromUrl: (url: string) => url.split("/").pop(),
+}));
+jest.mock("../../components/Utils/AlertContext", () => ({ showAlert: jest.fn() }));
 // Mocked whole rather than left to jsdom's missing `indexedDB` (which the real
 // module degrades to "no cache" for): the active-group pointer is a real
 // behavior under test here, not just incidental caching. The snapshot
@@ -106,6 +112,8 @@ import {
 	putCachedPeerInvite,
 } from "../../components/Utils/mlsStateCache";
 import { getNamespacedAccountInfo } from "../../components/Utils/AuthContext";
+import { fetchEncryptedBlob, uploadAttachmentBlob } from "../../components/Utils/blossomBlob";
+import { showAlert } from "../../components/Utils/AlertContext";
 import { fetchDmRelays } from "../../components/Utils/NostrUtilsGlobal";
 import { forgetChatLine, getChatLineDiag } from "../../components/Utils/chatDiagnostics";
 import type {
@@ -154,6 +162,7 @@ const makeSession = (ownHex: string) => ({
 
 const makeHandlers = (): ChatSocketHandlers => ({
 	onOpen: jest.fn(),
+	onRecovered: jest.fn(),
 	onClose: jest.fn(),
 	onHistory: jest.fn(),
 	onMessage: jest.fn(),
@@ -1561,26 +1570,45 @@ test("resends a relay-confirmed message when the peer never acknowledged the aba
 	);
 });
 
-test("skips resending an abandoned group's own attachment message and warns instead of silently dropping it", async () => {
-	// Attachment ciphertext is bound to the OLD group's exporter secret and can't be
-	// re-encrypted without the original plaintext (which this socket never holds onto) --
-	// so unlike a plain text message, an unacknowledged attachment is NOT redelivered. Without
-	// a log line, that's a totally silent loss: the sender sees nothing wrong.
-	const warnSpy = jest.spyOn(console, "warn").mockImplementation(() => {});
-	const session = makeSession("aaa");
+// A file sent while the other person was logged out. Their logout erased the old room's keys,
+// so the file is downloaded again, unlocked with the old room (this device still has it),
+// locked for the new room, uploaded and sent with the message.
+const OLD_FILE_TAG = [
+	"imeta",
+	"url https://blossom.test/media/oldsha",
+	"m application/pdf",
+	"filename contract.pdf",
+	"x plainsha",
+];
+const NEW_FILE_TAG = [
+	"imeta",
+	"url https://blossom.test/media/newsha",
+	"m application/pdf",
+	"filename contract.pdf",
+	"x plainsha",
+];
+
+type StoredMessage = { id: string; sender: string; content: string; tags: string[][]; createdAt: number };
+const TEXT_AND_FILE: StoredMessage[] = [
+	{ id: "evt-text", sender: "aaa", content: "plain message", tags: [], createdAt: 1 },
+	{ id: "evt-attach", sender: "aaa", content: "check this file out", tags: [OLD_FILE_TAG], createdAt: 2 },
+];
+
+/** A socket whose old room holds undelivered messages of ours, then moves to a new room. */
+async function moveToNewRoomWithAFileStuckInTheOldOne(stuck: StoredMessage[] = TEXT_AND_FILE) {
+	const session = Object.assign(makeSession("aaa"), {
+		decryptAttachment: jest.fn(async () => new Uint8Array([1, 2, 3])),
+		encryptAttachment: jest.fn(async () => ({
+			ciphertext: new Uint8Array([9, 9]),
+			ciphertextSha256: () => "newsha",
+			metaJson: () => "{}",
+		})),
+		imetaTag: jest.fn(async () => JSON.stringify(NEW_FILE_TAG)),
+	});
 	session.getGroups.mockResolvedValue([
 		{ mlsGroupId: "doomed-group", nostrGroupId: "ng-doomed", name: "x", memberPubkeys: ["aaa", "hexPEER"] },
 	]);
-	session.getMessages.mockResolvedValue([
-		{ id: "evt-text", sender: "aaa", content: "plain message", tags: [], createdAt: 1 },
-		{
-			id: "evt-attach",
-			sender: "aaa",
-			content: "check this file out",
-			tags: [["imeta", "url https://blossom.example/blob"]],
-			createdAt: 2,
-		},
-	]);
+	session.getMessages.mockResolvedValue(stuck);
 	(createEngine as jest.Mock).mockResolvedValue(session);
 	const handlers = makeHandlers();
 	new MlsChatSocket("npubPEER", handlers);
@@ -1591,28 +1619,58 @@ test("skips resending an abandoned group's own attachment message and warns inst
 	]);
 	welcomeHandlers?.onGroupJoined?.({ mlsGroupId: "live-group" });
 	await flush();
-	await flush(); // resend loop's RESEND_THROTTLE_MS tick
+	// The file message is second, after the real 400 ms gap re-sends are spaced by.
+	await new Promise((r) => setTimeout(r, 450));
+	for (let i = 0; i < 3; i++) await flush();
+	return { session, handlers };
+}
 
-	// The plain text message still resends normally...
+test("a file stuck in the old room is re-locked for the new room and sent again", async () => {
+	const { session } = await moveToNewRoomWithAFileStuckInTheOldOne();
+
+	expect(fetchEncryptedBlob).toHaveBeenCalledWith("https://blossom.test/media/oldsha", expect.any(String), "oldsha", "nsec1xxx");
+	expect(session.decryptAttachment).toHaveBeenCalledWith("doomed-group", JSON.stringify(OLD_FILE_TAG), new Uint8Array([7]));
+	expect(session.encryptAttachment).toHaveBeenCalledWith("live-group", new Uint8Array([1, 2, 3]), "application/pdf", "contract.pdf", expect.any(Number));
+	expect(uploadAttachmentBlob).toHaveBeenCalledWith(new Uint8Array([9, 9]), "newsha", "nsec1xxx", "hexPEER");
 	expect(session.createMessage).toHaveBeenCalledWith(
 		"live-group",
-		"plain message",
-		JSON.stringify([["resent-of", "evt-text"]]),
-		1,
-	);
-	// ...but the attachment message is never redelivered under any content/tag combination.
-	expect(session.createMessage).not.toHaveBeenCalledWith(
-		"live-group",
 		"check this file out",
-		expect.anything(),
-		expect.anything(),
+		JSON.stringify([NEW_FILE_TAG, ["resent-of", "evt-attach"]]),
+		2,
 	);
-	// And the drop is actually logged, not silent.
-	// Counted by content: the room switch that leads here logs a warning of its own.
-	const attachmentWarnings = warnSpy.mock.calls.filter((call) => String(call[0]).includes("own attachment message"));
-	expect(attachmentWarnings).toHaveLength(1);
-	expect(attachmentWarnings[0][0]).toContain("1 own attachment message");
+	expect(session.createMessage).toHaveBeenCalledWith("live-group", "plain message", JSON.stringify([["resent-of", "evt-text"]]), 1);
+	expect(showAlert).not.toHaveBeenCalled();
+});
+
+test("a file that can't be fetched again isn't sent half-empty, and the sender is told", async () => {
+	(fetchEncryptedBlob as jest.Mock).mockRejectedValueOnce(new Error("withdrawn"));
+	const warnSpy = jest.spyOn(console, "warn").mockImplementation(() => {});
+	const { session } = await moveToNewRoomWithAFileStuckInTheOldOne();
+
+	expect(session.createMessage).not.toHaveBeenCalledWith("live-group", "check this file out", expect.anything(), expect.anything());
+	expect(session.createMessage).toHaveBeenCalledWith("live-group", "plain message", JSON.stringify([["resent-of", "evt-text"]]), 1);
+	expect(showAlert).toHaveBeenCalledWith(
+		"A file you sent couldn't be delivered after the other person signed back in. Please send it again.",
+		"warning",
+	);
 	warnSpy.mockRestore();
+});
+
+test("a file sent without a caption is sent again too", async () => {
+	const { session } = await moveToNewRoomWithAFileStuckInTheOldOne([
+		{ id: "evt-photo", sender: "aaa", content: "", tags: [OLD_FILE_TAG], createdAt: 3 },
+	]);
+	expect(session.createMessage).toHaveBeenCalledWith(
+		"live-group",
+		"",
+		JSON.stringify([NEW_FILE_TAG, ["resent-of", "evt-photo"]]),
+		3,
+	);
+});
+
+test("the socket says when it has finished sending again, so a background catch-up can close", async () => {
+	const { handlers } = await moveToNewRoomWithAFileStuckInTheOldOne();
+	expect(handlers.onRecovered).toHaveBeenCalled();
 });
 
 test("a redelivered message reports the original event's id, so it dedups instead of duplicating", async () => {
