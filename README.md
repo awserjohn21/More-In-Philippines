@@ -562,9 +562,8 @@ MIL-Online/
     │       ├── Client/         # client home, lawyer list, booking
     │       ├── SuperAdmin/     # the shared staff dashboard
     │       ├── Screening/      # legal-aid and affidavit review
-    │       ├── Badge/          # badge page
+    │       ├── Badge/          # shared badge display strings
     │       ├── ProfileSettings/
-    │       ├── Feed/           # Nostr feed
     │       ├── States/         # Zustand stores
     │       └── Utils/          # API client, Nostr and MLS helpers
     ├── src-rust/               # Rust workspace (2 crates)

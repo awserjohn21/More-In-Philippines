@@ -68,7 +68,7 @@ describe("signerFromExtension", () => {
   });
 
   it("posts exactly what the extension signed, not the event we asked it to sign", async () => {
-    // Regression test for the CLogin.tsx bug this util replaces: the extension path used to
+    // Regression test for the bug in the login component this util replaced: the extension path used to
     // post the *unsigned* event while sending the signature of a (possibly different) signed
     // one. A real extension is free to normalize `created_at` or add tags before signing, and
     // the signature only covers its own version -- so the two must never diverge.

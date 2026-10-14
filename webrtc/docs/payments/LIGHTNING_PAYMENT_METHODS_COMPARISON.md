@@ -16,7 +16,7 @@
 
 **As of 2026-07, the Lightning rail runs Method 2 (native inline QR from the lawyer's lightningURL) with LUD-21 `verify` confirmation, and keeps Method 1 (our BTCPay) as a labeled custodial fallback.**
 
-- **Primary — Method 2 (§3), LIVE.** [`generate_invoice`](../src-rust/paywall/src/handlers/invoice.rs) resolves the lawyer's `lightning_contact` via `lnurl_request_invoice()` ([btcpay.rs](../src-rust/paywall/src/services/btcpay.rs)), mints a BOLT11 on the **lawyer's own wallet**, and — when the callback returns a LUD-21 `verify` URL — renders that QR **inline** in [`LightningPaymentModal.tsx`](../src/components/Client/Calendar/LightningPaymentModal.tsx). Confirmation polls the lawyer's `verify` URL via `check_lnurl_verify()`. The invoice is tagged non-custodial by the `invoices.verify_url` column.
+- **Primary — Method 2 (§3), LIVE.** [`generate_invoice`](../../src-rust/paywall/src/handlers/invoice.rs) resolves the lawyer's `lightning_contact` via `lnurl_request_invoice()` ([btcpay.rs](../../src-rust/paywall/src/services/btcpay.rs)), mints a BOLT11 on the **lawyer's own wallet**, and — when the callback returns a LUD-21 `verify` URL — renders that QR **inline** in [`LightningPaymentModal.tsx`](../../src/components/Client/Calendar/LightningPaymentModal.tsx). Confirmation polls the lawyer's `verify` URL via `check_lnurl_verify()`. The invoice is tagged non-custodial by the `invoices.verify_url` column.
 - **Fallback — Method 1 (§2).** If the lawyer's wallet is unreachable or lacks LUD-21 `verify`, the same handler falls back to minting on the platform BTCPay store and forwarding — the pre-existing custodial flow, now explicitly a fallback (`verify_url` NULL). A **save-time probe** (`GET /probe-lnurl`) warns the lawyer in Profile → Wallet when their address will land on this path.
 - **Not used:** Method 3 (dedicated `/pay` tab), Method 4 (manual), and Family B under a *platform* account. Method 3 stays an easy future UI variant on the same backend.
 
@@ -112,7 +112,7 @@ With this wiring, the client still gets a familiar BTCPay checkout page, but the
 
 ## 3. Method 2 — Native QR from lightningURL, Inline (Non-Custodial) ⭐ — *LIVE, this is what we run*
 
-> **Status:** ✅ **Implemented and default.** Wired via `lnurl_request_invoice()` + `check_lnurl_verify()` in [btcpay.rs](../src-rust/paywall/src/services/btcpay.rs), driven by [`generate_invoice`](../src-rust/paywall/src/handlers/invoice.rs) and rendered inline in [`LightningPaymentModal.tsx`](../src/components/Client/Calendar/LightningPaymentModal.tsx). Non-custodial invoices are marked by `invoices.verify_url`.
+> **Status:** ✅ **Implemented and default.** Wired via `lnurl_request_invoice()` + `check_lnurl_verify()` in [btcpay.rs](../../src-rust/paywall/src/services/btcpay.rs), driven by [`generate_invoice`](../../src-rust/paywall/src/handlers/invoice.rs) and rendered inline in [`LightningPaymentModal.tsx`](../../src/components/Client/Calendar/LightningPaymentModal.tsx). Non-custodial invoices are marked by `invoices.verify_url`.
 
 Our backend resolves the **lawyer's lightningURL**, asks *the lawyer's wallet* for a BOLT11, and renders that QR **inside our own modal**. (The implemented function is `lnurl_request_invoice()` in `btcpay.rs`; the older `../historical_docs/SPLIT_PAYMENT_FLOW.md` sketch called this `fetch_lnurl_invoice()`.)
 
