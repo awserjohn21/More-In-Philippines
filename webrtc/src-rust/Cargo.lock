@@ -89,18 +89,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "actix-governor"
-version = "0.5.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a2e7b88f3804e01bd4191fdb08650430bbfcb43d3d9b2890064df3551ec7d25b"
-dependencies = [
- "actix-http",
- "actix-web",
- "futures",
- "governor",
-]
-
-[[package]]
 name = "actix-http"
 version = "3.13.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5990,7 +5978,6 @@ dependencies = [
  "actix",
  "actix-cors",
  "actix-files",
- "actix-governor",
  "actix-web",
  "actix-web-actors",
  "aes-gcm",
@@ -6005,6 +5992,7 @@ dependencies = [
  "futures",
  "futures-util",
  "geohash",
+ "governor",
  "hex",
  "hmac 0.12.1",
  "image 0.24.9",
