@@ -902,7 +902,10 @@ pub async fn link_lawyer_key(
         .map_err(db("starting link transaction"))?;
 
     let users: Vec<(i32, String, bool)> = sqlx::query_as(
-        "SELECT id, npub, previously_approved FROM users
+        "SELECT id, npub,
+                COALESCE((SELECT previously_approved FROM lawyer_approval_requests
+                           WHERE user_id = users.id), false)
+           FROM users
           WHERE npub = ANY($1) AND role = 'lawyer' ORDER BY id FOR UPDATE",
     )
     .bind(vec![old_npub.clone(), new_npub.clone()])
