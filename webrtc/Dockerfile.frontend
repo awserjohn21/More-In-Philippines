@@ -52,6 +52,8 @@ ENV VITE_PAYWALL_SERVER_URL=$VITE_PAYWALL_SERVER_URL
 # The release label (`git describe`, e.g. v0.9.0 or v0.9.0-3-gabc1234) that bug reports and
 # video diagnostics carry -- see src/components/ErrorHandling/appVersion.ts. CD passes it; a
 # plain build reports "unknown", which is what the app already shows when it isn't set.
+ARG VITE_WEB_LAWYER_SIGNUP=
+ENV VITE_WEB_LAWYER_SIGNUP=$VITE_WEB_LAWYER_SIGNUP
 ARG VITE_APP_VERSION=unknown
 ENV VITE_APP_VERSION=$VITE_APP_VERSION
 
