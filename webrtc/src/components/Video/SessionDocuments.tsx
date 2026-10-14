@@ -42,6 +42,7 @@ import api, { extractApiError } from "../Utils/apiClient";
 import { ATTACHMENT_ACCEPT, formatBytes, resolveAttachmentType } from "../Utils/attachmentPolicy";
 import { getCurrentUserId } from "../Utils/AuthContext";
 import { useTokenState } from "../States/AuthStates";
+import { useProductName } from "../States/BrandingState";
 
 export interface SessionDocMeta {
   id: number;
@@ -305,6 +306,7 @@ export default function SessionDocuments({
   onRecordingDiscarded,
   onExposureChange,
 }: SessionDocumentsProps) {
+  const productName = useProductName();
   const { room } = useParams();
   const theme = useTheme();
   const isNarrow = useMediaQuery(theme.breakpoints.down("sm"));
@@ -885,7 +887,7 @@ export default function SessionDocuments({
         <Box sx={{ bgcolor: PARCHMENT, color: PARCHMENT_INK }}>
           <Box sx={{ display: "flex", alignItems: "center", px: 3, pt: 2 }}>
             <Typography variant="caption" sx={{ flex: 1, letterSpacing: "0.18em", opacity: 0.7 }}>
-              AUTODRAFTER · PRIVILEGED &amp; CONFIDENTIAL
+              {productName.toUpperCase()} · PRIVILEGED &amp; CONFIDENTIAL
             </Typography>
             <IconButton size="small" onClick={() => setComposing(null)} sx={{ color: PARCHMENT_INK }}>
               <CloseIcon fontSize="small" />
