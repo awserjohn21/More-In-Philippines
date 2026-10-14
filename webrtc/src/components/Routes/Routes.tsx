@@ -11,7 +11,6 @@ import App from '../../App';
 import SessionPage from '../SessionPage';
 import AdminMain from '../Admin/AdminMain';
 import Signup from '../Admin/Auth/signup/signup';
-import Verification from '../Admin/Auth/verification/verifcation';
 import CSignup from '../Client/Auth/CSignup';
 import CGenerateKey from '../Client/Auth/CGenerateKey';
 import CHome from '../Client/Home';
@@ -37,12 +36,10 @@ import { HOST_ROUTES, TAB_ELIGIBILITY } from '../SuperAdmin/tabCatalog';
 import AcceptInvitePage from '../Auth/AcceptInvitePage';
 import AppTopBar, { type ClientTab } from '../Client/AppTopBar';
 import LawyerTopBar, { type LawyerTab } from '../Admin/LawyerTopBar';
+import NotFoundPage from '../Misc/NotFoundPage';
 import ProBonoDownloadReminder from '../Screening/ProBonoDownloadReminder';
 const StatusPage = lazy(() => import('../Status/StatusPage'));
 const AboutPage = lazy(() => import('../About/AboutPage'));
-// import Step1 from '../components/Auth/credsVerification';
-// import Step2 from '../components/Auth/idVerification';
-// import Step3 from '../components/Auth/faceVerification';
 
 /**
  * Persistent layout for every Client View tab page (Dashboard/Consultations/
@@ -103,7 +100,6 @@ function LawyerLayout() {
 
 /** Root router: defines all app routes and wraps protected routes with ProtectedRoute. */
 function Main() {
-  // const { formData } = useLoginState((state) => state);
   return (
     <Router>
       <VdBridgeNavigator />
@@ -138,16 +134,7 @@ function Main() {
             </Suspense>
           }
         />
-        {/* <Route path='/admin' element={<AdminMain />} /> */}
         <Route path='/lawyers' element={<LawyersPage />} />
-        {/* <Route path='/admin/dashboard' element={<AdminMain />} /> */}
-        {/* <Route path='/admin/verification' element={<Verification />} /> */}
-
-
-        {/* <Route path='/signup/credsverification' element={<Step1 />} />
-          <Route path='/signup/idverification' element={<Step2 />} />
-          <Route path='/signup/faceverification' element={<Step3 />} /> */}
-
         <Route
           path='/login'
           element={
@@ -306,9 +293,7 @@ function Main() {
             />
             {/* Booking detail — reached from AdminMain's Home-tab Requests panel via
                 "View submission", so it's nested here (not in the block below) to keep
-                the persistent LawyerTopBar mounted with Home highlighted. The standalone
-                /admin/bookings list page was dropped; AdminMain is the only surface for
-                booking requests now. */}
+                the persistent LawyerTopBar mounted with Home highlighted. */}
             <Route
               path="/admin/bookings/:id"
               element={
@@ -330,20 +315,12 @@ function Main() {
               </ProtectedRoute>
             }
           />
-          {/* Payment return target — same story as /admin/bookings/:id above. */}
+          {/* Payment return target. */}
           <Route
             path='/payment/return'
             element={
               <ProtectedRoute fallbackPath='/login' allowedRoles={["client"]}>
                 <PaymentReturn />
-              </ProtectedRoute>
-            }
-          />
-          <Route
-            path="/admin/verification"
-            element={
-              <ProtectedRoute fallbackPath='/admin' allowedRoles={["lawyer"]}>
-                <Verification />
               </ProtectedRoute>
             }
           />
@@ -406,6 +383,8 @@ function Main() {
           />
         </Route>
 
+        {/* Must stay last. */}
+        <Route path='*' element={<NotFoundPage />} />
       </Routes>
     </Router>
   );

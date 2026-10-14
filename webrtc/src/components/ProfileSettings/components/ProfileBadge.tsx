@@ -9,6 +9,7 @@ import { useTokenState } from "../../States/AuthStates";
 import { BADGE_LABELS, pendingBadgeMessage } from "../../Badge/badgeCopy";
 import { getActiveAuthContext } from "../../Utils/AuthContext";
 import { publishProfileBadges } from "../../Utils/NostrUtilsMan";
+import { useProductName } from "../../States/BrandingState";
 
 /** Shape returned by GET /api/account/badge. */
 interface AccountBadge {
@@ -46,6 +47,9 @@ type BadgeRequestState =
  * is shown as an informational panel, never surfaced as an error alert.
  */
 export default function ProfileBadge() {
+    const productName = useProductName();
+    // File name follows the instance's own name, e.g. "main-org-lawyer-badge.jpg".
+    const productSlug = productName.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "moreinlaw";
     const [state, setState] = useState<LoadState>({ status: "loading" });
     const npub = useTokenState((s) => s.npub);
     const isLawyer = getActiveAuthContext() === "lawyer";
@@ -133,7 +137,7 @@ export default function ProfileBadge() {
     const handleSave = (badge: AccountBadge) => {
         const link = document.createElement("a");
         link.href = badge.badge_image;
-        link.download = `autodrafter-${badge.badge_type}-badge.jpg`;
+        link.download = `${productSlug}-${badge.badge_type}-badge.jpg`;
         document.body.appendChild(link);
         link.click();
         document.body.removeChild(link);

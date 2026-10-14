@@ -335,7 +335,7 @@ function BrandingPanel() {
   }
 
   const ActiveIcon = ICON_CHOICES.find((c) => c.key === iconKey)?.Icon ?? BalanceIcon;
-  const previewName = productName.trim() ? productName.toUpperCase() : "AUTO DRAFTER";
+  const previewName = productName.trim() || DEFAULT_PRODUCT_NAME;
 
   return (
     <Box>

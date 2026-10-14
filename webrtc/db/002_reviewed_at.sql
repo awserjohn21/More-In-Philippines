@@ -1,2 +1,0 @@
-ALTER TABLE public.users
-  ADD COLUMN IF NOT EXISTS reviewed_at TIMESTAMPTZ;
