@@ -280,7 +280,7 @@ export default function LawyerTopBar({ activeTab }: { activeTab: LawyerTab | nul
                       whiteSpace: 'nowrap',
                       color: isActive ? 'text.primary' : 'rgba(247,237,228,0.72)',
                       bgcolor: 'transparent',
-                      '&:hover': { color: 'brand.onDark', bgcolor: isActive ? 'transparent' : 'rgba(255,255,255,0.06)' },
+                      '&:hover': { color: isActive ? 'text.primary' : 'brand.onDark', bgcolor: isActive ? 'transparent' : 'rgba(255,255,255,0.06)' },
                     }}
                   >
                     {tab === 'chat' && unreadMessages > 0 ? (
