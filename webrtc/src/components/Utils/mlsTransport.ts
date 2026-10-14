@@ -84,7 +84,13 @@ const STALE_WELCOME_MAX_AGE_S = 24 * 60 * 60;
  * of the "chat stops working after an idle laptop/phone" reports. So the inbox
  * re-opens this subscription itself, with this explicit bound (`openInbox`).
  */
-const WELCOME_LOOKBACK_S = STALE_WELCOME_MAX_AGE_S + 2 * 24 * 60 * 60 + 60 * 60;
+const welcomeLookbackS = (welcomeMaxAgeS: number) => welcomeMaxAgeS + 2 * 24 * 60 * 60 + 60 * 60;
+/**
+ * The invitation window when 1:1 offline delivery is on: someone away for days can still join
+ * a room built while they were gone. Passed in by the caller (`mlsInboxShared`) rather than
+ * read from config here, because the verify scripts load this module under plain Node.
+ */
+export const OFFLINE_WELCOME_MAX_AGE_S = 7 * 24 * 60 * 60;
 /**
  * How far back a RE-opened group-message subscription asks for kind-445 events.
  * The same reconnect bug hits these too: a queued send or a resend keeps its
@@ -463,8 +469,10 @@ export function openInbox(
   relays: string[],
   handlers: InboxHandlers,
   pool: RelayPool = defaultPool(),
+  options: { welcomeMaxAgeS?: number } = {},
 ): Inbox {
   type Closer = { close: () => void };
+  const welcomeMaxAgeS = options.welcomeMaxAgeS ?? STALE_WELCOME_MAX_AGE_S;
   const seen = new Set<string>();
   /** One live kind-445 subscription per group, keyed by nostr group id. */
   const groupSubs = new Map<string, Closer>();
@@ -496,7 +504,7 @@ export function openInbox(
 
     // Unwrap on its own: failure here is expected steady-state noise
     // (someone else's DM / not addressed to us). Not logged — an opened
-    // inbox subscription replays the last WELCOME_LOOKBACK_S of gift wraps
+    // inbox subscription replays the last welcomeLookbackS() of gift wraps
     // relays hold for this pubkey, so most of what arrives here is backlog
     // that was never meant for MLS in the first place.
     let rumor: { kind: number } & Record<string, unknown>;
@@ -517,7 +525,7 @@ export function openInbox(
     // rumor's own created_at (real time), never the outer wrap's
     // (NIP-59-randomized) timestamp — see STALE_WELCOME_MAX_AGE_S.
     const createdAt = typeof rumor.created_at === "number" ? rumor.created_at : null;
-    if (createdAt !== null && Date.now() / 1000 - createdAt > STALE_WELCOME_MAX_AGE_S) {
+    if (createdAt !== null && Date.now() / 1000 - createdAt > welcomeMaxAgeS) {
       console.debug("[mls] welcome is STALE (age", Math.round(Date.now() / 1000 - createdAt), "s), ignoring");
       return;
     }
@@ -565,7 +573,7 @@ export function openInbox(
       {
         kinds: [KIND_GIFT_WRAP],
         "#p": [ownPubkeyHex],
-        since: Math.floor(Date.now() / 1000) - WELCOME_LOOKBACK_S,
+        since: Math.floor(Date.now() / 1000) - welcomeLookbackS(welcomeMaxAgeS),
       },
       { onevent: (e) => void onWelcomeEvent(e), oneose: onCaughtUp },
     );
@@ -589,7 +597,7 @@ export function openInbox(
   welcomeSub = openWelcomeSub();
 
   /**
-   * Re-opens subscriptions with explicit lookbacks -- see WELCOME_LOOKBACK_S for
+   * Re-opens subscriptions with explicit lookbacks -- see welcomeLookbackS for
    * the nostr-tools reconnect bug this works around. Group feeds are re-opened
    * only after a real reconnect or coming back online (they are what replays
    * could make expensive); the invite feed on every trigger.

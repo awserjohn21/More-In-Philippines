@@ -12,12 +12,34 @@ import { useNewMessageAnnouncements } from "../../components/Chat/newMessageNoti
 import { putCachedMessages } from "../../components/Utils/chatCache";
 import { isRetiredRoomGroup } from "../../components/Utils/mlsChatSocket";
 import type { UnroutedMessageHandler } from "../../components/Utils/mlsInboxShared";
+import { createDmCatchUp } from "../../components/Chat/dmCatchUp";
+import api from "../../components/Utils/apiClient";
+import { getCachedPeerInvite, putCachedPeerInvite } from "../../components/Utils/mlsStateCache";
 
 let mockChatTransport: "websocket" | "nostr" | "mls" = "mls";
+let mockOfflineDelivery = false;
 jest.mock("../../config/api", () => ({
 	get CHAT_TRANSPORT() {
 		return mockChatTransport;
 	},
+	get CHAT_OFFLINE_DELIVERY() {
+		return mockOfflineDelivery;
+	},
+}));
+
+const mockEnqueue = jest.fn();
+const mockStopCatchUp = jest.fn();
+let mockCatchUpDeps: { onMessage: (peerNpub: string, message: Record<string, unknown>) => void } | undefined;
+jest.mock("../../components/Chat/dmCatchUp", () => ({
+	createDmCatchUp: jest.fn((deps) => {
+		mockCatchUpDeps = deps;
+		return { enqueue: mockEnqueue, stop: mockStopCatchUp };
+	}),
+}));
+jest.mock("../../components/Utils/apiClient", () => ({ __esModule: true, default: { get: jest.fn() } }));
+jest.mock("../../components/Utils/mlsStateCache", () => ({
+	getCachedPeerInvite: jest.fn(async () => null),
+	putCachedPeerInvite: jest.fn(async () => {}),
 }));
 
 jest.mock("../../components/Utils/mlsEngine", () => ({
@@ -45,6 +67,7 @@ jest.mock("../../components/Utils/mlsTransport", () => ({
 jest.mock("../../components/Utils/NostrUtilsGlobal", () => ({
 	fetchDmRelays: jest.fn(async () => []),
 	DEFAULT_RELAYS: ["wss://relay.test"],
+	convertToHex: (npub: string) => npub.replace("npub-", ""),
 }));
 
 jest.mock("../../components/Utils/AlertContext", () => ({
@@ -87,7 +110,7 @@ const flush = async () => {
 };
 
 let registerWelcomeListener: jest.Mock;
-let welcomeHandlers: { onGroupJoined?: (info: { mlsGroupId: string }) => void } | undefined;
+let welcomeHandlers: { onGroupJoined?: (info: { mlsGroupId: string; welcomeCreatedAt?: number }) => void } | undefined;
 let unroutedHandler: UnroutedMessageHandler | undefined;
 let sessionMessages: Record<string, { id: string; sender: string; content: string; tags?: string[][]; createdAt: number }[]>;
 
@@ -425,5 +448,109 @@ describe("MlsPresence", () => {
 		expect(ensureOwnKeyPackagePublished).toHaveBeenCalledTimes(1); // no further heartbeat ticks
 
 		jest.useRealTimers();
+	});
+
+	// Offline delivery: conversations that need fixing are caught up in the background, so a
+	// message reaches someone who logged out without either person opening that chat.
+	describe("background catch-up", () => {
+		beforeEach(() => {
+			mockOfflineDelivery = true;
+			(api.get as jest.Mock).mockResolvedValue({
+				data: { conversations: [{ peer_npub: "npub-peer" }, { peer_npub: "npub-newperson" }] },
+			});
+			(getCachedPeerInvite as jest.Mock).mockResolvedValue(null);
+		});
+		afterEach(() => {
+			mockOfflineDelivery = false;
+		});
+
+		it("after login, catches up only the conversations with no room on this device", async () => {
+			render(<MlsPresence />);
+			await flush();
+			expect(mockEnqueue).toHaveBeenCalledWith("npub-newperson");
+			expect(mockEnqueue).not.toHaveBeenCalledWith("npub-peer");
+		});
+
+		it("a 1:1 invitation is remembered and its conversation caught up", async () => {
+			render(<MlsPresence />);
+			await flush();
+			mockEnqueue.mockClear();
+			welcomeHandlers?.onGroupJoined?.({ mlsGroupId: "dm-1", welcomeCreatedAt: 500 });
+			await flush();
+			expect(putCachedPeerInvite).toHaveBeenCalledWith("npub-ownhex", "peer", { groupId: "dm-1", at: 500 });
+			// Urgent: this side's re-send of stuck messages is what the other person is waiting on.
+			expect(mockEnqueue).toHaveBeenCalledWith("npub-peer", { urgent: true });
+		});
+
+		it("an invitation no newer than the remembered one changes nothing", async () => {
+			(getCachedPeerInvite as jest.Mock).mockResolvedValue({ groupId: "dm-1", at: 900 });
+			render(<MlsPresence />);
+			await flush();
+			mockEnqueue.mockClear();
+			welcomeHandlers?.onGroupJoined?.({ mlsGroupId: "dm-1", welcomeCreatedAt: 500 });
+			await flush();
+			expect(putCachedPeerInvite).not.toHaveBeenCalled();
+			expect(mockEnqueue).not.toHaveBeenCalled();
+		});
+
+		it("a video-room invitation doesn't start a catch-up", async () => {
+			render(<MlsPresence />);
+			await flush();
+			mockEnqueue.mockClear();
+			welcomeHandlers?.onGroupJoined?.({ mlsGroupId: "room-1", welcomeCreatedAt: 500 });
+			await flush();
+			expect(mockEnqueue).not.toHaveBeenCalled();
+		});
+
+		it("a message that arrives during catch-up reaches the list and the card", async () => {
+			const onAnnouncement = jest.fn();
+			const card = renderHook(() => useNewMessageAnnouncements(onAnnouncement));
+			try {
+				render(<MlsPresence />);
+				await flush();
+				mockCatchUpDeps?.onMessage("npub-peer", {
+					id: "m1",
+					conversation_id: -1,
+					sender_user_id: "peer",
+					body: "sent while you were away",
+					created_at: new Date().toISOString(),
+				});
+				await flush();
+				expect(putCachedMessages).toHaveBeenCalledWith("npub-ownhex", "npub-peer", [expect.objectContaining({ id: "m1" })]);
+				expect(notifyConversationListChanged).toHaveBeenCalled();
+				expect(onAnnouncement).toHaveBeenCalledWith({ peerHex: "peer", peerNpub: "npub-peer" });
+			} finally {
+				card.unmount();
+			}
+		});
+
+		it("our own messages echoed during catch-up are not recorded as new", async () => {
+			render(<MlsPresence />);
+			await flush();
+			mockCatchUpDeps?.onMessage("npub-peer", {
+				id: "mine",
+				conversation_id: -1,
+				sender_user_id: "ownhex",
+				body: "re-sent",
+				created_at: new Date().toISOString(),
+			});
+			await flush();
+			expect(putCachedMessages).not.toHaveBeenCalled();
+		});
+
+		it("logging out stops the catch-up", async () => {
+			const { unmount } = render(<MlsPresence />);
+			await flush();
+			unmount();
+			expect(mockStopCatchUp).toHaveBeenCalled();
+		});
+
+		it("with offline delivery off, nothing is caught up", async () => {
+			mockOfflineDelivery = false;
+			render(<MlsPresence />);
+			await flush();
+			expect(createDmCatchUp).not.toHaveBeenCalled();
+			expect(mockEnqueue).not.toHaveBeenCalled();
+		});
 	});
 });

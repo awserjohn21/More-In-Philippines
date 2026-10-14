@@ -17,12 +17,15 @@
  */
 jest.mock("nostr-tools", () => ({
 	SimplePool: class {},
-	nip59: { wrapEvent: jest.fn((rumor: unknown) => ({ ...(rumor as object), kind: 1059 })) },
+	nip59: {
+		wrapEvent: jest.fn((rumor: unknown) => ({ ...(rumor as object), kind: 1059 })),
+		unwrapEvent: jest.fn(),
+	},
 }));
 
 import { fetchPeerKeyPackage, openInbox, publishKeyPackage, sendGroupMessage, type RelayPool } from "../../components/Utils/mlsTransport";
 import type { MlsSession } from "../../components/Utils/mlsEngine";
-import type { Event as NostrEvent } from "nostr-tools";
+import { nip59, type Event as NostrEvent } from "nostr-tools";
 
 const kpEvent = (createdAtSec: number, id = "kp"): NostrEvent =>
 	({ id, kind: 30443, created_at: createdAtSec, tags: [], content: "", pubkey: "peerhex", sig: "" }) as unknown as NostrEvent;
@@ -335,5 +338,66 @@ describe("openInbox resubscription", () => {
 		await jest.advanceTimersByTimeAsync(11 * 60_000);
 		expect(subs).toHaveLength(count);
 		expect(subs.every((x) => x.close.mock.calls.length > 0)).toBe(true);
+	});
+});
+
+// Offline delivery: someone away for days can still join a room they were invited into, so the
+// inbox can be given a longer invitation window than the default 24 hours.
+describe("how old an invitation can be", () => {
+	const DAY = 24 * 60 * 60;
+	let inbox: { close: () => void } | undefined;
+
+	beforeEach(() => jest.useFakeTimers());
+	afterEach(() => {
+		inbox?.close();
+		jest.useRealTimers();
+	});
+
+	const openWith = (options?: { welcomeMaxAgeS?: number }) => {
+		const subscriptions: { filter: Record<string, unknown>; onevent?: (e: NostrEvent) => void }[] = [];
+		const pool: RelayPool = {
+			publish: () => [],
+			subscribeMany: (_relays, filter, handlers) => {
+				subscriptions.push({ filter: filter as Record<string, unknown>, onevent: handlers.onevent });
+				return { close: jest.fn() };
+			},
+		};
+		const session = {
+			getGroups: jest.fn(async () => []),
+			joinGroup: jest.fn(async () => ({ mlsGroupId: "invited-room" })),
+		} as unknown as MlsSession;
+		inbox = openInbox(session, "own", new Uint8Array(32), ["wss://r"], {}, pool, options);
+		const inviteSub = subscriptions.find((x) => (x.filter.kinds as number[])[0] === 1059);
+		const deliverInvitationAged = async (ageS: number) => {
+			(nip59.unwrapEvent as jest.Mock).mockReturnValue({ kind: 444, created_at: Math.floor(Date.now() / 1000) - ageS });
+			inviteSub?.onevent?.({ id: `wrap-${ageS}`, kind: 1059, tags: [], content: "", pubkey: "x", sig: "", created_at: 0 } as unknown as NostrEvent);
+			await jest.advanceTimersByTimeAsync(0);
+		};
+		return { session, inviteSub, deliverInvitationAged };
+	};
+
+	test("by default an invitation two days old is ignored", async () => {
+		const { session, deliverInvitationAged } = openWith();
+		await deliverInvitationAged(2 * DAY);
+		expect(session.joinGroup).not.toHaveBeenCalled();
+	});
+
+	test("with a week-long window, an invitation two days old is joined", async () => {
+		const { session, deliverInvitationAged } = openWith({ welcomeMaxAgeS: 7 * DAY });
+		await deliverInvitationAged(2 * DAY);
+		expect(session.joinGroup).toHaveBeenCalledTimes(1);
+	});
+
+	test("even with a week-long window, an invitation eight days old is ignored", async () => {
+		const { session, deliverInvitationAged } = openWith({ welcomeMaxAgeS: 7 * DAY });
+		await deliverInvitationAged(8 * DAY);
+		expect(session.joinGroup).not.toHaveBeenCalled();
+	});
+
+	test("the invitation feed looks back far enough for a week-old invitation", () => {
+		const { inviteSub } = openWith({ welcomeMaxAgeS: 7 * DAY });
+		const since = inviteSub?.filter.since as number;
+		// The window, plus NIP-59's two days of back-dating, plus an hour of slack.
+		expect(Math.floor(Date.now() / 1000) - since).toBe(7 * DAY + 2 * DAY + 60 * 60);
 	});
 });

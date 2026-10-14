@@ -2,7 +2,9 @@ import "fake-indexeddb/auto";
 
 import {
 	clearMlsStateCache,
+	getCachedCreatedGroup,
 	getCachedMlsSnapshot,
+	putCachedCreatedGroup,
 	putCachedMlsSnapshot,
 } from "../../components/Utils/mlsStateCache";
 
@@ -43,5 +45,19 @@ describe("mlsStateCache", () => {
 	it("does not cache an empty snapshot", async () => {
 		await putCachedMlsSnapshot("npubE", "");
 		expect(await getCachedMlsSnapshot("npubE")).toBeNull();
+	});
+});
+
+// Whether the other person's key was live when a room was built decides the two-rooms
+// tie-break: a room built from an older key may be one they can't read.
+describe("the record of a room this account built", () => {
+	it("keeps whether it was built from a live key", async () => {
+		await putCachedCreatedGroup("npubE", "peerhex", { groupId: "room-1", at: 100, liveKey: true });
+		expect(await getCachedCreatedGroup("npubE", "peerhex")).toEqual({ groupId: "room-1", at: 100, liveKey: true });
+	});
+
+	it("an older record without the flag reads back without it", async () => {
+		await putCachedCreatedGroup("npubF", "peerhex", { groupId: "room-2", at: 100 });
+		expect(await getCachedCreatedGroup("npubF", "peerhex")).toEqual({ groupId: "room-2", at: 100 });
 	});
 });

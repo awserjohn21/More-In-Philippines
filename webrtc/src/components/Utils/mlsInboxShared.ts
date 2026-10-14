@@ -1,4 +1,5 @@
-import { openInbox, type Inbox } from "./mlsTransport";
+import { OFFLINE_WELCOME_MAX_AGE_S, openInbox, type Inbox } from "./mlsTransport";
+import { CHAT_OFFLINE_DELIVERY } from "../../config/api";
 import type { MlsSession } from "./mlsEngine";
 
 /**
@@ -163,7 +164,7 @@ export function getSharedInbox(
         newEntry.welcomeListeners.forEach((l) => l.onError?.(code));
         newEntry.groupListeners.forEach((l) => l.onError?.(code));
       },
-    });
+    }, undefined, { welcomeMaxAgeS: CHAT_OFFLINE_DELIVERY ? OFFLINE_WELCOME_MAX_AGE_S : undefined });
 
     entry = newEntry;
     entryOwnPubkeyHex = ownPubkeyHex;

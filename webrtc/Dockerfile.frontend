@@ -44,6 +44,10 @@ ARG VITE_ROOM_CHAT_TRANSPORT=mls
 # http://localhost:8084 -- so in a deployment, pro bono code generation called the viewer's own
 # machine and failed with ERR_CONNECTION_REFUSED.
 ARG VITE_PAYWALL_SERVER_URL=http://localhost:8084
+# 1:1 chat delivery to someone offline or logged out. The off switch: pass "false" as a build
+# arg (compose and the CI web build) to restore both-must-be-online chat without a code change.
+ARG VITE_CHAT_OFFLINE_DELIVERY=true
+ENV VITE_CHAT_OFFLINE_DELIVERY=$VITE_CHAT_OFFLINE_DELIVERY
 ENV VITE_API_URL=$VITE_API_URL
 ENV VITE_WS_URL_QUILL=$VITE_WS_URL_QUILL
 ENV VITE_WS_URL_PEER=$VITE_WS_URL_PEER

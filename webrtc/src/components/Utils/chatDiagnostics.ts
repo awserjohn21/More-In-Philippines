@@ -64,7 +64,9 @@ export type ChatGroupChoice =
   | "invite"
   | "created"
   /** Moved to the group where the peer most recently typed something. */
-  | "followed-peer";
+  | "followed-peer"
+  /** Both built a room at once; this is the one both sides agree on. */
+  | "tie-break";
 
 export interface ChatLineDiag {
   peerPubkeyHex: string;
