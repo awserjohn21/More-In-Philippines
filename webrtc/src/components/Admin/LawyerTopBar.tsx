@@ -46,6 +46,7 @@ import { clearChatCache } from '../Utils/chatCache';
 import { clearMlsStateCache } from '../Utils/mlsStateCache';
 import { clearLastReadCache } from '../Utils/chatLastRead';
 import { resetSharedMlsEngine } from '../Utils/mlsEngineShared';
+import { prepareChatForLogout } from '../Chat/chatTabLock';
 import { resetIceServers } from '../Utils/iceServers';
 import { InitialsAvatar } from '../Utils/LawyerPrimitives';
 import VerifiedBadge from '../Utils/VerifiedBadge';
@@ -186,6 +187,8 @@ export default function LawyerTopBar({ activeTab }: { activeTab: LawyerTab | nul
 
   const handleLogout = async () => {
     if (!(await confirmLogoutClearsChat())) return;
+    // The tab with chat saves its keys and stops before they're cleared below.
+    await prepareChatForLogout();
     const npub = useTokenState.getState().npub;
     try {
       await api.post('/api/logout', {}, { withCredentials: true });

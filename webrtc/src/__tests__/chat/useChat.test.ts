@@ -10,6 +10,8 @@ import { isMlsSupported } from '../../components/Utils/mlsEngine';
 import { getCachedMessages, putCachedMessages } from '../../components/Utils/chatCache';
 import { getNamespacedAccountInfo } from '../../components/Utils/AuthContext';
 import { useTokenState } from '../../components/States/AuthStates';
+import { useChatOwnership } from '../../components/Chat/chatOwnership';
+import * as chatTabLock from '../../components/Chat/chatTabLock';
 
 let capturedHandlers: ChatSocketHandlers | null = null;
 const mockSend = jest.fn<boolean, [string]>();
@@ -973,3 +975,54 @@ describe('useChat — MLS per-message outcomes', () => {
     expect(result.current.hasUnsent).toBe(true);
   });
 });
+
+// One chat tab per account: a conversation opened in a tab that doesn't own chat builds no
+// connection, asks once to move chat here, and never grabs it back after another tab takes it.
+describe('useChat with chat open in another tab', () => {
+  let ensureSpy: jest.SpyInstance;
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockChatTransport = 'mls';
+    mockGetCachedMessages.mockResolvedValue([]);
+    mockGetNamespacedAccountInfo.mockReturnValue({ signerType: 'nsec', nsec: 'nsec1xxx' });
+    (isMlsSupported as jest.Mock).mockReturnValue(true);
+    useTokenState.setState({ npub: 'npubMe' });
+    ensureSpy = jest.spyOn(chatTabLock, 'ensureChatOwnership').mockResolvedValue('elsewhere');
+    useChatOwnership.setState({ status: 'elsewhere' });
+  });
+
+  afterEach(() => {
+    ensureSpy.mockRestore();
+    useChatOwnership.setState({ status: 'off' });
+    useTokenState.setState({ npub: null });
+  });
+
+  it('builds no connection and asks once to move chat to this tab', () => {
+    const { result, rerender } = renderHook(() => useChat('npub1peer', 42));
+    rerender();
+    expect(result.current.status).toBe('elsewhere');
+    expect(MlsChatSocket).not.toHaveBeenCalled();
+    expect(ensureSpy).toHaveBeenCalledTimes(1);
+    expect(ensureSpy).toHaveBeenCalledWith('npubMe', { takeOver: true });
+  });
+
+  it('connects once this tab owns chat, and lets go without grabbing it back when another tab takes it', () => {
+    const { result } = renderHook(() => useChat('npub1peer', 42));
+    act(() => useChatOwnership.setState({ status: 'owner' }));
+    expect(MlsChatSocket).toHaveBeenCalledTimes(1);
+    const socket = (MlsChatSocket as unknown as jest.Mock).mock.instances[0] as { close: jest.Mock };
+
+    act(() => useChatOwnership.setState({ status: 'elsewhere' }));
+    expect(socket.close).toHaveBeenCalled();
+    expect(result.current.status).toBe('elsewhere');
+    expect(ensureSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('opening a different conversation asks again', () => {
+    const { rerender } = renderHook(({ npub }) => useChat(npub, 42), { initialProps: { npub: 'npub1peer' } });
+    rerender({ npub: 'npub1other' });
+    expect(ensureSpy).toHaveBeenCalledTimes(2);
+  });
+});
+

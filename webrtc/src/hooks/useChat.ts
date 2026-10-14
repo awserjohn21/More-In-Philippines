@@ -10,8 +10,11 @@ import { getCurrentUserId, getNamespacedAccountInfo } from "../components/Utils/
 import { convertToHex } from "../components/Utils/NostrUtilsGlobal";
 import { CHAT_TRANSPORT } from "../config/api";
 import { markChatOpen } from "../components/Chat/openChats";
+import { chatMayRunHere, useChatOwnership } from "../components/Chat/chatOwnership";
+import { useChatOwnerGate } from "../components/Chat/useChatOwnerGate";
 
-export type ChatStatus = "idle" | "connecting" | "open" | "closed" | "unavailable";
+/** `elsewhere`: another tab of this account runs chat (MLS only); nothing connects here. */
+export type ChatStatus = "idle" | "connecting" | "open" | "closed" | "unavailable" | "elsewhere";
 
 const SEND_TIMEOUT_MS = 9_000;
 /** Sentinel attribution for optimistic entries: real Postgres serial ids and Nostr pubkeys are never this. */
@@ -93,6 +96,10 @@ export function useChat(
 	{ visible = true }: { visible?: boolean } = {},
 ) {
 	const [messages, setMessages] = useState<ChatMessage[]>([]);
+	const ownNpub = useTokenState((s) => s.npub);
+	const opensMlsLine = CHAT_TRANSPORT === "mls" && !!peerNpub;
+	// Before the connection effect below: opening a conversation moves chat to this tab.
+	const ownership = useChatOwnerGate(opensMlsLine ? ownNpub : null, opensMlsLine ? `dm:${peerNpub}` : null);
 
 	useEffect(() => {
 		const peerHex = peerNpub && visible ? convertToHex(peerNpub) : null;
@@ -445,6 +452,17 @@ export function useChat(
 			});
 		}
 
+		if (CHAT_TRANSPORT === "mls" && !chatMayRunHere()) {
+			const where = useChatOwnership.getState().status;
+			log(`no socket: chat runs in another tab (${where})`);
+			setStatus(where === "acquiring" ? "connecting" : "elsewhere");
+			socketRef.current?.close();
+			socketRef.current = null;
+			return () => {
+				cancelled = true;
+			};
+		}
+
 		log(`constructing socket for peer ${short(peerNpub)}`);
 		setStatus("connecting");
 		const handlers: ChatSocketHandlers = {
@@ -593,7 +611,7 @@ export function useChat(
 			timeouts.forEach((timer) => clearTimeout(timer));
 			timeouts.clear();
 		};
-	}, [peerNpub, mergeMessage, clearTimeoutFor, retryAllFailed, scheduleTimeout, isFromMe]);
+	}, [peerNpub, mergeMessage, clearTimeoutFor, retryAllFailed, scheduleTimeout, isFromMe, ownership]);
 
 	const sendMessage = useCallback((body: string, attachments?: ChatAttachment[]) => {
 		const text = body.trim();

@@ -12,6 +12,7 @@
  */
 import { createEngine, type MlsSession } from "./mlsEngine";
 import { getCachedMlsSnapshot, putCachedMlsSnapshot } from "./mlsStateCache";
+import { ChatElsewhereError, chatMayRunHere } from "../Chat/chatOwnership";
 
 const log = (...args: unknown[]) => console.debug("[mls]", ...args);
 
@@ -29,6 +30,13 @@ interface SharedEngine {
    * (see `withPersistence`). Awaited by `drainMlsPersistence` before logout clears
    * the store, so no write in flight can recreate it afterwards. */
   persistChain: Promise<void>;
+  /** Chat moved to another tab: no new change to the keys may start in this one. */
+  released: boolean;
+  /** Another tab took chat by force and may already have loaded the keys: save nothing more. */
+  abandoned: boolean;
+  /** Key-changing calls still running; a hand-over waits for them before releasing. */
+  inflight: number;
+  idleWaiters: (() => void)[];
 }
 
 let shared: SharedEngine | null = null;
@@ -90,6 +98,10 @@ async function npubFromNsec(nsec: string): Promise<string> {
 function withPersistence(session: MlsSession, npub: string, entry: SharedEngine): MlsSession {
   const persist = (reason: string): Promise<void> => {
     entry.persistChain = entry.persistChain.then(async () => {
+      if (entry.abandoned) {
+        log(`snapshot NOT persisted (${reason}): another tab owns chat now`);
+        return;
+      }
       try {
         const hex = await session.exportSnapshot();
         await putCachedMlsSnapshot(npub, hex);
@@ -100,37 +112,36 @@ function withPersistence(session: MlsSession, npub: string, entry: SharedEngine)
     });
     return entry.persistChain;
   };
+  // Refused at the start, never midway: a change that began before a hand-over still gets
+  // saved, because the tab taking over loads exactly what this one saved.
+  const guarded = async <T>(reason: string, run: () => Promise<T>, waitForSave: boolean): Promise<T> => {
+    if (entry.released) {
+      throw new ChatElsewhereError();
+    }
+    entry.inflight += 1;
+    try {
+      const result = await run();
+      const saved = persist(reason);
+      if (waitForSave) await saved;
+      return result;
+    } finally {
+      entry.inflight -= 1;
+      if (entry.inflight === 0) entry.idleWaiters.splice(0).forEach((resolve) => resolve());
+    }
+  };
   return {
     ...session,
-    async createKeyPackage(relays) {
-      const result = await session.createKeyPackage(relays);
-      // Awaited, unlike the others: the caller publishes this package next. If the
-      // page reloads before the private key behind it is saved, a peer can still
-      // fetch the package (fresh for 180s) and build a group this engine can never
-      // join.
-      await persist("createKeyPackage");
-      return result;
-    },
-    async createGroup(peerKeyPackageEventJson, relays, kind) {
-      const result = await session.createGroup(peerKeyPackageEventJson, relays, kind);
-      persist("createGroup");
-      return result;
-    },
-    async joinGroup(welcomeRumorJson, wrapperEventIdHex) {
-      const result = await session.joinGroup(welcomeRumorJson, wrapperEventIdHex);
-      persist("joinGroup");
-      return result;
-    },
-    async createMessage(mlsGroupId, text, tagsJson, sentAtSecs) {
-      const result = await session.createMessage(mlsGroupId, text, tagsJson, sentAtSecs);
-      persist("createMessage");
-      return result;
-    },
-    async processMessage(messageEventJson) {
-      const result = await session.processMessage(messageEventJson);
-      persist("processMessage");
-      return result;
-    },
+    // Saved before returning, unlike the others: the caller publishes this package next. If
+    // the page reloads before the private key behind it is saved, a peer can still fetch the
+    // package (fresh for 180s) and build a group this engine can never join.
+    createKeyPackage: (relays) => guarded("createKeyPackage", () => session.createKeyPackage(relays), true),
+    createGroup: (peerKeyPackageEventJson, relays, kind) =>
+      guarded("createGroup", () => session.createGroup(peerKeyPackageEventJson, relays, kind), false),
+    joinGroup: (welcomeRumorJson, wrapperEventIdHex) =>
+      guarded("joinGroup", () => session.joinGroup(welcomeRumorJson, wrapperEventIdHex), false),
+    createMessage: (mlsGroupId, text, tagsJson, sentAtSecs) =>
+      guarded("createMessage", () => session.createMessage(mlsGroupId, text, tagsJson, sentAtSecs), false),
+    processMessage: (messageEventJson) => guarded("processMessage", () => session.processMessage(messageEventJson), false),
   };
 }
 
@@ -146,6 +157,9 @@ function withPersistence(session: MlsSession, npub: string, entry: SharedEngine)
  * empty. Every mutating call on the returned session re-saves the snapshot.
  */
 export async function getSharedMlsSession(nsec: string): Promise<MlsSession> {
+  if (!chatMayRunHere()) {
+    throw new ChatElsewhereError();
+  }
   if (shared && shared.nsec !== nsec) {
     // Different identity (e.g. re-login as someone else) — start fresh.
     log("getSharedMlsSession: different nsec than cached engine, dropping it");
@@ -161,6 +175,10 @@ export async function getSharedMlsSession(nsec: string): Promise<MlsSession> {
       keyPackagePublishPromise: null,
       lastKeyPackagePublishAtMs: null,
       persistChain: Promise.resolve(),
+      released: false,
+      abandoned: false,
+      inflight: 0,
+      idleWaiters: [],
     };
     entry.sessionPromise = (async () => {
       const npub = await npubFromNsec(nsec);
@@ -220,7 +238,15 @@ export function getPreSessionGroupIds(): ReadonlySet<string> {
  * retry it.
  */
 export async function ensureOwnKeyPackagePublished(nsec: string, relays: string[]): Promise<boolean> {
-  const session = await getSharedMlsSession(nsec);
+  let session: MlsSession;
+  try {
+    session = await getSharedMlsSession(nsec);
+  } catch (e) {
+    // Heartbeats call this fire-and-forget; in a tab that no longer owns chat it must
+    // report a failed publish rather than leave an unhandled rejection behind.
+    if (e instanceof ChatElsewhereError) return false;
+    throw e;
+  }
   const entry = shared;
   if (!entry) {
     log("ensureOwnKeyPackagePublished: no shared engine entry, skipping");
@@ -313,4 +339,34 @@ export async function drainMlsPersistence(): Promise<void> {
 export function resetSharedMlsEngine(): void {
   shared = null;
   void import("./mlsInboxShared").then(({ resetSharedInbox }) => resetSharedInbox());
+}
+
+/**
+ * Chat is moving to another tab. Refuses any new change to the keys at once, waits for the
+ * changes already running and their saves, then drops the engine and its inbox, so the tab
+ * taking over loads exactly what this one last saved.
+ *
+ * `abandon`: another tab already took the lock and may have loaded the keys, so nothing more
+ * is saved here and nothing is waited for; a late save would overwrite the new owner's keys.
+ */
+export async function releaseSharedMlsEngine({ abandon = false }: { abandon?: boolean } = {}): Promise<void> {
+  const entry = shared;
+  if (entry) {
+    entry.released = true;
+    if (abandon) {
+      entry.abandoned = true;
+    } else {
+      if (entry.inflight > 0) {
+        await new Promise<void>((resolve) => entry.idleWaiters.push(resolve));
+      }
+      let tail: Promise<void>;
+      do {
+        tail = entry.persistChain;
+        await tail;
+      } while (tail !== entry.persistChain);
+    }
+    if (shared === entry) shared = null;
+  }
+  const { resetSharedInbox } = await import("./mlsInboxShared");
+  resetSharedInbox();
 }

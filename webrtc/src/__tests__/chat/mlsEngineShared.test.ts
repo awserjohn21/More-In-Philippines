@@ -131,3 +131,83 @@ test("snapshot writes run one after another, in order", async () => {
 
 	expect(written).toEqual(["snap-1", "snap-2"]);
 });
+
+describe("one chat tab per account", () => {
+	afterEach(async () => {
+		const { useChatOwnership } = await import("../../components/Chat/chatOwnership");
+		useChatOwnership.setState({ status: "off" });
+	});
+
+	test("a tab where chat is open elsewhere can't load the keys", async () => {
+		const { getSharedMlsSession } = await import("../../components/Utils/mlsEngineShared");
+		const { useChatOwnership, ChatElsewhereError } = await import("../../components/Chat/chatOwnership");
+		useChatOwnership.setState({ status: "elsewhere" });
+
+		await expect(getSharedMlsSession("nsec1")).rejects.toBeInstanceOf(ChatElsewhereError);
+		expect(createEngine).not.toHaveBeenCalled();
+	});
+
+	test("a tab that isn't the owner reports a failed key-package publish instead of throwing", async () => {
+		const { useChatOwnership } = await import("../../components/Chat/chatOwnership");
+		useChatOwnership.setState({ status: "elsewhere" });
+
+		await expect(ensureOwnKeyPackagePublished("nsec1", ["wss://r"])).resolves.toBe(false);
+	});
+
+	test("after handing chat over, nothing can change the keys and nothing more is saved", async () => {
+		const { getSharedMlsSession, releaseSharedMlsEngine } = await import("../../components/Utils/mlsEngineShared");
+		const { putCachedMlsSnapshot } = await import("../../components/Utils/mlsStateCache");
+		const { ChatElsewhereError } = await import("../../components/Chat/chatOwnership");
+		const session = await getSharedMlsSession("nsec1");
+
+		await releaseSharedMlsEngine();
+		const writes = (putCachedMlsSnapshot as jest.Mock).mock.calls.length;
+
+		await expect(session.createMessage("g", "late")).rejects.toBeInstanceOf(ChatElsewhereError);
+		await expect(session.processMessage("{}")).rejects.toBeInstanceOf(ChatElsewhereError);
+		await expect(session.createGroup("{}", [], "dm")).rejects.toBeInstanceOf(ChatElsewhereError);
+		await expect(session.joinGroup("{}", "id")).rejects.toBeInstanceOf(ChatElsewhereError);
+		await expect(session.createKeyPackage([])).rejects.toBeInstanceOf(ChatElsewhereError);
+		expect((putCachedMlsSnapshot as jest.Mock).mock.calls.length).toBe(writes);
+	});
+
+	test("handing over waits for a change already in progress and saves it first", async () => {
+		const { getSharedMlsSession, releaseSharedMlsEngine } = await import("../../components/Utils/mlsEngineShared");
+		const { putCachedMlsSnapshot } = await import("../../components/Utils/mlsStateCache");
+		const inner = makeSession();
+		let finishSend: (value: string) => void = () => {};
+		inner.createMessage.mockImplementation(() => new Promise((r) => (finishSend = r)));
+		(createEngine as jest.Mock).mockResolvedValue(inner);
+		const session = await getSharedMlsSession("nsec1");
+
+		const send = session.createMessage("g", "in flight");
+		let released = false;
+		const release = releaseSharedMlsEngine().then(() => {
+			released = true;
+		});
+		await new Promise((r) => setTimeout(r, 0));
+		expect(released).toBe(false);
+
+		finishSend("{}");
+		await send;
+		await release;
+		expect(putCachedMlsSnapshot).toHaveBeenCalledWith("npubOWN", "snap");
+	});
+
+	test("a tab whose chat was taken by force saves nothing more", async () => {
+		const { getSharedMlsSession, releaseSharedMlsEngine } = await import("../../components/Utils/mlsEngineShared");
+		const { putCachedMlsSnapshot } = await import("../../components/Utils/mlsStateCache");
+		const inner = makeSession();
+		let finishSend: (value: string) => void = () => {};
+		inner.createMessage.mockImplementation(() => new Promise((r) => (finishSend = r)));
+		(createEngine as jest.Mock).mockResolvedValue(inner);
+		const session = await getSharedMlsSession("nsec1");
+
+		const send = session.createMessage("g", "in flight");
+		await releaseSharedMlsEngine({ abandon: true });
+		finishSend("{}");
+		await send;
+		await new Promise((r) => setTimeout(r, 0));
+		expect(putCachedMlsSnapshot).not.toHaveBeenCalled();
+	});
+});

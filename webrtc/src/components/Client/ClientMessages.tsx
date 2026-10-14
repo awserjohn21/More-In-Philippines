@@ -33,6 +33,7 @@ import { AttachmentPicker, type AttachmentPickerHandle } from "../Chat/Attachmen
 import { AttachmentBubble } from "../Chat/AttachmentBubble";
 import { ownBubbleColors } from "../Chat/messageBubble";
 import MessageMeta from "../Chat/MessageMeta";
+import { ChatElsewhereNotice } from "../Chat/ChatElsewhereNotice";
 import { AttachmentArchivePanel } from "../Chat/AttachmentArchivePanel";
 import { useConversationAttachments } from "../Chat/useConversationAttachments";
 import { buildArchiveRows } from "../Utils/attachmentArchive";
@@ -151,7 +152,7 @@ export default function ClientMessages() {
   // entirely (NostrDmSocket) -- neither queues, so relaxing this gate for them just let a
   // click look accepted and fail synchronously a moment later, with ChatSocket additionally
   // discarding any attachment and never firing onReconnected to retry it.
-  const sendBlocked = CHAT_TRANSPORT === "mls" ? status === "unavailable" : status !== "open";
+  const sendBlocked = CHAT_TRANSPORT === "mls" ? status === "unavailable" || status === "elsewhere" : status !== "open";
 
   // Attachment recovery panel (AD-101 Phase 6) — one status fetch per selected conversation,
   // shared by the header's withdrawn-count badge and the panel itself.
@@ -771,6 +772,11 @@ export default function ClientMessages() {
               <SendIcon />
             </IconButton>
           </Stack>
+          {status === "elsewhere" && (
+            <Box sx={{ mt: 1 }}>
+              <ChatElsewhereNotice />
+            </Box>
+          )}
           {status === "closed" && (
             <Alert severity="warning" sx={{ mt: 1 }}>
               Connection closed. <Button size="small" onClick={() => window.location.reload()}>Reload</Button>

@@ -1,4 +1,4 @@
-import { render, renderHook } from "@testing-library/react";
+import { act, render, renderHook } from "@testing-library/react";
 import MlsPresence from "../../components/Chat/MlsPresence";
 import { useTokenState } from "../../components/States/AuthStates";
 import { getNamespacedAccountInfo } from "../../components/Utils/AuthContext";
@@ -15,6 +15,8 @@ import type { UnroutedMessageHandler } from "../../components/Utils/mlsInboxShar
 import { createDmCatchUp } from "../../components/Chat/dmCatchUp";
 import api from "../../components/Utils/apiClient";
 import { getCachedPeerInvite, putCachedPeerInvite } from "../../components/Utils/mlsStateCache";
+import { useChatOwnership } from "../../components/Chat/chatOwnership";
+import { ensureChatOwnership } from "../../components/Chat/chatTabLock";
 
 let mockChatTransport: "websocket" | "nostr" | "mls" = "mls";
 let mockOfflineDelivery = false;
@@ -30,6 +32,7 @@ jest.mock("../../config/api", () => ({
 const mockEnqueue = jest.fn();
 const mockStopCatchUp = jest.fn();
 let mockCatchUpDeps: { onMessage: (peerNpub: string, message: Record<string, unknown>) => void } | undefined;
+jest.mock("../../components/Chat/chatTabLock", () => ({ ensureChatOwnership: jest.fn(async () => "owner") }));
 jest.mock("../../components/Chat/dmCatchUp", () => ({
 	createDmCatchUp: jest.fn((deps) => {
 		mockCatchUpDeps = deps;
@@ -551,6 +554,35 @@ describe("MlsPresence", () => {
 			await flush();
 			expect(createDmCatchUp).not.toHaveBeenCalled();
 			expect(mockEnqueue).not.toHaveBeenCalled();
+		});
+	});
+
+	describe("one chat tab per account", () => {
+		beforeEach(() => useTokenState.setState({ npub: "npubMe" }));
+		afterEach(() => useChatOwnership.setState({ status: "off" }));
+
+		it("starts no background inbox in a tab where chat is open elsewhere, and starts once it owns chat", async () => {
+			useChatOwnership.setState({ status: "elsewhere" });
+			render(<MlsPresence />);
+			await flush();
+			expect(ensureChatOwnership).toHaveBeenCalledWith("npubMe", { takeOver: false });
+			expect(getSharedMlsSession).not.toHaveBeenCalled();
+
+			act(() => useChatOwnership.setState({ status: "owner" }));
+			await flush();
+			expect(getSharedMlsSession).toHaveBeenCalled();
+			expect(registerWelcomeListener).toHaveBeenCalled();
+		});
+
+		it("stops the background inbox when another tab takes chat over", async () => {
+			useChatOwnership.setState({ status: "owner" });
+			render(<MlsPresence />);
+			await flush();
+			const unregisterWelcome = registerWelcomeListener.mock.results[0].value as jest.Mock;
+
+			act(() => useChatOwnership.setState({ status: "elsewhere" }));
+			await flush();
+			expect(unregisterWelcome).toHaveBeenCalled();
 		});
 	});
 });

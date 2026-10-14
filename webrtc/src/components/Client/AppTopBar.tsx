@@ -40,6 +40,7 @@ import { clearChatCache } from '../Utils/chatCache';
 import { clearMlsStateCache } from '../Utils/mlsStateCache';
 import { clearLastReadCache } from '../Utils/chatLastRead';
 import { resetSharedMlsEngine } from '../Utils/mlsEngineShared';
+import { prepareChatForLogout } from '../Chat/chatTabLock';
 import { resetIceServers } from '../Utils/iceServers';
 import { useThemeState } from '../States/ThemeState';
 import { useUnreadMessages } from '../../hooks/useUnreadMessages';
@@ -230,6 +231,8 @@ export default function AppTopBar({ activeTab }: { activeTab: ClientTab }) {
   // get stuck signed in locally after clicking logout.
   const handleLogout = async () => {
     if (!(await confirmLogoutClearsChat())) return;
+    // The tab with chat saves its keys and stops before they're cleared below.
+    await prepareChatForLogout();
     const npub = useTokenState.getState().npub;
     const cleanup = () => {
       useTokenState.getState().clearAccessToken();

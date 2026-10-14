@@ -20,6 +20,8 @@ import { createDmCatchUp, type DmCatchUp } from "./dmCatchUp";
 import api from "../Utils/apiClient";
 import { getCachedPeerInvite, putCachedPeerInvite } from "../Utils/mlsStateCache";
 import type { ChatMessage } from "../Utils/chatSocket";
+import { chatMayRunHere } from "./chatOwnership";
+import { useChatOwnerGate } from "./useChatOwnerGate";
 
 const log = (...args: unknown[]) => console.debug("[mls-presence]", ...args);
 
@@ -66,6 +68,14 @@ export default function MlsPresence() {
   const npub = useTokenState((s) => s.npub);
   const authContext = useTokenState((s) => s.authContext);
   const lastToastAtRef = useRef(0);
+  const runsMlsChat =
+    CHAT_TRANSPORT === "mls" &&
+    loggedIn &&
+    (authContext === "client" || authContext === "lawyer") &&
+    !!getNamespacedAccountInfo().nsec &&
+    isMlsSupported();
+  // Presence never pulls chat to this tab, it only claims chat when no tab has it.
+  const ownership = useChatOwnerGate(runsMlsChat ? npub : null, null);
 
   useEffect(() => {
     if (CHAT_TRANSPORT !== "mls") {
@@ -81,6 +91,9 @@ export default function MlsPresence() {
     }
     if (!isMlsSupported()) {
       return; // no WebAssembly support
+    }
+    if (!chatMayRunHere()) {
+      return; // another tab of this account runs chat; this effect re-runs if that changes
     }
     const nsec = accountInfo.nsec as string;
 
@@ -348,7 +361,7 @@ export default function MlsPresence() {
       unregisterUnrouted?.();
       catchUp?.stop();
     };
-  }, [loggedIn, npub, authContext]);
+  }, [loggedIn, npub, authContext, ownership]);
 
   return null;
 }
