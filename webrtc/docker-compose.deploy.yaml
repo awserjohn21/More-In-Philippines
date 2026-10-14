@@ -156,6 +156,11 @@ services:
       # Lawyer verification via VD: both unset (or empty) disables encrypted submissions.
       EVIDENCE_MASTER_KEY: ${EVIDENCE_MASTER_KEY:-}
       EVIDENCE_SERVICE_NSEC: ${EVIDENCE_SERVICE_NSEC:-}
+      # Rotation: key versions and retained previous keys (see .env.deploy.example); add _V2.. here as needed.
+      EVIDENCE_MASTER_KEY_VERSION: ${EVIDENCE_MASTER_KEY_VERSION:-}
+      EVIDENCE_MASTER_KEY_V1: ${EVIDENCE_MASTER_KEY_V1:-}
+      EVIDENCE_SERVICE_KEY_VERSION: ${EVIDENCE_SERVICE_KEY_VERSION:-}
+      EVIDENCE_SERVICE_NSEC_PREV: ${EVIDENCE_SERVICE_NSEC_PREV:-}
       # Never rotate without re-keying stored roll-number hashes. Unset disables account linking.
       ROLL_NUMBER_HMAC_KEY: ${ROLL_NUMBER_HMAC_KEY:-}
       # Release label served by GET /api/version. Set per deploy by scripts/deploy-roll.sh
