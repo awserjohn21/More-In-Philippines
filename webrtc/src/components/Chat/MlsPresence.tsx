@@ -6,11 +6,11 @@ import { CHAT_OFFLINE_DELIVERY, CHAT_TRANSPORT } from "../../config/api";
 import { isMlsSupported } from "../Utils/mlsEngine";
 import { getSharedMlsSession, ensureOwnKeyPackagePublished, KEY_PACKAGE_REFRESH_MS } from "../Utils/mlsEngineShared";
 import { getSharedInbox } from "../Utils/mlsInboxShared";
-import { isAckMessage, isRoomControlMessage, isRoomGroupForDm, isRoomName } from "../Utils/mlsGroupKind";
+import { ACK_OF_TAG, isAckMessage, isRoomControlMessage, isRoomGroupForDm, isRoomName } from "../Utils/mlsGroupKind";
 import { isRetiredRoomGroup } from "../Utils/mlsChatSocket";
 import { mlsToChatMessage } from "../Utils/mlsChatMessage";
 import { putCachedMessages } from "../Utils/chatCache";
-import { resolveMlsRelays } from "../Utils/mlsTransport";
+import { resolveMlsRelays, sendGroupMessage } from "../Utils/mlsTransport";
 import { convertToHex, fetchDmRelays, DEFAULT_RELAYS } from "../Utils/NostrUtilsGlobal";
 import { showAlert } from "../Utils/AlertContext";
 import { notifyConversationListChanged, triggerUnreadRefresh } from "../../hooks/useUnreadMessages";
@@ -195,6 +195,18 @@ export default function MlsPresence() {
         }
       };
 
+      /** Two ticks for the sender: this app has their message, even with the chat not open.
+       * Not retried here; opening the chat sends any receipt that didn't go out. */
+      const sendReceipt = (mlsGroupId: string, messageId: string) => {
+        session
+          .createMessage(mlsGroupId, "", JSON.stringify([[ACK_OF_TAG, messageId]]), undefined)
+          .then((eventJson) => sendGroupMessage(eventJson, relays))
+          .then((accepted) => {
+            if (!accepted) log("receipt rejected by every relay for", messageId);
+          })
+          .catch((e) => log("could not send a receipt for", messageId, e));
+      };
+
       if (CHAT_OFFLINE_DELIVERY) {
         catchUp = createDmCatchUp({
           onMessage: (peerNpub, message) => {
@@ -283,7 +295,9 @@ export default function MlsPresence() {
               roomGroupVerdicts.set(mlsGroupId, isRoom);
             }
             if (isRoom || cancelled) return;
-            await recordBackgroundMessage(peerHex, nip19.npubEncode(peerHex), mlsToChatMessage(msg), msg.createdAt * 1000);
+            const message = mlsToChatMessage(msg);
+            await recordBackgroundMessage(peerHex, nip19.npubEncode(peerHex), message, msg.createdAt * 1000);
+            sendReceipt(mlsGroupId, String(message.id));
           } catch (e) {
             log("could not record a background message:", e);
           }

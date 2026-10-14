@@ -4,7 +4,7 @@ import { useTokenState } from "../../components/States/AuthStates";
 import { getNamespacedAccountInfo } from "../../components/Utils/AuthContext";
 import { getSharedMlsSession, ensureOwnKeyPackagePublished } from "../../components/Utils/mlsEngineShared";
 import { getSharedInbox } from "../../components/Utils/mlsInboxShared";
-import { resolveMlsRelays } from "../../components/Utils/mlsTransport";
+import { resolveMlsRelays, sendGroupMessage } from "../../components/Utils/mlsTransport";
 import { showAlert } from "../../components/Utils/AlertContext";
 import { notifyConversationListChanged, triggerUnreadRefresh } from "../../hooks/useUnreadMessages";
 import { markChatOpen } from "../../components/Chat/openChats";
@@ -65,6 +65,7 @@ jest.mock("../../components/Utils/mlsInboxShared", () => ({
 
 jest.mock("../../components/Utils/mlsTransport", () => ({
 	resolveMlsRelays: jest.fn(async () => ["wss://relay.test"]),
+	sendGroupMessage: jest.fn(async () => true),
 }));
 
 jest.mock("../../components/Utils/NostrUtilsGlobal", () => ({
@@ -115,6 +116,7 @@ const flush = async () => {
 let registerWelcomeListener: jest.Mock;
 let welcomeHandlers: { onGroupJoined?: (info: { mlsGroupId: string; welcomeCreatedAt?: number }) => void } | undefined;
 let unroutedHandler: UnroutedMessageHandler | undefined;
+let session: { createMessage: jest.Mock } & Record<string, unknown>;
 let sessionMessages: Record<string, { id: string; sender: string; content: string; tags?: string[][]; createdAt: number }[]>;
 
 const nowSecs = () => Math.floor(Date.now() / 1000);
@@ -144,7 +146,8 @@ describe("MlsPresence", () => {
 		useTokenState.setState({ accessToken: "test-token", authContext: "lawyer" });
 		(getNamespacedAccountInfo as jest.Mock).mockReturnValue({ signerType: "nsec", nsec: "nsec1xxx" });
 
-		const session = {
+		session = {
+			createMessage: jest.fn(async () => '{"id":"ack-event"}'),
 			publicKeyHex: jest.fn(async () => "ownhex"),
 			getGroups: jest.fn(async () => [
 				{ mlsGroupId: "dm-1", nostrGroupId: "ng-dm", name: "Direct message", memberPubkeys: ["ownhex", "peer"] },
@@ -335,6 +338,31 @@ describe("MlsPresence", () => {
 		await flush();
 		expect(putCachedMessages).not.toHaveBeenCalled();
 		expect(showAlert).not.toHaveBeenCalled();
+		expect(session.createMessage).not.toHaveBeenCalled();
+	});
+
+	// --- receipts: the sender sees Delivered once this app has the message -------------
+
+	it("sends a receipt for a background message, so the sender sees Delivered", async () => {
+		render(<MlsPresence />);
+		await flush();
+
+		unroutedHandler?.(fromPeer("m1"), "dm-1");
+		await flush();
+		expect(session.createMessage).toHaveBeenCalledWith("dm-1", "", JSON.stringify([["ack-of", "m1"]]), undefined);
+		expect(sendGroupMessage).toHaveBeenCalledWith('{"id":"ack-event"}', ["wss://relay.test"]);
+	});
+
+	it("a receipt that fails still leaves the message recorded and announced", async () => {
+		session.createMessage.mockRejectedValueOnce(new Error("relay down"));
+		render(<MlsPresence />);
+		await flush();
+
+		unroutedHandler?.(fromPeer("m1"), "dm-1");
+		await flush();
+		expect(putCachedMessages).toHaveBeenCalledTimes(1);
+		expect(notifyConversationListChanged).toHaveBeenCalledTimes(1);
+		expect(showAlert).toHaveBeenCalledWith("New message received", "info");
 	});
 
 	it("ignores a retired room line's group", async () => {
