@@ -101,7 +101,7 @@ for the full transport comparison table.
 
 | Kind | Spec | Role | Location |
 |---|---|---|---|
-| **30777** | Proprietary (addressable) | Host-signed verified-lawyer badge. `d` = lawyer hex, `p` = lawyer, `["status","active"\|"revoked"]` | `BADGE_KIND` [nostr_badge.rs:107](../../src-rust/src/components/services/nostr_badge.rs#L107), published from [nostr_badge.rs:182](../../src-rust/src/components/services/nostr_badge.rs#L182), fired from `approve_lawyer()` |
+| **30777** | Proprietary (addressable) | Host-signed verified-lawyer badge. `d` = lawyer hex, `p` = lawyer, `["status","active"\|"revoked"]`, `["x", <reviewed hash>]` for lawyers verified through an encrypted submission | `BADGE_KIND` [nostr_badge.rs:107](../../src-rust/src/components/services/nostr_badge.rs#L107), published from [nostr_badge.rs:182](../../src-rust/src/components/services/nostr_badge.rs#L182), fired from `approve_lawyer()` |
 | **30778** | Proprietary (addressable) | **Maintainer-signed** org/Host directory entry — completes the two-tier signing model. `d` = `HOST_ORG_SLUG`, `p` = Host operator pubkey, `name`/`url` tags + JSON content mirror | `ORG_DIRECTORY_KIND` [nostr_org_directory.rs](../../src-rust/src/components/services/nostr_org_directory.rs), admin-triggered via `POST /api/superadmin/host_group/directory/republish` |
 | **30009** | NIP-58 (Badge Definition, additive) | One per Host, describes the badge type so third-party clients (Damus, Amethyst) can render it | [nostr_badge.rs](../../src-rust/src/components/services/nostr_badge.rs) `build_badge_definition` |
 | **8** | NIP-58 (Badge Award, additive) | One per lawyer, not addressable — sent once, ever | [nostr_badge.rs](../../src-rust/src/components/services/nostr_badge.rs) `build_badge_award` |
@@ -124,6 +124,18 @@ per-lawyer badges (30777) are Host-signed; this directory entry is signed by the
 pubkey" → "this Host vouches for this lawyer." Reuses `HOST_BADGE_RELAYS` — no separate relay
 list. See [host-setup.md](../badges/host-setup.md) for the env vars a new Host sets to publish
 one.
+
+### Lawyer-verification manifest (kind 4777)
+
+| Kind | Spec | Role | Location |
+|---|---|---|---|
+| **4777** | Proprietary (regular) | Manifest a lawyer signs when applying for verification through the VD app: identity fields, per-file hashes, and a commitment (`wrapped_file_key_sha256`) to the NIP-44-wrapped file key. Signed by the lawyer's own key | `api/lawyer_verification.rs` (AD side) |
+
+The event goes to AD over HTTPS only (`POST /api/lawyer_verification/submissions`); it is never
+published to a relay. AD checks the signature, that the kind is 4777, that the signer is the
+logged-in lawyer, and that `created_at` is fresh. Unlike the login kind (finding F2), the kind
+is pinned. AD keeps the whole signed event as proof of what was submitted. Contract:
+`docs/plan-docs/vd-lawyer-verification-ad-plan.md` (local, gitignored).
 
 ## 5. Calendar
 
@@ -217,6 +229,7 @@ etc.) are not used anywhere in this codebase.
 | 444 | Regular | MLS welcome rumor | never bare (wrapped) | NIP-EE |
 | 445 | Regular | MLS group message | publish + read | NIP-EE |
 | 1059 | Regular | Gift wrap | publish + read | NIP-59 |
+| 4777 | Regular | Lawyer-verification manifest | sign → backend (HTTPS, never a relay) | proprietary |
 | 9734 | Regular | Zap request | publish (paywall) | NIP-57 |
 | 9735 | Regular | Zap receipt | publish + read (paywall) | NIP-57 |
 | 10002 | Replaceable | Relay list | publish + read | NIP-65 |
@@ -228,6 +241,7 @@ etc.) are not used anywhere in this codebase.
 | 30009 | Addressable | NIP-58 badge definition (additive) | publish (server only) | NIP-58 |
 | 30443 | Addressable | MLS key package | publish + read | NIP-EE |
 | 30777 | Addressable | Verified-lawyer badge | publish (server only) | proprietary |
+| 30778 | Addressable | Org/Host directory entry (maintainer-signed) | publish (server only) | proprietary |
 | 31922 | Addressable | Calendar event, date-based | read only | NIP-52 |
 | 31923 | Addressable | Calendar event, time-based | publish + read | NIP-52 |
 | 42069 | Regular | Login challenge (every role) | sign → backend | app-specific |

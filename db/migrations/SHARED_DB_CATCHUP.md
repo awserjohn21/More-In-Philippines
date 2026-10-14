@@ -763,3 +763,23 @@ Admin" UI strings (`SuperAdminMain.tsx`, `require_super_admin_role`, …), the `
 URL prefixes, the `accountInfo.super_admin` localStorage key, and the `refresh_token_super_admin` cookie name. The
 repo's own note (`webrtc/docs/Change-Code-docs.md`, "Super Admin vs Host") lists these as wire boundaries; PR #243,
 which blocked the mechanical rename, merged 2026-07-30 and no longer does.
+
+## Applied to shared 2026-10-09: 082–087, 089–094 (088 still held)
+
+Backup first: `~/db_backups/shared_auto_db_20261009_0952_pre083-093.dump` on the operator's machine
+(`pg_dump -Fc`). Applied in version order with `psql -v ON_ERROR_STOP=1 -f`: 083, 084, 085, 086,
+087, 089, 090 (`090_vd_report_outbox.sql`), 091, 092, 093, 094 (`094_affidavit_evidence_keys.sql`).
+093 first failed on `lawyer_badges` (dropped by 074); that block was removed from 093 and its
+dump mirror before the branch merged, and the fixed 093 re-ran cleanly. Verified by checking the
+objects each creates (verification columns, `evidence_deletion_queue`, `service_status_samples`,
+`support_tickets.vd_delivery_status`). `082_lar_previously_approved.sql` (main's; the shared DB had no record
+or column for it) was applied last, after 094; nothing later redefines its two trigger functions,
+so the order makes no difference. 088 stays held until no branch reads the AI columns.
+
+## Applied to shared 2026-10-12: 088 (and 095–099 earlier)
+
+`088_drop_ai_screening_columns.sql` was held while other branches still read the AI columns; none
+do now. Backup first: `~/db_backups/shared_auto_db_20261012_1633_pre088.dump`. Applied under its
+own number (it is merged and frozen, so it is never renumbered); verified by the 13 AI columns
+being gone from `affidavit_screening_submissions` and `screening_submissions`.
+

@@ -24,6 +24,7 @@ use crate::components::authentication::unified_auth::{
 use crate::components::database::database_query::create_room_for_user;
 use crate::components::services::account_lifecycle::ensure_account_active;
 use crate::components::services::approval_cache::ApprovalCache;
+use crate::components::services::lawyer_renewal::renewal_window_secs;
 use crate::components::structs::auth::{
     Base64Request, ChallengeStore, Claims, InnerData, OuterResponse, Payload, UserInfo,
     VerificationResponse, VerifyLoginRequest,
@@ -60,26 +61,28 @@ const MAX_QR_IMAGE_PIXELS: u64 = 25_000_000;
 /// callers must keep those distinct (403 vs. 500) and never collapse an error into a
 /// deny-or-allow decision.
 pub async fn is_approved_lawyer(pool: &sqlx::PgPool, user_id: i32) -> Result<bool, sqlx::Error> {
-    let status = sqlx::query_scalar!(
-        "SELECT lar.approval_status FROM users u
-         JOIN lawyer_approval_requests lar ON lar.user_id = u.id
-         WHERE u.id = $1 AND u.role = 'lawyer'",
-        user_id
+    // Runtime query: also requires an unrevoked, unexpired verification window.
+    sqlx::query_scalar(
+        "SELECT EXISTS (
+             SELECT 1 FROM users u
+             JOIN lawyer_approval_requests lar ON lar.user_id = u.id
+             WHERE u.id = $1 AND u.role = 'lawyer'
+               AND lar.approval_status = 'approved'
+               AND lar.verification_status = 'active'
+               AND lar.last_renewed_at > now() - make_interval(secs => $2::double precision)
+         )",
     )
-    .fetch_optional(pool)
-    .await?;
-
-    Ok(matches!(status, Some(s) if s == "approved"))
+    .bind(user_id)
+    .bind(renewal_window_secs() as f64)
+    .fetch_one(pool)
+    .await
 }
 
-/// Same predicate as [`is_approved_lawyer`], fronted by a permanent, insert-only cache.
+/// Same predicate as [`is_approved_lawyer`], fronted by a per-process cache of `true` results.
 ///
-/// Safe to cache forever with no TTL/invalidation: `reject_lawyer` (see
-/// `api/lawyer_onboarding.rs`) refuses to reject a lawyer whose `approval_status` is
-/// already `'approved'`, so `approved` is a one-way, terminal state. A cached `true`
-/// can therefore never go stale. A pending/rejected lawyer isn't cached — only the
-/// moment they're approved (`approve_lawyer` calls `cache.mark_approved`) — so this
-/// still hits the DB on every check until that happens once.
+/// Approval lapses or is revoked; entries expire after the cache TTL (5 min) and are also
+/// evicted on revocation and by `services::lawyer_renewal`. A not-yet-approved lawyer is never
+/// cached and hits the DB on every check.
 pub async fn is_approved_lawyer_cached(
     cache: &ApprovalCache,
     pool: &sqlx::PgPool,
@@ -622,20 +625,13 @@ async fn request_api() -> Result<String, Box<dyn std::error::Error>> {
     }
 }
 
-/// Verifies a user's IBP ID via a scanned QR code image.
-///
-/// Decodes the QR, obtains an API key from IBP, and performs the verification request.
-pub async fn verify_id(
-    pool: Option<web::Data<PgPool>>,
-    req: web::Json<Base64Request>,
-) -> Result<HttpResponse, ApiError> {
-    debug!("verifying ID");
-
+/// Looks up a base64 ID-card image on the IBP registry: decodes its QR, then fetches and parses
+/// the verification page.
+pub(crate) async fn lookup_ibp(data: String) -> Result<VerificationResponse, ApiError> {
     // decode_qr is CPU-bound (image decode + QR scan) and synchronous — run it on the
     // blocking thread pool so a worst-case-but-under-the-cap image can't stall the async
     // reactor thread this request is running on, which would also stall every other
     // request multiplexed on that same worker.
-    let data = req.data.clone();
     // decode_qr's error type (`Box<dyn Error>`) isn't `Send`, so it can't cross the
     // web::block thread boundary directly — stringify it inside the closure instead.
     let base_url = web::block(move || decode_qr(&data).map_err(|e| e.to_string()))
@@ -665,7 +661,7 @@ pub async fn verify_id(
             ApiError::Upstream("Failed to reach IBP verification service".into())
         })?;
 
-    let outcome = match response.status().as_u16() {
+    match response.status().as_u16() {
         200 => {
             let body = response.text().await.map_err(|e| {
                 error!(err = %e, "Failed to read IBP response body");
@@ -704,7 +700,19 @@ pub async fn verify_id(
                 "Verification service returned an unexpected error".into(),
             ))
         }
-    };
+    }
+}
+
+/// Verifies a user's IBP ID via a scanned QR code image.
+///
+/// Decodes the QR, obtains an API key from IBP, and performs the verification request.
+pub async fn verify_id(
+    pool: Option<web::Data<PgPool>>,
+    req: web::Json<Base64Request>,
+) -> Result<HttpResponse, ApiError> {
+    debug!("verifying ID");
+
+    let outcome = lookup_ibp(req.data.clone()).await;
 
     if let Some(ref p) = pool {
         let (matched, name_opt, roll_opt) = match &outcome {
@@ -724,7 +732,7 @@ pub async fn verify_id(
                 details: Some(json!({
                     "matched": matched,
                     "name": name_opt,
-                    "roll_number": roll_opt,
+                    "roll_number_present": roll_opt.is_some(),
                     "method": "ibp"
                 })),
             },

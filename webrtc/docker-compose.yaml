@@ -45,6 +45,7 @@ services:
       JWT_SECRET: ${JWT_SECRET}
       AUTODRAFTER_SECRET: ${AUTODRAFTER_SECRET} # Required for /api/badge lawyer attestation signing
       CHAT_ENCRYPTION_KEY: ${CHAT_ENCRYPTION_KEY} # 32-byte (64-hex) key for chat message encryption-at-rest
+      PROBONO_CODE_HMAC_KEY: ${PROBONO_CODE_HMAC_KEY:-} # 64-hex; empty disables issuing (503), the Postman pro bono legs need it set
       # Chat-attachment lifecycle sweeper (services/attachment_lifecycle.rs, AD-101 Phase 6).
       # Unset in real .env so a deployment keeps the 7-day / 182-day defaults; a local manual
       # run can lower these to exercise a full withdraw -> restore -> erase cycle in one
@@ -97,6 +98,27 @@ services:
       retries: 5        # Mark 'unhealthy' after 5 failures
       start_period: 5s  # Give the app 5s to boot before counting failures
 
+  # Paywall service (pro bono code issue/validate/redeem, same image as the backend). Behind a
+  # profile so only the legs that need it start it: a crash here aborts `compose up`, and the
+  # other collections never call it. CI sets COMPOSE_PROFILES=paywall for pro_bono.json;
+  # postman/run-all.sh names the service explicitly.
+  paywall:
+    profiles: ["paywall"]
+    image: ${BACKEND_IMAGE:-auto_drafter_backend:ci}
+    build:
+      context: .
+      dockerfile: Dockerfile.backend
+    command: ["./paywall"]
+    depends_on:
+      test-db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: ${DATABASE_URL}
+      USE_HTTPS: "false"
+      JWT_SECRET: ${JWT_SECRET}
+      AUTODRAFTER_SECRET: ${AUTODRAFTER_SECRET}
+      PROBONO_CODE_HMAC_KEY: ${PROBONO_CODE_HMAC_KEY:-}
+
   # 3. Newman Testing Service (New)
   newman:
     image: postman/newman:alpine # Lightweight Newman image
@@ -104,6 +126,7 @@ services:
       run /etc/newman/collections/${COLLECTION_FILE:-auth.json}
       --environment /etc/newman/environment.json
       --env-var "baseUrl=http://backend:6969"
+      --env-var "paywallUrl=http://paywall:8084"
       --env-var "JWT_SECRET=${JWT_SECRET}"
       --delay-request ${NEWMAN_DELAY_MS:-1}
       --reporters cli,json

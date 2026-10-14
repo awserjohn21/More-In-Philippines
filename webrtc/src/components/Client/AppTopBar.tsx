@@ -52,8 +52,6 @@ import {
   NotificationItem,
 } from '../Utils/notificationsApi';
 import NotificationBody from './NotificationBody';
-import { copyTextToClipboard } from '../Utils/clipboard';
-import { showAlert } from '../Utils/AlertContext';
 import BrandGlyph from '../Misc/BrandGlyph';
 import { useProductName } from '../States/BrandingState';
 import { confirmLogoutClearsChat } from '../Chat/chatLogoutGuard';
@@ -97,7 +95,6 @@ export default function AppTopBar({ activeTab }: { activeTab: ClientTab }) {
   const [displayName, setDisplayName] = useState('');
   const [unreadNotifications, setUnreadNotifications] = useState(0);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
-  const [copiedNotificationId, setCopiedNotificationId] = useState<number | null>(null);
 
   const { unread: unreadMessages, clearUnread } = useUnreadMessages('client_unread_messages');
   const mode = useThemeState((s) => s.mode);
@@ -186,25 +183,12 @@ export default function AppTopBar({ activeTab }: { activeTab: ClientTab }) {
     switch (n.notif_type) {
       case 'probono_approved': {
         const payload = parseNotificationBody(n.body);
-        const code = payload?.code ?? n.body;
-        // The tap takes the client to booking with the code already applied, so the only
-        // thing left to do is pick a time — BookingPage reads `proBonoCode` off
-        // location.state and redeems it on Continue, skipping the payment step and the
-        // code input entirely.
-        if (code && payload?.lawyer_id) {
+        // The tap takes the client to booking; BookingPage fetches the code the approval
+        // reserved (GET /probono/codes) and redeems it on Continue, skipping the payment
+        // step and the code input. The code is never carried in the notification.
+        if (payload?.lawyer_id) {
           setNotifAnchor(null);
-          navigate(`/book/${payload.lawyer_id}`, { state: { proBonoCode: code } });
-          break;
-        }
-        // No lawyer to route to (a body from before `lawyer_id` was included, or an
-        // unparseable one), so fall back to handing over the code itself. Copying on a tap
-        // anywhere on the row rather than a small nested button is what makes that usable
-        // on mobile — a precise tap on a tiny icon is unreliable there.
-        if (code) {
-          const ok = await copyTextToClipboard(code);
-          setCopiedNotificationId(n.id);
-          setTimeout(() => setCopiedNotificationId((cur) => (cur === n.id ? null : cur)), 2000);
-          showAlert(ok ? 'Pro bono code copied to clipboard.' : `Could not copy automatically — code: ${code}`, ok ? 'success' : 'warning');
+          navigate(`/book/${payload.lawyer_id}`, { state: { proBonoApproved: true } });
         }
         break;
       }
@@ -455,7 +439,7 @@ export default function AppTopBar({ activeTab }: { activeTab: ClientTab }) {
                     >
                       {n.title}
                     </Typography>
-                    <NotificationBody n={n} copied={copiedNotificationId === n.id} />
+                    <NotificationBody n={n} />
                   </Box>
                 </ListItemButton>
               ))}

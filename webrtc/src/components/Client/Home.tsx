@@ -28,7 +28,7 @@ import api from '../Utils/apiClient';
 import { usePracticeAreas } from '../Utils/practiceAreas';
 import { useGeolocation } from '../Utils/useGeolocation';
 import { convertToHex, fetchMetadataMany, sanitizeBio } from '../Utils/NostrUtilsGlobal';
-import { displayNameFromMetadata, shortNpub } from '../Utils/npubDisplay';
+import { displayNameFromMetadata, directoryLawyerName } from '../Utils/npubDisplay';
 import JoinSessionPreview from '../Video/JoinSessionPreview';
 import { useMyConsultations } from './useMyConsultations';
 import RescheduleDialog from './Calendar/RescheduleDialog';
@@ -724,8 +724,7 @@ function CHome() {
   // has nowhere to go but under the arrows, which is what was swallowing them on phones.
   const carouselVisibleRange = isWideCarousel ? 1 : 0;
   const [activeCardIndex, setActiveCardIndex] = useState(0);
-  // Index-driven, transform-based carousel (same mechanism as the landing
-  // page's CounselCarousel) — no real DOM scrolling, so there's no native
+  // Index-driven, transform-based carousel — no real DOM scrolling, so there's no native
   // scroll-snap boundary/animation fight to get stuck on. Wraparound is pure
   // modulo math over activeCardIndex; it always reaches the first/last card.
   const advanceCard = (dir: 1 | -1) => {
@@ -783,8 +782,7 @@ function CHome() {
   const { status: locationStatus, geohash: clientGeohash } = useGeolocation();
 
   // Fetch real lawyer roster: /db_api/lawyers, then enrich with Nostr kind-0
-  // metadata (name/image/about/address/geohash) — same pattern as lawyers.tsx
-  // and Stage 1's CounselCarousel. On first mount, if the session cache already
+  // metadata (name/image/about/address/geohash) — same pattern as lawyers.tsx. On first mount, if the session cache already
   // had a roster, this runs as a silent background refresh — no skeleton, no
   // error banner. Re-runs whenever the practice-area filter changes, since
   // that's a fresh scoped query to the backend, not a background refresh.
@@ -812,12 +810,12 @@ function CHome() {
         const params = selectedArea === ALL_AREAS ? {} : { specialization: selectedArea };
         const resp = await api.get('/db_api/lawyers', { params });
         if (cancelled) return;
-        const raw: { id: number; npub: string; has_badge?: boolean }[] = resp.data ?? [];
+        const raw: { id: number; npub: string; has_badge?: boolean; nostr_display_name?: string | null; verified_name?: string | null }[] = resp.data ?? [];
 
         const initial: Lawyer[] = raw.map(l => ({
           id: String(l.id),
           npub: l.npub,
-          name: shortNpub(l.npub),
+          name: directoryLawyerName(l),
           image: '',
           hasBadge: l.has_badge,
         }));
@@ -1093,8 +1091,7 @@ function CHome() {
                   {filteredLawyers.map((lawyer, i) => {
                     const n = filteredLawyers.length;
                     // Shortest signed circular distance from the active index
-                    // — same wraparound math as the landing page's
-                    // CounselCarousel. Pure state + transform, no real DOM
+                    // — pure state + transform, no real DOM
                     // scrolling, so there's no scroll-snap boundary/animation
                     // fight that can get stuck short of the first/last card.
                     let offset = i - activeCardIndex;

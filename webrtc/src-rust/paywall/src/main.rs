@@ -128,12 +128,14 @@ async fn main() -> std::io::Result<()> {
 
     if use_https {
         let mut builder = SslAcceptor::mozilla_intermediate(SslMethod::tls()).unwrap();
+        let key = tls_path("TLS_KEY_PATH", "localhost+2-key.pem");
+        let cert = tls_path("TLS_CERT_PATH", "localhost+2.pem");
         builder
-            .set_private_key_file("localhost+2-key.pem", SslFiletype::PEM)
-            .unwrap();
+            .set_private_key_file(&key, SslFiletype::PEM)
+            .unwrap_or_else(|e| panic!("{}", tls_hint(&key, &e.to_string())));
         builder
-            .set_certificate_chain_file("localhost+2.pem")
-            .unwrap();
+            .set_certificate_chain_file(&cert)
+            .unwrap_or_else(|e| panic!("{}", tls_hint(&cert, &e.to_string())));
 
         HttpServer::new(app_factory)
             .bind_openssl(("0.0.0.0", 8084), builder)?
@@ -175,4 +177,28 @@ fn configure_routes(cfg: &mut web::ServiceConfig) {
         .service(refund::mint_refund)
         .service(refund::check_refund)
         .service(refund::confirm_preimage);
+}
+
+/// Same lookup as the backend: the env override, else `webrtc/` or `src-rust/`, since
+/// `npm run paywall` starts it from `src-rust/` while the certificate lives in `webrtc/`.
+fn tls_path(var: &str, file: &str) -> String {
+    if let Some(p) = std::env::var(var).ok().filter(|p| !p.trim().is_empty()) {
+        return p;
+    }
+    [
+        file.to_string(),
+        format!("../{file}"),
+        format!("../../{file}"),
+    ]
+    .into_iter()
+    .find(|c| std::path::Path::new(c).exists())
+    .unwrap_or_else(|| file.to_string())
+}
+
+fn tls_hint(path: &str, err: &str) -> String {
+    format!(
+        "[BOOT] paywall could not load TLS file {path}: {err}. Run in webrtc/: \
+         mkcert -cert-file localhost+2.pem -key-file localhost+2-key.pem localhost 127.0.0.1 ::1 \
+         (or set USE_HTTPS=false, or TLS_CERT_PATH / TLS_KEY_PATH)"
+    )
 }

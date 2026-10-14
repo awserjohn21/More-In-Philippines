@@ -1,18 +1,28 @@
-use actix_web::{web, HttpResponse};
+use actix_web::{http::StatusCode, web, HttpResponse};
 use chrono::{Datelike, Utc};
 use sqlx::{Postgres, QueryBuilder};
 use tracing::error;
 
 //use crate::components::authentication::lawyer_auth;
+use crate::components::api::probono_codes::ProbonoCodeKey;
 use crate::components::errors::ApiError;
 use crate::components::services::badge_issuance::has_active_badge;
 use crate::components::services::notifications::{
     create_notification, CreateNotificationParams, NotifType,
 };
+use crate::components::services::probono_code as codes;
 use crate::components::structs::auth::Claims;
 use crate::components::structs::screening::{
     CreateSubmissionRequest, ListSubmissionsQuery, ScreeningSubmission, UpdateDecisionRequest,
 };
+
+fn codes_disabled() -> ApiError {
+    ApiError::Coded {
+        status: StatusCode::SERVICE_UNAVAILABLE,
+        code: "PROBONO_CODES_DISABLED",
+        message: "Pro bono code issuing is not configured on this server.".into(),
+    }
+}
 
 fn is_valid_status(status: &str) -> bool {
     matches!(status, "pending" | "approved" | "rejected")
@@ -100,8 +110,8 @@ pub async fn check_pro_bono_availability(
 ///
 /// `cu.npub` is an inner join, so it can never actually be NULL — the struct field stays
 /// `Option` anyway because that costs nothing and keeps the type stable if the join is ever
-/// relaxed to a LEFT JOIN for deleted accounts. `pbc.code` genuinely can be NULL: the join is
-/// LEFT because a submission has no reserved code until it is approved.
+/// relaxed to a LEFT JOIN for deleted accounts. The pro bono code is deliberately not selected:
+/// it is shown in-app via `GET /probono/codes`, never in a decision or list response.
 const SUBMISSION_COLUMNS: &str = "
     s.id,
     s.client_id,
@@ -114,7 +124,6 @@ const SUBMISSION_COLUMNS: &str = "
     s.form_data,
     s.signed_declaration_key,
     s.form_soft_deleted_at,
-    pbc.code AS pro_bono_code,
     cu.npub AS client_npub
     ";
 
@@ -147,7 +156,6 @@ fn insert_submission_sql() -> String {
         )
         SELECT {SUBMISSION_COLUMNS}
         FROM inserted s
-        LEFT JOIN pro_bono_codes pbc ON pbc.screening_submission_id = s.id
         JOIN users cu ON cu.id = s.client_id",
     )
 }
@@ -262,7 +270,6 @@ pub async fn list_screening_submissions(
         "SELECT
             {SUBMISSION_COLUMNS}
         FROM screening_submissions s
-        LEFT JOIN pro_bono_codes pbc ON pbc.screening_submission_id = s.id
         JOIN users cu ON cu.id = s.client_id
         WHERE ",
     ));
@@ -295,6 +302,7 @@ pub async fn list_screening_submissions(
 pub async fn update_screening_decision(
     claims: Claims,
     pool: web::Data<sqlx::PgPool>,
+    key: web::Data<ProbonoCodeKey>,
     path: web::Path<i64>,
     payload: web::Json<UpdateDecisionRequest>,
 ) -> Result<HttpResponse, ApiError> {
@@ -314,6 +322,10 @@ pub async fn update_screening_decision(
     let submission_id = path.into_inner();
 
     if status == "approved" {
+        if key.0.is_none() {
+            return Err(codes_disabled());
+        }
+
         if !has_active_badge(pool.get_ref(), &claims.sub)
             .await
             .map_err(ApiError::Db)?
@@ -372,9 +384,23 @@ pub async fn update_screening_decision(
 
     if status == "approved" {
         let now = Utc::now();
+        // The claimed pool row takes a code derived from this submission, replacing whatever
+        // it held; it was already unredeemable by anyone but this client once reserved. Only
+        // the hash and the HMAC inputs are stored.
+        let approved_at = now.timestamp();
+        let Some(code_key) = key.0.as_ref() else {
+            tx.rollback().await.ok();
+            return Err(codes_disabled());
+        };
+        let code = codes::derive_code(
+            code_key,
+            &codes::submission_input(submission_id, client_id, lawyer_id, approved_at),
+        );
         let claimed = sqlx::query_scalar::<_, i32>(
             "UPDATE pro_bono_codes
-            SET reserved_client_id = $1, screening_submission_id = $2, reserved_at = NOW()
+            SET reserved_client_id = $1, screening_submission_id = $2, reserved_at = NOW(),
+                code = NULL, code_hash = $6, code_kind = 'submission',
+                code_issued_at_unix = $7, code_nonce = NULL
             WHERE id = (
                 SELECT id
                 FROM pro_bono_codes
@@ -391,6 +417,8 @@ pub async fn update_screening_decision(
         .bind(lawyer_id)
         .bind(now.month() as i32)
         .bind(now.year())
+        .bind(codes::hash_input(&code))
+        .bind(approved_at)
         .fetch_optional(&mut *tx)
         .await
         .map_err(ApiError::Db)?;
@@ -407,7 +435,6 @@ pub async fn update_screening_decision(
     let submission = sqlx::query_as::<_, ScreeningSubmission>(&format!(
         "SELECT {SUBMISSION_COLUMNS}
         FROM screening_submissions s
-        LEFT JOIN pro_bono_codes pbc ON pbc.screening_submission_id = s.id
         JOIN users cu ON cu.id = s.client_id
         WHERE s.id = $1"
     ))
@@ -421,13 +448,12 @@ pub async fn update_screening_decision(
     // that could go stale. `claims.sub` is the deciding lawyer's own npub -- no extra
     // query needed since they're the caller (non-lawyers are rejected at the top).
     if status == "approved" {
-        let code = submission.pro_bono_code.as_deref().unwrap_or("");
+        // The code is not in the body: the client reads it in-app after login.
         // `lawyer_id` rides along purely so the client's tap can open /book/{id} for this
         // lawyer -- that route keys off the numeric id, and resolving one from the npub
         // client-side would mean an extra lookup on every tap. The npub stays for the
         // display-name fetch above.
         let body = serde_json::json!({
-            "code": code,
             "lawyer_npub": claims.sub,
             "lawyer_id": lawyer_id,
         })

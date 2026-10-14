@@ -577,12 +577,6 @@ const AdminMain = () => {
                     {!roomLoading && !room && (
                         <Alert severity="info" sx={{ mt: 3.5 }}>No room assigned yet.</Alert>
                     )}
-
-                    <Box sx={{ textAlign: "center", mt: 3.5 }}>
-                        <Button variant="text" size="small" color="inherit" onClick={() => navigate("/admin/bug-report")}>
-                            Report a bug
-                        </Button>
-                    </Box>
                 </Container>
             </Box>
         </Box>

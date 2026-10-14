@@ -166,6 +166,25 @@ pub async fn gate_and_issue_session(
     // 2. A deactivated account keeps its row and its history but must not receive tokens.
     ensure_account_active(pool, user.id).await?;
 
+    // A key reported lost may be in someone else's hands: no session of any role. A merely
+    // revoked lawyer is refused only a lawyer session until a new verification is approved.
+    let verification: Option<String> = sqlx::query_scalar(
+        "SELECT verification_status FROM lawyer_approval_requests WHERE user_id = $1",
+    )
+    .bind(user.id)
+    .fetch_optional(pool)
+    .await?;
+    if verification.as_deref() == Some("compromised") {
+        let err = ApiError::key_compromised();
+        log_login_failure(pool, user, role, "Key reported lost").await;
+        return Err(err);
+    }
+    if role == "lawyer" && verification.as_deref() == Some("revoked") {
+        let err = ApiError::verification_revoked();
+        log_login_failure(pool, user, role, "Lawyer verification revoked").await;
+        return Err(err);
+    }
+
     // 3. Approval gate. Only lawyers have an approval state; see the table above.
     let status = match role {
         "lawyer" => match user.approval_status.as_str() {
@@ -202,6 +221,7 @@ pub async fn gate_and_issue_session(
             if !has_active_badge(pool, &user.npub).await.unwrap_or(true) {
                 attempt_account_badge(pool, &user.npub, "lawyer").await;
             }
+            renew_lawyer_verification(pool, user.id, &user.npub).await;
         }
         // End-users get no badge (migration 020), and an unapproved lawyer is not yet vouched for.
         _ => {}
@@ -289,6 +309,37 @@ pub async fn gate_and_issue_session(
     })
 }
 
+/// Signed-challenge login renews the lawyer's verification window and, if the badge was last
+/// published over 24h ago, re-arms the outbox so the kind-30777 expiration tag moves forward.
+/// Best-effort: never fails the login. Token refresh does not come through here.
+async fn renew_lawyer_verification(pool: &sqlx::PgPool, user_id: i32, npub: &str) {
+    if let Err(e) = sqlx::query(
+        "UPDATE lawyer_approval_requests SET last_renewed_at = now()
+         WHERE user_id = $1 AND approval_status = 'approved' AND verification_status = 'active'",
+    )
+    .bind(user_id)
+    .execute(pool)
+    .await
+    {
+        tracing::error!(error = ?e, user_id, "failed to renew lawyer verification");
+        return;
+    }
+    // Delivered rows only; nostr_last_attempt_at is set when the outbox claims the row.
+    if let Err(e) = sqlx::query(
+        "UPDATE account_badges SET nostr_delivery_status = 'pending',
+                nostr_delivery_attempts = 0, nostr_next_attempt_at = now()
+         WHERE npub = $1 AND badge_type = 'lawyer' AND revoked_at IS NULL
+           AND nostr_delivery_status = 'delivered'
+           AND (nostr_last_attempt_at IS NULL OR nostr_last_attempt_at < now() - interval '24 hours')",
+    )
+    .bind(npub)
+    .execute(pool)
+    .await
+    {
+        tracing::error!(error = ?e, user_id, "failed to re-arm badge publish after renewal");
+    }
+}
+
 async fn log_login_failure(pool: &sqlx::PgPool, user: &LoginUserRow, role: &str, message: &str) {
     log_event(
         pool,
@@ -322,7 +373,20 @@ pub async fn verify_unified_login(
         .ok_or_else(|| ApiError::user_not_found("This key isn't registered on MoreInLaw"))?;
 
     let role = resolve_role(&user);
-    let grant = gate_and_issue_session(pool.get_ref(), &user, role).await?;
+    // A revoked lawyer still gets a client session on the web; the 403 stays for lawyer-only
+    // callers (`verify_lawyer_login`).
+    // A compromised key gets no fallback: KEY_COMPROMISED is returned as is.
+    let mut verification_revoked = false;
+    let grant = match gate_and_issue_session(pool.get_ref(), &user, role).await {
+        Err(ApiError::Coded {
+            code: "VERIFICATION_REVOKED",
+            ..
+        }) if role == "lawyer" => {
+            verification_revoked = true;
+            gate_and_issue_session(pool.get_ref(), &user, "client").await?
+        }
+        other => other?,
+    };
 
     let status = match grant.status {
         LoginStatus::Ok => "ok",
@@ -345,6 +409,7 @@ pub async fn verify_unified_login(
         "token": grant.access_token,
         "approval_status": grant.approval_status,
         "rejection_feedback": grant.rejection_feedback,
+        "verification_revoked": verification_revoked,
     });
 
     let mut response = HttpResponse::Ok();

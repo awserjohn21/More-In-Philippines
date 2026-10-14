@@ -19,6 +19,7 @@ import { useChatDiagToggle } from "../Chat/chatDiagVisibility";
 import FolderOutlinedIcon from "@mui/icons-material/FolderOutlined";
 import api, { extractApiError } from "../Utils/apiClient";
 import { convertToHex, fetchMetadata, fetchMetadataMany } from "../Utils/NostrUtilsGlobal";
+import { directoryLawyerName } from "../Utils/npubDisplay";
 import { showAlert } from "../Utils/AlertContext";
 import { UNSENT_WAITING_TEXT, confirmDiscardUnsent } from "../Chat/unsentGuard";
 import { useChat } from "../../hooks/useChat";
@@ -340,10 +341,10 @@ export default function ClientMessages() {
   const loadLawyerOptions = useCallback(async () => {
     setLawyersLoading(true);
     try {
-      const { data } = await api.get<{ id: number; npub: string }[]>("/db_api/lawyers");
+      const { data } = await api.get<{ id: number; npub: string; nostr_display_name?: string | null; verified_name?: string | null }[]>("/db_api/lawyers");
       const rows = (data ?? []).filter((l) => l.npub);
       // Show the roster immediately; names resolve in as Nostr answers.
-      setLawyerOptions(rows.map((l) => ({ npub: l.npub, name: l.npub })));
+      setLawyerOptions(rows.map((l) => ({ npub: l.npub, name: directoryLawyerName(l) })));
       // One batched lookup: a request per lawyer is refused by public relays.
       const hexByNpub = new Map<string, string>();
       for (const l of rows) {

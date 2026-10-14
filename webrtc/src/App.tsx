@@ -1,83 +1,26 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import {
-  Box,
-  Container,
-  Typography,
-  Button,
-  Stack,
-  Card,
-  CardContent,
-  IconButton,
-  Divider,
-  useTheme,
-} from '@mui/material';
-import BrandMark from './components/Misc/BrandMark';
-import FactCheckOutlinedIcon from '@mui/icons-material/FactCheckOutlined';
-import VolunteerActivismOutlinedIcon from '@mui/icons-material/VolunteerActivismOutlined';
-import GavelOutlinedIcon from '@mui/icons-material/GavelOutlined';
+import { Box, Container, Typography, Button, Stack, useTheme, alpha, darken } from '@mui/material';
 import api from './components/Utils/apiClient';
-import CounselCarousel from './components/Client/Lawyers/CounselCarousel';
-import Logomark from './components/Misc/Logomark';
+import LawyerShowcase from './components/Client/Lawyers/LawyerShowcase';
 import PublicNav from './components/Misc/PublicNav';
+import Logomark from './components/Misc/Logomark';
 import StatusLink from './components/Status/StatusLink';
-import { goToAnchor } from './components/Misc/anchorNav';
+import { useBrandingState, useProductName } from './components/States/BrandingState';
 
-const PILLARS = [
-  {
-    icon: FactCheckOutlinedIcon,
-    accent: 'info' as const,
-    title: 'Truth',
-    body: "Drafts assemble from your firm's own vetted templates and matter data — no invented facts, every source traceable.",
-  },
-  {
-    icon: VolunteerActivismOutlinedIcon,
-    accent: 'gold' as const,
-    title: 'Fairness',
-    body: 'The application is free forever. Clients collaborate, review, and sign — no paywall between them and their counsel.',
-  },
-  {
-    icon: GavelOutlinedIcon,
-    accent: 'success' as const,
-    title: 'Justice',
-    body: 'Affidavits, pleadings, and filings generated to court-ready format — reviewed by counsel before anything leaves the office.',
-  },
-];
+// Below this height the page scrolls rather than squeezing the lawyer row.
+const ONE_SCREEN = '@media (min-height: 600px) and (min-width: 600px)';
 
-const STEPS = [
-  {
-    n: '01',
-    title: 'Intake',
-    body: 'The client submits matter details through a guided, plain-language intake — no legalese required.',
-  },
-  {
-    n: '02',
-    title: 'Auto-draft',
-    body: "MoreInLaw assembles affidavits, pleadings, and filings from your firm's templates — in minutes, not days.",
-  },
-  {
-    n: '03',
-    title: 'Review & file',
-    body: 'Counsel reviews, refines, and files — with the client collaborating in one shared, privileged workspace.',
-  },
-];
-
-// ── Type scale (I/O-inspired "Bold" preset) ───────────────────────────────
-// Oversized display hero, tight leading. Tunable: to dial back to the
-// "moderate bump" preset, shrink HERO_H1 to clamp(2.4rem,5vw,4rem)/lh 1.08,
-// SECTION_H2 to clamp(1.8rem,4vw,2.6rem), and HERO min-height to ~72vh.
-// Fluid via clamp(): mobile floor matches the mobile-context doc (H1 2.3rem,
-// subhead ~1.05rem, H2 2rem at ≤640px), desktop stays the Bold I/O scale.
-const HERO_H1_SIZE = 'clamp(2.3rem, 8vw, 6rem)';
-const HERO_SUB_SIZE = 'clamp(1.05rem, 2.2vw, 1.6rem)';
-const SECTION_H2_SIZE = 'clamp(2rem, 4vw, 3.2rem)';
-
-/** Landing page: auto-redirects logged-in users by role; otherwise shows the
- *  public "choose your counsel" marketing storefront (MoreInLaw brand). */
+/** Landing page: redirects signed-in users by role; otherwise one screen, no scroll. Three bands:
+ *  a hero in the Host's sidebar/accent colours, the lawyer listings, and a dark footer. */
 function App() {
   const navigate = useNavigate();
   const theme = useTheme();
+  const productName = useProductName();
+  const welcomeLine = useBrandingState((s) => s.branding.welcome_line);
+  const logo = useBrandingState((s) => s.branding.logo_data_url);
   const [checking, setChecking] = useState(true);
+  const [expanded, setExpanded] = useState(false);
 
   useEffect(() => {
     const checkSession = async () => {
@@ -99,229 +42,172 @@ function App() {
     checkSession();
   }, [navigate]);
 
-  // Scrolls to a section named in the URL hash once the page has actually
-  // rendered — needed when the hash arrives from PublicNav navigating here
-  // from another page (e.g. /lawyers), not just a same-page anchor click.
-  useEffect(() => {
-    if (!checking && window.location.hash) {
-      requestAnimationFrame(() => {
-        document.querySelector(window.location.hash)?.scrollIntoView({ behavior: 'smooth' });
-      });
-    }
-  }, [checking]);
-
   if (checking) return null;
 
-  const onDark = theme.palette.background.default; // cream, for text on ink surfaces
-  const onDarkDim = 'rgba(247,237,228,0.66)';
-  const heroGradient =
-    `radial-gradient(140% 120% at 20% 0%, ${theme.palette.practiceAreas.litigation} 0%, ${theme.palette.text.primary} 55%, #0B2530 100%)`;
+  const { brand, primary } = theme.palette;
+  const onDark = brand.onDark;
+  const dim = alpha(onDark, 0.72);
+  // Every stop derives from the Host's sidebar/accent tokens, so a rebrand restyles the page.
+  const deepest = darken(brand.sidebar, 0.35);
+  const heroBg = [
+    `radial-gradient(120% 110% at 18% 0%, ${alpha(primary.main, 0.38)} 0%, transparent 60%)`,
+    `radial-gradient(140% 120% at 20% 0%, ${brand.sidebar} 0%, ${darken(brand.sidebar, 0.12)} 55%, ${deepest} 100%)`,
+  ].join(', ');
+  const focusOnDark = { outline: `2px solid ${onDark}`, outlineOffset: 2 };
+  const footerLink = {
+    color: dim,
+    textDecoration: 'underline',
+    textUnderlineOffset: 3,
+    display: 'inline-flex',
+    alignItems: 'center',
+    minHeight: 44,
+    px: 0.5,
+    fontSize: '0.8rem',
+    '&:hover': { color: brand.goldBright },
+    '&:focus-visible': { ...focusOnDark, color: brand.goldBright },
+  };
+  const ctaBase = { borderRadius: 999, px: 4, minHeight: 44, fontWeight: 600 };
 
   return (
-    <Box sx={{ bgcolor: 'brand.desk', minHeight: '100vh' }}>
-      <PublicNav />
+    <Box
+      sx={{
+        bgcolor: 'brand.desk',
+        minHeight: '100dvh',
+        display: 'flex',
+        flexDirection: 'column',
+        // Collapsed: exactly one screen. Expanded: the page may grow and scroll.
+        [ONE_SCREEN]: expanded ? {} : { height: '100dvh', overflow: 'hidden' },
+      }}
+    >
+      <Box component="header">
+        <PublicNav />
+      </Box>
 
-      {/* ── Hero / counsel storefront (full-height, oversized display) ── */}
-      <Box
-        id="counsel"
-        sx={{
-          background: heroGradient,
-          color: onDark,
-          minHeight: { xs: 'auto', md: '92vh' },
-          display: 'flex',
-          flexDirection: 'column',
-          justifyContent: 'center',
-          pt: { xs: 8, md: 6 },
-          pb: { xs: 7, md: 8 },
-        }}
-      >
-        <Container maxWidth="lg">
-          <Box sx={{ textAlign: 'center', maxWidth: 860, mx: 'auto', mb: { xs: 6, md: 9 } }}>
-            <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 2, mb: { xs: 2, md: 3 } }}>
-              <Box sx={{ height: '1px', width: { xs: 24, md: 40 }, bgcolor: 'rgba(231,184,79,0.5)' }} />
-              <Typography
-                variant="overline"
-                sx={{ color: 'brand.goldBright', fontSize: { xs: '0.8rem', md: '0.95rem' }, letterSpacing: '0.3em' }}
+      <Box component="main" sx={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
+        <Box
+          data-testid="landing-hero"
+          sx={{
+            flex: '1 1 auto',
+            minHeight: 0,
+            background: heroBg,
+            color: onDark,
+            display: 'flex',
+            flexDirection: 'column',
+            justifyContent: 'center',
+            textAlign: 'center',
+            px: 2,
+            py: { xs: 4, md: 2 },
+            // Last resort on short screens: the hero scrolls, the other bands are never clipped.
+            overflowY: 'auto',
+          }}
+        >
+          <Box sx={{ maxWidth: 720, mx: 'auto' }}>
+            {logo && (
+              <Box
+                component="img"
+                src={logo}
+                alt=""
+                sx={{ display: 'block', mx: 'auto', mb: 1.5, maxHeight: { xs: 44, md: 52 }, maxWidth: 240, objectFit: 'contain' }}
+              />
+            )}
+            <Typography
+              variant="h1"
+              sx={{ fontSize: 'clamp(2.2rem, 5.5vw, 3.6rem)', lineHeight: 1.05, letterSpacing: '-0.01em', color: onDark, mb: 1.25 }}
+            >
+              {productName}
+            </Typography>
+            <Box aria-hidden sx={{ width: 56, height: 2, bgcolor: brand.goldBright, mx: 'auto', mb: 1.5, borderRadius: 1 }} />
+            {welcomeLine && (
+              <Typography sx={{ fontSize: 'clamp(1.05rem, 2vw, 1.25rem)', color: dim, lineHeight: 1.5, mb: 2 }}>
+                {welcomeLine}
+              </Typography>
+            )}
+            <Stack direction="row" spacing={1.5} sx={{ justifyContent: 'center' }}>
+              <Button
+                variant="contained"
+                onClick={() => navigate('/login')}
+                sx={{
+                  ...ctaBase,
+                  bgcolor: brand.goldBright,
+                  color: theme.palette.getContrastText(brand.goldBright),
+                  '&:hover': { bgcolor: alpha(brand.goldBright, 0.88) },
+                  '&.Mui-focusVisible': focusOnDark,
+                }}
               >
-                Justice · Truth · Fairness
-              </Typography>
-              <Box sx={{ height: '1px', width: { xs: 24, md: 40 }, bgcolor: 'rgba(231,184,79,0.5)' }} />
-            </Box>
-            <Typography
-              component="h1"
-              sx={{
-                fontFamily: 'system-ui, -apple-system, Helvetica, Arial, sans-serif',
-                fontWeight: 600,
-                letterSpacing: '-0.03em',
-                fontSize: HERO_H1_SIZE,
-                lineHeight: 1.0,
-                mb: { xs: 3, md: 4 },
-              }}
-            >
-              Choose your counsel.
-            </Typography>
-            <Typography
-              sx={{
-                fontFamily: '"Cormorant Garamond", Georgia, serif',
-                fontSize: HERO_SUB_SIZE,
-                color: onDarkDim,
-                lineHeight: 1.5,
-                maxWidth: 640,
-                mx: 'auto',
-              }}
-            >
-              Book a virtual consultation with MoreInLaw counsel — pick a specialist below,
-              settle in Bitcoin, and get court-ready drafts in minutes.
-            </Typography>
-            <Button
-              onClick={() => navigate('/lawyers')}
-              sx={{ mt: { xs: 3, md: 4 }, color: onDark, textTransform: 'none', fontWeight: 600, borderRadius: 999, border: '1px solid', borderColor: 'rgba(247,237,228,0.4)', px: 3, minHeight: 44 }}
-            >
-              View all →
-            </Button>
-          </Box>
-
-          <CounselCarousel />
-        </Container>
-      </Box>
-
-      {/* ── Pillars ────────────────────────────────────────────────── */}
-      <Box id="product" sx={{ bgcolor: 'brand.band', py: { xs: 8, md: 13 } }}>
-        <Container maxWidth="lg">
-          <Box sx={{ textAlign: 'center', mb: { xs: 5, md: 8 } }}>
-            <Typography variant="overline" sx={{ color: 'primary.main', display: 'block', mb: 1.5 }}>
-              What we stand on
-            </Typography>
-            <Typography variant="h2" sx={{ fontWeight: 600, fontSize: SECTION_H2_SIZE, lineHeight: 1.1 }}>
-              Three principles, in every draft.
-            </Typography>
-          </Box>
-          <Stack direction={{ xs: 'column', md: 'row' }} spacing={3}>
-            {PILLARS.map(({ icon: Icon, accent, title, body }) => {
-              const accentColor =
-                accent === 'gold' ? theme.palette.brand.gold : theme.palette[accent].main;
-              return (
-                <Card key={title} elevation={0} sx={{ flex: 1, bgcolor: 'brand.card', borderRadius: 4 }}>
-                  <CardContent sx={{ p: 4 }}>
-                    <Box
-                      sx={{
-                        width: 48,
-                        height: 48,
-                        borderRadius: 2,
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        bgcolor: `${accentColor}1F`,
-                        mb: 2,
-                      }}
-                    >
-                      <Icon sx={{ color: accentColor, fontSize: 26 }} />
-                    </Box>
-                    <Typography variant="h5" sx={{ fontWeight: 600, mb: 1 }}>
-                      {title}
-                    </Typography>
-                    <Typography variant="body2" color="text.secondary" sx={{ lineHeight: 1.7 }}>
-                      {body}
-                    </Typography>
-                  </CardContent>
-                </Card>
-              );
-            })}
-          </Stack>
-        </Container>
-      </Box>
-
-      {/* ── How it works ───────────────────────────────────────────── */}
-      <Box id="how" sx={{ bgcolor: 'background.default', py: { xs: 8, md: 13 } }}>
-        <Container maxWidth="lg">
-          <Box sx={{ textAlign: 'center', mb: { xs: 5, md: 8 } }}>
-            <Typography variant="overline" sx={{ color: 'primary.main', display: 'block', mb: 1.5 }}>
-              How it works
-            </Typography>
-            <Typography variant="h2" sx={{ fontWeight: 600, fontSize: SECTION_H2_SIZE, lineHeight: 1.1 }}>
-              From intake to filing, in three steps.
-            </Typography>
-          </Box>
-          <Stack direction={{ xs: 'column', md: 'row' }} spacing={3}>
-            {STEPS.map((s) => (
-              <Box key={s.n} sx={{ flex: 1 }}>
-                <Typography
-                  sx={{ fontFamily: '"Cormorant Garamond", serif', fontWeight: 700, fontSize: '2.8rem', color: 'primary.main', lineHeight: 1, mb: 1 }}
-                >
-                  {s.n}
-                </Typography>
-                <Typography variant="h6" sx={{ fontWeight: 600, mb: 1 }}>
-                  {s.title}
-                </Typography>
-                <Typography variant="body2" color="text.secondary" sx={{ lineHeight: 1.7 }}>
-                  {s.body}
-                </Typography>
-              </Box>
-            ))}
-          </Stack>
-        </Container>
-      </Box>
-
-      {/* ── Footer ─────────────────────────────────────────────────── */}
-      <Box sx={{ bgcolor: 'text.primary', color: onDark, py: { xs: 6, md: 8 } }}>
-        <Container maxWidth="lg">
-          <Stack direction={{ xs: 'column', md: 'row' }} spacing={4} sx={{ justifyContent: 'space-between' }}>
-            <Box sx={{ maxWidth: 320 }}>
-              <Logomark color={onDark} />
-              <Typography variant="body2" sx={{ color: onDarkDim, mt: 2, lineHeight: 1.7 }}>
-                Document automation built for law firms. Free forever, built on NOSTR, paid over Lightning.
-              </Typography>
-            </Box>
-            <Stack direction="row" spacing={6} sx={{ flexWrap: 'wrap' }}>
-              <Box>
-                <Typography variant="overline" sx={{ color: 'brand.goldBright', display: 'block', mb: 1.5 }}>
-                  Explore
-                </Typography>
-                <Stack spacing={1} sx={{ alignItems: 'flex-start' }}>
-                  <Button onClick={() => goToAnchor(navigate, '#product')} sx={{ color: onDarkDim, textTransform: 'none', p: 0, minWidth: 0 }}>Principles</Button>
-                  <Button onClick={() => goToAnchor(navigate, '#counsel')} sx={{ color: onDarkDim, textTransform: 'none', p: 0, minWidth: 0 }}>Counsel</Button>
-                  <Button onClick={() => goToAnchor(navigate, '#how')} sx={{ color: onDarkDim, textTransform: 'none', p: 0, minWidth: 0 }}>How It Works</Button>
-                </Stack>
-              </Box>
-              <Box>
-                <Typography variant="overline" sx={{ color: 'brand.goldBright', display: 'block', mb: 1.5 }}>
-                  Access
-                </Typography>
-                <Stack spacing={1} sx={{ alignItems: 'flex-start' }}>
-                  <Button onClick={() => navigate('/login')} sx={{ color: onDarkDim, textTransform: 'none', p: 0, minWidth: 0 }}>Log In</Button>
-                  <Button onClick={() => navigate('/admin')} sx={{ color: onDarkDim, textTransform: 'none', p: 0, minWidth: 0 }}>For Organizations</Button>
-                </Stack>
-              </Box>
+                Log In
+              </Button>
+              <Button
+                variant="outlined"
+                onClick={() => navigate('/signup')}
+                sx={{
+                  ...ctaBase,
+                  color: onDark,
+                  borderColor: alpha(onDark, 0.7),
+                  '&:hover': { borderColor: onDark, bgcolor: alpha(onDark, 0.1) },
+                  '&.Mui-focusVisible': focusOnDark,
+                }}
+              >
+                Sign Up
+              </Button>
             </Stack>
-          </Stack>
-          <Divider sx={{ my: 4, borderColor: 'rgba(247,237,228,0.14)' }} />
-          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}>
-            <IconButton
-              aria-label=""
-              onClick={() => navigate('/misc')}
-              size="small"
-              sx={{ color: onDarkDim, p: 0.5, '&:hover': { color: 'brand.goldBright' } }}
-            >
-              <BrandMark fontSize="small" />
-            </IconButton>
-            <Typography variant="caption" sx={{ color: onDarkDim }}>
-              © All rights reserved
-            </Typography>
-            <Typography
-              component="a"
-              href="/privacy"
-              variant="caption"
-              sx={{
-                color: onDarkDim,
-                textDecoration: 'underline',
-                textUnderlineOffset: 2,
-                '&:hover': { color: 'brand.goldBright' },
-              }}
-            >
-              Privacy
-            </Typography>
-            <Box sx={{ flex: 1 }} />
-            <StatusLink color={onDarkDim} />
+          </Box>
+        </Box>
+
+        <Box
+          component="section"
+          aria-labelledby="landing-lawyers"
+          sx={{ flex: '0 0 auto', bgcolor: 'brand.band', borderBottom: '1px solid', borderColor: 'divider', py: { xs: 2, md: 1.5 } }}
+        >
+          <Container maxWidth="lg">
+            <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 0.5 }}>
+              <Typography
+                id="landing-lawyers"
+                component="h2"
+                variant="overline"
+                sx={{ color: 'primary.main', fontSize: '0.8rem', borderLeft: '3px solid', borderColor: 'brand.gold', pl: 1, lineHeight: 1.6 }}
+              >
+                Verified lawyers
+              </Typography>
+              <Button
+                onClick={() => setExpanded((v) => !v)}
+                aria-expanded={expanded}
+                aria-controls="landing-lawyer-list"
+                sx={{ textTransform: 'none', fontWeight: 600, minHeight: 44 }}
+              >
+                {expanded ? 'Show fewer' : 'Show all lawyers'}
+              </Button>
+            </Box>
+            <LawyerShowcase expanded={expanded} id="landing-lawyer-list" />
+          </Container>
+        </Box>
+      </Box>
+
+      <Box component="footer" sx={{ bgcolor: deepest, color: dim, py: 0.5, flex: '0 0 auto' }}>
+        <Container maxWidth="lg">
+          <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', columnGap: 2.5 }}>
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 2, flexWrap: 'wrap' }}>
+              <Logomark color={onDark} />
+              <Typography variant="caption" sx={{ color: dim }}>
+                © All rights reserved
+              </Typography>
+            </Box>
+            <Box component="nav" aria-label="Footer" sx={{ display: 'flex', alignItems: 'center', gap: 1.5, flexWrap: 'wrap' }}>
+              <Typography component="a" href="/about" sx={footerLink}>
+                About
+              </Typography>
+              <Typography component="a" href="/privacy" sx={footerLink}>
+                Privacy
+              </Typography>
+              <Box
+                sx={{
+                  '& button': { minHeight: 44, px: 0.5, fontSize: '0.8rem', textDecoration: 'underline', textUnderlineOffset: '3px' },
+                  '& button:hover': { color: `${brand.goldBright} !important` },
+                  '& button.Mui-focusVisible': { ...focusOnDark, color: brand.goldBright },
+                }}
+              >
+                <StatusLink color={dim} />
+              </Box>
+            </Box>
           </Box>
         </Container>
       </Box>

@@ -248,6 +248,8 @@ pub struct AffidavitSubmissionHistoryItem {
     pub generic_verification_confidence: Option<f64>,
     pub generic_verification_source_url: Option<String>,
     pub generic_verification_checked_at: Option<DateTime<Utc>>,
+    /// The keys point at ciphertext under a still-live file key.
+    pub encrypted: bool,
 }
 
 /// Detailed information about a signed-up lawyer.
@@ -261,7 +263,7 @@ pub struct LawyerInfo {
 
 /// Lawyer directory entry including their DB-stored practice areas.
 /// Used by `GET /db_api/lawyers` (see [`LawyerInfo`] for the thinner shape used elsewhere).
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, sqlx::FromRow)]
 pub struct LawyerWithSpecialization {
     /// Database ID of the lawyer.
     pub id: i32,
@@ -275,6 +277,10 @@ pub struct LawyerWithSpecialization {
     /// page and, if published, on public Nostr relays via kind 30777), only the underlying
     /// image/detail lookup stays self-scoped by JWT.
     pub has_badge: bool,
+    /// Name verified at approval (`lawyer_profiles.verified_name`); last-resort display name.
+    pub verified_name: Option<String>,
+    /// Last Nostr display name the lawyer saved through MIL - Online; fallback when relays fail.
+    pub nostr_display_name: Option<String>,
 }
 
 /// Request wrapper for base64 encoded data.
