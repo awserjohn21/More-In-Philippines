@@ -67,7 +67,9 @@ export function NewMessageCard({ messagesPath }: { messagesPath: string }) {
       onClose={(_, reason) => {
         if (reason !== "clickaway") setNotice(null);
       }}
-      anchorOrigin={isPhone ? { vertical: "top", horizontal: "center" } : { vertical: "bottom", horizontal: "left" }}
+      anchorOrigin={isPhone ? { vertical: "top", horizontal: "center" } : { vertical: "top", horizontal: "right" }}
+      // Clear of the 74px portal top bar, whose bell and avatar sit in this corner.
+      sx={{ top: { md: 86 } }}
     >
       <Paper
         elevation={6}

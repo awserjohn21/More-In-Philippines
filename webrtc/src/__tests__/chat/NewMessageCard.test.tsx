@@ -36,6 +36,14 @@ test("says who the message is from", () => {
 	expect(screen.getByText(/sent you a message/)).toBeInTheDocument();
 });
 
+test("on a computer it sits at the top right, under the top bar", () => {
+	renderAt("/home");
+	act(() => {
+		announceNewMessage(SAUL);
+	});
+	expect(screen.getByRole("status").closest(".MuiSnackbar-root")).toHaveClass("MuiSnackbar-anchorOriginTopRight");
+});
+
 test("falls back to a short npub when their profile isn't loaded yet", () => {
 	(readProfile as jest.Mock).mockReturnValue(null);
 	renderAt("/home");
