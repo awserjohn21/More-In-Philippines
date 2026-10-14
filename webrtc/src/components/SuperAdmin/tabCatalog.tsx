@@ -76,11 +76,11 @@ export const TAB_META: Record<TabKey, { label: string; icon: React.ReactNode; pa
  * the product name, palette and logo for the whole instance, including the pages shown before
  * anyone logs in -- that is the deployment's identity, not casework.
  *
- * `"super_admin"` below is the wire role value (matched against `AuthContextRole` and the DB),
- * not the "Host" product/UI term -- see the boundary note on `AuthContextRole` in
- * `Utils/AuthContext.ts` and `webrtc/docs/Change-Code-docs.md`. Left as `super_admin` on
- * purpose: this array is also regexed by `tabEligibility.parity.test.ts` against the Rust
- * `TAB_ELIGIBILITY`, so the two must keep using the identical string.
+ * `"super_admin"` below is the browser's own context key for the Host (`AuthContextRole`), not the "Host"
+ * product/UI term and no longer the role value on the wire: since stage C the server stores and mints `host`,
+ * and `normalizeWireRole` in `Utils/AuthContext.ts` maps what it receives onto this key. The parity test
+ * (`tabEligibility.parity.test.ts`) regexes the Rust `TAB_ELIGIBILITY` and applies that same mapping, so the
+ * two stay in lockstep. See the boundary note on `AuthContextRole` and `webrtc/docs/Change-Code-docs.md`.
  */
 export const TAB_ELIGIBILITY: Record<TabKey, readonly AuthContextRole[]> = {
   lawyers: ["super_admin", "paralegal"],

@@ -85,7 +85,7 @@ fn label_and_accent(badge_type: &str) -> (String, Rgb<u8>) {
         // alt text used elsewhere in the app.
         "lawyer" => ("CERTIFIED MoreInLawyer".to_string(), GOLD),
         "paralegal" => ("PARALEGAL".to_string(), SAGE),
-        "super_admin" | "host" => ("SUPER ADMIN".to_string(), CLAY),
+        "host" => ("SUPER ADMIN".to_string(), CLAY),
         other => (other.to_uppercase().replace('_', " "), GOLD),
     }
 }
@@ -212,7 +212,7 @@ mod tests {
 
     #[test]
     fn badge_generates_nonempty_jpeg_per_role() {
-        for badge_type in ["lawyer", "paralegal", "super_admin"] {
+        for badge_type in ["lawyer", "paralegal", "host"] {
             let bytes = generate_badge_image(
                 "Juan dela Cruz",
                 "npub1qexampleexampleexampleexampleexampleexample",
