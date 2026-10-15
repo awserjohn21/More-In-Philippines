@@ -26,7 +26,7 @@ use crate::components::structs::auth::{
     ChallengeQuery, ChallengeStore, Claims, NostrEventPayload, SignupRequest, UserInfo,
     VerifyLoginRequest,
 };
-use crate::components::structs::roles::canonical_role;
+use crate::components::structs::roles::is_session_role;
 
 static JWT_SECRET: OnceLock<String> = OnceLock::new();
 
@@ -401,7 +401,9 @@ pub fn verify_signature(event: &NostrEventPayload, sig_hex: &str) -> bool {
 pub fn refresh_cookie_name_for_role(role: &str) -> &'static str {
     match role {
         "lawyer" => "refresh_token_lawyer",
-        // The cookie name is a wire value browsers already hold, so the Host keeps it under either role.
+        // Not a role value: `super_admin` is the browser's frozen context key (the `X-Auth-Context` header
+        // it sends) and `refresh_token_super_admin` the cookie name browsers already hold. `host` is the
+        // role claim this is called with at the end of a refresh. Both select the same cookie.
         "super_admin" | "host" => "refresh_token_super_admin",
         "paralegal" => "refresh_token_paralegal",
         _ => "refresh_token_client",
@@ -683,6 +685,16 @@ async fn validate_refresh_token(pool: &sqlx::PgPool, token_str: &str) -> Result<
         return Err(ApiError::Unauthorized("Not a refresh token".into()));
     }
 
+    // A token minted before the Host rename finished (migration 105) still says `super_admin`, which is
+    // no longer a role. It is refused here, per candidate, so a stale cookie of this name can never mask a
+    // valid `host` one; the browser treats the 401 as "signed out" and one sign-in mints a `host` token.
+    if !is_session_role(&claims.role) {
+        warn!(user_id = claims.user_id, role = %claims.role, "[AUTH] refresh token carries a retired role; sign in again");
+        return Err(ApiError::Unauthorized(
+            "Your session has expired. Please sign in again.".into(),
+        ));
+    }
+
     let user_id = claims.user_id;
 
     // Everything below validates the *token*; nothing validates the *account*. Without this
@@ -773,7 +785,8 @@ pub async fn refresh_token(
     // `X-Auth-Context` only selects *which* cookie to read -- it carries no authority of its
     // own. The role that actually gets minted below comes from `claims.role`, decoded out of
     // whichever cookie this picks, and the *response* cookie name is re-derived from that same
-    // `claims.role` at the end of this function. Sending `X-Auth-Context: super_admin` with
+    // `claims.role` at the end of this function. (`super_admin` here is the browser's frozen context key,
+    // not a role value; it still selects the Host's cookie.) Sending `X-Auth-Context: super_admin` with
     // only a `client` cookie set fails at the "No refresh token cookie" check just below --
     // there is no escalation surface here, only a lookup key. Kept as an explicit allowlist
     // (rather than passing the header straight to `refresh_cookie_name_for_role`, whose `_ =>`
@@ -820,11 +833,7 @@ pub async fn refresh_token(
 
     // At this point, the refresh token is valid. Issue a new access token (and rotate refresh token).
     let npub = claims.sub.clone();
-    // Re-mint under the canonical role instead of copying the old token's. Refresh tokens rotate with a
-    // fresh expiry each time, so copying would let a continuously used Host session carry an old name
-    // for ever; canonicalising upgrades it on its next refresh. A no-op while the Host's stored name and
-    // `HOST_ROLE` coincide, and every other role passes through unchanged.
-    let role = canonical_role(&claims.role).to_string();
+    let role = claims.role.clone();
 
     // Re-read approval_status fresh from the DB (rather than carrying over the old token's
     // value) so it doesn't stay stale for a full refresh-token lifetime (30 days) when it can
@@ -954,7 +963,7 @@ pub async fn verify_challenge(
 pub async fn get_or_create_user(pool: &sqlx::PgPool, npub: &str) -> Result<UserInfo, ApiError> {
     if let Some(user) = sqlx::query_as!(
         UserInfo,
-        "SELECT u.id, u.npub, u.role, u.role = 'lawyer' AS \"is_lawyer!\", aa.approval_status AS \"approval_status!\", u.role IN ('super_admin', 'host') AS \"is_super_admin!\", aa.rejection_feedback, u.profile_pic_url, u.lightning_contact, lp.consultation_fee_sats, lpm.onchain_address FROM users u JOIN account_approval aa ON aa.user_id = u.id LEFT JOIN lawyer_profiles lp ON lp.user_id = u.id LEFT JOIN lawyer_payment_methods lpm ON lpm.user_id = u.id WHERE u.npub = $1",
+        "SELECT u.id, u.npub, u.role, u.role = 'lawyer' AS \"is_lawyer!\", aa.approval_status AS \"approval_status!\", u.role = 'host' AS \"is_super_admin!\", aa.rejection_feedback, u.profile_pic_url, u.lightning_contact, lp.consultation_fee_sats, lpm.onchain_address FROM users u JOIN account_approval aa ON aa.user_id = u.id LEFT JOIN lawyer_profiles lp ON lp.user_id = u.id LEFT JOIN lawyer_payment_methods lpm ON lpm.user_id = u.id WHERE u.npub = $1",
         npub
     )
     .fetch_optional(pool)
@@ -966,7 +975,7 @@ pub async fn get_or_create_user(pool: &sqlx::PgPool, npub: &str) -> Result<UserI
     // Create new user if non existent
     let new_user = sqlx::query_as!(
         UserInfo,
-        "INSERT INTO users (npub) VALUES ($1) RETURNING id, npub, role, role = 'lawyer' AS \"is_lawyer!\", 'approved'::text AS \"approval_status!\", role IN ('super_admin', 'host') AS \"is_super_admin!\", NULL::text AS \"rejection_feedback?\", profile_pic_url, lightning_contact, NULL::int4 AS \"consultation_fee_sats?\", NULL::text AS \"onchain_address?\"",
+        "INSERT INTO users (npub) VALUES ($1) RETURNING id, npub, role, role = 'lawyer' AS \"is_lawyer!\", 'approved'::text AS \"approval_status!\", role = 'host' AS \"is_super_admin!\", NULL::text AS \"rejection_feedback?\", profile_pic_url, lightning_contact, NULL::int4 AS \"consultation_fee_sats?\", NULL::text AS \"onchain_address?\"",
         npub
     )
     .fetch_one(pool)
@@ -1105,8 +1114,9 @@ mod role_tests {
     use super::*;
 
     #[test]
-    fn the_hosts_refresh_cookie_keeps_its_name_under_either_role() {
-        // The cookie name is a wire value browsers already hold; renaming the role must not rename it.
+    fn the_hosts_refresh_cookie_keeps_its_name_for_both_the_context_key_and_the_role() {
+        // The cookie name and the `X-Auth-Context` value are wire values browsers already hold; renaming
+        // the role must not rename them.
         assert_eq!(
             refresh_cookie_name_for_role("super_admin"),
             "refresh_token_super_admin"
@@ -1134,13 +1144,11 @@ mod role_tests {
     }
 
     #[test]
-    fn a_refreshed_role_is_re_minted_canonically_and_only_the_host_changes() {
-        // What `refresh_token` now does with the role it read off the old token.
-        let refreshed = |old: &str| canonical_role(old).to_string();
-        assert_eq!(refreshed("host"), refreshed("super_admin"));
-        assert_eq!(refreshed("lawyer"), "lawyer");
-        assert_eq!(refreshed("client"), "client");
-        assert_eq!(refreshed("paralegal"), "paralegal");
+    fn refresh_carries_session_roles_forward_and_refuses_the_retired_host_name() {
+        for r in ["client", "lawyer", "paralegal", "host"] {
+            assert!(is_session_role(r), "{r} must refresh");
+        }
+        assert!(!is_session_role("super_admin"));
     }
 }
 

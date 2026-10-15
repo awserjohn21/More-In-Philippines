@@ -33,7 +33,7 @@ use crate::components::services::badge_issuance::{
     attempt_account_badge, attempt_account_badge_if_absent, has_active_badge,
 };
 use crate::components::structs::auth::{ChallengeStore, LoginUserRow, VerifyLoginRequest};
-use crate::components::structs::roles::{canonical_role, is_host_role, HOST_ROLE};
+use crate::components::structs::roles::{is_host_role, HOST_ROLE};
 
 use actix_web::cookie::Cookie;
 use chrono::{Duration as ChronoDuration, Utc};
@@ -70,8 +70,7 @@ pub struct SessionGrant {
 /// precedence now lives in migration 077's backfill and the transition-window trigger.
 pub fn resolve_role(user: &LoginUserRow) -> &'static str {
     match user.role.as_str() {
-        // Either name for the Host resolves to the one value that is minted into tokens.
-        "super_admin" | "host" => HOST_ROLE,
+        "host" => HOST_ROLE,
         "paralegal" => "paralegal",
         "lawyer" => "lawyer",
         // Includes `tech`: the vocabulary accepts it, but it is granted nothing, so an account that
@@ -85,13 +84,12 @@ pub fn resolve_role(user: &LoginUserRow) -> &'static str {
 fn holds_role(user: &LoginUserRow, role: &str) -> bool {
     match role {
         "client" => true,
-        // Compared by canonical form, so the Host holds the Host role under either name.
-        other => canonical_role(&user.role) == canonical_role(other),
+        other => user.role == other,
     }
 }
 
 /// The `(code, message)` for a login attempt as a role the account does not hold. Keyed by
-/// [`is_host_role`] rather than a literal, so the Host keeps its specific error under either name.
+/// [`is_host_role`] rather than a literal.
 fn role_not_held_error(role: &str) -> (&'static str, &'static str) {
     if is_host_role(role) {
         ("NOT_SUPER_ADMIN", "Not a super admin")
@@ -436,7 +434,7 @@ mod tests {
 
     #[test]
     fn resolves_each_role_from_the_column() {
-        assert_eq!(resolve_role(&row("super_admin")), HOST_ROLE);
+        assert_eq!(resolve_role(&row("host")), HOST_ROLE);
         assert_eq!(resolve_role(&row("paralegal")), "paralegal");
         assert_eq!(resolve_role(&row("lawyer")), "lawyer");
         assert_eq!(resolve_role(&row("client")), "client");
@@ -453,23 +451,25 @@ mod tests {
     }
 
     #[test]
-    fn the_host_resolves_and_holds_its_role_under_either_name() {
+    fn the_host_resolves_and_holds_its_role() {
         assert_eq!(resolve_role(&row("host")), HOST_ROLE);
-        assert!(holds_role(&row("host"), "super_admin"));
-        assert!(holds_role(&row("super_admin"), "host"));
+        assert!(holds_role(&row("host"), "host"));
         assert!(!holds_role(&row("paralegal"), "host"));
-        assert!(!holds_role(&row("lawyer"), "super_admin"));
+        assert!(!holds_role(&row("lawyer"), "host"));
     }
 
     #[test]
-    fn the_host_gets_its_specific_error_under_either_name() {
-        assert_eq!(
-            role_not_held_error("super_admin"),
-            ("NOT_SUPER_ADMIN", "Not a super admin")
-        );
+    fn the_retired_host_name_resolves_to_the_least_privileged_and_holds_nothing() {
+        // The CHECK no longer allows it; if a row somehow held it, it must not be privileged.
+        assert_eq!(resolve_role(&row("super_admin")), "client");
+        assert!(!holds_role(&row("super_admin"), "host"));
+    }
+
+    #[test]
+    fn the_host_gets_its_specific_error() {
         assert_eq!(
             role_not_held_error("host"),
-            role_not_held_error("super_admin")
+            ("NOT_SUPER_ADMIN", "Not a super admin")
         );
         assert_eq!(role_not_held_error("paralegal").0, "NOT_PARALEGAL");
         assert_eq!(role_not_held_error("lawyer").0, "NOT_AUTHORIZED");
@@ -477,9 +477,9 @@ mod tests {
     }
 
     #[test]
-    fn staff_get_a_badge_backfill_under_either_host_name() {
-        assert!(backfills_staff_badge("super_admin"));
+    fn staff_get_a_badge_backfill() {
         assert!(backfills_staff_badge("host"));
+        assert!(!backfills_staff_badge("super_admin"));
         assert!(backfills_staff_badge("paralegal"));
         assert!(!backfills_staff_badge("lawyer"));
         assert!(!backfills_staff_badge("client"));
@@ -490,8 +490,8 @@ mod tests {
     fn holds_role_is_exact_for_everything_but_client() {
         // A super admin is no longer also a lawyer: the legacy /verify_lawyer wrapper must
         // refuse them, where the old independent flags let them through.
-        let u = row("super_admin");
-        assert!(holds_role(&u, "super_admin"));
+        let u = row("host");
+        assert!(holds_role(&u, "host"));
         assert!(!holds_role(&u, "lawyer"));
         assert!(!holds_role(&u, "paralegal"));
         // Every account can hold a client session.
