@@ -552,3 +552,53 @@ describe("retiring this device's mailbox key", () => {
 		});
 	});
 });
+
+// A reload replays each room's history from the relays. Re-processing an event the engine already
+// finished costs a full save each (about 2,000 saves for a 1,000-message chat) and changes nothing.
+describe("a reload's replay of room history", () => {
+	let inbox: { close: () => void } | undefined;
+	afterEach(() => inbox?.close());
+
+	const openWith = async (alreadyProcessed: (id: string) => Promise<boolean>) => {
+		let onevent: ((e: NostrEvent) => void) | undefined;
+		const pool: RelayPool = {
+			publish: () => [],
+			subscribeMany: (_relays, filter, handlers) => {
+				if ((filter as { kinds: number[] }).kinds[0] === 445) onevent = handlers.onevent;
+				return { close: jest.fn() };
+			},
+		};
+		const session = {
+			getGroups: jest.fn(async () => [{ mlsGroupId: "g1", nostrGroupId: "ng1", name: "Direct message", memberPubkeys: [] }]),
+			alreadyProcessed: jest.fn(alreadyProcessed),
+			processMessage: jest.fn(async () => ({ type: "message", id: "x", sender: "peer", content: "hi", tags: [], createdAt: 1 })),
+		} as unknown as MlsSession;
+		const handlers = { onMessage: jest.fn() };
+		inbox = openInbox(session, "own", new Uint8Array(32), ["wss://r"], handlers, pool);
+		const tick = () => new Promise((r) => setTimeout(r, 0));
+		await tick();
+		const deliver = async (id: string) => {
+			onevent?.({ id, kind: 445, tags: [["h", "ng1"]], content: "", pubkey: "x", sig: "", created_at: 0 } as unknown as NostrEvent);
+			await tick();
+		};
+		return { session, handlers, deliver };
+	};
+
+	test("skips an event this device already finished, and processes a new one", async () => {
+		const { session, handlers, deliver } = await openWith(async (id) => id === "old");
+		await deliver("old");
+		expect(session.processMessage).not.toHaveBeenCalled();
+		await deliver("new");
+		expect(session.processMessage).toHaveBeenCalledTimes(1);
+		expect(handlers.onMessage).toHaveBeenCalledTimes(1);
+	});
+
+	test("if the check fails, the event is processed as before", async () => {
+		const { session, deliver } = await openWith(async () => {
+			throw new Error("engine busy");
+		});
+		await deliver("unknown");
+		expect(session.processMessage).toHaveBeenCalledTimes(1);
+	});
+});
+

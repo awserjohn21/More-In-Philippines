@@ -130,6 +130,8 @@ export interface MlsSession {
    */
   createMessage(mlsGroupId: string, text: string, tagsJson?: string, sentAtSecs?: number): Promise<string>;
   processMessage(messageEventJson: string): Promise<MlsIncoming>;
+  /** Whether a group event is already done with here, so a relay's replay of it can be skipped. */
+  alreadyProcessed(eventIdHex: string): Promise<boolean>;
   getGroups(): Promise<MlsGroupInfo[]>;
   getMessages(mlsGroupId: string): Promise<MlsMessage[]>;
   /** Hex-encoded full storage state, to cache and pass to `createEngine` on reload (AD-65 M2). */
@@ -263,6 +265,9 @@ export async function createEngine(secretKey: string, snapshotHex?: string, devi
     },
     async processMessage(messageEventJson) {
       return JSON.parse(inner.processMessage(messageEventJson)) as MlsIncoming;
+    },
+    async alreadyProcessed(eventIdHex) {
+      return inner.alreadyProcessed(eventIdHex);
     },
     async getGroups() {
       return JSON.parse(inner.getGroups()) as MlsGroupInfo[];

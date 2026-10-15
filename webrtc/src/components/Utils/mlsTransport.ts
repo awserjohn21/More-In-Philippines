@@ -576,6 +576,14 @@ export function openInbox(
   const onGroupMessage = async (e: NostrEvent) => {
     if (seen.has(e.id)) return;
     seen.add(e.id);
+    // `seen` is empty after a reload, when relays replay each room's whole history. Processing an
+    // event again changes nothing but costs a full save of the engine, about 2,000 saves for a
+    // 1,000-message chat.
+    try {
+      if (await session.alreadyProcessed(e.id)) return;
+    } catch {
+      // Unknown: process it as usual.
+    }
     const nostrGroupId = e.tags.find((t) => t[0] === "h")?.[1] ?? "";
     try {
       const res = await session.processMessage(JSON.stringify(e));

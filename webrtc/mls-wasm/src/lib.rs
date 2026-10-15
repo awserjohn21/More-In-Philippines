@@ -456,6 +456,28 @@ impl MlsEngine {
         serde_json::to_string(&event).map_err(err)
     }
 
+    /// Whether this engine is already done with a group event, so a reload's replay of it can be
+    /// skipped. Re-processing one does nothing useful yet costs a full save, and for a received
+    /// message mdk marks it failed. These are the states mdk itself won't act on again; my own
+    /// unechoed send and a message marked for retry still go through.
+    #[wasm_bindgen(js_name = alreadyProcessed)]
+    pub fn already_processed(&self, event_id_hex: &str) -> Result<bool, JsError> {
+        use mdk_storage_traits::messages::types::ProcessedMessageState as State;
+        use mdk_storage_traits::messages::MessageStorage;
+        let id = EventId::from_hex(event_id_hex).map_err(err)?;
+        let state = self
+            .storage
+            .find_processed_message_by_event_id(&id)
+            .map_err(err)?
+            .map(|p| p.state);
+        Ok(matches!(
+            state,
+            Some(
+                State::Processed | State::ProcessedCommit | State::Failed | State::EpochInvalidated
+            )
+        ))
+    }
+
     /// Process an incoming MLS event (JSON). For an application (chat) message,
     /// returns `{ type: "message", sender, content, tags, createdAt }`; for
     /// control traffic (commits/proposals) returns `{ type: "control" }`.
@@ -1083,6 +1105,121 @@ mod tests {
 
     // Multi-device: the same person on two devices (an office PC and a phone) must be two
     // separate members of the same room, so each device reads everything sent after it joined.
+
+    #[test]
+    fn a_reload_skips_events_this_device_already_finished() {
+        let alice = MlsEngine::create(&Keys::generate().secret_key().to_secret_hex()).unwrap();
+        let bob = MlsEngine::create(&Keys::generate().secret_key().to_secret_hex()).unwrap();
+        let room = room_between(&alice, &bob);
+        let sent = alice.create_message(&room, "hello", "[]", None).unwrap();
+        let event: Event = serde_json::from_str(&sent).unwrap();
+        let id = event.id.to_hex();
+
+        assert!(
+            !alice.already_processed(&id).unwrap(),
+            "my own send still needs its echo"
+        );
+        assert!(!bob.already_processed(&id).unwrap());
+        bob.process_message(&sent).unwrap();
+        assert!(bob.already_processed(&id).unwrap());
+        // Earlier builds replayed it on every reload, which marks it failed: still finished.
+        bob.mdk.process_message(&event).unwrap();
+        assert!(bob.already_processed(&id).unwrap());
+        alice.mdk.process_message(&event).unwrap();
+        assert!(
+            alice.already_processed(&id).unwrap(),
+            "finished once its echo is seen"
+        );
+    }
+
+    /// Run with `cargo test --release measure_ -- --ignored --nocapture`. Prints what a long chat
+    /// costs: one save of the store, one restore, and a page reload's replay of known events.
+    #[test]
+    #[ignore]
+    fn measure_a_long_conversation() {
+        use std::time::Instant;
+        let alice = MlsEngine::create(&Keys::generate().secret_key().to_secret_hex()).unwrap();
+        let bob = MlsEngine::create(&Keys::generate().secret_key().to_secret_hex()).unwrap();
+        let room = room_between(&alice, &bob);
+        let text = "A typical line about the hearing on Thursday, the documents, and the fee.";
+        let mut from_alice = Vec::new();
+        let mut from_bob = Vec::new();
+        for _ in 0..1000 {
+            let sent = alice.create_message(&room, text, "[]", None).unwrap();
+            let id =
+                serde_json::from_str::<serde_json::Value>(&bob.process_message(&sent).unwrap())
+                    .unwrap()["id"]
+                    .as_str()
+                    .unwrap()
+                    .to_owned();
+            let receipt = bob
+                .create_message(&room, "", &json!([["ack-of", id]]).to_string(), None)
+                .unwrap();
+            alice.process_message(&receipt).unwrap();
+            from_alice.push(sent);
+            from_bob.push(receipt);
+        }
+
+        let started = Instant::now();
+        let saved = bob.export_snapshot().unwrap();
+        let save_ms = started.elapsed().as_millis();
+        let started = Instant::now();
+        let restored =
+            MlsEngine::create_with_snapshot(&bob.keys.secret_key().to_secret_hex(), &saved)
+                .unwrap();
+        let restore_ms = started.elapsed().as_millis();
+        drop(restored);
+        println!(
+            "store after 1000 messages + 1000 receipts: {} hex chars ({:.1} MB)",
+            saved.len(),
+            saved.len() as f64 / 1e6
+        );
+        println!("one save (export + hex): {save_ms} ms; one restore: {restore_ms} ms");
+
+        let replay = |events: &[String], label: &str| {
+            use mdk_core::messages::MessageProcessingResult as R;
+            use mdk_storage_traits::messages::MessageStorage;
+            let mut results = std::collections::BTreeMap::<String, usize>::new();
+            let mut states = std::collections::BTreeMap::<String, usize>::new();
+            let started = Instant::now();
+            for json in events {
+                let event: Event = serde_json::from_str(json).unwrap();
+                let name = match bob.mdk.process_message(&event) {
+                    Ok(R::ApplicationMessage(_)) => "Ok message".to_owned(),
+                    Ok(R::Unprocessable { .. }) => "Ok unprocessable".to_owned(),
+                    Ok(_) => "Ok other".to_owned(),
+                    Err(e) => format!("Err {e}"),
+                };
+                *results.entry(name).or_default() += 1;
+            }
+            let ms = started.elapsed().as_millis();
+            for json in events {
+                let event: Event = serde_json::from_str(json).unwrap();
+                let state = bob
+                    .storage
+                    .find_processed_message_by_event_id(&event.id)
+                    .unwrap()
+                    .map(|p| p.state.to_string())
+                    .unwrap_or_else(|| "none".to_owned());
+                *states.entry(state).or_default() += 1;
+            }
+            println!("reload replay of {} {label}: {ms} ms, results {results:?}, record states after {states:?}", events.len());
+            results
+                .iter()
+                .filter(|(k, _)| k.starts_with("Ok"))
+                .map(|(_, v)| v)
+                .sum::<usize>()
+        };
+        let ok_received = replay(&from_alice, "messages already received");
+        let ok_own = replay(&from_bob, "own sends, first relay echo");
+        let ok_own_again = replay(&from_bob, "own sends, echo replayed on a later reload");
+        println!(
+            "saves a reload triggers today: about {} x {save_ms} ms = {} ms",
+            ok_received + ok_own_again,
+            (ok_received + ok_own_again) as u128 * save_ms
+        );
+        let _ = ok_own;
+    }
 
     fn content_of(processed: &str) -> String {
         let value: serde_json::Value = serde_json::from_str(processed).unwrap();

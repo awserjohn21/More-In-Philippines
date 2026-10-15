@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback } from "react";
+import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import { useSearchParams } from "react-router-dom";
 import { format, isToday, isYesterday } from "date-fns";
 import {
@@ -125,7 +125,7 @@ function mapConversation(row: ConversationApiRow): Conversation {
 export default function LawyerMessages() {
   const theme = useTheme();
   const isMobile = useMediaQuery(theme.breakpoints.down("md"));
-  const ownBubble = ownBubbleColors(theme);
+  const ownBubble = useMemo(() => ownBubbleColors(theme), [theme]);
 
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [loadPhase, setLoadPhase] = useState<"loading" | "error" | "empty" | "loaded">("loading");
@@ -172,7 +172,10 @@ export default function LawyerMessages() {
     refresh: refreshAttachments,
     withdrawnCount,
   } = useConversationAttachments(activeConv?.conversationId ?? null);
-  const attachmentStatusBySha = new Map((attachmentStatus?.blobs ?? []).map((b) => [b.sha256, b]));
+  const attachmentStatusBySha = useMemo(
+    () => new Map((attachmentStatus?.blobs ?? []).map((b) => [b.sha256, b])),
+    [attachmentStatus],
+  );
   const archiveRows = buildArchiveRows(messages, attachmentStatus, resolvedPeerId);
 
   // ── fetch conversations ────────────────────────────────────────────────────
@@ -561,6 +564,81 @@ export default function LawyerMessages() {
     </Box>
   );
 
+  // Bubbles stay out of the keystroke re-render: replyText is page state, and drawing every
+  // bubble again on each key made typing lag in a long conversation.
+  const bubbles = useMemo(
+    () =>
+      messages.map((msg, i) => {
+        const isMe = resolvedPeerId !== null ? msg.sender_user_id !== resolvedPeerId : true;
+        const date = new Date(msg.created_at);
+        const prevMsg = messages[i - 1];
+        const showDate =
+          !prevMsg ||
+          format(new Date(prevMsg.created_at), "yyyy-MM-dd") !== format(date, "yyyy-MM-dd");
+
+        return (
+          <Box key={msg.id}>
+            {showDate && (
+              <Box sx={{ display: "flex", justifyContent: "center", my: 1.5 }}>
+                <Typography
+                  variant="caption"
+                  sx={{
+                    bgcolor: "background.paper",
+                    border: "1px solid",
+                    borderColor: "divider",
+                    px: 1.5,
+                    py: 0.25,
+                    borderRadius: 10,
+                    color: "text.secondary",
+                  }}
+                >
+                  {isToday(date) ? "Today" : isYesterday(date) ? "Yesterday" : format(date, "MMMM d, yyyy")}
+                </Typography>
+              </Box>
+            )}
+
+            <Box sx={{ display: "flex", justifyContent: isMe ? "flex-end" : "flex-start" }}>
+              <Box
+                sx={{
+                  maxWidth: "72%",
+                  px: 2,
+                  py: 1.25,
+                  borderRadius: isMe ? "18px 18px 4px 18px" : "18px 18px 18px 4px",
+                  border: "1px solid",
+                  borderColor: isMe ? ownBubble.borderColor : "transparent",
+                  bgcolor: isMe ? ownBubble.bgcolor : "background.paper",
+                  color: "text.primary",
+                  boxShadow: "0 1px 2px rgba(0,0,0,0.08)",
+                  wordBreak: "break-word",
+                }}
+              >
+                {msg.attachments && msg.attachments.length > 0 && (
+                  <Stack spacing={0.75} sx={{ mb: msg.body ? 0.75 : 0 }}>
+                    {msg.attachments.map((att) => (
+                      <AttachmentBubble
+                        key={att.imetaTagJson}
+                        attachment={att}
+                        decryptAttachment={decryptAttachment}
+                        status={attachmentStatusBySha.get(ciphertextHashFromUrl(att.url))}
+                        serverNow={attachmentStatus?.server_now}
+                      />
+                    ))}
+                  </Stack>
+                )}
+                {msg.body && <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap' }}>{msg.body}</Typography>}
+                <MessageMeta
+                  time={format(date, "h:mm a")}
+                  status={msg.status}
+                  onRetry={() => msg.clientId && retryMessage(msg.clientId)}
+                />
+              </Box>
+            </Box>
+          </Box>
+        );
+      }),
+    [messages, resolvedPeerId, ownBubble, decryptAttachment, attachmentStatusBySha, attachmentStatus?.server_now, retryMessage],
+  );
+
   const renderThread = () => {
     if (!activeConv) {
       return (
@@ -711,74 +789,7 @@ export default function LawyerMessages() {
             peers={activeConv ? [{ npub: activeConv.peerNpub, label: activeConv.displayName }] : []}
           />
 
-          {messages.map((msg, i) => {
-            const isMe = resolvedPeerId !== null ? msg.sender_user_id !== resolvedPeerId : true;
-            const date = new Date(msg.created_at);
-            const prevMsg = messages[i - 1];
-            const showDate =
-              !prevMsg ||
-              format(new Date(prevMsg.created_at), "yyyy-MM-dd") !== format(date, "yyyy-MM-dd");
-
-            return (
-              <Box key={msg.id}>
-                {showDate && (
-                  <Box sx={{ display: "flex", justifyContent: "center", my: 1.5 }}>
-                    <Typography
-                      variant="caption"
-                      sx={{
-                        bgcolor: "background.paper",
-                        border: "1px solid",
-                        borderColor: "divider",
-                        px: 1.5,
-                        py: 0.25,
-                        borderRadius: 10,
-                        color: "text.secondary",
-                      }}
-                    >
-                      {isToday(date) ? "Today" : isYesterday(date) ? "Yesterday" : format(date, "MMMM d, yyyy")}
-                    </Typography>
-                  </Box>
-                )}
-
-                <Box sx={{ display: "flex", justifyContent: isMe ? "flex-end" : "flex-start" }}>
-                  <Box
-                    sx={{
-                      maxWidth: "72%",
-                      px: 2,
-                      py: 1.25,
-                      borderRadius: isMe ? "18px 18px 4px 18px" : "18px 18px 18px 4px",
-                      border: "1px solid",
-                      borderColor: isMe ? ownBubble.borderColor : "transparent",
-                      bgcolor: isMe ? ownBubble.bgcolor : "background.paper",
-                      color: "text.primary",
-                      boxShadow: "0 1px 2px rgba(0,0,0,0.08)",
-                      wordBreak: "break-word",
-                    }}
-                  >
-                    {msg.attachments && msg.attachments.length > 0 && (
-                      <Stack spacing={0.75} sx={{ mb: msg.body ? 0.75 : 0 }}>
-                        {msg.attachments.map((att) => (
-                          <AttachmentBubble
-                            key={att.imetaTagJson}
-                            attachment={att}
-                            decryptAttachment={decryptAttachment}
-                            status={attachmentStatusBySha.get(ciphertextHashFromUrl(att.url))}
-                            serverNow={attachmentStatus?.server_now}
-                          />
-                        ))}
-                      </Stack>
-                    )}
-                    {msg.body && <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap' }}>{msg.body}</Typography>}
-                    <MessageMeta
-                      time={format(date, "h:mm a")}
-                      status={msg.status}
-                      onRetry={() => msg.clientId && retryMessage(msg.clientId)}
-                    />
-                  </Box>
-                </Box>
-              </Box>
-            );
-          })}
+          {bubbles}
         </Box>
 
         {/* Compose */}

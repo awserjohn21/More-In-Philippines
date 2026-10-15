@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback } from "react";
+import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import { useSearchParams } from "react-router-dom";
 import { format, isToday, isYesterday } from "date-fns";
 import {
@@ -114,7 +114,7 @@ function mapConversation(row: ConversationApiRow): Conversation {
 export default function ClientMessages() {
   const theme = useTheme();
   const isMobile = useMediaQuery(theme.breakpoints.down("md"));
-  const ownBubble = ownBubbleColors(theme);
+  const ownBubble = useMemo(() => ownBubbleColors(theme), [theme]);
 
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [loadPhase, setLoadPhase] = useState<"loading" | "error" | "empty" | "loaded">("loading");
@@ -164,7 +164,10 @@ export default function ClientMessages() {
     refresh: refreshAttachments,
     withdrawnCount,
   } = useConversationAttachments(activeConv?.conversationId ?? null);
-  const attachmentStatusBySha = new Map((attachmentStatus?.blobs ?? []).map((b) => [b.sha256, b]));
+  const attachmentStatusBySha = useMemo(
+    () => new Map((attachmentStatus?.blobs ?? []).map((b) => [b.sha256, b])),
+    [attachmentStatus],
+  );
   const archiveRows = buildArchiveRows(messages, attachmentStatus, resolvedPeerId);
 
   const [pendingAttachments, setPendingAttachments] = useState<ChatAttachment[]>([]);
@@ -611,6 +614,56 @@ export default function ClientMessages() {
     </Box>
   );
 
+  // Bubbles stay out of the keystroke re-render: replyText is page state, and drawing every
+  // bubble again on each key made typing lag in a long conversation.
+  const bubbles = useMemo(
+    () =>
+      messages.map((msg) => {
+        const isMine = resolvedPeerId ? msg.sender_user_id !== resolvedPeerId : true;
+        return (
+          <Box
+            key={msg.id}
+            sx={{
+              alignSelf: isMine ? "flex-end" : "flex-start",
+              maxWidth: "72%",
+              px: 2,
+              py: 1.25,
+              // Champagne bubble for own messages and a tail on the sender's
+              // side — same treatment as the Lawyer View's Messages tab.
+              borderRadius: isMine ? "18px 18px 4px 18px" : "18px 18px 18px 4px",
+              border: "1px solid",
+              borderColor: isMine ? ownBubble.borderColor : "transparent",
+              bgcolor: isMine ? ownBubble.bgcolor : "background.paper",
+              color: "text.primary",
+              boxShadow: "0 1px 2px rgba(0,0,0,0.08)",
+              wordBreak: "break-word",
+            }}
+          >
+            {msg.attachments && msg.attachments.length > 0 && (
+              <Stack spacing={0.75} sx={{ mb: msg.body ? 0.75 : 0 }}>
+                {msg.attachments.map((att) => (
+                  <AttachmentBubble
+                    key={att.imetaTagJson}
+                    attachment={att}
+                    decryptAttachment={decryptAttachment}
+                    status={attachmentStatusBySha.get(ciphertextHashFromUrl(att.url))}
+                    serverNow={attachmentStatus?.server_now}
+                  />
+                ))}
+              </Stack>
+            )}
+            {msg.body && <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap' }}>{msg.body}</Typography>}
+            <MessageMeta
+              time={formatTimestamp(msg.created_at)}
+              status={msg.status}
+              onRetry={() => msg.clientId && retryMessage(msg.clientId)}
+            />
+          </Box>
+        );
+      }),
+    [messages, resolvedPeerId, ownBubble, decryptAttachment, attachmentStatusBySha, attachmentStatus?.server_now, retryMessage],
+  );
+
   const renderThread = () => {
     if (!activeConv) {
       return (
@@ -693,49 +746,7 @@ export default function ClientMessages() {
           />
 
           {isLoading && <CircularProgress size={24} sx={{ alignSelf: "center", mt: 2 }} />}
-          {messages.map((msg) => {
-            const isMine = resolvedPeerId ? msg.sender_user_id !== resolvedPeerId : true;
-            return (
-              <Box
-                key={msg.id}
-                sx={{
-                  alignSelf: isMine ? "flex-end" : "flex-start",
-                  maxWidth: "72%",
-                  px: 2,
-                  py: 1.25,
-                  // Champagne bubble for own messages and a tail on the sender's
-                  // side — same treatment as the Lawyer View's Messages tab.
-                  borderRadius: isMine ? "18px 18px 4px 18px" : "18px 18px 18px 4px",
-                  border: "1px solid",
-                  borderColor: isMine ? ownBubble.borderColor : "transparent",
-                  bgcolor: isMine ? ownBubble.bgcolor : "background.paper",
-                  color: "text.primary",
-                  boxShadow: "0 1px 2px rgba(0,0,0,0.08)",
-                  wordBreak: "break-word",
-                }}
-              >
-                {msg.attachments && msg.attachments.length > 0 && (
-                  <Stack spacing={0.75} sx={{ mb: msg.body ? 0.75 : 0 }}>
-                    {msg.attachments.map((att) => (
-                      <AttachmentBubble
-                        key={att.imetaTagJson}
-                        attachment={att}
-                        decryptAttachment={decryptAttachment}
-                        status={attachmentStatusBySha.get(ciphertextHashFromUrl(att.url))}
-                        serverNow={attachmentStatus?.server_now}
-                      />
-                    ))}
-                  </Stack>
-                )}
-                {msg.body && <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap' }}>{msg.body}</Typography>}
-                <MessageMeta
-                  time={formatTimestamp(msg.created_at)}
-                  status={msg.status}
-                  onRetry={() => msg.clientId && retryMessage(msg.clientId)}
-                />
-              </Box>
-            );
-          })}
+          {bubbles}
         </Box>
 
         <Box sx={{ p: 2, borderTop: "1px solid", borderColor: "divider", bgcolor: "background.paper" }}>

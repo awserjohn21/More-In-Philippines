@@ -32,6 +32,7 @@ const makeSession = (groups: MlsGroupInfo[]): MlsSession => ({
 	createKeyPackage: jest.fn(async () => "{}"),
 	addMembers: jest.fn(),
 	createGroupWithMembers: jest.fn(),
+	alreadyProcessed: jest.fn(async () => false),
 	mergePendingCommit: jest.fn(),
 	createGroup: jest.fn(),
 	joinGroup: jest.fn(),
