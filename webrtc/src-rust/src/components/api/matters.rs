@@ -15,7 +15,7 @@ use crate::components::errors::ApiError;
 use crate::components::structs::auth::Claims;
 use crate::components::structs::matters::{ListMattersQuery, Matter};
 
-/// Mirrors `matters_status_check` in db/migrations/076_matters_and_case_entity.sql. A closed list
+/// Mirrors `matters_status_check` in db/migrations/archive/076_matters_and_case_entity.sql. A closed list
 /// for the same reason referrals.rs gives: the value is filtered in the UI, so a typo would return
 /// an empty list that looks like "no matters" instead of an error.
 const ALLOWED_STATUSES: &[&str] = &["open", "closed"];

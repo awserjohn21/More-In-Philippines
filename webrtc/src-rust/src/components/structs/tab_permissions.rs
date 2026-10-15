@@ -3,7 +3,7 @@
 //! `authentication::tab_guard::tab_decision`) consult it directly, bounded by the hard,
 //! code-defined `TAB_ELIGIBILITY` ceiling below. The matrix can only RESTRICT within that
 //! ceiling; it can never grant outside it. See `api::tab_permissions` and
-//! `db/migrations/013_persona_tab_permissions.sql` / `021_tab_permissions_authoritative.sql` /
+//! `db/migrations/archive/013_persona_tab_permissions.sql` / `021_tab_permissions_authoritative.sql` /
 //! `045_remove_tech_admin_role.sql` (dropped the `tech_admin` role and the `tickets` /
 //! `techadmin_calendar` tabs when that persona and its ticket board were removed).
 
