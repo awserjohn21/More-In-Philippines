@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT u.id, u.deactivated_at IS NULL AS \"active!\", u.role = 'lawyer' AS \"is_lawyer!\",\n                  aa.approval_status AS \"approval_status!\",\n                  u.role IN ('super_admin', 'host') AS \"is_super_admin!\",\n                  u.role IN ('paralegal', 'tech') AS \"is_paralegal!\"\n           FROM users u JOIN account_approval aa ON aa.user_id = u.id\n           WHERE u.npub = $1",
+  "query": "SELECT u.id, u.deactivated_at IS NULL AS \"active!\", u.role = 'lawyer' AS \"is_lawyer!\",\n                  aa.approval_status AS \"approval_status!\",\n                  u.role = 'host' AS \"is_super_admin!\",\n                  u.role IN ('paralegal', 'tech') AS \"is_paralegal!\"\n           FROM users u JOIN account_approval aa ON aa.user_id = u.id\n           WHERE u.npub = $1",
   "describe": {
     "columns": [
       {
@@ -48,5 +48,5 @@
       null
     ]
   },
-  "hash": "a2fdb6a059cf716d7b6587ccdce82e4e0f3cc456f097df51b3db1615ad4e3ba4"
+  "hash": "6e8901f06095d80750a12087166f559722b6e682fad1cf489fea971921829749"
 }

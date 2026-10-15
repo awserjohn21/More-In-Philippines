@@ -259,7 +259,7 @@ pub async fn verify_lawyer_login(
 
     if user_info.role != "lawyer" {
         // User exists but needs verification — this is the one non-approved case that
-        // legitimately needs a token, to authenticate into /admin/verification.
+        // legitimately needs a token, to authenticate into /admin/signup.
         let (access_token_str, refresh_token_str) =
             issue_token(&pool, &user_info, "lawyer").await?;
         let refresh_cookie = build_refresh_cookie(refresh_token_str, "refresh_token_lawyer");
@@ -269,7 +269,7 @@ pub async fn verify_lawyer_login(
         return Ok(response.json(serde_json::json!({
             "status": "needs_verification",
             "message": "Lawyer verification required",
-            "redirect_to": "/admin/verification",
+            "redirect_to": "/admin/signup",
             "npub": user_info.npub,
             "token": access_token_str
         })));
@@ -326,7 +326,7 @@ pub async fn promote_user(
     debug!(npub = %claims.sub, "promoting user");
     let maybe_user = sqlx::query_as!(
         UserInfo,
-        "SELECT u.id, u.npub, u.role, u.role = 'lawyer' AS \"is_lawyer!\", aa.approval_status AS \"approval_status!\", u.role IN ('super_admin', 'host') AS \"is_super_admin!\", aa.rejection_feedback, u.profile_pic_url, u.lightning_contact, lp.consultation_fee_sats, lpm.onchain_address FROM users u JOIN account_approval aa ON aa.user_id = u.id LEFT JOIN lawyer_profiles lp ON lp.user_id = u.id LEFT JOIN lawyer_payment_methods lpm ON lpm.user_id = u.id WHERE u.npub = $1",
+        "SELECT u.id, u.npub, u.role, u.role = 'lawyer' AS \"is_lawyer!\", aa.approval_status AS \"approval_status!\", u.role = 'host' AS \"is_super_admin!\", aa.rejection_feedback, u.profile_pic_url, u.lightning_contact, lp.consultation_fee_sats, lpm.onchain_address FROM users u JOIN account_approval aa ON aa.user_id = u.id LEFT JOIN lawyer_profiles lp ON lp.user_id = u.id LEFT JOIN lawyer_payment_methods lpm ON lpm.user_id = u.id WHERE u.npub = $1",
         claims.sub
     )
     .fetch_optional(pool.get_ref())

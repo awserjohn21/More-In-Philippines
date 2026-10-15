@@ -98,7 +98,7 @@ jobs:
     steps:
       # Depth 2: the test merge and its parents, enough to diff it against main.
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 2
 
@@ -219,7 +219,7 @@ jobs:
     runs-on: [self-hosted, autodrafter]
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       # Docker is already installed on ubuntu-latest,
       # but this ensures compose v2 is available
       # The image builds inside this builder container, so its CPU set is what the build sees:
@@ -229,12 +229,12 @@ jobs:
       # runners included. Set here, not in Dockerfile.backend, because a Dockerfile change
       # would throw away the cached dependency layer and force exactly that recompile.
       - name: Set up Docker
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
         with:
           driver-opts: cpuset-cpus=0-7
 
       - name: Build backend image (with layer cache)
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
           context: webrtc
           file: webrtc/Dockerfile.backend
@@ -292,7 +292,7 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       # build-backend loaded this run's image into the runner PC's shared Docker daemon.
       # Fail fast with a clear reason if it isn't there (e.g. a leg landed on a runner on
@@ -367,7 +367,7 @@ jobs:
       # blob:none skips old file contents (the repo carries large dumps); git fetches the few
       # it reads on demand.
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
           filter: blob:none
@@ -428,7 +428,7 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       # job.services.<id>.ports is only valid inside a step, not a job-level `env:` block --
       # resolve it once here and export via $GITHUB_ENV so every later step in this job
@@ -460,13 +460,13 @@ jobs:
         # reads rust-toolchain.toml -> installs the pinned toolchain + rustfmt + clippy
 
       - name: Cache cargo registry + target
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
         with:
           workspaces: webrtc/src-rust
 
       - name: Cache sqlx-cli binary
         id: sqlx-cli-cache
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           # CARGO_HOME is job-isolated (see "Ensure cargo/rustup are on PATH" above), so
           # cargo install sqlx-cli lands here now, not the old shared ~/.cargo/bin.
@@ -551,7 +551,7 @@ jobs:
     runs-on: [self-hosted, autodrafter]
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       # `npm run build` compiles mls-wasm first (tsc needs its generated types), so this job needs
       # Rust too. Isolated CARGO_HOME/RUSTUP_HOME for the same reason as code-quality: both can
@@ -572,12 +572,12 @@ jobs:
         run: curl https://rustwasm.github.io/wasm-pack/installer/init.sh -sSf | sh
 
       - name: Cache cargo registry + target
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
         with:
           workspaces: webrtc/mls-wasm
 
       - name: Setup Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version-file: webrtc/.nvmrc
 
@@ -654,7 +654,7 @@ jobs:
       pull-requests: read
     steps:
       - name: Check this commit was merged from a pull request
-        uses: actions/github-script@v7
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7
         with:
           retries: 3 # transient GitHub API errors
           script: |
@@ -712,7 +712,7 @@ jobs:
       # Full history and tags, so `git describe` can find the last release. blob:none skips
       # old file contents (the repo carries large database dumps), so this stays cheap.
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
           filter: blob:none
@@ -728,12 +728,12 @@ jobs:
           echo "Release label: $label"
 
       - name: Sign in to Google Cloud as cd-deployer
-        uses: google-github-actions/auth@v2
+        uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed # v2
         with:
           workload_identity_provider: ${{ env.GCP_WIF_PROVIDER }}
           service_account: ${{ env.GCP_DEPLOY_SA }}
       - name: Set up gcloud
-        uses: google-github-actions/setup-gcloud@v2
+        uses: google-github-actions/setup-gcloud@e427ad8a34f8676edf47cf7d7925499adf3eb74f # v2
       - name: Log Docker in to Artifact Registry
         run: gcloud auth configure-docker "${AR_HOST%%/*}" --quiet
 
@@ -747,14 +747,14 @@ jobs:
 
       # Same 8-thread cap as build-backend: the web image compiles mls-wasm with cargo too.
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
         with:
           driver-opts: cpuset-cpus=0-7
       # Same build args as the `web` service in webrtc/docker-compose.deploy.yaml -- keep the two
       # in sync, since VITE_* values are baked into the bundle at build time. Paths only, never
       # the domain: that keeps this image deployable to production as-is (deploy-production.yaml).
       - name: Build and push web
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
           context: webrtc
           file: webrtc/Dockerfile.frontend
@@ -771,7 +771,7 @@ jobs:
           cache-to: type=gha,mode=max,scope=ad-web,ignore-error=true
       # yjs and peerjs are the same image with a different start command (see the compose file).
       - name: Build and push yjs + peerjs (one image, two names)
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
           context: webrtc
           file: webrtc/Dockerfile.node-services
@@ -869,7 +869,7 @@ jobs:
       CHUNK_BUCKET: ${{ vars.CHUNK_BUCKET || 'moreinlaw-chunk' }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       # Its own toolchain and target dir, kept on the runner between runs: a cold build of
       # onnxruntime and friends is most of this job's time. Not the shared ~/.cargo, which two
@@ -884,12 +884,12 @@ jobs:
           echo "CARGO_TARGET_DIR=$cache/target" >> "$GITHUB_ENV"
 
       - name: Sign in to Google Cloud as cd-deployer
-        uses: google-github-actions/auth@v2
+        uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed # v2
         with:
           workload_identity_provider: ${{ env.GCP_WIF_PROVIDER }}
           service_account: ${{ env.GCP_DEPLOY_SA }}
       - name: Set up gcloud
-        uses: google-github-actions/setup-gcloud@v2
+        uses: google-github-actions/setup-gcloud@e427ad8a34f8676edf47cf7d7925499adf3eb74f # v2
 
       # Signed in before the cut so an unchanged source costs seconds, not a rebuild. Any failure
       # to decide (first run, bad JSON, the published commit gone from the remote) means publish.

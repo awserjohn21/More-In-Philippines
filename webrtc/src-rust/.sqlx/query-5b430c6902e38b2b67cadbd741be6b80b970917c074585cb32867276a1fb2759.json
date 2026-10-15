@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT u.id, u.npub, u.role, u.role = 'lawyer' AS \"is_lawyer!\", aa.approval_status AS \"approval_status!\", u.role IN ('super_admin', 'host') AS \"is_super_admin!\", aa.rejection_feedback, u.profile_pic_url, u.lightning_contact, lp.consultation_fee_sats, lpm.onchain_address FROM users u JOIN account_approval aa ON aa.user_id = u.id LEFT JOIN lawyer_profiles lp ON lp.user_id = u.id LEFT JOIN lawyer_payment_methods lpm ON lpm.user_id = u.id WHERE u.npub = $1",
+  "query": "INSERT INTO users (npub) VALUES ($1) RETURNING id, npub, role, role = 'lawyer' AS \"is_lawyer!\", 'approved'::text AS \"approval_status!\", role = 'host' AS \"is_super_admin!\", NULL::text AS \"rejection_feedback?\", profile_pic_url, lightning_contact, NULL::int4 AS \"consultation_fee_sats?\", NULL::text AS \"onchain_address?\"",
   "describe": {
     "columns": [
       {
@@ -26,7 +26,7 @@
       {
         "ordinal": 4,
         "name": "approval_status!",
-        "type_info": "Varchar"
+        "type_info": "Text"
       },
       {
         "ordinal": 5,
@@ -35,7 +35,7 @@
       },
       {
         "ordinal": 6,
-        "name": "rejection_feedback",
+        "name": "rejection_feedback?",
         "type_info": "Text"
       },
       {
@@ -50,12 +50,12 @@
       },
       {
         "ordinal": 9,
-        "name": "consultation_fee_sats",
+        "name": "consultation_fee_sats?",
         "type_info": "Int4"
       },
       {
         "ordinal": 10,
-        "name": "onchain_address",
+        "name": "onchain_address?",
         "type_info": "Text"
       }
     ],
@@ -69,14 +69,14 @@
       false,
       false,
       null,
-      true,
+      null,
+      null,
       null,
       true,
       true,
-      true,
-      true,
-      true
+      null,
+      null
     ]
   },
-  "hash": "2bec7884b68b417b04761c7e77253f4a28f7556ec69a72c6ee55df4e02b2ff3d"
+  "hash": "5b430c6902e38b2b67cadbd741be6b80b970917c074585cb32867276a1fb2759"
 }

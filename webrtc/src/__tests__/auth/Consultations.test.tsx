@@ -174,6 +174,35 @@ describe('Consultations (Bookings) page', () => {
     expect(within(pastSection).getByText('npub1jam…james')).toBeInTheDocument();
   });
 
+  it('hides the Pending verification section when nothing is pending', async () => {
+    renderPage();
+
+    await screen.findByTestId('scheduled-section');
+    expect(screen.queryByTestId('pending-verification-section')).not.toBeInTheDocument();
+  });
+
+  it('shows the Pending verification section when a booking is pending', async () => {
+    const now = Date.now();
+    const iso = (ms: number) => new Date(ms).toISOString();
+    mockedApi.get.mockImplementation((url: string) => {
+      if (url === '/db_api/user') {
+        return Promise.resolve({ data: { user: { npub: 'npub1client', display_name: 'Alice' } } });
+      }
+      if (url === '/db_api/lawyers') return Promise.resolve({ data: [] });
+      if (url === '/db_api/my_client_bookings') {
+        return Promise.resolve({ data: [{
+          id: 9, lawyer_id: 2, lawyer_npub: 'npub1james00000000000james',
+          start_time: iso(now - 5 * 86_400_000), end_time: iso(now - 5 * 86_400_000 + 45 * 60_000),
+          status: 'booked', reason: null, attorney_confirmed: false,
+        }] });
+      }
+      return Promise.reject(new Error(`unexpected url: ${url}`));
+    });
+    renderPage();
+
+    expect(await screen.findByTestId('pending-verification-section')).toBeInTheDocument();
+  });
+
   it('keeps a past unconfirmed booking flagged rather than rolling it into Completed', async () => {
     // The lawyer never confirmed and the slot has come and gone. Classifying by the clock
     // alone would call that "completed" and retire it from view, so the client would never
