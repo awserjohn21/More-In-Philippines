@@ -1,4 +1,4 @@
-/** Landing page bands: dark hero, lawyer band, dark footer; all driven by branding tokens. */
+/** Landing page bands: dark hero, organizations band, dark footer; all driven by branding tokens. */
 
 import { render, screen, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
@@ -11,7 +11,7 @@ jest.mock("../../components/Utils/apiClient", () => ({
   __esModule: true,
   default: { get: jest.fn().mockRejectedValue(new Error("no session")) },
 }));
-jest.mock("../../components/Client/Lawyers/LawyerShowcase", () => ({
+jest.mock("../../components/Landing/OrganizationShowcase", () => ({
   __esModule: true,
   default: () => null,
 }));
@@ -49,8 +49,32 @@ describe("landing bands", () => {
     const hero = await screen.findByTestId("landing-hero");
     expect(within(hero).getByRole("heading", { name: "main-dev Law" })).toBeInTheDocument();
     expect(within(hero).getByText("Welcome to main-dev Law.")).toBeInTheDocument();
-    expect(within(hero).getByRole("button", { name: "Log In" })).toBeInTheDocument();
-    expect(within(hero).getByRole("button", { name: "Sign Up" })).toBeInTheDocument();
+    expect(within(hero).queryByRole("button", { name: "Log In" })).not.toBeInTheDocument();
+    expect(within(hero).queryByRole("button", { name: "Sign Up" })).not.toBeInTheDocument();
+  });
+
+  it("headline uses the banner headline when set, else the product name", async () => {
+    useBrandingState.setState({
+      branding: { ...EMPTY_BRANDING, product_name: "main-dev Law", banner_headline: "Justice, simplified" },
+    });
+    const { unmount } = renderApp();
+    const hero = await screen.findByTestId("landing-hero");
+    expect(within(hero).getByRole("heading", { name: "Justice, simplified" })).toBeInTheDocument();
+    expect(within(hero).queryByRole("heading", { name: "main-dev Law" })).not.toBeInTheDocument();
+    unmount();
+
+    useBrandingState.setState({ branding: { ...EMPTY_BRANDING, product_name: "main-dev Law" } });
+    renderApp();
+    expect(await screen.findByRole("heading", { name: "main-dev Law" })).toBeInTheDocument();
+  });
+
+  it("uses the banner image as the hero background", async () => {
+    useBrandingState.setState({
+      branding: { ...EMPTY_BRANDING, banner_image_data_url: "data:image/png;base64,AAAA" },
+    });
+    renderApp();
+    const hero = await screen.findByTestId("landing-hero");
+    expect(hero).toHaveStyle({ backgroundImage: expect.stringContaining("data:image/png;base64,AAAA") });
   });
 
   it("renders with a custom light sidebar colour", async () => {

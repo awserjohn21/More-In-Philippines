@@ -10,6 +10,8 @@ export interface HostBranding {
   highlight_color: string | null;
   icon_key: string | null;
   logo_data_url: string | null;
+  banner_headline: string | null;
+  banner_image_data_url: string | null;
 }
 
 export const EMPTY_BRANDING: HostBranding = {
@@ -20,6 +22,8 @@ export const EMPTY_BRANDING: HostBranding = {
   highlight_color: null,
   icon_key: null,
   logo_data_url: null,
+  banner_headline: null,
+  banner_image_data_url: null,
 };
 
 /** The name shown wherever branding has not been set. */

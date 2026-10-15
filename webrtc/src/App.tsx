@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Box, Container, Typography, Button, Stack, useTheme, alpha, darken } from '@mui/material';
+import { Box, Container, Typography, useTheme, alpha, darken } from '@mui/material';
 import api from './components/Utils/apiClient';
-import LawyerShowcase from './components/Client/Lawyers/LawyerShowcase';
+import OrganizationShowcase from './components/Landing/OrganizationShowcase';
 import PublicNav from './components/Misc/PublicNav';
 import Logomark from './components/Misc/Logomark';
 import StatusLink from './components/Status/StatusLink';
@@ -12,15 +12,16 @@ import { useBrandingState, useProductName } from './components/States/BrandingSt
 const ONE_SCREEN = '@media (min-height: 600px) and (min-width: 600px)';
 
 /** Landing page: redirects signed-in users by role; otherwise one screen, no scroll. Three bands:
- *  a hero in the Host's sidebar/accent colours, the lawyer listings, and a dark footer. */
+ *  a hero in the Host's sidebar/accent colours, the listed organizations, and a dark footer. */
 function App() {
   const navigate = useNavigate();
   const theme = useTheme();
   const productName = useProductName();
   const welcomeLine = useBrandingState((s) => s.branding.welcome_line);
   const logo = useBrandingState((s) => s.branding.logo_data_url);
+  const bannerHeadline = useBrandingState((s) => s.branding.banner_headline);
+  const bannerImage = useBrandingState((s) => s.branding.banner_image_data_url);
   const [checking, setChecking] = useState(true);
-  const [expanded, setExpanded] = useState(false);
 
   useEffect(() => {
     const checkSession = async () => {
@@ -49,10 +50,16 @@ function App() {
   const dim = alpha(onDark, 0.72);
   // Every stop derives from the Host's sidebar/accent tokens, so a rebrand restyles the page.
   const deepest = darken(brand.sidebar, 0.35);
-  const heroBg = [
-    `radial-gradient(120% 110% at 18% 0%, ${alpha(primary.main, 0.38)} 0%, transparent 60%)`,
-    `radial-gradient(140% 120% at 20% 0%, ${brand.sidebar} 0%, ${darken(brand.sidebar, 0.12)} 55%, ${deepest} 100%)`,
-  ].join(', ');
+  const heroBg = bannerImage
+    ? // Dark brand-token scrim keeps the text legible over any uploaded picture.
+      [
+        `linear-gradient(180deg, ${alpha(deepest, 0.78)} 0%, ${alpha(brand.sidebar, 0.62)} 100%)`,
+        `url("${bannerImage.replace(/"/g, '%22')}") center / cover no-repeat`,
+      ].join(', ')
+    : [
+        `radial-gradient(120% 110% at 18% 0%, ${alpha(primary.main, 0.38)} 0%, transparent 60%)`,
+        `radial-gradient(140% 120% at 20% 0%, ${brand.sidebar} 0%, ${darken(brand.sidebar, 0.12)} 55%, ${deepest} 100%)`,
+      ].join(', ');
   const focusOnDark = { outline: `2px solid ${onDark}`, outlineOffset: 2 };
   const footerLink = {
     color: dim,
@@ -66,7 +73,6 @@ function App() {
     '&:hover': { color: brand.goldBright },
     '&:focus-visible': { ...focusOnDark, color: brand.goldBright },
   };
-  const ctaBase = { borderRadius: 999, px: 4, minHeight: 44, fontWeight: 600 };
 
   return (
     <Box
@@ -75,8 +81,7 @@ function App() {
         minHeight: '100dvh',
         display: 'flex',
         flexDirection: 'column',
-        // Collapsed: exactly one screen. Expanded: the page may grow and scroll.
-        [ONE_SCREEN]: expanded ? {} : { height: '100dvh', overflow: 'hidden' },
+        [ONE_SCREEN]: { height: '100dvh', overflow: 'hidden' },
       }}
     >
       <Box component="header">
@@ -114,70 +119,32 @@ function App() {
               variant="h1"
               sx={{ fontSize: 'clamp(2.2rem, 5.5vw, 3.6rem)', lineHeight: 1.05, letterSpacing: '-0.01em', color: onDark, mb: 1.25 }}
             >
-              {productName}
+              {bannerHeadline || productName}
             </Typography>
             <Box aria-hidden sx={{ width: 56, height: 2, bgcolor: brand.goldBright, mx: 'auto', mb: 1.5, borderRadius: 1 }} />
             {welcomeLine && (
-              <Typography sx={{ fontSize: 'clamp(1.05rem, 2vw, 1.25rem)', color: dim, lineHeight: 1.5, mb: 2 }}>
+              <Typography sx={{ fontSize: 'clamp(1.05rem, 2vw, 1.25rem)', color: dim, lineHeight: 1.5, mb: 0.5 }}>
                 {welcomeLine}
               </Typography>
             )}
-            <Stack direction="row" spacing={1.5} sx={{ justifyContent: 'center' }}>
-              <Button
-                variant="contained"
-                onClick={() => navigate('/login')}
-                sx={{
-                  ...ctaBase,
-                  bgcolor: brand.goldBright,
-                  color: theme.palette.getContrastText(brand.goldBright),
-                  '&:hover': { bgcolor: alpha(brand.goldBright, 0.88) },
-                  '&.Mui-focusVisible': focusOnDark,
-                }}
-              >
-                Log In
-              </Button>
-              <Button
-                variant="outlined"
-                onClick={() => navigate('/signup')}
-                sx={{
-                  ...ctaBase,
-                  color: onDark,
-                  borderColor: alpha(onDark, 0.7),
-                  '&:hover': { borderColor: onDark, bgcolor: alpha(onDark, 0.1) },
-                  '&.Mui-focusVisible': focusOnDark,
-                }}
-              >
-                Sign Up
-              </Button>
-            </Stack>
           </Box>
         </Box>
 
         <Box
           component="section"
-          aria-labelledby="landing-lawyers"
+          aria-labelledby="landing-orgs"
           sx={{ flex: '0 0 auto', bgcolor: 'brand.band', borderBottom: '1px solid', borderColor: 'divider', py: { xs: 2, md: 1.5 } }}
         >
           <Container maxWidth="lg">
-            <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 0.5 }}>
-              <Typography
-                id="landing-lawyers"
-                component="h2"
-                variant="overline"
-                sx={{ color: 'primary.main', fontSize: '0.8rem', borderLeft: '3px solid', borderColor: 'brand.gold', pl: 1, lineHeight: 1.6 }}
-              >
-                Verified lawyers
-              </Typography>
-              <Button
-                onClick={() => setExpanded((v) => !v)}
-                aria-expanded={expanded}
-                aria-controls="landing-lawyer-list"
-                sx={{ textTransform: 'none', fontWeight: 600, minHeight: 44 }}
-              >
-                {expanded ? 'Show fewer' : 'Show all lawyers'}
-              </Button>
-            </Box>
-            <LawyerShowcase expanded={expanded} id="landing-lawyer-list" />
+            <Typography
+              id="landing-orgs"
+              component="h2"
+              variant="overline"
+              sx={{ color: 'primary.main', fontSize: '0.8rem', borderLeft: '3px solid', borderColor: 'brand.gold', pl: 1, lineHeight: 1.6, display: 'block', mb: 0.5 }}
+            >
+              Organizations
+            </Typography>
+            <OrganizationShowcase />
           </Container>
         </Box>
       </Box>
