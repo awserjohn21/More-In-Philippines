@@ -73,7 +73,7 @@ describe("applyLoginSideEffects", () => {
     expect(useTabPermissionState.getState().status).toBe("idle");
   });
 
-  it("sets npub even for client — a gap the old CLogin.tsx had", () => {
+  it("sets npub even for client", () => {
     applyLoginSideEffects(response({ role: "client", npub: "npub1client" }), nsecSigner());
     expect(useTokenState.getState().npub).toBe("npub1client");
   });

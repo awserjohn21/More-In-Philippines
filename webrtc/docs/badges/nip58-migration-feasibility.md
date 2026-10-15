@@ -128,7 +128,7 @@ All of them are platform-layer. None reads a Nostr event.
 | `api/lawyer_onboarding.rs` — `has_badge` sub-select | the `has_badge` / `badge_request_status` columns in the Super Admin lawyer list (display + request triage) |
 | `api/badge.rs` | `GET /api/account/badge` self-read, and its `GET /api/lawyers/badge` alias |
 | `ProBonoCodeManager.tsx` | frontend: probes `/api/lawyers/badge`, fails closed to unbadged, hides the generate form |
-| `ProfileBadge.tsx`, `AccountBadgePage.tsx`, `PendingLawyersList.tsx` | frontend display / request UI |
+| `ProfileBadge.tsx`, `PendingLawyersList.tsx` | frontend display / request UI |
 
 ### Every badge grant in the codebase
 

@@ -773,10 +773,10 @@ rollback target (the previous image) must still run against the schema the next 
 | Deploy | Branch | Migrations | What changes |
 |---|---|---|---|
 | 1 (amended #332) | `ad107-deploy1` | 073–082 | **082** adds `lawyer_approval_requests.previously_approved` (expand; two-way triggers extended) and resets the stale flag on non-lawyers. Code moves to the new column, reads `case_documents` through `matters`, and stops reading `users.is_lawyer`/`approval_status`/… in `blossom_auth.rs` and `chat_auth.rs` (they arrived from main). |
-| 2 | `ad107-deploy2` | 100–104 | **100** stage B (data to `host`; `HOST_ROLE = "host"`). **101** drops `approval`/`tickets` views, `referrals.booking_id`, `lawyer_practice_areas.practice_area`, `invoices.platform_wallet`. **102** NOT NULL on `probono_requests.client_id`, `case_documents.matter_id`, `referrals.matter_id`; drops `case_documents.lawyer_id`. **103** drops the five `users` sync triggers and 16 columns. **104** drops the five payment columns and two triggers from `lawyer_time_slots`. |
+| 2 | `ad107-deploy2` | 100, 101, 103, 104 (102 deferred, not in this deploy) | **100** stage B (data to `host`; `HOST_ROLE = "host"`). **101** drops `approval`/`tickets` views, `referrals.booking_id`, `lawyer_practice_areas.practice_area`, `invoices.platform_wallet`. **102** (deferred, not shipped) would add NOT NULL on `probono_requests.client_id`, `case_documents.matter_id`, `referrals.matter_id` and drop `case_documents.lawyer_id`. **103** drops the five `users` sync triggers and 16 columns. **104** drops the five payment columns and two triggers from `lawyer_time_slots`. |
 | 3 | `ad107-deploy3` | next free number | Stage C: CHECKs narrowed to `host` alone, `super_admin` removed from the code. Needs the 30-day refresh window to have drained. |
 
-**Before Deploy 2 reaches the shared DB**, run the legacy-row cleanup, otherwise 102 only applies NOT VALID checks:
+**Before 102 ships** (deferred with the rest of that change), run the legacy-row cleanup, otherwise 102 only applies NOT VALID checks:
 
 ```bash
 psql "$SHARED" -v ON_ERROR_STOP=1 -f db/one-off/2026-10-02-legacy-rows.sql   # archives to /tmp/legacy_*.csv first

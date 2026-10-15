@@ -185,10 +185,6 @@ export function getChatLineDiag(peerPubkeyHex: string): ChatLineDiag | null {
   return lines.get(peerPubkeyHex) ?? null;
 }
 
-export function getAllChatLineDiags(): ChatLineDiag[] {
-  return [...lines.values()];
-}
-
 export interface ClassifyOpts {
   /** How many relays are currently connected. `undefined` means unknown, which
    * never yields a relay verdict — the same tri-state discipline the video
@@ -248,21 +244,6 @@ export const CHAT_VERDICT_TEXT: Record<ChatVerdict, string> = {
   unknown: "state not yet known",
 };
 
-/** Plain-English, for anything a participant reads directly. */
-export const CHAT_VERDICT_USER_COPY: Record<ChatVerdict, string> = {
-  connected: "Connected",
-  establishing: "Connecting…",
-  "confirming-peer": "Confirming…",
-  "awaiting-invite": "Waiting for them",
-  "waiting-for-peer": "They're not online for chat yet",
-  "peer-key-package-stale": "Their chat identity is out of date",
-  "publishing-identity": "Setting up your chat identity",
-  "relays-unreachable": "Can't reach the chat network",
-  "timed-out": "Taking longer than expected",
-  failed: "Couldn't connect",
-  unknown: "Checking…",
-};
-
 const secs = (ms: number) => `${Math.round(ms / 1000)}s`;
 
 /** One line per peer — what `__chatDiag()` prints and the copy button copies. */
@@ -294,21 +275,4 @@ export function formatChatDiagnostics(
       );
     })
     .join("\n");
-}
-
-export interface ChatDiagnosticsExport {
-  schema: 1;
-  exportedAt: string;
-  relaysConnected?: number;
-  lines: (ChatLineDiag & { verdict: ChatVerdict })[];
-}
-
-export function exportChatDiagnostics(opts: ClassifyOpts = {}): ChatDiagnosticsExport {
-  const now = Date.now();
-  return {
-    schema: 1,
-    exportedAt: new Date(now).toISOString(),
-    relaysConnected: opts.relaysConnected,
-    lines: [...lines.values()].map((rec) => ({ ...rec, verdict: classifyChatVerdict(rec, now, opts) })),
-  };
 }

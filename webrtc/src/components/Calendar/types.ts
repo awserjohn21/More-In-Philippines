@@ -71,8 +71,3 @@ export function calendarEventToEvent(event: CalendarEvent): AppCalendarEvent {
     },
   };
 }
-
-export interface SlotSelection {
-  start: Date;
-  end: Date;
-}

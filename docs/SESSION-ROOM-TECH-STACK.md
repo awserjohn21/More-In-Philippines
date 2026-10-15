@@ -95,7 +95,7 @@ The Rust server never sees these messages. Chat and editor state are session-onl
 live in browser memory, and are relayed through Yjs alone.
 
 **Config:** `webrtc/src/config/api.ts` → `WS_URL_YJS` (defaults to `ws://localhost:1234`)  
-**Code location:** `webrtc/src/components/Chat/Chat.tsx`, `webrtc/src/components/Chat/AiChat.tsx`
+**Code location:** `webrtc/src/components/Chat/Chat.tsx`
 
 ---
 

@@ -14,7 +14,6 @@ actix = "0.13"
 actix-web = { version = "4", features = ["openssl"] }
 actix-web-actors = "4"
 actix-cors = "0.6.4"
-actix-files = "0.6"
 governor = "0.6"
 
 # JSON Dependencies
@@ -23,7 +22,6 @@ serde = { version = "1.0", features = ["derive"] }
 
 # TOKIO DEPENDENCIES
 tokio-util = "0.7"
-tokio-stream = "0.1"
 tokio = { version = "1", features = ["full"] }
 
 
@@ -34,7 +32,6 @@ reqwest = { version = "0.12", features = ["json", "stream"] }
 # directly rather than reaching into a dependency's dependency.
 url = "2.5"
 dotenv = "0.15"
-warp = "0.3"
 futures = "0.3"
 futures-util = "0.3"
 rand = "0.8"
@@ -46,7 +43,6 @@ jsonwebtoken = "9"
 # member enables it and resolver-2 unifies features across the workspace build — declare it
 # here so `cargo build -p src-rust` alone still compiles.
 sqlx = { version = "0.7.1", features = ["postgres", "runtime-tokio-native-tls", "macros", "chrono", "json"] }
-bcrypt = "0.15"
 uuid = {version = "1.4", features = ["v4"] }
 chrono = { version = "0.4.19", features = ["serde"] }
 tracing = "0.1"
@@ -74,7 +70,6 @@ nostr-sdk = "0.33.0"
 rustls = { version = "0.23", default-features = false, features = ["ring"] }
 secp256k1 = { version = "0.28", features = ["rand", "serde", "hashes", "std"] }
 hex = "0.4"
-bech32 = "0.11.0"
 sha2 = "0.10"
 zeroize = "1"
 # TURN REST credentials (api/turn.rs). SHA1 specifically — coturn's use-auth-secret scheme is
@@ -83,7 +78,6 @@ hmac = "0.12"
 sha1 = "0.10"
 
 openssl = "0.10"
-watch = "0.2.3"
 
 # Screening: Gemma-4 ONNX inference
 

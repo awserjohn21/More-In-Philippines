@@ -1,9 +1,8 @@
 import { getActiveAuthContext } from "../Utils/AuthContext";
 
 /**
- * Shared display strings for the two badge surfaces (`AccountBadgePage` and
- * `ProfileSettings/components/ProfileBadge`), which render the same
- * `GET /api/account/badge` payload in different UI kits.
+ * Shared display strings for the badge surface (`ProfileSettings/components/ProfileBadge`),
+ * which renders the `GET /api/account/badge` payload.
  *
  * There is deliberately no `end_user` entry: the end-user badge was removed
  * 2026-07-24 (a badge attests a vouched-for role, and self-registration vouches

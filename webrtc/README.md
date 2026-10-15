@@ -13,8 +13,8 @@ Auto Drafter streamlines legal workflows by combining:
 - **Session management** — Join/leave rooms, name entry, admin vs participant roles
 - **Chat** — Sidebar chat during sessions
 - **Lawyer discovery & booking** — Public lawyer list, calendar, and booking (including Lightning payments)
-- **Admin features** — Calendar, unavailable slots, approvals, verification, profile settings
-- **Nostr integration** — Feed, DMs, and Nostr-related utilities
+- **Admin features** — Calendar, unavailable slots, clients, profile settings
+- **Nostr integration** — Identity, profiles, DMs, and Nostr-related utilities
 - **Auth** — JWT-based login/signup, protected routes, optional face verification
 
 The app is built for legal practitioners who need to draft letters, affidavits, pleadings, and other documents while collaborating in real time over video and text.
@@ -29,7 +29,7 @@ The app is built for legal practitioners who need to draft letters, affidavits, 
 |----------------|------------|
 | **Framework**  | React 18 |
 | **Language**   | TypeScript |
-| **Build**      | Vite 6 |
+| **Build**      | Vite 8 |
 | **Routing**    | React Router DOM 7 |
 | **State**      | Zustand |
 
@@ -37,18 +37,17 @@ The app is built for legal practitioners who need to draft letters, affidavits, 
 
 | Category        | Technology |
 |----------------|------------|
-| **Components** | React Bootstrap 5 |
-| **Icons**      | Font Awesome, React Icons |
-| **Calendar**   | React Big Calendar, date-fns, Moment |
-| **Alerts**     | SweetAlert2 |
+| **Components** | MUI (Material UI, icons, X Data Grid), Emotion |
+| **Calendar**   | @event-calendar/core, date-fns |
+| **Alerts**     | In-app alert/confirm dialogs (`Utils/AlertContext.tsx`) |
 
 ### Real-time & collaboration
 
 | Category        | Technology |
 |----------------|------------|
 | **Video / WebRTC** | PeerJS (full-mesh peer connections), `peer` (the `peerjs` signaling-server CLI) |
-| **Collaborative editor** | Quill, Quill Delta, Quill Cursors, y-quill |
-| **CRDT sync**  | Yjs, y-websocket, y-websocket-server |
+| **Collaborative editor** | Quill, Quill Delta, y-quill |
+| **CRDT sync**  | Yjs, y-websocket (also provides the `y-websocket-server` CLI) |
 | **Export**     | quill-to-word |
 
 ### Backend & API
@@ -66,7 +65,7 @@ The database is running in the server.
 
 | Category        | Technology |
 |----------------|------------|
-| **Nostr**      | nostr-tools, @nostr-dev-kit/ndk, @noble/secp256k1 |
+| **Nostr**      | nostr-tools |
 | **Face / liveness** | face-api.js, react-camera-pro |
 | **Testing**    | Jest, ts-jest, Newman (Postman) in Docker |
 | **Lint**       | ESLint, TypeScript ESLint |
@@ -226,9 +225,9 @@ webrtc/
 │   │   ├── Video/             # VideoConference, WebRTC
 │   │   ├── Quill/             # QuillEditor (Yjs)
 │   │   ├── Chat/              # Chat sidebar
-│   │   ├── Admin/             # Sidebar, Calendar, Auth, Approvals
+│   │   ├── Admin/             # Sidebar, Calendar, Clients, Auth
 │   │   ├── Client/            # Home, Lawyers, Calendar, Auth
-│   │   ├── States/            # Zustand (Global, Auth, Quill, Nostr, Feed)
+│   │   ├── States/            # Zustand (Global, Auth, Quill, Nostr, TabPermission, ...)
 │   │   ├── Utils/              # RoomUtils, apiClient, MediaTrack, Nostr, etc.
 │   │   └── ...
 │   └── ...
@@ -250,9 +249,9 @@ webrtc/
 - **Rooms** — `join_room` / `leave_room` (and leave beacon on unload) via backend API.
 - **Video** — WebRTC full mesh over PeerJS; camera/mic cleanup on end call (see `docs/video/CAMERA_MIC_CLEANUP.md`). Connection diagnostics and how to read a failed pair: `docs/networking/video-connection-diagnostics.md`.
 - **Collaborative editing** — Quill + Yjs over WebSocket; cursors and sync per room.
-- **Auth** — Login/signup, JWT refresh, protected routes for admin/dashboard/profile/approvals.
+- **Auth** — Login/signup, JWT refresh, protected routes for admin/dashboard/profile.
 - **Lawyers & booking** — Public lawyers list, calendar, booking, Lightning payment modal.
-- **Admin** — Lawyer calendar, unavailable slots, verification, approvals, profile (Lightning, servers, keys, relays, Pro Bono codes).
+- **Admin** — Lawyer calendar, unavailable slots, clients, profile (Lightning, servers, keys, relays, Pro Bono codes).
 
 ---
 

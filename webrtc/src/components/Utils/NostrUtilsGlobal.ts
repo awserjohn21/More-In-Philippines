@@ -2,7 +2,6 @@ import { SimplePool, nip19, kinds } from "nostr-tools";
 import { Relay, Filter } from 'nostr-tools';
 
 import { useNostrState, isRetiredRelay } from "../States/NostrStates";
-import { getNamespacedAccountInfo } from "./AuthContext";
 import { rankRelays } from "./relayScoring";
 import { readProfile, writeProfile } from "./nostrProfileCache";
 
@@ -240,31 +239,6 @@ const fetchMetadataFromRelays = async (pubkey: string): Promise<Metadata | null>
   }
 };
 
-/** Fixed `d` tag on the Host's kind-30000 host-group roster (NIP-51 Follow Set) -- the Host
- * operator's own pubkey already scopes it to "this instance", so no per-roster id is needed.
- * Must match `ROSTER_D_TAG` in `src-rust/src/components/services/nostr_roster.rs`. */
-const HOST_GROUP_ROSTER_D_TAG = "host-group";
-
-/**
- * Fetches the member pubkeys (hex) currently published in the Host's kind-30000 host-group
- * roster, straight from relays. This is a "verify what's actually live" check, not the primary
- * data source -- the admin panel reads current membership from
- * `GET /api/superadmin/host_group/roster` (Postgres, no relay round-trip) and only calls this
- * to confirm the last republish actually reached relays.
- */
-export const fetchHostGroupRoster = async (hostPubkeyHex: string): Promise<string[]> => {
-  const relays = await rankRelays(pool, getRelays());
-  const event = await pool.get(relays, {
-    kinds: [30000],
-    authors: [hostPubkeyHex],
-    "#d": [HOST_GROUP_ROSTER_D_TAG],
-    limit: 1,
-  });
-
-  if (!event) return [];
-  return event.tags.filter((t) => t[0] === "p").map((t) => t[1]);
-};
-
 /**
  * Relay fetches currently in flight, so concurrent callers for the same pubkey share one
  * round trip instead of racing duplicates. The dashboard, the booking page and the screening
@@ -385,19 +359,6 @@ async function fetchRTagsForKind(pubkeyHex: string, kind: number, timeoutMs = 30
   return [];
 }
 
-/** Fetches the user's relay list (kind 10002) from the primary relay. */
-export const fetchRelays = async () => {
-  const pk = getNamespacedAccountInfo();
-  const urlTags = await fetchRTagsForKind(pk.pubkey as string, 10002);
-
-  if (urlTags.length > 0) {
-    useNostrState.getState().setRelays(urlTags);
-    return urlTags;
-  }
-
-  return DEFAULT_RELAYS;
-};
-
 /**
  * Fetches a pubkey's NIP-17 DM relay list (kind 10050), falling back to
  * their general relay list (kind 10002) if they haven't published one.
@@ -411,52 +372,4 @@ export const fetchDmRelays = async (pubkeyHex: string): Promise<string[]> => {
     return dmRelays;
   }
   return fetchRTagsForKind(pubkeyHex, 10002);
-};
-
-/** Fetches the user's media server list (kind 10063) from the primary relay. */
-export const fetchServers = async (): Promise<string[]> => {
-  const pk = getNamespacedAccountInfo();
-  const authors = [pk.pubkey as string];
-
-  const relay = await Relay.connect(DEFAULT_RELAYS[0]);
-  const foundServers = new Set<string>();
-
-  const filter: Filter = { kinds: [10063], authors, limit: 10 };
-
-  let earlyResolve!: () => void;
-  const done = new Promise<void>((res) => { earlyResolve = res; });
-
-  const sub = relay.subscribe([filter], {
-    onevent(event) {
-      const urlTags = event.tags
-        .filter(tag => tag[0] === "server")
-        .map(tag => tag[1]);
-
-      urlTags.forEach(url => foundServers.add(url));
-      if (urlTags.length > 0) {
-        earlyResolve();
-      }
-    }
-  });
-
-  await Promise.race([done, new Promise<void>(res => setTimeout(res, 5000))]);
-
-  sub.close();
-  relay.close();
-
-  const finalList = Array.from(foundServers);
-
-  if (finalList.length === 0) {
-    useNostrState.getState().setServerType("aws");
-    localStorage.setItem("serverType", "aws");
-    return [];
-  }
-
-  useNostrState.getState().setServerType("blossom");
-  localStorage.setItem("serverType", "blossom");
-
-  useNostrState.getState().setServers(finalList);
-  localStorage.setItem("servers", JSON.stringify(finalList));
-
-  return finalList;
 };
