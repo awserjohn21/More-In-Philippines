@@ -4897,3 +4897,8 @@ CREATE UNIQUE INDEX IF NOT EXISTS ux_lost_key_reports_one_pending
     ON public.lost_key_reports (user_id) WHERE status = 'pending';
 CREATE INDEX IF NOT EXISTS idx_lost_key_reports_reported_npub
     ON public.lost_key_reports (reported_npub);
+
+
+
+
+

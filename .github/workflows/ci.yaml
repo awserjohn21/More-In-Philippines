@@ -280,6 +280,7 @@ jobs:
           - host_group_roster.json
           - invites.json
           - lawyer_verification.json
+          - lost_key_reports.json
           - matters.json
           - notifications.json
           - pro_bono.json
