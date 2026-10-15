@@ -1,5 +1,7 @@
 import { Component, ErrorInfo, ReactNode } from "react";
-import { Alert, Box, Button, Typography } from "@mui/material";
+import { Button } from "@mui/material";
+import StatusPage from "../Misc/StatusPage";
+import { goHomeHard, reloadPage } from "./pageNavigation";
 import { recordBoundaryError } from "./clientLogBuffer";
 
 interface Props {
@@ -12,7 +14,7 @@ interface State {
 
 /** Lightweight root-level error boundary. Records the error into the shared client log buffer
  * (see clientLogBuffer.ts) so a bug report filed from inside the MoreInLaw app can carry it, and shows a
- * minimal fallback instead of a blank white screen. */
+ * mascot status page instead of a blank white screen. */
 class ErrorBoundary extends Component<Props, State> {
   state: State = { hasError: false };
 
@@ -31,17 +33,19 @@ class ErrorBoundary extends Component<Props, State> {
   render() {
     if (this.state.hasError) {
       return (
-        <Box sx={{ p: 4, maxWidth: 480, mx: "auto", mt: 8 }}>
-          <Alert severity="error" sx={{ mb: 2 }}>
-            Something went wrong loading this page.
-          </Alert>
-          <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-            Reload the page to continue.
-          </Typography>
-          <Button variant="contained" onClick={() => window.location.reload()}>
-            Reload
-          </Button>
-        </Box>
+        <StatusPage
+          fill
+          code={500}
+          face="crashed"
+          title="Something went wrong"
+          body="This page hit an error and stopped loading. Reload to try again. If it keeps happening, go back to the home page and report the issue."
+          actions={
+            <>
+              <Button variant="contained" onClick={reloadPage}>Reload</Button>
+              <Button variant="outlined" color="inherit" onClick={goHomeHard}>Go to home</Button>
+            </>
+          }
+        />
       );
     }
     return this.props.children;

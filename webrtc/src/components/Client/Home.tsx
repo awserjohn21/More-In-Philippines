@@ -688,7 +688,7 @@ export function FilterBar({ areas, selectedArea, onAreaChange }: { areas: string
               px: 2,
               border: '1px solid',
               borderColor: isActive ? 'transparent' : 'divider',
-              color: isActive ? 'common.white' : 'text.primary',
+              color: isActive ? 'primary.contrastText' : 'text.primary',
               bgcolor: isActive ? 'primary.main' : 'transparent',
               '&:hover': { bgcolor: isActive ? 'primary.dark' : 'action.hover' },
             }}
