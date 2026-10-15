@@ -47,6 +47,7 @@ import { clearMlsStateCache } from '../Utils/mlsStateCache';
 import { clearLastReadCache } from '../Utils/chatLastRead';
 import { resetSharedMlsEngine } from '../Utils/mlsEngineShared';
 import { prepareChatForLogout } from '../Chat/chatTabLock';
+import { useUnreadInTitle } from '../Chat/unreadTitle';
 import { resetIceServers } from '../Utils/iceServers';
 import { InitialsAvatar } from '../Utils/LawyerPrimitives';
 import VerifiedBadge from '../Utils/VerifiedBadge';
@@ -131,6 +132,7 @@ export default function LawyerTopBar({ activeTab }: { activeTab: LawyerTab | nul
   // which could disagree with the Requests rail about what was outstanding.
   const notifications = useLawyerNotifications();
   const { unread: unreadMessages, clearUnread } = useUnreadMessages('lawyer_unread_messages');
+  useUnreadInTitle(unreadMessages);
   const mode = useThemeState((s) => s.mode);
   const toggleMode = useThemeState((s) => s.toggleMode);
 

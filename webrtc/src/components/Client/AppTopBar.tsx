@@ -41,6 +41,7 @@ import { clearMlsStateCache } from '../Utils/mlsStateCache';
 import { clearLastReadCache } from '../Utils/chatLastRead';
 import { resetSharedMlsEngine } from '../Utils/mlsEngineShared';
 import { prepareChatForLogout } from '../Chat/chatTabLock';
+import { useUnreadInTitle } from '../Chat/unreadTitle';
 import { resetIceServers } from '../Utils/iceServers';
 import { useThemeState } from '../States/ThemeState';
 import { useUnreadMessages } from '../../hooks/useUnreadMessages';
@@ -98,6 +99,7 @@ export default function AppTopBar({ activeTab }: { activeTab: ClientTab }) {
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
 
   const { unread: unreadMessages, clearUnread } = useUnreadMessages('client_unread_messages');
+  useUnreadInTitle(unreadMessages);
   const mode = useThemeState((s) => s.mode);
   const toggleMode = useThemeState((s) => s.toggleMode);
 
