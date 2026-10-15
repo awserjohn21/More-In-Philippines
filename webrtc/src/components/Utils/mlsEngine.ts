@@ -196,17 +196,34 @@ async function ensureInit(): Promise<void> {
   return initPromise;
 }
 
+/** Engine methods this file calls that older `mls-wasm-pkg` builds lack. Add each new one. */
+const REQUIRED_ENGINE_METHODS = [
+  "setDeviceId",
+  "createGroupWithMembers",
+  "addMembers",
+  "mergePendingCommit",
+  "alreadyProcessed",
+] as const;
+
 /**
- * Refuses to run against a stale `mls-wasm-pkg` build that predates group kinds.
- * wasm-bindgen's generated JS ignores an extra argument rather than failing, so an old
- * build would silently name every group "Direct message" -- and room lines, which only
- * accept "Room chat" groups, would then never connect. Fail loudly instead.
- * (`Function.length` is the generated method's declared parameter count.)
+ * Refuses to run against a stale `mls-wasm-pkg` build, with the fix in the message. Without it
+ * an old build half-works:
+ * - wasm-bindgen's generated JS ignores an extra argument rather than failing, so a build that
+ *   predates group kinds names every group "Direct message", and room lines, which only accept
+ *   "Room chat" groups, never connect. (`Function.length` is the declared parameter count.)
+ * - A build from before multi-device has no `setDeviceId`, so engine start dies on a bare
+ *   TypeError, and a missing `alreadyProcessed` is swallowed by `openInbox`'s try/catch, which
+ *   silently turns the reload optimisation off.
  */
-function assertWasmTakesGroupKind(): void {
-  const createGroup = (WasmMlsEngine.prototype as { createGroup?: unknown }).createGroup;
+export function assertWasmUpToDate(proto: object = WasmMlsEngine.prototype): void {
+  const methods = proto as Record<string, unknown>;
+  const createGroup = methods.createGroup;
   if (typeof createGroup === "function" && createGroup.length < 3) {
     throw new Error("MLS engine build is out of date (createGroup has no group kind) -- run `npm run build:mls`");
+  }
+  const missing = REQUIRED_ENGINE_METHODS.filter((name) => typeof methods[name] !== "function");
+  if (missing.length > 0) {
+    throw new Error(`MLS engine build is out of date (missing ${missing.join(", ")}) -- run \`npm run build:mls\``);
   }
 }
 
@@ -220,7 +237,7 @@ function assertWasmTakesGroupKind(): void {
  */
 export async function createEngine(secretKey: string, snapshotHex?: string, deviceId?: string): Promise<MlsSession> {
   await ensureInit();
-  assertWasmTakesGroupKind();
+  assertWasmUpToDate();
   const inner = snapshotHex
     ? WasmMlsEngine.createWithSnapshot(secretKey, snapshotHex)
     : WasmMlsEngine.create(secretKey);
