@@ -1,0 +1,133 @@
+# GitHub → gitworkshop migration: requirements and what is done
+
+Scope: **moving MIL - Online's day-to-day development to a team repository on
+gitworkshop.dev**, the same move MIL - Offline is preparing. GitHub
+(`main-dev-gh/MIL-Online`) stays the main repository until migration day. The
+steps are in [GITWORKSHOP_MIGRATION.md](GITWORKSHOP_MIGRATION.md), and the dated
+log is in [GITWORKSHOP_STATE.md](GITWORKSHOP_STATE.md).
+
+**Who this is for:** whoever runs the migration, to see at a glance what is
+decided, what is left, and how they would know each part is finished.
+
+Last updated **2026-10-15**: **not migrated, not started.** GitHub is the main
+repository. **On migration day no history moves:** the team repository and a
+new GitHub repository each get one identical commit of `main`'s files,
+authored as More In Law's team npub, and `main-dev-gh/MIL-Online` is
+archived as the private backup (GD.2, GD.5,
+[One commit, no history](GITWORKSHOP_MIGRATION.md#one-commit-no-history)),
+the same decision as MIL - Offline's that day. Every row of MIL - Offline's
+checklist was checked against this repository on 2026-10-14 (TODO C1), and
+the user reviewed the list the same day.
+
+Tool facts (what gitworkshop, ngit, ngit-ci and Blossom can and cannot do) do
+not depend on the repository. They were checked for MIL - Offline, in
+`MIL-Offline/mil-offline/docs/gitworkshop/GITWORKSHOP_MIGRATION.md`
+Part A, and are referenced here as "VD" rather than checked again.
+
+| | Meaning |
+|---|---|
+| **DECIDED** | Settled by a recorded choice |
+| **DROPPED** | Tried or planned, then given up by a recorded choice |
+| **DECIDE** | Waiting on a person's choice. The row gives a recommendation |
+| **ANSWERED** | Answered from the sources named, not tried live |
+| **TODO** | Not done |
+| **DONE** | Done, and its check has been run for real |
+| **REHEARSED** | Done for real on a test repository, not yet on the real one |
+| **N/A** | MIL - Offline needs it; MIL - Online does not, for the reason given |
+
+---
+
+## What moves, measured 2026-10-14
+
+| | GitHub `main-dev-gh/MIL-Online` | Nostr today |
+|---|---|---|
+| Code | `main`: 2,130 commits; 2,156 on all branches; 388 MiB packed | nothing |
+| Branches, tags | 35 remote branches (`main`, 9 personal `*-dev`, 25 feature/fix/deploy branches); 4 tags: `v0.9.0`, `guide`, `mls-chat-interop-v1`, `-v2` | — |
+| LFS | none (`git lfs ls-files` is empty) | — |
+| Large files in history | `webrtc/db/dump.sql`: **149 versions, 4.6 GB, real users' data**. Seven shared-database backups (`shared_auto_db_backup_*.dump`, 27–31 MB each; five still at `HEAD`, four at the root and one in `db_backups/`). `dump.sql.new` / `.clean` / `.bak` (19 MB each). `GeoLite2-Country.mmdb` (9 MB). Face-api models (4 MB shards). Two `.mp3` files under `letter_backend/` (2024-09 to 2025-02) | — |
+| Secrets in history | See Q.7. **A live cloud credential**, an old database password, a TLS private key, test-persona Nostr keys | — |
+| Commit authors | 26 distinct emails, personal Gmail and a student address among them | — |
+| Issues, pull requests | 248, 114 (all states) | no importer exists; they stay on GitHub |
+| Visibility | private | public, permanently |
+| CI/CD | GitHub Actions on self-hosted runners: `ci.yaml`, `deploy-production.yaml`, `release.yaml`, `rollback.yaml`, all four signing in to Google Cloud through Workload Identity Federation | — |
+| Tools on dev3's laptop | — | ngit 3.0.3, nak 0.20.7; no `age` |
+
+---
+
+## 1. Questions
+
+| # | Question | Answer | Status |
+|---|---|---|---|
+| Q.1 | Can we migrate from GitHub? | Code, branches and tags, yes; issues, pull requests, labels and the board, no. VD A.1 | **ANSWERED** (VD) |
+| Q.2 | What does gitworkshop lack? | Branch protection, required reviews, LFS, boards, webhooks, schedules and more. VD A.2. LFS does not affect MIL - Online (none used); the push size does (Q.6) | **ANSWERED** (VD) |
+| Q.3 | Can CI run on Nostr instead? | Yes, ngit-ci, self-hosted. VD A.4 and `NGIT_CI.md`. Whether MIL - Online's jobs and CD can use it is AD.2 | **ANSWERED** (VD) |
+| Q.4 | Can files be encrypted before they go to Blossom? | Yes, with `age` before upload; confidential material stays off Blossom altogether. VD A.5 | **ANSWERED** (VD) |
+| Q.5 | Can the history be published as it is? | No: `dump.sql`'s 149 versions and the backups hold real users' data, and Q.7's secrets are in it. GD.2. Since 2026-10-15 no history is published at all; `main`'s own files still hold the dumps (AD.5, AD.6) | **ANSWERED** |
+| Q.6 | Will a 388 MiB push be accepted by the grasp servers? | Unknown. VD proved 179 MiB (its GP.3). GD.2 will shrink it a lot; measure after. 2026-10-15: a one-commit `HEAD` snapshot without dumps (17.3 MiB pack) was accepted on the default grasp servers (test repo `autodrafter-test`, see state log). Since 2026-10-15 (GD.2) only one commit is pushed, so the 388 MiB history is never pushed; what is left is pushing the real single commit to the team repository's grasp servers (GP.3) | **ANSWERED** for one commit (test repository); the real push is GP.3 |
+| Q.7 | Which secrets are in history? | Scanned 2026-10-14, every version of every file under 2 MB except dumps and binaries, for Nostr private keys, GitHub/Slack/Google tokens, AWS key ids and private-key blocks Found: **(a)** a cloud credential in an old setup guide, **still live**; **(b)** an old database password, since changed; **(c)** a TLS private key; **(d)** seven Nostr private keys: four test personas in `docs/nostr/NOSTR_INTEGRATIONS.md` (still at `HEAD`), two in deleted test utilities, one a deliberate bad-input test vector. Where each one is (files, dates, commits) is recorded only in the gitignored state log (`GITWORKSHOP_STATE.md`, 2026-10-14). Not scanned: generic passwords and tokens without a recognisable format | **ANSWERED** (pattern scan only) |
+
+## 2. Decisions
+
+| # | Decision | Why it matters | Recommended | Status |
+|---|---|---|---|---|
+| GD.1 | gitworkshop is the development environment; GitHub stays the main repository until migration day | Fixes where merges happen | Same as VD's GD.1 | **DECIDE** (the goal is the user's, 2026-10-14; the details not yet recorded) |
+| GD.2 | **What history is published** | Personal data and secrets, published permanently, cannot be taken back | — | **DECIDED** by the user, 2026-10-15 (the same as MIL - Offline's GD.2 that day): **no history.** On migration day the team repository and a new GitHub repository each start from the same single parentless commit holding `main`'s files, authored and committed as More In Law's team npub (`npub10s66…hw08v`), dated `+0000`. Only `main` moves. `main-dev-gh/MIL-Online` is archived as the private backup, never deleted. `main`'s files must be clean first (AD.5, AD.6, AD.7); names of people and machines in the files are a separate task (TODO C15). Rejected: a `git filter-repo` rewrite (every one of 2,156 commits would have to be proven clean, and authors still need hiding); squashing the old repository (GitHub keeps `refs/pull/<n>/head` for all 114 pull requests, which no push removes) ([One commit, no history](GITWORKSHOP_MIGRATION.md#one-commit-no-history)) |
+| GD.3 | A new team repository, and its identifier | | Follow VD's GD.3, GD.5 | **DECIDE** |
+| GD.4 | Whose key leads the repository, and which grasp servers | | Same as VD's GD.6, GD.7 | **DECIDE** |
+| GD.5 | How GitHub is kept in step (reverse copies) | Deploys, releases and rollbacks all run from GitHub (AD.1, AD.3) | Reuse VD's `scripts/to-github.sh` (its GP.7), targeting the **new** GitHub repository (GD.2), which starts from the same single commit, so each reverse copy is a fast-forward | **DECIDE** (the reverse copy); the new repository's account and name will be provided (TODO C14) |
+| GD.6 | The branch convention (`main` here, `main-dev` in VD) | | Decide together with VD's GD.11 | **DECIDE** |
+| GD.7 | The migration day, and who announces the freeze | | Decide together with VD's GD.12 | **DECIDE** |
+| GD.8 | Whether `GeoLite2-Country.mmdb` may be published | MaxMind's licence terms; not checked | Check the licence before GD.2 | **DECIDE** |
+| GD.9 | What may go to Blossom | VD needed Blossom for its LFS files | Nothing: MIL - Online has no LFS, every file can stay in git | **DECIDE** |
+| GD.10 | Pilot Nostr CI, and on which host | VD runs ngit-ci on `serverlan` | Decide with AD.2; MIL - Online's CI needs Docker, Postgres and a Rust build | **DECIDE** |
+| GD.11 | What the guard requires on a push to gitworkshop | VD built one (its GD.14, `c9dfb801`) | Reuse VD's guard, with GD.2's paths added to what it refuses | **DECIDE** |
+| GD.12 | **How commit authors appear.** History carries 26 author emails, personal ones included | Published permanently | Since GD.2 (2026-10-15) none of the 26 is published: the single commit is the team npub's. New commits on gitworkshop carry each developer's npub (VD's GP.5); the authors file maps only the developers who commit there, for the reverse copy, and must not map the team npub to one GitHub identity, or the single commit gets a new id and every reverse copy is refused | **DECIDE** (narrowed) |
+| GD.13 | Which branches and tags move | 35 branches, many stale | — | **DECIDED** 2026-10-15 with GD.2: `main` alone. Other branches and the four tags stay on the archived repository; unfinished work comes back as `pr/*` branches (VD 3.1, step 5) |
+
+## 3. MIL-Online-specific work
+
+| # | Requirement | Done when | Status |
+|---|---|---|---|
+| AD.1 | **Deploys still work after the move.** `ci.yaml`'s deploy signs in to Google Cloud through Workload Identity Federation that trusts only GitHub jobs on `main` (`GCP_WIF_PROVIDER`). Since GD.2 the deploys run from a **new** GitHub repository, which needs its own trust, its own self-hosted runners and its secrets again; and `ci.yaml`'s `merged-pr` job skips deploy for any push to `main` that GitHub's API does not tie to a merged pull request, which is every reverse copy | A merge made the gitworkshop way reaches the test server through the new GitHub repository | **TODO** |
+| AD.2 | **CI runs on gitworkshop pull requests.** Today: five jobs plus CD, self-hosted | A pull request on the team repository gets the same checks, on ngit-ci (GD.10) or through the GitHub copy | **TODO** |
+| AD.3 | **Release, rollback and production deploy** (`release.yaml`, `rollback.yaml`, `deploy-production.yaml`, all signing in through the same federation) | Each still runs from the new GitHub repository, or has a documented replacement. `release.yaml`'s `git describe` labels start again from the single commit, since the tags stay on the archive | **TODO** |
+| AD.4 | **"Report an Issue" tickets** are filed as GitHub issues (`services::github_issue_outbox`, `HOST_GITHUB_REPO_URL`). Once `main-dev-gh/MIL-Online` is archived (GD.2) it is read-only, so tickets still pointed there would fail and end `abandoned` | Decided and done before the archive: the new GitHub repository, or file to gitworkshop the way VD's app sends suggestions (VD's GA.4) | **TODO** |
+| AD.5 | **The personal data is gone from what is published** (GD.2) | `main`'s files hold no `*.dump`, no `dump.sql` with user rows, before the single commit is made; a scan of that one commit finds none | **TODO.** Since 2026-10-15 only `main`'s files are published, so this is a change to `main` (removing the dumps, AD.6), not a history rewrite |
+| AD.6 | **CI keeps its test data.** CI loads `webrtc/db/dump.sql` (`docker-compose.yaml` mounts it as the init script), real rows included | CI runs on a fixture with no personal data, so the fixture can be published | **TODO** |
+| AD.7 | **The secrets are gone from what is published, and the live ones are rotated** (Q.7) | The live credential is rotated (whatever happens to the migration); the old database password is confirmed changed; the Q.7 scan of the single commit finds nothing | **TODO** — Database password confirmed changed by the user, 2026-10-15. The credential's rotation is urgent and needs its account's owner: it is no longer published (GD.2), but stays readable on private GitHub and on the archive. Of Q.7's findings only the four test-persona nsecs in `NOSTR_INTEGRATIONS.md` are still at `HEAD` and must leave `main` |
+
+## 4. Before migration day
+
+| # | Requirement | Check | Status |
+|---|---|---|---|
+| GP.1 | ngit 3.0.3 or later wherever it is used | `ngit --version` | **TODO.** 3.0.3 on dev3's laptop, 2026-10-14; others unchecked |
+| GP.2 | Every developer has a Nostr identity | | **TODO.** VD's accounts (its GP.2) may cover MIL - Online's developers; check against GD.12's 26 authors |
+| GP.3 | A scratch repository proves the push (Q.6) of GD.2's single commit | The push succeeds and a fresh clone matches | **TODO.** A one-commit snapshot of `HEAD` with the dumps removed by hand was pushed on 2026-10-15 (`autodrafter-test`, 17.3 MiB); repeat with the real single commit once `main` is clean |
+| GP.4 | Your own commits on gitworkshop show your npub, and GitHub keeps your usual identity | VD's 3.4 | **TODO** |
+| GP.5 | The rehearsal passes on a test repository | Each step in the migration doc ran for real | **TODO.** Test repository chosen 2026-10-15: `autodrafter-test` on the user's test key `npub1kz3y…nqj5h` (URL in the state log). Rehearsal not started. **Since 2026-10-15** the method to rehearse is the one-commit one ([Migration-day list](GITWORKSHOP_MIGRATION.md#migration-day-list)), including the reverse copy fast-forwarding over the single commit between two local folders (TODO C13) |
+| GP.6 | The reverse copy to GitHub exists (GD.5, AD.1) | A gitworkshop merge reaches the new GitHub repository's `main` as a fast-forward | **TODO.** VD's `to-github.sh` exists and was verified live on 2026-10-12 (VD's GP.7); not yet tried on MIL - Online |
+| — | VD's intake bridge rows (its GP.4, GP.8) | MIL - Online never had an intake bridge | **N/A** |
+| — | VD's LFS rows (its GD.4, GA.5) | No LFS here | **N/A** |
+
+## 5. Migration day
+
+| # | Requirement | Check | Status |
+|---|---|---|---|
+| GS.1 | GitHub is frozen | The announcement is sent | **TODO** |
+| GS.2 | The single commit of `main`'s files (GD.2, GD.13) | `git rev-list --count` is 1, no parent, author and committer the team npub at `+0000`, tree equal to `origin/main^{tree}` (Migration-day list, 2 and 3) | **TODO** |
+| GS.3 | The team repository is published | | **TODO** |
+| GS.4 | It matches GitHub | A fresh clone's `main` is the single commit, the only ref, no tags; identities the team npub alone; `health.status: ok` (Migration-day list, 6) | **TODO** |
+| GS.5 | The maintainers have accepted | `ngit repo --json` lists each `confirmed` | **TODO** |
+| GS.6 | GitHub holds the same `main` | The new GitHub repository and the team repository serve the same commit id (Migration-day list, 4 and 5) | **TODO** |
+| GS.7 | One real pull request has gone end to end, deploy included (AD.1) | | **TODO** |
+| GS.8 | The old repository is archived (GD.2), once GS.4 and GS.6 pass | `gh repo view main-dev-gh/MIL-Online --json isArchived,visibility`: archived, private. Never deleted | **TODO** |
+
+## 6. Developers and after
+
+| # | Requirement | Status |
+|---|---|---|
+| GT.1 | Every developer is set up: a fresh gitworkshop clone that commits as their npub, and the guard (GD.11) | **TODO** |
+| GT.2 | Everyone works the new way | **TODO** |
+| GT.3 | The freeze ends | **TODO** |
+| GA.1 | The docs describing the old flow are updated (CLAUDE.md's CI/CD and commit sections, `webrtc/docs/`) | **TODO** |
+| GA.2 | The mirror push is automatic | **TODO**, optional |
