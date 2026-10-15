@@ -701,7 +701,7 @@ mod tests {
     #[test]
     fn labels_for_non_wishlist_is_bug() {
         for severity in ["critical", "grave", "serious", "normal", "minor"] {
-            let labels = labels_for(severity, "super_admin", false, "maintainer");
+            let labels = labels_for(severity, "host", false, "maintainer");
             assert!(labels.contains(&"bug".to_string()), "severity {severity}");
             assert!(labels.contains(&severity.to_string()));
         }

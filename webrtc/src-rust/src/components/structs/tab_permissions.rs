@@ -9,8 +9,6 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::components::structs::roles::same_role;
-
 pub const TAB_LAWYERS: &str = "lawyers";
 pub const TAB_SCHEDULE: &str = "schedule";
 pub const TAB_ACCOUNTS: &str = "accounts";
@@ -37,20 +35,20 @@ pub const VALID_TAB_KEYS: &[&str] = &[
 /// `roles::is_valid_tab_role`, a predicate, because a list of literals silently stops matching the Host the
 /// moment `roles::HOST_ROLE` changes. The tests keep this list and assert it agrees with the predicate.
 #[cfg(test)]
-pub const VALID_TAB_ROLES: &[&str] = &["super_admin", "paralegal"];
+pub const VALID_TAB_ROLES: &[&str] = &["host", "paralegal"];
 
 /// Hard, code-defined authorization CEILING. The Host-editable matrix can only RESTRICT
 /// within this set; it can never grant outside it. Effective access is
-/// `tab_eligible(tab, role) && (role == "super_admin" || matrix_enabled(role, tab))`.
+/// `tab_eligible(tab, role) && (role == "host" || matrix_enabled(role, tab))`.
 /// Changing this is a code change, a review, and a deploy -- never a runtime toggle.
 ///
-/// `accounts` and `tab_permissions` are super_admin-only: both are privilege delegation
+/// `accounts` and `tab_permissions` are host-only: both are privilege delegation
 /// (invite creation; editing this very matrix), so they are deliberately never
 /// Host-configurable for paralegal. `github_config` joins them for the same reason -- it
 /// carries a secret (the Host's GitHub token) and decides where this deployment's
 /// operational tickets get filed, so it is not paralegal-eligible either.
 ///
-/// `branding` is super_admin-only on the same principle: it sets the product name, palette and
+/// `branding` is host-only on the same principle: it sets the product name, palette and
 /// logo for the whole instance, including the pages shown before anyone logs in. That is the
 /// deployment's identity rather than casework, and a persona that can restyle every client's
 /// view of the firm is holding a different kind of authority than one screening applications.
@@ -61,17 +59,18 @@ pub const VALID_TAB_ROLES: &[&str] = &["super_admin", "paralegal"];
 /// parity test can regex this block -- this file is deliberately excluded from `cargo fmt`
 /// for exactly that reason; don't let a blanket format wrap these back onto multiple lines.
 ///
-/// `"super_admin"` below is the wire role value the JWT `role` claim and `users.role`
-/// use, not the "Host" product/UI term -- see `webrtc/docs/Change-Code-docs.md`.
+/// `"host"` below is the role value the JWT `role` claim and `users.role` carry.
+/// The browser's own context key for the Host is still `super_admin` (frozen, see
+/// `Utils/AuthContext.ts`); the parity test maps between the two.
 pub const TAB_ELIGIBILITY: &[(&str, &[&str])] = &[
-    (TAB_LAWYERS, &["super_admin", "paralegal"]),
-    (TAB_LOGS, &["super_admin", "paralegal"]),
-    (TAB_SCHEDULE, &["super_admin", "paralegal"]),
-    (TAB_BADGE, &["super_admin", "paralegal"]),
-    (TAB_ACCOUNTS, &["super_admin"]),
-    (TAB_TAB_PERMISSIONS, &["super_admin"]),
-    (TAB_GITHUB_CONFIG, &["super_admin"]),
-    (TAB_BRANDING, &["super_admin"]),
+    (TAB_LAWYERS, &["host", "paralegal"]),
+    (TAB_LOGS, &["host", "paralegal"]),
+    (TAB_SCHEDULE, &["host", "paralegal"]),
+    (TAB_BADGE, &["host", "paralegal"]),
+    (TAB_ACCOUNTS, &["host"]),
+    (TAB_TAB_PERMISSIONS, &["host"]),
+    (TAB_GITHUB_CONFIG, &["host"]),
+    (TAB_BRANDING, &["host"]),
 ];
 
 /// Whether `role` is even ELIGIBLE for `tab_key` under the ceiling. This is checked before the
@@ -80,7 +79,7 @@ pub fn tab_eligible(tab_key: &str, role: &str) -> bool {
     TAB_ELIGIBILITY
         .iter()
         .find(|(t, _)| *t == tab_key)
-        .is_some_and(|(_, roles)| roles.iter().any(|r| same_role(r, role)))
+        .is_some_and(|(_, roles)| roles.contains(&role))
 }
 
 /// One row in the full matrix, as returned by `GET /api/superadmin/tab_permissions`.
@@ -155,26 +154,21 @@ mod tests {
     }
 
     #[test]
-    fn eligibility_is_decided_by_role_not_by_which_name_the_host_is_spelled_with() {
-        // A ceiling written with one spelling must still match a role that arrives with the other. Both
-        // directions, for every tab: this is what makes flipping the Host's stored name safe.
+    fn the_retired_host_name_is_eligible_for_nothing() {
+        // `super_admin` is no longer a role (stage C): a token still carrying it must not pass the ceiling.
         for tab in VALID_TAB_KEYS {
-            assert_eq!(
-                tab_eligible(tab, "host"),
-                tab_eligible(tab, "super_admin"),
-                "{tab}"
-            );
+            assert!(!tab_eligible(tab, "super_admin"), "{tab}");
         }
         assert!(tab_eligible("accounts", "host"));
         assert!(!tab_eligible("accounts", "paralegal"));
     }
 
     #[test]
-    fn super_admin_is_eligible_for_every_tab() {
+    fn host_is_eligible_for_every_tab() {
         for tab in VALID_TAB_KEYS {
             assert!(
-                tab_eligible(tab, "super_admin"),
-                "super_admin must be eligible for every tab, missing: {tab}"
+                tab_eligible(tab, "host"),
+                "host must be eligible for every tab, missing: {tab}"
             );
         }
     }
@@ -192,13 +186,13 @@ mod tests {
     }
 
     #[test]
-    fn accounts_and_tab_permissions_are_super_admin_only() {
+    fn accounts_and_tab_permissions_are_host_only() {
         for tab in [TAB_ACCOUNTS, TAB_TAB_PERMISSIONS, TAB_GITHUB_CONFIG] {
             {
                 let role = "paralegal";
                 assert!(
                     !tab_eligible(tab, role),
-                    "{tab} must stay super_admin-only, {role} is ineligible"
+                    "{tab} must stay host-only, {role} is ineligible"
                 );
             }
         }

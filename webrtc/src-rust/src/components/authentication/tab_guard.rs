@@ -19,7 +19,7 @@ use crate::components::structs::tab_permissions::tab_eligible;
 /// Pure decision function -- no I/O, unit-testable without a database.
 ///
 /// Order matters: the ceiling is checked BEFORE the matrix, so a tampered or stale
-/// `enabled = true` row can never grant outside it. `super_admin` is unconditionally allowed
+/// `enabled = true` row can never grant outside it. the Host is unconditionally allowed
 /// once eligible (anti-lockout: survives a cold cache, a DB error, or a direct `psql UPDATE`
 /// that disabled a super_admin row -- the CHECK constraint added by migration 021 should make
 /// that last case impossible anyway, but this is belt-and-suspenders).
@@ -143,27 +143,23 @@ mod tests {
     }
 
     #[test]
-    fn super_admin_allowed_with_unloaded_cache() {
+    fn host_allowed_with_unloaded_cache() {
         let cache = TabAccessCache::new();
         for tab in VALID_TAB_KEYS {
-            assert!(tab_decision(Some(&cache), "super_admin", tab));
+            assert!(tab_decision(Some(&cache), "host", tab));
         }
-        assert!(tab_decision(None, "super_admin", TAB_LAWYERS));
+        assert!(tab_decision(None, "host", TAB_LAWYERS));
     }
 
     #[test]
-    fn the_host_is_decided_identically_under_either_name() {
-        // Stage A of the rename: both names are the Host, for every tab and with any cache state.
+    fn the_retired_host_name_is_denied_everywhere() {
+        // Stage C: `super_admin` is not a role any more, so a token still carrying it is just an unknown role.
         let cache = TabAccessCache::new();
         for tab in VALID_TAB_KEYS {
-            assert_eq!(
-                tab_decision(Some(&cache), "host", tab),
-                tab_decision(Some(&cache), "super_admin", tab),
-                "host and super_admin must be decided the same for {tab}"
-            );
-            assert_eq!(tab_eligible(tab, "host"), tab_eligible(tab, "super_admin"));
+            assert!(!tab_decision(Some(&cache), "super_admin", tab), "{tab}");
+            assert!(!tab_eligible(tab, "super_admin"), "{tab}");
         }
-        assert!(tab_decision(None, "host", TAB_LAWYERS));
+        assert!(!tab_decision(None, "super_admin", TAB_LAWYERS));
     }
 
     #[test]
