@@ -182,11 +182,16 @@ for the next free number, not `ls db/migrations/`. As of this write-up its comme
 | `099` | lawyer-verification | `099_lawyer_key_compromised.sql` — widens the `verification_status` CHECK on `lawyer_approval_requests` with `compromised`, for a key reported lost. |
 | `100` | teammate-e / teammate-a-dev | `100_role_vocabulary_flip_to_host.sql` — role vocabulary stage B: the stored value flips from `super_admin` to `host`; both names stay accepted until stage C. |
 | `101` | teammate-e / teammate-a-dev | `101_drop_superseded_structures.sql` — contract part 1 of 4: drops the unread `approval` / `tickets` views, `referrals.booking_id`, `lawyer_practice_areas.practice_area`, `invoices.platform_wallet`, and other superseded structures. |
-| `102` | teammate-e / teammate-a-dev | **Reserved, not on disk.** The NOT NULL / `case_documents.lawyer_id` tightening was deferred out of deploy 2 (a49cb462) because it needs a one-off cleanup of rows on the shared dev DB first. |
+| `102` | teammate-e / teammate-a-dev | `102_tighten_not_null_and_drop_case_documents_lawyer_id.sql` — deferred out of deploy 2, shipped in deploy 3 (#364): NOT NULL on `probono_requests.client_id`, `case_documents.matter_id`, `referrals.matter_id`; drops `case_documents.lawyer_id`. |
 | `103` | teammate-e / teammate-a-dev | `103_drop_users_legacy_columns.sql` — contract part 3 of 4: drops the legacy `users` columns, the role/lawyer sync triggers and their indexes. |
 | `104` | teammate-e / teammate-a-dev | `104_drop_slot_payment_columns.sql` — contract part 4 of 4: drops the five payment-rail columns from `lawyer_time_slots` (now only in `slot_payments`). |
 
-Next free number: **105**.
+| `105` | teammate-e / teammate-a-dev | `105_role_vocabulary_drop_super_admin.sql` — role vocabulary stage C (#364): every role CHECK accepts `host` alone. |
+| `106` | landing-orgs | `106_host_branding_banner.sql` — `host_branding.banner_headline` (≤80 chars) and `banner_image_data_url` (png/jpeg/webp data URL) for the landing banner. |
+| `107` | landing-orgs | `107_host_org_list.sql` — `listed_orgs`, `last_list_event_id`, `last_list_published_at` on `host_org_directory_state`, for the kind-30779 organization list. |
+| `108` | landing-orgs | `108_watermark_receipt.sql` — `watermark_fetched_at`, `watermark_last_fetched_at`, `watermark_fetch_count` on `affidavit_screening_submissions`: when VD collected the watermarked copy. |
+
+Next free number: **109**.
 
 **Check the branches, not just this line.** The "next free number" above is only as fresh as
 the last person to edit it, and `067`–`070` sat unrecorded here while they existed on
