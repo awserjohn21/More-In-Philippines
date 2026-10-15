@@ -4875,3 +4875,51 @@ ALTER TABLE public.account_badges
     CHECK (badge_type IN ('lawyer', 'paralegal', 'host'));
 
 -- admin_persona_profiles.role and user_invites.invited_role (paralegal / tech) never held the Host: unchanged.
+
+-- Mirror of db/migrations/106_host_branding_banner.sql: host-set landing banner headline and image.
+
+ALTER TABLE public.host_branding ADD COLUMN IF NOT EXISTS banner_headline TEXT;
+ALTER TABLE public.host_branding ADD COLUMN IF NOT EXISTS banner_image_data_url TEXT;
+
+DO $$
+BEGIN
+    ALTER TABLE public.host_branding
+        ADD CONSTRAINT host_branding_banner_headline_len CHECK (
+            banner_headline IS NULL OR char_length(banner_headline) BETWEEN 1 AND 80
+        );
+EXCEPTION
+    WHEN duplicate_object THEN NULL;
+END $$;
+
+DO $$
+BEGIN
+    ALTER TABLE public.host_branding
+        ADD CONSTRAINT host_branding_banner_image_valid CHECK (
+            banner_image_data_url IS NULL OR (
+                (banner_image_data_url LIKE 'data:image/png;base64,%'
+                 OR banner_image_data_url LIKE 'data:image/jpeg;base64,%'
+                 OR banner_image_data_url LIKE 'data:image/webp;base64,%')
+                AND char_length(banner_image_data_url) <= 2800000
+            )
+        );
+EXCEPTION
+    WHEN duplicate_object THEN NULL;
+END $$;
+
+-- Mirror of db/migrations/107_host_org_list.sql: Host-curated organization list (kind 30779).
+
+ALTER TABLE public.host_org_directory_state
+    ADD COLUMN IF NOT EXISTS listed_orgs TEXT[] NOT NULL DEFAULT '{}';
+ALTER TABLE public.host_org_directory_state
+    ADD COLUMN IF NOT EXISTS last_list_event_id TEXT;
+ALTER TABLE public.host_org_directory_state
+    ADD COLUMN IF NOT EXISTS last_list_published_at TIMESTAMP WITH TIME ZONE;
+
+-- Mirror of db/migrations/108_watermark_receipt.sql: watermarked-copy download receipt.
+
+ALTER TABLE public.affidavit_screening_submissions
+    ADD COLUMN IF NOT EXISTS watermark_fetched_at TIMESTAMP WITH TIME ZONE;
+ALTER TABLE public.affidavit_screening_submissions
+    ADD COLUMN IF NOT EXISTS watermark_last_fetched_at TIMESTAMP WITH TIME ZONE;
+ALTER TABLE public.affidavit_screening_submissions
+    ADD COLUMN IF NOT EXISTS watermark_fetch_count INTEGER NOT NULL DEFAULT 0;

@@ -248,6 +248,25 @@ pub async fn get_detail(
         _ => None,
     };
 
+    // When (and how often) the lawyer collected the watermarked copy.
+    let (watermark_fetched_at, watermark_fetch_count): (
+        Option<chrono::DateTime<chrono::Utc>>,
+        Option<i32>,
+    ) = match latest_submission {
+        Some(s) if evidence_released => sqlx::query_as(
+            "SELECT watermark_fetched_at, watermark_fetch_count
+               FROM affidavit_screening_submissions WHERE id = $1",
+        )
+        .bind(s.id)
+        .fetch_one(pool.get_ref())
+        .await
+        .map_err(|e| {
+            error!(error = ?e, "DB error fetching watermark receipt");
+            ApiError::Db(e)
+        })?,
+        _ => (None, None),
+    };
+
     // The approved copy this submission's affidavit and ID card match: an exact hash match, or
     // a stamp QR that verified. `issuer_this_instance` is false when the QR names a key that is
     // not ours, in which case there is no local account to point at.
@@ -336,6 +355,8 @@ pub async fn get_detail(
         "face_match_distance": latest_submission.and_then(|s| s.face_match_distance),
         "verified_registry_url": latest_submission.and_then(|s| s.verified_registry_url.clone()),
         "watermark_match": watermark_match,
+        "watermark_fetched_at": watermark_fetched_at,
+        "watermark_fetch_count": watermark_fetch_count,
         "submissions": submission_history,
     })))
 }
