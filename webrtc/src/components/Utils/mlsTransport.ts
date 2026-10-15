@@ -16,7 +16,7 @@
  * fake relay. M5 supplies the real pool/relays/nsec (from AuthContext) when it
  * wraps this in the ChatSocket contract + useChat. No persistence (M2 deferred).
  */
-import { SimplePool, nip59, type Event as NostrEvent, type Filter } from "nostr-tools";
+import { SimplePool, finalizeEvent, getPublicKey, nip59, type Event as NostrEvent, type Filter } from "nostr-tools";
 import type { MlsSession } from "./mlsEngine";
 import { rankRelays } from "./relayScoring.ts";
 
@@ -328,6 +328,32 @@ export async function publishKeyPackage(
   return firstAccepted(settled);
 }
 
+/**
+ * Asks relays to drop one device's mailbox key (a NIP-09 deletion of `30443:<pubkey>:<deviceId>`).
+ * A relay that ignores deletions keeps serving it until it ages out of the 7-day window, which only
+ * costs a room an unused member.
+ */
+export async function retireDeviceKeyPackage(
+  ownSecretKey: Uint8Array,
+  deviceId: string,
+  relays: string[],
+  pool: RelayPool = defaultPool(),
+): Promise<boolean> {
+  const event = finalizeEvent(
+    {
+      kind: 5,
+      created_at: Math.floor(Date.now() / 1000),
+      tags: [
+        ["a", `${KIND_KEY_PACKAGE}:${getPublicKey(ownSecretKey)}:${deviceId}`],
+        ["k", String(KIND_KEY_PACKAGE)],
+      ],
+      content: "",
+    },
+    ownSecretKey,
+  );
+  return firstAccepted(settleWithTimeout(pool.publish(relays, event), PUBLISH_RELAY_TIMEOUT_MS));
+}
+
 export interface FetchedKeyPackage {
   eventJson: string;
   /** Unix seconds — lets callers reject key packages too old to plausibly
@@ -392,6 +418,70 @@ export function fetchPeerKeyPackage(
   });
 }
 
+export interface DeviceKeyPackage extends FetchedKeyPackage {
+  pubkey: string;
+  /** The device's id, or null for an old-style key posted before devices had ids. */
+  deviceId: string | null;
+}
+
+/**
+ * Every current device of each person in `pubkeys`, one mailbox key each: the newest per
+ * `["device", id]`, minus this device (`skipDeviceId`) and anything older than
+ * `minCreatedAtSec`. A person with no device keys yet (an older app) gets their newest
+ * old-style key; once they have any, their old-style keys are left out, or each would count as
+ * another device and leave a member nobody can use.
+ */
+export function fetchDeviceKeyPackages(
+  pubkeys: string[],
+  relays: string[],
+  pool: RelayPool = defaultPool(),
+  { minCreatedAtSec, skipDeviceId }: { minCreatedAtSec: number; skipDeviceId?: string | null },
+): Promise<DeviceKeyPackage[]> {
+  return new Promise((resolve) => {
+    const events: NostrEvent[] = [];
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      void Promise.resolve().then(() => sub.close());
+      resolve(newestPerDevice(events, pubkeys, minCreatedAtSec, skipDeviceId ?? null));
+    };
+    const sub = pool.subscribeMany(
+      relays,
+      // One current key per device is what relays hold once devices post under their own `d`;
+      // the limit only bounds old-style keys still around from before.
+      { kinds: [KIND_KEY_PACKAGE], authors: pubkeys, limit: 100 },
+      { onevent: (e) => events.push(e), oneose: finish },
+    );
+    setTimeout(finish, EOSE_TIMEOUT_MS);
+  });
+}
+
+function newestPerDevice(
+  events: NostrEvent[],
+  pubkeys: string[],
+  minCreatedAtSec: number,
+  skipDeviceId: string | null,
+): DeviceKeyPackage[] {
+  const result: DeviceKeyPackage[] = [];
+  for (const pubkey of pubkeys) {
+    const own = events.filter((e) => e.pubkey === pubkey && e.created_at >= minCreatedAtSec);
+    const deviceOf = (e: NostrEvent) => e.tags.find((t) => t[0] === "device")?.[1] ?? null;
+    const newest = new Map<string | null, NostrEvent>();
+    const tagged = own.some((e) => deviceOf(e) !== null);
+    for (const e of own) {
+      const device = deviceOf(e);
+      if ((tagged && device === null) || (device !== null && device === skipDeviceId)) continue;
+      const current = newest.get(device);
+      if (!current || e.created_at > current.created_at) newest.set(device, e);
+    }
+    newest.forEach((e, deviceId) =>
+      result.push({ eventJson: JSON.stringify(e), createdAt: e.created_at, pubkey, deviceId }),
+    );
+  }
+  return result;
+}
+
 /**
  * Gift-wrap a welcome rumor (kind 444) to the peer via NIP-59 and publish the
  * kind-1059 wrap to their DM relays. `ownSecretKey` is the sender's nsec bytes.
@@ -442,8 +532,9 @@ export interface InboxHandlers {
    * wrap timestamp (see STALE_WELCOME_MAX_AGE_S). Room-chat lines use it to
    * reject replayed backlog; `undefined` means the welcome carried no usable
    * timestamp, which callers must treat as "unknown", never as "stale".
+   * `welcomeFrom` is who built the room: the account's own pubkey means one of its other devices.
    */
-  onGroupJoined?: (info: { mlsGroupId: string; welcomeCreatedAt?: number }) => void;
+  onGroupJoined?: (info: { mlsGroupId: string; welcomeCreatedAt?: number; welcomeFrom?: string }) => void;
   onError?: (code: string) => void;
 }
 
@@ -452,6 +543,9 @@ export interface Inbox {
   refresh: () => Promise<void>;
   close: () => void;
 }
+
+/** OpenMLS's text when a Welcome carries no secrets for any of this device's keys. */
+const NOT_OUR_INVITATION = "No matching key package";
 
 /**
  * Subscribe to this user's inbox:
@@ -540,8 +634,18 @@ export function openInbox(
       const res = await session.joinGroup(JSON.stringify(rumor), e.id);
       await refresh();
       console.debug("[mls] joined group via welcome", res.mlsGroupId);
-      handlers.onGroupJoined?.({ ...res, welcomeCreatedAt: createdAt ?? undefined });
+      handlers.onGroupJoined?.({
+        ...res,
+        welcomeCreatedAt: createdAt ?? undefined,
+        welcomeFrom: typeof rumor.pubkey === "string" ? rumor.pubkey : undefined,
+      });
     } catch (err) {
+      // An invitation reaches every device of the account it is addressed to, including the
+      // device that built the room. One whose room holds none of this device's keys is not ours.
+      if (String(err).includes(NOT_OUR_INVITATION)) {
+        console.debug("[mls] invitation holds none of this device's keys (built here, or for another device); skipped", e.id);
+        return;
+      }
       // console.warn so this reaches clientLogBuffer.ts's ring buffer --
       // a welcome addressed to us that fails to join is a real error.
       console.warn("[mls] welcome received but joinGroup FAILED", err);

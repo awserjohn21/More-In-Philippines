@@ -34,6 +34,7 @@ const RECORD_KEY = "current";
  * (not npub) to match what `MlsChatSocket` works in internally.
  */
 const ACTIVE_GROUP_KEY_PREFIX = "active-group:";
+const DEVICE_ID_KEY = "device-id";
 
 const canUseIndexedDB = () => typeof indexedDB !== "undefined";
 
@@ -180,6 +181,35 @@ export const getCachedCreatedGroup = (npub: string, peerPubkeyHex: string) =>
   getPeerRoomRecord(npub, `${CREATED_KEY_PREFIX}${peerPubkeyHex}`);
 export const putCachedCreatedGroup = (npub: string, peerPubkeyHex: string, record: PeerRoomRecord) =>
   putPeerRoomRecord(npub, `${CREATED_KEY_PREFIX}${peerPubkeyHex}`, record);
+
+/** This install's device id for the account. Kept with the chat keys, so a logout (which
+ * deletes them) makes the next login a new device, which it is. */
+export async function getCachedDeviceId(npub: string): Promise<string | null> {
+  if (!canUseIndexedDB()) {
+    return null;
+  }
+  try {
+    const db = await openCacheDb(npub);
+    const value = await db.get(STORE_NAME, DEVICE_ID_KEY);
+    db.close();
+    return typeof value === "string" && value.length > 0 ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function putCachedDeviceId(npub: string, deviceId: string): Promise<void> {
+  if (!canUseIndexedDB()) {
+    return;
+  }
+  try {
+    const db = await openCacheDb(npub);
+    await db.put(STORE_NAME, deviceId, DEVICE_ID_KEY);
+    db.close();
+  } catch {
+    // Best-effort, like the snapshot: a lost id only makes the next start a new device.
+  }
+}
 
 /** Wipe this npub's cached MLS state (e.g. on logout), matching `clearChatCache`. */
 export async function clearMlsStateCache(npub: string): Promise<void> {

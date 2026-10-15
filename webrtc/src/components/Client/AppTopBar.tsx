@@ -35,11 +35,11 @@ import PrivacyTipOutlinedIcon from '@mui/icons-material/PrivacyTipOutlined';
 import api from '../Utils/apiClient';
 import { convertToHex, fetchMetadata } from '../Utils/NostrUtilsGlobal';
 import { useTokenState } from '../States/AuthStates';
-import { clearNamespacedAccountInfo } from '../Utils/AuthContext';
+import { clearNamespacedAccountInfo, getNamespacedAccountInfo } from '../Utils/AuthContext';
 import { clearChatCache } from '../Utils/chatCache';
 import { clearMlsStateCache } from '../Utils/mlsStateCache';
 import { clearLastReadCache } from '../Utils/chatLastRead';
-import { resetSharedMlsEngine } from '../Utils/mlsEngineShared';
+import { resetSharedMlsEngine, retireThisDevice } from '../Utils/mlsEngineShared';
 import { prepareChatForLogout } from '../Chat/chatTabLock';
 import { useUnreadInTitle } from '../Chat/unreadTitle';
 import { resetIceServers } from '../Utils/iceServers';
@@ -236,6 +236,8 @@ export default function AppTopBar({ activeTab }: { activeTab: ClientTab }) {
     // The tab with chat saves its keys and stops before they're cleared below.
     await prepareChatForLogout();
     const npub = useTokenState.getState().npub;
+    const nsec = getNamespacedAccountInfo().nsec;
+    if (npub && typeof nsec === 'string') await retireThisDevice(npub, nsec);
     const cleanup = () => {
       useTokenState.getState().clearAccessToken();
       clearNamespacedAccountInfo('client');

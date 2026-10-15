@@ -15,10 +15,14 @@
  * `mlsInboxShared.test.ts`.
  */
 let mockOfflineDelivery = true;
+let mockMultiDevice = false;
 jest.mock("../../config/api", () => ({
 	...jest.requireActual("../../test/apiConfigMock"),
 	get CHAT_OFFLINE_DELIVERY() {
 		return mockOfflineDelivery;
+	},
+	get CHAT_MULTI_DEVICE() {
+		return mockMultiDevice;
 	},
 }));
 jest.mock("../../components/Utils/mlsEngine", () => ({
@@ -27,6 +31,7 @@ jest.mock("../../components/Utils/mlsEngine", () => ({
 jest.mock("../../components/Utils/mlsTransport", () => ({
 	publishKeyPackage: jest.fn(async () => true),
 	fetchPeerKeyPackage: jest.fn(async () => null),
+	fetchDeviceKeyPackages: jest.fn(async () => []),
 	sendWelcome: jest.fn(async () => true),
 	sendGroupMessage: jest.fn(async () => true),
 	defaultPool: jest.fn(() => ({})),
@@ -70,6 +75,8 @@ jest.mock("../../components/Utils/AlertContext", () => ({ showAlert: jest.fn() }
 jest.mock("../../components/Utils/mlsStateCache", () => ({
 	getCachedMlsSnapshot: jest.fn(async () => null),
 	putCachedMlsSnapshot: jest.fn(async () => {}),
+	getCachedDeviceId: jest.fn(async () => null),
+	putCachedDeviceId: jest.fn(async () => {}),
 	getCachedActiveGroupId: jest.fn(async () => null),
 	putCachedActiveGroupId: jest.fn(async () => {}),
 	getCachedPeerInvite: jest.fn(async () => null),
@@ -97,10 +104,12 @@ import { resetSharedMlsEngine } from "../../components/Utils/mlsEngineShared";
 import { __resetRetiredRoomGroups } from "../../components/Utils/mlsChatSocket";
 import {
 	publishKeyPackage,
+	fetchDeviceKeyPackages,
 	fetchPeerKeyPackage,
 	sendWelcome,
 	sendGroupMessage,
 } from "../../components/Utils/mlsTransport";
+import { getOwnDeviceId } from "../../components/Utils/mlsEngineShared";
 import { getSharedInbox } from "../../components/Utils/mlsInboxShared";
 import { DM_GROUP_NAME, ROOM_GROUP_NAME } from "../../components/Utils/mlsGroupKind";
 import {
@@ -183,6 +192,7 @@ let registerUnroutedListener: jest.Mock;
 beforeEach(() => {
 	jest.clearAllMocks();
 	mockOfflineDelivery = true;
+	mockMultiDevice = false;
 	// mlsEngineShared caches the engine + key-package-publish per nsec across
 	// every open conversation (AD-65 M2 phase 4) -- reset it so each test's own
 	// createEngine/publishKeyPackage mocks actually get exercised, instead of
@@ -3241,3 +3251,114 @@ describe("background catch-up builds without the 9-second wait", () => {
 		expect(session.createGroup).not.toHaveBeenCalled();
 	});
 });
+
+// Several devices of one account (an office PC and a phone): a new 1:1 room holds every device of
+// both people, so every device reads every message instead of each seeing part of the chat.
+describe("every device in the room", () => {
+	const nowSec = () => Math.floor(Date.now() / 1000);
+	const deviceKey = (pubkey: string, deviceId: string, ageS: number) => ({
+		pubkey,
+		deviceId,
+		eventJson: `${pubkey}-${deviceId}-kp`,
+		createdAt: nowSec() - ageS,
+	});
+	const multiDeviceSession = () =>
+		Object.assign(makeSession("aaa"), {
+			createGroupWithMembers: jest.fn(async () => ({
+				mlsGroupId: "group-5",
+				welcomeRumors: ["w-peer-pc", "w-peer-phone", "w-my-phone"],
+			})),
+		});
+
+	beforeEach(() => {
+		mockMultiDevice = true;
+	});
+
+	test("a new room includes every device of both people, with one invitation per person", async () => {
+		const session = multiDeviceSession();
+		(createEngine as jest.Mock).mockResolvedValue(session);
+		(fetchDeviceKeyPackages as jest.Mock).mockResolvedValue([
+			deviceKey("aaa", "phone", 30),
+			deviceKey("hexPEER", "phone", 20),
+			deviceKey("hexPEER", "pc", 5),
+		]);
+		new MlsChatSocket("npubPEER", makeHandlers()); // "aaa" < "hexPEER": this side builds
+		await flush();
+
+		expect(fetchDeviceKeyPackages).toHaveBeenCalledWith(
+			["hexPEER", "aaa"],
+			expect.any(Array),
+			undefined,
+			{ minCreatedAtSec: expect.any(Number), skipDeviceId: getOwnDeviceId() },
+		);
+		// The other person's devices first, newest first; then my other devices.
+		expect(session.createGroupWithMembers).toHaveBeenCalledWith(
+			["hexPEER-pc-kp", "hexPEER-phone-kp", "aaa-phone-kp"],
+			expect.any(Array),
+			"dm",
+		);
+		expect(session.createGroup).not.toHaveBeenCalled();
+		// Every invitation from one build holds the same Welcome, which all of a person's devices
+		// join from; a second one to the same person would make a device join twice.
+		const sent = (sendWelcome as jest.Mock).mock.calls.map((call) => [call[0], call[1]]);
+		expect(sent).toEqual([
+			["w-peer-pc", "hexPEER"],
+			["w-my-phone", "aaa"],
+		]);
+		expect(registerGroupListener).toHaveBeenCalledWith("group-5", expect.any(Object));
+	});
+
+	test("with the off switch, only the other person's newest key is used, as before", async () => {
+		mockMultiDevice = false;
+		(createEngine as jest.Mock).mockResolvedValue(multiDeviceSession());
+		(fetchPeerKeyPackage as jest.Mock).mockResolvedValue(freshKp());
+		new MlsChatSocket("npubPEER", makeHandlers());
+		await flush();
+		expect(fetchDeviceKeyPackages).not.toHaveBeenCalled();
+		expect(registerGroupListener).toHaveBeenCalledWith("group-1", expect.any(Object));
+	});
+
+	async function builtRoomThenOwnDeviceInvite(invitedGroupId: string) {
+		const session = multiDeviceSession();
+		(createEngine as jest.Mock).mockResolvedValue(session);
+		(fetchDeviceKeyPackages as jest.Mock).mockResolvedValue([deviceKey("hexPEER", "pc", 5)]);
+		new MlsChatSocket("npubPEER", makeHandlers());
+		await flush();
+		expect(registerGroupListener).toHaveBeenCalledWith("group-5", expect.any(Object));
+		session.getGroups.mockResolvedValue([
+			{ mlsGroupId: "group-5", nostrGroupId: "ng5", name: DM_GROUP_NAME, memberPubkeys: ["aaa", "hexPEER"] },
+			{ mlsGroupId: invitedGroupId, nostrGroupId: "ngx", name: DM_GROUP_NAME, memberPubkeys: ["aaa", "hexPEER"] },
+		]);
+		// Built by my other device: the invitation is from my own identity.
+		welcomeHandlers?.onGroupJoined?.({ mlsGroupId: invitedGroupId, welcomeCreatedAt: nowSec(), welcomeFrom: "aaa" });
+		await flush();
+	}
+
+	test("two of my devices building at once: the one with the larger room moves to the smaller", async () => {
+		await builtRoomThenOwnDeviceInvite("group-0");
+		expect(registerGroupListener).toHaveBeenCalledWith("group-0", expect.any(Object));
+	});
+
+	test("two of my devices building at once: the one with the smaller room keeps it", async () => {
+		await builtRoomThenOwnDeviceInvite("group-9");
+		expect(registerGroupListener).not.toHaveBeenCalledWith("group-9", expect.anything());
+	});
+
+	test("a message I sent from my other device shows here as mine, and gets no receipt from me", async () => {
+		(createEngine as jest.Mock).mockResolvedValue(multiDeviceSession());
+		(fetchDeviceKeyPackages as jest.Mock).mockResolvedValue([deviceKey("hexPEER", "pc", 5)]);
+		const handlers = makeHandlers();
+		new MlsChatSocket("npubPEER", handlers);
+		await flush();
+		const listener = (registerGroupListener as jest.Mock).mock.calls.find((c) => c[0] === "group-5")?.[1] as GroupListenerHandlers;
+		(sendGroupMessage as jest.Mock).mockClear();
+
+		listener.onMessage?.({ id: "from-my-phone", sender: "aaa", content: "sent from my phone", tags: [], createdAt: nowSec() });
+		await flush();
+		expect(handlers.onMessage).toHaveBeenCalledWith(
+			expect.objectContaining({ id: "from-my-phone", sender_user_id: "aaa", body: "sent from my phone" }),
+		);
+		expect(sendGroupMessage).not.toHaveBeenCalled();
+	});
+});
+

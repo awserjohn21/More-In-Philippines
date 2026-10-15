@@ -11,9 +11,17 @@ jest.mock("../../components/Utils/mlsEngine", () => ({
 jest.mock("../../components/Utils/mlsStateCache", () => ({
 	getCachedMlsSnapshot: jest.fn(async () => null),
 	putCachedMlsSnapshot: jest.fn(async () => {}),
+	getCachedDeviceId: jest.fn(async () => null),
+	putCachedDeviceId: jest.fn(async () => {}),
 }));
 jest.mock("../../components/Utils/mlsTransport", () => ({
 	publishKeyPackage: jest.fn(async () => true),
+	resolveMlsRelays: jest.fn(async () => ["wss://mine"]),
+	retireDeviceKeyPackage: jest.fn(async () => true),
+}));
+jest.mock("../../components/Utils/NostrUtilsGlobal", () => ({
+	fetchDmRelays: jest.fn(),
+	DEFAULT_RELAYS: ["wss://default"],
 }));
 jest.mock("../../components/Utils/mlsInboxShared", () => ({
 	resetSharedInbox: jest.fn(),
@@ -194,6 +202,32 @@ describe("one chat tab per account", () => {
 		expect(putCachedMlsSnapshot).toHaveBeenCalledWith("npubOWN", "snap");
 	});
 
+	test("adding a device to a room saves the keys, and is refused once chat has moved to another tab", async () => {
+		const { getSharedMlsSession, releaseSharedMlsEngine, drainMlsPersistence } = await import(
+			"../../components/Utils/mlsEngineShared"
+		);
+		const { putCachedMlsSnapshot } = await import("../../components/Utils/mlsStateCache");
+		const { ChatElsewhereError } = await import("../../components/Chat/chatOwnership");
+		const inner = Object.assign(makeSession(), {
+			addMembers: jest.fn(async () => ({ commitEventJson: "{}", welcomeRumors: ["welcome"] })),
+			mergePendingCommit: jest.fn(async () => {}),
+		});
+		(createEngine as jest.Mock).mockResolvedValue(inner);
+		const session = await getSharedMlsSession("nsec1");
+
+		await expect(session.addMembers("g", ["phone-key-package"])).resolves.toEqual({
+			commitEventJson: "{}",
+			welcomeRumors: ["welcome"],
+		});
+		await session.mergePendingCommit("g");
+		await drainMlsPersistence();
+		expect(putCachedMlsSnapshot).toHaveBeenCalledTimes(2);
+
+		await releaseSharedMlsEngine();
+		await expect(session.addMembers("g", ["phone-key-package"])).rejects.toBeInstanceOf(ChatElsewhereError);
+		await expect(session.mergePendingCommit("g")).rejects.toBeInstanceOf(ChatElsewhereError);
+	});
+
 	test("a tab whose chat was taken by force saves nothing more", async () => {
 		const { getSharedMlsSession, releaseSharedMlsEngine } = await import("../../components/Utils/mlsEngineShared");
 		const { putCachedMlsSnapshot } = await import("../../components/Utils/mlsStateCache");
@@ -209,5 +243,70 @@ describe("one chat tab per account", () => {
 		await send;
 		await new Promise((r) => setTimeout(r, 0));
 		expect(putCachedMlsSnapshot).not.toHaveBeenCalled();
+	});
+});
+
+// Several devices of one account: each install has its own id, kept with its chat keys, so its
+// mailbox key replaces only its own on the relays and a room can include every device.
+describe("this device's id", () => {
+	test("is made once, kept after a reload, and given to the engine", async () => {
+		const { getSharedMlsSession, getOwnDeviceId } = await import("../../components/Utils/mlsEngineShared");
+		const { getCachedDeviceId, putCachedDeviceId } = await import("../../components/Utils/mlsStateCache");
+
+		await getSharedMlsSession("nsec1");
+		const made = (putCachedDeviceId as jest.Mock).mock.calls[0]?.[1] as string;
+		expect(made).toMatch(/^[0-9a-f]{64}$/);
+		expect(createEngine).toHaveBeenLastCalledWith("nsec1", undefined, made);
+		expect(getOwnDeviceId()).toBe(made);
+
+		// A reload: same account, stored id.
+		resetSharedMlsEngine();
+		(getCachedDeviceId as jest.Mock).mockResolvedValueOnce(made);
+		await getSharedMlsSession("nsec1");
+		expect(createEngine).toHaveBeenLastCalledWith("nsec1", undefined, made);
+		expect(putCachedDeviceId).toHaveBeenCalledTimes(1);
+	});
+});
+
+describe("logging out", () => {
+	const settle = async () => {
+		for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 0));
+	};
+
+	test("asks the relays to drop this device's mailbox key", async () => {
+		const { retireThisDevice } = await import("../../components/Utils/mlsEngineShared");
+		const { getCachedDeviceId } = await import("../../components/Utils/mlsStateCache");
+		const { retireDeviceKeyPackage } = await import("../../components/Utils/mlsTransport");
+		(getCachedDeviceId as jest.Mock).mockResolvedValueOnce("d".repeat(64));
+
+		await retireThisDevice("npubOWN", "nsec1");
+		// Read before returning: the caller clears the store straight after.
+		expect(getCachedDeviceId).toHaveBeenCalledWith("npubOWN");
+		await settle();
+		expect(retireDeviceKeyPackage).toHaveBeenCalledWith(expect.any(Uint8Array), "d".repeat(64), ["wss://mine"]);
+	});
+
+	test("a relay failure never holds up or fails logout", async () => {
+		const { retireThisDevice } = await import("../../components/Utils/mlsEngineShared");
+		const { getCachedDeviceId } = await import("../../components/Utils/mlsStateCache");
+		const { retireDeviceKeyPackage } = await import("../../components/Utils/mlsTransport");
+		(getCachedDeviceId as jest.Mock).mockResolvedValueOnce("d".repeat(64));
+		(retireDeviceKeyPackage as jest.Mock).mockRejectedValueOnce(new Error("offline"));
+		const warn = jest.spyOn(console, "warn").mockImplementation(() => {});
+
+		await expect(retireThisDevice("npubOWN", "nsec1")).resolves.toBeUndefined();
+		await settle();
+		expect(warn).toHaveBeenCalled();
+		warn.mockRestore();
+	});
+
+	test("a device that never opened chat has no key to drop", async () => {
+		const { retireThisDevice } = await import("../../components/Utils/mlsEngineShared");
+		const { retireDeviceKeyPackage } = await import("../../components/Utils/mlsTransport");
+		(retireDeviceKeyPackage as jest.Mock).mockClear();
+
+		await retireThisDevice("npubOWN", "nsec1");
+		await settle();
+		expect(retireDeviceKeyPackage).not.toHaveBeenCalled();
 	});
 });

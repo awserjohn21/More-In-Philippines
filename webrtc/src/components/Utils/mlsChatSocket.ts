@@ -2,7 +2,7 @@ import { nip19 } from "nostr-tools";
 import { parseImetaTag, type ChatAttachment, type ChatSocketHandlers } from "./chatSocket";
 import { convertToHex, fetchDmRelays, DEFAULT_RELAYS } from "./NostrUtilsGlobal";
 import { getNamespacedAccountInfo } from "./AuthContext";
-import { CHAT_BLOSSOM_URL, CHAT_OFFLINE_DELIVERY } from "../../config/api";
+import { CHAT_BLOSSOM_URL, CHAT_MULTI_DEVICE, CHAT_OFFLINE_DELIVERY } from "../../config/api";
 import { ciphertextHashFromUrl, fetchEncryptedBlob, uploadAttachmentBlob } from "./blossomBlob";
 import { resolveAttachmentType } from "./attachmentPolicy";
 import { showAlert } from "./AlertContext";
@@ -19,6 +19,7 @@ import {
 import {
   getSharedMlsSession,
   ensureOwnKeyPackagePublished,
+  getOwnDeviceId,
   getPreSessionGroupIds,
   KEY_PACKAGE_REFRESH_MS,
 } from "./mlsEngineShared";
@@ -39,10 +40,12 @@ import {
   recordChatStrayMessage,
 } from "./chatDiagnostics";
 import {
+  fetchDeviceKeyPackages,
   fetchPeerKeyPackage,
   sendWelcome,
   sendGroupMessage,
   resolveMlsRelays,
+  type DeviceKeyPackage,
 } from "./mlsTransport";
 
 /**
@@ -485,7 +488,7 @@ export class MlsChatSocket {
     // restored-snapshot check below.
     this.unregisterWelcome = this.sharedInbox.registerWelcomeListener({
       onGroupJoined: (g) => {
-        void this.acceptWelcomeIfMine(session, ownPubkeyHex, g.mlsGroupId, g.welcomeCreatedAt);
+        void this.acceptWelcomeIfMine(session, ownPubkeyHex, g.mlsGroupId, g.welcomeCreatedAt, g.welcomeFrom);
       },
       onError: (code) => {
         log("inbox error", code);
@@ -717,19 +720,31 @@ export class MlsChatSocket {
    * the side with the smaller key keeps its own, so both end in the same room. Limited to a room
    * this socket built moments ago, from the peer's live key, that nobody has written in; a later
    * invitation, or one replacing a room built from an older key, is followed as before.
+   *
+   * Two devices of this same person building at once share a key, so the smaller room id decides
+   * instead, whatever the key's age: following each other's invitation would swap them apart.
    */
-  private async keepOwnRoomAgainstInvite(session: MlsSession): Promise<boolean> {
+  private async keepOwnRoomAgainstInvite(
+    session: MlsSession,
+    invitedGroupId: string,
+    welcomeFrom?: string,
+  ): Promise<boolean> {
     const current = this.groupId;
     if (
       !CHAT_OFFLINE_DELIVERY ||
       !current ||
       current !== this.dmBuiltGroupId ||
-      !this.dmBuiltFromLiveKey ||
       Date.now() - this.groupEstablishedAtMs >= GROUP_GLARE_WINDOW_MS ||
       !this.ownPubkeyHex ||
-      !this.peerPubkeyHex ||
-      this.ownPubkeyHex >= this.peerPubkeyHex
+      !this.peerPubkeyHex
     ) {
+      return false;
+    }
+    const fromMyOtherDevice = CHAT_MULTI_DEVICE && welcomeFrom === this.ownPubkeyHex;
+    const oursWins = fromMyOtherDevice
+      ? current < invitedGroupId
+      : this.dmBuiltFromLiveKey && this.ownPubkeyHex < this.peerPubkeyHex;
+    if (!oursWins) {
       return false;
     }
     return (await this.peerLastSpokeAt(session, current)) === Number.NEGATIVE_INFINITY;
@@ -912,6 +927,7 @@ export class MlsChatSocket {
     ownPubkeyHex: string,
     mlsGroupId: string,
     welcomeCreatedAt?: number,
+    welcomeFrom?: string,
   ): Promise<void> {
     if (this.closed || this.groupId === mlsGroupId) {
       return; // closed, or already on this exact group
@@ -991,7 +1007,7 @@ export class MlsChatSocket {
         return;
       }
     } else if (this.groupId) {
-      if (await this.keepOwnRoomAgainstInvite(session)) {
+      if (await this.keepOwnRoomAgainstInvite(session, mlsGroupId, welcomeFrom)) {
         console.warn("[mls] both built a room at once; keeping ours, the smaller key's", this.groupId);
         recordChatGroupChoice(this.peerPubkeyHex as string, "tie-break");
         return;
@@ -1274,7 +1290,10 @@ export class MlsChatSocket {
       // stale re-check below stays as a guard (belt and suspenders).
       const maxAgeS = this.resumeExisting && CHAT_OFFLINE_DELIVERY ? DM_KEY_PACKAGE_MAX_AGE_S : STALE_KEY_PACKAGE_MAX_AGE_S;
       const minCreatedAtSec = Math.floor(Date.now() / 1000) - maxAgeS;
-      const fetched = await fetchPeerKeyPackage(this.peerPubkeyHex, this.relays, undefined, minCreatedAtSec);
+      const devices = this.resumeExisting && CHAT_MULTI_DEVICE ? await this.fetchRoomDevices(minCreatedAtSec) : null;
+      const fetched = devices
+        ? (devices[0] ?? null)
+        : await fetchPeerKeyPackage(this.peerPubkeyHex, this.relays, undefined, minCreatedAtSec);
       const ageS = fetched ? Math.round(Date.now() / 1000 - fetched.createdAt) : null;
       const stale = fetched !== null && ageS !== null && ageS > maxAgeS;
       log(
@@ -1295,7 +1314,13 @@ export class MlsChatSocket {
         recordChatStage(this.peerPubkeyHex, "creating-group");
         let group: MlsGroup;
         try {
-          group = await this.session.createGroup(fetched.eventJson, this.relays, this.resumeExisting ? "dm" : "room");
+          group = devices
+            ? await this.session.createGroupWithMembers(
+                devices.map((d) => d.eventJson),
+                this.relays,
+                "dm",
+              )
+            : await this.session.createGroup(fetched.eventJson, this.relays, this.resumeExisting ? "dm" : "room");
         } catch (e) {
           // An older key is likelier to be unusable. Uncaught, this rejected the whole loop and
           // the chat never connected until a reload.
@@ -1319,23 +1344,12 @@ export class MlsChatSocket {
         }
         recordChatStage(this.peerPubkeyHex, "creating-group", { groupId: group.mlsGroupId });
         this.markReady(group.mlsGroupId, "created"); // registers this group's listener + refreshes the shared inbox
-        // Welcomes carry the group's ratchet tree and are large — a single relay
-        // rejection (e.g. size limit) would leave the peer unable to join, so
-        // retry until at least one relay accepts, checking the real result.
-        for (let w = 1; !this.closed; w++) {
-          const accepted = await sendWelcome(
-            group.welcomeRumors[0],
-            this.peerPubkeyHex,
-            this.ownSk as Uint8Array,
-            this.relays,
-          );
-          log(`welcome send attempt ${w}:`, accepted ? "accepted" : "rejected by all relays, retrying");
-          recordChatStage(this.peerPubkeyHex, "sending-welcome", { attempt: w });
-          if (accepted) {
-            return;
-          }
-          await delay(KEY_PACKAGE_RETRY_MS);
-        }
+        // One per person: every invitation from one build holds the same Welcome, which all of
+        // that person's devices join from.
+        const invitations: [rumor: string, to: string][] = [[group.welcomeRumors[0], this.peerPubkeyHex]];
+        const firstOwn = devices?.findIndex((d) => d.pubkey === this.ownPubkeyHex) ?? -1;
+        if (firstOwn >= 0) invitations.push([group.welcomeRumors[firstOwn], this.ownPubkeyHex]);
+        await Promise.all(invitations.map(([rumor, to]) => this.sendInvitation(rumor, to)));
         return;
       }
       if (!timedOut && Date.now() - startedAt > HANDSHAKE_TIMEOUT_MS) {
@@ -1343,6 +1357,36 @@ export class MlsChatSocket {
         // Not recorded as "failed": the loop keeps retrying, and the
         // classifier derives its own "overdue" verdict from elapsed time.
         this.handlers.onError?.("MLS_HANDSHAKE_TIMEOUT");
+      }
+      await delay(KEY_PACKAGE_RETRY_MS);
+    }
+  }
+
+  /**
+   * Every live device of both people, for a new 1:1 room: the other person's first, newest
+   * first, then this person's other devices. Empty while the other person has no key, so the
+   * caller waits exactly as it does for a single key.
+   */
+  private async fetchRoomDevices(minCreatedAtSec: number): Promise<DeviceKeyPackage[]> {
+    const peer = this.peerPubkeyHex as string;
+    const keys = await fetchDeviceKeyPackages([peer, this.ownPubkeyHex as string], this.relays, undefined, {
+      minCreatedAtSec,
+      skipDeviceId: getOwnDeviceId(),
+    });
+    const theirs = keys.filter((k) => k.pubkey === peer).sort((a, b) => b.createdAt - a.createdAt);
+    return theirs.length ? [...theirs, ...keys.filter((k) => k.pubkey !== peer)] : [];
+  }
+
+  private async sendInvitation(rumor: string, to: string): Promise<void> {
+    // Welcomes carry the group's ratchet tree and are large — a single relay
+    // rejection (e.g. size limit) would leave the peer unable to join, so
+    // retry until at least one relay accepts, checking the real result.
+    for (let w = 1; !this.closed; w++) {
+      const accepted = await sendWelcome(rumor, to, this.ownSk as Uint8Array, this.relays);
+      log(`welcome send attempt ${w}:`, accepted ? "accepted" : "rejected by all relays, retrying");
+      recordChatStage(this.peerPubkeyHex as string, "sending-welcome", { attempt: w });
+      if (accepted) {
+        return;
       }
       await delay(KEY_PACKAGE_RETRY_MS);
     }

@@ -21,9 +21,19 @@ jest.mock("nostr-tools", () => ({
 		wrapEvent: jest.fn((rumor: unknown) => ({ ...(rumor as object), kind: 1059 })),
 		unwrapEvent: jest.fn(),
 	},
+	finalizeEvent: jest.fn((template: object) => ({ ...template, pubkey: "own", id: "deletion", sig: "sig" })),
+	getPublicKey: jest.fn(() => "own"),
 }));
 
-import { fetchPeerKeyPackage, openInbox, publishKeyPackage, sendGroupMessage, type RelayPool } from "../../components/Utils/mlsTransport";
+import {
+	fetchDeviceKeyPackages,
+	fetchPeerKeyPackage,
+	openInbox,
+	retireDeviceKeyPackage,
+	publishKeyPackage,
+	sendGroupMessage,
+	type RelayPool,
+} from "../../components/Utils/mlsTransport";
 import type { MlsSession } from "../../components/Utils/mlsEngine";
 import { nip59, type Event as NostrEvent } from "nostr-tools";
 
@@ -399,5 +409,146 @@ describe("how old an invitation can be", () => {
 		const since = inviteSub?.filter.since as number;
 		// The window, plus NIP-59's two days of back-dating, plus an hour of slack.
 		expect(Math.floor(Date.now() / 1000) - since).toBe(7 * DAY + 2 * DAY + 60 * 60);
+	});
+});
+
+// Every invitation to a person reaches all of that person's devices, including the one that built
+// the room (it reads its own account's mail). A device whose key isn't in the room is not failing.
+describe("an invitation that holds none of this device's keys", () => {
+	let inbox: { close: () => void } | undefined;
+	afterEach(() => inbox?.close());
+
+	const deliver = async (join: () => Promise<{ mlsGroupId: string }>) => {
+		let onevent: ((e: NostrEvent) => void) | undefined;
+		const pool: RelayPool = {
+			publish: () => [],
+			subscribeMany: (_relays, filter, handlers) => {
+				if ((filter as { kinds: number[] }).kinds[0] === 1059) onevent = handlers.onevent;
+				return { close: jest.fn() };
+			},
+		};
+		const session = { getGroups: jest.fn(async () => []), joinGroup: jest.fn(join) } as unknown as MlsSession;
+		const handlers = { onError: jest.fn(), onGroupJoined: jest.fn() };
+		inbox = openInbox(session, "own", new Uint8Array(32), ["wss://r"], handlers, pool);
+		(nip59.unwrapEvent as jest.Mock).mockReturnValue({ kind: 444, pubkey: "own", created_at: Math.floor(Date.now() / 1000) });
+		onevent?.({ id: "wrap-1", kind: 1059, tags: [], content: "", pubkey: "x", sig: "", created_at: 0 } as unknown as NostrEvent);
+		await new Promise((r) => setTimeout(r, 0));
+		return handlers;
+	};
+
+	test("is skipped quietly, not reported as a failed join", async () => {
+		const handlers = await deliver(async () => {
+			throw new Error('Error previewing welcome: Welcome("No matching key package was found in the key store.")');
+		});
+		expect(handlers.onError).not.toHaveBeenCalled();
+		expect(handlers.onGroupJoined).not.toHaveBeenCalled();
+	});
+
+	test("any other failure is still reported", async () => {
+		const handlers = await deliver(async () => {
+			throw new Error("Missing required encoding tag");
+		});
+		expect(handlers.onError).toHaveBeenCalledWith("MLS_JOIN_FAILED");
+	});
+
+	test("a joined room says who built it", async () => {
+		const handlers = await deliver(async () => ({ mlsGroupId: "room-1" }));
+		expect(handlers.onGroupJoined).toHaveBeenCalledWith(expect.objectContaining({ mlsGroupId: "room-1", welcomeFrom: "own" }));
+	});
+});
+
+// Several devices of one account: each device posts its mailbox key under its own `d` with a
+// ["device", id] tag, so a person's current keys are one per device.
+describe("fetchDeviceKeyPackages", () => {
+	const nowSec = Math.floor(Date.now() / 1000);
+	const key = (pubkey: string, createdAt: number, device: string | null, id: string): NostrEvent =>
+		({
+			id,
+			kind: 30443,
+			pubkey,
+			created_at: createdAt,
+			content: "",
+			sig: "",
+			tags: device ? [["d", device], ["device", device]] : [["d", `random-${id}`]],
+		}) as unknown as NostrEvent;
+	const poolWith = (events: NostrEvent[]): RelayPool => ({
+		publish: () => [],
+		subscribeMany: (_relays, _filter, handlers) => {
+			void Promise.resolve().then(() => {
+				events.forEach((e) => handlers.onevent?.(e));
+				handlers.oneose?.();
+			});
+			return { close: jest.fn() } as unknown as ReturnType<RelayPool["subscribeMany"]>;
+		},
+	});
+	const ids = (found: { eventJson: string }[]) => found.map((k) => (JSON.parse(k.eventJson) as { id: string }).id);
+
+	test("returns the newest key per device of each person", async () => {
+		const found = await fetchDeviceKeyPackages(
+			["peer"],
+			["wss://r"],
+			poolWith([
+				key("peer", nowSec - 50, "pc", "pc-old"),
+				key("peer", nowSec - 10, "pc", "pc-new"),
+				key("peer", nowSec - 20, "phone", "phone"),
+			]),
+			{ minCreatedAtSec: nowSec - 3600 },
+		);
+		expect(ids(found).sort()).toEqual(["pc-new", "phone"]);
+		expect(found.every((k) => k.pubkey === "peer")).toBe(true);
+	});
+
+	test("skips this device and keys older than the limit", async () => {
+		const found = await fetchDeviceKeyPackages(
+			["peer", "me"],
+			["wss://r"],
+			poolWith([
+				key("me", nowSec - 5, "this-device", "mine-here"),
+				key("me", nowSec - 5, "my-phone", "mine-phone"),
+				key("peer", nowSec - 7200, "peer-tablet", "too-old"),
+				key("peer", nowSec - 5, "peer-pc", "peer-pc"),
+			]),
+			{ minCreatedAtSec: nowSec - 3600, skipDeviceId: "this-device" },
+		);
+		expect(ids(found).sort()).toEqual(["mine-phone", "peer-pc"]);
+	});
+
+	test("ignores a person's old-style keys once they have device keys, and uses the newest when they don't", async () => {
+		const found = await fetchDeviceKeyPackages(
+			["upgraded", "legacy"],
+			["wss://r"],
+			poolWith([
+				key("upgraded", nowSec - 5, null, "upgraded-old-style"),
+				key("upgraded", nowSec - 30, "dev", "upgraded-device"),
+				key("legacy", nowSec - 40, null, "legacy-older"),
+				key("legacy", nowSec - 20, null, "legacy-newest"),
+			]),
+			{ minCreatedAtSec: nowSec - 3600 },
+		);
+		expect(ids(found).sort()).toEqual(["legacy-newest", "upgraded-device"]);
+	});
+});
+
+// Logout deletes this device's keys, so its mailbox key must stop being used to build rooms.
+describe("retiring this device's mailbox key", () => {
+	test("publishes a deletion of exactly this device's key", async () => {
+		const published: NostrEvent[] = [];
+		const pool: RelayPool = {
+			publish: (_relays, event) => {
+				published.push(event);
+				return [Promise.resolve("ok")];
+			},
+			subscribeMany: () => ({ close: jest.fn() }),
+		};
+		const deviceId = "d".repeat(64);
+		await expect(retireDeviceKeyPackage(new Uint8Array(32), deviceId, ["wss://r"], pool)).resolves.toBe(true);
+		expect(published).toHaveLength(1);
+		expect(published[0]).toMatchObject({
+			kind: 5,
+			tags: [
+				["a", `30443:own:${deviceId}`],
+				["k", "30443"],
+			],
+		});
 	});
 });

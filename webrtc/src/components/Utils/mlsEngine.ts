@@ -90,6 +90,12 @@ export interface MlsSession {
    */
   createGroup(peerKeyPackageEventJson: string, relays: string[], kind: MlsGroupKind): Promise<MlsGroup>;
   /**
+   * A group with every device in `keyPackageEventJsons` (one mailbox key per device, of either
+   * person, this person's other devices included). One welcome per key, in the same order, all
+   * carrying the same MLS Welcome: send ONE per person, or their device joins twice.
+   */
+  createGroupWithMembers(keyPackageEventJsons: string[], relays: string[], kind: MlsGroupKind): Promise<MlsGroup>;
+  /**
    * `wrapperEventIdHex` should be the real kind-1059 gift-wrap event's id
    * (hex) whenever one exists (i.e. always, outside tests) -- it's mdk-core's
    * de-duplication key for "has this welcome delivery already been
@@ -100,6 +106,15 @@ export interface MlsSession {
    * wrapper event (a directly-passed rumor in a same-process test).
    */
   joinGroup(welcomeRumorJson: string, wrapperEventIdHex: string): Promise<{ mlsGroupId: string }>;
+  /**
+   * Adds devices (one key package each) to a group, e.g. a person's second device. Publish
+   * `commitEventJson` to the group and gift-wrap each welcome to its device; then let the
+   * commit's relay echo apply it through `processMessage`, which can roll it back if another
+   * device's change at the same moment wins. `mergePendingCommit` applies it at once instead,
+   * and is only safe when nobody else can be changing the group.
+   */
+  addMembers(mlsGroupId: string, keyPackageEventJsons: string[]): Promise<{ commitEventJson: string; welcomeRumors: string[] }>;
+  mergePendingCommit(mlsGroupId: string): Promise<void>;
   /**
    * MLS message event JSON to publish. `tagsJson`, if given, is a JSON array
    * of Nostr tags (e.g. an `imeta` tag) to attach to the inner rumor -- used
@@ -201,12 +216,15 @@ function assertWasmTakesGroupKind(): void {
  * restores the engine's groups/messages/key material instead of starting
  * empty — the reload/persistence path (AD-65 M2).
  */
-export async function createEngine(secretKey: string, snapshotHex?: string): Promise<MlsSession> {
+export async function createEngine(secretKey: string, snapshotHex?: string, deviceId?: string): Promise<MlsSession> {
   await ensureInit();
   assertWasmTakesGroupKind();
   const inner = snapshotHex
     ? WasmMlsEngine.createWithSnapshot(secretKey, snapshotHex)
     : WasmMlsEngine.create(secretKey);
+  if (deviceId) {
+    inner.setDeviceId(deviceId);
+  }
   return {
     async publicKeyHex() {
       return inner.publicKeyHex();
@@ -225,8 +243,20 @@ export async function createEngine(secretKey: string, snapshotHex?: string): Pro
       }
       return group;
     },
+    async createGroupWithMembers(keyPackageEventJsons, relays, kind) {
+      return JSON.parse(inner.createGroupWithMembers(keyPackageEventJsons, relays, kind)) as MlsGroup;
+    },
     async joinGroup(welcomeRumorJson, wrapperEventIdHex) {
       return JSON.parse(inner.joinGroup(welcomeRumorJson, wrapperEventIdHex)) as { mlsGroupId: string };
+    },
+    async addMembers(mlsGroupId, keyPackageEventJsons) {
+      return JSON.parse(inner.addMembers(mlsGroupId, keyPackageEventJsons)) as {
+        commitEventJson: string;
+        welcomeRumors: string[];
+      };
+    },
+    async mergePendingCommit(mlsGroupId) {
+      inner.mergePendingCommit(mlsGroupId);
     },
     async createMessage(mlsGroupId, text, tagsJson, sentAtSecs) {
       return inner.createMessage(mlsGroupId, text, tagsJson ?? "[]", sentAtSecs);

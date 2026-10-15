@@ -30,6 +30,9 @@ import type { InboxHandlers } from "../../components/Utils/mlsTransport";
 const makeSession = (groups: MlsGroupInfo[]): MlsSession => ({
 	publicKeyHex: jest.fn(async () => "own"),
 	createKeyPackage: jest.fn(async () => "{}"),
+	addMembers: jest.fn(),
+	createGroupWithMembers: jest.fn(),
+	mergePendingCommit: jest.fn(),
 	createGroup: jest.fn(),
 	joinGroup: jest.fn(),
 	createMessage: jest.fn(),
