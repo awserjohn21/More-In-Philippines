@@ -90,6 +90,12 @@ export interface MlsSession {
    */
   createGroup(peerKeyPackageEventJson: string, relays: string[], kind: MlsGroupKind): Promise<MlsGroup>;
   /**
+   * A group with every device in `keyPackageEventJsons` (one mailbox key per device, of either
+   * person, this person's other devices included). One welcome per key, in the same order, all
+   * carrying the same MLS Welcome: send ONE per person, or their device joins twice.
+   */
+  createGroupWithMembers(keyPackageEventJsons: string[], relays: string[], kind: MlsGroupKind): Promise<MlsGroup>;
+  /**
    * `wrapperEventIdHex` should be the real kind-1059 gift-wrap event's id
    * (hex) whenever one exists (i.e. always, outside tests) -- it's mdk-core's
    * de-duplication key for "has this welcome delivery already been
@@ -100,6 +106,15 @@ export interface MlsSession {
    * wrapper event (a directly-passed rumor in a same-process test).
    */
   joinGroup(welcomeRumorJson: string, wrapperEventIdHex: string): Promise<{ mlsGroupId: string }>;
+  /**
+   * Adds devices (one key package each) to a group, e.g. a person's second device. Publish
+   * `commitEventJson` to the group and gift-wrap each welcome to its device; then let the
+   * commit's relay echo apply it through `processMessage`, which can roll it back if another
+   * device's change at the same moment wins. `mergePendingCommit` applies it at once instead,
+   * and is only safe when nobody else can be changing the group.
+   */
+  addMembers(mlsGroupId: string, keyPackageEventJsons: string[]): Promise<{ commitEventJson: string; welcomeRumors: string[] }>;
+  mergePendingCommit(mlsGroupId: string): Promise<void>;
   /**
    * MLS message event JSON to publish. `tagsJson`, if given, is a JSON array
    * of Nostr tags (e.g. an `imeta` tag) to attach to the inner rumor -- used
@@ -115,6 +130,8 @@ export interface MlsSession {
    */
   createMessage(mlsGroupId: string, text: string, tagsJson?: string, sentAtSecs?: number): Promise<string>;
   processMessage(messageEventJson: string): Promise<MlsIncoming>;
+  /** Whether a group event is already done with here, so a relay's replay of it can be skipped. */
+  alreadyProcessed(eventIdHex: string): Promise<boolean>;
   getGroups(): Promise<MlsGroupInfo[]>;
   getMessages(mlsGroupId: string): Promise<MlsMessage[]>;
   /** Hex-encoded full storage state, to cache and pass to `createEngine` on reload (AD-65 M2). */
@@ -179,17 +196,34 @@ async function ensureInit(): Promise<void> {
   return initPromise;
 }
 
+/** Engine methods this file calls that older `mls-wasm-pkg` builds lack. Add each new one. */
+const REQUIRED_ENGINE_METHODS = [
+  "setDeviceId",
+  "createGroupWithMembers",
+  "addMembers",
+  "mergePendingCommit",
+  "alreadyProcessed",
+] as const;
+
 /**
- * Refuses to run against a stale `mls-wasm-pkg` build that predates group kinds.
- * wasm-bindgen's generated JS ignores an extra argument rather than failing, so an old
- * build would silently name every group "Direct message" -- and room lines, which only
- * accept "Room chat" groups, would then never connect. Fail loudly instead.
- * (`Function.length` is the generated method's declared parameter count.)
+ * Refuses to run against a stale `mls-wasm-pkg` build, with the fix in the message. Without it
+ * an old build half-works:
+ * - wasm-bindgen's generated JS ignores an extra argument rather than failing, so a build that
+ *   predates group kinds names every group "Direct message", and room lines, which only accept
+ *   "Room chat" groups, never connect. (`Function.length` is the declared parameter count.)
+ * - A build from before multi-device has no `setDeviceId`, so engine start dies on a bare
+ *   TypeError, and a missing `alreadyProcessed` is swallowed by `openInbox`'s try/catch, which
+ *   silently turns the reload optimisation off.
  */
-function assertWasmTakesGroupKind(): void {
-  const createGroup = (WasmMlsEngine.prototype as { createGroup?: unknown }).createGroup;
+export function assertWasmUpToDate(proto: object = WasmMlsEngine.prototype): void {
+  const methods = proto as Record<string, unknown>;
+  const createGroup = methods.createGroup;
   if (typeof createGroup === "function" && createGroup.length < 3) {
     throw new Error("MLS engine build is out of date (createGroup has no group kind) -- run `npm run build:mls`");
+  }
+  const missing = REQUIRED_ENGINE_METHODS.filter((name) => typeof methods[name] !== "function");
+  if (missing.length > 0) {
+    throw new Error(`MLS engine build is out of date (missing ${missing.join(", ")}) -- run \`npm run build:mls\``);
   }
 }
 
@@ -201,12 +235,15 @@ function assertWasmTakesGroupKind(): void {
  * restores the engine's groups/messages/key material instead of starting
  * empty — the reload/persistence path (AD-65 M2).
  */
-export async function createEngine(secretKey: string, snapshotHex?: string): Promise<MlsSession> {
+export async function createEngine(secretKey: string, snapshotHex?: string, deviceId?: string): Promise<MlsSession> {
   await ensureInit();
-  assertWasmTakesGroupKind();
+  assertWasmUpToDate();
   const inner = snapshotHex
     ? WasmMlsEngine.createWithSnapshot(secretKey, snapshotHex)
     : WasmMlsEngine.create(secretKey);
+  if (deviceId) {
+    inner.setDeviceId(deviceId);
+  }
   return {
     async publicKeyHex() {
       return inner.publicKeyHex();
@@ -225,14 +262,29 @@ export async function createEngine(secretKey: string, snapshotHex?: string): Pro
       }
       return group;
     },
+    async createGroupWithMembers(keyPackageEventJsons, relays, kind) {
+      return JSON.parse(inner.createGroupWithMembers(keyPackageEventJsons, relays, kind)) as MlsGroup;
+    },
     async joinGroup(welcomeRumorJson, wrapperEventIdHex) {
       return JSON.parse(inner.joinGroup(welcomeRumorJson, wrapperEventIdHex)) as { mlsGroupId: string };
+    },
+    async addMembers(mlsGroupId, keyPackageEventJsons) {
+      return JSON.parse(inner.addMembers(mlsGroupId, keyPackageEventJsons)) as {
+        commitEventJson: string;
+        welcomeRumors: string[];
+      };
+    },
+    async mergePendingCommit(mlsGroupId) {
+      inner.mergePendingCommit(mlsGroupId);
     },
     async createMessage(mlsGroupId, text, tagsJson, sentAtSecs) {
       return inner.createMessage(mlsGroupId, text, tagsJson ?? "[]", sentAtSecs);
     },
     async processMessage(messageEventJson) {
       return JSON.parse(inner.processMessage(messageEventJson)) as MlsIncoming;
+    },
+    async alreadyProcessed(eventIdHex) {
+      return inner.alreadyProcessed(eventIdHex);
     },
     async getGroups() {
       return JSON.parse(inner.getGroups()) as MlsGroupInfo[];

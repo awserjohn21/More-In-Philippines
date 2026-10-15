@@ -30,6 +30,9 @@ import { buildChatTranscript, transcriptFileName } from "../Utils/chatTranscript
 import { useProductName } from "../States/BrandingState";
 import { showAlert } from "../Utils/AlertContext";
 import { createAuthedProvider } from "../Utils/yjsProvider";
+import { chatMayRunHere } from "./chatOwnership";
+import { useChatOwnerGate } from "./useChatOwnerGate";
+import { ChatElsewhereNotice } from "./ChatElsewhereNotice";
 import type { SimplePool } from "nostr-tools";
 
 interface Message {
@@ -184,6 +187,13 @@ const ChatSidebar = ({ userName, isActive, onUnreadChange, role, sessionEpoch }:
   const participantNpubs = useCallTypes((s) => s.participantNpubs);
   const localPeerId = useCallTypes((s) => s.localPeerId);
   const ownNpub = useTokenState((s) => s.npub);
+  // Before the manager effect below. Room chat uses the same keys as 1:1 chat, so joining a
+  // call moves chat to this tab.
+  const roomChatNeedsKeys = ROOM_CHAT_TRANSPORT === "mls" && !!room;
+  const chatOwnership = useChatOwnerGate(
+    roomChatNeedsKeys ? ownNpub : null,
+    roomChatNeedsKeys ? `room:${room}:${sessionEpoch}` : null,
+  );
   const managerRef = useRef<RoomMlsManager | null>(null);
   const prevPeerNpubsRef = useRef<Set<string>>(new Set());
   const [mlsMessages, setMlsMessages] = useState<RoomChatMessage[]>([]);
@@ -295,6 +305,7 @@ const ChatSidebar = ({ userName, isActive, onUnreadChange, role, sessionEpoch }:
   // --- MLS transport: manager lifecycle ---
   useEffect(() => {
     if (ROOM_CHAT_TRANSPORT !== "mls") return;
+    if (!chatMayRunHere()) return;
     const manager = new RoomMlsManager(
       {
         onMessagesChanged: setMlsMessages,
@@ -309,7 +320,7 @@ const ChatSidebar = ({ userName, isActive, onUnreadChange, role, sessionEpoch }:
       managerRef.current = null;
       prevPeerNpubsRef.current = new Set();
     };
-  }, [room, role, sessionEpoch]);
+  }, [room, role, sessionEpoch, chatOwnership]);
 
   // --- MLS transport: one-shot relay health check for the fixed room-chat
   // relay list. Report-only — never changes DEFAULT_RELAYS or which relays a
@@ -357,7 +368,8 @@ const ChatSidebar = ({ userName, isActive, onUnreadChange, role, sessionEpoch }:
     // line budget (a ghost participant is enough) would otherwise set a target
     // that can never be reached, leaving the composer disabled forever.
     setExpectedLineCount(Math.min(currentPeerNpubs.size, MAX_LINES));
-  }, [peerNpubs]);
+    // chatOwnership: a manager rebuilt after chat moves to this tab needs its lines opened again.
+  }, [peerNpubs, chatOwnership]);
 
   // --- MLS transport: unread-count tracking (mirrors the Yjs path above) ---
   useEffect(() => {
@@ -529,6 +541,7 @@ const ChatSidebar = ({ userName, isActive, onUnreadChange, role, sessionEpoch }:
           only on the MLS transport, where the claim is actually true — on plain
           Yjs over WSS it would be a lie, and the room header's "Privileged &
           confidential" already carries the honest statement. */}
+      {ROOM_CHAT_TRANSPORT === "mls" && <ChatElsewhereNotice />}
       {(ROOM_CHAT_TRANSPORT === "mls" || isLawyer) && (
         <Stack
           direction="row"

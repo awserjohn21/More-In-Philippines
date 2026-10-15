@@ -121,6 +121,8 @@ npm run verify:mls-reload       # exercises the snapshot export/reload persisten
 
 Jest cannot load the real wasm-pack glue in jsdom, so `jest.config.cjs` maps `mls-wasm-pkg/mls_wasm.js` to a mock (`src/test/mlsWasmMock.ts`) — keep that mock's shape in sync with the real API when you change `mls-wasm`'s public surface.
 
+A stale `src/mls-wasm-pkg` is refused at engine start: `assertWasmUpToDate` in `mlsEngine.ts` throws "MLS engine build is out of date (…) -- run `npm run build:mls`" instead of letting an old build half-work. When the TS starts calling a new wasm method, add it to `REQUIRED_ENGINE_METHODS` there.
+
 ### Rust Backend
 
 ```bash
@@ -428,9 +430,10 @@ Both `"nostr"` and `"mls"` currently require an nsec-based login. **This is an i
 
 - **Where the crypto happens**: `webrtc/mls-wasm` — a standalone Rust crate (not in the `src-rust` workspace) built on `mdk-core` (MIT-licensed Marmot Development Kit) + `OpenMLS`, compiled to WASM via `wasm-pack`. Deliberately built on the MIT `mdk-core` toolkit rather than the AGPL `whitenoise-rs` app core, to avoid AGPL license contamination in a proprietary product.
 - **One engine per logged-in user, not per conversation**: `mlsEngineShared.ts`'s `getSharedMlsSession()` holds every conversation for that user in a single in-memory engine.
+- **One tab per account, several devices**: chat runs in one browser tab per account (`src/components/Chat/chatTabLock.ts`, a Web Lock). Other tabs show "Chat is open in another tab." and "Use it here" moves it, because two tabs on the same keys would overwrite each other's snapshot and lose messages. Across devices, a new 1:1 room includes every device of both people. Two build-time switches, both default `true` and set as build args in `Dockerfile.frontend`, can each be turned off without a code change: `VITE_CHAT_MULTI_DEVICE` (`false`: build from the other person's newest key only) and `VITE_CHAT_OFFLINE_DELIVERY` (`false`: both people must be online). Details: "Several devices, one tab per account" in `webrtc/docs/chat/mls-chat-architecture.md`.
 - **Persistence via IndexedDB snapshot export**: the vendored storage layer (`mls-wasm/src/storage/`, copied from the upstream MLS library since it didn't ship save/restore) exposes `export_snapshot_bytes()` / snapshot-restore; the JS side (`mlsEngine.ts`, `mlsStateCache.ts`) persists the whole engine state to IndexedDB (one row per npub) and rebuilds it on page reload instead of starting empty. If you're debugging "chat works but history disappears on reload," start here — this exact bug (welcome/invite IDs reused from a placeholder, plus reconnect never re-hydrating history into the UI) was already found and fixed once; see `webrtc/docs/chat/persistence-explained.txt`.
 - **The backend never sees message content** — not plaintext, not ciphertext. `src-rust/src/components/api/chat.rs` only tracks that two accounts have a conversation (`conversations(user_a_id, user_b_id)`), never what was said. Nostr relays are dumb pipes for encrypted blobs.
-- **Known gaps** (per the architecture doc, not yet hardened): IndexedDB stores MLS private key material in plaintext (no at-rest encryption yet); no multi-device/multi-tab support for one account; old key packages/invites accumulate on public relays since Nostr has no delete.
+- **Known gaps** (per the architecture doc, not yet hardened): IndexedDB stores MLS private key material in plaintext (no at-rest encryption yet); a device has only the messages sent after it joined a room (earlier history stays on the devices that received it); old key packages/invites accumulate on public relays since Nostr has no delete.
 - **Relevant files**: `mlsEngine.ts`, `mlsEngineShared.ts`, `mlsChatSocket.ts` (handshake + history replay), `mlsTransport.ts` (relay I/O), `mlsStateCache.ts` (IndexedDB), `chatCache.ts`. Jest mocks the wasm-pack output via `mlsWasmMock.ts` (see [MLS/Marmot Chat (WASM crate)](#mlsmarmot-chat-wasm-crate) above for build/test commands).
 
 ### Account Badges
@@ -584,7 +587,7 @@ Example: `feat(auth): add Nostr extension login support`
 
 ## Useful Resources Within This Repo
 
-- `README.md`: Detailed setup, security design, testing methods
+- `README.md` (root, landing page) and `webrtc/README.md` (the full guide): setup, architecture diagram, security design, testing methods
 - `webrtc/docs/`: Implementation guides (e.g., camera/mic cleanup, testing strategies)
 - `.github/workflows/`: CI/CD pipelines (test, build, deploy)
 

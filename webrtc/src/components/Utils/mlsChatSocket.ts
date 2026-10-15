@@ -1,8 +1,12 @@
 import { nip19 } from "nostr-tools";
-import { type ChatAttachment, type ChatSocketHandlers } from "./chatSocket";
+import { parseImetaTag, type ChatAttachment, type ChatSocketHandlers } from "./chatSocket";
 import { convertToHex, fetchDmRelays, DEFAULT_RELAYS } from "./NostrUtilsGlobal";
 import { getNamespacedAccountInfo } from "./AuthContext";
-import type { EncryptedAttachment, MlsGroupInfo, MlsMessage, MlsSession } from "./mlsEngine";
+import { CHAT_BLOSSOM_URL, CHAT_MULTI_DEVICE, CHAT_OFFLINE_DELIVERY } from "../../config/api";
+import { ciphertextHashFromUrl, fetchEncryptedBlob, uploadAttachmentBlob } from "./blossomBlob";
+import { resolveAttachmentType } from "./attachmentPolicy";
+import { showAlert } from "./AlertContext";
+import type { EncryptedAttachment, MlsGroup, MlsGroupInfo, MlsMessage, MlsSession } from "./mlsEngine";
 import {
   ACK_OF_TAG,
   ROOM_HELLO_ACK_TAG,
@@ -15,18 +19,33 @@ import {
 import {
   getSharedMlsSession,
   ensureOwnKeyPackagePublished,
+  getOwnDeviceId,
   getPreSessionGroupIds,
   KEY_PACKAGE_REFRESH_MS,
 } from "./mlsEngineShared";
 import { getSharedInbox, type SharedInbox } from "./mlsInboxShared";
 import { RESENT_OF_TAG, mlsToChatMessage } from "./mlsChatMessage";
-import { getCachedActiveGroupId, putCachedActiveGroupId } from "./mlsStateCache";
-import { recordChatGhostDropped, recordChatStage } from "./chatDiagnostics";
 import {
+  getCachedActiveGroupId,
+  getCachedCreatedGroup,
+  getCachedPeerInvite,
+  putCachedActiveGroupId,
+  putCachedCreatedGroup,
+  putCachedPeerInvite,
+} from "./mlsStateCache";
+import {
+  recordChatGhostDropped,
+  recordChatGroupChoice,
+  recordChatStage,
+  recordChatStrayMessage,
+} from "./chatDiagnostics";
+import {
+  fetchDeviceKeyPackages,
   fetchPeerKeyPackage,
   sendWelcome,
   sendGroupMessage,
   resolveMlsRelays,
+  type DeviceKeyPackage,
 } from "./mlsTransport";
 
 /**
@@ -41,8 +60,11 @@ import {
  * exists; sends before then are queued and flushed on ready.
  *
  * MLS crypto is in the wasm `mlsEngine`; relay I/O + NIP-59 gift-wrap is
- * `mlsTransport`. State is session-only (M2 deferred) so the handshake re-runs
- * each session and needs both parties to connect. Connection-state polling /
+ * `mlsTransport`. Engine state survives reloads (`mlsEngineShared` /
+ * `mlsStateCache`), so an existing conversation resumes. With offline delivery
+ * on (CHAT_OFFLINE_DELIVERY), a NEW one can start from the other person's
+ * week-old key (DM_KEY_PACKAGE_MAX_AGE_S); with it off, both must be online
+ * within STALE_KEY_PACKAGE_MAX_AGE_S. Connection-state polling /
  * `onReconnected` parity is left to M6. NIP-07 signers are unsupported (MLS needs
  * raw nsec bytes), matching the NIP-17 transport.
  */
@@ -55,15 +77,29 @@ const KEY_PACKAGE_RETRY_MS = 3_000;
  */
 const HANDSHAKE_TIMEOUT_MS = 60_000;
 /**
- * MLS state is session-only (no persistence, M2 deferred), and mdk-core mints a
- * fresh random `d` tag on every key-package publish (NIP-33 addressable, so it
- * never replaces the previous one — old key packages stay fetchable forever).
- * A key package older than this is almost certainly a leftover from an earlier
- * page load whose in-memory store no longer exists, not the peer's current
- * session — treat it as "not found yet" rather than joining against dead
- * key material. Generous enough for a peer who opened slightly before us.
+ * mdk-core mints a fresh random `d` tag on every key-package publish (NIP-33
+ * addressable, so it never replaces the previous one — old key packages stay
+ * fetchable forever). MLS state survives a reload, but logging out deletes it,
+ * and the peer may since have switched device or cleared their browser, so an
+ * older key package can belong to keys that no longer exist. We can't tell
+ * which, so only a package young enough to come from a session that is live
+ * right now is trusted; anything older is "not found yet" rather than a group
+ * the peer may never be able to join. Generous enough for a peer who opened
+ * slightly before us.
+ *
+ * Video-room lines always use this limit. 1:1 chats use it only with offline
+ * delivery switched off; otherwise DM_KEY_PACKAGE_MAX_AGE_S applies, and the
+ * follow and invitation rules recover from a room built on a deleted key.
  */
 const STALE_KEY_PACKAGE_MAX_AGE_S = 180;
+/**
+ * With offline delivery on (CHAT_OFFLINE_DELIVERY), a 1:1 chat trusts a key this old: the
+ * person has been away, not necessarily gone, so a first message or a rebuilt room no longer
+ * waits for both people to be online at once. A key that a logout has since deleted builds a
+ * room they can't read; their app rebuilds on their next login and the invitation rule moves
+ * this side there, re-sending anything stuck. Video-room lines keep STALE_KEY_PACKAGE_MAX_AGE_S.
+ */
+const DM_KEY_PACKAGE_MAX_AGE_S = 7 * 24 * 60 * 60;
 /**
  * How long the non-deterministic-initiator side waits, doing nothing but
  * listening on its inbox, before also becoming an active fetcher/creator
@@ -228,6 +264,10 @@ export const MLS_GROUP_NOT_READY_MESSAGE = "MLS group is not ready yet";
 
 const delay = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+/** Something a person typed, as opposed to traffic an app sends on its own. */
+const isTypedMessage = (m: { tags?: string[][] }): boolean =>
+  !isAckMessage(m) && !isRoomControlMessage(m) && !(m.tags ?? []).some((t) => t[0] === RESENT_OF_TAG);
+
 const log = (...args: unknown[]) => console.debug("[mls]", ...args);
 
 export class MlsChatSocket {
@@ -244,6 +284,7 @@ export class MlsChatSocket {
   private sharedInbox: SharedInbox | null = null;
   private unregisterWelcome: (() => void) | null = null;
   private unregisterGroup: (() => void) | null = null;
+  private unregisterUnrouted: (() => void) | null = null;
   private relays: string[] = [];
   private groupId: string | null = null;
   /** When `groupId` was last set — distinguishes glare from a real restart in
@@ -275,6 +316,12 @@ export class MlsChatSocket {
   private establishing = false;
   /** DM lines: a `recheckDmGroup` is running, so a burst of challenges triggers one. */
   private dmRecheckInFlight = false;
+  /** DM lines: the room this socket built itself, for the two-rooms tie-break. */
+  private dmBuiltGroupId: string | null = null;
+  /** Whether that room was built from the peer's live key; see `PeerRoomRecord.liveKey`. */
+  private dmBuiltFromLiveKey = false;
+  /** DM lines: a `followPeerIfMoved` is running, so a burst of their messages moves us once. */
+  private followInFlight = false;
   private opened = false;
   private closed = false;
   /** Keeps this user's own key package fresh for as long as this socket stays
@@ -297,6 +344,12 @@ export class MlsChatSocket {
    * fresh, empty conversation. Defaults to true (the 1:1 DM chat's existing,
    * intended behavior: resume across reloads). */
   private resumeExisting: boolean;
+  /**
+   * A background catch-up (`Chat/dmCatchUp.ts`) rather than a chat on screen: it builds at
+   * once instead of waiting for the other side, since waiting only delays delivery after a
+   * logout and the two-rooms tie-break settles a simultaneous build.
+   */
+  private readonly catchUp: boolean;
   /** Nostr event ids of our own messages that were created but never got a confirmed relay
    * accept -- still in flight, or the publish failed/was rejected/threw. Populated and cleared
    * in `publish()`. Purely a local relay-accept/in-flight tracker now -- consulted only by
@@ -312,9 +365,14 @@ export class MlsChatSocket {
    * peer-ever-posted-anything proxy. */
   private deliveredMessageIds: Set<string> = new Set();
 
-  constructor(peerNpub: string, handlers: ChatSocketHandlers, options: { resumeExisting?: boolean } = {}) {
+  constructor(
+    peerNpub: string,
+    handlers: ChatSocketHandlers,
+    options: { resumeExisting?: boolean; catchUp?: boolean } = {},
+  ) {
     this.handlers = handlers;
     this.resumeExisting = options.resumeExisting ?? true;
+    this.catchUp = options.catchUp ?? false;
     this.peerPubkeyHex = convertToHex(peerNpub);
     log("constructing socket; peerNpub set:", !!peerNpub, "peerPubkeyHex resolved:", !!this.peerPubkeyHex);
 
@@ -410,7 +468,90 @@ export class MlsChatSocket {
       return;
     }
 
-    await this.publishOwnKeyPackage(nsec);
+    // Our key package only lets a peer start a NEW group with us, so resuming from local
+    // state must not wait on its publish (up to PUBLISH_RELAY_TIMEOUT_MS, or retrying
+    // forever while relays reject it). DM lines wait only before establishGroup. Room
+    // lines never resume, so they wait up front.
+    const keyPackageReady = this.publishOwnKeyPackage(nsec).then(() => this.startKeyPackageHeartbeat(nsec));
+    if (!this.resumeExisting) {
+      await keyPackageReady;
+    }
+    if (this.closed) {
+      return;
+    }
+
+    this.sharedInbox = getSharedInbox(session, ownPubkeyHex, this.ownSk as Uint8Array, this.relays);
+    // Every welcome this user's shared inbox sees is broadcast to every open
+    // socket's welcome listener (the underlying join only ever runs once,
+    // regardless of listener count — see mlsInboxShared.ts) — so this checks
+    // group membership before accepting a welcome as its own, same as the
+    // restored-snapshot check below.
+    this.unregisterWelcome = this.sharedInbox.registerWelcomeListener({
+      onGroupJoined: (g) => {
+        void this.acceptWelcomeIfMine(session, ownPubkeyHex, g.mlsGroupId, g.welcomeCreatedAt, g.welcomeFrom);
+      },
+      onError: (code) => {
+        log("inbox error", code);
+        this.handlers.onError?.(code);
+      },
+    });
+    if (this.resumeExisting) {
+      this.unregisterUnrouted = this.sharedInbox.registerUnroutedListener((msg, mlsGroupId) => {
+        if (msg.sender === this.peerPubkeyHex && !isAckMessage(msg) && !isRoomControlMessage(msg)) {
+          void this.noteStrayMessage(session, ownPubkeyHex, mlsGroupId, msg);
+        }
+      });
+    }
+
+    // A group with this peer may already exist in a restored snapshot (AD-65
+    // M2) -- e.g. this exact chat, from before a reload. `this.groupId` is
+    // per-socket-instance and starts null every time regardless, so without
+    // this check `establishGroup()` would fetch-and-create a brand new
+    // (redundant) group instead of recognizing the one it already has, and
+    // this socket would never call `onOpen` even though the inbox's own
+    // `refresh()` is already decrypting this group's incoming messages fine.
+    //
+    // Skipped entirely when `resumeExisting` is false (room-chat lines): a
+    // room line must always start a genuinely fresh conversation, never pick
+    // back up whatever this pair last had — `establishGroup()` below will
+    // unconditionally create/join a brand new group instead.
+    if (this.resumeExisting) {
+      const existing = await this.resolveResumableGroup(session, ownPubkeyHex);
+      if (existing) {
+        log("found existing group with this peer from restored session", existing.groupId);
+        this.markReady(existing.groupId, "joined", existing.carryOverFrom);
+      }
+      await keyPackageReady;
+      if (this.closed) {
+        return;
+      }
+    } else {
+      // Room lines: adopt a group this SESSION already joined with this peer.
+      //
+      // The shared inbox broadcasts each welcome exactly once, to whichever
+      // lines exist at that moment, and `registerWelcomeListener` replays
+      // nothing. So a line created after its own invite was handled — a peer
+      // who rejoins invites us immediately, while our roster update lags —
+      // never hears about the group it is already in. It would then wait out
+      // the self-promotion backoff and build a SECOND group, leaving the pair
+      // split with both sides reporting a healthy line. Observed live: hotdog
+      // on 78fb3006 at 2s, CD on 882a1368 at 13s, each having created its own.
+      //
+      // Deliberately narrower than `resolveResumableGroup`: that resumes any
+      // prior conversation, which a room line must never do. This adopts only a
+      // group that is neither inherited from a previous page session nor
+      // retired by an earlier line, i.e. one this session genuinely joined.
+      const liveGroupId = await this.resolveLiveRoomGroup(session, ownPubkeyHex);
+      if (liveGroupId) {
+        log("adopting group this session already joined with this peer", liveGroupId);
+        this.markReady(liveGroupId);
+      }
+    }
+
+    void this.establishGroup();
+  }
+
+  private startKeyPackageHeartbeat(nsec: string): void {
     if (this.closed) {
       return;
     }
@@ -438,65 +579,6 @@ export class MlsChatSocket {
         .catch((e) => log("foreground refresh check threw:", e));
     };
     document.addEventListener("visibilitychange", this.visibilityHandler);
-
-    this.sharedInbox = getSharedInbox(session, ownPubkeyHex, this.ownSk as Uint8Array, this.relays);
-    // Every welcome this user's shared inbox sees is broadcast to every open
-    // socket's welcome listener (the underlying join only ever runs once,
-    // regardless of listener count — see mlsInboxShared.ts) — so this checks
-    // group membership before accepting a welcome as its own, same as the
-    // restored-snapshot check below.
-    this.unregisterWelcome = this.sharedInbox.registerWelcomeListener({
-      onGroupJoined: (g) => {
-        void this.acceptWelcomeIfMine(session, ownPubkeyHex, g.mlsGroupId, g.welcomeCreatedAt);
-      },
-      onError: (code) => {
-        log("inbox error", code);
-        this.handlers.onError?.(code);
-      },
-    });
-
-    // A group with this peer may already exist in a restored snapshot (AD-65
-    // M2) -- e.g. this exact chat, from before a reload. `this.groupId` is
-    // per-socket-instance and starts null every time regardless, so without
-    // this check `establishGroup()` would fetch-and-create a brand new
-    // (redundant) group instead of recognizing the one it already has, and
-    // this socket would never call `onOpen` even though the inbox's own
-    // `refresh()` is already decrypting this group's incoming messages fine.
-    //
-    // Skipped entirely when `resumeExisting` is false (room-chat lines): a
-    // room line must always start a genuinely fresh conversation, never pick
-    // back up whatever this pair last had — `establishGroup()` below will
-    // unconditionally create/join a brand new group instead.
-    if (this.resumeExisting) {
-      const existingGroupId = await this.resolveResumableGroup(session, ownPubkeyHex);
-      if (existingGroupId) {
-        log("found existing group with this peer from restored session", existingGroupId);
-        this.markReady(existingGroupId);
-      }
-    } else {
-      // Room lines: adopt a group this SESSION already joined with this peer.
-      //
-      // The shared inbox broadcasts each welcome exactly once, to whichever
-      // lines exist at that moment, and `registerWelcomeListener` replays
-      // nothing. So a line created after its own invite was handled — a peer
-      // who rejoins invites us immediately, while our roster update lags —
-      // never hears about the group it is already in. It would then wait out
-      // the self-promotion backoff and build a SECOND group, leaving the pair
-      // split with both sides reporting a healthy line. Observed live: hotdog
-      // on 78fb3006 at 2s, CD on 882a1368 at 13s, each having created its own.
-      //
-      // Deliberately narrower than `resolveResumableGroup`: that resumes any
-      // prior conversation, which a room line must never do. This adopts only a
-      // group that is neither inherited from a previous page session nor
-      // retired by an earlier line, i.e. one this session genuinely joined.
-      const liveGroupId = await this.resolveLiveRoomGroup(session, ownPubkeyHex);
-      if (liveGroupId) {
-        log("adopting group this session already joined with this peer", liveGroupId);
-        this.markReady(liveGroupId);
-      }
-    }
-
-    void this.establishGroup();
   }
 
   /**
@@ -580,18 +662,121 @@ export class MlsChatSocket {
    * only be as bad as the old behavior, never worse, and an exact-millisecond
    * tie between two genuinely distinct abandoned groups should be rare.
    */
-  private async resolveResumableGroup(session: MlsSession, ownPubkeyHex: string): Promise<string | null> {
+  private async resolveResumableGroup(
+    session: MlsSession,
+    ownPubkeyHex: string,
+  ): Promise<{ groupId: string; carryOverFrom?: string } | null> {
+    const resolved = await this.resolveByPointerAndActivity(session, ownPubkeyHex);
+    return resolved && CHAT_OFFLINE_DELIVERY ? this.followRecordedInvite(session, ownPubkeyHex, resolved) : resolved;
+  }
+
+  /**
+   * Offline delivery: the peer rebuilt the room (typically after a logout) while this chat was
+   * closed, so nothing here saw the invitation live. A remembered invitation newer than their
+   * last typed message in the resolved room moves the chat there, carrying over and re-sending
+   * whatever got stuck. When both sides built a room at once from each other's live keys and
+   * neither has been written in, both pick the room of whoever has the smaller key, so nobody
+   * has to type to settle it. A room built from an older key is never kept that way: the peer may
+   * have logged out since, leaving it unreadable to them.
+   */
+  private async followRecordedInvite(
+    session: MlsSession,
+    ownPubkeyHex: string,
+    resolved: { groupId: string; carryOverFrom?: string },
+  ): Promise<{ groupId: string; carryOverFrom?: string }> {
+    const peerHex = this.peerPubkeyHex as string;
+    if (!this.ownNpub) return resolved;
+    const invite = await getCachedPeerInvite(this.ownNpub, peerHex);
+    if (!invite || invite.groupId === resolved.groupId) return resolved;
     const candidates = await this.candidateGroupsWithPeer(session, ownPubkeyHex);
+    if (!candidates.includes(invite.groupId)) return resolved;
+    const spokeHere = await this.peerLastSpokeAt(session, resolved.groupId);
+    if (invite.at <= spokeHere) return resolved;
+    const created = await getCachedCreatedGroup(this.ownNpub, peerHex);
+    const bothUnwritten = spokeHere === Number.NEGATIVE_INFINITY &&
+      (await this.peerLastSpokeAt(session, invite.groupId)) === Number.NEGATIVE_INFINITY;
+    if (bothUnwritten && created?.groupId === resolved.groupId && created.liveKey === true && ownPubkeyHex < peerHex) {
+      console.warn("[mls] both built a room at once; keeping ours, the smaller key's", resolved.groupId);
+      recordChatGroupChoice(peerHex, "tie-break", candidates.length);
+      return resolved;
+    }
+    console.warn(`[mls] following the invitation into ${invite.groupId}, newer than anything they wrote in ${resolved.groupId}`);
+    recordChatGroupChoice(peerHex, "invite", candidates.length);
+    return { groupId: invite.groupId, carryOverFrom: resolved.carryOverFrom ?? resolved.groupId };
+  }
+
+  /** Keeps only the newest invitation from this peer, so a replayed older one can't overwrite it. */
+  private async rememberInvite(groupId: string, at: number): Promise<void> {
+    if (!this.ownNpub || !CHAT_OFFLINE_DELIVERY) return;
+    const peerHex = this.peerPubkeyHex as string;
+    const existing = await getCachedPeerInvite(this.ownNpub, peerHex);
+    if (!existing || at > existing.at) {
+      await putCachedPeerInvite(this.ownNpub, peerHex, { groupId, at });
+    }
+  }
+
+  /**
+   * DM lines, live: both sides built a room at once and each sees the other's invitation. Only
+   * the side with the smaller key keeps its own, so both end in the same room. Limited to a room
+   * this socket built moments ago, from the peer's live key, that nobody has written in; a later
+   * invitation, or one replacing a room built from an older key, is followed as before.
+   *
+   * Two devices of this same person building at once share a key, so the smaller room id decides
+   * instead, whatever the key's age: following each other's invitation would swap them apart.
+   */
+  private async keepOwnRoomAgainstInvite(
+    session: MlsSession,
+    invitedGroupId: string,
+    welcomeFrom?: string,
+  ): Promise<boolean> {
+    const current = this.groupId;
+    if (
+      !CHAT_OFFLINE_DELIVERY ||
+      !current ||
+      current !== this.dmBuiltGroupId ||
+      Date.now() - this.groupEstablishedAtMs >= GROUP_GLARE_WINDOW_MS ||
+      !this.ownPubkeyHex ||
+      !this.peerPubkeyHex
+    ) {
+      return false;
+    }
+    const fromMyOtherDevice = CHAT_MULTI_DEVICE && welcomeFrom === this.ownPubkeyHex;
+    const oursWins = fromMyOtherDevice
+      ? current < invitedGroupId
+      : this.dmBuiltFromLiveKey && this.ownPubkeyHex < this.peerPubkeyHex;
+    if (!oursWins) {
+      return false;
+    }
+    return (await this.peerLastSpokeAt(session, current)) === Number.NEGATIVE_INFINITY;
+  }
+
+  private async resolveByPointerAndActivity(
+    session: MlsSession,
+    ownPubkeyHex: string,
+  ): Promise<{ groupId: string; carryOverFrom?: string } | null> {
+    const candidates = await this.candidateGroupsWithPeer(session, ownPubkeyHex);
+    const peerHex = this.peerPubkeyHex as string;
     if (candidates.length <= 1) {
-      return candidates[0] ?? null;
+      if (candidates.length === 1) recordChatGroupChoice(peerHex, "only-one", 1);
+      return candidates[0] ? { groupId: candidates[0] } : null;
     }
     log(`${candidates.length} groups exist with this peer; resolving which one is live`);
 
     if (this.ownNpub) {
       const pinned = await getCachedActiveGroupId(this.ownNpub, this.peerPubkeyHex as string);
       if (pinned && candidates.includes(pinned)) {
+        // The pointer only records where WE last were. A peer who started fresh (logout,
+        // new browser) invites us into a new group, and if this chat wasn't open then, the
+        // pointer still names the old one, which the peer no longer reads.
+        const moved = await this.groupPeerMovedTo(session, candidates, pinned);
+        if (moved) {
+          log(`the peer last wrote in ${moved}, not in the recorded ${pinned}; following them`);
+          recordChatGroupChoice(peerHex, "followed-peer", candidates.length);
+          return { groupId: moved, carryOverFrom: pinned };
+        }
         log("resuming the group last recorded as active for this peer", pinned);
-        return pinned;
+        recordChatGroupChoice(peerHex, "recorded", candidates.length);
+        return { groupId: pinned };
       }
       if (pinned) {
         // Pointer names a group this engine no longer has -- e.g. the snapshot
@@ -608,7 +793,35 @@ export class MlsChatSocket {
     );
     byActivity.sort((a, b) => b.lastActivityAt - a.lastActivityAt);
     log("no usable pointer; resuming the most recently active candidate", byActivity[0].mlsGroupId);
-    return byActivity[0].mlsGroupId;
+    recordChatGroupChoice(peerHex, "most-recent-activity", candidates.length);
+    return { groupId: byActivity[0].mlsGroupId };
+  }
+
+  /**
+   * Newest `createdAt` of something the peer typed in a group. Receipts, automatic re-sends
+   * and room traffic are left out: apps send those on their own, and letting them move a
+   * chat would let two apps bounce each other between groups.
+   */
+  private async peerLastSpokeAt(session: MlsSession, mlsGroupId: string): Promise<number> {
+    try {
+      const messages = await session.getMessages(mlsGroupId);
+      return messages
+        .filter((m) => m.sender === this.peerPubkeyHex && isTypedMessage(m))
+        .reduce((latest, m) => Math.max(latest, m.createdAt), Number.NEGATIVE_INFINITY);
+    } catch (e) {
+      log("could not read messages while looking for the peer's latest", mlsGroupId, e);
+      return Number.NEGATIVE_INFINITY;
+    }
+  }
+
+  /** The candidate where the peer typed something more recently than in `current`, if any. */
+  private async groupPeerMovedTo(session: MlsSession, candidates: string[], current: string): Promise<string | null> {
+    const spokeAt = await Promise.all(
+      candidates.map(async (mlsGroupId) => ({ mlsGroupId, at: await this.peerLastSpokeAt(session, mlsGroupId) })),
+    );
+    const currentAt = spokeAt.find((c) => c.mlsGroupId === current)?.at ?? Number.NEGATIVE_INFINITY;
+    const newest = spokeAt.reduce((best, c) => (c.at > best.at ? c : best));
+    return newest.at > currentAt ? newest.mlsGroupId : null;
   }
 
   /** Newest real message `createdAt` in a group, or `-Infinity` if it has none.
@@ -714,6 +927,7 @@ export class MlsChatSocket {
     ownPubkeyHex: string,
     mlsGroupId: string,
     welcomeCreatedAt?: number,
+    welcomeFrom?: string,
   ): Promise<void> {
     if (this.closed || this.groupId === mlsGroupId) {
       return; // closed, or already on this exact group
@@ -776,6 +990,7 @@ export class MlsChatSocket {
         log(`ignoring welcome for ${mlsGroupId} -- it is a video-room chat group, not this conversation`);
         return;
       }
+      await this.rememberInvite(mlsGroupId, welcomeCreatedAt ?? Math.floor(Date.now() / 1000));
       if (this.groupId && (await this.isReplayedDmWelcome(session, this.groupId, welcomeCreatedAt))) {
         log(
           `ignoring replayed welcome for ${mlsGroupId} -- older than the peer's latest message in ` +
@@ -792,14 +1007,78 @@ export class MlsChatSocket {
         return;
       }
     } else if (this.groupId) {
+      if (await this.keepOwnRoomAgainstInvite(session, mlsGroupId, welcomeFrom)) {
+        console.warn("[mls] both built a room at once; keeping ours, the smaller key's", this.groupId);
+        recordChatGroupChoice(this.peerPubkeyHex as string, "tie-break");
+        return;
+      }
       // DM lines keep the original follow-the-welcome behaviour: that is the
       // peer-restart path, and the abandoned-group carryover, ack retry and
       // resend machinery built on top of it all live behind `resumeExisting`.
-      log("peer restarted — switching to new group via welcome", mlsGroupId);
+      console.warn(`[mls] the other person rebuilt the room; switching to ${mlsGroupId}`);
     } else {
       log("joined group via welcome", mlsGroupId);
     }
+    if (this.resumeExisting) recordChatGroupChoice(this.peerPubkeyHex as string, "invite");
     this.markReady(mlsGroupId);
+  }
+
+  /**
+   * DM lines, diagnostics only: the peer wrote on another 1:1 group with us, so this chat
+   * and theirs are on different groups and their messages never reach it. Warned (not
+   * debug) so it lands in support-ticket logs.
+   */
+  private async noteStrayMessage(
+    session: MlsSession,
+    ownPubkeyHex: string,
+    mlsGroupId: string,
+    msg: { sender: string; tags?: string[][]; createdAt: number },
+  ): Promise<void> {
+    if (this.closed || mlsGroupId === this.groupId) {
+      return;
+    }
+    try {
+      const group = await this.groupMatchesPeer(session, ownPubkeyHex, mlsGroupId);
+      if (!group || (await this.isRoomGroupForThisDm(session, group))) {
+        return;
+      }
+      console.warn(`[mls] the peer wrote on ${mlsGroupId}, but this chat is on ${this.groupId}: the chat is split`);
+      recordChatStrayMessage(this.peerPubkeyHex as string, mlsGroupId);
+      await this.followPeerIfMoved(session, mlsGroupId, msg);
+    } catch (e) {
+      log("could not check a message from another group", mlsGroupId, e);
+    }
+  }
+
+  /**
+   * DM lines: the peer just typed something on `mlsGroupId`, a 1:1 group with us other than
+   * the one this chat is on. If it is newer than anything they typed here, they have moved
+   * (typically after starting fresh), so follow them. `markReady` re-reads the new group's
+   * history and re-sends whatever they never acknowledged here.
+   */
+  private async followPeerIfMoved(
+    session: MlsSession,
+    mlsGroupId: string,
+    msg: { sender: string; tags?: string[][]; createdAt: number },
+  ): Promise<void> {
+    const current = this.groupId;
+    if (this.followInFlight || !current || !isTypedMessage(msg)) {
+      return;
+    }
+    this.followInFlight = true;
+    try {
+      if (msg.createdAt <= (await this.peerLastSpokeAt(session, current))) {
+        return;
+      }
+      if (this.closed || this.groupId !== current) {
+        return;
+      }
+      console.warn(`[mls] following the peer from ${current} to ${mlsGroupId}, where they just wrote`);
+      recordChatGroupChoice(this.peerPubkeyHex as string, "followed-peer");
+      this.markReady(mlsGroupId);
+    } finally {
+      this.followInFlight = false;
+    }
   }
 
   /**
@@ -934,9 +1213,8 @@ export class MlsChatSocket {
       // per-session by live latency -- exactly the kind of independent,
       // non-deterministic choice that causes that divergence -- so room-chat
       // lines use the static pool directly instead of ranking it. Also skips
-      // the per-party NIP-17 relay discovery (fetchDmRelays), which costs ~6s
-      // (two sequential lookups against a single hardcoded relay with no
-      // connect timeout, so it can hang) and would only be unioned into
+      // the per-party NIP-17 relay discovery (fetchDmRelays), which costs up to
+      // ~6s on a cache miss (two 3s lookups) and would only be unioned into
       // DEFAULT_RELAYS anyway.
       //
       // Trade-off worth knowing when debugging a delivery complaint: because
@@ -994,7 +1272,7 @@ export class MlsChatSocket {
       return;
     }
     const isInitiator = this.ownPubkeyHex < this.peerPubkeyHex;
-    if (!isInitiator) {
+    if (!isInitiator && !this.catchUp) {
       log("not the deterministic initiator; waiting", SELF_PROMOTION_DELAY_MS, "ms before self-promoting");
       recordChatStage(this.peerPubkeyHex, "awaiting-invite");
       await delay(SELF_PROMOTION_DELAY_MS);
@@ -1010,10 +1288,14 @@ export class MlsChatSocket {
       // Let the fetch itself short-circuit as soon as a non-stale package
       // arrives, instead of always waiting out its EOSE timeout. The post-fetch
       // stale re-check below stays as a guard (belt and suspenders).
-      const minCreatedAtSec = Math.floor(Date.now() / 1000) - STALE_KEY_PACKAGE_MAX_AGE_S;
-      const fetched = await fetchPeerKeyPackage(this.peerPubkeyHex, this.relays, undefined, minCreatedAtSec);
+      const maxAgeS = this.resumeExisting && CHAT_OFFLINE_DELIVERY ? DM_KEY_PACKAGE_MAX_AGE_S : STALE_KEY_PACKAGE_MAX_AGE_S;
+      const minCreatedAtSec = Math.floor(Date.now() / 1000) - maxAgeS;
+      const devices = this.resumeExisting && CHAT_MULTI_DEVICE ? await this.fetchRoomDevices(minCreatedAtSec) : null;
+      const fetched = devices
+        ? (devices[0] ?? null)
+        : await fetchPeerKeyPackage(this.peerPubkeyHex, this.relays, undefined, minCreatedAtSec);
       const ageS = fetched ? Math.round(Date.now() / 1000 - fetched.createdAt) : null;
-      const stale = fetched !== null && ageS !== null && ageS > STALE_KEY_PACKAGE_MAX_AGE_S;
+      const stale = fetched !== null && ageS !== null && ageS > maxAgeS;
       log(
         `fetch peer key package attempt ${attempt}:`,
         !fetched ? "not found yet" : stale ? `found but STALE (age ${ageS}s), ignoring` : "found",
@@ -1030,27 +1312,44 @@ export class MlsChatSocket {
           return;
         }
         recordChatStage(this.peerPubkeyHex, "creating-group");
-        const group = await this.session.createGroup(fetched.eventJson, this.relays, this.resumeExisting ? "dm" : "room");
+        let group: MlsGroup;
+        try {
+          group = devices
+            ? await this.session.createGroupWithMembers(
+                devices.map((d) => d.eventJson),
+                this.relays,
+                "dm",
+              )
+            : await this.session.createGroup(fetched.eventJson, this.relays, this.resumeExisting ? "dm" : "room");
+        } catch (e) {
+          // An older key is likelier to be unusable. Uncaught, this rejected the whole loop and
+          // the chat never connected until a reload.
+          console.warn("[mls] could not build a room from the peer's key package; retrying", e);
+          await delay(KEY_PACKAGE_RETRY_MS);
+          continue;
+        }
         log("group created", group.mlsGroupId);
+        if (this.resumeExisting) {
+          console.warn(`[mls] built a new 1:1 room ${group.mlsGroupId} with ${this.peerPubkeyHex.slice(0, 8)}…`);
+          recordChatGroupChoice(this.peerPubkeyHex, "created");
+          this.dmBuiltGroupId = group.mlsGroupId;
+          this.dmBuiltFromLiveKey = ageS !== null && ageS <= STALE_KEY_PACKAGE_MAX_AGE_S;
+          if (this.ownNpub) {
+            void putCachedCreatedGroup(this.ownNpub, this.peerPubkeyHex, {
+              groupId: group.mlsGroupId,
+              at: Math.floor(Date.now() / 1000),
+              liveKey: this.dmBuiltFromLiveKey,
+            });
+          }
+        }
         recordChatStage(this.peerPubkeyHex, "creating-group", { groupId: group.mlsGroupId });
         this.markReady(group.mlsGroupId, "created"); // registers this group's listener + refreshes the shared inbox
-        // Welcomes carry the group's ratchet tree and are large — a single relay
-        // rejection (e.g. size limit) would leave the peer unable to join, so
-        // retry until at least one relay accepts, checking the real result.
-        for (let w = 1; !this.closed; w++) {
-          const accepted = await sendWelcome(
-            group.welcomeRumors[0],
-            this.peerPubkeyHex,
-            this.ownSk as Uint8Array,
-            this.relays,
-          );
-          log(`welcome send attempt ${w}:`, accepted ? "accepted" : "rejected by all relays, retrying");
-          recordChatStage(this.peerPubkeyHex, "sending-welcome", { attempt: w });
-          if (accepted) {
-            return;
-          }
-          await delay(KEY_PACKAGE_RETRY_MS);
-        }
+        // One per person: every invitation from one build holds the same Welcome, which all of
+        // that person's devices join from.
+        const invitations: [rumor: string, to: string][] = [[group.welcomeRumors[0], this.peerPubkeyHex]];
+        const firstOwn = devices?.findIndex((d) => d.pubkey === this.ownPubkeyHex) ?? -1;
+        if (firstOwn >= 0) invitations.push([group.welcomeRumors[firstOwn], this.ownPubkeyHex]);
+        await Promise.all(invitations.map(([rumor, to]) => this.sendInvitation(rumor, to)));
         return;
       }
       if (!timedOut && Date.now() - startedAt > HANDSHAKE_TIMEOUT_MS) {
@@ -1064,10 +1363,40 @@ export class MlsChatSocket {
   }
 
   /**
+   * Every live device of both people, for a new 1:1 room: the other person's first, newest
+   * first, then this person's other devices. Empty while the other person has no key, so the
+   * caller waits exactly as it does for a single key.
+   */
+  private async fetchRoomDevices(minCreatedAtSec: number): Promise<DeviceKeyPackage[]> {
+    const peer = this.peerPubkeyHex as string;
+    const keys = await fetchDeviceKeyPackages([peer, this.ownPubkeyHex as string], this.relays, undefined, {
+      minCreatedAtSec,
+      skipDeviceId: getOwnDeviceId(),
+    });
+    const theirs = keys.filter((k) => k.pubkey === peer).sort((a, b) => b.createdAt - a.createdAt);
+    return theirs.length ? [...theirs, ...keys.filter((k) => k.pubkey !== peer)] : [];
+  }
+
+  private async sendInvitation(rumor: string, to: string): Promise<void> {
+    // Welcomes carry the group's ratchet tree and are large — a single relay
+    // rejection (e.g. size limit) would leave the peer unable to join, so
+    // retry until at least one relay accepts, checking the real result.
+    for (let w = 1; !this.closed; w++) {
+      const accepted = await sendWelcome(rumor, to, this.ownSk as Uint8Array, this.relays);
+      log(`welcome send attempt ${w}:`, accepted ? "accepted" : "rejected by all relays, retrying");
+      recordChatStage(this.peerPubkeyHex as string, "sending-welcome", { attempt: w });
+      if (accepted) {
+        return;
+      }
+      await delay(KEY_PACKAGE_RETRY_MS);
+    }
+  }
+
+  /**
    * `origin` says whether we built this group or joined someone else's; only
    * room lines use it (see `groupOrigin`).
    */
-  private markReady(groupId: string, origin: "created" | "joined" = "joined"): void {
+  private markReady(groupId: string, origin: "created" | "joined" = "joined", carryOverFrom?: string): void {
     if (this.closed || this.groupId === groupId) {
       return;
     }
@@ -1168,7 +1497,7 @@ export class MlsChatSocket {
       if (this.ownNpub) {
         void putCachedActiveGroupId(this.ownNpub, this.peerPubkeyHex as string, groupId);
       }
-      void this.replayAndRecover(groupId, previousGroupId);
+      void this.replayAndRecover(groupId, previousGroupId ?? carryOverFrom ?? null);
     }
   }
 
@@ -1204,7 +1533,7 @@ export class MlsChatSocket {
         return;
       }
       if (next) {
-        this.markReady(next);
+        this.markReady(next.groupId, "joined", next.carryOverFrom);
       } else {
         void this.establishGroup();
       }
@@ -1245,8 +1574,12 @@ export class MlsChatSocket {
         log("failed to inspect abandoned group for undelivered messages", abandonedGroupId, e);
       }
     }
-    await this.loadHistory(groupId, abandonedGroupId);
-    await this.resendUndelivered(undelivered);
+    try {
+      await this.loadHistory(groupId, abandonedGroupId);
+      await this.resendUndelivered(undelivered, abandonedGroupId);
+    } finally {
+      this.handlers.onRecovered?.();
+    }
   }
 
   /** RESENT_OF_TAG-resolved id: a message's original identity, whether or not it is
@@ -1527,12 +1860,9 @@ export class MlsChatSocket {
    * already read, so this is a real design goal here, not an afterthought excused
    * by the dedup safety net.
    *
-   * Text only, not attachments: an attachment's `imeta` tag is encrypted against
-   * the OLD group's exporter secret and can't just be copied into a new group's
-   * message -- doing that correctly needs the original plaintext bytes, which this
-   * socket doesn't hold onto. Skipped rather than resent wrong. Only messages WE
-   * sent -- resending something the peer sent US back to them is pointless, they
-   * already have it.
+   * Messages with files are included: `resendUndelivered` re-locks each file for the new
+   * group. Only messages WE sent -- resending something the peer sent US back to them is
+   * pointless, they already have it.
    */
   private async collectUndeliveredOwnMessages(abandonedGroupId: string): Promise<MlsMessage[]> {
     if (!this.session || this.closed || !this.ownPubkeyHex) {
@@ -1549,23 +1879,11 @@ export class MlsChatSocket {
     const ownUnacked = messages.filter(
       (m) =>
         m.sender === this.ownPubkeyHex &&
-        m.content.trim().length > 0 &&
+        (m.content.trim().length > 0 || hasAttachment(m)) &&
         !isAckMessage(m) &&
         !this.deliveredMessageIds.has(this.canonicalId(m)),
     );
-    // Attachment-carrying messages are silently unresendable (see the doc comment above) --
-    // console.warn, not the module's console.debug `log`, so this actually reaches
-    // clientLogBuffer.ts's ring buffer (and hence a support ticket's attached logs): without
-    // it there is otherwise NO trace anywhere that one of the user's own attachments never
-    // reached the peer.
-    const strandedAttachments = ownUnacked.filter(hasAttachment);
-    if (strandedAttachments.length > 0) {
-      console.warn(
-        `[mls] ${strandedAttachments.length} own attachment message(s) in abandoned group ${abandonedGroupId} were never acknowledged by the peer and cannot be resent (attachment ciphertext is bound to the old group) -- will not reach the peer`,
-      );
-    }
     const undelivered = ownUnacked
-      .filter((m) => !hasAttachment(m))
       // getMessages returns newest-first; resend oldest-first so publishing order
       // matches the original send order too (each one also carries its own
       // original createdAt -- see resendUndelivered -- so this ordering is
@@ -1588,14 +1906,37 @@ export class MlsChatSocket {
    * genuinely-undelivered messages doesn't trigger the same relay
    * rate-limiting a rapid manual resend would.
    */
-  private async resendUndelivered(messages: MlsMessage[]): Promise<void> {
+  private async resendUndelivered(messages: MlsMessage[], abandonedGroupId: string | null): Promise<void> {
     if (messages.length === 0 || this.closed) {
       return;
     }
     log(`resending ${messages.length} undelivered own message(s) into group`, this.groupId);
+    let toldAboutAFile = false;
     for (const m of messages) {
       if (this.closed) {
         return;
+      }
+      let attachments: ChatAttachment[] | undefined;
+      const fileTags = (m.tags ?? []).filter((t) => t[0] === "imeta");
+      if (fileTags.length > 0) {
+        try {
+          attachments = await Promise.all(fileTags.map((tag) => this.relockFile(tag, abandonedGroupId)));
+        } catch (e) {
+          // console.warn so it reaches the support-ticket log buffer. Not sent without its file:
+          // a caption arriving alone would read as if the file were never meant to be there.
+          console.warn(`[mls] a file in message ${m.id} could not be sent again into the new room`, e);
+          if (!toldAboutAFile) {
+            toldAboutAFile = true;
+            showAlert(
+              "A file you sent couldn't be delivered after the other person signed back in. Please send it again.",
+              "warning",
+            );
+          }
+          continue;
+        }
+        if (this.closed) {
+          return;
+        }
       }
       // A message that is itself already a redelivery keeps pointing at the
       // FIRST event id, so repeated recoveries all collapse onto one message
@@ -1605,9 +1946,38 @@ export class MlsChatSocket {
       // resolves resent-of back to originalId before the recipient's sendAck
       // ever runs, so this needs no special-casing beyond canonicalId.
       const originalId = this.canonicalId(m);
-      this.publish(m.content, undefined, m.createdAt, originalId);
+      this.publish(m.content, attachments, m.createdAt, originalId);
       await delay(RESEND_THROTTLE_MS);
     }
+  }
+
+  /**
+   * A file from the abandoned group, locked again for the current one: the encrypted copy is
+   * downloaded, opened with the old group's keys (still on this device; only the other side
+   * lost them) and uploaded again under the new group's.
+   */
+  private async relockFile(tag: string[], abandonedGroupId: string | null): Promise<ChatAttachment> {
+    const old = parseImetaTag(tag);
+    const nsec = getNamespacedAccountInfo().nsec as string | undefined;
+    const session = this.session;
+    const groupId = this.groupId;
+    const peerHex = this.peerPubkeyHex;
+    if (!old || !nsec || !session || !groupId || !peerHex || !abandonedGroupId) {
+      throw new Error("can't re-send this file here");
+    }
+    const ciphertext = await fetchEncryptedBlob(old.url, CHAT_BLOSSOM_URL, ciphertextHashFromUrl(old.url), nsec);
+    const bytes = await session.decryptAttachment(abandonedGroupId, old.imetaTagJson, ciphertext);
+    const type = resolveAttachmentType(old.filename, bytes);
+    if (!type.ok) {
+      throw new Error(type.reason);
+    }
+    const relocked = await session.encryptAttachment(groupId, bytes, type.mime, old.filename, type.maxBytes);
+    const url = await uploadAttachmentBlob(relocked.ciphertext, relocked.ciphertextSha256(), nsec, peerHex);
+    const fresh = parseImetaTag(JSON.parse(await session.imetaTag(groupId, relocked, url)) as string[]);
+    if (!fresh) {
+      throw new Error("the new file reference was malformed");
+    }
+    return fresh;
   }
 
   /**
@@ -1892,6 +2262,7 @@ export class MlsChatSocket {
     }
     this.unregisterWelcome?.();
     this.unregisterGroup?.();
+    this.unregisterUnrouted?.();
     this.handlers.onClose?.();
   }
 }

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, type ReactNode } from "react";
 import { ThemeProvider, CssBaseline } from "@mui/material";
-import { useBrandingState } from "../States/BrandingState";
+import { useBrandingState, useProductName } from "../States/BrandingState";
+import { pageTitle, useUnreadTitleCount } from "../Chat/unreadTitle";
 import { lightTheme, applyBranding } from "../../theme";
 
 /**
@@ -30,13 +31,14 @@ export default function RootThemeProvider({ children }: { children: ReactNode })
     void loadBranding();
   }, [loadBranding]);
 
-  // The browser tab and bookmark name. `index.html` ships the built-in title, which is what a
-  // visitor sees until this resolves; branding only replaces it, so an instance that sets none
-  // keeps exactly that.
+  // The browser tab and bookmark name, with the unread count in front while there is one. The
+  // built-in name equals `index.html`'s title, so an instance with no branding and nothing
+  // unread keeps exactly that.
+  const productName = useProductName();
+  const unread = useUnreadTitleCount((s) => s.unread);
   useEffect(() => {
-    const name = branding.product_name?.trim();
-    if (name) document.title = name;
-  }, [branding.product_name]);
+    document.title = pageTitle(productName, unread);
+  }, [productName, unread]);
 
   // Memoised: `createTheme` on every render hands ThemeProvider a new object each time and
   // re-renders the entire app below it.
