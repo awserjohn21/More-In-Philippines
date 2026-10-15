@@ -121,14 +121,18 @@ use crate::components::api::blossom::{
     get_blob, list_conversation_attachments, mirror_blob, preflight_upload, restore_blob,
     upload_blob, verify_nominated_server,
 };
-use crate::components::api::host_branding::{get_host_branding, update_host_branding};
+use crate::components::api::host_branding::{
+    get_host_branding, get_host_branding_logo, update_host_branding,
+};
 use crate::components::api::host_github_config::{
     get_host_github_config, update_host_github_config,
 };
 use crate::components::api::host_group_roster::{
     get_host_group_roster, republish_host_group_roster,
 };
-use crate::components::api::host_org_directory::republish_host_org_directory;
+use crate::components::api::host_org_directory::{
+    get_org_directory, republish_host_org_directory, update_org_list,
+};
 use crate::components::services::affidavit_evidence_retention::start_affidavit_evidence_retention_worker;
 use crate::components::services::approval_cache::ApprovalCache;
 use crate::components::services::attachment_lifecycle::start_attachment_lifecycle_worker;
@@ -838,6 +842,20 @@ async fn main() -> std::io::Result<()> {
                     )
                     .service(
                         web::resource("/host_branding").route(web::get().to(get_host_branding)),
+                    )
+                    // Curated organization list (kind 30779): public descriptor, Host-only PUT.
+                    .service(
+                        web::scope("/superadmin/org_directory")
+                            .wrap(from_fn(require_super_admin_role))
+                            .wrap(from_fn(bearer_auth_middleware))
+                            .route("/list", web::put().to(update_org_list)),
+                    )
+                    .service(
+                        web::resource("/org_directory").route(web::get().to(get_org_directory)),
+                    )
+                    .service(
+                        web::resource("/host_branding/logo")
+                            .route(web::get().to(get_host_branding_logo)),
                     )
                     .service(
                         web::resource("/tab_permissions/me")

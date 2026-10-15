@@ -282,6 +282,7 @@ jobs:
           - lawyer_verification.json
           - matters.json
           - notifications.json
+          - org_directory.json
           - pro_bono.json
           - referrals.json
           - rooms.json
