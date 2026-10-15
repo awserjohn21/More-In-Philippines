@@ -27,6 +27,9 @@ use crate::components::api::lawyer_onboarding::{
     link_lawyer_key, list_pending, reject_badge_request, reject_lawyer, reopen_submission,
     revoke_lawyer_verification,
 };
+use crate::components::api::lost_key_reports::{
+    decline_report, get_report, list_reports, reinstate_report,
+};
 use crate::components::authentication::chat_auth::require_chat_participant;
 use crate::components::authentication::client_auth::verify_login;
 use crate::components::authentication::global_auth::{
@@ -723,6 +726,18 @@ async fn main() -> std::io::Result<()> {
                             .wrap(from_fn(require_tab_lawyers))
                             .wrap(from_fn(bearer_auth_middleware))
                             .route("", web::get().to(list_pending))
+                            // Fixed paths before `/{npub}/...` so `lost_key_reports` is never
+                            // read as an npub.
+                            .route("/lost_key_reports", web::get().to(list_reports))
+                            .route("/lost_key_reports/{id}", web::get().to(get_report))
+                            .route(
+                                "/lost_key_reports/{id}/reinstate",
+                                web::post().to(reinstate_report),
+                            )
+                            .route(
+                                "/lost_key_reports/{id}/decline",
+                                web::post().to(decline_report),
+                            )
                             .route("/{npub}/approve", web::post().to(approve_lawyer))
                             .route("/{npub}/reject", web::post().to(reject_lawyer))
                             .route("/{npub}/revoke", web::post().to(revoke_lawyer_verification))

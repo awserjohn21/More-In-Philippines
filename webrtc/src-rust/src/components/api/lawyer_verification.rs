@@ -327,7 +327,9 @@ async fn load_caller(pool: &PgPool, claims: &Claims) -> Result<Caller, ApiError>
         return Err(ApiError::Forbidden("Not allowed".into()));
     }
     if compromised {
-        return Err(ApiError::key_compromised());
+        return Err(
+            crate::components::services::lost_key::compromised_error(pool, claims.user_id).await,
+        );
     }
     if approval.as_deref() == Some("approved") {
         return Err(ApiError::already_verified());

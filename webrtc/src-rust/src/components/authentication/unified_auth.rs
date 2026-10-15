@@ -173,7 +173,7 @@ pub async fn gate_and_issue_session(
     .fetch_optional(pool)
     .await?;
     if verification.as_deref() == Some("compromised") {
-        let err = ApiError::key_compromised();
+        let err = crate::components::services::lost_key::compromised_error(pool, user.id).await;
         log_login_failure(pool, user, role, "Key reported lost").await;
         return Err(err);
     }
@@ -366,9 +366,14 @@ pub async fn verify_unified_login(
 ) -> Result<HttpResponse, ApiError> {
     verify_challenge(&store, &form).await?;
 
-    let user = fetch_login_user(pool.get_ref(), &form.npub)
-        .await?
-        .ok_or_else(|| ApiError::user_not_found("This key isn't registered on MoreInLaw"))?;
+    let Some(user) = fetch_login_user(pool.get_ref(), &form.npub).await? else {
+        // A key that moved to a new account has no row any more but must stay refused.
+        crate::components::services::lost_key::ensure_key_not_retired(pool.get_ref(), &form.npub)
+            .await?;
+        return Err(ApiError::user_not_found(
+            "This key isn't registered on MoreInLaw",
+        ));
+    };
 
     let role = resolve_role(&user);
     // A revoked lawyer still gets a client session on the web; the 403 stays for lawyer-only

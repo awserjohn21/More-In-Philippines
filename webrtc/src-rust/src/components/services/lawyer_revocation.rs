@@ -109,7 +109,7 @@ pub async fn revoke_lawyer(
 
 /// Booked or pending client slots that have not ended. Already committed, so a read error
 /// only loses the list (logged), never the revocation.
-async fn upcoming_bookings(pool: &PgPool, user_id: i32) -> Vec<serde_json::Value> {
+pub(crate) async fn upcoming_bookings(pool: &PgPool, user_id: i32) -> Vec<serde_json::Value> {
     let rows: Result<Vec<(i64, i64, DateTime<Utc>, DateTime<Utc>, String)>, _> = sqlx::query_as(
         "SELECT id, client_id, start_time, end_time, status::text FROM lawyer_time_slots
           WHERE lawyer_id = $1 AND client_id IS NOT NULL

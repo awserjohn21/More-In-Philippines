@@ -17,6 +17,7 @@ pub mod host_org_directory;
 pub mod lawyer_cleanup_settings;
 pub mod lawyer_onboarding;
 pub mod lawyer_verification;
+pub mod lost_key_reports;
 pub mod matters;
 pub mod notifications;
 pub mod probono_codes;

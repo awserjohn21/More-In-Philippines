@@ -165,6 +165,18 @@ pub async fn get_detail(
         .filter(|_| user.approval_status == "approved")
         .map(|t| t + chrono::Duration::seconds(renewal_window_secs()));
 
+    // The newest lost-key report, so a compromised lawyer's review links to it.
+    let lost_key_report: Option<(i64, String)> = sqlx::query_as(
+        "SELECT id, status FROM lost_key_reports WHERE user_id = $1 ORDER BY id DESC LIMIT 1",
+    )
+    .bind(user.id)
+    .fetch_optional(pool.get_ref())
+    .await
+    .map_err(|e| {
+        error!(error = ?e, "DB error fetching lost-key report for lawyer detail");
+        ApiError::Db(e)
+    })?;
+
     let submissions_result = sqlx::query_as::<_, AffidavitSubmissionHistoryItem>(
         "SELECT id, status, reviewer_notes, full_name, country, lawyer_registry_website,
                 created_at, affidavit_key, id_card_key, selfie_key,
@@ -311,6 +323,8 @@ pub async fn get_detail(
         "rejection_feedback": user.rejection_feedback,
         "reviewed_at": user.reviewed_at,
         "verification_status": verification_status,
+        "lost_key_report_id": lost_key_report.as_ref().map(|r| r.0),
+        "lost_key_report_status": lost_key_report.as_ref().map(|r| r.1.clone()),
         "last_renewed_at": last_renewed_at,
         "verification_expires_at": verification_expires_at,
         "account_created_at": user.account_created_at,
@@ -923,6 +937,8 @@ pub async fn link_lawyer_key(
     if key_is_compromised(&mut tx, new_id).await? {
         return Err(key_compromised_conflict());
     }
+    // The old account may be compromised: that is the point of a move.
+    let old_compromised = key_is_compromised(&mut tx, old_id).await?;
 
     sqlx::query(
         "SELECT user_id FROM lawyer_approval_requests
@@ -1068,6 +1084,52 @@ pub async fn link_lawyer_key(
         .await
         .map_err(db("ending old sessions"))?;
 
+    // A pending (or declined) lost-key report is settled by the move. A compromised key with no
+    // report (revoked by the Host) gets one recorded, so the retired key is still recognised.
+    let moved_report: Option<i64> = sqlx::query_scalar(
+        "UPDATE lost_key_reports
+            SET status = 'moved', new_npub = $2, decided_by_user_id = $3, decided_at = now()
+          WHERE id = (SELECT id FROM lost_key_reports
+                       WHERE user_id = $1 AND status IN ('pending', 'declined')
+                       ORDER BY (status = 'pending') DESC, id DESC LIMIT 1)
+          RETURNING id",
+    )
+    .bind(old_id)
+    .bind(&new_npub)
+    .bind(claims.user_id)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(db("settling lost-key report"))?;
+    let moved_report = match moved_report {
+        Some(id) => Some(id),
+        None if old_compromised => Some(
+            sqlx::query_scalar(
+                "INSERT INTO lost_key_reports
+                    (user_id, reported_npub, status, new_npub, decided_by_user_id, decided_at)
+                 VALUES ($1, $2, 'moved', $3, $4, now()) RETURNING id",
+            )
+            .bind(old_id)
+            .bind(&old_npub)
+            .bind(&new_npub)
+            .bind(claims.user_id)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(db("recording moved lost-key report"))?,
+        ),
+        None => None,
+    };
+    if let Some(report_id) = moved_report {
+        crate::components::services::lost_key::notify_user(
+            &mut *tx,
+            old_id,
+            crate::components::services::notifications::NotifType::LostKeyDecided,
+            &crate::components::services::lost_key::decided_body("moved", Some(&new_npub)),
+            report_id,
+        )
+        .await
+        .map_err(db("notifying moved lawyer"))?;
+    }
+
     tx.commit().await.map_err(db("committing link"))?;
 
     cache.remove(old_id);
@@ -1095,6 +1157,29 @@ pub async fn link_lawyer_key(
         },
     )
     .await;
+
+    if let Some(report_id) = moved_report {
+        log_event(
+            pool.get_ref(),
+            LogEventParams {
+                category: "account_admin",
+                event_type: "lost_key.moved",
+                severity: "warning",
+                actor_user_id: Some(claims.user_id),
+                actor_npub: Some(&claims.sub),
+                actor_role: Some(&claims.role),
+                message: "Lost-key report settled: account moved to a new key",
+                details: Some(serde_json::json!({
+                    "report_id": report_id,
+                    "lawyer_user_id": old_id,
+                    "old_npub": old_npub,
+                    "new_npub": new_npub,
+                    "decided_by_npub": claims.sub,
+                })),
+            },
+        )
+        .await;
+    }
 
     Ok(HttpResponse::Ok().json(serde_json::json!({ "status": "linked", "npub": new_npub })))
 }

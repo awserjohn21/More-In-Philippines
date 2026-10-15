@@ -49,6 +49,10 @@ pub enum NotifType {
     BookingReminder,
     /// The lawyer moved a booking to a new time.
     BookingRescheduled,
+    /// A lawyer reported a lost key; sent to the Host and paralegals for review.
+    LostKeyReported,
+    /// A lost-key report was decided; sent to the lawyer.
+    LostKeyDecided,
 }
 
 impl NotifType {
@@ -68,6 +72,8 @@ impl NotifType {
             Self::BookingCreated => "booking_created",
             Self::BookingReminder => "booking_reminder",
             Self::BookingRescheduled => "booking_rescheduled",
+            Self::LostKeyReported => "lost_key_reported",
+            Self::LostKeyDecided => "lost_key_decided",
         }
     }
 
@@ -89,6 +95,8 @@ impl NotifType {
             Self::BookingCreated => "New booking",
             Self::BookingReminder => "Consultation starts within the hour",
             Self::BookingRescheduled => "Booking rescheduled",
+            Self::LostKeyReported => "Lawyer reported a lost key",
+            Self::LostKeyDecided => "Your lost-key report was reviewed",
         }
     }
 }

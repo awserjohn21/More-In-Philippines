@@ -93,6 +93,16 @@ pub enum ApiError {
         reason: &'static str,
         message: String,
     },
+
+    /// Like `Coded`, plus a `details` object built from fixed slugs and the caller's own
+    /// data (never request input or internals).
+    #[error("{message}")]
+    CodedWithDetails {
+        status: StatusCode,
+        code: &'static str,
+        message: String,
+        details: serde_json::Value,
+    },
 }
 
 impl ApiError {
@@ -215,12 +225,19 @@ impl ApiError {
         }
     }
 
-    /// 403 — the key was reported lost; it can never be verified again.
-    pub fn key_compromised() -> Self {
-        ApiError::Coded {
+    /// 403 — the key was reported lost; it can never be verified again. `review` is where the
+    /// review of the report stands (`pending`/`approved`/`declined`); `new_npub` is the key the
+    /// account moved to, once it has.
+    pub fn key_compromised(review: &'static str, new_npub: Option<String>) -> Self {
+        let mut details = serde_json::json!({ "review": review });
+        if let Some(n) = new_npub {
+            details["new_npub"] = serde_json::Value::String(n);
+        }
+        ApiError::CodedWithDetails {
             status: StatusCode::FORBIDDEN,
             code: "KEY_COMPROMISED",
             message: "This key was reported lost. Verify again with a new key; your account can be linked to it.".into(),
+            details,
         }
     }
 
@@ -287,6 +304,7 @@ impl ResponseError for ApiError {
             ApiError::ServiceUnavailable(_) => StatusCode::SERVICE_UNAVAILABLE,
             ApiError::Coded { status, .. } => *status,
             ApiError::CodedWithReason { status, .. } => *status,
+            ApiError::CodedWithDetails { status, .. } => *status,
         }
     }
 
@@ -312,6 +330,7 @@ impl ResponseError for ApiError {
             ApiError::ServiceUnavailable(_) => "SERVICE_UNAVAILABLE",
             ApiError::Coded { code, .. } => code,
             ApiError::CodedWithReason { code, .. } => code,
+            ApiError::CodedWithDetails { code, .. } => code,
         };
 
         // Never leak raw DB/internal error text to the client — log it, return a generic message.
@@ -337,6 +356,9 @@ impl ResponseError for ApiError {
         });
         if let ApiError::CodedWithReason { reason, .. } = self {
             body["details"] = serde_json::json!({ "reason": reason });
+        }
+        if let ApiError::CodedWithDetails { details, .. } = self {
+            body["details"] = details.clone();
         }
         HttpResponse::build(self.status_code()).json(body)
     }
