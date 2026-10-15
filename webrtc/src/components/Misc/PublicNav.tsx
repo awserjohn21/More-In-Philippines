@@ -25,7 +25,7 @@ import { ROLE_HOME } from '../Auth/loginPolicy';
 
 /**
  * The landing page's own sticky nav (App.tsx), lifted out so other public
- * pages reached directly from it — `/organizations`, `/lawyers` — can carry the exact same
+ * pages reached directly from it — `/organizations` — can carry the exact same
  * bar instead of inventing separate chrome.
  */
 export default function PublicNav() {
@@ -35,7 +35,7 @@ export default function PublicNav() {
   const [drawerOpen, setDrawerOpen] = useState(false);
 
   // Subscribed, not read once: a sign-in that lands while this bar is on
-  // screen (MIL - Offline's bridge signs in on `/lawyers`) must swap Log In
+  // screen (MIL - Offline's bridge can sign in on any public page) must swap Log In
   // for the account at once, or a signed-in user is told to log in.
   const accessToken = useTokenState((s) => s.accessToken);
   const authContext = useTokenState((s) => s.authContext);

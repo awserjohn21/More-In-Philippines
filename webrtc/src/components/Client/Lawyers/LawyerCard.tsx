@@ -76,7 +76,7 @@ const listingSx = {
 } as const;
 
 /** Shared by the landing showcase (`compact`: no bio or address, so the landing page fits one
- *  screen) and the `/lawyers` directory. Only approved lawyers are listed, so the avatar check
+ *  screen) and anywhere a bookable card is wanted. Only approved lawyers are listed, so the avatar check
  *  is unconditional. */
 export function LawyerCard({
   lawyer,

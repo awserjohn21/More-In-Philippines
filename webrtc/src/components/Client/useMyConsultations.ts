@@ -136,7 +136,7 @@ export function useMyConsultations() {
         );
 
         // Enrich lawyer names from Nostr kind-0 metadata, same relay list/pattern
-        // lawyers.tsx uses. Best-effort: a lawyer whose profile never resolves keeps
+        // the landing carousel uses. Best-effort: a lawyer whose profile never resolves keeps
         // the shortened-npub placeholder rather than blocking the page.
         const authors = data
           .map((b) => {

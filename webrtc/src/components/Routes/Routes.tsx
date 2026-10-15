@@ -20,7 +20,6 @@ import ClientMessages from '../Client/ClientMessages';
 import BookingPage from '../Client/BookingPage';
 import Calendar from '../Client/Calendar/calendar';
 import PaymentReturn from '../Client/Calendar/PaymentReturn';
-import LawyersPage from '../Client/Lawyers/lawyers';
 import OrganizationsPage from '../Organizations/OrganizationsPage';
 import LawyerCalendar from '../Admin/Calendar/LawyerCalendar';
 import BookingDetailPage from '../Admin/Calendar/BookingDetailPage';
@@ -136,9 +135,9 @@ function Main() {
             </Suspense>
           }
         />
-        {/* Retiring: the landing carousel replaces it. Kept only until MIL - Offline's
-            "Browse attorneys" stops opening it; not linked from anywhere in this app. */}
-        <Route path='/lawyers' element={<LawyersPage />} />
+        {/* Retired directory: the landing carousel replaced it. Redirected, not removed, because
+            MIL - Offline's "Browse attorneys" and old links still open it. */}
+        <Route path='/lawyers' element={<Navigate to='/' replace />} />
         <Route path='/organizations' element={<OrganizationsPage />} />
         <Route
           path='/login'

@@ -2,8 +2,7 @@ import { Box, Container, Typography } from '@mui/material';
 import PublicNav from '../Misc/PublicNav';
 import OrganizationShowcase from '../Landing/OrganizationShowcase';
 
-/** Public organizations directory, reached from the nav's "Organizations" link. Same frame as
- *  `/lawyers`, which stays as its own route for MIL - Offline and the booking links. */
+/** Public organizations directory, reached from the nav's "Organizations" link. */
 export default function OrganizationsPage() {
   return (
     <>
