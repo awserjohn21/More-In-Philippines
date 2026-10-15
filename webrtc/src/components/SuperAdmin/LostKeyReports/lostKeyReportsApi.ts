@@ -59,23 +59,30 @@ export interface LostKeyReportDetail extends LostKeyReportItem {
 
 const BASE = '/api/superadmin/lawyers/lost_key_reports';
 
+/** The id can come from the address bar; only digits may reach the API path. */
+function reportPath(id: number | string): string {
+  const s = String(id);
+  if (!/^\d+$/.test(s)) throw new Error('Invalid report id');
+  return `${BASE}/${s}`;
+}
+
 export async function fetchLostKeyReports(status: LostKeyFilter | 'all'): Promise<LostKeyReportItem[]> {
   const { data } = await api.get<LostKeyReportItem[]>(BASE, { params: { status } });
   return data;
 }
 
 export async function fetchLostKeyReport(id: number | string): Promise<LostKeyReportDetail> {
-  const { data } = await api.get<LostKeyReportDetail>(`${BASE}/${id}`);
+  const { data } = await api.get<LostKeyReportDetail>(reportPath(id));
   return data;
 }
 
 export async function reinstateLostKeyReport(id: number, note?: string): Promise<LostKeyReportItem> {
-  const { data } = await api.post<LostKeyReportItem>(`${BASE}/${id}/reinstate`, { note: note || undefined });
+  const { data } = await api.post<LostKeyReportItem>(`${reportPath(id)}/reinstate`, { note: note || undefined });
   return data;
 }
 
 export async function declineLostKeyReport(id: number, note?: string): Promise<LostKeyReportItem> {
-  const { data } = await api.post<LostKeyReportItem>(`${BASE}/${id}/decline`, { note: note || undefined });
+  const { data } = await api.post<LostKeyReportItem>(`${reportPath(id)}/decline`, { note: note || undefined });
   return data;
 }
 

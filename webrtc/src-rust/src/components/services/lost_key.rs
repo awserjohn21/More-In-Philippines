@@ -103,11 +103,25 @@ pub async fn refused_old_key(pool: &PgPool, npub: &str) -> Result<Option<KeyRevi
     Ok(row.map(|(status, new_npub)| review_from_row(&status, new_npub)))
 }
 
+/// Strips `new_npub` unless the caller has just proven it holds the old key: unsigned paths
+/// (signup, invite redemption) would otherwise map any known npub to the lawyer's new one.
+pub fn for_caller(mut review: KeyReview, signed: bool) -> KeyReview {
+    if !signed {
+        review.new_npub = None;
+    }
+    review
+}
+
 /// `Err(KEY_COMPROMISED)` when `npub` is a retired lost key; used before a user row is created.
-pub async fn ensure_key_not_retired(pool: &PgPool, npub: &str) -> Result<(), ApiError> {
+/// `signed`: the request carried a verified challenge signature for `npub`.
+pub async fn ensure_key_not_retired(
+    pool: &PgPool,
+    npub: &str,
+    signed: bool,
+) -> Result<(), ApiError> {
     match refused_old_key(pool, npub).await {
         Ok(None) => Ok(()),
-        Ok(Some(review)) => Err(review.into_error()),
+        Ok(Some(review)) => Err(for_caller(review, signed).into_error()),
         Err(e) => {
             tracing::error!(error = ?e, "DB error checking for a retired lost key");
             Err(ApiError::Db(e))
@@ -225,6 +239,18 @@ mod tests {
             .new_npub
             .is_none());
         assert!(review_from_row("pending", None).new_npub.is_none());
+    }
+
+    #[test]
+    fn unsigned_callers_never_learn_the_new_key() {
+        let moved = review_from_row("moved", Some("npub1new".into()));
+        assert_eq!(
+            for_caller(moved.clone(), true).new_npub.as_deref(),
+            Some("npub1new")
+        );
+        let unsigned = for_caller(moved, false);
+        assert_eq!(unsigned.review, "approved");
+        assert!(unsigned.new_npub.is_none());
     }
 
     #[test]

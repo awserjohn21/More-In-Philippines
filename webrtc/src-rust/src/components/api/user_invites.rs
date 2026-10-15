@@ -290,9 +290,12 @@ pub async fn redeem_invite(
         );
     }
 
-    if let Err(e) =
-        crate::components::services::lost_key::ensure_key_not_retired(pool.get_ref(), &body.npub)
-            .await
+    if let Err(e) = crate::components::services::lost_key::ensure_key_not_retired(
+        pool.get_ref(),
+        &body.npub,
+        false,
+    )
+    .await
     {
         return actix_web::ResponseError::error_response(&e);
     }

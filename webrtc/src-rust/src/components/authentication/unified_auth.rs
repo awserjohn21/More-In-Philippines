@@ -368,8 +368,12 @@ pub async fn verify_unified_login(
 
     let Some(user) = fetch_login_user(pool.get_ref(), &form.npub).await? else {
         // A key that moved to a new account has no row any more but must stay refused.
-        crate::components::services::lost_key::ensure_key_not_retired(pool.get_ref(), &form.npub)
-            .await?;
+        crate::components::services::lost_key::ensure_key_not_retired(
+            pool.get_ref(),
+            &form.npub,
+            true,
+        )
+        .await?;
         return Err(ApiError::user_not_found(
             "This key isn't registered on MoreInLaw",
         ));
