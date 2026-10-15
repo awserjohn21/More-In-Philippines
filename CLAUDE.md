@@ -582,7 +582,7 @@ Example: `feat(auth): add Nostr extension login support`
 
 ## Useful Resources Within This Repo
 
-- `README.md`: Detailed setup, security design, testing methods
+- `README.md` (root, landing page) and `webrtc/README.md` (the full guide): setup, architecture diagram, security design, testing methods
 - `webrtc/docs/`: Implementation guides (e.g., camera/mic cleanup, testing strategies)
 - `.github/workflows/`: CI/CD pipelines (test, build, deploy)
 
