@@ -185,8 +185,9 @@ for the next free number, not `ls db/migrations/`. As of this write-up its comme
 | `102` | teammate-e / teammate-a-dev | **Reserved, not on disk.** The NOT NULL / `case_documents.lawyer_id` tightening was deferred out of deploy 2 (a49cb462) because it needs a one-off cleanup of rows on the shared dev DB first. |
 | `103` | teammate-e / teammate-a-dev | `103_drop_users_legacy_columns.sql` — contract part 3 of 4: drops the legacy `users` columns, the role/lawyer sync triggers and their indexes. |
 | `104` | teammate-e / teammate-a-dev | `104_drop_slot_payment_columns.sql` — contract part 4 of 4: drops the five payment-rail columns from `lawyer_time_slots` (now only in `slot_payments`). |
+| `109` | host-organizations | `109_host_organizations.sql` — `host_organizations` registry (maintainer instance only): slug, name, origin URL, operator npub, relays, status, address-proof time, last directory entry. Replaces each Host signing its own kind-30778 entry with the maintainer key. `host_org_directory_state` is left in place, no longer written. |
 
-Next free number: **105**.
+Next free number: **110**.
 
 **Check the branches, not just this line.** The "next free number" above is only as fresh as
 the last person to edit it, and `067`–`070` sat unrecorded here while they existed on

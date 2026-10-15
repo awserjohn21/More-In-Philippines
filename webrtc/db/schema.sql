@@ -4875,3 +4875,42 @@ ALTER TABLE public.account_badges
     CHECK (badge_type IN ('lawyer', 'paralegal', 'host'));
 
 -- admin_persona_profiles.role and user_invites.invited_role (paralegal / tech) never held the Host: unchanged.
+
+-- ---------------------------------------------------------------------------
+-- Mirror of db/migrations/109_host_organizations.sql. Registry of the organizations the maintainer instance vouches for.
+-- CI loads only this file.
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS public.host_organizations (
+    id                      serial PRIMARY KEY,
+    slug                    text NOT NULL,
+    name                    text NOT NULL,
+    portal_url              text NOT NULL,
+    api_url                 text,
+    operator_npub           text NOT NULL,
+    relays                  text[] NOT NULL,
+    geohash                 text,
+    status                  text NOT NULL DEFAULT 'pending',
+    url_verified_at         timestamp with time zone,
+    registration_event_id   text NOT NULL,
+    registration_created_at timestamp with time zone NOT NULL,
+    directory_event_id      text,
+    directory_published_at  timestamp with time zone,
+    created_by_user_id      integer REFERENCES public.users(id) ON DELETE SET NULL,
+    updated_by_user_id      integer REFERENCES public.users(id) ON DELETE SET NULL,
+    created_at              timestamp with time zone NOT NULL DEFAULT now(),
+    updated_at              timestamp with time zone NOT NULL DEFAULT now(),
+    CONSTRAINT host_organizations_slug_key UNIQUE (slug),
+    CONSTRAINT host_organizations_portal_url_key UNIQUE (portal_url),
+    CONSTRAINT host_organizations_operator_npub_key UNIQUE (operator_npub),
+    CONSTRAINT host_org_slug_format CHECK (slug ~ '^[a-z0-9-]{2,63}$'),
+    CONSTRAINT host_org_name_len CHECK (char_length(name) BETWEEN 1 AND 120),
+    CONSTRAINT host_org_portal_https CHECK (portal_url ~ '^https://[^/?#]+$'),
+    CONSTRAINT host_org_api_https CHECK (api_url IS NULL OR api_url ~ '^https://[^?#]*[^/?#]$'),
+    CONSTRAINT host_org_npub_format CHECK (operator_npub ~ '^npub1[02-9ac-hj-np-z]{58}$'),
+    CONSTRAINT host_org_relays_count CHECK (cardinality(relays) BETWEEN 1 AND 10),
+    CONSTRAINT host_org_geohash_format CHECK (geohash IS NULL OR geohash ~ '^[0-9b-hjkmnp-z]{1,12}$'),
+    CONSTRAINT host_org_status CHECK (status IN ('pending', 'active', 'suspended', 'removed'))
+);
+
+CREATE INDEX IF NOT EXISTS host_organizations_active_idx
+    ON public.host_organizations (status) WHERE status = 'active';

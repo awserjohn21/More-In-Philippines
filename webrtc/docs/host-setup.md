@@ -22,8 +22,9 @@ lawyer badges, and the org directory entry that lets other Hosts (and eventually
 verify this instance is legitimate:
 
 - **[badges/host-setup.md](badges/host-setup.md)** — generate `HOST_OPERATOR_NSEC`,
-  configure badge visibility (kind 30777 + NIP-58), and publish your org directory entry
-  (kind 30778, maintainer-signed)
+  configure badge visibility (kind 30777 + NIP-58), and apply to the MoreInLaw directory
+  (a kind-30779 registration you sign; the maintainer approves it and signs the kind-30778
+  directory entry)
 - [badges/lawyer-badge-architecture.md](badges/lawyer-badge-architecture.md) — the full
   design rationale, if you want the "why" behind the above
 - [nostr/nostr-nips-and-kinds.md](nostr/nostr-nips-and-kinds.md) — every Nostr event kind
@@ -41,8 +42,10 @@ verify this instance is legitimate:
 ## Checklist
 
 - [ ] App running end-to-end (frontend + all three WebSocket services + Rust backend)
-- [ ] `AUTODRAFTER_SECRET` and `CHAT_ENCRYPTION_KEY` set (backend won't boot without them)
+- [ ] `CHAT_ENCRYPTION_KEY` set (backend won't boot without it). `AUTODRAFTER_SECRET` is the
+      maintainer key: **leave it unset** unless this is the maintainer instance
 - [ ] `HOST_OPERATOR_NSEC` generated and set (dedicated per-Host key, never a personal nsec)
 - [ ] `HOST_BADGE_*` vars set and badge definition republished
-- [ ] `HOST_ORG_SLUG`/`HOST_ORG_NAME`/`HOST_ORG_URL` set and directory entry republished
+- [ ] `HOST_ORG_SLUG`/`HOST_ORG_NAME`/`HOST_ORG_URL` set, registration published, and approved by
+      the maintainer (`GET <your API>/api/host_identity` answers with your slug and operator key)
 - [ ] First Super Admin account seeded, logged in, and able to reach every dashboard tab

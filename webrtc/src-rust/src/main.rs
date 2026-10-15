@@ -5,10 +5,8 @@ use actix_web::middleware::from_fn;
 use actix_web::{web, App, HttpServer};
 use dotenv::dotenv;
 use openssl::ssl::{SslAcceptor, SslFiletype, SslMethod};
-use secp256k1::SecretKey;
 use sqlx::postgres::PgPoolOptions;
 use std::collections::HashMap;
-use std::str::FromStr;
 use std::sync::Mutex;
 use std::vec;
 use tokio_util::sync::CancellationToken;
@@ -129,6 +127,12 @@ use crate::components::api::host_group_roster::{
     get_host_group_roster, republish_host_group_roster,
 };
 use crate::components::api::host_org_directory::republish_host_org_directory;
+use crate::components::api::host_registry::{
+    approve_host_organization, get_host_identity, list_host_organizations,
+    list_public_host_organizations, remove_host_organization, republish_all_host_entries,
+    require_maintainer_instance, reverify_host_organization, suspend_host_organization,
+    sync_host_registry,
+};
 use crate::components::services::affidavit_evidence_retention::start_affidavit_evidence_retention_worker;
 use crate::components::services::approval_cache::ApprovalCache;
 use crate::components::services::attachment_lifecycle::start_attachment_lifecycle_worker;
@@ -138,11 +142,13 @@ use crate::components::services::github_issue_outbox::start_github_issue_outbox_
 use crate::components::services::host_github_config_cache::{
     start_host_github_config_refresher, HostGithubConfigCache,
 };
+use crate::components::services::host_registry::{start_host_registry_worker, MaintainerInstance};
 use crate::components::services::lawyer_cleanup_worker::start_lawyer_cleanup_worker;
 use crate::components::services::lawyer_renewal::start_lawyer_renewal_worker;
 use crate::components::services::lawyer_verification_worker::start_lawyer_verification_worker;
 use crate::components::services::log_ring_buffer;
 use crate::components::services::nostr_badge_outbox::start_nostr_badge_outbox_worker;
+use crate::components::services::nostr_keys::maintainer_secret_state;
 use crate::components::services::screening_retention::start_screening_retention_worker;
 use crate::components::services::session_document_lifecycle::start_session_document_lifecycle_worker;
 use crate::components::services::status_monitor::start_status_monitor;
@@ -266,22 +272,15 @@ async fn main() -> std::io::Result<()> {
     // Determine if HTTPS should be used
     let use_https = std::env::var("USE_HTTPS").unwrap_or_else(|_| "true".to_string()) == "true";
 
-    // AUTODRAFTER_SECRET is the maintainer key, reserved for Host-level directory
-    // announcements (two-tier signing). Per-lawyer badge vouching is signed with
-    // the per-Host operator key (HOST_OPERATOR_NSEC) at issuance time instead.
-    let autodrafter_secret = std::env::var("AUTODRAFTER_SECRET").map_err(|_| {
-        std::io::Error::new(
-            std::io::ErrorKind::NotFound,
-            "AUTODRAFTER_SECRET not set. Required for Host directory announcement signing.",
-        )
-    })?;
-
-    SecretKey::from_str(&autodrafter_secret).map_err(|_| {
-        std::io::Error::new(
-            std::io::ErrorKind::InvalidData,
-            "AUTODRAFTER_SECRET is invalid. Expected a 32-byte secp256k1 private key in hex format.",
-        )
-    })?;
+    // AUTODRAFTER_SECRET is the maintainer key: it signs the directory entry of every approved
+    // organization, so only the maintainer instance holds it. An ordinary Host leaves it unset.
+    // A value that is set but not a key still fails the boot, rather than the first publish.
+    let is_maintainer =
+        maintainer_secret_state(std::env::var("AUTODRAFTER_SECRET").ok().as_deref())
+            .map_err(|msg| std::io::Error::new(std::io::ErrorKind::InvalidData, msg))?;
+    if !is_maintainer {
+        tracing::info!("AUTODRAFTER_SECRET not set: this is not the maintainer instance, so the organization registry is off");
+    }
 
     // Chat message encryption-at-rest key. Validate at startup so a missing/malformed
     // key fails the boot loud and fast rather than on the first message sent.
@@ -386,6 +385,12 @@ async fn main() -> std::io::Result<()> {
     // unconditionally -- resolves whether HOST_OPERATOR_NSEC/HOST_BADGE_RELAYS are configured
     // per attempt and reverts to `pending` (no wasted attempts) when they aren't.
     start_nostr_badge_outbox_worker(pool.clone());
+
+    // Keeps the organization registry current: reads Host applications from the relays and
+    // proves their addresses. Maintainer instance only.
+    if is_maintainer {
+        start_host_registry_worker(pool.clone());
+    }
 
     // Sends each new support ticket, sealed, to the reporter's own MIL - Offline phone. Idles
     // while HOST_OPERATOR_NSEC is unset (dev, CI).
@@ -559,6 +564,7 @@ async fn main() -> std::io::Result<()> {
             .app_data(web::Data::new(chat_key.clone()))
             .app_data(web::Data::new(probono_key.clone()))
             .app_data(web::Data::new(pool.clone()))
+            .app_data(web::Data::new(MaintainerInstance(is_maintainer)))
             .app_data(tab_access_cache.clone())
             .app_data(host_github_config_cache.clone())
             .app_data(approval_cache.clone())
@@ -825,6 +831,42 @@ async fn main() -> std::io::Result<()> {
                                 "/directory/republish",
                                 web::post().to(republish_host_org_directory),
                             ),
+                    )
+                    // MoreInLaw organization registry. Only the maintainer instance answers; the
+                    // scope 404s elsewhere. Guards run bearer -> Host role -> maintainer check.
+                    .service(
+                        web::scope("/host/registry")
+                            .wrap(from_fn(require_maintainer_instance))
+                            .wrap(from_fn(require_super_admin_role))
+                            .wrap(from_fn(bearer_auth_middleware))
+                            .route("/organizations", web::get().to(list_host_organizations))
+                            .route(
+                                "/organizations/{id}/approve",
+                                web::post().to(approve_host_organization),
+                            )
+                            .route(
+                                "/organizations/{id}/suspend",
+                                web::post().to(suspend_host_organization),
+                            )
+                            .route(
+                                "/organizations/{id}/remove",
+                                web::post().to(remove_host_organization),
+                            )
+                            .route(
+                                "/organizations/{id}/reverify",
+                                web::post().to(reverify_host_organization),
+                            )
+                            .route("/sync", web::post().to(sync_host_registry))
+                            .route("/republish_all", web::post().to(republish_all_host_entries)),
+                    )
+                    // Public: who this instance says it is (the maintainer's address check), and
+                    // the approved organizations (the phone app's list).
+                    .service(
+                        web::resource("/host_identity").route(web::get().to(get_host_identity)),
+                    )
+                    .service(
+                        web::resource("/host_organizations")
+                            .route(web::get().to(list_public_host_organizations)),
                     )
                     // Host branding (white-labelling). The PUT is Super Admin only; the GET is
                     // registered unauthenticated below, since the login page is branded too.

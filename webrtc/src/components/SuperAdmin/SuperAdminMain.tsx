@@ -23,6 +23,7 @@ import AdminCalendar from "../Admin/Calendar/AdminCalendar";
 import CreateInvitePage from "./Accounts/CreateInvitePage";
 import AccountRosterPanel from "./Accounts/AccountRosterPanel";
 import HostGroupRosterPanel from "./Accounts/HostGroupRosterPanel";
+import HostOrganizationsPanel from "./Accounts/HostOrganizationsPanel";
 import ServerLogsPage from "./ServerLogs/ServerLogsPage";
 import TabPermissionsEditor from "./TabPermissions/TabPermissionsEditor";
 import ProfileBadge from "../ProfileSettings/components/ProfileBadge";
@@ -52,6 +53,7 @@ const TAB_RENDERERS: Record<TabKey, () => React.ReactNode> = {
       <CreateInvitePage />
       <AccountRosterPanel />
       <HostGroupRosterPanel />
+      <HostOrganizationsPanel />
     </>
   ),
   logs: () => <ServerLogsPage />,
