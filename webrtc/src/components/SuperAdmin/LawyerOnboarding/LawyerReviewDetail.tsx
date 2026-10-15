@@ -46,6 +46,9 @@ interface LawyerDetail {
   /** Approved: files went to the lawyer as the watermarked copy; only the hash is kept. */
   evidence_released?: boolean;
   approved_hash?: string | null;
+  /** When the lawyer's VD app first downloaded the watermarked copy; null until it has. */
+  watermark_fetched_at?: string | null;
+  watermark_fetch_count?: number;
   full_name: string | null;
   country: string | null;
   lawyer_registry_website: string | null;
@@ -568,12 +571,24 @@ function LawyerReviewDetail() {
                 <Typography variant="subtitle2" sx={{ mb: 1 }}>
                   Documents released to the lawyer
                 </Typography>
-                <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
+                <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
                   This application was approved
-                  {lawyer.reviewed_at ? ` on ${new Date(lawyer.reviewed_at).toLocaleDateString()}` : ""}. The
-                  affidavit and IBP card were handed to the lawyer as a watermarked copy and are no
-                  longer viewable here. The platform keeps only this fingerprint, which the lawyer's
-                  copy must match if it is presented again:
+                  {lawyer.reviewed_at ? ` on ${new Date(lawyer.reviewed_at).toLocaleDateString()}` : ""}. A{" "}
+                  <strong>watermarked copy</strong> of the lawyer's affidavit and IBP card was prepared
+                  for their VD app. The original files are no longer stored here. The platform keeps
+                  only the fingerprint below, so it can check that any copy the lawyer presents later
+                  is genuine.
+                </Typography>
+                <Typography
+                  variant="body2"
+                  data-testid="watermark-delivery"
+                  sx={{ mb: 1.5, fontWeight: 600, color: lawyer.watermark_fetched_at ? "success.main" : "text.secondary" }}
+                >
+                  {lawyer.watermark_fetched_at
+                    ? `Delivered to the lawyer's VD app on ${new Date(lawyer.watermark_fetched_at).toLocaleDateString()}${
+                        (lawyer.watermark_fetch_count ?? 0) > 1 ? ` · downloaded ${lawyer.watermark_fetch_count} times` : ""
+                      }`
+                    : "Waiting for the lawyer's VD app to download it."}
                 </Typography>
                 <Typography
                   component="code"
