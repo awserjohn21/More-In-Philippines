@@ -13,7 +13,7 @@ import {
 const DISCOVER_WAIT_MS = 6000;
 const MAX_LISTED = 50;
 
-/** Host-only picker for which maintainer-published organizations appear on the landing page. */
+/** Host-only picker for which maintainer-published organizations appear on /organizations. */
 export default function OrganizationListPicker() {
   const [info, setInfo] = useState<OrgDirectoryInfo | null>(null);
   const [entries, setEntries] = useState<Map<string, OrgEntry>>(new Map());
@@ -55,7 +55,7 @@ export default function OrganizationListPicker() {
     return <Box sx={{ display: "flex", justifyContent: "center", py: 3 }}><CircularProgress size={28} /></Box>;
   }
 
-  const heading = <Typography variant="subtitle2" sx={{ mb: 0.5 }}>Organizations on your landing page</Typography>;
+  const heading = <Typography variant="subtitle2" sx={{ mb: 0.5 }}>Organizations page</Typography>;
 
   if (!info || !info.maintainer_pubkey || !info.host_pubkey) {
     return (

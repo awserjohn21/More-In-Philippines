@@ -1,18 +1,18 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Box, Container, Typography, useTheme, alpha, darken } from '@mui/material';
+import { Box, Button, Container, Typography, useTheme, alpha, darken } from '@mui/material';
 import api from './components/Utils/apiClient';
-import OrganizationShowcase from './components/Landing/OrganizationShowcase';
+import LawyerShowcase from './components/Client/Lawyers/LawyerShowcase';
 import PublicNav from './components/Misc/PublicNav';
 import Logomark from './components/Misc/Logomark';
 import StatusLink from './components/Status/StatusLink';
 import { useBrandingState, useProductName } from './components/States/BrandingState';
 
-// Below this height the page scrolls rather than squeezing the organizations row.
+// Below this height the page scrolls rather than squeezing the lawyer row.
 const ONE_SCREEN = '@media (min-height: 600px) and (min-width: 600px)';
 
 /** Landing page: redirects signed-in users by role; otherwise one screen, no scroll. Three bands:
- *  a hero in the Host's sidebar/accent colours, the listed organizations, and a dark footer. */
+ *  a hero in the Host's banner and colours, the lawyer listings, and a dark footer. */
 function App() {
   const navigate = useNavigate();
   const theme = useTheme();
@@ -22,6 +22,7 @@ function App() {
   const bannerHeadline = useBrandingState((s) => s.branding.banner_headline);
   const bannerImage = useBrandingState((s) => s.branding.banner_image_data_url);
   const [checking, setChecking] = useState(true);
+  const [expanded, setExpanded] = useState(false);
 
   useEffect(() => {
     const checkSession = async () => {
@@ -81,7 +82,8 @@ function App() {
         minHeight: '100dvh',
         display: 'flex',
         flexDirection: 'column',
-        [ONE_SCREEN]: { height: '100dvh', overflow: 'hidden' },
+        // Collapsed: exactly one screen. Expanded: the page may grow and scroll.
+        [ONE_SCREEN]: expanded ? {} : { height: '100dvh', overflow: 'hidden' },
       }}
     >
       <Box component="header">
@@ -154,7 +156,7 @@ function App() {
 
         <Box
           component="section"
-          aria-labelledby="landing-orgs"
+          aria-labelledby="landing-lawyers"
           sx={{
             flex: '0 0 auto',
             bgcolor: 'brand.band',
@@ -166,15 +168,30 @@ function App() {
           }}
         >
           <Container maxWidth="lg">
-            <Typography
-              id="landing-orgs"
-              component="h2"
-              variant="overline"
-              sx={{ color: 'primary.main', fontSize: '0.8rem', borderLeft: '3px solid', borderColor: 'brand.gold', pl: 1, lineHeight: 1.6, display: 'block', mb: 0.5 }}
-            >
-              Organizations
-            </Typography>
-            <OrganizationShowcase />
+            <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1, mb: 0.5 }}>
+              <Box sx={{ display: 'flex', alignItems: 'baseline', flexWrap: 'wrap', columnGap: 1.5, borderLeft: '3px solid', borderColor: 'brand.gold', pl: 1 }}>
+                <Typography
+                  id="landing-lawyers"
+                  component="h2"
+                  variant="overline"
+                  sx={{ color: 'primary.main', fontSize: '0.8rem', lineHeight: 1.6 }}
+                >
+                  Verified lawyers
+                </Typography>
+                <Typography variant="caption" color="text.secondary">
+                  Log in to book a consultation
+                </Typography>
+              </Box>
+              <Button
+                onClick={() => setExpanded((v) => !v)}
+                aria-expanded={expanded}
+                aria-controls="landing-lawyer-list"
+                sx={{ textTransform: 'none', fontWeight: 600, minHeight: 44 }}
+              >
+                {expanded ? 'Show fewer' : 'Show all lawyers'}
+              </Button>
+            </Box>
+            <LawyerShowcase expanded={expanded} id="landing-lawyer-list" />
           </Container>
         </Box>
       </Box>

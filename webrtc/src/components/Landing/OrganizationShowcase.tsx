@@ -14,9 +14,10 @@ const LIST_WAIT_MS = 5000;
 const ENTRY_WAIT_MS = 6000;
 const MAX_ORGS = 50;
 
-/** Landing-page organization row. The list (kind 30779, host-signed) picks and orders; entries
- *  (kind 30778) are accepted only if the maintainer signed them and the list names them. */
-export default function OrganizationShowcase() {
+/** Organization listing: a snap-scrolling row, or with `grid` a responsive grid (the
+ *  /organizations page). The list (kind 30779, host-signed) picks and orders; entries (kind 30778)
+ *  are accepted only if the maintainer signed them and the list names them. */
+export default function OrganizationShowcase({ grid = false }: { grid?: boolean }) {
   const theme = useTheme();
   const showArrows = useMediaQuery(theme.breakpoints.up('md'));
   const [orgs, setOrgs] = useState<OrgEntry[]>([]);
@@ -104,7 +105,7 @@ export default function OrganizationShowcase() {
 
   return (
     <Box sx={{ position: 'relative' }}>
-      {showArrows && !loading && orgs.length > 3 && (
+      {!grid && showArrows && !loading && orgs.length > 3 && (
         <>
           <IconButton aria-label="Previous organizations" onClick={() => scrollBy(-1)} sx={{ ...arrowSx, left: -12 }}>
             <ChevronLeftIcon />
@@ -120,12 +121,13 @@ export default function OrganizationShowcase() {
         role="list"
         aria-label="Organizations"
         aria-busy={loading}
-        tabIndex={0}
+        tabIndex={grid ? undefined : 0}
         sx={{
-          display: 'flex',
+          display: grid ? 'grid' : 'flex',
+          gridTemplateColumns: `repeat(auto-fill, minmax(${CARD_W}px, 1fr))`,
           gap: 2,
-          overflowX: 'auto',
-          scrollSnapType: 'x mandatory',
+          overflowX: grid ? 'visible' : 'auto',
+          scrollSnapType: grid ? 'none' : 'x mandatory',
           scrollbarWidth: 'thin',
           scrollbarColor: (t) => `${t.palette.primary.main} transparent`,
           py: 1,
@@ -139,7 +141,7 @@ export default function OrganizationShowcase() {
           <Box
             key={o?.coord ?? `sk-${i}`}
             role={o ? 'listitem' : undefined}
-            sx={{ flex: `0 0 ${CARD_W}px`, maxWidth: '80vw', scrollSnapAlign: 'start' }}
+            sx={grid ? { minWidth: 0 } : { flex: `0 0 ${CARD_W}px`, maxWidth: '80vw', scrollSnapAlign: 'start' }}
           >
             {o ? <OrgCard org={o} /> : <OrgSkeleton />}
           </Box>

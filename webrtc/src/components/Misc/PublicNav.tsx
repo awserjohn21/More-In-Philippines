@@ -25,7 +25,7 @@ import { ROLE_HOME } from '../Auth/loginPolicy';
 
 /**
  * The landing page's own sticky nav (App.tsx), lifted out so other public
- * pages reached directly from it — `/lawyers` — can carry the exact same
+ * pages reached directly from it — `/organizations`, `/lawyers` — can carry the exact same
  * bar instead of inventing separate chrome.
  */
 export default function PublicNav() {
@@ -94,8 +94,8 @@ export default function PublicNav() {
               </Stack>
             ) : (
               <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
-                <Button onClick={() => navigate('/lawyers')} sx={{ color: 'text.secondary', textTransform: 'uppercase', fontWeight: 500, fontSize: '0.78rem', letterSpacing: '0.08em' }}>
-                  Browse Attorneys
+                <Button onClick={() => navigate('/organizations')} sx={{ color: 'text.secondary', textTransform: 'uppercase', fontWeight: 500, fontSize: '0.78rem', letterSpacing: '0.08em' }}>
+                  Organizations
                 </Button>
                 {accountHome ? (
                   <Button
@@ -137,8 +137,8 @@ export default function PublicNav() {
           <Divider />
           <List>
             <ListItem disablePadding>
-              <ListItemButton onClick={() => { setDrawerOpen(false); navigate('/lawyers'); }}>
-                <ListItemText primary="Browse Attorneys" />
+              <ListItemButton onClick={() => { setDrawerOpen(false); navigate('/organizations'); }}>
+                <ListItemText primary="Organizations" />
               </ListItemButton>
             </ListItem>
             <ListItem disablePadding>

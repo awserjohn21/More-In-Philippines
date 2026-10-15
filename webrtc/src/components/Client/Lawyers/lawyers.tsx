@@ -285,9 +285,9 @@ const LawyersPage: React.FC = () => {
   return (
     <>
       {/* Same nav as the landing page (App.tsx) — this route sits outside
-          ClientLayout (Routes.tsx) and is reached directly from that nav's
-          "Browse Attorneys" link, on the same fixed light theme (main.tsx),
-          so it carries the exact same bar rather than separate chrome. */}
+          ClientLayout (Routes.tsx) and is opened directly (MIL - Offline's
+          "Browse attorneys", the booking links), on the same fixed light theme
+          (main.tsx), so it carries the exact same bar rather than separate chrome. */}
       <PublicNav />
 
       {/* Same ground as the landing page (App.tsx's outermost `brand.desk`).

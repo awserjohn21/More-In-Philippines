@@ -21,6 +21,7 @@ import BookingPage from '../Client/BookingPage';
 import Calendar from '../Client/Calendar/calendar';
 import PaymentReturn from '../Client/Calendar/PaymentReturn';
 import LawyersPage from '../Client/Lawyers/lawyers';
+import OrganizationsPage from '../Organizations/OrganizationsPage';
 import LawyerCalendar from '../Admin/Calendar/LawyerCalendar';
 import BookingDetailPage from '../Admin/Calendar/BookingDetailPage';
 import Profile from '../ProfileSettings/Profile';
@@ -136,6 +137,7 @@ function Main() {
           }
         />
         <Route path='/lawyers' element={<LawyersPage />} />
+        <Route path='/organizations' element={<OrganizationsPage />} />
         <Route
           path='/login'
           element={
