@@ -24,6 +24,8 @@ export const NOTIFICATION_TYPES = [
   'refund_settled',
   'booking_reminder',
   'booking_rescheduled',
+  'lost_key_reported',
+  'lost_key_decided',
 ] as const;
 
 export type NotificationType = (typeof NOTIFICATION_TYPES)[number];
@@ -48,6 +50,13 @@ export interface NotificationBodyPayload {
   txid?: string;
   /** booking_reminder / booking_rescheduled: the booking's (new) start. */
   start_time?: string;
+  /** lost_key_reported: the lawyer's name (verified name, else display name, else npub), role and report time. */
+  lawyer_name?: string;
+  role?: string;
+  reported_at?: string;
+  /** lost_key_decided: reinstated / declined / moved, and the new key after a move. */
+  decision?: 'reinstated' | 'declined' | 'moved';
+  new_npub?: string | null;
 }
 
 /**

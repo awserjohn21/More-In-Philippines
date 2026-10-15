@@ -98,6 +98,33 @@ describe('LawyerReviewDetail actions', () => {
     expect(screen.getByText(/can't be verified again\. Ask the lawyer to verify with a new key/)).toBeInTheDocument();
   });
 
+  it('links a compromised lawyer to their lost-key report, and shows no link without one', async () => {
+    mockedApi.get.mockResolvedValue({
+      data: detail({
+        approval_status: 'pending',
+        verification_status: 'compromised',
+        lost_key_report_id: 5,
+        lost_key_report_status: 'pending',
+      }),
+    });
+    render(
+      <MemoryRouter initialEntries={['/superadmin/lawyers/npub1lawyer']}>
+        <Routes>
+          <Route path="/superadmin/lawyers/:npub" element={<LawyerReviewDetail />} />
+          <Route path="/superadmin/lawyers/lost-keys/:id" element={<div>report page</div>} />
+        </Routes>
+      </MemoryRouter>
+    );
+    fireEvent.click(await screen.findByRole('button', { name: 'Open lost-key report' }));
+    expect(await screen.findByText('report page')).toBeInTheDocument();
+  });
+
+  it('shows no report link for a compromised lawyer without a report', async () => {
+    renderPage(detail({ approval_status: 'pending', verification_status: 'compromised' }));
+    await screen.findByText('Key reported lost');
+    expect(screen.queryByRole('button', { name: 'Open lost-key report' })).not.toBeInTheDocument();
+  });
+
   it('the lost-key checkbox sends lost_device: true', async () => {
     renderPage(detail());
     mockedApi.post.mockResolvedValue({ data: { status: 'revoked', upcoming_bookings: [] } });

@@ -17,6 +17,7 @@ import { normalizeWireRole } from "../../Utils/AuthContext";
 import { convertToHex, fetchMetadata } from "../../Utils/NostrUtilsGlobal";
 import { lastActiveLabel } from "./lastActive";
 import { HostPageHeader, Pager } from "../hostChrome";
+import { fetchLostKeyReports, LOST_KEYS_PATH } from "../LostKeyReports/lostKeyReportsApi";
 
 /**
  * Legacy lawyers (registered before affidavit screening existed, see the
@@ -326,12 +327,18 @@ function PendingLawyersList() {
   const theme = useTheme();
   const isMobile = useMediaQuery(theme.breakpoints.down("md"));
 
+  const [lostKeyPending, setLostKeyPending] = useState(0);
+
   useEffect(() => {
     api
       .get("/api/superadmin/lawyers")
       .then((r) => setLawyers(r.data))
       .catch((e) => setError(extractApiError(e)))
       .finally(() => setLoading(false));
+    // The count is a hint on the button; the list itself reports its own errors.
+    fetchLostKeyReports("pending")
+      .then((rows) => setLostKeyPending(rows.length))
+      .catch(() => {});
   }, []);
 
   const counts = {
@@ -460,9 +467,19 @@ function PendingLawyersList() {
         title="Lawyer applications"
         eyebrow="Verification queue"
         right={
-          <Typography sx={{ fontSize: "0.72rem", color: "text.secondary", whiteSpace: "nowrap" }}>
-            {counts.pending} pending · {counts.approved} approved · {counts.rejected} rejected
-          </Typography>
+          <Box sx={{ display: "flex", alignItems: "center", gap: 2, flexWrap: "wrap" }}>
+            <Typography sx={{ fontSize: "0.72rem", color: "text.secondary", whiteSpace: "nowrap" }}>
+              {counts.pending} pending · {counts.approved} approved · {counts.rejected} rejected
+            </Typography>
+            <Button
+              size="small"
+              variant="outlined"
+              onClick={() => navigate(LOST_KEYS_PATH)}
+              sx={{ textTransform: "none", borderRadius: "40px" }}
+            >
+              Lost-key reports{lostKeyPending > 0 ? ` (${lostKeyPending} pending)` : ""}
+            </Button>
+          </Box>
         }
       />
 

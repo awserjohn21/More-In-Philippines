@@ -372,6 +372,18 @@ function Main() {
               }
             />
           ))}
+          {/* Fixed segment, declared before `:npub` so it is never read as an npub. */}
+          {['/superadmin/lawyers/lost-keys', '/superadmin/lawyers/lost-keys/:id'].map((path) => (
+            <Route
+              key={path}
+              path={path}
+              element={
+                <ProtectedRoute fallbackPath='/superadmin/login' allowedRoles={[...TAB_ELIGIBILITY.lawyers]}>
+                  <SuperAdminMain />
+                </ProtectedRoute>
+              }
+            />
+          ))}
           <Route
             path='/superadmin/lawyers/:npub'
             element={

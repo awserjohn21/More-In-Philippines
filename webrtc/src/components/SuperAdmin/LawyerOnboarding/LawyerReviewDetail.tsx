@@ -41,6 +41,9 @@ interface LawyerDetail {
   rejection_feedback: string | null;
   reviewed_at: string | null;
   verification_status?: string | null;
+  /** Newest lost-key report for this account, when one exists. */
+  lost_key_report_id?: number | null;
+  lost_key_report_status?: string | null;
   last_renewed_at?: string | null;
   verification_expires_at?: string | null;
   /** Approved: files went to the lawyer as the watermarked copy; only the hash is kept. */
@@ -528,7 +531,21 @@ function LawyerReviewDetail() {
       />
 
       {isCompromised && (
-        <Alert severity="error" sx={{ mb: 2 }}>
+        <Alert
+          severity="error"
+          sx={{ mb: 2 }}
+          action={
+            lawyer.lost_key_report_id != null ? (
+              <Button
+                color="inherit"
+                size="small"
+                onClick={() => navigate(`/superadmin/lawyers/lost-keys/${lawyer.lost_key_report_id}`)}
+              >
+                Open lost-key report
+              </Button>
+            ) : undefined
+          }
+        >
           This key can't be verified again. Ask the lawyer to verify with a new key, then link this account.
         </Alert>
       )}
