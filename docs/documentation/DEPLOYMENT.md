@@ -119,7 +119,8 @@ can never overlap.
 
 1. **Copies the deploy files** (done by the workflow just before, using
    `webrtc/scripts/make-deploy-bundle.sh`): the compose file, the coturn config,
-   `db/prod-schema.sql`, the deploy and backup scripts, the backup timer, and every migration.
+   `db/prod-schema.sql`, the deploy and backup scripts, the backup timer, the logs agent's config,
+   and every migration.
    `.env.deploy` is **never** in the bundle. It exists only on the VM.
    `db/dump.sql` is never in it either: that's the CI test data and holds real people's data.
 2. **Backs up the database** to `/opt/autodrafter/backups/pre-<sha>.dump`, keeping the last 7.
@@ -737,8 +738,8 @@ newer ones. "The database system is starting up" means wait 10 seconds and run t
 again.
 
 Then run **Deploy production** ([section 4b](#4b-run-the-workflow)), install the backup timer
-([section 9](#9-backups)), and have the Super Admin sign in at https://morein.ph. They should land
-on the Host Dashboard.
+([section 9](#9-backups)) and the logs agent ([Logs in Cloud Logging](#logs-in-cloud-logging)),
+and have the Super Admin sign in at https://morein.ph. They should land on the Host Dashboard.
 
 ---
 
@@ -806,6 +807,9 @@ $DC logs -f backend                      # follow the backend log
 cat .deployed-tag .deployed-version      # what's deployed
 ```
 
+`$DC logs` only goes back to the last deploy. Every container's output for the last 30 days is in
+Logs Explorer, with no login to the VM ([Logs in Cloud Logging](#logs-in-cloud-logging), below).
+
 **Changed a setting in `.env.deploy`?** Recreate that container on the version that's already
 running:
 
@@ -841,6 +845,74 @@ changes with a deploy, `$DC up -d coturn` is enough.
 | `gcloud crashed (ConnectionError)` or `SSLError … UNEXPECTED_EOF` | The office network dropped one request | Re-run that one command. "already exists" on the re-run means the first try worked. |
 | Certificate `FAILED_NOT_VISIBLE` | Google can't yet see DNS pointing at the LB | Check `dig +short morein.ph` shows only the LB address. Google keeps retrying for about an hour. |
 | Certificate `FAILED_CAA_FORBIDDEN` | A CAA record blocks Google | Delete it, or allow both `pki.goog` and `letsencrypt.org`. |
+
+### Logs in Cloud Logging
+
+Each VM runs Google's Ops Agent. It sends every container's output and the VM's system journal
+to Cloud Logging, where they stay for 30 days and survive deploys. It sends logs only, no graphs.
+The VM's account can't write metrics, so nothing is billed while the project stays under Cloud
+Logging's free 50 GB a month. If the agent stops or its config is wrong, only logging stops: the
+app is unaffected.
+
+**Give the VMs permission to write logs.** Both VMs share one account, so do this once. It needs a
+project Owner.
+
+```bash
+# on your laptop
+SA=$(gcloud compute instances describe autodrafter-video-test --zone=us-west1-b \
+  --format='value(serviceAccounts[0].email)')
+gcloud projects add-iam-policy-binding white-list-504802-c8 \
+  --member="serviceAccount:$SA" --role=roles/logging.logWriter
+```
+
+Don't add `roles/monitoring.metricWriter`. Without it, the agent can't send anything Cloud
+Monitoring bills for.
+
+**Install the agent** (once per VM, test server and production):
+
+```bash
+# on the VM
+curl -sSO https://dl.google.com/cloudagents/add-google-cloud-ops-agent-repo.sh
+sudo bash add-google-cloud-ops-agent-repo.sh --also-install
+rm add-google-cloud-ops-agent-repo.sh
+sudo cp /opt/autodrafter/deploy/ops-agent/config.yaml /etc/google-cloud-ops-agent/config.yaml
+sudo systemctl restart google-cloud-ops-agent
+systemctl status google-cloud-ops-agent"*" --no-pager
+```
+
+**You should see** every unit listed as `active`, with no errors. A config error shows here, and
+only logging is affected. A deploy updates `/opt/autodrafter/deploy/ops-agent/config.yaml` but not
+the agent's own copy, so after a change to that file, repeat the `cp` and `restart` lines.
+
+**Read the logs.** In the Console, go to **Logging → Logs Explorer** in project
+`white-list-504802-c8`:
+
+```
+logName="projects/white-list-504802-c8/logs/docker"
+labels."compute.googleapis.com/resource_name"="moreinlaw-prod"
+jsonPayload.attrs."com.docker.compose.service"="backend"
+```
+
+- Use `autodrafter-video-test` for the test server. Swap `backend` for `paywall`, `web`, `yjs` or
+  `peerjs`.
+- Drop the last line to see every container. That includes `db` and `coturn`, whose lines carry no
+  service name.
+- `logs/system` in place of `logs/docker` is the VM's system journal: SSH logins, Docker, the
+  backup timer.
+- **Errors:** add `jsonPayload.message:"ERROR"`. Every entry shows severity "Default", so the
+  Severity menu doesn't filter them.
+- **Production's per-request traffic** is in the load balancer's log, `resource.type="http_load_balancer"`.
+  The app doesn't log each request.
+
+The logs contain user details (npubs, IP addresses), so give log access to project Owners only.
+
+**Cost guard.** Make a budget as in [10h](#10h-budget-alert), with **Services** narrowed to Cloud
+Logging and Cloud Monitoring, an amount of $1, and an alert at 100%.
+- Any logging charge then sends an email. A whole-project budget can't do this, because the VMs
+  cost money every month.
+- **Logging → Logs Storage** shows this month's volume against the free 50 GB.
+- If the alert ever fires, run `sudo systemctl stop google-cloud-ops-agent"*"` on the VM. It stops
+  logging there until the next reboot, and the app keeps running.
 
 ---
 
