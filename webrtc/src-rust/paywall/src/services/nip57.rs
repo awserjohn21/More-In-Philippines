@@ -161,7 +161,7 @@ pub fn build_zap_request(
 
     let data = ZapRequestData::new(lawyer_pubkey, relay_urls)
         .amount(amount_msats)
-        .message("MIL - Online consultation payment");
+        .message("Consultation payment");
 
     let event = private_zap_request(data, platform_keys)
         .map_err(|e| format!("Failed to sign zap request: {}", e))?;
@@ -347,7 +347,7 @@ mod tests {
             &event,
         )
         .unwrap();
-        assert_eq!(decrypted.content(), "MIL - Online consultation payment");
+        assert_eq!(decrypted.content(), "Consultation payment");
     }
 
     #[test]

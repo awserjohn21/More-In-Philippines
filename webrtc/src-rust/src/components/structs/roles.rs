@@ -1,49 +1,37 @@
-//! The Host's role has two names while it is being renamed.
+//! The Host's role name.
 //!
-//! The product has always called the top persona "Host"; the stored and minted value has always been
-//! `"super_admin"` (a live JWT claim, `users.role`, and rows in the tab matrix / badges / tickets). Renaming
-//! it in one step would strand anything that only knows the old name -- a rolled-back image, a token issued a
-//! minute ago, a browser still holding the old bundle -- so it ships in three releases (see migration
-//! `081_role_vocabulary_accept_host_and_tech.sql`):
+//! The product has always called the top persona "Host"; the stored and minted value used to be
+//! `"super_admin"`. The rename shipped in three releases (see migrations `081`, `083` and `088`):
 //!
-//! * **A (now)** -- every check accepts BOTH names via [`is_host_role`]; what is minted and stored is still
-//!   [`HOST_ROLE`] = `"super_admin"`. No behaviour changes.
-//! * **B (later)** -- flip [`HOST_ROLE`] to `"host"` and rewrite the stored data.
-//! * **C (later)** -- drop `"super_admin"` from [`is_host_role`] and from the DB CHECKs.
+//! * **A** -- every check accepted BOTH names while `"super_admin"` was still stored and minted.
+//! * **B** -- [`HOST_ROLE`] became `"host"` and the stored data was rewritten to match.
+//! * **C (now, migration 088)** -- `"super_admin"` is no longer a role anywhere: the DB CHECKs accept `host`
+//!   alone and so does [`is_host_role`]. A token still carrying the old name is not a session any more
+//!   ([`is_session_role`] is false for it), so its holder is sent back to the login page, where one
+//!   challenge-response mints a `host` token.
 //!
-//! Use these helpers at every site that asks "is this the Host?". Never compare to the literal, or stage B
-//! becomes a hunt for the sites that were missed.
+//! What stays `super_admin` is not a role value but a **context key** the browser already holds: the
+//! `X-Auth-Context` header it sends, the `refresh_token_super_admin` cookie name, the `/superadmin/*` and
+//! `/api/superadmin/*` paths, and the `accountInfo.super_admin` localStorage key. Those select which cookie
+//! to read and carry no authority; see `global_auth::refresh_cookie_name_for_role`.
+//!
+//! Use these helpers at every site that asks "is this the Host?" rather than comparing to a literal.
 
-/// The Host role as it is MINTED into tokens and STORED. This is the single constant stage B changes.
-pub const HOST_ROLE: &str = "super_admin";
+/// The Host role as it is MINTED into tokens and STORED.
+pub const HOST_ROLE: &str = "host";
 
-/// True for the Host under either of its names. Also the only thing that has to shrink in stage C.
+/// True for the Host.
 pub fn is_host_role(role: &str) -> bool {
-    matches!(role, "super_admin" | "host")
+    role == HOST_ROLE
 }
 
-/// Collapses the Host's two names to [`HOST_ROLE`] and leaves every other role untouched. Use where a role
-/// is used as a LOOKUP KEY (the tab matrix, the badge table) rather than just tested, so a `"host"` input
-/// finds the rows that are still stored as `"super_admin"`.
-pub fn canonical_role(role: &str) -> &str {
-    if is_host_role(role) {
-        HOST_ROLE
-    } else {
-        role
-    }
+/// Whether `role` is one a session token can carry: the four roles the app mints. Anything else -- including
+/// the retired `"super_admin"` -- is not a session and must be sent back to sign in, not carried forward.
+pub fn is_session_role(role: &str) -> bool {
+    matches!(role, "client" | "lawyer" | "paralegal") || is_host_role(role)
 }
 
-/// True when two role strings name the same role, treating the Host's two names as one. Compare roles
-/// with this rather than `==` whenever either side might be a stored literal (an eligibility ceiling, a
-/// constant list) and the other a role that has already been through [`canonical_role`]: those only
-/// agree by accident while [`HOST_ROLE`] happens to equal the literal.
-pub fn same_role(a: &str, b: &str) -> bool {
-    canonical_role(a) == canonical_role(b)
-}
-
-/// Whether `role` has a column in the tab-permission matrix: the Host (under either name) and the
-/// paralegal. Written as a predicate, not a lookup in a list of literals, so it keeps working when
-/// [`HOST_ROLE`] changes.
+/// Whether `role` has a column in the tab-permission matrix: the Host and the paralegal.
 pub fn is_valid_tab_role(role: &str) -> bool {
     is_host_role(role) || role == "paralegal"
 }
@@ -53,25 +41,22 @@ mod tests {
     use super::*;
 
     #[test]
-    fn same_role_treats_the_hosts_two_names_as_one() {
-        assert!(same_role("host", "super_admin"));
-        assert!(same_role("super_admin", "host"));
-        assert!(same_role("host", HOST_ROLE));
-        assert!(same_role("paralegal", "paralegal"));
-        assert!(!same_role("paralegal", "host"));
-        assert!(!same_role("lawyer", "super_admin"));
-        assert!(!same_role("", "host"));
-    }
-
-    #[test]
     fn only_the_host_and_the_paralegal_have_a_tab_column() {
-        for r in ["host", "super_admin", "paralegal", HOST_ROLE] {
+        for r in ["host", "paralegal", HOST_ROLE] {
             assert!(
                 is_valid_tab_role(r),
                 "{r:?} should have a tab-matrix column"
             );
         }
-        for r in ["client", "lawyer", "tech", "", "Host", "admin"] {
+        for r in [
+            "client",
+            "lawyer",
+            "tech",
+            "",
+            "Host",
+            "admin",
+            "super_admin",
+        ] {
             assert!(
                 !is_valid_tab_role(r),
                 "{r:?} must not have a tab-matrix column"
@@ -80,13 +65,13 @@ mod tests {
     }
 
     #[test]
-    fn both_names_are_the_host() {
-        assert!(is_host_role("super_admin"));
+    fn host_is_the_host() {
         assert!(is_host_role("host"));
+        assert!(is_host_role(HOST_ROLE));
     }
 
     #[test]
-    fn nothing_else_is_the_host() {
+    fn nothing_else_is_the_host_including_the_retired_name() {
         for r in [
             "client",
             "lawyer",
@@ -96,22 +81,19 @@ mod tests {
             "Host",
             "SUPER_ADMIN",
             "admin",
+            "super_admin",
         ] {
             assert!(!is_host_role(r), "{r:?} must not be treated as the Host");
         }
     }
 
     #[test]
-    fn canonical_role_collapses_only_the_host() {
-        assert_eq!(canonical_role("host"), HOST_ROLE);
-        assert_eq!(canonical_role("super_admin"), HOST_ROLE);
-        assert_eq!(canonical_role("paralegal"), "paralegal");
-        assert_eq!(canonical_role("tech"), "tech");
-        assert_eq!(canonical_role("client"), "client");
-    }
-
-    #[test]
-    fn host_role_is_a_name_the_host_answers_to() {
-        assert!(is_host_role(HOST_ROLE));
+    fn a_retired_or_unknown_role_is_not_a_session() {
+        for r in ["client", "lawyer", "paralegal", "host"] {
+            assert!(is_session_role(r), "{r:?} is a session role");
+        }
+        for r in ["super_admin", "tech", "tech_admin", "", "admin"] {
+            assert!(!is_session_role(r), "{r:?} must not be a session role");
+        }
     }
 }

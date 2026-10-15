@@ -102,7 +102,7 @@ mod tests {
     fn unloaded_cache_denies_everything() {
         let cache = TabAccessCache::new();
         assert!(!cache.is_loaded());
-        assert!(!cache.is_enabled("super_admin", "lawyers"));
+        assert!(!cache.is_enabled("host", "lawyers"));
     }
 
     #[test]
@@ -118,7 +118,7 @@ mod tests {
 
         assert!(cache.is_enabled("paralegal", "lawyers"));
         assert!(!cache.is_enabled("paralegal", "logs"));
-        assert!(!cache.is_enabled("super_admin", "lawyers"));
+        assert!(!cache.is_enabled("host", "lawyers"));
     }
 
     /// The exhaustive proof that the matrix can only RESTRICT, never GRANT outside the

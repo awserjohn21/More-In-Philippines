@@ -143,10 +143,64 @@ pub fn verify_qr(text: &str) -> Option<QrPayload> {
     Some(payload)
 }
 
-/// Looks for a verifiable QR in an image: the bottom-right corner first (where the stamp puts
-/// it), then the whole picture. PDFs are not scanned.
+/// Info-dictionary key carrying the same signed text as the PDF's QR.
+const PDF_STAMP_KEY: &[u8] = b"MoreInLawStamp";
+
+/// The verified stamp in a PDF's Info dictionary; an unparseable PDF or a missing or bad entry
+/// is simply no stamp.
+///
+/// A bounded byte scan, not a PDF parse: the file is untrusted, and a crafted one could make a
+/// full parse (object streams, decompression) cost unbounded CPU and memory. The signature is
+/// what proves the stamp, so where it sits in the file doesn't matter.
+fn recognise_pdf(bytes: &[u8]) -> Option<QrPayload> {
+    let mut key = Vec::with_capacity(PDF_STAMP_KEY.len() + 1);
+    key.push(b'/');
+    key.extend_from_slice(PDF_STAMP_KEY);
+    let mut from = 0;
+    for _ in 0..MAX_PDF_STAMP_HITS {
+        let at = from + find(&bytes[from..], &key)?;
+        from = at + key.len();
+        if let Some(text) = literal_after(&bytes[from..]) {
+            if let Some(payload) = verify_qr(text) {
+                return Some(payload);
+            }
+        }
+    }
+    None
+}
+
+/// Occurrences of the key checked before giving up, so a file full of decoys stays cheap.
+const MAX_PDF_STAMP_HITS: usize = 8;
+/// Longest stamp text accepted; a real one is a few hundred bytes.
+const MAX_PDF_STAMP_LEN: usize = 2048;
+
+fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    haystack.windows(needle.len()).position(|w| w == needle)
+}
+
+/// The `(…)` literal string right after a key: whitespace, `(`, then base64url and dots only.
+fn literal_after(rest: &[u8]) -> Option<&str> {
+    let start = rest
+        .iter()
+        .take(64)
+        .position(|b| !b.is_ascii_whitespace())?;
+    if rest.get(start) != Some(&b'(') {
+        return None;
+    }
+    let body = &rest[start + 1..rest.len().min(start + 1 + MAX_PDF_STAMP_LEN)];
+    let end = body.iter().position(|&b| b == b')')?;
+    let text = &body[..end];
+    text.iter()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+        .then(|| std::str::from_utf8(text).ok())
+        .flatten()
+}
+
+/// Looks for a verifiable stamp. Images: the QR, bottom-right corner first (where the stamp
+/// puts it), then the whole picture. PDFs: the Info-dictionary copy of the signed text.
 pub fn recognise(bytes: &[u8]) -> Option<QrPayload> {
     let format = match sniff_evidence_type(bytes)? {
+        "application/pdf" => return recognise_pdf(bytes),
         "image/jpeg" => ImageFormat::Jpeg,
         "image/png" => ImageFormat::Png,
         "image/webp" => ImageFormat::WebP,
@@ -570,6 +624,30 @@ fn stamp_pdf(bytes: &[u8], spec: &StampSpec) -> Result<Vec<u8>, StampError> {
             .map_err(|e| StampError::Read(e.to_string()))?;
         page.set("Resources", Object::Dictionary(resources));
         page.set("Contents", Object::Array(contents));
+    }
+
+    // Same signed text as the QR, so a copy that is re-saved or text-extracted still names its
+    // issuer. Set before saving: it is part of the bytes `watermark_hash` covers.
+    let stamp_text = Object::string_literal(spec.qr_text.as_bytes().to_vec());
+    let info_id = match doc.trailer.get(b"Info") {
+        Ok(Object::Reference(id)) if doc.get_dictionary(*id).is_ok() => Some(*id),
+        _ => None,
+    };
+    match info_id {
+        Some(id) => {
+            if let Ok(d) = doc.get_object_mut(id).and_then(Object::as_dict_mut) {
+                d.set(PDF_STAMP_KEY, stamp_text);
+            }
+        }
+        None => {
+            let mut d = match doc.trailer.get(b"Info") {
+                Ok(Object::Dictionary(d)) => d.clone(),
+                _ => Dictionary::new(),
+            };
+            d.set(PDF_STAMP_KEY, stamp_text);
+            let id = doc.add_object(d);
+            doc.trailer.set("Info", Object::Reference(id));
+        }
     }
 
     let mut out = Vec::new();
@@ -1032,6 +1110,35 @@ mod tests {
                     .contains_key(b"F1".as_slice()));
             }
         }
+    }
+
+    #[test]
+    fn stamped_pdf_carries_a_verifiable_info_stamp() {
+        let keys = Keys::generate();
+        let s = spec(&keys, None);
+        for inherit in [false, true] {
+            let stamped = stamp(&sample_pdf(2, inherit), &s).unwrap();
+            let got = recognise(&stamped).expect("stamp");
+            assert_eq!(got.k, keys.public_key().to_string());
+            assert_eq!((got.s, got.d.as_str()), (7, "2026-10-09"));
+        }
+    }
+
+    #[test]
+    fn tampered_or_missing_pdf_stamp_is_not_recognised() {
+        let keys = Keys::generate();
+        let s = spec(&keys, None);
+        let original = sample_pdf(1, false);
+        assert!(recognise(&original).is_none());
+        assert!(recognise(b"%PDF-1.7 garbage").is_none());
+
+        let mut tampered = spec(&keys, None);
+        let mut parts: Vec<String> = s.qr_text.split('.').map(String::from).collect();
+        let mut p = payload(&keys);
+        p.s += 1;
+        parts[1] = URL_SAFE_NO_PAD.encode(serde_json::to_vec(&p).unwrap());
+        tampered.qr_text = parts.join(".");
+        assert!(recognise(&stamp(&original, &tampered).unwrap()).is_none());
     }
 
     #[test]

@@ -67,7 +67,7 @@ pub async fn bootstrap_super_admin(pool: &PgPool) {
     };
 
     let existing: Result<i64, _> =
-        sqlx::query_scalar("SELECT count(*) FROM users WHERE role IN ('super_admin', 'host')")
+        sqlx::query_scalar("SELECT count(*) FROM users WHERE role = 'host'")
             .fetch_one(pool)
             .await;
 
@@ -93,8 +93,8 @@ pub async fn bootstrap_super_admin(pool: &PgPool) {
     for npub in &npubs {
         let res = sqlx::query(
             "INSERT INTO users (npub, role)
-             VALUES ($1, 'super_admin')
-             ON CONFLICT (npub) DO UPDATE SET role = 'super_admin'",
+             VALUES ($1, 'host')
+             ON CONFLICT (npub) DO UPDATE SET role = 'host'",
         )
         .bind(npub)
         .execute(pool)

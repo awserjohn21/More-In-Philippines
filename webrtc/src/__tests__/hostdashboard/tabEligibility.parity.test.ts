@@ -42,7 +42,11 @@ function loadRustEligibility(): Record<string, string[]> {
   let entryMatch: RegExpExecArray | null;
   while ((entryMatch = entryPattern.exec(arrayBody))) {
     const tabKey = constNameToValue[entryMatch[1]];
-    const roles = Array.from(entryMatch[2].matchAll(/"([a-z_]+)"/g)).map((m) => m[1]);
+    // The Rust ceiling names the Host by its role value, `host`; the browser's frozen context key
+    // (AuthContextRole, Utils/AuthContext.ts) is still `super_admin`. Compare through that mapping.
+    const roles = Array.from(entryMatch[2].matchAll(/"([a-z_]+)"/g)).map((m) =>
+      m[1] === 'host' ? 'super_admin' : m[1]
+    );
     result[tabKey] = roles;
   }
   return result;

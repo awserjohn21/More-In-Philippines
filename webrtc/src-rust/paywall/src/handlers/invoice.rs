@@ -1557,7 +1557,7 @@ pub async fn probe_nwc(req: HttpRequest, body: web::Json<serde_json::Value>) -> 
                 "reason": if supports_lookup_invoice {
                     None
                 } else {
-                    Some("This connection can't call lookup_invoice, so MIL - Online can't use it to confirm payments. Grant a connection scoped to at least lookup_invoice.")
+                    Some("This connection can't call lookup_invoice, so this platform can't use it to confirm payments. Grant a connection scoped to at least lookup_invoice.")
                 },
             }))
         }
