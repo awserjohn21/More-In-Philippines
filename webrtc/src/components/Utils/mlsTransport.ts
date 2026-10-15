@@ -16,7 +16,7 @@
  * fake relay. M5 supplies the real pool/relays/nsec (from AuthContext) when it
  * wraps this in the ChatSocket contract + useChat. No persistence (M2 deferred).
  */
-import { SimplePool, nip59, type Event as NostrEvent, type Filter } from "nostr-tools";
+import { SimplePool, finalizeEvent, getPublicKey, nip59, type Event as NostrEvent, type Filter } from "nostr-tools";
 import type { MlsSession } from "./mlsEngine";
 import { rankRelays } from "./relayScoring.ts";
 
@@ -84,7 +84,13 @@ const STALE_WELCOME_MAX_AGE_S = 24 * 60 * 60;
  * of the "chat stops working after an idle laptop/phone" reports. So the inbox
  * re-opens this subscription itself, with this explicit bound (`openInbox`).
  */
-const WELCOME_LOOKBACK_S = STALE_WELCOME_MAX_AGE_S + 2 * 24 * 60 * 60 + 60 * 60;
+const welcomeLookbackS = (welcomeMaxAgeS: number) => welcomeMaxAgeS + 2 * 24 * 60 * 60 + 60 * 60;
+/**
+ * The invitation window when 1:1 offline delivery is on: someone away for days can still join
+ * a room built while they were gone. Passed in by the caller (`mlsInboxShared`) rather than
+ * read from config here, because the verify scripts load this module under plain Node.
+ */
+export const OFFLINE_WELCOME_MAX_AGE_S = 7 * 24 * 60 * 60;
 /**
  * How far back a RE-opened group-message subscription asks for kind-445 events.
  * The same reconnect bug hits these too: a queued send or a resend keeps its
@@ -315,9 +321,37 @@ export async function publishKeyPackage(
   pool: RelayPool = defaultPool(),
 ): Promise<boolean> {
   const event = JSON.parse(await session.createKeyPackage(relays)) as NostrEvent;
-  const results = await Promise.all(settleWithTimeout(pool.publish(relays, event), PUBLISH_RELAY_TIMEOUT_MS));
-  logPerRelayPublishResult("key package publish", relays, results);
-  return anyAccepted(results);
+  const settled = settleWithTimeout(pool.publish(relays, event), PUBLISH_RELAY_TIMEOUT_MS);
+  // First accept, as in sendGroupMessage: chat setup awaits this, and one relay holding
+  // the package is all a peer needs, so the slowest relay must not set the pace.
+  void Promise.all(settled).then((results) => logPerRelayPublishResult("key package publish", relays, results));
+  return firstAccepted(settled);
+}
+
+/**
+ * Asks relays to drop one device's mailbox key (a NIP-09 deletion of `30443:<pubkey>:<deviceId>`).
+ * A relay that ignores deletions keeps serving it until it ages out of the 7-day window, which only
+ * costs a room an unused member.
+ */
+export async function retireDeviceKeyPackage(
+  ownSecretKey: Uint8Array,
+  deviceId: string,
+  relays: string[],
+  pool: RelayPool = defaultPool(),
+): Promise<boolean> {
+  const event = finalizeEvent(
+    {
+      kind: 5,
+      created_at: Math.floor(Date.now() / 1000),
+      tags: [
+        ["a", `${KIND_KEY_PACKAGE}:${getPublicKey(ownSecretKey)}:${deviceId}`],
+        ["k", String(KIND_KEY_PACKAGE)],
+      ],
+      content: "",
+    },
+    ownSecretKey,
+  );
+  return firstAccepted(settleWithTimeout(pool.publish(relays, event), PUBLISH_RELAY_TIMEOUT_MS));
 }
 
 export interface FetchedKeyPackage {
@@ -384,6 +418,70 @@ export function fetchPeerKeyPackage(
   });
 }
 
+export interface DeviceKeyPackage extends FetchedKeyPackage {
+  pubkey: string;
+  /** The device's id, or null for an old-style key posted before devices had ids. */
+  deviceId: string | null;
+}
+
+/**
+ * Every current device of each person in `pubkeys`, one mailbox key each: the newest per
+ * `["device", id]`, minus this device (`skipDeviceId`) and anything older than
+ * `minCreatedAtSec`. A person with no device keys yet (an older app) gets their newest
+ * old-style key; once they have any, their old-style keys are left out, or each would count as
+ * another device and leave a member nobody can use.
+ */
+export function fetchDeviceKeyPackages(
+  pubkeys: string[],
+  relays: string[],
+  pool: RelayPool = defaultPool(),
+  { minCreatedAtSec, skipDeviceId }: { minCreatedAtSec: number; skipDeviceId?: string | null },
+): Promise<DeviceKeyPackage[]> {
+  return new Promise((resolve) => {
+    const events: NostrEvent[] = [];
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      void Promise.resolve().then(() => sub.close());
+      resolve(newestPerDevice(events, pubkeys, minCreatedAtSec, skipDeviceId ?? null));
+    };
+    const sub = pool.subscribeMany(
+      relays,
+      // One current key per device is what relays hold once devices post under their own `d`;
+      // the limit only bounds old-style keys still around from before.
+      { kinds: [KIND_KEY_PACKAGE], authors: pubkeys, limit: 100 },
+      { onevent: (e) => events.push(e), oneose: finish },
+    );
+    setTimeout(finish, EOSE_TIMEOUT_MS);
+  });
+}
+
+function newestPerDevice(
+  events: NostrEvent[],
+  pubkeys: string[],
+  minCreatedAtSec: number,
+  skipDeviceId: string | null,
+): DeviceKeyPackage[] {
+  const result: DeviceKeyPackage[] = [];
+  for (const pubkey of pubkeys) {
+    const own = events.filter((e) => e.pubkey === pubkey && e.created_at >= minCreatedAtSec);
+    const deviceOf = (e: NostrEvent) => e.tags.find((t) => t[0] === "device")?.[1] ?? null;
+    const newest = new Map<string | null, NostrEvent>();
+    const tagged = own.some((e) => deviceOf(e) !== null);
+    for (const e of own) {
+      const device = deviceOf(e);
+      if ((tagged && device === null) || (device !== null && device === skipDeviceId)) continue;
+      const current = newest.get(device);
+      if (!current || e.created_at > current.created_at) newest.set(device, e);
+    }
+    newest.forEach((e, deviceId) =>
+      result.push({ eventJson: JSON.stringify(e), createdAt: e.created_at, pubkey, deviceId }),
+    );
+  }
+  return result;
+}
+
 /**
  * Gift-wrap a welcome rumor (kind 444) to the peer via NIP-59 and publish the
  * kind-1059 wrap to their DM relays. `ownSecretKey` is the sender's nsec bytes.
@@ -434,8 +532,9 @@ export interface InboxHandlers {
    * wrap timestamp (see STALE_WELCOME_MAX_AGE_S). Room-chat lines use it to
    * reject replayed backlog; `undefined` means the welcome carried no usable
    * timestamp, which callers must treat as "unknown", never as "stale".
+   * `welcomeFrom` is who built the room: the account's own pubkey means one of its other devices.
    */
-  onGroupJoined?: (info: { mlsGroupId: string; welcomeCreatedAt?: number }) => void;
+  onGroupJoined?: (info: { mlsGroupId: string; welcomeCreatedAt?: number; welcomeFrom?: string }) => void;
   onError?: (code: string) => void;
 }
 
@@ -444,6 +543,9 @@ export interface Inbox {
   refresh: () => Promise<void>;
   close: () => void;
 }
+
+/** OpenMLS's text when a Welcome carries no secrets for any of this device's keys. */
+const NOT_OUR_INVITATION = "No matching key package";
 
 /**
  * Subscribe to this user's inbox:
@@ -461,8 +563,10 @@ export function openInbox(
   relays: string[],
   handlers: InboxHandlers,
   pool: RelayPool = defaultPool(),
+  options: { welcomeMaxAgeS?: number } = {},
 ): Inbox {
   type Closer = { close: () => void };
+  const welcomeMaxAgeS = options.welcomeMaxAgeS ?? STALE_WELCOME_MAX_AGE_S;
   const seen = new Set<string>();
   /** One live kind-445 subscription per group, keyed by nostr group id. */
   const groupSubs = new Map<string, Closer>();
@@ -472,6 +576,14 @@ export function openInbox(
   const onGroupMessage = async (e: NostrEvent) => {
     if (seen.has(e.id)) return;
     seen.add(e.id);
+    // `seen` is empty after a reload, when relays replay each room's whole history. Processing an
+    // event again changes nothing but costs a full save of the engine, about 2,000 saves for a
+    // 1,000-message chat.
+    try {
+      if (await session.alreadyProcessed(e.id)) return;
+    } catch {
+      // Unknown: process it as usual.
+    }
     const nostrGroupId = e.tags.find((t) => t[0] === "h")?.[1] ?? "";
     try {
       const res = await session.processMessage(JSON.stringify(e));
@@ -494,7 +606,7 @@ export function openInbox(
 
     // Unwrap on its own: failure here is expected steady-state noise
     // (someone else's DM / not addressed to us). Not logged — an opened
-    // inbox subscription replays the last WELCOME_LOOKBACK_S of gift wraps
+    // inbox subscription replays the last welcomeLookbackS() of gift wraps
     // relays hold for this pubkey, so most of what arrives here is backlog
     // that was never meant for MLS in the first place.
     let rumor: { kind: number } & Record<string, unknown>;
@@ -515,7 +627,7 @@ export function openInbox(
     // rumor's own created_at (real time), never the outer wrap's
     // (NIP-59-randomized) timestamp — see STALE_WELCOME_MAX_AGE_S.
     const createdAt = typeof rumor.created_at === "number" ? rumor.created_at : null;
-    if (createdAt !== null && Date.now() / 1000 - createdAt > STALE_WELCOME_MAX_AGE_S) {
+    if (createdAt !== null && Date.now() / 1000 - createdAt > welcomeMaxAgeS) {
       console.debug("[mls] welcome is STALE (age", Math.round(Date.now() / 1000 - createdAt), "s), ignoring");
       return;
     }
@@ -530,8 +642,18 @@ export function openInbox(
       const res = await session.joinGroup(JSON.stringify(rumor), e.id);
       await refresh();
       console.debug("[mls] joined group via welcome", res.mlsGroupId);
-      handlers.onGroupJoined?.({ ...res, welcomeCreatedAt: createdAt ?? undefined });
+      handlers.onGroupJoined?.({
+        ...res,
+        welcomeCreatedAt: createdAt ?? undefined,
+        welcomeFrom: typeof rumor.pubkey === "string" ? rumor.pubkey : undefined,
+      });
     } catch (err) {
+      // An invitation reaches every device of the account it is addressed to, including the
+      // device that built the room. One whose room holds none of this device's keys is not ours.
+      if (String(err).includes(NOT_OUR_INVITATION)) {
+        console.debug("[mls] invitation holds none of this device's keys (built here, or for another device); skipped", e.id);
+        return;
+      }
       // console.warn so this reaches clientLogBuffer.ts's ring buffer --
       // a welcome addressed to us that fails to join is a real error.
       console.warn("[mls] welcome received but joinGroup FAILED", err);
@@ -563,7 +685,7 @@ export function openInbox(
       {
         kinds: [KIND_GIFT_WRAP],
         "#p": [ownPubkeyHex],
-        since: Math.floor(Date.now() / 1000) - WELCOME_LOOKBACK_S,
+        since: Math.floor(Date.now() / 1000) - welcomeLookbackS(welcomeMaxAgeS),
       },
       { onevent: (e) => void onWelcomeEvent(e), oneose: onCaughtUp },
     );
@@ -587,7 +709,7 @@ export function openInbox(
   welcomeSub = openWelcomeSub();
 
   /**
-   * Re-opens subscriptions with explicit lookbacks -- see WELCOME_LOOKBACK_S for
+   * Re-opens subscriptions with explicit lookbacks -- see welcomeLookbackS for
    * the nostr-tools reconnect bug this works around. Group feeds are re-opened
    * only after a real reconnect or coming back online (they are what replays
    * could make expensive); the invite feed on every trigger.

@@ -41,17 +41,20 @@ import { showAlert } from '../Utils/AlertContext';
 import { useThemeState } from '../States/ThemeState';
 import { useLawyerNotifications, type LawyerNotification } from './useLawyerNotifications';
 import { useLoginState, useTokenState } from '../States/AuthStates';
-import { clearNamespacedAccountInfo } from '../Utils/AuthContext';
+import { clearNamespacedAccountInfo, getNamespacedAccountInfo } from '../Utils/AuthContext';
 import { clearChatCache } from '../Utils/chatCache';
 import { clearMlsStateCache } from '../Utils/mlsStateCache';
 import { clearLastReadCache } from '../Utils/chatLastRead';
-import { resetSharedMlsEngine } from '../Utils/mlsEngineShared';
+import { resetSharedMlsEngine, retireThisDevice } from '../Utils/mlsEngineShared';
+import { prepareChatForLogout } from '../Chat/chatTabLock';
+import { useUnreadInTitle } from '../Chat/unreadTitle';
 import { resetIceServers } from '../Utils/iceServers';
 import { InitialsAvatar } from '../Utils/LawyerPrimitives';
 import VerifiedBadge from '../Utils/VerifiedBadge';
 import { useUnreadMessages } from '../../hooks/useUnreadMessages';
 import BrandGlyph from '../Misc/BrandGlyph';
 import { useProductName } from '../States/BrandingState';
+import { confirmLogoutClearsChat } from '../Chat/chatLogoutGuard';
 
 export type LawyerTab = 'home' | 'schedule' | 'clients' | 'chat' | 'counsel' | 'gain';
 
@@ -129,6 +132,7 @@ export default function LawyerTopBar({ activeTab }: { activeTab: LawyerTab | nul
   // which could disagree with the Requests rail about what was outstanding.
   const notifications = useLawyerNotifications();
   const { unread: unreadMessages, clearUnread } = useUnreadMessages('lawyer_unread_messages');
+  useUnreadInTitle(unreadMessages);
   const mode = useThemeState((s) => s.mode);
   const toggleMode = useThemeState((s) => s.toggleMode);
 
@@ -184,7 +188,12 @@ export default function LawyerTopBar({ activeTab }: { activeTab: LawyerTab | nul
   };
 
   const handleLogout = async () => {
+    if (!(await confirmLogoutClearsChat())) return;
+    // The tab with chat saves its keys and stops before they're cleared below.
+    await prepareChatForLogout();
     const npub = useTokenState.getState().npub;
+    const nsec = getNamespacedAccountInfo().nsec;
+    if (npub && typeof nsec === 'string') await retireThisDevice(npub, nsec);
     try {
       await api.post('/api/logout', {}, { withCredentials: true });
     } catch (error) {
@@ -278,7 +287,7 @@ export default function LawyerTopBar({ activeTab }: { activeTab: LawyerTab | nul
                       whiteSpace: 'nowrap',
                       color: isActive ? 'text.primary' : 'rgba(247,237,228,0.72)',
                       bgcolor: 'transparent',
-                      '&:hover': { color: 'brand.onDark', bgcolor: isActive ? 'transparent' : 'rgba(255,255,255,0.06)' },
+                      '&:hover': { color: isActive ? 'text.primary' : 'brand.onDark', bgcolor: isActive ? 'transparent' : 'rgba(255,255,255,0.06)' },
                     }}
                   >
                     {tab === 'chat' && unreadMessages > 0 ? (

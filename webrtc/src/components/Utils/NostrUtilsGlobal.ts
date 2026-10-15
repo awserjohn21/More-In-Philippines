@@ -1,6 +1,7 @@
 import { SimplePool, nip19, kinds } from "nostr-tools";
 import { Relay, Filter } from 'nostr-tools';
 
+import { getNamespacedAccountInfo } from "./AuthContext";
 import { useNostrState, isRetiredRelay } from "../States/NostrStates";
 import { rankRelays } from "./relayScoring";
 import { readProfile, writeProfile } from "./nostrProfileCache";
@@ -346,6 +347,11 @@ async function fetchRTagsForKind(pubkeyHex: string, kind: number, timeoutMs = 30
           earlyResolve();
         }
       },
+      // The relay has sent everything it holds: an account with no list ends here, not on
+      // the timer, which stays only for a relay that never answers.
+      oneose() {
+        earlyResolve();
+      },
     });
 
     await Promise.race([done, new Promise<void>((res) => setTimeout(res, timeoutMs))]);
@@ -360,16 +366,127 @@ async function fetchRTagsForKind(pubkeyHex: string, kind: number, timeoutMs = 30
 }
 
 /**
- * Fetches a pubkey's NIP-17 DM relay list (kind 10050), falling back to
- * their general relay list (kind 10002) if they haven't published one.
- * Returns `[]` if neither exists — callers apply their own final fallback
- * (e.g. DEFAULT_RELAYS), since "what did I find" and "what should I use"
- * are different concerns for a caller looking up an arbitrary peer.
+ * Relay lists are cached for DM_RELAY_CACHE_TTL_MS, empty results included: every 1:1
+ * chat open awaits this for both parties, and an account with no published list (most
+ * of ours) waits out both 3s lookups. A list published meanwhile shows up within the
+ * TTL; callers always union DEFAULT_RELAYS, so staleness costs redundancy, never
+ * reachability.
  */
-export const fetchDmRelays = async (pubkeyHex: string): Promise<string[]> => {
+const DM_RELAY_CACHE_TTL_MS = 10 * 60_000;
+const dmRelayCache = new Map<string, { at: number; relays: Promise<string[]> }>();
+
+/** Memory only: tests use this to simulate a page reload, which keeps session storage. */
+export function __resetDmRelayCache(): void {
+  dmRelayCache.clear();
+}
+
+/** Survives a reload, which would otherwise repeat every lookup. Public data, per tab. */
+const dmRelaySessionKey = (pubkeyHex: string) => `ad-dm-relays:${pubkeyHex}`;
+
+function readSessionDmRelays(pubkeyHex: string): { at: number; relays: string[] } | null {
+  try {
+    const raw = sessionStorage.getItem(dmRelaySessionKey(pubkeyHex));
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { at?: unknown; relays?: unknown };
+    if (typeof parsed.at !== "number" || !Array.isArray(parsed.relays)) return null;
+    return { at: parsed.at, relays: parsed.relays.filter((r): r is string => typeof r === "string") };
+  } catch {
+    return null;
+  }
+}
+
+function writeSessionDmRelays(pubkeyHex: string, at: number, relays: string[]): void {
+  try {
+    sessionStorage.setItem(dmRelaySessionKey(pubkeyHex), JSON.stringify({ at, relays }));
+  } catch {
+    // Blocked or full storage only costs a lookup on the next reload.
+  }
+}
+
+const lookupDmRelays = async (pubkeyHex: string): Promise<string[]> => {
   const dmRelays = await fetchRTagsForKind(pubkeyHex, 10050);
   if (dmRelays.length > 0) {
     return dmRelays;
   }
   return fetchRTagsForKind(pubkeyHex, 10002);
+};
+
+/**
+ * Fetches a pubkey's NIP-17 DM relay list (kind 10050), falling back to
+ * their general relay list (kind 10002) if they haven't published one.
+ * Returns `[]` if neither exists — callers apply their own final fallback
+ * (e.g. DEFAULT_RELAYS), since "what did I find" and "what should I use"
+ * are different concerns for a caller looking up an arbitrary peer.
+ * Cached per pubkey (see DM_RELAY_CACHE_TTL_MS); the returned array is shared, so
+ * callers must not mutate it.
+ */
+export const fetchDmRelays = (pubkeyHex: string): Promise<string[]> => {
+  const cached = dmRelayCache.get(pubkeyHex);
+  if (cached && Date.now() - cached.at < DM_RELAY_CACHE_TTL_MS) {
+    return cached.relays;
+  }
+  const stored = readSessionDmRelays(pubkeyHex);
+  if (stored && Date.now() - stored.at < DM_RELAY_CACHE_TTL_MS) {
+    const restored = { at: stored.at, relays: Promise.resolve(stored.relays) };
+    dmRelayCache.set(pubkeyHex, restored);
+    return restored.relays;
+  }
+  const entry = { at: Date.now(), relays: lookupDmRelays(pubkeyHex) };
+  dmRelayCache.set(pubkeyHex, entry);
+  void entry.relays.then((relays) => writeSessionDmRelays(pubkeyHex, entry.at, relays), () => {});
+  // A failed lookup is not cached, so the next caller retries instead of inheriting it.
+  entry.relays.catch(() => {
+    if (dmRelayCache.get(pubkeyHex) === entry) {
+      dmRelayCache.delete(pubkeyHex);
+    }
+  });
+  return entry.relays;
+};
+
+/** Fetches the user's media server list (kind 10063) from the primary relay. */
+export const fetchServers = async (): Promise<string[]> => {
+  const pk = getNamespacedAccountInfo();
+  const authors = [pk.pubkey as string];
+
+  const relay = await Relay.connect(DEFAULT_RELAYS[0]);
+  const foundServers = new Set<string>();
+
+  const filter: Filter = { kinds: [10063], authors, limit: 10 };
+
+  let earlyResolve!: () => void;
+  const done = new Promise<void>((res) => { earlyResolve = res; });
+
+  const sub = relay.subscribe([filter], {
+    onevent(event) {
+      const urlTags = event.tags
+        .filter(tag => tag[0] === "server")
+        .map(tag => tag[1]);
+
+      urlTags.forEach(url => foundServers.add(url));
+      if (urlTags.length > 0) {
+        earlyResolve();
+      }
+    }
+  });
+
+  await Promise.race([done, new Promise<void>(res => setTimeout(res, 5000))]);
+
+  sub.close();
+  relay.close();
+
+  const finalList = Array.from(foundServers);
+
+  if (finalList.length === 0) {
+    useNostrState.getState().setServerType("aws");
+    localStorage.setItem("serverType", "aws");
+    return [];
+  }
+
+  useNostrState.getState().setServerType("blossom");
+  localStorage.setItem("serverType", "blossom");
+
+  useNostrState.getState().setServers(finalList);
+  localStorage.setItem("servers", JSON.stringify(finalList));
+
+  return finalList;
 };
