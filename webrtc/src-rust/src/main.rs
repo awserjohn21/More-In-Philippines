@@ -705,11 +705,9 @@ async fn main() -> std::io::Result<()> {
                             .wrap(from_fn(bearer_auth_middleware))
                             .route("/verify_server", web::post().to(verify_nominated_server)),
                     )
-                    // Every route below this point under `/superadmin/*` keeps that path
-                    // prefix even though the product/UI term is "Host" (see CLAUDE.md) -- it's
-                    // a client/server URL contract, same freeze as the frontend's `/superadmin/*`
-                    // routes, and churning it buys nothing while the `super_admin` role value
-                    // itself stays. See webrtc/docs/Change-Code-docs.md ("Super Admin vs Host").
+                    // Host Dashboard API: everything below lives under `/api/host/*`. The
+                    // browser-side context key (`X-Auth-Context`, the refresh-cookie name) is
+                    // still `super_admin`; only the URL prefix was renamed.
                     //
                     // Lawyer Onboarding ("Investigation of Lawyer", including affidavit review,
                     // which is part of this same detail view). Gated by the `lawyers` tab
@@ -719,7 +717,7 @@ async fn main() -> std::io::Result<()> {
                     // boundary, not merely sidebar visibility.
                     .service(
                         // Protected routes (require a valid Bearer token, enforced by middleware)
-                        web::scope("/superadmin/lawyers")
+                        web::scope("/host/lawyers")
                             .wrap(from_fn(require_tab_lawyers))
                             .wrap(from_fn(bearer_auth_middleware))
                             .route("", web::get().to(list_pending))
@@ -752,7 +750,7 @@ async fn main() -> std::io::Result<()> {
                     )
                     // Super Admin — Account invites (Tech Admin / Paralegal provisioning)
                     .service(
-                        web::scope("/superadmin/invites")
+                        web::scope("/host/invites")
                             .wrap(from_fn(require_super_admin_role))
                             .wrap(from_fn(bearer_auth_middleware))
                             .route("", web::post().to(create_invite))
@@ -766,7 +764,7 @@ async fn main() -> std::io::Result<()> {
                     // `accounts` is Super-Admin-only in the tab eligibility ceiling, unlike
                     // the Head-or-Super-Admin pending-queue tools under `/techadmin`.
                     .service(
-                        web::scope("/superadmin/accounts")
+                        web::scope("/host/accounts")
                             .wrap(from_fn(require_super_admin_role))
                             .wrap(from_fn(bearer_auth_middleware))
                             .route("", web::get().to(list_accounts))
@@ -790,7 +788,7 @@ async fn main() -> std::io::Result<()> {
                     )
                     // Runtime on/off toggle for the automated lawyer-cleanup worker
                     .service(
-                        web::scope("/superadmin/lawyer_cleanup")
+                        web::scope("/host/lawyer_cleanup")
                             .wrap(from_fn(require_super_admin_role))
                             .wrap(from_fn(bearer_auth_middleware))
                             .route("/status", web::get().to(get_lawyer_cleanup_status))
@@ -798,7 +796,7 @@ async fn main() -> std::io::Result<()> {
                     )
                     // Host-editable persona -> dashboard tab visibility matrix
                     .service(
-                        web::scope("/superadmin/tab_permissions")
+                        web::scope("/host/tab_permissions")
                             .wrap(from_fn(require_super_admin_role))
                             .wrap(from_fn(bearer_auth_middleware))
                             .route("", web::get().to(get_tab_permissions))
@@ -807,7 +805,7 @@ async fn main() -> std::io::Result<()> {
                     // Host-editable GitHub integration config for operational (Host-targeted)
                     // ticket routing -- see services::host_github_config_cache.
                     .service(
-                        web::scope("/superadmin/host_github_config")
+                        web::scope("/host/github_config")
                             .wrap(from_fn(require_super_admin_role))
                             .wrap(from_fn(bearer_auth_middleware))
                             .route("", web::get().to(get_host_github_config))
@@ -815,7 +813,7 @@ async fn main() -> std::io::Result<()> {
                     )
                     // NIP-51 kind-30000 host-group roster -- see services::nostr_roster.
                     .service(
-                        web::scope("/superadmin/host_group")
+                        web::scope("/host/organization")
                             .wrap(from_fn(require_super_admin_role))
                             .wrap(from_fn(bearer_auth_middleware))
                             .route("/roster", web::get().to(get_host_group_roster))
@@ -831,7 +829,7 @@ async fn main() -> std::io::Result<()> {
                     // Host branding (white-labelling). The PUT is Super Admin only; the GET is
                     // registered unauthenticated below, since the login page is branded too.
                     .service(
-                        web::scope("/superadmin/host_branding")
+                        web::scope("/host/branding")
                             .wrap(from_fn(require_super_admin_role))
                             .wrap(from_fn(bearer_auth_middleware))
                             .route("", web::put().to(update_host_branding)),

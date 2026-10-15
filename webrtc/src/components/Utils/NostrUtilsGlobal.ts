@@ -249,7 +249,7 @@ const HOST_GROUP_ROSTER_D_TAG = "host-group";
  * Fetches the member pubkeys (hex) currently published in the Host's kind-30000 host-group
  * roster, straight from relays. This is a "verify what's actually live" check, not the primary
  * data source -- the admin panel reads current membership from
- * `GET /api/superadmin/host_group/roster` (Postgres, no relay round-trip) and only calls this
+ * `GET /api/host/organization/roster` (Postgres, no relay round-trip) and only calls this
  * to confirm the last republish actually reached relays.
  */
 export const fetchHostGroupRoster = async (hostPubkeyHex: string): Promise<string[]> => {

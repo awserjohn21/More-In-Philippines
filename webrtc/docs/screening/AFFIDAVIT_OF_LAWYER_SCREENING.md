@@ -110,7 +110,7 @@ Don't skip this — the process is full of legal terms that the code references 
                                               │
                                               ▼  (if compliant → face verification step)
                           ┌─────────────────────────────────────────────┐
-   SUPER ADMIN (human)    │  GET /api/superadmin/lawyers                  │
+   SUPER ADMIN (human)    │  GET /api/host/lawyers                  │
                           │  Reviews affidavit scan, ID, AI checklist,    │
                           │  seal result, selfie.                         │
                           │  POST .../{npub}/approve  OR  .../{npub}/reject│
@@ -202,15 +202,15 @@ The AI engine is **shared with the Certificate of Indigency feature.** Rather th
 
 **Backend:** `src-rust/src/components/api/lawyer_onboarding.rs` · **Frontend:** `src/components/SuperAdmin/LawyerOnboarding/LawyerReviewDetail.tsx`
 
-The reviewer — Super Admin or Paralegal — sees a queue of lawyers (`GET /api/superadmin/lawyers`) joined with each lawyer's latest affidavit submission, and a detail page showing: the affidavit scan, the ID card, the **9-field AI checklist**, the **seal-detection result**, the extracted headshot, and the selfie. Then they decide:
+The reviewer — Super Admin or Paralegal — sees a queue of lawyers (`GET /api/host/lawyers`) joined with each lawyer's latest affidavit submission, and a detail page showing: the affidavit scan, the ID card, the **9-field AI checklist**, the **seal-detection result**, the extracted headshot, and the selfie. Then they decide:
 
 | Action | Endpoint | Effect |
 |---|---|---|
-| **Approve** | `POST /api/superadmin/lawyers/{npub}/approve` | `users.approval_status = 'approved'`, `reviewed_at = NOW()`, and a **lawyer badge** is generated best-effort (`services::badge_issuance::attempt_account_badge` → `account_badges` table). |
-| **Reject** | `POST /api/superadmin/lawyers/{npub}/reject` | `users.approval_status = 'rejected'`, stores `rejection_feedback`, `reviewed_at = NOW()`. |
-| **Delete** | `DELETE /api/superadmin/lawyers/{npub}/delete` | Removes the lawyer. |
+| **Approve** | `POST /api/host/lawyers/{npub}/approve` | `users.approval_status = 'approved'`, `reviewed_at = NOW()`, and a **lawyer badge** is generated best-effort (`services::badge_issuance::attempt_account_badge` → `account_badges` table). |
+| **Reject** | `POST /api/host/lawyers/{npub}/reject` | `users.approval_status = 'rejected'`, stores `rejection_feedback`, `reviewed_at = NOW()`. |
+| **Delete** | `DELETE /api/host/lawyers/{npub}/delete` | Removes the lawyer. |
 
-> 🔒 The `/superadmin/lawyers/*` scope is **not** gated by a plain `require_super_admin(&req)` role check. It's wrapped with `require_tab_lawyers`, the tab-authorization middleware that consults the `persona_tab_permissions` matrix (`authentication::tab_guard::tab_decision`). Super Admin is unconditionally granted (anti-lockout), and **Paralegal is a genuine, independently-eligible reviewer role under the same guard** — not merely a label standing in for Super Admin — because `lawyers` sits inside the code-defined `TAB_ELIGIBILITY` ceiling for both roles (see root `CLAUDE.md` → "Admin dashboard and tab permissions"). Whether a given Paralegal account can actually reach this queue still depends on the matrix's current configuration for that role, which a Super Admin can restrict per-persona from `/superadmin/permissions`. The affidavit-submission endpoints themselves are **unauthenticated** on purpose (they're part of the pre-login signup flow) — authorization happens here, at the review layer.
+> 🔒 The `/host/lawyers/*` scope is **not** gated by a plain `require_super_admin(&req)` role check. It's wrapped with `require_tab_lawyers`, the tab-authorization middleware that consults the `persona_tab_permissions` matrix (`authentication::tab_guard::tab_decision`). Super Admin is unconditionally granted (anti-lockout), and **Paralegal is a genuine, independently-eligible reviewer role under the same guard** — not merely a label standing in for Super Admin — because `lawyers` sits inside the code-defined `TAB_ELIGIBILITY` ceiling for both roles (see root `CLAUDE.md` → "Admin dashboard and tab permissions"). Whether a given Paralegal account can actually reach this queue still depends on the matrix's current configuration for that role, which a Super Admin can restrict per-persona from `/host/permissions`. The affidavit-submission endpoints themselves are **unauthenticated** on purpose (they're part of the pre-login signup flow) — authorization happens here, at the review layer.
 
 For what happens to the badge after approval and how MIL - Offline consumes it, see the doc `../badges/lawyer-badge-architecture.md`. For the lawyer login / `needs_verification` status, see `../historical_docs/AUTO_DRAFTER_AUTH.md`.
 
@@ -275,10 +275,10 @@ created_at / updated_at   timestamp
 | `GET` | `/affidavit_screening/submissions?npub=&status=` | List a lawyer's submissions | none |
 | `GET` | `/affidavit_screening/submissions/{id}` | Fetch one (used by polling) | none |
 | `PATCH` | `/affidavit_screening/submissions/{id}/selfie` | Attach selfie after face verification | none |
-| `GET` | `/api/superadmin/lawyers` | Review queue (lawyers + latest affidavit) | Super Admin or Paralegal (`require_tab_lawyers`) |
-| `GET` | `/api/superadmin/lawyers/{npub}` | Review detail | Super Admin or Paralegal (`require_tab_lawyers`) |
-| `POST` | `/api/superadmin/lawyers/{npub}/approve` | Approve + generate badge | Super Admin or Paralegal (`require_tab_lawyers`) |
-| `POST` | `/api/superadmin/lawyers/{npub}/reject` | Reject with feedback | Super Admin or Paralegal (`require_tab_lawyers`) |
+| `GET` | `/api/host/lawyers` | Review queue (lawyers + latest affidavit) | Super Admin or Paralegal (`require_tab_lawyers`) |
+| `GET` | `/api/host/lawyers/{npub}` | Review detail | Super Admin or Paralegal (`require_tab_lawyers`) |
+| `POST` | `/api/host/lawyers/{npub}/approve` | Approve + generate badge | Super Admin or Paralegal (`require_tab_lawyers`) |
+| `POST` | `/api/host/lawyers/{npub}/reject` | Reject with feedback | Super Admin or Paralegal (`require_tab_lawyers`) |
 
 > 💡 Error responses follow the mandatory shape `{ "error", "code", "details" }` — see `.github/instructions/error-handling.instructions.md` before editing any backend or frontend code.
 

@@ -7,7 +7,7 @@
 //! this Host's operator pubkey -> that Host's kind-30777 lawyer badges.
 //!
 //! Same trigger/error-surfacing model as the kind-30000 host-group roster
-//! (`nostr_roster.rs`): admin-triggered via `POST /superadmin/host_group/directory/republish`,
+//! (`nostr_roster.rs`): admin-triggered via `POST /host/organization/directory/republish`,
 //! failures returned as `ApiError` rather than merely logged.
 
 use nostr_sdk::prelude::*;

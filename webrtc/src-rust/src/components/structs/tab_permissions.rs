@@ -82,7 +82,7 @@ pub fn tab_eligible(tab_key: &str, role: &str) -> bool {
         .is_some_and(|(_, roles)| roles.contains(&role))
 }
 
-/// One row in the full matrix, as returned by `GET /api/superadmin/tab_permissions`.
+/// One row in the full matrix, as returned by `GET /api/host/tab_permissions`.
 /// `eligible` is computed server-side from `TAB_ELIGIBILITY` (never stored -- the ceiling is
 /// code, not data), so the editor can render its locked cells from the server's own truth and
 /// can never offer a cell the server would reject.
@@ -94,7 +94,7 @@ pub struct TabPermissionRow {
     pub eligible: bool,
 }
 
-/// One row of the bulk upsert body for `PUT /api/superadmin/tab_permissions`.
+/// One row of the bulk upsert body for `PUT /api/host/tab_permissions`.
 #[derive(Debug, Deserialize)]
 pub struct TabPermissionUpdate {
     pub role: String,

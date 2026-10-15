@@ -1,5 +1,5 @@
 //! Super-Admin-only endpoint for the kind-30778 org directory (see
-//! `services::nostr_org_directory`). Mounted under the same `/superadmin/host_group` scope as
+//! `services::nostr_org_directory`). Mounted under the same `/host/organization` scope as
 //! the kind-30000 roster.
 
 use actix_web::{web, HttpResponse};
@@ -11,7 +11,7 @@ use crate::components::services::nostr_org_directory::publish_host_org_directory
 use crate::components::structs::auth::Claims;
 use crate::components::structs::host_org_directory::RepublishHostOrgDirectoryResponse;
 
-/// POST /api/superadmin/host_group/directory/republish — signs and publishes the kind-30778
+/// POST /api/host/organization/directory/republish — signs and publishes the kind-30778
 /// org directory event and returns the result. Failures are surfaced to the caller, same as
 /// the roster republish endpoint (see `nostr_org_directory` module doc).
 pub async fn republish_host_org_directory(

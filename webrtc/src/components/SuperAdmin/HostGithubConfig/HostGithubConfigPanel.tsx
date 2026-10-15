@@ -33,7 +33,7 @@ function HostGithubConfigPanel() {
     setLoading(true);
     setError(null);
     try {
-      const resp = await api.get<HostGithubConfigResponse>("/api/superadmin/host_github_config");
+      const resp = await api.get<HostGithubConfigResponse>("/api/host/github_config");
       setRepoUrl(resp.data.repo_url ?? "");
       setConfigured(resp.data.configured);
     } catch (err) {
@@ -50,7 +50,7 @@ function HostGithubConfigPanel() {
   const handleSave = async () => {
     setSaving(true);
     try {
-      await api.put("/api/superadmin/host_github_config", {
+      await api.put("/api/host/github_config", {
         repo_url: repoUrl,
         api_token: apiToken || undefined,
       });

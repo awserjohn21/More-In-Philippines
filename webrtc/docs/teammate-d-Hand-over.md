@@ -49,14 +49,14 @@ Defines the fixed, code-level universe of dashboard tab keys and the hard eligib
 The single authorization decision point for the tab matrix; everything else is a thin shell so inline guards and middleware guards can never disagree.
 - `pub fn tab_decision(cache: Option<&TabAccessCache>, role: &str, tab_key: &str) -> bool` — pure, DB-free. Checks the ceiling first, then unconditionally allows `super_admin`, then falls back to the in-memory cache (fails closed if unloaded/missing).
 - `pub fn require_tab_access(req: &HttpRequest, tab_key: &'static str) -> Result<Claims, ApiError>` — inline guard, drop-in replacement for old `require_tech_admin`/`require_super_admin_or_paralegal` call sites.
-- `require_tab_lawyers` / `require_tab_schedule` — the only two `middleware::from_fn` tab guards, for `/api/superadmin/lawyers` and `/db_api/admin/all_unavailable_slots`. Must be registered **above** `bearer_auth_middleware`. (`require_tab_certifications` and its `/api/superadmin/screenings` route were removed with the firm-wide screening queue.)
+- `require_tab_lawyers` / `require_tab_schedule` — the only two `middleware::from_fn` tab guards, for `/api/host/lawyers` and `/db_api/admin/all_unavailable_slots`. Must be registered **above** `bearer_auth_middleware`. (`require_tab_certifications` and its `/api/host/screenings` route were removed with the firm-wide screening queue.)
 - **Invariant**: ceiling check always runs before the matrix — a tampered/stale `enabled = true` row can never grant outside `TAB_ELIGIBILITY`.
 - Has a solid `#[cfg(test)]` module proving: ceiling denies regardless of cache state, super_admin allowed even with unloaded cache, client/lawyer denied for every tab.
 
 **`webrtc/src-rust/src/components/api/tab_permissions.rs`**
 Handlers backing the matrix.
-- `get_tab_permissions` — `GET /api/superadmin/tab_permissions`, full matrix with `eligible` computed server-side (never stored).
-- `update_tab_permissions` — `PUT /api/superadmin/tab_permissions`. Validates role/tab_key against the fixed universe, rejects disabling any `super_admin` row, rejects enabling any pair outside the ceiling. Uses `INSERT ... ON CONFLICT DO UPDATE` (fixed from a prior plain `UPDATE` that silently no-op'd for unseeded rows, e.g. `badge` on a DB missing migration 019). Synchronously reloads `TabAccessCache` on the serving process; other processes converge within `TAB_ACCESS_REFRESH_SECS`. Writes an `account_admin.tab_permissions_updated` audit event.
+- `get_tab_permissions` — `GET /api/host/tab_permissions`, full matrix with `eligible` computed server-side (never stored).
+- `update_tab_permissions` — `PUT /api/host/tab_permissions`. Validates role/tab_key against the fixed universe, rejects disabling any `super_admin` row, rejects enabling any pair outside the ceiling. Uses `INSERT ... ON CONFLICT DO UPDATE` (fixed from a prior plain `UPDATE` that silently no-op'd for unseeded rows, e.g. `badge` on a DB missing migration 019). Synchronously reloads `TabAccessCache` on the serving process; other processes converge within `TAB_ACCESS_REFRESH_SECS`. Writes an `account_admin.tab_permissions_updated` audit event.
 - `get_my_tab_permissions` — `GET /api/tab_permissions/me`, bearer-authed any role; non-matrix roles (`client`, `lawyer`) get `{tab_keys: []}`; `super_admin` short-circuits to the full eligible set rather than querying the DB.
 
 **`webrtc/src-rust/src/components/api/audit_logs.rs`**
@@ -74,7 +74,7 @@ Zustand store (`useTabPermissionState`), the single source of truth shared by `S
 `TabPermissionStatus = "idle" | "loading" | "ready" | "error"` and the `TabPermissionState` shape. The 4-value enum is deliberate — collapsing "still loading"/"fetch failed"/"zero grants" into one bare `string[] | null` is exactly the bug that once made a denied tab look like a forced logout.
 
 **`webrtc/src/components/Routes/TabGuard.tsx`**
-Gates non-shell routes (`/superadmin/lawyers/:npub`, `/superadmin/screenings/:id`) using the same matrix that drives the dashboard shell. Renders an in-place "Tab not available" panel rather than redirecting to login — deliberately separate from `ProtectedRoute` (auth failure vs. authorization denial are different failure modes with different remedies). Must be nested **inside** `ProtectedRoute`, never outside, so it never mounts/fetches before a valid bearer token exists.
+Gates non-shell routes (`/host/lawyers/:npub`, `/superadmin/screenings/:id`) using the same matrix that drives the dashboard shell. Renders an in-place "Tab not available" panel rather than redirecting to login — deliberately separate from `ProtectedRoute` (auth failure vs. authorization denial are different failure modes with different remedies). Must be nested **inside** `ProtectedRoute`, never outside, so it never mounts/fetches before a valid bearer token exists.
 
 **`webrtc/src/components/SuperAdmin/TabPermissions/TabPermissionsEditor.tsx`**
 Host-only matrix editor.
@@ -149,7 +149,7 @@ Background worker, superseding the old `ticket_sla_worker`.
 
 **`webrtc/src-rust/src/components/api/account_admin.rs`**
 Roster/deactivate/reactivate/hard-delete for the only remaining invite-created persona, Paralegal.
-- `list_accounts` — `GET /api/superadmin/accounts`, joins `admin_persona_profiles` via `LEFT JOIN LATERAL`.
+- `list_accounts` — `GET /api/host/accounts`, joins `admin_persona_profiles` via `LEFT JOIN LATERAL`.
 - `deactivate_account_admin` / `reactivate_account_admin` / `delete_account_admin` — guarded by `resolve_removal_target` → `account_lifecycle::check_removal_guards` (blocks self-removal). Mounted under the same `require_super_admin_role` scope as invites.
 
 **`webrtc/src-rust/src/components/services/account_lifecycle.rs`**
@@ -199,7 +199,7 @@ The one login page for every role (client, lawyer, paralegal, super_admin), repl
 **[`webrtc/src/components/Auth/loginPolicy.ts`](webrtc/src/components/Auth/loginPolicy.ts)**
 Pure table defining per-role post-login behavior, replacing five copies of an `if (status === ...)` ladder.
 - `UnifiedLoginResponse` — `{ status, role, message, npub, token, approval_status, rejection_feedback }`.
-- `ROLE_HOME: Record<LoginRole,string>` — `super_admin`/`paralegal` → `/superadmin`, `lawyer` → `/admin/dashboard`, `client` → `/home`.
+- `ROLE_HOME: Record<LoginRole,string>` — `super_admin`/`paralegal` → `/host`, `lawyer` → `/admin/dashboard`, `client` → `/home`.
 - `sanitizeRedirect(raw)` — only same-origin relative paths pass; rejects `//evil.com` and `/\evil.com` (open-redirect guards).
 - `LOGIN_POLICIES` — per-role `resolve()`. Lawyer's `pending_approval`/`rejected` navigate to `/profile` (renders `AffidavitStatus` for resubmission), not a dead-end panel.
 

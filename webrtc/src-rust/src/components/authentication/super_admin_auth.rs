@@ -47,7 +47,7 @@ pub async fn require_super_admin_role(
     next.call(req).await.map(|res| res.map_into_boxed_body())
 }
 
-// `require_super_admin_or_paralegal` was removed: `/superadmin/lawyers`, `/superadmin/screenings`,
+// `require_super_admin_or_paralegal` was removed: `/host/lawyers`, the old `/superadmin/screenings`,
 // and the admin schedule-overview endpoint are now gated by the tab authorization matrix
 // (`authentication::tab_guard::require_tab_lawyers` /
 // `require_tab_schedule`), which is a strict superset check (super_admin + paralegal, bounded

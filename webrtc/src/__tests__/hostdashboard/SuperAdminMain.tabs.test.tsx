@@ -54,7 +54,7 @@ function renderAt(path: string) {
     <MemoryRouter initialEntries={[path]}>
       <LocationDisplay />
       <Routes>
-        <Route path="/superadmin/*" element={<SuperAdminMain />} />
+        <Route path="/host/*" element={<SuperAdminMain />} />
       </Routes>
     </MemoryRouter>
   );
@@ -78,10 +78,10 @@ describe('SuperAdminMain tab gating', () => {
       })
     );
 
-    renderAt('/superadmin/accounts');
+    renderAt('/host/accounts');
 
     expect(screen.queryByText(/tab not available/i)).not.toBeInTheDocument();
-    expect(screen.getByTestId('location')).toHaveTextContent('/superadmin/accounts');
+    expect(screen.getByTestId('location')).toHaveTextContent('/host/accounts');
 
     resolveRequest({ data: { tab_keys: [] } });
     await waitFor(() => expect(useTabPermissionState.getState().status).toBe('ready'));
@@ -89,15 +89,15 @@ describe('SuperAdminMain tab gating', () => {
 
   it(
     'renders an in-shell denial panel for a tab outside the granted set, without bouncing ' +
-      'to /superadmin/login -- the direct regression test for the reported bug',
+      'to /host/login -- the direct regression test for the reported bug',
     async () => {
       mockedApi.get.mockResolvedValue({ data: { tab_keys: ['badge'] } });
 
-      renderAt('/superadmin/accounts');
+      renderAt('/host/accounts');
 
       expect(await screen.findByText(/tab not available/i)).toBeInTheDocument();
       expect(screen.getByText(/Account Invites/)).toBeInTheDocument();
-      expect(screen.getByTestId('location')).toHaveTextContent('/superadmin/accounts');
+      expect(screen.getByTestId('location')).toHaveTextContent('/host/accounts');
       expect(screen.queryByText('Account Invites pane')).not.toBeInTheDocument();
     }
   );
@@ -105,7 +105,7 @@ describe('SuperAdminMain tab gating', () => {
   it('renders the granted pane and its sidebar button for an enabled tab', async () => {
     mockedApi.get.mockResolvedValue({ data: { tab_keys: ['lawyers', 'badge'] } });
 
-    renderAt('/superadmin/lawyers');
+    renderAt('/host/lawyers');
 
     expect(await screen.findByText('Lawyer Onboarding pane')).toBeInTheDocument();
     expect(screen.getAllByText('Lawyer Onboarding').length).toBeGreaterThan(0);
@@ -115,7 +115,7 @@ describe('SuperAdminMain tab gating', () => {
   it('shows an empty-state message and keeps sign-out reachable when no tabs are granted', async () => {
     mockedApi.get.mockResolvedValue({ data: { tab_keys: [] } });
 
-    renderAt('/superadmin/lawyers');
+    renderAt('/host/lawyers');
 
     await waitFor(() => {
       expect(screen.getAllByText(/no tabs are enabled/i).length).toBeGreaterThan(0);
@@ -130,7 +130,7 @@ describe('SuperAdminMain tab gating', () => {
   it('shows an error state with a retry action when the fetch fails', async () => {
     mockedApi.get.mockRejectedValue(new Error('network down'));
 
-    renderAt('/superadmin/lawyers');
+    renderAt('/host/lawyers');
 
     expect(await screen.findByText('error')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /retry/i })).toBeInTheDocument();
@@ -139,7 +139,7 @@ describe('SuperAdminMain tab gating', () => {
   it('orders the sidebar by catalog order, not the server response order', async () => {
     mockedApi.get.mockResolvedValue({ data: { tab_keys: ['badge', 'lawyers'] } });
 
-    renderAt('/superadmin/lawyers');
+    renderAt('/host/lawyers');
 
     await screen.findByText('Lawyer Onboarding pane');
     const labels = screen.getAllByText(/Lawyer Onboarding|My Badge/).map((el) => el.textContent);
@@ -153,7 +153,7 @@ describe('SuperAdminMain tab gating', () => {
     useThemeState.getState().setMode('light');
     mockedApi.get.mockResolvedValue({ data: { tab_keys: ['lawyers'] } });
 
-    renderAt('/superadmin/lawyers');
+    renderAt('/host/lawyers');
     await screen.findByText('Lawyer Onboarding pane');
 
     fireEvent.click(screen.getByRole('button', { name: /account menu/i }));

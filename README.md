@@ -182,7 +182,7 @@ cannot use two devices or tabs at once. Design notes: `webrtc/docs/chat/mls-chat
 
 Super Admin and Paralegal share one dashboard shell. A database table
 (`persona_tab_permissions`) decides which tabs each role may open, editable at
-`/superadmin/permissions`.
+`/host/permissions`.
 
 This is a real permission check, not just a hidden menu — the backend consults the same table.
 Two rules keep it safe:

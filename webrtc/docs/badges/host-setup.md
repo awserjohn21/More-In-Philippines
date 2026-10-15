@@ -67,7 +67,7 @@ Unlike badge issuance, this isn't published automatically on any account lifecyc
 a Super Admin triggers it explicitly:
 
 ```
-POST /api/superadmin/host_group/directory/republish
+POST /api/host/organization/directory/republish
 ```
 
 (Bearer-authed, `super_admin` only.) A successful response returns the published event id.
@@ -83,8 +83,8 @@ roster" — a list of your instance's non-deactivated staff and lawyers (clients
 members), published as scaffolding for a not-yet-built host-group chat feature. There's
 nothing to configure specifically for it; it republishes automatically on lawyer approval,
 paralegal invite redemption, and deactivation/reactivation. A Super Admin can also force a
-manual refresh from the "Host Group Roster" panel under `/superadmin/accounts` (or
-`POST /api/superadmin/host_group/roster/republish` directly). Safe to ignore until the
+manual refresh from the "Host Group Roster" panel under `/host/accounts` (or
+`POST /api/host/organization/roster/republish` directly). Safe to ignore until the
 host-group chat feature ships.
 
 ## Summary: minimum env for full badge/directory functionality

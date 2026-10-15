@@ -283,7 +283,7 @@ access-control claims — the real false-attestation hole.
 - **C2 — FIXED. A lawyer badge is issued if and only if the Super Admin (or
   Paralegal) approves the application.** The authoritative signal is
   `users.approval_status = 'approved'`, written only by `approve_lawyer()`
-  (route `POST /api/superadmin/lawyers/{npub}/approve`). The AI **lawyer
+  (route `POST /api/host/lawyers/{npub}/approve`). The AI **lawyer
   screening** (affidavit + certificate ONNX workers) is **advisory only** — it
   writes the machine `processing_state` (`queued`→`running`→`completed`) and
   compliance fields, and **never** the approve/reject verdict
@@ -562,7 +562,7 @@ those are the Host's vouched-for lawyers. `HOST_ORG_SLUG`/`_NAME`/`_URL` are
 per-Host env vars (see [host-setup.md](host-setup.md)); signing reuses
 `AUTODRAFTER_SECRET` and `HOST_BADGE_RELAYS` — no new secret or relay list.
 Publishing is admin-triggered only (`POST
-/api/superadmin/host_group/directory/republish`), same pattern as the
+/api/host/organization/directory/republish`), same pattern as the
 kind-30000 host-group roster — never auto-published at boot.
 
 **SHIPPED kind 30777 payload** (`services/nostr_badge.rs`):

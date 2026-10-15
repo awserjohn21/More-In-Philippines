@@ -102,7 +102,7 @@ for the full transport comparison table.
 | Kind | Spec | Role | Location |
 |---|---|---|---|
 | **30777** | Proprietary (addressable) | Host-signed verified-lawyer badge. `d` = lawyer hex, `p` = lawyer, `["status","active"\|"revoked"]`, `["x", <reviewed hash>]` for lawyers verified through an encrypted submission | `BADGE_KIND` [nostr_badge.rs:107](../../src-rust/src/components/services/nostr_badge.rs#L107), published from [nostr_badge.rs:182](../../src-rust/src/components/services/nostr_badge.rs#L182), fired from `approve_lawyer()` |
-| **30778** | Proprietary (addressable) | **Maintainer-signed** org/Host directory entry — completes the two-tier signing model. `d` = `HOST_ORG_SLUG`, `p` = Host operator pubkey, `name`/`url` tags + JSON content mirror | `ORG_DIRECTORY_KIND` [nostr_org_directory.rs](../../src-rust/src/components/services/nostr_org_directory.rs), admin-triggered via `POST /api/superadmin/host_group/directory/republish` |
+| **30778** | Proprietary (addressable) | **Maintainer-signed** org/Host directory entry — completes the two-tier signing model. `d` = `HOST_ORG_SLUG`, `p` = Host operator pubkey, `name`/`url` tags + JSON content mirror | `ORG_DIRECTORY_KIND` [nostr_org_directory.rs](../../src-rust/src/components/services/nostr_org_directory.rs), admin-triggered via `POST /api/host/organization/directory/republish` |
 | **30009** | NIP-58 (Badge Definition, additive) | One per Host, describes the badge type so third-party clients (Damus, Amethyst) can render it | [nostr_badge.rs](../../src-rust/src/components/services/nostr_badge.rs) `build_badge_definition` |
 | **8** | NIP-58 (Badge Award, additive) | One per lawyer, not addressable — sent once, ever | [nostr_badge.rs](../../src-rust/src/components/services/nostr_badge.rs) `build_badge_award` |
 | **30008** | NIP-58 (Profile Badges) | The lawyer's own acceptance, client-signed | [NostrUtilsMan.ts:136-170](../../src/components/Utils/NostrUtilsMan.ts#L136-L170) `publishProfileBadges` |
@@ -190,7 +190,7 @@ them churned the roster on every client signup for no benefit. Republishing is n
 automatic (`nostr_roster::sync_host_group_roster()`, fire-and-forget), triggered from the same
 account-lifecycle chokepoints that already issue badges (lawyer approval, paralegal invite
 redemption) plus deactivation/reactivation — the only places staff/lawyer membership actually
-changes. The admin-triggered `POST /superadmin/host_group/roster/republish` endpoint still
+changes. The admin-triggered `POST /host/organization/roster/republish` endpoint still
 exists as a manual backfill/force-refresh, not the primary mechanism anymore.
 
 > **Collision noted in the original audit — now moot.** The 2026-07-28 audit flagged an

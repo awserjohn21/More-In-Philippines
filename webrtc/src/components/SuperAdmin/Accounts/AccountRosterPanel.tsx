@@ -57,7 +57,7 @@ function AccountRosterPanel() {
   const fetchRoster = useCallback(async () => {
     setLoading(true);
     try {
-      const resp = await api.get<AccountRosterItem[]>("/api/superadmin/accounts");
+      const resp = await api.get<AccountRosterItem[]>("/api/host/accounts");
       setRoster(resp.data ?? []);
     } catch (err) {
       showAlert(extractApiError(err), "danger");
@@ -76,7 +76,7 @@ function AccountRosterPanel() {
     )) return;
 
     try {
-      await api.post(`/api/superadmin/accounts/${encodeURIComponent(npub)}/${verb}`);
+      await api.post(`/api/host/accounts/${encodeURIComponent(npub)}/${verb}`);
       showAlert(`Account ${verb}d`, "success");
       fetchRoster();
     } catch (err) {
@@ -91,7 +91,7 @@ function AccountRosterPanel() {
     )) return;
 
     try {
-      await api.delete(`/api/superadmin/accounts/${encodeURIComponent(npub)}`);
+      await api.delete(`/api/host/accounts/${encodeURIComponent(npub)}`);
       showAlert("Account deleted", "success");
       fetchRoster();
     } catch (err) {

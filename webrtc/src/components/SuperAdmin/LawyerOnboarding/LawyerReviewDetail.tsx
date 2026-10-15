@@ -322,7 +322,7 @@ function LawyerReviewDetail() {
       return objectUrl;
     };
     api
-      .get<LawyerDetail>(`/api/superadmin/lawyers/${encodeURIComponent(npub)}`)
+      .get<LawyerDetail>(`/api/host/lawyers/${encodeURIComponent(npub)}`)
       .then(async ({ data }) => {
         if (data.evidence_encrypted) {
           // Settled, not all-or-nothing: one destroyed or missing file must not blank the page.
@@ -349,11 +349,11 @@ function LawyerReviewDetail() {
     if (!npub || !lawyer) return;
     setActing(true);
     try {
-      await api.post(`/api/superadmin/lawyers/${encodeURIComponent(npub)}/approve`, {
+      await api.post(`/api/host/lawyers/${encodeURIComponent(npub)}/approve`, {
         submission_id: lawyer.submission_id,
       });
       showAlert(`${lawyer.full_name ?? npub} approved successfully.`, "success");
-      navigate("/superadmin/lawyers");
+      navigate("/host/lawyers");
     } catch (e: unknown) {
       showAlert(
         extractApiErrorCode(e) === "KEY_COMPROMISED" ? KEY_COMPROMISED_MESSAGE : extractApiError(e),
@@ -372,12 +372,12 @@ function LawyerReviewDetail() {
     }
     setActing(true);
     try {
-      await api.post(`/api/superadmin/lawyers/${encodeURIComponent(npub)}/reject`, {
+      await api.post(`/api/host/lawyers/${encodeURIComponent(npub)}/reject`, {
         feedback: rejectFeedback.trim(),
         submission_id: lawyer.submission_id,
       });
       showAlert(`${lawyer.full_name ?? npub} rejected.`, "warning");
-      navigate("/superadmin/lawyers");
+      navigate("/host/lawyers");
     } catch (e: unknown) {
       showAlert(extractApiError(e), "danger");
     } finally {
@@ -390,7 +390,7 @@ function LawyerReviewDetail() {
     setRevoking(true);
     try {
       const { data } = await api.post<{ status: string; upcoming_bookings: UpcomingBooking[] }>(
-        `/api/superadmin/lawyers/${encodeURIComponent(npub)}/revoke`,
+        `/api/host/lawyers/${encodeURIComponent(npub)}/revoke`,
         {
           ...(revokeReason.trim() ? { reason: revokeReason.trim() } : {}),
           ...(lostKey ? { lost_device: true } : {}),
@@ -421,7 +421,7 @@ function LawyerReviewDetail() {
     setReopening(true);
     try {
       await api.post(
-        `/api/superadmin/lawyers/${encodeURIComponent(npub)}/submissions/${submissionId}/reopen`,
+        `/api/host/lawyers/${encodeURIComponent(npub)}/submissions/${submissionId}/reopen`,
       );
       showAlert("Submission reopened for appeal.", "success");
       setReloadKey((k) => k + 1);
@@ -438,7 +438,7 @@ function LawyerReviewDetail() {
     setIbpError(null);
     try {
       const { data } = await api.post<IbpCheckResult>(
-        `/api/superadmin/lawyers/${encodeURIComponent(npub)}/submissions/${submissionId}/ibp_check`,
+        `/api/host/lawyers/${encodeURIComponent(npub)}/submissions/${submissionId}/ibp_check`,
       );
       setIbpResult(data);
     } catch (e: unknown) {
@@ -461,13 +461,13 @@ function LawyerReviewDetail() {
     setLinking(true);
     try {
       const { data } = await api.post<{ status: string; npub: string }>(
-        `/api/superadmin/lawyers/${encodeURIComponent(existing.npub)}/link`,
+        `/api/host/lawyers/${encodeURIComponent(existing.npub)}/link`,
         { new_npub: npub, submission_id: lawyer.submission_id },
       );
       setLinkOpen(false);
       setIbpResult(null);
       showAlert("Accounts linked.", "success");
-      navigate(`/superadmin/lawyers/${encodeURIComponent(data.npub)}`);
+      navigate(`/host/lawyers/${encodeURIComponent(data.npub)}`);
     } catch (e: unknown) {
       showAlert(LINK_ERRORS[extractApiErrorCode(e) ?? ""] ?? extractApiError(e), "danger");
     } finally {
@@ -481,7 +481,7 @@ function LawyerReviewDetail() {
     return (
       <Box sx={{ p: 4 }}>
         <Alert severity="error">{fetchError ?? "Lawyer not found"}</Alert>
-        <Button startIcon={<ArrowBackIcon />} sx={{ mt: 2 }} onClick={() => navigate("/superadmin/lawyers")}>
+        <Button startIcon={<ArrowBackIcon />} sx={{ mt: 2 }} onClick={() => navigate("/host/lawyers")}>
           Back to list
         </Button>
       </Box>
@@ -508,7 +508,7 @@ function LawyerReviewDetail() {
     <Box sx={{ maxWidth: 860 }}>
       <Button
         startIcon={<ArrowBackIcon />}
-        onClick={() => navigate("/superadmin/lawyers")}
+        onClick={() => navigate("/host/lawyers")}
         sx={{ mb: 2, textTransform: "none", ml: -1 }}
       >
         Back to applications

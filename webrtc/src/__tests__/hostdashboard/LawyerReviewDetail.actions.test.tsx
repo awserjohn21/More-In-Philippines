@@ -53,9 +53,9 @@ function detail(overrides: Record<string, unknown> = {}) {
 function renderPage(data: Record<string, unknown>) {
   mockedApi.get.mockResolvedValue({ data });
   return render(
-    <MemoryRouter initialEntries={['/superadmin/lawyers/npub1lawyer']}>
+    <MemoryRouter initialEntries={['/host/lawyers/npub1lawyer']}>
       <Routes>
-        <Route path="/superadmin/lawyers/:npub" element={<LawyerReviewDetail />} />
+        <Route path="/host/lawyers/:npub" element={<LawyerReviewDetail />} />
       </Routes>
     </MemoryRouter>
   );
@@ -87,7 +87,7 @@ describe('LawyerReviewDetail actions', () => {
     expect(await screen.findByText(/on hold — handle them manually/)).toBeInTheDocument();
     expect(screen.getByText(/Slot 42/)).toBeInTheDocument();
     expect(mockedApi.post).toHaveBeenCalledWith(
-      '/api/superadmin/lawyers/npub1lawyer/revoke',
+      '/api/host/lawyers/npub1lawyer/revoke',
       { reason: 'lost licence' }
     );
   });
@@ -107,7 +107,7 @@ describe('LawyerReviewDetail actions', () => {
 
     await waitFor(() =>
       expect(mockedApi.post).toHaveBeenCalledWith(
-        '/api/superadmin/lawyers/npub1lawyer/revoke',
+        '/api/host/lawyers/npub1lawyer/revoke',
         { lost_device: true }
       )
     );
@@ -147,7 +147,7 @@ describe('LawyerReviewDetail actions', () => {
 
     await waitFor(() =>
       expect(mockedApi.post).toHaveBeenLastCalledWith(
-        '/api/superadmin/lawyers/npub1old/link',
+        '/api/host/lawyers/npub1old/link',
         { new_npub: 'npub1lawyer', submission_id: 7 }
       )
     );
@@ -175,7 +175,7 @@ describe('LawyerReviewDetail actions', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Link to this account' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Link accounts' }));
     await waitFor(() =>
-      expect(mockedApi.post).toHaveBeenCalledWith('/api/superadmin/lawyers/npub1old/link', {
+      expect(mockedApi.post).toHaveBeenCalledWith('/api/host/lawyers/npub1old/link', {
         new_npub: 'npub1lawyer',
         submission_id: 7,
       })

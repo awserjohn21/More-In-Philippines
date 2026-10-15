@@ -2,7 +2,7 @@
 # block, so the test server (Caddyfile, Caddy's own HTTPS) and production (Caddyfile.lb, behind
 # Google's load balancer) can never route differently:
 #   /backend/*  -> backend  (prefix stripped: the backend's own routes start at /api, /ws, ...
-#                            and it owns /login, /lawyers, /superadmin, which the SPA uses too,
+#                            and it owns /login, /lawyers, /host, which the SPA uses too,
 #                            so it can't sit at the root)
 #   /yjs/*      -> yjs      (prefix stripped, and it MUST be: yjs-server.cjs takes the doc
 #                            name from the raw request path, so "yjs/<room>" would be refused)
