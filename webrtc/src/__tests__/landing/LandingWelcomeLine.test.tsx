@@ -14,7 +14,7 @@ jest.mock("../../components/Utils/apiClient", () => ({
   __esModule: true,
   default: { get: jest.fn().mockRejectedValue(new Error("no session")) },
 }));
-jest.mock("../../components/Client/Lawyers/LawyerShowcase", () => ({
+jest.mock("../../components/Landing/OrganizationShowcase", () => ({
   __esModule: true,
   default: () => null,
 }));

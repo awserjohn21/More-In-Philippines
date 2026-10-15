@@ -3,7 +3,7 @@ import {
   Alert, Box, Button, Card, CircularProgress, Collapse, Divider, Stack, TextField, ToggleButton,
   ToggleButtonGroup, Typography,
 } from "@mui/material";
-import { ThemeProvider } from "@mui/material/styles";
+import { ThemeProvider, alpha, darken } from "@mui/material/styles";
 import BalanceIcon from "@mui/icons-material/Balance";
 import GavelIcon from "@mui/icons-material/Gavel";
 import AccountBalanceIcon from "@mui/icons-material/AccountBalance";
@@ -17,6 +17,7 @@ import { HostPageHeader } from "../hostChrome";
 import { useThemeState } from "../../States/ThemeState";
 import { useBrandingState, type HostBranding, DEFAULT_PRODUCT_NAME } from "../../States/BrandingState";
 import { lightTheme, darkTheme, applyBranding } from "../../../theme";
+import OrganizationListPicker from "./OrganizationListPicker";
 import { BRAND_PALETTES, matchPalette, isDefaultSelection, shouldExposeCustom } from "./brandingThemes";
 
 /** Must match `BRAND_ICON_KEYS` in `src-rust/.../structs/host_branding.rs`. */
@@ -33,6 +34,15 @@ const ICON_CHOICES = [
 /** Mirrors the server's ceiling so an oversized file is refused before it is read, not after. */
 const MAX_LOGO_BYTES = 256 * 1024;
 const ACCEPTED_LOGO_TYPES = ["image/png", "image/jpeg", "image/webp"];
+
+/** Matches the server's banner ceiling. */
+const MAX_BANNER_BYTES = 2 * 1024 * 1024;
+const MAX_HEADLINE = 80;
+
+/** Extra field on the save response: whether the Nostr organization listing was updated. */
+interface SaveResponse extends HostBranding {
+  directory?: { configured: boolean; published: boolean; error: string | null };
+}
 
 const HEX = /^#[0-9a-fA-F]{6}$/;
 
@@ -206,12 +216,16 @@ function BrandingPanel() {
   const [highlight, setHighlight] = useState("");
   const [iconKey, setIconKey] = useState("");
   const [logo, setLogo] = useState<string | null>(null);
+  const [bannerHeadline, setBannerHeadline] = useState("");
+  const [bannerImage, setBannerImage] = useState<string | null>(null);
+  const [directoryWarning, setDirectoryWarning] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   /** Opened on load only for colours no scheme accounts for; a manual toggle wins after that. */
   const [showCustom, setShowCustom] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
+  const bannerRef = useRef<HTMLInputElement>(null);
 
   const hydrate = (b: HostBranding) => {
     setProductName(b.product_name ?? "");
@@ -221,6 +235,8 @@ function BrandingPanel() {
     setHighlight(b.highlight_color ?? "");
     setIconKey(b.icon_key ?? "");
     setLogo(b.logo_data_url ?? null);
+    setBannerHeadline(b.banner_headline ?? "");
+    setBannerImage(b.banner_image_data_url ?? null);
   };
 
   useEffect(() => {
@@ -274,12 +290,28 @@ function BrandingPanel() {
     reader.readAsDataURL(file);
   };
 
+  const onPickBanner = (file: File) => {
+    if (!ACCEPTED_LOGO_TYPES.includes(file.type)) {
+      showAlert("The banner image must be a PNG, JPEG or WebP image.", "warning");
+      return;
+    }
+    if (file.size > MAX_BANNER_BYTES) {
+      showAlert(`The banner image must be smaller than ${MAX_BANNER_BYTES / (1024 * 1024)} MB.`, "warning");
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => setBannerImage(typeof reader.result === "string" ? reader.result : null);
+    reader.onerror = () => showAlert("That file could not be read.", "danger");
+    reader.readAsDataURL(file);
+  };
+
   const save = async () => {
     setSaving(true);
     setError(null);
+    setDirectoryWarning(null);
     try {
       // Every field is sent on every save, so clearing one is expressible: "" means clear.
-      const { data } = await api.put<HostBranding>("/api/superadmin/host_branding", {
+      const { data } = await api.put<SaveResponse>("/api/superadmin/host_branding", {
         product_name: productName,
         welcome_line: welcomeLine,
         accent_color: accent,
@@ -287,10 +319,17 @@ function BrandingPanel() {
         highlight_color: highlight,
         icon_key: iconKey,
         logo_data_url: logo ?? "",
+        banner_headline: bannerHeadline.trim() || null,
+        banner_image_data_url: bannerImage,
       });
       hydrate(data);
       // Push into the shared store so the rest of the app rebrands without a reload.
       setStoreBranding(data);
+      if (data.directory?.configured && !data.directory.published) {
+        setDirectoryWarning(
+          `Saved, but the organization listing could not be updated on Nostr: ${data.directory.error ?? "unknown error"}`,
+        );
+      }
       showAlert("Branding saved.", "success");
     } catch (err) {
       setError(extractApiError(err));
@@ -319,6 +358,7 @@ function BrandingPanel() {
       const { data } = await api.put<HostBranding>("/api/superadmin/host_branding", {
         product_name: "", welcome_line: "", accent_color: "", sidebar_color: "",
         highlight_color: "", icon_key: "", logo_data_url: "",
+        banner_headline: null, banner_image_data_url: null,
       });
       hydrate(data);
       setStoreBranding(data);
@@ -348,6 +388,7 @@ function BrandingPanel() {
       </Typography>
 
       {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
+      {directoryWarning && <Alert severity="warning" sx={{ mb: 2 }}>{directoryWarning}</Alert>}
 
       <Stack direction={{ xs: "column", md: "row" }} spacing={2} sx={{ alignItems: "flex-start" }}>
         <Card sx={{ p: 2.5, flex: 1, minWidth: 0 }}>
@@ -506,6 +547,58 @@ function BrandingPanel() {
               </Typography>
             </Box>
 
+            <Divider />
+
+            <Box>
+              <Typography variant="subtitle2" sx={{ mb: 1 }}>Landing banner</Typography>
+              <TextField
+                label="Banner headline"
+                value={bannerHeadline}
+                onChange={(e) => setBannerHeadline(e.target.value)}
+                size="small"
+                fullWidth
+                slotProps={{ htmlInput: { maxLength: MAX_HEADLINE } }}
+                helperText={`Big heading on the home page. Leave empty to use the product name. ${bannerHeadline.length}/${MAX_HEADLINE}`}
+              />
+              <Box sx={{ mt: 1.5 }}>
+                {bannerImage && (
+                  <Box
+                    component="img"
+                    src={bannerImage}
+                    alt=""
+                    sx={{ display: "block", width: "100%", maxHeight: 120, objectFit: "cover", border: "1px solid", borderColor: "divider", borderRadius: 1, mb: 1 }}
+                  />
+                )}
+                <Stack direction="row" spacing={1} sx={{ flexWrap: "wrap", gap: 1 }}>
+                  <Button variant="outlined" size="small" onClick={() => bannerRef.current?.click()} sx={{ minHeight: 44 }}>
+                    {bannerImage ? "Replace banner image" : "Upload banner image"}
+                  </Button>
+                  {bannerImage && (
+                    <Button size="small" color="inherit" onClick={() => setBannerImage(null)} sx={{ minHeight: 44 }}>
+                      Remove banner image
+                    </Button>
+                  )}
+                </Stack>
+                <input
+                  ref={bannerRef}
+                  data-testid="banner-file"
+                  type="file"
+                  accept={ACCEPTED_LOGO_TYPES.join(",")}
+                  hidden
+                  onChange={(e) => { const f = e.target.files?.[0]; if (f) onPickBanner(f); e.target.value = ""; }}
+                />
+                <Typography variant="caption" color="text.secondary" sx={{ mt: 0.5, display: "block" }}>
+                  PNG, JPEG or WebP, up to {MAX_BANNER_BYTES / (1024 * 1024)} MB. Shown behind the headline with a dark overlay.
+                </Typography>
+              </Box>
+            </Box>
+
+            <Divider />
+
+            <OrganizationListPicker />
+
+            <Divider />
+
             <Stack direction="row" spacing={1}>
               <Button variant="contained" onClick={save} disabled={saving || anyInvalid}>
                 {saving ? "Saving…" : "Save branding"}
@@ -548,6 +641,26 @@ function BrandingPanel() {
                     <Typography variant="caption">Table header</Typography>
                   </Box>
                 </Stack>
+              </Box>
+              <Box
+                data-testid="banner-preview"
+                sx={{
+                  px: 2, py: 2.5, textAlign: "center", color: "brand.onDark",
+                  background: (t) => {
+                    const sidebar = t.palette.brand?.sidebar ?? t.palette.primary.dark;
+                    const scrim = `linear-gradient(180deg, ${alpha(darken(sidebar, 0.35), 0.78)}, ${alpha(sidebar, 0.62)})`;
+                    return bannerImage
+                      ? `${scrim}, url("${bannerImage.replace(/"/g, "%22")}") center / cover no-repeat`
+                      : `linear-gradient(140deg, ${sidebar}, ${darken(sidebar, 0.35)})`;
+                  },
+                }}
+              >
+                <Typography sx={{ fontFamily: '"Cormorant Garamond", serif', fontWeight: 700, fontSize: "1.3rem", lineHeight: 1.15, overflowWrap: "anywhere" }}>
+                  {bannerHeadline.trim() || previewName}
+                </Typography>
+                {welcomeLine && (
+                  <Typography variant="caption" sx={{ display: "block", mt: 0.5, opacity: 0.8 }}>{welcomeLine}</Typography>
+                )}
               </Box>
             </Box>
           </ThemeProvider>
