@@ -7,17 +7,19 @@
 //! capturing a `GithubConfig` once at startup (as the maintainer env-config path does) --
 //! that's what makes a Host's PUT take effect without a backend restart.
 
-use std::sync::RwLock;
+use std::sync::{Mutex, RwLock};
 
 use actix_web::web;
 use sqlx::PgPool;
-use tracing::warn;
+use tracing::{info, warn};
 
 use super::github_issue::{github_config_from_row, GithubConfig};
 use super::message_crypto;
 
 pub struct HostGithubConfigCache {
     config: RwLock<Option<GithubConfig>>,
+    /// Whether a config was present at the last reported reload; `None` before the first.
+    reported: Mutex<Option<bool>>,
 }
 
 impl Default for HostGithubConfigCache {
@@ -30,6 +32,7 @@ impl HostGithubConfigCache {
     pub fn new() -> Self {
         Self {
             config: RwLock::new(None),
+            reported: Mutex::new(None),
         }
     }
 
@@ -51,8 +54,18 @@ impl HostGithubConfigCache {
             github_config_from_row(&repo_url, &token)
         });
 
-        if next.is_none() {
-            warn!("[host_github_config] no usable Host repo/token configured -- host-targeted tickets stay pending");
+        // Reported on change only: the refresher reloads every minute, and an unconditional warn
+        // buried real warnings and filled the WARN+ log snapshot attached to support tickets.
+        let change = {
+            let mut reported = self.reported.lock().unwrap_or_else(|p| p.into_inner());
+            let change = config_change(*reported, next.is_some());
+            *reported = Some(next.is_some());
+            change
+        };
+        match change {
+            Some(false) => warn!("[host_github_config] no usable Host repo/token configured -- host-targeted tickets stay pending"),
+            Some(true) => info!("[host_github_config] Host repo/token configured -- host-targeted tickets will be filed"),
+            None => {}
         }
 
         match self.config.write() {
@@ -81,6 +94,12 @@ fn decrypt_token(stored: &[u8]) -> Option<String> {
     let (nonce, ciphertext) = stored.split_at(12);
     let key = message_crypto::load_key().ok()?;
     message_crypto::decrypt_message(&key, ciphertext, nonce, message_crypto::ENC_VERSION).ok()
+}
+
+/// What `reload` should report: `Some(configured)` on the first load or when configured-ness
+/// flips, `None` when nothing changed.
+fn config_change(previous: Option<bool>, now: bool) -> Option<bool> {
+    (previous != Some(now)).then_some(now)
 }
 
 /// Background refresher: converges the cache after a direct DB edit or, in a multi-process
@@ -117,5 +136,23 @@ mod tests {
     #[test]
     fn decrypt_token_rejects_undersized_blob() {
         assert!(decrypt_token(&[0u8; 5]).is_none());
+    }
+
+    #[test]
+    fn first_load_reports_either_state() {
+        assert_eq!(config_change(None, false), Some(false));
+        assert_eq!(config_change(None, true), Some(true));
+    }
+
+    #[test]
+    fn unchanged_state_stays_silent() {
+        assert_eq!(config_change(Some(false), false), None);
+        assert_eq!(config_change(Some(true), true), None);
+    }
+
+    #[test]
+    fn a_flip_is_reported() {
+        assert_eq!(config_change(Some(false), true), Some(true));
+        assert_eq!(config_change(Some(true), false), Some(false));
     }
 }
