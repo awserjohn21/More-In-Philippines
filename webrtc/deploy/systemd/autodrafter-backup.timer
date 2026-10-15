@@ -1,0 +1,21 @@
+# Runs autodrafter-backup.service every night at 02:00 Philippine time (18:00 UTC).
+# PRODUCTION VM ONLY -- never install it on the test server.
+#
+# Install (on the VM, after CD has copied deploy/ to /opt/autodrafter):
+#   sudo cp /opt/autodrafter/deploy/systemd/autodrafter-backup.* /etc/systemd/system/
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now autodrafter-backup.timer
+# Check:   systemctl list-timers autodrafter-backup.timer
+# Run now: sudo systemctl start autodrafter-backup.service
+# Logs:    journalctl -u autodrafter-backup.service
+[Unit]
+Description=Nightly MIL - Online database backup to Cloud Storage
+
+[Timer]
+OnCalendar=*-*-* 18:00:00 UTC
+# If the VM was off at 02:00, run as soon as it's back instead of skipping that night.
+Persistent=true
+RandomizedDelaySec=10min
+
+[Install]
+WantedBy=timers.target

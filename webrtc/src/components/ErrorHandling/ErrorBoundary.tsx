@@ -11,7 +11,7 @@ interface State {
 }
 
 /** Lightweight root-level error boundary. Records the error into the shared client log buffer
- * (see clientLogBuffer.ts) so the universal EscalationWidget can auto-attach it, and shows a
+ * (see clientLogBuffer.ts) so a bug report filed from inside the MoreInLaw app can carry it, and shows a
  * minimal fallback instead of a blank white screen. */
 class ErrorBoundary extends Component<Props, State> {
   state: State = { hasError: false };
@@ -36,7 +36,7 @@ class ErrorBoundary extends Component<Props, State> {
             Something went wrong loading this page.
           </Alert>
           <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-            Use the "Report an Issue" button to let us know what happened, or reload the page.
+            Reload the page to continue.
           </Typography>
           <Button variant="contained" onClick={() => window.location.reload()}>
             Reload

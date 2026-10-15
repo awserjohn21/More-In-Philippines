@@ -14,7 +14,7 @@ import {
   Chip,
 } from "@mui/material";
 import axios from "axios";
-import api from "../../Utils/apiClient";
+import api, { extractApiError } from "../../Utils/apiClient";
 import { API_URL } from "../../../config/api";
 import { publishMetadata } from "../../Utils/NostrUtilsMan";
 import { publishMetadataExtension } from "../../Utils/NostrUtilsExt";
@@ -208,6 +208,16 @@ export default function AccountSettings({
           label: geocode?.data.label,
           specialization: isLawyer ? practiceAreas : undefined,
         });
+      }
+
+      // Stored as the directory's fallback name when relays are down; the kind-0 publish above
+      // is already done, so a failure here must not fail the save.
+      if (isLawyer && name.trim()) {
+        try {
+          await api.put("/api/profile/display_name", { display_name: name });
+        } catch (nameErr) {
+          console.warn("[AccountSettings] could not store display name:", extractApiError(nameErr));
+        }
       }
 
       // Lawyers additionally persist practice areas to the DB — GET /db_api/lawyers

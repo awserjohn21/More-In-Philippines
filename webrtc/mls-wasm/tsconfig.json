@@ -1,0 +1,21 @@
+{
+  // Editor-only config for the Node verify scripts in this folder (verify-*.ts, run by the
+  // `verify:mls*` npm scripts with `node --experimental-strip-types`, which strips types and never
+  // type-checks). Without it VS Code checks them with defaults that don't load Node's type
+  // definitions, and underlines `node:*` imports and `process` as errors. Nothing builds with
+  // this file: the root tsconfig.json doesn't reference it, so `tsc -b` still ignores this folder.
+  //
+  // Bundler-style resolution, like tsconfig.app.json: the scripts import `.ts` files directly
+  // (Node's type stripping allows it) and pull in app modules from src/ that use extensionless
+  // imports.
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "allowImportingTsExtensions": true,
+    "types": ["node", "vite/client"],
+    "noEmit": true,
+    "skipLibCheck": true
+  },
+  "include": ["*.ts"]
+}

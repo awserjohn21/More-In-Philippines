@@ -4,23 +4,39 @@ use chrono::{DateTime, Datelike, Utc};
 use serde_json::json;
 use sqlx::Row;
 
+use crate::config::Config;
 use crate::database::Database;
 use crate::models::*;
 use crate::services::probono as probono_service;
 use crate::services::probono::lawyer_has_active_badge;
-use crate::utils::{
-    generate_pro_bono_code, get_month_name, is_code_valid_for_current_period, validate_hex_string,
-};
+use crate::services::probono_code as codes;
+use crate::utils::{get_month_name, is_code_valid_for_current_period};
+
+/// Parses the JSON body after the auth check: as an extractor it ran first, so a request with
+/// no token and a bad body got 400 instead of 401.
+fn parse_body<T: serde::de::DeserializeOwned>(body: &[u8]) -> Result<T, HttpResponse> {
+    serde_json::from_slice(body).map_err(|_| {
+        HttpResponse::BadRequest().json(json!({
+            "error": "The request body is missing a field or is not valid JSON.",
+            "code": "INVALID_BODY"
+        }))
+    })
+}
 
 #[post("/generate-monthly-probono-code")]
 pub async fn generate_monthly_probono_code(
     http_req: HttpRequest,
     db: web::Data<Database>,
-    req: web::Json<GenerateMonthlyProBonoRequest>,
+    config: web::Data<Config>,
+    body: web::Bytes,
 ) -> impl Responder {
     let claims = match crate::auth::check_auth_bearer(&http_req) {
         Ok(c) => c,
         Err(e) => return e.error_response(),
+    };
+    let req: GenerateMonthlyProBonoRequest = match parse_body(&body) {
+        Ok(r) => r,
+        Err(resp) => return resp,
     };
     // Only the lawyer themselves can mint a code attributed to their own account —
     // previously `lawyer_id` was trusted straight from the request body, so anyone
@@ -31,6 +47,13 @@ pub async fn generate_monthly_probono_code(
             "code": "NOT_OWNER"
         }));
     }
+
+    let Some(key) = config.probono_code_key.as_ref() else {
+        return HttpResponse::ServiceUnavailable().json(json!({
+            "error": "Pro bono code issuing is not configured on this server.",
+            "code": "PROBONO_CODES_DISABLED"
+        }));
+    };
 
     match lawyer_has_active_badge(&db.pool, req.lawyer_id).await {
         Ok(true) => {}
@@ -100,17 +123,25 @@ pub async fn generate_monthly_probono_code(
         }));
     }
 
-    let code = generate_pro_bono_code();
+    // Only the hash and the HMAC inputs are stored; the code is shown once here and can be
+    // recomputed later for the owner.
+    let nonce = codes::new_nonce();
+    let issued_at = chrono::Utc::now().timestamp();
+    let code = codes::derive_code(key, &codes::direct_input(req.lawyer_id, issued_at, &nonce));
+    let code_hash = codes::hash_input(&code);
 
     let result = sqlx::query(
         r#"
         INSERT INTO pro_bono_codes
-        (code, lawyer_id, description, valid_month, valid_year)
-        VALUES ($1, $2, $3, $4, $5)
+        (code_hash, code_kind, code_issued_at_unix, code_nonce,
+         lawyer_id, description, valid_month, valid_year)
+        VALUES ($1, 'direct', $2, $3, $4, $5, $6, $7)
         RETURNING id
         "#,
     )
-    .bind(&code)
+    .bind(&code_hash)
+    .bind(issued_at)
+    .bind(&nonce)
     .bind(req.lawyer_id)
     .bind(&req.description)
     .bind(req.valid_month)
@@ -124,10 +155,8 @@ pub async fn generate_monthly_probono_code(
             let valid_period = format!("{} {}", month_name, req.valid_year);
 
             println!(
-                "✅ Generated monthly pro bono code for lawyer {}: {} (valid: {})",
-                req.lawyer_id,
-                &code[..16],
-                valid_period
+                "✅ Generated monthly pro bono code for lawyer {} (valid: {})",
+                req.lawyer_id, valid_period
             );
 
             HttpResponse::Ok().json(MonthlyProBonoCodeResponse {
@@ -216,11 +245,15 @@ pub async fn update_probono_limit(
     http_req: HttpRequest,
     db: web::Data<Database>,
     lawyer_id: web::Path<i32>,
-    req: web::Json<UpdateProBonoLimitRequest>,
+    body: web::Bytes,
 ) -> impl Responder {
     let claims = match crate::auth::check_auth_bearer(&http_req) {
         Ok(c) => c,
         Err(e) => return e.error_response(),
+    };
+    let req: UpdateProBonoLimitRequest = match parse_body(&body) {
+        Ok(r) => r,
+        Err(resp) => return resp,
     };
     if claims.role != "lawyer" || claims.user_id != *lawyer_id {
         return HttpResponse::Forbidden().json(json!({
@@ -259,6 +292,7 @@ pub async fn update_probono_limit(
 pub async fn get_lawyer_monthly_probono_codes(
     http_req: HttpRequest,
     db: web::Data<Database>,
+    config: web::Data<Config>,
     lawyer_id: web::Path<i32>,
 ) -> impl Responder {
     let claims = match crate::auth::check_auth_bearer(&http_req) {
@@ -274,23 +308,12 @@ pub async fn get_lawyer_monthly_probono_codes(
         }));
     }
 
-    let codes = sqlx::query_as::<
-        _,
-        (
-            i32,
-            String,
-            Option<String>,
-            i32,
-            i32,
-            bool,
-            Option<i32>,
-            DateTime<Utc>,
-            Option<DateTime<Utc>>,
-        ),
-    >(
+    let rows = sqlx::query(
         r#"
         SELECT id, code, description, valid_month, valid_year,
-               is_used, used_by_user_id, created_at, used_at
+               is_used, used_by_user_id, created_at, used_at,
+               code_kind, reserved_client_id, screening_submission_id,
+               code_issued_at_unix, code_nonce
         FROM pro_bono_codes
         WHERE lawyer_id = $1
             AND valid_month IS NOT NULL
@@ -302,30 +325,51 @@ pub async fn get_lawyer_monthly_probono_codes(
     .fetch_all(&db.pool)
     .await;
 
-    match codes {
+    match rows {
         Ok(rows) => {
-            let codes: Vec<MonthlyProBonoCode> = rows
-                .into_iter()
+            let list: Vec<MonthlyProBonoCode> = rows
+                .iter()
                 .map(|row| {
-                    let month_name = get_month_name(row.3);
-                    let valid_period = format!("{} {}", month_name, row.4);
+                    let valid_month: i32 = row.get("valid_month");
+                    let valid_year: i32 = row.get("valid_year");
+                    let valid_period = format!("{} {}", get_month_name(valid_month), valid_year);
+
+                    // Recomputed from the stored inputs; a legacy row falls back to its
+                    // old plaintext. None when neither is available.
+                    let kind: String = row.get("code_kind");
+                    let nonce: Option<String> = row.get("code_nonce");
+                    let recomputed = config.probono_code_key.as_ref().and_then(|key| {
+                        codes::recompute(
+                            key,
+                            &codes::StoredInputs {
+                                kind: &kind,
+                                lawyer_id: *lawyer_id,
+                                client_id: row.get("reserved_client_id"),
+                                submission_id: row.get("screening_submission_id"),
+                                issued_at_unix: row.get("code_issued_at_unix"),
+                                nonce: nonce.as_deref(),
+                            },
+                        )
+                    });
 
                     MonthlyProBonoCode {
-                        id: row.0,
-                        code: row.1,
-                        description: row.2,
-                        valid_month: row.3,
-                        valid_year: row.4,
+                        id: row.get("id"),
+                        code: recomputed.or_else(|| row.get("code")),
+                        description: row.get("description"),
+                        valid_month,
+                        valid_year,
                         valid_period,
-                        is_used: row.5,
-                        used_by_user_id: row.6,
-                        created_at: row.7,
-                        used_at: row.8,
+                        is_used: row.get("is_used"),
+                        used_by_user_id: row.get("used_by_user_id"),
+                        created_at: row.get("created_at"),
+                        used_at: row.get("used_at"),
                     }
                 })
                 .collect();
 
-            HttpResponse::Ok().json(codes)
+            HttpResponse::Ok()
+                .insert_header(("Cache-Control", "no-store"))
+                .json(list)
         }
         Err(e) => {
             eprintln!("❌ Failed to fetch monthly pro bono codes: {:?}", e);
@@ -340,18 +384,22 @@ pub async fn get_lawyer_monthly_probono_codes(
 pub async fn validate_monthly_probono_code(
     http_req: HttpRequest,
     db: web::Data<Database>,
-    req: web::Json<ValidateMonthlyProBonoRequest>,
+    body: web::Bytes,
 ) -> impl Responder {
     let claims = match crate::auth::check_auth_bearer(&http_req) {
         Ok(c) => c,
         Err(e) => return e.error_response(),
     };
-    let code = req.code.trim();
+    let req: ValidateMonthlyProBonoRequest = match parse_body(&body) {
+        Ok(r) => r,
+        Err(resp) => return resp,
+    };
     // Derived from the token, not the request body — otherwise any caller could probe
     // whether an arbitrary other user has already used a pro-bono code this month.
     let user_id = claims.user_id;
 
-    if !validate_hex_string(code, 64) {
+    let normalised = codes::normalise(&req.code);
+    if !codes::is_redeemable_format(&normalised) {
         return HttpResponse::BadRequest().json(ValidateMonthlyProBonoResponse {
             valid: false,
             message: "Invalid code format".to_string(),
@@ -364,10 +412,10 @@ pub async fn validate_monthly_probono_code(
         r#"
         SELECT id, lawyer_id, valid_month, valid_year, is_used, reserved_client_id
         FROM pro_bono_codes
-        WHERE code = $1
+        WHERE code_hash = $1
         "#,
     )
-    .bind(code)
+    .bind(codes::hash_normalised(&normalised))
     .fetch_optional(&db.pool)
     .await;
 
@@ -519,11 +567,15 @@ pub async fn validate_monthly_probono_code(
 pub async fn use_monthly_probono_code(
     http_req: HttpRequest,
     db: web::Data<Database>,
-    req: web::Json<serde_json::Value>,
+    body: web::Bytes,
 ) -> impl Responder {
     let claims = match crate::auth::check_auth_bearer(&http_req) {
         Ok(c) => c,
         Err(e) => return e.error_response(),
+    };
+    let req: serde_json::Value = match parse_body(&body) {
+        Ok(r) => r,
+        Err(resp) => return resp,
     };
     // user_id is derived from the token, never trusted from the body — this endpoint
     // mutates state (burns a code, records usage), so a client-supplied user_id would

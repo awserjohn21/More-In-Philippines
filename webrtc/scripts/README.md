@@ -61,10 +61,34 @@ at `GET /api/version` and the page puts in bug reports.
 
 - `deploy-roll.sh` backs up the database, runs `deploy-migrate.sh`, swaps backend/paywall/web/yjs/peerjs
   to the new image tag, health-checks, and rolls back to the previous tag if the new one
-  doesn't come up. `db` and `coturn` are never restarted.
+  doesn't come up. `db` and `coturn` are never restarted. The health check goes through Caddy
+  the way a browser does (HTTPS on the test server, plain HTTP on :80 when `.env.deploy` sets
+  `CADDYFILE=Caddyfile.lb` behind the load balancer) and, for images that carry
+  `caddy/routes.caddy`, also proves `/backend`, `/yjs` and `/peerjs` each reach their own service.
+  Older images skip those route checks, so rolling back to one still works.
 - `deploy-migrate.sh` applies each `db/migrations/*.sql` file the VM's `deploy_migrations`
   table doesn't list yet, one transaction per file. A new migration must not contain its own
   `BEGIN`/`COMMIT` or `CREATE INDEX CONCURRENTLY`.
+
+- `make-deploy-bundle.sh <out.tgz> [test|production]` builds the tarball of files a deploy copies
+  to a VM's `/opt/autodrafter` (compose file, relay config, database init files, deploy and backup
+  scripts, the backup timer, migrations). Both deploy workflows use it; `production` leaves out
+  the test snapshot `db/dump.sql`.
+
+For a **new** production server:
+
+- `make-prod-schema.sh` (run on a dev machine, needs Docker) regenerates `db/prod-schema.sql`:
+  `dump.sql`'s schema with every replayable migration applied on top, no test accounts or data,
+  the reference rows the app needs, and `deploy_migrations` pre-filled so the first deploy
+  doesn't re-run migrations the schema already has. It prints how the result differs from
+  `dump.sql` alone; only cosmetic differences are expected. A new server uses it by setting
+  `DB_INIT_FILE=prod-schema.sql` in its `.env.deploy` before its database first starts. It
+  contains no accounts at all; the first Super Admin is added separately.
+- `backup-to-gcs.sh` is the production VM's nightly backup: `pg_dump`, a `pg_restore --list`
+  check, then an upload to `gs://$BACKUP_BUCKET/nightly/YYYY/MM/` (last 7 also kept on the VM).
+  Run by `deploy/systemd/autodrafter-backup.timer` at 02:00 Philippine time; that file has the
+  install commands. Production only, never the test server. With `BACKUP_BUCKET` unset it skips.
+  How long the bucket keeps backups is its lifecycle rule, since the VM can only add files.
 
 To run one by hand on the VM (emergency only):
 

@@ -5,6 +5,23 @@ status.openai.com or the X developer status page, built in-house with no paid
 third party. A "Status" link with a live dot sits at the bottom right of the
 site footer.
 
+## TL;DR
+
+- **Every minute the server checks four parts:** sign-in and data, video calls,
+  chat file storage, and the Nostr relays. Each check is saved as working, slow
+  or down.
+- **Uptime is the share of checks that were not down**, over the days shown (up
+  to 90). Slow counts as working, because the part still answered.
+- **A day's bar is red** when 5% or more of its checks were down (about 72
+  minutes), **amber** when anything was slow or down, **green** otherwise.
+- **The banner shows the worst part right now.** An incident opens by itself
+  after 5 minutes down and closes on the first good check.
+- **Nobody edits the page by hand.** It only reads back what the checks saved.
+
+The arithmetic, with a worked example, is in
+[How the numbers are worked out](#how-the-numbers-are-worked-out). Ticket:
+[#353](https://github.com/main-dev-gh/MIL-Online/issues/353).
+
 ## In plain words
 
 Every minute, the MoreInLaw Online server checks the four things users depend
@@ -12,8 +29,9 @@ on: its database (sign-in and data), the video call servers, the storage for
 chat attachments, and the Nostr relays that carry messages. For each one it
 writes down a single line: working, slow or not working, and how long the
 check took. The status page only ever reads those lines back. It shows the
-latest state of each part, a bar of the last 90 days, and any incident someone
-has posted. Nobody updates the page by hand, so it cannot drift from what the
+latest state of each part, a bar of the last 90 days, and any incident: one
+opens by itself when a part has been down for five minutes, and closes when it
+answers again. Nobody updates the page by hand, so it cannot drift from what the
 checks actually saw.
 
 ## One minute, step by step
@@ -47,6 +65,78 @@ checks actually saw.
    A day's bar is red when 5% or more of that day's checks were down, amber
    when any were slow or down, green when all were fine, grey with no checks.
 
+## How the numbers are worked out
+
+### One check: working, slow or down
+
+Every check has 5 seconds. No answer, an error, or running out of time is
+**down**.
+
+| Part | Slow (degraded) when |
+|---|---|
+| Sign-in and data | the database answered in more than 1 second |
+| Video consultations | the slower of PeerJS and Yjs took more than 2 seconds, or Yjs (shared notes) failed while PeerJS answered. Calls still connect then. PeerJS failing is down. |
+| Chat attachments | the storage answered in more than 2 seconds |
+| Nostr relays | fewer than 3 in 5 relays answered (down only when none did), or the slowest one that answered took more than 2 seconds |
+
+### Uptime percentage
+
+```text
+uptime % = (checks − down checks) ÷ checks × 100
+```
+
+- Counted for each part separately, over the days shown on the page (up to 90).
+  The page recounts over only the visible days, so the figure always matches
+  the bars beside it.
+- Slow checks count as up: the part answered.
+- The totals are added up first and divided once. It is not an average of
+  daily percentages, so a quiet day with few checks cannot outweigh a full one.
+- Rounded to two decimals. A part with no checks at all shows no percentage.
+
+### Bar colour for one day
+
+Days run midnight to midnight UTC, which is 8 am to 8 am in the Philippines.
+At one check a minute a full day has 1,440 checks.
+
+| Colour | When |
+|---|---|
+| Red | 5% or more of the day's checks were down: about 72 minutes or more |
+| Amber | any check was down or slow, but under 5% down |
+| Green | every check worked |
+| Grey | no checks that day |
+
+Hovering a bar shows that day's own uptime and the minutes slow and down.
+
+### Worked example
+
+One part, one day of 1,440 checks: 30 down and 10 slow.
+
+- Day uptime = (1,440 − 30) ÷ 1,440 × 100 = **97.92%**.
+- Down share = 30 ÷ 1,440 = 2.1%, under 5%, so the bar is **amber**.
+- Had 80 been down: (1,440 − 80) ÷ 1,440 × 100 = 94.44%, and 80 ÷ 1,440 =
+  5.6%, so the bar is **red**.
+- Over 90 days where the other 89 were perfect: (129,600 − 30) ÷ 129,600 × 100
+  = **99.98%** for the whole window.
+
+### The banner
+
+It uses each part's latest check. A check older than 3 minutes (three missed)
+makes that part "unknown", which the banner ignores.
+
+| Banner | When |
+|---|---|
+| Major outage | every part with a recent check is down |
+| Outage: (parts) | at least one part is down |
+| Degraded performance: (parts) | none down, at least one slow |
+| All systems operational | every recent check worked |
+| Status unknown | no part has a recent check |
+
+### Incidents
+
+An incident opens by itself after **5 down checks in a row** (5 minutes), so a
+single failed check never posts one. It resolves on the **first check that is
+not down**. An incident posted by hand is never closed by the monitor.
+
 ## Why it was built this way
 
 - **In-house, not a paid status service.** Everything it needs already
@@ -72,8 +162,11 @@ checks actually saw.
   hosts and ports. Visitors see what they would notice instead, such as
   "Calls connect, but shared notes during a call may not load." Relay
   addresses are public already and stay. A test guards this.
-- **Relays are judged as a group.** All reachable is up, none is down, some
-  is degraded: messages still get through the relays that answer.
+- **Relays are judged by whether messages get through.** Three or more of
+  five answering is up, with a note naming any that did not; one or two is
+  degraded; none is down. A message needs only one relay both sides share,
+  so counting a single dead relay as degraded kept the page amber for weeks
+  while messages were delivered.
 - **A part's key never changes; its label can.** History is stored under the
   key (`api`, `video`, `storage`, `relays`), so renaming "Chat attachments"
   is free, but renaming `storage` would orphan its 90 days.
@@ -82,8 +175,11 @@ checks actually saw.
 - **Phones show 30 days, desktops 90.** Ninety bars are too thin to tap on a
   phone. Uptime is worked out from the days actually shown, so the
   percentage matches the bar beside it.
-- **Incidents are posted with SQL for now.** They are rare, and an admin
-  screen is the first gap listed at the end.
+- **Outages post their own incident.** Five minutes of down checks in a row
+  opens one under a fixed title ("Video consultations cannot connect"), and
+  the first check that is not down resolves it. Five minutes, not one check,
+  so a blip never posts a public incident. The monitor only ever closes its
+  own incidents, found by that title; anything posted by hand is left alone.
 
 ## How it fits together
 
@@ -122,7 +218,7 @@ status_monitor.rs  --every 60 s-->  service_status_samples  --read-->  GET /api/
 | `api` | API and sign-in | `SELECT 1` on the database | answer over 1 s | error or timeout |
 | `video` | Video consultations | PeerJS (call signalling) and Yjs (shared notes) answer over HTTP | Yjs unreachable, or slower than 2 s | PeerJS unreachable |
 | `storage` | Chat attachments | existence check in the messaging bucket (works with S3 and the local-disk fallback) | slower than 2 s | error or timeout |
-| `relays` | Nostr relays | each relay's NIP-11 info document over HTTPS | some relays unreachable, or slower than 2 s | none reachable |
+| `relays` | Nostr relays | each relay's NIP-11 info document over HTTPS | fewer than three of five reachable, or slower than 2 s | none reachable |
 
 The relay list defaults to the five relays the web app uses. Rename a label in
 `COMPONENTS` freely; never change a key, or that component's history is
@@ -162,7 +258,11 @@ A test in `status.rs` guards this.
 
 ## Incidents
 
-Posted by hand for now:
+**Automatic:** when a part has been down for five checks in a row (five
+minutes), the monitor opens an incident with impact `major` and a fixed title
+per part, and resolves it on the first check that is not down.
+
+**By hand,** for anything the checks cannot see, such as planned maintenance:
 
 ```sql
 INSERT INTO service_incidents (title, body, impact, state, component)

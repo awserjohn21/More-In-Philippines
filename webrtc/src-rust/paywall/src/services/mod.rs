@@ -6,4 +6,6 @@ pub mod nip57;
 pub mod notifications;
 pub mod nwc;
 pub mod probono;
+#[path = "../../../src/components/services/probono_code.rs"]
+pub mod probono_code;
 pub mod zap_providers;

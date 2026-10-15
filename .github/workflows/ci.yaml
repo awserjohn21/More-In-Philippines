@@ -20,9 +20,18 @@ name: API Integration Tests
 #   frontend          : the deploy's own `npm run build` (mls-wasm + tsc + Vite), the MLS wasm
 #                       verify scripts, ESLint and Jest.
 #
-# A sixth job, deploy, runs only on pushes to main (i.e. after a merge), once the five above pass:
-# it ships that commit to the GCP test VM. See the job's own comment at the bottom of this file,
-# and rollback.yaml for putting an earlier deploy back by hand.
+# On a pull request, a first job (changes) skips the ones the PR can't affect: a website-only PR
+# runs frontend alone, a backend-only PR skips frontend, a docs-only PR runs none of them. Pushes
+# to main always run all five.
+#
+# A sixth job, deploy, runs only when a pull request is merged into main, once the five above
+# pass: it ships that commit to the GCP test VM. A small job beside it, merged-pr, checks the push
+# really was a pull request merge, so a commit pushed straight to main (or edited on GitHub's
+# website) is tested but never deployed. See both jobs' comments at the bottom of this file, and
+# rollback.yaml for putting an earlier deploy back by hand.
+#
+# A seventh job, chunk-sync, runs after deploy and publishes the code chunks MIL - Offline
+# searches, unless the chunked source is unchanged.
 
 on:
   push:
@@ -67,6 +76,133 @@ env:
   RUST_MIN_STACK: "16777216"
 
 jobs:
+  # Decides which of the five jobs below a pull request needs, so a PR runs only the checks it can
+  # affect: website files -> frontend; backend, database and API-test files -> build-backend,
+  # integration-tests, migrations and code-quality; docs alone -> none of them. It skips a side only
+  # when it is sure:
+  #   - "changed" is the diff between GitHub's test merge of the PR into main (what every job here
+  #     checks out) and its first parent, main -- exactly what this run tests;
+  #   - a file it doesn't recognise (this workflow included) runs everything;
+  #   - a side still runs if any of its files names a changed file, by full or relative path or by
+  #     its file name in quotes (Jest's parity tests read Rust files to catch the sides drifting);
+  #   - any .ts/.tsx file runs frontend, because `eslint .` lints every one of them;
+  #   - the jobs below skip only on an explicit 'false', and any error here runs everything.
+  # Pushes to main always run everything: deploy, and later Deploy production, need all four images
+  # for every commit there. To dry-run a past merge locally, run this step's script from the repo
+  # root with CI_SCOPE_REF=<merge sha> GITHUB_EVENT_NAME=pull_request GITHUB_OUTPUT=/dev/stdout.
+  changes:
+    runs-on: [self-hosted, autodrafter]
+    outputs:
+      backend: ${{ steps.classify.outputs.backend }}
+      frontend: ${{ steps.classify.outputs.frontend }}
+    steps:
+      # Depth 2: the test merge and its parents, enough to diff it against main.
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 2
+
+      - name: Classify the changed files
+        id: classify
+        shell: python3 {0}
+        run: |
+          import os, posixpath, re, subprocess, sys
+
+          REF = os.environ.get("CI_SCOPE_REF", "HEAD")  # HEAD: GitHub's test merge of the PR into main
+          # Prefixes, so "webrtc/src/" (the website) never matches "webrtc/src-rust/".
+          WEBSITE = ("webrtc/src/", "webrtc/public/", "webrtc/mls-wasm/", "webrtc/index.html",
+                     "webrtc/package.json", "webrtc/package-lock.json", "webrtc/vite.config.ts",
+                     "webrtc/tsconfig", "webrtc/eslint.config.js", "webrtc/jest.config.cjs",
+                     "webrtc/.nvmrc", "webrtc/Dockerfile.frontend", "webrtc/caddy/", "webrtc/Caddyfile")
+          BACKEND = ("webrtc/src-rust/", "db/", "webrtc/db/", "webrtc/postman/",
+                     "webrtc/Dockerfile.backend", "webrtc/docker-compose.yaml", "webrtc/scripts/")
+          DOCS = ("webrtc/docs/", "docs/")
+          JOB = {"website": "frontend", "backend": "backend"}
+          PATH_LIKE = re.compile(r"[\w.@-]*(?:/[\w.@-]+)+")
+
+          def decide(backend, frontend, why):
+              with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+                  f.write(f"backend={str(backend).lower()}\nfrontend={str(frontend).lower()}\n")
+              ran = [name for name, on in (("backend jobs", backend), ("frontend", frontend)) if on]
+              print(f"::notice title=CI scope::{why} Running: {', '.join(ran) or 'nothing heavy'}.")
+              sys.exit(0)
+
+          def git(*args, stdin=None):
+              return subprocess.run(["git", *args], input=stdin, capture_output=True, check=True).stdout
+
+          def area(path):
+              if path.startswith(WEBSITE):
+                  return "website"
+              if path.startswith(BACKEND):
+                  return "backend"
+              if path.endswith(".md") or path.startswith(DOCS):
+                  return "docs"
+              return "other"
+
+          def texts(paths):
+              """(path, text) of each file at REF, read with one `git cat-file --batch`."""
+              out = git("cat-file", "--batch", stdin="".join(f"{REF}:{p}\n" for p in paths).encode())
+              i = 0
+              for path in paths:
+                  end = out.index(b"\n", i)
+                  header, i = out[i:end].split(), end + 1
+                  if header[-1] == b"missing":
+                      continue
+                  size = int(header[2])
+                  body, i = out[i:i + size], i + size + 1
+                  if size <= 2_000_000:  # data dumps, which name no source files
+                      yield path, body.decode("utf-8", "ignore")
+
+          def named_in(text, where, changed, quoted_names):
+              """The changed file that `text`, the contents of `where`, names -- if any."""
+              for m in PATH_LIKE.finditer(text):
+                  for candidate in (posixpath.join(posixpath.dirname(where), m.group(0)),
+                                    m.group(0), "webrtc/" + m.group(0)):
+                      if posixpath.normpath(candidate) in changed:
+                          return posixpath.normpath(candidate)
+              m = quoted_names.search(text)  # a path built from pieces still quotes the file name
+              return m and next(c for c in changed if posixpath.basename(c) == m.group(1))
+
+          def scope(changed):
+              run = {"backend": False, "frontend": False}
+              counts = {}
+              for path in changed:
+                  a = area(path)
+                  counts[a] = counts.get(a, 0) + 1
+                  run["backend"] |= a in ("backend", "other")
+                  run["frontend"] |= a in ("website", "other") or (
+                      path.startswith("webrtc/") and path.endswith((".ts", ".tsx")))  # `eslint .`
+              notes = []
+              idle = [a for a, job in JOB.items() if not run[job]]
+              if idle and changed:
+                  changed_set = set(changed)
+                  names = "|".join(sorted({re.escape(posixpath.basename(c)) for c in changed}))
+                  quoted_names = re.compile(f"['\"]({names})['\"]")
+                  tree = git("ls-tree", "-r", "-z", "--name-only", REF).decode().split("\0")
+                  for a in idle:
+                      for where, text in texts([p for p in tree if p and area(p) == a]):
+                          named = named_in(text, where, changed_set, quoted_names)
+                          if named:
+                              run[JOB[a]] = True
+                              notes.append(f"{where} names {named}, so {JOB[a]} runs too.")
+                              break
+              return run, counts, notes
+
+          if os.environ.get("GITHUB_EVENT_NAME") != "pull_request":
+              decide(True, True, "Not a pull request, so everything runs.")
+          try:
+              if len(git("rev-list", "--parents", "-n", "1", REF).split()) != 3:
+                  decide(True, True, "This checkout isn't GitHub's test merge, so everything runs.")
+              diff = git("diff", "--name-only", "--no-renames", "-z", f"{REF}^1", REF)
+              run, counts, notes = scope([p for p in diff.decode().split("\0") if p])
+          except Exception as e:  # never let a problem here skip a check
+              print(f"::warning title=CI scope::{type(e).__name__}: {e}")
+              decide(True, True, "Couldn't work out what changed, so everything runs.")
+          for note in notes:
+              print(note)
+          summary = ", ".join(f"{n} {a}" for a, n in sorted(counts.items()))
+          decide(run["backend"], run["frontend"], f"Changed files: {summary or 'none'}.")
+
   # Builds the backend image once for every integration-tests matrix leg. Previously each
   # leg rebuilt/cache-restored the image independently -- real CI data showed every leg
   # taking ~14-19 minutes regardless of Postman collection size, meaning that fixed,
@@ -78,10 +214,12 @@ jobs:
   # account's artifact storage quota. If runners are ever added on a second machine, legs
   # there won't have the image -- bring back a save/upload + download/load hand-off then.
   build-backend:
+    needs: changes
+    if: needs.changes.outputs.backend != 'false'   # integration-tests is skipped along with it
     runs-on: [self-hosted, autodrafter]
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       # Docker is already installed on ubuntu-latest,
       # but this ensures compose v2 is available
       # The image builds inside this builder container, so its CPU set is what the build sees:
@@ -91,12 +229,12 @@ jobs:
       # runners included. Set here, not in Dockerfile.backend, because a Dockerfile change
       # would throw away the cached dependency layer and force exactly that recompile.
       - name: Set up Docker
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
         with:
           driver-opts: cpuset-cpus=0-7
 
       - name: Build backend image (with layer cache)
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
           context: webrtc
           file: webrtc/Dockerfile.backend
@@ -141,6 +279,7 @@ jobs:
           - host_github_config.json
           - host_group_roster.json
           - invites.json
+          - lawyer_verification.json
           - matters.json
           - notifications.json
           - pro_bono.json
@@ -153,7 +292,7 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       # build-backend loaded this run's image into the runner PC's shared Docker daemon.
       # Fail fast with a clear reason if it isn't there (e.g. a leg landed on a runner on
@@ -176,6 +315,7 @@ jobs:
           USE_HTTPS=${{ secrets.USE_HTTPS }}
           AUTODRAFTER_SECRET=${{ secrets.AUTODRAFTER_SECRET }}
           CHAT_ENCRYPTION_KEY=${{ secrets.CHAT_ENCRYPTION_KEY || '0000000000000000000000000000000000000000000000000000000000000000' }}
+          PROBONO_CODE_HMAC_KEY=${{ secrets.PROBONO_CODE_HMAC_KEY || '1111111111111111111111111111111111111111111111111111111111111111' }}
           EOF
 
       - name: Run integration tests (${{ matrix.collection }})
@@ -194,6 +334,8 @@ jobs:
           # containers/networks/volumes would share the same default project name and
           # collide with each other instead of staying isolated.
           COMPOSE_PROJECT_NAME: ci-${{ github.run_id }}-${{ strategy.job-index }}
+          # The paywall service (pro bono issue/redeem) is only needed by this collection.
+          COMPOSE_PROFILES: ${{ matrix.collection == 'pro_bono.json' && 'paywall' || '' }}
         run: |
           cd webrtc && docker compose up \
             --no-build \
@@ -217,13 +359,15 @@ jobs:
   # one throwaway postgres:16, nothing compiled. The four checks it makes, and why each exists,
   # are in webrtc/scripts/check-migrations.sh; run it locally the same way before pushing.
   migrations:
+    needs: changes
+    if: needs.changes.outputs.backend != 'false'
     runs-on: [self-hosted, autodrafter]
     steps:
       # Full history, so the script can find the merge-base and read the base's dump.sql.
       # blob:none skips old file contents (the repo carries large dumps); git fetches the few
       # it reads on demand.
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
           filter: blob:none
@@ -247,6 +391,8 @@ jobs:
   # Fast static analysis. Needs a throwaway DB solely to regenerate the sqlx
   # offline query cache -- no application code runs against it.
   code-quality:
+    needs: changes
+    if: needs.changes.outputs.backend != 'false'
     runs-on: [self-hosted, autodrafter]
     defaults:
       run:
@@ -282,7 +428,7 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       # job.services.<id>.ports is only valid inside a step, not a job-level `env:` block --
       # resolve it once here and export via $GITHUB_ENV so every later step in this job
@@ -314,13 +460,13 @@ jobs:
         # reads rust-toolchain.toml -> installs the pinned toolchain + rustfmt + clippy
 
       - name: Cache cargo registry + target
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
         with:
           workspaces: webrtc/src-rust
 
       - name: Cache sqlx-cli binary
         id: sqlx-cli-cache
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           # CARGO_HOME is job-isolated (see "Ensure cargo/rustup are on PATH" above), so
           # cargo install sqlx-cli lands here now, not the old shared ~/.cargo/bin.
@@ -400,10 +546,12 @@ jobs:
   # merged cleanly and only surfaced when the deploy job failed to build the web image -- which
   # is exactly how MUI 9's removed system props (`display=`, `alignItems=`) reached main.
   frontend:
+    needs: changes
+    if: needs.changes.outputs.frontend != 'false'
     runs-on: [self-hosted, autodrafter]
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       # `npm run build` compiles mls-wasm first (tsc needs its generated types), so this job needs
       # Rust too. Isolated CARGO_HOME/RUSTUP_HOME for the same reason as code-quality: both can
@@ -424,12 +572,12 @@ jobs:
         run: curl https://rustwasm.github.io/wasm-pack/installer/init.sh -sSf | sh
 
       - name: Cache cargo registry + target
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
         with:
           workspaces: webrtc/mls-wasm
 
       - name: Setup Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version-file: webrtc/.nvmrc
 
@@ -487,8 +635,49 @@ jobs:
         working-directory: webrtc
         run: npm test -- --ci --maxWorkers=2
 
-  # CD: after every merge to main, and only once all five jobs above passed on that exact
-  # commit, ship it to the test VM. Never runs on pull requests. Full setup and reasoning: the
+  # Deploy ships only what was merged from a pull request. GitHub starts this workflow the same
+  # way for a merge and for a commit pushed straight to main (a file edited on GitHub's website,
+  # or `git push origin main`), so this job asks GitHub which pull request, if any, produced the
+  # pushed commit. A direct push still runs every check, but this job fails with a note saying
+  # why and deploy doesn't run; the change ships with the next merged pull request. GitHub's own
+  # guard (a branch rule requiring pull requests) needs a paid plan on a private repo, so the
+  # check lives here, and it stays useful as a backup if that rule is ever turned on.
+  #
+  # It fails rather than skipping deploy so that a green push run on main keeps meaning "this
+  # commit deployed" -- release.yaml relies on exactly that. If GitHub can't be asked at all, it
+  # fails too: nothing deploys by accident, and "Re-run failed jobs" tries again.
+  merged-pr:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: [self-hosted, autodrafter]
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - name: Check this commit was merged from a pull request
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7
+        with:
+          retries: 3 # transient GitHub API errors
+          script: |
+            const sha = context.sha;
+            // A fresh merge commit can take a moment to show up against its pull request.
+            for (let attempt = 1; attempt <= 3; attempt++) {
+              const { data: pulls } = await github.rest.repos.listPullRequestsAssociatedWithCommit({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                commit_sha: sha,
+              });
+              const pr = pulls.find(p => p.merged_at && p.merge_commit_sha === sha && p.base.ref === 'main');
+              if (pr) {
+                core.notice(`Merge of pull request #${pr.number}, so deploy runs.`, { title: 'Deploy' });
+                return;
+              }
+              if (attempt < 3) await new Promise(resolve => setTimeout(resolve, 10000));
+            }
+            core.setFailed(`${sha.slice(0, 8)} was pushed straight to main, not merged from a pull request, so it was tested but not deployed. It will ship with the next merged pull request. To deploy a change, open a pull request and merge it.`);
+
+  # CD: after every pull request merged into main (merged-pr confirms it was one), and only once
+  # all five jobs above passed on that exact commit, ship it to the test VM. Never runs on pull
+  # requests, or for a commit pushed straight to main. Full setup and reasoning: the
   # "MIL - Online CD Build Guide" artifact; the VM side is webrtc/scripts/deploy-roll.sh.
   #
   # Signs in to Google Cloud as cd-deployer through Workload Identity Federation (no stored key;
@@ -500,7 +689,7 @@ jobs:
   # Variables) when set, else the defaults in `env:` below -- not a GitHub environment, since
   # environments on private repos need a paid plan. None of these values is a secret.
   deploy:
-    needs: [build-backend, integration-tests, migrations, code-quality, frontend]
+    needs: [merged-pr, build-backend, integration-tests, migrations, code-quality, frontend]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: [self-hosted, autodrafter]
     # One deploy at a time, and never cancel one halfway: a second merge waits its turn.
@@ -514,7 +703,6 @@ jobs:
     # below, so CD works before anyone adds the variables. None of these is a secret.
     env:
       AR_HOST: ${{ vars.AR_HOST || 'asia-southeast1-docker.pkg.dev/white-list-504802-c8/autodrafter-video-test' }}
-      DEPLOY_DOMAIN: ${{ vars.DEPLOY_DOMAIN || '203-0-113-10.sslip.io' }}
       GCP_WIF_PROVIDER: ${{ vars.GCP_WIF_PROVIDER || 'projects/751206866646/locations/global/workloadIdentityPools/github/providers/autodrafter-repo' }}
       GCP_DEPLOY_SA: ${{ vars.GCP_DEPLOY_SA || 'cd-deployer@white-list-504802-c8.iam.gserviceaccount.com' }}
       VM: ${{ vars.VM_NAME || 'autodrafter-video-test' }}
@@ -524,7 +712,7 @@ jobs:
       # Full history and tags, so `git describe` can find the last release. blob:none skips
       # old file contents (the repo carries large database dumps), so this stays cheap.
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
           filter: blob:none
@@ -540,12 +728,12 @@ jobs:
           echo "Release label: $label"
 
       - name: Sign in to Google Cloud as cd-deployer
-        uses: google-github-actions/auth@v2
+        uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed # v2
         with:
           workload_identity_provider: ${{ env.GCP_WIF_PROVIDER }}
           service_account: ${{ env.GCP_DEPLOY_SA }}
       - name: Set up gcloud
-        uses: google-github-actions/setup-gcloud@v2
+        uses: google-github-actions/setup-gcloud@e427ad8a34f8676edf47cf7d7925499adf3eb74f # v2
       - name: Log Docker in to Artifact Registry
         run: gcloud auth configure-docker "${AR_HOST%%/*}" --quiet
 
@@ -559,30 +747,31 @@ jobs:
 
       # Same 8-thread cap as build-backend: the web image compiles mls-wasm with cargo too.
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
         with:
           driver-opts: cpuset-cpus=0-7
       # Same build args as the `web` service in webrtc/docker-compose.deploy.yaml -- keep the two
-      # in sync, since VITE_* values are baked into the bundle at build time.
+      # in sync, since VITE_* values are baked into the bundle at build time. Paths only, never
+      # the domain: that keeps this image deployable to production as-is (deploy-production.yaml).
       - name: Build and push web
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
           context: webrtc
           file: webrtc/Dockerfile.frontend
           push: true
           tags: ${{ env.AR_HOST }}/web:${{ github.sha }}
           build-args: |
-            VITE_API_URL=https://${{ env.DEPLOY_DOMAIN }}:6969
-            VITE_WS_URL_QUILL=https://${{ env.DEPLOY_DOMAIN }}:1234
-            VITE_WS_URL_PEER=https://${{ env.DEPLOY_DOMAIN }}:9000/peerjs
-            VITE_PAYWALL_SERVER_URL=https://${{ env.DEPLOY_DOMAIN }}:8084
+            VITE_API_URL=/backend
+            VITE_WS_URL_QUILL=/yjs
+            VITE_WS_URL_PEER=/peerjs
+            VITE_PAYWALL_SERVER_URL=/paywall
             VITE_ROOM_CHAT_TRANSPORT=mls
             VITE_APP_VERSION=${{ env.APP_VERSION }}
           cache-from: type=gha,scope=ad-web
           cache-to: type=gha,mode=max,scope=ad-web,ignore-error=true
       # yjs and peerjs are the same image with a different start command (see the compose file).
       - name: Build and push yjs + peerjs (one image, two names)
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
           context: webrtc
           file: webrtc/Dockerfile.node-services
@@ -623,8 +812,8 @@ jobs:
             done
             return 1
           }
-          tar czf "deploy-$TAG.tgz" -C webrtc docker-compose.deploy.yaml coturn db/dump.sql \
-            scripts/deploy-migrate.sh scripts/deploy-roll.sh -C .. db/migrations
+          # Same bundle script as deploy-production.yaml, so both VMs get the same layout.
+          bash webrtc/scripts/make-deploy-bundle.sh "deploy-$TAG.tgz" test
           retry gcloud compute scp "deploy-$TAG.tgz" "$VM:/tmp/" --zone="$ZONE" \
             --tunnel-through-iap --quiet --strict-host-key-checking=no
           retry gcloud compute ssh "$VM" --zone="$ZONE" --tunnel-through-iap --quiet \
@@ -659,3 +848,99 @@ jobs:
           docker rmi "$AR_HOST/backend:$TAG" || true
           rm -f "deploy-$TAG.tgz"
           docker image prune -f --filter "until=1h"
+
+  # Last, after deploy: the chunks MIL - Offline's drafting helper searches are cut from the
+  # code that just shipped, so a report's chunkSha matches what the server runs. Skips itself
+  # when nothing it chunks changed. Setup: webrtc/docs/vd-chunk/chunk-sync-runbook.md
+  chunk-sync:
+    needs: deploy
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: [self-hosted, autodrafter]
+    concurrency:
+      group: chunk-sync
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      CARGO_BUILD_JOBS: 3
+      GCP_WIF_PROVIDER: ${{ vars.GCP_WIF_PROVIDER || 'projects/751206866646/locations/global/workloadIdentityPools/github/providers/autodrafter-repo' }}
+      GCP_DEPLOY_SA: ${{ vars.GCP_DEPLOY_SA || 'cd-deployer@white-list-504802-c8.iam.gserviceaccount.com' }}
+      CHUNK_BUCKET: ${{ vars.CHUNK_BUCKET || 'moreinlaw-chunk' }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      # Its own toolchain and target dir, kept on the runner between runs: a cold build of
+      # onnxruntime and friends is most of this job's time. Not the shared ~/.cargo, which two
+      # runner instances invoking rustup at once corrupted; the concurrency group above means
+      # only one run ever uses this one. Delete the directory to pick up a newer Rust.
+      - name: Ensure cargo/rustup are on PATH
+        run: |
+          cache="$HOME/.cache/autodrafter-chunk-sync"
+          echo "$cache/cargo/bin" >> "$GITHUB_PATH"
+          echo "CARGO_HOME=$cache/cargo" >> "$GITHUB_ENV"
+          echo "RUSTUP_HOME=$cache/rustup" >> "$GITHUB_ENV"
+          echo "CARGO_TARGET_DIR=$cache/target" >> "$GITHUB_ENV"
+
+      - name: Sign in to Google Cloud as cd-deployer
+        uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed # v2
+        with:
+          workload_identity_provider: ${{ env.GCP_WIF_PROVIDER }}
+          service_account: ${{ env.GCP_DEPLOY_SA }}
+      - name: Set up gcloud
+        uses: google-github-actions/setup-gcloud@e427ad8a34f8676edf47cf7d7925499adf3eb74f # v2
+
+      # Signed in before the cut so an unchanged source costs seconds, not a rebuild. Any failure
+      # to decide (first run, bad JSON, the published commit gone from the remote) means publish.
+      - name: Skip if the chunked source is already published
+        id: check
+        run: |
+          published=$(gcloud storage cat "gs://$CHUNK_BUCKET/chunk/latest.json" 2>/dev/null | jq -r '.ad_sha' 2>/dev/null || true)
+          if [ -n "$published" ] && git fetch --no-tags --depth=1 origin "$published" 2>/dev/null \
+              && git diff --quiet "$published" "$GITHUB_SHA" -- \
+                webrtc/src-rust/src webrtc/src webrtc/code-chunker webrtc/scripts/chunker.sh; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            echo "::notice::Chunked source unchanged since $published; nothing to publish"
+          fi
+
+      - name: Install rustup itself into the isolated CARGO_HOME
+        if: steps.check.outputs.skip != 'true'
+        run: |
+          [ -x "$CARGO_HOME/bin/rustup" ] || curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --no-modify-path --default-toolchain stable
+
+      # Fails here, before anything is uploaded, if the chunker's tests or the chunk self-check fail.
+      - name: Cut the chunks
+        if: steps.check.outputs.skip != 'true'
+        run: bash webrtc/scripts/chunker.sh "$RUNNER_TEMP/chunk"
+
+      # --no-clobber: cd-deployer can add objects but not overwrite them, and a re-run on the
+      # same commit has nothing new to say.
+      - name: Upload the chunks and their vectors
+        if: steps.check.outputs.skip != 'true'
+        run: |
+          gcloud storage cp --no-clobber "$RUNNER_TEMP/chunk/chunk.json" \
+            "gs://$CHUNK_BUCKET/chunk/$GITHUB_SHA/chunk.json"
+          gcloud storage cp --no-clobber "$RUNNER_TEMP/chunk/chunk.bin" \
+            "gs://$CHUNK_BUCKET/chunk/$GITHUB_SHA/chunk.bin"
+
+      # Last, so the helper only ever sees a pointer to chunks that finished uploading.
+      - name: Publish latest.json
+        if: steps.check.outputs.skip != 'true'
+        run: |
+          source "$RUNNER_TEMP/chunk/meta.env"
+          jq -n \
+            --arg ad_sha "$GITHUB_SHA" \
+            --arg path "chunk/$GITHUB_SHA/chunk.json" \
+            --arg bin_path "chunk/$GITHUB_SHA/chunk.bin" \
+            --arg bin_sha256 "$BIN_SHA256" \
+            --argjson bin_bytes "$BIN_BYTES" \
+            --arg sha256 "$SHA256" \
+            --arg synced_at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            --argjson bytes "$BYTES" \
+            --argjson format_version "$FORMAT_VERSION" \
+            --argjson chunks "$CHUNKS" \
+            '{ad_sha: $ad_sha, format_version: $format_version, path: $path, bin_path: $bin_path, bin_bytes: $bin_bytes, bin_sha256: $bin_sha256, bytes: $bytes, sha256: $sha256, chunks: $chunks, synced_at: $synced_at}' \
+            > "$RUNNER_TEMP/latest.json"
+          cat "$RUNNER_TEMP/latest.json"
+          gcloud storage cp "$RUNNER_TEMP/latest.json" "gs://$CHUNK_BUCKET/chunk/latest.json"

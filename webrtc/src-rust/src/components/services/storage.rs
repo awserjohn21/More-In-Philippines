@@ -32,11 +32,43 @@ fn buckets() -> &'static StorageBuckets {
         media: non_empty_env("STORAGE_MEDIA_BUCKET").unwrap_or_else(|| "autodrafter".into()),
         documents: non_empty_env("STORAGE_DOCUMENT_BUCKET")
             .unwrap_or_else(|| "autodrafter-document".into()),
-        messaging: non_empty_env("STORAGE_MESSAGING_BUCKET")
-            .unwrap_or_else(|| "autovisiondrafter-messaging-001".into()),
+        // `check_messaging_bucket` has already failed the boot for a real deployment with none
+        // configured, so the fallback here is only ever the local-filesystem folder name.
+        messaging: resolve_messaging_bucket(
+            non_empty_env("STORAGE_MESSAGING_BUCKET"),
+            use_local_fs_store(),
+        )
+        .unwrap_or_else(|_| LOCAL_MESSAGING_FOLDER.into()),
         identity: non_empty_env("STORAGE_IDENTITY_BUCKET")
             .unwrap_or_else(|| "autodrafter-identity".into()),
     })
+}
+
+const LOCAL_MESSAGING_FOLDER: &str = "messaging-local";
+
+/// No built-in bucket name for a real deployment: the old default pointed at another
+/// environment's live bucket, so a deploy that forgot the setting wrote client files there
+/// without any error. Only the local-filesystem store (CI, local dev) may go without one, and
+/// there the name is just a folder.
+fn resolve_messaging_bucket(configured: Option<String>, local_fs: bool) -> Result<String, String> {
+    match configured {
+        Some(name) => Ok(name),
+        None if local_fs => Ok(LOCAL_MESSAGING_FOLDER.into()),
+        None => Err(
+            "STORAGE_MESSAGING_BUCKET is not set. Chat attachments need an explicit bucket \
+             when real storage credentials are configured."
+                .into(),
+        ),
+    }
+}
+
+/// Startup check so a missing bucket fails the boot loud, not on the first upload.
+pub fn check_messaging_bucket() -> Result<(), String> {
+    resolve_messaging_bucket(
+        non_empty_env("STORAGE_MESSAGING_BUCKET"),
+        use_local_fs_store(),
+    )
+    .map(|_| ())
 }
 
 pub fn media_bucket() -> &'static str {
@@ -125,5 +157,30 @@ pub fn public_url(bucket: &str, key: &str) -> String {
     match non_empty_env("STORAGE_ENDPOINT_URL") {
         Some(endpoint) => format!("{}/{}/{}", endpoint.trim_end_matches('/'), bucket, key),
         None => format!("https://{}.s3.amazonaws.com/{}", bucket, key),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::resolve_messaging_bucket;
+
+    #[test]
+    fn a_configured_bucket_is_used_as_is() {
+        assert_eq!(
+            resolve_messaging_bucket(Some("moreinlaw-messaging".into()), false).unwrap(),
+            "moreinlaw-messaging"
+        );
+    }
+
+    #[test]
+    fn a_real_deployment_with_no_bucket_refuses_to_start() {
+        let err = resolve_messaging_bucket(None, false).unwrap_err();
+        assert!(err.contains("STORAGE_MESSAGING_BUCKET"));
+    }
+
+    #[test]
+    fn the_local_fs_store_needs_no_bucket_but_never_borrows_a_real_one() {
+        let name = resolve_messaging_bucket(None, true).unwrap();
+        assert_ne!(name, "autovisiondrafter-messaging-001");
     }
 }

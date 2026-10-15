@@ -20,6 +20,9 @@ export interface UnifiedLoginResponse {
   token: string | null;
   approval_status: string | null;
   rejection_feedback: string | null;
+  /** Set when a lawyer account was downgraded to a client session by a revocation. */
+  verification_revoked?: boolean;
+  /** Set with `verification_revoked` when the key was reported lost. */
 }
 
 export type AlertVariant = "success" | "warning" | "danger";

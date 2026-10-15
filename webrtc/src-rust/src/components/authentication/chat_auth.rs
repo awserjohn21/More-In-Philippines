@@ -58,9 +58,12 @@ pub fn chat_party_of(
 /// [`chat_party_of`] for a user id. A missing row is `None`: a deleted account may not chat.
 pub async fn chat_party(pool: &PgPool, user_id: i32) -> Result<Option<ChatParty>, sqlx::Error> {
     let row = sqlx::query!(
-        r#"SELECT deactivated_at IS NULL AS "active!", is_lawyer, approval_status,
-                  is_super_admin, is_paralegal
-           FROM users WHERE id = $1"#,
+        r#"SELECT u.id, u.deactivated_at IS NULL AS "active!", u.role = 'lawyer' AS "is_lawyer!",
+                  aa.approval_status AS "approval_status!",
+                  u.role IN ('super_admin', 'host') AS "is_super_admin!",
+                  u.role IN ('paralegal', 'tech') AS "is_paralegal!"
+           FROM users u JOIN account_approval aa ON aa.user_id = u.id
+           WHERE u.id = $1"#,
         user_id
     )
     .fetch_optional(pool)
@@ -105,9 +108,12 @@ pub async fn resolve_chat_peer(
     peer_npub: &str,
 ) -> Result<i32, ApiError> {
     let row = sqlx::query!(
-        r#"SELECT id, deactivated_at IS NULL AS "active!", is_lawyer, approval_status,
-                  is_super_admin, is_paralegal
-           FROM users WHERE npub = $1"#,
+        r#"SELECT u.id, u.deactivated_at IS NULL AS "active!", u.role = 'lawyer' AS "is_lawyer!",
+                  aa.approval_status AS "approval_status!",
+                  u.role IN ('super_admin', 'host') AS "is_super_admin!",
+                  u.role IN ('paralegal', 'tech') AS "is_paralegal!"
+           FROM users u JOIN account_approval aa ON aa.user_id = u.id
+           WHERE u.npub = $1"#,
         peer_npub
     )
     .fetch_optional(pool)

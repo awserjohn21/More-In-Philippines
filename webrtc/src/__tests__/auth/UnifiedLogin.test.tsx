@@ -13,6 +13,8 @@ import {
 
 const mockNavigate = jest.fn();
 
+jest.mock("../../components/Utils/AlertContext", () => ({ showAlert: jest.fn() }));
+
 jest.mock("react-router-dom", () => {
   const actual = jest.requireActual("react-router-dom");
   return { ...actual, useNavigate: () => mockNavigate };
@@ -138,6 +140,25 @@ describe("UnifiedLogin", () => {
     await user.click(screen.getByRole("button", { name: /log in/i }));
 
     await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith("/admin/dashboard"));
+  });
+
+  it("refuses any session for a key reported lost and shows the server's message", async () => {
+    const user = userEvent.setup();
+    mockPerformNostrLogin.mockRejectedValue({
+      isAxiosError: true,
+      response: {
+        status: 403,
+        data: { error: "This key was reported lost. Verify again with a new key.", code: "KEY_COMPROMISED" },
+      },
+    });
+
+    renderAt("/login");
+
+    await user.type(screen.getByLabelText(/secret key/i, { selector: "input" }), "nsec1secret");
+    await user.click(screen.getByRole("button", { name: /log in/i }));
+
+    expect(await screen.findByText(/This key was reported lost/)).toBeInTheDocument();
+    expect(mockNavigate).not.toHaveBeenCalled();
   });
 
   it("a pending paralegal sees an in-page panel instead of navigating", async () => {

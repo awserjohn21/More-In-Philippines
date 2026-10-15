@@ -42,6 +42,7 @@ Sign-in is a **keypair, not a password**, and the private 1:1 chat is **end-to-e
 [File tree](#file-tree) ·
 [Glossary](#glossary) ·
 [Version history](#history) ·
+[License](#license) ·
 [Links](#links)
 
 ---
@@ -95,7 +96,7 @@ fill in at least:
 |---|---|
 | `DATABASE_URL` | PostgreSQL connection string (ask the team) |
 | `JWT_SECRET` | Signs sign-in tokens. The backend and the Yjs server must use the same value |
-| `AUTODRAFTER_SECRET` | 32-byte hex key |
+| `AUTODRAFTER_SECRET` | The maintainer key: a 32-byte secp256k1 private key in hex. Signs Host-level directory announcements and is required at startup. Lawyer badges are signed with the Host's own key, `HOST_OPERATOR_NSEC`, instead |
 | `CHAT_ENCRYPTION_KEY` | 32-byte hex key. The backend refuses to start without it |
 | `VITE_API_URL`, `VITE_WS_URL_QUILL`, `VITE_WS_URL_PEER` | Where the frontend finds each service |
 
@@ -108,29 +109,42 @@ optional: leave them out and that feature switches itself off instead of crashin
 
 ### 3. Make local HTTPS certificates
 
+Run these in `webrtc/`:
+
 ```sh
 mkcert -install
-mkcert localhost 127.0.0.1 ::1
+mkcert -cert-file localhost+2.pem -key-file localhost+2-key.pem localhost 127.0.0.1 ::1
 ```
 
-This writes `localhost+2.pem` and `localhost+2-key.pem` into `webrtc/`. If `cargo run` cannot
-find them, it is looking relative to `src-rust/`. Link them:
+Always pass `-cert-file` and `-key-file`. Every service (Vite, Yjs, PeerJS, the backend and the
+paywall) looks for exactly `localhost+2.pem` and `localhost+2-key.pem`, but mkcert names its files
+after the number of addresses you give it: add one address and it writes `localhost+3.pem`, which
+nothing finds. The fixed names keep them right however many addresses you list.
 
-```sh
-cd src-rust
-ln -s ../localhost+2.pem localhost+2.pem
-ln -s ../localhost+2-key.pem localhost+2-key.pem
-cd ..
-```
+Leave both files in `webrtc/`. The backend and the paywall start from `src-rust/` and look in
+`webrtc/` on their own, so no links are needed. To keep the files elsewhere, set `TLS_CERT_PATH`
+and `TLS_KEY_PATH` (backend and paywall) and `SSL_CERT` and `SSL_KEY` (Yjs and PeerJS). To skip
+HTTPS entirely, set `USE_HTTPS=false`.
 
-**Testing from a phone on the same network** needs three extra things, because that certificate
-only covers `localhost`:
+**Testing from a phone on the same network** needs three extra things, because the certificate
+above only covers this computer:
 
-1. Include your machine's address: `mkcert localhost 127.0.0.1 ::1 192.168.x.x`, then redo the links.
+1. Add your computer's network address, with the same fixed names:
+   `mkcert -cert-file localhost+2.pem -key-file localhost+2-key.pem localhost 127.0.0.1 ::1 192.168.x.x`
 2. Install mkcert's root certificate on the phone. Find it with `mkcert -CAROOT`, copy `rootCA.pem`
    across, and trust it in the phone's settings.
 3. Add the phone's exact address to `CORS_ALLOWED_ORIGINS`. A missing entry looks like a network
    error at login and is easy to mistake for a certificate problem.
+
+**If something still fails:**
+
+| What you see | Cause and fix |
+|---|---|
+| Browser says the connection is not private | The mkcert root isn't trusted. Run `mkcert -install` again. On Linux, install `libnss3-tools` first (`sudo apt install libnss3-tools`) so Chrome and Firefox get it, then restart the browser |
+| A service exits saying it can't load `localhost+2.pem` | The files are missing or named `localhost+3.pem`. Recreate them with the fixed-name command above, in `webrtc/` |
+| Works on this computer, fails on the phone | Your network address isn't in the certificate, the phone doesn't trust `rootCA.pem`, or the address is missing from `CORS_ALLOWED_ORIGINS` |
+| It worked yesterday and fails today | Your network address changed. Recreate the certificate with the new address |
+| A client stuck on "Connecting..." in a video room | Yjs or PeerJS can't reach the backend over HTTPS. Check `VITE_API_URL` and that the backend is running |
 
 ### 4. Install dependencies
 
@@ -164,6 +178,16 @@ npm run dev
 
 This starts **five** processes together: Vite, Yjs, PeerJS, the Rust backend and the paywall. It
 first runs `kill-ports` to free any port a previous run left stuck.
+
+> ⚠️ Use either `npm run dev` or separate terminals, **never both**. `npm run dev` already runs the
+> backend and the paywall, so an extra `cargo run` fails with port 6969 (or 8084) in use. To watch
+> the backend's logs on their own, run the pieces separately instead:
+>
+> ```sh
+> npm run frontend & npm run yjs & npm run peerjs   # terminal 1
+> npm run backend                                   # terminal 2 (cargo run on 6969)
+> npm run paywall                                   # terminal 3 (8084, payments and pro bono)
+> ```
 
 | Process | Port | Job | If it stops |
 |---|---|---|---|
@@ -509,10 +533,13 @@ used, a Super Admin's first sign-in), and a failure never blocks that step. Deta
 <a id="tickets"></a>
 ## 🎫 Support tickets and audit log
 
-Anyone signed in can report a problem from the floating "Report an Issue" button. The report
-carries a title, body, severity and details collected automatically (browser, page, recent
-errors). The request returns immediately; a background outbox worker then files it as a GitHub
-issue, retrying with backoff and marking it abandoned after repeated permanent failures.
+Problems and ideas are reported from the MoreInLaw mobile app. The web app's floating "Report an
+Issue" button was removed. The server still takes a report at `POST /api/tickets` from any
+signed-in role, rate-limited, with a title, body, severity and optional logs and screenshot. When
+`HOST_OPERATOR_NSEC` is set, each new report is also sent, sealed over Nostr, to the reporter's own
+phone, where the app drafts a fix. The request returns immediately; a background outbox worker then
+files it as a GitHub issue, retrying with backoff and marking it abandoned after repeated
+permanent failures.
 
 There are two destinations: **Maintainer** (the MIL - Online developers' repository, set once by
 `HOST_GITHUB_TOKEN` and `HOST_GITHUB_REPO_URL`) and **Host** (this deployment's own repository, set
@@ -628,11 +655,16 @@ webrtc/
 - **Account switch-off and deletion**, extended from lawyers to Paralegals.
 - **Badges**: platform badges plus a signed Nostr badge for lawyers.
 - **Tab permissions became a real permission check**, with a fixed ceiling and lockout protection.
-- **Support tickets and audit log**: one report button for every role.
+- **Support tickets and audit log**: reports now come from the MoreInLaw mobile app, plus a structured trail of security events.
 - **Local AI screening** for certificates and affidavits, a person still deciding.
 - **Private chat moved to MLS**, replacing an earlier Nostr direct-message design.
 - **Payments**: retry loop for Lightning payments received but not forwarded.
 - **Lawyer sign-up** checks Philippine bar credentials against the IBP listing.
+
+<a id="license"></a>
+## 📄 License
+
+See [License](../README.md#license) in the root README.
 
 <a id="links"></a>
 ## 🔗 Links

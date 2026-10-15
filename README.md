@@ -47,7 +47,9 @@ MIL-Online/
 
 ## License
 
-Private. No license file is included in this repository.
+No licence has been granted yet: there is no `LICENSE` file, so all rights are reserved. The plan
+is to release MoreInLaw under the MIT License. [`docs/OPEN_SOURCE_LICENSE_AUDIT.md`](./docs/OPEN_SOURCE_LICENSE_AUDIT.md)
+lists what has to be done first.
 
 ## Links
 

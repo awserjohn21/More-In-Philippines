@@ -535,9 +535,10 @@ pub async fn get_user_room(
 /// Returns the authenticated lawyer's case documents (`DataInfo`) in JSON format.
 /// Requires a valid Bearer token.
 ///
-/// A document that belongs to a matter is owned through `matters.lawyer_id`, so it follows the
-/// matter when a referral hands it to another lawyer. A document with no matter (every row that
-/// predates matters, which carried only a `lawyer_id`) falls back to its own `lawyer_id`.
+/// A document is owned through its matter (`matters.lawyer_id`), so it follows the matter when a
+/// referral hands it to another lawyer. `case_documents.matter_id` is NOT NULL once the legacy
+/// matter-less rows are cleared, and the old `case_documents.lawyer_id` is dropped, so this reads
+/// through `matters` only.
 pub async fn get_data(
     claims: Claims,
     pool: web::Data<sqlx::PgPool>,
@@ -545,11 +546,11 @@ pub async fn get_data(
     let result = sqlx::query_as!(
         DataInfo,
         r#"SELECT cd.id, cd.ticket_number, cd.name, cd.description, cd.docs, cd.image,
-                  COALESCE(m.lawyer_id, cd.lawyer_id) AS lawyer_id,
+                  m.lawyer_id AS "lawyer_id?",
                   cd.created_at::date AS created_at
              FROM case_documents cd
-             LEFT JOIN matters m ON m.id = cd.matter_id
-            WHERE COALESCE(m.lawyer_id, cd.lawyer_id) = $1"#,
+             JOIN matters m ON m.id = cd.matter_id
+            WHERE m.lawyer_id = $1"#,
         claims.user_id
     )
     .fetch_all(pool.get_ref())
@@ -573,7 +574,7 @@ pub async fn fetch_approvals(
 ) -> Result<HttpResponse, ApiError> {
     let result = sqlx::query_as!(
         RequestApproval,
-        "Select id, lawyer_id, client_id, matter_id, document1, document2, status, created_at::date as created_at, updated_at::date as updated_at from probono_requests WHERE lawyer_id = $1",
+        r#"Select id, lawyer_id, client_id AS "client_id?", matter_id, document1, document2, status, created_at::date as created_at, updated_at::date as updated_at from probono_requests WHERE lawyer_id = $1"#,
         claims.user_id
     ).
     fetch_all(pool.get_ref())
@@ -613,7 +614,7 @@ pub async fn approve_request(
     let request = sqlx::query!(
         "UPDATE probono_requests SET status = 'approved', updated_at = NOW()
          WHERE id = $1 AND lawyer_id = $2
-         RETURNING client_id, matter_id",
+         RETURNING client_id AS \"client_id?\", matter_id",
         approval_id,
         claims.user_id
     )

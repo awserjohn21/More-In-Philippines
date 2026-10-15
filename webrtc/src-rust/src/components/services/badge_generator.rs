@@ -119,6 +119,7 @@ pub fn generate_badge_image(
     npub: &str,
     issued_at: DateTime<Utc>,
     badge_type: &str,
+    product_name: &str,
 ) -> Vec<u8> {
     let regular = Font::try_from_bytes(FONT_REGULAR).expect("bundled font is valid");
     let bold = Font::try_from_bytes(FONT_BOLD).expect("bundled font is valid");
@@ -195,7 +196,7 @@ pub fn generate_badge_image(
         420,
         Scale::uniform(18.0),
         &regular,
-        "MoreInLaw",
+        &fit_text(product_name, &regular, Scale::uniform(18.0), TEXT_MAX_W),
     );
 
     let mut buf = std::io::Cursor::new(Vec::new());
@@ -217,6 +218,7 @@ mod tests {
                 "npub1qexampleexampleexampleexampleexampleexample",
                 Utc::now(),
                 badge_type,
+                "MoreInLaw",
             );
             assert!(!bytes.is_empty(), "empty JPEG for {badge_type}");
             // JPEG SOI marker
@@ -276,6 +278,7 @@ mod tests {
             "npub1qexampleexampleexampleexampleexampleexample",
             Utc::now(),
             "lawyer",
+            "MoreInLaw",
         );
         assert_eq!(&bytes[..3], &[0xFF, 0xD8, 0xFF]);
     }

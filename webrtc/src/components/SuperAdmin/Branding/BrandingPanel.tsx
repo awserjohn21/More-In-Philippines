@@ -200,6 +200,7 @@ function BrandingPanel() {
   const mode = useThemeState((s) => s.mode);
 
   const [productName, setProductName] = useState("");
+  const [welcomeLine, setWelcomeLine] = useState("");
   const [accent, setAccent] = useState("");
   const [sidebar, setSidebar] = useState("");
   const [highlight, setHighlight] = useState("");
@@ -214,6 +215,7 @@ function BrandingPanel() {
 
   const hydrate = (b: HostBranding) => {
     setProductName(b.product_name ?? "");
+    setWelcomeLine(b.welcome_line ?? "");
     setAccent(b.accent_color ?? "");
     setSidebar(b.sidebar_color ?? "");
     setHighlight(b.highlight_color ?? "");
@@ -279,6 +281,7 @@ function BrandingPanel() {
       // Every field is sent on every save, so clearing one is expressible: "" means clear.
       const { data } = await api.put<HostBranding>("/api/superadmin/host_branding", {
         product_name: productName,
+        welcome_line: welcomeLine,
         accent_color: accent,
         sidebar_color: sidebar,
         highlight_color: highlight,
@@ -314,7 +317,7 @@ function BrandingPanel() {
     setError(null);
     try {
       const { data } = await api.put<HostBranding>("/api/superadmin/host_branding", {
-        product_name: "", accent_color: "", sidebar_color: "",
+        product_name: "", welcome_line: "", accent_color: "", sidebar_color: "",
         highlight_color: "", icon_key: "", logo_data_url: "",
       });
       hydrate(data);
@@ -332,7 +335,7 @@ function BrandingPanel() {
   }
 
   const ActiveIcon = ICON_CHOICES.find((c) => c.key === iconKey)?.Icon ?? BalanceIcon;
-  const previewName = productName.trim() ? productName.toUpperCase() : "AUTO DRAFTER";
+  const previewName = productName.trim() || DEFAULT_PRODUCT_NAME;
 
   return (
     <Box>
@@ -358,6 +361,16 @@ function BrandingPanel() {
               fullWidth
               slotProps={{ htmlInput: { maxLength: 60 } }}
               helperText="Shown in the wordmark, page titles and exported files."
+            />
+
+            <TextField
+              label="Welcome line"
+              value={welcomeLine}
+              onChange={(e) => setWelcomeLine(e.target.value)}
+              size="small"
+              fullWidth
+              slotProps={{ htmlInput: { maxLength: 160 } }}
+              helperText={`Shown under your name on the home page. Leave empty to show nothing. ${welcomeLine.length}/160`}
             />
 
             <Divider />

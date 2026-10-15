@@ -12,8 +12,6 @@ import './index.css'
 import Routes from './components/Routes/Routes.tsx'
 import { AlertProvider } from './components/Utils/AlertContext.tsx'
 import ErrorBoundary from './components/ErrorHandling/ErrorBoundary.tsx'
-import EscalationWidget from './components/ErrorHandling/EscalationWidget.tsx'
-import CookieConsent from './components/Legal/CookieConsent.tsx'
 import GuidedTour from './components/Tour/GuidedTour.tsx'
 import MlsPresence from './components/Chat/MlsPresence.tsx'
 import { installGlobalErrorListeners } from './components/ErrorHandling/clientLogBuffer.ts'
@@ -31,8 +29,6 @@ createRoot(document.getElementById('root')!).render(
       <AlertProvider>
         <ErrorBoundary>
           <Routes />
-          <EscalationWidget />
-          <CookieConsent />
           <GuidedTour />
           <MlsPresence />
         </ErrorBoundary>

@@ -144,6 +144,12 @@ CREATE TABLE public.affidavit_screening_submissions (
     generic_verification_checked_at timestamp with time zone,
     face_match_distance double precision,
     verified_registry_url text,
+    wrapped_file_key bytea,
+    key_version smallint,
+    key_destroyed_at timestamp with time zone,
+    reviewed_hash text,
+    manifest jsonb,
+    manifest_event_id text,
     CONSTRAINT affidavit_screening_status_check CHECK (((status)::text = ANY (ARRAY[('pending'::character varying)::text, ('approved'::character varying)::text, ('rejected'::character varying)::text])))
 );
 
@@ -2098,6 +2104,13 @@ CREATE INDEX idx_admin_persona_profiles_user_id ON public.admin_persona_profiles
 --
 
 CREATE INDEX idx_affidavit_screening_lawyer_status ON public.affidavit_screening_submissions USING btree (lawyer_id, status, created_at DESC);
+
+
+--
+-- Name: idx_affidavit_submission_manifest_event; Type: INDEX; Schema: public; Owner: test_user
+--
+
+CREATE UNIQUE INDEX idx_affidavit_submission_manifest_event ON public.affidavit_screening_submissions USING btree (manifest_event_id) WHERE (manifest_event_id IS NOT NULL);
 --
 -- Name: idx_audit_logs_category; Type: INDEX; Schema: public; Owner: test_user
 --
@@ -4061,6 +4074,46 @@ SELECT u.id AS user_id,
   LEFT JOIN public.lawyer_approval_requests lar ON lar.user_id = u.id;
 
 -- ---------------------------------------------------------------------------
+-- Mirror of db/migrations/092_lawyer_verification_renewal.sql. Renewal window columns on
+-- lawyer_approval_requests; runs after the 079 backfill above so the approved lawyers loaded by COPY
+-- get last_renewed_at.
+-- ---------------------------------------------------------------------------
+
+ALTER TABLE public.lawyer_approval_requests
+    ADD COLUMN IF NOT EXISTS verification_status VARCHAR(20) NOT NULL DEFAULT 'active',
+    ADD COLUMN IF NOT EXISTS last_renewed_at TIMESTAMPTZ;
+
+DO $$ BEGIN
+    ALTER TABLE public.lawyer_approval_requests
+        ADD CONSTRAINT lawyer_approval_requests_verification_status_check
+            CHECK (verification_status IN ('active', 'revoked'));
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+
+-- Starts every approved lawyer's window today, so the deploy logs nobody out.
+UPDATE public.lawyer_approval_requests
+   SET last_renewed_at = now()
+ WHERE approval_status = 'approved' AND last_renewed_at IS NULL;
+
+-- A fresh approval starts a fresh window. BEFORE trigger on this table only: the 078/079 sync
+-- triggers write approval_status through, and this one just stamps the row they are writing.
+CREATE OR REPLACE FUNCTION public.lawyer_approval_requests_stamp_renewal() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+  IF NEW.approval_status = 'approved'
+     AND (TG_OP = 'INSERT' OR OLD.approval_status IS DISTINCT FROM 'approved') THEN
+    NEW.last_renewed_at := now();
+  END IF;
+  RETURN NEW;
+END $$;
+
+DROP TRIGGER IF EXISTS trg_lawyer_approval_requests_stamp_renewal ON public.lawyer_approval_requests;
+CREATE TRIGGER trg_lawyer_approval_requests_stamp_renewal
+    BEFORE INSERT OR UPDATE OF approval_status ON public.lawyer_approval_requests
+    FOR EACH ROW
+    EXECUTE FUNCTION public.lawyer_approval_requests_stamp_renewal();
+
+-- ---------------------------------------------------------------------------
 -- Mirror of db/migrations/080_slot_payments.sql. slot_payments takes the five payment-rail columns off
 -- lawyer_time_slots; the old columns stay until the contract migration, kept in step by triggers in both
 -- directions. CI loads only this file. The COPY above loads lawyer_time_slots with the OLD column list, so
@@ -4243,6 +4296,242 @@ BEGIN
   RETURN NEW;
 END $$;
 
+-- ---------------------------------------------------------------------------
+-- Mirror of db/migrations/082_lar_previously_approved.sql. previously_approved moves onto
+-- lawyer_approval_requests (clients/paralegals/Host reset to false); users.previously_approved stays until the
+-- contract migration, kept in step by the extended two-way triggers. CI loads only this file.
+-- ---------------------------------------------------------------------------
+ALTER TABLE public.lawyer_approval_requests
+    ADD COLUMN IF NOT EXISTS previously_approved BOOLEAN NOT NULL DEFAULT false;
+
+-- Backfill BEFORE the triggers are extended, so the trigger is not what does the work.
+UPDATE public.lawyer_approval_requests lar
+   SET previously_approved = u.previously_approved
+  FROM public.users u
+ WHERE u.id = lar.user_id
+   AND u.previously_approved
+   AND NOT lar.previously_approved;
+
+-- Only lawyers have an approval to latch. Runs before the extended trigger exists, and `previously_approved`
+-- is not in the old trigger's column list, so it fires nothing.
+UPDATE public.users
+   SET previously_approved = false
+ WHERE role <> 'lawyer'
+   AND previously_approved;
+
+-- ---------------------------------------------------------------------------
+-- users -> lawyer tables: now mirrors previously_approved too. (Same function as 078/079, one column added.)
+-- ---------------------------------------------------------------------------
+CREATE OR REPLACE FUNCTION public.users_sync_lawyer_tables() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+  IF NEW.role <> 'lawyer' THEN
+    RETURN NULL;
+  END IF;
+
+  INSERT INTO public.lawyer_profiles (user_id, consultation_fee_sats, probono_annual_limit)
+  VALUES (NEW.id, NEW.consultation_fee_sats, NEW.probono_annual_limit)
+  ON CONFLICT (user_id) DO UPDATE
+     SET consultation_fee_sats = EXCLUDED.consultation_fee_sats,
+         probono_annual_limit  = EXCLUDED.probono_annual_limit,
+         updated_at            = now()
+   WHERE (lawyer_profiles.consultation_fee_sats, lawyer_profiles.probono_annual_limit)
+         IS DISTINCT FROM (EXCLUDED.consultation_fee_sats, EXCLUDED.probono_annual_limit);
+
+  -- Lazy: only create the payment row once there is something to put in it.
+  IF EXISTS (SELECT 1 FROM public.lawyer_payment_methods WHERE user_id = NEW.id)
+     OR NEW.onchain_address IS NOT NULL OR NEW.btcpay_url IS NOT NULL
+     OR NEW.btcpay_store_id IS NOT NULL OR NEW.btcpay_api_key_enc IS NOT NULL
+     OR NEW.nwc_connection_enc IS NOT NULL OR NEW.bolt12_offer IS NOT NULL THEN
+    INSERT INTO public.lawyer_payment_methods
+           (user_id, onchain_address, btcpay_url, btcpay_store_id, btcpay_api_key_enc,
+            nwc_connection_enc, bolt12_offer)
+    VALUES (NEW.id, NEW.onchain_address, NEW.btcpay_url, NEW.btcpay_store_id,
+            NEW.btcpay_api_key_enc, NEW.nwc_connection_enc, NEW.bolt12_offer)
+    ON CONFLICT (user_id) DO UPDATE
+       SET onchain_address    = EXCLUDED.onchain_address,
+           btcpay_url         = EXCLUDED.btcpay_url,
+           btcpay_store_id    = EXCLUDED.btcpay_store_id,
+           btcpay_api_key_enc = EXCLUDED.btcpay_api_key_enc,
+           nwc_connection_enc = EXCLUDED.nwc_connection_enc,
+           bolt12_offer       = EXCLUDED.bolt12_offer,
+           updated_at         = now()
+     WHERE (lawyer_payment_methods.onchain_address, lawyer_payment_methods.btcpay_url,
+            lawyer_payment_methods.btcpay_store_id, lawyer_payment_methods.btcpay_api_key_enc,
+            lawyer_payment_methods.nwc_connection_enc, lawyer_payment_methods.bolt12_offer)
+           IS DISTINCT FROM
+           (EXCLUDED.onchain_address, EXCLUDED.btcpay_url, EXCLUDED.btcpay_store_id,
+            EXCLUDED.btcpay_api_key_enc, EXCLUDED.nwc_connection_enc, EXCLUDED.bolt12_offer);
+  END IF;
+
+  INSERT INTO public.lawyer_approval_requests
+         (user_id, approval_status, rejection_feedback, reviewed_at, live_check_photo,
+          previously_approved)
+  VALUES (NEW.id, NEW.approval_status, NEW.rejection_feedback, NEW.reviewed_at, NEW.live_check_photo,
+          NEW.previously_approved)
+  ON CONFLICT (user_id) DO UPDATE
+     SET approval_status     = EXCLUDED.approval_status,
+         rejection_feedback  = EXCLUDED.rejection_feedback,
+         reviewed_at         = EXCLUDED.reviewed_at,
+         live_check_photo    = EXCLUDED.live_check_photo,
+         previously_approved = EXCLUDED.previously_approved,
+         updated_at          = now()
+   WHERE (lawyer_approval_requests.approval_status, lawyer_approval_requests.rejection_feedback,
+          lawyer_approval_requests.reviewed_at, lawyer_approval_requests.live_check_photo,
+          lawyer_approval_requests.previously_approved)
+         IS DISTINCT FROM
+         (EXCLUDED.approval_status, EXCLUDED.rejection_feedback, EXCLUDED.reviewed_at,
+          EXCLUDED.live_check_photo, EXCLUDED.previously_approved);
+
+  RETURN NULL;
+END $$;
+
+-- A trigger's column list cannot be altered in place; previously_approved joins the others.
+DROP TRIGGER IF EXISTS trg_users_sync_lawyer_tables ON public.users;
+CREATE TRIGGER trg_users_sync_lawyer_tables
+    AFTER INSERT OR UPDATE OF role, is_lawyer, consultation_fee_sats, probono_annual_limit,
+                              onchain_address, btcpay_url, btcpay_store_id, btcpay_api_key_enc,
+                              nwc_connection_enc, bolt12_offer,
+                              approval_status, rejection_feedback, reviewed_at, live_check_photo,
+                              previously_approved
+    ON public.users
+    FOR EACH ROW WHEN (pg_trigger_depth() = 0)
+    EXECUTE FUNCTION public.users_sync_lawyer_tables();
+
+-- ---------------------------------------------------------------------------
+-- lawyer tables -> users: so a rolled-back image reads the current latch.
+-- ---------------------------------------------------------------------------
+CREATE OR REPLACE FUNCTION public.lawyer_approval_requests_sync_users() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+  UPDATE public.users
+     SET approval_status     = NEW.approval_status,
+         rejection_feedback  = NEW.rejection_feedback,
+         reviewed_at         = NEW.reviewed_at,
+         live_check_photo    = NEW.live_check_photo,
+         previously_approved = NEW.previously_approved
+   WHERE id = NEW.user_id
+     AND (approval_status, rejection_feedback, reviewed_at, live_check_photo, previously_approved)
+         IS DISTINCT FROM
+         (NEW.approval_status, NEW.rejection_feedback, NEW.reviewed_at, NEW.live_check_photo,
+          NEW.previously_approved);
+  RETURN NULL;
+END $$;
+
+-- ---------------------------------------------------------------------------
+-- Mirror of db/migrations/100_role_vocabulary_flip_to_host.sql. Stage B of the super_admin -> host rename: stored Host rows become 'host' (users, tab matrix, badges, tickets, tours).
+-- CI loads only this file.
+-- ---------------------------------------------------------------------------
+CREATE OR REPLACE FUNCTION public.users_sync_role() RETURNS trigger
+LANGUAGE plpgsql AS $$
+DECLARE
+  from_flags text := CASE
+                       WHEN NEW.is_super_admin THEN 'host'
+                       WHEN NEW.is_paralegal   THEN 'paralegal'
+                       WHEN NEW.is_lawyer      THEN 'lawyer'
+                       ELSE 'client'
+                     END;
+BEGIN
+  IF TG_OP = 'INSERT' THEN
+    IF NEW.role = 'client' AND from_flags <> 'client' THEN
+      NEW.role := from_flags;
+    END IF;
+  ELSIF NEW.role IS NOT DISTINCT FROM OLD.role
+        AND (NEW.is_super_admin, NEW.is_paralegal, NEW.is_lawyer)
+            IS DISTINCT FROM (OLD.is_super_admin, OLD.is_paralegal, OLD.is_lawyer) THEN
+    NEW.role := from_flags;
+  END IF;
+
+  NEW.is_super_admin := (NEW.role IN ('super_admin', 'host'));
+  NEW.is_paralegal   := (NEW.role = 'paralegal');
+  NEW.is_lawyer      := (NEW.role = 'lawyer');
+  RETURN NEW;
+END $$;
+
+UPDATE public.users SET role = 'host' WHERE role = 'super_admin';
+
+UPDATE public.persona_tab_permissions SET role = 'host' WHERE role = 'super_admin';
+
+UPDATE public.account_badges SET badge_type = 'host' WHERE badge_type = 'super_admin';
+
+UPDATE public.support_tickets SET reporter_role = 'host' WHERE reporter_role = 'super_admin';
+
+-- The design stores the tour role under the new name too. (api/account_tour.rs excludes the Host from tours,
+-- so the old value could never cause a replay; this is only vocabulary.)
+UPDATE public.users
+   SET tours_completed = array_replace(tours_completed, 'super_admin', 'host')
+ WHERE 'super_admin' = ANY (tours_completed);
+
+-- ---------------------------------------------------------------------------
+-- Mirror of db/migrations/101_drop_superseded_structures.sql. Drops the approval/tickets compatibility views, referrals.booking_id, lawyer_practice_areas.practice_area, invoices.platform_wallet.
+-- CI loads only this file.
+-- ---------------------------------------------------------------------------
+DROP VIEW IF EXISTS public.approval;
+DROP VIEW IF EXISTS public.tickets;
+
+-- (dropping the column also drops uq_referral_booking_recipient, a UNIQUE constraint over it)
+ALTER TABLE public.referrals DROP COLUMN IF EXISTS booking_id;
+
+ALTER TABLE public.lawyer_practice_areas DROP COLUMN IF EXISTS practice_area;
+
+ALTER TABLE public.invoices DROP COLUMN IF EXISTS platform_wallet;
+
+-- ---------------------------------------------------------------------------
+-- Mirror of db/migrations/103_drop_users_legacy_columns.sql. users drops the sync triggers and the 16 columns that moved to users.role / lawyer_profiles / lawyer_payment_methods / lawyer_approval_requests.
+-- CI loads only this file.
+-- ---------------------------------------------------------------------------
+DROP TRIGGER IF EXISTS trg_users_sync_role                    ON public.users;
+DROP TRIGGER IF EXISTS trg_users_sync_lawyer_tables           ON public.users;
+DROP TRIGGER IF EXISTS trg_lawyer_profiles_sync_users         ON public.lawyer_profiles;
+DROP TRIGGER IF EXISTS trg_lawyer_payment_methods_sync_users  ON public.lawyer_payment_methods;
+DROP TRIGGER IF EXISTS trg_lawyer_approval_requests_sync_users ON public.lawyer_approval_requests;
+
+DROP FUNCTION IF EXISTS public.users_sync_role();
+DROP FUNCTION IF EXISTS public.users_sync_lawyer_tables();
+DROP FUNCTION IF EXISTS public.lawyer_profiles_sync_users();
+DROP FUNCTION IF EXISTS public.lawyer_payment_methods_sync_users();
+DROP FUNCTION IF EXISTS public.lawyer_approval_requests_sync_users();
+
+DROP INDEX IF EXISTS public.uq_users_lawyer_approved;
+DROP INDEX IF EXISTS public.idx_users_lawyer_cleanup_scan_v2;
+
+ALTER TABLE public.users
+    DROP COLUMN IF EXISTS is_lawyer,
+    DROP COLUMN IF EXISTS is_paralegal,
+    DROP COLUMN IF EXISTS is_super_admin,
+    DROP COLUMN IF EXISTS consultation_fee_sats,
+    DROP COLUMN IF EXISTS probono_annual_limit,
+    DROP COLUMN IF EXISTS onchain_address,
+    DROP COLUMN IF EXISTS btcpay_url,
+    DROP COLUMN IF EXISTS btcpay_store_id,
+    DROP COLUMN IF EXISTS btcpay_api_key_enc,
+    DROP COLUMN IF EXISTS nwc_connection_enc,
+    DROP COLUMN IF EXISTS bolt12_offer,
+    DROP COLUMN IF EXISTS approval_status,
+    DROP COLUMN IF EXISTS rejection_feedback,
+    DROP COLUMN IF EXISTS reviewed_at,
+    DROP COLUMN IF EXISTS live_check_photo,
+    DROP COLUMN IF EXISTS previously_approved;
+
+-- ---------------------------------------------------------------------------
+-- Mirror of db/migrations/104_drop_slot_payment_columns.sql. lawyer_time_slots drops the five payment columns now in slot_payments.
+-- CI loads only this file.
+-- ---------------------------------------------------------------------------
+DROP TRIGGER IF EXISTS trg_lawyer_time_slots_sync_slot_payments ON public.lawyer_time_slots;
+DROP TRIGGER IF EXISTS trg_slot_payments_sync_lawyer_time_slots ON public.slot_payments;
+DROP FUNCTION IF EXISTS public.lawyer_time_slots_sync_slot_payments();
+DROP FUNCTION IF EXISTS public.slot_payments_sync_lawyer_time_slots();
+
+DROP INDEX IF EXISTS public.ux_lawyer_time_slots_invoice_id;
+DROP INDEX IF EXISTS public.ux_lawyer_time_slots_onchain_payment_id;
+
+ALTER TABLE public.lawyer_time_slots
+    DROP COLUMN IF EXISTS payment_tier,
+    DROP COLUMN IF EXISTS lightning_payment_hash,
+    DROP COLUMN IF EXISTS payment_proof_key,
+    DROP COLUMN IF EXISTS invoice_id,
+    DROP COLUMN IF EXISTS onchain_payment_id;
+
 -- Mirror of db/migrations/090_vd_report_outbox.sql. Outbox columns for sending tickets to the
 -- reporter's MIL - Offline phone.
 -- ============================================================
@@ -4348,4 +4637,131 @@ CREATE TABLE IF NOT EXISTS public.service_incidents (
 CREATE INDEX IF NOT EXISTS idx_service_incidents_started_at
     ON public.service_incidents (started_at DESC);
 
+-- ---------------------------------------------------------------------------
+-- Mirror of db/migrations/093_lawyer_roll_number_link.sql. Roll-number hash columns, retired badge
+-- columns, and the badge npub FKs re-added with ON UPDATE CASCADE.
+-- ---------------------------------------------------------------------------
+
+ALTER TABLE public.lawyer_profiles ADD COLUMN IF NOT EXISTS roll_number_hmac TEXT;
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_lawyer_profiles_roll_number_hmac
+    ON public.lawyer_profiles (roll_number_hmac)
+    WHERE roll_number_hmac IS NOT NULL;
+
+ALTER TABLE public.affidavit_screening_submissions ADD COLUMN IF NOT EXISTS roll_number_hmac TEXT;
+
+ALTER TABLE public.account_badges
+    ADD COLUMN IF NOT EXISTS retired_npub TEXT,
+    ADD COLUMN IF NOT EXISTS retired_reviewed_hash TEXT;
+
+ALTER TABLE public.account_badges DROP CONSTRAINT IF EXISTS account_badges_npub_fkey;
+ALTER TABLE public.account_badges
+    ADD CONSTRAINT account_badges_npub_fkey FOREIGN KEY (npub) REFERENCES public.users(npub)
+        ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- ---------------------------------------------------------------------------
+-- Mirror of db/migrations/096_affidavit_watermark.sql. Watermarked-copy hash, wrapped key and
+-- object keys on submissions, plus the ingest match pointer.
+-- ---------------------------------------------------------------------------
+
+ALTER TABLE public.affidavit_screening_submissions
+    ADD COLUMN IF NOT EXISTS watermark_hash                  text,
+    ADD COLUMN IF NOT EXISTS watermark_file_key              bytea,
+    ADD COLUMN IF NOT EXISTS watermark_key_version           smallint,
+    ADD COLUMN IF NOT EXISTS watermark_affidavit_key         text,
+    ADD COLUMN IF NOT EXISTS watermark_id_card_key           text,
+    ADD COLUMN IF NOT EXISTS watermark_files                 jsonb,
+    ADD COLUMN IF NOT EXISTS matched_watermark_submission_id bigint,
+    ADD COLUMN IF NOT EXISTS watermark_issuer               text;
+
+CREATE INDEX IF NOT EXISTS idx_affidavit_submissions_watermark_hash
+    ON public.affidavit_screening_submissions (watermark_hash)
+    WHERE watermark_hash IS NOT NULL;
+
 -- =====================================================
+
+-- ---------------------------------------------------------------------------
+-- Mirror of db/migrations/097_lawyer_display_names.sql. Verified name and stored Nostr display
+-- name on lawyer_profiles, with the backfill of verified_name for approved lawyers.
+-- ---------------------------------------------------------------------------
+
+ALTER TABLE public.lawyer_profiles
+    ADD COLUMN IF NOT EXISTS verified_name TEXT,
+    ADD COLUMN IF NOT EXISTS nostr_display_name TEXT,
+    ADD COLUMN IF NOT EXISTS nostr_display_name_updated_at TIMESTAMPTZ;
+
+DO $$
+BEGIN
+    ALTER TABLE public.lawyer_profiles
+        ADD CONSTRAINT lawyer_profiles_nostr_display_name_len
+        CHECK (nostr_display_name IS NULL OR char_length(nostr_display_name) <= 100);
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+
+-- Backfill: the verified name of an already approved lawyer, from the latest approved submission.
+
+-- 099_lawyer_key_compromised
+ALTER TABLE public.lawyer_approval_requests
+    DROP CONSTRAINT IF EXISTS lawyer_approval_requests_verification_status_check;
+
+DO $$ BEGIN
+    ALTER TABLE public.lawyer_approval_requests
+        ADD CONSTRAINT lawyer_approval_requests_verification_status_check
+            CHECK (verification_status IN ('active', 'revoked', 'compromised'));
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+
+-- Mirror of db/migrations/095_probono_code_hash.sql. Pro bono codes are stored as a hash plus
+-- the HMAC inputs; CI loads only this file, never db/migrations/.
+
+ALTER TABLE public.pro_bono_codes
+    ADD COLUMN IF NOT EXISTS code_hash TEXT,
+    ADD COLUMN IF NOT EXISTS code_kind TEXT NOT NULL DEFAULT 'legacy',
+    ADD COLUMN IF NOT EXISTS code_issued_at_unix BIGINT,
+    ADD COLUMN IF NOT EXISTS code_nonce TEXT;
+
+ALTER TABLE public.pro_bono_codes ALTER COLUMN code DROP NOT NULL;
+
+DO $$ BEGIN
+    ALTER TABLE public.pro_bono_codes
+        ADD CONSTRAINT pro_bono_codes_code_kind_check
+        CHECK (code_kind IN ('legacy', 'direct', 'submission'));
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+
+UPDATE public.pro_bono_codes
+SET code_hash = encode(
+        sha256(convert_to(
+            translate(upper(regexp_replace(code, '[[:space:]-]', '', 'g')), 'OIL', '011'),
+            'UTF8')),
+        'hex')
+WHERE code_hash IS NULL AND code IS NOT NULL;
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_pro_bono_codes_code_hash
+    ON public.pro_bono_codes (code_hash);
+
+-- Mirror of db/migrations/098_host_branding_welcome_line.sql: host-set landing page welcome
+-- line, capped at 160 characters.
+
+ALTER TABLE public.host_branding ADD COLUMN IF NOT EXISTS welcome_line TEXT;
+
+DO $$
+BEGIN
+    ALTER TABLE public.host_branding
+        ADD CONSTRAINT host_branding_welcome_line_len CHECK (
+            welcome_line IS NULL OR char_length(welcome_line) BETWEEN 1 AND 160
+        );
+EXCEPTION
+    WHEN duplicate_object THEN NULL;
+END $$;
+
+-- ---------------------------------------------------------------------------
+-- Fixture data only, no structural change: give the pre-matters rows this fixture carries an owner, so
+-- the NOT NULL migration (102) applies cleanly on top of it instead of falling back to a NOT VALID check.
+-- Requests 1-5 keep their ids (the approvals Postman collection addresses them) and are attributed to a
+-- fixture client; case documents with no matter have no recoverable owner and are test data, so they go.
+-- The shared dev DB gets the same result from the hand-run db/one-off/2026-10-02-legacy-rows.sql, which
+-- archives what it removes. Never part of a migration: it would delete rows on a real server.
+-- ---------------------------------------------------------------------------
+UPDATE public.probono_requests SET client_id = 108 WHERE client_id IS NULL;
+DELETE FROM public.case_documents WHERE matter_id IS NULL;

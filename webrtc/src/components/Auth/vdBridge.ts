@@ -47,10 +47,19 @@
   `VdBridgeNavigator.tsx` reads it back out on that page's first render. Both
   paths verify with the same backend call and set the same session state; only
   how the signed payload arrives differs.
+
+  A THIRD MESSAGE GOES THE OTHER WAY: VD's report button posts
+  `vd-ad-errors-request` and this page answers with its recent error lines, so
+  a report filed from inside the app carries them. Unlike login, nothing
+  server-side protects that reply, and this app sends no X-Frame-Options, so any
+  site can frame it. The paragraph above about origins is true of login only:
+  here the origin allowlist IS the boundary, which is why it is an exact match
+  on VD's Tauri 2 origins and must not be loosened to make a device work.
 */
 
 import api from "../Utils/apiClient";
 import { clearPendingLawyerSignupKey, setActiveAuthContext } from "../Utils/AuthContext";
+import { getRecentLogs, MAX_CLIENT_LOG_ENTRIES } from "../ErrorHandling/clientLogBuffer";
 import { applyLoginSideEffects } from "./applyLoginSideEffects";
 import type { UnifiedLoginResponse } from "./loginPolicy";
 
@@ -143,12 +152,38 @@ export function setBridgeConfirm(ask: ((payload: BridgeLoginPayload) => Promise<
   askToConfirm = ask;
 }
 
+const VD_ORIGINS = new Set(["tauri://localhost", "http://tauri.localhost", "https://tauri.localhost"]);
+
+export function isVdOrigin(origin: string): boolean {
+  return VD_ORIGINS.has(origin);
+}
+
+export function errorsForVd(): string[] {
+  return getRecentLogs(MAX_CLIENT_LOG_ENTRIES)
+    .filter((e) => e.level === "error" || e.level === "fatal")
+    .map((e) => e.message);
+}
+
+// A bug report filed from the MoreInLaw app arrives without this page's recent
+// errors when this stays silent, which is also what an older build does, so
+// every refusal here must be a quiet `false`, never a reply.
+export function answerVdErrorRequest(ev: MessageEvent): boolean {
+  if (ev.data?.type !== "vd-ad-errors-request") return false;
+  if (ev.source !== window.parent || !isVdOrigin(ev.origin)) return false;
+
+  ev.source.postMessage({ type: "vd-ad-errors", errors: errorsForVd() }, {
+    targetOrigin: ev.origin,
+  } as WindowPostMessageOptions);
+  return true;
+}
+
 export function installVdBridgeListener(): void {
   // Only meaningful when this app is embedded. Cheap to check, not a security
   // boundary: it just skips adding a listener that would never fire standalone.
   if (window.self === window.top) return;
 
   window.addEventListener("message", (ev: MessageEvent) => {
+    if (answerVdErrorRequest(ev)) return;
     if (!isBridgeLoginMessage(ev.data) || handling) return;
     handling = true;
 

@@ -22,6 +22,7 @@ pub const BRAND_ICON_KEYS: &[&str] = &[
 /// The branding GET is public and runs on every page load, so the logo rides the critical path.
 pub const MAX_LOGO_BYTES: usize = 256 * 1024;
 pub const MAX_PRODUCT_NAME_LEN: usize = 60;
+pub const MAX_WELCOME_LINE_LEN: usize = 160;
 
 /// Declared MIME paired with the magic bytes that must actually be present. No SVG: it can
 /// carry `<script>` and renders inline.
@@ -34,6 +35,7 @@ const ALLOWED_LOGO_TYPES: &[(&str, &[&[u8]])] = &[
 #[derive(Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct HostBrandingResponse {
     pub product_name: Option<String>,
+    pub welcome_line: Option<String>,
     pub accent_color: Option<String>,
     pub sidebar_color: Option<String>,
     pub highlight_color: Option<String>,
@@ -44,6 +46,7 @@ pub struct HostBrandingResponse {
 #[derive(Debug, Default, Deserialize)]
 pub struct UpdateHostBrandingRequest {
     pub product_name: Option<String>,
+    pub welcome_line: Option<String>,
     pub accent_color: Option<String>,
     pub sidebar_color: Option<String>,
     pub highlight_color: Option<String>,
@@ -120,6 +123,26 @@ pub fn validate_product_name(raw: Option<&String>) -> Result<FieldUpdate, String
     if trimmed.chars().count() > MAX_PRODUCT_NAME_LEN {
         return Err(format!(
             "The product name cannot be longer than {MAX_PRODUCT_NAME_LEN} characters."
+        ));
+    }
+    Ok(FieldUpdate::Set(trimmed.to_string()))
+}
+
+/// Free text shown under the name on the landing page: same rules as the name, longer cap.
+pub fn validate_welcome_line(raw: Option<&String>) -> Result<FieldUpdate, String> {
+    let Some(raw) = raw else {
+        return Ok(FieldUpdate::Unchanged);
+    };
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(FieldUpdate::Clear);
+    }
+    if trimmed.chars().any(is_disallowed_in_name) {
+        return Err("The welcome line cannot contain control or text-direction characters.".into());
+    }
+    if trimmed.chars().count() > MAX_WELCOME_LINE_LEN {
+        return Err(format!(
+            "The welcome line cannot be longer than {MAX_WELCOME_LINE_LEN} characters."
         ));
     }
     Ok(FieldUpdate::Set(trimmed.to_string()))
@@ -279,6 +302,24 @@ mod tests {
         );
         assert!(validate_product_name(s(&"a".repeat(MAX_PRODUCT_NAME_LEN + 1)).as_ref()).is_err());
         assert!(validate_product_name(s(&"ñ".repeat(MAX_PRODUCT_NAME_LEN)).as_ref()).is_ok());
+    }
+
+    #[test]
+    fn welcome_line_rules() {
+        assert_eq!(validate_welcome_line(None).unwrap(), FieldUpdate::Unchanged);
+        assert_eq!(
+            validate_welcome_line(s("  ").as_ref()).unwrap(),
+            FieldUpdate::Clear
+        );
+        assert_eq!(
+            validate_welcome_line(s("  Hello  ").as_ref()).unwrap(),
+            FieldUpdate::Set("Hello".into())
+        );
+        assert!(validate_welcome_line(s("a\nb").as_ref()).is_err());
+        assert!(validate_welcome_line(s("a\u{202E}b").as_ref()).is_err());
+        let ok = "ñ".repeat(MAX_WELCOME_LINE_LEN);
+        assert!(validate_welcome_line(s(&ok).as_ref()).is_ok());
+        assert!(validate_welcome_line(s(&"a".repeat(MAX_WELCOME_LINE_LEN + 1)).as_ref()).is_err());
     }
 
     #[test]
