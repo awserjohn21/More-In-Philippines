@@ -15,6 +15,44 @@ export function triggerUnreadRefresh(): void {
   window.dispatchEvent(new CustomEvent(UNREAD_REFRESH_EVENT));
 }
 
+/**
+ * Fired when `MlsPresence` records a background message or a new conversation, so the
+ * Messages pages reload their conversation list at once instead of on their 15s poll.
+ * Separate from UNREAD_REFRESH_EVENT on purpose: the pages fire that one after every
+ * reload, so listening to it would loop.
+ */
+const CONVERSATION_LIST_CHANGED_EVENT = "chat-conversation-list-changed";
+/** Several messages arriving together cause one reload, not one each. */
+const LIST_CHANGE_COALESCE_MS = 250;
+
+export function notifyConversationListChanged(): void {
+  window.dispatchEvent(new CustomEvent(CONVERSATION_LIST_CHANGED_EVENT));
+}
+
+/** Calls `onChange` (at most once per burst) whenever the conversation list changed in the background. */
+export function useConversationListChanged(onChange: () => void): void {
+  const onChangeRef = useRef(onChange);
+  useEffect(() => {
+    onChangeRef.current = onChange;
+  }, [onChange]);
+
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const onEvent = () => {
+      if (timer) return;
+      timer = setTimeout(() => {
+        timer = null;
+        onChangeRef.current();
+      }, LIST_CHANGE_COALESCE_MS);
+    };
+    window.addEventListener(CONVERSATION_LIST_CHANGED_EVENT, onEvent);
+    return () => {
+      window.removeEventListener(CONVERSATION_LIST_CHANGED_EVENT, onEvent);
+      if (timer) clearTimeout(timer);
+    };
+  }, []);
+}
+
 /** `peer_user_id`/`peer_npub` are needed to cross-reference the local chat cache for the
  * MLS-transport unread fix below; the message pages map the rest of the full row. */
 interface UnreadRow {

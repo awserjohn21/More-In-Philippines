@@ -60,7 +60,8 @@ What does what, and the one line to grep for it:
 | --- | --- | --- |
 | Real MLS state lives here | `mls-wasm/src/lib.rs` | `mdk: MDK<MdkMemoryStorage>` |
 | Snapshot export/import | `mls-wasm/src/storage/persist.rs` | `pub(crate) fn export_snapshot_bytes(storage: &MdkMemoryStorage)` |
-| JS engine API, restores from snapshot | `src/components/Utils/mlsEngine.ts` | `createEngine(secretKey: string, snapshotHex?: string)` |
+| JS engine API, restores from snapshot | `src/components/Utils/mlsEngine.ts` | `createEngine(secretKey: string, snapshotHex?: string, deviceId?: string)` |
+| Chat in one tab per account | `src/components/Chat/chatTabLock.ts` | `export function createChatTabLock({` |
 | One engine per session | `src/components/Utils/mlsEngineShared.ts` | `getSharedMlsSession(nsec: string)` |
 | Relay I/O only, no own relay list | `src/components/Utils/mlsTransport.ts` | `openInbox(session, ownPubkeyHex, ownSecretKey, relays, handlers, pool)` |
 | Handshake + history replay | `src/components/Utils/mlsChatSocket.ts` | `private async loadHistory(groupId: string)` |
@@ -116,6 +117,33 @@ the code deals with explicitly:
   live is therefore recorded explicitly, per peer, next to the snapshot
   (`putCachedActiveGroupId`) rather than guessed on each reload.
 
+**Several devices, one tab per account:**
+
+- **One tab per account in each browser** (`chatTabLock.ts`). The first tab to
+  log in takes a Web Lock (`navigator.locks`) for the account and runs chat.
+  Any other tab of that account shows "Chat is open in another tab." with a
+  "Use it here" button. Opening a conversation or joining a call in a tab moves
+  chat there: the old tab saves its snapshot and stops before the new one loads
+  it, coordinated over a `BroadcastChannel`. This is deliberate. Two tabs
+  running the same keys would each move the MLS state forward and overwrite
+  each other's saved snapshot, and messages would be lost.
+- **Several devices of one account** (`VITE_CHAT_MULTI_DEVICE`, on by
+  default). Each install has its own device id, kept with the chat keys in
+  IndexedDB (`getCachedDeviceId`), so the first login after a logout is a new
+  device. A new 1:1 room is built with every device of both people that has a
+  live key (`fetchRoomDevices`, then `createGroupWithMembers`). Logout retires
+  this device's key (`retireThisDevice`) so new rooms stop including it. Set to
+  `false`, a room is built from the other person's newest key only, as before.
+- **Delivery to someone offline or logged out** (`VITE_CHAT_OFFLINE_DELIVERY`,
+  on by default). Chat keys and invitations up to a week old are accepted
+  (`DM_KEY_PACKAGE_MAX_AGE_S`, `OFFLINE_WELCOME_MAX_AGE_S`), and conversations
+  catch up in the background. Set to `false`, both people must be online, as
+  before.
+- **Both switches are build-time.** Vite bakes them into the bundle, read in
+  `src/config/api.ts`. They're build args in `Dockerfile.frontend`, defaulting
+  to `true`, so changing one means rebuilding the web image. Either can be
+  turned off without a code change.
+
 ## 3. Security
 
 **Protected:**
@@ -135,7 +163,10 @@ the code deals with explicitly:
 - The IndexedDB snapshot stores real MLS private key material in plaintext.
   Local access to the browser's storage, or malware, could read it. No
   encryption at rest yet.
-- No multi-device or multi-tab support for one account.
+- A device has only the messages sent after it joined a room. Earlier history
+  stays on the devices that received it (an MLS property: a new member can't
+  read what came before). Chat also runs in one tab per account in each
+  browser, by design (see "Several devices, one tab per account" above).
 - Old key packages and invites pile up forever on public relays (Nostr has no
   delete). Filtered by age on the client, not actually removed.
 - A message sent into a group the peer can never join (see "Logout, relogin,

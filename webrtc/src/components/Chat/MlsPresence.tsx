@@ -2,18 +2,26 @@ import { useEffect, useRef } from "react";
 import { nip19 } from "nostr-tools";
 import { useTokenState } from "../States/AuthStates";
 import { getNamespacedAccountInfo } from "../Utils/AuthContext";
-import { CHAT_TRANSPORT } from "../../config/api";
+import { CHAT_OFFLINE_DELIVERY, CHAT_TRANSPORT } from "../../config/api";
 import { isMlsSupported } from "../Utils/mlsEngine";
 import { getSharedMlsSession, ensureOwnKeyPackagePublished, KEY_PACKAGE_REFRESH_MS } from "../Utils/mlsEngineShared";
 import { getSharedInbox } from "../Utils/mlsInboxShared";
-import { isAckMessage, isRoomControlMessage, isRoomGroupForDm, isRoomName } from "../Utils/mlsGroupKind";
+import { ACK_OF_TAG, isAckMessage, isRoomControlMessage, isRoomGroupForDm, isRoomName } from "../Utils/mlsGroupKind";
 import { isRetiredRoomGroup } from "../Utils/mlsChatSocket";
 import { mlsToChatMessage } from "../Utils/mlsChatMessage";
 import { putCachedMessages } from "../Utils/chatCache";
-import { resolveMlsRelays } from "../Utils/mlsTransport";
-import { fetchDmRelays, DEFAULT_RELAYS } from "../Utils/NostrUtilsGlobal";
+import { resolveMlsRelays, sendGroupMessage } from "../Utils/mlsTransport";
+import { convertToHex, fetchDmRelays, DEFAULT_RELAYS } from "../Utils/NostrUtilsGlobal";
 import { showAlert } from "../Utils/AlertContext";
-import { triggerUnreadRefresh } from "../../hooks/useUnreadMessages";
+import { notifyConversationListChanged, triggerUnreadRefresh } from "../../hooks/useUnreadMessages";
+import { isChatOpenWith } from "./openChats";
+import { announceNewMessage } from "./newMessageNotice";
+import { createDmCatchUp, type DmCatchUp } from "./dmCatchUp";
+import api from "../Utils/apiClient";
+import { getCachedPeerInvite, putCachedPeerInvite } from "../Utils/mlsStateCache";
+import type { ChatMessage } from "../Utils/chatSocket";
+import { chatMayRunHere } from "./chatOwnership";
+import { useChatOwnerGate } from "./useChatOwnerGate";
 
 const log = (...args: unknown[]) => console.debug("[mls-presence]", ...args);
 
@@ -60,6 +68,14 @@ export default function MlsPresence() {
   const npub = useTokenState((s) => s.npub);
   const authContext = useTokenState((s) => s.authContext);
   const lastToastAtRef = useRef(0);
+  const runsMlsChat =
+    CHAT_TRANSPORT === "mls" &&
+    loggedIn &&
+    (authContext === "client" || authContext === "lawyer") &&
+    !!getNamespacedAccountInfo().nsec &&
+    isMlsSupported();
+  // Presence never pulls chat to this tab, it only claims chat when no tab has it.
+  const ownership = useChatOwnerGate(runsMlsChat ? npub : null, null);
 
   useEffect(() => {
     if (CHAT_TRANSPORT !== "mls") {
@@ -76,12 +92,16 @@ export default function MlsPresence() {
     if (!isMlsSupported()) {
       return; // no WebAssembly support
     }
+    if (!chatMayRunHere()) {
+      return; // another tab of this account runs chat; this effect re-runs if that changes
+    }
     const nsec = accountInfo.nsec as string;
 
     let cancelled = false;
     let heartbeat: ReturnType<typeof setInterval> | null = null;
     let unregisterWelcome: (() => void) | null = null;
     let unregisterUnrouted: (() => void) | null = null;
+    let catchUp: DmCatchUp | null = null;
     const startedAtMs = Date.now();
     let keyPackageFailures = 0;
     let warnedAboutKeyPackage = false;
@@ -157,21 +177,83 @@ export default function MlsPresence() {
       }
       const ownSk = decoded.data as Uint8Array;
 
+      const ownNpub = nip19.npubEncode(ownPubkeyHex);
+
+      /** A 1:1 message for a chat that isn't on screen: list, badge, and the card or alert. */
+      const recordBackgroundMessage = async (peerHex: string, peerNpub: string, message: ChatMessage, createdAtMs: number) => {
+        await putCachedMessages(ownNpub, peerNpub, [message]);
+        log("background message recorded for the conversation list and badge");
+        triggerUnreadRefresh();
+        notifyConversationListChanged();
+        // No pop-up for the chat already on screen: the message shows there itself. The
+        // card in the client/lawyer layouts can open the chat; a page without one gets the
+        // plain alert, so no message goes unannounced.
+        if (createdAtMs >= startedAtMs - FRESH_MESSAGE_SLACK_MS && !isChatOpenWith(peerHex)) {
+          if (!announceNewMessage({ peerHex, peerNpub })) {
+            toastNewMessage();
+          }
+        }
+      };
+
+      /** Two ticks for the sender: this app has their message, even with the chat not open.
+       * Not retried here; opening the chat sends any receipt that didn't go out. */
+      const sendReceipt = (mlsGroupId: string, messageId: string) => {
+        session
+          .createMessage(mlsGroupId, "", JSON.stringify([[ACK_OF_TAG, messageId]]), undefined)
+          .then((eventJson) => sendGroupMessage(eventJson, relays))
+          .then((accepted) => {
+            if (!accepted) log("receipt rejected by every relay for", messageId);
+          })
+          .catch((e) => log("could not send a receipt for", messageId, e));
+      };
+
+      if (CHAT_OFFLINE_DELIVERY) {
+        catchUp = createDmCatchUp({
+          onMessage: (peerNpub, message) => {
+            const peerHex = String(message.sender_user_id);
+            if (peerHex === ownPubkeyHex || cancelled) return;
+            void recordBackgroundMessage(peerHex, peerNpub, message, Date.parse(message.created_at)).catch((e) =>
+              log("could not record a message from catch-up:", e),
+            );
+          },
+        });
+      }
+
+      /** Keeps only the newest invitation per person; reports whether this one was newer. */
+      const rememberInvite = async (peerHex: string, groupId: string, at: number): Promise<boolean> => {
+        const existing = await getCachedPeerInvite(ownNpub, peerHex);
+        if (existing && existing.at >= at) return false;
+        await putCachedPeerInvite(ownNpub, peerHex, { groupId, at });
+        return true;
+      };
+
       const inbox = getSharedInbox(session, ownPubkeyHex, ownSk, relays);
       unregisterWelcome = inbox.registerWelcomeListener({
-        onGroupJoined: ({ mlsGroupId }) => {
+        onGroupJoined: ({ mlsGroupId, welcomeCreatedAt }) => {
           void (async () => {
             // Every welcome reaches this listener, including each video-room chat
             // line's (one per participant per room join). Those aren't messages --
             // the room's own chat panel shows them -- so no badge refresh or toast.
+            let peerHex: string | undefined;
             try {
               const group = (await session.getGroups()).find((g) => g.mlsGroupId === mlsGroupId);
               if (group && isRoomName(group)) {
                 log("welcome for a video-room chat line; not a new message");
                 return;
               }
+              peerHex = group?.memberPubkeys.find((m) => m !== ownPubkeyHex);
             } catch (e) {
               log("could not look up the welcomed group; treating it as a conversation:", e);
+            }
+            // Offline delivery: they built a new room, typically after a logout. Remember it,
+            // and catch the conversation up now, so it moves there and re-sends anything stuck
+            // without this chat being open.
+            if (catchUp && peerHex && !cancelled) {
+              const newer = await rememberInvite(peerHex, mlsGroupId, welcomeCreatedAt ?? Math.floor(Date.now() / 1000));
+              if (newer && !cancelled) {
+                console.warn(`[mls] catch-up: new invitation into ${mlsGroupId}; catching that conversation up`);
+                catchUp.enqueue(nip19.npubEncode(peerHex), { urgent: true });
+              }
             }
             if (cancelled) return;
             // Badge only. The "New message" toast fires for the conversation's first
@@ -180,6 +262,7 @@ export default function MlsPresence() {
             // says nothing about whether anything new just arrived.
             log("welcome received in the background; refreshing unread badge");
             triggerUnreadRefresh();
+            notifyConversationListChanged();
           })();
         },
       });
@@ -212,17 +295,41 @@ export default function MlsPresence() {
               roomGroupVerdicts.set(mlsGroupId, isRoom);
             }
             if (isRoom || cancelled) return;
-            await putCachedMessages(nip19.npubEncode(ownPubkeyHex), nip19.npubEncode(peerHex), [mlsToChatMessage(msg)]);
-            log("background message recorded for the conversation list and badge");
-            triggerUnreadRefresh();
-            if (msg.createdAt * 1000 >= startedAtMs - FRESH_MESSAGE_SLACK_MS) {
-              toastNewMessage();
-            }
+            const message = mlsToChatMessage(msg);
+            await recordBackgroundMessage(peerHex, nip19.npubEncode(peerHex), message, msg.createdAt * 1000);
+            sendReceipt(mlsGroupId, String(message.id));
           } catch (e) {
             log("could not record a background message:", e);
           }
         })();
       });
+
+      // Offline delivery: on a fresh login or a new device this engine has no room for some
+      // conversations, and nothing would build one until that chat is opened.
+      if (catchUp) {
+        try {
+          const { data } = await api.get<{ conversations?: { peer_npub: string }[] }>("/api/chat/conversations");
+          const groups = await session.getGroups();
+          const rows = data.conversations ?? [];
+          const missing = rows.filter((row) => {
+            const peerHex = convertToHex(row.peer_npub);
+            return (
+              !!peerHex &&
+              !groups.some(
+                (g) =>
+                  !isRoomName(g) &&
+                  g.memberPubkeys.length === 2 &&
+                  g.memberPubkeys.includes(ownPubkeyHex) &&
+                  g.memberPubkeys.includes(peerHex),
+              )
+            );
+          });
+          console.warn(`[mls] catch-up: ${missing.length} of ${rows.length} conversation(s) have no room on this device`);
+          if (!cancelled) missing.forEach((row) => catchUp?.enqueue(row.peer_npub));
+        } catch (e) {
+          console.warn("[mls] catch-up: could not list conversations:", e);
+        }
+      }
     };
 
     /**
@@ -251,6 +358,8 @@ export default function MlsPresence() {
           unregisterWelcome = null;
           unregisterUnrouted?.();
           unregisterUnrouted = null;
+          catchUp?.stop();
+          catchUp = null;
           await new Promise((r) => setTimeout(r, PRESENCE_RETRY_MS));
         }
       }
@@ -264,8 +373,9 @@ export default function MlsPresence() {
       }
       unregisterWelcome?.();
       unregisterUnrouted?.();
+      catchUp?.stop();
     };
-  }, [loggedIn, npub, authContext]);
+  }, [loggedIn, npub, authContext, ownership]);
 
   return null;
 }
