@@ -1,12 +1,14 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Box, Button, Container, Typography, useTheme, alpha, darken } from '@mui/material';
+import { Box, Button, Container, InputAdornment, MenuItem, TextField, Typography, useTheme, alpha, darken } from '@mui/material';
+import SearchIcon from '@mui/icons-material/Search';
 import api from './components/Utils/apiClient';
 import LawyerShowcase from './components/Client/Lawyers/LawyerShowcase';
 import PublicNav from './components/Misc/PublicNav';
 import Logomark from './components/Misc/Logomark';
 import StatusLink from './components/Status/StatusLink';
 import { useBrandingState, useProductName } from './components/States/BrandingState';
+import { usePracticeAreas } from './components/Utils/practiceAreas';
 
 // Below this height the page scrolls rather than squeezing the lawyer row.
 const ONE_SCREEN = '@media (min-height: 600px) and (min-width: 600px)';
@@ -23,6 +25,9 @@ function App() {
   const bannerImage = useBrandingState((s) => s.branding.banner_image_data_url);
   const [checking, setChecking] = useState(true);
   const [expanded, setExpanded] = useState(false);
+  const [query, setQuery] = useState('');
+  const [area, setArea] = useState('');
+  const { areas } = usePracticeAreas();
 
   useEffect(() => {
     const checkSession = async () => {
@@ -168,7 +173,7 @@ function App() {
           }}
         >
           <Container maxWidth="lg">
-            <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1, mb: 0.5 }}>
+            <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 1, mb: 0.5 }}>
               <Box sx={{ display: 'flex', alignItems: 'baseline', flexWrap: 'wrap', columnGap: 1.5, borderLeft: '3px solid', borderColor: 'brand.gold', pl: 1 }}>
                 <Typography
                   id="landing-lawyers"
@@ -182,16 +187,51 @@ function App() {
                   Log in to book a consultation
                 </Typography>
               </Box>
-              <Button
-                onClick={() => setExpanded((v) => !v)}
-                aria-expanded={expanded}
-                aria-controls="landing-lawyer-list"
-                sx={{ textTransform: 'none', fontWeight: 600, minHeight: 44 }}
-              >
-                {expanded ? 'Show fewer' : 'Show all lawyers'}
-              </Button>
+              <Box sx={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 1, ml: 'auto' }}>
+                <TextField
+                  size="small"
+                  type="search"
+                  placeholder="Search lawyers"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  slotProps={{
+                    htmlInput: { 'aria-label': 'Search lawyers', maxLength: 80 },
+                    input: {
+                      startAdornment: (
+                        <InputAdornment position="start">
+                          <SearchIcon fontSize="small" />
+                        </InputAdornment>
+                      ),
+                    },
+                  }}
+                  sx={{ width: { xs: '100%', sm: 200 }, ...thinField }}
+                />
+                <TextField
+                  select
+                  size="small"
+                  value={area}
+                  onChange={(e) => setArea(e.target.value)}
+                  slotProps={{ select: { displayEmpty: true, inputProps: { 'aria-label': 'Practice area' } } }}
+                  sx={{ width: { xs: '100%', sm: 190 }, ...thinField }}
+                >
+                  <MenuItem value="">All practice areas</MenuItem>
+                  {areas.map((a) => (
+                    <MenuItem key={a} value={a}>
+                      {a}
+                    </MenuItem>
+                  ))}
+                </TextField>
+                <Button
+                  onClick={() => setExpanded((v) => !v)}
+                  aria-expanded={expanded}
+                  aria-controls="landing-lawyer-list"
+                  sx={{ textTransform: 'none', fontWeight: 600, minHeight: 44 }}
+                >
+                  {expanded ? 'Show fewer' : 'Show all lawyers'}
+                </Button>
+              </Box>
             </Box>
-            <LawyerShowcase expanded={expanded} id="landing-lawyer-list" />
+            <LawyerShowcase expanded={expanded} id="landing-lawyer-list" query={query} area={area} />
           </Container>
         </Box>
       </Box>
@@ -228,5 +268,11 @@ function App() {
     </Box>
   );
 }
+
+// Thin inputs so the filter row costs little of the one-screen height.
+const thinField = {
+  '& .MuiInputBase-root': { height: 36, fontSize: '0.875rem', bgcolor: 'background.paper', borderRadius: 999 },
+  '& .MuiSelect-select': { py: 0.75 },
+} as const;
 
 export default App;

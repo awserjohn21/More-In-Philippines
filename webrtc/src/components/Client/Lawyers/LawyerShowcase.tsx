@@ -12,9 +12,19 @@ const COLLAPSED_MAX = 12;
 const CARD_W = 248;
 
 /** Landing-page lawyer listing: approved lawyers from `/db_api/lawyers`, enriched with Nostr
- *  kind-0 profiles (same source as `/lawyers`). A snap-scrolling row, or with `expanded` a
- *  responsive grid of every lawyer. */
-export default function LawyerShowcase({ expanded = false, id }: { expanded?: boolean; id?: string }) {
+ *  kind-0 profiles. A snap-scrolling row, or with `expanded` a responsive grid of every lawyer.
+ *  `query` matches name or practice area; `area` keeps lawyers listing that exact area. */
+export default function LawyerShowcase({
+  expanded = false,
+  id,
+  query = '',
+  area = '',
+}: {
+  expanded?: boolean;
+  id?: string;
+  query?: string;
+  area?: string;
+}) {
   const theme = useTheme();
   const showArrows = useMediaQuery(theme.breakpoints.up('md'));
   const [lawyers, setLawyers] = useState<Lawyer[]>([]);
@@ -127,15 +137,28 @@ export default function LawyerShowcase({ expanded = false, id }: { expanded?: bo
 
   if (error) return <Alert severity="warning">Could not load lawyers right now. Try the full list.</Alert>;
 
-  const shown = expanded ? lawyers : lawyers.slice(0, COLLAPSED_MAX);
+  const q = query.trim().toLowerCase();
+  const matches = lawyers.filter((l) => {
+    const areas = l.specialization ?? [];
+    if (area && !areas.includes(area)) return false;
+    return !q || l.name.toLowerCase().includes(q) || areas.some((a) => a.toLowerCase().includes(q));
+  });
+  const shown = expanded ? matches : matches.slice(0, COLLAPSED_MAX);
 
   if (!loading && lawyers.length === 0) {
     return <Typography color="text.secondary" sx={{ textAlign: 'center' }}>No lawyers are available yet.</Typography>;
   }
+  if (!loading && matches.length === 0) {
+    return (
+      <Typography role="status" color="text.secondary" sx={{ textAlign: 'center', py: 2 }}>
+        No lawyers match your search.
+      </Typography>
+    );
+  }
 
   return (
     <Box id={id} sx={{ position: 'relative' }}>
-      {!expanded && showArrows && !loading && lawyers.length > 3 && (
+      {!expanded && showArrows && !loading && matches.length > 3 && (
         <>
           <IconButton
             aria-label="Previous lawyers"

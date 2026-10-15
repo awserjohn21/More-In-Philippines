@@ -867,7 +867,7 @@ export default function Calendar() {
           <Typography variant="h6" sx={{ fontWeight: 700, flexGrow: 1 }}>
             MoreInLaw
           </Typography>
-          <Button color="inherit" onClick={() => navigate("/lawyers")} sx={{ mr: 1 }}>
+          <Button color="inherit" onClick={() => navigate("/home")} sx={{ mr: 1 }}>
             Find a Lawyer
           </Button>
           {isClientViewer ? (

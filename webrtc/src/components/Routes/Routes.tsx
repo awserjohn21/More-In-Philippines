@@ -136,6 +136,8 @@ function Main() {
             </Suspense>
           }
         />
+        {/* Retiring: the landing carousel replaces it. Kept only until MIL - Offline's
+            "Browse attorneys" stops opening it; not linked from anywhere in this app. */}
         <Route path='/lawyers' element={<LawyersPage />} />
         <Route path='/organizations' element={<OrganizationsPage />} />
         <Route
