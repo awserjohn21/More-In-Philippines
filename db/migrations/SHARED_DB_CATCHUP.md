@@ -826,3 +826,13 @@ SELECT count(*) FROM probono_requests WHERE client_id IS NULL;
 SELECT count(*) FROM case_documents WHERE matter_id IS NULL;
 SELECT count(*) FROM referrals WHERE matter_id IS NULL;
 ```
+
+## Applied to shared 2026-10-15: 102, 105, 106–108
+
+Backup first: `~/shared-db-backups/auto_db-before-102-108-20261015-1511.dump` (operator's machine). The shared DB
+answers at `192.168.1.92` when `main-org.local` does not resolve. 100, 101, 103 and 104 were already present.
+Verified by what each created: `case_documents.lawyer_id` gone and `probono_requests.client_id` NOT NULL (102, real
+NOT NULL since the legacy rows were already cleaned); no `super_admin` left in the `users` CHECKs and no user holding
+it (105); `host_branding.banner_headline` (106), `host_org_directory_state.listed_orgs` (107),
+`affidavit_screening_submissions.watermark_fetched_at` (108). After 105 a session still carrying `super_admin`
+answers 401 at refresh; the Host logs in again once.
