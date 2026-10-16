@@ -1,18 +1,18 @@
-import { useEffect, useRef, useState } from 'react';
-import { Alert, Box, IconButton, Typography, useMediaQuery, useTheme } from '@mui/material';
-import ChevronLeftIcon from '@mui/icons-material/ChevronLeft';
-import ChevronRightIcon from '@mui/icons-material/ChevronRight';
+import { useEffect, useState } from 'react';
+import { Alert, Box, Typography, useMediaQuery, useTheme } from '@mui/material';
 import { SimplePool, nip19 } from 'nostr-tools';
 import api from '../../Utils/apiClient';
 import { reachableProfileRelays, resolveDisplayName, sanitizeBio } from '../../Utils/NostrUtilsGlobal';
 import { LawyerCard, LawyerCardSkeleton, type Lawyer } from './LawyerCard';
 import { directoryLawyerName } from '../../Utils/npubDisplay';
 
+// Collapsed: a swipe row on phones; on wider screens a grid about two rows deep.
 const COLLAPSED_MAX = 12;
+const COLLAPSED_GRID_MAX = 8;
 const CARD_W = 248;
 
 /** Landing-page lawyer listing: approved lawyers from `/db_api/lawyers`, enriched with Nostr
- *  kind-0 profiles. A snap-scrolling row, or with `expanded` a responsive grid of every lawyer.
+ *  kind-0 profiles. A snap-scrolling row on phones, a grid on wider screens; `expanded` lists all.
  *  `query` matches name or practice area; `area` keeps lawyers listing that exact area. */
 export default function LawyerShowcase({
   expanded = false,
@@ -26,11 +26,10 @@ export default function LawyerShowcase({
   area?: string;
 }) {
   const theme = useTheme();
-  const showArrows = useMediaQuery(theme.breakpoints.up('md'));
+  const wide = useMediaQuery(theme.breakpoints.up('md'));
   const [lawyers, setLawyers] = useState<Lawyer[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
-  const scroller = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -132,9 +131,6 @@ export default function LawyerShowcase({
     };
   }, []);
 
-  const scrollBy = (dir: 1 | -1) =>
-    scroller.current?.scrollBy({ left: dir * (CARD_W + 16) * 2, behavior: 'smooth' });
-
   if (error) return <Alert severity="warning">Could not load lawyers right now. Try the full list.</Alert>;
 
   const q = query.trim().toLowerCase();
@@ -143,7 +139,8 @@ export default function LawyerShowcase({
     if (area && !areas.includes(area)) return false;
     return !q || l.name.toLowerCase().includes(q) || areas.some((a) => a.toLowerCase().includes(q));
   });
-  const shown = expanded ? matches : matches.slice(0, COLLAPSED_MAX);
+  const grid = expanded || wide;
+  const shown = expanded ? matches : matches.slice(0, wide ? COLLAPSED_GRID_MAX : COLLAPSED_MAX);
 
   if (!loading && lawyers.length === 0) {
     return <Typography color="text.secondary" sx={{ textAlign: 'center' }}>No lawyers are available yet.</Typography>;
@@ -158,33 +155,18 @@ export default function LawyerShowcase({
 
   return (
     <Box id={id} sx={{ position: 'relative' }}>
-      {!expanded && showArrows && !loading && matches.length > 3 && (
-        <>
-          <IconButton
-            aria-label="Previous lawyers"
-            onClick={() => scrollBy(-1)}
-            sx={{ ...arrowSx, left: -12 }}
-          >
-            <ChevronLeftIcon />
-          </IconButton>
-          <IconButton aria-label="Next lawyers" onClick={() => scrollBy(1)} sx={{ ...arrowSx, right: -12 }}>
-            <ChevronRightIcon />
-          </IconButton>
-        </>
-      )}
-      {/* Focusable so keyboard users can scroll it with the arrow keys. */}
+      {/* The phone row is focusable so keyboard users can scroll it with the arrow keys. */}
       <Box
-        ref={scroller}
         role="list"
         aria-label="Verified lawyers"
         aria-busy={loading}
-        tabIndex={expanded ? undefined : 0}
+        tabIndex={grid ? undefined : 0}
         sx={{
-          display: expanded ? 'grid' : 'flex',
+          display: grid ? 'grid' : 'flex',
           gridTemplateColumns: `repeat(auto-fill, minmax(${CARD_W}px, 1fr))`,
           gap: 2,
-          overflowX: expanded ? 'visible' : 'auto',
-          scrollSnapType: expanded ? 'none' : 'x mandatory',
+          overflowX: grid ? 'visible' : 'auto',
+          scrollSnapType: grid ? 'none' : 'x mandatory',
           scrollbarWidth: 'thin',
           scrollbarColor: (t) => `${t.palette.primary.main} transparent`,
           // Room for the hover lift and ring so they are not clipped by the scroll box.
@@ -195,11 +177,11 @@ export default function LawyerShowcase({
           '@media (prefers-reduced-motion: reduce)': { scrollBehavior: 'auto' },
         }}
       >
-        {(loading ? Array.from({ length: 4 }, () => null) : shown).map((l, i) => (
+        {(loading ? Array.from({ length: wide ? COLLAPSED_GRID_MAX : 4 }, () => null) : shown).map((l, i) => (
           <Box
             key={l?.id ?? `sk-${i}`}
             role={l ? 'listitem' : undefined}
-            sx={expanded ? { minWidth: 0 } : { flex: `0 0 ${CARD_W}px`, maxWidth: '80vw', scrollSnapAlign: 'start' }}
+            sx={grid ? { minWidth: 0 } : { flex: `0 0 ${CARD_W}px`, maxWidth: '80vw', scrollSnapAlign: 'start' }}
           >
             {l ? <LawyerCard lawyer={l} index={i} compact /> : <LawyerCardSkeleton compact bookable={false} />}
           </Box>
@@ -208,15 +190,3 @@ export default function LawyerShowcase({
     </Box>
   );
 }
-
-const arrowSx = {
-  position: 'absolute',
-  top: '50%',
-  transform: 'translateY(-50%)',
-  zIndex: 2,
-  bgcolor: 'background.paper',
-  border: '1px solid',
-  borderColor: 'divider',
-  boxShadow: 2,
-  '&:hover': { bgcolor: 'background.paper', borderColor: 'primary.main' },
-} as const;

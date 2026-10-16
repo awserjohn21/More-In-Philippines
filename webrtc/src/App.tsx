@@ -91,8 +91,8 @@ function App() {
         <Box
           data-testid="landing-hero"
           sx={{
-            flex: '1 1 auto',
-            minHeight: 0,
+            // Only as tall as its text, so the lawyer band below gets the rest of the screen.
+            flex: '0 0 auto',
             background: heroBg,
             color: onDark,
             display: 'flex',
@@ -100,9 +100,7 @@ function App() {
             justifyContent: 'center',
             textAlign: 'center',
             px: 2,
-            py: { xs: 4, md: 2 },
-            // Last resort on short screens: the hero scrolls, the other bands are never clipped.
-            overflowY: 'auto',
+            py: { xs: 3, md: 3.5 },
             position: 'relative',
             // Faint dot texture, faded toward the edges; decorative only.
             '&::before': {
@@ -123,12 +121,12 @@ function App() {
                 component="img"
                 src={logo}
                 alt=""
-                sx={{ display: 'block', mx: 'auto', mb: 1.5, maxHeight: { xs: 44, md: 52 }, maxWidth: 240, objectFit: 'contain' }}
+                sx={{ display: 'block', mx: 'auto', mb: 1.5, maxHeight: { xs: 36, md: 44 }, maxWidth: 220, objectFit: 'contain' }}
               />
             )}
             <Typography
               variant="h1"
-              sx={{ fontSize: 'clamp(2.2rem, 5.5vw, 3.6rem)', lineHeight: 1.05, letterSpacing: '-0.01em', color: onDark, mb: 1.25 }}
+              sx={{ fontSize: 'clamp(1.9rem, 4vw, 2.8rem)', lineHeight: 1.05, letterSpacing: '-0.01em', color: onDark, mb: 1 }}
             >
               {bannerHeadline || productName}
             </Typography>
@@ -138,13 +136,13 @@ function App() {
                 width: 72,
                 height: 3,
                 mx: 'auto',
-                mb: 1.5,
+                mb: 1,
                 borderRadius: 2,
                 background: `linear-gradient(90deg, transparent, ${brand.goldBright}, transparent)`,
               }}
             />
             {welcomeLine && (
-              <Typography sx={{ fontSize: 'clamp(1.05rem, 2vw, 1.25rem)', color: dim, lineHeight: 1.5, mb: 0.5 }}>
+              <Typography sx={{ fontSize: 'clamp(1rem, 1.6vw, 1.15rem)', color: dim, lineHeight: 1.45 }}>
                 {welcomeLine}
               </Typography>
             )}
@@ -155,7 +153,11 @@ function App() {
           component="section"
           aria-labelledby="landing-lawyers"
           sx={{
-            flex: '0 0 auto',
+            // Takes the space the hero leaves and scrolls inside itself, so a one-screen page
+            // still shows every row it fits.
+            flex: '1 1 auto',
+            minHeight: 0,
+            overflowY: 'auto',
             bgcolor: 'brand.band',
             borderBottom: '1px solid',
             borderColor: 'divider',
