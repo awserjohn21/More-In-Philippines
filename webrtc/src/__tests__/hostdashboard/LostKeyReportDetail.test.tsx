@@ -63,9 +63,9 @@ function detail(over: Record<string, unknown> = {}) {
 function renderPage(data = detail()) {
   mockedApi.get.mockResolvedValue({ data });
   return render(
-    <MemoryRouter initialEntries={['/superadmin/lawyers/lost-keys/5']}>
+    <MemoryRouter initialEntries={['/host/lawyers/lost-keys/5']}>
       <Routes>
-        <Route path="/superadmin/lawyers/lost-keys/:id" element={<LostKeyReportDetail />} />
+        <Route path="/host/lawyers/lost-keys/:id" element={<LostKeyReportDetail />} />
       </Routes>
     </MemoryRouter>
   );
@@ -86,7 +86,7 @@ describe('LostKeyReportDetail', () => {
     expect(screen.getByText('User reported a lost device')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: /Review & link/ }));
-    expect(mockNavigate).toHaveBeenCalledWith('/superadmin/lawyers/npub1newkeynewkeynewkey');
+    expect(mockNavigate).toHaveBeenCalledWith('/host/lawyers/npub1newkeynewkeynewkey');
   });
 
   it('reinstates after confirming, sending the optional note', async () => {
@@ -101,7 +101,7 @@ describe('LostKeyReportDetail', () => {
 
     await waitFor(() =>
       expect(mockedApi.post).toHaveBeenCalledWith(
-        '/api/superadmin/lawyers/lost_key_reports/5/reinstate',
+        '/api/host/lawyers/lost_key_reports/5/reinstate',
         { note: 'my mistake' }
       )
     );
@@ -117,7 +117,7 @@ describe('LostKeyReportDetail', () => {
 
     expect(await screen.findByText('This report was already decided')).toBeInTheDocument();
     expect(mockedApi.post).toHaveBeenCalledWith(
-      '/api/superadmin/lawyers/lost_key_reports/5/decline',
+      '/api/host/lawyers/lost_key_reports/5/decline',
       { note: undefined }
     );
   });

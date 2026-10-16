@@ -15,7 +15,7 @@ Exploration on this machine found:
 
 ## Data-freshness caveat
 
-`webrtc/db/dump.sql` is a **static snapshot** from whenever someone last ran the `pg_dump` step in `webrtc/db/INSTRUCTIONS.md` — not a live mirror of the office DB's current state. As of this writing it **predates migration `db/migrations/007_tech_admin_tickets.sql`**, which was applied directly to the live office DB in an earlier session but never re-exported into `dump.sql` afterward. That means a fresh restore from `dump.sql` alone is missing:
+`webrtc/db/dump.sql` is a **static snapshot** from whenever someone last ran the `pg_dump` step in `webrtc/db/INSTRUCTIONS.md` — not a live mirror of the office DB's current state. As of this writing it **predates migration `db/migrations/archive/007_tech_admin_tickets.sql`**, which was applied directly to the live office DB in an earlier session but never re-exported into `dump.sql` afterward. That means a fresh restore from `dump.sql` alone is missing:
 - `users.is_tech_admin` / `users.is_head_tech_admin` columns
 - `tech_admin_submissions`, `support_tickets`, `ticket_escalation_history` tables
 - Any Tech Admin / ticket test data created during live testing (e.g. the "Ivan Klein Dev" Head Tech Admin row) — that only exists on the office DB.
@@ -41,7 +41,7 @@ Matching the existing `auto_admin`/`auto_db` naming from `dump.sql` means the co
 ### 3. Restore the schema/data snapshot, then catch it up to migration 007
 ```bash
 psql -U auto_admin -d auto_db -f webrtc/db/dump.sql
-psql -U auto_admin -d auto_db -f db/migrations/007_tech_admin_tickets.sql
+psql -U auto_admin -d auto_db -f db/migrations/archive/007_tech_admin_tickets.sql
 ```
 
 ### 4. Toggle `.env` in place — no new file needed

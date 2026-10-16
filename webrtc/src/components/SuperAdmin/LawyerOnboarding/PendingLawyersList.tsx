@@ -234,7 +234,7 @@ function LawyerCleanupToggle() {
       .then((r) => {
         if (normalizeWireRole(r.data?.role ?? "") !== "super_admin") return;
         setIsSuperAdmin(true);
-        return api.get("/api/superadmin/lawyer_cleanup/status").then((r2) => setStatus(r2.data));
+        return api.get("/api/host/lawyer_cleanup/status").then((r2) => setStatus(r2.data));
       })
       .catch(() => {
         // Not authorized to see/use this control -- fail silent, same as `isSuperAdmin` staying false.
@@ -245,7 +245,7 @@ function LawyerCleanupToggle() {
     setUpdating(true);
     setError(null);
     try {
-      await api.post("/api/superadmin/lawyer_cleanup/toggle", { enabled });
+      await api.post("/api/host/lawyer_cleanup/toggle", { enabled });
       setStatus((prev) => ({ ...(prev ?? { updated_at: null, updated_by_user_id: null }), enabled }));
     } catch (e) {
       setError(extractApiError(e));
@@ -331,7 +331,7 @@ function PendingLawyersList() {
 
   useEffect(() => {
     api
-      .get("/api/superadmin/lawyers")
+      .get("/api/host/lawyers")
       .then((r) => setLawyers(r.data))
       .catch((e) => setError(extractApiError(e)))
       .finally(() => setLoading(false));
@@ -362,7 +362,7 @@ function PendingLawyersList() {
     setBadgeRequestNpub(npub);
     setBadgeRequestError(null);
     try {
-      await api.post(`/api/superadmin/lawyers/${encodeURIComponent(npub)}/badge_request/approve`);
+      await api.post(`/api/host/lawyers/${encodeURIComponent(npub)}/badge_request/approve`);
       setLawyers((prev) =>
         prev.map((l) => (l.npub === npub ? { ...l, has_badge: true, badge_request_status: null } : l))
       );
@@ -379,7 +379,7 @@ function PendingLawyersList() {
     setBadgeRequestNpub(npub);
     setBadgeRequestError(null);
     try {
-      await api.post(`/api/superadmin/lawyers/${encodeURIComponent(npub)}/badge_request/reject`, {
+      await api.post(`/api/host/lawyers/${encodeURIComponent(npub)}/badge_request/reject`, {
         feedback: rejectBadgeFeedback.trim(),
       });
       setLawyers((prev) =>
@@ -409,7 +409,7 @@ function PendingLawyersList() {
     setDeletingNpub(npub);
     setDeleteError(null);
     try {
-      await api.delete(`/api/superadmin/lawyers/${encodeURIComponent(npub)}/delete`);
+      await api.delete(`/api/host/lawyers/${encodeURIComponent(npub)}/delete`);
       setLawyers((prev) => prev.filter((l) => l.npub !== npub));
     } catch (e: unknown) {
       // Two failures worth naming precisely, both newly reachable now that deletion actually
@@ -647,7 +647,7 @@ function PendingLawyersList() {
                     fullWidth
                     size="small"
                     variant={l.approval_status === "pending" ? "outlined" : "text"}
-                    onClick={() => navigate(`/superadmin/lawyers/${encodeURIComponent(l.npub)}`)}
+                    onClick={() => navigate(`/host/lawyers/${encodeURIComponent(l.npub)}`)}
                   >
                     {l.approval_status === "pending" ? "Review" : "View"}
                   </Button>
@@ -755,7 +755,7 @@ function PendingLawyersList() {
                           <Button
                             size="small"
                             variant="outlined"
-                            onClick={() => navigate(`/superadmin/lawyers/${encodeURIComponent(l.npub)}`)}
+                            onClick={() => navigate(`/host/lawyers/${encodeURIComponent(l.npub)}`)}
                             sx={{
                               textTransform: "uppercase", fontSize: "0.62rem", letterSpacing: "0.08em",
                               borderRadius: "8px", px: 1.25, minWidth: 0,

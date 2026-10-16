@@ -42,7 +42,7 @@ async fn resolve_image_key(key: &Option<String>) -> Option<String> {
     }
 }
 
-/// GET /api/superadmin/lawyers — returns all lawyer accounts with their approval status.
+/// GET /api/host/lawyers — returns all lawyer accounts with their approval status.
 ///
 /// Auth is enforced by `super_admin_auth_middleware` on the enclosing scope.
 pub async fn list_pending(
@@ -116,7 +116,7 @@ pub async fn list_pending(
     Ok(HttpResponse::Ok().json(items))
 }
 
-/// GET /api/superadmin/lawyers/{npub} — returns full detail for one lawyer, including
+/// GET /api/host/lawyers/{npub} — returns full detail for one lawyer, including
 /// presigned image URLs and their complete submission history (most recent first),
 /// so a resubmission after rejection doesn't erase the prior attempt's context.
 pub async fn get_detail(
@@ -228,7 +228,7 @@ pub async fn get_detail(
         Some(s) if s.encrypted => {
             let url = |key: &Option<String>, kind: &str| {
                 key.as_ref()
-                    .map(|_| format!("/api/superadmin/lawyers/{npub}/evidence/{}/{kind}", s.id))
+                    .map(|_| format!("/api/host/lawyers/{npub}/evidence/{}/{kind}", s.id))
             };
             (
                 url(&s.id_card_key, "id_card"),
@@ -389,7 +389,7 @@ pub(crate) async fn read_evidence(
     })
 }
 
-/// GET /api/superadmin/lawyers/{npub}/evidence/{submission_id}/{kind} — decrypts one evidence
+/// GET /api/host/lawyers/{npub}/evidence/{submission_id}/{kind} — decrypts one evidence
 /// file in memory for the reviewer. The bucket holds only ciphertext, so presigned links can't
 /// serve it. Auth: `require_tab_lawyers` on the enclosing scope.
 pub async fn get_evidence(
@@ -502,7 +502,7 @@ where
     Ok(row.map(|r| r.id))
 }
 
-/// POST /api/superadmin/lawyers/{npub}/approve
+/// POST /api/host/lawyers/{npub}/approve
 /// Records the name verified at approval, from the approved submission's `full_name`. Runs
 /// inside the approval transaction; an empty name leaves any earlier one in place.
 async fn store_verified_name(
@@ -752,7 +752,7 @@ pub async fn approve_lawyer(
     })))
 }
 
-/// POST /api/superadmin/lawyers/{npub}/submissions/{submission_id}/ibp_check
+/// POST /api/host/lawyers/{npub}/submissions/{submission_id}/ibp_check
 ///
 /// Reads the roll number off the submission's ID card via the IBP registry, stores its keyed
 /// hash on the submission and reports any other account holding the same roll number. The
@@ -883,7 +883,7 @@ pub struct LinkKeyRequest {
     pub submission_id: i64,
 }
 
-/// POST /api/superadmin/lawyers/{old_npub}/link
+/// POST /api/host/lawyers/{old_npub}/link
 ///
 /// Moves a lawyer's account onto the key they re-registered with. The new account must be empty;
 /// its pending submission (matched to the old account by roll number) becomes the old account's
@@ -1207,7 +1207,7 @@ fn clean_revoke_note(raw: Option<&str>) -> Result<Option<String>, ApiError> {
     }
 }
 
-/// POST /api/superadmin/lawyers/{npub}/revoke
+/// POST /api/host/lawyers/{npub}/revoke
 pub async fn revoke_lawyer_verification(
     claims: Claims,
     pool: web::Data<PgPool>,
@@ -1261,10 +1261,10 @@ pub async fn revoke_lawyer_verification(
     })))
 }
 
-/// DELETE /api/superadmin/lawyers/{npub}/delete
+/// DELETE /api/host/lawyers/{npub}/delete
 ///
 /// **Super-Admin-only, enforced inline here rather than by the scope.** The enclosing
-/// `/superadmin/lawyers` scope is wrapped in `require_tab_lawyers`, and `paralegal` sits inside
+/// `/host/lawyers` scope is wrapped in `require_tab_lawyers`, and `paralegal` sits inside
 /// the `lawyers` eligibility ceiling — so the scope guard alone would let a paralegal delete
 /// lawyer accounts. That was latent-harmless while this endpoint was broken by the missing FK
 /// actions; repairing it in migration 022 makes the gap live, so deletion is narrowed to
@@ -1313,7 +1313,7 @@ pub async fn delete_lawyer(
     Ok(HttpResponse::Ok().json(serde_json::json!({ "status": "ok" })))
 }
 
-/// POST /api/superadmin/lawyers/{npub}/reject
+/// POST /api/host/lawyers/{npub}/reject
 pub async fn reject_lawyer(
     _req: HttpRequest,
     pool: web::Data<PgPool>,
@@ -1420,7 +1420,7 @@ pub async fn reject_lawyer(
     })))
 }
 
-/// POST /api/superadmin/lawyers/{npub}/submissions/{submission_id}/reopen
+/// POST /api/host/lawyers/{npub}/submissions/{submission_id}/reopen
 ///
 /// Appeal window: puts a rejected submission and its lawyer back to `pending` while the
 /// evidence key still exists (`shred_decided_keys` destroys it after the grace period). Only
@@ -1529,11 +1529,11 @@ pub struct RejectBadgeRequestBody {
     pub feedback: String,
 }
 
-/// POST /api/superadmin/lawyers/{npub}/badge_request/approve
+/// POST /api/host/lawyers/{npub}/badge_request/approve
 ///
 /// Approves a pending self-service badge request (see `services::badge_request`)
 /// for a lawyer who predates badge issuance. Registered under the same
-/// `/superadmin/lawyers` scope as `approve_lawyer` (`require_tab_lawyers` +
+/// `/host/lawyers` scope as `approve_lawyer` (`require_tab_lawyers` +
 /// `bearer_auth_middleware`) — no new tab, no new permission row.
 pub async fn approve_badge_request(
     req: HttpRequest,
@@ -1563,7 +1563,7 @@ pub async fn approve_badge_request(
     })))
 }
 
-/// POST /api/superadmin/lawyers/{npub}/badge_request/reject
+/// POST /api/host/lawyers/{npub}/badge_request/reject
 pub async fn reject_badge_request(
     req: HttpRequest,
     pool: web::Data<PgPool>,

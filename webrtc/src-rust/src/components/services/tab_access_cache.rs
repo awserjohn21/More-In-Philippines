@@ -34,7 +34,7 @@ impl TabAccessCache {
     }
 
     /// Full reload. Called once at startup (fail-fast), after every successful
-    /// `PUT /api/superadmin/tab_permissions`, and periodically by
+    /// `PUT /api/host/tab_permissions`, and periodically by
     /// `start_tab_access_refresher`. Returns the number of enabled rows loaded.
     pub async fn reload(&self, pool: &PgPool) -> Result<usize, sqlx::Error> {
         let rows: Vec<(String, String)> = sqlx::query_as(

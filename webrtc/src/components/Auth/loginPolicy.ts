@@ -47,13 +47,13 @@ export interface RolePolicy {
 /**
  * Where an already-authenticated user of each role belongs.
  *
- * Both Host personas land on `/superadmin`, *not* a specific tab: `SuperAdminIndexRedirect`
+ * Both Host personas land on `/host`, *not* a specific tab: `SuperAdminIndexRedirect`
  * resolves the first tab the live `persona_tab_permissions` matrix grants them, which is
  * configurable per role at runtime. Hardcoding a tab here would bypass that.
  */
 export const ROLE_HOME: Record<LoginRole, string> = {
-  super_admin: "/superadmin",
-  paralegal: "/superadmin",
+  super_admin: "/host",
+  paralegal: "/host",
   lawyer: "/admin/dashboard",
   client: "/home",
 };

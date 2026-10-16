@@ -23,7 +23,7 @@ Nostr event. Nostr touches it in exactly two narrow places, both described in
 
 ### Storage
 
-`notifications` ([migration 053](../../db/migrations/053_notifications.sql), mirrored in
+`notifications` ([migration 053](../../db/migrations/archive/053_notifications.sql), mirrored in
 [dump.sql](../db/dump.sql)):
 
 ```sql
@@ -89,7 +89,7 @@ those so callers render them raw — do not assume `body` parses.
 
 `INSERT ... ON CONFLICT (recipient_user_id, notif_type, reference_id) DO NOTHING`, against the
 `idx_notifications_dedupe` unique index
-([migration 062](../../db/migrations/062_notifications_dedupe_unique_index.sql)).
+([migration 062](../../db/migrations/archive/062_notifications_dedupe_unique_index.sql)).
 
 `ON CONFLICT` rather than a plain insert **because the write is transactional**: a duplicate
 call for the same event — a double-clicked approve button racing two requests — would otherwise
@@ -240,7 +240,7 @@ The `notif_type` allowlist lives in **three** places with nothing in the databas
 2. `NOTIFICATION_TYPES` union — [`notificationsApi.ts`](../src/components/Utils/notificationsApi.ts)
 3. `"onchain_success"` as a bare literal in the `paywall` crate
 
-[Migration 057](../../db/migrations/057_notification_types_drop_check.sql) **dropped the DB
+[Migration 057](../../db/migrations/archive/057_notification_types_drop_check.sql) **dropped the DB
 CHECK deliberately.** Migration 053 had created it with only `('probono_approved',
 'payment_verified')`, following the `audit_logs.category` pattern — but that pattern is actively
 harmful here. `audit_logs` writes are fire-and-forget, so a value missing from its CHECK

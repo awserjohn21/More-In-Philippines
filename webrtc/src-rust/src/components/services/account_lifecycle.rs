@@ -369,7 +369,7 @@ mod tests {
     #[test]
     fn history_probes_matches_migration_set_null_fks() {
         let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../db/migrations/022_account_deletion_integrity.sql");
+            .join("../../db/migrations/archive/022_account_deletion_integrity.sql");
         let sql = match std::fs::read_to_string(&path) {
             Ok(s) => s,
             Err(_) => {

@@ -165,7 +165,7 @@ export default function LostKeyReportDetail() {
                 size="small"
                 variant="outlined"
                 sx={{ textTransform: "none" }}
-                onClick={() => navigate(`/superadmin/lawyers/${encodeURIComponent(c.npub)}`)}
+                onClick={() => navigate(`/host/lawyers/${encodeURIComponent(c.npub)}`)}
               >
                 Review &amp; link
               </Button>

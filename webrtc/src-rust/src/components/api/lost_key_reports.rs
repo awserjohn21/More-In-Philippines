@@ -1,4 +1,4 @@
-//! Review of lawyers' lost-key reports, under `/api/superadmin/lawyers/lost_key_reports`.
+//! Review of lawyers' lost-key reports, under `/api/host/lawyers/lost_key_reports`.
 //!
 //! The enclosing scope is guarded by `require_tab_lawyers` (the Host and paralegals); every
 //! handler also re-reads the caller's role from the DB, because eligibility is a database fact
@@ -136,7 +136,7 @@ const REPORT_SELECT: &str =
        LEFT JOIN users d ON d.id = r.decided_by_user_id
        LEFT JOIN admin_persona_profiles ap ON ap.user_id = r.decided_by_user_id";
 
-/// GET /api/superadmin/lawyers/lost_key_reports?status=pending|reinstated|moved|declined|approved|all
+/// GET /api/host/lawyers/lost_key_reports?status=pending|reinstated|moved|declined|approved|all
 /// Default `pending`; newest report first.
 pub async fn list_reports(
     claims: Claims,
@@ -268,7 +268,7 @@ async fn link_candidates(pool: &PgPool, user_id: i32) -> Result<Vec<Value>, ApiE
         .collect())
 }
 
-/// GET /api/superadmin/lawyers/lost_key_reports/{id}
+/// GET /api/host/lawyers/lost_key_reports/{id}
 pub async fn get_report(
     claims: Claims,
     pool: web::Data<PgPool>,
@@ -415,7 +415,7 @@ async fn decide(
     Ok(HttpResponse::Ok().json(ReportItem::from(report)))
 }
 
-/// POST /api/superadmin/lawyers/lost_key_reports/{id}/reinstate  body `{ note? }`
+/// POST /api/host/lawyers/lost_key_reports/{id}/reinstate  body `{ note? }`
 pub async fn reinstate_report(
     claims: Claims,
     pool: web::Data<PgPool>,
@@ -434,7 +434,7 @@ pub async fn reinstate_report(
     .await
 }
 
-/// POST /api/superadmin/lawyers/lost_key_reports/{id}/decline  body `{ note? }`
+/// POST /api/host/lawyers/lost_key_reports/{id}/decline  body `{ note? }`
 pub async fn decline_report(
     claims: Claims,
     pool: web::Data<PgPool>,

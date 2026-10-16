@@ -54,11 +54,11 @@ describe('LostKeyReportsList', () => {
     renderList();
     expect(await screen.findByText('Atty Lost')).toBeInTheDocument();
     expect(mockedApi.get).toHaveBeenCalledWith(
-      '/api/superadmin/lawyers/lost_key_reports',
+      '/api/host/lawyers/lost_key_reports',
       { params: { status: 'pending' } }
     );
     fireEvent.click(screen.getByRole('button', { name: 'Review' }));
-    expect(mockNavigate).toHaveBeenCalledWith('/superadmin/lawyers/lost-keys/1');
+    expect(mockNavigate).toHaveBeenCalledWith('/host/lawyers/lost-keys/1');
   });
 
   it('asks for the approved and declined groups when those filters are picked', async () => {
@@ -70,7 +70,7 @@ describe('LostKeyReportsList', () => {
     expect(await screen.findByText('Atty Moved')).toBeInTheDocument();
     expect(screen.getByText('Moved to new key')).toBeInTheDocument();
     expect(mockedApi.get).toHaveBeenLastCalledWith(
-      '/api/superadmin/lawyers/lost_key_reports',
+      '/api/host/lawyers/lost_key_reports',
       { params: { status: 'approved' } }
     );
 
@@ -78,7 +78,7 @@ describe('LostKeyReportsList', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Declined' }));
     await waitFor(() =>
       expect(mockedApi.get).toHaveBeenLastCalledWith(
-        '/api/superadmin/lawyers/lost_key_reports',
+        '/api/host/lawyers/lost_key_reports',
         { params: { status: 'declined' } }
       )
     );

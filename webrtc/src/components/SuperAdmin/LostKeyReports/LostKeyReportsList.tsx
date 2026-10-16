@@ -40,7 +40,7 @@ export default function LostKeyReportsList() {
     <Box>
       <Button
         startIcon={<ArrowBackIcon />}
-        onClick={() => navigate("/superadmin/lawyers")}
+        onClick={() => navigate("/host/lawyers")}
         sx={{ mb: 2, textTransform: "none", ml: -1 }}
       >
         Back to applications

@@ -7,7 +7,7 @@
 # users, rooms, bookings, messages, uploads and refresh tokens. And why the pre-filled
 # deploy_migrations: on a fresh database that table would start empty, so the first deploy's
 # deploy-migrate.sh would try to re-apply all ~70 migrations on top of a schema that already has
-# them (several of which can't be re-run -- see NOT_REPLAYABLE below).
+# them (several of which can't be re-run, which is why archive/ is not replayed).
 #
 # How: in a throwaway postgres:16 container (never the dev or shared database), load dump.sql,
 # then replay every db/migrations/*.sql in the same order deploy-migrate.sh uses, so the output
@@ -29,21 +29,6 @@ cd "$(dirname "$0")/.." # webrtc/
 MIGRATIONS=../db/migrations
 OUT=db/prod-schema.sql
 NAME="autodrafter-prod-schema-$$"
-
-# Migrations that cannot be replayed on top of dump.sql, and why. They are NOT RUN at all rather
-# than attempted: 008, 022 and 024 open and commit their own transactions, so attempting one
-# commits its first half before the error (024 would resurrect an index that 036 replaced). All
-# are old and were undone or superseded by later ones, and dump.sql already holds their end state.
-declare -A NOT_REPLAYABLE=(
-  [007_tech_admin_tickets.sql]="ticket board columns, dropped by 045 (Tech Admin removal)"
-  [008_calendar_events.sql]="one-off data split that only applied to rows of its day"
-  [013_persona_tab_permissions.sql]="seeds tech_admin rows, a role 045 removed from the CHECK"
-  [019_badge_tab_permission.sql]="seeds tech_admin rows, a role 045 removed from the CHECK"
-  [021_tab_permissions_authoritative.sql]="seeds tech_admin rows, a role 045 removed from the CHECK"
-  [022_account_deletion_integrity.sql]="touches ticket board columns dropped by 045"
-  [024_user_activity_timestamps.sql]="seeds tech_admin rows, a role 045 removed from the CHECK"
-  [036_lawyer_cleanup_scan_index_v2.sql]="its index names is_tech_admin, a column 045 dropped"
-)
 
 docker run -d --rm --name "$NAME" -e POSTGRES_USER=test_user -e POSTGRES_PASSWORD=throwaway \
   -e POSTGRES_DB=autodrafter postgres:16 > /dev/null
@@ -73,10 +58,6 @@ count=0
 for f in $(ls "$MIGRATIONS"/*.sql | sort -V); do
   name=$(basename "$f")
   count=$((count + 1))
-  if [ -n "${NOT_REPLAYABLE[$name]:-}" ]; then
-    echo "    not replayed: $name (${NOT_REPLAYABLE[$name]})"
-    continue
-  fi
   # One transaction per file, like deploy-migrate.sh -- except CONCURRENTLY, which Postgres
   # refuses inside a transaction (036). Such a file runs statement by statement instead.
   single=(-1)
@@ -144,8 +125,9 @@ INSERT INTO public.host_org_directory_state (id) VALUES (1) ON CONFLICT (id) DO 
 CREATE TABLE IF NOT EXISTS public.deploy_migrations (
   filename text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now());
 EOF
-  for f in $(ls "$MIGRATIONS"/*.sql | sort -V); do
-    echo "INSERT INTO public.deploy_migrations (filename) VALUES ('$(basename "$f")');"
+  # archive/ is never replayed (dump.sql already holds it) but is still recorded as applied.
+  for name in $(cd "$MIGRATIONS" && ls archive/*.sql *.sql | xargs -n1 basename | sort -V); do
+    echo "INSERT INTO public.deploy_migrations (filename) VALUES ('$name');"
   done
 } > "$OUT"
 

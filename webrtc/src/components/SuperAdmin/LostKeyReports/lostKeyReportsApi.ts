@@ -1,6 +1,6 @@
 import api from '../../Utils/apiClient';
 
-/** Wire contract of `/api/superadmin/lawyers/lost_key_reports` (`api/lost_key_reports.rs`). */
+/** Wire contract of `/api/host/lawyers/lost_key_reports` (`api/lost_key_reports.rs`). */
 export type LostKeyStatus = 'pending' | 'reinstated' | 'moved' | 'declined';
 
 /** The queue's filters; `approved` groups reinstated + moved. */
@@ -57,7 +57,7 @@ export interface LostKeyReportDetail extends LostKeyReportItem {
   link_candidates: LostKeyLinkCandidate[];
 }
 
-const BASE = '/api/superadmin/lawyers/lost_key_reports';
+const BASE = '/api/host/lawyers/lost_key_reports';
 
 /** The id can come from the address bar; only digits may reach the API path. */
 function reportPath(id: number | string): string {
@@ -86,8 +86,8 @@ export async function declineLostKeyReport(id: number, note?: string): Promise<L
   return data;
 }
 
-/** Where the queue lives; declared before `/superadmin/lawyers/:npub` in Routes.tsx. */
-export const LOST_KEYS_PATH = '/superadmin/lawyers/lost-keys';
+/** Where the queue lives; declared before `/host/lawyers/:npub` in Routes.tsx. */
+export const LOST_KEYS_PATH = '/host/lawyers/lost-keys';
 
 export const STATUS_LABEL: Record<LostKeyStatus, string> = {
   pending: "Pending",

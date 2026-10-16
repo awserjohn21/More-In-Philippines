@@ -83,7 +83,10 @@ services:
       DATABASE_URL: postgres://test_user:${POSTGRES_PASSWORD}@db:5432/autodrafter
       USE_HTTPS: "false" # Caddy is the only thing terminating TLS in this deployment
       JWT_SECRET: ${JWT_SECRET}
-      AUTODRAFTER_SECRET: ${AUTODRAFTER_SECRET}
+      # Maintainer instance only: it signs every approved organization's directory entry. An
+      # ordinary Host leaves it unset (empty is treated as unset) and applies with a
+      # registration instead -- see docs/badges/host-setup.md.
+      AUTODRAFTER_SECRET: ${AUTODRAFTER_SECRET:-}
       CHAT_ENCRYPTION_KEY: ${CHAT_ENCRYPTION_KEY}
       PROBONO_CODE_HMAC_KEY: ${PROBONO_CODE_HMAC_KEY:-}
       # main.rs's hardcoded CORS fallback list is old dev-LAN IPs — useless here, must be
@@ -148,7 +151,10 @@ services:
       # today's behaviour:
       #   HOST_OPERATOR_NSEC + HOST_BADGE_RELAYS: Host-signed Nostr badges for approved lawyers,
       #     published to those public relays (services/nostr_badge.rs; skipped when unset).
-      #   HOST_ORG_SLUG/NAME/URL: this Host's Global Server Directory entry (nostr_org_directory.rs).
+      #   HOST_ORG_SLUG/NAME/URL (+ optional HOST_API_URL, HOST_ORG_GEOHASH): this Host's
+      #     application to the MoreInLaw directory (services/host_registration.rs).
+      #   REGISTRY_RELAYS / REGISTRY_SYNC_SECS: maintainer instance only -- where it reads
+      #     applications from, and how often (services/host_registry.rs).
       #   (HOST_GITHUB_TOKEN / HOST_GITHUB_REPO_URL are passed further up, with the outbox note;
       #    they can also be set from the dashboard, which stores them in the database.)
       #   LOG_FORMAT: "json" for one JSON object per log line (easier to search in Cloud
@@ -158,6 +164,10 @@ services:
       HOST_ORG_SLUG: ${HOST_ORG_SLUG:-}
       HOST_ORG_NAME: ${HOST_ORG_NAME:-}
       HOST_ORG_URL: ${HOST_ORG_URL:-}
+      HOST_API_URL: ${HOST_API_URL:-}
+      HOST_ORG_GEOHASH: ${HOST_ORG_GEOHASH:-}
+      REGISTRY_RELAYS: ${REGISTRY_RELAYS:-}
+      REGISTRY_SYNC_SECS: ${REGISTRY_SYNC_SECS:-}
       LOG_FORMAT: ${LOG_FORMAT:-}
       # Bucket the chunk-sync CI job publishes to; GET /api/vd/chunk presigns links into it.
       # Empty = unset: the endpoint answers 204 (no chunks yet).
@@ -214,7 +224,7 @@ services:
       DATABASE_URL: postgres://test_user:${POSTGRES_PASSWORD}@db:5432/autodrafter
       USE_HTTPS: "false" # Caddy terminates TLS, same as the backend
       JWT_SECRET: ${JWT_SECRET}
-      AUTODRAFTER_SECRET: ${AUTODRAFTER_SECRET}
+      AUTODRAFTER_SECRET: ${AUTODRAFTER_SECRET:-}
       PROBONO_CODE_HMAC_KEY: ${PROBONO_CODE_HMAC_KEY:-}
       # PAYMENT_GATE: unset means paid booking is refused and pro bono is the only route.
       PAYMENTS_ENABLED: ${PAYMENTS_ENABLED:-}

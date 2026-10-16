@@ -69,7 +69,7 @@ describe('HostNotificationBell', () => {
 
     await user.click(screen.getByText('Lawyer reported a lost key'));
     await waitFor(() => expect(mockedApi.post).toHaveBeenCalledWith('/api/notifications/7/read'));
-    expect(mockNavigate).toHaveBeenCalledWith('/superadmin/lawyers/lost-keys/42');
+    expect(mockNavigate).toHaveBeenCalledWith('/host/lawyers/lost-keys/42');
     expect(await screen.findByText('2')).toBeInTheDocument();
   });
 });

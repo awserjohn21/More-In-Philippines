@@ -75,7 +75,7 @@ pub async fn get_host_branding(pool: web::Data<PgPool>) -> Result<HttpResponse, 
         .json(branding))
 }
 
-/// PUT /api/superadmin/host_branding — Super Admin only.
+/// PUT /api/host/branding — Super Admin only.
 ///
 /// Every field is optional: omitted leaves the stored value, `""` clears it back to the
 /// built-in default. Validation is all-or-nothing, so a bad colour cannot land a half-applied

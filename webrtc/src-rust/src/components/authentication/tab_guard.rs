@@ -91,7 +91,7 @@ async fn require_tab_mw<B: MessageBody + 'static>(
     next.call(req).await.map(|res| res.map_into_boxed_body())
 }
 
-/// `middleware::from_fn` guard for `/api/superadmin/lawyers`. Same wrap ordering as
+/// `middleware::from_fn` guard for `/api/host/lawyers`. Same wrap ordering as
 /// `require_super_admin_role`: register above `bearer_auth_middleware` so auth runs first and
 /// populates `Claims`.
 pub async fn require_tab_lawyers<B: MessageBody + 'static>(
