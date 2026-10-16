@@ -520,7 +520,6 @@ The following locations were identified during the initial codebase audit as nee
 - **`src/components/authentication/lawyer_auth.rs`** — the `panic!()` and `eprintln!`/`println!` calls previously here have been removed; this file is now clean. (Its `HttpResponse::Ok().body("OK")` at line ~717 is a success response, not an error, so it's not a contract violation.)
 - **`src/main.rs` (lines ~163–169)** — SSL certificate setup uses `.unwrap()`. These are startup-context calls where `.expect("SSL cert missing: check TLS_CERT_PATH env var")` is acceptable, but the error message should be descriptive enough to diagnose immediately.
 - **`src/components/authentication/global_auth.rs` (line ~204)** — `.lock().unwrap()` on the challenge `Mutex` (this call moved here from `client_auth.rs`, which no longer holds any mutex code). Replace with `.unwrap_or_else(|p| p.into_inner())`.
-- **`src/components/services/screening_inference.rs`** (`.lock().unwrap()` on the `vision`/`embed`/`decoder` ONNX session mutexes) — same pattern, not yet fixed.
 - Remaining `println!` calls needing conversion to `tracing`: `src/components/authentication/client_auth.rs:17`, `src/components/authentication/global_auth.rs:846`, `src/components/structs/auth.rs:339,345`, `src/components/websockets/video_conference.rs:176`.
 
 ### Paywall Server (`paywall-server`)
@@ -532,9 +531,8 @@ The following locations were identified during the initial codebase audit as nee
 
 - **`src/components/Routes/ProtectedRoute.tsx` (line ~25)** — `.catch(() => setIsAuth(false))` swallows all errors silently. Add `console.error` at minimum.
 - **`src/components/Routes/GuestOnlyRoute.tsx` (line ~22)** — same pattern as above.
-- **`src/components/Video/VideoConference2.tsx` (lines ~117, 457)** — `el.play().catch(() => {})` empty autoplay catch. Replace per Section 6d.
+- **`src/components/Video/DeviceSettingsDialog.tsx` (line ~299), `JoinSessionPreview.tsx` (line ~231)** — `el.play().catch(() => {})` empty autoplay catch. Replace per Section 6d.
 - **`src/components/Client/Home.tsx` (line ~34)** — completely empty `catch {}` block during room loading. User sees a blank list with no explanation.
-- **`src/components/Chat/AiChat.tsx` (line ~105)** — `console.error` only on AI response failure; add `showAlert`.
 
 ---
 

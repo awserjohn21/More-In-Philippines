@@ -26,8 +26,8 @@ The direction we are building toward, in priority order:
 
 - **What the old design charged:** a **10% platform fee** (`PLATFORM_FEE_PERCENTAGE=10`) — a surcharge *added on top* of the lawyer's rate for Lightning, and *deducted from* the received amount for on-chain (see the now-superseded [PAYMENT_FUND_FLOW.md](PAYMENT_FUND_FLOW.md)).
 - **What we do now / going forward:** **no surcharge.** The fee is already hardcoded to **`0`** in the live code:
-  - Lightning: [`invoice.rs:60`](../src-rust/paywall/src/handlers/invoice.rs#L60) → `platform_fee_sats = 0`
-  - On-chain: [`btcpay_onchain.rs:125`](../src-rust/paywall/src/handlers/btcpay_onchain.rs#L125) → `platform_fee_sats = 0`
+  - Lightning: [`invoice.rs:60`](../../src-rust/paywall/src/handlers/invoice.rs#L60) → `platform_fee_sats = 0`
+  - On-chain: [`btcpay_onchain.rs:125`](../../src-rust/paywall/src/handlers/btcpay_onchain.rs#L125) → `platform_fee_sats = 0`
 - **Consequence:** `lawyer_amount == full amount received`. The client is charged **exactly** the lawyer's `consultation_fee_sats` — not a satoshi more.
 - **Why this matters:** removing the surcharge is what makes the "money never touches us" goal coherent. If we take a cut on the rail, we are in the payment path and back in custody/money-transmitter territory. **No surcharge = clean client → lawyer settlement.** Any monetization must happen *outside* the payment path.
 
@@ -52,7 +52,7 @@ Before the step-by-step: this repo contains **two payment designs**, and only on
 
 The "Alby Hub / LDK Node" descriptions in [PAYMENT-SYSTEM.md](PAYMENT-SYSTEM.md) describe **planned/unmerged** work. `grep split_payment src-rust/` returns 0 hits; a `split_payment_sessions` table is still present in `webrtc/db/dump.sql` as an unused leftover from an earlier shared-DB snapshot, but no code path reads or writes it — the feature it was built for was never shipped.
 
-> The paywall service lives at [`webrtc/src-rust/paywall/`](../src-rust/paywall/) (port 8084) — **not** the top-level `paywall-server/`.
+> The paywall service lives at [`webrtc/src-rust/paywall/`](../../src-rust/paywall/) (port 8084) — **not** the top-level `paywall-server/`.
 
 Everything below describes the **code that actually runs today**, with the target/goal called out where it differs.
 
@@ -114,10 +114,10 @@ The sub-sections below compare the two tiers as the migration trade-off (today's
 
 The live system uses **a single, global, platform-owned BTCPay store** for every lawyer:
 
-- One set of credentials — `BTCPAY_URL` / `BTCPAY_API_KEY` / `BTCPAY_STORE_ID` (env, required) — builds one client for all lawyers ([`config.rs`](../src-rust/paywall/src/config.rs)).
+- One set of credentials — `BTCPAY_URL` / `BTCPAY_API_KEY` / `BTCPAY_STORE_ID` (env, required) — builds one client for all lawyers ([`config.rs`](../../src-rust/paywall/src/config.rs)).
 - What's per-lawyer is only the *payout destination*: `users.lightning_contact`, `users.onchain_address`, `users.consultation_fee_sats` (Step 1).
-- Money lands in **our** store first, then a background task forwards the lawyer's share to their wallet ([`forwarder.rs`](../src-rust/paywall/src/services/forwarder.rs), up to 5 retries). That forwarding hop is the custody window.
-- The surcharge is already **`0`** ([`invoice.rs:60`](../src-rust/paywall/src/handlers/invoice.rs#L60), [`btcpay_onchain.rs:125`](../src-rust/paywall/src/handlers/btcpay_onchain.rs#L125)) — so the client is charged exactly the lawyer's fee, but the funds still transit our node.
+- Money lands in **our** store first, then a background task forwards the lawyer's share to their wallet ([`forwarder.rs`](../../src-rust/paywall/src/services/forwarder.rs), up to 5 retries). That forwarding hop is the custody window.
+- The surcharge is already **`0`** ([`invoice.rs:60`](../../src-rust/paywall/src/handlers/invoice.rs#L60), [`btcpay_onchain.rs:125`](../../src-rust/paywall/src/handlers/btcpay_onchain.rs#L125)) — so the client is charged exactly the lawyer's fee, but the funds still transit our node.
 
 **Pros:** most robust and battle-tested; strong, self-owned confirmation (we poll our own store); works even for a lawyer with no wallet (we mint the invoice); one consistent checkout domain and branding; the redirect-to-checkout UX already exists (on-chain, Step 3).
 
@@ -156,7 +156,7 @@ Per [Appendix A](#appendix-a--lawyer-btcpay-server-setup-instructions), each law
 
 ## Step 1 — Lawyer sets up their wallet in Profile
 
-**UI:** [`ProfileSettings/components/Wallet.tsx`](../src/components/ProfileSettings/components/Wallet.tsx) (recently renamed from `Lightning.tsx`), wired via [`Profile.tsx`](../src/components/ProfileSettings/Profile.tsx). Three fields:
+**UI:** [`ProfileSettings/components/Wallet.tsx`](../../src/components/ProfileSettings/components/Wallet.tsx) (recently renamed from `Lightning.tsx`), wired via [`Profile.tsx`](../../src/components/ProfileSettings/Profile.tsx). Three fields:
 
 - **Lightning address (lud16)** — everyone — e.g. `you@walletofsatoshi.com` (`Wallet.tsx:109-125`)
 - **On-chain Bitcoin address** — lawyers only — `bc1q…`/`1…`/`3…` (`Wallet.tsx:127-146`)
@@ -167,11 +167,11 @@ Per [Appendix A](#appendix-a--lawyer-btcpay-server-setup-instructions), each law
 - The **Lightning address** is published to **Nostr as kind-0 metadata** (`lud16`), re-fetching current metadata first so name/bio/picture aren't wiped (`Wallet.tsx:42-58`). For **lawyers**, it is *also* persisted to Postgres.
 - The **on-chain address and consultation fee** are **Postgres only** (no Nostr equivalent).
 
-**Persistence path:** `PATCH /db_api/user/payment_settings` → [`database_admin.rs:45-102`](../src-rust/src/components/database/database_admin.rs#L45-L102) `update_payment_settings`. Server-side validation: fee `1..=100_000_000` sats (`INVALID_FEE`), on-chain address 26–90 chars (`INVALID_ONCHAIN_ADDRESS`). Stored in `users.lightning_contact`, `users.onchain_address`, `users.consultation_fee_sats`. Only lawyers call this endpoint; clients just publish their lud16 to Nostr.
+**Persistence path:** `PATCH /db_api/user/payment_settings` → [`database_admin.rs:45-102`](../../src-rust/src/components/database/database_admin.rs#L45-L102) `update_payment_settings`. Server-side validation: fee `1..=100_000_000` sats (`INVALID_FEE`), on-chain address 26–90 chars (`INVALID_ONCHAIN_ADDRESS`). Stored in `users.lightning_contact`, `users.onchain_address`, `users.consultation_fee_sats`. Only lawyers call this endpoint; clients just publish their lud16 to Nostr.
 
 This matches the "lawyers own their profile data" Nostr philosophy — but the fields the platform must transact against (fee, on-chain address) live in the DB.
 
-**Save-time LNURL/LUD-21 probe (non-blocking).** When a lawyer saves, the form additionally probes their lud16 against the paywall (`GET /probe-lnurl?address=…&amount_sats=…` → [invoice.rs `probe_lnurl`](../src-rust/paywall/src/handlers/invoice.rs)), which resolves the address and mints a throwaway invoice to check for a LUD-21 `verify` URL. If the address won't resolve or lacks `verify`, the lawyer sees a **non-blocking warning** ("…client payments will use a slower custodial fallback"). The save always succeeds regardless — this only informs the lawyer whether their Lightning payments will settle **directly** (Path A) or via the custodial fallback.
+**Save-time LNURL/LUD-21 probe (non-blocking).** When a lawyer saves, the form additionally probes their lud16 against the paywall (`GET /probe-lnurl?address=…&amount_sats=…` → [invoice.rs `probe_lnurl`](../../src-rust/paywall/src/handlers/invoice.rs)), which resolves the address and mints a throwaway invoice to check for a LUD-21 `verify` URL. If the address won't resolve or lacks `verify`, the lawyer sees a **non-blocking warning** ("…client payments will use a slower custodial fallback"). The save always succeeds regardless — this only informs the lawyer whether their Lightning payments will settle **directly** (Path A) or via the custodial fallback.
 
 > **Goal-state note:** this field set is exactly what point 4 (lawyer-owned BTCPay) needs. The lawyer's `lightning_contact` / `onchain_address` should point at **their own** BTCPay store so the invoice is theirs — see [Appendix A](#appendix-a--lawyer-btcpay-server-setup-instructions).
 
@@ -179,7 +179,7 @@ This matches the "lawyers own their profile data" Nostr philosophy — but the f
 
 ## Step 2 — Client selects a payment method (booking)
 
-**Entry:** [`Client/Calendar/calendar.tsx`](../src/components/Client/Calendar/calendar.tsx) — client picks a slot, clicks "Book Appointment" (`:380`), which requires a Nostr login and the lawyer's npub, then opens [`PaymentModal.tsx`](../src/components/Client/Calendar/PaymentModal.tsx).
+**Entry:** [`Client/Calendar/calendar.tsx`](../../src/components/Client/Calendar/calendar.tsx) — client picks a slot, clicks "Book Appointment" (`:380`), which requires a Nostr login and the lawyer's npub, then opens [`PaymentModal.tsx`](../../src/components/Client/Calendar/PaymentModal.tsx).
 
 The modal is a **step machine** with a two-tier choice:
 
@@ -187,26 +187,26 @@ The modal is a **step machine** with a two-tier choice:
 2. `btcpay-method`: **"Off-Chain (Lightning)"** vs **"On-Chain"** (`:471-490`)
 3. `terms`: agreement checkbox → proceed
 
-**Three real paths:** Lightning, On-chain, Pro Bono (free). There is no separate "Method 4" — the Method 1/2/3/4 taxonomy is analysis in [LIGHTNING_PAYMENT_METHODS_COMPARISON.md](LIGHTNING_PAYMENT_METHODS_COMPARISON.md), not code. (A *legacy* [`OnchainPaymentModal.tsx`](../src/components/Client/Calendar/OnchainPaymentModal.tsx) is reachable only from a separate "Hire this Lawyer" button — see [Known gaps](#known-gaps--action-items).)
+**Three real paths:** Lightning, On-chain, Pro Bono (free). There is no separate "Method 4" — the Method 1/2/3/4 taxonomy is analysis in [LIGHTNING_PAYMENT_METHODS_COMPARISON.md](LIGHTNING_PAYMENT_METHODS_COMPARISON.md), not code. (A *legacy* [`OnchainPaymentModal.tsx`](../../src/components/Client/Calendar/OnchainPaymentModal.tsx) is reachable only from a separate "Hire this Lawyer" button — see [Known gaps](#known-gaps--action-items).)
 
 ---
 
 ## Step 3 — How the client actually pays
 
-All payment logic is owned by the **paywall server on :8084**; the frontend calls it directly via `fetch` (config [`api.ts:69`](../src/config/api.ts#L69)). Bookings/chat go to the main backend on :6969. **This separation is exactly goal #2 (separate instance) — keep it.**
+All payment logic is owned by the **paywall server on :8084**; the frontend calls it directly via `fetch` (config [`api.ts:69`](../../src/config/api.ts#L69)). Bookings/chat go to the main backend on :6969. **This separation is exactly goal #2 (separate instance) — keep it.**
 
 ### Lightning (inline QR, no redirect) — direct by default (Path A), custodial fallback
-[`LightningPaymentModal.tsx`](../src/components/Client/Calendar/LightningPaymentModal.tsx):
-1. `GET /generate-invoice?lawyer_id=…` → [`invoice.rs generate_invoice`](../src-rust/paywall/src/handlers/invoice.rs#L14). The paywall reads the lawyer's `lightning_contact` + `consultation_fee_sats`, inserts an `invoices` row, then **tries the direct path first**:
-   - **Direct (non-custodial):** `lnurl_request_invoice` ([btcpay.rs](../src-rust/paywall/src/services/btcpay.rs)) resolves the lawyer's lud16/LNURL, mints a BOLT11 **on the lawyer's own wallet**, and reads the LUD-21 `verify` URL from the callback response. If `verify` is present, the row is stored with `verify_url` set + `forwarded_to_lawyer = TRUE` (nothing to forward), `user_payment_hash` left empty, and the **lawyer's `pr`** is returned as `bolt11`. The client pays it and the money settles **directly to the lawyer — no platform hop**.
+[`LightningPaymentModal.tsx`](../../src/components/Client/Calendar/LightningPaymentModal.tsx):
+1. `GET /generate-invoice?lawyer_id=…` → [`invoice.rs generate_invoice`](../../src-rust/paywall/src/handlers/invoice.rs#L14). The paywall reads the lawyer's `lightning_contact` + `consultation_fee_sats`, inserts an `invoices` row, then **tries the direct path first**:
+   - **Direct (non-custodial):** `lnurl_request_invoice` ([btcpay.rs](../../src-rust/paywall/src/services/btcpay.rs)) resolves the lawyer's lud16/LNURL, mints a BOLT11 **on the lawyer's own wallet**, and reads the LUD-21 `verify` URL from the callback response. If `verify` is present, the row is stored with `verify_url` set + `forwarded_to_lawyer = TRUE` (nothing to forward), `user_payment_hash` left empty, and the **lawyer's `pr`** is returned as `bolt11`. The client pays it and the money settles **directly to the lawyer — no platform hop**.
    - **Custodial fallback:** if the wallet is unreachable or the callback has no `verify`, it falls back to `create_lightning_invoice` on the **platform** BTCPay store (BTCPay invoice id in `user_payment_hash`, `verify_url` NULL) — the pre-existing mint→forward behavior, unchanged.
    - Either way it renders the QR SVG (`qrcode` crate) from the returned BOLT11. **`platform_fee_sats = 0` — no surcharge.** A 30s per-wallet cooldown guards against spam.
 2. The modal shows the **QR inline**, a copyable BOLT11, an "Open in wallet" `lightning:` deep-link, and an "I've paid — check now" button (contract unchanged: it reads `id`, `bolt11`, `qr_svg`).
 3. **For direct invoices there is no platform custody window** — the invoice is the lawyer's and settles to them. The custodial fallback still transits the platform BTCPay node (~60s, surcharge 0) exactly as before. This realizes goals #1 and #4 for Lightning; on-chain still uses the custodial path below.
 
 ### On-chain (redirect to BTCPay checkout in a new tab)
-[`PaymentModal.tsx startOnchainNewTab:336`](../src/components/Client/Calendar/PaymentModal.tsx#L336):
-1. `POST /generate-onchain-payment {lawyer_id}` → [`btcpay_onchain.rs:16`](../src-rust/paywall/src/handlers/btcpay_onchain.rs#L16). Requires the lawyer's `onchain_address`, creates a BTCPay on-chain invoice with a **24h expiry**, returns `{id, address, checkout_url, …}`.
+[`PaymentModal.tsx startOnchainNewTab:336`](../../src/components/Client/Calendar/PaymentModal.tsx#L336):
+1. `POST /generate-onchain-payment {lawyer_id}` → [`btcpay_onchain.rs:16`](../../src-rust/paywall/src/handlers/btcpay_onchain.rs#L16). Requires the lawyer's `onchain_address`, creates a BTCPay on-chain invoice with a **24h expiry**, returns `{id, address, checkout_url, …}`.
 2. Client opens `checkout_url` in a **new tab** (deliberately no `return_url`, so the original tab is the single source of truth and can't double-book).
 
 ### Pro Bono (free)
@@ -218,14 +218,14 @@ All payment logic is owned by the **paywall server on :8084**; the frontend call
 
 **Polling. Lightning now confirms via LUD-21 `verify` for direct invoices; BTCPay polling for the fallback + on-chain.**
 
-- **Lightning:** the modal polls `GET /check-payment?invoice_id=…` every **4s** (`LightningPaymentModal.tsx:43`); it reads only the booleans `paid` / `expired`. The server branches on `invoices.verify_url` ([invoice.rs `check_payment`](../src-rust/paywall/src/handlers/invoice.rs)):
-  - **Direct (`verify_url` set):** GET the lawyer's LUD-21 `verify` URL via `check_lnurl_verify` ([btcpay.rs](../src-rust/paywall/src/services/btcpay.rs)); when the response reports `settled` it sets `invoices.paid = TRUE, paid_at = now`. **No forwarding** — the money is already the lawyer's.
+- **Lightning:** the modal polls `GET /check-payment?invoice_id=…` every **4s** (`LightningPaymentModal.tsx:43`); it reads only the booleans `paid` / `expired`. The server branches on `invoices.verify_url` ([invoice.rs `check_payment`](../../src-rust/paywall/src/handlers/invoice.rs)):
+  - **Direct (`verify_url` set):** GET the lawyer's LUD-21 `verify` URL via `check_lnurl_verify` ([btcpay.rs](../../src-rust/paywall/src/services/btcpay.rs)); when the response reports `settled` it sets `invoices.paid = TRUE, paid_at = now`. **No forwarding** — the money is already the lawyer's.
   - **Custodial fallback (`verify_url` NULL):** calls BTCPay `check_lightning_invoice`; status `== "Paid"` sets paid and spawns the background forward (unchanged).
 - **On-chain:** the original tab polls `GET /check-onchain-payment?payment_id=…` every **5s**. Server hits BTCPay `/invoices/{id}`; `is_settled` when status `== "Settled"` (`btcpay.rs:401`). Interim state reports `"confirming"`; the UI fires a **0-conf booking** on first tx detection.
 
 > LUD-21 `verify` is now the **live** confirmation mechanism for direct Lightning invoices (goal #3), no custom node required. The `/verify-payment` preimage step from older docs remains removed. `/ack-attorney-paid` belonged to the now-**obsolete** two-invoice split (it acknowledged the attorney leg while the fee leg gated release) and is not a goal; refund/pull-payment logic, if kept at all, applies only to the custodial fallback.
 
-**Fuller direct-tier picture — `generate_invoice` actually probes three direct confirmation methods, in this fixed order** ([`invoice.rs:247-496`](../src-rust/paywall/src/handlers/invoice.rs#L247-L496)), before falling back to the custodial path described above:
+**Fuller direct-tier picture — `generate_invoice` actually probes three direct confirmation methods, in this fixed order** ([`invoice.rs:247-496`](../../src-rust/paywall/src/handlers/invoice.rs#L247-L496)), before falling back to the custodial path described above:
 
 1. **`lud21_direct`** — lawyer's LNURL wallet advertises LUD-21 `verify` (the "Direct" path documented above).
 2. **`nwc_verify`** — only reached if (1) doesn't match; requires the lawyer has a Nostr Wallet Connect (NIP-47) connection configured. Preferred over (3) because NIP-47 is end-to-end encrypted.
@@ -233,9 +233,9 @@ All payment logic is owned by the **paywall server on :8084**; the frontend call
 
 ### Privacy note — NIP-57 zap fallback tier only
 
-The zap **request** (kind 9734) is NIP-04 encrypted (`private_zap_request`, [`nip57.rs:138-166`](../src-rust/paywall/src/services/nip57.rs#L138-L166)) — its message content is a static, generic string ("MIL - Online consultation payment") with no booking ID, room ID, client npub, or case detail ever attached, and no `e` (event) tag is added. However, this tier has a residual, currently-accepted gap:
+The zap **request** (kind 9734) is NIP-04 encrypted (`private_zap_request`, [`nip57.rs:138-166`](../../src-rust/paywall/src/services/nip57.rs#L138-L166)) — its message content is a static, generic string ("MIL - Online consultation payment") with no booking ID, room ID, client npub, or case detail ever attached, and no `e` (event) tag is added. However, this tier has a residual, currently-accepted gap:
 
-- The request's `relays` tag ([`nip57.rs:22-28`](../src-rust/paywall/src/services/nip57.rs#L22-L28), `resolve_relays`) still points at public well-known relays (damus, nos.lol, snort, primal, nostr.band) — there is no private/auth-gated relay infra set up yet.
+- The request's `relays` tag ([`nip57.rs:22-28`](../../src-rust/paywall/src/services/nip57.rs#L22-L28), `resolve_relays`) still points at public well-known relays (damus, nos.lol, snort, primal, nostr.band) — there is no private/auth-gated relay infra set up yet.
 - That tag tells the **lawyer's own LNURL/wallet server** (not MIL - Online) where to publish the zap **receipt** (kind 9735) once payment settles. MIL - Online only reads the receipt back (`find_zap_receipt`) — it doesn't control the receipt's content or where it's published.
 - The receipt is a plaintext event containing the `bolt11` invoice (which reveals the **payment amount**) and the lawyer's pubkey (already public). **No client identity, booking ID, or case data is exposed** — only amount + lawyer pubkey.
 
@@ -247,15 +247,15 @@ The zap **request** (kind 9734) is NIP-04 encrypted (`private_zap_request`, [`ni
 
 Two things happen; note the booking is driven by the **client's browser**, not a backend post-payment hook.
 
-**(a) Backend forwards funds to the lawyer — custodial-fallback invoices only.** Two background tasks in [`paywall/main.rs`](../src-rust/paywall/src/main.rs) run every 60s ([`forwarder.rs`](../src-rust/paywall/src/services/forwarder.rs)):
-- **Lightning:** `forward_lightning_to_lawyer` ([btcpay.rs](../src-rust/paywall/src/services/btcpay.rs), now built on the shared `lnurl_request_invoice` helper) fetches a fresh BOLT11 from the lawyer's wallet and pays it out. **This now runs only for custodial-fallback invoices** — `select_forwardable_lightning_invoices` filters on `verify_url IS NULL`, and direct invoices are created with `forwarded_to_lawyer = TRUE`, so the forwarder never touches them.
+**(a) Backend forwards funds to the lawyer — custodial-fallback invoices only.** Two background tasks in [`paywall/main.rs`](../../src-rust/paywall/src/main.rs) run every 60s ([`forwarder.rs`](../../src-rust/paywall/src/services/forwarder.rs)):
+- **Lightning:** `forward_lightning_to_lawyer` ([btcpay.rs](../../src-rust/paywall/src/services/btcpay.rs), now built on the shared `lnurl_request_invoice` helper) fetches a fresh BOLT11 from the lawyer's wallet and pays it out. **This now runs only for custodial-fallback invoices** — `select_forwardable_lightning_invoices` filters on `verify_url IS NULL`, and direct invoices are created with `forwarded_to_lawyer = TRUE`, so the forwarder never touches them.
 - **On-chain:** `forward_onchain_to_lawyer` sends the lawyer's share to their `onchain_address` (up to 5 retries, then manual review) — unchanged.
 
 > For **direct Lightning invoices** the forwarding subsystem is already bypassed — the money is the lawyer's the moment it settles (goals #1 and #4 achieved for that path). The forwarder remains only to service the custodial fallback (wallets without LUD-21) and on-chain.
 
-**(b) Frontend books the slot + notifies the lawyer.** Once it observes `paid: true`, [`PaymentReturnView.tsx:27-50`](../src/components/Client/Calendar/PaymentReturnView.tsx#L27-L50):
+**(b) Frontend books the slot + notifies the lawyer.** Once it observes `paid: true`, [`PaymentReturnView.tsx:27-50`](../../src/components/Client/Calendar/PaymentReturnView.tsx#L27-L50):
 - `POST /db_api/add_booked_slot` → inserts/promotes a `lawyer_time_slots` row to `status='booked'` (`database_query.rs`). ✅ **Idempotent in live code** — see [Known gaps #3](#known-gaps--action-items) for the mechanism.
-- Sends a **Nostr DM** to the lawyer ([`notifyLawyer.ts`](../src/components/Client/Calendar/notifyLawyer.ts)).
+- Sends a **Nostr DM** to the lawyer ([`notifyLawyer.ts`](../../src/components/Client/Calendar/notifyLawyer.ts)).
 - A `pendingPayment` localStorage record lets a reload/redirect resume via `/payment/return`.
 
 **What does NOT happen at payment time:** no video room / collaborative document session is created. The `meeting_link: https://meet.jit.si/session-{id}` in the check-payment response is **vestigial — the frontend never reads it**. `attorney_confirmed` defaults false (separate lawyer action).

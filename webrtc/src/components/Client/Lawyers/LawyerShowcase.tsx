@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from 'react';
-import { useAppNavigate } from '../../../hooks/useAppNavigate';
 import { Alert, Box, IconButton, Typography, useMediaQuery, useTheme } from '@mui/material';
 import ChevronLeftIcon from '@mui/icons-material/ChevronLeft';
 import ChevronRightIcon from '@mui/icons-material/ChevronRight';
@@ -16,7 +15,6 @@ const CARD_W = 248;
  *  kind-0 profiles (same source as `/lawyers`). A snap-scrolling row, or with `expanded` a
  *  responsive grid of every lawyer. */
 export default function LawyerShowcase({ expanded = false, id }: { expanded?: boolean; id?: string }) {
-  const navigate = useAppNavigate();
   const theme = useTheme();
   const showArrows = useMediaQuery(theme.breakpoints.up('md'));
   const [lawyers, setLawyers] = useState<Lawyer[]>([]);
@@ -127,8 +125,6 @@ export default function LawyerShowcase({ expanded = false, id }: { expanded?: bo
   const scrollBy = (dir: 1 | -1) =>
     scroller.current?.scrollBy({ left: dir * (CARD_W + 16) * 2, behavior: 'smooth' });
 
-  const book = (l: Lawyer) => navigate(`/lawyers/${l.id}/bookings`, { state: { lawyer: l } });
-
   if (error) return <Alert severity="warning">Could not load lawyers right now. Try the full list.</Alert>;
 
   const shown = expanded ? lawyers : lawyers.slice(0, COLLAPSED_MAX);
@@ -182,7 +178,7 @@ export default function LawyerShowcase({ expanded = false, id }: { expanded?: bo
             role={l ? 'listitem' : undefined}
             sx={expanded ? { minWidth: 0 } : { flex: `0 0 ${CARD_W}px`, maxWidth: '80vw', scrollSnapAlign: 'start' }}
           >
-            {l ? <LawyerCard lawyer={l} index={i} onBook={book} compact /> : <LawyerCardSkeleton compact />}
+            {l ? <LawyerCard lawyer={l} index={i} compact /> : <LawyerCardSkeleton compact bookable={false} />}
           </Box>
         ))}
       </Box>

@@ -187,6 +187,7 @@ pub async fn create_affidavit_submission(
     pool: web::Data<sqlx::PgPool>,
     payload: web::Json<CreateAffidavitSubmissionRequest>,
 ) -> Result<HttpResponse, ApiError> {
+    crate::components::errors::ensure_web_lawyer_signup()?;
     if payload.affidavit_key.trim().is_empty() {
         return Err(ApiError::BadRequest("affidavit_key is required".into()));
     }
@@ -495,6 +496,7 @@ pub async fn update_selfie_key(
     path: web::Path<i64>,
     body: web::Json<SelfieKeyRequest>,
 ) -> Result<HttpResponse, ApiError> {
+    crate::components::errors::ensure_web_lawyer_signup()?;
     let submission_id = path.into_inner();
 
     // COALESCE fails closed: a NULL `created_at` yields "expired" rather than a decode
