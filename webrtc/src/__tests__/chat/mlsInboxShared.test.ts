@@ -12,6 +12,14 @@
  */
 jest.mock("../../components/Utils/mlsTransport", () => ({
 	openInbox: jest.fn(),
+	OFFLINE_WELCOME_MAX_AGE_S: 7 * 24 * 60 * 60,
+}));
+let mockOfflineDelivery = true;
+jest.mock("../../config/api", () => ({
+	...jest.requireActual("../../test/apiConfigMock"),
+	get CHAT_OFFLINE_DELIVERY() {
+		return mockOfflineDelivery;
+	},
 }));
 
 import { getSharedInbox, resetSharedInbox } from "../../components/Utils/mlsInboxShared";
@@ -22,6 +30,10 @@ import type { InboxHandlers } from "../../components/Utils/mlsTransport";
 const makeSession = (groups: MlsGroupInfo[]): MlsSession => ({
 	publicKeyHex: jest.fn(async () => "own"),
 	createKeyPackage: jest.fn(async () => "{}"),
+	addMembers: jest.fn(),
+	createGroupWithMembers: jest.fn(),
+	alreadyProcessed: jest.fn(async () => false),
+	mergePendingCommit: jest.fn(),
 	createGroup: jest.fn(),
 	joinGroup: jest.fn(),
 	createMessage: jest.fn(),
@@ -47,6 +59,7 @@ beforeEach(() => {
 	// before, or this cleanup call itself contaminates the next test's count.
 	resetSharedInbox();
 	jest.clearAllMocks();
+	mockOfflineDelivery = true;
 	(openInbox as jest.Mock).mockImplementation((...args: unknown[]) => {
 		capturedHandlers = args[4] as Required<InboxHandlers>;
 		return { refresh: fakeRefresh, close: fakeClose };
@@ -179,4 +192,17 @@ test("a message nobody is listening for goes to the unrouted listener; a listene
 	expect(unrouted).toHaveBeenCalledTimes(1);
 	expect(unrouted).toHaveBeenCalledWith(msg, "closed");
 	expect(openListener.onMessage).toHaveBeenCalledTimes(1);
+});
+
+// Offline delivery: invitations up to a week old are accepted, so someone away for days can
+// still join a room built while they were gone.
+test("with offline delivery on, the inbox accepts invitations up to a week old", () => {
+	getSharedInbox(makeSession([]), "own", new Uint8Array(), ["wss://r"]);
+	expect((openInbox as jest.Mock).mock.calls[0][6]).toEqual({ welcomeMaxAgeS: 7 * 24 * 60 * 60 });
+});
+
+test("with offline delivery off, the inbox keeps its default invitation window", () => {
+	mockOfflineDelivery = false;
+	getSharedInbox(makeSession([]), "own", new Uint8Array(), ["wss://r"]);
+	expect((openInbox as jest.Mock).mock.calls[0][6]).toEqual({ welcomeMaxAgeS: undefined });
 });

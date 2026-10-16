@@ -34,6 +34,7 @@ const RECORD_KEY = "current";
  * (not npub) to match what `MlsChatSocket` works in internally.
  */
 const ACTIVE_GROUP_KEY_PREFIX = "active-group:";
+const DEVICE_ID_KEY = "device-id";
 
 const canUseIndexedDB = () => typeof indexedDB !== "undefined";
 
@@ -119,6 +120,94 @@ export async function putCachedActiveGroupId(
     db.close();
   } catch {
     // Cache write failures are non-fatal; this session already knows its group.
+  }
+}
+
+/**
+ * A 1:1 room and when it came about (unix seconds): `invite:` for the latest invitation from a
+ * peer, `created:` for the latest room this account built with them. They let a chat that
+ * was closed when the peer rebuilt still move to the room the peer is in, and let both sides
+ * agree on one room when they built two at once (see `mlsChatSocket.followRecordedInvite`).
+ */
+export interface PeerRoomRecord {
+  groupId: string;
+  at: number;
+  /**
+   * `created:` only: the other person's key was live (published in the last few minutes) when
+   * this room was built. A room built from an older key may be one they can't read, because a
+   * logout deleted it, so only a live-key room is protected by the two-rooms tie-break.
+   */
+  liveKey?: boolean;
+}
+
+const INVITE_KEY_PREFIX = "invite:";
+const CREATED_KEY_PREFIX = "created:";
+
+async function getPeerRoomRecord(npub: string, key: string): Promise<PeerRoomRecord | null> {
+  if (!canUseIndexedDB()) {
+    return null;
+  }
+  try {
+    const db = await openCacheDb(npub);
+    const value = (await db.get(STORE_NAME, key)) as Partial<PeerRoomRecord> | undefined;
+    db.close();
+    if (!value || typeof value.groupId !== "string" || typeof value.at !== "number") return null;
+    return typeof value.liveKey === "boolean"
+      ? { groupId: value.groupId, at: value.at, liveKey: value.liveKey }
+      : { groupId: value.groupId, at: value.at };
+  } catch {
+    return null;
+  }
+}
+
+async function putPeerRoomRecord(npub: string, key: string, record: PeerRoomRecord): Promise<void> {
+  if (!canUseIndexedDB() || record.groupId.length === 0) {
+    return;
+  }
+  try {
+    const db = await openCacheDb(npub);
+    await db.put(STORE_NAME, record, key);
+    db.close();
+  } catch {
+    // Non-fatal: the chat still works, it just can't recover a closed-chat rebuild by itself.
+  }
+}
+
+export const getCachedPeerInvite = (npub: string, peerPubkeyHex: string) =>
+  getPeerRoomRecord(npub, `${INVITE_KEY_PREFIX}${peerPubkeyHex}`);
+export const putCachedPeerInvite = (npub: string, peerPubkeyHex: string, record: PeerRoomRecord) =>
+  putPeerRoomRecord(npub, `${INVITE_KEY_PREFIX}${peerPubkeyHex}`, record);
+export const getCachedCreatedGroup = (npub: string, peerPubkeyHex: string) =>
+  getPeerRoomRecord(npub, `${CREATED_KEY_PREFIX}${peerPubkeyHex}`);
+export const putCachedCreatedGroup = (npub: string, peerPubkeyHex: string, record: PeerRoomRecord) =>
+  putPeerRoomRecord(npub, `${CREATED_KEY_PREFIX}${peerPubkeyHex}`, record);
+
+/** This install's device id for the account. Kept with the chat keys, so a logout (which
+ * deletes them) makes the next login a new device, which it is. */
+export async function getCachedDeviceId(npub: string): Promise<string | null> {
+  if (!canUseIndexedDB()) {
+    return null;
+  }
+  try {
+    const db = await openCacheDb(npub);
+    const value = await db.get(STORE_NAME, DEVICE_ID_KEY);
+    db.close();
+    return typeof value === "string" && value.length > 0 ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function putCachedDeviceId(npub: string, deviceId: string): Promise<void> {
+  if (!canUseIndexedDB()) {
+    return;
+  }
+  try {
+    const db = await openCacheDb(npub);
+    await db.put(STORE_NAME, deviceId, DEVICE_ID_KEY);
+    db.close();
+  } catch {
+    // Best-effort, like the snapshot: a lost id only makes the next start a new device.
   }
 }
 

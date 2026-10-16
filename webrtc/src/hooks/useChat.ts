@@ -9,8 +9,12 @@ import { useTokenState } from "../components/States/AuthStates";
 import { getCurrentUserId, getNamespacedAccountInfo } from "../components/Utils/AuthContext";
 import { convertToHex } from "../components/Utils/NostrUtilsGlobal";
 import { CHAT_TRANSPORT } from "../config/api";
+import { markChatOpen } from "../components/Chat/openChats";
+import { chatMayRunHere, useChatOwnership } from "../components/Chat/chatOwnership";
+import { useChatOwnerGate } from "../components/Chat/useChatOwnerGate";
 
-export type ChatStatus = "idle" | "connecting" | "open" | "closed" | "unavailable";
+/** `elsewhere`: another tab of this account runs chat (MLS only); nothing connects here. */
+export type ChatStatus = "idle" | "connecting" | "open" | "closed" | "unavailable" | "elsewhere";
 
 const SEND_TIMEOUT_MS = 9_000;
 /** Sentinel attribution for optimistic entries: real Postgres serial ids and Nostr pubkeys are never this. */
@@ -82,9 +86,26 @@ const sortMessages = (list: ChatMessage[]) => {
  *
  * History pagination (`loadOlder`) and mark-as-read go through the REST API and
  * are handled by the consuming component, which holds the conversation id.
+ *
+ * `visible: false` tells it the chat is connected but not on screen (the Messages page's
+ * phone list view), so the "New message received" pop-up still shows for that person.
  */
-export function useChat(peerNpub: string | null, peerUserId: string | number | null = null) {
+export function useChat(
+	peerNpub: string | null,
+	peerUserId: string | number | null = null,
+	{ visible = true }: { visible?: boolean } = {},
+) {
 	const [messages, setMessages] = useState<ChatMessage[]>([]);
+	const ownNpub = useTokenState((s) => s.npub);
+	const opensMlsLine = CHAT_TRANSPORT === "mls" && !!peerNpub;
+	// Before the connection effect below: opening a conversation moves chat to this tab.
+	const ownership = useChatOwnerGate(opensMlsLine ? ownNpub : null, opensMlsLine ? `dm:${peerNpub}` : null);
+
+	useEffect(() => {
+		const peerHex = peerNpub && visible ? convertToHex(peerNpub) : null;
+		if (!peerHex) return;
+		return markChatOpen(peerHex);
+	}, [peerNpub, visible]);
 	// Clears `messages` the instant `peerNpub` changes, synchronously during render -- not in
 	// an effect. An effect-based reset (further below) still runs, but one render later: it
 	// would leave exactly one committed render where `peerNpub` already names the new peer
@@ -431,6 +452,17 @@ export function useChat(peerNpub: string | null, peerUserId: string | number | n
 			});
 		}
 
+		if (CHAT_TRANSPORT === "mls" && !chatMayRunHere()) {
+			const where = useChatOwnership.getState().status;
+			log(`no socket: chat runs in another tab (${where})`);
+			setStatus(where === "acquiring" ? "connecting" : "elsewhere");
+			socketRef.current?.close();
+			socketRef.current = null;
+			return () => {
+				cancelled = true;
+			};
+		}
+
 		log(`constructing socket for peer ${short(peerNpub)}`);
 		setStatus("connecting");
 		const handlers: ChatSocketHandlers = {
@@ -579,7 +611,7 @@ export function useChat(peerNpub: string | null, peerUserId: string | number | n
 			timeouts.forEach((timer) => clearTimeout(timer));
 			timeouts.clear();
 		};
-	}, [peerNpub, mergeMessage, clearTimeoutFor, retryAllFailed, scheduleTimeout, isFromMe]);
+	}, [peerNpub, mergeMessage, clearTimeoutFor, retryAllFailed, scheduleTimeout, isFromMe, ownership]);
 
 	const sendMessage = useCallback((body: string, attachments?: ChatAttachment[]) => {
 		const text = body.trim();

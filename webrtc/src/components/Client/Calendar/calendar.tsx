@@ -17,6 +17,7 @@ import { notifyLawyer, bookingDmBody } from "../../Utils/notifyMessaging";
 import { useChat } from "../../../hooks/useChat";
 import type { ChatAttachment } from "../../Utils/chatSocket";
 import { AttachmentPicker, type AttachmentPickerHandle } from "../../Chat/AttachmentPicker";
+import { ChatElsewhereNotice } from "../../Chat/ChatElsewhereNotice";
 import { AttachmentBubble } from "../../Chat/AttachmentBubble";
 import { nip19 } from "nostr-tools";
 import { CHAT_TRANSPORT } from "../../../config/api";
@@ -530,6 +531,7 @@ export default function Calendar() {
       showAlert("Encrypted Nostr DMs require signing in with your private key directly.", "warning");
       return;
     }
+    if (chatStatus === "elsewhere") return;
     if (attachmentPickerRef.current?.hasPending()) {
       showAlert("Please wait for your attachment to finish uploading.", "warning");
       return;
@@ -1395,6 +1397,11 @@ export default function Calendar() {
         </Box>
 
         {/* Composer */}
+        {chatStatus === "elsewhere" && (
+          <Box sx={{ mx: 1.5, mt: 1 }}>
+            <ChatElsewhereNotice />
+          </Box>
+        )}
         {chatStatus === "unavailable" && (
           <Alert severity="info" sx={{ mx: 1.5, mt: 1 }}>
             Encrypted chat isn't available here yet. It needs signing in with your private key
@@ -1432,7 +1439,7 @@ export default function Calendar() {
               variant="outlined"
               size="small"
               fullWidth
-              disabled={chatStatus === "unavailable"}
+              disabled={chatStatus === "unavailable" || chatStatus === "elsewhere"}
               onKeyDown={(e) => {
                 if (e.key === "Enter" && !e.shiftKey) {
                   e.preventDefault();
@@ -1449,7 +1456,7 @@ export default function Calendar() {
             <IconButton
               color="primary"
               onClick={handleSendCustomDM}
-              disabled={(!customDM.trim() && pendingAttachments.length === 0) || chatStatus === "unavailable"}
+              disabled={(!customDM.trim() && pendingAttachments.length === 0) || chatStatus === "unavailable" || chatStatus === "elsewhere"}
               sx={{ mb: 0.25 }}
             >
               <SendIcon />

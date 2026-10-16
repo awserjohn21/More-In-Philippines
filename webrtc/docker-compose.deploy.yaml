@@ -35,6 +35,18 @@
 # `autodrafter_db_data` instead. Change it only together with a planned volume migration.
 name: dev6
 
+# Docker's own log files, which the VM's Ops Agent ships to Cloud Logging
+# (deploy/ops-agent/config.yaml). Without max-size they grow until the next deploy deletes them.
+# The label stamps every line with its compose service, the only way to tell backend from web
+# once the lines leave the VM. db and coturn are left out: deploys never recreate them, so a
+# change here would sit unapplied until someone restarts the database or the relay by hand.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+    labels: com.docker.compose.service
+
 services:
   db:
     image: postgres:16
@@ -168,6 +180,10 @@ services:
       # Release label served by GET /api/version. Set per deploy by scripts/deploy-roll.sh
       # (from `git describe` in CD), never in .env.deploy, so it always matches the images.
       APP_VERSION: ${APP_VERSION:-unknown}
+      # tracing-subscriber colours its output by default; in Cloud Logging the escape codes end
+      # up inside every message and break text search.
+      NO_COLOR: "1"
+    logging: *logging
     healthcheck:
       test: ["CMD-SHELL", "curl -f http://localhost:6969/health || exit 1"]
       interval: 5s
@@ -209,6 +225,8 @@ services:
       BTCPAY_URL: ${BTCPAY_URL:-}
       BTCPAY_API_KEY: ${BTCPAY_API_KEY:-}
       BTCPAY_STORE_ID: ${BTCPAY_STORE_ID:-}
+      NO_COLOR: "1" # same reason as the backend
+    logging: *logging
     healthcheck:
       # No /health route on this service, so the check is "is the port answering at all".
       test: ["CMD-SHELL", "curl -sf http://localhost:8084/ -o /dev/null || curl -s http://localhost:8084/ -o /dev/null -w '%{http_code}' | grep -q '^[45]' || exit 1"]
@@ -223,6 +241,7 @@ services:
       context: .
       dockerfile: Dockerfile.node-services
     command: node yjs-server.cjs
+    logging: *logging
     depends_on:
       - backend
     environment:
@@ -242,6 +261,7 @@ services:
     # Caddy. The hardened server verifies the JWT and asks the backend whether the caller may
     # enter that room. Peer ids must be `<roomId>-<epoch>-<uuid>` (VideoConference.tsx).
     command: node peerjs-server.cjs
+    logging: *logging
     depends_on:
       - backend
     environment:
@@ -330,6 +350,7 @@ services:
     # Which Caddy config runs: unset = Caddyfile (the test server, Caddy's own HTTPS);
     # CADDYFILE=Caddyfile.lb on production, behind Google's load balancer. Both are in the image.
     command: caddy run --config /etc/caddy/${CADDYFILE:-Caddyfile} --adapter caddyfile
+    logging: *logging
     depends_on:
       - backend
       - yjs

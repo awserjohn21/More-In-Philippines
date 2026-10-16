@@ -131,6 +131,9 @@ export interface ChatSocketHandlers {
 	onError?: (code: string) => void;
 	/** Fired on a disconnect->reconnect transition (T3). ChatSocket never calls this — the WS transport has its own pre-existing reconnect path. */
 	onReconnected?: () => void;
+	/** MLS 1:1 only: history is loaded and anything undelivered (files included) has been
+	 * sent again. A background catch-up waits for this before closing. */
+	onRecovered?: () => void;
 	/** Fires when one of our OWN sent messages is acknowledged as received/decrypted by the
 	 * peer. MLS transport only, and only for resumeExisting (1:1 DM) conversations — ChatSocket
 	 * and NostrDmSocket never call this. Typed as `ChatMessage["id"]` (string | number) even

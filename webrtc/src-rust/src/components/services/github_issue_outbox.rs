@@ -11,7 +11,7 @@
 use actix_web::web;
 use rand::Rng;
 use sqlx::PgPool;
-use tracing::{error, info, warn};
+use tracing::{debug, error, info, warn};
 
 use crate::components::services::audit_log::{log_event, LogEventParams};
 use crate::components::services::github_issue::{
@@ -217,7 +217,9 @@ async fn deliver_one(
         if let Err(e) = revert_to_pending_unconfigured(pool, row.id, poll_ms).await {
             error!(error = ?e, ticket_id = row.id, "[github_outbox] failed to revert unconfigured-target row to pending");
         }
-        warn!(
+        // debug, not warn: this runs for every stuck ticket on every sweep. The once-only warns
+        // (maintainer at startup, Host on change in host_github_config_cache) carry the signal.
+        debug!(
             ticket_id = row.id,
             target_repo = row.target_repo.as_str(),
             "[github_outbox] target repo not configured yet -- leaving ticket pending"

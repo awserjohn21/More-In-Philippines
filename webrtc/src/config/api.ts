@@ -99,6 +99,24 @@ export const PAYMENTS_ENABLED: boolean = ((): boolean => {
 	return value === "true" || value === "1" || value === "yes";
 })();
 /**
+ * 1:1 chat delivery to someone offline or logged out (from VITE_CHAT_OFFLINE_DELIVERY, default
+ * on): week-old chat keys and invitations are accepted and conversations are caught up in the
+ * background. "false" restores the both-must-be-online behaviour without a code change.
+ */
+export const CHAT_OFFLINE_DELIVERY: boolean = ((): boolean => {
+	const value = readEnv(import.meta.env.VITE_CHAT_OFFLINE_DELIVERY, "true").toLowerCase();
+	return !(value === "false" || value === "0" || value === "no");
+})();
+/**
+ * 1:1 chat on several devices of one account (from VITE_CHAT_MULTI_DEVICE, default on): a new
+ * room includes every device of both people. "false" builds it from the other person's newest
+ * key only, as before, without a code change.
+ */
+export const CHAT_MULTI_DEVICE: boolean = ((): boolean => {
+	const value = readEnv(import.meta.env.VITE_CHAT_MULTI_DEVICE, "true").toLowerCase();
+	return !(value === "false" || value === "0" || value === "no");
+})();
+/**
  * Video-room chat transport (from VITE_ROOM_CHAT_TRANSPORT), independent of
  * CHAT_TRANSPORT above (which governs the unrelated 1:1 client↔lawyer DM
  * feature, not room chat):
