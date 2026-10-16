@@ -1,0 +1,35 @@
+# Vetted values that make-clean-fixture.py leaves unchanged and check-no-real-data.py accepts.
+# None is a person's data. Add a line only after checking where the value comes from.
+
+# blossom.json's pre-signed tokens: two test keypairs from a fixed seed (see the dump's
+# blossom fixture comment). The tokens cannot be re-signed, so their npubs stay.
+npub1z7pvhrdej5ac4hlvnx05and5muhqqwx3lud7uchdvm6rz6k5025qnauxwm
+npub18dqcxc4sj6leqs0jzue2pan7qzdny4suep3a5zkautvw088sdq9qgmq2sr
+1782cb8db9953b8adfec999f4ecdb4df2e0038d1ff1bee62ed66f4316ad47aa8
+3b418362b096bf9041f21732a0f67e009b32561cc863da0adde2d8e79cf0680a
+
+# Made-up 64-hex test values in the Postman collections. The first is the sha256 of
+# blossom.json's upload body; the second a blob id one of its requests asks for.
+9efe4c4acde2dc404b5d2d8f86bc5b3fd3a1dfb8a8f321c91a0fe0f526690adc
+842b286aad2d8ac25f8860d4d995479643b355af1ebf748c1ea65766324d6dab
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+deadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef
+0000000000000000000000000000000000000000000000000000000000000000
+# secp256k1's generator point x, a published constant of the curve.
+79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798
+
+# Test placeholders typed into personal columns.
+aaaaaaaaaaaa
+test kenya
+npub1techadmintest0000000000000000000000000000000000000000
+
+# audit_logs.details of the lawyer-cleanup events (account_admin.lawyer_cleanup_*):
+# key names from code and counts, no text to make up.
+{"candidate_count": 13, "threshold_percent": 20, "eligible_pool_size": 22}
+{"candidate_count": 25, "threshold_percent": 20, "eligible_pool_size": 34}
+{"enabled": false}
+{"enabled": true}
+{"total_lawyers": 81, "candidate_count": 43, "threshold_percent": 20}
+{"total_lawyers": 90, "candidate_count": 52, "threshold_percent": 20}
+{"total_lawyers": 93, "candidate_count": 49, "threshold_percent": 20}
+{"total_lawyers": 95, "candidate_count": 50, "threshold_percent": 20}

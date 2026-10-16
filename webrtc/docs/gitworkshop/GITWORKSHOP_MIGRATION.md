@@ -170,7 +170,12 @@ readable on private GitHub today, and stays so on the archived repository.
    the test-persona nsecs from `main`, then scan the tree with gitleaks or
    trufflehog and for user rows. No history is rewritten.
 3. **CI fixture without personal data (AD.6).** Comes before 2: CI loads
-   `dump.sql` today.
+   `dump.sql` today. Built 2026-10-16: `make-clean-fixture.py` writes made-up
+   copies of `dump.sql` and the Postman collections into `webrtc/ci/ngit/`,
+   keeping every row, id, status, date and amount and replacing every
+   personal value; values listed in `made-up-allow.txt` (test keys, test
+   placeholders) stay as they are. Re-run it after a schema change until
+   migration day, when the copies replace the real files.
 4. **No author mapping (GD.12).** Dropped 2026-10-16: the GitHub mirror
    copies commits unchanged.
 5. **ngit everywhere (GP.1).** MIL - Offline 1.1.
