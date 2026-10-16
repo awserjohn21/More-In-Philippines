@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Box, Button, Container, InputAdornment, MenuItem, TextField, Typography, useTheme, alpha, darken } from '@mui/material';
+import { Box, Button, Container, InputAdornment, MenuItem, TextField, Typography, useTheme, alpha } from '@mui/material';
 import SearchIcon from '@mui/icons-material/Search';
 import api from './components/Utils/apiClient';
 import LawyerShowcase from './components/Client/Lawyers/LawyerShowcase';
@@ -9,6 +9,7 @@ import Logomark from './components/Misc/Logomark';
 import StatusLink from './components/Status/StatusLink';
 import { useBrandingState, useProductName } from './components/States/BrandingState';
 import { usePracticeAreas } from './components/Utils/practiceAreas';
+import { landingDeepest, landingHeroBackground } from './components/Landing/landingHero';
 
 // Below this height the page scrolls rather than squeezing the lawyer row.
 const ONE_SCREEN = '@media (min-height: 600px) and (min-width: 600px)';
@@ -51,21 +52,12 @@ function App() {
 
   if (checking) return null;
 
-  const { brand, primary } = theme.palette;
+  const { brand } = theme.palette;
   const onDark = brand.onDark;
   const dim = alpha(onDark, 0.72);
   // Every stop derives from the Host's sidebar/accent tokens, so a rebrand restyles the page.
-  const deepest = darken(brand.sidebar, 0.35);
-  const heroBg = bannerImage
-    ? // Dark brand-token scrim keeps the text legible over any uploaded picture.
-      [
-        `linear-gradient(180deg, ${alpha(deepest, 0.78)} 0%, ${alpha(brand.sidebar, 0.62)} 100%)`,
-        `url("${bannerImage.replace(/"/g, '%22')}") center / cover no-repeat`,
-      ].join(', ')
-    : [
-        `radial-gradient(120% 110% at 18% 0%, ${alpha(primary.main, 0.38)} 0%, transparent 60%)`,
-        `radial-gradient(140% 120% at 20% 0%, ${brand.sidebar} 0%, ${darken(brand.sidebar, 0.12)} 55%, ${deepest} 100%)`,
-      ].join(', ');
+  const deepest = landingDeepest(theme);
+  const heroBg = landingHeroBackground(theme, bannerImage);
   const focusOnDark = { outline: `2px solid ${onDark}`, outlineOffset: 2 };
   const footerLink = {
     color: dim,

@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 
 import api from '../../components/Utils/apiClient';
 import BrandingPanel from '../../components/SuperAdmin/Branding/BrandingPanel';
@@ -37,5 +37,24 @@ describe('BrandingPanel preview', () => {
 
     const header = await screen.findByTestId('header-preview');
     expect(await within(header).findByText('CRUZ LAW')).toBeInTheDocument();
+  });
+
+  it('shows the welcome line on the landing preview as it is typed', async () => {
+    mockedApi.get.mockResolvedValue({ data: EMPTY_BRANDING });
+    render(<BrandingPanel />);
+
+    const landing = await screen.findByTestId('landing-preview');
+    expect(within(landing).getByText('No welcome line yet')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText(/welcome line/i), { target: { value: 'Welcome to Cruz Law.' } });
+    expect(within(landing).getByTestId('welcome-preview')).toHaveTextContent('Welcome to Cruz Law.');
+  });
+
+  it('has the mascot offer the next step', async () => {
+    mockedApi.get.mockResolvedValue({ data: EMPTY_BRANDING });
+    render(<BrandingPanel />);
+
+    const helper = await screen.findByTestId('branding-helper');
+    expect(within(helper).getByText(/firm's name/)).toBeInTheDocument();
+    expect(within(helper).getByRole('button', { name: 'Boop the mascot' })).toBeInTheDocument();
   });
 });

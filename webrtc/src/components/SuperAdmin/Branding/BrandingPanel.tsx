@@ -3,7 +3,7 @@ import {
   Alert, Box, Button, Card, CircularProgress, Collapse, Divider, Stack, TextField, ToggleButton,
   ToggleButtonGroup, Typography,
 } from "@mui/material";
-import { ThemeProvider, alpha, darken } from "@mui/material/styles";
+import { ThemeProvider, alpha } from "@mui/material/styles";
 import BalanceIcon from "@mui/icons-material/Balance";
 import GavelIcon from "@mui/icons-material/Gavel";
 import AccountBalanceIcon from "@mui/icons-material/AccountBalance";
@@ -18,6 +18,8 @@ import { useThemeState } from "../../States/ThemeState";
 import { useBrandingState, type HostBranding, DEFAULT_PRODUCT_NAME } from "../../States/BrandingState";
 import { lightTheme, darkTheme, applyBranding } from "../../../theme";
 import OrganizationListPicker from "./OrganizationListPicker";
+import BrandingHelper from "./BrandingHelper";
+import { landingDeepest, landingHeroBackground } from "../../Landing/landingHero";
 import { BRAND_PALETTES, matchPalette, isDefaultSelection, shouldExposeCustom } from "./brandingThemes";
 
 /** Must match `BRAND_ICON_KEYS` in `src-rust/.../structs/host_branding.rs`. */
@@ -617,6 +619,14 @@ function BrandingPanel() {
 
         {/* Live preview: a real ThemeProvider over the edited values, not a mock-up. */}
         <Card sx={{ p: 2.5, flex: 1, minWidth: 0, position: { md: "sticky" }, top: 16 }}>
+          <BrandingHelper
+            productName={productName}
+            welcomeLine={welcomeLine}
+            logo={logo}
+            bannerHeadline={bannerHeadline}
+            bannerImage={bannerImage}
+            anyInvalid={anyInvalid}
+          />
           <Typography variant="subtitle2" sx={{ mb: 1.5 }}>Preview</Typography>
           <ThemeProvider theme={previewTheme}>
             <Box sx={{ borderRadius: 1.5, overflow: "hidden", border: "1px solid", borderColor: "divider" }}>
@@ -642,25 +652,60 @@ function BrandingPanel() {
                   </Box>
                 </Stack>
               </Box>
+            </Box>
+            {/* The landing page in miniature, built from the same helpers as the real one. */}
+            <Typography variant="overline" sx={{ display: "block", mt: 2, mb: 0.5, color: "text.secondary" }}>
+              Landing page
+            </Typography>
+            <Box
+              data-testid="landing-preview"
+              sx={{ borderRadius: 1.5, overflow: "hidden", border: "1px solid", borderColor: "divider", bgcolor: "brand.desk" }}
+            >
               <Box
                 data-testid="banner-preview"
                 sx={{
-                  px: 2, py: 2.5, textAlign: "center", color: "brand.onDark",
-                  background: (t) => {
-                    const sidebar = t.palette.brand?.sidebar ?? t.palette.primary.dark;
-                    const scrim = `linear-gradient(180deg, ${alpha(darken(sidebar, 0.35), 0.78)}, ${alpha(sidebar, 0.62)})`;
-                    return bannerImage
-                      ? `${scrim}, url("${bannerImage.replace(/"/g, "%22")}") center / cover no-repeat`
-                      : `linear-gradient(140deg, ${sidebar}, ${darken(sidebar, 0.35)})`;
-                  },
+                  px: 2, py: 3, textAlign: "center", color: "brand.onDark",
+                  background: (t) => landingHeroBackground(t, bannerImage),
                 }}
               >
-                <Typography sx={{ fontFamily: '"Cormorant Garamond", serif', fontWeight: 700, fontSize: "1.3rem", lineHeight: 1.15, overflowWrap: "anywhere" }}>
-                  {bannerHeadline.trim() || previewName}
-                </Typography>
-                {welcomeLine && (
-                  <Typography variant="caption" sx={{ display: "block", mt: 0.5, opacity: 0.8 }}>{welcomeLine}</Typography>
+                {logo && (
+                  <Box component="img" src={logo} alt="" sx={{ display: "block", mx: "auto", mb: 1, maxHeight: 28, maxWidth: 120, objectFit: "contain" }} />
                 )}
+                <Typography sx={{ fontFamily: '"Cormorant Garamond", serif', fontWeight: 700, fontSize: "1.5rem", lineHeight: 1.1, overflowWrap: "anywhere" }}>
+                  {bannerHeadline.trim() || productName.trim() || DEFAULT_PRODUCT_NAME}
+                </Typography>
+                <Box
+                  aria-hidden
+                  sx={{
+                    width: 48, height: 2, mx: "auto", my: 1, borderRadius: 2,
+                    background: (t) => `linear-gradient(90deg, transparent, ${t.palette.brand.goldBright}, transparent)`,
+                  }}
+                />
+                {welcomeLine.trim() ? (
+                  <Typography data-testid="welcome-preview" sx={{ fontSize: "0.85rem", lineHeight: 1.45, color: (t) => alpha(t.palette.brand.onDark, 0.72), overflowWrap: "anywhere" }}>
+                    {welcomeLine}
+                  </Typography>
+                ) : (
+                  <Typography sx={{ fontSize: "0.75rem", fontStyle: "italic", color: (t) => alpha(t.palette.brand.onDark, 0.45) }}>
+                    No welcome line yet
+                  </Typography>
+                )}
+              </Box>
+              {/* The lawyer listings band, with placeholder cards. */}
+              <Box sx={{ bgcolor: "brand.band", px: 1.5, py: 1.25, borderBottom: "1px solid", borderColor: "divider" }}>
+                <Box sx={{ borderLeft: "3px solid", borderColor: "brand.gold", pl: 0.75, mb: 1 }}>
+                  <Typography sx={{ fontSize: "0.75rem", fontWeight: 600 }}>Find a lawyer</Typography>
+                </Box>
+                <Stack direction="row" spacing={1}>
+                  {[0, 1, 2].map((i) => (
+                    <Box key={i} sx={{ flex: 1, height: 34, borderRadius: 1, bgcolor: "background.paper", border: "1px solid", borderColor: "divider" }} />
+                  ))}
+                </Stack>
+              </Box>
+              <Box sx={{ bgcolor: (t) => landingDeepest(t), px: 1.5, py: 0.5 }}>
+                <Typography sx={{ fontSize: "0.65rem", color: (t) => alpha(t.palette.brand.onDark, 0.72) }}>
+                  © {productName.trim() || DEFAULT_PRODUCT_NAME}
+                </Typography>
               </Box>
             </Box>
           </ThemeProvider>
