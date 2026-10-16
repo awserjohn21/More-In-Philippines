@@ -1,3 +1,12 @@
+// The client's My Consultations page: counts of consultations ready, scheduled and cancelled, an
+// Up next card with Join now, the scheduled and cancelled lists, and a payment history.
+//
+// This runs when a client opens My Consultations. It goes wrong as: a warning "Could not load your
+// consultations. Please refresh to try again.", an empty page for a client who booked, Join now
+// missing when a session should be starting, or a payment history that says "No payments yet.
+// Completed consultations will appear here once settled." or shows an error because the payment
+// server could not be reached.
+
 import { useEffect, useMemo, useState } from 'react';
 import { Box, Container, Typography, Button, Card, CardContent, Chip, CircularProgress, Alert } from '@mui/material';
 import { ConsultationCard, type Consultation } from './Home';
@@ -13,6 +22,8 @@ import JoinSessionPreview from '../Video/JoinSessionPreview';
  * could drift). Uses the same ConsultationCard as Home.tsx's own strip so both
  * views render identically.
  */
+// Shows the client's consultations grouped by status. The up-next card is the first one that is
+// ready to join; the payment history loads separately and can fail without hiding the rest.
 export default function ConsultationsPage() {
   const { consultations, loading, error, refetch } = useMyConsultations();
 

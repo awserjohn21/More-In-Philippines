@@ -2,7 +2,8 @@ import { useEffect, useMemo, type ReactNode } from "react";
 import { ThemeProvider, CssBaseline } from "@mui/material";
 import { useBrandingState, useProductName } from "../States/BrandingState";
 import { pageTitle, useUnreadTitleCount } from "../Chat/unreadTitle";
-import { lightTheme, applyBranding } from "../../theme";
+import { lightTheme, darkTheme, applyBranding } from "../../theme";
+import { isEmbedPath } from "./embedRoutes";
 
 /**
  * The app-wide theme, branded.
@@ -42,7 +43,13 @@ export default function RootThemeProvider({ children }: { children: ReactNode })
 
   // Memoised: `createTheme` on every render hands ThemeProvider a new object each time and
   // re-renders the entire app below it.
-  const theme = useMemo(() => applyBranding(lightTheme, branding), [branding]);
+  // The embed lives in an app that is only ever dark and has no toggle. This sits above the
+  // router, so it reads the URL the frame was loaded with.
+  const embedded = useMemo(() => isEmbedPath(window.location.pathname), []);
+  const theme = useMemo(
+    () => applyBranding(embedded ? darkTheme : lightTheme, branding),
+    [branding, embedded],
+  );
 
   return (
     <ThemeProvider theme={theme}>

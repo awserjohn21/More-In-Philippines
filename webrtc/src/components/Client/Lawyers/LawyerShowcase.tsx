@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useAppNavigate } from '../../../hooks/useAppNavigate';
 import { Alert, Box, IconButton, Typography, useMediaQuery, useTheme } from '@mui/material';
 import ChevronLeftIcon from '@mui/icons-material/ChevronLeft';
 import ChevronRightIcon from '@mui/icons-material/ChevronRight';
@@ -16,7 +16,7 @@ const CARD_W = 248;
  *  kind-0 profiles (same source as `/lawyers`). A snap-scrolling row, or with `expanded` a
  *  responsive grid of every lawyer. */
 export default function LawyerShowcase({ expanded = false, id }: { expanded?: boolean; id?: string }) {
-  const navigate = useNavigate();
+  const navigate = useAppNavigate();
   const theme = useTheme();
   const showArrows = useMediaQuery(theme.breakpoints.up('md'));
   const [lawyers, setLawyers] = useState<Lawyer[]>([]);

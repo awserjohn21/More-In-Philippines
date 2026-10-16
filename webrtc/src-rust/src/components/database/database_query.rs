@@ -1,3 +1,12 @@
+//! Booking and lawyer lookups behind the client Dashboard, My Consultations, and the lawyer's
+//! home and Clients tabs: who the lawyers are, which rooms are live, a client's own bookings, a
+//! lawyer's bookings, and confirming or declining a waiting booking.
+//!
+//! This runs when a client opens the Dashboard or My Consultations, and when a lawyer opens the home
+//! dashboard or answers a booking. It goes wrong as: "Could not load lawyers", an empty consultation
+//! list for a client who booked, a request that stays waiting after Confirm or Decline, a lawyer
+//! shown as offline in their own room, or an unavailable-slot list that is missing a booked time.
+
 use actix_web::{web, HttpRequest, HttpResponse};
 use sqlx::types::Json;
 
@@ -83,6 +92,8 @@ pub async fn create_room_for_user(
     Ok(())
 }
 
+/// Lists every room and whether it is active, so the Dashboard can show a lawyer as in their room.
+///
 /// Fetches a list of all existing rooms.
 ///
 /// Returns a JSON array of `RoomInfo` objects. Requires a valid Bearer token.
@@ -173,6 +184,8 @@ pub struct LawyersFilterQuery {
     pub specialization: Option<String>,
 }
 
+/// Lists the lawyers clients can book, optionally only those in the chosen practice areas. An
+/// empty list means none matched; an error here shows as "Could not load lawyers" on the Dashboard.
 pub async fn get_lawyers(
     req: HttpRequest,
     pool: web::Data<sqlx::PgPool>,
@@ -463,6 +476,8 @@ pub async fn release_slot(
 //     }
 // }
 
+/// Lists one lawyer's unavailable and booked times, so a client booking sees what is taken.
+///
 /// Fetches unavailable and booked time slots for a specific lawyer.
 ///
 /// Public endpoint that includes the lawyer's npub and a list of `LawyerTimeSlot` objects.
@@ -565,6 +580,8 @@ pub async fn get_lawyer_unavailable_slots(
     Ok(HttpResponse::Ok().json(slots_with_npub))
 }
 
+/// Lists the signed-in lawyer's own unavailable and booked times for the home dashboard's agenda.
+///
 /// Fetches all unavailable and booked slots for the currently authenticated lawyer.
 ///
 /// Intended for use in the lawyer's admin dashboard. Requires Bearer authentication.
@@ -1153,6 +1170,10 @@ pub async fn get_user_bookings_from_a_lawyer(
     Ok(HttpResponse::Ok().json(slots))
 }
 
+/// Lists the signed-in client's own bookings for My Consultations, with the lawyer, status, and any
+/// pending reschedule or refund. An empty list means the client has no bookings; a failure shows as
+/// "Could not load your consultations."
+///
 /// Every booking belonging to the authenticated client, across all lawyers.
 ///
 /// The existing client route (`get_my_bookings/{lawyer_id}`) is scoped to a single
@@ -1339,6 +1360,9 @@ pub async fn cancel_unavailable_slot(
     }
 }
 
+/// Lists the signed-in lawyer's booked consultations, including those still waiting on them. This is
+/// the list behind the requests on the home dashboard and the Clients tab.
+///
 /// Fetches all bookings (booked slots) for the authenticated lawyer.
 ///
 /// Returns a list of `LawyerTimeSlot` objects with status 'booked', ordered by start_time.
@@ -1406,6 +1430,9 @@ pub async fn get_booking_by_id(
     }
 }
 
+/// Confirms a waiting booking for the signed-in lawyer. Fails as not found if the booking is not
+/// theirs or is no longer booked, so a stale Confirm button reports an error.
+///
 /// Marks a booking as confirmed by the attorney.
 pub async fn confirm_booking(
     req: HttpRequest,
@@ -1476,6 +1503,9 @@ pub async fn confirm_booking(
     Ok(HttpResponse::Ok().json(serde_json::json!({"message": "Booking confirmed"})))
 }
 
+/// Declines a waiting booking for the signed-in lawyer, marking it cancelled. Fails as not found if
+/// the booking is not theirs or is no longer booked.
+///
 /// Declines a booking by the attorney (marks as cancelled).
 pub async fn decline_booking(
     req: HttpRequest,
