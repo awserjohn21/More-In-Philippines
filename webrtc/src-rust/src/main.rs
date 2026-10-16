@@ -269,6 +269,10 @@ fn start_slot_hold_sweeper(pool: sqlx::PgPool) {
 /// Entry point: loads env, initializes WebSocket manager, DB pool, challenge store; mounts routes; starts HTTP or HTTPS server on 6969.
 #[actix_web::main]
 async fn main() -> std::io::Result<()> {
+    // Both ring (ours, async-wsocket) and aws-lc-rs (AWS SDK) are compiled in, so rustls cannot
+    // pick one itself and panics on the first TLS client (e.g. a relay connection). Pick ring.
+    let _ = rustls::crypto::ring::default_provider().install_default();
+
     // Load .env files
     dotenv().ok();
     init_logging();
