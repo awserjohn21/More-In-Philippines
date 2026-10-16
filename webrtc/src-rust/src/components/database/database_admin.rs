@@ -1,3 +1,10 @@
+//! Account, room and notice lookups for the signed-in user: who they are, which room is theirs, and
+//! the lawyer's case documents shown on the home dashboard.
+//!
+//! This runs when a lawyer opens the home dashboard, and when any signed-in user's name or role is
+//! looked up. It goes wrong as: "No room assigned yet.", an account treated as not a lawyer on the
+//! dashboard ("Your account isn't verified as a lawyer yet"), or an empty notices list.
+
 use crate::components::errors::ApiError;
 use crate::components::services::message_crypto;
 use crate::components::structs::auth::{Claims, UserInfo};
@@ -8,6 +15,9 @@ use crate::components::structs::database::{
 use actix_web::{web, HttpResponse, Responder, ResponseError};
 use tracing::error;
 
+/// Returns who the signed-in user is: their id, key and whether they are a lawyer. The dashboard
+/// uses it to decide whether to show the lawyer home or the verification notice.
+///
 /// Fetches information for the currently authenticated user.
 ///
 /// Returns a JSON response containing the user's ID, npub, and lawyer status.
@@ -504,6 +514,9 @@ pub async fn update_practice_areas(
     Ok(HttpResponse::Ok().json(serde_json::json!({ "message": "Practice areas updated" })))
 }
 
+/// Returns the signed-in user's own room and whether it is active. No room means "No room assigned
+/// yet." on the lawyer home.
+///
 /// Fetches the room associated with the authenticated user.
 ///
 /// Returns room details (ID, name, user count, active status) in JSON format.
@@ -530,6 +543,9 @@ pub async fn get_user_room(
     }
 }
 
+/// Returns the lawyer's case documents (the notices list on the home dashboard). A document moves
+/// with its matter when a referral is accepted.
+///
 /// Fetches ticket data associated with the authenticated lawyer.
 ///
 /// Returns the authenticated lawyer's case documents (`DataInfo`) in JSON format.

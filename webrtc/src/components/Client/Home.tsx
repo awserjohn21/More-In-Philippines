@@ -1,5 +1,16 @@
+// The client's Dashboard: the next consultation, a carousel of lawyers sorted nearest first with
+// a practice-area filter, and a preview of My Consultations with a Join now button when a session
+// is about to start.
+//
+// This runs when a client signs in or opens the Dashboard. It goes wrong as: "Could not load
+// lawyers. Please try again." or "No lawyers available right now." when lawyers exist, the lawyers
+// in the wrong order, a lawyer shown as not in their room when they are (room status refreshes
+// every 15 seconds), "Location access denied — showing lawyers in default order." after the
+// location prompt is refused, or a consultation card with the wrong status (Ready, Upcoming,
+// Completed, Cancelled).
+
 import { useState, useEffect, useMemo, useRef } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useAppNavigate } from '../../hooks/useAppNavigate';
 import {
   Box,
   Container,
@@ -467,6 +478,9 @@ export const STATUS_META: Record<Consultation['status'], { label: string; color:
 /** Consultation card — solid accent top-bar keyed to status, status chip, avatar medallion.
  *  `onChanged` is called after a reschedule request or cancellation succeeds, so the caller
  *  can refetch the real list (see useMyConsultations' `refetch`). */
+// Shows one consultation with its status label and the action that fits it, such as Join now when
+// the session is ready. A wrong or missing label means the booking's times or status were read
+// wrongly.
 export function ConsultationCard({
   consultation,
   onChanged,
@@ -688,7 +702,7 @@ export function FilterBar({ areas, selectedArea, onAreaChange }: { areas: string
               px: 2,
               border: '1px solid',
               borderColor: isActive ? 'transparent' : 'divider',
-              color: isActive ? 'common.white' : 'text.primary',
+              color: isActive ? 'primary.contrastText' : 'text.primary',
               bgcolor: isActive ? 'primary.main' : 'transparent',
               '&:hover': { bgcolor: isActive ? 'primary.dark' : 'action.hover' },
             }}
@@ -708,8 +722,10 @@ export function FilterBar({ areas, selectedArea, onAreaChange }: { areas: string
  * Shows upcoming consultations, real lawyer roster (geolocation-sorted), and
  * "My Consultations" preview.
  */
+// Shows the client's Dashboard. Lawyers are fetched again when the practice-area filter
+// changes; a failed fetch shows "Could not load lawyers. Please try again."
 function CHome() {
-  const navigate = useNavigate();
+  const navigate = useAppNavigate();
   const theme = useTheme();
   // Mobile pass: tighter spacing + fewer visible neighbors so peeking cards
   // don't overflow a phone-width viewport (the stage now clips via

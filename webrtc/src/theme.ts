@@ -135,26 +135,14 @@ export function buildTheme(mode: ThemeMode): Theme {
       mode,
       primary: isDark
         ? {
-            // Teal-blue, not the light mode's terracotta. The dark ground is "Deep
-            // teal-black" (#12181B) and every dark brand surface below is teal
-            // (surface2/surfaceRaise/sidebar), so a warm brown accent was the one thing
-            // in the dark palette not drawn from that family.
-            //
-            // Contrast is a wash with what it replaces — 5.82:1 against background.default
-            // vs the terracotta's 6.08:1, both clear of the 4.5:1 normal-text threshold —
-            // so this is a hue change, not a legibility one. The brand teals proper
-            // (#17414F, #274149) are surfaces at ~1.6:1 and cannot carry an accent.
-            //
-            // NOTE: this is the same value as `info.main` below. Primary and info now read
-            // alike; if they need to be told apart, shift `info`, not this.
-            // Deeper than the first pass (#5B9BB8): 3.16:1 against background.default, which
-            // clears the 3:1 UI-component threshold, and 4.83:1 for the ivory label sitting on
-            // it. Anything darker (#27607A) drops under 3:1 against the ground and stops
-            // registering as a control at all.
-            main: '#2A6E8C',
-            dark: '#1f526a',
-            light: 'rgba(42, 110, 140, 0.20)',
-            contrastText: '#F2ECE4',
+            // Parchment with dark ink, the same accent MIL - Offline ships, so the two apps
+            // read as one product in the dark. Hue no longer marks the active item: brightness
+            // does. Anything that fills a background with primary must take its text from
+            // contrastText (dark ink here), never a literal white.
+            main: '#F1E9D2',
+            dark: '#E4DABC',
+            light: 'rgba(241, 233, 210, 0.14)',
+            contrastText: '#102D37',
           }
         : {
             main: '#8C5C46',
@@ -183,6 +171,7 @@ export function buildTheme(mode: ThemeMode): Theme {
             secondary: '#55707A', // Light Teal
             disabled: 'rgba(16, 45, 55, 0.5)',
           },
+      ...(isDark && { secondary: { main: '#C9A24A' } }),
       success: isDark
         ? { main: '#5FA085', dark: '#3E7D62', light: 'rgba(95, 160, 133, 0.16)', contrastText: '#0E1512' }
         : { main: '#3E7D62', dark: '#2d5f4a', light: 'rgba(62, 125, 98, 0.12)', contrastText: '#FFFFFF' },
@@ -242,17 +231,35 @@ export function buildTheme(mode: ThemeMode): Theme {
 
     // ── Component overrides ──────────────────────────────────────────────
     components: {
+      // Native checkboxes and radios fall back to the browser's blue, which is outside the
+      // palette. Dark only: in light mode the browser default has always been what ships.
+      ...(isDark && {
+        MuiCssBaseline: {
+          styleOverrides: (theme: Theme) => ({ html: { accentColor: theme.palette.primary.main } }),
+        },
+      }),
       MuiButton: {
         defaultProps: {
           disableElevation: true,
         },
         styleOverrides: {
-          root: {
+          root: ({ theme, ownerState }) => ({
             boxShadow: 'none',
             '&:hover': { boxShadow: 'none' },
             '&:active': { boxShadow: 'none' },
             '&.Mui-focusVisible': { boxShadow: 'none' },
-          },
+            ...(isDark &&
+              ownerState.variant === 'outlined' &&
+              ownerState.color === 'primary' && {
+                borderColor: alpha(theme.palette.primary.main, 0.3),
+                '@media (hover: hover)': {
+                  '&:hover': {
+                    borderColor: alpha(theme.palette.primary.main, 0.55),
+                    backgroundColor: alpha(theme.palette.primary.main, 0.06),
+                  },
+                },
+              }),
+          }),
         },
       },
       MuiCard: {
@@ -265,9 +272,10 @@ export function buildTheme(mode: ThemeMode): Theme {
       },
       MuiPaper: {
         styleOverrides: {
-          root: {
+          root: ({ theme }) => ({
             backgroundImage: 'none',
-          },
+            ...(isDark && { border: `1px solid ${theme.palette.divider}` }),
+          }),
         },
       },
       MuiChip: {
@@ -310,6 +318,23 @@ export function buildTheme(mode: ThemeMode): Theme {
           },
         },
       },
+      // MUI keeps the label light on a selected toggle. With a parchment primary that is light
+      // text on a light fill, so dark mode sets the ink explicitly.
+      ...(isDark && {
+        MuiToggleButton: {
+          styleOverrides: {
+            root: ({ theme }) => ({
+              color: theme.palette.text.secondary,
+              borderColor: theme.palette.divider,
+              '&.Mui-selected': {
+                backgroundColor: theme.palette.primary.main,
+                color: theme.palette.primary.contrastText,
+                '&:hover': { backgroundColor: theme.palette.primary.dark },
+              },
+            }),
+          },
+        },
+      }),
       MuiTooltip: {
         styleOverrides: {
           tooltip: {
@@ -320,16 +345,33 @@ export function buildTheme(mode: ThemeMode): Theme {
       },
       MuiDialog: {
         styleOverrides: {
-          paper: {
+          paper: ({ theme }) => ({
             boxShadow: dialogShadow,
-          },
+            ...(isDark && { borderRadius: 8, border: `1px solid ${theme.palette.divider}` }),
+          }),
         },
       },
+      ...(isDark && {
+        MuiDialogActions: { styleOverrides: { root: { padding: '4px 24px 20px' } } },
+      }),
       MuiOutlinedInput: {
         styleOverrides: {
-          root: {
+          root: ({ theme }) => ({
             borderRadius: 6,
-          },
+            ...(isDark && {
+              backgroundColor: alpha('#000', 0.18),
+              '& .MuiOutlinedInput-notchedOutline': { borderColor: theme.palette.divider, borderWidth: 1 },
+              '@media (hover: hover)': {
+                '&:hover .MuiOutlinedInput-notchedOutline': {
+                  borderColor: alpha(theme.palette.primary.main, 0.5),
+                },
+              },
+              '&.Mui-focused .MuiOutlinedInput-notchedOutline': {
+                borderColor: theme.palette.primary.main,
+                borderWidth: 1.5,
+              },
+            }),
+          }),
         },
       },
     },

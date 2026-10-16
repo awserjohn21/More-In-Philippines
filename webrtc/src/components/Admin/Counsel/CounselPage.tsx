@@ -1,5 +1,15 @@
+// The lawyer's Counsel tab: a directory of colleague lawyers searchable by practice area, with
+// "Request consult" to book a colleague, "Refer a matter" to hand one of the lawyer's own open
+// matters to a colleague, and the referrals received and sent, where a received one can be
+// accepted or declined.
+//
+// This runs when a lawyer opens the Counsel tab, sends a referral, or answers one. It goes wrong
+// as: an empty directory ("No colleagues match that search." or "No colleagues practise" an area),
+// "Refer a matter" offering no matter to choose, a referral that fails with an error message, an
+// Accept or Decline that does nothing, or the referring lawyer never being told it was accepted.
+
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useAppNavigate } from "../../../hooks/useAppNavigate";
 import {
   Alert, Avatar, Box, Chip, Container, Typography, CardContent, Button, TextField,
   InputAdornment, Skeleton, Dialog, DialogTitle, DialogContent, DialogActions,
@@ -69,9 +79,12 @@ interface Referral {
  * no one mechanism to move money through. The UI says this in both directions rather than
  * implying a transfer that will not happen.
  */
+// Shows colleague lawyers and this lawyer's referrals. Sending a referral and answering one both
+// show a success or an error message; accepting moves the matter into the accepting lawyer's
+// caseload and tells the referring lawyer by message.
 export default function CounselPage() {
   const { areas: allAreas } = usePracticeAreas();
-  const navigate = useNavigate();
+  const navigate = useAppNavigate();
   const [colleagues, setColleagues] = useState<Colleague[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");

@@ -1,3 +1,12 @@
+// Loads the client's booked consultations and works out each one's status and the lawyer's name
+// for My Consultations and the Dashboard, refreshing every 30 seconds.
+//
+// This runs when a client opens the Dashboard or My Consultations. It goes wrong as: the message
+// "Could not load your consultations. Please refresh to try again.", a lawyer shown by a short key
+// instead of a name (no profile found on the relays), a consultation stuck as Upcoming when it
+// should be Ready to join (the ready window opens five minutes before the start), or a changed
+// time or refund request not showing.
+
 import { useEffect, useState } from 'react';
 import { SimplePool, nip19 } from 'nostr-tools';
 import api from '../Utils/apiClient';

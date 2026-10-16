@@ -1088,6 +1088,7 @@ function LawyerReviewDetail() {
               </Alert>
               <TextField
                 label="Reason (optional)"
+                helperText="This is shown to the lawyer in the MoreInLaw app, word for word."
                 fullWidth
                 multiline
                 minRows={2}

@@ -70,6 +70,7 @@ use crate::components::api::session_events::record_session_event;
 // Certificate of Indigency queue as redundant once screening became lawyer-owned, and this
 // merge keeps that removal — the tab is gone from both TAB_ELIGIBILITY mirrors, so its routes
 // would sit behind a guard that fails closed.
+use crate::components::api::bug_testing::simulate_server_error;
 use crate::components::api::support_tickets::create_ticket;
 use crate::components::api::tab_permissions::{
     get_my_tab_permissions, get_tab_permissions, update_tab_permissions,
@@ -77,6 +78,7 @@ use crate::components::api::tab_permissions::{
 use crate::components::api::user_invites::{
     create_invite, get_invite, list_invites, redeem_invite, revoke_invite,
 };
+use crate::components::api::vd_bugs::get_bugs;
 use crate::components::api::vd_chunk::get_chunk;
 
 use crate::components::api::affidavit_screening::{
@@ -145,7 +147,7 @@ use crate::components::services::host_github_config_cache::{
 use crate::components::services::lawyer_cleanup_worker::start_lawyer_cleanup_worker;
 use crate::components::services::lawyer_renewal::start_lawyer_renewal_worker;
 use crate::components::services::lawyer_verification_worker::start_lawyer_verification_worker;
-use crate::components::services::log_ring_buffer;
+use crate::components::services::{bug_log, log_ring_buffer};
 use crate::components::services::nostr_badge_outbox::start_nostr_badge_outbox_worker;
 use crate::components::services::screening_retention::start_screening_retention_worker;
 use crate::components::services::session_document_lifecycle::start_session_document_lifecycle_worker;
@@ -543,6 +545,7 @@ async fn main() -> std::io::Result<()> {
             .max_age(3600);
 
         App::new()
+            .wrap(from_fn(bug_log::record_bugs))
             .wrap(cors)
             .app_data(store.clone())
             .app_data(web::Data::new(server.clone()))
@@ -740,6 +743,13 @@ async fn main() -> std::io::Result<()> {
                                 web::get().to(get_evidence),
                             )
                             .route("/{npub}", web::get().to(get_detail)),
+                    )
+                    // Host-only switch for provoking a server fault on purpose; see api/bug_testing.rs.
+                    .service(
+                        web::scope("/superadmin/bug-testing")
+                            .wrap(from_fn(require_super_admin_role))
+                            .wrap(from_fn(bearer_auth_middleware))
+                            .route("/server-error", web::post().to(simulate_server_error)),
                     )
                     // Super Admin — Account invites (Tech Admin / Paralegal provisioning)
                     .service(
@@ -1037,7 +1047,8 @@ async fn main() -> std::io::Result<()> {
                     .service(
                         web::scope("/vd")
                             .wrap(from_fn(bearer_auth_middleware))
-                            .route("/chunk", web::get().to(get_chunk)),
+                            .route("/chunk", web::get().to(get_chunk))
+                            .route("/bugs", web::get().to(get_bugs)),
                     ),
             )
             // NOTE: the top-level `/sign_lawyer` route (a second, unauthenticated
