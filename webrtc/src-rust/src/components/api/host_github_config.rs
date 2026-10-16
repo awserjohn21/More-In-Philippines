@@ -20,7 +20,7 @@ use crate::components::structs::host_github_config::{
     HostGithubConfigResponse, UpdateHostGithubConfigRequest,
 };
 
-/// GET /api/superadmin/host_github_config — never returns the token, only whether one is set.
+/// GET /api/host/github_config — never returns the token, only whether one is set.
 pub async fn get_host_github_config(pool: web::Data<PgPool>) -> Result<HttpResponse, ApiError> {
     let row: Option<(Option<String>, Option<Vec<u8>>)> =
         sqlx::query_as("SELECT repo_url, api_token_enc FROM host_github_config WHERE id = 1")
@@ -38,7 +38,7 @@ pub async fn get_host_github_config(pool: web::Data<PgPool>) -> Result<HttpRespo
     }))
 }
 
-/// PUT /api/superadmin/host_github_config — Super Admin only. `repo_url`: `Some("")` clears
+/// PUT /api/host/github_config — Super Admin only. `repo_url`: `Some("")` clears
 /// it, `Some(nonempty)` must parse via `parse_repo_slug` (400 otherwise -- this is direct user
 /// input, not a `.env` file, so a bad value gets a clear rejection instead of silently
 /// producing a worker that can never file). `api_token`: omitted or empty leaves the stored

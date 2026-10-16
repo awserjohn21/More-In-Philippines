@@ -89,7 +89,7 @@ impl Database {
         .await?;
 
         // Idempotent migration for a pre-existing table (mirrors
-        // db/migrations/004_payment_utc_timestamps.sql) so a running dev environment picks up
+        // db/migrations/archive/004_payment_utc_timestamps.sql) so a running dev environment picks up
         // the timestamptz conversion without a manual step.
         setup_query(
             pool,
@@ -128,7 +128,7 @@ impl Database {
         )
         .await?;
         // Idempotent migration for a pre-existing table (mirrors
-        // db/migrations/043_invoices_last_forward_attempt_utc.sql) so a running dev
+        // db/migrations/archive/043_invoices_last_forward_attempt_utc.sql) so a running dev
         // environment picks up the timestamptz conversion without a manual step.
         setup_query(
             pool,
@@ -192,7 +192,7 @@ impl Database {
         .await?;
 
         // Idempotent migration for a pre-existing table (mirrors
-        // db/migrations/005_probono_utc_timestamps.sql) so a running dev environment picks up
+        // db/migrations/archive/005_probono_utc_timestamps.sql) so a running dev environment picks up
         // the timestamptz conversion without a manual step.
         setup_query(
             pool,
@@ -240,7 +240,7 @@ impl Database {
         .await?;
 
         // Idempotent migration for a pre-existing table (mirrors
-        // db/migrations/005_probono_utc_timestamps.sql) so a running dev environment picks up
+        // db/migrations/archive/005_probono_utc_timestamps.sql) so a running dev environment picks up
         // the timestamptz conversion without a manual step.
         setup_query(
             pool,

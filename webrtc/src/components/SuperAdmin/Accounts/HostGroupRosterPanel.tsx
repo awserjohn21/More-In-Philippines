@@ -4,7 +4,7 @@ import api, { extractApiError } from "../../Utils/apiClient";
 import { showAlert } from "../../Utils/AlertContext";
 import { SectionRule, SoftChip } from "../hostChrome";
 
-/** One member of the host-group roster, from `GET /api/superadmin/host_group/roster`. */
+/** One member of the host-group roster, from `GET /api/host/organization/roster`. */
 interface HostGroupRosterMember {
   user_id: number;
   npub: string;
@@ -35,7 +35,7 @@ function HostGroupRosterPanel() {
   const fetchRoster = useCallback(async () => {
     setLoading(true);
     try {
-      const resp = await api.get<HostGroupRosterResponse>("/api/superadmin/host_group/roster");
+      const resp = await api.get<HostGroupRosterResponse>("/api/host/organization/roster");
       setData(resp.data);
     } catch (err) {
       showAlert(extractApiError(err), "danger");
@@ -49,7 +49,7 @@ function HostGroupRosterPanel() {
   const republish = useCallback(async () => {
     setPublishing(true);
     try {
-      await api.post("/api/superadmin/host_group/roster/republish");
+      await api.post("/api/host/organization/roster/republish");
       showAlert("Host group roster republished to Nostr", "success");
       fetchRoster();
     } catch (err) {

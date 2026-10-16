@@ -101,7 +101,8 @@ for the full transport comparison table.
 | Kind | Spec | Role | Location |
 |---|---|---|---|
 | **30777** | Proprietary (addressable) | Host-signed verified-lawyer badge. `d` = lawyer hex, `p` = lawyer, `["status","active"\|"revoked"]`, `["x", <reviewed hash>]` for lawyers verified through an encrypted submission | `BADGE_KIND` [nostr_badge.rs:107](../../src-rust/src/components/services/nostr_badge.rs#L107), published from [nostr_badge.rs:182](../../src-rust/src/components/services/nostr_badge.rs#L182), fired from `approve_lawyer()` |
-| **30778** | Proprietary (addressable) | **Maintainer-signed** org/Host directory entry — completes the two-tier signing model. `d` = `HOST_ORG_SLUG`, `p` = Host operator pubkey, `name`/`url` tags + JSON content mirror | `ORG_DIRECTORY_KIND` [nostr_org_directory.rs](../../src-rust/src/components/services/nostr_org_directory.rs), admin-triggered via `POST /api/superadmin/host_group/directory/republish` |
+| **30778** | Proprietary (addressable) | **Maintainer-signed** org/Host directory entry — completes the two-tier signing model. `d` = the organization's slug, `p` = Host operator pubkey, `name`/`url`/`api` tags (`api` = where clients reach its API), optional `g` (geohash), `["v","1"]`, and `["status","suspended"\|"removed"]` once withdrawn. JSON content mirrors `name`/`url` for older readers. Published only for an approved row of `host_organizations`, only by the maintainer instance | `ORG_DIRECTORY_KIND` [nostr_org_directory.rs](../../src-rust/src/components/services/nostr_org_directory.rs), published from approve / suspend / remove in [host_registry.rs](../../src-rust/src/components/services/host_registry.rs) |
+| **30779** | Proprietary (addressable) | **Host-signed** registration: an organization's application to be listed. `d` = slug, `name`, `url` (origin), optional `api` and `g`, one `relay` tag per relay, `["v","1"]`. A claim only: the maintainer instance proves the address and a Super Admin approves before a 30778 is published | `REGISTRATION_KIND` [host_registration.rs](../../src-rust/src/components/services/host_registration.rs), published by `POST /api/host/organization/directory/republish`, read by [host_registry.rs](../../src-rust/src/components/services/host_registry.rs) |
 | **30009** | NIP-58 (Badge Definition, additive) | One per Host, describes the badge type so third-party clients (Damus, Amethyst) can render it | [nostr_badge.rs](../../src-rust/src/components/services/nostr_badge.rs) `build_badge_definition` |
 | **8** | NIP-58 (Badge Award, additive) | One per lawyer, not addressable — sent once, ever | [nostr_badge.rs](../../src-rust/src/components/services/nostr_badge.rs) `build_badge_award` |
 | **30008** | NIP-58 (Profile Badges) | The lawyer's own acceptance, client-signed | [NostrUtilsMan.ts:136-170](../../src/components/Utils/NostrUtilsMan.ts#L136-L170) `publishProfileBadges` |
@@ -120,9 +121,16 @@ kind-8 award can't be un-awarded). See `docs/badges/nip58-migration-feasibility.
 [lawyer-badge-architecture.md](../badges/lawyer-badge-architecture.md#nostr-badge-layer):
 per-lawyer badges (30777) are Host-signed; this directory entry is signed by the maintainer key
 (`AUTODRAFTER_SECRET`) instead, so a verifier can chain "maintainer vouches for this Host
-pubkey" → "this Host vouches for this lawyer." Reuses `HOST_BADGE_RELAYS` — no separate relay
-list. See [host-setup.md](../badges/host-setup.md) for the env vars a new Host sets to publish
-one.
+pubkey" → "this Host vouches for this lawyer." Only the maintainer instance holds that key: a Host
+applies with a kind-30779 registration it signs itself, and the maintainer signs the 30778 after
+approving it. Registrations are read from, and entries published to, `REGISTRY_RELAYS` (default
+`HOST_BADGE_RELAYS`). See [host-setup.md](../badges/host-setup.md) for the env vars a new Host sets
+to apply.
+
+Withdrawing an organization publishes a NIP-09 deletion of its entry **and** a status-tagged entry
+stamped one second later (a deletion covers events up to its own time, so the same second would
+delete the tombstone too). Not every relay honours deletion, but every relay replaces an
+addressable event with a newer one, so the status-tagged entry is what reliably hides it.
 
 ### Lawyer-verification manifest (kind 4777)
 
@@ -189,7 +197,7 @@ them churned the roster on every client signup for no benefit. Republishing is n
 automatic (`nostr_roster::sync_host_group_roster()`, fire-and-forget), triggered from the same
 account-lifecycle chokepoints that already issue badges (lawyer approval, paralegal invite
 redemption) plus deactivation/reactivation — the only places staff/lawyer membership actually
-changes. The admin-triggered `POST /superadmin/host_group/roster/republish` endpoint still
+changes. The admin-triggered `POST /host/organization/roster/republish` endpoint still
 exists as a manual backfill/force-refresh, not the primary mechanism anymore.
 
 > **Collision noted in the original audit — now moot.** The 2026-07-28 audit flagged an
@@ -240,7 +248,8 @@ etc.) are not used anywhere in this codebase.
 | 30009 | Addressable | NIP-58 badge definition (additive) | publish (server only) | NIP-58 |
 | 30443 | Addressable | MLS key package | publish + read | NIP-EE |
 | 30777 | Addressable | Verified-lawyer badge | publish (server only) | proprietary |
-| 30778 | Addressable | Org/Host directory entry (maintainer-signed) | publish (server only) | proprietary |
+| 30778 | Addressable | Org/Host directory entry (maintainer-signed) | publish (maintainer instance only) | proprietary |
+| 30779 | Addressable | Organization registration (Host-signed application) | publish (every Host) + read (maintainer instance) | proprietary |
 | 31922 | Addressable | Calendar event, date-based | read only | NIP-52 |
 | 31923 | Addressable | Calendar event, time-based | publish + read | NIP-52 |
 | 42069 | Regular | Login challenge (every role) | sign → backend | app-specific |

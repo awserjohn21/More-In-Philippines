@@ -26,7 +26,7 @@ pub struct ToggleLawyerCleanupRequest {
     pub enabled: bool,
 }
 
-/// GET /api/superadmin/lawyer_cleanup/status — Super Admin only (enforced by the enclosing
+/// GET /api/host/lawyer_cleanup/status — Super Admin only (enforced by the enclosing
 /// scope's `require_super_admin_role` middleware).
 pub async fn get_lawyer_cleanup_status(pool: web::Data<PgPool>) -> Result<HttpResponse, ApiError> {
     let row = sqlx::query!(
@@ -57,7 +57,7 @@ pub async fn get_lawyer_cleanup_status(pool: web::Data<PgPool>) -> Result<HttpRe
     Ok(HttpResponse::Ok().json(status))
 }
 
-/// POST /api/superadmin/lawyer_cleanup/toggle — Super Admin only.
+/// POST /api/host/lawyer_cleanup/toggle — Super Admin only.
 pub async fn toggle_lawyer_cleanup(
     req: HttpRequest,
     pool: web::Data<PgPool>,

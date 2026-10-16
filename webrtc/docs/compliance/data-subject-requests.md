@@ -90,7 +90,7 @@ typo, that is an appeal, not a correction request — handle it as one and say s
 stops the account being used, and keeps the records:
 
 ```
-POST /api/superadmin/accounts/{npub}/deactivate
+POST /api/host/accounts/{npub}/deactivate
 ```
 
 Super Admin only. Reversible via `/reactivate`.
@@ -98,7 +98,7 @@ Super Admin only. Reversible via `/reactivate`.
 **Erasure (irreversible).**
 
 ```
-DELETE /api/superadmin/accounts/{npub}
+DELETE /api/host/accounts/{npub}
 ```
 
 This **refuses** when the account has history that deleting would orphan — see

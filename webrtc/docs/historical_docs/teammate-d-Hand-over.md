@@ -51,14 +51,14 @@ Defines the fixed, code-level universe of dashboard tab keys and the hard eligib
 The single authorization decision point for the tab matrix; everything else is a thin shell so inline guards and middleware guards can never disagree.
 - `pub fn tab_decision(cache: Option<&TabAccessCache>, role: &str, tab_key: &str) -> bool` — pure, DB-free. Checks the ceiling first, then unconditionally allows `super_admin`, then falls back to the in-memory cache (fails closed if unloaded/missing).
 - `pub fn require_tab_access(req: &HttpRequest, tab_key: &'static str) -> Result<Claims, ApiError>` — inline guard, drop-in replacement for old `require_tech_admin`/`require_super_admin_or_paralegal` call sites.
-- `require_tab_lawyers` / `require_tab_schedule` — the only two `middleware::from_fn` tab guards, for `/api/superadmin/lawyers` and `/db_api/admin/all_unavailable_slots`. Must be registered **above** `bearer_auth_middleware`. (`require_tab_certifications` and its `/api/superadmin/screenings` route were removed with the firm-wide screening queue.)
+- `require_tab_lawyers` / `require_tab_schedule` — the only two `middleware::from_fn` tab guards, for `/api/host/lawyers` and `/db_api/admin/all_unavailable_slots`. Must be registered **above** `bearer_auth_middleware`. (`require_tab_certifications` and its `/api/host/screenings` route were removed with the firm-wide screening queue.)
 - **Invariant**: ceiling check always runs before the matrix — a tampered/stale `enabled = true` row can never grant outside `TAB_ELIGIBILITY`.
 - Has a solid `#[cfg(test)]` module proving: ceiling denies regardless of cache state, super_admin allowed even with unloaded cache, client/lawyer denied for every tab.
 
 **`webrtc/src-rust/src/components/api/tab_permissions.rs`**
 Handlers backing the matrix.
-- `get_tab_permissions` — `GET /api/superadmin/tab_permissions`, full matrix with `eligible` computed server-side (never stored).
-- `update_tab_permissions` — `PUT /api/superadmin/tab_permissions`. Validates role/tab_key against the fixed universe, rejects disabling any `super_admin` row, rejects enabling any pair outside the ceiling. Uses `INSERT ... ON CONFLICT DO UPDATE` (fixed from a prior plain `UPDATE` that silently no-op'd for unseeded rows, e.g. `badge` on a DB missing migration 019). Synchronously reloads `TabAccessCache` on the serving process; other processes converge within `TAB_ACCESS_REFRESH_SECS`. Writes an `account_admin.tab_permissions_updated` audit event.
+- `get_tab_permissions` — `GET /api/host/tab_permissions`, full matrix with `eligible` computed server-side (never stored).
+- `update_tab_permissions` — `PUT /api/host/tab_permissions`. Validates role/tab_key against the fixed universe, rejects disabling any `super_admin` row, rejects enabling any pair outside the ceiling. Uses `INSERT ... ON CONFLICT DO UPDATE` (fixed from a prior plain `UPDATE` that silently no-op'd for unseeded rows, e.g. `badge` on a DB missing migration 019). Synchronously reloads `TabAccessCache` on the serving process; other processes converge within `TAB_ACCESS_REFRESH_SECS`. Writes an `account_admin.tab_permissions_updated` audit event.
 - `get_my_tab_permissions` — `GET /api/tab_permissions/me`, bearer-authed any role; non-matrix roles (`client`, `lawyer`) get `{tab_keys: []}`; `super_admin` short-circuits to the full eligible set rather than querying the DB.
 
 **`webrtc/src-rust/src/components/api/audit_logs.rs`**
@@ -76,7 +76,7 @@ Zustand store (`useTabPermissionState`), the single source of truth shared by `S
 `TabPermissionStatus = "idle" | "loading" | "ready" | "error"` and the `TabPermissionState` shape. The 4-value enum is deliberate — collapsing "still loading"/"fetch failed"/"zero grants" into one bare `string[] | null` is exactly the bug that once made a denied tab look like a forced logout.
 
 **`webrtc/src/components/Routes/TabGuard.tsx`**
-Gates non-shell routes (`/superadmin/lawyers/:npub`, `/superadmin/screenings/:id`) using the same matrix that drives the dashboard shell. Renders an in-place "Tab not available" panel rather than redirecting to login — deliberately separate from `ProtectedRoute` (auth failure vs. authorization denial are different failure modes with different remedies). Must be nested **inside** `ProtectedRoute`, never outside, so it never mounts/fetches before a valid bearer token exists.
+Gates non-shell routes (`/host/lawyers/:npub`, `/superadmin/screenings/:id`) using the same matrix that drives the dashboard shell. Renders an in-place "Tab not available" panel rather than redirecting to login — deliberately separate from `ProtectedRoute` (auth failure vs. authorization denial are different failure modes with different remedies). Must be nested **inside** `ProtectedRoute`, never outside, so it never mounts/fetches before a valid bearer token exists.
 
 **`webrtc/src/components/SuperAdmin/TabPermissions/TabPermissionsEditor.tsx`**
 Host-only matrix editor.
@@ -151,7 +151,7 @@ Background worker, superseding the old `ticket_sla_worker`.
 
 **`webrtc/src-rust/src/components/api/account_admin.rs`**
 Roster/deactivate/reactivate/hard-delete for the only remaining invite-created persona, Paralegal.
-- `list_accounts` — `GET /api/superadmin/accounts`, joins `admin_persona_profiles` via `LEFT JOIN LATERAL`.
+- `list_accounts` — `GET /api/host/accounts`, joins `admin_persona_profiles` via `LEFT JOIN LATERAL`.
 - `deactivate_account_admin` / `reactivate_account_admin` / `delete_account_admin` — guarded by `resolve_removal_target` → `account_lifecycle::check_removal_guards` (blocks self-removal). Mounted under the same `require_super_admin_role` scope as invites.
 
 **`webrtc/src-rust/src/components/services/account_lifecycle.rs`**
@@ -160,9 +160,9 @@ Roster/deactivate/reactivate/hard-delete for the only remaining invite-created p
 - `deactivate_account` — reversible; transactionally sets `deactivated_at` and deletes the stored refresh token.
 - `reactivate_account` — clears `deactivated_at`; user must log in again.
 - `hard_delete_account` — refuses (`ApiError::account_has_history`, 409 `ACCOUNT_HAS_HISTORY`) if the account appears in `HISTORY_PROBES`. `audit_logs` is **deliberately excluded** from the probe list (its FK is `SET NULL` but `actor_npub`/`actor_role` are denormalized, so the record stays attributable even after deletion).
-- **Notable test**: `history_probes_matches_migration_set_null_fks` reads [`022_account_deletion_integrity.sql`](../../../db/migrations/022_account_deletion_integrity.sql) at test time and asserts `HISTORY_PROBES` plus `DELIBERATE_EXCLUSIONS` exactly equals every `SET NULL` FK in that migration.
+- **Notable test**: `history_probes_matches_migration_set_null_fks` reads [`022_account_deletion_integrity.sql`](../../../db/migrations/archive/022_account_deletion_integrity.sql) at test time and asserts `HISTORY_PROBES` plus `DELIBERATE_EXCLUSIONS` exactly equals every `SET NULL` FK in that migration.
 
-**[`db/migrations/045_remove_tech_admin_role.sql`](../../../db/migrations/045_remove_tech_admin_role.sql)**
+**[`db/migrations/archive/045_remove_tech_admin_role.sql`](../../../db/migrations/archive/045_remove_tech_admin_role.sql)**
 The single largest structural migration for this branch. Sections: (A) converts `tech_admin` users to `paralegal`, drops `is_tech_admin`/`is_head_tech_admin`; (B/C/D/F) rewrite `tech_admin` → `paralegal` in `user_invites`, `admin_persona_profiles`, `account_badges` (revokes relabelled badges for reissue), `support_tickets`; (E) deletes `persona_tab_permissions` rows for `tech_admin` and the removed tab keys (`tickets`, `techadmin_calendar`); (G) adds the GitHub outbox columns; (H) backfills `github_issue_url`/`'delivered'` from `escalation_reference_url`, marks other pre-existing tickets `'skipped'`, drops the ticket-board lifecycle columns; (I) drops `ticket_escalation_history` and `tech_admin_submissions` tables.
 - **Gotcha (documented in the file's header)**: deliberately **not** wrapped in one transaction — CI replays it on top of a `dump.sql` that already reflects its end state, so section H's backfill legitimately hits an already-dropped column on that replay; one `BEGIN/COMMIT` was verified to roll back section A's column drop too.
 
@@ -175,12 +175,12 @@ The single largest structural migration for this branch. Sections: (A) converts 
 
 ### Migrations (this section's set, in order)
 
-- **[`013_persona_tab_permissions.sql`](../../../db/migrations/013_persona_tab_permissions.sql)** — creates the matrix, seeds `super_admin`/`tech_admin`/`paralegal` × the original 8 tab keys. UI-visibility only at this point.
-- **[`018_account_badges.sql`](../../../db/migrations/018_account_badges.sql)** — creates `account_badges`, FK to `users(npub)` `ON DELETE CASCADE`, partial unique index for one active badge per npub, one-time copy from legacy `lawyer_badges`.
-- **[`021_tab_permissions_authoritative.sql`](../../../db/migrations/021_tab_permissions_authoritative.sql)** — promotes the matrix to a real authorization source: force-closes every pair outside the ceiling, force-opens every `super_admin` row, adds the anti-lockout CHECK.
-- **[`045_remove_tech_admin_role.sql`](../../../db/migrations/045_remove_tech_admin_role.sql)** — see above.
-- **[`047_ticket_target_repo.sql`](../../../db/migrations/047_ticket_target_repo.sql)** — adds `support_tickets.target_repo`, creates `host_github_config` (encrypted `api_token_enc`), seeds its singleton row.
-- **[`050_ticket_attached_logs.sql`](../../../db/migrations/050_ticket_attached_logs.sql)** — adds `support_tickets.attached_logs JSONB` with a structural CHECK, keeps the older `log_text` column for legacy tickets.
+- **[`013_persona_tab_permissions.sql`](../../../db/migrations/archive/013_persona_tab_permissions.sql)** — creates the matrix, seeds `super_admin`/`tech_admin`/`paralegal` × the original 8 tab keys. UI-visibility only at this point.
+- **[`018_account_badges.sql`](../../../db/migrations/archive/018_account_badges.sql)** — creates `account_badges`, FK to `users(npub)` `ON DELETE CASCADE`, partial unique index for one active badge per npub, one-time copy from legacy `lawyer_badges`.
+- **[`021_tab_permissions_authoritative.sql`](../../../db/migrations/archive/021_tab_permissions_authoritative.sql)** — promotes the matrix to a real authorization source: force-closes every pair outside the ceiling, force-opens every `super_admin` row, adds the anti-lockout CHECK.
+- **[`045_remove_tech_admin_role.sql`](../../../db/migrations/archive/045_remove_tech_admin_role.sql)** — see above.
+- **[`047_ticket_target_repo.sql`](../../../db/migrations/archive/047_ticket_target_repo.sql)** — adds `support_tickets.target_repo`, creates `host_github_config` (encrypted `api_token_enc`), seeds its singleton row.
+- **[`050_ticket_attached_logs.sql`](../../../db/migrations/archive/050_ticket_attached_logs.sql)** — adds `support_tickets.attached_logs JSONB` with a structural CHECK, keeps the older `log_text` column for legacy tickets.
 
 All migrations here must be mirrored verbatim into [`webrtc/db/dump.sql`](../../../webrtc/db/dump.sql) — CI only loads `dump.sql`.
 
@@ -201,7 +201,7 @@ The one login page for every role (client, lawyer, paralegal, super_admin), repl
 **[`webrtc/src/components/Auth/loginPolicy.ts`](../../../webrtc/src/components/Auth/loginPolicy.ts)**
 Pure table defining per-role post-login behavior, replacing five copies of an `if (status === ...)` ladder.
 - `UnifiedLoginResponse` — `{ status, role, message, npub, token, approval_status, rejection_feedback }`.
-- `ROLE_HOME: Record<LoginRole,string>` — `super_admin`/`paralegal` → `/superadmin`, `lawyer` → `/admin/dashboard`, `client` → `/home`.
+- `ROLE_HOME: Record<LoginRole,string>` — `super_admin`/`paralegal` → `/host`, `lawyer` → `/admin/dashboard`, `client` → `/home`.
 - `sanitizeRedirect(raw)` — only same-origin relative paths pass; rejects `//evil.com` and `/\evil.com` (open-redirect guards).
 - `LOGIN_POLICIES` — per-role `resolve()`. Lawyer's `pending_approval`/`rejected` navigate to `/profile` (renders `AffidavitStatus` for resubmission), not a dead-end panel.
 
@@ -297,7 +297,7 @@ Landmark-geometry helpers (`isLookingLeft/Right/Up`, `isEyebrowsRaised`, `isSmil
 - `dequeue_and_process` — `FOR UPDATE SKIP LOCKED`, concurrency default 1.
 - `process_one` — pre-populates `compliance_fields` with all-null at `running` time (frontend renders amber spinners per null field); `mark_failed` resets it to `NULL`.
 
-**[`db/migrations/042_affidavit_verification_signals.sql`](../../../db/migrations/042_affidavit_verification_signals.sql)**
+**[`db/migrations/archive/042_affidavit_verification_signals.sql`](../../../db/migrations/archive/042_affidavit_verification_signals.sql)**
 Idempotent `ADD COLUMN IF NOT EXISTS` for `face_match_distance` and `verified_registry_url`. Must also be mirrored in [`webrtc/db/dump.sql`](../../../webrtc/db/dump.sql).
 
 Background reading: [`webrtc/docs/auth/unified-login.md`](../../../webrtc/docs/auth/unified-login.md), [`webrtc/docs/screening/affidavit_of_lawyer_flow.md`](../screening/affidavit_of_lawyer_flow.md), [`AFFIDAVIT_OF_LAWYER_SCREENING.md`](AFFIDAVIT_OF_LAWYER_SCREENING.md).
@@ -398,13 +398,13 @@ Plain **inline function guards** (not middleware) for row-level task ownership �
 - `authorize_calendar_event_edit(pool, claims, event_id)` — enforces: a paralegal may edit/delete only their own non-task rows; a Host may edit/delete only tasks *they* created. Every other combination is denied. Both "not yours" and "doesn't exist" collapse to `NotFound`, matching `update_unavailable_slot`'s pattern.
 - Full unit-test module covering all six authorization branches via a pure `is_authorized()` helper.
 
-**[`db/migrations/008_calendar_events.sql`](../../../db/migrations/008_calendar_events.sql)**
+**[`db/migrations/archive/008_calendar_events.sql`](../../../db/migrations/archive/008_calendar_events.sql)**
 Creates `calendar_events`. **Destructive**: migrates rows from `lawyer_time_slots` (unavailable/cancelled) into the new table inside a transaction, then deletes them from the source.
 
-**[`db/migrations/048_calendar_events_task_assignment.sql`](../../../db/migrations/048_calendar_events_task_assignment.sql)**
+**[`db/migrations/archive/048_calendar_events_task_assignment.sql`](../../../db/migrations/archive/048_calendar_events_task_assignment.sql)**
 Adds `assignee_user_id`, `created_by_user_id` (backfilled `= owner_user_id`), `task_status`. `owner_user_id` keeps meaning "whose calendar this appears on"; `created_by_user_id` is what `calendar_task_guard.rs` reads for edit-rights.
 
-**[`db/migrations/049_calendar_events_task_status_check.sql`](../../../db/migrations/049_calendar_events_task_status_check.sql)**
+**[`db/migrations/archive/049_calendar_events_task_status_check.sql`](../../../db/migrations/archive/049_calendar_events_task_status_check.sql)**
 Widens `event_type` to add `'task'`; adds the state-machine invariant CHECK: a `task` row must have both `task_status` and `assignee_user_id` set; a non-task row must have neither.
 
 Background reading: [`webrtc/docs/calendar/calendar-fullcalendar-refactor-plan.md`](../../../webrtc/docs/calendar/calendar-fullcalendar-refactor-plan.md), [`webrtc/docs/calendar/lawyer-calendar-npub-cookie-fix.md`](../../../webrtc/docs/calendar/lawyer-calendar-npub-cookie-fix.md), [`webrtc/docs/calendar/lawyer-schedule-tab-cleanup.md`](../../../webrtc/docs/calendar/lawyer-schedule-tab-cleanup.md), [`webrtc/docs/issue-drafts/calendar-fullcalendar-refactor.md`](../../../webrtc/docs/issue-drafts/calendar-fullcalendar-refactor.md), [`webrtc/docs/issue-drafts/client-booking-calendar-minicalendar.md`](../../../webrtc/docs/issue-drafts/client-booking-calendar-minicalendar.md).
@@ -515,9 +515,9 @@ Standalone crate (not in the `src-rust` workspace), built with `wasm-pack` into 
 
 ### Database migrations
 
-**[`db/migrations/050_blossom_attachments.sql`](../../../db/migrations/050_blossom_attachments.sql)** — creates `blobs` (`sha256` UNIQUE, `uploader_user_id` FK CASCADE, `conversation_id` FK SET NULL, `withdrawn_at` nullable).
+**[`db/migrations/archive/050_blossom_attachments.sql`](../../../db/migrations/archive/050_blossom_attachments.sql)** — creates `blobs` (`sha256` UNIQUE, `uploader_user_id` FK CASCADE, `conversation_id` FK SET NULL, `withdrawn_at` nullable).
 
-**[`db/migrations/061_audit_log_attachment_category.sql`](../../../db/migrations/061_audit_log_attachment_category.sql)** — widens `audit_logs.category` CHECK to add `'attachment'` — necessary because `log_event()` is fire-and-forget and a missing category silently drops the event (this exact thing happened to `attachment.withdrawn`/`erased`/`restored` before this migration). Must be mirrored in [`webrtc/db/dump.sql`](../../../webrtc/db/dump.sql).
+**[`db/migrations/archive/061_audit_log_attachment_category.sql`](../../../db/migrations/archive/061_audit_log_attachment_category.sql)** — widens `audit_logs.category` CHECK to add `'attachment'` — necessary because `log_event()` is fire-and-forget and a missing category silently drops the event (this exact thing happened to `attachment.withdrawn`/`erased`/`restored` before this migration). Must be mirrored in [`webrtc/db/dump.sql`](../../../webrtc/db/dump.sql).
 
 ### Key gotchas to carry forward
 
@@ -573,9 +573,9 @@ Background reading: [`webrtc/docs/video/CAMERA_MIC_CLEANUP.md`](../../../webrtc/
 - `use_local_fs_store()` — true only when none of the storage/AWS env vars are set; `local_fs_store_root()` (default `./data/blob-store`).
 - **Key gotcha** (documented at length, AD-101 M5): a private `non_empty_env(key)` wraps every env read, because `docker-compose.yaml` passes `STORAGE_*` vars as `${VAR:-}`, which sets an **empty string**, not unset — a bare `unwrap_or_else`/`if let Ok` would treat that as "configured" and silently break `media_bucket()`/`public_url()` in CI. This already happened once; the fix is why every accessor routes through `non_empty_env`.
 
-**[`db/migrations/052_blob_last_accessed.sql`](../../../db/migrations/052_blob_last_accessed.sql)** — adds `blobs.last_accessed_at`, the signal the lifecycle sweeper withdraws on. Deliberately separate from `uploaded_at` — "unaccessed" means unaccessed, not un-downloaded-once.
+**[`db/migrations/archive/052_blob_last_accessed.sql`](../../../db/migrations/archive/052_blob_last_accessed.sql)** — adds `blobs.last_accessed_at`, the signal the lifecycle sweeper withdraws on. Deliberately separate from `uploaded_at` — "unaccessed" means unaccessed, not un-downloaded-once.
 
-**[`db/migrations/060_blob_lifecycle_indexes.sql`](../../../db/migrations/060_blob_lifecycle_indexes.sql)** — two partial indexes (`blobs_live_last_accessed_idx`, `blobs_withdrawn_at_idx`) for the sweeper's two query predicates — motivated by `withdraw_stale`'s `UPDATE ... RETURNING` having no `LIMIT`, so it scales with total blob count on every hourly sweep.
+**[`db/migrations/archive/060_blob_lifecycle_indexes.sql`](../../../db/migrations/archive/060_blob_lifecycle_indexes.sql)** — two partial indexes (`blobs_live_last_accessed_idx`, `blobs_withdrawn_at_idx`) for the sweeper's two query predicates — motivated by `withdraw_stale`'s `UPDATE ... RETURNING` having no `LIMIT`, so it scales with total blob count on every hourly sweep.
 
 Background reading: [`webrtc/docs/storage/mil-online-storage-architecture.md`](../../../webrtc/docs/storage/mil-online-storage-architecture.md).
 
@@ -672,11 +672,11 @@ This subsystem shifted from **custodial** (platform mints its own invoice, takes
 
 ### Migrations
 
-- **[`017_lawyer_btcpay_store.sql`](../../../db/migrations/017_lawyer_btcpay_store.sql)** — adds `users.btcpay_url`/`btcpay_store_id`/`btcpay_api_key_enc` — underpins the entire lawyer-owned-store redesign.
-- **[`026_manual_confirm_payment_tier.sql`](../../../db/migrations/026_manual_confirm_payment_tier.sql)** — adds `payment_tier`/`lightning_payment_hash` to `lawyer_time_slots`.
-- **[`033_invoice_nip57_zap.sql`](../../../db/migrations/033_invoice_nip57_zap.sql)** — adds `invoices.nip57_zapper_pubkey`.
-- **[`041_invoice_client_binding.sql`](../../../db/migrations/041_invoice_client_binding.sql)** — adds `invoices.client_id`/`payment_tier`, `lawyer_time_slots.invoice_id` — the fix that let `check_payment` enforce invoice ownership (previously an enumeration oracle).
-- **[`046_btcpay_onchain_client_binding.sql`](../../../db/migrations/046_btcpay_onchain_client_binding.sql)** — adds `btcpay_onchain_payments.client_id` — closes a cross-client leak where `GET /user-onchain-payments` returned any client's recent payments for a lawyer.
+- **[`017_lawyer_btcpay_store.sql`](../../../db/migrations/archive/017_lawyer_btcpay_store.sql)** — adds `users.btcpay_url`/`btcpay_store_id`/`btcpay_api_key_enc` — underpins the entire lawyer-owned-store redesign.
+- **[`026_manual_confirm_payment_tier.sql`](../../../db/migrations/archive/026_manual_confirm_payment_tier.sql)** — adds `payment_tier`/`lightning_payment_hash` to `lawyer_time_slots`.
+- **[`033_invoice_nip57_zap.sql`](../../../db/migrations/archive/033_invoice_nip57_zap.sql)** — adds `invoices.nip57_zapper_pubkey`.
+- **[`041_invoice_client_binding.sql`](../../../db/migrations/archive/041_invoice_client_binding.sql)** — adds `invoices.client_id`/`payment_tier`, `lawyer_time_slots.invoice_id` — the fix that let `check_payment` enforce invoice ownership (previously an enumeration oracle).
+- **[`046_btcpay_onchain_client_binding.sql`](../../../db/migrations/archive/046_btcpay_onchain_client_binding.sql)** — adds `btcpay_onchain_payments.client_id` — closes a cross-client leak where `GET /user-onchain-payments` returned any client's recent payments for a lawyer.
 - **[`webrtc/db/migrations/003_split_payment_atomicity.sql`](../../../webrtc/db/migrations/003_split_payment_atomicity.sql)** — references a `split_payment_sessions` table that does not appear anywhere in the current `paywall` crate or in `db/migrations/`. Looks like it belongs to an older/parallel design predating the BTCPay-centric rewrite; per [CLAUDE.md](../../../CLAUDE.md), `webrtc/db/` is a stale snapshot separate from canonical `db/migrations/` — treat as likely superseded/orphaned and confirm with the team before assuming `split_payment_sessions` exists in any real database.
 
 Background reading: [`webrtc/docs/payments/PAYMENT-SYSTEM.md`](../../../webrtc/docs/payments/PAYMENT-SYSTEM.md), [`PAYMENT_FUND_FLOW.md`](../../../webrtc/docs/payments/PAYMENT_FUND_FLOW.md), [`WALLET_PAYMENT_SETUP.md`](../../../webrtc/docs/payments/WALLET_PAYMENT_SETUP.md), [`LIGHTNING_PAYMENT_METHODS_COMPARISON.md`](../../../webrtc/docs/payments/LIGHTNING_PAYMENT_METHODS_COMPARISON.md), [`ONCHAIN_PAYMENT_METHODS_COMPARISON.md`](../../../webrtc/docs/payments/ONCHAIN_PAYMENT_METHODS_COMPARISON.md), [`BTC_WALLETS_OVERVIEW.md`](../../../webrtc/docs/payments/BTC_WALLETS_OVERVIEW.md), [`PAYWALL_CONTEXT.md`](../../../webrtc/docs/payments/PAYWALL_CONTEXT.md) (mirrors [`webrtc/src-rust/paywall/PAYWALL_CONTEXT.md`](../../../webrtc/src-rust/paywall/PAYWALL_CONTEXT.md)), [`PAYWALL_SETUP.md`](../../../webrtc/docs/payments/PAYWALL_SETUP.md), [`PAYMENT_TESTING_PROGRESSIVE.md`](../../../webrtc/docs/payments/PAYMENT_TESTING_PROGRESSIVE.md). Note [`webrtc/docs/historical_docs/SPLIT_PAYMENT_FLOW.md`](../../../webrtc/docs/historical_docs/SPLIT_PAYMENT_FLOW.md) and [`SPLIT_PAYMENT_IMPLEMENTATION.md`](../../../webrtc/docs/historical_docs/SPLIT_PAYMENT_IMPLEMENTATION.md) already live under `historical_docs/` — they describe the older split-payment design referenced by the orphaned `003_split_payment_atomicity.sql` migration above, not the current BTCPay-tier flow.

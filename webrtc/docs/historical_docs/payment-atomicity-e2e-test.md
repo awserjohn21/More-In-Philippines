@@ -28,7 +28,7 @@ We need to confirm end-to-end that a client can no longer lose money or a bookin
 ## 📚 Resources
 
 - Plan: `~/.claude/plans/ok-we-have-identified-splendid-clover.md`
-- Migration: `webrtc/db/migrations/003_split_payment_atomicity.sql`
+- Migration: `webrtc/db/migrations/archive/003_split_payment_atomicity.sql`
 - Frontend: `webrtc/src/components/Client/Calendar/LightningPaymentModal.tsx`, `calendar.tsx`
 - Paywall: `webrtc/src-rust/paywall/src/handlers/split_payment.rs`, `services/btcpay.rs`, `services/forwarder.rs`
 - Backend booking: `webrtc/src-rust/src/components/database/database_query.rs` (`add_booked_slot`)

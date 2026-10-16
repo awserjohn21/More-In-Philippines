@@ -42,7 +42,7 @@ use crate::components::structs::referrals::{
     CreateReferralRequest, ListReferralsQuery, Referral, RespondReferralRequest,
 };
 
-/// Mirrors `referrals_status_check` in db/migrations/064_counsel_referrals.sql. A closed list
+/// Mirrors `referrals_status_check` in db/migrations/archive/064_counsel_referrals.sql. A closed list
 /// rather than free text for the reason session_events.rs gives: the value is filtered in the
 /// UI, so a typo would create a row nothing ever displays.
 const ALLOWED_STATUSES: &[&str] = &["pending", "accepted", "declined"];

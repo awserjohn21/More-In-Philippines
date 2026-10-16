@@ -3,6 +3,7 @@ import { BrowserRouter as Router, Routes, Route, Outlet, useLocation, Navigate }
 import { NewMessageCard } from '../Chat/NewMessageCard';
 import GuestOnlyRoute from './GuestOnlyRoute';
 import RedirectToLogin from './RedirectToLogin';
+import LegacyHostRedirect from './LegacyHostRedirect';
 import UnifiedLogin from '../Auth/UnifiedLogin';
 import { ROLE_HOME } from '../Auth/loginPolicy';
 import ProtectedRoute from './ProtectedRoute';
@@ -249,15 +250,18 @@ function Main() {
             (coarse defense-in-depth), and SuperAdminMain itself gates the pane against the
             live matrix (the fine-grained, Host-configurable check), so the two can't drift.
 
-            The `/superadmin/*` path prefix and the `"super_admin"` role string below are both
-            frozen wire values, kept even though the product/UI term is "Host" — see
-            webrtc/docs/Change-Code-docs.md ("Super Admin vs Host"). */}
-        <Route path='/superadmin/login' element={<RedirectToLogin />} />
+            The `"super_admin"` role string below is the browser's frozen context key, kept even
+            though the product/UI term is "Host" — see webrtc/docs/Change-Code-docs.md
+            ("Super Admin vs Host"). */}
+        {/* The dashboard used to live under `/superadmin`; kept as a redirect so old bookmarks
+            and links in sent invites don't 404. */}
+        <Route path='/superadmin/*' element={<LegacyHostRedirect />} />
+        <Route path='/host/login' element={<RedirectToLogin />} />
         <Route
-          path='/superadmin'
+          path='/host'
           element={
             <ProtectedRoute
-              fallbackPath='/superadmin/login'
+              fallbackPath='/host/login'
               allowedRoles={["super_admin", "paralegal"]}
             >
               <SuperAdminIndexRedirect />
@@ -388,13 +392,13 @@ function Main() {
             />
           ))}
           <Route
-            path='/superadmin/lawyers/:npub'
+            path='/host/lawyers/:npub'
             element={
               /* Through the shell, like the list it came from. Rendering the detail bare
                  dropped the sidebar the moment a Host clicked Review, and SuperAdminMain
                  already resolves this sub-path to the `lawyers` tab and gates it, rendering
                  its own in-shell denial panel. */
-              <ProtectedRoute fallbackPath='/superadmin/login' allowedRoles={[...TAB_ELIGIBILITY.lawyers]}>
+              <ProtectedRoute fallbackPath='/host/login' allowedRoles={[...TAB_ELIGIBILITY.lawyers]}>
                 <SuperAdminMain />
               </ProtectedRoute>
             }
