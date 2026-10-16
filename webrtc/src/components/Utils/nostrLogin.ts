@@ -10,7 +10,7 @@
  * that was actually signed, which is the event `performNostrLogin` posts.
  */
 
-import axios, { AxiosInstance } from "axios";
+import type { AxiosInstance } from "axios";
 import { bytesToHex } from "@noble/hashes/utils";
 import { schnorr } from "@noble/curves/secp256k1";
 import { nip19, getPublicKey, getEventHash } from "nostr-tools";
@@ -170,6 +170,3 @@ export async function performNostrLogin<T = unknown>(opts: {
 
   return resp.data as T;
 }
-
-/** Re-exported so callers needing a non-intercepted client don't import axios themselves. */
-export const rawHttp = axios;

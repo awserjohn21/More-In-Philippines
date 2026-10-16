@@ -29,7 +29,7 @@ jest.mock('../../config/api', () => ({
 }), { virtual: true });
 
 // nostr-tools ships ESM-only; Jest's default transform ignores node_modules, so any
-// direct import of it needs mocking, same pattern as AdminLogin.test.tsx. Deterministic
+// direct import of it needs mocking. Deterministic
 // return values so the key-generation/terminal-screen tests below can assert on them.
 jest.mock('nostr-tools', () => ({
   generateSecretKey: jest.fn(() => new Uint8Array(32)),

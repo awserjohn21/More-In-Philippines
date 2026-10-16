@@ -1,3 +1,5 @@
+> **Historical.** The on-device AI screening subsystem this describes (Gemma/ONNX workers for certificates of indigency and lawyer affidavits) was removed. Lawyer identity and affidavit checks are now submitted through MIL - Offline and reviewed by people; see the repo-root `README.md` (Legal-aid screening and Roles sections). Kept only as a record of the old design.
+
 # Certificate of Indigency Screening
 
 > **Single source of truth** for understanding and replicating the Certificate of Indigency (COI) screening feature across platforms.
@@ -63,9 +65,9 @@ A Gemma 4 ONNX vision model classifies the uploaded image automatically. A lawye
 
 | Screenshot | Description |
 |---|---|
-| ![Client input form blank](coi_01_client_input_form.png) | Client upload form — lawyer selector, file upload, notes field |
-| ![Client input form filled](1_input_filled.png) | Client upload form — lawyer selector, file upload, notes field |
-| ![Submission pending](1_input_submission_AI_analysing.png) | Submission card in pending/queued state |
+| ![Client input form blank](../../../docs/features/certificate-of-indigency/coi_01_client_input_form.png) | Client upload form — lawyer selector, file upload, notes field |
+| ![Client input form filled](../../../docs/features/certificate-of-indigency/1_input_filled.png) | Client upload form — lawyer selector, file upload, notes field |
+| ![Submission pending](../../../docs/features/certificate-of-indigency/1_input_submission_AI_analysing.png) | Submission card in pending/queued state |
 
 ---
 
@@ -203,7 +205,7 @@ No backend approval threshold exists. Confidence is advisory only. The lawyer ma
 
 | Screenshot | Description |
 |---|---|
-| ![AI running](queue.png) | Lawyer queue — row with AI State = Running |
+| ![AI running](../../../docs/features/certificate-of-indigency/queue.png) | Lawyer queue — row with AI State = Running |
 
 ---
 
@@ -265,12 +267,12 @@ Refer to the Queue which looks like a dashboard. From AI result to approve/rejec
 
 | Screenshot | Description |
 |---|---|
-| ![Submission AI result](assets/coi_03_client_submission_ai_result.png) | Client submission card — AI classification result |
-| ![Submission approved](assets/coi_04_client_submission_approved.png) | Client submission card — approved status |
-| ![Submission rejected](assets/coi_05_client_submission_rejected.png) | Client submission card — rejected status |
-| ![Lawyer queue overview](assets/coi_06_lawyer_queue_overview.png) | Lawyer queue — all columns visible |
-| ![Lawyer queue decision](assets/coi_08_lawyer_queue_decision.png) | Lawyer queue — reviewer notes + Approve/Reject buttons |
-| ![Lawyer queue decided](assets/coi_09_lawyer_queue_decided.png) | Lawyer queue — row after decision |
+| ![Submission AI result](../../../docs/features/certificate-of-indigency/assets/coi_03_client_submission_ai_result.png) | Client submission card — AI classification result |
+| ![Submission approved](../../../docs/features/certificate-of-indigency/assets/coi_04_client_submission_approved.png) | Client submission card — approved status |
+| ![Submission rejected](../../../docs/features/certificate-of-indigency/assets/coi_05_client_submission_rejected.png) | Client submission card — rejected status |
+| ![Lawyer queue overview](../../../docs/features/certificate-of-indigency/assets/coi_06_lawyer_queue_overview.png) | Lawyer queue — all columns visible |
+| ![Lawyer queue decision](../../../docs/features/certificate-of-indigency/assets/coi_08_lawyer_queue_decision.png) | Lawyer queue — reviewer notes + Approve/Reject buttons |
+| ![Lawyer queue decided](../../../docs/features/certificate-of-indigency/assets/coi_09_lawyer_queue_decided.png) | Lawyer queue — row after decision |
 
 ---
 

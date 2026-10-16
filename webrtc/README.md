@@ -388,13 +388,13 @@ and private chat is end to end encrypted, so neither passes through the backend.
 | Area | Choice |
 |---|---|
 | Frontend | React 18, TypeScript, Vite 8, React Router 7, Zustand |
-| Components | Material UI 9, React Bootstrap 2, Font Awesome, React Icons, Lucide |
+| Components | Material UI 9 (with MUI icons and X Data Grid), Emotion |
 | Calendar | `@event-calendar/core` |
 | Video | PeerJS full mesh, self-hosted coturn relay |
 | Editor | Quill 2, y-quill, Yjs, y-websocket |
 | Backend | Rust, Actix Web, PostgreSQL 16 |
 | Payments | Rust service in `src-rust/paywall/`, BTCPay Server |
-| Identity | nostr-tools, `@nostr-dev-kit/ndk`, `@noble/secp256k1` |
+| Identity | nostr-tools |
 | Private chat | `mls-wasm` on `mdk-core` and OpenMLS |
 | Local AI | ONNX Runtime with a quantized Gemma-4-E2B-IT model |
 | Face check | face-api.js, react-camera-pro |
@@ -604,7 +604,7 @@ webrtc/
 │       ├── Client/                  # client home, lawyer list, booking
 │       ├── SuperAdmin/              # the shared staff dashboard
 │       ├── Screening/               # legal-aid and affidavit review
-│       ├── Badge/  ProfileSettings/ Feed/
+│       ├── Badge/  ProfileSettings/
 │       ├── States/                  # Zustand stores
 │       └── Utils/                   # API client, Nostr and MLS helpers
 ├── src-rust/                        # Rust workspace: API (src/) and paywall/

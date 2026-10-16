@@ -1,8 +1,8 @@
 use actix::Actor;
 use actix_cors::Cors;
-use actix_governor::{Governor, GovernorConfigBuilder};
 use actix_web::middleware::from_fn;
 use actix_web::{web, App, HttpServer};
+use components::services::rate_limit::IpRateLimiter;
 use dotenv::dotenv;
 use openssl::ssl::{SslAcceptor, SslFiletype, SslMethod};
 use secp256k1::SecretKey;
@@ -485,24 +485,12 @@ async fn main() -> std::io::Result<()> {
     // lookup/redemption (token-guessing/replay) and ticket filing (now open to every
     // authenticated role, so it needs a flood guard it didn't need while lawyer/super_admin
     // only). Not a global limiter.
-    let invite_governor_conf = GovernorConfigBuilder::default()
-        .per_second(2)
-        .burst_size(10)
-        .finish()
-        .expect("failed to build invite rate-limit config");
-    let ticket_governor_conf = GovernorConfigBuilder::default()
-        .per_second(1)
-        .burst_size(20)
-        .finish()
-        .expect("failed to build ticket rate-limit config");
+    let invite_limiter = IpRateLimiter::new(std::time::Duration::from_secs(2), 10);
+    let ticket_limiter = IpRateLimiter::new(std::time::Duration::from_secs(1), 20);
     // /idp_verify is public (called pre-account from the lawyer signup wizard) and decodes
     // an attacker-supplied image — rate-limited defense-in-depth alongside the dimension
     // check in decode_qr, so a flood of otherwise-valid-sized requests can't still add up.
-    let idp_verify_governor_conf = GovernorConfigBuilder::default()
-        .per_second(2)
-        .burst_size(10)
-        .finish()
-        .expect("failed to build idp_verify rate-limit config");
+    let idp_verify_limiter = IpRateLimiter::new(std::time::Duration::from_secs(2), 10);
     // /login/challenge is public, unauthenticated, and requires no proof of identity — anyone
     // can request one for any npub, real or made up. Rate-limited defense-in-depth alongside
     // the created_at TTL sweep, so a flood of requests can't grow the store faster than the
@@ -520,11 +508,10 @@ async fn main() -> std::io::Result<()> {
         .ok()
         .and_then(|v| v.parse::<u32>().ok())
         .unwrap_or(10);
-    let challenge_governor_conf = GovernorConfigBuilder::default()
-        .per_second(challenge_rate_per_second)
-        .burst_size(challenge_rate_burst)
-        .finish()
-        .expect("failed to build login-challenge rate-limit config");
+    let challenge_limiter = IpRateLimiter::new(
+        std::time::Duration::from_secs(challenge_rate_per_second),
+        challenge_rate_burst,
+    );
 
     // App factory closure
     let app_factory = move || {
@@ -784,7 +771,10 @@ async fn main() -> std::io::Result<()> {
                     // defense-in-depth; 32-byte tokens already make enumeration infeasible).
                     .service(
                         web::scope("/invites")
-                            .wrap(Governor::new(&invite_governor_conf))
+                            .wrap(from_fn({
+                                let l = invite_limiter.clone();
+                                move |req, next| l.clone().handle(req, next)
+                            }))
                             .route("/redeem", web::post().to(redeem_invite))
                             .route("/{token}", web::get().to(get_invite)),
                     )
@@ -944,7 +934,10 @@ async fn main() -> std::io::Result<()> {
                     // Global Authentication
                     .service(
                         web::scope("/login/challenge")
-                            .wrap(Governor::new(&challenge_governor_conf))
+                            .wrap(from_fn({
+                                let l = challenge_limiter.clone();
+                                move |req, next| l.clone().handle(req, next)
+                            }))
                             .route("", web::get().to(get_challenge)),
                     )
                     .route("/signup", web::post().to(register_user))
@@ -984,7 +977,10 @@ async fn main() -> std::io::Result<()> {
                     )
                     .service(
                         web::scope("/idp_verify")
-                            .wrap(Governor::new(&idp_verify_governor_conf))
+                            .wrap(from_fn({
+                                let l = idp_verify_limiter.clone();
+                                move |req, next| l.clone().handle(req, next)
+                            }))
                             .route("", web::post().to(verify_id)),
                     )
                     // NOTE: the standalone `POST /api/badge` attestation-signing route
@@ -1011,7 +1007,10 @@ async fn main() -> std::io::Result<()> {
                     // this scope needs a flood guard.
                     .service(
                         web::scope("/tickets")
-                            .wrap(Governor::new(&ticket_governor_conf))
+                            .wrap(from_fn({
+                                let l = ticket_limiter.clone();
+                                move |req, next| l.clone().handle(req, next)
+                            }))
                             .wrap(from_fn(bearer_auth_middleware))
                             .route("", web::post().to(create_ticket)),
                     )

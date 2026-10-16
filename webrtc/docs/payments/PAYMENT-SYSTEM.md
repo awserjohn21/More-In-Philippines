@@ -50,10 +50,10 @@ After a payment is confirmed, the system automatically:
 │  :6969              │  │  :8084                                │
 │                     │  │                                       │
 │  • Auth             │  │  handlers/invoice.rs   (Lightning)    │
-│  • Bookings DB      │  │  handlers/ldk_onchain.rs (On-chain)   │
+│  • Bookings DB      │  │  handlers/btcpay_onchain.rs (On-chain)   │
 │  • Pro Bono DB      │  │  handlers/probono.rs   (Pro Bono)     │
 │  • User profiles    │  │  services/forwarder.rs (Background)   │
-│  • S3 uploads       │  │  services/alby.rs      (Alby client)  │
+│  • S3 uploads       │  │  services/btcpay.rs     (BTCPay client)  │
 └─────────────────────┘  └──────────────┬──────────────────────-─┘
                                          │
                           ┌──────────────┴──────────────────┐
@@ -190,7 +190,7 @@ interface InvoiceResponse {
 ```
 1. POST /generate-onchain-payment   { lawyer_id }
    → LDK Node creates a Bitcoin address
-   → Store in ldk_onchain_payments table (24h expiry)
+   → Store in btcpay_onchain_payments table (was ldk_onchain_payments) (24h expiry)
    → Return: { address, qr_svg, expires_at }
 
 2. Client sends Bitcoin to that address
@@ -328,12 +328,12 @@ webrtc/
 │   ├── main.rs                     ← Route registration
 │   ├── handlers/
 │   │   ├── invoice.rs              ← Lightning endpoints. Reference only.
-│   │   ├── ldk_onchain.rs          ← On-chain endpoints. You extend this.
+│   │   ├── btcpay_onchain.rs       ← On-chain endpoints (was ldk_onchain.rs).
 │   │   └── probono.rs              ← Pro bono endpoints. Reference only.
 │   ├── services/
-│   │   ├── ldk_onchain.rs          ← LDK integration. You replace this.
+│   │   ├── btcpay.rs               ← BTCPay client (replaced the LDK service).
 │   │   ├── forwarder.rs            ← Background forwarder. You may extend this.
-│   │   └── alby.rs                 ← Alby client. Reference for API pattern.
+│   │   └── invoice.rs              ← Invoice service helpers.
 │   ├── models.rs                   ← All request/response structs
 │   ├── database.rs                 ← DB connection pool
 │   └── config.rs                   ← Environment config (add BTCPay vars here)
@@ -393,9 +393,8 @@ Your integration is entirely server-side inside `paywall-server/`. The frontend 
 
 ## 10. Where to Start
 
-1. **Read** `webrtc/src-rust/paywall/src/handlers/ldk_onchain.rs` in full — this is the file you extend.
-2. **Read** `webrtc/src-rust/paywall/src/services/ldk_onchain.rs` — this is the LDK service layer you replace with a BTCPay client.
-3. **Read** `webrtc/src-rust/paywall/src/services/alby.rs` — use this as the pattern for writing a BTCPay API client in Rust.
+1. **Read** `webrtc/src-rust/paywall/src/handlers/btcpay_onchain.rs` in full — the on-chain endpoints.
+2. **Read** `webrtc/src-rust/paywall/src/services/btcpay.rs` — the BTCPay client that replaced the LDK service layer.
 4. **Check** `webrtc/src-rust/paywall/src/config.rs` and `models.rs` — add your BTCPay config vars and any new request/response structs here.
 5. **Do not touch** the handler function signatures, route paths, or response shapes listed in Section 5. The frontend is wired to these exactly.
 
