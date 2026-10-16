@@ -1,6 +1,6 @@
 import type { CSSProperties, ReactNode } from "react";
-import { STATUS_FACES } from "./mascotFaces";
-import type { Brows, Expression, Mouth, StatusFace } from "./mascotFaces";
+import { MASCOT_FACES } from "./mascotFaces";
+import type { Brows, Expression, MascotMood, Mouth } from "./mascotFaces";
 
 // MIL - Offline's paper mascot, copied with its colours so it looks the same in both apps. Fixed
 // constants on purpose: a Host's branding or the light/dark theme must never recolour it.
@@ -72,7 +72,7 @@ const BURST = Array.from({ length: 7 }, (_, i) => {
 });
 
 // `held` is drawn inside the body so it hops with it; `loose` floats beside it.
-const PROPS: Record<StatusFace, { held: ReactNode; loose: ReactNode }> = {
+const PROPS: Record<MascotMood, { held: ReactNode; loose: ReactNode }> = {
   notFound: {
     held: (
       <>
@@ -130,11 +130,31 @@ const PROPS: Record<StatusFace, { held: ReactNode; loose: ReactNode }> = {
       </g>
     ),
   },
+  helper: {
+    held: (
+      <>
+        <path className="pm-ink" d="M108 98 q10 2 16 -8" fill="none" stroke={ink} strokeWidth="3" strokeLinecap="round" />
+        <g className="pm-prop">
+          <line className="pm-ink" x1="122" y1="94" x2="138" y2="70" stroke={ink} strokeWidth="4" strokeLinecap="round" />
+          <line x1="138" y1="70" x2="141" y2="65.5" stroke={gold} strokeWidth="6" strokeLinecap="round" />
+          <ellipse cx="144" cy="60" rx="4" ry="6.5" transform="rotate(34 144 60)" fill={goldBright} />
+        </g>
+      </>
+    ),
+    // Paint dots, the Host's palette in waiting.
+    loose: (
+      <g className="pm-float">
+        <circle cx="12" cy="40" r="4.5" fill={blush} />
+        <circle cx="25" cy="29" r="3.4" fill={gold} />
+        <circle cx="8" cy="24" r="2.8" fill={goldBright} />
+      </g>
+    ),
+  },
 };
 
-/** Draws one of the four status-page moods. Place it inside an element carrying `mascotSx`. */
-export default function PaperMascot({ mood, booping = false }: { mood: StatusFace; booping?: boolean }) {
-  const face = STATUS_FACES[mood];
+/** Draws one mascot mood. Place it inside an element carrying `mascotSx`. */
+export default function PaperMascot({ mood, booping = false }: { mood: MascotMood; booping?: boolean }) {
+  const face = MASCOT_FACES[mood];
   const { held, loose } = PROPS[mood];
   return (
     <svg viewBox="-18 4 180 136" role="img" aria-label={face.label}>
