@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 
 import api from '../../components/Utils/apiClient';
 import BrandingPanel from '../../components/SuperAdmin/Branding/BrandingPanel';
@@ -25,7 +25,9 @@ describe('BrandingPanel preview', () => {
     mockedApi.get.mockResolvedValue({ data: EMPTY_BRANDING });
     render(<BrandingPanel />);
 
-    expect(await screen.findByText('MOREINLAW')).toBeInTheDocument();
+    // The banner preview also falls back to the name, so read the header preview only.
+    const header = await screen.findByTestId('header-preview');
+    expect(await within(header).findByText('MOREINLAW')).toBeInTheDocument();
     expect(screen.queryByText(/auto ?drafter/i)).not.toBeInTheDocument();
   });
 
@@ -33,6 +35,7 @@ describe('BrandingPanel preview', () => {
     mockedApi.get.mockResolvedValue({ data: { ...EMPTY_BRANDING, product_name: 'Cruz Law' } });
     render(<BrandingPanel />);
 
-    expect(await screen.findByText('CRUZ LAW')).toBeInTheDocument();
+    const header = await screen.findByTestId('header-preview');
+    expect(await within(header).findByText('CRUZ LAW')).toBeInTheDocument();
   });
 });

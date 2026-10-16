@@ -620,7 +620,7 @@ function BrandingPanel() {
           <Typography variant="subtitle2" sx={{ mb: 1.5 }}>Preview</Typography>
           <ThemeProvider theme={previewTheme}>
             <Box sx={{ borderRadius: 1.5, overflow: "hidden", border: "1px solid", borderColor: "divider" }}>
-              <Box sx={{ bgcolor: "brand.sidebar", color: "brand.onDark", px: 2, py: 1.5, display: "flex", alignItems: "center", gap: 1 }}>
+              <Box data-testid="header-preview" sx={{ bgcolor: "brand.sidebar", color: "brand.onDark", px: 2, py: 1.5, display: "flex", alignItems: "center", gap: 1 }}>
                 {logo
                   ? <Box component="img" src={logo} alt="" sx={{ height: 24, maxWidth: 110, objectFit: "contain" }} />
                   : <ActiveIcon sx={{ fontSize: 24 }} />}
