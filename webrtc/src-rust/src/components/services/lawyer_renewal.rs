@@ -46,7 +46,7 @@ fn parse_inactivity_days(raw: Option<&str>, window_secs: i64) -> (i64, bool) {
 }
 
 /// `LAWYER_INACTIVITY_REVOKE_DAYS` (default 90); must be longer than the renewal window.
-fn inactivity_revoke_days() -> i64 {
+pub(crate) fn inactivity_revoke_days() -> i64 {
     static WARNED: AtomicBool = AtomicBool::new(false);
     let (days, too_short) = parse_inactivity_days(
         std::env::var("LAWYER_INACTIVITY_REVOKE_DAYS")
