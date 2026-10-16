@@ -144,7 +144,6 @@ use crate::components::services::host_github_config_cache::{
 use crate::components::services::lawyer_cleanup_worker::start_lawyer_cleanup_worker;
 use crate::components::services::lawyer_renewal::start_lawyer_renewal_worker;
 use crate::components::services::lawyer_verification_worker::start_lawyer_verification_worker;
-use crate::components::services::{bug_log, log_ring_buffer};
 use crate::components::services::nostr_badge_outbox::start_nostr_badge_outbox_worker;
 use crate::components::services::screening_retention::start_screening_retention_worker;
 use crate::components::services::session_document_lifecycle::start_session_document_lifecycle_worker;
@@ -152,6 +151,7 @@ use crate::components::services::status_monitor::start_status_monitor;
 use crate::components::services::super_admin_bootstrap::bootstrap_super_admin;
 use crate::components::services::tab_access_cache::{start_tab_access_refresher, TabAccessCache};
 use crate::components::services::vd_report_outbox::start_vd_report_outbox_worker;
+use crate::components::services::{bug_log, log_ring_buffer};
 
 /// Health check endpoint. Probes the database with a cheap `SELECT 1` and returns 200
 /// with body "ok" only if it succeeds; returns 503 (via `ApiError::ServiceUnavailable`)
