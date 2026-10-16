@@ -266,6 +266,11 @@ GA.1, GA.2: update CLAUDE.md's CI/CD and commit sections and `webrtc/docs/`
 (including the repository name in `CLAUDE.md` and the workflows), and
 automate the mirror push.
 
+How a change travels once the move is done: the planned design, not built or
+rehearsed yet (GP.5, GP.6), with the undecided parts drawn dashed.
+
+![After migration day: a developer commits as their npub and the push guard refuses real data; the change goes to gitworkshop as a pull request, whose checks are not decided yet; a maintainer merges it into main on gitworkshop; to-github.sh, run by hand, turns each npub into the person's GitHub name through a local authors file and fast-forwards the new private GitHub repository's main; its CI runs, and deploy reaches the test server through its own Google Cloud trust. The old repository stays archived as the private backup; where Report an Issue tickets go is not decided](after-migration-mirror.svg)
+
 ---
 
 ## Rollback
