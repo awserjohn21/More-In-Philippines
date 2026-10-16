@@ -92,6 +92,12 @@ describe('LawyerReviewDetail actions', () => {
     );
   });
 
+  it('the revoke dialog says the reason is shown to the lawyer', async () => {
+    renderPage(detail());
+    fireEvent.click(await screen.findByRole('button', { name: 'Revoke verification' }));
+    expect(screen.getByText(/shown to the lawyer in the MoreInLaw app, word for word/)).toBeInTheDocument();
+  });
+
   it('shows the key-reported-lost chip and guidance for a compromised key', async () => {
     renderPage(detail({ approval_status: 'pending', verification_status: 'compromised' }));
     expect(await screen.findByText('Key reported lost')).toBeInTheDocument();

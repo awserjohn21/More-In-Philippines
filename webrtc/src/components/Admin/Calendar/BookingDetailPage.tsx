@@ -1,5 +1,6 @@
 import { useEffect, useState, useCallback } from "react";
-import { useNavigate, useParams } from "react-router-dom";
+import { useParams } from "react-router-dom";
+import { useAppNavigate } from "../../../hooks/useAppNavigate";
 import {
   Box,
   Button,
@@ -45,7 +46,7 @@ export function fmt(dt: string): string {
  */
 export default function BookingDetailPage() {
   const { id } = useParams<{ id: string }>();
-  const navigate = useNavigate();
+  const navigate = useAppNavigate();
 
   const [booking, setBooking] = useState<LawyerBooking | null>(null);
   const [loading, setLoading] = useState(true);

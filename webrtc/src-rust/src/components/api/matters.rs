@@ -1,3 +1,9 @@
+//! Lists the lawyer's open matters, which fill the Clients tab and the "Refer a matter" choice.
+//!
+//! This runs when a lawyer opens the Clients tab or the Counsel tab. It goes wrong as: "No matters
+//! yet" for a lawyer who has clients, no matter offered to refer, or a 403 because the account is
+//! not an approved lawyer.
+//!
 //! Matters: the case entity that ties a client to the lawyer handling their work.
 //!
 //! Documents, referrals and pro-bono requests all hang off a matter instead of each re-deriving
@@ -20,6 +26,9 @@ use crate::components::structs::matters::{ListMattersQuery, Matter};
 /// an empty list that looks like "no matters" instead of an error.
 const ALLOWED_STATUSES: &[&str] = &["open", "closed"];
 
+/// Returns this lawyer's matters with consultation counts and dates. The list is empty, not an
+/// error, when the lawyer has none; a 403 means the account is not an approved lawyer.
+///
 /// GET /api/matters -- the matters the caller is handling now, newest first.
 ///
 /// Scoped by the JWT, never by a request parameter, so no caller can list another lawyer's

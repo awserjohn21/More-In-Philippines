@@ -39,7 +39,8 @@ pub async fn revoke_lawyer(
     let compromised = is_compromised_reason(reason);
     let revoked = sqlx::query(
         "UPDATE lawyer_approval_requests
-            SET approval_status = 'pending', verification_status = $2, updated_at = now()
+            SET approval_status = 'pending', verification_status = $2, updated_at = now(),
+                revoked_reason = $4, revoked_note = $5, revoked_at = now()
           WHERE user_id = $1
             AND ((approval_status = 'approved' AND verification_status = 'active')
                  OR ($3 AND verification_status = 'revoked'))",
@@ -51,6 +52,9 @@ pub async fn revoke_lawyer(
         "revoked"
     })
     .bind(compromised)
+    // Kept on the row, not only in the audit log, so the lawyer's own status can say why (111).
+    .bind(reason)
+    .bind(note)
     .execute(&mut *tx)
     .await?
     .rows_affected();

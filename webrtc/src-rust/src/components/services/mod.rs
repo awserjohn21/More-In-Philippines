@@ -21,6 +21,7 @@ pub mod lawyer_renewal;
 pub mod lawyer_revocation;
 pub mod lawyer_scraper;
 pub mod lawyer_verification_worker;
+pub mod bug_log;
 pub mod log_ring_buffer;
 pub mod lost_key;
 pub mod message_crypto;

@@ -897,10 +897,19 @@ jsonPayload.attrs."com.docker.compose.service"="backend"
   `peerjs`.
 - Drop the last line to see every container. That includes `db` and `coturn`, whose lines carry no
   service name.
+- Every unexpected server fault is logged as `[bug] …` with an `incident=` id of eight hex
+  characters. The same id is on the `x-bug-incident` response header, and MoreInLaw on the phone
+  quotes it in a web bug report's pull request, so search the id in Logs Explorer to read the full
+  line. The phone can only ask for the faults its own signed-in user hit in the last 30 minutes,
+  which the backend keeps in memory, so a restart empties that list but not Cloud Logging.
 - `logs/system` in place of `logs/docker` is the VM's system journal: SSH logins, Docker, the
   backup timer.
 - **Errors:** add `jsonPayload.message:"ERROR"`. Every entry shows severity "Default", so the
   Severity menu doesn't filter them.
+- **Unexpected server faults:** add `jsonPayload.message:"[bug]"`. The backend tags every 500 it
+  logs (database, internal and token errors) with `[bug]`; expected 4xx errors are not tagged.
+  To produce one on purpose, sign in as the Host and open `/bug-testing` on the site, then press
+  "Trigger a server error".
 - **Production's per-request traffic** is in the load balancer's log, `resource.type="http_load_balancer"`.
   The app doesn't log each request.
 

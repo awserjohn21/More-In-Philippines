@@ -26,7 +26,7 @@ use crate::components::services::evidence_keys::{
     unwrap_from_storage, unwrap_from_vd, wrap_for_storage, wrap_to_recipient, KEY_LEN,
 };
 use crate::components::services::identity_store::{self, IdentityStoreError};
-use crate::components::services::lawyer_renewal::renewal_window_secs;
+use crate::components::services::lawyer_renewal::{inactivity_revoke_days, renewal_window_secs};
 use crate::components::services::lawyer_scraper::is_covered_by_dedicated_integration;
 use crate::components::services::storage;
 use crate::components::services::watermark;
@@ -365,6 +365,34 @@ fn verification_state(
     }
 }
 
+/// Why a revoked verification ended, for the lawyer's own status; empty for any other status, so a
+/// lawyer back in review or approved again is never shown an old reason. The phone app shows these
+/// in a "Why" card. A revoke from before reasons were kept reads as null, which the app treats as
+/// unknown.
+fn revocation_fields(
+    status: &str,
+    reason: Option<&str>,
+    note: Option<&str>,
+    at: Option<chrono::DateTime<chrono::Utc>>,
+    inactive_days: i64,
+) -> serde_json::Map<String, serde_json::Value> {
+    let mut fields = serde_json::Map::new();
+    if status != "revoked" {
+        return fields;
+    }
+    fields.insert("revoked_reason".into(), reason.into());
+    fields.insert("revoked_note".into(), note.into());
+    fields.insert(
+        "revoked_at".into(),
+        at.map(|t| t.to_rfc3339_opts(chrono::SecondsFormat::Secs, true))
+            .into(),
+    );
+    if reason == Some("inactive") {
+        fields.insert("inactive_days".into(), inactive_days.into());
+    }
+    fields
+}
+
 /// GET /api/lawyer_verification/status
 /// Unlike the submission endpoints, this also answers for an approved lawyer.
 pub async fn get_status(claims: Claims, pool: web::Data<PgPool>) -> Result<HttpResponse, ApiError> {
@@ -378,12 +406,16 @@ pub async fn get_status(claims: Claims, pool: web::Data<PgPool>) -> Result<HttpR
         Option<chrono::DateTime<chrono::Utc>>,
         bool,
         i64,
+        Option<String>,
+        Option<String>,
+        Option<chrono::DateTime<chrono::Utc>>,
     )> = sqlx::query_as(
         "SELECT u.role, (u.deactivated_at IS NOT NULL), lar.approval_status::text,
                 lar.verification_status::text, lar.rejection_feedback, lar.last_renewed_at,
                 EXISTS (SELECT 1 FROM affidavit_screening_submissions s
                          WHERE s.lawyer_id = u.id AND s.status = 'pending'),
-                (SELECT COUNT(*) FROM affidavit_screening_submissions s WHERE s.lawyer_id = u.id)
+                (SELECT COUNT(*) FROM affidavit_screening_submissions s WHERE s.lawyer_id = u.id),
+                lar.revoked_reason, lar.revoked_note, lar.revoked_at
            FROM users u
            LEFT JOIN lawyer_approval_requests lar ON lar.user_id = u.id
           WHERE u.id = $1",
@@ -395,7 +427,19 @@ pub async fn get_status(claims: Claims, pool: web::Data<PgPool>) -> Result<HttpR
         error!(error = ?e, "DB error loading verification status");
         ApiError::Db(e)
     })?;
-    let Some((role, deactivated, approval, verification, feedback, renewed, pending, count)) = row
+    let Some((
+        role,
+        deactivated,
+        approval,
+        verification,
+        feedback,
+        renewed,
+        pending,
+        count,
+        revoked_reason,
+        revoked_note,
+        revoked_at,
+    )) = row
     else {
         return Err(ApiError::Forbidden("Not allowed".into()));
     };
@@ -415,11 +459,21 @@ pub async fn get_status(claims: Claims, pool: web::Data<PgPool>) -> Result<HttpR
         .flatten()
         .map(|e| e.to_rfc3339_opts(chrono::SecondsFormat::Secs, true));
     let rejection_feedback = (status == "rejected").then_some(feedback).flatten();
-    Ok(HttpResponse::Ok().json(serde_json::json!({
+    let mut body = serde_json::json!({
         "status": status,
         "expires_at": expires_at,
         "rejection_feedback": rejection_feedback,
-    })))
+    });
+    if let Some(obj) = body.as_object_mut() {
+        obj.extend(revocation_fields(
+            status,
+            revoked_reason.as_deref(),
+            revoked_note.as_deref(),
+            revoked_at,
+            inactivity_revoke_days(),
+        ));
+    }
+    Ok(HttpResponse::Ok().json(body))
 }
 
 /// GET /api/lawyer_verification/service_key
@@ -1173,5 +1227,48 @@ mod tests {
             verification_state("pending", "active", false, 0, true),
             "none"
         );
+    }
+
+    // The phone shows these in a "Why" card; only a revoked lawyer may see them, so a lawyer back
+    // in review or approved again is never shown an old reason.
+    #[test]
+    fn a_revoked_status_says_why() {
+        let at = chrono::DateTime::parse_from_rfc3339("2026-10-15T07:00:00Z")
+            .unwrap()
+            .with_timezone(&chrono::Utc);
+        let inactive = revocation_fields("revoked", Some("inactive"), None, Some(at), 90);
+        assert_eq!(inactive["revoked_reason"], "inactive");
+        assert_eq!(inactive["revoked_at"], "2026-10-15T07:00:00Z");
+        assert_eq!(inactive["inactive_days"], 90);
+        assert!(inactive["revoked_note"].is_null());
+
+        let host = revocation_fields(
+            "revoked",
+            Some("host_revoked"),
+            Some("The IBP card has expired."),
+            Some(at),
+            90,
+        );
+        assert_eq!(host["revoked_reason"], "host_revoked");
+        assert_eq!(host["revoked_note"], "The IBP card has expired.");
+        assert!(!host.contains_key("inactive_days"));
+    }
+
+    #[test]
+    fn a_revoke_from_before_reasons_were_kept_reads_as_unknown() {
+        let old = revocation_fields("revoked", None, None, None, 90);
+        assert!(old["revoked_reason"].is_null());
+        assert!(old["revoked_at"].is_null());
+        assert!(!old.contains_key("inactive_days"));
+    }
+
+    #[test]
+    fn only_a_revoked_status_carries_a_reason() {
+        for status in ["pending", "active", "expired", "rejected", "none"] {
+            assert!(
+                revocation_fields(status, Some("inactive"), Some("note"), None, 90).is_empty(),
+                "{status}"
+            );
+        }
     }
 }

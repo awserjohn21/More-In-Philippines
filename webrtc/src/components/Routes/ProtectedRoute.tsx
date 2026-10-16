@@ -5,6 +5,7 @@ import { getActiveAuthContext, normalizeWireRole } from "../Utils/AuthContext";
 import { silentLogin } from "../Utils/silentReauth";
 import { useTokenState } from "../States/AuthStates";
 import { useTabPermissionState } from "../States/TabPermissionStates";
+import ForbiddenPage from "../Misc/ForbiddenPage";
 
 interface ProtectedRouteProps {
   children: React.ReactElement;
@@ -29,6 +30,7 @@ const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
 }) => {
   const location = useLocation();
   const [isAuth, setIsAuth] = useState<boolean | null>(null);
+  const [forbidden, setForbidden] = useState(false);
   const { setAccessToken, setNpub } = useTokenState((state) => state);
 
   useEffect(() => {
@@ -49,6 +51,7 @@ const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
           | "paralegal"
           | undefined;
         if (allowedRoles && role && !allowedRoles.includes(role)) {
+          setForbidden(true);
           setIsAuth(false);
           return;
         }
@@ -91,6 +94,10 @@ const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
 
   if (isAuth === null) {
     return null;
+  }
+
+  if (!isAuth && forbidden) {
+    return <ForbiddenPage signInPath={fallbackPath} />;
   }
 
   if (!isAuth) {

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useAppNavigate } from "../../hooks/useAppNavigate";
 import { Alert, Box, Container, Link } from "@mui/material";
 import { listScreeningSubmissions } from "./screeningApi";
 import { formsAwaitingDownload } from "./queueRows";
@@ -22,7 +22,7 @@ function readDismissed(): number[] {
  * every lawyer page. Clicking it opens the queue on Approved, where each row has its downloads.
  */
 export default function ProBonoDownloadReminder() {
-  const navigate = useNavigate();
+  const navigate = useAppNavigate();
   const [ids, setIds] = useState<number[]>([]);
   const [earliest, setEarliest] = useState<Date | null>(null);
   const [dismissed, setDismissed] = useState<number[]>(readDismissed);

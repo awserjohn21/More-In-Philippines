@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useAppNavigate, useIsEmbedded } from '../../../hooks/useAppNavigate';
 import {
   Box,
   Container,
@@ -36,7 +36,8 @@ import { usePracticeAreas } from '../../Utils/practiceAreas';
  *  and are never stored in state, logged with coords, or sent to the server. */
 const LawyersPage: React.FC = () => {
   const { areas: practiceAreaOptions } = usePracticeAreas();
-  const navigate = useNavigate();
+  const navigate = useAppNavigate();
+  const embedded = useIsEmbedded();
   const [lawyers, setLawyers] = useState<Lawyer[]>([]);
   const { status: locationStatus, geohash: clientGeohash, accuracyMeters: locationAccuracy } = useGeolocation();
   const [isLoading, setIsLoading] = useState(true);
@@ -288,7 +289,7 @@ const LawyersPage: React.FC = () => {
           ClientLayout (Routes.tsx) and is reached directly from that nav's
           "Browse Attorneys" link, on the same fixed light theme (main.tsx),
           so it carries the exact same bar rather than separate chrome. */}
-      <PublicNav />
+      {!embedded && <PublicNav />}
 
       {/* Same ground as the landing page (App.tsx's outermost `brand.desk`).
           This page is reached straight from that page's nav and carries its

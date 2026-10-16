@@ -1,5 +1,6 @@
 import { ChangeEvent, FormEvent, useEffect, useMemo, useState } from "react";
-import { useNavigate, useLocation } from "react-router-dom";
+import { useLocation } from "react-router-dom";
+import { useAppNavigate } from "../../hooks/useAppNavigate";
 import {
   Alert,
   Avatar,
@@ -277,7 +278,7 @@ export default function CertificateScreeningPage() {
     }
   };
 
-  const navigate = useNavigate();
+  const navigate = useAppNavigate();
   const location = useLocation();
   const pendingCount = submissions.filter((submission) => submission.status === "pending").length;
 

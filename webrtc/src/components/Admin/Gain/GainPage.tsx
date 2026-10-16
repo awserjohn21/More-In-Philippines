@@ -1,3 +1,11 @@
+// The lawyer's Gain tab: the monthly pro bono quota and code generator, and a Payment Log of the
+// five most recent on-chain payments.
+//
+// This runs when a lawyer opens the Gain tab. It goes wrong as: "Could not load your lawyer
+// profile." (the account lookup failed, so nothing below it loads), the payment log showing an error
+// such as "Failed to load payment history" because the payment server could not be reached, or
+// "No payments yet." for a lawyer who was paid (only on-chain payments are listed, not Lightning).
+
 import { useEffect, useState } from 'react';
 import { Box, Container, Typography, Chip, Alert, Skeleton } from '@mui/material';
 import api from '../../Utils/apiClient';
@@ -39,6 +47,8 @@ const STATUS_COLOR: Record<OnchainPayment['status'], 'success' | 'info' | 'warni
  * server), capped server-side at the 5 most recent — no fabricated rows, no
  * Lightning-invoice history (no list endpoint exists for that yet).
  */
+// Shows pro bono codes and the lawyer's recent on-chain payments. The payment log is read from the
+// payment server, so it can fail on its own while the rest of the page loads.
 export default function GainPage() {
   const [lawyerId, setLawyerId] = useState<number | null>(null);
   const [payments, setPayments] = useState<OnchainPayment[]>([]);
