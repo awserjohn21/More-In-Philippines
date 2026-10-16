@@ -1,7 +1,7 @@
 /**
  * Saving a generated file, in one place instead of the seven hand-written copies.
  *
- * Still inline elsewhere: QuillEditor, AttachmentBubble, AccountBadgePage, ProfileBadge,
+ * Still inline elsewhere: QuillEditor, AttachmentBubble, ProfileBadge,
  * affidavitGeneration (that one never revokes its URL).
  */
 

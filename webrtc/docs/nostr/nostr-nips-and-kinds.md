@@ -62,7 +62,6 @@ Two vocabularies are in play and are easy to confuse:
 | Kind | Spec | Purpose | Location |
 |---|---|---|---|
 | **0** | NIP-01 (replaceable) | Lawyer profile metadata — the central architectural bet: profiles live on Nostr, not Postgres | [NostrUtilsExt.ts:75](../../src/components/Utils/NostrUtilsExt.ts#L75), [NostrUtilsMan.ts:82](../../src/components/Utils/NostrUtilsMan.ts#L82), read at [NostrUtilsGlobal.ts:100](../../src/components/Utils/NostrUtilsGlobal.ts#L100) (`fetchMetadata`) |
-| **1** | NIP-01 (regular) | Nostr feed notes, read-only | [events.tsx:71](../../src/components/Feed/events.tsx#L71) |
 | **10002** | NIP-65 | Relay list ("outbox model") | [NostrUtilsExt.ts:109](../../src/components/Utils/NostrUtilsExt.ts#L109), [NostrUtilsMan.ts:117](../../src/components/Utils/NostrUtilsMan.ts#L117) |
 | **10050** | NIP-17 | DM-specific relay list, falls back to 10002 if absent | [NostrUtilsExt.ts:155](../../src/components/Utils/NostrUtilsExt.ts#L155), [NostrUtilsMan.ts:148](../../src/components/Utils/NostrUtilsMan.ts#L148) |
 | **10063** | Blossom BUD-03 | Preferred media/blob servers | [NostrUtilsExt.ts:180](../../src/components/Utils/NostrUtilsExt.ts#L180), [NostrUtilsMan.ts:173](../../src/components/Utils/NostrUtilsMan.ts#L173) |

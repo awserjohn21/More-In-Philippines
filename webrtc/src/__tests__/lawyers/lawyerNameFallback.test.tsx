@@ -50,6 +50,8 @@ describe('lawyer name fallback when no relay profile arrives', () => {
     expect(await screen.findByText('Atty. Reyes')).toBeInTheDocument();
     expect(screen.getByText('Jose Cruz')).toBeInTheDocument();
     expect(screen.queryByText('Maria Reyes')).not.toBeInTheDocument();
+    // Landing cards are a listing only; booking happens after login.
+    expect(screen.queryByRole('button', { name: /book/i })).not.toBeInTheDocument();
   });
 
   it('falls back to a truncated npub when no name is known', () => {

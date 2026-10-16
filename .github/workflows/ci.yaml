@@ -767,6 +767,9 @@ jobs:
             VITE_WS_URL_PEER=/peerjs
             VITE_PAYWALL_SERVER_URL=/paywall
             VITE_ROOM_CHAT_TRANSPORT=mls
+            # Repo variable WEB_LAWYER_SIGNUP=false hides the old web lawyer signup (pair it with the
+            # backend's WEB_LAWYER_SIGNUP in .env.deploy). Unset keeps it on.
+            VITE_WEB_LAWYER_SIGNUP=${{ vars.WEB_LAWYER_SIGNUP || 'true' }}
             VITE_APP_VERSION=${{ env.APP_VERSION }}
           cache-from: type=gha,scope=ad-web
           cache-to: type=gha,mode=max,scope=ad-web,ignore-error=true

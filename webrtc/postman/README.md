@@ -198,7 +198,7 @@ Common status → code pairs:
 ## 7. Don't let tests fight rate limiters
 
 Some routes (like `/api/tickets`) sit behind a real rate limiter
-(`actix-governor`). If a collection fires enough requests fast enough, it can trip
+(`services/rate_limit.rs`). If a collection fires enough requests fast enough, it can trip
 that limiter mid-run.
 
 - ✅ **Do:** slow the test down with Newman's `--delay-request`, via the

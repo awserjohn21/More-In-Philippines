@@ -201,6 +201,7 @@ pub async fn get_identity_upload_url(
     req: HttpRequest,
     file: web::Json<File>,
 ) -> Result<HttpResponse, ApiError> {
+    crate::components::errors::ensure_web_lawyer_signup()?;
     let owner = owner_prefix(&req);
     debug!(file_type = %file.file_type, owner, "get_identity_upload_url request received");
     let file_type = &file.file_type;

@@ -168,8 +168,15 @@ services:
       # Lawyer verification via VD: both unset (or empty) disables encrypted submissions.
       EVIDENCE_MASTER_KEY: ${EVIDENCE_MASTER_KEY:-}
       EVIDENCE_SERVICE_NSEC: ${EVIDENCE_SERVICE_NSEC:-}
+      # Rotation: key versions and retained previous keys (see .env.deploy.example); add _V2.. here as needed.
+      EVIDENCE_MASTER_KEY_VERSION: ${EVIDENCE_MASTER_KEY_VERSION:-}
+      EVIDENCE_MASTER_KEY_V1: ${EVIDENCE_MASTER_KEY_V1:-}
+      EVIDENCE_SERVICE_KEY_VERSION: ${EVIDENCE_SERVICE_KEY_VERSION:-}
+      EVIDENCE_SERVICE_NSEC_PREV: ${EVIDENCE_SERVICE_NSEC_PREV:-}
       # Never rotate without re-keying stored roll-number hashes. Unset disables account linking.
       ROLL_NUMBER_HMAC_KEY: ${ROLL_NUMBER_HMAC_KEY:-}
+      # "false"/"0" refuses the old web lawyer signup endpoints with 410 (VD does it now); unset = on.
+      WEB_LAWYER_SIGNUP: ${WEB_LAWYER_SIGNUP:-}
       # Release label served by GET /api/version. Set per deploy by scripts/deploy-roll.sh
       # (from `git describe` in CD), never in .env.deploy, so it always matches the images.
       APP_VERSION: ${APP_VERSION:-unknown}
@@ -338,6 +345,8 @@ services:
         # deploy config says what it means instead of depending on an implicit fallback.
         VITE_ROOM_CHAT_TRANSPORT: mls
         VITE_APP_VERSION: ${APP_VERSION:-unknown}
+        # Mirror of WEB_LAWYER_SIGNUP; baked at build. "false"/"0" hides the web lawyer signup screens.
+        VITE_WEB_LAWYER_SIGNUP: ${VITE_WEB_LAWYER_SIGNUP:-}
     # Which Caddy config runs: unset = Caddyfile (the test server, Caddy's own HTTPS);
     # CADDYFILE=Caddyfile.lb on production, behind Google's load balancer. Both are in the image.
     command: caddy run --config /etc/caddy/${CADDYFILE:-Caddyfile} --adapter caddyfile

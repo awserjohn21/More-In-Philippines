@@ -236,16 +236,6 @@ pub async fn get_lawyers(
     Ok(HttpResponse::Ok().json(lawyers))
 }
 
-/// Placeholder: returns "API test endpoint". Used for lawyer calendar; Bearer required.
-pub async fn get_lawyer_calendar(
-    req: HttpRequest,
-    _pool: web::Data<sqlx::PgPool>,
-) -> Result<HttpResponse, ApiError> {
-    let _claims = check_auth_bearer(&req)?;
-
-    Ok(HttpResponse::Ok().body("API test endpoint"))
-}
-
 // Reserves a time slot for a short-lived 'pending' hold for the authenticated end-user
 // before payment, makes the partial unique index atomic
 // a second end-user going for the same slot gets a 409 CONFLICT and never reaches payment.

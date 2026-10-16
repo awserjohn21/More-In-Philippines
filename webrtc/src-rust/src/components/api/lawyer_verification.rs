@@ -22,8 +22,8 @@ use crate::components::authentication::global_auth::bearer_auth_middleware;
 use crate::components::errors::ApiError;
 use crate::components::services::audit_log::{log_event, LogEventParams};
 use crate::components::services::evidence_keys::{
-    decrypt_object, service_npub, unwrap_from_storage, unwrap_from_vd, wrap_for_storage,
-    wrap_to_recipient, KEY_LEN, SERVICE_KEY_VERSION,
+    decrypt_object, is_service_key_version_accepted, service_key_version, service_npub,
+    unwrap_from_storage, unwrap_from_vd, wrap_for_storage, wrap_to_recipient, KEY_LEN,
 };
 use crate::components::services::identity_store::{self, IdentityStoreError};
 use crate::components::services::lawyer_renewal::renewal_window_secs;
@@ -431,7 +431,7 @@ pub async fn get_service_key(
     let npub = service_npub().ok_or_else(ApiError::verification_disabled)?;
     Ok(HttpResponse::Ok().json(serde_json::json!({
         "npub": npub,
-        "key_version": SERVICE_KEY_VERSION,
+        "key_version": service_key_version(),
     })))
 }
 
@@ -631,7 +631,7 @@ pub async fn post_submission(
     if service_npub().is_none() {
         return Err(ApiError::verification_disabled());
     }
-    if manifest.service_key_version != SERVICE_KEY_VERSION {
+    if !is_service_key_version_accepted(manifest.service_key_version) {
         return Err(ApiError::service_key_stale());
     }
     let event_id = manifest.event.id.to_hex();
@@ -650,8 +650,12 @@ pub async fn post_submission(
         return Err(ApiError::manifest_replayed());
     }
 
-    let file_key = unwrap_from_vd(&manifest.wrap_pubkey, &body.wrapped_file_key)
-        .map_err(|_| ManifestRejection("unwrap_failed"))?;
+    let file_key = unwrap_from_vd(
+        &manifest.wrap_pubkey,
+        &body.wrapped_file_key,
+        manifest.service_key_version,
+    )
+    .map_err(|_| ManifestRejection("unwrap_failed"))?;
 
     // All storage I/O and decryption happens before the transaction, so no lock is held on it.
     let mut stamped_candidates: Vec<Zeroizing<Vec<u8>>> = Vec::with_capacity(2);

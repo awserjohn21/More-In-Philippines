@@ -105,7 +105,39 @@ pub enum ApiError {
     },
 }
 
+/// `WEB_LAWYER_SIGNUP` parsing: unset, empty, "true" or "1" is on; "false" or "0" is off.
+pub fn parse_web_lawyer_signup(raw: Option<&str>) -> bool {
+    !matches!(
+        raw.map(|v| v.trim().to_ascii_lowercase()).as_deref(),
+        Some("false") | Some("0")
+    )
+}
+
+/// Whether the old web-only lawyer signup endpoints are live. Read once.
+pub fn web_lawyer_signup_enabled() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| parse_web_lawyer_signup(std::env::var("WEB_LAWYER_SIGNUP").ok().as_deref()))
+}
+
+/// Guard for the web-only signup endpoints: 410 `WEB_SIGNUP_RETIRED` when the switch is off.
+pub fn ensure_web_lawyer_signup() -> Result<(), ApiError> {
+    if web_lawyer_signup_enabled() {
+        Ok(())
+    } else {
+        Err(ApiError::web_signup_retired())
+    }
+}
+
 impl ApiError {
+    /// 410 — the web lawyer signup is switched off (`WEB_LAWYER_SIGNUP`); VD does it now.
+    pub fn web_signup_retired() -> Self {
+        ApiError::Coded {
+            status: StatusCode::GONE,
+            code: "WEB_SIGNUP_RETIRED",
+            message: "Lawyer verification now happens in the MoreInLaw app.".into(),
+        }
+    }
+
     /// 409 — the account has activity history, so it must be deactivated rather than deleted.
     pub fn account_has_history(message: impl Into<String>) -> Self {
         ApiError::Coded {
@@ -361,5 +393,33 @@ impl ResponseError for ApiError {
             body["details"] = details.clone();
         }
         HttpResponse::build(self.status_code()).json(body)
+    }
+}
+
+#[cfg(test)]
+mod web_signup_flag_tests {
+    use super::*;
+
+    #[test]
+    fn web_lawyer_signup_flag_parsing() {
+        for on in [
+            None,
+            Some(""),
+            Some("true"),
+            Some("1"),
+            Some("TRUE"),
+            Some("yes"),
+        ] {
+            assert!(parse_web_lawyer_signup(on), "{on:?} should be on");
+        }
+        for off in [Some("false"), Some("0"), Some(" False ")] {
+            assert!(!parse_web_lawyer_signup(off), "{off:?} should be off");
+        }
+    }
+
+    #[test]
+    fn retired_error_is_410_with_code() {
+        let e = ApiError::web_signup_retired();
+        assert_eq!(e.status_code(), StatusCode::GONE);
     }
 }

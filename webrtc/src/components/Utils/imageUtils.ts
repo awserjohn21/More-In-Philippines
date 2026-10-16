@@ -83,10 +83,6 @@ export function base64SizeBytes(dataUrl: string): number {
     return Math.round((b64.length * 3) / 4);
 }
 
-export function base64SizeMB(dataUrl: string): number {
-    return base64SizeBytes(dataUrl) / (1024 * 1024);
-}
-
 /**
  * Validate raw file size and then compress using the named preset.
  *
