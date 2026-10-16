@@ -142,7 +142,7 @@ export function buildTheme(mode: ThemeMode): Theme {
             main: '#F1E9D2',
             dark: '#E4DABC',
             light: 'rgba(241, 233, 210, 0.14)',
-            contrastText: '#1A1210',
+            contrastText: '#102D37',
           }
         : {
             main: '#8C5C46',
@@ -171,6 +171,7 @@ export function buildTheme(mode: ThemeMode): Theme {
             secondary: '#55707A', // Light Teal
             disabled: 'rgba(16, 45, 55, 0.5)',
           },
+      ...(isDark && { secondary: { main: '#C9A24A' } }),
       success: isDark
         ? { main: '#5FA085', dark: '#3E7D62', light: 'rgba(95, 160, 133, 0.16)', contrastText: '#0E1512' }
         : { main: '#3E7D62', dark: '#2d5f4a', light: 'rgba(62, 125, 98, 0.12)', contrastText: '#FFFFFF' },
@@ -242,12 +243,23 @@ export function buildTheme(mode: ThemeMode): Theme {
           disableElevation: true,
         },
         styleOverrides: {
-          root: {
+          root: ({ theme, ownerState }) => ({
             boxShadow: 'none',
             '&:hover': { boxShadow: 'none' },
             '&:active': { boxShadow: 'none' },
             '&.Mui-focusVisible': { boxShadow: 'none' },
-          },
+            ...(isDark &&
+              ownerState.variant === 'outlined' &&
+              ownerState.color === 'primary' && {
+                borderColor: alpha(theme.palette.primary.main, 0.3),
+                '@media (hover: hover)': {
+                  '&:hover': {
+                    borderColor: alpha(theme.palette.primary.main, 0.55),
+                    backgroundColor: alpha(theme.palette.primary.main, 0.06),
+                  },
+                },
+              }),
+          }),
         },
       },
       MuiCard: {
@@ -260,9 +272,10 @@ export function buildTheme(mode: ThemeMode): Theme {
       },
       MuiPaper: {
         styleOverrides: {
-          root: {
+          root: ({ theme }) => ({
             backgroundImage: 'none',
-          },
+            ...(isDark && { border: `1px solid ${theme.palette.divider}` }),
+          }),
         },
       },
       MuiChip: {
@@ -311,6 +324,8 @@ export function buildTheme(mode: ThemeMode): Theme {
         MuiToggleButton: {
           styleOverrides: {
             root: ({ theme }) => ({
+              color: theme.palette.text.secondary,
+              borderColor: theme.palette.divider,
               '&.Mui-selected': {
                 backgroundColor: theme.palette.primary.main,
                 color: theme.palette.primary.contrastText,
@@ -330,16 +345,33 @@ export function buildTheme(mode: ThemeMode): Theme {
       },
       MuiDialog: {
         styleOverrides: {
-          paper: {
+          paper: ({ theme }) => ({
             boxShadow: dialogShadow,
-          },
+            ...(isDark && { borderRadius: 8, border: `1px solid ${theme.palette.divider}` }),
+          }),
         },
       },
+      ...(isDark && {
+        MuiDialogActions: { styleOverrides: { root: { padding: '4px 24px 20px' } } },
+      }),
       MuiOutlinedInput: {
         styleOverrides: {
-          root: {
+          root: ({ theme }) => ({
             borderRadius: 6,
-          },
+            ...(isDark && {
+              backgroundColor: alpha('#000', 0.18),
+              '& .MuiOutlinedInput-notchedOutline': { borderColor: theme.palette.divider, borderWidth: 1 },
+              '@media (hover: hover)': {
+                '&:hover .MuiOutlinedInput-notchedOutline': {
+                  borderColor: alpha(theme.palette.primary.main, 0.5),
+                },
+              },
+              '&.Mui-focused .MuiOutlinedInput-notchedOutline': {
+                borderColor: theme.palette.primary.main,
+                borderWidth: 1.5,
+              },
+            }),
+          }),
         },
       },
     },
