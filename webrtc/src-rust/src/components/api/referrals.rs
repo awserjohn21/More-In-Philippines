@@ -1,3 +1,11 @@
+//! Sends, lists and answers referrals of a matter from one lawyer to a colleague.
+//!
+//! This runs when a lawyer presses "Refer a matter", opens the Counsel tab, or presses Accept or
+//! Decline on a referral. It goes wrong as: "You cannot refer a matter to yourself", a referral that
+//! reports it was already sent, "Referral not found or already answered" on Accept or Decline, "This
+//! matter is no longer with the lawyer who referred it", or an accepted referral whose matter does
+//! not appear in the accepting lawyer's Clients tab.
+//!
 //! Lawyer-to-lawyer matter referrals, backing the Counsel tab's "Refer a matter".
 //!
 //! Shaped after `api/screening.rs`, which solves the same problem: one party creates a row
@@ -71,6 +79,9 @@ const REFERRAL_JOINS: &str = "
     LEFT JOIN users cu ON cu.id = m.client_id
     ";
 
+/// Sends a referral of one of the caller's own open matters to a colleague. Fails if the colleague
+/// is the caller or cannot take referrals, the matter is not the caller's or not open, or the same
+/// referral is already pending.
 pub async fn create_referral(
     claims: Claims,
     pool: web::Data<sqlx::PgPool>,
@@ -179,6 +190,8 @@ pub async fn create_referral(
     Ok(HttpResponse::Ok().json(referral))
 }
 
+/// Lists referrals the caller sent or received, chosen by the role filter. An unknown filter is
+/// rejected as invalid.
 pub async fn list_referrals(
     claims: Claims,
     pool: web::Data<sqlx::PgPool>,
@@ -229,6 +242,8 @@ pub async fn list_referrals(
     Ok(HttpResponse::Ok().json(referrals))
 }
 
+/// Accepts or declines a referral addressed to the caller. Accepting moves the matter to the caller;
+/// it fails if the referral is not theirs, was already answered, or the matter has moved on.
 pub async fn respond_to_referral(
     claims: Claims,
     pool: web::Data<sqlx::PgPool>,

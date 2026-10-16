@@ -1,5 +1,6 @@
 import { useEffect, useMemo } from "react";
 import { Outlet } from "react-router-dom";
+import { useIsEmbedded } from "../../hooks/useAppNavigate";
 import { ThemeProvider, CssBaseline } from "@mui/material";
 import { useThemeState } from "../States/ThemeState";
 import { useBrandingState } from "../States/BrandingState";
@@ -20,7 +21,10 @@ import { lightTheme, darkTheme, applyBranding } from "../../theme";
  * in `ProtectedRoute`, unchanged — this component has no opinion on auth.
  */
 export default function AuthenticatedThemeProvider() {
-  const mode = useThemeState((state) => state.mode);
+  const stored = useThemeState((state) => state.mode);
+  // The embedding app is only ever dark, and the toggle that sets `stored` lives in the top
+  // bars the embed omits, so a stored choice there could never be changed back.
+  const mode = useIsEmbedded() ? "dark" : stored;
   const branding = useBrandingState((s) => s.branding);
   const loadBranding = useBrandingState((s) => s.load);
 

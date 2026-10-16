@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
-import { useParams, useLocation, useNavigate } from 'react-router-dom';
+import { useParams, useLocation } from 'react-router-dom';
+import { useAppNavigate } from '../../hooks/useAppNavigate';
 import { keyframes } from '@emotion/react';
 import {
   Box,
@@ -132,7 +133,7 @@ const CONVERSATION_RESOLVE_TOAST_AFTER_ATTEMPTS = 3;
 export default function BookingPage() {
   const { lawyerId } = useParams<{ lawyerId: string }>();
   const location = useLocation();
-  const navigate = useNavigate();
+  const navigate = useAppNavigate();
   /**
    * The lawyer normally arrives in `location.state` from whichever card was clicked, which
    * is why this page never fetched one. But any entry point that isn't a card click has only
