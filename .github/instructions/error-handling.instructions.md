@@ -520,7 +520,7 @@ The following locations were identified during the initial codebase audit as nee
 - **`src/components/authentication/lawyer_auth.rs`** — the `panic!()` and `eprintln!`/`println!` calls previously here have been removed; this file is now clean. (Its `HttpResponse::Ok().body("OK")` at line ~717 is a success response, not an error, so it's not a contract violation.)
 - **`src/main.rs` (lines ~163–169)** — SSL certificate setup uses `.unwrap()`. These are startup-context calls where `.expect("SSL cert missing: check TLS_CERT_PATH env var")` is acceptable, but the error message should be descriptive enough to diagnose immediately.
 - **`src/components/authentication/global_auth.rs` (line ~204)** — `.lock().unwrap()` on the challenge `Mutex` (this call moved here from `client_auth.rs`, which no longer holds any mutex code). Replace with `.unwrap_or_else(|p| p.into_inner())`.
-- Remaining `println!` calls needing conversion to `tracing`: `src/components/authentication/client_auth.rs:17`, `src/components/authentication/global_auth.rs:846`, `src/components/structs/auth.rs:339,345`, `src/components/websockets/video_conference.rs:176`.
+- Remaining `println!` calls needing conversion to `tracing`: `src/components/authentication/global_auth.rs:950`, `src/components/websockets/video_conference.rs:760`.
 
 ### Paywall Server (`paywall-server`)
 

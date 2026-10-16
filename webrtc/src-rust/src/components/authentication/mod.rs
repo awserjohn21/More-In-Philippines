@@ -3,7 +3,6 @@
 pub mod blossom_auth;
 pub mod calendar_task_guard;
 pub mod chat_auth;
-pub mod client_auth;
 pub mod global_auth;
 pub mod lawyer_auth;
 pub mod paralegal_auth;

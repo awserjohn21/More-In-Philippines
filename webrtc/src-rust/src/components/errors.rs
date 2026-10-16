@@ -27,30 +27,14 @@ pub enum ApiError {
     #[error("{0}")]
     Forbidden(String),
 
-    /// Caller has the "lawyer" role but their account isn't Super-Admin-approved yet
-    /// (still `pending` or `rejected`) — distinct from a generic Forbidden so the
-    /// frontend can branch on it specifically.
-    #[error("{0}")]
-    LawyerNotApproved(String),
-
     #[error("{0}")]
     NotFound(String),
 
     #[error("{0}")]
     BadRequest(String),
 
-    /// Nostr npub failed bech32/format validation.
-    #[error("{0}")]
-    InvalidNpub(String),
-
     #[error("{0}")]
     Conflict(String),
-
-    /// A resource that used to be actionable no longer is (e.g. an invite that
-    /// was already redeemed, revoked, or expired) — distinct from a generic
-    /// Conflict because there's no retry that would ever succeed.
-    #[error("{0}")]
-    InviteNotPending(String),
 
     #[error("{0}")]
     ConflictWithCode(String, &'static str),
@@ -323,14 +307,11 @@ impl ResponseError for ApiError {
             ApiError::ChallengeMismatch(_) => StatusCode::UNAUTHORIZED,
             ApiError::InvalidSignature(_) => StatusCode::UNAUTHORIZED,
             ApiError::Forbidden(_) => StatusCode::FORBIDDEN,
-            ApiError::LawyerNotApproved(_) => StatusCode::FORBIDDEN,
             ApiError::NotSuperAdmin => StatusCode::FORBIDDEN,
             ApiError::NotFound(_) => StatusCode::NOT_FOUND,
             ApiError::BadRequest(_) => StatusCode::BAD_REQUEST,
-            ApiError::InvalidNpub(_) => StatusCode::BAD_REQUEST,
             ApiError::Conflict(_) => StatusCode::CONFLICT,
             ApiError::ConflictWithCode(_, _) => StatusCode::CONFLICT,
-            ApiError::InviteNotPending(_) => StatusCode::GONE,
             ApiError::Upstream(_) => StatusCode::BAD_GATEWAY,
             ApiError::TokenCreation(_) => StatusCode::INTERNAL_SERVER_ERROR,
             ApiError::ServiceUnavailable(_) => StatusCode::SERVICE_UNAVAILABLE,
@@ -348,13 +329,10 @@ impl ResponseError for ApiError {
             ApiError::ChallengeMismatch(_) => "CHALLENGE_MISMATCH",
             ApiError::InvalidSignature(_) => "INVALID_SIGNATURE",
             ApiError::Forbidden(_) => "FORBIDDEN",
-            ApiError::LawyerNotApproved(_) => "LAWYER_NOT_APPROVED",
             ApiError::NotFound(_) => "NOT_FOUND",
             ApiError::BadRequest(_) => "INVALID_INPUT",
-            ApiError::InvalidNpub(_) => "INVALID_NPUB",
             ApiError::Conflict(_) => "CONFLICT",
             ApiError::ConflictWithCode(_, code) => code,
-            ApiError::InviteNotPending(_) => "INVITE_NOT_PENDING",
             ApiError::Upstream(_) => "UPSTREAM_ERROR",
             ApiError::Internal(_) => "INTERNAL_ERROR",
             ApiError::NotSuperAdmin => "NOT_SUPER_ADMIN",

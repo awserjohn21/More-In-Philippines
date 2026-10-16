@@ -1,7 +1,6 @@
 import { useQuillState } from "../States/QuillStates";
 import { useCallTypes } from "../States/GlobalTypes";
 import { NavigateFunction } from "react-router-dom";
-import { fetchMetadata, convertToHex } from './NostrUtilsGlobal';
 import api from "../Utils/apiClient";
 import { useTokenState } from "../States/AuthStates";
 import { useRef } from "react";
@@ -18,58 +17,6 @@ export interface RoomRow {
   user_count: number;
   active: boolean;
 }
-
-/** A room as `generateRooms` hands it to a caller: the DB row plus a resolved host name. */
-export interface RoomListEntry {
-  id: number;
-  /**
-   * Holds `room_id`, not `room_name` — almost certainly a bug, but typing it as `number`
-   * documents the behaviour instead of silently changing it. Fixing it belongs in a change
-   * that can verify whatever renders this.
-   */
-  roomName: number;
-  /** Nostr kind-0 display name for the host, falling back to the raw npub held in `room_name`. */
-  host: string;
-  isActive: boolean;
-  userCount: number;
-}
-
-/** Fetches rooms from the API and enriches them with Nostr metadata. */
-export const generateRooms = async (
-  setRooms: React.Dispatch<React.SetStateAction<RoomListEntry[]>>
-) => {
-
-  // const navigate = useNavigate();
-  try {
-    const db_result = await api.get<RoomRow[]>(`/db_api/rooms`);
-    const roomsFromDB = db_result.data;
-
-    const roomsWithMetadata = await Promise.all(
-      roomsFromDB.map(async (room) => {
-        const npub = room.room_name.toString();
-        const hex = convertToHex(npub);
-        let metadata = null;
-
-        if (hex) {
-          metadata = await fetchMetadata(hex);
-        }
-
-        return {
-          id: room.room_id,
-          roomName: room.room_id,
-          host: metadata?.display_name || metadata?.name || room.room_name,
-          isActive: room.active,
-          userCount: room.user_count,
-        };
-      })
-    );
-
-    setRooms(roomsWithMetadata);
-  } catch (err) {
-    console.error("Error loading rooms from DB:", err);
-    throw err;
-  }
-};
 
 /** Returns the live in-memory user count for a room from the WebSocket actor.
  *  Uses the authoritative in-memory map rather than the DB user_count column,

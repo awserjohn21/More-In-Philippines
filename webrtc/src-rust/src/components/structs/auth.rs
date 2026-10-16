@@ -34,13 +34,6 @@ pub struct VerifyLoginRequest {
     pub event: NostrEventPayload,
 }
 
-/// Request payload for promoting a user to lawyer status.
-#[derive(Deserialize)]
-pub struct PromotionRequest {
-    /// Nostr public key (npub) of the user to be promoted.
-    pub npub: String,
-}
-
 /// Query parameters for requesting a login challenge.
 #[derive(Deserialize)]
 pub struct ChallengeQuery {
@@ -66,16 +59,6 @@ pub struct ChallengeStore {
     /// `challenges` by `get_challenge`; read only by the periodic sweeper to decide what's
     /// stale. Kept separate so nothing that reads `challenges` needs to change.
     pub created_at: Mutex<HashMap<String, DateTime<Utc>>>,
-}
-
-impl ChallengeStore {
-    /// Creates a new, empty `ChallengeStore`.
-    pub fn new() -> Self {
-        Self {
-            challenges: Mutex::new(HashMap::new()),
-            created_at: Mutex::new(HashMap::new()),
-        }
-    }
 }
 
 /// Simplified Nostr event used for authentication and metadata exchange.
