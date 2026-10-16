@@ -11,9 +11,6 @@ use tracing::error;
 use crate::components::authentication::global_auth::check_auth_bearer;
 use crate::components::errors::ApiError;
 use crate::components::services::audit_log::{log_event, LogEventParams};
-use crate::components::services::nostr_org_directory::{
-    directory_configured, publish_host_org_directory,
-};
 use crate::components::structs::host_branding::{
     decode_data_url, validate_banner_headline, validate_banner_image, validate_color,
     validate_icon_key, validate_logo_data_url, validate_product_name, validate_welcome_line,
@@ -116,7 +113,7 @@ pub async fn get_host_branding(pool: web::Data<PgPool>) -> Result<HttpResponse, 
         .json(branding))
 }
 
-/// PUT /api/superadmin/host_branding — Super Admin only.
+/// PUT /api/host/branding — Super Admin only.
 ///
 /// Every field is optional: omitted leaves the stored value, `""` clears it back to the
 /// built-in default. Validation is all-or-nothing, so a bad colour cannot land a half-applied
@@ -228,30 +225,5 @@ pub async fn update_host_branding(
     )
     .await;
 
-    // Name, welcome line and logo feed the Nostr org directory entry. Best effort: a relay
-    // outage must not fail a branding save that already succeeded.
-    let configured = directory_configured();
-    let (published, dir_error) = if configured {
-        match publish_host_org_directory(pool.get_ref(), claims.user_id).await {
-            Ok(_) => (true, None),
-            Err(e) => {
-                error!(error = ?e, "[HOST_BRANDING] org directory republish failed (non-fatal)");
-                (
-                    false,
-                    Some("Could not publish the organization directory entry.".to_string()),
-                )
-            }
-        }
-    } else {
-        (false, None)
-    };
-
-    let mut out = serde_json::to_value(load(pool.get_ref()).await?)
-        .map_err(|e| ApiError::Internal(e.to_string()))?;
-    out["directory"] = serde_json::json!({
-        "configured": configured,
-        "published": published,
-        "error": dir_error,
-    });
-    Ok(HttpResponse::Ok().json(out))
+    Ok(HttpResponse::Ok().json(load(pool.get_ref()).await?))
 }

@@ -15,10 +15,6 @@ jest.mock('../../components/Utils/AlertContext', () => ({ showAlert: jest.fn(), 
 jest.mock('../../components/SuperAdmin/hostChrome', () => ({
   HostPageHeader: ({ title }: { title: string }) => <h1>{title}</h1>,
 }));
-jest.mock('../../components/SuperAdmin/Branding/OrganizationListPicker', () => ({
-  __esModule: true,
-  default: () => null,
-}));
 
 const mockedApi = api as unknown as { get: jest.Mock; put: jest.Mock };
 
@@ -35,9 +31,9 @@ beforeEach(() => {
 });
 
 describe('BrandingPanel landing banner', () => {
-  it('sends the headline and warns when the Nostr listing was not updated', async () => {
+  it('sends the headline and image on save', async () => {
     mockedApi.put.mockResolvedValue({
-      data: { ...branding, banner_headline: 'Justice, simplified', directory: { configured: true, published: false, error: 'relay down' } },
+      data: { ...branding, banner_headline: 'Justice, simplified' },
     });
     renderPanel();
     fireEvent.change(await screen.findByLabelText('Banner headline'), { target: { value: 'Justice, simplified' } });
@@ -46,7 +42,6 @@ describe('BrandingPanel landing banner', () => {
 
     await waitFor(() => expect(mockedApi.put).toHaveBeenCalled());
     expect(mockedApi.put.mock.calls[0][1]).toMatchObject({ banner_headline: 'Justice, simplified', banner_image_data_url: null });
-    expect(await screen.findByText(/organization listing could not be updated on Nostr: relay down/)).toBeInTheDocument();
   });
 
   it('rejects an oversized banner image client-side', async () => {

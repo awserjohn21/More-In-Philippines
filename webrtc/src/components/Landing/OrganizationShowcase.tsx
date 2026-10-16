@@ -5,18 +5,17 @@ import ChevronRightIcon from '@mui/icons-material/ChevronRight';
 import { SimplePool } from 'nostr-tools';
 import api from '../Utils/apiClient';
 import {
-  ORG_ENTRY_KIND, ORG_LIST_D, ORG_LIST_KIND, newestPerSlug, safeHttpUrl, slugOfCoord, withTimeout,
+  ORG_ENTRY_KIND, newestPerSlug, safeHttpUrl, withTimeout,
   type OrgDirectoryInfo, type OrgEntry,
 } from './orgDirectory';
 
 const CARD_W = 248;
-const LIST_WAIT_MS = 5000;
 const ENTRY_WAIT_MS = 6000;
-const MAX_ORGS = 50;
+const MAX_EVENTS = 200;
 
 /** Organization listing: a snap-scrolling row, or with `grid` a responsive grid (the
- *  /organizations page). The list (kind 30779, host-signed) picks and orders; entries (kind 30778)
- *  are accepted only if the maintainer signed them and the list names them. */
+ *  /organizations page). Shows the maintainer-signed kind-30778 entries that are listed (no
+ *  status tag), sorted by name; kinds 30778/30779 are also used by unrelated apps, so authors are filtered. */
 export default function OrganizationShowcase({ grid = false }: { grid?: boolean }) {
   const theme = useTheme();
   const showArrows = useMediaQuery(theme.breakpoints.up('md'));
@@ -42,42 +41,15 @@ export default function OrganizationShowcase({ grid = false }: { grid?: boolean 
         }
 
         pool = new SimplePool();
-        // Ordered coordinates from the host's list; the API's copy covers silent relays.
-        let coords: string[] = data.listed ?? [];
-        if (data.host_pubkey) {
-          const evs = await withTimeout(
-            pool.querySync(relays, { kinds: [ORG_LIST_KIND], authors: [data.host_pubkey], '#d': [ORG_LIST_D] }, { maxWait: LIST_WAIT_MS }),
-            LIST_WAIT_MS,
-            [],
-          );
-          const newest = evs
-            .filter((e) => e.pubkey === data.host_pubkey)
-            .sort((a, b) => b.created_at - a.created_at)[0];
-          if (newest) coords = newest.tags.filter((t) => t[0] === 'a' && t[1]).map((t) => t[1]);
-        }
-        if (cancelled) return;
-
-        const slugs: string[] = [];
-        const own = data.own ? (data.own.includes(':') ? slugOfCoord(data.own, maintainer) : data.own) : null;
-        if (own) slugs.push(own);
-        for (const c of coords) {
-          const s = slugOfCoord(c, maintainer);
-          if (s && !slugs.includes(s)) slugs.push(s);
-        }
-        const wanted = slugs.slice(0, MAX_ORGS);
-        if (wanted.length === 0) {
-          setLoading(false);
-          return;
-        }
-
         const events = await withTimeout(
-          pool.querySync(relays, { kinds: [ORG_ENTRY_KIND], authors: [maintainer], '#d': wanted }, { maxWait: ENTRY_WAIT_MS }),
+          pool.querySync(relays, { kinds: [ORG_ENTRY_KIND], authors: [maintainer], limit: MAX_EVENTS }, { maxWait: ENTRY_WAIT_MS }),
           ENTRY_WAIT_MS,
           [],
         );
         if (cancelled) return;
-        const found = newestPerSlug(events, maintainer);
-        setOrgs(wanted.map((s) => found.get(s)).filter((e): e is OrgEntry => !!e));
+        const found = [...newestPerSlug(events, maintainer).values()];
+        found.sort((a, b) => a.name.localeCompare(b.name));
+        setOrgs(found);
         setLoading(false);
       } catch {
         if (!cancelled) {

@@ -47,7 +47,7 @@ function CreateInvitePage() {
   const loadInvites = async () => {
     setLoadingInvites(true);
     try {
-      const resp = await api.get<InviteItem[]>("/api/superadmin/invites");
+      const resp = await api.get<InviteItem[]>("/api/host/invites");
       setInvites(resp.data);
     } catch (err) {
       console.error("[CreateInvitePage] failed to load invites:", err);
@@ -66,7 +66,7 @@ function CreateInvitePage() {
     setError(null);
     setLastLink(null);
     try {
-      const resp = await api.post("/api/superadmin/invites", {
+      const resp = await api.post("/api/host/invites", {
         invited_role: invitedRole,
         full_name: fullName,
         department: department || undefined,
@@ -85,7 +85,7 @@ function CreateInvitePage() {
 
   const handleRevoke = async (id: number) => {
     try {
-      await api.post(`/api/superadmin/invites/${id}/revoke`);
+      await api.post(`/api/host/invites/${id}/revoke`);
       showAlert("Invite revoked", "success");
       loadInvites();
     } catch (err) {

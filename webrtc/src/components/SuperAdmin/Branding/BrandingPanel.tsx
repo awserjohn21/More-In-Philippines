@@ -17,7 +17,6 @@ import { HostPageHeader } from "../hostChrome";
 import { useThemeState } from "../../States/ThemeState";
 import { useBrandingState, type HostBranding, DEFAULT_PRODUCT_NAME } from "../../States/BrandingState";
 import { lightTheme, darkTheme, applyBranding } from "../../../theme";
-import OrganizationListPicker from "./OrganizationListPicker";
 import BrandingHelper from "./BrandingHelper";
 import { landingDeepest, landingHeroBackground } from "../../Landing/landingHero";
 import { BRAND_PALETTES, matchPalette, isDefaultSelection, shouldExposeCustom } from "./brandingThemes";
@@ -40,11 +39,6 @@ const ACCEPTED_LOGO_TYPES = ["image/png", "image/jpeg", "image/webp"];
 /** Matches the server's banner ceiling. */
 const MAX_BANNER_BYTES = 2 * 1024 * 1024;
 const MAX_HEADLINE = 80;
-
-/** Extra field on the save response: whether the Nostr organization listing was updated. */
-interface SaveResponse extends HostBranding {
-  directory?: { configured: boolean; published: boolean; error: string | null };
-}
 
 const HEX = /^#[0-9a-fA-F]{6}$/;
 
@@ -220,7 +214,6 @@ function BrandingPanel() {
   const [logo, setLogo] = useState<string | null>(null);
   const [bannerHeadline, setBannerHeadline] = useState("");
   const [bannerImage, setBannerImage] = useState<string | null>(null);
-  const [directoryWarning, setDirectoryWarning] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -310,10 +303,9 @@ function BrandingPanel() {
   const save = async () => {
     setSaving(true);
     setError(null);
-    setDirectoryWarning(null);
     try {
       // Every field is sent on every save, so clearing one is expressible: "" means clear.
-      const { data } = await api.put<SaveResponse>("/api/superadmin/host_branding", {
+      const { data } = await api.put<HostBranding>("/api/host/branding", {
         product_name: productName,
         welcome_line: welcomeLine,
         accent_color: accent,
@@ -327,11 +319,6 @@ function BrandingPanel() {
       hydrate(data);
       // Push into the shared store so the rest of the app rebrands without a reload.
       setStoreBranding(data);
-      if (data.directory?.configured && !data.directory.published) {
-        setDirectoryWarning(
-          `Saved, but the organization listing could not be updated on Nostr: ${data.directory.error ?? "unknown error"}`,
-        );
-      }
       showAlert("Branding saved.", "success");
     } catch (err) {
       setError(extractApiError(err));
@@ -357,7 +344,7 @@ function BrandingPanel() {
     setSaving(true);
     setError(null);
     try {
-      const { data } = await api.put<HostBranding>("/api/superadmin/host_branding", {
+      const { data } = await api.put<HostBranding>("/api/host/branding", {
         product_name: "", welcome_line: "", accent_color: "", sidebar_color: "",
         highlight_color: "", icon_key: "", logo_data_url: "",
         banner_headline: null, banner_image_data_url: null,
@@ -390,7 +377,6 @@ function BrandingPanel() {
       </Typography>
 
       {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
-      {directoryWarning && <Alert severity="warning" sx={{ mb: 2 }}>{directoryWarning}</Alert>}
 
       <Stack direction={{ xs: "column", md: "row" }} spacing={2} sx={{ alignItems: "flex-start" }}>
         <Card sx={{ p: 2.5, flex: 1, minWidth: 0 }}>
@@ -594,10 +580,6 @@ function BrandingPanel() {
                 </Typography>
               </Box>
             </Box>
-
-            <Divider />
-
-            <OrganizationListPicker />
 
             <Divider />
 

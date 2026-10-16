@@ -1,401 +1,356 @@
-//! Server-side publishing of the proprietary kind-30778 "org directory" event — a
-//! **maintainer-signed** ("this npub is a legitimate MoreInLaw Host") announcement, completing
-//! the two-tier signing model described in `webrtc/docs/badges/lawyer-badge-architecture.md`
-//! (per-lawyer badges are Host-signed, kind 30777; this directory entry is maintainer-signed).
+//! The maintainer-signed kind-30778 "org directory" entry: the public statement "this npub is a
+//! legitimate MoreInLaw Host, and here is where to reach it". The phone app lists organizations
+//! from these and ignores any entry the maintainer key did not sign, so an organization that
+//! was approved but never appears in the app is usually an entry that failed to publish here.
 //!
-//! Lets a verifier chain: directory event (maintainer pubkey, `d = HOST_ORG_SLUG`) -> `p` tag ->
-//! this Host's operator pubkey -> that Host's kind-30777 lawyer badges.
+//! This completes the two-tier signing model in `webrtc/docs/badges/lawyer-badge-architecture.md`:
+//! per-lawyer badges (kind 30777) are signed by each Host, and this entry is signed by the
+//! maintainer, only for a registry row the maintainer approved. A verifier chains from the
+//! directory entry (maintainer pubkey, `d` = the organization's slug) through its `p` tag to the
+//! Host's operator key and on to that Host's lawyer badges.
 //!
-//! Same trigger/error-surfacing model as the kind-30000 host-group roster
-//! (`nostr_roster.rs`): admin-triggered via `POST /superadmin/host_group/directory/republish`,
-//! failures returned as `ApiError` rather than merely logged.
+//! Only the maintainer instance signs these. Other Hosts do not hold the maintainer key; they
+//! apply with a kind-30779 registration (`host_registration.rs`).
 
 use nostr_sdk::prelude::*;
-use sqlx::PgPool;
-use tracing::error;
 
-use super::nostr_keys::{host_operator_keys, maintainer_keys};
-use crate::components::errors::ApiError;
+use super::host_registration::{effective_api_base, SCHEMA_VERSION};
+use crate::components::structs::host_organizations::HostOrganization;
 
 /// Proprietary, addressable (30000-39999) — see the module doc.
 pub const ORG_DIRECTORY_KIND: u16 = 30778;
 
-/// NIP-51-style set of organizations this Host lists on its landing page; Host-signed.
-pub const ORG_LIST_KIND: u16 = 30779;
-pub const ORG_LIST_D: &str = "organizations";
-pub const MAX_LISTED_ORGS: usize = 100;
-
-fn relays_from_env() -> Vec<String> {
-    std::env::var("HOST_BADGE_RELAYS")
-        .unwrap_or_default()
-        .split(',')
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
-        .collect()
+/// What a directory entry says about the organization. The phone app lists only `Listed`
+/// entries: a status tag is how suspension and removal reach relays that ignore deletion.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum EntryStatus {
+    Listed,
+    Suspended,
+    Removed,
 }
 
-fn env_set(key: &str) -> bool {
-    std::env::var(key).is_ok_and(|v| !v.trim().is_empty())
-}
-
-/// True when everything the directory entry needs is configured, so a caller can publish
-/// opportunistically without treating a missing setup as a failure.
-pub fn directory_configured() -> bool {
-    maintainer_keys().is_some()
-        && host_operator_keys().is_some()
-        && env_set("HOST_ORG_SLUG")
-        && env_set("HOST_ORG_NAME")
-        && env_set("HOST_ORG_URL")
-        && !relays_from_env().is_empty()
-}
-
-/// Name, welcome line and logo presence from `host_branding`; a failed read just falls back
-/// to the env identity rather than blocking the publish.
-async fn branding_identity(pool: &PgPool) -> (Option<String>, Option<String>, bool) {
-    let row: Result<Option<(Option<String>, Option<String>, bool)>, _> = sqlx::query_as(
-        "SELECT product_name, welcome_line, logo_data_url IS NOT NULL
-           FROM host_branding WHERE id = 1",
-    )
-    .fetch_optional(pool)
-    .await;
-    match row {
-        Ok(Some(r)) => r,
-        Ok(None) => (None, None, false),
-        Err(e) => {
-            error!(error = ?e, "[HOST_ORG_DIRECTORY] failed to read branding");
-            (None, None, false)
+impl EntryStatus {
+    fn tag_value(self) -> Option<&'static str> {
+        match self {
+            EntryStatus::Listed => None,
+            EntryStatus::Suspended => Some("suspended"),
+            EntryStatus::Removed => Some("removed"),
         }
     }
 }
 
-/// Builds, signs (with the maintainer key), and publishes the kind-30778 org directory event,
-/// then records the result in `host_org_directory_state`. Returns the published event id.
-///
-/// Returns `ApiError::Internal` if the maintainer key, Host operator key, org identity env vars,
-/// or relay list aren't configured, or if signing/publishing fails.
-pub async fn publish_host_org_directory(
-    pool: &PgPool,
-    actor_user_id: i32,
-) -> Result<String, ApiError> {
-    let maintainer = maintainer_keys().ok_or_else(|| {
-        ApiError::Internal(
-            "Maintainer key is not configured (AUTODRAFTER_SECRET unset or invalid).".to_string(),
-        )
-    })?;
+/// The entry for one organization, stamped now.
+pub fn build_directory_event(
+    maintainer: &Keys,
+    org: &HostOrganization,
+    status: EntryStatus,
+) -> Result<Event, String> {
+    build_directory_event_at(maintainer, org, status, Timestamp::now())
+}
 
-    let host_keys = host_operator_keys().ok_or_else(|| {
-        ApiError::Internal(
-            "Host operator key is not configured (HOST_OPERATOR_NSEC unset or invalid)."
-                .to_string(),
-        )
-    })?;
-
-    let slug = require_env("HOST_ORG_SLUG")?;
-    let env_name = require_env("HOST_ORG_NAME")?;
-    let url = require_env("HOST_ORG_URL")?;
-    let (branded_name, about, has_logo) = branding_identity(pool).await;
-    let name = branded_name.unwrap_or(env_name);
-    let picture = has_logo.then(|| format!("{}/api/host_branding/logo", url.trim_end_matches('/')));
-
-    let relays = relays_from_env();
-    if relays.is_empty() {
-        return Err(ApiError::Internal(
-            "HOST_BADGE_RELAYS is not configured — nowhere to publish the org directory entry."
-                .to_string(),
-        ));
-    }
-
-    let name_tag = Tag::parse(&["name", &name]).map_err(|e| {
-        error!(error = %e, "[HOST_ORG_DIRECTORY] failed to build name tag");
-        ApiError::Internal("Failed to build the org directory event.".to_string())
-    })?;
-    let url_tag = Tag::parse(&["url", &url]).map_err(|e| {
-        error!(error = %e, "[HOST_ORG_DIRECTORY] failed to build url tag");
-        ApiError::Internal("Failed to build the org directory event.".to_string())
-    })?;
+fn build_directory_event_at(
+    maintainer: &Keys,
+    org: &HostOrganization,
+    status: EntryStatus,
+    created_at: Timestamp,
+) -> Result<Event, String> {
+    let operator = PublicKey::from_bech32(&org.operator_npub)
+        .map_err(|e| format!("operator key of {} is not a valid npub: {e}", org.slug))?;
+    let tag = |parts: &[&str]| Tag::parse(parts).map_err(|e| format!("could not build tag: {e}"));
 
     let mut tags = vec![
-        Tag::identifier(slug.clone()), // ["d", <org slug>] — one slot per org
-        // ["p", <Host operator pubkey>] — links to the badges this Host signs
-        Tag::public_key(host_keys.public_key()),
-        name_tag,
-        url_tag,
+        Tag::identifier(org.slug.clone()),
+        Tag::public_key(operator),
+        tag(&["name", &org.name])?,
+        tag(&["url", &org.portal_url])?,
+        tag(&[
+            "api",
+            &effective_api_base(&org.portal_url, org.api_url.as_deref()),
+        ])?,
     ];
-    let mut content = serde_json::json!({ "name": name, "url": url });
-    for (key, value) in [("about", &about), ("picture", &picture)] {
-        if let Some(v) = value {
-            let tag = Tag::parse(&[key, v]).map_err(|e| {
-                error!(error = %e, "[HOST_ORG_DIRECTORY] failed to build {key} tag");
-                ApiError::Internal("Failed to build the org directory event.".to_string())
-            })?;
-            tags.push(tag);
-            content[key] = serde_json::Value::String(v.clone());
-        }
+    if let Some(g) = &org.geohash {
+        tags.push(tag(&["g", g])?);
     }
-    let content = content.to_string();
+    tags.push(tag(&["v", SCHEMA_VERSION])?);
+    if let Some(value) = status.tag_value() {
+        tags.push(tag(&["status", value])?);
+    }
 
-    let event = EventBuilder::new(Kind::Custom(ORG_DIRECTORY_KIND), content, tags)
-        .to_event(&maintainer)
-        .map_err(|e| {
-            error!(error = %e, "[HOST_ORG_DIRECTORY] failed to build/sign directory event");
-            ApiError::Internal("Failed to build the org directory event.".to_string())
-        })?;
-    let event_id_hex = event.id.to_hex();
+    let content = serde_json::json!({ "name": org.name, "url": org.portal_url }).to_string();
+    EventBuilder::new(Kind::Custom(ORG_DIRECTORY_KIND), content, tags)
+        .custom_created_at(created_at)
+        .to_event(maintainer)
+        .map_err(|e| format!("could not sign the directory entry: {e}"))
+}
 
-    let client = Client::new(maintainer.clone());
-    for relay in &relays {
+/// Asks relays to drop the organization's directory entry (NIP-09, addressed by its slot).
+fn build_removal_event_at(
+    maintainer: &Keys,
+    org: &HostOrganization,
+    created_at: Timestamp,
+) -> Result<Event, String> {
+    let coordinate = format!(
+        "{ORG_DIRECTORY_KIND}:{}:{}",
+        maintainer.public_key().to_hex(),
+        org.slug
+    );
+    let tags =
+        vec![Tag::parse(&["a", &coordinate]).map_err(|e| format!("could not build tag: {e}"))?];
+    EventBuilder::new(
+        Kind::EventDeletion,
+        "organization is no longer listed",
+        tags,
+    )
+    .custom_created_at(created_at)
+    .to_event(maintainer)
+    .map_err(|e| format!("could not sign the removal: {e}"))
+}
+
+/// The two events that take an organization off the list: a deletion of its entry, then a
+/// status-tagged entry one second later. Not every relay honours deletion, but every relay
+/// replaces an addressable event with a newer one, so the second is what reliably hides it.
+pub fn build_withdrawal(
+    maintainer: &Keys,
+    org: &HostOrganization,
+    status: EntryStatus,
+) -> Result<(Event, Event), String> {
+    if status == EntryStatus::Listed {
+        return Err("a withdrawal needs a suspended or removed status".to_string());
+    }
+    let now = Timestamp::now();
+    let deletion = build_removal_event_at(maintainer, org, now)?;
+    let entry = build_directory_event_at(maintainer, org, status, now + 1)?;
+    Ok((deletion, entry))
+}
+
+/// Relays the maintainer reads registrations from and publishes entries to: `REGISTRY_RELAYS`,
+/// or the Host badge relays when that is not set.
+pub fn registry_relays_from<F>(get: F) -> Vec<String>
+where
+    F: Fn(&str) -> Option<String>,
+{
+    let list = |key: &str| -> Vec<String> {
+        get(key)
+            .unwrap_or_default()
+            .split(',')
+            .map(|r| r.trim().to_string())
+            .filter(|r| !r.is_empty())
+            .collect()
+    };
+    let registry = list("REGISTRY_RELAYS");
+    if registry.is_empty() {
+        list("HOST_BADGE_RELAYS")
+    } else {
+        registry
+    }
+}
+
+pub fn registry_relays() -> Vec<String> {
+    registry_relays_from(|k| std::env::var(k).ok())
+}
+
+/// Publishes already-signed events to the registry relays. Fails only when a relay could not be
+/// reached at all or the send itself failed, so callers keep the row's directory columns
+/// unchanged on failure and the maintainer can press "republish".
+pub async fn publish_events(
+    keys: &Keys,
+    relays: &[String],
+    events: Vec<Event>,
+) -> Result<(), String> {
+    if relays.is_empty() {
+        return Err(
+            "REGISTRY_RELAYS or HOST_BADGE_RELAYS is not configured — nowhere to publish."
+                .to_string(),
+        );
+    }
+    let client = Client::new(keys.clone());
+    for relay in relays {
         if let Err(e) = client.add_relay(relay).await {
             tracing::warn!(relay = %relay, error = %e, "[HOST_ORG_DIRECTORY] failed to add relay");
         }
     }
     client.connect().await;
-    let publish_result = client.send_event(event).await;
-    client.disconnect().await.ok();
-
-    if let Err(e) = publish_result {
-        error!(error = %e, "[HOST_ORG_DIRECTORY] failed to publish directory event to relays");
-        return Err(ApiError::Internal(
-            "Failed to publish the org directory entry to relays.".to_string(),
-        ));
-    }
-
-    sqlx::query!(
-        "UPDATE host_org_directory_state
-         SET last_event_id = $1, last_published_at = NOW(), updated_by_user_id = $2
-         WHERE id = 1",
-        event_id_hex,
-        actor_user_id,
-    )
-    .execute(pool)
-    .await
-    .map_err(|e| {
-        error!(error = ?e, "[HOST_ORG_DIRECTORY] failed to update directory state");
-        ApiError::Db(e)
-    })?;
-
-    Ok(event_id_hex)
-}
-
-fn require_env(key: &str) -> Result<String, ApiError> {
-    match std::env::var(key) {
-        Ok(v) if !v.trim().is_empty() => Ok(v),
-        _ => Err(ApiError::Internal(format!(
-            "{key} is not configured — required to publish the org directory entry."
-        ))),
-    }
-}
-
-/// A listed org coordinate is `30778:<maintainer pubkey hex>:<slug>`.
-pub fn org_coordinate(maintainer_hex: &str, slug: &str) -> String {
-    format!("{ORG_DIRECTORY_KIND}:{maintainer_hex}:{slug}")
-}
-
-/// Why a submitted org list was refused; `code` is the machine slug for the 400 response.
-#[derive(Debug, PartialEq, Eq)]
-pub struct OrgListError {
-    pub code: &'static str,
-    pub message: String,
-}
-
-fn valid_slug(slug: &str) -> bool {
-    (1..=64).contains(&slug.len())
-        && slug
-            .chars()
-            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '-' | '_' | '.'))
-}
-
-/// Checks each coordinate against this maintainer and drops duplicates, keeping first-seen
-/// order. Pure so the rules are testable without keys or a database.
-pub fn normalize_org_coordinates(
-    input: &[String],
-    maintainer_hex: &str,
-) -> Result<Vec<String>, OrgListError> {
-    let prefix = format!(
-        "{ORG_DIRECTORY_KIND}:{}:",
-        maintainer_hex.to_ascii_lowercase()
-    );
-    let mut out: Vec<String> = Vec::with_capacity(input.len());
-    for raw in input {
-        let coord = raw.trim();
-        // Only the pubkey is case-normalised; the slug must already be lower-case.
-        let slug = coord
-            .get(..prefix.len())
-            .filter(|head| head.eq_ignore_ascii_case(&prefix))
-            .map(|_| &coord[prefix.len()..]);
-        match slug {
-            Some(slug) if valid_slug(slug) => {
-                let canonical = format!("{prefix}{slug}");
-                if !out.contains(&canonical) {
-                    out.push(canonical);
-                }
-            }
-            _ => {
-                return Err(OrgListError {
-                    code: "INVALID_ORG_COORDINATE",
-                    message: format!(
-                        "Each listed organization must look like {ORG_DIRECTORY_KIND}:<maintainer pubkey>:<slug>."
-                    ),
-                })
-            }
+    let mut result = Ok(());
+    for event in events {
+        if let Err(e) = client.send_event(event).await {
+            tracing::error!(error = %e, "[HOST_ORG_DIRECTORY] failed to publish to relays");
+            result = Err("Failed to publish to the registry relays.".to_string());
+            break;
         }
     }
-    if out.len() > MAX_LISTED_ORGS {
-        return Err(OrgListError {
-            code: "TOO_MANY_ORGS",
-            message: format!("At most {MAX_LISTED_ORGS} organizations can be listed."),
-        });
-    }
-    Ok(out)
-}
-
-pub struct PublishedOrgList {
-    pub event_id: String,
-    pub published_at: chrono::DateTime<chrono::Utc>,
-}
-
-/// Signs and publishes the kind-30779 list with the Host operator key and records the result.
-/// The caller has already saved `listed_orgs`, so a publish failure leaves the save in place.
-pub async fn publish_org_list(
-    pool: &PgPool,
-    listed: &[String],
-    actor_user_id: i32,
-) -> Result<PublishedOrgList, ApiError> {
-    let keys = host_operator_keys().ok_or_else(org_list_not_configured)?;
-    let relays = relays_from_env();
-    if relays.is_empty() {
-        return Err(org_list_not_configured());
-    }
-
-    let mut tags = vec![
-        Tag::identifier(ORG_LIST_D),
-        Tag::parse(&["title", "Organizations"]).map_err(|e| {
-            error!(error = %e, "[ORG_LIST] failed to build title tag");
-            ApiError::Internal("Failed to build the organization list event.".to_string())
-        })?,
-    ];
-    for coord in listed {
-        tags.push(Tag::parse(&["a", coord]).map_err(|e| {
-            error!(error = %e, "[ORG_LIST] failed to build a tag");
-            ApiError::Internal("Failed to build the organization list event.".to_string())
-        })?);
-    }
-
-    let event = EventBuilder::new(Kind::Custom(ORG_LIST_KIND), "", tags)
-        .to_event(&keys)
-        .map_err(|e| {
-            error!(error = %e, "[ORG_LIST] failed to build/sign list event");
-            ApiError::Internal("Failed to build the organization list event.".to_string())
-        })?;
-    let event_id = event.id.to_hex();
-
-    let client = Client::new(keys.clone());
-    for relay in &relays {
-        if let Err(e) = client.add_relay(relay).await {
-            tracing::warn!(relay = %relay, error = %e, "[ORG_LIST] failed to add relay");
-        }
-    }
-    client.connect().await;
-    let result = client.send_event(event).await;
     client.disconnect().await.ok();
-    if let Err(e) = result {
-        error!(error = %e, "[ORG_LIST] failed to publish list event to relays");
-        return Err(ApiError::Internal(
-            "Failed to publish the organization list to relays.".to_string(),
-        ));
-    }
-
-    let published_at: chrono::DateTime<chrono::Utc> = sqlx::query_scalar(
-        "UPDATE host_org_directory_state
-            SET last_list_event_id = $1, last_list_published_at = NOW(), updated_by_user_id = $2
-          WHERE id = 1
-        RETURNING last_list_published_at",
-    )
-    .bind(&event_id)
-    .bind(actor_user_id)
-    .fetch_one(pool)
-    .await
-    .map_err(|e| {
-        error!(error = ?e, "[ORG_LIST] failed to update list state");
-        ApiError::Db(e)
-    })?;
-    Ok(PublishedOrgList {
-        event_id,
-        published_at,
-    })
-}
-
-pub fn org_list_not_configured() -> ApiError {
-    ApiError::Coded {
-        status: actix_web::http::StatusCode::SERVICE_UNAVAILABLE,
-        code: "ORG_LIST_NOT_CONFIGURED",
-        message: "Organization list publishing is not configured on this server.".to_string(),
-    }
-}
-
-/// Maintainer public key (hex), if the maintainer key is configured.
-pub fn maintainer_pubkey_hex() -> Option<String> {
-    maintainer_keys().map(|k| k.public_key().to_hex())
-}
-
-/// Relays the Host publishes to, for the public directory descriptor.
-pub fn badge_relays() -> Vec<String> {
-    relays_from_env()
+    result
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use chrono::Utc;
 
-    const M: &str = "ab12cd34ab12cd34ab12cd34ab12cd34ab12cd34ab12cd34ab12cd34ab12cd34";
-
-    fn c(slug: &str) -> String {
-        format!("30778:{M}:{slug}")
+    fn tag_values(event: &Event, key: &str) -> Vec<String> {
+        event
+            .tags()
+            .iter()
+            .filter_map(|t| {
+                let parts = t.as_vec();
+                (parts.first().map(String::as_str) == Some(key))
+                    .then(|| parts.get(1).cloned())
+                    .flatten()
+            })
+            .collect()
     }
 
-    #[test]
-    fn valid_coordinates_dedupe_in_order() {
-        let out = normalize_org_coordinates(&[c("b"), c("a"), c("b")], M).unwrap();
-        assert_eq!(out, vec![c("b"), c("a")]);
-    }
-
-    #[test]
-    fn rejects_wrong_kind_pubkey_or_slug() {
-        for bad in [
-            format!("30777:{M}:a"),
-            format!("30778:{}:a", "00".repeat(32)),
-            c(""),
-            c("Bad Slug"),
-            c("a/b"),
-            c(&"a".repeat(65)),
-            "nonsense".to_string(),
-        ] {
-            let err = normalize_org_coordinates(&[bad.clone()], M).unwrap_err();
-            assert_eq!(err.code, "INVALID_ORG_COORDINATE", "accepted {bad:?}");
+    fn org(operator: &Keys) -> HostOrganization {
+        let now = Utc::now();
+        HostOrganization {
+            id: 1,
+            slug: "main-org".into(),
+            name: "main-org".into(),
+            portal_url: "https://main-org.example".into(),
+            api_url: None,
+            operator_npub: operator.public_key().to_bech32().unwrap(),
+            relays: vec!["wss://nos.lol".into()],
+            geohash: Some("wdw4f".into()),
+            status: "active".into(),
+            url_verified_at: Some(now),
+            registration_created_at: now,
+            directory_event_id: None,
+            directory_published_at: None,
+            created_at: now,
+            updated_at: now,
         }
-        assert!(normalize_org_coordinates(&[c(&"a".repeat(64))], M).is_ok());
-        assert!(normalize_org_coordinates(&[c("a-b_c.d9")], M).is_ok());
     }
 
     #[test]
-    fn caps_the_list_after_dedupe() {
-        let many: Vec<String> = (0..101).map(|i| c(&format!("o{i}"))).collect();
+    fn directory_event_includes_api_and_version_tags() {
+        let (maintainer, operator) = (Keys::generate(), Keys::generate());
+        let ev = build_directory_event(&maintainer, &org(&operator), EntryStatus::Listed).unwrap();
+
+        assert_eq!(ev.kind, Kind::Custom(ORG_DIRECTORY_KIND));
+        assert_eq!(ev.pubkey, maintainer.public_key());
+        assert!(ev.verify().is_ok());
+        assert_eq!(tag_values(&ev, "d"), vec!["main-org"]);
+        assert_eq!(tag_values(&ev, "p"), vec![operator.public_key().to_hex()]);
+        assert_eq!(tag_values(&ev, "name"), vec!["main-org"]);
         assert_eq!(
-            normalize_org_coordinates(&many, M).unwrap_err().code,
-            "TOO_MANY_ORGS"
+            tag_values(&ev, "url"),
+            vec!["https://main-org.example"]
         );
-        let hundred: Vec<String> = (0..100).map(|i| c(&format!("o{i}"))).collect();
-        assert_eq!(normalize_org_coordinates(&hundred, M).unwrap().len(), 100);
-        let mut dupes = hundred.clone();
-        dupes.push(c("o0"));
-        assert_eq!(normalize_org_coordinates(&dupes, M).unwrap().len(), 100);
+        assert_eq!(
+            tag_values(&ev, "api"),
+            vec!["https://main-org.example/backend"]
+        );
+        assert_eq!(tag_values(&ev, "g"), vec!["wdw4f"]);
+        assert_eq!(tag_values(&ev, "v"), vec![SCHEMA_VERSION]);
+        assert!(tag_values(&ev, "status").is_empty());
     }
 
     #[test]
-    fn pubkey_case_is_normalised() {
-        let upper = format!("30778:{}:a", M.to_ascii_uppercase());
+    fn directory_event_uses_an_explicit_api_address() {
+        let (maintainer, operator) = (Keys::generate(), Keys::generate());
+        let mut o = org(&operator);
+        o.api_url = Some("https://api.main-org.example".into());
+        let ev = build_directory_event(&maintainer, &o, EntryStatus::Listed).unwrap();
         assert_eq!(
-            normalize_org_coordinates(&[upper], M).unwrap(),
-            vec![c("a")]
+            tag_values(&ev, "api"),
+            vec!["https://api.main-org.example"]
         );
+    }
+
+    #[test]
+    fn directory_event_omits_geohash_when_unset() {
+        let (maintainer, operator) = (Keys::generate(), Keys::generate());
+        let mut o = org(&operator);
+        o.geohash = None;
+        let ev = build_directory_event(&maintainer, &o, EntryStatus::Listed).unwrap();
+        assert!(tag_values(&ev, "g").is_empty());
+    }
+
+    #[test]
+    fn directory_event_keeps_name_and_url_content_for_older_readers() {
+        let (maintainer, operator) = (Keys::generate(), Keys::generate());
+        let ev = build_directory_event(&maintainer, &org(&operator), EntryStatus::Listed).unwrap();
+        let content: serde_json::Value = serde_json::from_str(&ev.content).unwrap();
+        assert_eq!(content["name"], "main-org");
+        assert_eq!(content["url"], "https://main-org.example");
+    }
+
+    #[test]
+    fn directory_event_marks_a_suspended_organization() {
+        let (maintainer, operator) = (Keys::generate(), Keys::generate());
+        let ev =
+            build_directory_event(&maintainer, &org(&operator), EntryStatus::Suspended).unwrap();
+        assert_eq!(tag_values(&ev, "status"), vec!["suspended"]);
+        assert_eq!(tag_values(&ev, "d"), vec!["main-org"]);
+    }
+
+    #[test]
+    fn directory_event_marks_a_removed_organization() {
+        let (maintainer, operator) = (Keys::generate(), Keys::generate());
+        let ev = build_directory_event(&maintainer, &org(&operator), EntryStatus::Removed).unwrap();
+        assert_eq!(tag_values(&ev, "status"), vec!["removed"]);
+    }
+
+    #[test]
+    fn withdrawal_entry_is_newer_than_the_deletion_it_follows() {
+        // A deletion covers events up to its own time, so an entry stamped the same second
+        // would be deleted along with the listing it is meant to replace.
+        let (maintainer, operator) = (Keys::generate(), Keys::generate());
+        let (deletion, entry) =
+            build_withdrawal(&maintainer, &org(&operator), EntryStatus::Suspended).unwrap();
+        assert_eq!(deletion.kind, Kind::EventDeletion);
+        assert_eq!(entry.kind, Kind::Custom(ORG_DIRECTORY_KIND));
+        assert!(entry.created_at > deletion.created_at);
+        assert_eq!(tag_values(&entry, "status"), vec!["suspended"]);
+    }
+
+    #[test]
+    fn withdrawal_for_a_listed_organization_is_refused() {
+        let (maintainer, operator) = (Keys::generate(), Keys::generate());
+        assert!(build_withdrawal(&maintainer, &org(&operator), EntryStatus::Listed).is_err());
+    }
+
+    #[test]
+    fn removal_event_targets_the_directory_slot_of_the_maintainer() {
+        let (maintainer, operator) = (Keys::generate(), Keys::generate());
+        let ev = build_removal_event_at(&maintainer, &org(&operator), Timestamp::now()).unwrap();
+        assert_eq!(ev.kind, Kind::EventDeletion);
+        assert_eq!(ev.pubkey, maintainer.public_key());
+        assert_eq!(
+            tag_values(&ev, "a"),
+            vec![format!(
+                "{ORG_DIRECTORY_KIND}:{}:main-org",
+                maintainer.public_key().to_hex()
+            )]
+        );
+    }
+
+    #[test]
+    fn registry_relays_prefer_registry_relays_then_fall_back_to_badge_relays() {
+        let both = |k: &str| match k {
+            "REGISTRY_RELAYS" => Some("wss://a.example, wss://b.example".to_string()),
+            "HOST_BADGE_RELAYS" => Some("wss://badge.example".to_string()),
+            _ => None,
+        };
+        assert_eq!(
+            registry_relays_from(both),
+            vec!["wss://a.example", "wss://b.example"]
+        );
+        let only_badge =
+            |k: &str| (k == "HOST_BADGE_RELAYS").then(|| "wss://badge.example,".to_string());
+        assert_eq!(
+            registry_relays_from(only_badge),
+            vec!["wss://badge.example"]
+        );
+        let blank_registry = |k: &str| match k {
+            "REGISTRY_RELAYS" => Some("  ".to_string()),
+            "HOST_BADGE_RELAYS" => Some("wss://badge.example".to_string()),
+            _ => None,
+        };
+        assert_eq!(
+            registry_relays_from(blank_registry),
+            vec!["wss://badge.example"]
+        );
+        assert!(registry_relays_from(|_| None).is_empty());
     }
 }

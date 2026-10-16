@@ -1,18 +1,12 @@
-/** Shared pieces of the Nostr organization directory (kind 30778 entries, kind 30779 list). */
+/** Shared pieces of the Nostr organization directory: maintainer-signed kind-30778 entries. */
 
 export const ORG_ENTRY_KIND = 30778;
-export const ORG_LIST_KIND = 30779;
-export const ORG_LIST_D = 'organizations';
 
+/** Public descriptor from `GET /api/org_directory`. */
 export interface OrgDirectoryInfo {
   maintainer_pubkey: string | null;
-  host_pubkey: string | null;
   relays: string[];
   entry_kind: number;
-  list_kind: number;
-  list_d: string;
-  listed: string[];
-  own: string | null;
 }
 
 export interface OrgEntry {
@@ -49,19 +43,14 @@ export function safeHttpUrl(raw: unknown): string | null {
 
 export const orgCoord = (maintainer: string, slug: string) => `${ORG_ENTRY_KIND}:${maintainer}:${slug}`;
 
-/** The slug of a coordinate that belongs to this maintainer, else null. */
-export function slugOfCoord(coord: string, maintainer: string): string | null {
-  const prefix = `${ORG_ENTRY_KIND}:${maintainer}:`;
-  if (!coord.startsWith(prefix)) return null;
-  const slug = coord.slice(prefix.length);
-  return slug && !slug.includes(':') ? slug : null;
-}
+/** Suspended/removed entries carry a status tag; a listed entry has none. */
+const hasStatusTag = (ev: NostrEventLike) => ev.tags.some((t) => t[0] === 'status');
 
-/** Validates one kind-30778 event; null unless it is the maintainer's and parses as an org. */
+/** Validates one kind-30778 event; null unless it is the maintainer's, listed, and parses. */
 export function parseOrgEvent(ev: NostrEventLike, maintainer: string): OrgEntry | null {
   if (ev.kind !== ORG_ENTRY_KIND || ev.pubkey !== maintainer) return null;
   const slug = ev.tags.find((t) => t[0] === 'd')?.[1];
-  if (!slug) return null;
+  if (!slug || hasStatusTag(ev)) return null;
   try {
     const c = JSON.parse(ev.content);
     const name = typeof c?.name === 'string' ? c.name.trim().slice(0, MAX_NAME) : '';
@@ -80,14 +69,20 @@ export function parseOrgEvent(ev: NostrEventLike, maintainer: string): OrgEntry 
   }
 }
 
-/** Newest event per d-tag wins (relays can hold several revisions). */
+/** Newest maintainer event per d-tag wins; if that one is status-tagged the slug is hidden. */
 export function newestPerSlug(events: NostrEventLike[], maintainer: string): Map<string, OrgEntry> {
-  const out = new Map<string, OrgEntry>();
+  const newest = new Map<string, NostrEventLike>();
   for (const ev of events) {
+    if (ev.kind !== ORG_ENTRY_KIND || ev.pubkey !== maintainer) continue;
+    const slug = ev.tags.find((t) => t[0] === 'd')?.[1];
+    if (!slug) continue;
+    const prev = newest.get(slug);
+    if (!prev || ev.created_at > prev.created_at) newest.set(slug, ev);
+  }
+  const out = new Map<string, OrgEntry>();
+  for (const [slug, ev] of newest) {
     const e = parseOrgEvent(ev, maintainer);
-    if (!e) continue;
-    const prev = out.get(e.slug);
-    if (!prev || e.createdAt > prev.createdAt) out.set(e.slug, e);
+    if (e) out.set(slug, e);
   }
   return out;
 }

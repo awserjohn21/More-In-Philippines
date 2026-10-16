@@ -1466,7 +1466,7 @@ pub async fn init_btcpay_onchain_table(db: &Pool<Postgres>) -> Result<(), sqlx::
     .execute(db)
     .await?;
 
-    // Idempotent migration for a pre-existing table (mirrors db/migrations/004_payment_utc_timestamps.sql)
+    // Idempotent migration for a pre-existing table (mirrors db/migrations/archive/004_payment_utc_timestamps.sql)
     // so a running dev environment picks up the timestamptz conversion without a manual step.
     sqlx::query(r#"
         DO $$

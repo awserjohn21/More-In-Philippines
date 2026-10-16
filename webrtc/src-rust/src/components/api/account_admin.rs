@@ -9,7 +9,7 @@
 //! (`ensure_account_active`, wired at their login endpoint) had nothing that could ever set
 //! `deactivated_at` for them.
 //!
-//! Mounted under `/api/superadmin/accounts`, guarded the same way as `/api/superadmin/invites`
+//! Mounted under `/api/host/accounts`, guarded the same way as `/api/host/invites`
 //! (`require_super_admin_role` + `bearer_auth_middleware` on the scope) — `accounts` is
 //! Super-Admin-only in the tab eligibility ceiling, and this is the same privilege-delegation
 //! surface as invite creation.
@@ -59,7 +59,7 @@ async fn resolve_removal_target(
     })
 }
 
-/// GET /api/superadmin/accounts — every Paralegal.
+/// GET /api/host/accounts — every Paralegal.
 pub async fn list_accounts(pool: web::Data<PgPool>) -> Result<HttpResponse, ApiError> {
     let result = sqlx::query_as::<_, AccountRosterItem>(
         "SELECT
@@ -91,7 +91,7 @@ pub async fn list_accounts(pool: web::Data<PgPool>) -> Result<HttpResponse, ApiE
     Ok(HttpResponse::Ok().json(items))
 }
 
-/// POST /api/superadmin/accounts/{npub}/deactivate
+/// POST /api/host/accounts/{npub}/deactivate
 ///
 /// Reversible: keeps every record intact and revokes the account's refresh token so the
 /// session dies within the access-token TTL (see `account_lifecycle::deactivate_account`).
@@ -120,7 +120,7 @@ pub async fn deactivate_account_admin(
     })))
 }
 
-/// POST /api/superadmin/accounts/{npub}/reactivate
+/// POST /api/host/accounts/{npub}/reactivate
 pub async fn reactivate_account_admin(
     req: HttpRequest,
     pool: web::Data<PgPool>,
@@ -138,7 +138,7 @@ pub async fn reactivate_account_admin(
     })))
 }
 
-/// DELETE /api/superadmin/accounts/{npub}
+/// DELETE /api/host/accounts/{npub}
 ///
 /// Permanent removal, refused (409 `ACCOUNT_HAS_HISTORY`) for any account that filed, was
 /// assigned, escalated, or issued anything -- deactivate those instead.

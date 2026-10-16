@@ -5,7 +5,7 @@ import { useTabPermissionState } from "../States/TabPermissionStates";
 import { TAB_ORDER, TAB_META } from "./tabCatalog";
 
 /**
- * Landing point for `/superadmin` (and any Host login's post-login redirect). Loads the tab
+ * Landing point for `/host` (and any Host login's post-login redirect). Loads the tab
  * matrix and forwards to the FIRST tab the caller's role is actually granted, so a paralegal
  * whose `lawyers` tab has been disabled doesn't land on a denial panel the instant they log
  * in. Order is `TAB_ORDER` (catalog order), not the server's `ORDER BY tab_key` (alphabetical)

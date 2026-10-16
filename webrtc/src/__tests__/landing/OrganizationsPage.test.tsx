@@ -32,13 +32,8 @@ describe('organizations page', () => {
     mockedApi.get.mockResolvedValue({
       data: {
         maintainer_pubkey: MAINT,
-        host_pubkey: null,
         relays: ['wss://relay.test'],
         entry_kind: 30778,
-        list_kind: 30779,
-        list_d: 'organizations',
-        listed: [`30778:${MAINT}:main-dev`],
-        own: null,
       },
     });
     mockQuerySync.mockResolvedValue([
