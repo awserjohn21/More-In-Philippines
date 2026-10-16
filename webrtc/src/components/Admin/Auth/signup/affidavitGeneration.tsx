@@ -593,7 +593,7 @@ const AffidavitGeneration = ({ onNext, onPrev, mode = "submit", onFinish }: Affi
                                     <Box key={step} sx={{ display: "flex", gap: 1.5, alignItems: "center" }}>
                                         <Box sx={{
                                             width: 26, height: 26, borderRadius: "50%",
-                                            bgcolor: "primary.main", color: "white",
+                                            bgcolor: "primary.main", color: "primary.contrastText",
                                             display: "flex", alignItems: "center", justifyContent: "center",
                                             flexShrink: 0, fontSize: "0.75rem", fontWeight: 700,
                                         }}>

@@ -4,9 +4,9 @@ import {
   Box, Typography, Button, Divider, Alert, Avatar, Popover, Switch,
   AppBar, Toolbar, Drawer, IconButton, useTheme, useMediaQuery, Skeleton, alpha,
 } from "@mui/material";
-import LockIcon from "@mui/icons-material/Lock";
 import BrandMark from "../Misc/BrandMark";
 import LogoutIcon from "@mui/icons-material/Logout";
+import StatusPage from "../Misc/StatusPage";
 import MenuIcon from "@mui/icons-material/Menu";
 import CloseIcon from "@mui/icons-material/Close";
 import ExpandLessIcon from "@mui/icons-material/ExpandLess";
@@ -385,25 +385,21 @@ function SuperAdminMain() {
     if (!routeTabKey || !isGranted) {
       const deniedLabel = routeTabKey ? TAB_META[routeTabKey].label : "This section";
       return (
-        <Alert
-          severity="warning"
-          icon={<LockIcon fontSize="inherit" />}
-          action={
+        <Box sx={{ minHeight: "70vh", display: "flex", flexDirection: "column" }}>
+        <StatusPage
+          code={403}
+          face="forbidden"
+          title="Tab not available"
+          body={`Your account doesn't have access to ${deniedLabel}. Ask a Super Admin to enable it under Tab Permissions.`}
+          actions={
             firstPermittedTabKey ? (
-              <Button
-                color="inherit"
-                size="small"
-                onClick={() => navigate(TAB_META[firstPermittedTabKey].path)}
-              >
+              <Button variant="contained" onClick={() => navigate(TAB_META[firstPermittedTabKey].path)}>
                 Go to {TAB_META[firstPermittedTabKey].label}
               </Button>
             ) : undefined
           }
-        >
-          <Typography sx={{ fontWeight: 600, mb: 0.5 }}>Tab not available</Typography>
-          Your account doesn't have access to <strong>{deniedLabel}</strong>. Ask a Super Admin
-          to enable it under Tab Permissions.
-        </Alert>
+        />
+        </Box>
       );
     }
 

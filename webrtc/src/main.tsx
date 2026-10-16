@@ -12,6 +12,8 @@ import './index.css'
 import Routes from './components/Routes/Routes.tsx'
 import { AlertProvider } from './components/Utils/AlertContext.tsx'
 import ErrorBoundary from './components/ErrorHandling/ErrorBoundary.tsx'
+import ServerUnavailable from './components/Misc/ServerUnavailable.tsx'
+import ModeAwareTheme from './components/Routes/ModeAwareTheme.tsx'
 import GuidedTour from './components/Tour/GuidedTour.tsx'
 import MlsPresence from './components/Chat/MlsPresence.tsx'
 import { installGlobalErrorListeners } from './components/ErrorHandling/clientLogBuffer.ts'
@@ -29,7 +31,10 @@ createRoot(document.getElementById('root')!).render(
       <AlertProvider>
         <ErrorBoundary>
           <Routes />
-          <GuidedTour />
+          <ModeAwareTheme>
+            <ServerUnavailable />
+            <GuidedTour />
+          </ModeAwareTheme>
           <MlsPresence />
         </ErrorBoundary>
       </AlertProvider>

@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, fireEvent } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 
 import api from '../../components/Utils/apiClient';
@@ -126,5 +126,29 @@ describe('Auth route guards', () => {
     await waitFor(() => {
       expect(screen.getByTestId('location')).toHaveTextContent('/home');
     });
+  });
+
+  it('shows the 403 page, not a redirect, when a signed-in user has the wrong role', async () => {
+    mockedApi.get.mockResolvedValue({ data: { role: 'client' } });
+    render(
+      <MemoryRouter initialEntries={['/lawyer/home']}>
+        <Routes>
+          <Route
+            path="/lawyer/home"
+            element={
+              <ProtectedRoute fallbackPath="/login" allowedRoles={['lawyer']}>
+                <div>Lawyer home</div>
+              </ProtectedRoute>
+            }
+          />
+          <Route path="/login" element={<div>Login page</div>} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    expect(await screen.findByRole('heading', { name: "You don't have access" })).toBeInTheDocument();
+    expect(screen.getByText('Error 403')).toBeInTheDocument();
+    expect(screen.queryByText('Lawyer home')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Sign in with another account' }));
+    expect(await screen.findByText('Login page')).toBeInTheDocument();
   });
 });

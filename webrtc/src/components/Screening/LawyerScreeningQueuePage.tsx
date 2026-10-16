@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
-import { useNavigate, useSearchParams } from "react-router-dom";
+import { useSearchParams } from "react-router-dom";
+import { useAppNavigate } from "../../hooks/useAppNavigate";
 import {
   Alert,
   Box,
@@ -101,7 +102,7 @@ function typeChip(row: QueueRow) {
  * pages, which asked the same question against two tables. Row shapes reconcile in `queueRows.ts`.
  */
 export default function LawyerScreeningQueuePage() {
-  const navigate = useNavigate();
+  const navigate = useAppNavigate();
   const theme = useTheme();
   const isMobile = useMediaQuery(theme.breakpoints.down("md"));
   const isPhone = useMediaQuery(theme.breakpoints.down("sm"));
