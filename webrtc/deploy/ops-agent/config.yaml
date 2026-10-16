@@ -1,0 +1,50 @@
+# Google Cloud Ops Agent: ships the app containers' output and the VM's system journal to
+# Cloud Logging. Installed by hand once per VM and copied to
+# /etc/google-cloud-ops-agent/config.yaml -- see "Logs in Cloud Logging" in
+# docs/documentation/DEPLOYMENT.md. Deploys update only the copy in /opt/autodrafter, so a change
+# here needs that copy-and-restart again on each VM.
+#
+# Logs only. Host metrics are switched off below, and the VM's service account is deliberately
+# NOT given roles/monitoring.metricWriter, so nothing can be billed by Cloud Monitoring.
+global:
+  # The agent's own logs: volume with no value for us.
+  default_self_log_file_collection: false
+
+logging:
+  receivers:
+    docker:
+      type: files
+      include_paths: [/var/lib/docker/containers/*/*-json.log]
+      # Each deploy replaces five containers, each with a new file. The 60 s default left the
+      # first minute of a new version unread for that long.
+      wildcard_refresh_interval: 10s
+    system:
+      type: systemd_journald
+  processors:
+    # Docker writes {"log": ..., "stream": ..., "attrs": {...}, "time": ...} per line;
+    # attrs carries com.docker.compose.service (docker-compose.deploy.yaml's x-logging).
+    docker_json:
+      type: parse_json
+    # Logs Explorer uses jsonPayload.message as an entry's summary line.
+    docker_message:
+      type: modify_fields
+      fields:
+        jsonPayload.message:
+          move_from: jsonPayload.log
+  service:
+    pipelines:
+      # Replaces the default syslog pipeline: on these Debian VMs journald is the system log,
+      # and collecting both would duplicate every line.
+      default_pipeline:
+        receivers: []
+      docker:
+        receivers: [docker]
+        processors: [docker_json, docker_message]
+      system:
+        receivers: [system]
+
+metrics:
+  service:
+    pipelines:
+      default_pipeline:
+        receivers: []

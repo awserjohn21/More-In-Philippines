@@ -13,7 +13,7 @@ import { getActiveAuthContext } from "../Utils/AuthContext";
 export const BADGE_LABELS: Record<string, string> = {
     lawyer: "Certified MoreInLawyer",
     paralegal: "Paralegal",
-    super_admin: "Super Admin",
+    host: "Super Admin",
 };
 
 /**

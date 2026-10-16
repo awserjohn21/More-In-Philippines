@@ -17,7 +17,7 @@ use mdk_core::messages::MessageProcessingResult;
 use mdk_core::prelude::*;
 use mdk_storage_traits::welcomes::types::WelcomeState;
 use nostr::event::builder::EventBuilder;
-use nostr::{Event, EventId, Keys, Kind, RelayUrl, Tag, Timestamp, UnsignedEvent};
+use nostr::{Event, EventId, Keys, Kind, RelayUrl, Tag, TagKind, Timestamp, UnsignedEvent};
 use serde_json::json;
 use storage::MdkMemoryStorage;
 
@@ -80,6 +80,8 @@ pub struct MlsEngine {
     keys: Keys,
     mdk: MDK<MdkMemoryStorage>,
     storage: MdkMemoryStorage,
+    /// This install's id among the account's devices; see `setDeviceId`.
+    device_id: std::cell::RefCell<Option<String>>,
 }
 
 #[wasm_bindgen]
@@ -91,7 +93,12 @@ impl MlsEngine {
         let keys = Keys::parse(secret_key).map_err(err)?;
         let storage = MdkMemoryStorage::default();
         let mdk = MDK::new(storage.clone());
-        Ok(MlsEngine { keys, mdk, storage })
+        Ok(MlsEngine {
+            keys,
+            mdk,
+            storage,
+            device_id: Default::default(),
+        })
     }
 
     /// Build an engine restoring state from a previously exported snapshot
@@ -111,7 +118,27 @@ impl MlsEngine {
             storage::persist::import_snapshot_bytes(&storage, &bytes).map_err(err)?;
         }
         let mdk = MDK::new(storage.clone());
-        Ok(MlsEngine { keys, mdk, storage })
+        Ok(MlsEngine {
+            keys,
+            mdk,
+            storage,
+            device_id: Default::default(),
+        })
+    }
+
+    /// Which of the account's devices this is. Mailbox keys are posted with it as their `d`
+    /// tag, and they are replaceable events, so relays keep exactly one current key per device
+    /// and a room can be built with every device of a person. Not part of the snapshot: the
+    /// caller keeps it with the chat keys and sets it on every start.
+    /// Must be 64 hex characters (32 random bytes): MIP-00 requires that of a `d` tag, and mdk
+    /// refuses a mailbox key with any other.
+    #[wasm_bindgen(js_name = setDeviceId)]
+    pub fn set_device_id(&self, device_id: &str) -> Result<(), JsError> {
+        if device_id.len() != 64 || hex::decode(device_id).is_err() {
+            return Err(JsError::new("a device id must be 64 hex characters"));
+        }
+        *self.device_id.borrow_mut() = Some(device_id.to_owned());
+        Ok(())
     }
 
     /// Export this engine's full storage state as hex-encoded bytes, to be
@@ -138,8 +165,22 @@ impl MlsEngine {
             .mdk
             .create_key_package_for_event(&self.keys.public_key(), relays)
             .map_err(err)?;
+        let tags: Vec<Tag> = match self.device_id.borrow().as_deref() {
+            Some(device_id) => data
+                .tags_30443
+                .into_iter()
+                .filter(|tag| tag.as_slice().first().map(String::as_str) != Some("d"))
+                .chain([
+                    Tag::identifier(device_id),
+                    // Marks a per-device key: older keys have a random 64-hex `d` too, and
+                    // only this tells the two apart when fetching a person's devices.
+                    Tag::custom(TagKind::Custom("device".into()), [device_id]),
+                ])
+                .collect(),
+            None => data.tags_30443.into_iter().collect(),
+        };
         let event = EventBuilder::new(Kind::Custom(KIND_KEY_PACKAGE_ADDRESSABLE), data.content)
-            .tags(data.tags_30443)
+            .tags(tags)
             .build(self.keys.public_key())
             .sign_with_keys(&self.keys)
             .map_err(err)?;
@@ -191,6 +232,69 @@ impl MlsEngine {
             .map_err(err)?;
         Ok(json!({
             "mlsGroupId": group_id_hex(&result.group.mls_group_id),
+            "welcomeRumors": welcome_rumors,
+        })
+        .to_string())
+    }
+
+    /// A group with every device in `key_package_event_jsons` (one mailbox key per device, of
+    /// either person, the builder's own other devices included), so each device reads every
+    /// message. Returns `{ mlsGroupId, welcomeRumors }` with one welcome per key, in the same
+    /// order. They all carry the same MLS Welcome, which any of the added devices can join from:
+    /// send ONE per person. A second one to the same person makes their device join twice.
+    ///
+    /// Built in two steps because mdk refuses the builder's own identity among a new group's
+    /// members: the builder alone first, then every device in one add, applied at once. That is
+    /// race-free (nobody else is in the group yet), and since every device joins from that same
+    /// add, none of them ever has a commit to process. Only the builder is an admin, so read
+    /// membership from `getGroups`' `memberPubkeys`, never from the admin list.
+    #[wasm_bindgen(js_name = createGroupWithMembers)]
+    pub fn create_group_with_members(
+        &self,
+        key_package_event_jsons: Vec<String>,
+        relays: Vec<String>,
+        kind: &str,
+    ) -> Result<String, JsError> {
+        let name = group_name_for_kind(kind).ok_or_else(|| {
+            JsError::new(&format!(
+                "unknown group kind {kind:?} (expected \"dm\" or \"room\")"
+            ))
+        })?;
+        let key_packages: Vec<Event> = key_package_event_jsons
+            .iter()
+            .map(|json| serde_json::from_str(json))
+            .collect::<Result<_, _>>()
+            .map_err(err)?;
+        let relays = parse_relays(relays)?;
+        let own = self.keys.public_key();
+        let config = NostrGroupConfigData::new(
+            name.to_owned(),
+            String::new(),
+            None,
+            None,
+            None,
+            relays,
+            vec![own],
+        );
+        let created = self
+            .mdk
+            .create_group(&own, Vec::new(), config)
+            .map_err(err)?;
+        let group_id = created.group.mls_group_id;
+        let added = self
+            .mdk
+            .add_members(&group_id, &key_packages)
+            .map_err(err)?;
+        self.mdk.merge_pending_commit(&group_id).map_err(err)?;
+        let welcome_rumors: Vec<String> = added
+            .welcome_rumors
+            .unwrap_or_default()
+            .iter()
+            .map(serde_json::to_string)
+            .collect::<Result<_, _>>()
+            .map_err(err)?;
+        Ok(json!({
+            "mlsGroupId": group_id_hex(&group_id),
             "welcomeRumors": welcome_rumors,
         })
         .to_string())
@@ -263,6 +367,54 @@ impl MlsEngine {
         Ok(json!({ "mlsGroupId": group_id_hex(&welcome.mls_group_id) }).to_string())
     }
 
+    /// Adds devices (one key package each) to an existing group: another device of either
+    /// person, so every device of theirs reads the conversation from now on. Both people are
+    /// admins of the groups this app creates, so either side may add. Returns
+    /// `{ commitEventJson, welcomeRumors }`: publish the commit to the group and gift-wrap each
+    /// welcome to its device. Then apply the commit when it comes back from the relay
+    /// (`processMessage`), like anyone else's: only that path can roll it back if another
+    /// device changed the group at the same moment and won (MIP-03). See
+    /// `two_devices_adding_at_the_same_moment_still_agree_on_one_room`.
+    #[wasm_bindgen(js_name = addMembers)]
+    pub fn add_members(
+        &self,
+        mls_group_id: &str,
+        key_package_event_jsons: Vec<String>,
+    ) -> Result<String, JsError> {
+        let group_id = group_id_from_hex(mls_group_id)?;
+        let key_packages: Vec<Event> = key_package_event_jsons
+            .iter()
+            .map(|json| serde_json::from_str(json))
+            .collect::<Result<_, _>>()
+            .map_err(err)?;
+        let result = self
+            .mdk
+            .add_members(&group_id, &key_packages)
+            .map_err(err)?;
+        let welcome_rumors: Vec<String> = result
+            .welcome_rumors
+            .unwrap_or_default()
+            .iter()
+            .map(serde_json::to_string)
+            .collect::<Result<_, _>>()
+            .map_err(err)?;
+        Ok(json!({
+            "commitEventJson": serde_json::to_string(&result.evolution_event).map_err(err)?,
+            "welcomeRumors": welcome_rumors,
+        })
+        .to_string())
+    }
+
+    /// Applies this device's own pending change (from `addMembers`) at once. Only safe when no
+    /// other device can be changing the same group: a change applied this way can't be rolled
+    /// back if a competing one wins, leaving this device on a group state nobody else has.
+    /// Otherwise let the commit's relay echo apply it through `processMessage`.
+    #[wasm_bindgen(js_name = mergePendingCommit)]
+    pub fn merge_pending_commit(&self, mls_group_id: &str) -> Result<(), JsError> {
+        let group_id = group_id_from_hex(mls_group_id)?;
+        self.mdk.merge_pending_commit(&group_id).map_err(err)
+    }
+
     /// Encrypt a chat message (kind 9) into the group. `tags_json` is a JSON
     /// array of Nostr tags (e.g. `[["imeta", "url ...", "m ...", ...]]`) to
     /// attach to the INNER rumor -- not the outer kind:445 wrapper, which
@@ -302,6 +454,28 @@ impl MlsEngine {
             .create_message(&group_id, rumor, None)
             .map_err(err)?;
         serde_json::to_string(&event).map_err(err)
+    }
+
+    /// Whether this engine is already done with a group event, so a reload's replay of it can be
+    /// skipped. Re-processing one does nothing useful yet costs a full save, and for a received
+    /// message mdk marks it failed. These are the states mdk itself won't act on again; my own
+    /// unechoed send and a message marked for retry still go through.
+    #[wasm_bindgen(js_name = alreadyProcessed)]
+    pub fn already_processed(&self, event_id_hex: &str) -> Result<bool, JsError> {
+        use mdk_storage_traits::messages::types::ProcessedMessageState as State;
+        use mdk_storage_traits::messages::MessageStorage;
+        let id = EventId::from_hex(event_id_hex).map_err(err)?;
+        let state = self
+            .storage
+            .find_processed_message_by_event_id(&id)
+            .map_err(err)?
+            .map(|p| p.state);
+        Ok(matches!(
+            state,
+            Some(
+                State::Processed | State::ProcessedCommit | State::Failed | State::EpochInvalidated
+            )
+        ))
     }
 
     /// Process an incoming MLS event (JSON). For an application (chat) message,
@@ -350,7 +524,11 @@ impl MlsEngine {
                     "mlsGroupId": group_id_hex(&g.mls_group_id),
                     "nostrGroupId": hex::encode(g.nostr_group_id),
                     "name": g.name,
-                    "memberPubkeys": g.admin_pubkeys.iter().map(|pk| pk.to_hex()).collect::<Vec<_>>(),
+                    "memberPubkeys": self
+                        .mdk
+                        .get_members(&g.mls_group_id)
+                        .map(|members| members.iter().map(|pk| pk.to_hex()).collect::<Vec<_>>())
+                        .unwrap_or_else(|_| g.admin_pubkeys.iter().map(|pk| pk.to_hex()).collect()),
                 })
             })
             .collect();
@@ -845,5 +1023,562 @@ mod tests {
             decrypted, plaintext,
             "decryption must still succeed after the group epoch has moved on"
         );
+    }
+
+    // A file sent while the other person was logged out. Their logout erased the keys to the
+    // old room, so the sender re-locks the file for the new room from the copy it can still
+    // open. Only the encrypted file and the old room's keys are needed, never the original.
+    #[test]
+    fn a_file_from_the_old_room_can_be_relocked_for_the_new_room() {
+        let relays = vec!["ws://localhost:8080".to_owned()];
+        let alice = MlsEngine::create(&Keys::generate().secret_key().to_secret_hex()).unwrap();
+        let bob_keys = Keys::generate();
+        let bob = MlsEngine::create(&bob_keys.secret_key().to_secret_hex()).unwrap();
+
+        let old_room = alice
+            .create_group(
+                &bob.create_key_package(relays.clone()).unwrap(),
+                relays.clone(),
+                "dm",
+            )
+            .unwrap();
+        let old_room: serde_json::Value = serde_json::from_str(&old_room).unwrap();
+        let old_room_id = old_room["mlsGroupId"].as_str().unwrap().to_owned();
+        bob.join_group(old_room["welcomeRumors"][0].as_str().unwrap(), "")
+            .unwrap();
+
+        let plaintext = b"signed contract, sent while Bob was logged out";
+        let sent = alice
+            .encrypt_attachment(
+                &old_room_id,
+                plaintext,
+                "application/pdf",
+                "contract.pdf",
+                25_000_000,
+            )
+            .unwrap();
+        let sent_tag = alice
+            .imeta_tag(&old_room_id, &sent, "https://blossom.example/old")
+            .unwrap();
+        let tags_json =
+            json!([serde_json::from_str::<Vec<String>>(&sent_tag).unwrap()]).to_string();
+        alice
+            .create_message(&old_room_id, "here it is", &tags_json, None)
+            .unwrap();
+
+        // Bob logs out and back in: same identity, a brand-new engine with no rooms.
+        let bob_again = MlsEngine::create(&bob_keys.secret_key().to_secret_hex()).unwrap();
+        let new_room = alice
+            .create_group(
+                &bob_again.create_key_package(relays.clone()).unwrap(),
+                relays,
+                "dm",
+            )
+            .unwrap();
+        let new_room: serde_json::Value = serde_json::from_str(&new_room).unwrap();
+        let new_room_id = new_room["mlsGroupId"].as_str().unwrap().to_owned();
+        bob_again
+            .join_group(new_room["welcomeRumors"][0].as_str().unwrap(), "")
+            .unwrap();
+
+        let recovered = alice
+            .decrypt_attachment(&old_room_id, &sent_tag, &sent.ciphertext())
+            .unwrap();
+        let relocked = alice
+            .encrypt_attachment(
+                &new_room_id,
+                &recovered,
+                "application/pdf",
+                "contract.pdf",
+                25_000_000,
+            )
+            .unwrap();
+        let relocked_tag = alice
+            .imeta_tag(&new_room_id, &relocked, "https://blossom.example/new")
+            .unwrap();
+
+        let opened = bob_again
+            .decrypt_attachment(&new_room_id, &relocked_tag, &relocked.ciphertext())
+            .unwrap();
+        assert_eq!(opened, plaintext);
+    }
+
+    // Multi-device: the same person on two devices (an office PC and a phone) must be two
+    // separate members of the same room, so each device reads everything sent after it joined.
+
+    #[test]
+    fn a_reload_skips_events_this_device_already_finished() {
+        let alice = MlsEngine::create(&Keys::generate().secret_key().to_secret_hex()).unwrap();
+        let bob = MlsEngine::create(&Keys::generate().secret_key().to_secret_hex()).unwrap();
+        let room = room_between(&alice, &bob);
+        let sent = alice.create_message(&room, "hello", "[]", None).unwrap();
+        let event: Event = serde_json::from_str(&sent).unwrap();
+        let id = event.id.to_hex();
+
+        assert!(
+            !alice.already_processed(&id).unwrap(),
+            "my own send still needs its echo"
+        );
+        assert!(!bob.already_processed(&id).unwrap());
+        bob.process_message(&sent).unwrap();
+        assert!(bob.already_processed(&id).unwrap());
+        // Earlier builds replayed it on every reload, which marks it failed: still finished.
+        bob.mdk.process_message(&event).unwrap();
+        assert!(bob.already_processed(&id).unwrap());
+        alice.mdk.process_message(&event).unwrap();
+        assert!(
+            alice.already_processed(&id).unwrap(),
+            "finished once its echo is seen"
+        );
+    }
+
+    /// Run with `cargo test --release measure_ -- --ignored --nocapture`. Prints what a long chat
+    /// costs: one save of the store, one restore, and a page reload's replay of known events.
+    #[test]
+    #[ignore]
+    fn measure_a_long_conversation() {
+        use std::time::Instant;
+        let alice = MlsEngine::create(&Keys::generate().secret_key().to_secret_hex()).unwrap();
+        let bob = MlsEngine::create(&Keys::generate().secret_key().to_secret_hex()).unwrap();
+        let room = room_between(&alice, &bob);
+        let text = "A typical line about the hearing on Thursday, the documents, and the fee.";
+        let mut from_alice = Vec::new();
+        let mut from_bob = Vec::new();
+        for _ in 0..1000 {
+            let sent = alice.create_message(&room, text, "[]", None).unwrap();
+            let id =
+                serde_json::from_str::<serde_json::Value>(&bob.process_message(&sent).unwrap())
+                    .unwrap()["id"]
+                    .as_str()
+                    .unwrap()
+                    .to_owned();
+            let receipt = bob
+                .create_message(&room, "", &json!([["ack-of", id]]).to_string(), None)
+                .unwrap();
+            alice.process_message(&receipt).unwrap();
+            from_alice.push(sent);
+            from_bob.push(receipt);
+        }
+
+        let started = Instant::now();
+        let saved = bob.export_snapshot().unwrap();
+        let save_ms = started.elapsed().as_millis();
+        let started = Instant::now();
+        let restored =
+            MlsEngine::create_with_snapshot(&bob.keys.secret_key().to_secret_hex(), &saved)
+                .unwrap();
+        let restore_ms = started.elapsed().as_millis();
+        drop(restored);
+        println!(
+            "store after 1000 messages + 1000 receipts: {} hex chars ({:.1} MB)",
+            saved.len(),
+            saved.len() as f64 / 1e6
+        );
+        println!("one save (export + hex): {save_ms} ms; one restore: {restore_ms} ms");
+
+        let replay = |events: &[String], label: &str| {
+            use mdk_core::messages::MessageProcessingResult as R;
+            use mdk_storage_traits::messages::MessageStorage;
+            let mut results = std::collections::BTreeMap::<String, usize>::new();
+            let mut states = std::collections::BTreeMap::<String, usize>::new();
+            let started = Instant::now();
+            for json in events {
+                let event: Event = serde_json::from_str(json).unwrap();
+                let name = match bob.mdk.process_message(&event) {
+                    Ok(R::ApplicationMessage(_)) => "Ok message".to_owned(),
+                    Ok(R::Unprocessable { .. }) => "Ok unprocessable".to_owned(),
+                    Ok(_) => "Ok other".to_owned(),
+                    Err(e) => format!("Err {e}"),
+                };
+                *results.entry(name).or_default() += 1;
+            }
+            let ms = started.elapsed().as_millis();
+            for json in events {
+                let event: Event = serde_json::from_str(json).unwrap();
+                let state = bob
+                    .storage
+                    .find_processed_message_by_event_id(&event.id)
+                    .unwrap()
+                    .map(|p| p.state.to_string())
+                    .unwrap_or_else(|| "none".to_owned());
+                *states.entry(state).or_default() += 1;
+            }
+            println!("reload replay of {} {label}: {ms} ms, results {results:?}, record states after {states:?}", events.len());
+            results
+                .iter()
+                .filter(|(k, _)| k.starts_with("Ok"))
+                .map(|(_, v)| v)
+                .sum::<usize>()
+        };
+        let ok_received = replay(&from_alice, "messages already received");
+        let ok_own = replay(&from_bob, "own sends, first relay echo");
+        let ok_own_again = replay(&from_bob, "own sends, echo replayed on a later reload");
+        println!(
+            "saves a reload triggers today: about {} x {save_ms} ms = {} ms",
+            ok_received + ok_own_again,
+            (ok_received + ok_own_again) as u128 * save_ms
+        );
+        let _ = ok_own;
+    }
+
+    fn content_of(processed: &str) -> String {
+        let value: serde_json::Value = serde_json::from_str(processed).unwrap();
+        assert_eq!(
+            value["type"], "message",
+            "expected a chat message, got {value}"
+        );
+        value["content"].as_str().unwrap().to_owned()
+    }
+
+    /// A 1:1 room between `alice_pc` and `bob`; returns its id.
+    fn room_between(alice_pc: &MlsEngine, bob: &MlsEngine) -> String {
+        let relays = vec!["ws://localhost:8080".to_owned()];
+        let room = alice_pc
+            .create_group(
+                &bob.create_key_package(relays.clone()).unwrap(),
+                relays,
+                "dm",
+            )
+            .unwrap();
+        let room: serde_json::Value = serde_json::from_str(&room).unwrap();
+        bob.join_group(room["welcomeRumors"][0].as_str().unwrap(), "")
+            .unwrap();
+        room["mlsGroupId"].as_str().unwrap().to_owned()
+    }
+
+    /// `adder` adds `device` to `room`; everyone in `others` applies the change; `device` joins.
+    fn add_device(adder: &MlsEngine, room: &str, device: &MlsEngine, others: &[&MlsEngine]) {
+        let relays = vec!["ws://localhost:8080".to_owned()];
+        let added = adder
+            .add_members(room, vec![device.create_key_package(relays).unwrap()])
+            .unwrap();
+        let added: serde_json::Value = serde_json::from_str(&added).unwrap();
+        adder.merge_pending_commit(room).unwrap();
+        for other in others {
+            other
+                .process_message(added["commitEventJson"].as_str().unwrap())
+                .unwrap();
+        }
+        device
+            .join_group(added["welcomeRumors"][0].as_str().unwrap(), "")
+            .unwrap();
+    }
+
+    fn assert_everyone_reads_everyone(
+        alice_pc: &MlsEngine,
+        alice_phone: &MlsEngine,
+        bob: &MlsEngine,
+        room: &str,
+    ) {
+        let from_bob = bob.create_message(room, "from Bob", "[]", None).unwrap();
+        assert_eq!(
+            content_of(&alice_pc.process_message(&from_bob).unwrap()),
+            "from Bob"
+        );
+        assert_eq!(
+            content_of(&alice_phone.process_message(&from_bob).unwrap()),
+            "from Bob"
+        );
+
+        let from_phone = alice_phone
+            .create_message(room, "from the phone", "[]", None)
+            .unwrap();
+        assert_eq!(
+            content_of(&bob.process_message(&from_phone).unwrap()),
+            "from the phone"
+        );
+        assert_eq!(
+            content_of(&alice_pc.process_message(&from_phone).unwrap()),
+            "from the phone"
+        );
+
+        let from_pc = alice_pc
+            .create_message(room, "from the PC", "[]", None)
+            .unwrap();
+        assert_eq!(
+            content_of(&bob.process_message(&from_pc).unwrap()),
+            "from the PC"
+        );
+        assert_eq!(
+            content_of(&alice_phone.process_message(&from_pc).unwrap()),
+            "from the PC"
+        );
+    }
+
+    #[test]
+    fn a_second_device_added_by_the_first_reads_and_is_read_by_everyone() {
+        let alice_keys = Keys::generate();
+        let alice_pc = MlsEngine::create(&alice_keys.secret_key().to_secret_hex()).unwrap();
+        let alice_phone = MlsEngine::create(&alice_keys.secret_key().to_secret_hex()).unwrap();
+        let bob = MlsEngine::create(&Keys::generate().secret_key().to_secret_hex()).unwrap();
+        let room = room_between(&alice_pc, &bob);
+
+        add_device(&alice_pc, &room, &alice_phone, &[&bob]);
+
+        assert_everyone_reads_everyone(&alice_pc, &alice_phone, &bob, &room);
+        let members = alice_pc
+            .mdk
+            .get_members(&group_id_from_hex(&room).unwrap())
+            .unwrap();
+        assert_eq!(
+            members.len(),
+            2,
+            "two devices of one person are still one person"
+        );
+    }
+
+    #[test]
+    fn the_other_person_can_add_your_second_device() {
+        let alice_keys = Keys::generate();
+        let alice_pc = MlsEngine::create(&alice_keys.secret_key().to_secret_hex()).unwrap();
+        let alice_phone = MlsEngine::create(&alice_keys.secret_key().to_secret_hex()).unwrap();
+        let bob = MlsEngine::create(&Keys::generate().secret_key().to_secret_hex()).unwrap();
+        let room = room_between(&alice_pc, &bob);
+
+        add_device(&bob, &room, &alice_phone, &[&alice_pc]);
+
+        assert_everyone_reads_everyone(&alice_pc, &alice_phone, &bob, &room);
+    }
+
+    #[test]
+    fn two_devices_adding_at_the_same_moment_still_agree_on_one_room() {
+        let relays = vec!["ws://localhost:8080".to_owned()];
+        let alice_keys = Keys::generate();
+        let alice_pc = MlsEngine::create(&alice_keys.secret_key().to_secret_hex()).unwrap();
+        let alice_phone = MlsEngine::create(&alice_keys.secret_key().to_secret_hex()).unwrap();
+        let alice_tablet = MlsEngine::create(&alice_keys.secret_key().to_secret_hex()).unwrap();
+        let bob = MlsEngine::create(&Keys::generate().secret_key().to_secret_hex()).unwrap();
+        let room = room_between(&alice_pc, &bob);
+        add_device(&alice_pc, &room, &alice_phone, &[&bob]);
+
+        // Both of Alice's devices add the tablet before seeing each other's change.
+        let tablet_kp_for_pc = alice_tablet.create_key_package(relays.clone()).unwrap();
+        let tablet_kp_for_phone = alice_tablet.create_key_package(relays).unwrap();
+        let by_pc: serde_json::Value =
+            serde_json::from_str(&alice_pc.add_members(&room, vec![tablet_kp_for_pc]).unwrap())
+                .unwrap();
+        let by_phone: serde_json::Value = serde_json::from_str(
+            &alice_phone
+                .add_members(&room, vec![tablet_kp_for_phone])
+                .unwrap(),
+        )
+        .unwrap();
+        let commit_by_pc = by_pc["commitEventJson"].as_str().unwrap();
+        let commit_by_phone = by_phone["commitEventJson"].as_str().unwrap();
+
+        // Neither device applies its own change on the spot: each applies changes as they come
+        // back from the relay, its own included, so a loser can be rolled back (MIP-03). Both
+        // devices see their own change first, so whichever lost has to roll back. Straight to
+        // mdk: a losing change is an error, and the wrapper's JsError can't exist off-browser.
+        let commit_by_pc: Event = serde_json::from_str(commit_by_pc).unwrap();
+        let commit_by_phone: Event = serde_json::from_str(commit_by_phone).unwrap();
+        let _ = bob.mdk.process_message(&commit_by_pc);
+        let _ = bob.mdk.process_message(&commit_by_phone);
+        let _ = alice_pc.mdk.process_message(&commit_by_pc);
+        let _ = alice_pc.mdk.process_message(&commit_by_phone);
+        let _ = alice_phone.mdk.process_message(&commit_by_phone);
+        let _ = alice_phone.mdk.process_message(&commit_by_pc);
+
+        // The tablet joins from the kept change: earliest, then the smallest event id.
+        let pc_wins = (commit_by_pc.created_at, commit_by_pc.id)
+            <= (commit_by_phone.created_at, commit_by_phone.id);
+        let winner = if pc_wins { &by_pc } else { &by_phone };
+        alice_tablet
+            .join_group(winner["welcomeRumors"][0].as_str().unwrap(), "")
+            .unwrap();
+
+        assert_everyone_reads_everyone(&alice_pc, &alice_phone, &bob, &room);
+        let from_bob = bob
+            .create_message(&room, "to all three", "[]", None)
+            .unwrap();
+        assert_eq!(
+            content_of(&alice_tablet.process_message(&from_bob).unwrap()),
+            "to all three"
+        );
+    }
+
+    // Every device of both people in one room: each install has a device id, posted as its
+    // mailbox key's `d` tag so relays keep one current key per device.
+
+    /// A valid device id (64 hex characters), distinct per `n`.
+    fn device_id(n: u8) -> String {
+        format!("{n:02x}").repeat(32)
+    }
+
+    fn d_tag_of(key_package_json: &str) -> String {
+        let event: serde_json::Value = serde_json::from_str(key_package_json).unwrap();
+        event["tags"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t[0] == "d")
+            .map(|t| t[1].as_str().unwrap().to_owned())
+            .expect("a mailbox key has a d tag")
+    }
+
+    #[test]
+    fn a_mailbox_key_carries_the_device_id_and_still_builds_a_room() {
+        let relays = vec!["ws://localhost:8080".to_owned()];
+        let alice = MlsEngine::create(&Keys::generate().secret_key().to_secret_hex()).unwrap();
+        let bob = MlsEngine::create(&Keys::generate().secret_key().to_secret_hex()).unwrap();
+        bob.set_device_id(&device_id(1)).unwrap();
+
+        let first = bob.create_key_package(relays.clone()).unwrap();
+        let second = bob.create_key_package(relays.clone()).unwrap();
+        assert_eq!(d_tag_of(&first), device_id(1));
+        assert_eq!(
+            d_tag_of(&second),
+            device_id(1),
+            "the same device always posts under the same d"
+        );
+        let event: serde_json::Value = serde_json::from_str(&second).unwrap();
+        assert!(
+            event["tags"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|t| t[0] == "device" && t[1] == device_id(1)),
+            "a per-device key is marked as one"
+        );
+
+        let room = alice.create_group(&second, relays, "dm").unwrap();
+        let room: serde_json::Value = serde_json::from_str(&room).unwrap();
+        let room_id = room["mlsGroupId"].as_str().unwrap().to_owned();
+        bob.join_group(room["welcomeRumors"][0].as_str().unwrap(), "")
+            .unwrap();
+        let hello = alice.create_message(&room_id, "hello", "[]", None).unwrap();
+        assert_eq!(content_of(&bob.process_message(&hello).unwrap()), "hello");
+    }
+
+    #[test]
+    fn one_invitation_serves_every_device_and_a_device_not_in_it_is_told_so() {
+        let relays = vec!["ws://localhost:8080".to_owned()];
+        let alice = MlsEngine::create(&Keys::generate().secret_key().to_secret_hex()).unwrap();
+        let bob_keys = Keys::generate();
+        let bob_pc = MlsEngine::create(&bob_keys.secret_key().to_secret_hex()).unwrap();
+        let bob_phone = MlsEngine::create(&bob_keys.secret_key().to_secret_hex()).unwrap();
+        bob_pc.set_device_id(&device_id(3)).unwrap();
+        bob_phone.set_device_id(&device_id(4)).unwrap();
+        let room = alice
+            .create_group_with_members(
+                vec![
+                    bob_pc.create_key_package(relays.clone()).unwrap(),
+                    bob_phone.create_key_package(relays.clone()).unwrap(),
+                ],
+                relays,
+                "dm",
+            )
+            .unwrap();
+        let room: serde_json::Value = serde_json::from_str(&room).unwrap();
+        let welcomes: Vec<UnsignedEvent> = room["welcomeRumors"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|w| serde_json::from_str(w.as_str().unwrap()).unwrap())
+            .collect();
+        // One MLS Welcome holds the secrets of every new member, so the app sends one invitation
+        // per person: a second one would make a device join the same room twice.
+        assert_eq!(welcomes[0].content, welcomes[1].content);
+        let first = serde_json::to_string(&welcomes[0]).unwrap();
+        bob_pc.join_group(&first, "").unwrap();
+        bob_phone.join_group(&first, "").unwrap();
+
+        // The builder receives the invitation it sent to its own account's other devices.
+        let wrapper = EventId::all_zeros();
+        let once = alice
+            .mdk
+            .process_welcome(&wrapper, &welcomes[0])
+            .unwrap_err()
+            .to_string();
+        let replayed = alice
+            .mdk
+            .process_welcome(&wrapper, &welcomes[0])
+            .unwrap_err()
+            .to_string();
+        // The app matches this text to skip it quietly rather than report a failed join.
+        assert!(once.contains("No matching key package"), "{once}");
+        assert!(replayed.contains("No matching key package"), "{replayed}");
+    }
+
+    #[test]
+    fn a_room_built_with_every_device_lets_each_device_read_every_other() {
+        let relays = vec!["ws://localhost:8080".to_owned()];
+        let alice_keys = Keys::generate();
+        let bob_keys = Keys::generate();
+        let device = |keys: &Keys, n: u8| {
+            let engine = MlsEngine::create(&keys.secret_key().to_secret_hex()).unwrap();
+            engine.set_device_id(&device_id(n)).unwrap();
+            engine
+        };
+        let alice_pc = device(&alice_keys, 1);
+        let alice_phone = device(&alice_keys, 2);
+        let bob_pc = device(&bob_keys, 3);
+        let bob_phone = device(&bob_keys, 4);
+
+        let room = alice_pc
+            .create_group_with_members(
+                vec![
+                    bob_pc.create_key_package(relays.clone()).unwrap(),
+                    bob_phone.create_key_package(relays.clone()).unwrap(),
+                    alice_phone.create_key_package(relays.clone()).unwrap(),
+                ],
+                relays,
+                "dm",
+            )
+            .unwrap();
+        let room: serde_json::Value = serde_json::from_str(&room).unwrap();
+        let room_id = room["mlsGroupId"].as_str().unwrap().to_owned();
+        let welcomes = room["welcomeRumors"].as_array().unwrap();
+        assert_eq!(welcomes.len(), 3, "one invitation per mailbox key");
+        // Invitation i belongs to key i: each device joins from its own.
+        bob_pc
+            .join_group(welcomes[0].as_str().unwrap(), "")
+            .unwrap();
+        bob_phone
+            .join_group(welcomes[1].as_str().unwrap(), "")
+            .unwrap();
+        alice_phone
+            .join_group(welcomes[2].as_str().unwrap(), "")
+            .unwrap();
+
+        let devices = [&alice_pc, &alice_phone, &bob_pc, &bob_phone];
+        for (i, sender) in devices.iter().enumerate() {
+            let text = format!("from device {i}");
+            let event = sender.create_message(&room_id, &text, "[]", None).unwrap();
+            for (j, reader) in devices.iter().enumerate() {
+                if i != j {
+                    assert_eq!(content_of(&reader.process_message(&event).unwrap()), text);
+                }
+            }
+        }
+        let members = alice_pc
+            .mdk
+            .get_members(&group_id_from_hex(&room_id).unwrap())
+            .unwrap();
+        assert_eq!(members.len(), 2, "four devices, still two people");
+        // The app's "is this our 1:1 room" checks read getGroups; every device must see both.
+        let mut both = vec![
+            alice_keys.public_key().to_hex(),
+            bob_keys.public_key().to_hex(),
+        ];
+        both.sort();
+        for device in devices {
+            let groups: serde_json::Value =
+                serde_json::from_str(&device.get_groups().unwrap()).unwrap();
+            let room = groups
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|g| g["mlsGroupId"] == room_id)
+                .unwrap();
+            let mut listed: Vec<String> = room["memberPubkeys"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|p| p.as_str().unwrap().to_owned())
+                .collect();
+            listed.sort();
+            assert_eq!(listed, both);
+        }
     }
 }

@@ -35,11 +35,13 @@ import PrivacyTipOutlinedIcon from '@mui/icons-material/PrivacyTipOutlined';
 import api from '../Utils/apiClient';
 import { convertToHex, fetchMetadata } from '../Utils/NostrUtilsGlobal';
 import { useTokenState } from '../States/AuthStates';
-import { clearNamespacedAccountInfo } from '../Utils/AuthContext';
+import { clearNamespacedAccountInfo, getNamespacedAccountInfo } from '../Utils/AuthContext';
 import { clearChatCache } from '../Utils/chatCache';
 import { clearMlsStateCache } from '../Utils/mlsStateCache';
 import { clearLastReadCache } from '../Utils/chatLastRead';
-import { resetSharedMlsEngine } from '../Utils/mlsEngineShared';
+import { resetSharedMlsEngine, retireThisDevice } from '../Utils/mlsEngineShared';
+import { prepareChatForLogout } from '../Chat/chatTabLock';
+import { useUnreadInTitle } from '../Chat/unreadTitle';
 import { resetIceServers } from '../Utils/iceServers';
 import { useThemeState } from '../States/ThemeState';
 import { useUnreadMessages } from '../../hooks/useUnreadMessages';
@@ -54,6 +56,7 @@ import {
 import NotificationBody from './NotificationBody';
 import BrandGlyph from '../Misc/BrandGlyph';
 import { useProductName } from '../States/BrandingState';
+import { confirmLogoutClearsChat } from '../Chat/chatLogoutGuard';
 
 export type ClientTab = 'home' | 'consultations' | 'messages';
 
@@ -96,6 +99,7 @@ export default function AppTopBar({ activeTab }: { activeTab: ClientTab }) {
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
 
   const { unread: unreadMessages, clearUnread } = useUnreadMessages('client_unread_messages');
+  useUnreadInTitle(unreadMessages);
   const mode = useThemeState((s) => s.mode);
   const toggleMode = useThemeState((s) => s.toggleMode);
 
@@ -228,7 +232,12 @@ export default function AppTopBar({ activeTab }: { activeTab: ClientTab }) {
   // chat/MLS caches — this must run even if the API call fails, so a user can never
   // get stuck signed in locally after clicking logout.
   const handleLogout = async () => {
+    if (!(await confirmLogoutClearsChat())) return;
+    // The tab with chat saves its keys and stops before they're cleared below.
+    await prepareChatForLogout();
     const npub = useTokenState.getState().npub;
+    const nsec = getNamespacedAccountInfo().nsec;
+    if (npub && typeof nsec === 'string') await retireThisDevice(npub, nsec);
     const cleanup = () => {
       useTokenState.getState().clearAccessToken();
       clearNamespacedAccountInfo('client');
@@ -320,7 +329,7 @@ export default function AppTopBar({ activeTab }: { activeTab: ClientTab }) {
                       whiteSpace: 'nowrap',
                       color: isActive ? 'text.primary' : 'rgba(247,237,228,0.72)',
                       bgcolor: 'transparent',
-                      '&:hover': { color: 'brand.onDark', bgcolor: isActive ? 'transparent' : 'rgba(255,255,255,0.06)' },
+                      '&:hover': { color: isActive ? 'text.primary' : 'brand.onDark', bgcolor: isActive ? 'transparent' : 'rgba(255,255,255,0.06)' },
                     }}
                   >
                     {tab === 'messages' && unreadMessages > 0 ? (

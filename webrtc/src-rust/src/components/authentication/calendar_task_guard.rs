@@ -157,21 +157,21 @@ mod tests {
 
     #[test]
     fn host_can_edit_task_they_created() {
-        let c = claims("super_admin", 9);
+        let c = claims("host", 9);
         let r = row(5, Some(5), 9, "task");
         assert!(is_authorized(&c, &r));
     }
 
     #[test]
     fn host_cannot_edit_a_task_another_host_created() {
-        let c = claims("super_admin", 2);
+        let c = claims("host", 2);
         let r = row(5, Some(5), 9, "task");
         assert!(!is_authorized(&c, &r));
     }
 
     #[test]
     fn host_cannot_edit_a_paralegals_personal_event() {
-        let c = claims("super_admin", 9);
+        let c = claims("host", 9);
         let r = row(5, None, 5, "unavailable");
         assert!(!is_authorized(&c, &r));
     }

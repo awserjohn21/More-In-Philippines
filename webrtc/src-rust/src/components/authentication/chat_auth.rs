@@ -60,7 +60,7 @@ pub async fn chat_party(pool: &PgPool, user_id: i32) -> Result<Option<ChatParty>
     let row = sqlx::query!(
         r#"SELECT u.id, u.deactivated_at IS NULL AS "active!", u.role = 'lawyer' AS "is_lawyer!",
                   aa.approval_status AS "approval_status!",
-                  u.role IN ('super_admin', 'host') AS "is_super_admin!",
+                  u.role = 'host' AS "is_super_admin!",
                   u.role IN ('paralegal', 'tech') AS "is_paralegal!"
            FROM users u JOIN account_approval aa ON aa.user_id = u.id
            WHERE u.id = $1"#,
@@ -110,7 +110,7 @@ pub async fn resolve_chat_peer(
     let row = sqlx::query!(
         r#"SELECT u.id, u.deactivated_at IS NULL AS "active!", u.role = 'lawyer' AS "is_lawyer!",
                   aa.approval_status AS "approval_status!",
-                  u.role IN ('super_admin', 'host') AS "is_super_admin!",
+                  u.role = 'host' AS "is_super_admin!",
                   u.role IN ('paralegal', 'tech') AS "is_paralegal!"
            FROM users u JOIN account_approval aa ON aa.user_id = u.id
            WHERE u.npub = $1"#,

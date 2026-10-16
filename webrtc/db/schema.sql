@@ -4765,3 +4765,113 @@ END $$;
 -- ---------------------------------------------------------------------------
 UPDATE public.probono_requests SET client_id = 108 WHERE client_id IS NULL;
 DELETE FROM public.case_documents WHERE matter_id IS NULL;
+
+-- ---------------------------------------------------------------------------
+-- Mirror of db/migrations/102_tighten_not_null_and_drop_case_documents_lawyer_id.sql. NOT NULL on probono_requests.client_id / case_documents.matter_id / referrals.matter_id; drops case_documents.lawyer_id.
+-- CI loads only this file.
+-- ---------------------------------------------------------------------------
+
+DO $$ BEGIN
+  ALTER TABLE public.probono_requests ALTER COLUMN client_id SET NOT NULL;
+EXCEPTION WHEN not_null_violation THEN
+  RAISE NOTICE 'probono_requests has rows without a client_id: NOT NULL enforced for new rows only (CHECK ... NOT VALID)';
+  BEGIN
+    ALTER TABLE public.probono_requests
+      ADD CONSTRAINT probono_requests_client_id_not_null CHECK (client_id IS NOT NULL) NOT VALID;
+  EXCEPTION WHEN duplicate_object THEN NULL; END;
+END $$;
+
+DO $$ BEGIN
+  ALTER TABLE public.case_documents ALTER COLUMN matter_id SET NOT NULL;
+EXCEPTION WHEN not_null_violation THEN
+  RAISE NOTICE 'case_documents has rows without a matter_id: NOT NULL enforced for new rows only (CHECK ... NOT VALID)';
+  BEGIN
+    ALTER TABLE public.case_documents
+      ADD CONSTRAINT case_documents_matter_id_not_null CHECK (matter_id IS NOT NULL) NOT VALID;
+  EXCEPTION WHEN duplicate_object THEN NULL; END;
+END $$;
+
+DO $$ BEGIN
+  ALTER TABLE public.referrals ALTER COLUMN matter_id SET NOT NULL;
+EXCEPTION WHEN not_null_violation THEN
+  RAISE NOTICE 'referrals has rows without a matter_id: NOT NULL enforced for new rows only (CHECK ... NOT VALID)';
+  BEGIN
+    ALTER TABLE public.referrals
+      ADD CONSTRAINT referrals_matter_id_not_null CHECK (matter_id IS NOT NULL) NOT VALID;
+  EXCEPTION WHEN duplicate_object THEN NULL; END;
+END $$;
+
+-- A replay after the legacy rows are gone: the real NOT NULL supersedes the stopgap checks.
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM public.probono_requests WHERE client_id IS NULL) THEN
+    ALTER TABLE public.probono_requests DROP CONSTRAINT IF EXISTS probono_requests_client_id_not_null;
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM public.case_documents WHERE matter_id IS NULL) THEN
+    ALTER TABLE public.case_documents DROP CONSTRAINT IF EXISTS case_documents_matter_id_not_null;
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM public.referrals WHERE matter_id IS NULL) THEN
+    ALTER TABLE public.referrals DROP CONSTRAINT IF EXISTS referrals_matter_id_not_null;
+  END IF;
+END $$;
+
+DO $$ BEGIN
+  IF EXISTS (SELECT 1 FROM information_schema.columns
+              WHERE table_schema = 'public' AND table_name = 'case_documents' AND column_name = 'lawyer_id') THEN
+    IF EXISTS (SELECT 1 FROM public.case_documents WHERE matter_id IS NULL) THEN
+      RAISE NOTICE 'case_documents.lawyer_id kept: some documents have no matter and it is their only owner';
+    ELSE
+      ALTER TABLE public.case_documents DROP COLUMN lawyer_id;
+    END IF;
+  END IF;
+END $$;
+
+-- ---------------------------------------------------------------------------
+-- Mirror of db/migrations/105_role_vocabulary_drop_super_admin.sql. Stage C of the super_admin -> host rename:
+-- the role CHECKs accept 'host' alone. CI loads only this file.
+-- ---------------------------------------------------------------------------
+UPDATE public.users SET role = 'host' WHERE role = 'super_admin';
+
+DELETE FROM public.persona_tab_permissions sa
+ WHERE sa.role = 'super_admin'
+   AND EXISTS (SELECT 1 FROM public.persona_tab_permissions h
+                WHERE h.role = 'host' AND h.tab_key = sa.tab_key);
+UPDATE public.persona_tab_permissions SET role = 'host' WHERE role = 'super_admin';
+
+UPDATE public.account_badges sa
+   SET revoked_at = COALESCE(sa.revoked_at, now())
+ WHERE sa.badge_type = 'super_admin'
+   AND sa.revoked_at IS NULL
+   AND EXISTS (SELECT 1 FROM public.account_badges h
+                WHERE h.npub = sa.npub AND h.revoked_at IS NULL AND h.id <> sa.id);
+UPDATE public.account_badges SET badge_type = 'host' WHERE badge_type = 'super_admin';
+
+UPDATE public.support_tickets SET reporter_role = 'host' WHERE reporter_role = 'super_admin';
+
+-- 2. The CHECKs, as the full list of what each column may now hold.
+ALTER TABLE public.users DROP CONSTRAINT IF EXISTS users_role_check;
+ALTER TABLE public.users
+    ADD CONSTRAINT users_role_check
+    CHECK (role IN ('client', 'lawyer', 'paralegal', 'tech', 'host'));
+
+ALTER TABLE public.persona_tab_permissions DROP CONSTRAINT IF EXISTS persona_tab_permissions_role_check;
+ALTER TABLE public.persona_tab_permissions
+    ADD CONSTRAINT persona_tab_permissions_role_check
+    CHECK (role IN ('host', 'paralegal', 'tech'));
+
+-- Anti-lockout: the Host's rows can never be disabled. (Keeps its historical name; renaming only churns dump.sql.)
+ALTER TABLE public.persona_tab_permissions DROP CONSTRAINT IF EXISTS persona_tab_permissions_super_admin_always_enabled;
+ALTER TABLE public.persona_tab_permissions
+    ADD CONSTRAINT persona_tab_permissions_super_admin_always_enabled
+    CHECK (role <> 'host' OR enabled);
+
+ALTER TABLE public.support_tickets DROP CONSTRAINT IF EXISTS support_tickets_reporter_role_check;
+ALTER TABLE public.support_tickets
+    ADD CONSTRAINT support_tickets_reporter_role_check
+    CHECK (reporter_role IN ('client', 'lawyer', 'paralegal', 'tech', 'host'));
+
+ALTER TABLE public.account_badges DROP CONSTRAINT IF EXISTS account_badges_badge_type_check;
+ALTER TABLE public.account_badges
+    ADD CONSTRAINT account_badges_badge_type_check
+    CHECK (badge_type IN ('lawyer', 'paralegal', 'host'));
+
+-- admin_persona_profiles.role and user_invites.invited_role (paralegal / tech) never held the Host: unchanged.

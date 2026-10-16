@@ -8,6 +8,8 @@ import AppTopBar from '../../components/Client/AppTopBar';
 import api from '../../components/Utils/apiClient';
 import { useTokenState } from '../../components/States/AuthStates';
 import { lightTheme } from '../../theme';
+jest.mock('../../components/Chat/chatLogoutGuard', () => ({ confirmLogoutClearsChat: jest.fn() }));
+import { confirmLogoutClearsChat } from '../../components/Chat/chatLogoutGuard';
 
 // LawyerCard reads theme.palette.practiceAreas (a custom extension added by
 // theme.ts's buildTheme, not part of MUI's default theme) — render under the
@@ -103,6 +105,7 @@ describe('Client logout', () => {
   beforeEach(() => {
     // Start each test with a clean redirect spy.
     mockNavigate.mockReset();
+    (confirmLogoutClearsChat as jest.Mock).mockResolvedValue(true);
     // Home.tsx caches the roster in sessionStorage across mounts — clear it so
     // tests don't leak cached data between each other.
     sessionStorage.clear();
@@ -136,6 +139,22 @@ describe('Client logout', () => {
     expect(useTokenState.getState().accessToken).toBeNull();
     expect(localStorage.getItem('accountInfo')).toBeNull();
     expect(mockNavigate).toHaveBeenCalledWith('/login');
+  });
+
+  it('cancelling the chat-history warning keeps the client signed in', async () => {
+    useTokenState.setState({ accessToken: 'client-token' });
+    localStorage.setItem('accountInfo', JSON.stringify({ pubkey: 'pubkey-hex' }));
+    (confirmLogoutClearsChat as jest.Mock).mockResolvedValue(false);
+
+    renderHome();
+    await userEvent.click(await screen.findByRole('button', { name: /Hi, /i }));
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Logout' }));
+
+    await waitFor(() => expect(confirmLogoutClearsChat).toHaveBeenCalled());
+    expect(mockedApi.post).not.toHaveBeenCalledWith('/api/logout', {}, { withCredentials: true });
+    expect(useTokenState.getState().accessToken).toBe('client-token');
+    expect(localStorage.getItem('accountInfo')).not.toBeNull();
+    expect(mockNavigate).not.toHaveBeenCalledWith('/login');
   });
 
   it('still clears local client auth state when logout fails', async () => {

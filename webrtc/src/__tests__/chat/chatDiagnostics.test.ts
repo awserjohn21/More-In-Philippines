@@ -10,6 +10,8 @@ import {
   classifyChatVerdict,
   recordChatStage,
   recordChatGhostDropped,
+  recordChatGroupChoice,
+  recordChatStrayMessage,
   forgetChatLine,
   getChatLineDiag,
   formatChatDiagnostics,
@@ -31,6 +33,10 @@ const record = (over: Partial<ChatLineDiag> = {}): ChatLineDiag => ({
   peerKeyPackageStale: false,
   groupId: null,
   ghostsDropped: 0,
+  groupsWithPeer: null,
+  groupChosenBy: null,
+  strayMessages: 0,
+  lastStrayGroupId: null,
   ...over,
 });
 
@@ -186,5 +192,48 @@ describe("formatChatDiagnostics", () => {
     recordChatStage(PEER, "confirming", { groupId: "ghost" });
     recordChatGhostDropped(PEER);
     expect(formatChatDiagnostics([{ peerPubkeyHex: PEER, label: "Maria Santos" }])).toContain("ghost×1");
+  });
+});
+
+// The 1:1 split found 2026-10-13: the chat sat on one encrypted group while the other person
+// wrote in another, so their messages only reached the background pop-up.
+describe("a chat split across two groups", () => {
+  test("an open line receiving their messages on another group reads as split", () => {
+    expect(classifyChatVerdict(record({ stage: "open", groupId: "aaaa1111", strayMessages: 1 }))).toBe("split");
+  });
+
+  test("an open line with no stray messages is still connected", () => {
+    expect(classifyChatVerdict(record({ stage: "open", groupId: "aaaa1111" }))).toBe("connected");
+  });
+
+  test("stray messages are counted with the group they arrived on", () => {
+    recordChatStage(PEER, "open", { groupId: "aaaa1111" });
+    recordChatStrayMessage(PEER, "bbbb2222");
+    recordChatStrayMessage(PEER, "bbbb2222");
+    expect(getChatLineDiag(PEER)).toMatchObject({ strayMessages: 2, lastStrayGroupId: "bbbb2222" });
+  });
+
+  test("moving to another group starts the stray count over", () => {
+    recordChatStage(PEER, "open", { groupId: "aaaa1111" });
+    recordChatStrayMessage(PEER, "bbbb2222");
+    recordChatStage(PEER, "open", { groupId: "bbbb2222" });
+    expect(getChatLineDiag(PEER)).toMatchObject({ groupId: "bbbb2222", strayMessages: 0, lastStrayGroupId: null });
+  });
+
+  test("records how many groups exist with them and why the current one was picked", () => {
+    recordChatStage(PEER, "relays");
+    recordChatGroupChoice(PEER, "recorded", 2);
+    expect(getChatLineDiag(PEER)).toMatchObject({ groupsWithPeer: 2, groupChosenBy: "recorded" });
+  });
+
+  test("the copy-text shows the group choice and the stray messages", () => {
+    recordChatStage(PEER, "open", { groupId: "aaaa1111" });
+    recordChatGroupChoice(PEER, "recorded", 2);
+    recordChatStrayMessage(PEER, "bbbb2222cccc");
+    const text = formatChatDiagnostics([{ peerPubkeyHex: PEER, label: "Lawyer 2" }]);
+    expect(text).toContain("split");
+    expect(text).toContain("groups=2");
+    expect(text).toContain("chosen=recorded");
+    expect(text).toContain("stray×1@bbbb2222");
   });
 });

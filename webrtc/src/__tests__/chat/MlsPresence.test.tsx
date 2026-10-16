@@ -1,21 +1,48 @@
-import { render } from "@testing-library/react";
+import { act, render, renderHook } from "@testing-library/react";
 import MlsPresence from "../../components/Chat/MlsPresence";
 import { useTokenState } from "../../components/States/AuthStates";
 import { getNamespacedAccountInfo } from "../../components/Utils/AuthContext";
 import { getSharedMlsSession, ensureOwnKeyPackagePublished } from "../../components/Utils/mlsEngineShared";
 import { getSharedInbox } from "../../components/Utils/mlsInboxShared";
-import { resolveMlsRelays } from "../../components/Utils/mlsTransport";
+import { resolveMlsRelays, sendGroupMessage } from "../../components/Utils/mlsTransport";
 import { showAlert } from "../../components/Utils/AlertContext";
-import { triggerUnreadRefresh } from "../../hooks/useUnreadMessages";
+import { notifyConversationListChanged, triggerUnreadRefresh } from "../../hooks/useUnreadMessages";
+import { markChatOpen } from "../../components/Chat/openChats";
+import { useNewMessageAnnouncements } from "../../components/Chat/newMessageNotice";
 import { putCachedMessages } from "../../components/Utils/chatCache";
 import { isRetiredRoomGroup } from "../../components/Utils/mlsChatSocket";
 import type { UnroutedMessageHandler } from "../../components/Utils/mlsInboxShared";
+import { createDmCatchUp } from "../../components/Chat/dmCatchUp";
+import api from "../../components/Utils/apiClient";
+import { getCachedPeerInvite, putCachedPeerInvite } from "../../components/Utils/mlsStateCache";
+import { useChatOwnership } from "../../components/Chat/chatOwnership";
+import { ensureChatOwnership } from "../../components/Chat/chatTabLock";
 
 let mockChatTransport: "websocket" | "nostr" | "mls" = "mls";
+let mockOfflineDelivery = false;
 jest.mock("../../config/api", () => ({
 	get CHAT_TRANSPORT() {
 		return mockChatTransport;
 	},
+	get CHAT_OFFLINE_DELIVERY() {
+		return mockOfflineDelivery;
+	},
+}));
+
+const mockEnqueue = jest.fn();
+const mockStopCatchUp = jest.fn();
+let mockCatchUpDeps: { onMessage: (peerNpub: string, message: Record<string, unknown>) => void } | undefined;
+jest.mock("../../components/Chat/chatTabLock", () => ({ ensureChatOwnership: jest.fn(async () => "owner") }));
+jest.mock("../../components/Chat/dmCatchUp", () => ({
+	createDmCatchUp: jest.fn((deps) => {
+		mockCatchUpDeps = deps;
+		return { enqueue: mockEnqueue, stop: mockStopCatchUp };
+	}),
+}));
+jest.mock("../../components/Utils/apiClient", () => ({ __esModule: true, default: { get: jest.fn() } }));
+jest.mock("../../components/Utils/mlsStateCache", () => ({
+	getCachedPeerInvite: jest.fn(async () => null),
+	putCachedPeerInvite: jest.fn(async () => {}),
 }));
 
 jest.mock("../../components/Utils/mlsEngine", () => ({
@@ -38,11 +65,13 @@ jest.mock("../../components/Utils/mlsInboxShared", () => ({
 
 jest.mock("../../components/Utils/mlsTransport", () => ({
 	resolveMlsRelays: jest.fn(async () => ["wss://relay.test"]),
+	sendGroupMessage: jest.fn(async () => true),
 }));
 
 jest.mock("../../components/Utils/NostrUtilsGlobal", () => ({
 	fetchDmRelays: jest.fn(async () => []),
 	DEFAULT_RELAYS: ["wss://relay.test"],
+	convertToHex: (npub: string) => npub.replace("npub-", ""),
 }));
 
 jest.mock("../../components/Utils/AlertContext", () => ({
@@ -51,6 +80,7 @@ jest.mock("../../components/Utils/AlertContext", () => ({
 
 jest.mock("../../hooks/useUnreadMessages", () => ({
 	triggerUnreadRefresh: jest.fn(),
+	notifyConversationListChanged: jest.fn(),
 }));
 
 jest.mock("nostr-tools", () => ({
@@ -84,8 +114,9 @@ const flush = async () => {
 };
 
 let registerWelcomeListener: jest.Mock;
-let welcomeHandlers: { onGroupJoined?: (info: { mlsGroupId: string }) => void } | undefined;
+let welcomeHandlers: { onGroupJoined?: (info: { mlsGroupId: string; welcomeCreatedAt?: number }) => void } | undefined;
 let unroutedHandler: UnroutedMessageHandler | undefined;
+let session: { createMessage: jest.Mock } & Record<string, unknown>;
 let sessionMessages: Record<string, { id: string; sender: string; content: string; tags?: string[][]; createdAt: number }[]>;
 
 const nowSecs = () => Math.floor(Date.now() / 1000);
@@ -115,7 +146,8 @@ describe("MlsPresence", () => {
 		useTokenState.setState({ accessToken: "test-token", authContext: "lawyer" });
 		(getNamespacedAccountInfo as jest.Mock).mockReturnValue({ signerType: "nsec", nsec: "nsec1xxx" });
 
-		const session = {
+		session = {
+			createMessage: jest.fn(async () => '{"id":"ack-event"}'),
 			publicKeyHex: jest.fn(async () => "ownhex"),
 			getGroups: jest.fn(async () => [
 				{ mlsGroupId: "dm-1", nostrGroupId: "ng-dm", name: "Direct message", memberPubkeys: ["ownhex", "peer"] },
@@ -200,6 +232,8 @@ describe("MlsPresence", () => {
 		welcomeHandlers?.onGroupJoined?.({ mlsGroupId: "dm-1" });
 		await flush();
 		expect(triggerUnreadRefresh).toHaveBeenCalledTimes(1);
+		// A new conversation must show up in the Messages list straight away, not on its poll.
+		expect(notifyConversationListChanged).toHaveBeenCalledTimes(1);
 		expect(showAlert).not.toHaveBeenCalled();
 	});
 
@@ -210,6 +244,7 @@ describe("MlsPresence", () => {
 		welcomeHandlers?.onGroupJoined?.({ mlsGroupId: "room-1" });
 		await flush();
 		expect(triggerUnreadRefresh).not.toHaveBeenCalled();
+		expect(notifyConversationListChanged).not.toHaveBeenCalled();
 		expect(showAlert).not.toHaveBeenCalled();
 	});
 
@@ -236,12 +271,46 @@ describe("MlsPresence", () => {
 			[expect.objectContaining({ id: "m1", body: "hello" })],
 		);
 		expect(triggerUnreadRefresh).toHaveBeenCalled();
+		// The list must update with the pop-up, not up to 15s later.
+		expect(notifyConversationListChanged).toHaveBeenCalledTimes(1);
 		expect(showAlert).toHaveBeenCalledWith("New message received", "info");
 
 		unroutedHandler?.(fromPeer("m2"), "dm-1");
 		await flush();
 		expect(putCachedMessages).toHaveBeenCalledTimes(2);
 		expect(showAlert).toHaveBeenCalledTimes(1); // debounced
+	});
+
+	it("hands a background message to the new-message card when one is on screen, instead of the plain alert", async () => {
+		const onAnnouncement = jest.fn();
+		const card = renderHook(() => useNewMessageAnnouncements(onAnnouncement));
+		try {
+			render(<MlsPresence />);
+			await flush();
+
+			unroutedHandler?.(fromPeer("m1"), "dm-1");
+			await flush();
+			expect(onAnnouncement).toHaveBeenCalledWith({ peerHex: "peer", peerNpub: "npub-peer" });
+			expect(showAlert).not.toHaveBeenCalled();
+		} finally {
+			card.unmount();
+		}
+	});
+
+	it("no pop-up for a message from the person whose chat is on screen; it's still recorded", async () => {
+		const unmark = markChatOpen("peer");
+		try {
+			render(<MlsPresence />);
+			await flush();
+
+			unroutedHandler?.(fromPeer("m1"), "dm-1");
+			await flush();
+			expect(putCachedMessages).toHaveBeenCalledTimes(1);
+			expect(notifyConversationListChanged).toHaveBeenCalledTimes(1);
+			expect(showAlert).not.toHaveBeenCalled();
+		} finally {
+			unmark();
+		}
 	});
 
 	it("history replayed from before presence started is recorded, but doesn't toast", async () => {
@@ -269,6 +338,31 @@ describe("MlsPresence", () => {
 		await flush();
 		expect(putCachedMessages).not.toHaveBeenCalled();
 		expect(showAlert).not.toHaveBeenCalled();
+		expect(session.createMessage).not.toHaveBeenCalled();
+	});
+
+	// --- receipts: the sender sees Delivered once this app has the message -------------
+
+	it("sends a receipt for a background message, so the sender sees Delivered", async () => {
+		render(<MlsPresence />);
+		await flush();
+
+		unroutedHandler?.(fromPeer("m1"), "dm-1");
+		await flush();
+		expect(session.createMessage).toHaveBeenCalledWith("dm-1", "", JSON.stringify([["ack-of", "m1"]]), undefined);
+		expect(sendGroupMessage).toHaveBeenCalledWith('{"id":"ack-event"}', ["wss://relay.test"]);
+	});
+
+	it("a receipt that fails still leaves the message recorded and announced", async () => {
+		session.createMessage.mockRejectedValueOnce(new Error("relay down"));
+		render(<MlsPresence />);
+		await flush();
+
+		unroutedHandler?.(fromPeer("m1"), "dm-1");
+		await flush();
+		expect(putCachedMessages).toHaveBeenCalledTimes(1);
+		expect(notifyConversationListChanged).toHaveBeenCalledTimes(1);
+		expect(showAlert).toHaveBeenCalledWith("New message received", "info");
 	});
 
 	it("ignores a retired room line's group", async () => {
@@ -385,5 +479,138 @@ describe("MlsPresence", () => {
 		expect(ensureOwnKeyPackagePublished).toHaveBeenCalledTimes(1); // no further heartbeat ticks
 
 		jest.useRealTimers();
+	});
+
+	// Offline delivery: conversations that need fixing are caught up in the background, so a
+	// message reaches someone who logged out without either person opening that chat.
+	describe("background catch-up", () => {
+		beforeEach(() => {
+			mockOfflineDelivery = true;
+			(api.get as jest.Mock).mockResolvedValue({
+				data: { conversations: [{ peer_npub: "npub-peer" }, { peer_npub: "npub-newperson" }] },
+			});
+			(getCachedPeerInvite as jest.Mock).mockResolvedValue(null);
+		});
+		afterEach(() => {
+			mockOfflineDelivery = false;
+		});
+
+		it("after login, catches up only the conversations with no room on this device", async () => {
+			render(<MlsPresence />);
+			await flush();
+			expect(mockEnqueue).toHaveBeenCalledWith("npub-newperson");
+			expect(mockEnqueue).not.toHaveBeenCalledWith("npub-peer");
+		});
+
+		it("a 1:1 invitation is remembered and its conversation caught up", async () => {
+			render(<MlsPresence />);
+			await flush();
+			mockEnqueue.mockClear();
+			welcomeHandlers?.onGroupJoined?.({ mlsGroupId: "dm-1", welcomeCreatedAt: 500 });
+			await flush();
+			expect(putCachedPeerInvite).toHaveBeenCalledWith("npub-ownhex", "peer", { groupId: "dm-1", at: 500 });
+			// Urgent: this side's re-send of stuck messages is what the other person is waiting on.
+			expect(mockEnqueue).toHaveBeenCalledWith("npub-peer", { urgent: true });
+		});
+
+		it("an invitation no newer than the remembered one changes nothing", async () => {
+			(getCachedPeerInvite as jest.Mock).mockResolvedValue({ groupId: "dm-1", at: 900 });
+			render(<MlsPresence />);
+			await flush();
+			mockEnqueue.mockClear();
+			welcomeHandlers?.onGroupJoined?.({ mlsGroupId: "dm-1", welcomeCreatedAt: 500 });
+			await flush();
+			expect(putCachedPeerInvite).not.toHaveBeenCalled();
+			expect(mockEnqueue).not.toHaveBeenCalled();
+		});
+
+		it("a video-room invitation doesn't start a catch-up", async () => {
+			render(<MlsPresence />);
+			await flush();
+			mockEnqueue.mockClear();
+			welcomeHandlers?.onGroupJoined?.({ mlsGroupId: "room-1", welcomeCreatedAt: 500 });
+			await flush();
+			expect(mockEnqueue).not.toHaveBeenCalled();
+		});
+
+		it("a message that arrives during catch-up reaches the list and the card", async () => {
+			const onAnnouncement = jest.fn();
+			const card = renderHook(() => useNewMessageAnnouncements(onAnnouncement));
+			try {
+				render(<MlsPresence />);
+				await flush();
+				mockCatchUpDeps?.onMessage("npub-peer", {
+					id: "m1",
+					conversation_id: -1,
+					sender_user_id: "peer",
+					body: "sent while you were away",
+					created_at: new Date().toISOString(),
+				});
+				await flush();
+				expect(putCachedMessages).toHaveBeenCalledWith("npub-ownhex", "npub-peer", [expect.objectContaining({ id: "m1" })]);
+				expect(notifyConversationListChanged).toHaveBeenCalled();
+				expect(onAnnouncement).toHaveBeenCalledWith({ peerHex: "peer", peerNpub: "npub-peer" });
+			} finally {
+				card.unmount();
+			}
+		});
+
+		it("our own messages echoed during catch-up are not recorded as new", async () => {
+			render(<MlsPresence />);
+			await flush();
+			mockCatchUpDeps?.onMessage("npub-peer", {
+				id: "mine",
+				conversation_id: -1,
+				sender_user_id: "ownhex",
+				body: "re-sent",
+				created_at: new Date().toISOString(),
+			});
+			await flush();
+			expect(putCachedMessages).not.toHaveBeenCalled();
+		});
+
+		it("logging out stops the catch-up", async () => {
+			const { unmount } = render(<MlsPresence />);
+			await flush();
+			unmount();
+			expect(mockStopCatchUp).toHaveBeenCalled();
+		});
+
+		it("with offline delivery off, nothing is caught up", async () => {
+			mockOfflineDelivery = false;
+			render(<MlsPresence />);
+			await flush();
+			expect(createDmCatchUp).not.toHaveBeenCalled();
+			expect(mockEnqueue).not.toHaveBeenCalled();
+		});
+	});
+
+	describe("one chat tab per account", () => {
+		beforeEach(() => useTokenState.setState({ npub: "npubMe" }));
+		afterEach(() => useChatOwnership.setState({ status: "off" }));
+
+		it("starts no background inbox in a tab where chat is open elsewhere, and starts once it owns chat", async () => {
+			useChatOwnership.setState({ status: "elsewhere" });
+			render(<MlsPresence />);
+			await flush();
+			expect(ensureChatOwnership).toHaveBeenCalledWith("npubMe", { takeOver: false });
+			expect(getSharedMlsSession).not.toHaveBeenCalled();
+
+			act(() => useChatOwnership.setState({ status: "owner" }));
+			await flush();
+			expect(getSharedMlsSession).toHaveBeenCalled();
+			expect(registerWelcomeListener).toHaveBeenCalled();
+		});
+
+		it("stops the background inbox when another tab takes chat over", async () => {
+			useChatOwnership.setState({ status: "owner" });
+			render(<MlsPresence />);
+			await flush();
+			const unregisterWelcome = registerWelcomeListener.mock.results[0].value as jest.Mock;
+
+			act(() => useChatOwnership.setState({ status: "elsewhere" }));
+			await flush();
+			expect(unregisterWelcome).toHaveBeenCalled();
+		});
 	});
 });

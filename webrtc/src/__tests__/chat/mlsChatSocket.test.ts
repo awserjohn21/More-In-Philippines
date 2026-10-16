@@ -14,12 +14,24 @@
  * isolation; the shared inbox's own routing logic has its own test file,
  * `mlsInboxShared.test.ts`.
  */
+let mockOfflineDelivery = true;
+let mockMultiDevice = false;
+jest.mock("../../config/api", () => ({
+	...jest.requireActual("../../test/apiConfigMock"),
+	get CHAT_OFFLINE_DELIVERY() {
+		return mockOfflineDelivery;
+	},
+	get CHAT_MULTI_DEVICE() {
+		return mockMultiDevice;
+	},
+}));
 jest.mock("../../components/Utils/mlsEngine", () => ({
 	createEngine: jest.fn(),
 }));
 jest.mock("../../components/Utils/mlsTransport", () => ({
 	publishKeyPackage: jest.fn(async () => true),
 	fetchPeerKeyPackage: jest.fn(async () => null),
+	fetchDeviceKeyPackages: jest.fn(async () => []),
 	sendWelcome: jest.fn(async () => true),
 	sendGroupMessage: jest.fn(async () => true),
 	defaultPool: jest.fn(() => ({})),
@@ -49,6 +61,12 @@ jest.mock("../../components/Utils/mlsInboxShared", () => ({
 jest.mock("../../components/Utils/AuthContext", () => ({
 	getNamespacedAccountInfo: jest.fn(),
 }));
+jest.mock("../../components/Utils/blossomBlob", () => ({
+	fetchEncryptedBlob: jest.fn(async () => new Uint8Array([7])),
+	uploadAttachmentBlob: jest.fn(async () => "https://blossom.test/media/newsha"),
+	ciphertextHashFromUrl: (url: string) => url.split("/").pop(),
+}));
+jest.mock("../../components/Utils/AlertContext", () => ({ showAlert: jest.fn() }));
 // Mocked whole rather than left to jsdom's missing `indexedDB` (which the real
 // module degrades to "no cache" for): the active-group pointer is a real
 // behavior under test here, not just incidental caching. The snapshot
@@ -57,8 +75,14 @@ jest.mock("../../components/Utils/AuthContext", () => ({
 jest.mock("../../components/Utils/mlsStateCache", () => ({
 	getCachedMlsSnapshot: jest.fn(async () => null),
 	putCachedMlsSnapshot: jest.fn(async () => {}),
+	getCachedDeviceId: jest.fn(async () => null),
+	putCachedDeviceId: jest.fn(async () => {}),
 	getCachedActiveGroupId: jest.fn(async () => null),
 	putCachedActiveGroupId: jest.fn(async () => {}),
+	getCachedPeerInvite: jest.fn(async () => null),
+	putCachedPeerInvite: jest.fn(async () => {}),
+	getCachedCreatedGroup: jest.fn(async () => null),
+	putCachedCreatedGroup: jest.fn(async () => {}),
 	clearMlsStateCache: jest.fn(async () => {}),
 }));
 jest.mock("../../components/Utils/NostrUtilsGlobal", () => ({
@@ -80,17 +104,32 @@ import { resetSharedMlsEngine } from "../../components/Utils/mlsEngineShared";
 import { __resetRetiredRoomGroups } from "../../components/Utils/mlsChatSocket";
 import {
 	publishKeyPackage,
+	fetchDeviceKeyPackages,
 	fetchPeerKeyPackage,
 	sendWelcome,
 	sendGroupMessage,
 } from "../../components/Utils/mlsTransport";
+import { getOwnDeviceId } from "../../components/Utils/mlsEngineShared";
 import { getSharedInbox } from "../../components/Utils/mlsInboxShared";
 import { DM_GROUP_NAME, ROOM_GROUP_NAME } from "../../components/Utils/mlsGroupKind";
-import { getCachedActiveGroupId, putCachedActiveGroupId } from "../../components/Utils/mlsStateCache";
+import {
+	getCachedActiveGroupId,
+	getCachedCreatedGroup,
+	getCachedPeerInvite,
+	putCachedActiveGroupId,
+	putCachedCreatedGroup,
+	putCachedPeerInvite,
+} from "../../components/Utils/mlsStateCache";
 import { getNamespacedAccountInfo } from "../../components/Utils/AuthContext";
+import { fetchEncryptedBlob, uploadAttachmentBlob } from "../../components/Utils/blossomBlob";
+import { showAlert } from "../../components/Utils/AlertContext";
 import { fetchDmRelays } from "../../components/Utils/NostrUtilsGlobal";
 import { forgetChatLine, getChatLineDiag } from "../../components/Utils/chatDiagnostics";
-import type { GroupListenerHandlers, WelcomeListenerHandlers } from "../../components/Utils/mlsInboxShared";
+import type {
+	GroupListenerHandlers,
+	UnroutedMessageHandler,
+	WelcomeListenerHandlers,
+} from "../../components/Utils/mlsInboxShared";
 import type { ChatSocketHandlers } from "../../components/Utils/chatSocket";
 
 const flush = async () => {
@@ -132,6 +171,7 @@ const makeSession = (ownHex: string) => ({
 
 const makeHandlers = (): ChatSocketHandlers => ({
 	onOpen: jest.fn(),
+	onRecovered: jest.fn(),
 	onClose: jest.fn(),
 	onHistory: jest.fn(),
 	onMessage: jest.fn(),
@@ -146,9 +186,13 @@ let groupHandlersByGroupId: Map<string, GroupListenerHandlers>;
 let registerGroupListener: jest.Mock;
 let registerWelcomeListener: jest.Mock;
 let refreshMock: jest.Mock;
+let unroutedHandler: UnroutedMessageHandler | undefined;
+let registerUnroutedListener: jest.Mock;
 
 beforeEach(() => {
 	jest.clearAllMocks();
+	mockOfflineDelivery = true;
+	mockMultiDevice = false;
 	// mlsEngineShared caches the engine + key-package-publish per nsec across
 	// every open conversation (AD-65 M2 phase 4) -- reset it so each test's own
 	// createEngine/publishKeyPackage mocks actually get exercised, instead of
@@ -170,9 +214,15 @@ beforeEach(() => {
 		welcomeHandlers = handlers;
 		return jest.fn();
 	});
+	unroutedHandler = undefined;
+	registerUnroutedListener = jest.fn((handler: UnroutedMessageHandler) => {
+		unroutedHandler = handler;
+		return jest.fn();
+	});
 	(getSharedInbox as jest.Mock).mockReturnValue({
 		registerGroupListener,
 		registerWelcomeListener,
+		registerUnroutedListener,
 		refresh: refreshMock,
 	});
 
@@ -181,6 +231,8 @@ beforeEach(() => {
 	// recorded calls but NOT a `mockResolvedValue`, so a pointer set by one test
 	// would otherwise leak into every test after it.
 	(getCachedActiveGroupId as jest.Mock).mockResolvedValue(null);
+	(getCachedPeerInvite as jest.Mock).mockResolvedValue(null);
+	(getCachedCreatedGroup as jest.Mock).mockResolvedValue(null);
 });
 
 test("rejects NIP-07 signers without setup", () => {
@@ -828,7 +880,7 @@ test("ignores a stale key package (leftover from a prior session) and keeps retr
 	let calls = 0;
 	(fetchPeerKeyPackage as jest.Mock).mockImplementation(async () => {
 		calls++;
-		return calls <= 2 ? staleKp(999) : freshKp(); // stale twice, then a fresh one
+		return calls <= 2 ? staleKp(8 * 24 * 60 * 60) : freshKp(); // too old twice, then a fresh one
 	});
 	const handlers = makeHandlers();
 	new MlsChatSocket("npubPEER", handlers);
@@ -993,6 +1045,67 @@ test("recognizes a group with this peer already restored from a snapshot, instea
 	expect(session.createGroup).not.toHaveBeenCalled();
 	// Recorded so the next reload resumes THIS group rather than re-deciding -- see below.
 	expect(putCachedActiveGroupId).toHaveBeenCalledWith("npubOWN", "hexPEER", "restored-group-1");
+});
+
+describe("resuming a conversation does not wait on our key-package publish", () => {
+	// Resuming needs only local state; our key package is for peers starting a NEW group
+	// with us. Awaiting its publish first held every reloaded chat at "connecting" for as
+	// long as the slowest relay took to answer.
+	const hangPublish = () => (publishKeyPackage as jest.Mock).mockImplementation(() => new Promise<boolean>(() => {}));
+	afterEach(() => (publishKeyPackage as jest.Mock).mockImplementation(async () => true));
+
+	test("a restored conversation opens and replays its history while the publish is still pending", async () => {
+		hangPublish();
+		const session = makeSession("aaa");
+		session.getGroups.mockResolvedValue([
+			{ mlsGroupId: "restored-group-1", nostrGroupId: "ng1", name: "Direct message", memberPubkeys: ["aaa", "hexPEER"] },
+		]);
+		session.getMessages.mockResolvedValue([
+			{ id: "evt1", sender: "hexPEER", content: "before reload", tags: [], createdAt: 1700000000 },
+		]);
+		(createEngine as jest.Mock).mockResolvedValue(session);
+		const handlers = makeHandlers();
+		new MlsChatSocket("npubPEER", handlers);
+		await flush();
+
+		expect(publishKeyPackage).toHaveBeenCalled();
+		expect(handlers.onOpen).toHaveBeenCalledTimes(1);
+		expect(handlers.onHistory).toHaveBeenCalledWith([expect.objectContaining({ id: "evt1", body: "before reload" })]);
+		expect(fetchPeerKeyPackage).not.toHaveBeenCalled();
+		expect(session.createGroup).not.toHaveBeenCalled();
+	});
+
+	test("with nothing to resume, the handshake still waits for the publish", async () => {
+		hangPublish();
+		const session = makeSession("aaa"); // initiator, would fetch immediately
+		(createEngine as jest.Mock).mockResolvedValue(session);
+		(fetchPeerKeyPackage as jest.Mock).mockResolvedValue(freshKp());
+		const handlers = makeHandlers();
+		new MlsChatSocket("npubPEER", handlers);
+		await flush();
+
+		expect(fetchPeerKeyPackage).not.toHaveBeenCalled();
+		expect(session.createGroup).not.toHaveBeenCalled();
+		expect(handlers.onOpen).not.toHaveBeenCalled();
+	});
+
+	test("a welcome that arrives while the publish is pending is still accepted", async () => {
+		hangPublish();
+		const session = makeSession("zzz");
+		(createEngine as jest.Mock).mockResolvedValue(session);
+		const handlers = makeHandlers();
+		new MlsChatSocket("npubPEER", handlers);
+		await flush();
+
+		session.getGroups.mockResolvedValue([
+			{ mlsGroupId: "group-1", nostrGroupId: "ng1", name: "Direct message", memberPubkeys: ["zzz", "hexPEER"] },
+		]);
+		welcomeHandlers?.onGroupJoined?.({ mlsGroupId: "group-1" });
+		await flush();
+
+		expect(handlers.onOpen).toHaveBeenCalledTimes(1);
+		expect(registerGroupListener).toHaveBeenCalledWith("group-1", expect.any(Object));
+	});
 });
 
 test("resumes the group recorded as active when several groups share this peer's exact membership", async () => {
@@ -1467,26 +1580,45 @@ test("resends a relay-confirmed message when the peer never acknowledged the aba
 	);
 });
 
-test("skips resending an abandoned group's own attachment message and warns instead of silently dropping it", async () => {
-	// Attachment ciphertext is bound to the OLD group's exporter secret and can't be
-	// re-encrypted without the original plaintext (which this socket never holds onto) --
-	// so unlike a plain text message, an unacknowledged attachment is NOT redelivered. Without
-	// a log line, that's a totally silent loss: the sender sees nothing wrong.
-	const warnSpy = jest.spyOn(console, "warn").mockImplementation(() => {});
-	const session = makeSession("aaa");
+// A file sent while the other person was logged out. Their logout erased the old room's keys,
+// so the file is downloaded again, unlocked with the old room (this device still has it),
+// locked for the new room, uploaded and sent with the message.
+const OLD_FILE_TAG = [
+	"imeta",
+	"url https://blossom.test/media/oldsha",
+	"m application/pdf",
+	"filename contract.pdf",
+	"x plainsha",
+];
+const NEW_FILE_TAG = [
+	"imeta",
+	"url https://blossom.test/media/newsha",
+	"m application/pdf",
+	"filename contract.pdf",
+	"x plainsha",
+];
+
+type StoredMessage = { id: string; sender: string; content: string; tags: string[][]; createdAt: number };
+const TEXT_AND_FILE: StoredMessage[] = [
+	{ id: "evt-text", sender: "aaa", content: "plain message", tags: [], createdAt: 1 },
+	{ id: "evt-attach", sender: "aaa", content: "check this file out", tags: [OLD_FILE_TAG], createdAt: 2 },
+];
+
+/** A socket whose old room holds undelivered messages of ours, then moves to a new room. */
+async function moveToNewRoomWithAFileStuckInTheOldOne(stuck: StoredMessage[] = TEXT_AND_FILE) {
+	const session = Object.assign(makeSession("aaa"), {
+		decryptAttachment: jest.fn(async () => new Uint8Array([1, 2, 3])),
+		encryptAttachment: jest.fn(async () => ({
+			ciphertext: new Uint8Array([9, 9]),
+			ciphertextSha256: () => "newsha",
+			metaJson: () => "{}",
+		})),
+		imetaTag: jest.fn(async () => JSON.stringify(NEW_FILE_TAG)),
+	});
 	session.getGroups.mockResolvedValue([
 		{ mlsGroupId: "doomed-group", nostrGroupId: "ng-doomed", name: "x", memberPubkeys: ["aaa", "hexPEER"] },
 	]);
-	session.getMessages.mockResolvedValue([
-		{ id: "evt-text", sender: "aaa", content: "plain message", tags: [], createdAt: 1 },
-		{
-			id: "evt-attach",
-			sender: "aaa",
-			content: "check this file out",
-			tags: [["imeta", "url https://blossom.example/blob"]],
-			createdAt: 2,
-		},
-	]);
+	session.getMessages.mockResolvedValue(stuck);
 	(createEngine as jest.Mock).mockResolvedValue(session);
 	const handlers = makeHandlers();
 	new MlsChatSocket("npubPEER", handlers);
@@ -1497,26 +1629,58 @@ test("skips resending an abandoned group's own attachment message and warns inst
 	]);
 	welcomeHandlers?.onGroupJoined?.({ mlsGroupId: "live-group" });
 	await flush();
-	await flush(); // resend loop's RESEND_THROTTLE_MS tick
+	// The file message is second, after the real 400 ms gap re-sends are spaced by.
+	await new Promise((r) => setTimeout(r, 450));
+	for (let i = 0; i < 3; i++) await flush();
+	return { session, handlers };
+}
 
-	// The plain text message still resends normally...
+test("a file stuck in the old room is re-locked for the new room and sent again", async () => {
+	const { session } = await moveToNewRoomWithAFileStuckInTheOldOne();
+
+	expect(fetchEncryptedBlob).toHaveBeenCalledWith("https://blossom.test/media/oldsha", expect.any(String), "oldsha", "nsec1xxx");
+	expect(session.decryptAttachment).toHaveBeenCalledWith("doomed-group", JSON.stringify(OLD_FILE_TAG), new Uint8Array([7]));
+	expect(session.encryptAttachment).toHaveBeenCalledWith("live-group", new Uint8Array([1, 2, 3]), "application/pdf", "contract.pdf", expect.any(Number));
+	expect(uploadAttachmentBlob).toHaveBeenCalledWith(new Uint8Array([9, 9]), "newsha", "nsec1xxx", "hexPEER");
 	expect(session.createMessage).toHaveBeenCalledWith(
 		"live-group",
-		"plain message",
-		JSON.stringify([["resent-of", "evt-text"]]),
-		1,
-	);
-	// ...but the attachment message is never redelivered under any content/tag combination.
-	expect(session.createMessage).not.toHaveBeenCalledWith(
-		"live-group",
 		"check this file out",
-		expect.anything(),
-		expect.anything(),
+		JSON.stringify([NEW_FILE_TAG, ["resent-of", "evt-attach"]]),
+		2,
 	);
-	// And the drop is actually logged, not silent.
-	expect(warnSpy).toHaveBeenCalledTimes(1);
-	expect(warnSpy.mock.calls[0][0]).toContain("1 own attachment message");
+	expect(session.createMessage).toHaveBeenCalledWith("live-group", "plain message", JSON.stringify([["resent-of", "evt-text"]]), 1);
+	expect(showAlert).not.toHaveBeenCalled();
+});
+
+test("a file that can't be fetched again isn't sent half-empty, and the sender is told", async () => {
+	(fetchEncryptedBlob as jest.Mock).mockRejectedValueOnce(new Error("withdrawn"));
+	const warnSpy = jest.spyOn(console, "warn").mockImplementation(() => {});
+	const { session } = await moveToNewRoomWithAFileStuckInTheOldOne();
+
+	expect(session.createMessage).not.toHaveBeenCalledWith("live-group", "check this file out", expect.anything(), expect.anything());
+	expect(session.createMessage).toHaveBeenCalledWith("live-group", "plain message", JSON.stringify([["resent-of", "evt-text"]]), 1);
+	expect(showAlert).toHaveBeenCalledWith(
+		"A file you sent couldn't be delivered after the other person signed back in. Please send it again.",
+		"warning",
+	);
 	warnSpy.mockRestore();
+});
+
+test("a file sent without a caption is sent again too", async () => {
+	const { session } = await moveToNewRoomWithAFileStuckInTheOldOne([
+		{ id: "evt-photo", sender: "aaa", content: "", tags: [OLD_FILE_TAG], createdAt: 3 },
+	]);
+	expect(session.createMessage).toHaveBeenCalledWith(
+		"live-group",
+		"",
+		JSON.stringify([NEW_FILE_TAG, ["resent-of", "evt-photo"]]),
+		3,
+	);
+});
+
+test("the socket says when it has finished sending again, so a background catch-up can close", async () => {
+	const { handlers } = await moveToNewRoomWithAFileStuckInTheOldOne();
+	expect(handlers.onRecovered).toHaveBeenCalled();
 });
 
 test("a redelivered message reports the original event's id, so it dedups instead of duplicating", async () => {
@@ -2601,3 +2765,600 @@ test("a 1:1 chat never shows room challenge traffic, in history or live", async 
 	expect(registerGroupListener).toHaveBeenCalledTimes(1);
 	jest.useRealTimers();
 });
+
+// The 1:1 split found 2026-10-13: the chat sat on one group while the peer wrote in another, so
+// their messages reached only the background notification. The diagnostics panel must show it.
+describe("1:1 group diagnostics", () => {
+	const dmGroup = (mlsGroupId: string, name = DM_GROUP_NAME) => ({
+		mlsGroupId,
+		nostrGroupId: `n-${mlsGroupId}`,
+		name,
+		memberPubkeys: ["aaa", "hexPEER"],
+	});
+	const peerMessage = (over: Partial<{ sender: string; tags: string[][]; createdAt: number }> = {}) => ({
+		id: "stray-1",
+		sender: "hexPEER",
+		content: "hello from the other group",
+		tags: [] as string[][],
+		createdAt: Math.floor(Date.now() / 1000),
+		...over,
+	});
+
+	beforeEach(() => forgetChatLine("hexPEER"));
+
+	const openOnRecordedGroup = async (groups = [dmGroup("group-a"), dmGroup("group-b")]) => {
+		const session = makeSession("aaa");
+		session.getGroups.mockResolvedValue(groups);
+		(getCachedActiveGroupId as jest.Mock).mockResolvedValue("group-a");
+		(createEngine as jest.Mock).mockResolvedValue(session);
+		const handlers = makeHandlers();
+		new MlsChatSocket("npubPEER", handlers);
+		await flush();
+		return { session, handlers };
+	};
+
+	test("opening records how many groups exist with them and that the recorded one was resumed", async () => {
+		await openOnRecordedGroup();
+		expect(getChatLineDiag("hexPEER")).toMatchObject({
+			groupId: "group-a",
+			groupsWithPeer: 2,
+			groupChosenBy: "recorded",
+		});
+	});
+
+	test("an older peer message on another 1:1 group is counted as stray, and the chat stays put", async () => {
+		const { session } = await openOnRecordedGroup();
+		const now = Math.floor(Date.now() / 1000);
+		session.getMessages.mockImplementation(async (id: string) =>
+			id === "group-a" ? [{ id: "a1", sender: "hexPEER", content: "newer, here", tags: [], createdAt: now }] : [],
+		);
+		unroutedHandler?.(peerMessage({ createdAt: now - 60 }), "group-b");
+		await flush();
+
+		expect(getChatLineDiag("hexPEER")).toMatchObject({
+			groupId: "group-a",
+			strayMessages: 1,
+			lastStrayGroupId: "group-b",
+		});
+		expect(registerGroupListener).not.toHaveBeenCalledWith("group-b", expect.anything());
+	});
+
+	test("receipts, other people's messages and video-room groups are not counted as stray", async () => {
+		await openOnRecordedGroup([dmGroup("group-a"), dmGroup("group-b"), dmGroup("room-c", ROOM_GROUP_NAME)]);
+		unroutedHandler?.(peerMessage({ tags: [["ack-of", "x"]] }), "group-b");
+		unroutedHandler?.(peerMessage({ sender: "someoneElse" }), "group-b");
+		unroutedHandler?.(peerMessage(), "room-c");
+		await flush();
+
+		expect(getChatLineDiag("hexPEER")?.strayMessages).toBe(0);
+		expect(registerGroupListener).not.toHaveBeenCalledWith("group-b", expect.anything());
+		expect(registerGroupListener).not.toHaveBeenCalledWith("room-c", expect.anything());
+	});
+
+	test("closing the chat stops listening for stray messages", async () => {
+		const unregister = jest.fn();
+		registerUnroutedListener.mockImplementation((handler: UnroutedMessageHandler) => {
+			unroutedHandler = handler;
+			return unregister;
+		});
+		const session = makeSession("aaa");
+		session.getGroups.mockResolvedValue([dmGroup("group-a")]);
+		(createEngine as jest.Mock).mockResolvedValue(session);
+		const socket = new MlsChatSocket("npubPEER", makeHandlers());
+		await flush();
+		socket.close();
+
+		expect(unregister).toHaveBeenCalledTimes(1);
+	});
+});
+
+// The fix for that split: a 1:1 chat follows the peer to the group where they most recently
+// typed something. Receipts and automatic re-sends never move it, so two apps can't bounce
+// each other between groups.
+describe("1:1 chat follows the peer to their newest group", () => {
+	const dmGroup = (mlsGroupId: string) => ({
+		mlsGroupId,
+		nostrGroupId: `n-${mlsGroupId}`,
+		name: DM_GROUP_NAME,
+		memberPubkeys: ["aaa", "hexPEER"],
+	});
+	type Msg = { id: string; sender: string; content: string; tags: string[][]; createdAt: number };
+	const msg = (id: string, sender: string, createdAt: number, content = `message ${id}`, tags: string[][] = []): Msg => ({
+		id,
+		sender,
+		content,
+		tags,
+		createdAt,
+	});
+
+	beforeEach(() => forgetChatLine("hexPEER"));
+
+	const open = async (history: Record<string, Msg[]>) => {
+		const session = makeSession("aaa");
+		session.getGroups.mockResolvedValue([dmGroup("group-a"), dmGroup("group-b")]);
+		session.getMessages.mockImplementation(async (id: string) => history[id] ?? []);
+		(getCachedActiveGroupId as jest.Mock).mockResolvedValue("group-a");
+		(createEngine as jest.Mock).mockResolvedValue(session);
+		const handlers = makeHandlers();
+		new MlsChatSocket("npubPEER", handlers);
+		await flush();
+		return { session, handlers };
+	};
+
+	test("opening: the peer only wrote in another group, so the chat opens there and re-sends what got stuck", async () => {
+		const { session, handlers } = await open({
+			"group-a": [msg("evt-stuck", "aaa", 50, "stuck in the old group")],
+			"group-b": [msg("evt-saul", "hexPEER", 100, "from the new group")],
+		});
+
+		expect(registerGroupListener).toHaveBeenCalledWith("group-b", expect.any(Object));
+		expect(registerGroupListener).not.toHaveBeenCalledWith("group-a", expect.anything());
+		expect(handlers.onOpen).toHaveBeenCalledTimes(1);
+		expect(session.createMessage).toHaveBeenCalledWith(
+			"group-b",
+			"stuck in the old group",
+			JSON.stringify([["resent-of", "evt-stuck"]]),
+			50,
+		);
+		expect(getChatLineDiag("hexPEER")).toMatchObject({ groupId: "group-b", groupChosenBy: "followed-peer" });
+	});
+
+	test("opening: the recorded group still wins when the peer wrote there most recently", async () => {
+		await open({
+			"group-a": [msg("a1", "hexPEER", 200)],
+			"group-b": [msg("b1", "hexPEER", 100)],
+		});
+
+		expect(registerGroupListener).toHaveBeenCalledWith("group-a", expect.any(Object));
+		expect(registerGroupListener).not.toHaveBeenCalledWith("group-b", expect.anything());
+		expect(getChatLineDiag("hexPEER")).toMatchObject({ groupId: "group-a", groupChosenBy: "recorded" });
+	});
+
+	test("live: the peer writes on another group, so the open chat moves there and shows it", async () => {
+		const history: Record<string, Msg[]> = { "group-a": [msg("a1", "hexPEER", 100)] };
+		const { handlers } = await open(history);
+		expect(registerGroupListener).toHaveBeenCalledWith("group-a", expect.any(Object));
+
+		const fresh = msg("b1", "hexPEER", 200, "written on the new group");
+		history["group-b"] = [fresh];
+		unroutedHandler?.(fresh, "group-b");
+		await flush();
+
+		expect(registerGroupListener).toHaveBeenCalledWith("group-b", expect.any(Object));
+		// The earlier conversation is carried over from the old group, so it doesn't vanish.
+		expect(handlers.onHistory).toHaveBeenLastCalledWith([
+			expect.objectContaining({ id: "a1" }),
+			expect.objectContaining({ id: "b1", body: "written on the new group" }),
+		]);
+		expect(getChatLineDiag("hexPEER")).toMatchObject({ groupId: "group-b", groupChosenBy: "followed-peer" });
+	});
+
+	test("live: an automatic re-send from the peer on another group does not move the chat", async () => {
+		await open({ "group-a": [msg("a1", "hexPEER", 100)] });
+
+		unroutedHandler?.(msg("b1", "hexPEER", 200, "resent", [["resent-of", "x"]]), "group-b");
+		await flush();
+
+		expect(registerGroupListener).not.toHaveBeenCalledWith("group-b", expect.anything());
+	});
+
+	test("live: a peer message older than their newest one here does not move the chat", async () => {
+		await open({ "group-a": [msg("a1", "hexPEER", 300)] });
+
+		unroutedHandler?.(msg("b1", "hexPEER", 200), "group-b");
+		await flush();
+
+		expect(registerGroupListener).not.toHaveBeenCalledWith("group-b", expect.anything());
+	});
+});
+
+
+// Offline delivery: a 1:1 chat can start with someone who isn't online right now, using the key
+// they published on their last visit. Video-room lines still need the other person live.
+describe("1:1 chats trust a key up to a week old", () => {
+	const HOUR = 60 * 60;
+	const DAY = 24 * HOUR;
+
+	afterEach(() => jest.useRealTimers());
+
+	const start = async (options?: { resumeExisting?: boolean }) => {
+		jest.useFakeTimers();
+		const session = makeSession("aaa"); // the initiator, so it builds straight away
+		(createEngine as jest.Mock).mockResolvedValue(session);
+		const handlers = makeHandlers();
+		new MlsChatSocket("npubPEER", handlers, options);
+		await Promise.resolve();
+		await jest.advanceTimersByTimeAsync(100);
+		return { session, handlers };
+	};
+
+	test("a 1:1 chat builds a room from a key an hour old", async () => {
+		(fetchPeerKeyPackage as jest.Mock).mockResolvedValue(staleKp(HOUR));
+		const { session } = await start();
+		expect(session.createGroup).toHaveBeenCalledWith("peer-kp-json", expect.any(Array), "dm");
+	});
+
+	test("a video-room line still refuses a key an hour old", async () => {
+		(fetchPeerKeyPackage as jest.Mock).mockResolvedValue(staleKp(HOUR));
+		const { session } = await start({ resumeExisting: false });
+		expect(session.createGroup).not.toHaveBeenCalled();
+	});
+
+	test("a 1:1 chat refuses a key eight days old", async () => {
+		(fetchPeerKeyPackage as jest.Mock).mockResolvedValue(staleKp(8 * DAY));
+		const { session } = await start();
+		expect(session.createGroup).not.toHaveBeenCalled();
+	});
+
+	test("with offline delivery switched off, a 1:1 chat needs a live key again", async () => {
+		mockOfflineDelivery = false;
+		(fetchPeerKeyPackage as jest.Mock).mockResolvedValue(staleKp(HOUR));
+		const { session } = await start();
+		expect(session.createGroup).not.toHaveBeenCalled();
+	});
+
+	test("a room build that fails is retried instead of stopping the chat for good", async () => {
+		(fetchPeerKeyPackage as jest.Mock).mockResolvedValue(freshKp());
+		const session = makeSession("aaa");
+		session.createGroup
+			.mockRejectedValueOnce(new Error("invalid key package"))
+			.mockResolvedValue({ mlsGroupId: "group-1", welcomeRumors: ["welcome-json"] });
+		jest.useFakeTimers();
+		(createEngine as jest.Mock).mockResolvedValue(session);
+		const handlers = makeHandlers();
+		new MlsChatSocket("npubPEER", handlers);
+		await Promise.resolve();
+		await jest.advanceTimersByTimeAsync(100);
+		expect(session.createGroup).toHaveBeenCalledTimes(1);
+
+		await jest.advanceTimersByTimeAsync(3_100); // one retry interval
+		expect(session.createGroup).toHaveBeenCalledTimes(2);
+		expect(handlers.onOpen).toHaveBeenCalledTimes(1);
+	});
+});
+
+// Offline delivery: the other person rebuilt the room while this chat was closed (or before a
+// reload). The invitation is remembered, so opening the chat moves to that room and re-sends
+// whatever got stuck in the old one. When both built a room at once, both pick the room of the
+// person with the smaller key, without waiting for anyone to type.
+describe("following a remembered invitation, and the two-rooms tie-break", () => {
+	type Msg = { id: string; sender: string; content: string; tags: string[][]; createdAt: number };
+	const msg = (id: string, sender: string, createdAt: number, content = `message ${id}`): Msg => ({
+		id,
+		sender,
+		content,
+		tags: [],
+		createdAt,
+	});
+	const dmGroup = (mlsGroupId: string) => ({
+		mlsGroupId,
+		nostrGroupId: `n-${mlsGroupId}`,
+		name: DM_GROUP_NAME,
+		memberPubkeys: ["OWN", "hexPEER"],
+	});
+
+	beforeEach(() => forgetChatLine("hexPEER"));
+
+	const open = async (
+		ownHex: string,
+		history: Record<string, Msg[]>,
+		records: {
+			pinned: string;
+			invite?: { groupId: string; at: number };
+			created?: { groupId: string; at: number; liveKey?: boolean };
+		},
+	) => {
+		const session = makeSession(ownHex);
+		const groups = Object.keys(history).map(dmGroup).map((g) => ({ ...g, memberPubkeys: [ownHex, "hexPEER"] }));
+		session.getGroups.mockResolvedValue(groups);
+		session.getMessages.mockImplementation(async (id: string) => history[id] ?? []);
+		(getCachedActiveGroupId as jest.Mock).mockResolvedValue(records.pinned);
+		(getCachedPeerInvite as jest.Mock).mockResolvedValue(records.invite ?? null);
+		(getCachedCreatedGroup as jest.Mock).mockResolvedValue(records.created ?? null);
+		(createEngine as jest.Mock).mockResolvedValue(session);
+		const handlers = makeHandlers();
+		new MlsChatSocket("npubPEER", handlers);
+		await flush();
+		return { session, handlers };
+	};
+
+	test("an invitation newer than their last message here moves the chat and re-sends what got stuck", async () => {
+		const { session } = await open(
+			"aaa",
+			{
+				"group-a": [msg("p1", "hexPEER", 100), msg("stuck", "aaa", 150, "sent while they were logged out")],
+				"group-b": [],
+			},
+			{ pinned: "group-a", invite: { groupId: "group-b", at: 200 } },
+		);
+
+		expect(registerGroupListener).toHaveBeenCalledWith("group-b", expect.any(Object));
+		expect(registerGroupListener).not.toHaveBeenCalledWith("group-a", expect.anything());
+		expect(session.createMessage).toHaveBeenCalledWith(
+			"group-b",
+			"sent while they were logged out",
+			JSON.stringify([["resent-of", "stuck"]]),
+			150,
+		);
+		expect(getChatLineDiag("hexPEER")).toMatchObject({ groupId: "group-b", groupChosenBy: "invite" });
+	});
+
+	test("an invitation older than their last message here is ignored", async () => {
+		await open(
+			"aaa",
+			{ "group-a": [msg("p1", "hexPEER", 300)], "group-b": [] },
+			{ pinned: "group-a", invite: { groupId: "group-b", at: 200 } },
+		);
+		expect(registerGroupListener).toHaveBeenCalledWith("group-a", expect.any(Object));
+		expect(registerGroupListener).not.toHaveBeenCalledWith("group-b", expect.anything());
+	});
+
+	test("with offline delivery off, a remembered invitation is ignored", async () => {
+		mockOfflineDelivery = false;
+		await open(
+			"aaa",
+			{ "group-a": [msg("p1", "hexPEER", 100)], "group-b": [] },
+			{ pinned: "group-a", invite: { groupId: "group-b", at: 200 } },
+		);
+		expect(registerGroupListener).toHaveBeenCalledWith("group-a", expect.any(Object));
+	});
+
+	test("both built a room at once: the side with the smaller key keeps its own", async () => {
+		await open(
+			"aaa", // smaller than "hexPEER"
+			{ "mine": [], "theirs": [] },
+			{ pinned: "mine", created: { groupId: "mine", at: 100, liveKey: true }, invite: { groupId: "theirs", at: 101 } },
+		);
+		expect(registerGroupListener).toHaveBeenCalledWith("mine", expect.any(Object));
+		expect(registerGroupListener).not.toHaveBeenCalledWith("theirs", expect.anything());
+		expect(getChatLineDiag("hexPEER")).toMatchObject({ groupChosenBy: "tie-break" });
+	});
+
+	test("both built a room at once: the side with the larger key moves to the other's room", async () => {
+		await open(
+			"zzz", // larger than "hexPEER"
+			{ "mine": [], "theirs": [] },
+			{ pinned: "mine", created: { groupId: "mine", at: 100, liveKey: true }, invite: { groupId: "theirs", at: 99 } },
+		);
+		expect(registerGroupListener).toHaveBeenCalledWith("theirs", expect.any(Object));
+		expect(registerGroupListener).not.toHaveBeenCalledWith("mine", expect.anything());
+	});
+
+	test("the tie-break never overrides a room where they have already written", async () => {
+		await open(
+			"zzz",
+			{ "mine": [msg("p1", "hexPEER", 150)], "theirs": [] },
+			{ pinned: "mine", created: { groupId: "mine", at: 100, liveKey: true }, invite: { groupId: "theirs", at: 120 } },
+		);
+		expect(registerGroupListener).toHaveBeenCalledWith("mine", expect.any(Object));
+	});
+
+	test("building a room is remembered, and an invitation into a room is remembered", async () => {
+		(fetchPeerKeyPackage as jest.Mock).mockResolvedValue(freshKp());
+		const session = makeSession("aaa");
+		(createEngine as jest.Mock).mockResolvedValue(session);
+		new MlsChatSocket("npubPEER", makeHandlers());
+		await flush();
+		expect(putCachedCreatedGroup).toHaveBeenCalledWith(
+			"npubOWN",
+			"hexPEER",
+			expect.objectContaining({ groupId: "group-1", liveKey: true }),
+		);
+
+		session.getGroups.mockResolvedValue([
+			{ mlsGroupId: "group-1", nostrGroupId: "ng1", name: DM_GROUP_NAME, memberPubkeys: ["aaa", "hexPEER"] },
+			{ mlsGroupId: "group-2", nostrGroupId: "ng2", name: DM_GROUP_NAME, memberPubkeys: ["aaa", "hexPEER"] },
+		]);
+		welcomeHandlers?.onGroupJoined?.({ mlsGroupId: "group-2", welcomeCreatedAt: 500 });
+		await flush();
+		expect(putCachedPeerInvite).toHaveBeenCalledWith("npubOWN", "hexPEER", { groupId: "group-2", at: 500 });
+	});
+
+	test("live: within moments of building its room, the smaller-key side ignores the other's invitation", async () => {
+		(fetchPeerKeyPackage as jest.Mock).mockResolvedValue(freshKp());
+		const session = makeSession("aaa");
+		(createEngine as jest.Mock).mockResolvedValue(session);
+		new MlsChatSocket("npubPEER", makeHandlers());
+		await flush();
+		expect(registerGroupListener).toHaveBeenCalledWith("group-1", expect.any(Object));
+
+		session.getGroups.mockResolvedValue([
+			{ mlsGroupId: "group-1", nostrGroupId: "ng1", name: DM_GROUP_NAME, memberPubkeys: ["aaa", "hexPEER"] },
+			{ mlsGroupId: "group-2", nostrGroupId: "ng2", name: DM_GROUP_NAME, memberPubkeys: ["aaa", "hexPEER"] },
+		]);
+		welcomeHandlers?.onGroupJoined?.({ mlsGroupId: "group-2", welcomeCreatedAt: Math.floor(Date.now() / 1000) });
+		await flush();
+		expect(registerGroupListener).not.toHaveBeenCalledWith("group-2", expect.anything());
+	});
+
+	// Found 2026-10-14: the client wrote while the lawyer was logged out, so the client's app built
+	// a room from the lawyer's last key, which the logout had deleted. The lawyer rebuilt on
+	// login, but the tie-break kept the client in its unreadable room and nothing arrived.
+	test("a room built from an older key gives way to their newer room, and re-sends what got stuck", async () => {
+		const { session } = await open(
+			"aaa", // smaller key: the side the tie-break used to protect
+			{
+				"mine": [msg("stuck", "aaa", 150, "sent while they were logged out")],
+				"theirs": [],
+			},
+			{ pinned: "mine", created: { groupId: "mine", at: 100, liveKey: false }, invite: { groupId: "theirs", at: 200 } },
+		);
+		expect(registerGroupListener).toHaveBeenCalledWith("theirs", expect.any(Object));
+		expect(registerGroupListener).not.toHaveBeenCalledWith("mine", expect.anything());
+		expect(session.createMessage).toHaveBeenCalledWith(
+			"theirs",
+			"sent while they were logged out",
+			JSON.stringify([["resent-of", "stuck"]]),
+			150,
+		);
+	});
+
+	test("a room recorded before the live-key flag existed also gives way", async () => {
+		await open(
+			"aaa",
+			{ "mine": [], "theirs": [] },
+			{ pinned: "mine", created: { groupId: "mine", at: 100 }, invite: { groupId: "theirs", at: 101 } },
+		);
+		expect(registerGroupListener).toHaveBeenCalledWith("theirs", expect.any(Object));
+	});
+
+	test("live: a room just built from an older key follows their invitation", async () => {
+		(fetchPeerKeyPackage as jest.Mock).mockResolvedValue(staleKp(60 * 60));
+		const session = makeSession("aaa");
+		(createEngine as jest.Mock).mockResolvedValue(session);
+		new MlsChatSocket("npubPEER", makeHandlers());
+		await flush();
+		expect(registerGroupListener).toHaveBeenCalledWith("group-1", expect.any(Object));
+		expect(putCachedCreatedGroup).toHaveBeenCalledWith(
+			"npubOWN",
+			"hexPEER",
+			expect.objectContaining({ groupId: "group-1", liveKey: false }),
+		);
+
+		session.getGroups.mockResolvedValue([
+			{ mlsGroupId: "group-1", nostrGroupId: "ng1", name: DM_GROUP_NAME, memberPubkeys: ["aaa", "hexPEER"] },
+			{ mlsGroupId: "group-2", nostrGroupId: "ng2", name: DM_GROUP_NAME, memberPubkeys: ["aaa", "hexPEER"] },
+		]);
+		welcomeHandlers?.onGroupJoined?.({ mlsGroupId: "group-2", welcomeCreatedAt: Math.floor(Date.now() / 1000) });
+		await flush();
+		expect(registerGroupListener).toHaveBeenCalledWith("group-2", expect.any(Object));
+	});
+});
+
+// Background catch-up after a logout: waiting 9 s in case the other side builds first only
+// delays delivery, and the tie-break settles two rooms safely, so a catch-up builds at once.
+describe("background catch-up builds without the 9-second wait", () => {
+	afterEach(() => jest.useRealTimers());
+
+	const start = async (options?: { catchUp?: boolean }) => {
+		jest.useFakeTimers();
+		(fetchPeerKeyPackage as jest.Mock).mockResolvedValue(freshKp());
+		const session = makeSession("zzz"); // larger than "hexPEER": the side that normally waits
+		(createEngine as jest.Mock).mockResolvedValue(session);
+		new MlsChatSocket("npubPEER", makeHandlers(), options);
+		await Promise.resolve();
+		await jest.advanceTimersByTimeAsync(100);
+		return session;
+	};
+
+	test("a catch-up on the larger-key side builds straight away", async () => {
+		const session = await start({ catchUp: true });
+		expect(session.createGroup).toHaveBeenCalledTimes(1);
+	});
+
+	test("an open chat on the larger-key side still waits first", async () => {
+		const session = await start();
+		expect(session.createGroup).not.toHaveBeenCalled();
+	});
+});
+
+// Several devices of one account (an office PC and a phone): a new 1:1 room holds every device of
+// both people, so every device reads every message instead of each seeing part of the chat.
+describe("every device in the room", () => {
+	const nowSec = () => Math.floor(Date.now() / 1000);
+	const deviceKey = (pubkey: string, deviceId: string, ageS: number) => ({
+		pubkey,
+		deviceId,
+		eventJson: `${pubkey}-${deviceId}-kp`,
+		createdAt: nowSec() - ageS,
+	});
+	const multiDeviceSession = () =>
+		Object.assign(makeSession("aaa"), {
+			createGroupWithMembers: jest.fn(async () => ({
+				mlsGroupId: "group-5",
+				welcomeRumors: ["w-peer-pc", "w-peer-phone", "w-my-phone"],
+			})),
+		});
+
+	beforeEach(() => {
+		mockMultiDevice = true;
+	});
+
+	test("a new room includes every device of both people, with one invitation per person", async () => {
+		const session = multiDeviceSession();
+		(createEngine as jest.Mock).mockResolvedValue(session);
+		(fetchDeviceKeyPackages as jest.Mock).mockResolvedValue([
+			deviceKey("aaa", "phone", 30),
+			deviceKey("hexPEER", "phone", 20),
+			deviceKey("hexPEER", "pc", 5),
+		]);
+		new MlsChatSocket("npubPEER", makeHandlers()); // "aaa" < "hexPEER": this side builds
+		await flush();
+
+		expect(fetchDeviceKeyPackages).toHaveBeenCalledWith(
+			["hexPEER", "aaa"],
+			expect.any(Array),
+			undefined,
+			{ minCreatedAtSec: expect.any(Number), skipDeviceId: getOwnDeviceId() },
+		);
+		// The other person's devices first, newest first; then my other devices.
+		expect(session.createGroupWithMembers).toHaveBeenCalledWith(
+			["hexPEER-pc-kp", "hexPEER-phone-kp", "aaa-phone-kp"],
+			expect.any(Array),
+			"dm",
+		);
+		expect(session.createGroup).not.toHaveBeenCalled();
+		// Every invitation from one build holds the same Welcome, which all of a person's devices
+		// join from; a second one to the same person would make a device join twice.
+		const sent = (sendWelcome as jest.Mock).mock.calls.map((call) => [call[0], call[1]]);
+		expect(sent).toEqual([
+			["w-peer-pc", "hexPEER"],
+			["w-my-phone", "aaa"],
+		]);
+		expect(registerGroupListener).toHaveBeenCalledWith("group-5", expect.any(Object));
+	});
+
+	test("with the off switch, only the other person's newest key is used, as before", async () => {
+		mockMultiDevice = false;
+		(createEngine as jest.Mock).mockResolvedValue(multiDeviceSession());
+		(fetchPeerKeyPackage as jest.Mock).mockResolvedValue(freshKp());
+		new MlsChatSocket("npubPEER", makeHandlers());
+		await flush();
+		expect(fetchDeviceKeyPackages).not.toHaveBeenCalled();
+		expect(registerGroupListener).toHaveBeenCalledWith("group-1", expect.any(Object));
+	});
+
+	async function builtRoomThenOwnDeviceInvite(invitedGroupId: string) {
+		const session = multiDeviceSession();
+		(createEngine as jest.Mock).mockResolvedValue(session);
+		(fetchDeviceKeyPackages as jest.Mock).mockResolvedValue([deviceKey("hexPEER", "pc", 5)]);
+		new MlsChatSocket("npubPEER", makeHandlers());
+		await flush();
+		expect(registerGroupListener).toHaveBeenCalledWith("group-5", expect.any(Object));
+		session.getGroups.mockResolvedValue([
+			{ mlsGroupId: "group-5", nostrGroupId: "ng5", name: DM_GROUP_NAME, memberPubkeys: ["aaa", "hexPEER"] },
+			{ mlsGroupId: invitedGroupId, nostrGroupId: "ngx", name: DM_GROUP_NAME, memberPubkeys: ["aaa", "hexPEER"] },
+		]);
+		// Built by my other device: the invitation is from my own identity.
+		welcomeHandlers?.onGroupJoined?.({ mlsGroupId: invitedGroupId, welcomeCreatedAt: nowSec(), welcomeFrom: "aaa" });
+		await flush();
+	}
+
+	test("two of my devices building at once: the one with the larger room moves to the smaller", async () => {
+		await builtRoomThenOwnDeviceInvite("group-0");
+		expect(registerGroupListener).toHaveBeenCalledWith("group-0", expect.any(Object));
+	});
+
+	test("two of my devices building at once: the one with the smaller room keeps it", async () => {
+		await builtRoomThenOwnDeviceInvite("group-9");
+		expect(registerGroupListener).not.toHaveBeenCalledWith("group-9", expect.anything());
+	});
+
+	test("a message I sent from my other device shows here as mine, and gets no receipt from me", async () => {
+		(createEngine as jest.Mock).mockResolvedValue(multiDeviceSession());
+		(fetchDeviceKeyPackages as jest.Mock).mockResolvedValue([deviceKey("hexPEER", "pc", 5)]);
+		const handlers = makeHandlers();
+		new MlsChatSocket("npubPEER", handlers);
+		await flush();
+		const listener = (registerGroupListener as jest.Mock).mock.calls.find((c) => c[0] === "group-5")?.[1] as GroupListenerHandlers;
+		(sendGroupMessage as jest.Mock).mockClear();
+
+		listener.onMessage?.({ id: "from-my-phone", sender: "aaa", content: "sent from my phone", tags: [], createdAt: nowSec() });
+		await flush();
+		expect(handlers.onMessage).toHaveBeenCalledWith(
+			expect.objectContaining({ id: "from-my-phone", sender_user_id: "aaa", body: "sent from my phone" }),
+		);
+		expect(sendGroupMessage).not.toHaveBeenCalled();
+	});
+});
+

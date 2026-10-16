@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback } from "react";
+import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import { useSearchParams } from "react-router-dom";
 import { format, isToday, isYesterday } from "date-fns";
 import {
@@ -9,6 +9,9 @@ import {
 import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import SendIcon from "@mui/icons-material/Send";
 import LockOutlinedIcon from "@mui/icons-material/LockOutlined";
+import NetworkCheckIcon from "@mui/icons-material/NetworkCheck";
+import ChatDiagPanel from "../../Chat/ChatDiagPanel";
+import { useChatDiagToggle } from "../../Chat/chatDiagVisibility";
 import ForumOutlinedIcon from "@mui/icons-material/ForumOutlined";
 import CurrencyBitcoinIcon from "@mui/icons-material/CurrencyBitcoin";
 import DrawOutlinedIcon from "@mui/icons-material/DrawOutlined";
@@ -27,11 +30,14 @@ import { markPeerReadAt, migrateMissingLastReadMarkers, unreadCountsFromActivity
 import { ciphertextHashFromUrl } from "../../Utils/blossomBlob";
 import { AttachmentPicker, type AttachmentPickerHandle } from "../../Chat/AttachmentPicker";
 import { AttachmentBubble } from "../../Chat/AttachmentBubble";
+import { ownBubbleColors } from "../../Chat/messageBubble";
+import MessageMeta from "../../Chat/MessageMeta";
+import { ChatElsewhereNotice } from "../../Chat/ChatElsewhereNotice";
 import { AttachmentArchivePanel } from "../../Chat/AttachmentArchivePanel";
 import { useConversationAttachments } from "../../Chat/useConversationAttachments";
 import { buildArchiveRows } from "../../Utils/attachmentArchive";
 import { useTokenState } from "../../States/AuthStates";
-import { triggerUnreadRefresh } from "../../../hooks/useUnreadMessages";
+import { triggerUnreadRefresh, useConversationListChanged } from "../../../hooks/useUnreadMessages";
 import RefundModal from "./RefundModal";
 
 /** Background poll cadence so unread counts / new conversations stay fresh. */
@@ -119,6 +125,7 @@ function mapConversation(row: ConversationApiRow): Conversation {
 export default function LawyerMessages() {
   const theme = useTheme();
   const isMobile = useMediaQuery(theme.breakpoints.down("md"));
+  const ownBubble = useMemo(() => ownBubbleColors(theme), [theme]);
 
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [loadPhase, setLoadPhase] = useState<"loading" | "error" | "empty" | "loaded">("loading");
@@ -135,11 +142,14 @@ export default function LawyerMessages() {
   const threadRef = useRef<HTMLDivElement>(null);
 
   const activeConv = conversations.find((c) => c.peerNpub === selectedNpub) ?? null;
+  const { visible: diagVisible, toggle: toggleDiag } = useChatDiagToggle();
 
   // Live thread for the selected conversation (history + realtime over WebSocket).
   const { messages, status, error, sendMessage, retryMessage, hasUnsent, resolvedPeerId, prepareAttachment, decryptAttachment } = useChat(
     selectedNpub,
     activeConv?.peerUserId ?? null,
+    // On a phone the chat stays connected behind the conversation list, but isn't on screen.
+    { visible: !isMobile || mobileView === "thread" },
   );
 
   // The MLS transport queues a send while the handshake is still in flight
@@ -150,7 +160,7 @@ export default function LawyerMessages() {
   // entirely (NostrDmSocket) -- neither queues, so relaxing this gate for them just let a
   // click look accepted and fail synchronously a moment later, with ChatSocket additionally
   // discarding any attachment and never firing onReconnected to retry it.
-  const sendBlocked = CHAT_TRANSPORT === "mls" ? status === "unavailable" : status !== "open";
+  const sendBlocked = CHAT_TRANSPORT === "mls" ? status === "unavailable" || status === "elsewhere" : status !== "open";
 
   // Attachment recovery panel (AD-101 Phase 6) — one status fetch per selected conversation,
   // shared by the header's withdrawn-count badge and the panel itself.
@@ -162,7 +172,10 @@ export default function LawyerMessages() {
     refresh: refreshAttachments,
     withdrawnCount,
   } = useConversationAttachments(activeConv?.conversationId ?? null);
-  const attachmentStatusBySha = new Map((attachmentStatus?.blobs ?? []).map((b) => [b.sha256, b]));
+  const attachmentStatusBySha = useMemo(
+    () => new Map((attachmentStatus?.blobs ?? []).map((b) => [b.sha256, b])),
+    [attachmentStatus],
+  );
   const archiveRows = buildArchiveRows(messages, attachmentStatus, resolvedPeerId);
 
   // ── fetch conversations ────────────────────────────────────────────────────
@@ -253,6 +266,9 @@ export default function LawyerMessages() {
     return () => clearInterval(interval);
   }, [loadConversations]);
 
+  // A message for another conversation updates the list with its pop-up, not on the next poll.
+  useConversationListChanged(() => loadConversations(false));
+
   // Resolve real display names via Nostr kind-0 metadata (same pattern used
   // everywhere else in the app) — conversations start out showing a
   // shortened npub as a placeholder until this resolves.
@@ -296,24 +312,30 @@ export default function LawyerMessages() {
     // An attachment-only message has an empty body; without a stand-in the row would fall back
     // to its "No messages" placeholder, which reads as though nothing was ever sent.
     const preview = latest.body || (latest.attachments?.length ? "Attachment" : "");
+    const threadVisible = !isMobile || mobileView === "thread";
     setConversations((prev) => {
-      const updated = prev.map((c) =>
-        c.peerNpub === selectedNpub && (!c.lastMessageAt || new Date(latest.created_at) > new Date(c.lastMessageAt))
+      const updated = prev.map((row) => {
+        if (row.peerNpub !== selectedNpub) return row;
+        // An open, visible thread has nothing unread. A background reload can still count its
+        // newest message, e.g. the first one after a split chat heals, and the timestamp check
+        // below would then leave that count standing.
+        const c = threadVisible && row.unread > 0 ? { ...row, unread: 0 } : row;
+        return !c.lastMessageAt || new Date(latest.created_at) > new Date(c.lastMessageAt)
           ? {
               ...c,
               lastMessageAt: latest.created_at,
               lastBody: preview,
               lastMessageIsMine: resolvedPeerId !== null ? latest.sender_user_id !== resolvedPeerId : true,
             }
-          : c,
-      );
+          : c;
+      });
       return [...updated].sort((a, b) => {
         if (!a.lastMessageAt) return 1;
         if (!b.lastMessageAt) return -1;
         return new Date(b.lastMessageAt).getTime() - new Date(a.lastMessageAt).getTime();
       });
     });
-  }, [selectedNpub, messages, resolvedPeerId]);
+  }, [selectedNpub, messages, resolvedPeerId, isMobile, mobileView]);
 
   // Advances this device's local last-read marker as new messages arrive while the thread stays
   // open -- not just once on select -- otherwise a message that arrives while open would show as
@@ -542,6 +564,81 @@ export default function LawyerMessages() {
     </Box>
   );
 
+  // Bubbles stay out of the keystroke re-render: replyText is page state, and drawing every
+  // bubble again on each key made typing lag in a long conversation.
+  const bubbles = useMemo(
+    () =>
+      messages.map((msg, i) => {
+        const isMe = resolvedPeerId !== null ? msg.sender_user_id !== resolvedPeerId : true;
+        const date = new Date(msg.created_at);
+        const prevMsg = messages[i - 1];
+        const showDate =
+          !prevMsg ||
+          format(new Date(prevMsg.created_at), "yyyy-MM-dd") !== format(date, "yyyy-MM-dd");
+
+        return (
+          <Box key={msg.id}>
+            {showDate && (
+              <Box sx={{ display: "flex", justifyContent: "center", my: 1.5 }}>
+                <Typography
+                  variant="caption"
+                  sx={{
+                    bgcolor: "background.paper",
+                    border: "1px solid",
+                    borderColor: "divider",
+                    px: 1.5,
+                    py: 0.25,
+                    borderRadius: 10,
+                    color: "text.secondary",
+                  }}
+                >
+                  {isToday(date) ? "Today" : isYesterday(date) ? "Yesterday" : format(date, "MMMM d, yyyy")}
+                </Typography>
+              </Box>
+            )}
+
+            <Box sx={{ display: "flex", justifyContent: isMe ? "flex-end" : "flex-start" }}>
+              <Box
+                sx={{
+                  maxWidth: "72%",
+                  px: 2,
+                  py: 1.25,
+                  borderRadius: isMe ? "18px 18px 4px 18px" : "18px 18px 18px 4px",
+                  border: "1px solid",
+                  borderColor: isMe ? ownBubble.borderColor : "transparent",
+                  bgcolor: isMe ? ownBubble.bgcolor : "background.paper",
+                  color: "text.primary",
+                  boxShadow: "0 1px 2px rgba(0,0,0,0.08)",
+                  wordBreak: "break-word",
+                }}
+              >
+                {msg.attachments && msg.attachments.length > 0 && (
+                  <Stack spacing={0.75} sx={{ mb: msg.body ? 0.75 : 0 }}>
+                    {msg.attachments.map((att) => (
+                      <AttachmentBubble
+                        key={att.imetaTagJson}
+                        attachment={att}
+                        decryptAttachment={decryptAttachment}
+                        status={attachmentStatusBySha.get(ciphertextHashFromUrl(att.url))}
+                        serverNow={attachmentStatus?.server_now}
+                      />
+                    ))}
+                  </Stack>
+                )}
+                {msg.body && <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap' }}>{msg.body}</Typography>}
+                <MessageMeta
+                  time={format(date, "h:mm a")}
+                  status={msg.status}
+                  onRetry={() => msg.clientId && retryMessage(msg.clientId)}
+                />
+              </Box>
+            </Box>
+          </Box>
+        );
+      }),
+    [messages, resolvedPeerId, ownBubble, decryptAttachment, attachmentStatusBySha, attachmentStatus?.server_now, retryMessage],
+  );
+
   const renderThread = () => {
     if (!activeConv) {
       return (
@@ -655,7 +752,7 @@ export default function LawyerMessages() {
             bgcolor: "background.default",
           }}
         >
-          <Box sx={{ display: "flex", justifyContent: "center", mb: 1 }}>
+          <Box sx={{ display: "flex", justifyContent: "center", alignItems: "center", mb: 1 }}>
             <Chip
               icon={<LockOutlinedIcon sx={{ fontSize: "14px !important" }} />}
               // Only the websocket transport is platform-readable (message_crypto.rs);
@@ -673,144 +770,34 @@ export default function LawyerMessages() {
                 fontWeight: 600,
               }}
             />
+            {CHAT_TRANSPORT === "mls" && (
+              <Tooltip title={diagVisible ? "Hide connection details" : "Show connection details"}>
+                <IconButton
+                  size="small"
+                  onClick={toggleDiag}
+                  aria-label="Chat connection details"
+                  aria-pressed={diagVisible}
+                  sx={{ ml: 0.5, color: diagVisible ? "primary.main" : "text.disabled" }}
+                >
+                  <NetworkCheckIcon sx={{ fontSize: 15 }} />
+                </IconButton>
+              </Tooltip>
+            )}
           </Box>
+          <ChatDiagPanel
+            kind="dm"
+            peers={activeConv ? [{ npub: activeConv.peerNpub, label: activeConv.displayName }] : []}
+          />
 
-          {messages.map((msg, i) => {
-            const isMe = resolvedPeerId !== null ? msg.sender_user_id !== resolvedPeerId : true;
-            const date = new Date(msg.created_at);
-            const prevMsg = messages[i - 1];
-            const showDate =
-              !prevMsg ||
-              format(new Date(prevMsg.created_at), "yyyy-MM-dd") !== format(date, "yyyy-MM-dd");
-
-            return (
-              <Box key={msg.id}>
-                {showDate && (
-                  <Box sx={{ display: "flex", justifyContent: "center", my: 1.5 }}>
-                    <Typography
-                      variant="caption"
-                      sx={{
-                        bgcolor: "background.paper",
-                        border: "1px solid",
-                        borderColor: "divider",
-                        px: 1.5,
-                        py: 0.25,
-                        borderRadius: 10,
-                        color: "text.secondary",
-                      }}
-                    >
-                      {isToday(date) ? "Today" : isYesterday(date) ? "Yesterday" : format(date, "MMMM d, yyyy")}
-                    </Typography>
-                  </Box>
-                )}
-
-                <Box sx={{ display: "flex", justifyContent: isMe ? "flex-end" : "flex-start" }}>
-                  <Box
-                    sx={{
-                      maxWidth: "72%",
-                      px: 2,
-                      py: 1.25,
-                      borderRadius: isMe ? "18px 18px 4px 18px" : "18px 18px 18px 4px",
-                      bgcolor: isMe ? "brand.gold" : "background.paper",
-                      color: "text.primary",
-                      boxShadow: "0 1px 2px rgba(0,0,0,0.08)",
-                      wordBreak: "break-word",
-                    }}
-                  >
-                    {msg.attachments && msg.attachments.length > 0 && (
-                      <Stack spacing={0.75} sx={{ mb: msg.body ? 0.75 : 0 }}>
-                        {msg.attachments.map((att) => (
-                          <AttachmentBubble
-                            key={att.imetaTagJson}
-                            attachment={att}
-                            decryptAttachment={decryptAttachment}
-                            status={attachmentStatusBySha.get(ciphertextHashFromUrl(att.url))}
-                            serverNow={attachmentStatus?.server_now}
-                          />
-                        ))}
-                      </Stack>
-                    )}
-                    {msg.body && <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap' }}>{msg.body}</Typography>}
-                    <Typography
-                      variant="caption"
-                      sx={{
-                        display: "block",
-                        mt: 0.5,
-                        textAlign: "right",
-                        color: "text.disabled",
-                        fontSize: "0.68rem",
-                      }}
-                    >
-                      {format(date, "h:mm a")}
-                    </Typography>
-                    {msg.status === "sending" && (
-                      <Typography
-                        variant="caption"
-                        sx={{
-                          display: "block",
-                          mt: 0.25,
-                          textAlign: "right",
-                          fontStyle: "italic",
-                          color: "text.disabled",
-                          fontSize: "0.68rem",
-                        }}
-                      >
-                        Sending…
-                      </Typography>
-                    )}
-                    {msg.status === "failed" && (
-                      <Typography
-                        variant="caption"
-                        onClick={() => msg.clientId && retryMessage(msg.clientId)}
-                        sx={{
-                          display: "block",
-                          mt: 0.25,
-                          textAlign: "right",
-                          fontSize: "0.68rem",
-                          color: "error.main",
-                          cursor: "pointer",
-                          textDecoration: "underline",
-                        }}
-                      >
-                        Failed — tap to retry
-                      </Typography>
-                    )}
-                    {msg.status === "sent" && (
-                      <Typography
-                        variant="caption"
-                        sx={{
-                          display: "block",
-                          mt: 0.25,
-                          textAlign: "right",
-                          color: "text.disabled",
-                          fontSize: "0.68rem",
-                        }}
-                      >
-                        Sent
-                      </Typography>
-                    )}
-                    {msg.status === "delivered" && (
-                      <Typography
-                        variant="caption"
-                        sx={{
-                          display: "block",
-                          mt: 0.25,
-                          textAlign: "right",
-                          color: "text.disabled",
-                          fontSize: "0.68rem",
-                        }}
-                      >
-                        Delivered
-                      </Typography>
-                    )}
-                  </Box>
-                </Box>
-              </Box>
-            );
-          })}
+          {bubbles}
         </Box>
 
         {/* Compose */}
+        {status === "elsewhere" && (
+          <Box sx={{ mx: { xs: 1.5, sm: 2.5 }, mt: 1.5 }}>
+            <ChatElsewhereNotice />
+          </Box>
+        )}
         {status === "unavailable" && (
           <Alert severity="info" sx={{ mx: { xs: 1.5, sm: 2.5 }, mt: 1.5 }}>
             Encrypted chat isn't available here yet. It needs signing in with your private key
