@@ -185,6 +185,7 @@ for the next free number, not `ls db/migrations/`. As of this write-up its comme
 | `102` | teammate-e / teammate-a-dev | **Reserved, not on disk.** The NOT NULL / `case_documents.lawyer_id` tightening was deferred out of deploy 2 (a49cb462) because it needs a one-off cleanup of rows on the shared dev DB first. |
 | `103` | teammate-e / teammate-a-dev | `103_drop_users_legacy_columns.sql` — contract part 3 of 4: drops the legacy `users` columns, the role/lawyer sync triggers and their indexes. |
 | `104` | teammate-e / teammate-a-dev | `104_drop_slot_payment_columns.sql` — contract part 4 of 4: drops the five payment-rail columns from `lawyer_time_slots` (now only in `slot_payments`). |
+| `111` | henrik-dev (lawyer verification) | `111_lawyer_revocation_reason.sql` — `revoked_reason` / `revoked_note` / `revoked_at` on `lawyer_approval_requests`, backfilled from the `lawyer.verification_revoked` audit events and cleared by 092's trigger on a fresh approval; returned by the lawyer's own `GET /api/lawyer_verification/status` so the phone app can say why. 106 to 110 are taken (`landing-orgs`, `teammate-a-dev`, and `lost-key-reports` for `110_lost_key_reports.sql`, claimed on #253). |
 
 Next free number: **105**.
 
