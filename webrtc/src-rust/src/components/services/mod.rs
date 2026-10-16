@@ -33,6 +33,7 @@ pub mod nostr_org_directory;
 pub mod nostr_roster;
 pub mod notifications;
 pub mod probono_code;
+pub mod rate_limit;
 pub mod refunds;
 pub mod roll_number;
 pub mod screening_retention;

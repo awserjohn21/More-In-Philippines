@@ -7,8 +7,20 @@
 //!
 //! Wrapped keys and evidence objects share one layout: 12-byte nonce, then AES-256-GCM
 //! ciphertext and tag. A wrapped key is bound (as AAD) to its submission's manifest event id, so a
-//! key moved to another row won't open.
+//! key moved to another row won't open. The binding carries the key version of the row.
+//!
+//! Rotation (no re-wrap; wrapped keys live at most a week past a decision):
+//! - Master: `EVIDENCE_MASTER_KEY` is current at `EVIDENCE_MASTER_KEY_VERSION` (default 1) and
+//!   is what new rows are wrapped under and stamped with. Each older version stays readable as
+//!   `EVIDENCE_MASTER_KEY_V<n>`. An old version may be dropped once this returns no rows:
+//!   `SELECT 1 FROM affidavit_screening_submissions
+//!    WHERE (key_version = <old> AND wrapped_file_key IS NOT NULL)
+//!       OR (watermark_key_version = <old> AND watermark_file_key IS NOT NULL)`.
+//! - Service: `EVIDENCE_SERVICE_NSEC` is current at `EVIDENCE_SERVICE_KEY_VERSION` (default 1).
+//!   `EVIDENCE_SERVICE_NSEC_PREV` (version current-1) is kept for one manifest window plus
+//!   upload time so in-flight uploads finish; remove it afterwards. Anything older is stale.
 
+use std::collections::HashMap;
 use std::sync::OnceLock;
 
 use aes_gcm::{
@@ -19,11 +31,6 @@ use nostr::nips::nip19::ToBech32;
 use nostr::{Keys, PublicKey};
 use tracing::warn;
 use zeroize::Zeroizing;
-
-/// Version stamped as `key_version` on rows wrapped under the current master key.
-pub const KEY_VERSION: i16 = 1;
-/// Version of `EVIDENCE_SERVICE_NSEC` that VD wraps to; manifests name it.
-pub const SERVICE_KEY_VERSION: i64 = 1;
 
 pub const KEY_LEN: usize = 32;
 const NONCE_LEN: usize = 12;
@@ -41,8 +48,12 @@ pub enum EvidenceKeyError {
 }
 
 struct Config {
-    master: Option<[u8; KEY_LEN]>,
+    /// Master keys by version; contains `master_version` when the current key is set.
+    masters: HashMap<i16, [u8; KEY_LEN]>,
+    master_version: i16,
     service: Option<Keys>,
+    service_version: i64,
+    service_prev: Option<Keys>,
 }
 
 static CONFIG: OnceLock<Config> = OnceLock::new();
@@ -52,29 +63,92 @@ fn parse_key(hex_key: &str) -> Option<[u8; KEY_LEN]> {
     bytes.as_slice().try_into().ok()
 }
 
-fn key_binding(manifest_event_id: &str) -> Vec<u8> {
-    format!("moreinlaw/evidence-key/v{KEY_VERSION}/{manifest_event_id}").into_bytes()
+fn key_binding(version: i16, manifest_event_id: &str) -> Vec<u8> {
+    format!("moreinlaw/evidence-key/v{version}/{manifest_event_id}").into_bytes()
 }
 
-/// Loads both keys once. Unset is allowed (nothing encrypted can exist without them); set but
-/// malformed is a startup error, so a typo can't silently disable verification.
+/// Builds the key set from environment-style pairs. Empty counts as unset: docker-compose.deploy.yaml
+/// passes `${VAR:-}`, which sets it to "". Set but malformed is an error, so a typo can't
+/// silently disable verification or drop an old key.
+fn parse_config(vars: &[(String, String)]) -> Result<Config, String> {
+    let read = |name: &str| {
+        vars.iter()
+            .find(|(k, v)| k == name && !v.trim().is_empty())
+            .map(|(_, v)| v.trim().to_string())
+    };
+    let version = |name: &str| -> Result<Option<i64>, String> {
+        match read(name) {
+            None => Ok(None),
+            Some(v) => v
+                .parse::<i64>()
+                .ok()
+                .filter(|n| *n >= 1)
+                .map(Some)
+                .ok_or(format!("{name} must be a positive integer")),
+        }
+    };
+
+    let master_version = match version("EVIDENCE_MASTER_KEY_VERSION")? {
+        None => 1,
+        Some(n) => i16::try_from(n).map_err(|_| "EVIDENCE_MASTER_KEY_VERSION is too large")?,
+    };
+    let mut masters = HashMap::new();
+    if let Some(v) = read("EVIDENCE_MASTER_KEY") {
+        let key = parse_key(&v).ok_or("EVIDENCE_MASTER_KEY must be 64-char hex (32 bytes)")?;
+        masters.insert(master_version, key);
+    }
+    for (name, value) in vars {
+        let Some(n) = name.strip_prefix("EVIDENCE_MASTER_KEY_V") else {
+            continue;
+        };
+        if n == "ERSION" || value.trim().is_empty() {
+            continue;
+        }
+        let old: i16 = n
+            .parse()
+            .ok()
+            .filter(|n| *n >= 1)
+            .ok_or(format!("{name}: version suffix must be a positive integer"))?;
+        if old >= master_version {
+            return Err(format!(
+                "{name} must be older than EVIDENCE_MASTER_KEY_VERSION ({master_version})"
+            ));
+        }
+        let key = parse_key(value).ok_or(format!("{name} must be 64-char hex (32 bytes)"))?;
+        masters.insert(old, key);
+    }
+
+    let parse_nsec = |name: &str| -> Result<Option<Keys>, String> {
+        match read(name) {
+            None => Ok(None),
+            Some(v) => Keys::parse(&v)
+                .map(Some)
+                .map_err(|_| format!("{name} is not a valid secret key")),
+        }
+    };
+    let service = parse_nsec("EVIDENCE_SERVICE_NSEC")?;
+    let service_prev = parse_nsec("EVIDENCE_SERVICE_NSEC_PREV")?;
+    let service_version = version("EVIDENCE_SERVICE_KEY_VERSION")?.unwrap_or(1);
+    if service_prev.is_some() && service_version < 2 {
+        return Err("EVIDENCE_SERVICE_NSEC_PREV needs EVIDENCE_SERVICE_KEY_VERSION >= 2".into());
+    }
+    Ok(Config {
+        masters,
+        master_version,
+        service,
+        service_version,
+        service_prev,
+    })
+}
+
+/// Loads the keys once. Unset is allowed (nothing encrypted can exist without them).
 pub fn init() -> Result<(), String> {
-    // Empty counts as unset: docker-compose.deploy.yaml passes `${VAR:-}`, which sets it to "".
-    let read = |name: &str| std::env::var(name).ok().filter(|v| !v.trim().is_empty());
-    let master = match read("EVIDENCE_MASTER_KEY") {
-        None => None,
-        Some(v) => Some(parse_key(&v).ok_or("EVIDENCE_MASTER_KEY must be 64-char hex (32 bytes)")?),
-    };
-    let service = match read("EVIDENCE_SERVICE_NSEC") {
-        None => None,
-        Some(v) => Some(
-            Keys::parse(v.trim()).map_err(|_| "EVIDENCE_SERVICE_NSEC is not a valid secret key")?,
-        ),
-    };
-    if master.is_none() || service.is_none() {
+    let vars: Vec<(String, String)> = std::env::vars().collect();
+    let cfg = parse_config(&vars)?;
+    if !cfg.masters.contains_key(&cfg.master_version) || cfg.service.is_none() {
         warn!("[evidence_keys] EVIDENCE_MASTER_KEY or EVIDENCE_SERVICE_NSEC not set; lawyer verification submissions are disabled");
     }
-    CONFIG.get_or_init(|| Config { master, service });
+    CONFIG.get_or_init(|| cfg);
     Ok(())
 }
 
@@ -82,13 +156,29 @@ fn config() -> Option<&'static Config> {
     CONFIG.get()
 }
 
-fn master_key(version: i16) -> Result<&'static [u8; KEY_LEN], EvidenceKeyError> {
-    if version != KEY_VERSION {
-        return Err(EvidenceKeyError::UnsupportedVersion(version));
+fn master_key_in(cfg: &Config, version: i16) -> Result<&[u8; KEY_LEN], EvidenceKeyError> {
+    if let Some(k) = cfg.masters.get(&version) {
+        return Ok(k);
     }
-    config()
-        .and_then(|c| c.master.as_ref())
-        .ok_or(EvidenceKeyError::Unconfigured)
+    // Unconfigured only when no key is set at all; a missing key for a row's version is a version error.
+    if cfg.masters.is_empty() {
+        Err(EvidenceKeyError::Unconfigured)
+    } else {
+        Err(EvidenceKeyError::UnsupportedVersion(version))
+    }
+}
+
+fn master_key(version: i16) -> Result<&'static [u8; KEY_LEN], EvidenceKeyError> {
+    master_key_in(config().ok_or(EvidenceKeyError::Unconfigured)?, version)
+}
+
+fn current_master_version() -> Result<i16, EvidenceKeyError> {
+    let cfg = config().ok_or(EvidenceKeyError::Unconfigured)?;
+    if cfg.masters.contains_key(&cfg.master_version) {
+        Ok(cfg.master_version)
+    } else {
+        Err(EvidenceKeyError::Unconfigured)
+    }
 }
 
 pub fn service_keys() -> Result<&'static Keys, EvidenceKeyError> {
@@ -97,9 +187,25 @@ pub fn service_keys() -> Result<&'static Keys, EvidenceKeyError> {
         .ok_or(EvidenceKeyError::Unconfigured)
 }
 
+/// Version of the current service key; manifests name the version they wrapped to.
+pub fn service_key_version() -> i64 {
+    config().map_or(1, |c| c.service_version)
+}
+
+/// Whether a manifest's `service_key_version` is still accepted: the current one, or the one
+/// before it while `EVIDENCE_SERVICE_NSEC_PREV` is set.
+fn service_version_accepted(cfg: &Config, version: i64) -> bool {
+    version == cfg.service_version
+        || (cfg.service_prev.is_some() && version == cfg.service_version - 1)
+}
+
+pub fn is_service_key_version_accepted(version: i64) -> bool {
+    config().is_some_and(|c| service_version_accepted(c, version))
+}
+
 /// The service key VD wraps to, as an npub. `None` when submissions are disabled.
 pub fn service_npub() -> Option<String> {
-    config()?.master?;
+    current_master_version().ok()?;
     service_keys().ok()?.public_key().to_bech32().ok()
 }
 
@@ -138,9 +244,19 @@ fn open(key: &[u8; KEY_LEN], blob: &[u8], aad: &[u8]) -> Result<Vec<u8>, Evidenc
 pub fn unwrap_from_vd(
     wrap_pubkey_hex: &str,
     payload: &str,
+    service_key_version: i64,
 ) -> Result<Zeroizing<[u8; KEY_LEN]>, EvidenceKeyError> {
     let sender = PublicKey::from_hex(wrap_pubkey_hex).map_err(|_| EvidenceKeyError::Invalid)?;
-    let secret = service_keys()?
+    let cfg = config().ok_or(EvidenceKeyError::Unconfigured)?;
+    let keys = if service_key_version == cfg.service_version {
+        cfg.service.as_ref()
+    } else if service_version_accepted(cfg, service_key_version) {
+        cfg.service_prev.as_ref()
+    } else {
+        return Err(EvidenceKeyError::Invalid);
+    }
+    .ok_or(EvidenceKeyError::Unconfigured)?;
+    let secret = keys
         .secret_key()
         .map_err(|_| EvidenceKeyError::Unconfigured)?;
     let hex_key = Zeroizing::new(
@@ -152,17 +268,18 @@ pub fn unwrap_from_vd(
         .ok_or(EvidenceKeyError::Invalid)
 }
 
-/// Wraps a file key under the current master key, bound to the submission's manifest event id.
+/// Wraps a file key under the current master key (stamping its version), bound to the submission's manifest event id.
 pub fn wrap_for_storage(
     file_key: &[u8; KEY_LEN],
     manifest_event_id: &str,
 ) -> Result<(Vec<u8>, i16), EvidenceKeyError> {
+    let version = current_master_version()?;
     let wrapped = seal(
-        master_key(KEY_VERSION)?,
+        master_key(version)?,
         file_key,
-        &key_binding(manifest_event_id),
+        &key_binding(version, manifest_event_id),
     )?;
-    Ok((wrapped, KEY_VERSION))
+    Ok((wrapped, version))
 }
 
 /// A fresh random file key for an object AD itself encrypts.
@@ -208,7 +325,7 @@ pub fn unwrap_from_storage(
     let raw = Zeroizing::new(open(
         master_key(key_version)?,
         wrapped_key,
-        &key_binding(manifest_event_id),
+        &key_binding(key_version, manifest_event_id),
     )?);
     raw.as_slice()
         .try_into()
@@ -243,7 +360,7 @@ mod tests {
     fn round_trip_and_tamper_detection() {
         let master = [7u8; KEY_LEN];
         let file_key = [9u8; KEY_LEN];
-        let binding = key_binding("event-a");
+        let binding = key_binding(1, "event-a");
         let wrapped = seal(&master, &file_key, &binding).unwrap();
         let object = seal(&file_key, b"%PDF-1.7 affidavit", b"").unwrap();
 
@@ -258,7 +375,7 @@ mod tests {
 
         // A wrapped key copied onto another submission's row doesn't open there.
         assert!(matches!(
-            open(&master, &wrapped, &key_binding("event-b")),
+            open(&master, &wrapped, &key_binding(1, "event-b")),
             Err(EvidenceKeyError::Invalid)
         ));
 
@@ -311,14 +428,137 @@ mod tests {
     }
 
     #[test]
-    fn rejects_unknown_versions_and_malformed_keys() {
-        assert!(matches!(
-            master_key(KEY_VERSION + 1),
-            Err(EvidenceKeyError::UnsupportedVersion(_))
-        ));
+    fn rejects_malformed_keys() {
         assert!(parse_key("abcd").is_none());
         assert!(parse_key(&"zz".repeat(32)).is_none());
         assert!(parse_key(&"ab".repeat(32)).is_some());
+    }
+
+    fn vars(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
+        pairs
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect()
+    }
+
+    fn hexkey(b: u8) -> String {
+        hex::encode([b; KEY_LEN])
+    }
+
+    #[test]
+    fn rotated_master_wraps_under_new_version_and_old_rows_still_open() {
+        let (k1, k2) = (hexkey(1), hexkey(2));
+        let file_key = [4u8; KEY_LEN];
+
+        // A v1 row written before rotation.
+        let before = parse_config(&vars(&[("EVIDENCE_MASTER_KEY", &k1)])).unwrap();
+        let old_row = seal(
+            master_key_in(&before, 1).unwrap(),
+            &file_key,
+            &key_binding(1, "ev"),
+        )
+        .unwrap();
+
+        // After rotation: v2 current, v1 kept as _V1.
+        let after = parse_config(&vars(&[
+            ("EVIDENCE_MASTER_KEY", &k2),
+            ("EVIDENCE_MASTER_KEY_VERSION", "2"),
+            ("EVIDENCE_MASTER_KEY_V1", &k1),
+        ]))
+        .unwrap();
+        assert_eq!(after.master_version, 2);
+        let new_row = seal(
+            master_key_in(&after, 2).unwrap(),
+            &file_key,
+            &key_binding(2, "ev"),
+        )
+        .unwrap();
+        let open_row = |version: i16, blob: &[u8]| {
+            open(
+                master_key_in(&after, version).unwrap(),
+                blob,
+                &key_binding(version, "ev"),
+            )
+            .unwrap()
+        };
+        assert_eq!(open_row(2, &new_row), file_key);
+        assert_eq!(open_row(1, &old_row), file_key);
+        // The version is part of the binding: a v1 row doesn't open as v2.
+        assert!(open(
+            master_key_in(&after, 2).unwrap(),
+            &old_row,
+            &key_binding(2, "ev")
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn missing_old_key_and_bad_config_are_errors() {
+        let k2 = hexkey(2);
+        let cfg = parse_config(&vars(&[
+            ("EVIDENCE_MASTER_KEY", &k2),
+            ("EVIDENCE_MASTER_KEY_VERSION", "2"),
+        ]))
+        .unwrap();
+        assert!(matches!(
+            master_key_in(&cfg, 1),
+            Err(EvidenceKeyError::UnsupportedVersion(1))
+        ));
+        assert!(matches!(
+            master_key_in(&cfg, 3),
+            Err(EvidenceKeyError::UnsupportedVersion(3))
+        ));
+        let empty = parse_config(&vars(&[])).unwrap();
+        assert!(matches!(
+            master_key_in(&empty, 1),
+            Err(EvidenceKeyError::Unconfigured)
+        ));
+        // Malformed old key, old key not older than current, bad version.
+        assert!(parse_config(&vars(&[
+            ("EVIDENCE_MASTER_KEY", &k2),
+            ("EVIDENCE_MASTER_KEY_VERSION", "2"),
+            ("EVIDENCE_MASTER_KEY_V1", "nothex"),
+        ]))
+        .is_err());
+        assert!(parse_config(&vars(&[
+            ("EVIDENCE_MASTER_KEY", &k2),
+            ("EVIDENCE_MASTER_KEY_V1", &k2),
+        ]))
+        .is_err());
+        assert!(parse_config(&vars(&[("EVIDENCE_MASTER_KEY_VERSION", "0")])).is_err());
+        // Empty values (compose `${VAR:-}`) count as unset.
+        assert!(parse_config(&vars(&[("EVIDENCE_MASTER_KEY", "")])).is_ok());
+    }
+
+    #[test]
+    fn service_version_selection() {
+        let nsec = Keys::generate().secret_key().unwrap().to_secret_hex();
+        let prev = Keys::generate().secret_key().unwrap().to_secret_hex();
+        let with_prev = parse_config(&vars(&[
+            ("EVIDENCE_SERVICE_NSEC", &nsec),
+            ("EVIDENCE_SERVICE_KEY_VERSION", "3"),
+            ("EVIDENCE_SERVICE_NSEC_PREV", &prev),
+        ]))
+        .unwrap();
+        assert!(service_version_accepted(&with_prev, 3));
+        assert!(service_version_accepted(&with_prev, 2));
+        assert!(!service_version_accepted(&with_prev, 1));
+        assert!(!service_version_accepted(&with_prev, 4));
+
+        let no_prev = parse_config(&vars(&[
+            ("EVIDENCE_SERVICE_NSEC", &nsec),
+            ("EVIDENCE_SERVICE_KEY_VERSION", "3"),
+        ]))
+        .unwrap();
+        assert!(service_version_accepted(&no_prev, 3));
+        assert!(!service_version_accepted(&no_prev, 2));
+
+        // PREV without a version above 1 is a misconfiguration.
+        assert!(parse_config(&vars(&[
+            ("EVIDENCE_SERVICE_NSEC", &nsec),
+            ("EVIDENCE_SERVICE_NSEC_PREV", &prev),
+        ]))
+        .is_err());
     }
 
     #[test]

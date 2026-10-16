@@ -1,3 +1,5 @@
+> **Historical.** The on-device AI screening subsystem this describes (Gemma/ONNX workers for certificates of indigency and lawyer affidavits) was removed. Lawyer identity and affidavit checks are now submitted through MIL - Offline and reviewed by people; see the repo-root `README.md` (Legal-aid screening and Roles sections). Kept only as a record of the old design.
+
 <a id="readme-top"></a>
 
 # MIL - Online — Affidavit of Lawyer Screening (Onboarding Guide for Bayani)

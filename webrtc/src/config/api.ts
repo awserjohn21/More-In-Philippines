@@ -1,3 +1,4 @@
+import { parseWebLawyerSignup } from "./webLawyerSignupFlag";
 import { resolveAgainstPage, toWebSocketBaseUrl, trimTrailingSlash } from "./wsUrl";
 
 /**
@@ -45,6 +46,8 @@ const getDefaultPeerPath = (pathname: string) => {
 	return pathname.startsWith("/") ? pathname : `/${pathname}`;
 };
 
+/** Web lawyer signup switch (VITE_WEB_LAWYER_SIGNUP); default on. Off hides the signup screens. */
+export const WEB_LAWYER_SIGNUP_ENABLED = parseWebLawyerSignup(import.meta.env.VITE_WEB_LAWYER_SIGNUP);
 /** API base URL (from VITE_API_URL). */
 export const API_URL = trimTrailingSlash(readUrlEnv(import.meta.env.VITE_API_URL, "http://localhost:6969", "VITE_API_URL"));
 /** WebSocket URL for Yjs collaborative editor (from VITE_WS_URL_QUILL). */

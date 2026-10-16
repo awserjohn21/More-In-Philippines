@@ -10,6 +10,8 @@
  * because the mapping happens in Jest rather than in TypeScript.
  */
 
+/** Web lawyer signup switch: on by default, as in the real module. */
+export const WEB_LAWYER_SIGNUP_ENABLED = true;
 export const API_URL = "http://localhost:6969";
 export const WS_URL_YJS = "ws://localhost:1234";
 export const PRESENCE_WS_URL = "ws://localhost:6969";

@@ -243,10 +243,6 @@ export function getChatLineDiag(peerPubkeyHex: string): ChatLineDiag | null {
   return lines.get(peerPubkeyHex) ?? null;
 }
 
-export function getAllChatLineDiags(): ChatLineDiag[] {
-  return [...lines.values()];
-}
-
 export interface ClassifyOpts {
   /** How many relays are currently connected. `undefined` means unknown, which
    * never yields a relay verdict — the same tri-state discipline the video
@@ -357,21 +353,4 @@ export function formatChatDiagnostics(
       );
     })
     .join("\n");
-}
-
-export interface ChatDiagnosticsExport {
-  schema: 1;
-  exportedAt: string;
-  relaysConnected?: number;
-  lines: (ChatLineDiag & { verdict: ChatVerdict })[];
-}
-
-export function exportChatDiagnostics(opts: ClassifyOpts = {}): ChatDiagnosticsExport {
-  const now = Date.now();
-  return {
-    schema: 1,
-    exportedAt: new Date(now).toISOString(),
-    relaysConnected: opts.relaysConnected,
-    lines: [...lines.values()].map((rec) => ({ ...rec, verdict: classifyChatVerdict(rec, now, opts) })),
-  };
 }

@@ -13,6 +13,7 @@ import App from '../../App';
 import SessionPage from '../SessionPage';
 import AdminMain from '../Admin/AdminMain';
 import Signup from '../Admin/Auth/signup/signup';
+import LawyerSignupGate from '../Admin/Auth/signup/LawyerSignupGate';
 import CSignup from '../Client/Auth/CSignup';
 import CGenerateKey from '../Client/Auth/CGenerateKey';
 import CHome from '../Client/Home';
@@ -119,7 +120,7 @@ function Main() {
         <Route path="/admin" element={<RedirectToLogin />} />
         <Route
           path="/admin/signup"
-          element={<Signup />}
+          element={<LawyerSignupGate><Signup /></LawyerSignupGate>}
         />
         {/* Public on purpose: it has to load when sign-in is the thing that is down. */}
         <Route

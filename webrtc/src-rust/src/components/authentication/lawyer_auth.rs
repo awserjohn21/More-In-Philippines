@@ -710,6 +710,7 @@ pub async fn verify_id(
     pool: Option<web::Data<PgPool>>,
     req: web::Json<Base64Request>,
 ) -> Result<HttpResponse, ApiError> {
+    crate::components::errors::ensure_web_lawyer_signup()?;
     debug!("verifying ID");
 
     let outcome = lookup_ibp(req.data.clone()).await;
