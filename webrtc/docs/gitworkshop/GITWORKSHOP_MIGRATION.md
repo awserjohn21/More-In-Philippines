@@ -7,7 +7,10 @@ the dated log is [GITWORKSHOP_STATE.md](GITWORKSHOP_STATE.md).
 
 **Status, 2026-10-15: draft.** Nothing has run yet, apart from one test
 snapshot on `autodrafter-test`. **On migration day no history moves**
-([One commit, no history](#one-commit-no-history)). MIL - Offline went through
+([One commit, no history](#one-commit-no-history)). **After it, CI and CD run
+on gitworkshop and GitHub is a mirror only** (2026-10-16,
+[A.3](#a3-what-is-different-ci-cd-and-issue-filing-run-on-github-today)).
+MIL - Offline went through
 the same move first, and its `mil-offline/docs/gitworkshop/GITWORKSHOP_MIGRATION.md` holds
 the tested commands. The steps below name the MIL - Offline section to adapt;
 a step gets its own commands here only once they have run for real on
@@ -48,7 +51,7 @@ GD.2). **Settled 2026-10-15: no history is published**
 own files: `dump.sql` and the five backups are in them today, and must leave
 `main` before the single commit is made (AD.5, AD.6).
 
-### A.3 What is different: CI, CD and issue filing run on GitHub
+### A.3 What is different: CI, CD and issue filing run on GitHub today
 
 - CI (`ci.yaml`): five jobs on self-hosted runners on main-org's PC.
 - Deploy to the test server: Workload Identity Federation trusts only GitHub
@@ -56,21 +59,25 @@ own files: `dump.sql` and the five backups are in them today, and must leave
 - Production deploy, release and rollback: manual GitHub workflows.
 - "Report an Issue" in the app files GitHub issues (`HOST_GITHUB_REPO_URL`).
 
-So unlike MIL - Offline, a merge on gitworkshop is not enough: it has to
-reach GitHub `main` (reverse copy) for anything to deploy (AD.1).
+**Decided by the user on 2026-10-16: after migration day CI and CD run on
+gitworkshop, and the new GitHub repository is a mirror only, where nothing
+runs** (GD.5). It receives gitworkshop's `main` as the same commits, with the
+same ids and the npubs as authors, pushed only as a fast-forward. What
+follows, read in the code and MIL - Offline's docs, not tried:
 
-Three more consequences of the 2026-10-15 decision, both read in the code, not
-tried:
-
-- **A new GitHub repository needs everything set up again** (AD.1, AD.3):
-  Google trusts only jobs on this repository's `main` (CLAUDE.md; the
-  condition itself is set in Google Cloud and was not read), so the new one
-  needs its own trust; the self-hosted runners
-  are registered per repository; secrets and variables are per repository.
-- **The deploy job does not run for a reverse copy.** `ci.yaml`'s `merged-pr`
-  job lets deploy run only when GitHub's API names a merged pull request for
-  the pushed commit. The reverse copy pushes `main` directly, so every deploy
-  would be skipped (AD.1).
+- **CD needs a trusted path of its own** (AD.1, AD.3). Google's trust
+  accepts only GitHub jobs on `main` (CLAUDE.md; the condition itself is set
+  in Google Cloud and was not read). ngit-ci runs every pull request from
+  anyone with empty secrets (VD's `NGIT_CI.md`), so a deploy cannot be an
+  ordinary ngit-ci job: it has to act only on a maintainer's merge to `main`
+  and hold the credentials itself. Not designed yet.
+- **Releases need a replacement** (AD.3). `release.yaml` tags the images and
+  creates the GitHub Release; both run on GitHub today.
+- **The mirror's Actions must be off.** `.github/workflows/` is in the files,
+  so without that every mirror push would start runs there.
+- **No longer needed:** a federation trust, runners and secrets for the new
+  GitHub repository; a change to `ci.yaml`'s `merged-pr` job; an authors
+  file (GD.12).
 - **An archived repository is read-only,** so "Report an Issue" tickets
   filed to `main-dev-gh/MIL-Online` (`HOST_GITHUB_REPO_URL`) would all fail
   and end `abandoned` once it is archived. AD.4 must be settled before
@@ -99,9 +106,8 @@ single commit is part of AD.5/AD.7's check.
 
 History carries 26 distinct author emails, personal Gmail addresses and a
 student address among them. Since 2026-10-15 none of them is published: the
-single commit is authored by the team npub. The authors file is still needed
-for the reverse copy, but only for the developers who will commit on
-gitworkshop (GD.12).
+single commit is authored by the team npub. Since 2026-10-16 the GitHub
+mirror copies commits unchanged, so no authors file is needed (GD.12).
 
 ### One commit, no history
 
@@ -114,7 +120,7 @@ dates, no commit messages, no branch names. Only `main` moves; other
 branches and the tags do not, and unfinished work comes back as `pr/*`
 branches (VD 3.1, step 5).
 
-![Migration day: the old GitHub repository's main files become one new commit with no parent, authored by the team npub and dated in UTC; it is rehearsed in two local folders, pushed first to a new private GitHub repository and last to the team repository on gitworkshop, so both hold the same commit id; afterwards merges happen on gitworkshop and the reverse copy fast-forwards the new GitHub, where deploys run. The old repository is archived as the private backup](one-commit-migration.svg)
+![Migration day: the old GitHub repository's main files become one new commit with no parent, authored by the team npub and dated in UTC; it is rehearsed in two local folders, pushed first to a new private GitHub repository and last to the team repository on gitworkshop, so both hold the same commit id; afterwards merges happen on gitworkshop, where CI and deploys run, and each is mirrored unchanged to the new GitHub, where nothing runs. The old repository is archived as the private backup](one-commit-migration.svg)
 
 - **A new GitHub repository, not a squash of the old one.** GitHub keeps a
   read-only `refs/pull/<n>/head` for every pull request ever opened (114
@@ -135,11 +141,9 @@ branches (VD 3.1, step 5).
   for good. Pushing the same object guarantees the same id.
 - **Author and committer: More In Law's team npub**
   (`npub10s66qv7qjlrvpscqt87nguln2ug69d39j2qnk74agkgz07dswhvs0hw08v`), as
-  `<npub> <npub>`, the user's choice of 2026-10-15. The reverse copy leaves a
-  commit byte for byte when the authors file gives its npub no single GitHub
-  identity, so the commit keeps its id on the way back and every reverse copy
-  is a fast-forward. **The team npub must not be mapped to one GitHub
-  identity in MIL - Online's authors file.** Not rehearsed (GP.5).
+  `<npub> <npub>`, the user's choice of 2026-10-15. The mirror copies
+  commits unchanged, so the single commit keeps its id on GitHub and every
+  mirror push is a fast-forward. Not rehearsed (GP.5).
 - **Dated in UTC** (`+0000`).
 - **Only the history is hidden, not the files.** Docs and comments that name
   people, branches such as `teammate-c-dev`, emails or home-directory paths go
@@ -167,30 +171,33 @@ readable on private GitHub today, and stays so on the archived repository.
    trufflehog and for user rows. No history is rewritten.
 3. **CI fixture without personal data (AD.6).** Comes before 2: CI loads
    `dump.sql` today.
-4. **Author mapping (GD.12),** for the reverse copy only: the developers who
-   will commit on gitworkshop. MIL - Offline's `GITWORKSHOP_AUTHORS.md`.
+4. **No author mapping (GD.12).** Dropped 2026-10-16: the GitHub mirror
+   copies commits unchanged.
 5. **ngit everywhere (GP.1).** MIL - Offline 1.1.
 6. **Nostr identities (GP.2).** MIL - Offline 1.2.
 7. **Prove the push on a scratch repository (GP.3, Q.6).** MIL - Offline 1.3.
    Pushing one commit was shown on 2026-10-15 (17.3 MiB, `autodrafter-test`);
    repeat it with the real single commit once 2 is done.
 8. **Commits under your npub (GP.4).** MIL - Offline 3.4.
-9. **Reverse copy to GitHub (GP.6, AD.1).** MIL - Offline's GP.7,
-   `scripts/to-github.sh`.
+9. **Mirror to GitHub (GP.6, GD.5).** A fetch of gitworkshop's `main` and a
+   push to the new GitHub repository, never forced; nothing is rewritten.
 10. **CI on gitworkshop pull requests (AD.2, GD.10).** MIL - Offline's
     `NGIT_CI.md`.
 11. **The push guard (GD.11).** MIL - Offline's GD.14.
 12. **Rehearse on a test repository (GP.5),** the one-commit method of the
-    Migration-day list below, including the reverse copy fast-forwarding over
+    Migration-day list below, including the mirror push fast-forwarding over
     the single commit between two local folders. MIL - Offline 1.4. The test
     repository is `autodrafter-test` on the user's test key (user's choice,
     2026-10-15):
     https://gitworkshop.dev/npub1kz3y64xq7u27tyhreh30t7cn0056ychmgdsl7fd5atg6dldk845s3nqj5h/relay.ngit.dev/autodrafter-test
+13. **CD from gitworkshop (AD.1, AD.3).** A trusted path that deploys after
+    a maintainer's merge to `main`, plus production, release and rollback,
+    signing in to Google Cloud without GitHub. Not designed yet.
 
 ### Phase 2: Migration day
 
 MIL - Offline 2.1 to 2.7, with MIL - Online's GS.1 to GS.7. GS.7 includes a
-deploy reaching the test server. Where those steps clone, push or compare a
+deploy from gitworkshop reaching the test server. Where those steps clone, push or compare a
 history, the Migration-day list below wins.
 
 #### Migration-day list
@@ -225,22 +232,28 @@ GD.5's.
    git cat-file -p "$root"                        # no parent line; "$T <$T> … +0000"
    [ "$(git rev-parse "$root^{tree}")" = "$(git rev-parse 'origin/main^{tree}')" ] && echo same files
    ```
-   Then prove the reverse copy fast-forwards over it: commit once in a clone
-   of `/tmp/one-gitworkshop.git` as a developer's npub, push, and run
-   MIL - Offline's `scripts/to-github.sh /tmp/one-gitworkshop.git
-   /tmp/one-github.git main`. One new commit and no refusal; a refusal means
-   the single commit got a new id, so check its author.
+   Then prove the mirror push fast-forwards over it: commit once in a clone
+   of `/tmp/one-gitworkshop.git` as a developer's npub, push, then
+   ```bash
+   git fetch /tmp/one-gitworkshop.git main
+   git push /tmp/one-github.git FETCH_HEAD:refs/heads/main   # never --force
+   ```
+   Accepted, and both folders end on the same commit id; a refusal means the
+   single commit got a new id.
 4. **The new GitHub repository (GD.5).** Create it private and empty, with no
    README. Push, then check:
    ```bash
    git push <new-github-url> "$root:refs/heads/main"
    git ls-remote <new-github-url>                 # main alone, at $root
    ```
-   Before anyone relies on it: a Workload Identity Federation trust for it
-   (AD.1, AD.3), the self-hosted runners registered to it, the Actions
-   secrets and variables added again, `merged-pr` handled so a reverse copy
-   deploys (AD.1), `HOST_GITHUB_REPO_URL` moved (AD.4), and the reverse copy
-   pointed at it.
+   Then turn its Actions off, since `.github/workflows/` is in the files and
+   nothing is to run there (GD.5):
+   ```bash
+   gh api -X PUT repos/<owner>/<repo>/actions/permissions -F enabled=false
+   ```
+   It needs no federation trust, runners or secrets: CI and CD run from
+   gitworkshop (AD.1–AD.3). `HOST_GITHUB_REPO_URL` moves before the archive
+   (AD.4), and the mirror push is pointed at it.
 5. **The team repository, last** (permanent):
    ```bash
    git push nostr://<lead-npub>/<team-repo> "$root:refs/heads/main"
@@ -266,10 +279,11 @@ GA.1, GA.2: update CLAUDE.md's CI/CD and commit sections and `webrtc/docs/`
 (including the repository name in `CLAUDE.md` and the workflows), and
 automate the mirror push.
 
-How a change travels once the move is done: the planned design, not built or
-rehearsed yet (GP.5, GP.6), with the undecided parts drawn dashed.
+How a change travels once the move is done: CI and CD on gitworkshop, GitHub
+a mirror only (GD.5). The planned design, not built or rehearsed yet (GP.5,
+GP.6), with the undecided parts drawn dashed.
 
-![After migration day: a developer commits as their npub and the push guard refuses real data; the change goes to gitworkshop as a pull request, whose checks are not decided yet; a maintainer merges it into main on gitworkshop; to-github.sh, run by hand, turns each npub into the person's GitHub name through a local authors file and fast-forwards the new private GitHub repository's main; its CI runs, and deploy reaches the test server through its own Google Cloud trust. The old repository stays archived as the private backup; where Report an Issue tickets go is not decided](after-migration-mirror.svg)
+![After migration day: a developer commits as their npub and the push guard refuses real data; the change goes to gitworkshop as a pull request, where ngit-ci runs the CI jobs with no secrets; a maintainer merges it into main on gitworkshop. After each merge, CD runs from gitworkshop (how it starts and signs in to Google Cloud is not decided), and the same commits are pushed to the private GitHub mirror as a fast-forward, where nothing runs. The old repository stays archived as the private backup; where Report an Issue tickets go is not decided](after-migration-mirror.svg)
 
 ---
 
