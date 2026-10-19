@@ -171,10 +171,27 @@ the code deals with explicitly:
   delete). Filtered by age on the client, not actually removed.
 - A message sent into a group the peer can never join (see "Logout, relogin,
   and abandoned groups" above) is *recovered*, not *prevented*: the redelivery
-  needs the sender's socket to still be around when the peer comes back and
-  welcomes them into a new group — reopening the chat within 24h is enough,
-  since the welcome replays from the relay backlog, but logging out first wipes
-  the sender's own copy and loses it for good. Preventing it needs either a
-  join acknowledgement from the peer (so a sender queues instead of publishing
-  into an unconfirmed group) or NIP-09 deletes of one's own key packages on
-  logout, which depends on relays honoring them.
+  needs the sender's app to run again after the peer comes back and welcomes
+  them into a new group. Opening the site within 7 days is enough (the
+  invitation window with offline delivery on): the background catch-up follows
+  the invitation and re-sends without the chat being opened. Logging out first
+  wipes the sender's own copy and loses it for good. Logout now asks relays to
+  delete this device's key package (NIP-09, best effort), so fewer groups get
+  built on dead keys, but a relay may ignore the request. Preventing the case
+  entirely needs a join acknowledgement from the peer, so a sender queues
+  instead of publishing into an unconfirmed group.
+- Two rooms built at the same moment, with both people typing before either
+  switches, can leave the chat split until the next message. The smaller-key
+  side keeps its room by the tie-break (`keepOwnRoomAgainstInvite`) and the
+  other side follows its invitation (`acceptWelcomeIfMine`), but the other
+  side's typed message in its own room then moves the first side there
+  (`noteStrayMessage`, `followPeerIfMoved`), so they swap. Both messages show,
+  ticks stay at one, and the next typed message from either side converges
+  them; nothing is lost. The reload path (`groupPeerMovedTo`,
+  `followRecordedInvite`) has the same blind spot. Left as is on purpose
+  (2026-10-19): closing it needs a wait-for-proof timer plus a new "I'm here"
+  signal across the follow rule, re-sends and receipts, or a time-window rule
+  that trades it for a different rare glitch (someone who logs out and back in
+  inside the window becomes unreachable for its length). It is rare: a visible
+  chat on the larger-key side waits 9 s for the invitation before building, so
+  it takes a slow relay or two background catch-ups building at once.
