@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import { jwtDecode } from 'jwt-decode';
-import { LoginType, RegisterType, IdType, SignupType, ProfileType, TokenType, AffidavitType, PendingKeyType } from './AuthTypes';
+import { LoginType, RegisterType, IdType, ProfileType, TokenType, AffidavitType, PendingKeyType } from './AuthTypes';
 import { getActiveAuthContext, setActiveAuthContext } from '../Utils/AuthContext';
 
 
@@ -62,24 +62,6 @@ export const useIdState = create<IdType>((set) => ({
         }
     })),
     clearFormData: () => set({ formData: { id: "", liveCheckPhoto: "" } })
-}))
-
-/** Zustand store for signup form (name, email, password, id, face) and setters/clear. */
-export const useSignupState = create<SignupType>((set) => ({
-    formData: {
-        name: "",
-        email: "",
-        password: "",
-        id: "",
-        face: ""
-    },
-    setFormData: (key, value) => set((state) => ({
-        formData: {
-            ...state.formData,
-            [key]: value
-        }
-    })),
-    clearFormData: () => set({ formData: { name: "", email: "", password: "", id: "", face: "" } })
 }))
 
 const closedAffidavitFlow = { open: false, step: "id" as const, mode: "submit" as const };

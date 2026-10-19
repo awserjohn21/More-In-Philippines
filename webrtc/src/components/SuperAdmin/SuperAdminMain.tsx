@@ -4,9 +4,9 @@ import {
   Box, Typography, Button, Divider, Alert, Avatar, Popover, Switch,
   AppBar, Toolbar, Drawer, IconButton, useTheme, useMediaQuery, Skeleton, alpha,
 } from "@mui/material";
-import LockIcon from "@mui/icons-material/Lock";
 import BrandMark from "../Misc/BrandMark";
 import LogoutIcon from "@mui/icons-material/Logout";
+import StatusPage from "../Misc/StatusPage";
 import MenuIcon from "@mui/icons-material/Menu";
 import CloseIcon from "@mui/icons-material/Close";
 import ExpandLessIcon from "@mui/icons-material/ExpandLess";
@@ -23,6 +23,7 @@ import AdminCalendar from "../Admin/Calendar/AdminCalendar";
 import CreateInvitePage from "./Accounts/CreateInvitePage";
 import AccountRosterPanel from "./Accounts/AccountRosterPanel";
 import HostGroupRosterPanel from "./Accounts/HostGroupRosterPanel";
+import HostOrganizationsPanel from "./Accounts/HostOrganizationsPanel";
 import ServerLogsPage from "./ServerLogs/ServerLogsPage";
 import TabPermissionsEditor from "./TabPermissions/TabPermissionsEditor";
 import ProfileBadge from "../ProfileSettings/components/ProfileBadge";
@@ -34,7 +35,7 @@ import { HostPageHeader } from "./hostChrome";
 /** Render closures for each tab's pane. Deliberately NOT part of `tabCatalog.tsx` (a leaf
  * module with no component imports) so that module can be shared with `TabPermissionsEditor`
  * and `Routes.tsx` without pulling in this whole component tree. */
-/** One applicant's review, or the queue. `/superadmin/lawyers/:npub` resolves to the
+/** One applicant's review, or the queue. `/host/lawyers/:npub` resolves to the
  *  `lawyers` tab, so both live behind one renderer and the sidebar stays put across the
  *  click — the detail used to render bare, dropping the shell entirely. */
 function LawyerOnboardingPane() {
@@ -52,6 +53,7 @@ const TAB_RENDERERS: Record<TabKey, () => React.ReactNode> = {
       <CreateInvitePage />
       <AccountRosterPanel />
       <HostGroupRosterPanel />
+      <HostOrganizationsPanel />
     </>
   ),
   logs: () => <ServerLogsPage />,
@@ -85,12 +87,12 @@ const SIDEBAR_WIDTH = 238;
 const ON_DARK_FALLBACK = "#F7EDE4";
 
 const ROLE_LOGOUT_PATH: Record<string, string> = {
-  super_admin: "/superadmin/login",
+  super_admin: "/host/login",
   paralegal: "/paralegal/login",
 };
 
 /** Resolves the current pathname to a tab key, tolerating a trailing-slash sub-path
- * (e.g. `/superadmin/lawyers/some-npub` still matches the `lawyers` tab). */
+ * (e.g. `/host/lawyers/some-npub` still matches the `lawyers` tab). */
 function matchTabKey(pathname: string): TabKey | undefined {
   return TAB_ORDER.find((key) => {
     const p = TAB_META[key].path;
@@ -129,7 +131,7 @@ function SuperAdminMain() {
     clearAccessToken();
     setAuthContext(null);
     clearNamespacedAccountInfo(activeRole);
-    navigate(ROLE_LOGOUT_PATH[activeRole] ?? "/superadmin/login");
+    navigate(ROLE_LOGOUT_PATH[activeRole] ?? "/host/login");
   };
 
   // Catalog order, not the server's `ORDER BY tab_key` (alphabetical) — deterministic sidebar
@@ -383,25 +385,21 @@ function SuperAdminMain() {
     if (!routeTabKey || !isGranted) {
       const deniedLabel = routeTabKey ? TAB_META[routeTabKey].label : "This section";
       return (
-        <Alert
-          severity="warning"
-          icon={<LockIcon fontSize="inherit" />}
-          action={
+        <Box sx={{ minHeight: "70vh", display: "flex", flexDirection: "column" }}>
+        <StatusPage
+          code={403}
+          face="forbidden"
+          title="Tab not available"
+          body={`Your account doesn't have access to ${deniedLabel}. Ask a Super Admin to enable it under Tab Permissions.`}
+          actions={
             firstPermittedTabKey ? (
-              <Button
-                color="inherit"
-                size="small"
-                onClick={() => navigate(TAB_META[firstPermittedTabKey].path)}
-              >
+              <Button variant="contained" onClick={() => navigate(TAB_META[firstPermittedTabKey].path)}>
                 Go to {TAB_META[firstPermittedTabKey].label}
               </Button>
             ) : undefined
           }
-        >
-          <Typography sx={{ fontWeight: 600, mb: 0.5 }}>Tab not available</Typography>
-          Your account doesn't have access to <strong>{deniedLabel}</strong>. Ask a Super Admin
-          to enable it under Tab Permissions.
-        </Alert>
+        />
+        </Box>
       );
     }
 

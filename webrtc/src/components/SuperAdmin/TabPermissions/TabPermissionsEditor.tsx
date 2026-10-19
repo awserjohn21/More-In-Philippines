@@ -47,7 +47,7 @@ function TabPermissionsEditor() {
     setLoading(true);
     setError(null);
     try {
-      const resp = await api.get<TabPermissionRow[]>("/api/superadmin/tab_permissions");
+      const resp = await api.get<TabPermissionRow[]>("/api/host/tab_permissions");
       const nextMatrix = {} as Matrix;
       const nextEligible = {} as EligibleMap;
       for (const row of resp.data) {
@@ -94,7 +94,7 @@ function TabPermissionsEditor() {
           enabled: !!matrix[tabKey]?.[role],
         }))
       );
-      await api.put("/api/superadmin/tab_permissions", { updates });
+      await api.put("/api/host/tab_permissions", { updates });
       await load();
       await reloadTabPermissions({ force: true });
       showAlert("Tab permissions saved", "success");

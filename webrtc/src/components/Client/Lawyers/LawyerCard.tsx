@@ -8,6 +8,7 @@ import {
   Skeleton,
   Stack,
   Typography,
+  type Theme,
 } from '@mui/material';
 import { keyframes } from '@mui/system';
 import PlaceOutlinedIcon from '@mui/icons-material/PlaceOutlined';
@@ -61,6 +62,19 @@ const cardSx = {
   },
 } as const;
 
+// A listing-only card is not clickable, so no lift; a thin accent strip carries the brand instead.
+const listingSx = {
+  position: 'relative',
+  '&::before': {
+    content: '""',
+    position: 'absolute',
+    inset: '0 0 auto 0',
+    height: 3,
+    background: (t: Theme) => `linear-gradient(90deg, ${t.palette.primary.main}, ${t.palette.brand?.goldBright ?? t.palette.secondary.main})`,
+  },
+  '&:hover, &:focus-within': { boxShadow: 3, borderColor: 'primary.main', transform: 'none' },
+} as const;
+
 /** Shared by the landing showcase (`compact`: no bio or address, so the landing page fits one
  *  screen) and the `/lawyers` directory. Only approved lawyers are listed, so the avatar check
  *  is unconditional. */
@@ -71,7 +85,8 @@ export function LawyerCard({
   compact = false,
 }: {
   lawyer: Lawyer;
-  onBook: (lawyer: Lawyer) => void;
+  /** Omitted on the landing page: the card is a listing only, booking needs a sign-in. */
+  onBook?: (lawyer: Lawyer) => void;
   index?: number;
   compact?: boolean;
 }) {
@@ -86,6 +101,7 @@ export function LawyerCard({
       elevation={0}
       sx={{
         ...cardSx,
+        ...(onBook ? {} : listingSx),
         animation: `${enter} 260ms ease-out both`,
         animationDelay: `${index * 60}ms`,
         '@media (prefers-reduced-motion: reduce)': {
@@ -153,23 +169,25 @@ export function LawyerCard({
           </Stack>
         )}
 
-        <Box sx={{ mt: 'auto', pt: 1 }}>
-          <Button
-            variant="contained"
-            fullWidth
-            onClick={() => onBook(lawyer)}
-            aria-label={`Book appointment with ${lawyer.name}`}
-            sx={{ borderRadius: 999, letterSpacing: '0.02em', fontWeight: 700, minHeight: 44 }}
-          >
-            {compact ? 'Book' : 'Book appointment'}
-          </Button>
-        </Box>
+        {onBook && (
+          <Box sx={{ mt: 'auto', pt: 1 }}>
+            <Button
+              variant="contained"
+              fullWidth
+              onClick={() => onBook(lawyer)}
+              aria-label={`Book appointment with ${lawyer.name}`}
+              sx={{ borderRadius: 999, letterSpacing: '0.02em', fontWeight: 700, minHeight: 44 }}
+            >
+              {compact ? 'Book' : 'Book appointment'}
+            </Button>
+          </Box>
+        )}
       </CardContent>
     </Card>
   );
 }
 
-export function LawyerCardSkeleton({ compact = false }: { compact?: boolean }) {
+export function LawyerCardSkeleton({ compact = false, bookable = true }: { compact?: boolean; bookable?: boolean }) {
   const avatar = compact ? 48 : 64;
   return (
     <Card elevation={0} aria-hidden sx={{ ...cardSx, '&:hover, &:focus-within': { transform: 'none' } }}>
@@ -180,7 +198,7 @@ export function LawyerCardSkeleton({ compact = false }: { compact?: boolean }) {
         </Stack>
         <Skeleton variant="text" width="90%" />
         <Skeleton variant="text" width="70%" />
-        <Skeleton variant="rounded" width="100%" height={44} sx={{ mt: 1 }} />
+        {bookable && <Skeleton variant="rounded" width="100%" height={44} sx={{ mt: 1 }} />}
       </CardContent>
     </Card>
   );

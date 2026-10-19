@@ -11,8 +11,8 @@
 //!   challenge-response mints a `host` token.
 //!
 //! What stays `super_admin` is not a role value but a **context key** the browser already holds: the
-//! `X-Auth-Context` header it sends, the `refresh_token_super_admin` cookie name, the `/superadmin/*` and
-//! `/api/superadmin/*` paths, and the `accountInfo.super_admin` localStorage key. Those select which cookie
+//! `X-Auth-Context` header it sends, the `refresh_token_super_admin` cookie name and the
+//! `accountInfo.super_admin` localStorage key. Those select which cookie
 //! to read and carry no authority; see `global_auth::refresh_cookie_name_for_role`.
 //!
 //! Use these helpers at every site that asks "is this the Host?" rather than comparing to a literal.

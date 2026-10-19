@@ -1,5 +1,5 @@
 //! Admin-provisioned account invites (Paralegal). See
-//! `api::user_invites` for the handlers and `db/migrations/010_user_invites_and_paralegal.sql`
+//! `api::user_invites` for the handlers and `db/migrations/archive/010_user_invites_and_paralegal.sql`
 //! for the schema. Raw invite tokens are never persisted -- only their SHA-256 hash is.
 
 use chrono::{DateTime, Utc};

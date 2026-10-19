@@ -246,7 +246,7 @@ Each on-chain payment becomes **direct** (issued on the lawyer's store) or **cus
 ### Size estimate
 **MEDIUM** — comparable to the Lightning Path A effort, plus one new credential-encryption surface. No heavyweight crates beyond `aes-gcm` (already used in the main backend); **no `bitcoin`/BIP32/explorer code** — BTCPay does the derivation and confirmation.
 
-### 11.1 DB — migration `db/migrations/016_lawyer_btcpay_credentials.sql` (+ mirror into `webrtc/db/dump.sql`)
+### 11.1 DB — migration `db/migrations/archive/016_lawyer_btcpay_credentials.sql` (+ mirror into `webrtc/db/dump.sql`)
 ```sql
 ALTER TABLE public.users
   ADD COLUMN IF NOT EXISTS btcpay_url TEXT,
@@ -261,31 +261,31 @@ ALTER TABLE public.btcpay_onchain_payments
 
 ### 11.2 Credential encryption (the one new security surface)
 URL + store_id are low-sensitivity identifiers; the **API key is the only secret**.
-- **Write / encrypt (main backend — already has `aes-gcm`):** extend `UpdatePaymentSettingsRequest` + `update_payment_settings` in [database_admin.rs](../src-rust/src/components/database/database_admin.rs) to accept `btcpay_url`, `btcpay_store_id`, `btcpay_api_key`; encrypt the key via `encrypt_message` in [message_crypto.rs](../src-rust/src/components/services/message_crypto.rs) and store ciphertext + nonce. **Write-only** — never returned by any endpoint.
+- **Write / encrypt (main backend — already has `aes-gcm`):** extend `UpdatePaymentSettingsRequest` + `update_payment_settings` in [database_admin.rs](../../src-rust/src/components/database/database_admin.rs) to accept `btcpay_url`, `btcpay_store_id`, `btcpay_api_key`; encrypt the key via `encrypt_message` in [message_crypto.rs](../../src-rust/src/components/services/message_crypto.rs) and store ciphertext + nonce. **Write-only** — never returned by any endpoint.
 - **Read / decrypt (paywall — add `aes-gcm = "0.10"`):** a small decrypt helper mirroring `decrypt_message`, used at invoice/poll time.
 - **Key:** a dedicated `BTCPAY_CRED_ENCRYPTION_KEY` (32-byte hex) in both services (they share the DB); fail-loud on missing/short key, like `CHAT_ENCRYPTION_KEY`.
 - **Scope:** the API key must be a **restricted, invoice-only** BTCPay key — never admin (documented in Appendix A).
 
 ### 11.3 Per-lawyer client factory (paywall)
-Add `load_lawyer_btcpay(db, lawyer_id) -> Option<BtcPayClient>` near [config.rs `btcpay_client`](../src-rust/paywall/src/config.rs): SELECT the lawyer's BTCPay columns, decrypt the key, build `BtcPayClient::new(url, key, store_id)`; `None` when unset → caller uses the global client (fallback). Mirrors the Lightning direct-vs-fallback choice.
+Add `load_lawyer_btcpay(db, lawyer_id) -> Option<BtcPayClient>` near [config.rs `btcpay_client`](../../src-rust/paywall/src/config.rs): SELECT the lawyer's BTCPay columns, decrypt the key, build `BtcPayClient::new(url, key, store_id)`; `None` when unset → caller uses the global client (fallback). Mirrors the Lightning direct-vs-fallback choice.
 
-### 11.4 `generate_onchain_payment` — [btcpay_onchain.rs](../src-rust/paywall/src/handlers/btcpay_onchain.rs)
+### 11.4 `generate_onchain_payment` — [btcpay_onchain.rs](../../src-rust/paywall/src/handlers/btcpay_onchain.rs)
 Fetch the lawyer's BTCPay creds alongside `onchain_address` + fee, then branch:
 - **Direct:** creds present → build the lawyer's client, `create_onchain_invoice(fee, return_url)` on **their** store (address from their xpub), store row `is_direct = TRUE` + `forwarded = TRUE`, return **their** `checkout_url`.
 - **Custodial fallback:** else if `onchain_address` present → existing platform path, `is_direct = FALSE`.
 - **Neither:** existing "no on-chain address configured" error.
 
-### 11.5 `check_onchain_payment` — [btcpay_onchain.rs](../src-rust/paywall/src/handlers/btcpay_onchain.rs)
+### 11.5 `check_onchain_payment` — [btcpay_onchain.rs](../../src-rust/paywall/src/handlers/btcpay_onchain.rs)
 Load the row (+`is_direct`). **Direct:** rebuild the lawyer's client via `load_lawyer_btcpay(db, payment.lawyer_id)`, poll **their** store; mark paid/settled; **no forwarding** (`forward_error` always null); creds gone/unreachable → transient "waiting". **Fallback:** existing platform poll + forwarder, unchanged. Response fields identical → **frontend untouched**.
 
-### 11.6 Keep the forwarder off direct invoices — [forwarder.rs](../src-rust/paywall/src/services/forwarder.rs)
+### 11.6 Keep the forwarder off direct invoices — [forwarder.rs](../../src-rust/paywall/src/services/forwarder.rs)
 Add `AND is_direct = FALSE` to the `onchain_payment_forwarder` select (direct rows are already `forwarded = TRUE`; explicit belt-and-suspenders). `send_onchain`, the platform hot wallet, and the forwarder all **stay** — serving fallback invoices only.
 
-### 11.7 Frontend — [Wallet.tsx](../src/components/ProfileSettings/components/Wallet.tsx)
+### 11.7 Frontend — [Wallet.tsx](../../src/components/ProfileSettings/components/Wallet.tsx)
 Three lawyer-only fields under the on-chain section: **BTCPay URL**, **Store ID**, **API key** (write-only — render "••• set", never echo back), sent in the existing `PATCH /db_api/user/payment_settings`. Keep the `onchain_address` field (drives the fallback). Helper copy: fill in BTCPay → payments settle directly to you; leave blank → custodial fallback. Optional: a paywall `GET /probe-btcpay` that pings the lawyer's `/stores/{id}` and returns a non-blocking reachability warning on save (mirrors the LNURL probe). The `PaymentModal` on-chain flow needs **no change**.
 
 ### 11.8 Files to modify
-- `db/migrations/016_lawyer_btcpay_credentials.sql` (new) + `webrtc/db/dump.sql` (mirror both column sets)
+- `db/migrations/archive/016_lawyer_btcpay_credentials.sql` (new) + `webrtc/db/dump.sql` (mirror both column sets)
 - `webrtc/src-rust/paywall/Cargo.toml` (add `aes-gcm`)
 - `webrtc/src-rust/paywall/src/config.rs` (`load_lawyer_btcpay` + decrypt helper)
 - `webrtc/src-rust/paywall/src/handlers/btcpay_onchain.rs` (direct/fallback branch in generate + check)
@@ -296,7 +296,7 @@ Three lawyer-only fields under the on-chain section: **BTCPay URL**, **Store ID*
 - (optional) paywall `/probe-btcpay` route + `main.rs`
 
 ### 11.9 Reuse, do not rebuild
-- `encrypt_message` / `decrypt_message` + key-loading in [message_crypto.rs](../src-rust/src/components/services/message_crypto.rs).
+- `encrypt_message` / `decrypt_message` + key-loading in [message_crypto.rs](../../src-rust/src/components/services/message_crypto.rs).
 - `BtcPayClient` on-chain methods (`create_onchain_invoice`, `check_onchain_invoice`) — called on the *lawyer's* client.
 - The existing custodial handlers / forwarder / `send_onchain` — kept verbatim as the fallback.
 - The Lightning `invoices.verify_url` direct/fallback pattern — copy its shape for `is_direct`.

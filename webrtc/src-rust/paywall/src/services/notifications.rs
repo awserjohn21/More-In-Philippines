@@ -23,7 +23,7 @@ use sqlx::{Pool, Postgres};
 /// makes the pair idempotent per payment.
 ///
 /// This relies on the `idx_notifications_dedupe` unique index
-/// (`db/migrations/062_notifications_dedupe_unique_index.sql`) rather than a
+/// (`db/migrations/archive/062_notifications_dedupe_unique_index.sql`) rather than a
 /// check-then-insert (`SELECT ... WHERE NOT EXISTS`): that pattern is two separate
 /// statements, so two concurrent polls can both see "no matching row" before either
 /// commits, and both insert. `ON CONFLICT DO NOTHING` pushes the dedupe into the single

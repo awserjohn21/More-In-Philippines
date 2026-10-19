@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import React, { createContext, useCallback, useEffect, useMemo, useState } from "react";
 import { Alert as MuiAlert, Dialog, DialogActions, DialogContent, DialogContentText, DialogTitle, Button, Snackbar, ThemeProvider, useTheme } from "@mui/material";
 import { useAlertTheme } from "../States/AlertThemeState";
 
@@ -156,6 +156,3 @@ export const AlertProvider = ({ children }: { children: React.ReactNode }) => {
         </AlertContext.Provider>
     );
 };
-
-/** Returns showAlert and showConfirm for use in components. */
-export const useAlert = () => useContext(AlertContext);

@@ -47,34 +47,66 @@ unaffected either way; it's the sole authoritative mechanism regardless of NIP-5
 [lawyer-badge-architecture.md](lawyer-badge-architecture.md) for why NIP-58 is additive-only,
 never the primary mechanism.
 
-## 3. Org directory entry (kind 30778)
+## 3. Apply to the MoreInLaw directory (kind 30779, then 30778)
 
 This is the piece that lets a verifier confirm "this Host operator pubkey belongs to a
-legitimate MoreInLaw Host" — signed by the platform maintainer key
-(`AUTODRAFTER_SECRET`, not your own `HOST_OPERATOR_NSEC`), completing the two-tier signing
-model described in [lawyer-badge-architecture.md](lawyer-badge-architecture.md#nostr-badge-layer).
+legitimate MoreInLaw Host". It is a two-step handshake, so no Host ever holds the maintainer key:
+
+1. **You apply.** Your instance publishes a **kind-30779 registration**, signed with **your own**
+   `HOST_OPERATOR_NSEC`, to `HOST_BADGE_RELAYS`. It is a claim, nothing more.
+2. **The maintainer vouches.** The maintainer instance reads registrations from the relays, lists
+   yours as *pending*, and checks that your site really answers for it: it calls
+   `<your API>/api/host_identity` and requires your slug and operator key back. A Super Admin on
+   the maintainer instance then approves it, and only then is the **kind-30778 directory entry**
+   published, signed by the maintainer key (`AUTODRAFTER_SECRET`, held by the maintainer instance
+   alone). This completes the two-tier signing model in
+   [lawyer-badge-architecture.md](lawyer-badge-architecture.md#nostr-badge-layer).
+
+You do **not** need `AUTODRAFTER_SECRET`; leave it unset.
 
 | Var | Purpose |
 |---|---|
-| `HOST_ORG_SLUG` | Unique identifier for your org, e.g. `gaming-firm`. Becomes the event's `d` tag — pick something stable, since changing it later publishes under a new slot rather than updating the old one. |
-| `HOST_ORG_NAME` | Human-readable org/firm name. |
-| `HOST_ORG_URL` | Your instance's public URL. |
+| `HOST_ORG_SLUG` | Unique identifier for your org, `a-z`, `0-9` and `-`, 2 to 63 characters, e.g. `gaming-firm`. Becomes the directory entry's `d` tag, so it is **fixed for your organization's life**: a registration that changes it is rejected, and the maintainer has to remove the old listing first. |
+| `HOST_ORG_NAME` | Human-readable org/firm name, up to 120 characters. |
+| `HOST_ORG_URL` | Your public site **origin**: `https://`, lowercase, no path, no trailing slash (`https://example.org`). The phone app compares it exactly against the login it signs, so another spelling of the same site would break sign-in. |
+| `HOST_API_URL` *(optional)* | Where clients reach your API. Default: `HOST_ORG_URL` + `/backend`, which is how the shipped Caddy config routes it. No trailing slash. |
+| `HOST_ORG_GEOHASH` *(optional)* | 1 to 12 geohash characters, so the app can sort "nearest organizations". |
+| `HOST_BADGE_RELAYS` | Where the registration is published (1 to 10 `wss://` relays). **Must overlap the maintainer's `REGISTRY_RELAYS`**, or your application is never seen. |
 
-All three must be set together. Publishing reuses `AUTODRAFTER_SECRET` (already required at
-boot) and `HOST_BADGE_RELAYS` above — no separate key or relay list to configure.
+`HOST_ORG_SLUG`, `HOST_ORG_NAME`, `HOST_ORG_URL` and `HOST_BADGE_RELAYS` are required together.
 
-Unlike badge issuance, this isn't published automatically on any account lifecycle event —
-a Super Admin triggers it explicitly:
+### Applying
 
-```
-POST /api/superadmin/host_group/directory/republish
-```
+A Super Admin on **your** instance presses **Publish registration** in the "MoreInLaw Directory"
+panel under `/host/accounts` (or `POST /api/host/organization/directory/republish`). A successful
+response returns the registration's event id. Re-publish after changing any value above, or after
+rotating `HOST_OPERATOR_NSEC`: a rotated key counts as a different Host, so tell the maintainer,
+who removes the old listing before the new one can be approved.
 
-(Bearer-authed, `super_admin` only.) A successful response returns the published event id.
-Re-run this any time `HOST_ORG_NAME`/`HOST_ORG_URL` change, or after rotating
-`HOST_OPERATOR_NSEC` (the `p` tag needs to point at your current operator pubkey). There is
-no admin UI button for this endpoint yet (unlike the roster below) — trigger it directly
-(Postman, curl, or your own script) with a `super_admin` bearer token.
+Changing `HOST_ORG_URL` or `HOST_API_URL` on an approved organization puts it **back to pending**
+until the site proves the new address again. Changing the name, geohash or relays does not.
+
+### The maintainer's side
+
+Only the maintainer instance (the one with `AUTODRAFTER_SECRET` set) has the registry. In the same
+panel it shows every applicant with its status and whether its address has been proved:
+
+| Action | What it does |
+|---|---|
+| **Check relays now** | Reads registrations immediately instead of waiting for the timer (`REGISTRY_SYNC_SECS`, default 600). |
+| **Re-check** | Asks the site for `/api/host_identity` again. |
+| **Approve** | Disabled until the address is proved; proves it once more, then publishes the 30778 entry. |
+| **Suspend** / **Remove** | Publishes a deletion plus a status-tagged entry, so the app stops listing it. A removed organization stays removed even if it keeps applying. |
+| **Republish all** | Signs and publishes every approved entry again, for relays that lost them. |
+
+Env on the maintainer instance: `AUTODRAFTER_SECRET`, and optionally `REGISTRY_RELAYS` (default:
+its own `HOST_BADGE_RELAYS`) and `REGISTRY_SYNC_SECS`. For local development only,
+`REGISTRY_ALLOW_PRIVATE_URLS=true` lets the address check reach `http://` and private hosts; it is
+never set in a deployment.
+
+The address check refuses private, loopback and link-local addresses, follows no redirects and
+reads at most 4 KB, because it calls a URL that anyone who can publish to a relay could have
+chosen. At most 200 applications wait in *pending* at a time.
 
 ## 4. Host-group roster (kind 30000) — informational only
 
@@ -83,8 +115,8 @@ roster" — a list of your instance's non-deactivated staff and lawyers (clients
 members), published as scaffolding for a not-yet-built host-group chat feature. There's
 nothing to configure specifically for it; it republishes automatically on lawyer approval,
 paralegal invite redemption, and deactivation/reactivation. A Super Admin can also force a
-manual refresh from the "Host Group Roster" panel under `/superadmin/accounts` (or
-`POST /api/superadmin/host_group/roster/republish` directly). Safe to ignore until the
+manual refresh from the "Host Group Roster" panel under `/host/accounts` (or
+`POST /api/host/organization/roster/republish` directly). Safe to ignore until the
 host-group chat feature ships.
 
 ## Summary: minimum env for full badge/directory functionality
@@ -101,5 +133,6 @@ HOST_ORG_NAME="<Your Firm Name>"
 HOST_ORG_URL=https://<your-domain>
 ```
 
-Then, once deployed: log in as Super Admin and republish the roster from the admin UI, and
-hit the directory-republish endpoint directly, to publish your org's first entries.
+Then, once deployed: log in as Super Admin under `/host/accounts`, republish the roster, and
+press **Publish registration** in the "MoreInLaw Directory" panel to apply to the directory. Ask
+the maintainer to approve it; your organization is listed in the app once they do.

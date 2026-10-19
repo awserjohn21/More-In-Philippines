@@ -1,3 +1,10 @@
+// Orders the Clients tab's matters and attaches each waiting booking to its matter, so the card
+// shows the right client's request.
+//
+// This runs when the Clients tab builds its list. It goes wrong as: a waiting request showing under
+// the wrong client or not at all, a booking older than matters that has no card to sit on, or
+// matters listed in the wrong order (most recent activity should come first).
+
 /**
  * Helpers for the Clients tab, which is built on matters.
  *

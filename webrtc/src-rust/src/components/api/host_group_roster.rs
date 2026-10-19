@@ -1,6 +1,6 @@
 //! Super-Admin-only endpoints for the NIP-51 kind-30000 host-group roster (see
-//! `services::nostr_roster`). Mounted under `/superadmin/host_group`, same guard order as
-//! `/superadmin/host_github_config`.
+//! `services::nostr_roster`). Mounted under `/host/organization`, same guard order as
+//! `/host/github_config`.
 
 use actix_web::{web, HttpResponse};
 use sqlx::PgPool;
@@ -14,7 +14,7 @@ use crate::components::structs::host_group_roster::{
     HostGroupRosterResponse, RepublishHostGroupRosterResponse,
 };
 
-/// GET /api/superadmin/host_group/roster — current membership (from Postgres, no relay
+/// GET /api/host/organization/roster — current membership (from Postgres, no relay
 /// round-trip) plus metadata from the last publish.
 pub async fn get_host_group_roster(pool: web::Data<PgPool>) -> Result<HttpResponse, ApiError> {
     let members = fetch_roster_members(pool.get_ref()).await?;
@@ -42,7 +42,7 @@ pub async fn get_host_group_roster(pool: web::Data<PgPool>) -> Result<HttpRespon
     }))
 }
 
-/// POST /api/superadmin/host_group/roster/republish — recomputes membership from Postgres,
+/// POST /api/host/organization/roster/republish — recomputes membership from Postgres,
 /// signs and publishes the kind-30000 event, and returns the result. Unlike badge publishing,
 /// failures here are surfaced to the caller (see `nostr_roster` module doc).
 pub async fn republish_host_group_roster(

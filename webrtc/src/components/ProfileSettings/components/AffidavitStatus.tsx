@@ -28,6 +28,8 @@ import IdVerification from "../../Admin/Auth/signup/idVerification";
 import AffidavitGeneration from "../../Admin/Auth/signup/affidavitGeneration";
 import AffidavitScreening from "../../Admin/Auth/signup/affidavitScreening";
 import FaceVerification from "../../Admin/Auth/signup/faceVerification";
+import { WEB_LAWYER_SIGNUP_ENABLED } from "../../../config/api";
+import { useProductName } from "../../States/BrandingState";
 
 interface AffidavitStatusProps {
   npub: string;
@@ -101,6 +103,7 @@ const FLOW_STEPS: Record<FlowMode, { key: FlowStep; label: string }[]> = {
  * same order the wizard used them (IBP/ID capture, then generation+submission,
  * then face-match) — rather than rebuilding any of that logic. */
 export default function AffidavitStatus({ npub }: AffidavitStatusProps) {
+  const productName = useProductName();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [latest, setLatest] = useState<AffidavitScreeningSubmission | null>(null);
@@ -452,7 +455,13 @@ export default function AffidavitStatus({ npub }: AffidavitStatusProps) {
               </Alert>
             )}
 
-            {attemptCount >= MAX_AFFIDAVIT_ATTEMPTS ? (
+            {!WEB_LAWYER_SIGNUP_ENABLED ? (
+              // The web submission endpoints answer 410 when this is off; point to the app instead.
+              <Alert severity="info" sx={{ mt: 3 }}>
+                Lawyer verification now happens in the {productName} app. Submit or resubmit your
+                documents there.
+              </Alert>
+            ) : attemptCount >= MAX_AFFIDAVIT_ATTEMPTS ? (
               <Alert severity="warning" sx={{ mt: 3 }}>
                 You've reached the maximum number of submission attempts ({MAX_AFFIDAVIT_ATTEMPTS}).
                 Please use "Report an Issue" below to request manual review from our team.

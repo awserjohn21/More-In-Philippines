@@ -68,28 +68,6 @@ async function throwBlossomHttpError(response: Response, fallbackMessage: string
 }
 
 /**
- * BUD-06 preflight (`HEAD /media/upload`): asks the server whether it would accept an upload of
- * this size before any bytes are sent, so an oversized file fails fast rather than after pushing
- * it. `message`, when present, comes from the server's `X-Reason` header.
- */
-export async function preflightUpload(
-  server: string,
-  sizeBytes: number,
-): Promise<{ ok: boolean; message?: string }> {
-  const base = server.trim().replace(/\/+$/, "");
-
-  const response = await fetch(`${base}/media/upload`, {
-    method: "HEAD",
-    headers: {
-      "X-Content-Length": sizeBytes.toString(),
-      "X-Content-Type": "application/octet-stream",
-    },
-  });
-
-  return { ok: response.ok, message: response.headers.get("X-Reason") ?? undefined };
-}
-
-/**
  * Uploads an already-encrypted attachment blob to `server` (BUD-02 `PUT /media/upload`).
  * Returns the server's reported blob URL. `bytes` must already be MIP-04 ciphertext -- encrypt
  * client-side (AD-101 M1) before calling this, never upload plaintext.

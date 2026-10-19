@@ -1,3 +1,13 @@
+// The lawyer's Clients tab: one card per open matter, with the client's name, how many
+// consultations they have had, the last and next dates, and any booking waiting on the lawyer
+// with its payment proof and Confirm and Decline buttons.
+//
+// This runs when a lawyer opens the Clients tab. It goes wrong as: "No matters yet" shown to a lawyer
+// who has clients (loading the matters failed and was only logged, so the page looks empty), a
+// client shown as "Unknown client" or as a long key instead of a name (no profile could be found),
+// "View payment proof" reporting "That proof is no longer stored.", a request that stays on the card
+// after Confirm or Decline, or the buttons staying greyed out while the answer is sent.
+
 import { useEffect, useState } from "react";
 import { Alert, Box, Button, Chip, Container, Typography, CardContent, Skeleton } from "@mui/material";
 import api from "../../Utils/apiClient";
@@ -127,6 +137,9 @@ function Stat({ label, value }: { label: string; value: string }) {
  * The card previously ended in an "Open file" button whose only effect was an alert reading
  * "Opening file · <name>". It opened nothing, so it is gone rather than left to look live.
  */
+// Shows the lawyer's open matters and the bookings waiting on them. Confirm and Decline here
+// answer the client's booking; a failed answer shows the server's message and leaves the request
+// in place.
 export default function ClientsPage() {
   const [clients, setClients] = useState<MatterRow[]>([]);
   const [loading, setLoading] = useState(true);

@@ -3,6 +3,7 @@ import { BrowserRouter as Router, Routes, Route, Outlet, useLocation, Navigate }
 import { NewMessageCard } from '../Chat/NewMessageCard';
 import GuestOnlyRoute from './GuestOnlyRoute';
 import RedirectToLogin from './RedirectToLogin';
+import LegacyHostRedirect from './LegacyHostRedirect';
 import UnifiedLogin from '../Auth/UnifiedLogin';
 import { ROLE_HOME } from '../Auth/loginPolicy';
 import ProtectedRoute from './ProtectedRoute';
@@ -12,6 +13,7 @@ import App from '../../App';
 import SessionPage from '../SessionPage';
 import AdminMain from '../Admin/AdminMain';
 import Signup from '../Admin/Auth/signup/signup';
+import LawyerSignupGate from '../Admin/Auth/signup/LawyerSignupGate';
 import CSignup from '../Client/Auth/CSignup';
 import CGenerateKey from '../Client/Auth/CGenerateKey';
 import CHome from '../Client/Home';
@@ -38,7 +40,10 @@ import AcceptInvitePage from '../Auth/AcceptInvitePage';
 import AppTopBar, { type ClientTab } from '../Client/AppTopBar';
 import LawyerTopBar, { type LawyerTab } from '../Admin/LawyerTopBar';
 import NotFoundPage from '../Misc/NotFoundPage';
+import BugTestingPage from '../BugTesting/BugTestingPage';
 import ProBonoDownloadReminder from '../Screening/ProBonoDownloadReminder';
+import { EmbedClientLayout, EmbedLawyerLayout } from './EmbedLayouts';
+import { EMBED_PREFIX } from './embedRoutes';
 const StatusPage = lazy(() => import('../Status/StatusPage'));
 const AboutPage = lazy(() => import('../About/AboutPage'));
 
@@ -101,6 +106,79 @@ function LawyerLayout() {
   );
 }
 
+/* One guarded element per page, shared by the normal tree and the `EMBED_PREFIX` tree below so
+   the two can never disagree about who may open a page. */
+const guarded = {
+  home: (
+    <ProtectedRoute fallbackPath='/login' allowedRoles={["client"]}>
+      <CHome />
+    </ProtectedRoute>
+  ),
+  consultations: (
+    <ProtectedRoute fallbackPath='/login' allowedRoles={["client"]}>
+      <ConsultationsPage />
+    </ProtectedRoute>
+  ),
+  profile: (
+    <ProtectedRoute fallbackPath='/admin' allowedRoles={["client", "lawyer"]}>
+      <Profile />
+    </ProtectedRoute>
+  ),
+  adminDashboard: (
+    <ProtectedRoute fallbackPath='/admin' allowedRoles={["lawyer"]} requireApproved>
+      <AdminMain />
+    </ProtectedRoute>
+  ),
+  adminCalendar: (
+    <ProtectedRoute fallbackPath='/admin' allowedRoles={["lawyer"]} requireApproved>
+      <LawyerCalendar />
+    </ProtectedRoute>
+  ),
+  adminClients: (
+    <ProtectedRoute fallbackPath='/admin' allowedRoles={["lawyer"]}>
+      <ClientsPage />
+    </ProtectedRoute>
+  ),
+  // `requireApproved` matches the referral endpoints, which are guarded by
+  // require_approved_lawyer_role. Without it an unapproved lawyer reaches this
+  // page and collects 403s from every action on it.
+  adminCounsel: (
+    <ProtectedRoute fallbackPath='/admin' allowedRoles={["lawyer"]} requireApproved>
+      <CounselPage />
+    </ProtectedRoute>
+  ),
+  adminGain: (
+    <ProtectedRoute fallbackPath='/admin' allowedRoles={["lawyer"]}>
+      <GainPage />
+    </ProtectedRoute>
+  ),
+  bookingDetail: (
+    <ProtectedRoute fallbackPath='/admin' allowedRoles={["lawyer"]} requireApproved>
+      <BookingDetailPage />
+    </ProtectedRoute>
+  ),
+  lawyerBookings: (
+    <ProtectedRoute fallbackPath='/login' allowedRoles={["client"]}>
+      <Calendar />
+    </ProtectedRoute>
+  ),
+  book: (
+    <ProtectedRoute fallbackPath='/login' allowedRoles={["client", "lawyer"]}>
+      <BookingPage />
+    </ProtectedRoute>
+  ),
+  certificate: (
+    <ProtectedRoute fallbackPath='/login' allowedRoles={["client"]}>
+      <CertificateScreeningPage />
+    </ProtectedRoute>
+  ),
+  lawyerScreening: (
+    <ProtectedRoute fallbackPath='/admin' allowedRoles={["lawyer"]} requireApproved>
+      <LawyerScreeningQueuePage />
+    </ProtectedRoute>
+  ),
+};
+
 /** Root router: defines all app routes and wraps protected routes with ProtectedRoute. */
 function Main() {
   return (
@@ -118,7 +196,7 @@ function Main() {
         <Route path="/admin" element={<RedirectToLogin />} />
         <Route
           path="/admin/signup"
-          element={<Signup />}
+          element={<LawyerSignupGate><Signup /></LawyerSignupGate>}
         />
         {/* Public on purpose: it has to load when sign-in is the thing that is down. */}
         <Route
@@ -127,6 +205,15 @@ function Main() {
             <Suspense fallback={null}>
               <StatusPage />
             </Suspense>
+          }
+        />
+        {/* Host-only and unlinked: the backend endpoint behind it is Host-guarded as well. */}
+        <Route
+          path="/bug-testing"
+          element={
+            <ProtectedRoute fallbackPath='/login' allowedRoles={["super_admin"]}>
+              <BugTestingPage />
+            </ProtectedRoute>
           }
         />
         <Route
@@ -138,6 +225,7 @@ function Main() {
           }
         />
         <Route path='/lawyers' element={<LawyersPage />} />
+        <Route path={`${EMBED_PREFIX}/lawyers`} element={<LawyersPage />} />
         <Route
           path='/login'
           element={
@@ -162,15 +250,18 @@ function Main() {
             (coarse defense-in-depth), and SuperAdminMain itself gates the pane against the
             live matrix (the fine-grained, Host-configurable check), so the two can't drift.
 
-            The `/superadmin/*` path prefix and the `"super_admin"` role string below are both
-            frozen wire values, kept even though the product/UI term is "Host" — see
-            webrtc/docs/Change-Code-docs.md ("Super Admin vs Host"). */}
-        <Route path='/superadmin/login' element={<RedirectToLogin />} />
+            The `"super_admin"` role string below is the browser's frozen context key, kept even
+            though the product/UI term is "Host" — see webrtc/docs/Change-Code-docs.md
+            ("Super Admin vs Host"). */}
+        {/* The dashboard used to live under `/superadmin`; kept as a redirect so old bookmarks
+            and links in sent invites don't 404. */}
+        <Route path='/superadmin/*' element={<LegacyHostRedirect />} />
+        <Route path='/host/login' element={<RedirectToLogin />} />
         <Route
-          path='/superadmin'
+          path='/host'
           element={
             <ProtectedRoute
-              fallbackPath='/superadmin/login'
+              fallbackPath='/host/login'
               allowedRoles={["super_admin", "paralegal"]}
             >
               <SuperAdminIndexRedirect />
@@ -196,22 +287,8 @@ function Main() {
 
           {/* Client View tab pages — persistent AppTopBar via ClientLayout. */}
           <Route element={<ClientLayout />}>
-            <Route
-              path='/home'
-              element={
-                <ProtectedRoute fallbackPath='/login' allowedRoles={["client"]}>
-                  <CHome />
-                </ProtectedRoute>
-              }
-            />
-            <Route
-              path='/consultations'
-              element={
-                <ProtectedRoute fallbackPath='/login' allowedRoles={["client"]}>
-                  <ConsultationsPage />
-                </ProtectedRoute>
-              }
-            />
+            <Route path='/home' element={guarded.home} />
+            <Route path='/consultations' element={guarded.consultations} />
             <Route
               path='/messages'
               element={
@@ -224,41 +301,13 @@ function Main() {
 
           {/* Profile route — accessible by both client and lawyer via avatar menu,
               not a tab in the top bar. */}
-          <Route
-            path="/profile"
-            element={
-              <ProtectedRoute fallbackPath='/admin' allowedRoles={["client", "lawyer"]}>
-                <Profile />
-              </ProtectedRoute>
-            }
-          />
+          <Route path="/profile" element={guarded.profile} />
 
           {/* Lawyer View tab pages — persistent LawyerTopBar via LawyerLayout. */}
           <Route element={<LawyerLayout />}>
-            <Route
-              path="/admin/dashboard"
-              element={
-                <ProtectedRoute fallbackPath='/admin' allowedRoles={["lawyer"]} requireApproved>
-                  <AdminMain />
-                </ProtectedRoute>
-              }
-            />
-            <Route
-              path="/admin/calendar"
-              element={
-                <ProtectedRoute fallbackPath='/admin' allowedRoles={["lawyer"]} requireApproved>
-                  <LawyerCalendar />
-                </ProtectedRoute>
-              }
-            />
-            <Route
-              path='/admin/clients'
-              element={
-                <ProtectedRoute fallbackPath='/admin' allowedRoles={["lawyer"]}>
-                  <ClientsPage />
-                </ProtectedRoute>
-              }
-            />
+            <Route path="/admin/dashboard" element={guarded.adminDashboard} />
+            <Route path="/admin/calendar" element={guarded.adminCalendar} />
+            <Route path='/admin/clients' element={guarded.adminClients} />
             <Route
               path='/admin/messages'
               element={
@@ -267,25 +316,8 @@ function Main() {
                 </ProtectedRoute>
               }
             />
-            <Route
-              path='/admin/counsel'
-              element={
-                // `requireApproved` matches the referral endpoints, which are guarded by
-                // require_approved_lawyer_role. Without it an unapproved lawyer reaches this
-                // page and collects 403s from every action on it.
-                <ProtectedRoute fallbackPath='/admin' allowedRoles={["lawyer"]} requireApproved>
-                  <CounselPage />
-                </ProtectedRoute>
-              }
-            />
-            <Route
-              path='/admin/gain'
-              element={
-                <ProtectedRoute fallbackPath='/admin' allowedRoles={["lawyer"]}>
-                  <GainPage />
-                </ProtectedRoute>
-              }
-            />
+            <Route path='/admin/counsel' element={guarded.adminCounsel} />
+            <Route path='/admin/gain' element={guarded.adminGain} />
             <Route
               path="/admin/profile"
               element={
@@ -297,27 +329,13 @@ function Main() {
             {/* Booking detail — reached from AdminMain's Home-tab Requests panel via
                 "View submission", so it's nested here (not in the block below) to keep
                 the persistent LawyerTopBar mounted with Home highlighted. */}
-            <Route
-              path="/admin/bookings/:id"
-              element={
-                <ProtectedRoute fallbackPath='/admin' allowedRoles={["lawyer"]} requireApproved>
-                  <BookingDetailPage />
-                </ProtectedRoute>
-              }
-            />
+            <Route path="/admin/bookings/:id" element={guarded.bookingDetail} />
           </Route>
 
           {/* Every other authenticated route — no tab-bar layout, unchanged
               from before this refactor beyond gaining the theme via the
               AuthenticatedThemeProvider ancestor above. */}
-          <Route
-            path='/lawyers/:lawyerId/bookings'
-            element={
-              <ProtectedRoute fallbackPath='/login' allowedRoles={["client"]}>
-                <Calendar />
-              </ProtectedRoute>
-            }
-          />
+          <Route path='/lawyers/:lawyerId/bookings' element={guarded.lawyerBookings} />
           {/* Payment return target. */}
           <Route
             path='/payment/return'
@@ -330,30 +348,31 @@ function Main() {
           {/* Folded into the eligibility queue. Redirected rather than deleted: the path is
               bookmarked and is the href baked into existing notification items. */}
           <Route path="/admin/approvals" element={<Navigate to="/lawyer/screening" replace />} />
-          <Route
-            path='/book/:lawyerId'
-            element={
-              <ProtectedRoute fallbackPath='/login' allowedRoles={["client", "lawyer"]}>
-                <BookingPage />
-              </ProtectedRoute>
-            }
-          />
-          <Route
-            path='/screening/certificate-indigency'
-            element={
-              <ProtectedRoute fallbackPath='/login' allowedRoles={["client"]}>
-                <CertificateScreeningPage />
-              </ProtectedRoute>
-            }
-          />
-          <Route
-            path='/lawyer/screening'
-            element={
-              <ProtectedRoute fallbackPath='/admin' allowedRoles={["lawyer"]} requireApproved>
-                <LawyerScreeningQueuePage />
-              </ProtectedRoute>
-            }
-          />
+          <Route path='/book/:lawyerId' element={guarded.book} />
+          <Route path='/screening/certificate-indigency' element={guarded.certificate} />
+          <Route path='/lawyer/screening' element={guarded.lawyerScreening} />
+
+          {/* Same pages with no navigation chrome, for the embedding app (see embedRoutes.ts).
+              Inner links stay under the prefix through useAppNavigate. */}
+          <Route path={EMBED_PREFIX}>
+            <Route element={<EmbedClientLayout />}>
+              <Route path='home' element={guarded.home} />
+              <Route path='consultations' element={guarded.consultations} />
+              <Route path='book/:lawyerId' element={guarded.book} />
+              <Route path='screening/certificate-indigency' element={guarded.certificate} />
+              <Route path='lawyers/:lawyerId/bookings' element={guarded.lawyerBookings} />
+            </Route>
+            <Route element={<EmbedLawyerLayout />}>
+              <Route path='admin/dashboard' element={guarded.adminDashboard} />
+              <Route path='admin/calendar' element={guarded.adminCalendar} />
+              <Route path='admin/clients' element={guarded.adminClients} />
+              <Route path='admin/counsel' element={guarded.adminCounsel} />
+              <Route path='admin/gain' element={guarded.adminGain} />
+              <Route path='admin/bookings/:id' element={guarded.bookingDetail} />
+              <Route path='lawyer/screening' element={guarded.lawyerScreening} />
+              <Route path='profile' element={guarded.profile} />
+            </Route>
+          </Route>
 
           {/* Host Dashboard shell. Generated from HOST_ROUTES so a new tab cannot ship a
               sidebar entry with no route behind it, and deliberately INSIDE this layout
@@ -373,13 +392,13 @@ function Main() {
             />
           ))}
           <Route
-            path='/superadmin/lawyers/:npub'
+            path='/host/lawyers/:npub'
             element={
               /* Through the shell, like the list it came from. Rendering the detail bare
                  dropped the sidebar the moment a Host clicked Review, and SuperAdminMain
                  already resolves this sub-path to the `lawyers` tab and gates it, rendering
                  its own in-shell denial panel. */
-              <ProtectedRoute fallbackPath='/superadmin/login' allowedRoles={[...TAB_ELIGIBILITY.lawyers]}>
+              <ProtectedRoute fallbackPath='/host/login' allowedRoles={[...TAB_ELIGIBILITY.lawyers]}>
                 <SuperAdminMain />
               </ProtectedRoute>
             }

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Box, Button, Paper, Popper, Typography } from "@mui/material";
 import api from "../Utils/apiClient";
 import { useTokenState } from "../States/AuthStates";
+import { isEmbedPath } from "../Routes/embedRoutes";
 import { stepsForRole, stepsPresentIn, isTourRole, type TourStep } from "./tourSteps";
 
 /**
@@ -22,7 +23,8 @@ export default function GuidedTour() {
 
   // Ask once per session. StrictMode mounts twice in dev, hence the ref rather than a dep.
   useEffect(() => {
-    if (!accessToken || asked.current) return;
+    // Its anchors are the top-bar tabs the embed omits, and finishing it is recorded server-side.
+    if (!accessToken || asked.current || isEmbedPath(window.location.pathname)) return;
     asked.current = true;
     let cancelled = false;
     (async () => {
