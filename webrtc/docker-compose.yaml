@@ -44,6 +44,7 @@ services:
       USE_HTTPS: "false" # Example of another environment variable
       JWT_SECRET: ${JWT_SECRET}
       AUTODRAFTER_SECRET: ${AUTODRAFTER_SECRET} # Required for /api/badge lawyer attestation signing
+      HOST_ORG_URL: https://autodrafter.test # test compose only: gives the server-tag logins in postman/collections/auth.json an origin to compare with
       CHAT_ENCRYPTION_KEY: ${CHAT_ENCRYPTION_KEY} # 32-byte (64-hex) key for chat message encryption-at-rest
       PROBONO_CODE_HMAC_KEY: ${PROBONO_CODE_HMAC_KEY:-} # 64-hex; empty disables issuing (503), the Postman pro bono legs need it set
       # Chat-attachment lifecycle sweeper (services/attachment_lifecycle.rs, AD-101 Phase 6).
@@ -66,7 +67,7 @@ services:
       # /login/challenge rate-limit overrides — unset in real .env, so production keeps the
       # tight 2/sec-burst-10 default; only .env.test loosens this for the Newman auth suite.
       CHALLENGE_RATE_PER_SECOND: ${CHALLENGE_RATE_PER_SECOND:-}
-      CHALLENGE_RATE_BURST: ${CHALLENGE_RATE_BURST:-}
+      CHALLENGE_RATE_BURST: ${CHALLENGE_RATE_BURST:-30} # test compose only: auth.json asks for more than the production burst of 10 (an env value still wins)
       # Object storage (uploads) — AWS creds are the default path; STORAGE_* vars are
       # optional overrides for a non-AWS S3-compatible provider (GCS-interop/DO Spaces)
       # or custom bucket names. All default to empty so `docker compose up` still works
