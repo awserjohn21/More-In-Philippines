@@ -23,8 +23,8 @@ use crate::components::database::database_query::create_room_for_user;
 use crate::components::errors::ApiError;
 use crate::components::services::account_lifecycle::ensure_account_active;
 use crate::components::structs::auth::{
-    ChallengeQuery, ChallengeStore, Claims, NostrEventPayload, RefreshBody, SignupRequest,
-    UserInfo, VerifyLoginRequest,
+    ChallengeQuery, ChallengeStore, Claims, NostrEventPayload, SignupRequest, UserInfo,
+    VerifyLoginRequest,
 };
 use crate::components::structs::roles::is_session_role;
 
@@ -768,25 +768,30 @@ async fn validate_refresh_token(pool: &sqlx::PgPool, token_str: &str) -> Result<
     Ok(claims)
 }
 
-/// The refresh tokens a browser sent, in header order.
+/// Handler for token refresh requests.
 ///
-/// `X-Auth-Context` only selects *which* cookie to read -- it carries no authority of its
-/// own. The role that actually gets minted comes from `claims.role`, decoded out of whichever
-/// cookie this picks, and the *response* cookie name is re-derived from that same
-/// `claims.role` at the end of `refresh_token`. (`super_admin` here is the browser's frozen
-/// context key, not a role value; it still selects the Host's cookie.) Sending
-/// `X-Auth-Context: super_admin` with only a `client` cookie set fails at the "No refresh
-/// token cookie" check below -- there is no escalation surface here, only a lookup key. Kept
-/// as an explicit allowlist (rather than passing the header straight to
-/// `refresh_cookie_name_for_role`, whose `_ =>` fallback would otherwise map garbage silently
-/// to `refresh_token_client`) so this fails loud on an unrecognized role instead of guessing.
-fn cookie_refresh_candidates(req: &HttpRequest) -> Result<Vec<String>, ApiError> {
+/// Validates the `refresh_token` cookie, checks its JTI against the database,
+/// issues a new pair of access and refresh tokens (rotation), and updates the DB.
+pub async fn refresh_token(
+    req: HttpRequest,
+    pool: web::Data<sqlx::PgPool>,
+) -> Result<HttpResponse, ApiError> {
     let auth_context = req
         .headers()
         .get("X-Auth-Context")
         .and_then(|v| v.to_str().ok())
         .map(|s| s.to_lowercase());
 
+    // `X-Auth-Context` only selects *which* cookie to read -- it carries no authority of its
+    // own. The role that actually gets minted below comes from `claims.role`, decoded out of
+    // whichever cookie this picks, and the *response* cookie name is re-derived from that same
+    // `claims.role` at the end of this function. (`super_admin` here is the browser's frozen context key,
+    // not a role value; it still selects the Host's cookie.) Sending `X-Auth-Context: super_admin` with
+    // only a `client` cookie set fails at the "No refresh token cookie" check just below --
+    // there is no escalation surface here, only a lookup key. Kept as an explicit allowlist
+    // (rather than passing the header straight to `refresh_cookie_name_for_role`, whose `_ =>`
+    // fallback would otherwise map garbage silently to `refresh_token_client`) so this fails
+    // loud on an unrecognized role instead of guessing.
     let refresh_cookie_name = match auth_context.as_deref() {
         Some(role @ ("lawyer" | "client" | "super_admin" | "host" | "paralegal")) => {
             refresh_cookie_name_for_role(role)
@@ -797,7 +802,7 @@ fn cookie_refresh_candidates(req: &HttpRequest) -> Result<Vec<String>, ApiError>
         }
     };
 
-    let candidates = refresh_cookie_candidates(req, refresh_cookie_name);
+    let candidates = refresh_cookie_candidates(&req, refresh_cookie_name);
     if candidates.is_empty() {
         warn!(
             cookie = refresh_cookie_name,
@@ -805,26 +810,6 @@ fn cookie_refresh_candidates(req: &HttpRequest) -> Result<Vec<String>, ApiError>
         );
         return Err(ApiError::Unauthorized("No refresh token cookie".into()));
     }
-    Ok(candidates)
-}
-
-/// Handler for token refresh requests.
-///
-/// Validates the refresh token, checks its JTI against the database, issues a new pair of
-/// access and refresh tokens (rotation), and updates the DB. The token comes from the
-/// `refresh_token` cookie, or from the JSON body for the phone app, which has no cookie jar;
-/// a phone that is refused here falls back to signing in again, which it cannot do without
-/// the user's key, so the user sees "session expired".
-pub async fn refresh_token(
-    req: HttpRequest,
-    pool: web::Data<sqlx::PgPool>,
-    body: Option<web::Json<RefreshBody>>,
-) -> Result<HttpResponse, ApiError> {
-    let from_body = body.is_some();
-    let candidates = match body {
-        Some(b) => vec![b.into_inner().refresh_token],
-        None => cookie_refresh_candidates(&req)?,
-    };
 
     // A browser can hold two cookies of this name (see `refresh_cookie_set_cookie_values`), and
     // the stale one may come first. Each candidate is fully validated, so trying them all can only
@@ -936,11 +921,7 @@ pub async fn refresh_token(
 
     let mut response = HttpResponse::Ok();
     set_refresh_cookie(&mut response, &refresh_cookie);
-    let mut payload = serde_json::json!({"token": new_access});
-    if from_body {
-        payload["refresh_token"] = serde_json::json!(new_refresh);
-    }
-    Ok(response.json(payload))
+    Ok(response.json(serde_json::json!({"token": new_access})))
 }
 
 /// Builds a `{error, code}` JSON response for handlers that don't go through `ApiError`.
