@@ -32,6 +32,16 @@ pub struct VerifyLoginRequest {
     pub signature: String,
     /// The event payload associated with the login.
     pub event: NostrEventPayload,
+    /// `"native"` from the phone app, which cannot read the refresh cookie and so asks for the
+    /// token in the response body. Absent from the web login.
+    #[serde(default)]
+    pub client: Option<String>,
+}
+
+/// Body of `POST /api/login/refresh` for a caller that cannot send the refresh cookie.
+#[derive(Deserialize)]
+pub struct RefreshBody {
+    pub refresh_token: String,
 }
 
 /// Request payload for promoting a user to lawyer status.
