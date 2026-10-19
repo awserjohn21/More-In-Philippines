@@ -1,5 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
-import { Alert as MuiAlert, Dialog, DialogActions, DialogContent, DialogContentText, DialogTitle, Button, Snackbar } from "@mui/material";
+import { Alert as MuiAlert, Dialog, DialogActions, DialogContent, DialogContentText, DialogTitle, Button, Snackbar, ThemeProvider, useTheme } from "@mui/material";
+import { useAlertTheme } from "../States/AlertThemeState";
 
 /**
  * Possible visual variants for an alert modal.
@@ -117,35 +118,41 @@ export const AlertProvider = ({ children }: { children: React.ReactNode }) => {
         [showAlertImpl, showConfirmImpl]
     );
 
+    const outerTheme = useTheme();
+    const pageTheme = useAlertTheme((s) => s.theme);
+
     return (
         <AlertContext.Provider value={value}>
             {children}
 
-            <Snackbar
-                open={toast.open}
-                autoHideDuration={4000}
-                onClose={closeToast}
-                anchorOrigin={{ vertical: "bottom", horizontal: "center" }}
-            >
-                <MuiAlert onClose={closeToast} severity={variantSeverityMap[toast.variant]} variant="filled" sx={{ width: "100%" }}>
-                    {toast.message}
-                </MuiAlert>
-            </Snackbar>
+            {/* Always wrapped, so a page theme arriving or leaving never remounts an open dialog. */}
+            <ThemeProvider theme={pageTheme ?? outerTheme}>
+                <Snackbar
+                    open={toast.open}
+                    autoHideDuration={4000}
+                    onClose={closeToast}
+                    anchorOrigin={{ vertical: "bottom", horizontal: "center" }}
+                >
+                    <MuiAlert onClose={closeToast} severity={variantSeverityMap[toast.variant]} variant="filled" sx={{ width: "100%" }}>
+                        {toast.message}
+                    </MuiAlert>
+                </Snackbar>
 
-            <Dialog open={confirmState.open} onClose={() => closeConfirm(false)}>
-                <DialogTitle>{confirmState.title}</DialogTitle>
-                <DialogContent>
-                    <DialogContentText>{confirmState.text}</DialogContentText>
-                </DialogContent>
-                <DialogActions>
-                    <Button onClick={() => closeConfirm(false)} color="inherit">
-                        {confirmState.cancelButtonText}
-                    </Button>
-                    <Button onClick={() => closeConfirm(true)} color="primary" variant="contained" autoFocus>
-                        {confirmState.confirmButtonText}
-                    </Button>
-                </DialogActions>
-            </Dialog>
+                <Dialog open={confirmState.open} onClose={() => closeConfirm(false)}>
+                    <DialogTitle>{confirmState.title}</DialogTitle>
+                    <DialogContent>
+                        <DialogContentText>{confirmState.text}</DialogContentText>
+                    </DialogContent>
+                    <DialogActions>
+                        <Button onClick={() => closeConfirm(false)} color="inherit">
+                            {confirmState.cancelButtonText}
+                        </Button>
+                        <Button onClick={() => closeConfirm(true)} color="primary" variant="contained" autoFocus>
+                            {confirmState.confirmButtonText}
+                        </Button>
+                    </DialogActions>
+                </Dialog>
+            </ThemeProvider>
         </AlertContext.Provider>
     );
 };

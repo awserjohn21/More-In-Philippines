@@ -4,6 +4,7 @@ import { ThemeProvider, CssBaseline } from "@mui/material";
 import { useThemeState } from "../States/ThemeState";
 import { useBrandingState } from "../States/BrandingState";
 import { lightTheme, darkTheme, applyBranding } from "../../theme";
+import { useAlertTheme } from "../States/AlertThemeState";
 
 /**
  * Supplies the mode-aware theme (+ a matching `CssBaseline`) to every
@@ -60,6 +61,15 @@ export default function AuthenticatedThemeProvider() {
     };
     for (const [k, v] of Object.entries(vars)) root.style.setProperty(k, v);
   }, [theme, mode]);
+
+  // The toasts and confirm dialogs render above this provider, under the always-light root theme,
+  // so they get this one handed over the same way the CSS modules get the variables above.
+  useEffect(() => {
+    useAlertTheme.getState().setTheme(theme);
+    return () => {
+      if (useAlertTheme.getState().theme === theme) useAlertTheme.getState().setTheme(null);
+    };
+  }, [theme]);
 
   return (
     <ThemeProvider theme={theme}>
