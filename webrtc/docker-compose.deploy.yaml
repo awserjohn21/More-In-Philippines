@@ -153,6 +153,9 @@ services:
       #     published to those public relays (services/nostr_badge.rs; skipped when unset).
       #   HOST_ORG_SLUG/NAME/URL (+ optional HOST_API_URL, HOST_ORG_GEOHASH): this Host's
       #     application to the MoreInLaw directory (services/host_registration.rs).
+      #   LOGIN_REQUIRE_SERVER_TAG: "true" refuses a login that carries no server tag (a login
+      #     naming another origin than HOST_ORG_URL is refused either way). Leave it off until every
+      #     phone build signs the tag, and never set it without HOST_ORG_URL: the boot fails.
       #   REGISTRY_RELAYS / REGISTRY_SYNC_SECS: maintainer instance only -- where it reads
       #     applications from, and how often (services/host_registry.rs).
       #   (HOST_GITHUB_TOKEN / HOST_GITHUB_REPO_URL are passed further up, with the outbox note;
@@ -166,6 +169,7 @@ services:
       HOST_ORG_URL: ${HOST_ORG_URL:-}
       HOST_API_URL: ${HOST_API_URL:-}
       HOST_ORG_GEOHASH: ${HOST_ORG_GEOHASH:-}
+      LOGIN_REQUIRE_SERVER_TAG: ${LOGIN_REQUIRE_SERVER_TAG:-}
       REGISTRY_RELAYS: ${REGISTRY_RELAYS:-}
       REGISTRY_SYNC_SECS: ${REGISTRY_SYNC_SECS:-}
       LOG_FORMAT: ${LOG_FORMAT:-}

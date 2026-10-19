@@ -932,6 +932,90 @@ pub fn error_response(status: StatusCode, error: &str, code: &str) -> HttpRespon
     }))
 }
 
+/// `LOGIN_REQUIRE_SERVER_TAG` parsing. Off unless asked for by name: older phone builds sign
+/// no `server` tag, so turning this on early locks them out (that switch is the last step of
+/// the rollout).
+pub fn parse_login_require_server_tag(raw: Option<&str>) -> bool {
+    matches!(
+        raw.map(|v| v.trim().to_ascii_lowercase()).as_deref(),
+        Some("true") | Some("1")
+    )
+}
+
+fn origin_of(raw: &str) -> Option<String> {
+    let origin = url::Url::parse(raw.trim()).ok()?.origin();
+    origin.is_tuple().then(|| origin.ascii_serialization())
+}
+
+/// Refuses a login signed for a different organization. The signature covers `tags`, so a
+/// rogue Host that fetched this user's challenge here cannot move the signed event to another
+/// Host. Origins are compared (scheme, host, port), never whole URLs, so a trailing slash or
+/// path cannot cause a false mismatch.
+pub fn check_server_tag(
+    event: &NostrEventPayload,
+    expected_origin: Option<&str>,
+    required: bool,
+) -> Result<(), ApiError> {
+    let Some(expected) = expected_origin.and_then(origin_of) else {
+        return Ok(());
+    };
+
+    let claimed: Vec<&str> = event
+        .tags
+        .iter()
+        .filter(|t| t.first().map(String::as_str) == Some("server"))
+        .map(|t| t.get(1).map(String::as_str).unwrap_or(""))
+        .collect();
+
+    if claimed.is_empty() && !required {
+        return Ok(());
+    }
+
+    if !claimed.is_empty()
+        && claimed
+            .iter()
+            .all(|c| origin_of(c).as_ref() == Some(&expected))
+    {
+        return Ok(());
+    }
+
+    Err(ApiError::Coded {
+        status: StatusCode::UNAUTHORIZED,
+        code: "SERVER_MISMATCH",
+        message: "This sign-in was made for a different organization. Please sign in again.".into(),
+    })
+}
+
+struct LoginServerPolicy {
+    origin: Option<String>,
+    required: bool,
+}
+
+fn login_server_policy() -> &'static LoginServerPolicy {
+    static POLICY: OnceLock<LoginServerPolicy> = OnceLock::new();
+    POLICY.get_or_init(|| LoginServerPolicy {
+        origin: env::var("HOST_ORG_URL")
+            .ok()
+            .filter(|v| !v.trim().is_empty()),
+        required: parse_login_require_server_tag(
+            env::var("LOGIN_REQUIRE_SERVER_TAG").ok().as_deref(),
+        ),
+    })
+}
+
+/// Startup check: demanding a server tag with no origin to compare it to would silently
+/// accept everything, which is worse than refusing to boot.
+pub fn validate_login_server_policy() -> Result<(), String> {
+    let policy = login_server_policy();
+    match (&policy.origin, policy.required) {
+        (None, true) => Err("LOGIN_REQUIRE_SERVER_TAG is on but HOST_ORG_URL is not set".into()),
+        (Some(url), _) if origin_of(url).is_none() => Err(format!(
+            "HOST_ORG_URL is not a valid http(s) address: {url}"
+        )),
+        _ => Ok(()),
+    }
+}
+
 // Verify Challenge
 pub async fn verify_challenge(
     store: &ChallengeStore,
@@ -951,6 +1035,9 @@ pub async fn verify_challenge(
     if form.event.content != challenge {
         return Err(ApiError::ChallengeMismatch("Challenge mismatch".into()));
     }
+
+    let policy = login_server_policy();
+    check_server_tag(&form.event, policy.origin.as_deref(), policy.required)?;
 
     if !verify_signature(&form.event, &form.signature) {
         return Err(ApiError::InvalidSignature("Invalid signature".into()));
@@ -1187,5 +1274,126 @@ mod refresh_cookie_tests {
             vec!["old".to_string(), "new".to_string()]
         );
         assert!(refresh_cookie_candidates(&req, "refresh_token_paralegal").is_empty());
+    }
+}
+
+#[cfg(test)]
+mod server_tag_tests {
+    use super::*;
+
+    const ORIGIN: &str = "https://morein.ph";
+
+    fn event_with(tags: Vec<Vec<&str>>) -> NostrEventPayload {
+        NostrEventPayload {
+            kind: 42069,
+            created_at: 1_700_000_000,
+            tags: tags
+                .into_iter()
+                .map(|t| t.into_iter().map(String::from).collect())
+                .collect(),
+            content: "challenge".into(),
+            pubkey: "00".repeat(32),
+        }
+    }
+
+    fn server(origin: &str) -> NostrEventPayload {
+        event_with(vec![vec!["server", origin]])
+    }
+
+    fn code_of(err: ApiError) -> &'static str {
+        match err {
+            ApiError::Coded { code, .. } => code,
+            other => panic!("expected a coded error, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn login_accepts_matching_server_tag() {
+        assert!(check_server_tag(&server(ORIGIN), Some(ORIGIN), false).is_ok());
+        assert!(check_server_tag(&server(ORIGIN), Some(ORIGIN), true).is_ok());
+    }
+
+    #[test]
+    fn login_rejects_mismatched_server_tag() {
+        let err = check_server_tag(&server("https://evil.example"), Some(ORIGIN), false)
+            .expect_err("another organization's origin must be refused");
+        assert_eq!(code_of(err), "SERVER_MISMATCH");
+    }
+
+    #[test]
+    fn login_accepts_missing_server_tag_when_not_required() {
+        assert!(check_server_tag(&event_with(vec![]), Some(ORIGIN), false).is_ok());
+    }
+
+    #[test]
+    fn login_rejects_missing_server_tag_when_required() {
+        let err = check_server_tag(&event_with(vec![]), Some(ORIGIN), true)
+            .expect_err("a required tag must be present");
+        assert_eq!(code_of(err), "SERVER_MISMATCH");
+    }
+
+    #[test]
+    fn origins_compare_by_scheme_host_and_port_not_by_url() {
+        for same in [
+            "https://morein.ph/",
+            "https://morein.ph/some/path?q=1",
+            "https://MOREIN.PH",
+            "https://morein.ph:443",
+        ] {
+            assert!(
+                check_server_tag(&server(same), Some(ORIGIN), true).is_ok(),
+                "{same} is the same origin"
+            );
+        }
+        for other in [
+            "http://morein.ph",
+            "https://morein.ph:8443",
+            "https://www.morein.ph",
+            "https://morein.ph.evil.example",
+            "not a url",
+            "",
+        ] {
+            assert!(
+                check_server_tag(&server(other), Some(ORIGIN), false).is_err(),
+                "{other:?} is not this origin"
+            );
+        }
+    }
+
+    #[test]
+    fn a_configured_origin_with_a_trailing_slash_or_path_still_matches() {
+        assert!(check_server_tag(&server(ORIGIN), Some("https://morein.ph/"), true).is_ok());
+    }
+
+    #[test]
+    fn every_server_tag_must_match_not_just_the_first() {
+        let ev = event_with(vec![
+            vec!["server", ORIGIN],
+            vec!["server", "https://evil.example"],
+        ]);
+        assert!(check_server_tag(&ev, Some(ORIGIN), false).is_err());
+    }
+
+    #[test]
+    fn other_tags_and_a_bare_server_tag_are_not_a_server_claim() {
+        let ev = event_with(vec![vec!["p", "abc"], vec!["server"]]);
+        assert!(check_server_tag(&ev, Some(ORIGIN), false).is_err());
+        assert!(check_server_tag(&event_with(vec![vec!["p", "abc"]]), Some(ORIGIN), false).is_ok());
+    }
+
+    #[test]
+    fn nothing_is_checked_when_this_instance_has_no_origin_configured() {
+        assert!(check_server_tag(&server("https://evil.example"), None, false).is_ok());
+        assert!(check_server_tag(&event_with(vec![]), None, false).is_ok());
+    }
+
+    #[test]
+    fn the_enforcement_switch_is_off_unless_asked_for_by_name() {
+        for off in [None, Some(""), Some("false"), Some("0"), Some("yes")] {
+            assert!(!parse_login_require_server_tag(off), "{off:?}");
+        }
+        for on in [Some("true"), Some("TRUE"), Some(" 1 ")] {
+            assert!(parse_login_require_server_tag(on), "{on:?}");
+        }
     }
 }
