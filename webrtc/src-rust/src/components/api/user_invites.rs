@@ -456,20 +456,11 @@ pub async fn redeem_invite(
         .expires(OffsetDateTime::now_utc() + CookieDuration::days(30))
         .finish();
 
-    let expiration = Utc::now() + chrono::Duration::days(30);
-    let created_at = Utc::now();
-
-    if let Err(e) = sqlx::query!(
-        "INSERT INTO refresh_tokens (user_id, token_hash, created_at, expires_at)
-         VALUES ($1, $2, $3, $4)
-         ON CONFLICT (user_id)
-         DO UPDATE SET token_hash = EXCLUDED.token_hash, created_at = EXCLUDED.created_at, expires_at = EXCLUDED.expires_at",
-        user.id as i64,
-        jti,
-        created_at,
-        expiration
+    if let Err(e) = crate::components::authentication::global_auth::store_refresh_session(
+        pool.get_ref(),
+        user.id,
+        &jti,
     )
-    .execute(pool.get_ref())
     .await
     {
         error!(error = ?e, user_id = user.id, "[INVITES] failed to store refresh token");

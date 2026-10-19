@@ -4875,3 +4875,14 @@ ALTER TABLE public.account_badges
     CHECK (badge_type IN ('lawyer', 'paralegal', 'host'));
 
 -- admin_persona_profiles.role and user_invites.invited_role (paralegal / tech) never held the Host: unchanged.
+
+-- ---------------------------------------------------------------------------
+-- Mirror of db/migrations/112_refresh_tokens_per_session.sql. One refresh_tokens row per sign-in, not per
+-- user, so a second browser or device no longer signs the first one out. CI loads only this file.
+-- ---------------------------------------------------------------------------
+ALTER TABLE public.refresh_tokens DROP CONSTRAINT IF EXISTS refresh_tokens_unique;
+CREATE UNIQUE INDEX IF NOT EXISTS refresh_tokens_token_hash_key ON public.refresh_tokens (token_hash);
+CREATE INDEX IF NOT EXISTS idx_refresh_tokens_user_id ON public.refresh_tokens (user_id);
+
+
+
