@@ -49,6 +49,10 @@ pub enum NotifType {
     BookingReminder,
     /// The lawyer moved a booking to a new time.
     BookingRescheduled,
+    /// A colleague accepted a referral; sent to the lawyer who made it.
+    ReferralAccepted,
+    /// A colleague declined a referral; sent to the lawyer who made it.
+    ReferralDeclined,
 }
 
 impl NotifType {
@@ -68,6 +72,8 @@ impl NotifType {
             Self::BookingCreated => "booking_created",
             Self::BookingReminder => "booking_reminder",
             Self::BookingRescheduled => "booking_rescheduled",
+            Self::ReferralAccepted => "referral_accepted",
+            Self::ReferralDeclined => "referral_declined",
         }
     }
 
@@ -89,6 +95,8 @@ impl NotifType {
             Self::BookingCreated => "New booking",
             Self::BookingReminder => "Consultation starts within the hour",
             Self::BookingRescheduled => "Booking rescheduled",
+            Self::ReferralAccepted => "Referral accepted",
+            Self::ReferralDeclined => "Referral declined",
         }
     }
 }

@@ -24,6 +24,9 @@ export const NOTIFICATION_TYPES = [
   'refund_settled',
   'booking_reminder',
   'booking_rescheduled',
+  'referral_accepted',
+  'referral_declined',
+  'payment_received',
 ] as const;
 
 export type NotificationType = (typeof NOTIFICATION_TYPES)[number];

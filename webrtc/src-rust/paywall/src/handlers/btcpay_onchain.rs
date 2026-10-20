@@ -327,6 +327,28 @@ pub async fn check_onchain_payment(
                     {
                         eprintln!("failed to write onchain_success notification: {}", e);
                     }
+
+                    // The lawyer's side of the same moment. A hire has no booking, so this is the
+                    // only notice the lawyer gets; for a booking it adds the amount and txid that
+                    // booking_created does not carry.
+                    let lawyer_body = json!({
+                        "client_npub": claims.sub,
+                        "amount_sats": amount_sats,
+                        "txid": txid,
+                    })
+                    .to_string();
+                    if let Err(e) = crate::services::notifications::create_notification_once(
+                        &db.pool,
+                        payment.lawyer_id,
+                        "payment_received",
+                        "Payment received",
+                        Some(&lawyer_body),
+                        payment.id as i64,
+                    )
+                    .await
+                    {
+                        eprintln!("failed to write payment_received notification: {}", e);
+                    }
                 }
 
                 let payment_status = if expired || status.invoice_status == "Expired" {

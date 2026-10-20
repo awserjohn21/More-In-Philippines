@@ -23,6 +23,7 @@ import NewMessageDialog from "./NewMessageDialog";
 import { UNSENT_WAITING_TEXT, confirmDiscardUnsent } from "../Chat/unsentGuard";
 import { useChat } from "../../hooks/useChat";
 import { CHAT_TRANSPORT } from "../../config/api";
+import { serverChatSummary } from "../Chat/serverChatSummary";
 import { chatEncryptionLabel } from "../Utils/chatEncryptionLabel";
 import type { ChatAttachment } from "../Utils/chatSocket";
 import { getCachedPeerActivity } from "../Utils/chatCache";
@@ -98,10 +99,7 @@ function mapConversation(row: ConversationApiRow): Conversation {
     peerNpub: row.peer_npub,
     peerProfilePic: row.peer_profile_pic,
     displayName: shortNpub(row.peer_npub),
-    lastMessageAt: row.last_message_at,
-    lastBody: row.last_message_body,
-    lastMessageIsMine: row.last_message_sender_user_id !== null && row.last_message_sender_user_id !== row.peer_user_id,
-    unread: row.unread_count,
+    ...serverChatSummary(row, CHAT_TRANSPORT),
   };
 }
 
@@ -563,7 +561,7 @@ export default function ClientMessages() {
                       </Typography>
                     )}
                   </Stack>
-                  <Typography variant="caption" color="text.secondary" noWrap sx={{ mt: 0.25 }}>
+                  <Typography variant="caption" color="text.secondary" noWrap sx={{ mt: 0.25, display: "block" }}>
                     {preview}
                   </Typography>
                 </Box>
