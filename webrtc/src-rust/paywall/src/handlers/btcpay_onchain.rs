@@ -552,19 +552,25 @@ pub async fn get_client_payments(req: HttpRequest, db: web::Data<Database>) -> i
     let client_id = claims.user_id as i64;
 
     // `total_amount_sats` is `integer` where the on-chain column is `bigint`, so the cast is
-    // what lets the two legs union at all.
+    // what lets the two legs union at all. The lawyer's npub rides along so the page can name the
+    // lawyer itself: it used to borrow names from the consultations it had loaded, and those are
+    // now paged, so an older payment would have lost its lawyer's name.
     let rows = sqlx::query(
         r#"
-        SELECT 'onchain' AS rail, id, lawyer_id,
-               amount_received_sats AS amount_sats, paid, created_at, paid_at
-        FROM btcpay_onchain_payments
-        WHERE client_id = $1
-        UNION ALL
-        SELECT 'lightning' AS rail, id, lawyer_id,
-               total_amount_sats::bigint AS amount_sats, paid, created_at, paid_at
-        FROM invoices
-        WHERE client_id = $1
-        ORDER BY created_at DESC
+        SELECT p.*, u.npub AS lawyer_npub
+        FROM (
+            SELECT 'onchain' AS rail, id, lawyer_id,
+                   amount_received_sats AS amount_sats, paid, created_at, paid_at
+            FROM btcpay_onchain_payments
+            WHERE client_id = $1
+            UNION ALL
+            SELECT 'lightning' AS rail, id, lawyer_id,
+                   total_amount_sats::bigint AS amount_sats, paid, created_at, paid_at
+            FROM invoices
+            WHERE client_id = $1
+        ) p
+        LEFT JOIN users u ON u.id = p.lawyer_id
+        ORDER BY p.created_at DESC
         LIMIT 200
         "#,
     )
@@ -582,6 +588,7 @@ pub async fn get_client_payments(req: HttpRequest, db: web::Data<Database>) -> i
                         "id": format!("{}-{}", r.get::<&str, _>("rail"), r.get::<i32, _>("id")),
                         "rail": r.get::<&str, _>("rail"),
                         "lawyer_id": r.get::<i32, _>("lawyer_id"),
+                        "lawyer_npub": r.get::<Option<String>, _>("lawyer_npub"),
                         "amount_sats": r.get::<i64, _>("amount_sats"),
                         "status": if paid { "paid" } else { "unpaid" },
                         "created_at": r.get::<chrono::DateTime<chrono::Utc>, _>("created_at"),

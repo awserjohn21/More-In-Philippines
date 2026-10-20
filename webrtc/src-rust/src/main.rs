@@ -106,10 +106,10 @@ use crate::components::database::database_query::{
     create_admin_calendar_event, decline_booking, delete_admin_calendar_event,
     get_admin_calendar_events, get_all_unavailable_slots, get_approved_lawyers_resources,
     get_booking_by_id, get_lawyer_unavailable_slots, get_lawyers, get_my_bookings,
-    get_my_client_bookings, get_my_unavailable_slots, get_paralegal_resources, get_rooms,
-    get_user_bookings_from_a_lawyer, get_users_table, join_room, leave_room, release_slot,
-    reserve_slot, store_probono_docs, update_admin_calendar_event, update_task_status,
-    update_unavailable_slot,
+    get_my_client_bookings, get_my_client_bookings_summary, get_my_unavailable_slots,
+    get_paralegal_resources, get_rooms, get_user_bookings_from_a_lawyer, get_users_table,
+    join_room, leave_room, release_slot, reserve_slot, store_probono_docs,
+    update_admin_calendar_event, update_task_status, update_unavailable_slot,
 };
 
 use crate::components::api::account_tour::{complete_account_tour, get_account_tour};
@@ -1254,6 +1254,10 @@ async fn main() -> std::io::Result<()> {
                             // "my consultations" list get_my_bookings/{lawyer_id} above can't,
                             // since that route is scoped to a single lawyer.
                             .route("/my_client_bookings", web::get().to(get_my_client_bookings))
+                            .route(
+                                "/my_client_bookings/summary",
+                                web::get().to(get_my_client_bookings_summary),
+                            )
                             .route("/user", web::get().to(get_user_info))
                             // Any authenticated user's own lud16 (unlike payment_settings
                             // below, not lawyer-gated) — needed so a client has a refund

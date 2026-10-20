@@ -22,11 +22,11 @@ use crate::components::services::notifications::{
 use crate::components::services::refunds;
 use crate::components::structs::auth::{Claims, LawyerInfo, LawyerWithSpecialization, UserInfo};
 use crate::components::structs::database::{
-    AdminCalendarEvent, AdminCalendarEventsQuery, ClientBookingWithLawyerNpub,
-    DeclineBookingRequest, LawyerNpub, LawyerTimeSlot, LawyerTimeSlotWithClientNpub,
-    LawyerTimeSlotWithNpub, NewAdminEventRequest, NewBookedSlot, NewTaskAssignmentRequest,
-    NewUnavailableSlot, PendingRefundPreview, PendingReschedulePreview, ProBonoDocs, RoomInfo,
-    TaskStatusUpdateRequest, UpdateSlotRequest,
+    AdminCalendarEvent, AdminCalendarEventsQuery, ClientBookingCursor, ClientBookingPage,
+    ClientBookingWithLawyerNpub, DeclineBookingRequest, LawyerNpub, LawyerTimeSlot,
+    LawyerTimeSlotWithClientNpub, LawyerTimeSlotWithNpub, NewAdminEventRequest, NewBookedSlot,
+    NewTaskAssignmentRequest, NewUnavailableSlot, PendingRefundPreview, PendingReschedulePreview,
+    ProBonoDocs, RoomInfo, TaskStatusUpdateRequest, UpdateSlotRequest,
 };
 // use crate::components::authentication::global_auth::check_auth;
 
@@ -1174,24 +1174,47 @@ pub async fn get_user_bookings_from_a_lawyer(
     Ok(HttpResponse::Ok().json(slots))
 }
 
-/// Lists the signed-in client's own bookings for My Consultations, with the lawyer, status, and any
-/// pending reschedule or refund. An empty list means the client has no bookings; a failure shows as
-/// "Could not load your consultations."
+const CLIENT_HISTORY_PAGE_DEFAULT: i64 = 20;
+const CLIENT_HISTORY_PAGE_MAX: i64 = 50;
+
+/// Lists the signed-in client's own bookings for My Consultations and the client Home card, with
+/// the lawyer, status, and any pending reschedule or refund. An empty list means the client has no
+/// bookings; a failure shows as "Could not load your consultations."
 ///
-/// Every booking belonging to the authenticated client, across all lawyers.
+/// `scope` picks which bookings, because the page refreshes upcoming ones every 30 seconds but
+/// shows history a page at a time:
+/// - none: every booking, oldest first (the original contract, kept for older clients);
+/// - `active`: booked and either not over yet or still unconfirmed, oldest first. An unconfirmed
+///   booking stays here after its time so the client still sees it was never honoured;
+/// - `completed` / `cancelled`: newest first, `limit` per page (default 20, at most 50), continued
+///   with `before_start` + `before_id` from the previous page's `next_cursor`.
 ///
-/// The existing client route (`get_my_bookings/{lawyer_id}`) is scoped to a single
-/// lawyer, which suits the per-lawyer calendar but can't back a "my consultations"
-/// list. `client_id` is bound from the caller's claims, never from the path, so a
-/// client can only ever read their own bookings.
+/// `client_id` is bound from the caller's claims, never from the request, so a client can only
+/// ever read their own bookings. An unknown scope or a broken cursor is refused with 400.
 pub async fn get_my_client_bookings(
     claims: Claims,
     pool: web::Data<sqlx::PgPool>,
+    query: web::Query<std::collections::HashMap<String, String>>,
 ) -> Result<HttpResponse, ApiError> {
     let client_id = f64::from(claims.user_id) as i64;
 
-    info!(client_id, "fetching all bookings for client");
+    match query.get("scope").map(String::as_str) {
+        None => list_client_bookings(pool.get_ref(), client_id, false).await,
+        Some("active") => list_client_bookings(pool.get_ref(), client_id, true).await,
+        Some(kind @ ("completed" | "cancelled")) => {
+            page_client_history(pool.get_ref(), client_id, kind, &query).await
+        }
+        Some(_) => Err(ApiError::BadRequest(
+            "scope must be active, completed or cancelled".into(),
+        )),
+    }
+}
 
+async fn list_client_bookings(
+    pool: &sqlx::PgPool,
+    client_id: i64,
+    active_only: bool,
+) -> Result<HttpResponse, ApiError> {
     let bookings = sqlx::query_as!(
         ClientBookingWithLawyerNpub,
         r#"SELECT s.id, s.lawyer_id, u.npub AS lawyer_npub, s.start_time, s.end_time,
@@ -1214,10 +1237,13 @@ pub async fn get_my_client_bookings(
            FROM public.lawyer_time_slots s
            LEFT JOIN public.users u ON u.id = s.lawyer_id
            WHERE s.client_id = $1 AND s.status IN ('booked', 'cancelled')
+             AND ($2 = false OR (s.status = 'booked'
+                                 AND (s.attorney_confirmed = false OR s.end_time > now())))
            ORDER BY s.start_time ASC"#,
-        client_id
+        client_id,
+        active_only
     )
-    .fetch_all(pool.get_ref())
+    .fetch_all(pool)
     .await
     .map_err(|e| {
         error!(client_id, error = ?e, "failed fetching client bookings");
@@ -1225,6 +1251,129 @@ pub async fn get_my_client_bookings(
     })?;
 
     Ok(HttpResponse::Ok().json(bookings))
+}
+
+async fn page_client_history(
+    pool: &sqlx::PgPool,
+    client_id: i64,
+    kind: &str,
+    query: &std::collections::HashMap<String, String>,
+) -> Result<HttpResponse, ApiError> {
+    let limit = query
+        .get("limit")
+        .and_then(|v| v.parse::<i64>().ok())
+        .unwrap_or(CLIENT_HISTORY_PAGE_DEFAULT)
+        .clamp(1, CLIENT_HISTORY_PAGE_MAX);
+
+    let (before_start, before_id) = match (query.get("before_start"), query.get("before_id")) {
+        (None, None) => (None, None),
+        (Some(start), Some(id)) => {
+            let start = chrono::DateTime::parse_from_rfc3339(start)
+                .map_err(|_| {
+                    ApiError::BadRequest("before_start must be an RFC 3339 date and time".into())
+                })?
+                .with_timezone(&chrono::Utc);
+            let id = id
+                .parse::<i64>()
+                .map_err(|_| ApiError::BadRequest("before_id must be a booking id".into()))?;
+            (Some(start), Some(id))
+        }
+        _ => {
+            return Err(ApiError::BadRequest(
+                "before_start and before_id must be sent together".into(),
+            ))
+        }
+    };
+
+    // One row past the page tells whether another page exists without a second COUNT query.
+    let mut items = sqlx::query_as!(
+        ClientBookingWithLawyerNpub,
+        r#"SELECT s.id, s.lawyer_id, u.npub AS lawyer_npub, s.start_time, s.end_time,
+                  s.status, s.reason, s.attorney_confirmed,
+                  (SELECT jsonb_build_object(
+                       'id', r.id,
+                       'requested_start_time', r.requested_start_time,
+                       'requested_end_time', r.requested_end_time
+                   ) FROM public.booking_reschedule_requests r
+                    WHERE r.slot_id = s.id AND r.status = 'pending'
+                    LIMIT 1) AS "pending_reschedule: Json<PendingReschedulePreview>",
+                  (SELECT jsonb_build_object(
+                       'id', rf.id,
+                       'status', rf.status,
+                       'amount_sats', rf.amount_sats,
+                       'original_rail', rf.original_rail
+                   ) FROM public.refund_requests rf
+                    WHERE rf.slot_id = s.id AND rf.status <> 'cancelled'
+                    LIMIT 1) AS "pending_refund: Json<PendingRefundPreview>"
+           FROM public.lawyer_time_slots s
+           LEFT JOIN public.users u ON u.id = s.lawyer_id
+           WHERE s.client_id = $1
+             AND (CASE WHEN $2::text = 'cancelled' THEN s.status = 'cancelled'
+                       ELSE s.status = 'booked' AND s.attorney_confirmed AND s.end_time <= now()
+                  END)
+             AND ($3::timestamptz IS NULL OR (s.start_time, s.id) < ($3, $4::bigint))
+           ORDER BY s.start_time DESC, s.id DESC
+           LIMIT $5"#,
+        client_id,
+        kind,
+        before_start,
+        before_id,
+        limit + 1
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(|e| {
+        error!(client_id, kind, error = ?e, "failed paging client booking history");
+        ApiError::Db(e)
+    })?;
+
+    let next_cursor = if items.len() as i64 > limit {
+        items.truncate(limit as usize);
+        items.last().map(|last| ClientBookingCursor {
+            before_start: last.start_time,
+            before_id: last.id,
+        })
+    } else {
+        None
+    };
+
+    Ok(HttpResponse::Ok().json(ClientBookingPage { items, next_cursor }))
+}
+
+/// Totals for the client's My Consultations tiles: completed consultations, their minutes, and
+/// cancelled bookings. The history is paged, so the page can no longer count it itself; if the
+/// Completed or Consult hours tiles read wrong, these numbers are where they come from.
+pub async fn get_my_client_bookings_summary(
+    claims: Claims,
+    pool: web::Data<sqlx::PgPool>,
+) -> Result<HttpResponse, ApiError> {
+    let client_id = f64::from(claims.user_id) as i64;
+
+    let totals = sqlx::query!(
+        r#"SELECT
+             COUNT(*) FILTER (WHERE status = 'booked' AND attorney_confirmed AND end_time <= now())
+               AS "completed!",
+             COALESCE(SUM(GREATEST(0, ROUND(EXTRACT(EPOCH FROM (end_time - start_time)) / 60)))
+                        FILTER (WHERE status = 'booked' AND attorney_confirmed AND end_time <= now()),
+                      0)::bigint
+               AS "completed_minutes!",
+             COUNT(*) FILTER (WHERE status = 'cancelled') AS "cancelled!"
+           FROM public.lawyer_time_slots
+           WHERE client_id = $1"#,
+        client_id
+    )
+    .fetch_one(pool.get_ref())
+    .await
+    .map_err(|e| {
+        error!(client_id, error = ?e, "failed summarising client bookings");
+        ApiError::Db(e)
+    })?;
+
+    Ok(HttpResponse::Ok().json(serde_json::json!({
+        "completed": totals.completed,
+        "completed_minutes": totals.completed_minutes,
+        "cancelled": totals.cancelled,
+    })))
 }
 
 /// Updates an unavailable slot (reschedule and/or edit its title, description, event type).

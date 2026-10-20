@@ -146,6 +146,22 @@ pub struct ClientBookingWithLawyerNpub {
     pub pending_refund: Option<Json<PendingRefundPreview>>,
 }
 
+/// One page of a client's past consultations (`scope=completed` or `scope=cancelled` on
+/// `GET /db_api/my_client_bookings`), newest first. `next_cursor` is null on the last page.
+#[derive(Debug, Serialize)]
+pub struct ClientBookingPage {
+    pub items: Vec<ClientBookingWithLawyerNpub>,
+    pub next_cursor: Option<ClientBookingCursor>,
+}
+
+/// Where the next page starts: the last row's `(start_time, id)`, sent back as
+/// `before_start` / `before_id`. The id breaks ties between bookings at the same start time.
+#[derive(Debug, Serialize)]
+pub struct ClientBookingCursor {
+    pub before_start: DateTime<Utc>,
+    pub before_id: i64,
+}
+
 /// Wrapper for a lawyer's Nostr public key.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct LawyerNpub {

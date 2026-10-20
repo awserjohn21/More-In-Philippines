@@ -4972,3 +4972,12 @@ CREATE INDEX IF NOT EXISTS idx_refresh_tokens_user_id ON public.refresh_tokens (
 
 
 
+
+-- ---------------------------------------------------------------------------
+-- Mirror of db/migrations/113_lawyer_time_slots_client_index.sql. A client's own bookings, paged by
+-- (start_time, id) for My Consultations. CI loads only this file.
+-- ---------------------------------------------------------------------------
+CREATE INDEX IF NOT EXISTS idx_lawyer_time_slots_client_start
+    ON public.lawyer_time_slots (client_id, start_time, id);
+
+
