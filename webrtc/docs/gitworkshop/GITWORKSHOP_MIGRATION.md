@@ -290,11 +290,20 @@ GD.5's.
    It needs no federation trust, runners or secrets: CI and CD run from
    gitworkshop (AD.1–AD.3). `HOST_GITHUB_REPO_URL` moves before the archive
    (AD.4), and the mirror push is pointed at it.
-5. **The team repository, last** (permanent):
+5. **The team repository, last** (permanent). It is `More-In-Law---Online`
+   (GD.3), which already holds a placeholder commit (`12738c70`, "Initial
+   commit", `README.md` only), so the single commit replaces it with **one
+   forced push, signed by the lead**. First check `main` is still only that
+   placeholder; anything else means someone pushed to it, so stop:
    ```bash
-   git push nostr://<lead-npub>/<team-repo> "$root:refs/heads/main"
+   L=npub10s66qv7qjlrvpscqt87nguln2ug69d39j2qnk74agkgz07dswhvs0hw08v
+   git ls-remote https://relay.ngit.dev/$L/More-In-Law---Online.git   # main at 12738c70 only
+   git push --force nostr://$L/relay.ngit.dev/More-In-Law---Online "$root:refs/heads/main"
    ```
-   Run it only once 4 has passed.
+   Run it only once 4 has passed. (`git ls-remote nostr://…` hung twice on
+   2026-10-20; the grasp server's `https://` address answers.) The same
+   forced replacement ran on `autodrafter-test` on 2026-10-20, signed through
+   a scratch `HOME` holding only the owner's key.
 6. **Check it,** in a fresh directory: clone with plain git from a grasp
    server, set `origin` to the `nostr://` URL, then `git rev-parse
    origin/main` equals `$root`; `git rev-list --count --all` is 1;
