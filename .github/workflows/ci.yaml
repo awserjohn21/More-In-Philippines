@@ -351,6 +351,10 @@ jobs:
         if: always()
         env:
           COMPOSE_PROJECT_NAME: ci-${{ github.run_id }}-${{ strategy.job-index }}
+          # Must match the up step: `down` skips services whose profile is off, so the paywall
+          # container outlived its network and a "Re-run failed jobs" (same project name) reused
+          # it -- "failed to set up container networking: network ... not found".
+          COMPOSE_PROFILES: ${{ matrix.collection == 'pro_bono.json' && 'paywall' || '' }}
         run: cd webrtc && docker compose down -v --remove-orphans
 
   # Gives every new db/migrations file the strict run deploy-migrate.sh will give it on the
