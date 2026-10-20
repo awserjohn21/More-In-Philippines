@@ -75,7 +75,7 @@ signs its own JWT locally. Every collection reuses the same boilerplate; only th
 (function(){
     const CryptoJS = require('crypto-js');
     const payload = {
-        sub: 'npub1cjqkvz65wfh6rndpf9uuynxv73uuxvd8dkd94336sypf28zrt5ashdanfu',
+        sub: '<persona npub>',
         user_id: 30,
         role: 'lawyer',
         exp: Math.floor(Date.now() / 1000) + 3600,
