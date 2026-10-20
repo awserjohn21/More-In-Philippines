@@ -2,7 +2,7 @@ use actix_web::web;
 use actix_web::HttpResponse;
 
 use crate::components::authentication::global_auth::{
-    get_or_create_user, set_refresh_cookie, verify_challenge,
+    add_native_refresh_token, get_or_create_user, set_refresh_cookie, verify_challenge,
 };
 use crate::components::authentication::unified_auth::{fetch_login_user, gate_and_issue_session};
 use crate::components::errors::ApiError;
@@ -34,14 +34,17 @@ pub async fn verify_login(
 
     let grant = gate_and_issue_session(pool.get_ref(), &user, "client").await?;
 
+    let mut body = serde_json::json!({
+        "message": "Login Successful",
+        "npub": user.npub,
+        "token": grant.access_token
+    });
+    add_native_refresh_token(&mut body, form.client, grant.refresh_cookie.as_ref());
+
     let mut response = HttpResponse::Ok();
     if let Some(cookie) = grant.refresh_cookie {
         set_refresh_cookie(&mut response, &cookie);
     }
 
-    Ok(response.json(serde_json::json!({
-        "message": "Login Successful",
-        "npub": user.npub,
-        "token": grant.access_token
-    })))
+    Ok(response.json(body))
 }
