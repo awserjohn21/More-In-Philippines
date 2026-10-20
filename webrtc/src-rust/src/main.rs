@@ -284,8 +284,6 @@ async fn main() -> std::io::Result<()> {
         tracing::info!("AUTODRAFTER_SECRET not set: this is not the maintainer instance, so the organization registry is off");
     }
 
-    // A demanded server tag with no origin to compare it to would accept every login, so that
-    // combination refuses to boot.
     crate::components::authentication::global_auth::validate_login_server_policy()
         .map_err(|msg| std::io::Error::new(std::io::ErrorKind::InvalidData, msg))?;
 

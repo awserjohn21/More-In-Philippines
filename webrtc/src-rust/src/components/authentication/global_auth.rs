@@ -934,7 +934,7 @@ pub fn error_response(status: StatusCode, error: &str, code: &str) -> HttpRespon
 
 /// `LOGIN_REQUIRE_SERVER_TAG` parsing. Off unless asked for by name: older phone builds sign
 /// no `server` tag, so turning this on early locks them out (that switch is the last step of
-/// the rollout).
+/// the rollout). While off, `HOST_ORG_URL` is neither compared nor validated for logins.
 pub fn parse_login_require_server_tag(raw: Option<&str>) -> bool {
     matches!(
         raw.map(|v| v.trim().to_ascii_lowercase()).as_deref(),
@@ -943,19 +943,23 @@ pub fn parse_login_require_server_tag(raw: Option<&str>) -> bool {
 }
 
 fn origin_of(raw: &str) -> Option<String> {
-    let origin = url::Url::parse(raw.trim()).ok()?.origin();
-    origin.is_tuple().then(|| origin.ascii_serialization())
+    let url = url::Url::parse(raw.trim()).ok()?;
+    matches!(url.scheme(), "http" | "https").then(|| url.origin().ascii_serialization())
 }
 
-/// Refuses a login signed for a different organization. The signature covers `tags`, so a
-/// rogue Host that fetched this user's challenge here cannot move the signed event to another
-/// Host. Origins are compared (scheme, host, port), never whole URLs, so a trailing slash or
-/// path cannot cause a false mismatch.
+/// Refuses a login signed for a different organization, only while `required` is on. Gated by
+/// the flag so a wrong `HOST_ORG_URL` can never block web logins before enforcement is
+/// switched on. The signature covers `tags`, so a rogue Host that fetched this user's challenge
+/// here cannot move the signed event to another Host. Origins are compared (scheme, host,
+/// port), never whole URLs, so a trailing slash or path cannot cause a false mismatch.
 pub fn check_server_tag(
     event: &NostrEventPayload,
     expected_origin: Option<&str>,
     required: bool,
 ) -> Result<(), ApiError> {
+    if !required {
+        return Ok(());
+    }
     let Some(expected) = expected_origin.and_then(origin_of) else {
         return Ok(());
     };
@@ -967,10 +971,6 @@ pub fn check_server_tag(
         .map(|t| t.get(1).map(String::as_str).unwrap_or(""))
         .collect();
 
-    if claimed.is_empty() && !required {
-        return Ok(());
-    }
-
     if !claimed.is_empty()
         && claimed
             .iter()
@@ -979,6 +979,12 @@ pub fn check_server_tag(
         return Ok(());
     }
 
+    warn!(
+        pubkey = %event.pubkey,
+        claimed = ?claimed,
+        expected = %expected,
+        "[AUTH] SERVER_MISMATCH: login names a different organization"
+    );
     Err(ApiError::Coded {
         status: StatusCode::UNAUTHORIZED,
         code: "SERVER_MISMATCH",
@@ -1004,16 +1010,35 @@ fn login_server_policy() -> &'static LoginServerPolicy {
 }
 
 /// Startup check: demanding a server tag with no origin to compare it to would silently
-/// accept everything, which is worse than refusing to boot.
+/// accept everything, which is worse than refusing to boot. Only enforced while the switch is
+/// on, so a placeholder `HOST_ORG_URL` cannot stop a Host that has not enabled it.
 pub fn validate_login_server_policy() -> Result<(), String> {
     let policy = login_server_policy();
-    match (&policy.origin, policy.required) {
+    validate_server_policy(policy.origin.as_deref(), policy.required)
+}
+
+fn validate_server_policy(origin: Option<&str>, required: bool) -> Result<(), String> {
+    match (origin, required) {
+        (_, false) => Ok(()),
         (None, true) => Err("LOGIN_REQUIRE_SERVER_TAG is on but HOST_ORG_URL is not set".into()),
-        (Some(url), _) if origin_of(url).is_none() => Err(format!(
+        (Some(url), true) if origin_of(url).is_none() => Err(format!(
             "HOST_ORG_URL is not a valid http(s) address: {url}"
         )),
         _ => Ok(()),
     }
+}
+
+/// Signature first, so a forged event never reaches the tag comparison.
+fn verify_login_event(
+    event: &NostrEventPayload,
+    signature: &str,
+    expected_origin: Option<&str>,
+    required: bool,
+) -> Result<(), ApiError> {
+    if !verify_signature(event, signature) {
+        return Err(ApiError::InvalidSignature("Invalid signature".into()));
+    }
+    check_server_tag(event, expected_origin, required)
 }
 
 // Verify Challenge
@@ -1037,13 +1062,12 @@ pub async fn verify_challenge(
     }
 
     let policy = login_server_policy();
-    check_server_tag(&form.event, policy.origin.as_deref(), policy.required)?;
-
-    if !verify_signature(&form.event, &form.signature) {
-        return Err(ApiError::InvalidSignature("Invalid signature".into()));
-    }
-
-    Ok(())
+    verify_login_event(
+        &form.event,
+        &form.signature,
+        policy.origin.as_deref(),
+        policy.required,
+    )
 }
 
 // Try lookup user by npub
@@ -1314,15 +1338,17 @@ mod server_tag_tests {
     }
 
     #[test]
-    fn login_rejects_mismatched_server_tag() {
-        let err = check_server_tag(&server("https://evil.example"), Some(ORIGIN), false)
+    fn login_rejects_mismatched_server_tag_when_required() {
+        let err = check_server_tag(&server("https://evil.example"), Some(ORIGIN), true)
             .expect_err("another organization's origin must be refused");
         assert_eq!(code_of(err), "SERVER_MISMATCH");
     }
 
     #[test]
-    fn login_accepts_missing_server_tag_when_not_required() {
+    fn nothing_is_checked_while_enforcement_is_off() {
+        assert!(check_server_tag(&server("https://evil.example"), Some(ORIGIN), false).is_ok());
         assert!(check_server_tag(&event_with(vec![]), Some(ORIGIN), false).is_ok());
+        assert!(check_server_tag(&server(ORIGIN), Some("not a url"), false).is_ok());
     }
 
     #[test]
@@ -1354,10 +1380,31 @@ mod server_tag_tests {
             "",
         ] {
             assert!(
-                check_server_tag(&server(other), Some(ORIGIN), false).is_err(),
+                check_server_tag(&server(other), Some(ORIGIN), true).is_err(),
                 "{other:?} is not this origin"
             );
         }
+    }
+
+    #[test]
+    fn only_http_and_https_count_as_an_origin() {
+        assert_eq!(
+            origin_of("http://morein.ph"),
+            Some("http://morein.ph".into())
+        );
+        assert_eq!(
+            origin_of("https://morein.ph"),
+            Some("https://morein.ph".into())
+        );
+        for other in [
+            "ws://morein.ph",
+            "wss://morein.ph",
+            "ftp://morein.ph",
+            "file:///etc",
+        ] {
+            assert_eq!(origin_of(other), None, "{other}");
+        }
+        assert!(check_server_tag(&server("wss://morein.ph"), Some(ORIGIN), true).is_err());
     }
 
     #[test]
@@ -1371,20 +1418,75 @@ mod server_tag_tests {
             vec!["server", ORIGIN],
             vec!["server", "https://evil.example"],
         ]);
-        assert!(check_server_tag(&ev, Some(ORIGIN), false).is_err());
+        assert!(check_server_tag(&ev, Some(ORIGIN), true).is_err());
     }
 
     #[test]
     fn other_tags_and_a_bare_server_tag_are_not_a_server_claim() {
         let ev = event_with(vec![vec!["p", "abc"], vec!["server"]]);
-        assert!(check_server_tag(&ev, Some(ORIGIN), false).is_err());
-        assert!(check_server_tag(&event_with(vec![vec!["p", "abc"]]), Some(ORIGIN), false).is_ok());
+        assert!(check_server_tag(&ev, Some(ORIGIN), true).is_err());
     }
 
     #[test]
     fn nothing_is_checked_when_this_instance_has_no_origin_configured() {
-        assert!(check_server_tag(&server("https://evil.example"), None, false).is_ok());
-        assert!(check_server_tag(&event_with(vec![]), None, false).is_ok());
+        assert!(check_server_tag(&server("https://evil.example"), None, true).is_ok());
+        assert!(check_server_tag(&event_with(vec![]), None, true).is_ok());
+    }
+
+    #[test]
+    fn a_bad_origin_cannot_stop_the_boot_while_enforcement_is_off() {
+        assert!(validate_server_policy(Some("https://<host-domain>"), false).is_ok());
+        assert!(validate_server_policy(Some("not a url"), false).is_ok());
+        assert!(validate_server_policy(None, false).is_ok());
+    }
+
+    #[test]
+    fn enforcement_needs_a_usable_http_origin_to_boot() {
+        assert!(validate_server_policy(Some(ORIGIN), true).is_ok());
+        assert!(validate_server_policy(None, true).is_err());
+        assert!(validate_server_policy(Some("not a url"), true).is_err());
+        assert!(validate_server_policy(Some("wss://morein.ph"), true).is_err());
+    }
+
+    fn signed_login(tags: Vec<Tag>) -> (NostrEventPayload, String) {
+        let keys = Keys::generate();
+        let ev = EventBuilder::new(Kind::Custom(42069), "challenge", tags)
+            .to_event(&keys)
+            .expect("event signs");
+        let payload = NostrEventPayload {
+            kind: 42069,
+            created_at: ev.created_at.as_u64(),
+            tags: ev.tags.iter().map(|t| t.as_vec().to_vec()).collect(),
+            content: ev.content.clone(),
+            pubkey: ev.pubkey.to_string(),
+        };
+        (payload, ev.sig.to_string())
+    }
+
+    fn server_tag(origin: &str) -> Tag {
+        Tag::parse(&["server", origin]).unwrap()
+    }
+
+    #[test]
+    fn a_forged_signature_is_refused_as_invalid_before_the_tag_is_read() {
+        let (event, _) = signed_login(vec![server_tag("https://evil.example")]);
+        let err = verify_login_event(&event, &"00".repeat(64), Some(ORIGIN), true)
+            .expect_err("a forged signature must be refused");
+        assert!(matches!(err, ApiError::InvalidSignature(_)), "{err:?}");
+    }
+
+    #[test]
+    fn a_validly_signed_login_for_another_organization_is_a_server_mismatch() {
+        let (event, sig) = signed_login(vec![server_tag("https://evil.example")]);
+        let err = verify_login_event(&event, &sig, Some(ORIGIN), true)
+            .expect_err("another organization's login must be refused");
+        assert_eq!(code_of(err), "SERVER_MISMATCH");
+    }
+
+    #[test]
+    fn a_validly_signed_login_for_this_organization_passes() {
+        let (event, sig) = signed_login(vec![server_tag(ORIGIN)]);
+        assert!(verify_login_event(&event, &sig, Some(ORIGIN), true).is_ok());
     }
 
     #[test]

@@ -68,10 +68,10 @@ You do **not** need `AUTODRAFTER_SECRET`; leave it unset.
 |---|---|
 | `HOST_ORG_SLUG` | Unique identifier for your org, `a-z`, `0-9` and `-`, 2 to 63 characters, e.g. `gaming-firm`. Becomes the directory entry's `d` tag, so it is **fixed for your organization's life**: a registration that changes it is rejected, and the maintainer has to remove the old listing first. |
 | `HOST_ORG_NAME` | Human-readable org/firm name, up to 120 characters. |
-| `HOST_ORG_URL` | Your public site **origin**: `https://`, lowercase, no path, no trailing slash (`https://example.org`). The phone app compares it exactly against the login it signs, so another spelling of the same site would break sign-in. |
+| `HOST_ORG_URL` | Your public site **origin**: `https://`, lowercase, no path, no trailing slash (`https://example.org`). Once `LOGIN_REQUIRE_SERVER_TAG` is on, it is compared by scheme, host and port against the origin in the login the app signs, so a different address for the same site would break sign-in. |
 | `HOST_API_URL` *(optional)* | Where clients reach your API. Default: `HOST_ORG_URL` + `/backend`, which is how the shipped Caddy config routes it. No trailing slash. |
 | `HOST_ORG_GEOHASH` *(optional)* | 1 to 12 geohash characters, so the app can sort "nearest organizations". |
-| `LOGIN_REQUIRE_SERVER_TAG` *(optional, default off)* | `true` refuses a login whose signed event has no `["server", <origin>]` tag. A login that names a different origin than `HOST_ORG_URL` is refused whatever this is set to. Needs `HOST_ORG_URL` (the server will not start without it) and every app build to sign the tag, so it is switched on last. |
+| `LOGIN_REQUIRE_SERVER_TAG` *(optional, default off)* | `true` refuses a login whose signed event has no `["server", <origin>]` tag, or whose tag names another origin than `HOST_ORG_URL`. While off, nothing is compared and `HOST_ORG_URL` is not checked at login. Needs a valid http(s) `HOST_ORG_URL` (the server will not start without it) and every app build to sign the tag, including the MIL - Offline bridge login, so it is switched on last. |
 | `HOST_BADGE_RELAYS` | Where the registration is published (1 to 10 `wss://` relays). **Must overlap the maintainer's `REGISTRY_RELAYS`**, or your application is never seen. |
 
 `HOST_ORG_SLUG`, `HOST_ORG_NAME`, `HOST_ORG_URL` and `HOST_BADGE_RELAYS` are required together.
