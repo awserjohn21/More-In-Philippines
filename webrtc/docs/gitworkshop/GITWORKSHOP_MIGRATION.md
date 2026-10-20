@@ -212,8 +212,12 @@ run, not rehearsed:** commands get confirmed here only once they ran on
 `autodrafter-test` (GP.5). `<team-repo>` is GD.3's name, `<new-github-url>`
 GD.5's.
 
-1. **Freeze GitHub (GS.1), and take `main` alone.** In a clone of
-   `main-dev-gh/MIL-Online`, check `main`'s files are clean:
+1. **Freeze GitHub (GS.1), and take `main` alone.** First, on `main`, delete
+   what `webrtc/scripts/gitworkshop/leave-out.txt` lists (the five backups;
+   the "Dummy Accounts" section with its nsecs in `NOSTR_INTEGRATIONS.md`,
+   keeping the rest of that doc) and empty the list, so the one commit is
+   `main` exactly. In a clone of `main-dev-gh/MIL-Online`, check `main`'s
+   files are clean:
    ```bash
    git fetch origin main
    git ls-tree -r --name-only origin/main | grep -E '\.dump$|db/dump\.sql' && echo "NOT CLEAN"

@@ -18,6 +18,7 @@
 #
 # The real files the guard compares against are GITWORKSHOP_REAL_DUMP and
 # GITWORKSHOP_REAL_POSTMAN, else this clone's own (lib/real-sources.sh).
+# The files in leave-out.txt (or GITWORKSHOP_LEAVE_OUT) are not sent.
 # Afterwards, verify-gitworkshop.sh clones the destination back and checks it.
 
 set -euo pipefail
@@ -76,6 +77,23 @@ mkdir -p "$copy/webrtc/db" "$copy/webrtc/postman/collections"
 cp "$ngit/db/dump.sql" "$copy/webrtc/db/dump.sql"
 cp "$ngit"/postman/collections/*.json "$copy/webrtc/postman/collections/"
 
+# Files that stay on GitHub until migration day (C17) but never go to
+# gitworkshop. Exact paths, not patterns: a backup nobody listed must still
+# stop the guard rather than be dropped without a decision.
+leave_out_list="${GITWORKSHOP_LEAVE_OUT:-$HERE/leave-out.txt}"
+left_out=()
+if [[ -f "$leave_out_list" ]]; then
+  while IFS= read -r path || [[ -n "$path" ]]; do
+    [[ -z "$path" || "$path" == \#* ]] && continue
+    [[ "$path" != /* && "/$path/" != */../* ]] \
+      || die "leave-out list $leave_out_list names $path, outside the copy, so nothing was sent"
+    [[ -f "$copy/$path" ]] || continue
+    rm -f -- "$copy/$path"
+    left_out+=("$path")
+    echo "left out: $path"
+  done <"$leave_out_list"
+fi
+
 echo "Checking the copy of $rev for real data"
 run_guard "$HERE" "$copy" || die "the copy holds real data (above), so nothing was sent"
 
@@ -86,7 +104,8 @@ tree="$(git -C "$copy" write-tree)"
 # export or git add altered a file (a filter, a line ending), and the guard
 # checked something other than what <rev> holds.
 changed="$(git -C "$copy" diff-tree -r --name-only "$source_commit^{tree}" "$tree" \
-  | grep -Ev '^webrtc/(db/dump\.sql|postman/collections/[^/]+\.json)$' || true)"
+  | grep -Ev '^webrtc/(db/dump\.sql|postman/collections/[^/]+\.json)$' \
+  | grep -vxF -f <(printf '%s\n' "${left_out[@]}") || true)"
 [[ -z "$changed" ]] || die "the copy differs from $rev beyond the made-up files, so nothing was sent:"$'\n'"$changed"
 
 when="$(date -u +%s) +0000"

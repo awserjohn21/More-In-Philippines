@@ -58,7 +58,7 @@ run_tests() {
     [[ -z "${1:-}" || "$t" == *"$1"* ]] || continue
     T="$(mktemp -d "$ROOT_TMP/gitworkshop-test.XXXXXXXX")"
     export GIT_CONFIG_GLOBAL="$T/gitconfig" GIT_CONFIG_NOSYSTEM=1
-    unset GITWORKSHOP_REAL_DUMP GITWORKSHOP_REAL_POSTMAN
+    unset GITWORKSHOP_REAL_DUMP GITWORKSHOP_REAL_POSTMAN GITWORKSHOP_LEAVE_OUT
     git config --global init.defaultBranch main
     git config --global user.name tester
     git config --global user.email tester@example.invalid

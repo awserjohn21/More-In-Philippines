@@ -95,6 +95,36 @@ t_a_backup_file_stops_it() {
   grep -q "old.dump" "$T/out" || fail "$(cat "$T/out")"
 }
 
+t_a_listed_file_is_left_out_even_with_real_data_in_it() {
+  put "$T/src" db_backups/old.dump "x"; put "$T/src" docs/keys.md "ask $REAL_NPUB"; commit_all "$T/src"
+  printf '# kept on GitHub until migration day\n\ndb_backups/old.dump\ndocs/keys.md\n' >"$T/leave-out"
+  GITWORKSHOP_LEAVE_OUT="$T/leave-out" copy --push "$T/dest.git" || { fail "$(cat "$T/out")"; return; }
+  local skipped='	(webrtc/(db/dump\.sql|postman/collections/auth\.json)|db_backups/old\.dump|docs/keys\.md)$'
+  assert_eq "$(git -C "$T/dest.git" ls-tree -r main | grep -Ev "$skipped")" \
+            "$(git -C "$T/src" ls-tree -r main | grep -Ev "$skipped")" || return
+  ! git -C "$T/dest.git" cat-file -e main:db_backups/old.dump 2>/dev/null || { fail "sent the backup"; return; }
+  ! git -C "$T/dest.git" cat-file -e main:docs/keys.md 2>/dev/null || fail "sent the listed doc"
+}
+
+t_what_is_left_out_is_printed() {
+  put "$T/src" db_backups/old.dump "x"; commit_all "$T/src"
+  echo "db_backups/old.dump" >"$T/leave-out"
+  GITWORKSHOP_LEAVE_OUT="$T/leave-out" copy "$T/dest.git" || { fail "$(cat "$T/out")"; return; }
+  grep -q "left out: db_backups/old.dump" "$T/out" || fail "$(cat "$T/out")"
+}
+
+# After C17 deletes the backups on main, the list's entries name nothing.
+t_a_listed_file_that_is_gone_is_fine() {
+  echo "db_backups/deleted.dump" >"$T/leave-out"
+  GITWORKSHOP_LEAVE_OUT="$T/leave-out" copy "$T/dest.git" || fail "$(cat "$T/out")"
+}
+
+t_a_listed_path_outside_the_copy_is_refused() {
+  echo "../outside" >"$T/leave-out"
+  if GITWORKSHOP_LEAVE_OUT="$T/leave-out" copy "$T/dest.git"; then fail "accepted ../outside"; return; fi
+  grep -q "leave-out" "$T/out" || fail "$(cat "$T/out")"
+}
+
 # After C17 main's dump.sql is the made-up copy: the guard would then compare
 # made-up with made-up and pass anything.
 t_refuses_when_the_real_dump_is_the_made_up_copy() {
