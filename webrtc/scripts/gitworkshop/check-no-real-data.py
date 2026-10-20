@@ -15,7 +15,8 @@ written down, so the guard itself holds nothing worth leaking:
     Postman files, plus the hex form of each real npub;
   - every value of PERSONAL_COLUMNS at least MIN_TEXT_LEN long.
 Any nsec not in the --allow file is refused too, real or not, as are files
-whose path alone means a backup, an env file or a TLS key.
+whose path alone means a backup, an env file, a TLS key or a MaxMind
+database (not ours to publish).
 """
 
 import argparse
@@ -220,7 +221,8 @@ def _risky_path(rel):
     name = rel.name
     return (
         "db_backups" in rel.parts
-        or name.endswith((".dump", ".pem"))
+        # .mmdb: MaxMind's GeoLite2 licence forbids disclosing the database (§6.1).
+        or name.endswith((".dump", ".pem", ".mmdb"))
         or name == ".env"
         or (name.startswith(".env.") and not name.endswith(".example"))
     )

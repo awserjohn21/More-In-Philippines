@@ -216,7 +216,8 @@ GD.5's.
 1. **Freeze GitHub (GS.1), and take `main` alone.** First, on `main`, delete
    what `webrtc/scripts/gitworkshop/leave-out.txt` lists (the five backups;
    the "Dummy Accounts" section with its nsecs in `NOSTR_INTEGRATIONS.md`,
-   keeping the rest of that doc) and empty the list, so the one commit is
+   keeping the rest of that doc; `GeoLite2-Country.mmdb`, unused, whose
+   licence forbids publishing it, GD.8) and empty the list, so the one commit is
    `main` exactly. **Before C17 swaps the made-up files in, copy the real
    `webrtc/db/dump.sql` and `webrtc/postman/` somewhere private outside the
    repository:** the guard compares against them, and after C17 `main` no

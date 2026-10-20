@@ -12,3 +12,7 @@ db_backups/shared_auto_db_backup_20260825_1102_pre051.dump
 
 # Lists four test lawyer accounts with their nsecs, which log in as them.
 webrtc/docs/nostr/NOSTR_INTEGRATIONS.md
+
+# MaxMind's GeoLite2 database: its licence forbids disclosing it (§6.1).
+# Unused by the code since it was added.
+webrtc/src-rust/data/GeoLite2-Country.mmdb

@@ -166,6 +166,7 @@ class GuardTest(unittest.TestCase):
             ".env",
             "webrtc/.env.test",
             "webrtc/localhost+2-key.pem",
+            "webrtc/src-rust/data/GeoLite2-Country.mmdb",
         ]:
             with self.subTest(rel=rel):
                 self.put(rel, "nothing real\n")
