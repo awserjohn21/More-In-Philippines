@@ -382,7 +382,7 @@ pub async fn verify_unified_login(
         _ => "Login successful",
     };
 
-    let mut body = serde_json::json!({
+    let body = serde_json::json!({
         "status": status,
         "role": grant.role,
         "message": message,
@@ -392,11 +392,6 @@ pub async fn verify_unified_login(
         "rejection_feedback": grant.rejection_feedback,
         "verification_revoked": verification_revoked,
     });
-    if form.client.as_deref() == Some("native") {
-        if let Some(cookie) = &grant.refresh_cookie {
-            body["refresh_token"] = serde_json::json!(cookie.value());
-        }
-    }
 
     let mut response = HttpResponse::Ok();
     if let Some(cookie) = grant.refresh_cookie {
