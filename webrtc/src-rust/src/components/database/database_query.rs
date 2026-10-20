@@ -187,6 +187,9 @@ pub struct LawyersFilterQuery {
 
 /// Lists the lawyers clients can book, optionally only those in the chosen practice areas. An
 /// empty list means none matched; an error here shows as "Could not load lawyers" on the Dashboard.
+/// Each lawyer also carries `display_name` and `years_of_practice` for the lawyer cards, null until
+/// the lawyer saves them on their profile; the lawyer is listed anyway. `city` is always null: the
+/// city lives in the lawyer's Nostr profile (`label.municipality`), which the app reads itself.
 pub async fn get_lawyers(
     req: HttpRequest,
     pool: web::Data<sqlx::PgPool>,
@@ -206,7 +209,7 @@ pub async fn get_lawyers(
                       COALESCE(array_agg(pa.name) FILTER (WHERE pa.name IS NOT NULL), '{}') AS specialization,
                       COALESCE(bool_or(ab.id IS NOT NULL), false) AS has_badge,
                       lp.verified_name, lp.nostr_display_name,
-                      lp.nostr_display_name AS display_name, lp.city,
+                      lp.nostr_display_name AS display_name, NULL::text AS city,
                       (EXTRACT(YEAR FROM now())::int - lp.practicing_since)::int AS years_of_practice
                FROM users u
                JOIN lawyer_approval_requests lar
@@ -217,7 +220,8 @@ pub async fn get_lawyers(
                LEFT JOIN account_badges ab
                        ON ab.npub = u.npub AND ab.badge_type = 'lawyer' AND ab.revoked_at IS NULL
                WHERE u.role = 'lawyer'"#;
-    const GROUP_LAWYERS: &str = " GROUP BY u.id, u.npub, lp.verified_name, lp.nostr_display_name, lp.city, lp.practicing_since";
+    const GROUP_LAWYERS: &str =
+        " GROUP BY u.id, u.npub, lp.verified_name, lp.nostr_display_name, lp.practicing_since";
 
     let result = if areas.is_empty() {
         sqlx::query_as::<_, LawyerWithSpecialization>(&format!("{SELECT_LAWYERS}{GROUP_LAWYERS}"))
