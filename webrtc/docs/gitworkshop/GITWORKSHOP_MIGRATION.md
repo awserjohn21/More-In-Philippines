@@ -84,8 +84,8 @@ follows, read in the code and MIL - Offline's docs, not tried:
 - **An archived repository is read-only,** so any ticket the server still
   files to `main-dev-gh/MIL-Online` (`HOST_GITHUB_REPO_URL`) would fail and
   end `abandoned`. Nothing in either app files one today (AD.4);
-  AD.4 recommends emptying `HOST_GITHUB_*` on the servers before the archive
-  (not decided yet). VD's `AD_REPO_*` move to the team repository on
+  `HOST_GITHUB_*` is emptied on the servers before the archive (AD.4,
+  decided 2026-10-20). VD's `AD_REPO_*` move to the team repository on
   migration day.
 
 ### A.4 What is different: secrets in history (2026-10-14)
@@ -294,8 +294,8 @@ GD.5's.
    gh api -X PUT repos/<owner>/<repo>/actions/permissions -F enabled=false
    ```
    It needs no federation trust, runners or secrets: CI and CD run from
-   gitworkshop (AD.1–AD.3). Nothing may still file issues to the old
-   repository (AD.4), and the mirror push is pointed at it.
+   gitworkshop (AD.1–AD.3). `HOST_GITHUB_*` is emptied on the servers before
+   the archive (AD.4), and the mirror push is pointed at it.
 5. **The team repository, last** (permanent). It is `More-In-Law---Online`
    (GD.3), which already holds a placeholder commit (`12738c70`, "Initial
    commit", `README.md` only), so the single commit replaces it with **one
