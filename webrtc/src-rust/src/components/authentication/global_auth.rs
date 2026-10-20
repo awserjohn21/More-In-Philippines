@@ -24,8 +24,8 @@ use crate::components::database::database_query::create_room_for_user;
 use crate::components::errors::ApiError;
 use crate::components::services::account_lifecycle::ensure_account_active;
 use crate::components::structs::auth::{
-    ChallengeQuery, ChallengeStore, Claims, NostrEventPayload, RefreshBody, SignupRequest,
-    UserInfo, VerifyLoginRequest,
+    ChallengeQuery, ChallengeStore, Claims, LoginClient, NostrEventPayload, RefreshBody,
+    SignupRequest, UserInfo, VerifyLoginRequest,
 };
 use crate::components::structs::roles::is_session_role;
 
@@ -781,7 +781,7 @@ async fn validate_refresh_token(pool: &sqlx::PgPool, token_str: &str) -> Result<
 /// as an explicit allowlist (rather than passing the header straight to
 /// `refresh_cookie_name_for_role`, whose `_ =>` fallback would otherwise map garbage silently
 /// to `refresh_token_client`) so this fails loud on an unrecognized role instead of guessing.
-fn cookie_refresh_candidates(req: &HttpRequest) -> Result<Vec<String>, ApiError> {
+fn refresh_tokens_from_cookies(req: &HttpRequest) -> Result<Vec<String>, ApiError> {
     let auth_context = req
         .headers()
         .get("X-Auth-Context")
@@ -809,22 +809,47 @@ fn cookie_refresh_candidates(req: &HttpRequest) -> Result<Vec<String>, ApiError>
     Ok(candidates)
 }
 
+/// `{}` (what the browser sends) or an empty body means "use the cookie". Anything else must be
+/// `{"refresh_token": "<token>"}`, so a broken phone request is a clear 400 rather than the
+/// cookie path's "Missing auth context".
+fn refresh_token_from_body(body: &[u8]) -> Result<Option<String>, ApiError> {
+    if body.iter().all(u8::is_ascii_whitespace) {
+        return Ok(None);
+    }
+    let bad = || ApiError::Coded {
+        status: StatusCode::BAD_REQUEST,
+        code: "INVALID_REFRESH_BODY",
+        message: "Expected {\"refresh_token\": \"<token>\"}".into(),
+    };
+    let value: serde_json::Value = serde_json::from_slice(body).map_err(|_| bad())?;
+    // Serde would read `[]` as a struct with every field defaulted, i.e. "use the cookie".
+    if !value.is_object() {
+        return Err(bad());
+    }
+    let parsed: RefreshBody = serde_json::from_value(value).map_err(|_| bad())?;
+    match parsed.refresh_token {
+        Some(t) if t.trim().is_empty() => Err(bad()),
+        other => Ok(other),
+    }
+}
+
 /// Handler for token refresh requests.
 ///
 /// Validates the refresh token, checks its JTI against the database, issues a new pair of
 /// access and refresh tokens (rotation), and updates the DB. The token comes from the
 /// `refresh_token` cookie, or from the JSON body for the phone app, which has no cookie jar;
 /// a phone that is refused here falls back to signing in again, which it cannot do without
-/// the user's key, so the user sees "session expired".
+/// the user's key, so the user is signed out of the app.
 pub async fn refresh_token(
     req: HttpRequest,
     pool: web::Data<sqlx::PgPool>,
-    body: Option<web::Json<RefreshBody>>,
+    body: web::Bytes,
 ) -> Result<HttpResponse, ApiError> {
-    let from_body = body.is_some();
-    let candidates = match body {
-        Some(b) => vec![b.into_inner().refresh_token],
-        None => cookie_refresh_candidates(&req)?,
+    let body_token = refresh_token_from_body(&body)?;
+    let from_body = body_token.is_some();
+    let candidates = match body_token {
+        Some(t) => vec![t],
+        None => refresh_tokens_from_cookies(&req)?,
     };
 
     // A browser can hold two cookies of this name (see `refresh_cookie_set_cookie_values`), and
@@ -925,21 +950,13 @@ pub async fn refresh_token(
 
     info!(user_id, "[AUTH] refresh token rotated successfully");
 
-    let refresh_cookie_name = refresh_cookie_name_for_role(&role);
-
-    let refresh_cookie = Cookie::build(refresh_cookie_name, new_refresh.clone())
-        .path("/")
-        .http_only(true)
-        .same_site(SameSite::None)
-        .secure(true)
-        .expires(OffsetDateTime::now_utc() + Duration::days(30))
-        .finish();
-
     let mut response = HttpResponse::Ok();
-    set_refresh_cookie(&mut response, &refresh_cookie);
     let mut payload = serde_json::json!({"token": new_access});
     if from_body {
         payload["refresh_token"] = serde_json::json!(new_refresh);
+    } else {
+        let cookie = build_refresh_cookie(new_refresh, refresh_cookie_name_for_role(&role));
+        set_refresh_cookie(&mut response, &cookie);
     }
     Ok(response.json(payload))
 }
@@ -1213,6 +1230,18 @@ pub fn build_refresh_cookie(refresh_token: String, refresh_cookie_name: &str) ->
         // out. Opened directly, nothing changes.
         .expires(OffsetDateTime::now_utc() + Duration::hours(24 * 30))
         .finish()
+}
+
+/// The phone app has no cookie jar, so it gets the refresh token in the login body too. The
+/// cookie is still set, because the app's in-app pages are ordinary web sessions.
+pub fn add_native_refresh_token(
+    body: &mut serde_json::Value,
+    client: LoginClient,
+    cookie: Option<&Cookie<'_>>,
+) {
+    if let (LoginClient::Native, Some(c)) = (client, cookie) {
+        body["refresh_token"] = serde_json::json!(c.value());
+    }
 }
 
 /// The `Set-Cookie` values for a refresh cookie: first a clearing header for the *unpartitioned*
@@ -1570,6 +1599,65 @@ mod server_tag_tests {
         }
         for bad in [Some("yes"), Some("on"), Some("ture")] {
             assert!(unrecognised_server_tag_switch(bad), "{bad:?}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod native_client_tests {
+    use super::*;
+
+    #[test]
+    fn login_client_is_web_unless_native_and_refuses_anything_else() {
+        use serde_json::json;
+        let parse = |v| serde_json::from_value::<LoginClient>(v);
+        assert_eq!(parse(json!("web")).unwrap(), LoginClient::Web);
+        assert_eq!(parse(json!("native")).unwrap(), LoginClient::Native);
+        for bad in [json!("Native"), json!("ios"), json!(""), json!(1)] {
+            assert!(parse(bad.clone()).is_err(), "{bad}");
+        }
+        let req: VerifyLoginRequest = serde_json::from_value(json!({
+            "npub": "n", "signature": "s",
+            "event": {"kind": 1, "created_at": 0, "tags": [], "content": "c", "pubkey": "p"}
+        }))
+        .unwrap();
+        assert_eq!(req.client, LoginClient::Web);
+    }
+
+    #[test]
+    fn the_refresh_token_goes_in_the_body_only_for_a_native_login_with_a_session() {
+        let cookie = build_refresh_cookie("tok".into(), "refresh_token_client");
+        let mut body = serde_json::json!({});
+        add_native_refresh_token(&mut body, LoginClient::Web, Some(&cookie));
+        assert!(body.get("refresh_token").is_none());
+        add_native_refresh_token(&mut body, LoginClient::Native, None);
+        assert!(body.get("refresh_token").is_none());
+        add_native_refresh_token(&mut body, LoginClient::Native, Some(&cookie));
+        assert_eq!(body["refresh_token"], "tok");
+    }
+
+    #[test]
+    fn an_empty_refresh_body_uses_the_cookie_and_a_broken_one_is_a_400() {
+        for cookie_path in [&b""[..], b"  ", b"{}"] {
+            assert_eq!(refresh_token_from_body(cookie_path).unwrap(), None);
+        }
+        assert_eq!(
+            refresh_token_from_body(br#"{"refresh_token":"abc"}"#)
+                .unwrap()
+                .as_deref(),
+            Some("abc")
+        );
+        for bad in [
+            &b"{not json"[..],
+            br#"{"refresh_token":5}"#,
+            br#"{"refresh_token":""}"#,
+            b"[]",
+        ] {
+            let err = refresh_token_from_body(bad).unwrap_err();
+            assert!(
+                matches!(err, ApiError::Coded { code: "INVALID_REFRESH_BODY", status, .. } if status == StatusCode::BAD_REQUEST),
+                "{err:?}"
+            );
         }
     }
 }
