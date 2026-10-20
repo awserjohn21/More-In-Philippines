@@ -204,7 +204,7 @@ describe('FaceVerification (Step3)', () => {
     expect(mockedPublishBadge).not.toHaveBeenCalled();
   });
 
-  it('calls /api/user_promote for the isExisting branch without publishing a badge client-side (regression: /admin/verification unchanged)', async () => {
+  it('calls /api/user_promote for the isExisting branch without publishing a badge client-side', async () => {
     // /api/user_promote takes no body — the backend derives the npub from the
     // caller's authenticated JWT session (api client attaches the bearer token),
     // not from any client-supplied value, so there's nothing npub-related left

@@ -1,7 +1,9 @@
 import { useEffect, useMemo, type ReactNode } from "react";
 import { ThemeProvider, CssBaseline } from "@mui/material";
-import { useBrandingState } from "../States/BrandingState";
-import { lightTheme, applyBranding } from "../../theme";
+import { useBrandingState, useProductName } from "../States/BrandingState";
+import { pageTitle, useUnreadTitleCount } from "../Chat/unreadTitle";
+import { lightTheme, darkTheme, applyBranding } from "../../theme";
+import { isEmbedPath } from "./embedRoutes";
 
 /**
  * The app-wide theme, branded.
@@ -30,17 +32,24 @@ export default function RootThemeProvider({ children }: { children: ReactNode })
     void loadBranding();
   }, [loadBranding]);
 
-  // The browser tab and bookmark name. `index.html` ships the built-in title, which is what a
-  // visitor sees until this resolves; branding only replaces it, so an instance that sets none
-  // keeps exactly that.
+  // The browser tab and bookmark name, with the unread count in front while there is one. The
+  // built-in name equals `index.html`'s title, so an instance with no branding and nothing
+  // unread keeps exactly that.
+  const productName = useProductName();
+  const unread = useUnreadTitleCount((s) => s.unread);
   useEffect(() => {
-    const name = branding.product_name?.trim();
-    if (name) document.title = name;
-  }, [branding.product_name]);
+    document.title = pageTitle(productName, unread);
+  }, [productName, unread]);
 
   // Memoised: `createTheme` on every render hands ThemeProvider a new object each time and
   // re-renders the entire app below it.
-  const theme = useMemo(() => applyBranding(lightTheme, branding), [branding]);
+  // The embed lives in an app that is only ever dark and has no toggle. This sits above the
+  // router, so it reads the URL the frame was loaded with.
+  const embedded = useMemo(() => isEmbedPath(window.location.pathname), []);
+  const theme = useMemo(
+    () => applyBranding(embedded ? darkTheme : lightTheme, branding),
+    [branding, embedded],
+  );
 
   return (
     <ThemeProvider theme={theme}>

@@ -59,6 +59,8 @@ import DeviceSettingsDialog from "./DeviceSettingsDialog";
 import AudioDspStatusIndicator from "./AudioDspStatusIndicator";
 import RecoveryFallback from "./RecoveryFallback";
 import SessionEndingWarning from "./SessionEndingWarning";
+import PresenceLinkBanner from "./PresenceLinkBanner";
+import { stateAfterDrop, type PresenceLinkState } from "./presenceLink";
 import { computeVideoEncodingProfile, computeScreenShareEncodingProfile, encodingParamsKey } from "../Utils/videoEncodingProfile";
 import {
   useSpeakingState,
@@ -937,6 +939,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
   // deliberate close (unmount, denied, room-full, session-ended) from a dropped
   // connection that should trigger reconnect-with-backoff.
   const intentionalCloseRef = useRef(false);
+  const [presenceLink, setPresenceLink] = useState<PresenceLinkState>("online");
   const presenceReconnectTimerRef = useRef<number | null>(null);
   const presenceReconnectAttemptsRef = useRef(0);
   const connectPresenceRef = useRef<(() => void) | null>(null);
@@ -3756,6 +3759,7 @@ const buildDspChainSafe = async (
     const scheduleReconnect = () => {
       if (intentionalCloseRef.current) return;
       if (presenceReconnectAttemptsRef.current >= MAX_PRESENCE_RECONNECT_ATTEMPTS) {
+        setPresenceLink("lost");
         if (lobbyStateRef.current === "joining") {
           // The socket now requires a token, so "gave up connecting" has two very
           // different causes that the browser cannot tell apart — a failed WebSocket
@@ -3792,6 +3796,7 @@ const buildDspChainSafe = async (
       ws.onopen = () => {
         wsReadyRef.current = true;
         presenceReconnectAttemptsRef.current = 0;
+        setPresenceLink("online");
         if (role === "admin") {
           trySendJoin();
           if (joinRetryTimerRef.current) window.clearInterval(joinRetryTimerRef.current);
@@ -3834,7 +3839,9 @@ const buildDspChainSafe = async (
       ws.onerror = (e) => console.error("🛑 WS error", e);
       ws.onclose = () => {
         wsReadyRef.current = false;
-        if (!intentionalCloseRef.current) scheduleReconnect();
+        if (intentionalCloseRef.current) return;
+        setPresenceLink(stateAfterDrop(navigator.onLine));
+        scheduleReconnect();
       };
       ws.onmessage = handlePresenceMessage;
     }
@@ -4969,6 +4976,16 @@ const buildDspChainSafe = async (
 
       {/* ── Session time limit — shown to everyone, admin included ── */}
       {!sessionEnded && <SessionEndingWarning endsAt={sessionEndsAt} />}
+
+      <PresenceLinkBanner
+        state={presenceLink}
+        active={!sessionEnded && lobbyState === "admitted"}
+        onRetry={() => {
+          presenceReconnectAttemptsRef.current = 0;
+          setPresenceLink(stateAfterDrop(navigator.onLine));
+          connectPresenceRef.current?.();
+        }}
+      />
 
       {/* ── Host absent banner — shown to clients only ─────────── */}
       {isHostAbsent && role !== "admin" && (

@@ -33,7 +33,7 @@ describe("HostGroupRosterPanel", () => {
     render(<HostGroupRosterPanel />);
 
     await waitFor(() => {
-      expect(mockedApi.get).toHaveBeenCalledWith("/api/superadmin/host_group/roster");
+      expect(mockedApi.get).toHaveBeenCalledWith("/api/host/organization/roster");
     });
     expect(await screen.findByText("2 members")).toBeInTheDocument();
     expect(screen.getByText("Never published.")).toBeInTheDocument();
@@ -70,7 +70,7 @@ describe("HostGroupRosterPanel", () => {
     fireEvent.click(screen.getByText("Republish to Nostr"));
 
     await waitFor(() => {
-      expect(mockedApi.post).toHaveBeenCalledWith("/api/superadmin/host_group/roster/republish");
+      expect(mockedApi.post).toHaveBeenCalledWith("/api/host/organization/roster/republish");
     });
     expect(showAlert).toHaveBeenCalledWith("Host group roster republished to Nostr", "success");
     expect(mockedApi.get).toHaveBeenCalledTimes(2);

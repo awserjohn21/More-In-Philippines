@@ -10,6 +10,8 @@
  * because the mapping happens in Jest rather than in TypeScript.
  */
 
+/** Web lawyer signup switch: on by default, as in the real module. */
+export const WEB_LAWYER_SIGNUP_ENABLED = true;
 export const API_URL = "http://localhost:6969";
 export const WS_URL_YJS = "ws://localhost:1234";
 export const PRESENCE_WS_URL = "ws://localhost:6969";
@@ -17,6 +19,9 @@ export const CHAT_WS_URL = "ws://localhost:6969";
 export const CHAT_TRANSPORT: "websocket" | "nostr" | "mls" = "websocket";
 /** PAYMENT_GATE — mirrors the real module's default: paid booking off. */
 export const PAYMENTS_ENABLED = false;
+/** Mirrors the real module's default: offline delivery on. */
+export const CHAT_OFFLINE_DELIVERY = true;
+export const CHAT_MULTI_DEVICE = true;
 export const CHAT_BLOSSOM_URL = "http://localhost:6969";
 /**
  * The STUN baseline. `iceServers.ts` spreads this to build its live config, so it must be a real

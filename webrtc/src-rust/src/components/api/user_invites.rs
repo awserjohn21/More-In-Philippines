@@ -61,7 +61,7 @@ fn invite_link_base() -> String {
     std::env::var("FRONTEND_BASE_URL").unwrap_or_else(|_| "https://localhost:5173".to_string())
 }
 
-/// POST /api/superadmin/invites — create a new invite. Super Admin ("Host") only.
+/// POST /api/host/invites — create a new invite. Super Admin ("Host") only.
 pub async fn create_invite(
     req: HttpRequest,
     pool: web::Data<PgPool>,
@@ -124,7 +124,7 @@ pub async fn create_invite(
     })))
 }
 
-/// GET /api/superadmin/invites — list outstanding invites. Metadata + status only; the
+/// GET /api/host/invites — list outstanding invites. Metadata + status only; the
 /// raw token is unrecoverable by design once issued.
 pub async fn list_invites(pool: web::Data<PgPool>) -> impl Responder {
     let result = sqlx::query_as::<_, InviteItem>(
@@ -147,7 +147,7 @@ pub async fn list_invites(pool: web::Data<PgPool>) -> impl Responder {
     }
 }
 
-/// POST /api/superadmin/invites/{id}/revoke
+/// POST /api/host/invites/{id}/revoke
 pub async fn revoke_invite(pool: web::Data<PgPool>, path: web::Path<i64>) -> impl Responder {
     let invite_id = path.into_inner();
 

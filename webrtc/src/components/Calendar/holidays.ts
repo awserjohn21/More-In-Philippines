@@ -76,21 +76,6 @@ export async function fetchHolidays(year: number, countryCode: string): Promise<
   }
 }
 
-/** Fetches the list of countries Nager.Date supports, for the manual-override dropdown. */
-export async function fetchAvailableCountries(): Promise<AvailableCountry[]> {
-  try {
-    const res = await fetch(`${NAGER_BASE_URL}/AvailableCountries`);
-    if (!res.ok) {
-      throw new Error(`Nager.Date responded with ${res.status}`);
-    }
-    return await res.json();
-  } catch (err) {
-    console.error("[holidays] Failed to fetch available countries:", err);
-    showAlert("Couldn't load the list of countries for holiday settings.", "warning");
-    return [];
-  }
-}
-
 /** True if `date` (local calendar day) falls on one of the given public holidays. */
 export function isHoliday(date: Date, holidays: PublicHoliday[]): boolean {
   const iso = toDateOnlyString(date);

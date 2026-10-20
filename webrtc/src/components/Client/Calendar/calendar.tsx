@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback, useRef, useMemo } from "react";
-import { useParams, useLocation, useNavigate } from "react-router-dom";
+import { useParams, useLocation } from "react-router-dom";
+import { useAppNavigate, useIsEmbedded } from "../../../hooks/useAppNavigate";
 import {
   format,
   startOfDay,
@@ -17,6 +18,7 @@ import { notifyLawyer, bookingDmBody } from "../../Utils/notifyMessaging";
 import { useChat } from "../../../hooks/useChat";
 import type { ChatAttachment } from "../../Utils/chatSocket";
 import { AttachmentPicker, type AttachmentPickerHandle } from "../../Chat/AttachmentPicker";
+import { ChatElsewhereNotice } from "../../Chat/ChatElsewhereNotice";
 import { AttachmentBubble } from "../../Chat/AttachmentBubble";
 import { nip19 } from "nostr-tools";
 import { CHAT_TRANSPORT } from "../../../config/api";
@@ -105,7 +107,8 @@ export default function Calendar() {
   const { state, pathname } = useLocation();
   const lawyer = state?.lawyer ?? { name: "Unknown", image: "", about: "", npub: "" };
   const { lawyerId } = useParams<{ lawyerId: string }>();
-  const navigate = useNavigate();
+  const navigate = useAppNavigate();
+  const embedded = useIsEmbedded();
 
   // ── auth ──────────────────────────────────────────────────────────────────
   // Active role is stored in sessionStorage by AuthContext; accountInfo in localStorage.
@@ -530,6 +533,7 @@ export default function Calendar() {
       showAlert("Encrypted Nostr DMs require signing in with your private key directly.", "warning");
       return;
     }
+    if (chatStatus === "elsewhere") return;
     if (attachmentPickerRef.current?.hasPending()) {
       showAlert("Please wait for your attachment to finish uploading.", "warning");
       return;
@@ -858,8 +862,8 @@ export default function Calendar() {
 
   // ---------------------- main render ----------------------
   return (
-    <Box sx={{ bgcolor: "grey.50", minHeight: "100vh", pt: { xs: 9, sm: 10 }, px: { xs: 2, sm: 4 }, pb: { xs: 2, sm: 4 } }}>
-      <AppBar position="fixed" color="default" elevation={1}>
+    <Box sx={{ bgcolor: "grey.50", minHeight: "100vh", pt: embedded ? { xs: 2, sm: 4 } : { xs: 9, sm: 10 }, px: { xs: 2, sm: 4 }, pb: { xs: 2, sm: 4 } }}>
+      {!embedded && <AppBar position="fixed" color="default" elevation={1}>
         <Toolbar>
           <IconButton edge="start" onClick={() => navigate(-1)} sx={{ mr: 1 }} aria-label="Back">
             <ChevronLeftIcon />
@@ -880,7 +884,7 @@ export default function Calendar() {
             </Button>
           )}
         </Toolbar>
-      </AppBar>
+      </AppBar>}
 
       {/* Main two-column card */}
       <Box
@@ -1395,6 +1399,11 @@ export default function Calendar() {
         </Box>
 
         {/* Composer */}
+        {chatStatus === "elsewhere" && (
+          <Box sx={{ mx: 1.5, mt: 1 }}>
+            <ChatElsewhereNotice />
+          </Box>
+        )}
         {chatStatus === "unavailable" && (
           <Alert severity="info" sx={{ mx: 1.5, mt: 1 }}>
             Encrypted chat isn't available here yet. It needs signing in with your private key
@@ -1432,7 +1441,7 @@ export default function Calendar() {
               variant="outlined"
               size="small"
               fullWidth
-              disabled={chatStatus === "unavailable"}
+              disabled={chatStatus === "unavailable" || chatStatus === "elsewhere"}
               onKeyDown={(e) => {
                 if (e.key === "Enter" && !e.shiftKey) {
                   e.preventDefault();
@@ -1449,7 +1458,7 @@ export default function Calendar() {
             <IconButton
               color="primary"
               onClick={handleSendCustomDM}
-              disabled={(!customDM.trim() && pendingAttachments.length === 0) || chatStatus === "unavailable"}
+              disabled={(!customDM.trim() && pendingAttachments.length === 0) || chatStatus === "unavailable" || chatStatus === "elsewhere"}
               sx={{ mb: 0.25 }}
             >
               <SendIcon />

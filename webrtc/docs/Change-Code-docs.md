@@ -100,7 +100,7 @@ unit-testable and stopped the checks being copy-pasted inline at each call site.
 
 ## Role-agnostic account administration
 
-`api::account_admin` (mounted at `/api/superadmin/accounts`, Super-Admin-only) generalizes what
+`api::account_admin` (mounted at `/api/host/accounts`, Super-Admin-only) generalizes what
 used to be tech-admin-only tooling in `tech_admin_onboarding.rs`. Before this, a paralegal could
 be invited but never removed or deactivated — no roster, no route, nothing; `is_paralegal`
 appeared in the backend only in `redeem_invite`'s `INSERT`. An offboarded paralegal kept
@@ -185,8 +185,10 @@ for the next free number, not `ls db/migrations/`. As of this write-up its comme
 | `102` | teammate-e / teammate-a-dev | **Reserved, not on disk.** The NOT NULL / `case_documents.lawyer_id` tightening was deferred out of deploy 2 (a49cb462) because it needs a one-off cleanup of rows on the shared dev DB first. |
 | `103` | teammate-e / teammate-a-dev | `103_drop_users_legacy_columns.sql` — contract part 3 of 4: drops the legacy `users` columns, the role/lawyer sync triggers and their indexes. |
 | `104` | teammate-e / teammate-a-dev | `104_drop_slot_payment_columns.sql` — contract part 4 of 4: drops the five payment-rail columns from `lawyer_time_slots` (now only in `slot_payments`). |
+| `109` | host-organizations | `109_host_organizations.sql` — `host_organizations` registry (maintainer instance only): slug, name, origin URL, operator npub, relays, status, address-proof time, last directory entry. Replaces each Host signing its own kind-30778 entry with the maintainer key. `host_org_directory_state` is left in place, no longer written. |
+| `111` | henrik-dev (lawyer verification) | `111_lawyer_revocation_reason.sql` — `revoked_reason` / `revoked_note` / `revoked_at` on `lawyer_approval_requests`, backfilled from the `lawyer.verification_revoked` audit events and cleared by 092's trigger on a fresh approval; returned by the lawyer's own `GET /api/lawyer_verification/status` so the phone app can say why. 106 to 110 are taken (`landing-orgs`, `teammate-a-dev`, and `lost-key-reports` for `110_lost_key_reports.sql`, claimed on #253). |
 
-Next free number: **105**.
+Next free number: **112**.
 
 **Check the branches, not just this line.** The "next free number" above is only as fresh as
 the last person to edit it, and `067`–`070` sat unrecorded here while they existed on
@@ -275,7 +277,7 @@ comparison that used to be against the literal goes through `structs/roles.rs`, 
 copying it (details in the runbook). The "frozen wire values" list below therefore needs one amendment:
 the `"super_admin"` literal in the database and the JWT *is* changing, deliberately, behind a compatibility window.
 What stays frozen is the browser-side `AuthContextRole` / `accountInfo.super_admin` key, the `refresh_token_super_admin`
-cookie name, and the `/superadmin/*` / `/api/superadmin/*` URL prefixes — the browser maps a received `host` onto its
+cookie name — the browser maps a received `host` onto its
 existing key with `normalizeWireRole`. Runbook: `db/migrations/SHARED_DB_CATCHUP.md` ("migration 081").
 
 **What the eventual rename covers:** ~64 user-visible strings ("Super Admin" → "Host" in page
@@ -294,8 +296,11 @@ history follows.
 - `users.is_super_admin`, the `role` claim in every issued JWT (`Claims.role`, `create_jwt`), and
   every `role IN ('super_admin', ...)` DB `CHECK` constraint (first introduced in migration
   `013_persona_tab_permissions.sql`).
-- The `/api/superadmin/*` backend path prefix and the `/superadmin/*` frontend route prefix —
-  client/server and bookmark contracts.
+- (Not frozen any more.) The URL prefixes were renamed to `/api/host/*` and `/host/*` once the role
+  value had settled. `/superadmin/*` page URLs redirect to `/host/*` (`Routes/LegacyHostRedirect.tsx`);
+  the `/api/superadmin/*` paths were not kept. Sub-paths that repeated "host" were shortened:
+  `host_github_config` -> `github_config`, `host_branding` -> `branding`, `host_group` -> `organization`
+  (URL only: the `host_group_roster_state` table and the Rust/TS names are unchanged).
 - `TAB_ELIGIBILITY` in `structs/tab_permissions.rs` (Rust) and `tabCatalog.tsx` (frontend) — here
   `super_admin` is a *value* matched against DB rows and kept in sync by
   `tabEligibility.parity.test.ts`, not a label.

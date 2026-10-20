@@ -279,7 +279,7 @@ function BrandingPanel() {
     setError(null);
     try {
       // Every field is sent on every save, so clearing one is expressible: "" means clear.
-      const { data } = await api.put<HostBranding>("/api/superadmin/host_branding", {
+      const { data } = await api.put<HostBranding>("/api/host/branding", {
         product_name: productName,
         welcome_line: welcomeLine,
         accent_color: accent,
@@ -316,7 +316,7 @@ function BrandingPanel() {
     setSaving(true);
     setError(null);
     try {
-      const { data } = await api.put<HostBranding>("/api/superadmin/host_branding", {
+      const { data } = await api.put<HostBranding>("/api/host/branding", {
         product_name: "", welcome_line: "", accent_color: "", sidebar_color: "",
         highlight_color: "", icon_key: "", logo_data_url: "",
       });
@@ -335,7 +335,7 @@ function BrandingPanel() {
   }
 
   const ActiveIcon = ICON_CHOICES.find((c) => c.key === iconKey)?.Icon ?? BalanceIcon;
-  const previewName = productName.trim() || DEFAULT_PRODUCT_NAME;
+  const previewName = (productName.trim() || DEFAULT_PRODUCT_NAME).toUpperCase();
 
   return (
     <Box>

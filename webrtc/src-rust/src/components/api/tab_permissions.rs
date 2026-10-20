@@ -18,7 +18,7 @@ use crate::components::structs::tab_permissions::{
     tab_eligible, TabPermissionRow, UpdateTabPermissionsRequest, VALID_TAB_KEYS,
 };
 
-/// GET /api/superadmin/tab_permissions — full matrix, `eligible` computed server-side from the
+/// GET /api/host/tab_permissions — full matrix, `eligible` computed server-side from the
 /// ceiling (never stored). Super Admin only.
 pub async fn get_tab_permissions(pool: web::Data<PgPool>) -> impl actix_web::Responder {
     let result: Result<Vec<(String, String, bool)>, sqlx::Error> = sqlx::query_as(
@@ -51,7 +51,7 @@ pub async fn get_tab_permissions(pool: web::Data<PgPool>) -> impl actix_web::Res
     }
 }
 
-/// PUT /api/superadmin/tab_permissions — bulk upsert. Super Admin only.
+/// PUT /api/host/tab_permissions — bulk upsert. Super Admin only.
 ///
 /// Input validation (ASVS V5): rejects any `role`/`tab_key` outside the fixed, code-defined
 /// universe, any attempt to disable a `host` row (anti-lockout, widened from the old

@@ -48,7 +48,6 @@ Everything the app emits or reads, with file references.
 | Kind | Spec | Direction | Where | Purpose |
 |------|------|-----------|-------|---------|
 | **0** | NIP-01 | publish + read | `Utils/NostrUtilsMan.ts`, `Utils/NostrUtilsExt.ts`, `Utils/NostrUtilsGlobal.ts` (`fetchMetadata`), `Client/Lawyers/lawyers.tsx` | Profile metadata. **The lawyer directory is built entirely from kind-0** fetched per approved npub. |
-| **1** | NIP-01 | read | `Feed/events.tsx` | Text-note social feed. |
 | **444** | Marmot / NIP-EE | rumor (wrapped as 1059) | `Utils/mlsTransport.ts` | MLS **Welcome**. |
 | **445** | Marmot / NIP-EE | publish + read | `Utils/mlsTransport.ts` | MLS **group message**, tagged `#h` = nostr group id. |
 | **1059** | NIP-59 | publish + read | `Utils/nostrDmSocket.ts`, `Utils/mlsTransport.ts` | **Gift wrap** — used by *both* NIP-17 DMs and MLS welcomes. |

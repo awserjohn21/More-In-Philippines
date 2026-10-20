@@ -63,13 +63,13 @@ pg_dump -Fc "$SHARED" > shared_auto_db_backup_$(date +%Y%m%d_%H%M).dump
 
 # 2. Apply the catch-up set, in order. Each file is idempotent (safe to re-run).
 for f in \
-  db/migrations/008_calendar_events.sql \
-  db/migrations/009_calendar_event_type.sql \
-  db/migrations/010_user_invites_and_paralegal.sql \
-  db/migrations/011_ticket_due_date.sql \
-  db/migrations/012_audit_logs.sql \
-  db/migrations/013_persona_tab_permissions.sql \
-  db/migrations/014_universal_escalation.sql \
+  db/migrations/archive/008_calendar_events.sql \
+  db/migrations/archive/009_calendar_event_type.sql \
+  db/migrations/archive/010_user_invites_and_paralegal.sql \
+  db/migrations/archive/011_ticket_due_date.sql \
+  db/migrations/archive/012_audit_logs.sql \
+  db/migrations/archive/013_persona_tab_permissions.sql \
+  db/migrations/archive/014_universal_escalation.sql \
   webrtc/db/006_attorney_confirmed.sql ; do
   echo ">> applying $f"
   psql "$SHARED" -v ON_ERROR_STOP=1 -f "$f" || { echo "FAILED at $f — stop, investigate, restore if needed"; break; }
@@ -153,7 +153,7 @@ the account level, only the columns/tables the removed role and ticket board own
 
 ```bash
 pg_dump -Fc "$SHARED" > shared_auto_db_backup_$(date +%Y%m%d_%H%M)_pre045.dump
-psql "$SHARED" -v ON_ERROR_STOP=1 -f db/migrations/045_remove_tech_admin_role.sql
+psql "$SHARED" -v ON_ERROR_STOP=1 -f db/migrations/archive/045_remove_tech_admin_role.sql
 ```
 
 Verify: expect zero rows back from the first query (no `tech_admin` accounts survive
@@ -182,8 +182,8 @@ apply both in order, same as any other pair here:
 
 ```bash
 pg_dump -Fc "$SHARED" > shared_auto_db_backup_$(date +%Y%m%d_%H%M)_pre048.dump
-psql "$SHARED" -v ON_ERROR_STOP=1 -f db/migrations/048_calendar_events_task_assignment.sql
-psql "$SHARED" -v ON_ERROR_STOP=1 -f db/migrations/049_calendar_events_task_status_check.sql
+psql "$SHARED" -v ON_ERROR_STOP=1 -f db/migrations/archive/048_calendar_events_task_assignment.sql
+psql "$SHARED" -v ON_ERROR_STOP=1 -f db/migrations/archive/049_calendar_events_task_status_check.sql
 ```
 
 `cargo sqlx prepare` must be re-run after applying these against whatever DB `cargo sqlx
@@ -212,8 +212,8 @@ nothing, so it cannot fail on existing rows). Apply in order:
 
 ```bash
 pg_dump -Fc "$SHARED" > shared_auto_db_backup_$(date +%Y%m%d_%H%M)_pre053.dump
-psql "$SHARED" -v ON_ERROR_STOP=1 -f db/migrations/053_notifications.sql
-psql "$SHARED" -v ON_ERROR_STOP=1 -f db/migrations/057_notification_types_drop_check.sql
+psql "$SHARED" -v ON_ERROR_STOP=1 -f db/migrations/archive/053_notifications.sql
+psql "$SHARED" -v ON_ERROR_STOP=1 -f db/migrations/archive/057_notification_types_drop_check.sql
 ```
 
 Note 053's own header says "LOCAL TEST DB ONLY FOR NOW" — that caveat is now lifted, since the
@@ -248,8 +248,8 @@ already had `nostr_event_id` set) — no rows are dropped or altered destructive
 
 ```bash
 pg_dump -Fc "$SHARED" > shared_auto_db_backup_$(date +%Y%m%d_%H%M)_pre068.dump
-psql "$SHARED" -v ON_ERROR_STOP=1 -f db/migrations/068_host_group_roster_state.sql
-psql "$SHARED" -v ON_ERROR_STOP=1 -f db/migrations/069_account_badges_nostr_outbox.sql
+psql "$SHARED" -v ON_ERROR_STOP=1 -f db/migrations/archive/068_host_group_roster_state.sql
+psql "$SHARED" -v ON_ERROR_STOP=1 -f db/migrations/archive/069_account_badges_nostr_outbox.sql
 ```
 
 `cargo sqlx prepare` must be re-run after applying these — the queries in `nostr_badge.rs` /
@@ -363,7 +363,7 @@ until a later contract migration, so an older image rolled back onto this schema
 
 ```bash
 pg_dump -Fc "$SHARED" > shared_auto_db_backup_$(date +%Y%m%d_%H%M)_pre075.dump
-psql "$SHARED" -v ON_ERROR_STOP=1 -f db/migrations/075_practice_areas_and_platform_payment_config.sql
+psql "$SHARED" -v ON_ERROR_STOP=1 -f db/migrations/archive/075_practice_areas_and_platform_payment_config.sql
 ```
 
 `cargo sqlx prepare` must be re-run afterwards if shared is the DB you prepare against: the
@@ -408,7 +408,7 @@ contract migration. The views expose only the old columns.
 
 ```bash
 pg_dump -Fc "$SHARED" > shared_auto_db_backup_$(date +%Y%m%d_%H%M)_pre076.dump
-psql "$SHARED" -v ON_ERROR_STOP=1 -f db/migrations/076_matters_and_case_entity.sql
+psql "$SHARED" -v ON_ERROR_STOP=1 -f db/migrations/archive/076_matters_and_case_entity.sql
 ```
 
 `cargo sqlx prepare` must be re-run afterwards if shared is the DB you prepare against.
@@ -477,7 +477,7 @@ client can become a lawyer or paralegal.
 
 ```bash
 pg_dump -Fc "$SHARED" > shared_auto_db_backup_$(date +%Y%m%d_%H%M)_pre077.dump
-psql "$SHARED" -v ON_ERROR_STOP=1 -f db/migrations/077_users_role_column.sql
+psql "$SHARED" -v ON_ERROR_STOP=1 -f db/migrations/archive/077_users_role_column.sql
 ```
 
 `cargo sqlx prepare` must be re-run afterwards (already done against a scratch DB carrying 077; re-run if
@@ -533,7 +533,7 @@ in `UserInfo` are NULL for non-lawyers (they were 1000 / NULL). Neither is reach
 
 ```bash
 pg_dump -Fc "$SHARED" > shared_auto_db_backup_$(date +%Y%m%d_%H%M)_pre078.dump
-psql "$SHARED" -v ON_ERROR_STOP=1 -f db/migrations/078_lawyer_profiles_and_payment_methods.sql
+psql "$SHARED" -v ON_ERROR_STOP=1 -f db/migrations/archive/078_lawyer_profiles_and_payment_methods.sql
 ```
 
 `cargo sqlx prepare` must be re-run afterwards if shared is the DB you prepare against (already done
@@ -592,7 +592,7 @@ foreign key target); 34 approved, 20 pending, 4 rejected.
 
 ```bash
 pg_dump -Fc "$SHARED" > shared_auto_db_backup_$(date +%Y%m%d_%H%M)_pre079.dump
-psql "$SHARED" -v ON_ERROR_STOP=1 -f db/migrations/079_lawyer_approval_requests.sql
+psql "$SHARED" -v ON_ERROR_STOP=1 -f db/migrations/archive/079_lawyer_approval_requests.sql
 ```
 
 `cargo sqlx prepare` must be re-run afterwards if shared is the DB you prepare against (already done against a
@@ -658,7 +658,7 @@ tiers `external_zap_only` 12, `lud21_direct` 5, `lawyer_onchain_fallback` 4, `ni
 
 ```bash
 pg_dump -Fc "$SHARED" > shared_auto_db_backup_$(date +%Y%m%d_%H%M)_pre080.dump
-psql "$SHARED" -v ON_ERROR_STOP=1 -f db/migrations/080_slot_payments.sql
+psql "$SHARED" -v ON_ERROR_STOP=1 -f db/migrations/archive/080_slot_payments.sql
 ```
 
 `cargo sqlx prepare` must be re-run afterwards if shared is the DB you prepare against (already done against a
@@ -704,7 +704,7 @@ database already accepts `host` by the time any release starts minting it.
 
 ```bash
 pg_dump -Fc "$SHARED" > shared_auto_db_backup_$(date +%Y%m%d_%H%M)_pre081.dump
-psql "$SHARED" -v ON_ERROR_STOP=1 -f db/migrations/081_role_vocabulary_accept_host_and_tech.sql
+psql "$SHARED" -v ON_ERROR_STOP=1 -f db/migrations/archive/081_role_vocabulary_accept_host_and_tech.sql
 ```
 
 `cargo sqlx prepare` was re-run (query text changed to `IN ('super_admin','host')`); re-run it if shared is the DB

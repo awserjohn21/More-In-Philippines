@@ -4,6 +4,12 @@
 use actix_web::{http::StatusCode, HttpResponse, ResponseError};
 use thiserror::Error;
 
+use crate::components::services::bug_log;
+
+/// Names the incident of an unexpected server fault. The same id is on the `[bug]` log line, so a
+/// reporter's id finds that line in Cloud Logging.
+pub const BUG_INCIDENT_HEADER: &str = "x-bug-incident";
+
 #[derive(Debug, Error)]
 pub enum ApiError {
     #[error("Database error")]
@@ -95,7 +101,39 @@ pub enum ApiError {
     },
 }
 
+/// `WEB_LAWYER_SIGNUP` parsing: unset, empty, "true" or "1" is on; "false" or "0" is off.
+pub fn parse_web_lawyer_signup(raw: Option<&str>) -> bool {
+    !matches!(
+        raw.map(|v| v.trim().to_ascii_lowercase()).as_deref(),
+        Some("false") | Some("0")
+    )
+}
+
+/// Whether the old web-only lawyer signup endpoints are live. Read once.
+pub fn web_lawyer_signup_enabled() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| parse_web_lawyer_signup(std::env::var("WEB_LAWYER_SIGNUP").ok().as_deref()))
+}
+
+/// Guard for the web-only signup endpoints: 410 `WEB_SIGNUP_RETIRED` when the switch is off.
+pub fn ensure_web_lawyer_signup() -> Result<(), ApiError> {
+    if web_lawyer_signup_enabled() {
+        Ok(())
+    } else {
+        Err(ApiError::web_signup_retired())
+    }
+}
+
 impl ApiError {
+    /// 410 — the web lawyer signup is switched off (`WEB_LAWYER_SIGNUP`); VD does it now.
+    pub fn web_signup_retired() -> Self {
+        ApiError::Coded {
+            status: StatusCode::GONE,
+            code: "WEB_SIGNUP_RETIRED",
+            message: "Lawyer verification now happens in the MoreInLaw app.".into(),
+        }
+    }
+
     /// 409 — the account has activity history, so it must be deactivated rather than deleted.
     pub fn account_has_history(message: impl Into<String>) -> Self {
         ApiError::Coded {
@@ -315,20 +353,22 @@ impl ResponseError for ApiError {
         };
 
         // Never leak raw DB/internal error text to the client — log it, return a generic message.
-        let message = match self {
-            ApiError::Db(e) => {
-                tracing::error!(err = ?e, "database error");
+        // The "[bug]" prefix is what a Cloud Logging filter keys on to find unexpected server faults.
+        let incident = self.bug_kind().map(|_| bug_log::new_incident());
+        let message = match (self, &incident) {
+            (ApiError::Db(e), Some(incident)) => {
+                tracing::error!(err = ?e, incident = %incident, "[bug] database error");
                 "Internal server error".to_string()
             }
-            ApiError::Internal(msg) => {
-                tracing::error!(msg = %msg, "internal error");
+            (ApiError::Internal(msg), Some(incident)) => {
+                tracing::error!(msg = %msg, incident = %incident, "[bug] internal error");
                 "Internal server error".to_string()
             }
-            ApiError::TokenCreation(msg) => {
-                tracing::error!(msg = %msg, "token creation error");
+            (ApiError::TokenCreation(msg), Some(incident)) => {
+                tracing::error!(msg = %msg, incident = %incident, "[bug] token creation error");
                 "Failed to create token".to_string()
             }
-            other => other.to_string(),
+            (other, _) => other.to_string(),
         };
 
         let mut body = serde_json::json!({
@@ -338,6 +378,148 @@ impl ResponseError for ApiError {
         if let ApiError::CodedWithReason { reason, .. } = self {
             body["details"] = serde_json::json!({ "reason": reason });
         }
-        HttpResponse::build(self.status_code()).json(body)
+        let mut response = HttpResponse::build(self.status_code());
+        if let Some(incident) = incident {
+            response.insert_header((BUG_INCIDENT_HEADER, incident));
+        }
+        response.json(body)
+    }
+}
+
+impl ApiError {
+    /// What kind of unexpected server fault this is, or `None` for an error the caller caused.
+    pub fn bug_kind(&self) -> Option<&'static str> {
+        match self {
+            ApiError::Db(_) => Some("database error"),
+            ApiError::Internal(_) => Some("internal error"),
+            ApiError::TokenCreation(_) => Some("token creation error"),
+            _ => None,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+    use std::sync::{Arc, Mutex};
+
+    #[derive(Clone, Default)]
+    struct Capture(Arc<Mutex<Vec<u8>>>);
+
+    impl Write for Capture {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(buf);
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for Capture {
+        type Writer = Capture;
+        fn make_writer(&'a self) -> Self::Writer {
+            self.clone()
+        }
+    }
+
+    fn logged_by(error: ApiError) -> String {
+        let capture = Capture::default();
+        let subscriber = tracing_subscriber::fmt()
+            .with_writer(capture.clone())
+            .with_ansi(false)
+            .finish();
+        tracing::subscriber::with_default(subscriber, || {
+            error.error_response();
+        });
+        let bytes = capture.0.lock().unwrap().clone();
+        String::from_utf8(bytes).unwrap()
+    }
+
+    #[test]
+    fn unexpected_server_faults_carry_the_bug_tag() {
+        assert!(logged_by(ApiError::Internal("x".into())).contains("[bug] internal error"));
+        assert!(
+            logged_by(ApiError::TokenCreation("x".into())).contains("[bug] token creation error")
+        );
+    }
+
+    #[test]
+    fn expected_client_errors_are_not_tagged() {
+        assert!(!logged_by(ApiError::BadRequest("x".into())).contains("[bug]"));
+        assert!(!logged_by(ApiError::NotFound("x".into())).contains("[bug]"));
+    }
+
+    #[test]
+    fn a_bug_line_carries_its_incident() {
+        let capture = Capture::default();
+        let subscriber = tracing_subscriber::fmt()
+            .with_writer(capture.clone())
+            .with_ansi(false)
+            .finish();
+        let response = tracing::subscriber::with_default(subscriber, || {
+            ApiError::Internal("x".into()).error_response()
+        });
+        let incident = response
+            .headers()
+            .get(BUG_INCIDENT_HEADER)
+            .expect("a server fault names its incident")
+            .to_str()
+            .unwrap()
+            .to_string();
+        let line = String::from_utf8(capture.0.lock().unwrap().clone()).unwrap();
+        assert!(line.contains(&format!("incident={incident}")), "{line}");
+    }
+
+    #[test]
+    fn a_client_error_has_no_incident() {
+        let response = ApiError::BadRequest("x".into()).error_response();
+        assert!(response.headers().get(BUG_INCIDENT_HEADER).is_none());
+    }
+
+    #[test]
+    fn only_the_three_server_faults_have_a_bug_kind() {
+        assert_eq!(
+            ApiError::Internal("x".into()).bug_kind(),
+            Some("internal error")
+        );
+        assert_eq!(
+            ApiError::TokenCreation("x".into()).bug_kind(),
+            Some("token creation error")
+        );
+        assert_eq!(
+            ApiError::Db(sqlx::Error::RowNotFound).bug_kind(),
+            Some("database error")
+        );
+        assert_eq!(ApiError::NotFound("x".into()).bug_kind(), None);
+    }
+}
+
+#[cfg(test)]
+mod web_signup_flag_tests {
+    use super::*;
+
+    #[test]
+    fn web_lawyer_signup_flag_parsing() {
+        for on in [
+            None,
+            Some(""),
+            Some("true"),
+            Some("1"),
+            Some("TRUE"),
+            Some("yes"),
+        ] {
+            assert!(parse_web_lawyer_signup(on), "{on:?} should be on");
+        }
+        for off in [Some("false"), Some("0"), Some(" False ")] {
+            assert!(!parse_web_lawyer_signup(off), "{off:?} should be off");
+        }
+    }
+
+    #[test]
+    fn retired_error_is_410_with_code() {
+        let e = ApiError::web_signup_retired();
+        assert_eq!(e.status_code(), StatusCode::GONE);
     }
 }

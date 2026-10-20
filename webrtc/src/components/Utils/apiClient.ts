@@ -1,6 +1,7 @@
 import axios, { AxiosResponse, InternalAxiosRequestConfig } from 'axios';
 import { API_URL } from '../../config/api';
 import { useTokenState } from '../States/AuthStates';
+import { useServerStatusState } from '../States/ServerStatusState';
 import { getActiveAuthContext } from './AuthContext';
 
 export interface ApiError {
@@ -168,8 +169,18 @@ export async function refreshAccessToken(): Promise<string | null> {
 
 /** Response interceptor: on 401 attempts token refresh, queues concurrent requests, retries with new token or rejects. */
 api.interceptors.response.use(
-  (response: AxiosResponse) => response,
+  (response: AxiosResponse) => {
+    // Any answer at all means the server is back.
+    if (useServerStatusState.getState().unavailable) useServerStatusState.getState().setUnavailable(false);
+    return response;
+  },
   async (error) => {
+    // No response, or a 503 with no JSON error body, is the proxy answering for a dead backend.
+    // A 503 carrying a `code` (e.g. PAYMENTS_DISABLED) is the app talking and is not an outage.
+    const noReply = !error.response && error.code === 'ERR_NETWORK';
+    const proxy503 = error.response?.status === 503 && !error.response?.data?.code;
+    if (noReply || proxy503) useServerStatusState.getState().setUnavailable(true);
+
     const originalRequest = error.config;
     if (!originalRequest) return Promise.reject(error);
 

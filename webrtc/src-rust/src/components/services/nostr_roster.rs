@@ -16,7 +16,7 @@
 //!   places staff/lawyer membership actually changes. Errors are logged, never propagated —
 //!   an automatic trigger must not block the account action that caused it.
 //! - **Manual**, via `publish_host_group_roster()` directly — a Super Admin action
-//!   (`POST /superadmin/host_group/roster/republish`) that needs to see whether it actually
+//!   (`POST /host/organization/roster/republish`) that needs to see whether it actually
 //!   worked, so failures are returned as `ApiError`, not just logged. Serves as a backfill/
 //!   force-refresh, not the primary mechanism now that automatic triggers cover it.
 //!

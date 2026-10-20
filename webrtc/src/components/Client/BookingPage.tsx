@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
-import { useParams, useLocation, useNavigate } from 'react-router-dom';
+import { useParams, useLocation } from 'react-router-dom';
+import { useAppNavigate } from '../../hooks/useAppNavigate';
 import { keyframes } from '@emotion/react';
 import {
   Box,
@@ -41,6 +42,7 @@ import { detectUserCountry } from '../Calendar/timezone';
 import { useChat } from '../../hooks/useChat';
 import type { ChatAttachment } from '../Utils/chatSocket';
 import { AttachmentPicker, type AttachmentPickerHandle } from '../Chat/AttachmentPicker';
+import { ChatElsewhereNotice } from '../Chat/ChatElsewhereNotice';
 import { AttachmentBubble } from '../Chat/AttachmentBubble';
 import MiniCalendar from './Calendar/MiniCalendar';
 import type { UnavailableSlot, UnavailableSlotsWithNpub } from './Calendar/NostrCalendar';
@@ -131,7 +133,7 @@ const CONVERSATION_RESOLVE_TOAST_AFTER_ATTEMPTS = 3;
 export default function BookingPage() {
   const { lawyerId } = useParams<{ lawyerId: string }>();
   const location = useLocation();
-  const navigate = useNavigate();
+  const navigate = useAppNavigate();
   /**
    * The lawyer normally arrives in `location.state` from whichever card was clicked, which
    * is why this page never fetched one. But any entry point that isn't a card click has only
@@ -449,7 +451,7 @@ export default function BookingPage() {
   const handleSendCustomDM = () => {
     // An attachment with no caption is a normal message, not an empty one.
     if (!lawyer?.npub || (!customDM.trim() && pendingAttachments.length === 0)) return;
-    if (chatStatus === 'unavailable') return;
+    if (chatStatus === 'unavailable' || chatStatus === 'elsewhere') return;
     // Checked here rather than in the Send button's `disabled`: reading the
     // picker's ref during render isn't reactive (mutating a ref doesn't
     // re-render), so a `disabled` that consulted it could go stale and let a
@@ -921,6 +923,11 @@ export default function BookingPage() {
             )}
           </Box>
 
+          {chatStatus === 'elsewhere' && (
+            <Box sx={{ mx: 1.5, mt: 1 }}>
+              <ChatElsewhereNotice />
+            </Box>
+          )}
           {chatStatus === 'unavailable' && (
             <Alert severity="info" sx={{ mx: 1.5, mt: 1 }}>
               Encrypted chat isn't available here yet. It needs signing in with your private key
@@ -950,7 +957,7 @@ export default function BookingPage() {
               variant="outlined"
               size="small"
               fullWidth
-              disabled={chatStatus === 'unavailable'}
+              disabled={chatStatus === 'unavailable' || chatStatus === 'elsewhere'}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' && !e.shiftKey) {
                   e.preventDefault();
@@ -962,7 +969,7 @@ export default function BookingPage() {
             <IconButton
               color="primary"
               onClick={handleSendCustomDM}
-              disabled={(!customDM.trim() && pendingAttachments.length === 0) || chatStatus === 'unavailable'}
+              disabled={(!customDM.trim() && pendingAttachments.length === 0) || chatStatus === 'unavailable' || chatStatus === 'elsewhere'}
               sx={{ mb: 0.25 }}
             >
               <SendIcon />

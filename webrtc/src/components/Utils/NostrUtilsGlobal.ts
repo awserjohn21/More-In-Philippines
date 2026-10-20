@@ -1,8 +1,8 @@
 import { SimplePool, nip19, kinds } from "nostr-tools";
 import { Relay, Filter } from 'nostr-tools';
 
-import { useNostrState, isRetiredRelay } from "../States/NostrStates";
 import { getNamespacedAccountInfo } from "./AuthContext";
+import { useNostrState, isRetiredRelay } from "../States/NostrStates";
 import { rankRelays } from "./relayScoring";
 import { readProfile, writeProfile } from "./nostrProfileCache";
 
@@ -240,31 +240,6 @@ const fetchMetadataFromRelays = async (pubkey: string): Promise<Metadata | null>
   }
 };
 
-/** Fixed `d` tag on the Host's kind-30000 host-group roster (NIP-51 Follow Set) -- the Host
- * operator's own pubkey already scopes it to "this instance", so no per-roster id is needed.
- * Must match `ROSTER_D_TAG` in `src-rust/src/components/services/nostr_roster.rs`. */
-const HOST_GROUP_ROSTER_D_TAG = "host-group";
-
-/**
- * Fetches the member pubkeys (hex) currently published in the Host's kind-30000 host-group
- * roster, straight from relays. This is a "verify what's actually live" check, not the primary
- * data source -- the admin panel reads current membership from
- * `GET /api/superadmin/host_group/roster` (Postgres, no relay round-trip) and only calls this
- * to confirm the last republish actually reached relays.
- */
-export const fetchHostGroupRoster = async (hostPubkeyHex: string): Promise<string[]> => {
-  const relays = await rankRelays(pool, getRelays());
-  const event = await pool.get(relays, {
-    kinds: [30000],
-    authors: [hostPubkeyHex],
-    "#d": [HOST_GROUP_ROSTER_D_TAG],
-    limit: 1,
-  });
-
-  if (!event) return [];
-  return event.tags.filter((t) => t[0] === "p").map((t) => t[1]);
-};
-
 /**
  * Relay fetches currently in flight, so concurrent callers for the same pubkey share one
  * round trip instead of racing duplicates. The dashboard, the booking page and the screening
@@ -372,6 +347,11 @@ async function fetchRTagsForKind(pubkeyHex: string, kind: number, timeoutMs = 30
           earlyResolve();
         }
       },
+      // The relay has sent everything it holds: an account with no list ends here, not on
+      // the timer, which stays only for a relay that never answers.
+      oneose() {
+        earlyResolve();
+      },
     });
 
     await Promise.race([done, new Promise<void>((res) => setTimeout(res, timeoutMs))]);
@@ -385,17 +365,50 @@ async function fetchRTagsForKind(pubkeyHex: string, kind: number, timeoutMs = 30
   return [];
 }
 
-/** Fetches the user's relay list (kind 10002) from the primary relay. */
-export const fetchRelays = async () => {
-  const pk = getNamespacedAccountInfo();
-  const urlTags = await fetchRTagsForKind(pk.pubkey as string, 10002);
+/**
+ * Relay lists are cached for DM_RELAY_CACHE_TTL_MS, empty results included: every 1:1
+ * chat open awaits this for both parties, and an account with no published list (most
+ * of ours) waits out both 3s lookups. A list published meanwhile shows up within the
+ * TTL; callers always union DEFAULT_RELAYS, so staleness costs redundancy, never
+ * reachability.
+ */
+const DM_RELAY_CACHE_TTL_MS = 10 * 60_000;
+const dmRelayCache = new Map<string, { at: number; relays: Promise<string[]> }>();
 
-  if (urlTags.length > 0) {
-    useNostrState.getState().setRelays(urlTags);
-    return urlTags;
+/** Memory only: tests use this to simulate a page reload, which keeps session storage. */
+export function __resetDmRelayCache(): void {
+  dmRelayCache.clear();
+}
+
+/** Survives a reload, which would otherwise repeat every lookup. Public data, per tab. */
+const dmRelaySessionKey = (pubkeyHex: string) => `ad-dm-relays:${pubkeyHex}`;
+
+function readSessionDmRelays(pubkeyHex: string): { at: number; relays: string[] } | null {
+  try {
+    const raw = sessionStorage.getItem(dmRelaySessionKey(pubkeyHex));
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { at?: unknown; relays?: unknown };
+    if (typeof parsed.at !== "number" || !Array.isArray(parsed.relays)) return null;
+    return { at: parsed.at, relays: parsed.relays.filter((r): r is string => typeof r === "string") };
+  } catch {
+    return null;
   }
+}
 
-  return DEFAULT_RELAYS;
+function writeSessionDmRelays(pubkeyHex: string, at: number, relays: string[]): void {
+  try {
+    sessionStorage.setItem(dmRelaySessionKey(pubkeyHex), JSON.stringify({ at, relays }));
+  } catch {
+    // Blocked or full storage only costs a lookup on the next reload.
+  }
+}
+
+const lookupDmRelays = async (pubkeyHex: string): Promise<string[]> => {
+  const dmRelays = await fetchRTagsForKind(pubkeyHex, 10050);
+  if (dmRelays.length > 0) {
+    return dmRelays;
+  }
+  return fetchRTagsForKind(pubkeyHex, 10002);
 };
 
 /**
@@ -404,13 +417,30 @@ export const fetchRelays = async () => {
  * Returns `[]` if neither exists — callers apply their own final fallback
  * (e.g. DEFAULT_RELAYS), since "what did I find" and "what should I use"
  * are different concerns for a caller looking up an arbitrary peer.
+ * Cached per pubkey (see DM_RELAY_CACHE_TTL_MS); the returned array is shared, so
+ * callers must not mutate it.
  */
-export const fetchDmRelays = async (pubkeyHex: string): Promise<string[]> => {
-  const dmRelays = await fetchRTagsForKind(pubkeyHex, 10050);
-  if (dmRelays.length > 0) {
-    return dmRelays;
+export const fetchDmRelays = (pubkeyHex: string): Promise<string[]> => {
+  const cached = dmRelayCache.get(pubkeyHex);
+  if (cached && Date.now() - cached.at < DM_RELAY_CACHE_TTL_MS) {
+    return cached.relays;
   }
-  return fetchRTagsForKind(pubkeyHex, 10002);
+  const stored = readSessionDmRelays(pubkeyHex);
+  if (stored && Date.now() - stored.at < DM_RELAY_CACHE_TTL_MS) {
+    const restored = { at: stored.at, relays: Promise.resolve(stored.relays) };
+    dmRelayCache.set(pubkeyHex, restored);
+    return restored.relays;
+  }
+  const entry = { at: Date.now(), relays: lookupDmRelays(pubkeyHex) };
+  dmRelayCache.set(pubkeyHex, entry);
+  void entry.relays.then((relays) => writeSessionDmRelays(pubkeyHex, entry.at, relays), () => {});
+  // A failed lookup is not cached, so the next caller retries instead of inheriting it.
+  entry.relays.catch(() => {
+    if (dmRelayCache.get(pubkeyHex) === entry) {
+      dmRelayCache.delete(pubkeyHex);
+    }
+  });
+  return entry.relays;
 };
 
 /** Fetches the user's media server list (kind 10063) from the primary relay. */

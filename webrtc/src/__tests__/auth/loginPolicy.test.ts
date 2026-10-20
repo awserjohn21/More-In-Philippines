@@ -183,9 +183,9 @@ describe("LOGIN_POLICIES.client", () => {
 });
 
 describe("ROLE_HOME", () => {
-  it("routes every Host persona to /superadmin, not a hardcoded tab", () => {
-    expect(ROLE_HOME.super_admin).toBe("/superadmin");
-    expect(ROLE_HOME.paralegal).toBe("/superadmin");
+  it("routes every Host persona to /host, not a hardcoded tab", () => {
+    expect(ROLE_HOME.super_admin).toBe("/host");
+    expect(ROLE_HOME.paralegal).toBe("/host");
   });
 
   it("routes lawyer and client to their dashboards", () => {

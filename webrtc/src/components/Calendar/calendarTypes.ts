@@ -27,11 +27,6 @@ export interface AppCalendarEvent {
   extendedProps?: Record<string, unknown>;
 }
 
-export interface AppCalendarSelectInfo {
-  start: Date;
-  end: Date;
-}
-
 export interface AppCalendarEventClickInfo {
   eventId: string;
   /**

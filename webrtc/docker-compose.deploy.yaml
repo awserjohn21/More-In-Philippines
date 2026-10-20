@@ -35,6 +35,18 @@
 # `autodrafter_db_data` instead. Change it only together with a planned volume migration.
 name: dev6
 
+# Docker's own log files, which the VM's Ops Agent ships to Cloud Logging
+# (deploy/ops-agent/config.yaml). Without max-size they grow until the next deploy deletes them.
+# The label stamps every line with its compose service, the only way to tell backend from web
+# once the lines leave the VM. db and coturn are left out: deploys never recreate them, so a
+# change here would sit unapplied until someone restarts the database or the relay by hand.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+    labels: com.docker.compose.service
+
 services:
   db:
     image: postgres:16
@@ -71,7 +83,10 @@ services:
       DATABASE_URL: postgres://test_user:${POSTGRES_PASSWORD}@db:5432/autodrafter
       USE_HTTPS: "false" # Caddy is the only thing terminating TLS in this deployment
       JWT_SECRET: ${JWT_SECRET}
-      AUTODRAFTER_SECRET: ${AUTODRAFTER_SECRET}
+      # Maintainer instance only: it signs every approved organization's directory entry. An
+      # ordinary Host leaves it unset (empty is treated as unset) and applies with a
+      # registration instead -- see docs/badges/host-setup.md.
+      AUTODRAFTER_SECRET: ${AUTODRAFTER_SECRET:-}
       CHAT_ENCRYPTION_KEY: ${CHAT_ENCRYPTION_KEY}
       PROBONO_CODE_HMAC_KEY: ${PROBONO_CODE_HMAC_KEY:-}
       # main.rs's hardcoded CORS fallback list is old dev-LAN IPs — useless here, must be
@@ -136,7 +151,10 @@ services:
       # today's behaviour:
       #   HOST_OPERATOR_NSEC + HOST_BADGE_RELAYS: Host-signed Nostr badges for approved lawyers,
       #     published to those public relays (services/nostr_badge.rs; skipped when unset).
-      #   HOST_ORG_SLUG/NAME/URL: this Host's Global Server Directory entry (nostr_org_directory.rs).
+      #   HOST_ORG_SLUG/NAME/URL (+ optional HOST_API_URL, HOST_ORG_GEOHASH): this Host's
+      #     application to the MoreInLaw directory (services/host_registration.rs).
+      #   REGISTRY_RELAYS / REGISTRY_SYNC_SECS: maintainer instance only -- where it reads
+      #     applications from, and how often (services/host_registry.rs).
       #   (HOST_GITHUB_TOKEN / HOST_GITHUB_REPO_URL are passed further up, with the outbox note;
       #    they can also be set from the dashboard, which stores them in the database.)
       #   LOG_FORMAT: "json" for one JSON object per log line (easier to search in Cloud
@@ -146,6 +164,10 @@ services:
       HOST_ORG_SLUG: ${HOST_ORG_SLUG:-}
       HOST_ORG_NAME: ${HOST_ORG_NAME:-}
       HOST_ORG_URL: ${HOST_ORG_URL:-}
+      HOST_API_URL: ${HOST_API_URL:-}
+      HOST_ORG_GEOHASH: ${HOST_ORG_GEOHASH:-}
+      REGISTRY_RELAYS: ${REGISTRY_RELAYS:-}
+      REGISTRY_SYNC_SECS: ${REGISTRY_SYNC_SECS:-}
       LOG_FORMAT: ${LOG_FORMAT:-}
       # Bucket the chunk-sync CI job publishes to; GET /api/vd/chunk presigns links into it.
       # Empty = unset: the endpoint answers 204 (no chunks yet).
@@ -156,11 +178,22 @@ services:
       # Lawyer verification via VD: both unset (or empty) disables encrypted submissions.
       EVIDENCE_MASTER_KEY: ${EVIDENCE_MASTER_KEY:-}
       EVIDENCE_SERVICE_NSEC: ${EVIDENCE_SERVICE_NSEC:-}
+      # Rotation: key versions and retained previous keys (see .env.deploy.example); add _V2.. here as needed.
+      EVIDENCE_MASTER_KEY_VERSION: ${EVIDENCE_MASTER_KEY_VERSION:-}
+      EVIDENCE_MASTER_KEY_V1: ${EVIDENCE_MASTER_KEY_V1:-}
+      EVIDENCE_SERVICE_KEY_VERSION: ${EVIDENCE_SERVICE_KEY_VERSION:-}
+      EVIDENCE_SERVICE_NSEC_PREV: ${EVIDENCE_SERVICE_NSEC_PREV:-}
       # Never rotate without re-keying stored roll-number hashes. Unset disables account linking.
       ROLL_NUMBER_HMAC_KEY: ${ROLL_NUMBER_HMAC_KEY:-}
+      # "false"/"0" refuses the old web lawyer signup endpoints with 410 (VD does it now); unset = on.
+      WEB_LAWYER_SIGNUP: ${WEB_LAWYER_SIGNUP:-}
       # Release label served by GET /api/version. Set per deploy by scripts/deploy-roll.sh
       # (from `git describe` in CD), never in .env.deploy, so it always matches the images.
       APP_VERSION: ${APP_VERSION:-unknown}
+      # tracing-subscriber colours its output by default; in Cloud Logging the escape codes end
+      # up inside every message and break text search.
+      NO_COLOR: "1"
+    logging: *logging
     healthcheck:
       test: ["CMD-SHELL", "curl -f http://localhost:6969/health || exit 1"]
       interval: 5s
@@ -191,7 +224,7 @@ services:
       DATABASE_URL: postgres://test_user:${POSTGRES_PASSWORD}@db:5432/autodrafter
       USE_HTTPS: "false" # Caddy terminates TLS, same as the backend
       JWT_SECRET: ${JWT_SECRET}
-      AUTODRAFTER_SECRET: ${AUTODRAFTER_SECRET}
+      AUTODRAFTER_SECRET: ${AUTODRAFTER_SECRET:-}
       PROBONO_CODE_HMAC_KEY: ${PROBONO_CODE_HMAC_KEY:-}
       # PAYMENT_GATE: unset means paid booking is refused and pro bono is the only route.
       PAYMENTS_ENABLED: ${PAYMENTS_ENABLED:-}
@@ -202,6 +235,8 @@ services:
       BTCPAY_URL: ${BTCPAY_URL:-}
       BTCPAY_API_KEY: ${BTCPAY_API_KEY:-}
       BTCPAY_STORE_ID: ${BTCPAY_STORE_ID:-}
+      NO_COLOR: "1" # same reason as the backend
+    logging: *logging
     healthcheck:
       # No /health route on this service, so the check is "is the port answering at all".
       test: ["CMD-SHELL", "curl -sf http://localhost:8084/ -o /dev/null || curl -s http://localhost:8084/ -o /dev/null -w '%{http_code}' | grep -q '^[45]' || exit 1"]
@@ -216,6 +251,7 @@ services:
       context: .
       dockerfile: Dockerfile.node-services
     command: node yjs-server.cjs
+    logging: *logging
     depends_on:
       - backend
     environment:
@@ -235,6 +271,7 @@ services:
     # Caddy. The hardened server verifies the JWT and asks the backend whether the caller may
     # enter that room. Peer ids must be `<roomId>-<epoch>-<uuid>` (VideoConference.tsx).
     command: node peerjs-server.cjs
+    logging: *logging
     depends_on:
       - backend
     environment:
@@ -318,9 +355,12 @@ services:
         # deploy config says what it means instead of depending on an implicit fallback.
         VITE_ROOM_CHAT_TRANSPORT: mls
         VITE_APP_VERSION: ${APP_VERSION:-unknown}
+        # Mirror of WEB_LAWYER_SIGNUP; baked at build. "false"/"0" hides the web lawyer signup screens.
+        VITE_WEB_LAWYER_SIGNUP: ${VITE_WEB_LAWYER_SIGNUP:-}
     # Which Caddy config runs: unset = Caddyfile (the test server, Caddy's own HTTPS);
     # CADDYFILE=Caddyfile.lb on production, behind Google's load balancer. Both are in the image.
     command: caddy run --config /etc/caddy/${CADDYFILE:-Caddyfile} --adapter caddyfile
+    logging: *logging
     depends_on:
       - backend
       - yjs

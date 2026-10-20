@@ -44,6 +44,12 @@ ARG VITE_ROOM_CHAT_TRANSPORT=mls
 # http://localhost:8084 -- so in a deployment, pro bono code generation called the viewer's own
 # machine and failed with ERR_CONNECTION_REFUSED.
 ARG VITE_PAYWALL_SERVER_URL=http://localhost:8084
+# 1:1 chat delivery to someone offline or logged out. The off switch: pass "false" as a build
+# arg (compose and the CI web build) to restore both-must-be-online chat without a code change.
+ARG VITE_CHAT_OFFLINE_DELIVERY=true
+ENV VITE_CHAT_OFFLINE_DELIVERY=$VITE_CHAT_OFFLINE_DELIVERY
+ARG VITE_CHAT_MULTI_DEVICE=true
+ENV VITE_CHAT_MULTI_DEVICE=$VITE_CHAT_MULTI_DEVICE
 ENV VITE_API_URL=$VITE_API_URL
 ENV VITE_WS_URL_QUILL=$VITE_WS_URL_QUILL
 ENV VITE_WS_URL_PEER=$VITE_WS_URL_PEER
@@ -52,6 +58,8 @@ ENV VITE_PAYWALL_SERVER_URL=$VITE_PAYWALL_SERVER_URL
 # The release label (`git describe`, e.g. v0.9.0 or v0.9.0-3-gabc1234) that bug reports and
 # video diagnostics carry -- see src/components/ErrorHandling/appVersion.ts. CD passes it; a
 # plain build reports "unknown", which is what the app already shows when it isn't set.
+ARG VITE_WEB_LAWYER_SIGNUP=
+ENV VITE_WEB_LAWYER_SIGNUP=$VITE_WEB_LAWYER_SIGNUP
 ARG VITE_APP_VERSION=unknown
 ENV VITE_APP_VERSION=$VITE_APP_VERSION
 

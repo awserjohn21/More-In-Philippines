@@ -6,7 +6,8 @@
 #
 # The images carry the app itself; this bundle is only what runs beside them on the VM: the
 # compose file, the relay config, the database init files, the deploy/backup scripts, the backup
-# timer, and the migrations. .env.deploy is never in it -- it lives only on each VM.
+# timer, the Ops Agent config, and the migrations. .env.deploy is never in it -- it lives only
+# on each VM.
 #
 # Both modes ship the same files today; the mode is kept so each workflow states which server it
 # targets. db/dump.sql is in neither: it's the CI fixture and carries 131 real users' data, so it
@@ -34,6 +35,7 @@ files=(
   scripts/deploy-roll.sh
   scripts/backup-to-gcs.sh
   deploy/systemd
+  deploy/ops-agent
 )
 
 # webrtc/* lands at the bundle's top level; the root db/migrations lands at db/migrations, which

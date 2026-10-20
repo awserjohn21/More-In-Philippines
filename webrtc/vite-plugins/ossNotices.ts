@@ -1,5 +1,5 @@
-import fs from 'fs'
-import path from 'path'
+import * as fs from 'fs'
+import * as path from 'path'
 import type { Plugin } from 'vite'
 
 const VIRTUAL_ID = 'virtual:oss-notices'
@@ -11,8 +11,19 @@ type PkgJson = {
   version?: string
   license?: string | { type?: string }
   licenses?: Array<{ type?: string }>
+  author?: string | { name?: string }
   dependencies?: Record<string, string>
 }
+
+/**
+ * Production dependencies used only by the Node servers (yjs-server.cjs, peerjs-server.cjs),
+ * never shipped to the browser. They and their exclusive dependencies are left out of the
+ * notices; a package also reachable from a browser dependency is still listed.
+ */
+export const SERVER_ONLY_ROOTS = new Set(['express', 'ws', 'peer'])
+
+const LICENSE_TEMPLATE_DIR = path.resolve(process.cwd(), 'vite-plugins/licenses')
+const FALLBACK_IDS = ['MIT', 'Apache-2.0', 'BSD-3-Clause', 'BSD-2-Clause', 'ISC']
 
 function readJson(file: string): PkgJson | null {
   try {
@@ -55,7 +66,32 @@ function licenseText(dir: string): string {
     .join('\n\n---\n\n')
 }
 
-/** Production dependencies of `root` and their transitive dependencies, deduped by name@version. */
+/** First SPDX id in `expr` (e.g. "(MIT OR Apache-2.0)") that we bundle a standard text for. */
+function fallbackId(expr: string): string | null {
+  const ids = expr.split(/[\s()]+/).filter((t) => t !== 'OR' && t !== 'AND')
+  return FALLBACK_IDS.find((id) => ids.includes(id)) ?? null
+}
+
+function copyrightLine(pkg: PkgJson): string {
+  const raw = typeof pkg.author === 'string' ? pkg.author : pkg.author?.name
+  // Drop the "<email>" and "(url)" parts of an npm author string.
+  const name = raw?.replace(/<[^>]*>|\([^)]*\)/g, '').trim()
+  return `Copyright (c) ${name || `the ${pkg.name ?? 'package'} authors`}`
+}
+
+/** Standard text for the package's SPDX id, for packages that ship no licence file. */
+function fallbackText(pkg: PkgJson): string {
+  const id = fallbackId(licenseId(pkg))
+  if (!id) return ''
+  const body = fs.readFileSync(path.join(LICENSE_TEMPLATE_DIR, `${id}.txt`), 'utf8').trim()
+  const filled =
+    id === 'Apache-2.0'
+      ? `${copyrightLine(pkg)}\n\n${body}`
+      : body.replace('{{copyright}}', copyrightLine(pkg))
+  return `Standard ${id} text; the package ships no licence file.\n\n${filled}`
+}
+
+/** Browser-reachable production dependencies of `root` and their transitive dependencies, deduped by name@version. */
 export function collectNotices(root: string) {
   const rootPkg = readJson(path.join(root, 'package.json'))
   const seen = new Set<string>()
@@ -72,7 +108,7 @@ export function collectNotices(root: string) {
     if (seen.has(key)) return
     seen.add(key)
 
-    const text = licenseText(dir)
+    const text = licenseText(dir) || fallbackText(pkg)
     let textId: number | null = null
     if (text) {
       // Many packages share identical licence text; store each distinct text once.
@@ -83,7 +119,9 @@ export function collectNotices(root: string) {
     for (const dep of Object.keys(pkg.dependencies ?? {})) visit(dep, dir)
   }
 
-  for (const dep of Object.keys(rootPkg?.dependencies ?? {})) visit(dep, root)
+  for (const dep of Object.keys(rootPkg?.dependencies ?? {})) {
+    if (!SERVER_ONLY_ROOTS.has(dep)) visit(dep, root)
+  }
   notices.sort((a, b) => a.name.localeCompare(b.name) || a.version.localeCompare(b.version))
   return { notices, texts }
 }

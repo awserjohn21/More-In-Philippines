@@ -5,7 +5,7 @@ import ContentCopyIcon from "@mui/icons-material/ContentCopy";
 import ExpandLessIcon from "@mui/icons-material/ExpandLess";
 import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
 import CloseIcon from "@mui/icons-material/Close";
-import { ROOM_CHAT_TRANSPORT } from "../../config/api";
+import { CHAT_TRANSPORT, ROOM_CHAT_TRANSPORT } from "../../config/api";
 import { convertToHex } from "../Utils/NostrUtilsGlobal";
 import { copyTextToClipboard } from "../Utils/clipboard";
 import { getRelayConnectionStatus } from "../Utils/mlsTransport";
@@ -38,6 +38,7 @@ const VERDICT_COLOR: Record<ChatVerdict, ChipColor> = {
   "relays-unreachable": "error",
   "timed-out": "error",
   failed: "error",
+  split: "error",
   unknown: "default",
 };
 
@@ -89,7 +90,8 @@ function loadPos(): { x: number; y: number } {
  * Mirrors `Video/VideoDiagPanel.tsx`: same floating draggable shell, same 1s
  * poll rather than a subscription, same semantic chip colours.
  */
-export default function ChatDiagPanel({ peers }: { peers: PeerInput[] }) {
+/** `kind` says which chat this panel reports on: the video room's (default) or the 1:1 Messages chat. */
+export default function ChatDiagPanel({ peers, kind = "room" }: { peers: PeerInput[]; kind?: "room" | "dm" }) {
   const theme = useTheme();
   const visible = useChatDiagVisible();
   const [collapsed, setCollapsed] = useState(false);
@@ -125,11 +127,20 @@ export default function ChatDiagPanel({ peers }: { peers: PeerInput[] }) {
           const verdict = classifyChatVerdict(rec, now, {
             relaysConnected: relayStatus.length > 0 ? connected : undefined,
           });
-          const detail =
+          const timing =
             rec.timeToConnectMs !== null
               ? `in ${secs(rec.timeToConnectMs)}`
               : `${secs(now - rec.stageStartedAt)} · ${rec.stage}`;
-          return { label, hex, verdict, detail };
+          const group = rec.groupId
+            ? ` · group ${rec.groupId.slice(0, 8)}` +
+              (rec.groupsWithPeer !== null && rec.groupsWithPeer > 1 ? ` of ${rec.groupsWithPeer}` : "") +
+              (rec.groupChosenBy ? ` (${rec.groupChosenBy})` : "")
+            : "";
+          const stray =
+            rec.strayMessages > 0
+              ? ` · ${rec.strayMessages} from them on ${(rec.lastStrayGroupId ?? "").slice(0, 8)}`
+              : "";
+          return { label, hex, verdict, detail: timing + group + stray };
         }),
       );
     };
@@ -183,7 +194,8 @@ export default function ChatDiagPanel({ peers }: { peers: PeerInput[] }) {
     }
   };
 
-  if (!visible || ROOM_CHAT_TRANSPORT !== "mls") return null;
+  const transport = kind === "dm" ? CHAT_TRANSPORT : ROOM_CHAT_TRANSPORT;
+  if (!visible || transport !== "mls") return null;
 
   const connectedCount = rows.filter((r) => r.verdict === "connected").length;
 

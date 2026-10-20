@@ -1,3 +1,4 @@
+import { parseWebLawyerSignup } from "./webLawyerSignupFlag";
 import { resolveAgainstPage, toWebSocketBaseUrl, trimTrailingSlash } from "./wsUrl";
 
 /**
@@ -45,6 +46,8 @@ const getDefaultPeerPath = (pathname: string) => {
 	return pathname.startsWith("/") ? pathname : `/${pathname}`;
 };
 
+/** Web lawyer signup switch (VITE_WEB_LAWYER_SIGNUP); default on. Off hides the signup screens. */
+export const WEB_LAWYER_SIGNUP_ENABLED = parseWebLawyerSignup(import.meta.env.VITE_WEB_LAWYER_SIGNUP);
 /** API base URL (from VITE_API_URL). */
 export const API_URL = trimTrailingSlash(readUrlEnv(import.meta.env.VITE_API_URL, "http://localhost:6969", "VITE_API_URL"));
 /** WebSocket URL for Yjs collaborative editor (from VITE_WS_URL_QUILL). */
@@ -94,6 +97,24 @@ export const CHAT_TRANSPORT: "websocket" | "nostr" | "mls" = ((): "websocket" | 
 export const PAYMENTS_ENABLED: boolean = ((): boolean => {
 	const value = readEnv(import.meta.env.VITE_PAYMENTS_ENABLED, "false").toLowerCase();
 	return value === "true" || value === "1" || value === "yes";
+})();
+/**
+ * 1:1 chat delivery to someone offline or logged out (from VITE_CHAT_OFFLINE_DELIVERY, default
+ * on): week-old chat keys and invitations are accepted and conversations are caught up in the
+ * background. "false" restores the both-must-be-online behaviour without a code change.
+ */
+export const CHAT_OFFLINE_DELIVERY: boolean = ((): boolean => {
+	const value = readEnv(import.meta.env.VITE_CHAT_OFFLINE_DELIVERY, "true").toLowerCase();
+	return !(value === "false" || value === "0" || value === "no");
+})();
+/**
+ * 1:1 chat on several devices of one account (from VITE_CHAT_MULTI_DEVICE, default on): a new
+ * room includes every device of both people. "false" builds it from the other person's newest
+ * key only, as before, without a code change.
+ */
+export const CHAT_MULTI_DEVICE: boolean = ((): boolean => {
+	const value = readEnv(import.meta.env.VITE_CHAT_MULTI_DEVICE, "true").toLowerCase();
+	return !(value === "false" || value === "0" || value === "no");
 })();
 /**
  * Video-room chat transport (from VITE_ROOM_CHAT_TRANSPORT), independent of

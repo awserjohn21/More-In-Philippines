@@ -1,9 +1,19 @@
+// The lawyer's Requests home tab: greeting, the room where a waiting client can join, the week's
+// agenda, and the list of booking and reschedule requests waiting for the lawyer to answer.
+//
+// This runs when a lawyer opens the home dashboard, and again every 30 seconds while it stays open.
+// It goes wrong as: the requests list stays empty or says "No client is waiting right now." even
+// though a client booked (the booking list failed to load and the failure was only logged), a
+// request that stays in the list after the lawyer answered it, a reschedule request that is missing,
+// no room assigned ("No room assigned yet."), or the notice "Your account isn't verified as a lawyer
+// yet, so the dashboard isn't available." for an account that is still pending approval.
+
 import { useEffect, useState, useRef } from "react"
 import {
   Box, Card, CardContent, Typography,
   Button, Skeleton, Alert, Container, Chip,
 } from "@mui/material"
-import { useNavigate } from "react-router-dom"
+import { useAppNavigate } from "../../hooks/useAppNavigate"
 // The axios module, not the `api` instance below: `isAxiosError` is a static on the default
 // export and is not copied onto instances from `axios.create()`. Matches how PaymentModal, the
 // badge pages and apiClient itself narrow errors.
@@ -100,9 +110,12 @@ function greeting(hour: number): string {
   return "Good evening";
 }
 
+// Shows the lawyer's home dashboard and the requests waiting on them. The requests list reloads
+// by itself every 30 seconds; if it stays empty after a client booked, the request to load the
+// bookings failed.
 /** Lawyer Home tab: greeting/clock, real-data stat tiles, up-next (static room), agenda, requests rail. */
 const AdminMain = () => {
-    const navigate = useNavigate()
+    const navigate = useAppNavigate()
     const [name, setName] = useState("")
     const [room, setRoom] = useState<UserRoom | null>(null)
     const [roomLoading, setRoomLoading] = useState(true)

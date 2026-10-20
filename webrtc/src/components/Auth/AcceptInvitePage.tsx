@@ -90,7 +90,7 @@ function AcceptInvitePage() {
   const goToDashboard = () => {
     // Route through the index redirect rather than a hardcoded per-role path: it lands on
     // whichever tab is actually enabled, which survives the Host changing the matrix defaults.
-    navigate("/superadmin");
+    navigate("/host");
   };
 
   return (

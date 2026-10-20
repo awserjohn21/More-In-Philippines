@@ -1,3 +1,11 @@
+//! Handles a client's request to move a booking, the lawyer's list of such requests waiting for an
+//! answer, and a client cancelling a booking.
+//!
+//! This runs when a client asks to reschedule or cancel, and when a lawyer opens the home dashboard
+//! where reschedule requests wait. It goes wrong as: a reschedule request the lawyer never sees, a
+//! request that stays after being answered, a booking whose time did not change after the lawyer
+//! accepted, or "not found" for a booking the client does own.
+//!
 //! Client-initiated booking reschedule requests and client-initiated cancellation.
 //!
 //! A reschedule request never changes `lawyer_time_slots.start_time`/`end_time` by itself —
@@ -232,6 +240,9 @@ pub async fn withdraw_reschedule(
     }
 }
 
+/// Lists the reschedule requests waiting on this lawyer, oldest first. A request whose new time has
+/// already passed is left out, which is why an old request can disappear unanswered.
+///
 /// GET /db_api/lawyer_bookings/reschedule_requests — pending requests for the authenticated
 /// lawyer's own bookings, current time vs. requested time. Excludes requests whose
 /// *requested* new time has already passed — those are stale and no longer actionable. Not

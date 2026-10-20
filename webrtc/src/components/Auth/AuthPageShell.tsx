@@ -47,9 +47,7 @@ export default function AuthPageShell({
   children: React.ReactNode;
   maxWidth?: number;
 }) {
-  const name = useProductName();
-  // The instance's own name, as the Host wrote it ("MoreInLaw" when unset).
-  const displayName = name;
+  const displayName = useProductName().toUpperCase();
 
   return (
     <Box sx={{ minHeight: "100vh", display: "flex", flexDirection: "column" }}>

@@ -39,26 +39,26 @@ export const TAB_ORDER = [
 export type TabKey = (typeof TAB_ORDER)[number];
 
 export const TAB_META: Record<TabKey, { label: string; icon: React.ReactNode; path: string }> = {
-  lawyers: { label: "Lawyer Onboarding", icon: <GavelIcon />, path: "/superadmin/lawyers" },
+  lawyers: { label: "Lawyer Onboarding", icon: <GavelIcon />, path: "/host/lawyers" },
   schedule: {
     label: "Calendar",
     icon: <CalendarMonthIcon />,
-    path: "/superadmin/schedule",
+    path: "/host/schedule",
   },
-  accounts: { label: "Account Invites", icon: <GroupAddIcon />, path: "/superadmin/accounts" },
-  logs: { label: "Server Logs", icon: <ArticleIcon />, path: "/superadmin/logs" },
+  accounts: { label: "Account Invites", icon: <GroupAddIcon />, path: "/host/accounts" },
+  logs: { label: "Server Logs", icon: <ArticleIcon />, path: "/host/logs" },
   tab_permissions: {
     label: "Tab Permissions",
     icon: <TuneIcon />,
-    path: "/superadmin/permissions",
+    path: "/host/permissions",
   },
-  badge: { label: "My Badge", icon: <MilitaryTechIcon />, path: "/superadmin/badge" },
+  badge: { label: "My Badge", icon: <MilitaryTechIcon />, path: "/host/badge" },
   github_config: {
     label: "GitHub Integration",
     icon: <GitHubIcon />,
-    path: "/superadmin/github-config",
+    path: "/host/github-config",
   },
-  branding: { label: "Branding", icon: <PaletteIcon />, path: "/superadmin/branding" },
+  branding: { label: "Branding", icon: <PaletteIcon />, path: "/host/branding" },
 };
 
 /**
@@ -101,11 +101,11 @@ export const CONFIGURABLE_TAB_KEYS: readonly TabKey[] = TAB_ORDER.filter((key) =
 
 /** One entry per Host Dashboard route, used to generate the `Routes.tsx` route list and to
  * keep each route's `allowedRoles` in lockstep with the ceiling. Every tab falls back to
- * `/superadmin/login` -- the per-tab override this used to need (`techadmin_calendar` ->
+ * `/host/login` -- the per-tab override this used to need (`techadmin_calendar` ->
  * `/techadmin/login`) went away with that tab. */
 export const HOST_ROUTES: Array<{ path: string; tabKey: TabKey; fallbackPath: string }> =
   TAB_ORDER.map((tabKey) => ({
     path: TAB_META[tabKey].path,
     tabKey,
-    fallbackPath: "/superadmin/login",
+    fallbackPath: "/host/login",
   }));

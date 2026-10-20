@@ -66,7 +66,15 @@ function App() {
     '&:hover': { color: brand.goldBright },
     '&:focus-visible': { ...focusOnDark, color: brand.goldBright },
   };
-  const ctaBase = { borderRadius: 999, px: 4, minHeight: 44, fontWeight: 600 };
+  const ctaBase = {
+    borderRadius: 999,
+    px: 4,
+    minHeight: 44,
+    fontWeight: 600,
+    transition: 'transform 160ms ease, box-shadow 160ms ease, background-color 160ms ease',
+    '&:hover': { transform: 'translateY(-1px)' },
+    '@media (prefers-reduced-motion: reduce)': { transition: 'none', '&:hover': { transform: 'none' } },
+  };
 
   return (
     <Box
@@ -99,9 +107,21 @@ function App() {
             py: { xs: 4, md: 2 },
             // Last resort on short screens: the hero scrolls, the other bands are never clipped.
             overflowY: 'auto',
+            position: 'relative',
+            // Faint dot texture, faded toward the edges; decorative only.
+            '&::before': {
+              content: '""',
+              position: 'absolute',
+              inset: 0,
+              pointerEvents: 'none',
+              backgroundImage: `radial-gradient(${alpha(onDark, 0.09)} 1px, transparent 1px)`,
+              backgroundSize: '22px 22px',
+              maskImage: 'radial-gradient(70% 70% at 50% 45%, #000 0%, transparent 100%)',
+              WebkitMaskImage: 'radial-gradient(70% 70% at 50% 45%, #000 0%, transparent 100%)',
+            },
           }}
         >
-          <Box sx={{ maxWidth: 720, mx: 'auto' }}>
+          <Box sx={{ maxWidth: 720, mx: 'auto', position: 'relative' }}>
             {logo && (
               <Box
                 component="img"
@@ -116,7 +136,17 @@ function App() {
             >
               {productName}
             </Typography>
-            <Box aria-hidden sx={{ width: 56, height: 2, bgcolor: brand.goldBright, mx: 'auto', mb: 1.5, borderRadius: 1 }} />
+            <Box
+              aria-hidden
+              sx={{
+                width: 72,
+                height: 3,
+                mx: 'auto',
+                mb: 1.5,
+                borderRadius: 2,
+                background: `linear-gradient(90deg, transparent, ${brand.goldBright}, transparent)`,
+              }}
+            />
             {welcomeLine && (
               <Typography sx={{ fontSize: 'clamp(1.05rem, 2vw, 1.25rem)', color: dim, lineHeight: 1.5, mb: 2 }}>
                 {welcomeLine}
@@ -130,7 +160,8 @@ function App() {
                   ...ctaBase,
                   bgcolor: brand.goldBright,
                   color: theme.palette.getContrastText(brand.goldBright),
-                  '&:hover': { bgcolor: alpha(brand.goldBright, 0.88) },
+                  boxShadow: `0 6px 20px ${alpha(brand.goldBright, 0.28)}`,
+                  '&:hover': { bgcolor: alpha(brand.goldBright, 0.88), transform: 'translateY(-1px)', boxShadow: `0 8px 24px ${alpha(brand.goldBright, 0.36)}` },
                   '&.Mui-focusVisible': focusOnDark,
                 }}
               >
@@ -143,7 +174,7 @@ function App() {
                   ...ctaBase,
                   color: onDark,
                   borderColor: alpha(onDark, 0.7),
-                  '&:hover': { borderColor: onDark, bgcolor: alpha(onDark, 0.1) },
+                  '&:hover': { borderColor: onDark, bgcolor: alpha(onDark, 0.1), transform: 'translateY(-1px)' },
                   '&.Mui-focusVisible': focusOnDark,
                 }}
               >
@@ -156,18 +187,31 @@ function App() {
         <Box
           component="section"
           aria-labelledby="landing-lawyers"
-          sx={{ flex: '0 0 auto', bgcolor: 'brand.band', borderBottom: '1px solid', borderColor: 'divider', py: { xs: 2, md: 1.5 } }}
+          sx={{
+            flex: '0 0 auto',
+            bgcolor: 'brand.band',
+            borderBottom: '1px solid',
+            borderColor: 'divider',
+            // Soft shadow where the hero ends, so the band reads as a separate layer.
+            boxShadow: `inset 0 8px 12px -10px ${alpha(theme.palette.common.black, 0.25)}`,
+            py: { xs: 2, md: 1.5 },
+          }}
         >
           <Container maxWidth="lg">
-            <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 0.5 }}>
-              <Typography
-                id="landing-lawyers"
-                component="h2"
-                variant="overline"
-                sx={{ color: 'primary.main', fontSize: '0.8rem', borderLeft: '3px solid', borderColor: 'brand.gold', pl: 1, lineHeight: 1.6 }}
-              >
-                Verified lawyers
-              </Typography>
+            <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1, mb: 0.5 }}>
+              <Box sx={{ display: 'flex', alignItems: 'baseline', flexWrap: 'wrap', columnGap: 1.5, borderLeft: '3px solid', borderColor: 'brand.gold', pl: 1 }}>
+                <Typography
+                  id="landing-lawyers"
+                  component="h2"
+                  variant="overline"
+                  sx={{ color: 'primary.main', fontSize: '0.8rem', lineHeight: 1.6 }}
+                >
+                  Verified lawyers
+                </Typography>
+                <Typography variant="caption" color="text.secondary">
+                  Log in to book a consultation
+                </Typography>
+              </Box>
               <Button
                 onClick={() => setExpanded((v) => !v)}
                 aria-expanded={expanded}

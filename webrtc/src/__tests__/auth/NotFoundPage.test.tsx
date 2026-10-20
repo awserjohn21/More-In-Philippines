@@ -23,6 +23,8 @@ describe('NotFoundPage catch-all', () => {
     renderAt('/no/such/page');
     expect(screen.getByRole('heading', { name: 'Page not found' })).toBeInTheDocument();
     expect(screen.getByTestId('public-nav')).toBeInTheDocument();
+    expect(screen.getByText('Error 404')).toBeInTheDocument();
+    expect(screen.getByRole('img', { name: /paper mascot/i })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Go to home' }));
     expect(screen.getByText('home page')).toBeInTheDocument();
   });
