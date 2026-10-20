@@ -112,6 +112,7 @@ use crate::components::database::database_query::{
     update_unavailable_slot,
 };
 
+use crate::components::api::account_country::{get_account_country, set_account_country};
 use crate::components::api::account_tour::{complete_account_tour, get_account_tour};
 use crate::components::api::aws::{
     get_geocode_address, get_identity_upload_url, get_payment_proof_upload_url,
@@ -897,6 +898,13 @@ async fn main() -> std::io::Result<()> {
                         web::resource("/account/tour/complete")
                             .wrap(from_fn(bearer_auth_middleware))
                             .route(web::post().to(complete_account_tour)),
+                    )
+                    // The caller's country (Pro Bono needs a certificate only in PH); self-scoped.
+                    .service(
+                        web::resource("/account/country")
+                            .wrap(from_fn(bearer_auth_middleware))
+                            .route(web::get().to(get_account_country))
+                            .route(web::put().to(set_account_country)),
                     )
                     // Structured audit log (gated paralegal/super_admin inline in the handler)
                     .service(

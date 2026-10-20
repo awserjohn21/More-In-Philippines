@@ -1,4 +1,4 @@
-import { ScreeningStatus, ScreeningSubmission } from "./types";
+import { LocationCheck, ScreeningStatus, ScreeningSubmission } from "./types";
 
 /**
  * Normalises the two eligibility tables into one queue row.
@@ -44,6 +44,15 @@ export interface QueueRow {
   /** When the form was soft-deleted (the decision); null if it was never stamped. */
   formDeletedAt: string | null;
   reviewerNotes: string | null;
+  /**
+   * A Pro Bono request from outside the Philippines (migration 113): no certificate, so the
+   * lawyer weighs the client's country, whether their device was in the Philippines when they
+   * asked, and their reason. All null on older rows and legacy approvals.
+   */
+  withoutCertificate: boolean;
+  clientCountry: string | null;
+  locationCheck: LocationCheck | null;
+  reason: string | null;
 }
 
 /** A legacy `approval` row as `GET /db_api/approvals` returns it. */
@@ -84,6 +93,10 @@ export function submissionRow(item: ScreeningSubmission): QueueRow {
     signedDeclarationKey: item.signed_declaration_key ?? null,
     formDeletedAt: item.form_soft_deleted_at ?? null,
     reviewerNotes: item.reviewer_notes ?? null,
+    withoutCertificate: !item.certificate_key,
+    clientCountry: item.client_country ?? null,
+    locationCheck: item.location_check ?? null,
+    reason: item.reason ?? null,
   };
 }
 
@@ -106,6 +119,10 @@ export function legacyRow(item: LegacyApproval): QueueRow {
     signedDeclarationKey: null,
     formDeletedAt: null,
     reviewerNotes: null,
+    withoutCertificate: false,
+    clientCountry: null,
+    locationCheck: null,
+    reason: null,
   };
 }
 
