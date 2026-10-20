@@ -1,7 +1,8 @@
-//! `PUT /api/profile/practice_details`: the year the lawyer was admitted to the bar, stored so the
-//! Lawyers list (`GET /db_api/lawyers`) and the phone app can show "12 years" without reading Nostr
-//! relays. The lawyer's own Nostr profile also carries it: the profile page publishes it, then
-//! sends the same value here. Optional: no year clears it. Open to any lawyer, approved or not;
+//! `PUT /api/profile/practice_details`: the lawyer's location (a geohash) and the year they were
+//! admitted to the bar, stored so the Lawyers list (`GET /db_api/lawyers`) and the phone app can
+//! sort "nearest" and show "12 years" without reading Nostr relays. The lawyer's own Nostr profile
+//! carries both: the profile page publishes it, then sends the same values here. Both optional: no
+//! year clears it, and a blank geohash clears the location. Open to any lawyer, approved or not;
 //! the role is read from the `users` row, not the token.
 
 use actix_web::{middleware::from_fn, web, HttpResponse};
@@ -15,6 +16,9 @@ use crate::components::errors::ApiError;
 use crate::components::structs::auth::Claims;
 
 const EARLIEST_YEAR: i32 = 1900;
+const MAX_GEOHASH_CHARS: usize = 12;
+/// Geohash base-32 alphabet: digits and letters without a, i, l, o.
+const GEOHASH_ALPHABET: &str = "0123456789bcdefghjkmnpqrstuvwxyz";
 
 pub fn configure(cfg: &mut web::ServiceConfig) {
     cfg.service(
@@ -26,7 +30,25 @@ pub fn configure(cfg: &mut web::ServiceConfig) {
 
 #[derive(Deserialize)]
 pub struct PracticeDetailsBody {
+    /// Missing leaves the stored geohash alone (the form could not geocode); blank clears it.
+    pub geohash: Option<String>,
     pub practicing_since: Option<i32>,
+}
+
+/// Trims and lowercases; blank means "not set". Only geohash characters up to 12 are stored, so the
+/// value the app decodes is always a real location.
+pub fn clean_geohash(raw: Option<&str>) -> Result<Option<String>, ApiError> {
+    let Some(raw) = raw else { return Ok(None) };
+    let cleaned = raw.trim().to_ascii_lowercase();
+    if cleaned.is_empty() {
+        return Ok(None);
+    }
+    if cleaned.len() > MAX_GEOHASH_CHARS || !cleaned.chars().all(|c| GEOHASH_ALPHABET.contains(c)) {
+        return Err(ApiError::BadRequest(format!(
+            "geohash must be 1 to {MAX_GEOHASH_CHARS} geohash characters"
+        )));
+    }
+    Ok(Some(cleaned))
 }
 
 /// A year no earlier than 1900 and not in the future; a future year would show negative years.
@@ -60,17 +82,22 @@ pub async fn put_practice_details(
         return Err(ApiError::Forbidden("Only lawyers can set this".into()));
     }
 
+    let set_geohash = body.geohash.is_some();
+    let geohash = clean_geohash(body.geohash.as_deref())?;
     let practicing_since =
         check_practicing_since(body.practicing_since, chrono::Utc::now().year())?;
 
     sqlx::query(
-        "INSERT INTO lawyer_profiles (user_id, practicing_since)
-         VALUES ($1, $2)
+        "INSERT INTO lawyer_profiles (user_id, geohash, practicing_since)
+         VALUES ($1, $2, $3)
          ON CONFLICT (user_id) DO UPDATE
-            SET practicing_since = EXCLUDED.practicing_since, updated_at = now()",
+            SET geohash = CASE WHEN $4 THEN EXCLUDED.geohash ELSE lawyer_profiles.geohash END,
+                practicing_since = EXCLUDED.practicing_since, updated_at = now()",
     )
     .bind(claims.user_id)
+    .bind(&geohash)
     .bind(practicing_since)
+    .bind(set_geohash)
     .execute(pool.get_ref())
     .await
     .map_err(|e| {
@@ -84,6 +111,28 @@ pub async fn put_practice_details(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn geohash_is_trimmed_and_lowercased() {
+        assert_eq!(
+            clean_geohash(Some(" WDW4dg ")).unwrap().as_deref(),
+            Some("wdw4dg")
+        );
+    }
+
+    #[test]
+    fn blank_or_missing_geohash_clears_it() {
+        assert_eq!(clean_geohash(None).unwrap(), None);
+        assert_eq!(clean_geohash(Some("   ")).unwrap(), None);
+    }
+
+    #[test]
+    fn geohash_rejects_bad_characters_and_over_twelve() {
+        assert!(clean_geohash(Some("wdw4dgwdw4dgw")).is_err());
+        assert!(clean_geohash(Some("wdw4da")).is_err());
+        assert!(clean_geohash(Some("wdw 4dg")).is_err());
+        assert!(clean_geohash(Some("wdw4dg; DROP")).is_err());
+    }
 
     #[test]
     fn year_must_be_between_1900_and_now() {

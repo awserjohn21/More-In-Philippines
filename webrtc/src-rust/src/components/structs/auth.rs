@@ -283,9 +283,10 @@ pub struct LawyerWithSpecialization {
     pub nostr_display_name: Option<String>,
     /// Public name for the lawyer card; the same stored Nostr display name, never the verified name.
     pub display_name: Option<String>,
-    /// Always null for now: the city is in the lawyer's Nostr profile, not in Postgres. Kept so the
-    /// response shape does not change when a source for it is added.
-    pub city: Option<String>,
+    /// Where the lawyer is, as a geohash saved with their profile (`lawyer_profiles.geohash`); the
+    /// app decodes it to sort "nearest". The city name is not stored: the app reads it from the
+    /// lawyer's Nostr profile (`label.municipality`).
+    pub geohash: Option<String>,
     /// Whole years since admission to the bar, worked out from `lawyer_profiles.practicing_since`.
     pub years_of_practice: Option<i32>,
 }

@@ -81,25 +81,35 @@ beforeEach(() => {
   mockedPublish.mockResolvedValue(undefined);
 });
 
-test('saving sends the year and publishes it in the Nostr profile', async () => {
-  mockedAxios.post.mockResolvedValue({ data: { geohash: 'wdw', label: { municipality: 'Cebu City' } } });
+test('saving sends the geocoded geohash and the year, and publishes the year in the Nostr profile', async () => {
+  mockedAxios.post.mockResolvedValue({ data: { geohash: 'wdw4dg', label: { municipality: 'Cebu City' } } });
+  renderAccount({ address: '1 Colon St, Cebu', practicingSince: '2014' });
+
+  save();
+
+  await waitFor(() => expect(practiceDetailsCall()).toBeDefined());
+  expect(practiceDetailsCall()![1]).toEqual({ geohash: 'wdw4dg', practicing_since: 2014 });
+  expect(mockedPublish.mock.calls[0][1]).toMatchObject({ practicingSince: 2014 });
+});
+
+test('a failed geocode leaves the stored geohash alone: no geohash is sent', async () => {
+  mockedAxios.post.mockRejectedValue(new Error('geocoder down'));
   renderAccount({ address: '1 Colon St, Cebu', practicingSince: '2014' });
 
   save();
 
   await waitFor(() => expect(practiceDetailsCall()).toBeDefined());
   expect(practiceDetailsCall()![1]).toEqual({ practicing_since: 2014 });
-  expect(mockedPublish.mock.calls[0][1]).toMatchObject({ practicingSince: 2014 });
 });
 
-test('the year is optional: a blank year clears it and the save still succeeds', async () => {
+test('geohash and year are optional: a blank address and year clear them and the save still succeeds', async () => {
   const { showAlert } = jest.requireMock('../../components/Utils/AlertContext');
-  renderAccount({ practicingSince: '' });
+  renderAccount({ address: '', practicingSince: '' });
 
   save();
 
   await waitFor(() => expect(showAlert).toHaveBeenCalledWith('Profile updated!', 'success'));
-  expect(practiceDetailsCall()![1]).toEqual({ practicing_since: null });
+  expect(practiceDetailsCall()![1]).toEqual({ geohash: '', practicing_since: null });
   expect(mockedPublish.mock.calls[0][1].practicingSince).toBeUndefined();
 });
 

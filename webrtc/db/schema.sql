@@ -4963,12 +4963,20 @@ BEGIN
 END $$;
 
 -- ---------------------------------------------------------------------------
--- Mirror of db/migrations/114_lawyer_profile_practicing_since.sql. The year admitted to the bar
--- on lawyer_profiles, for years of practice in GET /db_api/lawyers.
+-- Mirror of db/migrations/114_lawyer_profile_geohash_years.sql. The lawyer's geohash and the year
+-- admitted to the bar on lawyer_profiles, for the lawyer cards in GET /db_api/lawyers.
 -- ---------------------------------------------------------------------------
 
 ALTER TABLE public.lawyer_profiles
+    ADD COLUMN IF NOT EXISTS geohash TEXT,
     ADD COLUMN IF NOT EXISTS practicing_since SMALLINT;
+
+DO $$ BEGIN
+    ALTER TABLE public.lawyer_profiles
+        ADD CONSTRAINT lawyer_profiles_geohash_format
+            CHECK (geohash IS NULL OR geohash ~ '^[0-9b-hjkmnp-z]{1,12}$');
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
 
 DO $$ BEGIN
     ALTER TABLE public.lawyer_profiles

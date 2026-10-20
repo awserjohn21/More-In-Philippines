@@ -1,5 +1,5 @@
-//! Tests for what the lawyer cards on the Lawyers page and in the phone app show: a name and the
-//! years in practice. A lawyer who never filled these in must still be listed, or
+//! Tests for what the lawyer cards on the Lawyers page and in the phone app show: a name, where
+//! the lawyer is (a geohash, for "nearest") and the years in practice. A lawyer who never filled these in must still be listed, or
 //! clients see an empty list.
 //!
 //! They need a Postgres with the schema loaded:
@@ -22,7 +22,7 @@ struct ApprovedLawyer {
 }
 
 impl ApprovedLawyer {
-    async fn new(practicing_since: Option<i16>, name: Option<&str>) -> Self {
+    async fn new(geohash: Option<&str>, practicing_since: Option<i16>, name: Option<&str>) -> Self {
         let url = std::env::var("DATABASE_URL").expect("DATABASE_URL for the ignored DB tests");
         let pool = PgPool::connect(&url).await.unwrap();
         let npub = Keys::generate().public_key().to_bech32().unwrap();
@@ -33,11 +33,12 @@ impl ApprovedLawyer {
             .await
             .unwrap();
         sqlx::query(
-            "INSERT INTO lawyer_profiles (user_id, practicing_since, nostr_display_name) \
-             VALUES ($1, $2, $3) \
-             ON CONFLICT (user_id) DO UPDATE SET practicing_since = $2, nostr_display_name = $3",
+            "INSERT INTO lawyer_profiles (user_id, geohash, practicing_since, nostr_display_name) \
+             VALUES ($1, $2, $3, $4) \
+             ON CONFLICT (user_id) DO UPDATE SET geohash = $2, practicing_since = $3, nostr_display_name = $4",
         )
         .bind(id)
+        .bind(geohash)
         .bind(practicing_since)
         .bind(name)
         .execute(&pool)
@@ -98,26 +99,27 @@ fn entry<'a>(rows: &'a [serde_json::Value], npub: &str) -> &'a serde_json::Value
 #[ignore]
 async fn lawyers_list_includes_profile_fields_when_present() {
     let year = i16::try_from(chrono::Utc::now().year()).unwrap();
-    let lawyer = ApprovedLawyer::new(Some(year - 12), Some("Atty. Reyes")).await;
+    let lawyer = ApprovedLawyer::new(Some("wdw4dg"), Some(year - 12), Some("Atty. Reyes")).await;
 
     let rows = list(&lawyer.pool, "").await;
     let row = entry(&rows, &lawyer.npub);
 
     assert_eq!(row["display_name"], "Atty. Reyes");
-    assert!(row["city"].is_null());
+    assert_eq!(row["geohash"], "wdw4dg");
+    assert!(row.get("city").is_none());
     assert_eq!(row["years_of_practice"], 12);
 }
 
 #[actix_web::test]
 #[ignore]
 async fn lawyers_list_profile_fields_null_when_absent() {
-    let lawyer = ApprovedLawyer::new(None, None).await;
+    let lawyer = ApprovedLawyer::new(None, None, None).await;
 
     let rows = list(&lawyer.pool, "").await;
     let row = entry(&rows, &lawyer.npub);
 
     assert!(row["display_name"].is_null());
-    assert!(row["city"].is_null());
+    assert!(row["geohash"].is_null());
     assert!(row["years_of_practice"].is_null());
     assert_eq!(row["id"], lawyer.id);
     assert!(row["specialization"].is_array());
@@ -128,7 +130,7 @@ async fn lawyers_list_profile_fields_null_when_absent() {
     assert!(filtered.iter().all(|r| r["npub"] != lawyer.npub));
 }
 
-async fn save_year(lawyer: &ApprovedLawyer, year: Option<i32>) {
+async fn save_details(lawyer: &ApprovedLawyer, geohash: Option<&str>, year: Option<i32>) {
     let claims = Claims {
         sub: lawyer.npub.clone(),
         user_id: lawyer.id,
@@ -142,6 +144,7 @@ async fn save_year(lawyer: &ApprovedLawyer, year: Option<i32>) {
         claims,
         web::Data::new(lawyer.pool.clone()),
         web::Json(PracticeDetailsBody {
+            geohash: geohash.map(String::from),
             practicing_since: year,
         }),
     )
@@ -151,15 +154,24 @@ async fn save_year(lawyer: &ApprovedLawyer, year: Option<i32>) {
 
 #[actix_web::test]
 #[ignore]
-async fn saving_no_year_clears_it_and_a_year_is_stored() {
-    let lawyer = ApprovedLawyer::new(None, None).await;
+async fn saving_stores_the_year_and_geohash_a_missing_geohash_keeps_it_and_blank_clears_it() {
+    let lawyer = ApprovedLawyer::new(None, None, None).await;
 
-    save_year(&lawyer, Some(2016)).await;
+    save_details(&lawyer, Some(" WDW4DG "), Some(2016)).await;
     let rows = list(&lawyer.pool, "").await;
-    let years = chrono::Utc::now().year() - 2016;
-    assert_eq!(entry(&rows, &lawyer.npub)["years_of_practice"], years);
+    let row = entry(&rows, &lawyer.npub);
+    assert_eq!(row["geohash"], "wdw4dg");
+    assert_eq!(row["years_of_practice"], chrono::Utc::now().year() - 2016);
 
-    save_year(&lawyer, None).await;
+    // The form could not geocode this time: no geohash sent, the stored one survives.
+    save_details(&lawyer, None, None).await;
     let rows = list(&lawyer.pool, "").await;
-    assert!(entry(&rows, &lawyer.npub)["years_of_practice"].is_null());
+    let row = entry(&rows, &lawyer.npub);
+    assert_eq!(row["geohash"], "wdw4dg");
+    assert!(row["years_of_practice"].is_null());
+
+    // A blank address clears it.
+    save_details(&lawyer, Some("  "), None).await;
+    let rows = list(&lawyer.pool, "").await;
+    assert!(entry(&rows, &lawyer.npub)["geohash"].is_null());
 }

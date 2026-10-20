@@ -236,13 +236,19 @@ export default function AccountSettings({
         }
       }
 
-      // Mirrors the year into the DB for the Lawyers list; the kind-0 publish above is already
-      // done, so a failure here must not fail the save.
+      // Mirrors the geohash and year into the DB for the Lawyers list; the kind-0 publish above is
+      // already done, so a failure here must not fail the save. No geohash is sent when geocoding
+      // failed, so the stored one survives; a blank address clears it.
       if (isLawyer) {
+        const details: { geohash?: string; practicing_since: number | null } = {
+          practicing_since: practicingSinceYear ?? null,
+        };
+        if (!address.trim()) details.geohash = "";
+        else if (geocode?.data.geohash) details.geohash = geocode.data.geohash;
         try {
-          await api.put("/api/profile/practice_details", { practicing_since: practicingSinceYear ?? null });
+          await api.put("/api/profile/practice_details", details);
         } catch (detailsErr) {
-          console.warn("[AccountSettings] could not store years of practice:", extractApiError(detailsErr));
+          console.warn("[AccountSettings] could not store location and years of practice:", extractApiError(detailsErr));
         }
       }
 
