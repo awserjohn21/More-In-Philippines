@@ -91,15 +91,18 @@ export function useLawyerNotifications() {
 
   const load = useCallback(async () => {
     // Settled, not all-or-nothing: one endpoint failing must not blank the other's items.
+    // Each source is asked server-side for only what the bell can show: this runs every minute
+    // on every lawyer page, and whole histories were being downloaded to be discarded here.
+    // The per-source checks below stay as a second guard.
     const [bookingsResult, approvalsResult, screeningResult, referralsResult, notificationsResult] =
       await Promise.allSettled([
-        api.get<LawyerBookingRow[]>("/db_api/lawyer_bookings"),
-        api.get("/db_api/approvals"),
-        api.get<ScreeningRow[]>("/screening/submissions", { params: { role: "lawyer" } }),
+        api.get<LawyerBookingRow[]>("/db_api/lawyer_bookings", { params: { pending: true } }),
+        api.get("/db_api/approvals", { params: { pending: true } }),
+        api.get<ScreeningRow[]>("/screening/submissions", { params: { role: "lawyer", status: "pending" } }),
         // Only referrals *to* me: one I sent is waiting on somebody else, so by this hook's own
         // rule it is not my notification.
         api.get<ReferralRow[]>("/api/referrals", { params: { role: "received", status: "pending" } }),
-        fetchNotifications(50),
+        fetchNotifications(50, 0, { unread: true }),
       ]);
 
     const next: LawyerNotification[] = [];

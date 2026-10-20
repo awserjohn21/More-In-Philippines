@@ -570,16 +570,28 @@ pub async fn get_lawyer_unavailable_slots(
     Ok(HttpResponse::Ok().json(slots_with_npub))
 }
 
-/// Lists the signed-in lawyer's own unavailable and booked times for the home dashboard's agenda.
+/// Lists the signed-in lawyer's own unavailable and booked times, for the home dashboard's
+/// "Today" and "Upcoming" tiles and the lawyer's calendar. If those show no consultations that
+/// exist, this list came back without them.
 ///
-/// Fetches all unavailable and booked slots for the currently authenticated lawyer.
-///
-/// Intended for use in the lawyer's admin dashboard. Requires Bearer authentication.
+/// `?from=<RFC 3339 time>` returns only entries ending at or after that time, which is all the
+/// dashboard needs; without it the whole history is returned, as the calendar still expects.
+/// A `from` that isn't a valid time is refused with 400. Requires Bearer authentication.
 pub async fn get_my_unavailable_slots(
     req: HttpRequest,
     pool: web::Data<sqlx::PgPool>,
+    query: web::Query<std::collections::HashMap<String, String>>,
 ) -> Result<HttpResponse, ApiError> {
     let claims = claims_from_req(&req).map_err(|e| ApiError::Unauthorized(e.to_string()))?;
+
+    let from = match query.get("from") {
+        Some(raw) => Some(
+            chrono::DateTime::parse_from_rfc3339(raw)
+                .map_err(|_| ApiError::BadRequest("from must be an RFC 3339 date and time".into()))?
+                .with_timezone(&chrono::Utc),
+        ),
+        None => None,
+    };
 
     let lawyer_id = claims.user_id;
 
@@ -612,8 +624,9 @@ pub async fn get_my_unavailable_slots(
 
     // Fetch unavailable slots from calendar_events (both 'unavailable' and 'note' types)
     let unavailable = sqlx::query!(
-        "SELECT id, owner_user_id, start_time, end_time, reason, event_type, title, description FROM public.calendar_events WHERE owner_user_id = $1 AND status = 'active'",
-        lawyer_id_i64
+        "SELECT id, owner_user_id, start_time, end_time, reason, event_type, title, description FROM public.calendar_events WHERE owner_user_id = $1 AND status = 'active' AND ($2::timestamptz IS NULL OR end_time >= $2)",
+        lawyer_id_i64,
+        from
     )
     .fetch_all(pool.get_ref())
     .await
@@ -625,8 +638,9 @@ pub async fn get_my_unavailable_slots(
     // Fetch booked slots from lawyer_time_slots (no title/description columns there — see above).
     let booked = sqlx::query_as!(
         LawyerTimeSlot,
-        "SELECT id, lawyer_id, client_id, start_time, end_time, status, reason, attorney_confirmed, sp.payment_tier, sp.lightning_payment_hash, sp.payment_proof_key, NULL::varchar AS event_type, NULL::text AS title, NULL::text AS description FROM public.lawyer_time_slots s LEFT JOIN public.slot_payments sp ON sp.slot_id = s.id WHERE lawyer_id = $1 AND status = 'booked' ORDER BY start_time ASC",
-        lawyer_id_i64
+        "SELECT id, lawyer_id, client_id, start_time, end_time, status, reason, attorney_confirmed, sp.payment_tier, sp.lightning_payment_hash, sp.payment_proof_key, NULL::varchar AS event_type, NULL::text AS title, NULL::text AS description FROM public.lawyer_time_slots s LEFT JOIN public.slot_payments sp ON sp.slot_id = s.id WHERE lawyer_id = $1 AND status = 'booked' AND ($2::timestamptz IS NULL OR end_time >= $2) ORDER BY start_time ASC",
+        lawyer_id_i64,
+        from
     )
     .fetch_all(pool.get_ref())
     .await
@@ -1351,18 +1365,23 @@ pub async fn cancel_unavailable_slot(
 }
 
 /// Lists the signed-in lawyer's booked consultations, including those still waiting on them. This is
-/// the list behind the requests on the home dashboard and the Clients tab.
+/// the list behind the requests on the home dashboard, the notification bell and the Clients tab.
+/// If the requests or the bell show nothing while a client is waiting, this list came back empty.
 ///
-/// Fetches all bookings (booked slots) for the authenticated lawyer.
-///
-/// Returns a list of `LawyerTimeSlot` objects with status 'booked', ordered by start_time.
+/// `?pending=true` returns only bookings the lawyer has not confirmed yet, which is all the
+/// dashboard and the bell show; without it every booking is returned, as the Clients tab and
+/// calendar need. Returns `LawyerTimeSlot` rows with status 'booked', ordered by start_time.
 /// Requires Bearer authentication.
 pub async fn get_my_bookings(
     req: HttpRequest,
     pool: web::Data<sqlx::PgPool>,
+    query: web::Query<std::collections::HashMap<String, String>>,
 ) -> Result<HttpResponse, ApiError> {
     let claims = claims_from_req(&req).map_err(|e| ApiError::Unauthorized(e.to_string()))?;
     let lawyer_id = i64::from(claims.user_id);
+    // Read from the raw map rather than a typed bool: this app has no QueryConfig error
+    // handler, so `?pending=abc` on a typed query would get Actix's plain-text 400.
+    let pending_only = query.get("pending").is_some_and(|v| v == "true");
 
     // Union of both sides of the 2026-08-07 rebase: the client-npub LEFT JOIN (needed by
     // the Clients tab and AdminMain's client-name resolution) plus the payment columns
@@ -1375,8 +1394,10 @@ pub async fn get_my_bookings(
          LEFT JOIN public.slot_payments sp ON sp.slot_id = s.id
          LEFT JOIN public.users u ON u.id = s.client_id
          WHERE s.lawyer_id = $1 AND s.status = 'booked'
+           AND ($2 = false OR s.attorney_confirmed = false)
          ORDER BY s.start_time ASC"#,
-        lawyer_id
+        lawyer_id,
+        pending_only
     )
     .fetch_all(pool.get_ref())
     .await

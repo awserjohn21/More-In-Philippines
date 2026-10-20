@@ -134,6 +134,27 @@ describe('useLawyerNotifications', () => {
     expect(result.current.proBono).toBe(0);
   });
 
+  it('asks each source only for the items the bell can show', async () => {
+    // Runs every minute on every lawyer page: downloading whole histories to discard most of
+    // them in the browser is what this guards against.
+    respond([], []);
+
+    renderHook(() => useLawyerNotifications());
+
+    await waitFor(() => expect(mockedGet).toHaveBeenCalledTimes(5));
+    expect(mockedGet).toHaveBeenCalledWith('/db_api/lawyer_bookings', { params: { pending: true } });
+    expect(mockedGet).toHaveBeenCalledWith('/db_api/approvals', { params: { pending: true } });
+    expect(mockedGet).toHaveBeenCalledWith('/screening/submissions', {
+      params: { role: 'lawyer', status: 'pending' },
+    });
+    expect(mockedGet).toHaveBeenCalledWith('/api/referrals', {
+      params: { role: 'received', status: 'pending' },
+    });
+    expect(mockedGet).toHaveBeenCalledWith('/api/notifications', {
+      params: { limit: 50, offset: 0, unread: true },
+    });
+  });
+
   it('orders newest first and sorts undated items last', async () => {
     respond(
       [booking({ id: 1, start_time: '2026-08-10T10:00:00Z' })],
