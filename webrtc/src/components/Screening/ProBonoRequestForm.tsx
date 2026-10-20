@@ -1,0 +1,107 @@
+import { useState } from "react";
+import { Box, Button, Card, CardContent, FormControl, InputLabel, MenuItem, Select, TextField, Typography } from "@mui/material";
+import { createScreeningSubmission } from "./screeningApi";
+import type { LawyerOption, ScreeningSubmission } from "./types";
+import { checkLocation } from "../Utils/accountCountry";
+import { COUNTRIES } from "../Utils/countries";
+import { extractApiError } from "../Utils/apiClient";
+import { showAlert } from "../Utils/AlertContext";
+
+/**
+ * Pro Bono for a client outside the Philippines: no Certificate of Indigency or declaration, only
+ * the lawyer and the client's reason. The lawyer grants or denies it in the same queue, seeing the
+ * client's country and whether their device was in the Philippines when they asked.
+ */
+export default function ProBonoRequestForm({
+  country,
+  lawyers,
+  loadingLawyers,
+  initialLawyerId,
+  onChangeCountry,
+  onSubmitted,
+}: {
+  country: string;
+  lawyers: LawyerOption[];
+  loadingLawyers: boolean;
+  initialLawyerId: string;
+  onChangeCountry: () => void;
+  onSubmitted: (created: ScreeningSubmission) => void;
+}) {
+  const [lawyerId, setLawyerId] = useState(initialLawyerId);
+  const [reason, setReason] = useState("");
+  const [sending, setSending] = useState(false);
+
+  const submit = async () => {
+    const id = Number(lawyerId);
+    if (!id) {
+      showAlert("Choose the lawyer you are asking.", "warning");
+      return;
+    }
+    if (!reason.trim()) {
+      showAlert("Tell the lawyer why you are asking for Pro Bono.", "warning");
+      return;
+    }
+    setSending(true);
+    try {
+      const created = await createScreeningSubmission({
+        lawyer_id: id,
+        reason: reason.trim(),
+        location_check: await checkLocation(),
+      });
+      setReason("");
+      onSubmitted(created);
+      showAlert("Request sent. The lawyer will grant or decline it.", "success");
+    } catch (err) {
+      showAlert(extractApiError(err), "danger");
+    } finally {
+      setSending(false);
+    }
+  };
+
+  return (
+    <Card elevation={0} sx={{ border: "1px solid", borderColor: "divider", borderRadius: 2 }}>
+      <CardContent sx={{ p: 3 }}>
+        <Typography variant="subtitle1" sx={{ fontWeight: 700, mb: 0.5 }}>
+          Request Pro Bono
+        </Typography>
+        <Typography variant="body2" color="text.secondary" sx={{ mb: 3 }}>
+          You are based in {COUNTRIES.find((c) => c.code === country)?.label ?? country}, so no
+          Certificate of Indigency is needed.{" "}
+          <Button size="small" onClick={onChangeCountry} sx={{ textTransform: "none", p: 0, minWidth: 0 }}>
+            Change country
+          </Button>
+        </Typography>
+        <FormControl fullWidth sx={{ mb: 3 }} disabled={sending || loadingLawyers}>
+          <InputLabel id="probono-lawyer-label">Lawyer</InputLabel>
+          <Select
+            labelId="probono-lawyer-label"
+            label="Lawyer"
+            value={lawyerId}
+            onChange={(e) => setLawyerId(e.target.value)}
+          >
+            {lawyers.map((l) => (
+              <MenuItem key={l.id} value={String(l.id)}>
+                {l.name || `${l.npub.slice(0, 12)}…`}
+              </MenuItem>
+            ))}
+          </Select>
+        </FormControl>
+        <TextField
+          label="Why are you asking for Pro Bono?"
+          value={reason}
+          onChange={(e) => setReason(e.target.value)}
+          multiline
+          minRows={3}
+          fullWidth
+          disabled={sending}
+          sx={{ mb: 3 }}
+        />
+        <Box sx={{ display: "flex", justifyContent: "flex-end" }}>
+          <Button variant="contained" onClick={() => void submit()} disabled={sending}>
+            {sending ? "Sending…" : "Send request"}
+          </Button>
+        </Box>
+      </CardContent>
+    </Card>
+  );
+}
