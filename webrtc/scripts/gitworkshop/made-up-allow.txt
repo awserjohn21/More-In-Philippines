@@ -33,3 +33,7 @@ npub1techadmintest0000000000000000000000000000000000000000
 {"total_lawyers": 90, "candidate_count": 52, "threshold_percent": 20}
 {"total_lawyers": 93, "candidate_count": 49, "threshold_percent": 20}
 {"total_lawyers": 95, "candidate_count": 50, "threshold_percent": 20}
+
+# super_admin_bootstrap.rs's test of an operator pasting a private key: the
+# blossom test npub above with an nsec prefix, so its checksum fails and it is no key.
+nsec1z7pvhrdej5ac4hlvnx05and5muhqqwx3lud7uchdvm6rz6k5025qnauxwm
