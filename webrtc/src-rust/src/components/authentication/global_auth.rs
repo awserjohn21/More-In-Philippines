@@ -18,6 +18,7 @@ use tracing::{debug, error, info, warn};
 use uuid::Uuid;
 
 use crate::components::enums::auth::TokenType;
+use crate::components::services::host_registration::check_https_url;
 
 use crate::components::database::database_query::create_room_for_user;
 use crate::components::errors::ApiError;
@@ -1000,12 +1001,12 @@ pub fn check_server_tag(
 
     warn!(
         pubkey = %event.pubkey,
-        claimed = ?claimed,
+        claimed_count = claimed.len(),
         expected = %expected,
         "[AUTH] SERVER_MISMATCH: login names a different organization"
     );
     Err(ApiError::Coded {
-        status: StatusCode::UNAUTHORIZED,
+        status: StatusCode::FORBIDDEN,
         code: "SERVER_MISMATCH",
         message: "This sign-in was made for a different organization. Please sign in again.".into(),
     })
@@ -1031,19 +1032,37 @@ fn login_server_policy() -> &'static LoginServerPolicy {
 /// Startup check: demanding a server tag with no origin to compare it to would silently
 /// accept everything, which is worse than refusing to boot. Only enforced while the switch is
 /// on, so a placeholder `HOST_ORG_URL` cannot stop a Host that has not enabled it.
+fn unrecognised_server_tag_switch(raw: Option<&str>) -> bool {
+    !matches!(
+        raw.map(|v| v.trim().to_ascii_lowercase()).as_deref(),
+        None | Some("") | Some("true") | Some("1") | Some("false") | Some("0")
+    )
+}
+
 pub fn validate_login_server_policy() -> Result<(), String> {
+    let raw = env::var("LOGIN_REQUIRE_SERVER_TAG").ok();
+    if unrecognised_server_tag_switch(raw.as_deref()) {
+        warn!(
+            value = ?raw,
+            "[AUTH] LOGIN_REQUIRE_SERVER_TAG is not true/1/false/0; treating it as off"
+        );
+    }
     let policy = login_server_policy();
-    validate_server_policy(policy.origin.as_deref(), policy.required)
+    validate_server_policy(policy.origin.as_deref(), policy.required)?;
+    info!(
+        enforced = policy.required,
+        origin = ?policy.origin,
+        "[AUTH] login server-tag enforcement is {}",
+        if policy.required { "on" } else { "off" }
+    );
+    Ok(())
 }
 
 fn validate_server_policy(origin: Option<&str>, required: bool) -> Result<(), String> {
     match (origin, required) {
         (_, false) => Ok(()),
         (None, true) => Err("LOGIN_REQUIRE_SERVER_TAG is on but HOST_ORG_URL is not set".into()),
-        (Some(url), true) if origin_of(url).is_none() => Err(format!(
-            "HOST_ORG_URL is not a valid http(s) address: {url}"
-        )),
-        _ => Ok(()),
+        (Some(url), true) => check_https_url("HOST_ORG_URL", url, false),
     }
 }
 
@@ -1460,11 +1479,19 @@ mod server_tag_tests {
     }
 
     #[test]
-    fn enforcement_needs_a_usable_http_origin_to_boot() {
+    fn enforcement_needs_an_origin_publish_registration_would_accept() {
         assert!(validate_server_policy(Some(ORIGIN), true).is_ok());
-        assert!(validate_server_policy(None, true).is_err());
-        assert!(validate_server_policy(Some("not a url"), true).is_err());
-        assert!(validate_server_policy(Some("wss://morein.ph"), true).is_err());
+        for bad in [
+            None,
+            Some("not a url"),
+            Some("wss://morein.ph"),
+            Some("http://morein.ph"),
+            Some("https://morein.ph/"),
+            Some("https://morein.ph/backend"),
+            Some("https://MOREIN.ph"),
+        ] {
+            assert!(validate_server_policy(bad, true).is_err(), "{bad:?}");
+        }
     }
 
     fn signed_login(tags: Vec<Tag>) -> (NostrEventPayload, String) {
@@ -1515,6 +1542,34 @@ mod server_tag_tests {
         }
         for on in [Some("true"), Some("TRUE"), Some(" 1 ")] {
             assert!(parse_login_require_server_tag(on), "{on:?}");
+        }
+    }
+
+    #[test]
+    fn a_server_mismatch_is_403_so_the_client_does_not_refresh_and_retry() {
+        let err =
+            check_server_tag(&server("https://evil.example"), Some(ORIGIN), true).unwrap_err();
+        assert!(
+            matches!(err, ApiError::Coded { status, code: "SERVER_MISMATCH", .. } if status == StatusCode::FORBIDDEN),
+            "{err:?}"
+        );
+    }
+
+    #[test]
+    fn only_unset_true_1_false_0_are_recognised_values_of_the_switch() {
+        for ok in [
+            None,
+            Some(""),
+            Some("true"),
+            Some(" TRUE "),
+            Some("1"),
+            Some("false"),
+            Some("0"),
+        ] {
+            assert!(!unrecognised_server_tag_switch(ok), "{ok:?}");
+        }
+        for bad in [Some("yes"), Some("on"), Some("ture")] {
+            assert!(unrecognised_server_tag_switch(bad), "{bad:?}");
         }
     }
 }
