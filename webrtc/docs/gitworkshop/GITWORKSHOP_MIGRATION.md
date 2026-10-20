@@ -70,12 +70,20 @@ follows, read in the code and MIL - Offline's docs, not tried:
 
 - **CD needs a trusted path of its own** (AD.1, AD.3). Google's trust
   accepts only GitHub jobs on `main` (CLAUDE.md; the condition itself is set
-  in Google Cloud and was not read). ngit-ci runs every pull request from
-  anyone with empty secrets (VD's `NGIT_CI.md`), so a deploy cannot be an
-  ordinary ngit-ci job: it has to act only on a maintainer's merge to `main`
-  and hold the credentials itself. Not designed yet.
+  in Google Cloud and was not read). ngit-ci passes secrets to a confirmed
+  maintainer's own runs, on any branch, but a deploy job there would keep a
+  long-lived Google key on the machine that runs strangers' pull requests.
+  **Decided by the user on 2026-10-20: manual for now, automatic later.** A
+  maintainer runs the deploy scripts in `webrtc/scripts/deploy/` from their
+  own machine (AD.1). Not built.
 - **Releases need a replacement** (AD.3). `release.yaml` tags the images and
-  creates the GitHub Release; both run on GitHub today.
+  creates the GitHub Release; both run on GitHub today. Decided 2026-10-20:
+  `release.sh` pushes the tag through ngit and tags the images; no release
+  notes page.
+- **CI needs Docker on ngit-ci** (AD.2, GD.10). Four of the five jobs use
+  Docker, which MIL - Offline's coordinator keeps from jobs. Decided
+  2026-10-20: jobs get it, for anyone, behind a guard in front of Docker,
+  once escape tests prove the guard refuses every way out.
 - **The mirror's Actions must be off.** `.github/workflows/` is in the files,
   so without that every mirror push would start runs there.
 - **No longer needed:** a federation trust, runners and secrets for the new
@@ -192,7 +200,11 @@ readable on private GitHub today, and stays so on the archived repository.
 9. **Mirror to GitHub (GP.6, GD.5).** A fetch of gitworkshop's `main` and a
    push to the new GitHub repository, never forced; nothing is rewritten.
 10. **CI on gitworkshop pull requests (AD.2, GD.10).** MIL - Offline's
-    `NGIT_CI.md`.
+    coordinator and its `NGIT_CI.md`, with Docker given to jobs behind a
+    guard. In order: the guard and its escape tests on a scratch copy of the
+    coordinator, then the live one; MIL - Online's `.ngit/act/workflows/ci.yml`
+    with a drift test against `ci.yaml`; one maintainer-triggered run on
+    `autodrafter-test`, timed; then the standing request.
 11. **The push guard (GD.11).** MIL - Offline's GD.14.
 12. **Rehearse on a test repository (GP.5),** the one-commit method of the
     Migration-day list below, including the mirror push fast-forwarding over
@@ -200,9 +212,11 @@ readable on private GitHub today, and stays so on the archived repository.
     repository is `autodrafter-test` on the user's test key (user's choice,
     2026-10-15):
     https://gitworkshop.dev/npub1kz3y64xq7u27tyhreh30t7cn0056ychmgdsl7fd5atg6dldk845s3nqj5h/relay.ngit.dev/autodrafter-test
-13. **CD from gitworkshop (AD.1, AD.3).** A trusted path that deploys after
-    a maintainer's merge to `main`, plus production, release and rollback,
-    signing in to Google Cloud without GitHub. Not designed yet.
+13. **CD from gitworkshop (AD.1, AD.3).** Manual for now: `deploy-test.sh`,
+    `deploy-production.sh`, `rollback.sh` and `release.sh` in
+    `webrtc/scripts/deploy/`, run by a maintainer, tests first. How
+    maintainers sign in to Google Cloud is still open, and the rehearsal
+    deploy waits on it. The automatic version comes later.
 
 ### Phase 2: Migration day
 
