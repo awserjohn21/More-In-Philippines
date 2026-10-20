@@ -205,7 +205,9 @@ readable on private GitHub today, and stays so on the archived repository.
     coordinator, then the live one; MIL - Online's `.ngit/act/workflows/ci.yml`
     with a drift test against `ci.yaml`; one maintainer-triggered run on
     `autodrafter-test`, timed; then the standing request.
-11. **The push guard (GD.11).** MIL - Offline's GD.14.
+11. **The push guard (GD.11).** MIL - Offline's GD.14. Built 2026-10-20:
+    `webrtc/scripts/gitworkshop/hooks/pre-push` refuses real data, GitHub's
+    history, and any author, committer or tagger not `<npub> <npub>`.
 12. **Rehearse on a test repository (GP.5),** the one-commit method of the
     Migration-day list below, including the mirror push fast-forwarding over
     the single commit between two local folders. MIL - Offline 1.4. The test
