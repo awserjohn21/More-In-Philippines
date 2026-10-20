@@ -7,7 +7,7 @@
 > account roles**. Aligned to the MIL - Online Security Plan
 > (`docs/plan-docs/MIL-Online Security.md`) and User Stories
 > (`docs/plan-docs/MIL-Online User Stories.md`).
-> Original lawyer-only plan confirmed 2026-05-29 ([redacted]);
+> Original lawyer-only plan confirmed 2026-05-29;
 > generalized 2026-07-22.
 
 > **Update (post-AD-100).** Tech Admin was removed entirely (migration 045, issue #272/AD-100)
