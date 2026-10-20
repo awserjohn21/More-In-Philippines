@@ -207,22 +207,45 @@ history, the Migration-day list below wins.
 
 #### Migration-day list
 
-Adapted on 2026-10-15 from MIL - Offline's items 4, 5, 7, 12 and 13. **Not
-run, not rehearsed:** commands get confirmed here only once they ran on
-`autodrafter-test` (GP.5). `<team-repo>` is GD.3's name, `<new-github-url>`
+Adapted on 2026-10-15 from MIL - Offline's items 4, 5, 7, 12 and 13.
+**Items 1–3 rehearsed 2026-10-20** (TODO C13) in a scratch clone of `teammate-c-dev`
+with no remote, after doing C17 there; item 6's checks ran on
+`autodrafter-test`. Items 4, 5 and 7 are not rehearsed. `<team-repo>` is GD.3's name, `<new-github-url>`
 GD.5's.
 
 1. **Freeze GitHub (GS.1), and take `main` alone.** First, on `main`, delete
    what `webrtc/scripts/gitworkshop/leave-out.txt` lists (the five backups;
    the "Dummy Accounts" section with its nsecs in `NOSTR_INTEGRATIONS.md`,
    keeping the rest of that doc) and empty the list, so the one commit is
-   `main` exactly. In a clone of `main-dev-gh/MIL-Online`, check `main`'s
-   files are clean:
+   `main` exactly. **Before C17 swaps the made-up files in, copy the real
+   `webrtc/db/dump.sql` and `webrtc/postman/` somewhere private outside the
+   repository:** the guard compares against them, and after C17 `main` no
+   longer has them. In a clone of `main-dev-gh/MIL-Online`, check `main`'s
+   files are clean (each check prints only when it fails):
    ```bash
    git fetch origin main
-   git ls-tree -r --name-only origin/main | grep -E '\.dump$|db/dump\.sql' && echo "NOT CLEAN"
+   m=origin/main
+   [ -z "$(git ls-tree -r --name-only $m | grep -E '\.dump$')" ] || echo "NOT CLEAN: a .dump file"
+   [ "$(git rev-parse $m:webrtc/db/dump.sql)" = "$(git rev-parse $m:webrtc/ci/ngit/db/dump.sql)" ] \
+     || echo "NOT CLEAN: dump.sql is not the made-up copy"
+   git diff --quiet $m:webrtc/postman/collections $m:webrtc/ci/ngit/postman/collections \
+     || echo "NOT CLEAN: Postman collections are not the made-up copies"
+   [ -z "$(git show $m:webrtc/scripts/gitworkshop/leave-out.txt | grep -vE '^\s*(#|$)')" ] \
+     || echo "NOT CLEAN: leave-out.txt still lists files"
    ```
-   Then the scan of AD.5/AD.7 on that tree.
+   (Not `grep -E '\.dump$|db/dump\.sql'`, the first version: C17 keeps
+   `dump.sql` as the made-up copy, so that check could never pass. And not
+   `grep -q` in a pipe: under `pipefail` it reads as a failure.)
+   Then export `main`'s files and run the guard against the private copy,
+   then gitleaks (AD.5/AD.7):
+   ```bash
+   python3 -I webrtc/scripts/gitworkshop/check-no-real-data.py \
+     --real-dump <private>/dump.sql --real-postman <private>/postman \
+     --allow webrtc/scripts/gitworkshop/made-up-allow.txt <exported tree>
+   docker run --rm -v <exported tree>:/repo:ro zricethezav/gitleaks:v8.21.2 dir /repo --redact
+   ```
+   Rehearsed: the guard found nothing real; gitleaks found the six known
+   harmless values (AD.7's row).
 2. **Make the one commit.**
    ```bash
    T=npub10s66qv7qjlrvpscqt87nguln2ug69d39j2qnk74agkgz07dswhvs0hw08v
@@ -248,7 +271,11 @@ GD.5's.
    git push /tmp/one-github.git FETCH_HEAD:refs/heads/main   # never --force
    ```
    Accepted, and both folders end on the same commit id; a refusal means the
-   single commit got a new id.
+   single commit got a new id. Rehearsed: both checks as described (a second
+   single commit made 5 seconds later was refused with "fetch first"). The
+   rehearsed single commit's files equal what `to-gitworkshop.sh` sent to
+   `autodrafter-test` except `NOSTR_INTEGRATIONS.md` (kept, minus its keys)
+   and `leave-out.txt` (emptied), so today's test pushes match migration day.
 4. **The new GitHub repository (GD.5).** Create it private and empty, with no
    README. Push, then check:
    ```bash
@@ -273,7 +300,14 @@ GD.5's.
    origin/main` equals `$root`; `git rev-list --count --all` is 1;
    `git log --all --format='%an <%ae>%n%cn <%ce> %ad' | sort -u` is the team
    npub alone, `+0000`; no other branches, no tags; `ngit repo --json`
-   `health.status: ok`. MIL - Offline's item 7 has the commands.
+   `health.status: ok`. MIL - Offline's item 7 has the commands. Rehearsed
+   on `autodrafter-test` 2026-10-20: all as described. **But `--all` only
+   counts what was fetched:** also run `git ls-remote <grasp-https-url>` on
+   every grasp server. On `autodrafter-test` it showed five `refs/nostr/…`
+   refs (other people's proposals) still built on the old snapshot that
+   `main` was overwritten from. Overwriting `main` does not unpublish a
+   commit that a proposal is built on, which is why nothing real may ever be
+   pushed to the team repository, even briefly.
 7. **Archive the old repository** once 4 and 6 pass:
    `gh repo archive main-dev-gh/MIL-Online --yes`. Private, read-only,
    **never deleted.**
