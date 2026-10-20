@@ -237,6 +237,7 @@ export default function AffidavitStatus({ npub }: AffidavitStatusProps) {
         geohash: fresh?.geohash,
         label: fresh?.label,
         country: fresh?.country,
+        practicingSince: fresh?.practicing_since,
         registryWebsite,
       };
 

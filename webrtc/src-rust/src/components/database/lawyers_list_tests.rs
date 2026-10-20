@@ -1,0 +1,165 @@
+//! Tests for what the lawyer cards on the Lawyers page and in the phone app show: a name and the
+//! years in practice. A lawyer who never filled these in must still be listed, or
+//! clients see an empty list.
+//!
+//! They need a Postgres with the schema loaded:
+//! `DATABASE_URL=... cargo test --bins lawyers_list_ -- --ignored`
+
+use actix_web::{test, web, App};
+use chrono::Datelike;
+use nostr::{Keys, ToBech32};
+use sqlx::{Connection, PgPool};
+
+use crate::components::api::profile_practice_details::{put_practice_details, PracticeDetailsBody};
+use crate::components::authentication::global_auth::get_or_create_user;
+use crate::components::database::database_query::get_lawyers;
+use crate::components::structs::auth::Claims;
+
+struct ApprovedLawyer {
+    pool: PgPool,
+    npub: String,
+    id: i32,
+}
+
+impl ApprovedLawyer {
+    async fn new(practicing_since: Option<i16>, name: Option<&str>) -> Self {
+        let url = std::env::var("DATABASE_URL").expect("DATABASE_URL for the ignored DB tests");
+        let pool = PgPool::connect(&url).await.unwrap();
+        let npub = Keys::generate().public_key().to_bech32().unwrap();
+        let id = get_or_create_user(&pool, &npub).await.unwrap().id;
+        sqlx::query("UPDATE users SET role = 'lawyer' WHERE id = $1")
+            .bind(id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO lawyer_profiles (user_id, practicing_since, nostr_display_name) \
+             VALUES ($1, $2, $3) \
+             ON CONFLICT (user_id) DO UPDATE SET practicing_since = $2, nostr_display_name = $3",
+        )
+        .bind(id)
+        .bind(practicing_since)
+        .bind(name)
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO lawyer_approval_requests (user_id, approval_status) VALUES ($1, 'approved') \
+             ON CONFLICT (user_id) DO UPDATE SET approval_status = 'approved'",
+        )
+        .bind(id)
+        .execute(&pool)
+        .await
+        .unwrap();
+        Self { pool, npub, id }
+    }
+}
+
+impl Drop for ApprovedLawyer {
+    // Own runtime and connection: the pool belongs to the test's runtime, which is shutting down.
+    fn drop(&mut self) {
+        let id = self.id;
+        let _ = std::thread::spawn(move || {
+            tokio::runtime::Runtime::new().unwrap().block_on(async {
+                let url = std::env::var("DATABASE_URL").unwrap();
+                let mut conn = sqlx::PgConnection::connect(&url).await.unwrap();
+                sqlx::query("DELETE FROM users WHERE id = $1")
+                    .bind(id)
+                    .execute(&mut conn)
+                    .await
+                    .unwrap();
+            });
+        })
+        .join();
+        let _ = &self.pool;
+    }
+}
+
+async fn list(pool: &PgPool, query: &str) -> Vec<serde_json::Value> {
+    let app = test::init_service(
+        App::new()
+            .app_data(web::Data::new(pool.clone()))
+            .route("/db_api/lawyers", web::get().to(get_lawyers)),
+    )
+    .await;
+    let req = test::TestRequest::get()
+        .uri(&format!("/db_api/lawyers{query}"))
+        .to_request();
+    test::call_and_read_body_json(&app, req).await
+}
+
+fn entry<'a>(rows: &'a [serde_json::Value], npub: &str) -> &'a serde_json::Value {
+    rows.iter()
+        .find(|r| r["npub"] == npub)
+        .expect("the approved lawyer is listed")
+}
+
+#[actix_web::test]
+#[ignore]
+async fn lawyers_list_includes_profile_fields_when_present() {
+    let year = i16::try_from(chrono::Utc::now().year()).unwrap();
+    let lawyer = ApprovedLawyer::new(Some(year - 12), Some("Atty. Reyes")).await;
+
+    let rows = list(&lawyer.pool, "").await;
+    let row = entry(&rows, &lawyer.npub);
+
+    assert_eq!(row["display_name"], "Atty. Reyes");
+    assert!(row["city"].is_null());
+    assert_eq!(row["years_of_practice"], 12);
+}
+
+#[actix_web::test]
+#[ignore]
+async fn lawyers_list_profile_fields_null_when_absent() {
+    let lawyer = ApprovedLawyer::new(None, None).await;
+
+    let rows = list(&lawyer.pool, "").await;
+    let row = entry(&rows, &lawyer.npub);
+
+    assert!(row["display_name"].is_null());
+    assert!(row["city"].is_null());
+    assert!(row["years_of_practice"].is_null());
+    assert_eq!(row["id"], lawyer.id);
+    assert!(row["specialization"].is_array());
+    assert!(row["has_badge"].is_boolean());
+
+    // A practice-area filter nobody matches still excludes this lawyer, as before.
+    let filtered = list(&lawyer.pool, "?specialization=No%20Such%20Area").await;
+    assert!(filtered.iter().all(|r| r["npub"] != lawyer.npub));
+}
+
+async fn save_year(lawyer: &ApprovedLawyer, year: Option<i32>) {
+    let claims = Claims {
+        sub: lawyer.npub.clone(),
+        user_id: lawyer.id,
+        role: "lawyer".into(),
+        token_type: "access".into(),
+        jti: None,
+        approval_status: "approved".into(),
+        exp: usize::MAX,
+    };
+    put_practice_details(
+        claims,
+        web::Data::new(lawyer.pool.clone()),
+        web::Json(PracticeDetailsBody {
+            practicing_since: year,
+        }),
+    )
+    .await
+    .unwrap();
+}
+
+#[actix_web::test]
+#[ignore]
+async fn saving_no_year_clears_it_and_a_year_is_stored() {
+    let lawyer = ApprovedLawyer::new(None, None).await;
+
+    save_year(&lawyer, Some(2016)).await;
+    let rows = list(&lawyer.pool, "").await;
+    let years = chrono::Utc::now().year() - 2016;
+    assert_eq!(entry(&rows, &lawyer.npub)["years_of_practice"], years);
+
+    save_year(&lawyer, None).await;
+    let rows = list(&lawyer.pool, "").await;
+    assert!(entry(&rows, &lawyer.npub)["years_of_practice"].is_null());
+}

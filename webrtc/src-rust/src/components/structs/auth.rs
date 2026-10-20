@@ -281,6 +281,13 @@ pub struct LawyerWithSpecialization {
     pub verified_name: Option<String>,
     /// Last Nostr display name the lawyer saved through MIL - Online; fallback when relays fail.
     pub nostr_display_name: Option<String>,
+    /// Public name for the lawyer card; the same stored Nostr display name, never the verified name.
+    pub display_name: Option<String>,
+    /// Always null for now: the city is in the lawyer's Nostr profile, not in Postgres. Kept so the
+    /// response shape does not change when a source for it is added.
+    pub city: Option<String>,
+    /// Whole years since admission to the bar, worked out from `lawyer_profiles.practicing_since`.
+    pub years_of_practice: Option<i32>,
 }
 
 /// Request wrapper for base64 encoded data.

@@ -184,6 +184,7 @@ pub struct LawyersFilterQuery {
     pub specialization: Option<String>,
 }
 
+
 /// Lists the lawyers clients can book, optionally only those in the chosen practice areas. An
 /// empty list means none matched; an error here shows as "Could not load lawyers" on the Dashboard.
 pub async fn get_lawyers(
@@ -204,7 +205,9 @@ pub async fn get_lawyers(
     const SELECT_LAWYERS: &str = r#"SELECT u.id, u.npub,
                       COALESCE(array_agg(pa.name) FILTER (WHERE pa.name IS NOT NULL), '{}') AS specialization,
                       COALESCE(bool_or(ab.id IS NOT NULL), false) AS has_badge,
-                      lp.verified_name, lp.nostr_display_name
+                      lp.verified_name, lp.nostr_display_name,
+                      lp.nostr_display_name AS display_name, lp.city,
+                      (EXTRACT(YEAR FROM now())::int - lp.practicing_since)::int AS years_of_practice
                FROM users u
                JOIN lawyer_approval_requests lar
                  ON lar.user_id = u.id AND lar.approval_status = 'approved'
@@ -212,9 +215,9 @@ pub async fn get_lawyers(
                LEFT JOIN lawyer_practice_areas lpa ON lpa.lawyer_id = u.id
                LEFT JOIN practice_areas pa ON pa.id = lpa.practice_area_id
                LEFT JOIN account_badges ab
-                      ON ab.npub = u.npub AND ab.badge_type = 'lawyer' AND ab.revoked_at IS NULL
+                       ON ab.npub = u.npub AND ab.badge_type = 'lawyer' AND ab.revoked_at IS NULL
                WHERE u.role = 'lawyer'"#;
-    const GROUP_LAWYERS: &str = " GROUP BY u.id, u.npub, lp.verified_name, lp.nostr_display_name";
+    const GROUP_LAWYERS: &str = " GROUP BY u.id, u.npub, lp.verified_name, lp.nostr_display_name, lp.city, lp.practicing_since";
 
     let result = if areas.is_empty() {
         sqlx::query_as::<_, LawyerWithSpecialization>(&format!("{SELECT_LAWYERS}{GROUP_LAWYERS}"))
