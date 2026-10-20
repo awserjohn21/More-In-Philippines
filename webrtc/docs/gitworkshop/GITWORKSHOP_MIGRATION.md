@@ -57,7 +57,10 @@ own files: `dump.sql` and the five backups are in them today, and must leave
 - Deploy to the test server: Workload Identity Federation trusts only GitHub
   jobs on `main` (`GCP_WIF_PROVIDER` in `ci.yaml`).
 - Production deploy, release and rollback: manual GitHub workflows.
-- "Report an Issue" in the app files GitHub issues (`HOST_GITHUB_REPO_URL`).
+- Reports about the web app come from the MoreInLaw phone app, as gitworkshop
+  pull requests to `autodrafter-test` (AD.4). The "Report an Issue" button was
+  removed on 2026-10-08; the server's GitHub issue outbox
+  (`HOST_GITHUB_REPO_URL`) remains, with no caller in either app.
 
 **Decided by the user on 2026-10-16: after migration day CI and CD run on
 gitworkshop, and the new GitHub repository is a mirror only, where nothing
@@ -78,9 +81,11 @@ follows, read in the code and MIL - Offline's docs, not tried:
 - **No longer needed:** a federation trust, runners and secrets for the new
   GitHub repository; a change to `ci.yaml`'s `merged-pr` job; an authors
   file (GD.12).
-- **An archived repository is read-only,** so "Report an Issue" tickets
-  filed to `main-dev-gh/MIL-Online` (`HOST_GITHUB_REPO_URL`) would all fail
-  and end `abandoned` once it is archived. AD.4 must be settled before
+- **An archived repository is read-only,** so any ticket the server still
+  files to `main-dev-gh/MIL-Online` (`HOST_GITHUB_REPO_URL`) would fail and
+  end `abandoned`. Nothing in either app files one today (AD.4);
+  AD.4 recommends emptying `HOST_GITHUB_*` on the servers before the archive
+  (not decided yet). VD's `AD_REPO_*` move to the team repository on
   migration day.
 
 ### A.4 What is different: secrets in history (2026-10-14)
@@ -289,8 +294,8 @@ GD.5's.
    gh api -X PUT repos/<owner>/<repo>/actions/permissions -F enabled=false
    ```
    It needs no federation trust, runners or secrets: CI and CD run from
-   gitworkshop (AD.1–AD.3). `HOST_GITHUB_REPO_URL` moves before the archive
-   (AD.4), and the mirror push is pointed at it.
+   gitworkshop (AD.1–AD.3). Nothing may still file issues to the old
+   repository (AD.4), and the mirror push is pointed at it.
 5. **The team repository, last** (permanent). It is `More-In-Law---Online`
    (GD.3), which already holds a placeholder commit (`12738c70`, "Initial
    commit", `README.md` only), so the single commit replaces it with **one
