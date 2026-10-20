@@ -284,6 +284,9 @@ async fn main() -> std::io::Result<()> {
         tracing::info!("AUTODRAFTER_SECRET not set: this is not the maintainer instance, so the organization registry is off");
     }
 
+    crate::components::authentication::global_auth::validate_login_server_policy()
+        .map_err(|msg| std::io::Error::new(std::io::ErrorKind::InvalidData, msg))?;
+
     // Chat message encryption-at-rest key. Validate at startup so a missing/malformed
     // key fails the boot loud and fast rather than on the first message sent.
     let chat_key = ChatKey(message_crypto::load_key().map_err(|_| {

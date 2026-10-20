@@ -131,11 +131,13 @@ export async function fetchLoginChallenge(
   return resp.data.challenge;
 }
 
+// The signature covers the tags, so a Host that relays this event to another Host cannot make
+// it pass there: the other Host compares this origin with its own.
 export function buildLoginEvent(pubkeyHex: string, challenge: string): UnsignedLoginEvent {
   return {
     kind: LOGIN_EVENT_KIND,
     created_at: Math.floor(Date.now() / 1000),
-    tags: [],
+    tags: [["server", window.location.origin]],
     content: challenge,
     pubkey: pubkeyHex,
   };
