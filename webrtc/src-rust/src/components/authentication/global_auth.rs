@@ -1116,6 +1116,15 @@ pub async fn verify_challenge(
         return Err(ApiError::ChallengeMismatch("Challenge mismatch".into()));
     }
 
+    // The signature proves who signed, not who the caller says they are. Challenges are handed
+    // out for any npub, so without this a stranger signs with their own key and logs in as
+    // whoever they named.
+    let claimed = PublicKey::parse(&form.npub).ok();
+    let signer = PublicKey::from_str(&form.event.pubkey).ok();
+    if claimed.is_none() || claimed != signer {
+        return Err(ApiError::InvalidSignature("Invalid signature".into()));
+    }
+
     let policy = login_server_policy();
     verify_login_event(
         &form.event,
@@ -1600,6 +1609,75 @@ mod server_tag_tests {
         for bad in [Some("yes"), Some("on"), Some("ture")] {
             assert!(unrecognised_server_tag_switch(bad), "{bad:?}");
         }
+    }
+}
+
+#[cfg(test)]
+mod npub_binding_tests {
+    use super::*;
+    use crate::components::structs::auth::ChallengeStore;
+
+    fn login_signed_by(keys: &Keys, claimed_npub: &str) -> (ChallengeStore, VerifyLoginRequest) {
+        let ev = EventBuilder::new(Kind::Custom(42069), "challenge", Vec::<Tag>::new())
+            .to_event(keys)
+            .expect("event signs");
+        let store = ChallengeStore::new();
+        store
+            .challenges
+            .lock()
+            .unwrap()
+            .insert(claimed_npub.to_string(), "challenge".to_string());
+        let form = VerifyLoginRequest {
+            npub: claimed_npub.to_string(),
+            signature: ev.sig.to_string(),
+            event: NostrEventPayload {
+                kind: 42069,
+                created_at: ev.created_at.as_u64(),
+                tags: vec![],
+                content: ev.content.clone(),
+                pubkey: ev.pubkey.to_string(),
+            },
+            client: Default::default(),
+        };
+        (store, form)
+    }
+
+    #[tokio::test]
+    async fn login_rejects_pubkey_not_matching_npub() {
+        let victim = Keys::generate();
+        let attacker = Keys::generate();
+        let (store, form) = login_signed_by(&attacker, &victim.public_key().to_bech32().unwrap());
+        let err = verify_challenge(&store, &form)
+            .await
+            .expect_err("a login signed by another key must not pass as the claimed npub");
+        assert!(matches!(err, ApiError::InvalidSignature(_)), "{err:?}");
+    }
+
+    #[tokio::test]
+    async fn login_accepts_pubkey_matching_npub() {
+        let user = Keys::generate();
+        let (store, form) = login_signed_by(&user, &user.public_key().to_bech32().unwrap());
+        assert!(verify_challenge(&store, &form).await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn login_rejects_unparseable_npub() {
+        let user = Keys::generate();
+        let (store, form) = login_signed_by(&user, "not-an-npub");
+        let err = verify_challenge(&store, &form)
+            .await
+            .expect_err("an npub that does not parse cannot be matched to a signer");
+        assert!(matches!(err, ApiError::InvalidSignature(_)), "{err:?}");
+    }
+
+    #[tokio::test]
+    async fn a_refused_login_still_uses_up_the_challenge() {
+        let victim = Keys::generate();
+        let attacker = Keys::generate();
+        let npub = victim.public_key().to_bech32().unwrap();
+        let (store, form) = login_signed_by(&attacker, &npub);
+        let _ = verify_challenge(&store, &form).await;
+        assert!(!store.challenges.lock().unwrap().contains_key(&npub));
     }
 }
 
