@@ -22,14 +22,15 @@ use crate::components::services::notifications::{
 use crate::components::services::refunds;
 use crate::components::structs::auth::{Claims, LawyerInfo, LawyerWithSpecialization, UserInfo};
 use crate::components::structs::database::{
-    AdminCalendarEvent, AdminCalendarEventsQuery, ClientBookingCursor, ClientBookingPage,
-    ClientBookingWithLawyerNpub, DeclineBookingRequest, LawyerNpub, LawyerTimeSlot,
-    LawyerTimeSlotWithClientNpub, LawyerTimeSlotWithNpub, NewAdminEventRequest, NewBookedSlot,
-    NewTaskAssignmentRequest, NewUnavailableSlot, PendingRefundPreview, PendingReschedulePreview,
-    ProBonoDocs, RoomInfo, TaskStatusUpdateRequest, UpdateSlotRequest,
+    AdminCalendarEvent, AdminCalendarEventsQuery, CalendarWindowQuery, ClientBookingCursor,
+    ClientBookingPage, ClientBookingWithLawyerNpub, DeclineBookingRequest, LawyerNpub,
+    LawyerTimeSlot, LawyerTimeSlotWithClientNpub, LawyerTimeSlotWithNpub, NewAdminEventRequest,
+    NewBookedSlot, NewTaskAssignmentRequest, NewUnavailableSlot, PendingRefundPreview,
+    PendingReschedulePreview, ProBonoDocs, RoomInfo, TaskStatusUpdateRequest, UpdateSlotRequest,
 };
 // use crate::components::authentication::global_auth::check_auth;
 
+use chrono::{DateTime, Utc};
 use tracing::{debug, error, info, warn};
 
 // pub async fn get_data(
@@ -1865,14 +1866,48 @@ pub async fn get_approved_lawyers_resources(
     Ok(HttpResponse::Ok().json(lawyers))
 }
 
-/// GET /db_api/admin/all_unavailable_slots — SuperAdmin-only endpoint returning all lawyers' unavailable slots.
-/// Used for the resource-timeline overview view.
+/// Longest range one Admin calendar request may cover. A month on screen plus the days the
+/// month grid draws around it is at most 52.
+const MAX_CALENDAR_WINDOW_DAYS: i64 = 62;
+
+/// The dates an Admin calendar request asks for, as a half-open `[from, to)` range. Both ends are
+/// required and the range is capped, so no request can download the whole history again.
+fn calendar_window(
+    from: Option<&String>,
+    to: Option<&String>,
+) -> Result<(DateTime<Utc>, DateTime<Utc>), ApiError> {
+    let parse = |raw: Option<&String>, name: &str| {
+        let raw = raw.ok_or_else(|| ApiError::BadRequest("from and to are required".into()))?;
+        DateTime::parse_from_rfc3339(raw)
+            .map(|d| d.with_timezone(&Utc))
+            .map_err(|_| ApiError::BadRequest(format!("{name} must be an RFC 3339 timestamp")))
+    };
+    let (from, to) = (parse(from, "from")?, parse(to, "to")?);
+    if to <= from {
+        return Err(ApiError::BadRequest("to must be after from".into()));
+    }
+    if to - from > chrono::Duration::days(MAX_CALENDAR_WINDOW_DAYS) {
+        return Err(ApiError::BadRequest(format!(
+            "A calendar request can cover at most {MAX_CALENDAR_WINDOW_DAYS} days"
+        )));
+    }
+    Ok((from, to))
+}
+
+/// GET /db_api/admin/all_unavailable_slots?from=&to= — every lawyer's booked and blocked time
+/// overlapping the dates on screen, for the Host's Admin calendar "Lawyer" tab. When this goes
+/// wrong the Host sees an empty lawyer calendar or a booking missing from it.
 pub async fn get_all_unavailable_slots(
     pool: web::Data<sqlx::PgPool>,
+    query: web::Query<CalendarWindowQuery>,
 ) -> Result<HttpResponse, ApiError> {
+    let (from, to) = calendar_window(query.from.as_ref(), query.to.as_ref())?;
+
     // Fetch unavailable slots from calendar_events (only 'unavailable' type, not 'note')
     let calendar_rows = sqlx::query!(
-        "SELECT id, owner_user_id, start_time, end_time, reason, event_type, title, description FROM public.calendar_events WHERE status = 'active' AND event_type = 'unavailable'"
+        "SELECT id, owner_user_id, start_time, end_time, reason, event_type, title, description FROM public.calendar_events WHERE status = 'active' AND event_type = 'unavailable' AND end_time > $1 AND start_time < $2",
+        from,
+        to
     )
     .fetch_all(pool.get_ref())
     .await
@@ -1885,7 +1920,9 @@ pub async fn get_all_unavailable_slots(
     // get_lawyer_unavailable_slots).
     let booked_slots = sqlx::query_as!(
         LawyerTimeSlot,
-        "SELECT id, lawyer_id, client_id, start_time, end_time, status, reason, attorney_confirmed, sp.payment_tier, sp.lightning_payment_hash, sp.payment_proof_key, NULL::varchar as event_type, NULL::text AS title, NULL::text AS description FROM public.lawyer_time_slots s LEFT JOIN public.slot_payments sp ON sp.slot_id = s.id WHERE status = 'booked' ORDER BY start_time ASC"
+        "SELECT id, lawyer_id, client_id, start_time, end_time, status, reason, attorney_confirmed, sp.payment_tier, sp.lightning_payment_hash, sp.payment_proof_key, NULL::varchar as event_type, NULL::text AS title, NULL::text AS description FROM public.lawyer_time_slots s LEFT JOIN public.slot_payments sp ON sp.slot_id = s.id WHERE status = 'booked' AND end_time > $1 AND start_time < $2 ORDER BY start_time ASC",
+        from,
+        to
     )
     .fetch_all(pool.get_ref())
     .await
@@ -1979,7 +2016,8 @@ pub async fn create_admin_calendar_event(
     Ok(HttpResponse::Ok().json(serde_json::json!({ "id": result.id })))
 }
 
-/// GET /db_api/admin/schedule/events?scope=own|all — the Admin Calendar's read endpoint,
+/// GET /db_api/admin/schedule/events?scope=own|all&from=&to= — the Admin Calendar's read
+/// endpoint, limited to events overlapping the dates on screen (see `calendar_window`), and
 /// role-branched:
 ///   - paralegal: always their own rows (self-created personal events + tasks assigned to
 ///     them), regardless of the `scope` query param -- a paralegal has no legitimate reason
@@ -1995,6 +2033,7 @@ pub async fn get_admin_calendar_events(
     let claims = claims_from_req(&req).map_err(|e| ApiError::Unauthorized(e.to_string()))?;
     let caller_id = i64::from(claims.user_id);
     let scope_all = query.scope.as_deref() == Some("all");
+    let (from, to) = calendar_window(query.from.as_ref(), query.to.as_ref())?;
 
     let events = if claims.role == "paralegal" || !scope_all {
         sqlx::query_as!(
@@ -2003,8 +2042,11 @@ pub async fn get_admin_calendar_events(
                       end_time, status, event_type, task_status, title, description, reason
                FROM public.calendar_events
                WHERE owner_user_id = $1 AND status = 'active'
+                 AND end_time > $2 AND start_time < $3
                ORDER BY start_time ASC"#,
-            caller_id
+            caller_id,
+            from,
+            to
         )
         .fetch_all(pool.get_ref())
         .await
@@ -2016,7 +2058,10 @@ pub async fn get_admin_calendar_events(
                FROM public.calendar_events
                WHERE status = 'active'
                  AND owner_user_id IN (SELECT id FROM public.users WHERE role = 'paralegal')
-               ORDER BY start_time ASC"#
+                 AND end_time > $1 AND start_time < $2
+               ORDER BY start_time ASC"#,
+            from,
+            to
         )
         .fetch_all(pool.get_ref())
         .await
@@ -2259,4 +2304,73 @@ pub async fn update_task_status(
     })?;
 
     Ok(HttpResponse::Ok().json(serde_json::json!({ "status": "ok" })))
+}
+
+#[cfg(test)]
+mod calendar_window_tests {
+    use super::*;
+
+    fn window(
+        from: Option<&str>,
+        to: Option<&str>,
+    ) -> Result<(DateTime<Utc>, DateTime<Utc>), ApiError> {
+        calendar_window(
+            from.map(String::from).as_ref(),
+            to.map(String::from).as_ref(),
+        )
+    }
+
+    #[test]
+    fn both_ends_are_required() {
+        assert!(matches!(
+            window(None, Some("2026-04-01T00:00:00Z")),
+            Err(ApiError::BadRequest(_))
+        ));
+        assert!(matches!(
+            window(Some("2026-04-01T00:00:00Z"), None),
+            Err(ApiError::BadRequest(_))
+        ));
+        assert!(matches!(window(None, None), Err(ApiError::BadRequest(_))));
+    }
+
+    #[test]
+    fn a_malformed_date_is_a_bad_request() {
+        assert!(matches!(
+            window(Some("last tuesday"), Some("2026-04-01T00:00:00Z")),
+            Err(ApiError::BadRequest(_))
+        ));
+    }
+
+    #[test]
+    fn the_end_must_come_after_the_start() {
+        let at = Some("2026-04-01T00:00:00Z");
+        assert!(matches!(window(at, at), Err(ApiError::BadRequest(_))));
+        assert!(matches!(
+            window(Some("2026-04-02T00:00:00Z"), at),
+            Err(ApiError::BadRequest(_))
+        ));
+    }
+
+    // A month on screen plus the grid's spill-over days is at most 52; 62 leaves room without
+    // letting one request ask for the whole history again.
+    #[test]
+    fn at_most_62_days_in_one_request() {
+        let (from, to) =
+            window(Some("2026-03-01T00:00:00Z"), Some("2026-05-02T00:00:00Z")).unwrap();
+        assert_eq!((to - from).num_days(), 62);
+        assert!(matches!(
+            window(Some("2026-03-01T00:00:00Z"), Some("2026-05-02T00:00:01Z")),
+            Err(ApiError::BadRequest(_))
+        ));
+    }
+
+    #[test]
+    fn offsets_are_read_as_the_same_instant_in_utc() {
+        let (from, _) = window(
+            Some("2026-04-01T08:00:00+08:00"),
+            Some("2026-04-02T00:00:00Z"),
+        )
+        .unwrap();
+        assert_eq!(from.to_rfc3339(), "2026-04-01T00:00:00+00:00");
+    }
 }

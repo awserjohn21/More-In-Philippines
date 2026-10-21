@@ -240,10 +240,22 @@ pub struct AdminCalendarEvent {
 }
 
 /// Query params for `GET /db_api/admin/schedule/events`. `scope` is ignored for a paralegal
-/// caller (always forced to their own rows) and defaults to `"all"` for a Host.
+/// caller (always forced to their own rows) and defaults to `"all"` for a Host. `from`/`to`
+/// are the dates on screen, checked by `calendar_window`.
 #[derive(Debug, Deserialize)]
 pub struct AdminCalendarEventsQuery {
     pub scope: Option<String>,
+    pub from: Option<String>,
+    pub to: Option<String>,
+}
+
+/// Query params for `GET /db_api/admin/all_unavailable_slots`: the dates on screen, checked by
+/// `calendar_window`. Text, not `DateTime`, so a malformed date gets the JSON error contract
+/// instead of actix's plain-text query rejection.
+#[derive(Debug, Deserialize)]
+pub struct CalendarWindowQuery {
+    pub from: Option<String>,
+    pub to: Option<String>,
 }
 
 /// Body for `POST /db_api/admin/schedule/events` -- a Host or Paralegal creating their own

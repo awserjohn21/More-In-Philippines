@@ -21,8 +21,10 @@ import {
   deleteAdminCalendarEvent,
   updateTaskStatus,
   type AdminCalendarEventResponse,
+  type CalendarWindow,
   type TaskStatus,
 } from "./adminCalendarApi";
+import { useWindowedRows } from "./useWindowedRows";
 import TaskAssignModal from "./TaskAssignModal";
 import TaskStatusControl from "./TaskStatusControl";
 import PersonalEventModal, { type PersonalEventFormValues } from "./PersonalEventModal";
@@ -116,6 +118,30 @@ function toAppCalendarEvent(e: AdminCalendarEventResponse, withResource: boolean
   };
 }
 
+// Module-level, so useWindowedRows gets the same functions on every render and loads only when
+// the dates on screen change.
+const notCancelled = (rows: AdminCalendarEventResponse[]) => rows.filter((r) => r.status !== "cancelled");
+const fetchOwnEvents = (w: CalendarWindow) => fetchAdminCalendarEvents("own", w).then(notCancelled);
+const fetchParalegalEvents = (w: CalendarWindow) => fetchAdminCalendarEvents("all", w).then(notCancelled);
+const fetchLawyerSlots = async (w: CalendarWindow) => {
+  const { data } = await api.get<UnavailableSlot[]>("/db_api/admin/all_unavailable_slots", {
+    params: { from: w.start.toISOString(), to: w.end.toISOString() },
+  });
+  return data.filter((slot) => slot.status !== "cancelled");
+};
+const ownEventsFailed = (err: unknown) => {
+  console.error("[AdminCalendar] Failed to load own calendar:", err);
+  showAlert("Could not load your calendar. Please refresh to try again.", "warning");
+};
+const paralegalEventsFailed = (err: unknown) => {
+  console.error("[AdminCalendar] Failed to load paralegal calendar events:", err);
+  showAlert("Could not load the paralegals' calendar events. Please refresh to try again.", "warning");
+};
+const lawyerSlotsFailed = (err: unknown) => {
+  console.error("[AdminCalendar] Failed to load lawyers view:", err);
+  showAlert("Could not load schedule overview. Please refresh to try again.", "warning");
+};
+
 /**
  * Makes the library month grid fit the shell's fixed stage instead of growing past it.
  *
@@ -147,8 +173,7 @@ interface PaneProps {
 }
 
 const OwnCalendarPane: React.FC<PaneProps & { myUserId: number | null }> = ({ myUserId, viewKey, date, onRange, onItems }) => {
-  const [rows, setRows] = useState<AdminCalendarEventResponse[]>([]);
-  const [loading, setLoading] = useState(true);
+  const { rows, loaded, reload: load } = useWindowedRows(viewKey, date, fetchOwnEvents, ownEventsFailed);
   const { holidays, onVisibleRangeChange } = useHolidays(detectUserCountry() ?? "PH");
 
   const [selected, setSelected] = useState<{
@@ -161,24 +186,6 @@ const OwnCalendarPane: React.FC<PaneProps & { myUserId: number | null }> = ({ my
   const [pendingRange, setPendingRange] = useState<{ start: Date; end: Date } | null>(null);
   const [showDeleteModal, setShowDeleteModal] = useState(false);
   const [deleteTargetId, setDeleteTargetId] = useState<number | null>(null);
-
-  const load = async () => {
-    try {
-      setLoading(true);
-      const data = await fetchAdminCalendarEvents("own");
-      setRows(data.filter((r) => r.status !== "cancelled"));
-    } catch (err) {
-      console.error("[AdminCalendar] Failed to load own calendar:", err);
-      showAlert("Could not load your calendar. Please refresh to try again.", "warning");
-      setRows([]);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    load();
-  }, []);
 
   const palette = useEventPalette();
   const events = useMemo(() => rows.map((r) => toAppCalendarEvent(r, false, palette)), [rows, palette]);
@@ -271,7 +278,7 @@ const OwnCalendarPane: React.FC<PaneProps & { myUserId: number | null }> = ({ my
 
   return (
     <div className={styles.calendarCard}>
-      {loading ? (
+      {!loaded ? (
         <Box sx={{ p: 4, textAlign: "center", color: "text.secondary" }}>Loading calendar…</Box>
       ) : (
         isCustomView(viewKey) ? (
@@ -378,8 +385,8 @@ const OwnCalendarPane: React.FC<PaneProps & { myUserId: number | null }> = ({ my
 /** Host's "Paralegals" resource-timeline: assign tasks, track every paralegal's schedule. */
 const ParalegalsResourceView: React.FC<PaneProps & { myUserId: number | null }> = ({ myUserId, viewKey, date, onRange, onItems }) => {
   const [resources, setResources] = useState<{ id: string; title: string }[]>([]);
-  const [rows, setRows] = useState<AdminCalendarEventResponse[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [resourcesLoaded, setResourcesLoaded] = useState(false);
+  const { rows, loaded, reload: load } = useWindowedRows(viewKey, date, fetchParalegalEvents, paralegalEventsFailed);
   const { holidays, onVisibleRangeChange } = useHolidays(detectUserCountry() ?? "PH");
 
   const [showAssignModal, setShowAssignModal] = useState(false);
@@ -394,32 +401,20 @@ const ParalegalsResourceView: React.FC<PaneProps & { myUserId: number | null }> 
   const [showEditModal, setShowEditModal] = useState(false);
   const [showDeleteModal, setShowDeleteModal] = useState(false);
 
-  const load = async () => {
-    // Fetched independently, not via Promise.all: a failure in one (e.g. calendar_events
-    // schema drift on a DB missing migrations 048/049) must not blank out the other — the
-    // paralegal roster and the event list are unrelated data sources, and coupling them here
-    // previously made "no paralegals found" the visible symptom of an events-fetch 500.
-    setLoading(true);
-    try {
-      setResources(await fetchParalegalResources());
-    } catch (err) {
-      console.error("[AdminCalendar] Failed to load paralegal resources:", err);
-      showAlert("Could not load the paralegal roster. Please refresh to try again.", "warning");
-      setResources([]);
-    }
-    try {
-      const data = await fetchAdminCalendarEvents("all");
-      setRows(data.filter((r) => r.status !== "cancelled"));
-    } catch (err) {
-      console.error("[AdminCalendar] Failed to load paralegal calendar events:", err);
-      showAlert("Could not load the paralegals' calendar events. Please refresh to try again.", "warning");
-      setRows([]);
-    }
-    setLoading(false);
-  };
-
+  // Fetched independently of the events, not via Promise.all: a failure in one (e.g.
+  // calendar_events schema drift on a DB missing migrations 048/049) must not blank out the
+  // other — the paralegal roster and the event list are unrelated data sources, and coupling
+  // them here previously made "no paralegals found" the visible symptom of an events-fetch 500.
+  // The roster loads once; the events follow the dates on screen.
   useEffect(() => {
-    load();
+    fetchParalegalResources()
+      .then(setResources)
+      .catch((err) => {
+        console.error("[AdminCalendar] Failed to load paralegal resources:", err);
+        showAlert("Could not load the paralegal roster. Please refresh to try again.", "warning");
+        setResources([]);
+      })
+      .finally(() => setResourcesLoaded(true));
   }, []);
 
   const palette = useEventPalette();
@@ -508,7 +503,7 @@ const ParalegalsResourceView: React.FC<PaneProps & { myUserId: number | null }> 
 
   return (
     <div className={styles.calendarCard}>
-      {loading ? (
+      {!loaded || !resourcesLoaded ? (
         <Box sx={{ p: 4, textAlign: "center", color: "text.secondary" }}>Loading paralegals schedule…</Box>
       ) : resources.length === 0 ? (
         <Box sx={{ p: 4, textAlign: "center", color: "text.secondary" }}>No paralegals found</Box>
@@ -622,57 +617,46 @@ const ParalegalsResourceView: React.FC<PaneProps & { myUserId: number | null }> 
 const LawyersResourceView: React.FC<PaneProps> = ({ viewKey, date, onRange, onItems }) => {
   const palette = useEventPalette();
   const [resources, setResources] = useState<{ id: string; title: string }[]>([]);
-  const [events, setEvents] = useState<AppCalendarEvent[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [resourcesLoaded, setResourcesLoaded] = useState(false);
+  const { rows: slots, loaded } = useWindowedRows(viewKey, date, fetchLawyerSlots, lawyerSlotsFailed);
   const [selectedSlot, setSelectedSlot] = useState<SelectedLawyerSlot | null>(null);
   const { holidays, onVisibleRangeChange } = useHolidays(detectUserCountry() ?? "PH");
 
+  // The roster loads once; the slots follow the dates on screen.
   useEffect(() => {
-    const fetchData = async () => {
-      try {
-        setLoading(true);
-
-        const lawyerResources = await fetchLawyerResources();
-        setResources(lawyerResources);
-
-        const { data: slots } = await api.get<UnavailableSlot[]>("/db_api/admin/all_unavailable_slots");
-
-        const appEvents: AppCalendarEvent[] = slots
-          .filter((slot) => slot.status !== "cancelled")
-          .map((slot) => ({
-            id: `slot-${slot.id}`,
-            start: slot.start_time,
-            end: slot.end_time,
-            // Prefixed with the lawyer, for the same reason as the paralegal pane: the
-            // resource lane that used to identify the owner is gone.
-            title: `${lawyerResources.find((r) => r.id === String(slot.lawyer_id))?.title ?? `Lawyer #${slot.lawyer_id}`} · ${
-              slot.title || slot.reason || (slot.status === "booked" ? "Booked" : "Unavailable")
-            }`,
-            backgroundColor: slot.status === "booked" ? palette.booked : palette.unavailable,
-            resourceId: String(slot.lawyer_id),
-            editable: false,
-            extendedProps: {
-              slotId: slot.id,
-              lawyerId: slot.lawyer_id,
-              status: slot.status,
-              reason: slot.reason,
-              description: slot.description ?? null,
-            },
-          }));
-
-        setEvents(appEvents);
-      } catch (err) {
-        console.error("[AdminCalendar] Failed to load lawyers view:", err);
-        showAlert("Could not load schedule overview. Please refresh to try again.", "warning");
+    fetchLawyerResources()
+      .then(setResources)
+      .catch((err) => {
+        lawyerSlotsFailed(err);
         setResources([]);
-        setEvents([]);
-      } finally {
-        setLoading(false);
-      }
-    };
-
-    fetchData();
+      })
+      .finally(() => setResourcesLoaded(true));
   }, []);
+
+  const events = useMemo<AppCalendarEvent[]>(
+    () =>
+      slots.map((slot) => ({
+        id: `slot-${slot.id}`,
+        start: slot.start_time,
+        end: slot.end_time,
+        // Prefixed with the lawyer, for the same reason as the paralegal pane: the
+        // resource lane that used to identify the owner is gone.
+        title: `${resources.find((r) => r.id === String(slot.lawyer_id))?.title ?? `Lawyer #${slot.lawyer_id}`} · ${
+          slot.title || slot.reason || (slot.status === "booked" ? "Booked" : "Unavailable")
+        }`,
+        backgroundColor: slot.status === "booked" ? palette.booked : palette.unavailable,
+        resourceId: String(slot.lawyer_id),
+        editable: false,
+        extendedProps: {
+          slotId: slot.id,
+          lawyerId: slot.lawyer_id,
+          status: slot.status,
+          reason: slot.reason,
+          description: slot.description ?? null,
+        },
+      })),
+    [slots, resources, palette],
+  );
 
   useEffect(() => { onItems(events); }, [events, onItems]);
 
@@ -695,7 +679,7 @@ const LawyersResourceView: React.FC<PaneProps> = ({ viewKey, date, onRange, onIt
 
   return (
     <div className={styles.calendarCard}>
-      {loading ? (
+      {!loaded || !resourcesLoaded ? (
         <Box sx={{ p: 4, textAlign: "center", color: "text.secondary" }}>Loading schedule overview…</Box>
       ) : resources.length === 0 ? (
         <Box sx={{ p: 4, textAlign: "center", color: "text.secondary" }}>No approved lawyers found</Box>

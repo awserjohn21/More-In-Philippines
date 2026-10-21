@@ -1,4 +1,4 @@
-import { render, screen, waitFor, cleanup, fireEvent } from "@testing-library/react";
+import { act, render, screen, waitFor, cleanup, fireEvent } from "@testing-library/react";
 
 // AppCalendar pulls in @event-calendar/core (Svelte ESM, unparseable under Jest — see
 // AppCalendar.test.tsx). AdminCalendar doesn't need real calendar-library behavior here: it
@@ -84,6 +84,7 @@ jest.mock("../../components/States/AuthStates", () => ({
 }));
 
 import AdminCalendar from "../../components/Admin/Calendar/AdminCalendar";
+import api from "../../components/Utils/apiClient";
 import type { AdminCalendarEventResponse } from "../../components/Admin/Calendar/adminCalendarApi";
 
 function makeEvent(overrides: Partial<AdminCalendarEventResponse>): AdminCalendarEventResponse {
@@ -138,7 +139,8 @@ describe("AdminCalendar", () => {
     expect(screen.queryByText("Paralegal")).not.toBeInTheDocument();
     expect(screen.queryByText("Lawyer")).not.toBeInTheDocument();
 
-    await waitFor(() => expect(mockFetchAdminCalendarEvents).toHaveBeenCalledWith("own"));
+    await waitFor(() => expect(mockFetchAdminCalendarEvents).toHaveBeenCalledWith("own", expect.objectContaining({ start: expect.any(Date), end: expect.any(Date) })));
+    await waitFor(() => expect(lastAppCalendarProps).not.toBeNull());
     expect(props().resources).toBeUndefined();
     // The shell owns the view control now, so the offered set is the segmented control,
     // not `availableViews`. Every scope offers the same three.
@@ -190,7 +192,8 @@ describe("AdminCalendar", () => {
     expect(screen.getByText("Paralegal")).toBeInTheDocument();
     expect(screen.getByText("Lawyer")).toBeInTheDocument();
 
-    await waitFor(() => expect(mockFetchAdminCalendarEvents).toHaveBeenCalledWith("own"));
+    await waitFor(() => expect(mockFetchAdminCalendarEvents).toHaveBeenCalledWith("own", expect.objectContaining({ start: expect.any(Date), end: expect.any(Date) })));
+    await waitFor(() => expect(lastAppCalendarProps).not.toBeNull());
   });
 
   it("host's Paralegals view fetches paralegal resources and all-scope events with resource views offered", async () => {
@@ -205,7 +208,7 @@ describe("AdminCalendar", () => {
     // Wait for the post-fetch re-render (mount of the mocked AppCalendar), not just the fetch
     // call itself — the fetch resolves a tick before React commits the resulting state update.
     await waitFor(() => expect(lastAppCalendarProps).not.toBeNull());
-    expect(mockFetchAdminCalendarEvents).toHaveBeenCalledWith("all");
+    expect(mockFetchAdminCalendarEvents).toHaveBeenCalledWith("all", expect.objectContaining({ start: expect.any(Date), end: expect.any(Date) }));
     expect(mockFetchParalegalResources).toHaveBeenCalled();
     expect(props().resources).toEqual([{ id: "2", title: "npub1parale..." }]);
     // The shell owns the view control, so the calendar itself offers no view buttons
@@ -233,7 +236,7 @@ describe("AdminCalendar", () => {
     // Wait for the post-fetch re-render (mount of the mocked AppCalendar), not just the fetch
     // call itself — the fetch resolves a tick before React commits the resulting state update.
     await waitFor(() => expect(lastAppCalendarProps).not.toBeNull());
-    expect(mockFetchAdminCalendarEvents).toHaveBeenCalledWith("all");
+    expect(mockFetchAdminCalendarEvents).toHaveBeenCalledWith("all", expect.objectContaining({ start: expect.any(Date), end: expect.any(Date) }));
 
     onEventClick()({
       eventId: "event-10",
@@ -268,7 +271,7 @@ describe("AdminCalendar", () => {
     // Wait for the post-fetch re-render (mount of the mocked AppCalendar), not just the fetch
     // call itself — the fetch resolves a tick before React commits the resulting state update.
     await waitFor(() => expect(lastAppCalendarProps).not.toBeNull());
-    expect(mockFetchAdminCalendarEvents).toHaveBeenCalledWith("all");
+    expect(mockFetchAdminCalendarEvents).toHaveBeenCalledWith("all", expect.objectContaining({ start: expect.any(Date), end: expect.any(Date) }));
 
     onEventClick()({
       eventId: "event-11",
@@ -298,7 +301,8 @@ describe("AdminCalendar", () => {
     mockFetchAdminCalendarEvents.mockResolvedValue([task]);
 
     render(<AdminCalendar />);
-    await waitFor(() => expect(mockFetchAdminCalendarEvents).toHaveBeenCalledWith("own"));
+    await waitFor(() => expect(mockFetchAdminCalendarEvents).toHaveBeenCalledWith("own", expect.objectContaining({ start: expect.any(Date), end: expect.any(Date) })));
+    await waitFor(() => expect(lastAppCalendarProps).not.toBeNull());
 
     onEventClick()({
       eventId: "event-12",
@@ -373,5 +377,114 @@ describe("AdminCalendar", () => {
     fireEvent.click(screen.getByText("Daily"));
     await waitFor(() => expect(screen.getByText("Today")).toBeInTheDocument());
     expect(lastAppCalendarProps).toBeNull();
+  });
+});
+
+// The shell's date starts at "now", so the clock is pinned to mid-April 2026. The expected
+// ranges are written out rather than computed with fetchWindow, so a wrong window fails here.
+describe("AdminCalendar — loads only the dates on screen", () => {
+  const range = (start: string, end: string) => ({ start: new Date(start), end: new Date(end) });
+  const APRIL = range("2026-03-25T00:00:00Z", "2026-05-15T00:00:00Z");
+  const MAY = range("2026-04-24T00:00:00Z", "2026-06-15T00:00:00Z");
+  const WEEK_OF_13_APRIL = range("2026-04-13T00:00:00Z", "2026-04-20T00:00:00Z");
+  const titles = () => (props().events ?? []).map((e) => e.title);
+
+  beforeEach(() => {
+    jest.useFakeTimers({ now: new Date("2026-04-15T12:00:00Z"), advanceTimers: true });
+    activeRole = "super_admin";
+    currentUserId = 1;
+  });
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  it("My calendar asks for this month, then the next one on ›, then the week on Weekly", async () => {
+    mockFetchAdminCalendarEvents.mockResolvedValue([]);
+    render(<AdminCalendar />);
+    await waitFor(() => expect(mockFetchAdminCalendarEvents).toHaveBeenLastCalledWith("own", APRIL));
+
+    fireEvent.click(screen.getByRole("button", { name: "Next period" }));
+    await waitFor(() => expect(mockFetchAdminCalendarEvents).toHaveBeenLastCalledWith("own", MAY));
+
+    fireEvent.click(screen.getByText("Today"));
+    fireEvent.click(screen.getByText("Weekly"));
+    await waitFor(() =>
+      expect(mockFetchAdminCalendarEvents).toHaveBeenLastCalledWith("own", WEEK_OF_13_APRIL),
+    );
+  });
+
+  it("Paralegal tab loads the roster once and the events for each range", async () => {
+    mockFetchParalegalResources.mockResolvedValue([{ id: "2", title: "npub1parale..." }]);
+    mockFetchAdminCalendarEvents.mockResolvedValue([]);
+    render(<AdminCalendar />);
+    fireEvent.click(screen.getByText("Paralegal"));
+    await waitFor(() => expect(mockFetchAdminCalendarEvents).toHaveBeenLastCalledWith("all", APRIL));
+
+    fireEvent.click(screen.getByRole("button", { name: "Next period" }));
+    await waitFor(() => expect(mockFetchAdminCalendarEvents).toHaveBeenLastCalledWith("all", MAY));
+    expect(mockFetchParalegalResources).toHaveBeenCalledTimes(1);
+  });
+
+  it("Lawyer tab asks the server for the slots on screen and loads the roster once", async () => {
+    const mockedGet = api.get as jest.Mock;
+    mockFetchLawyerResources.mockResolvedValue([{ id: "5", title: "Atty. Santos" }]);
+    mockFetchAdminCalendarEvents.mockResolvedValue([]);
+    render(<AdminCalendar />);
+    fireEvent.click(screen.getByText("Lawyer"));
+    await waitFor(() =>
+      expect(mockedGet).toHaveBeenLastCalledWith("/db_api/admin/all_unavailable_slots", {
+        params: { from: "2026-03-25T00:00:00.000Z", to: "2026-05-15T00:00:00.000Z" },
+      }),
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Next period" }));
+    await waitFor(() =>
+      expect(mockedGet).toHaveBeenLastCalledWith("/db_api/admin/all_unavailable_slots", {
+        params: { from: "2026-04-24T00:00:00.000Z", to: "2026-06-15T00:00:00.000Z" },
+      }),
+    );
+    expect(mockFetchLawyerResources).toHaveBeenCalledTimes(1);
+  });
+
+  // Quick ‹ › clicks can finish out of order; last month's answer must not land on this month.
+  it("ignores an answer for an earlier range that arrives after the newer one", async () => {
+    let answerApril: (rows: AdminCalendarEventResponse[]) => void = () => {};
+    mockFetchAdminCalendarEvents
+      .mockImplementationOnce(() => new Promise((resolve) => { answerApril = resolve; }))
+      .mockResolvedValueOnce([
+        makeEvent({ id: 2, title: "May event", start_time: "2026-05-05T09:00:00Z", end_time: "2026-05-05T10:00:00Z" }),
+      ]);
+    render(<AdminCalendar />);
+    await waitFor(() => expect(mockFetchAdminCalendarEvents).toHaveBeenCalledTimes(1));
+
+    fireEvent.click(screen.getByRole("button", { name: "Next period" }));
+    await waitFor(() => expect(titles()).toEqual(["May event"]));
+
+    await act(async () => { answerApril([makeEvent({ id: 1, title: "April event" })]); });
+    expect(titles()).toEqual(["May event"]);
+  });
+
+  it("reloads the same range after deleting an event", async () => {
+    const note = makeEvent({ id: 5, owner_user_id: 1, created_by_user_id: 1, title: "Dentist" });
+    mockFetchAdminCalendarEvents.mockResolvedValue([note]);
+    mockDeleteAdminCalendarEvent.mockResolvedValue(undefined);
+    render(<AdminCalendar />);
+    await waitFor(() => expect(titles()).toEqual(["Dentist"]));
+
+    act(() => {
+      onEventClick()({
+        eventId: "event-5",
+        title: "Dentist",
+        start: new Date(note.start_time),
+        end: new Date(note.end_time),
+        extendedProps: { raw: note },
+      });
+    });
+    fireEvent.click(await screen.findByRole("button", { name: /delete/i }));
+    fireEvent.click(await screen.findByRole("button", { name: "Delete" }));
+
+    await waitFor(() => expect(mockDeleteAdminCalendarEvent).toHaveBeenCalledWith(5));
+    await waitFor(() => expect(mockFetchAdminCalendarEvents).toHaveBeenCalledTimes(2));
+    expect(mockFetchAdminCalendarEvents).toHaveBeenLastCalledWith("own", APRIL);
   });
 });
