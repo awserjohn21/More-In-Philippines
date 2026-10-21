@@ -15,8 +15,8 @@ use crate::components::errors::ApiError;
 use crate::components::services::audit_log::{log_event, LogEventParams};
 
 use crate::components::authentication::global_auth::{
-    build_refresh_cookie, claims_from_req, error_response, get_or_create_user, issue_token,
-    set_refresh_cookie, verify_challenge,
+    add_native_refresh_token, build_refresh_cookie, claims_from_req, error_response,
+    get_or_create_user, issue_token, set_refresh_cookie, verify_challenge,
 };
 use crate::components::authentication::unified_auth::{
     fetch_login_user, gate_and_issue_session, LoginStatus,
@@ -266,13 +266,15 @@ pub async fn verify_lawyer_login(
 
         let mut response = HttpResponse::Ok();
         set_refresh_cookie(&mut response, &refresh_cookie);
-        return Ok(response.json(serde_json::json!({
+        let mut body = serde_json::json!({
             "status": "needs_verification",
             "message": "Lawyer verification required",
             "redirect_to": "/admin/signup",
             "npub": user_info.npub,
             "token": access_token_str
-        })));
+        });
+        add_native_refresh_token(&mut body, form.client, Some(&refresh_cookie));
+        return Ok(response.json(body));
     }
 
     // Re-fetch as a `LoginUserRow` for the shared core below — `get_or_create_user` returns
@@ -301,6 +303,7 @@ pub async fn verify_lawyer_login(
     if matches!(grant.status, LoginStatus::Rejected) {
         body["feedback"] = serde_json::json!(grant.rejection_feedback);
     }
+    add_native_refresh_token(&mut body, form.client, grant.refresh_cookie.as_ref());
 
     let mut response = HttpResponse::Ok();
     if let Some(cookie) = grant.refresh_cookie {

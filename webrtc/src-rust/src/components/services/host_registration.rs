@@ -63,7 +63,7 @@ fn valid_slug(slug: &str) -> bool {
 /// The one spelling of a URL we accept: lowercase origin, default port dropped, no trailing
 /// slash. The phone app compares the portal origin byte for byte against the `server` tag it
 /// signs into a login, so a second spelling of the same site would break sign-in.
-fn check_https_url(label: &str, raw: &str, allow_path: bool) -> Result<(), String> {
+pub(crate) fn check_https_url(label: &str, raw: &str, allow_path: bool) -> Result<(), String> {
     if raw.is_empty() || raw.chars().count() > MAX_URL_CHARS {
         return Err(format!("{label} must be 1 to {MAX_URL_CHARS} characters"));
     }

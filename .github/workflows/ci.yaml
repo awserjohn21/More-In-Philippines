@@ -552,6 +552,14 @@ jobs:
           cargo test --workspace --lib --bins
           cargo test --workspace --no-run
 
+      # The phone-session tests need a real database; this job already has dump.sql loaded and
+      # DATABASE_URL exported, so run the ignored DB tests here.
+      - name: Native session DB tests
+        env:
+          SQLX_OFFLINE: "true"
+          JWT_SECRET: ci-native-session-tests
+        run: cargo test --bins native_session_tests -- --ignored
+
   # The frontend's own gate: the exact `npm run build` the deploy runs (wasm + `tsc -b` + Vite),
   # plus lint and the Jest suite. Until this existed none of the three ran in CI, so a type error
   # merged cleanly and only surfaced when the deploy job failed to build the web image -- which

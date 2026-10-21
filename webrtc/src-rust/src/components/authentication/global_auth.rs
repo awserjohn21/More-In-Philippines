@@ -18,13 +18,14 @@ use tracing::{debug, error, info, warn};
 use uuid::Uuid;
 
 use crate::components::enums::auth::TokenType;
+use crate::components::services::host_registration::check_https_url;
 
 use crate::components::database::database_query::create_room_for_user;
 use crate::components::errors::ApiError;
 use crate::components::services::account_lifecycle::ensure_account_active;
 use crate::components::structs::auth::{
-    ChallengeQuery, ChallengeStore, Claims, NostrEventPayload, SignupRequest, UserInfo,
-    VerifyLoginRequest,
+    ChallengeQuery, ChallengeStore, Claims, LoginClient, NostrEventPayload, RefreshBody,
+    SignupRequest, UserInfo, VerifyLoginRequest,
 };
 use crate::components::structs::roles::is_session_role;
 
@@ -768,30 +769,25 @@ async fn validate_refresh_token(pool: &sqlx::PgPool, token_str: &str) -> Result<
     Ok(claims)
 }
 
-/// Handler for token refresh requests.
+/// The refresh tokens a browser sent, in header order.
 ///
-/// Validates the `refresh_token` cookie, checks its JTI against the database,
-/// issues a new pair of access and refresh tokens (rotation), and updates the DB.
-pub async fn refresh_token(
-    req: HttpRequest,
-    pool: web::Data<sqlx::PgPool>,
-) -> Result<HttpResponse, ApiError> {
+/// `X-Auth-Context` only selects *which* cookie to read -- it carries no authority of its
+/// own. The role that actually gets minted comes from `claims.role`, decoded out of whichever
+/// cookie this picks, and the *response* cookie name is re-derived from that same
+/// `claims.role` at the end of `refresh_token`. (`super_admin` here is the browser's frozen
+/// context key, not a role value; it still selects the Host's cookie.) Sending
+/// `X-Auth-Context: super_admin` with only a `client` cookie set fails at the "No refresh
+/// token cookie" check below -- there is no escalation surface here, only a lookup key. Kept
+/// as an explicit allowlist (rather than passing the header straight to
+/// `refresh_cookie_name_for_role`, whose `_ =>` fallback would otherwise map garbage silently
+/// to `refresh_token_client`) so this fails loud on an unrecognized role instead of guessing.
+fn refresh_tokens_from_cookies(req: &HttpRequest) -> Result<Vec<String>, ApiError> {
     let auth_context = req
         .headers()
         .get("X-Auth-Context")
         .and_then(|v| v.to_str().ok())
         .map(|s| s.to_lowercase());
 
-    // `X-Auth-Context` only selects *which* cookie to read -- it carries no authority of its
-    // own. The role that actually gets minted below comes from `claims.role`, decoded out of
-    // whichever cookie this picks, and the *response* cookie name is re-derived from that same
-    // `claims.role` at the end of this function. (`super_admin` here is the browser's frozen context key,
-    // not a role value; it still selects the Host's cookie.) Sending `X-Auth-Context: super_admin` with
-    // only a `client` cookie set fails at the "No refresh token cookie" check just below --
-    // there is no escalation surface here, only a lookup key. Kept as an explicit allowlist
-    // (rather than passing the header straight to `refresh_cookie_name_for_role`, whose `_ =>`
-    // fallback would otherwise map garbage silently to `refresh_token_client`) so this fails
-    // loud on an unrecognized role instead of guessing.
     let refresh_cookie_name = match auth_context.as_deref() {
         Some(role @ ("lawyer" | "client" | "super_admin" | "host" | "paralegal")) => {
             refresh_cookie_name_for_role(role)
@@ -802,7 +798,7 @@ pub async fn refresh_token(
         }
     };
 
-    let candidates = refresh_cookie_candidates(&req, refresh_cookie_name);
+    let candidates = refresh_cookie_candidates(req, refresh_cookie_name);
     if candidates.is_empty() {
         warn!(
             cookie = refresh_cookie_name,
@@ -810,6 +806,51 @@ pub async fn refresh_token(
         );
         return Err(ApiError::Unauthorized("No refresh token cookie".into()));
     }
+    Ok(candidates)
+}
+
+/// `{}` (what the browser sends) or an empty body means "use the cookie". Anything else must be
+/// `{"refresh_token": "<token>"}`, so a broken phone request is a clear 400 rather than the
+/// cookie path's "Missing auth context".
+fn refresh_token_from_body(body: &[u8]) -> Result<Option<String>, ApiError> {
+    if body.iter().all(u8::is_ascii_whitespace) {
+        return Ok(None);
+    }
+    let bad = || ApiError::Coded {
+        status: StatusCode::BAD_REQUEST,
+        code: "INVALID_REFRESH_BODY",
+        message: "Expected {\"refresh_token\": \"<token>\"}".into(),
+    };
+    let value: serde_json::Value = serde_json::from_slice(body).map_err(|_| bad())?;
+    // Serde would read `[]` as a struct with every field defaulted, i.e. "use the cookie".
+    if !value.is_object() {
+        return Err(bad());
+    }
+    let parsed: RefreshBody = serde_json::from_value(value).map_err(|_| bad())?;
+    match parsed.refresh_token {
+        Some(t) if t.trim().is_empty() => Err(bad()),
+        other => Ok(other),
+    }
+}
+
+/// Handler for token refresh requests.
+///
+/// Validates the refresh token, checks its JTI against the database, issues a new pair of
+/// access and refresh tokens (rotation), and updates the DB. The token comes from the
+/// `refresh_token` cookie, or from the JSON body for the phone app, which has no cookie jar;
+/// a phone that is refused here falls back to signing in again, which it cannot do without
+/// the user's key, so the user is signed out of the app.
+pub async fn refresh_token(
+    req: HttpRequest,
+    pool: web::Data<sqlx::PgPool>,
+    body: web::Bytes,
+) -> Result<HttpResponse, ApiError> {
+    let body_token = refresh_token_from_body(&body)?;
+    let from_body = body_token.is_some();
+    let candidates = match body_token {
+        Some(t) => vec![t],
+        None => refresh_tokens_from_cookies(&req)?,
+    };
 
     // A browser can hold two cookies of this name (see `refresh_cookie_set_cookie_values`), and
     // the stale one may come first. Each candidate is fully validated, so trying them all can only
@@ -909,19 +950,15 @@ pub async fn refresh_token(
 
     info!(user_id, "[AUTH] refresh token rotated successfully");
 
-    let refresh_cookie_name = refresh_cookie_name_for_role(&role);
-
-    let refresh_cookie = Cookie::build(refresh_cookie_name, new_refresh.clone())
-        .path("/")
-        .http_only(true)
-        .same_site(SameSite::None)
-        .secure(true)
-        .expires(OffsetDateTime::now_utc() + Duration::days(30))
-        .finish();
-
     let mut response = HttpResponse::Ok();
-    set_refresh_cookie(&mut response, &refresh_cookie);
-    Ok(response.json(serde_json::json!({"token": new_access})))
+    let mut payload = serde_json::json!({"token": new_access});
+    if from_body {
+        payload["refresh_token"] = serde_json::json!(new_refresh);
+    } else {
+        let cookie = build_refresh_cookie(new_refresh, refresh_cookie_name_for_role(&role));
+        set_refresh_cookie(&mut response, &cookie);
+    }
+    Ok(response.json(payload))
 }
 
 /// Builds a `{error, code}` JSON response for handlers that don't go through `ApiError`.
@@ -981,12 +1018,12 @@ pub fn check_server_tag(
 
     warn!(
         pubkey = %event.pubkey,
-        claimed = ?claimed,
+        claimed_count = claimed.len(),
         expected = %expected,
         "[AUTH] SERVER_MISMATCH: login names a different organization"
     );
     Err(ApiError::Coded {
-        status: StatusCode::UNAUTHORIZED,
+        status: StatusCode::FORBIDDEN,
         code: "SERVER_MISMATCH",
         message: "This sign-in was made for a different organization. Please sign in again.".into(),
     })
@@ -1012,19 +1049,37 @@ fn login_server_policy() -> &'static LoginServerPolicy {
 /// Startup check: demanding a server tag with no origin to compare it to would silently
 /// accept everything, which is worse than refusing to boot. Only enforced while the switch is
 /// on, so a placeholder `HOST_ORG_URL` cannot stop a Host that has not enabled it.
+fn unrecognised_server_tag_switch(raw: Option<&str>) -> bool {
+    !matches!(
+        raw.map(|v| v.trim().to_ascii_lowercase()).as_deref(),
+        None | Some("") | Some("true") | Some("1") | Some("false") | Some("0")
+    )
+}
+
 pub fn validate_login_server_policy() -> Result<(), String> {
+    let raw = env::var("LOGIN_REQUIRE_SERVER_TAG").ok();
+    if unrecognised_server_tag_switch(raw.as_deref()) {
+        warn!(
+            value = ?raw,
+            "[AUTH] LOGIN_REQUIRE_SERVER_TAG is not true/1/false/0; treating it as off"
+        );
+    }
     let policy = login_server_policy();
-    validate_server_policy(policy.origin.as_deref(), policy.required)
+    validate_server_policy(policy.origin.as_deref(), policy.required)?;
+    info!(
+        enforced = policy.required,
+        origin = ?policy.origin,
+        "[AUTH] login server-tag enforcement is {}",
+        if policy.required { "on" } else { "off" }
+    );
+    Ok(())
 }
 
 fn validate_server_policy(origin: Option<&str>, required: bool) -> Result<(), String> {
     match (origin, required) {
         (_, false) => Ok(()),
         (None, true) => Err("LOGIN_REQUIRE_SERVER_TAG is on but HOST_ORG_URL is not set".into()),
-        (Some(url), true) if origin_of(url).is_none() => Err(format!(
-            "HOST_ORG_URL is not a valid http(s) address: {url}"
-        )),
-        _ => Ok(()),
+        (Some(url), true) => check_https_url("HOST_ORG_URL", url, false),
     }
 }
 
@@ -1175,6 +1230,18 @@ pub fn build_refresh_cookie(refresh_token: String, refresh_cookie_name: &str) ->
         // out. Opened directly, nothing changes.
         .expires(OffsetDateTime::now_utc() + Duration::hours(24 * 30))
         .finish()
+}
+
+/// The phone app has no cookie jar, so it gets the refresh token in the login body too. The
+/// cookie is still set, because the app's in-app pages are ordinary web sessions.
+pub fn add_native_refresh_token(
+    body: &mut serde_json::Value,
+    client: LoginClient,
+    cookie: Option<&Cookie<'_>>,
+) {
+    if let (LoginClient::Native, Some(c)) = (client, cookie) {
+        body["refresh_token"] = serde_json::json!(c.value());
+    }
 }
 
 /// The `Set-Cookie` values for a refresh cookie: first a clearing header for the *unpartitioned*
@@ -1441,11 +1508,19 @@ mod server_tag_tests {
     }
 
     #[test]
-    fn enforcement_needs_a_usable_http_origin_to_boot() {
+    fn enforcement_needs_an_origin_publish_registration_would_accept() {
         assert!(validate_server_policy(Some(ORIGIN), true).is_ok());
-        assert!(validate_server_policy(None, true).is_err());
-        assert!(validate_server_policy(Some("not a url"), true).is_err());
-        assert!(validate_server_policy(Some("wss://morein.ph"), true).is_err());
+        for bad in [
+            None,
+            Some("not a url"),
+            Some("wss://morein.ph"),
+            Some("http://morein.ph"),
+            Some("https://morein.ph/"),
+            Some("https://morein.ph/backend"),
+            Some("https://MOREIN.ph"),
+        ] {
+            assert!(validate_server_policy(bad, true).is_err(), "{bad:?}");
+        }
     }
 
     fn signed_login(tags: Vec<Tag>) -> (NostrEventPayload, String) {
@@ -1496,6 +1571,93 @@ mod server_tag_tests {
         }
         for on in [Some("true"), Some("TRUE"), Some(" 1 ")] {
             assert!(parse_login_require_server_tag(on), "{on:?}");
+        }
+    }
+
+    #[test]
+    fn a_server_mismatch_is_403_so_the_client_does_not_refresh_and_retry() {
+        let err =
+            check_server_tag(&server("https://evil.example"), Some(ORIGIN), true).unwrap_err();
+        assert!(
+            matches!(err, ApiError::Coded { status, code: "SERVER_MISMATCH", .. } if status == StatusCode::FORBIDDEN),
+            "{err:?}"
+        );
+    }
+
+    #[test]
+    fn only_unset_true_1_false_0_are_recognised_values_of_the_switch() {
+        for ok in [
+            None,
+            Some(""),
+            Some("true"),
+            Some(" TRUE "),
+            Some("1"),
+            Some("false"),
+            Some("0"),
+        ] {
+            assert!(!unrecognised_server_tag_switch(ok), "{ok:?}");
+        }
+        for bad in [Some("yes"), Some("on"), Some("ture")] {
+            assert!(unrecognised_server_tag_switch(bad), "{bad:?}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod native_client_tests {
+    use super::*;
+
+    #[test]
+    fn login_client_is_web_unless_native_and_refuses_anything_else() {
+        use serde_json::json;
+        let parse = |v| serde_json::from_value::<LoginClient>(v);
+        assert_eq!(parse(json!("web")).unwrap(), LoginClient::Web);
+        assert_eq!(parse(json!("native")).unwrap(), LoginClient::Native);
+        for bad in [json!("Native"), json!("ios"), json!(""), json!(1)] {
+            assert!(parse(bad.clone()).is_err(), "{bad}");
+        }
+        let req: VerifyLoginRequest = serde_json::from_value(json!({
+            "npub": "n", "signature": "s",
+            "event": {"kind": 1, "created_at": 0, "tags": [], "content": "c", "pubkey": "p"}
+        }))
+        .unwrap();
+        assert_eq!(req.client, LoginClient::Web);
+    }
+
+    #[test]
+    fn the_refresh_token_goes_in_the_body_only_for_a_native_login_with_a_session() {
+        let cookie = build_refresh_cookie("tok".into(), "refresh_token_client");
+        let mut body = serde_json::json!({});
+        add_native_refresh_token(&mut body, LoginClient::Web, Some(&cookie));
+        assert!(body.get("refresh_token").is_none());
+        add_native_refresh_token(&mut body, LoginClient::Native, None);
+        assert!(body.get("refresh_token").is_none());
+        add_native_refresh_token(&mut body, LoginClient::Native, Some(&cookie));
+        assert_eq!(body["refresh_token"], "tok");
+    }
+
+    #[test]
+    fn an_empty_refresh_body_uses_the_cookie_and_a_broken_one_is_a_400() {
+        for cookie_path in [&b""[..], b"  ", b"{}"] {
+            assert_eq!(refresh_token_from_body(cookie_path).unwrap(), None);
+        }
+        assert_eq!(
+            refresh_token_from_body(br#"{"refresh_token":"abc"}"#)
+                .unwrap()
+                .as_deref(),
+            Some("abc")
+        );
+        for bad in [
+            &b"{not json"[..],
+            br#"{"refresh_token":5}"#,
+            br#"{"refresh_token":""}"#,
+            b"[]",
+        ] {
+            let err = refresh_token_from_body(bad).unwrap_err();
+            assert!(
+                matches!(err, ApiError::Coded { code: "INVALID_REFRESH_BODY", status, .. } if status == StatusCode::BAD_REQUEST),
+                "{err:?}"
+            );
         }
     }
 }
