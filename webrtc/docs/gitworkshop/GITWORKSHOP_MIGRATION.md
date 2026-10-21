@@ -75,7 +75,10 @@ follows, read in the code and MIL - Offline's docs, not tried:
   long-lived Google key on the machine that runs strangers' pull requests.
   **Decided by the user on 2026-10-20: manual for now, automatic later.** A
   maintainer runs the deploy scripts in `webrtc/scripts/deploy/` from their
-  own machine (AD.1). Not built.
+  own machine (AD.1). **Sign-in decided on 2026-10-21:** the maintainer's own
+  Google account acts as `cd-deployer`, as GitHub's jobs do today through
+  Workload Identity Federation; `cd-deployer`'s roles are unchanged. Not
+  built.
 - **Releases need a replacement** (AD.3). `release.yaml` tags the images and
   creates the GitHub Release; both run on GitHub today. Decided 2026-10-20:
   `release.sh` pushes the tag through ngit and tags the images; no release
@@ -221,9 +224,9 @@ readable on private GitHub today, and stays so on the archived repository.
     https://gitworkshop.dev/npub1kz3y64xq7u27tyhreh30t7cn0056ychmgdsl7fd5atg6dldk845s3nqj5h/relay.ngit.dev/autodrafter-test
 13. **CD from gitworkshop (AD.1, AD.3).** Manual for now: `deploy-test.sh`,
     `deploy-production.sh`, `rollback.sh` and `release.sh` in
-    `webrtc/scripts/deploy/`, run by a maintainer, tests first. How
-    maintainers sign in to Google Cloud is still open, and the rehearsal
-    deploy waits on it. The automatic version comes later.
+    `webrtc/scripts/deploy/`, run by a maintainer, tests first. Maintainers
+    sign in with their own Google account and act as `cd-deployer` (decided
+    2026-10-21, AD.1). The automatic version comes later.
 
 ### Phase 2: Migration day
 
