@@ -272,6 +272,10 @@ async fn main() -> std::io::Result<()> {
     dotenv().ok();
     init_logging();
 
+    // Both `ring` and `aws-lc-rs` are in the dependency graph, so rustls can't pick a
+    // CryptoProvider itself and panics at the first TLS handshake (relay connections).
+    let _ = rustls::crypto::ring::default_provider().install_default();
+
     // Determine if HTTPS should be used
     let use_https = std::env::var("USE_HTTPS").unwrap_or_else(|_| "true".to_string()) == "true";
 
