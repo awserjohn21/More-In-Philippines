@@ -204,7 +204,12 @@ readable on private GitHub today, and stays so on the archived repository.
     guard. In order: the guard and its escape tests on a scratch copy of the
     coordinator, then the live one; MIL - Online's `.ngit/act/workflows/ci.yml`
     with a drift test against `ci.yaml`; one maintainer-triggered run on
-    `autodrafter-test`, timed; then the standing request.
+    `autodrafter-test`, timed; then the standing request. The workflow and
+    its drift test (`webrtc/scripts/gitworkshop/test_ci_workflows.py`, which
+    the workflow runs first) were written on 2026-10-21; integration legs
+    build the fixture into their images through
+    `webrtc/ci/ngit/docker-compose.ngit.yaml`, since the guard refuses folder
+    mounts. Not yet run on the coordinator.
 11. **The push guard (GD.11).** MIL - Offline's GD.14. Built 2026-10-20:
     `webrtc/scripts/gitworkshop/hooks/pre-push` refuses real data, GitHub's
     history, and any author, committer or tagger not `<npub> <npub>`.
@@ -268,6 +273,10 @@ GD.5's.
    ```
    Rehearsed: the guard found nothing real; gitleaks found the six known
    harmless values (AD.7's row).
+   Also on `main` before the commit: point the migrations job's
+   `BASE_REPO_URL` in `.ngit/act/workflows/ci.yml` at
+   `https://relay.ngit.dev/npub10s66qv7qjlrvpscqt87nguln2ug69d39j2qnk74agkgz07dswhvs0hw08v/More-In-Law---Online.git`
+   (AD.2). Until then it reads `autodrafter-test`'s `main`.
 2. **Make the one commit.**
    ```bash
    T=npub10s66qv7qjlrvpscqt87nguln2ug69d39j2qnk74agkgz07dswhvs0hw08v

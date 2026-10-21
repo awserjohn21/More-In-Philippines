@@ -1,0 +1,359 @@
+# The Nostr CI (ngit-ci) port of .github/workflows/ci.yaml, run by MIL - Offline's coordinator on
+# serverlan. What each job checks, and why, is explained in that file. Keep the commands the same:
+# webrtc/scripts/gitworkshop/test_ci_workflows.py fails when the two drift apart, and runs first
+# here. What differs, and why, is AD.2 in webrtc/docs/gitworkshop/GITWORKSHOP_MIGRATION_REQUIREMENTS.md:
+# no `changes` job (no .git to diff), no CD (deploys run by hand, AD.1), no secrets (a stranger's
+# pull request gets none), no `services:`, no folder mounts, and the jobs run one at a time.
+
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [ main ]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+env:
+  BACKEND_IMAGE: auto_drafter_backend:ci-${{ github.run_id }}
+  # dind's cap for the whole run, which holds one job at a time.
+  CARGO_BUILD_JOBS: "6"
+  RUST_MIN_STACK: "16777216"
+
+# Chained, unlike GitHub's: act starts a run's jobs side by side, and every container they start
+# shares dind's 6 CPUs and 12 GB. `!cancelled()` keeps a failed job from hiding the next one's result.
+jobs:
+  build-backend:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Check this workflow still matches GitHub's
+        run: |
+          sudo=$([ "$(id -u)" = 0 ] || echo sudo)
+          if ! python3 -c 'import yaml' 2> /dev/null; then
+            $sudo apt-get update -qq && $sudo apt-get install -y -qq python3-yaml
+          fi
+          python3 -B webrtc/scripts/gitworkshop/test_ci_workflows.py
+
+      # buildx's usual builder runs privileged, which the coordinator's Docker guard refuses.
+      - name: Set up Docker
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+        with:
+          driver: docker
+
+      - name: Build backend image (with layer cache)
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: webrtc
+          file: webrtc/Dockerfile.backend
+          tags: ${{ env.BACKEND_IMAGE }}
+          labels: ci.autodrafter=1
+          load: true
+          cache-from: type=gha,scope=ad-backend
+          cache-to: type=gha,mode=max,scope=ad-backend,ignore-error=true
+
+  integration-tests:
+    needs: build-backend
+    if: ${{ !cancelled() && needs.build-backend.result == 'success' }}
+    runs-on: ubuntu-24.04
+    env:
+      COMPOSE_FILE: docker-compose.yaml:ci/ngit/docker-compose.ngit.yaml
+    strategy:
+      fail-fast: false
+      # Each leg is a database, a backend and Newman, all inside dind's 12 GB.
+      max-parallel: 4
+      matrix:
+        collection:
+          - approvals.json
+          - audit_logs.json
+          - auth.json
+          - badges.json
+          - blossom.json
+          - booking.json
+          - booking_payments.json
+          - chat.json
+          - db_api.json
+          - host_branding.json
+          - host_github_config.json
+          - host_group_roster.json
+          - invites.json
+          - lawyer_verification.json
+          - matters.json
+          - notifications.json
+          - pro_bono.json
+          - referrals.json
+          - rooms.json
+          - screening_submissions.json
+          - superadmin_lawyer.json
+          - tab_permissions.json
+          - tickets.json
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Check this run's backend image is present
+        run: |
+          docker image inspect "$BACKEND_IMAGE" > /dev/null 2>&1 || {
+            echo "::error::$BACKEND_IMAGE is not in dind. build-backend loads it there; did it fail?"
+            exit 1
+          }
+
+      # Made up per leg, where GitHub reads its secrets: they guard nothing but this leg's
+      # throwaway stack. POSTGRES_USER must be test_user, the role dump.sql's statements name.
+      - name: Create env file for Docker Compose
+        run: |
+          cat <<EOF > webrtc/.env
+          POSTGRES_DB=autodrafter_test
+          POSTGRES_USER=test_user
+          POSTGRES_PASSWORD=autodrafter_test
+          DATABASE_URL=postgres://test_user:autodrafter_test@test-db:5432/autodrafter_test
+          JWT_SECRET=$(openssl rand -hex 32)
+          USE_HTTPS=false
+          AUTODRAFTER_SECRET=$(openssl rand -hex 32)
+          CHAT_ENCRYPTION_KEY=$(openssl rand -hex 32)
+          PROBONO_CODE_HMAC_KEY=$(openssl rand -hex 32)
+          EOF
+
+      # From the collection's name rather than strategy.job-index, which act may not set.
+      - name: Name this leg's Compose project
+        env:
+          COLLECTION_FILE: ${{ matrix.collection }}
+        run: echo "COMPOSE_PROJECT_NAME=ci-$GITHUB_RUN_ID-${COLLECTION_FILE%.json}" >> "$GITHUB_ENV"
+
+      - name: Build this leg's database and Newman images
+        working-directory: webrtc
+        run: docker compose build test-db newman
+
+      - name: Run integration tests (${{ matrix.collection }})
+        env:
+          COLLECTION_FILE: ${{ matrix.collection }}
+          NEWMAN_DELAY_MS: ${{ matrix.collection == 'tickets.json' && '1000' || '1' }}
+          COMPOSE_PROFILES: ${{ matrix.collection == 'pro_bono.json' && 'paywall' || '' }}
+        run: |
+          cd webrtc && docker compose up \
+            --no-build \
+            --abort-on-container-exit \
+            --exit-code-from newman
+
+      - name: Tear down this leg's Compose stack
+        if: always()
+        run: cd webrtc && docker compose down -v --remove-orphans
+
+  migrations:
+    needs: integration-tests
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    env:
+      # autodrafter-test until migration day, then the team repository (Migration-day list).
+      BASE_REPO_URL: https://relay.ngit.dev/npub1kz3y64xq7u27tyhreh30t7cn0056ychmgdsl7fd5atg6dldk845s3nqj5h/autodrafter-test.git
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      # The checkout has no .git, and the script reads the base from git. This makes main's tip
+      # the commit and the checked-out files its working tree, so the script checks the files
+      # against main. Unlike GitHub's test merge, a branch behind main then fails check 1 (a
+      # migration main gained since looks deleted) until it is rebased.
+      - name: Make main the base of the checked-out files
+        run: |
+          git init -q -b ci
+          git remote add origin "$BASE_REPO_URL"
+          git fetch -q --depth=1 origin main
+          git update-ref refs/heads/ci refs/remotes/origin/main
+
+      - name: Check new migrations against what the servers already have
+        run: bash webrtc/scripts/check-migrations.sh origin/main
+
+      - name: Remove this run's throwaway Postgres
+        if: always()
+        run: |
+          ids=$(docker ps -aq --filter "label=ci.migcheck=${{ github.run_id }}")
+          [ -z "$ids" ] || docker rm -f -v $ids
+
+  code-quality:
+    needs: migrations
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: webrtc/src-rust
+    env:
+      CARGO_PROFILE_DEV_DEBUG: 0
+      # Outside the checkout: each run is checked out under a new /data/work/<run-id>, and a
+      # restored target directory keeps absolute paths into wherever it was built.
+      CARGO_TARGET_DIR: /root/ad-target
+      PG: ad-code-quality-${{ github.run_id }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      # In place of GitHub's services:, which the coordinator refuses. act runs each job on dind's
+      # own network, so the published port is on localhost, as it is on GitHub. pg_isready over
+      # TCP, because the entrypoint's first, initialising server listens on the socket only.
+      - name: Start a throwaway Postgres
+        run: |
+          docker run -d --rm --name "$PG" --label "ci.codequality=${{ github.run_id }}" \
+            -e POSTGRES_USER=postgres -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=postgres \
+            -p 127.0.0.1::5432 postgres:16 > /dev/null
+          for _ in $(seq 1 60); do
+            docker exec "$PG" pg_isready -h 127.0.0.1 -U postgres -q 2> /dev/null && break
+            sleep 1
+          done
+          port=$(docker port "$PG" 5432/tcp | head -1 | sed 's/.*://')
+          echo "PGPORT=$port" >> "$GITHUB_ENV"
+          echo "DATABASE_URL=postgres://postgres:postgres@localhost:$port/postgres" >> "$GITHUB_ENV"
+
+      # GitHub's runner PC has these preinstalled; catthehacker's image may not.
+      - name: Install build dependencies
+        run: |
+          sudo=$([ "$(id -u)" = 0 ] || echo sudo)
+          missing=$(for p in pkg-config libssl-dev; do dpkg -s "$p" > /dev/null 2>&1 || echo "$p"; done)
+          [ -z "$missing" ] || { $sudo apt-get update -qq && $sudo apt-get install -y -qq $missing; }
+
+      - name: Ensure cargo/rustup are on PATH
+        run: echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+
+      - name: Install rustup
+        run: curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --no-modify-path --default-toolchain stable
+
+      - name: Install pinned Rust toolchain + components
+        run: rustup show
+
+      - name: Cache cargo registry + target
+        uses: actions/cache@v4
+        continue-on-error: true
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            /root/ad-target
+          key: ad-code-quality-v1-${{ hashFiles('webrtc/src-rust/Cargo.lock', 'webrtc/src-rust/rust-toolchain.toml') }}
+          restore-keys: ad-code-quality-v1-
+
+      - name: Cache sqlx-cli binary
+        id: sqlx-cli-cache
+        uses: actions/cache@v4
+        continue-on-error: true
+        with:
+          path: ~/.cargo/bin/cargo-sqlx
+          key: sqlx-cli-${{ runner.os }}-0.7.1
+
+      - name: Install sqlx-cli
+        if: steps.sqlx-cli-cache.outputs.cache-hit != 'true'
+        run: cargo install sqlx-cli --version 0.7.1 --no-default-features --features native-tls,postgres --locked
+
+      - name: Load schema into throwaway DB
+        run: docker exec -i "$PG" psql -U postgres -d postgres < ../db/dump.sql
+
+      # Comment lines are left out of the comparison: here dump.sql is the made-up copy, whose
+      # comments differ from the real dump schema.sql was generated from. Tables and the rows
+      # schema.sql keeps are still compared.
+      - name: Verify the production schema loads
+        run: |
+          set -euo pipefail
+          docker exec "$PG" psql -U postgres -d postgres -c 'CREATE DATABASE schema_check;'
+          docker exec -i "$PG" psql -U postgres -d schema_check -v ON_ERROR_STOP=1 -q < ../db/schema.sql
+          cp ../db/schema.sql "$RUNNER_TEMP/schema.sql"
+          python3 ../scripts/make-schema.py
+          diff -u <(grep -v '^--' "$RUNNER_TEMP/schema.sql") <(grep -v '^--' ../db/schema.sql)
+
+      - name: Prepare SQLx offline data
+        run: cargo sqlx prepare -- --all-targets
+
+      - name: Formatting
+        continue-on-error: true
+        run: cargo fmt --check
+
+      - name: Lint
+        continue-on-error: true
+        env:
+          SQLX_OFFLINE: "true"
+        run: cargo clippy --workspace --all-targets
+
+      - name: Unit tests
+        env:
+          SQLX_OFFLINE: "true"
+        run: |
+          cargo test --workspace --lib --bins
+          cargo test --workspace --no-run
+
+      - name: Remove this run's throwaway Postgres
+        if: always()
+        run: docker rm -f -v "$PG" > /dev/null 2>&1 || true
+
+  frontend:
+    needs: code-quality
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    env:
+      CARGO_TARGET_DIR: /root/ad-wasm-target
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Ensure cargo/rustup are on PATH
+        run: echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+
+      - name: Install rustup
+        run: curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --no-modify-path --default-toolchain stable
+
+      - name: Add wasm32 target
+        run: rustup target add wasm32-unknown-unknown
+
+      - name: Install wasm-pack
+        run: curl https://rustwasm.github.io/wasm-pack/installer/init.sh -sSf | sh
+
+      - name: Cache cargo registry + target
+        uses: actions/cache@v4
+        continue-on-error: true
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            /root/ad-wasm-target
+          key: ad-mls-wasm-v1-${{ hashFiles('webrtc/mls-wasm/Cargo.lock') }}
+          restore-keys: ad-mls-wasm-v1-
+
+      - name: Setup Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version-file: webrtc/.nvmrc
+
+      - name: Install Node dependencies
+        working-directory: webrtc
+        run: npm ci
+
+      - name: Build (same command as the deploy)
+        working-directory: webrtc
+        run: npm run build
+
+      - name: Verify MLS round-trip in wasm
+        working-directory: webrtc
+        run: npm run verify:mls
+
+      - name: Verify MLS relay transport (M3)
+        working-directory: webrtc
+        run: npm run verify:mls-relay
+
+      - name: Verify stale-welcome rejection
+        working-directory: webrtc
+        run: npm run verify:mls-stale-welcome
+
+      - name: Verify snapshot reload round-trip
+        working-directory: webrtc
+        run: npm run verify:mls-reload
+
+      - name: Lint
+        working-directory: webrtc
+        run: npm run lint
+
+      - name: Jest
+        working-directory: webrtc
+        run: npm test -- --ci --maxWorkers=2
