@@ -155,16 +155,19 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      # The checkout has no .git, and the script reads the base from git. This makes main's tip
-      # the commit and the checked-out files its working tree, so the script checks the files
-      # against main. Unlike GitHub's test merge, a branch behind main then fails check 1 (a
-      # migration main gained since looks deleted) until it is rebased.
+      # The script reads the base from git. main is fetched into a repository of its own whose
+      # work tree is the checkout, leaving alone whatever .git ngit-ci's checkout carries (it
+      # had one on 2026-10-21, with an origin), so the script checks the files against main.
+      # Unlike GitHub's test merge, a branch behind main then fails check 1 (a migration main
+      # gained since looks deleted) until it is rebased.
       - name: Make main the base of the checked-out files
         run: |
-          git init -q -b ci
-          git remote add origin "$BASE_REPO_URL"
-          git fetch -q --depth=1 origin main
-          git update-ref refs/heads/ci refs/remotes/origin/main
+          base="$RUNNER_TEMP/base"
+          git init -q -b ci "$base"
+          git -C "$base" fetch -q --depth=1 "$BASE_REPO_URL" main:refs/remotes/origin/main
+          git -C "$base" update-ref refs/heads/ci refs/remotes/origin/main
+          echo "GIT_DIR=$base/.git" >> "$GITHUB_ENV"
+          echo "GIT_WORK_TREE=$PWD" >> "$GITHUB_ENV"
 
       - name: Check new migrations against what the servers already have
         run: bash webrtc/scripts/check-migrations.sh origin/main
@@ -188,25 +191,26 @@ jobs:
       # restored target directory keeps absolute paths into wherever it was built.
       CARGO_TARGET_DIR: /root/ad-target
       PG: ad-code-quality-${{ github.run_id }}
+      PGPORT: "5432"
+      DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      # In place of GitHub's services:, which the coordinator refuses. act runs each job on dind's
-      # own network, so the published port is on localhost, as it is on GitHub. pg_isready over
-      # TCP, because the entrypoint's first, initialising server listens on the socket only.
+      # In place of GitHub's services:, which the coordinator refuses. On dind's own network, as
+      # act runs the job: through a published port, sqlx got "unexpected response from
+      # SSLRequest: 0x00" (2026-10-21). pg_isready over TCP, because the entrypoint's first,
+      # initialising server listens on the socket only.
       - name: Start a throwaway Postgres
         run: |
-          docker run -d --rm --name "$PG" --label "ci.codequality=${{ github.run_id }}" \
+          docker run -d --rm --name "$PG" --label "ci.codequality=${{ github.run_id }}" --network host \
             -e POSTGRES_USER=postgres -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=postgres \
-            -p 127.0.0.1::5432 postgres:16 > /dev/null
+            postgres:16 -c listen_addresses=127.0.0.1 > /dev/null
           for _ in $(seq 1 60); do
             docker exec "$PG" pg_isready -h 127.0.0.1 -U postgres -q 2> /dev/null && break
             sleep 1
           done
-          port=$(docker port "$PG" 5432/tcp | head -1 | sed 's/.*://')
-          echo "PGPORT=$port" >> "$GITHUB_ENV"
-          echo "DATABASE_URL=postgres://postgres:postgres@localhost:$port/postgres" >> "$GITHUB_ENV"
+          docker exec "$PG" pg_isready -h 127.0.0.1 -U postgres
 
       # GitHub's runner PC has these preinstalled; catthehacker's image may not.
       - name: Install build dependencies
@@ -296,6 +300,12 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      # The wasm build compiles C for wasm32 with clang, which GitHub's runner PC has.
+      - name: Install build dependencies
+        run: |
+          sudo=$([ "$(id -u)" = 0 ] || echo sudo)
+          command -v clang > /dev/null || { $sudo apt-get update -qq && $sudo apt-get install -y -qq clang; }
 
       - name: Ensure cargo/rustup are on PATH
         run: echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
