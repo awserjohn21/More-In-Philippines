@@ -298,12 +298,11 @@ pub struct LawyerWithSpecialization {
     /// page and, if published, on public Nostr relays via kind 30777), only the underlying
     /// image/detail lookup stays self-scoped by JWT.
     pub has_badge: bool,
-    /// Name verified at approval (`lawyer_profiles.verified_name`); last-resort display name.
+    /// The lawyer's legal name, set at approval (`lawyer_profiles.verified_name`) and public (the Roll
+    /// of Attorneys already lists it): the lawyer card shows it first.
     pub verified_name: Option<String>,
     /// Last Nostr display name the lawyer saved through MIL - Online; fallback when relays fail.
     pub nostr_display_name: Option<String>,
-    /// Public name for the lawyer card; the same stored Nostr display name, never the verified name.
-    pub display_name: Option<String>,
     /// Where the lawyer is, as a geohash saved with their profile (`lawyer_profiles.geohash`); the
     /// app decodes it to sort "nearest". The city name is not stored: the app reads it from the
     /// lawyer's Nostr profile (`label.municipality`).

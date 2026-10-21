@@ -186,11 +186,11 @@ pub struct LawyersFilterQuery {
 
 /// Lists the lawyers clients can book, optionally only those in the chosen practice areas. An
 /// empty list means none matched; an error here shows as "Could not load lawyers" on the Dashboard.
-/// Each lawyer also carries `display_name`, `geohash` and `years_of_practice` for the lawyer cards,
+/// Each lawyer also carries `verified_name` (legal name), `nostr_display_name`, `geohash` and
+/// `years_of_practice` for the lawyer cards, with no sign-in needed. The last three are
 /// null until the lawyer saves them on their profile; the lawyer is listed anyway. There is no city
 /// name here: it lives in the lawyer's Nostr profile (`label.municipality`), which the app reads.
 pub async fn get_lawyers(
-    req: HttpRequest,
     pool: web::Data<sqlx::PgPool>,
     query: web::Query<LawyersFilterQuery>,
 ) -> Result<HttpResponse, ApiError> {
@@ -207,8 +207,7 @@ pub async fn get_lawyers(
     const SELECT_LAWYERS: &str = r#"SELECT u.id, u.npub,
                       COALESCE(array_agg(pa.name) FILTER (WHERE pa.name IS NOT NULL), '{}') AS specialization,
                       COALESCE(bool_or(ab.id IS NOT NULL), false) AS has_badge,
-                      lp.verified_name, lp.nostr_display_name,
-                      lp.nostr_display_name AS display_name, lp.geohash,
+                      lp.verified_name, lp.nostr_display_name, lp.geohash,
                       (EXTRACT(YEAR FROM now())::int - lp.practicing_since)::int AS years_of_practice
                FROM users u
                JOIN lawyer_approval_requests lar
@@ -240,17 +239,10 @@ pub async fn get_lawyers(
         .await
     };
 
-    let mut lawyers = result.map_err(|e| {
+    let lawyers = result.map_err(|e| {
         error!(error = ?e, "database query failed while fetching lawyers");
         ApiError::Db(e)
     })?;
-
-    // The verified name comes from identity evidence: signed-in users only, not the public list.
-    if check_auth_bearer(&req).is_err() {
-        for l in &mut lawyers {
-            l.verified_name = None;
-        }
-    }
 
     Ok(HttpResponse::Ok().json(lawyers))
 }

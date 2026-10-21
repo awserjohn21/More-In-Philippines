@@ -141,3 +141,16 @@ test('a lawyer sees an optional year field', () => {
   const field = screen.getByLabelText(/year admitted to the bar/i);
   expect(field).not.toBeRequired();
 });
+
+test.each(['201', '2099'])('a year of "%s" shows an error and blocks the save: nothing is published or sent', async (year) => {
+  const { showAlert } = jest.requireMock('../../components/Utils/AlertContext');
+  renderAccount({ address: '1 Colon St, Cebu', practicingSince: year });
+
+  expect(screen.getByText(/enter a year from 1900 to \d{4}, or leave it blank/i)).toBeTruthy();
+  save();
+
+  await waitFor(() => expect(showAlert).toHaveBeenCalledWith(expect.stringMatching(/enter a year from 1900/i), 'danger'));
+  expect(mockedPublish).not.toHaveBeenCalled();
+  expect(mockedAxios.post).not.toHaveBeenCalled();
+  expect(practiceDetailsCall()).toBeUndefined();
+});

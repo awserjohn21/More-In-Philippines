@@ -104,7 +104,8 @@ async fn lawyers_list_includes_profile_fields_when_present() {
     let rows = list(&lawyer.pool, "").await;
     let row = entry(&rows, &lawyer.npub);
 
-    assert_eq!(row["display_name"], "Atty. Reyes");
+    assert_eq!(row["nostr_display_name"], "Atty. Reyes");
+    assert!(row.get("display_name").is_none());
     assert_eq!(row["geohash"], "wdw4dg");
     assert!(row.get("city").is_none());
     assert_eq!(row["years_of_practice"], 12);
@@ -118,7 +119,7 @@ async fn lawyers_list_profile_fields_null_when_absent() {
     let rows = list(&lawyer.pool, "").await;
     let row = entry(&rows, &lawyer.npub);
 
-    assert!(row["display_name"].is_null());
+    assert!(row["nostr_display_name"].is_null());
     assert!(row["geohash"].is_null());
     assert!(row["years_of_practice"].is_null());
     assert_eq!(row["id"], lawyer.id);
@@ -130,7 +131,11 @@ async fn lawyers_list_profile_fields_null_when_absent() {
     assert!(filtered.iter().all(|r| r["npub"] != lawyer.npub));
 }
 
-async fn save_details(lawyer: &ApprovedLawyer, geohash: Option<&str>, year: Option<i32>) {
+async fn save_details(
+    lawyer: &ApprovedLawyer,
+    geohash: Option<Option<&str>>,
+    year: Option<Option<i32>>,
+) {
     let claims = Claims {
         sub: lawyer.npub.clone(),
         user_id: lawyer.id,
@@ -144,7 +149,7 @@ async fn save_details(lawyer: &ApprovedLawyer, geohash: Option<&str>, year: Opti
         claims,
         web::Data::new(lawyer.pool.clone()),
         web::Json(PracticeDetailsBody {
-            geohash: geohash.map(String::from),
+            geohash: geohash.map(|g| g.map(String::from)),
             practicing_since: year,
         }),
     )
@@ -152,26 +157,67 @@ async fn save_details(lawyer: &ApprovedLawyer, geohash: Option<&str>, year: Opti
     .unwrap();
 }
 
+async fn stored(lawyer: &ApprovedLawyer) -> serde_json::Value {
+    let rows = list(&lawyer.pool, "").await;
+    entry(&rows, &lawyer.npub).clone()
+}
+
 #[actix_web::test]
 #[ignore]
-async fn saving_stores_the_year_and_geohash_a_missing_geohash_keeps_it_and_blank_clears_it() {
+async fn saving_stores_the_year_and_geohash() {
     let lawyer = ApprovedLawyer::new(None, None, None).await;
 
-    save_details(&lawyer, Some(" WDW4DG "), Some(2016)).await;
-    let rows = list(&lawyer.pool, "").await;
-    let row = entry(&rows, &lawyer.npub);
+    save_details(&lawyer, Some(Some(" WDW4DG ")), Some(Some(2016))).await;
+
+    let row = stored(&lawyer).await;
     assert_eq!(row["geohash"], "wdw4dg");
     assert_eq!(row["years_of_practice"], chrono::Utc::now().year() - 2016);
+}
 
-    // The form could not geocode this time: no geohash sent, the stored one survives.
+#[actix_web::test]
+#[ignore]
+async fn a_missing_field_keeps_the_stored_value_and_null_or_blank_clears_it() {
+    let lawyer = ApprovedLawyer::new(Some("wdw4dg"), Some(2016), None).await;
+    let years = chrono::Utc::now().year() - 2016;
+
+    // Neither sent (nothing to change): both survive.
     save_details(&lawyer, None, None).await;
-    let rows = list(&lawyer.pool, "").await;
-    let row = entry(&rows, &lawyer.npub);
+    let row = stored(&lawyer).await;
+    assert_eq!(row["geohash"], "wdw4dg");
+    assert_eq!(row["years_of_practice"], years);
+
+    // Year null clears the year only.
+    save_details(&lawyer, None, Some(None)).await;
+    let row = stored(&lawyer).await;
     assert_eq!(row["geohash"], "wdw4dg");
     assert!(row["years_of_practice"].is_null());
 
-    // A blank address clears it.
-    save_details(&lawyer, Some("  "), None).await;
-    let rows = list(&lawyer.pool, "").await;
-    assert!(entry(&rows, &lawyer.npub)["geohash"].is_null());
+    // Geohash null clears the geohash only.
+    save_details(&lawyer, Some(None), None).await;
+    assert!(stored(&lawyer).await["geohash"].is_null());
+
+    // A blank geohash clears too.
+    save_details(&lawyer, Some(Some("wdw4dg")), Some(Some(2016))).await;
+    save_details(&lawyer, Some(Some("  ")), None).await;
+    let row = stored(&lawyer).await;
+    assert!(row["geohash"].is_null());
+    assert_eq!(row["years_of_practice"], years);
+}
+
+#[actix_web::test]
+#[ignore]
+async fn lawyers_list_shows_verified_name_without_a_token() {
+    let lawyer = ApprovedLawyer::new(None, None, Some("Atty. Reyes")).await;
+    sqlx::query(
+        "UPDATE lawyer_profiles SET verified_name = 'Maria Santos Reyes' WHERE user_id = $1",
+    )
+    .bind(lawyer.id)
+    .execute(&lawyer.pool)
+    .await
+    .unwrap();
+
+    let row = stored(&lawyer).await;
+
+    assert_eq!(row["verified_name"], "Maria Santos Reyes");
+    assert_eq!(row["nostr_display_name"], "Atty. Reyes");
 }

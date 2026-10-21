@@ -30,6 +30,7 @@ import { resetSharedMlsEngine, retireThisDevice } from "../../Utils/mlsEngineSha
 import { prepareChatForLogout } from "../../Chat/chatTabLock";
 import { resetIceServers } from "../../Utils/iceServers";
 import { usePracticeAreas } from "../../Utils/practiceAreas";
+import { practicingSinceError } from "../../Utils/practicingSince";
 import { confirmLogoutClearsChat } from "../../Chat/chatLogoutGuard";
 
 interface Props {
@@ -96,6 +97,7 @@ export default function AccountSettings({
   const { areas: areaOptions } = usePracticeAreas();
   const [file, setFile] = useState<File | null>(null);
   const [bannerFile, setBannerFile] = useState<File | null>(null);
+  const yearError = isLawyer ? practicingSinceError(practicingSince, new Date().getFullYear()) : null;
   const [npubCopied, setNpubCopied] = useState(false);
 
   const copyNpub = () => {
@@ -160,6 +162,11 @@ export default function AccountSettings({
   /** Uploads profile/banner (S3 or Blossom), then publishes kind-0 metadata. */
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
+    // Before any upload or publish: a half-typed year must not save the profile and wipe the stored year.
+    if (yearError) {
+      showAlert(yearError, "danger");
+      return;
+    }
     try {
       let uploadedUrl = picture;
       let uploadedBanner = banner;
@@ -175,7 +182,7 @@ export default function AccountSettings({
         uploadedBanner = serverType === "s3" ? await uploadS3(bannerFile) : await uploadMedia(bannerFile);
       }
 
-      const practicingSinceYear = isLawyer && /^\d{4}$/.test(practicingSince.trim()) ? Number(practicingSince.trim()) : undefined;
+      const practicingSinceYear = isLawyer && practicingSince.trim() ? Number(practicingSince.trim()) : undefined;
 
       let geocode;
       if (address) {
@@ -385,7 +392,8 @@ export default function AccountSettings({
             fullWidth
             size="small"
             slotProps={{ htmlInput: { inputMode: "numeric" } }}
-            helperText="Shown on your lawyer card as years in practice."
+            error={Boolean(yearError)}
+            helperText={yearError ?? "Shown on your lawyer card as years in practice."}
           />
         )}
         {/* Public key (npub) — read-only identity, copyable */}

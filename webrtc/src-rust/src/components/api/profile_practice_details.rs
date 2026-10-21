@@ -1,13 +1,14 @@
 //! `PUT /api/profile/practice_details`: the lawyer's location (a geohash) and the year they were
 //! admitted to the bar, stored so the Lawyers list (`GET /db_api/lawyers`) and the phone app can
 //! sort "nearest" and show "12 years" without reading Nostr relays. The lawyer's own Nostr profile
-//! carries both: the profile page publishes it, then sends the same values here. Both optional: no
-//! year clears it, and a blank geohash clears the location. Open to any lawyer, approved or not;
-//! the role is read from the `users` row, not the token.
+//! carries both: the profile page publishes it, then sends the same values here. Both optional,
+//! with one rule for each: a field left out keeps the stored value, and `null` (or a blank geohash)
+//! clears it. Open to any lawyer, approved or not; the role is read from the `users` row, not the
+//! token.
 
 use actix_web::{middleware::from_fn, web, HttpResponse};
 use chrono::Datelike;
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer};
 use sqlx::PgPool;
 use tracing::error;
 
@@ -28,11 +29,24 @@ pub fn configure(cfg: &mut web::ServiceConfig) {
     );
 }
 
+/// Tells a field that is missing (`None`) from one sent as `null` (`Some(None)`); serde's own
+/// `Option` folds both into `None`.
+fn present<'de, D, T>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Option::<T>::deserialize(deserializer).map(Some)
+}
+
 #[derive(Deserialize)]
 pub struct PracticeDetailsBody {
-    /// Missing leaves the stored geohash alone (the form could not geocode); blank clears it.
-    pub geohash: Option<String>,
-    pub practicing_since: Option<i32>,
+    /// Missing keeps the stored geohash (the form could not geocode); `null` or blank clears it.
+    #[serde(default, deserialize_with = "present")]
+    pub geohash: Option<Option<String>>,
+    /// Missing keeps the stored year; `null` clears it.
+    #[serde(default, deserialize_with = "present")]
+    pub practicing_since: Option<Option<i32>>,
 }
 
 /// Trims and lowercases; blank means "not set". Only geohash characters up to 12 are stored, so the
@@ -83,21 +97,25 @@ pub async fn put_practice_details(
     }
 
     let set_geohash = body.geohash.is_some();
-    let geohash = clean_geohash(body.geohash.as_deref())?;
+    let geohash = clean_geohash(body.geohash.as_ref().and_then(|g| g.as_deref()))?;
+    let set_year = body.practicing_since.is_some();
     let practicing_since =
-        check_practicing_since(body.practicing_since, chrono::Utc::now().year())?;
+        check_practicing_since(body.practicing_since.flatten(), chrono::Utc::now().year())?;
 
     sqlx::query(
         "INSERT INTO lawyer_profiles (user_id, geohash, practicing_since)
          VALUES ($1, $2, $3)
          ON CONFLICT (user_id) DO UPDATE
             SET geohash = CASE WHEN $4 THEN EXCLUDED.geohash ELSE lawyer_profiles.geohash END,
-                practicing_since = EXCLUDED.practicing_since, updated_at = now()",
+                practicing_since = CASE WHEN $5 THEN EXCLUDED.practicing_since
+                                        ELSE lawyer_profiles.practicing_since END,
+                updated_at = now()",
     )
     .bind(claims.user_id)
     .bind(&geohash)
     .bind(practicing_since)
     .bind(set_geohash)
+    .bind(set_year)
     .execute(pool.get_ref())
     .await
     .map_err(|e| {
@@ -111,6 +129,28 @@ pub async fn put_practice_details(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn parse(json: &str) -> PracticeDetailsBody {
+        serde_json::from_str(json).unwrap()
+    }
+
+    #[test]
+    fn a_missing_field_is_none_and_null_is_some_none() {
+        let body = parse("{}");
+        assert_eq!((body.geohash, body.practicing_since), (None, None));
+
+        let body = parse(r#"{"geohash": null, "practicing_since": null}"#);
+        assert_eq!(
+            (body.geohash, body.practicing_since),
+            (Some(None), Some(None))
+        );
+
+        let body = parse(r#"{"geohash": "wdw4dg", "practicing_since": 2014}"#);
+        assert_eq!(
+            (body.geohash, body.practicing_since),
+            (Some(Some("wdw4dg".to_string())), Some(Some(2014)))
+        );
+    }
 
     #[test]
     fn geohash_is_trimmed_and_lowercased() {
