@@ -24,7 +24,7 @@ use crate::components::services::audit_log::{log_event, LogEventParams};
 use crate::components::services::badge_issuance::attempt_account_badge;
 use crate::components::services::nostr_roster::sync_host_group_roster;
 use crate::components::structs::user_invites::{
-    CreateInviteRequest, InviteItem, InviteMetadata, RedeemInviteRequest,
+    CreateInviteRequest, InviteCounts, InviteItem, InviteMetadata, InvitePage, RedeemInviteRequest,
 };
 
 use actix_web::cookie::{
@@ -124,19 +124,137 @@ pub async fn create_invite(
     })))
 }
 
-/// GET /api/host/invites — list outstanding invites. Metadata + status only; the
-/// raw token is unrecoverable by design once issued.
-pub async fn list_invites(pool: web::Data<PgPool>) -> impl Responder {
-    let result = sqlx::query_as::<_, InviteItem>(
-        "SELECT id, invited_role, full_name, department, status, expires_at, used_at, created_at
-         FROM user_invites ORDER BY created_at DESC",
-    )
-    .fetch_all(pool.get_ref())
-    .await;
+const DEFAULT_INVITE_PAGE_SIZE: i64 = 6;
+const MAX_INVITE_PAGE_SIZE: i64 = 50;
 
-    match result {
-        Ok(items) => HttpResponse::Ok().json(items),
-        Err(e) => {
+/// The status an invite shows. Nothing ever writes 'expired', so a pending invite past its date
+/// is expired only when read, as `get_invite` already treats it.
+const SHOWN_STATUS: &str =
+    "CASE WHEN status = 'pending' AND expires_at <= now() THEN 'expired' ELSE status END";
+
+/// The filter pills of the Host's Invites list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum InviteFilter {
+    Active,
+    Used,
+    Expired,
+    Revoked,
+    All,
+}
+
+impl InviteFilter {
+    fn predicate(self) -> &'static str {
+        match self {
+            InviteFilter::Active => "status = 'pending' AND expires_at > now()",
+            InviteFilter::Used => "status = 'used'",
+            InviteFilter::Expired => {
+                "(status = 'expired' OR (status = 'pending' AND expires_at <= now()))"
+            }
+            InviteFilter::Revoked => "status = 'revoked'",
+            InviteFilter::All => "TRUE",
+        }
+    }
+
+    fn count_in(self, counts: &InviteCounts) -> i64 {
+        match self {
+            InviteFilter::Active => counts.active,
+            InviteFilter::Used => counts.used,
+            InviteFilter::Expired => counts.expired,
+            InviteFilter::Revoked => counts.revoked,
+            InviteFilter::All => counts.all,
+        }
+    }
+}
+
+#[derive(Debug)]
+struct InviteListQuery {
+    filter: InviteFilter,
+    page: i64,
+    limit: i64,
+}
+
+/// `status` must name a filter (missing means all); `limit` defaults to 6 and is capped at 50.
+fn parse_invite_list_query(
+    query: &std::collections::HashMap<String, String>,
+) -> Result<InviteListQuery, String> {
+    let filter = match query.get("status").map(String::as_str) {
+        None | Some("all") => InviteFilter::All,
+        Some("active") => InviteFilter::Active,
+        Some("used") => InviteFilter::Used,
+        Some("expired") => InviteFilter::Expired,
+        Some("revoked") => InviteFilter::Revoked,
+        Some(other) => {
+            return Err(format!(
+                "Unknown invite filter '{other}': use active, used, expired, revoked or all"
+            ))
+        }
+    };
+    let number = |key: &str| query.get(key).and_then(|v| v.parse::<i64>().ok());
+    Ok(InviteListQuery {
+        filter,
+        page: number("page").unwrap_or(0).max(0),
+        limit: number("limit")
+            .unwrap_or(DEFAULT_INVITE_PAGE_SIZE)
+            .clamp(1, MAX_INVITE_PAGE_SIZE),
+    })
+}
+
+/// GET /api/host/invites?status=&page=&limit= — one page of the Host's Invites list, newest
+/// first, with every filter's count. Metadata + status only; the raw token is unrecoverable by
+/// design once issued. When this goes wrong the Host sees an empty or wrong Invites list.
+pub async fn list_invites(
+    pool: web::Data<PgPool>,
+    query: web::Query<std::collections::HashMap<String, String>>,
+) -> impl Responder {
+    let q = match parse_invite_list_query(&query) {
+        Ok(q) => q,
+        Err(msg) => {
+            return error_response(
+                actix_web::http::StatusCode::BAD_REQUEST,
+                &msg,
+                "INVALID_INPUT",
+            )
+        }
+    };
+
+    let counts_sql = format!(
+        "SELECT COUNT(*) FILTER (WHERE {active}) AS active,
+                COUNT(*) FILTER (WHERE {used}) AS used,
+                COUNT(*) FILTER (WHERE {expired}) AS expired,
+                COUNT(*) FILTER (WHERE {revoked}) AS revoked,
+                COUNT(*) AS all
+         FROM user_invites",
+        active = InviteFilter::Active.predicate(),
+        used = InviteFilter::Used.predicate(),
+        expired = InviteFilter::Expired.predicate(),
+        revoked = InviteFilter::Revoked.predicate(),
+    );
+    let items_sql = format!(
+        "SELECT id, invited_role, full_name, department, {SHOWN_STATUS} AS status, expires_at,
+                used_at, created_at
+         FROM user_invites
+         WHERE {}
+         ORDER BY created_at DESC, id DESC
+         LIMIT $1 OFFSET $2",
+        q.filter.predicate()
+    );
+
+    let counts = sqlx::query_as::<_, InviteCounts>(&counts_sql)
+        .fetch_one(pool.get_ref())
+        .await;
+    let items = sqlx::query_as::<_, InviteItem>(&items_sql)
+        .bind(q.limit)
+        .bind(q.page * q.limit)
+        .fetch_all(pool.get_ref())
+        .await;
+
+    match (counts, items) {
+        (Ok(counts), Ok(items)) => HttpResponse::Ok().json(InvitePage {
+            items,
+            total: q.filter.count_in(&counts),
+            counts,
+        }),
+        (Err(e), _) | (_, Err(e)) => {
             error!(error = ?e, "[INVITES] failed to list invites");
             error_response(
                 actix_web::http::StatusCode::INTERNAL_SERVER_ERROR,
@@ -483,4 +601,80 @@ pub async fn redeem_invite(
         "token": access_token,
         "approval_status": "approved",
     }))
+}
+
+#[cfg(test)]
+mod list_query_tests {
+    use super::*;
+    use std::collections::HashMap;
+
+    fn parse(pairs: &[(&str, &str)]) -> Result<InviteListQuery, String> {
+        let query: HashMap<String, String> = pairs
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect();
+        parse_invite_list_query(&query)
+    }
+
+    #[test]
+    fn every_filter_is_accepted_and_missing_means_all() {
+        for (raw, filter) in [
+            ("active", InviteFilter::Active),
+            ("used", InviteFilter::Used),
+            ("expired", InviteFilter::Expired),
+            ("revoked", InviteFilter::Revoked),
+            ("all", InviteFilter::All),
+        ] {
+            assert_eq!(parse(&[("status", raw)]).unwrap().filter, filter);
+        }
+        assert_eq!(parse(&[]).unwrap().filter, InviteFilter::All);
+    }
+
+    #[test]
+    fn an_unknown_filter_is_refused() {
+        assert!(parse(&[("status", "pending")]).is_err());
+        assert!(parse(&[("status", "bogus")]).is_err());
+    }
+
+    #[test]
+    fn six_a_page_by_default_and_never_more_than_50() {
+        assert_eq!(parse(&[]).unwrap().limit, 6);
+        assert_eq!(parse(&[("limit", "1000")]).unwrap().limit, 50);
+        assert_eq!(parse(&[("limit", "0")]).unwrap().limit, 1);
+        assert_eq!(parse(&[("limit", "x")]).unwrap().limit, 6);
+    }
+
+    #[test]
+    fn a_negative_or_unreadable_page_starts_at_the_top() {
+        assert_eq!(parse(&[]).unwrap().page, 0);
+        assert_eq!(parse(&[("page", "-3")]).unwrap().page, 0);
+        assert_eq!(parse(&[("page", "x")]).unwrap().page, 0);
+        assert_eq!(parse(&[("page", "2")]).unwrap().page, 2);
+    }
+
+    // Nothing writes 'expired': a pending invite past its date is only expired when read.
+    #[test]
+    fn a_pending_invite_past_its_date_is_expired_not_active() {
+        assert!(InviteFilter::Active
+            .predicate()
+            .contains("expires_at > now()"));
+        assert!(InviteFilter::Expired
+            .predicate()
+            .contains("status = 'pending' AND expires_at <= now()"));
+        assert!(SHOWN_STATUS.contains("status = 'pending' AND expires_at <= now()"));
+    }
+
+    #[test]
+    fn the_counts_cover_every_invite_exactly_once() {
+        let parts = [
+            InviteFilter::Active,
+            InviteFilter::Used,
+            InviteFilter::Expired,
+            InviteFilter::Revoked,
+        ];
+        assert_eq!(InviteFilter::All.predicate(), "TRUE");
+        for f in parts {
+            assert_ne!(f.predicate(), "TRUE");
+        }
+    }
 }

@@ -27,6 +27,26 @@ pub struct InviteItem {
     pub created_at: DateTime<Utc>,
 }
 
+/// How many invites each filter of the Host's Invites list holds. `all` is the other four
+/// together: every invite is in exactly one of them.
+#[derive(Debug, Serialize, sqlx::FromRow)]
+pub struct InviteCounts {
+    pub active: i64,
+    pub used: i64,
+    pub expired: i64,
+    pub revoked: i64,
+    pub all: i64,
+}
+
+/// `GET /api/host/invites` response: one page of the chosen filter, its total, and every
+/// filter's count for the pills.
+#[derive(Debug, Serialize)]
+pub struct InvitePage {
+    pub items: Vec<InviteItem>,
+    pub total: i64,
+    pub counts: InviteCounts,
+}
+
 /// Public metadata for the accept-invite page, resolved from the path token.
 #[derive(Debug, Serialize)]
 pub struct InviteMetadata {

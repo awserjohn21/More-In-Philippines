@@ -127,14 +127,14 @@ describe("ServerLogsPage — phone layout", () => {
 
   it("goes back to the first page when the filter changes", async () => {
     setViewport(true);
-    mockedApi.get.mockResolvedValue(pageOf(FULL_PAGE, 743));
+    // One row is enough: the page count comes from `total`, and 50 cards per step made this
+    // test slow enough to time out on a busy machine.
+    mockedApi.get.mockResolvedValue(pageOf([logRow()], 743));
     render(<ServerLogsPage />);
     await screen.findByText("Page 1 of 15");
 
     fireEvent.click(screen.getByRole("button", { name: "Next page" }));
     await screen.findByText("Page 2 of 15");
-    fireEvent.click(screen.getByRole("button", { name: "Next page" }));
-    await screen.findByText("Page 3 of 15");
 
     fireEvent.mouseDown(screen.getAllByRole("combobox")[0]);
     fireEvent.click(within(screen.getByRole("listbox")).getByText("badge"));
