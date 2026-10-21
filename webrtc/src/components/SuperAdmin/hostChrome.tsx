@@ -1,5 +1,5 @@
 import { Fragment } from "react";
-import { Box, IconButton, Typography } from "@mui/material";
+import { Box, Button, IconButton, Typography } from "@mui/material";
 
 /**
  * Chrome shared by the Host Dashboard panes, extracted once each pattern had a second
@@ -172,6 +172,24 @@ export function Pager({
         disabled={page >= pageCount - 1}
         onClick={() => onChange(Math.min(pageCount - 1, page + 1))}
       />
+    </Box>
+  );
+}
+
+/** A finger can't hit a row of 28 px page numbers, so a phone gets two big buttons. */
+export function PhonePager({ page, pageCount, onChange }: { page: number; pageCount: number; onChange: (page: number) => void }) {
+  if (pageCount <= 1) return null;
+  return (
+    <Box sx={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", alignItems: "center", gap: 1, width: "100%" }}>
+      <Button variant="outlined" aria-label="Previous page" disabled={page === 0} onClick={() => onChange(page - 1)} sx={{ minHeight: 44, textTransform: "none" }}>
+        ‹ Previous
+      </Button>
+      <Typography variant="body2" sx={{ textAlign: "center", color: "text.secondary" }}>
+        Page {page + 1} of {pageCount}
+      </Typography>
+      <Button variant="outlined" aria-label="Next page" disabled={page >= pageCount - 1} onClick={() => onChange(page + 1)} sx={{ minHeight: 44, textTransform: "none" }}>
+        Next ›
+      </Button>
     </Box>
   );
 }

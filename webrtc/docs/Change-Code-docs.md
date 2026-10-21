@@ -190,8 +190,9 @@ for the next free number, not `ls db/migrations/`. As of this write-up its comme
 | `112` | teammate-f-dev | `112_refresh_tokens_per_session.sql` — drops `refresh_tokens_unique` (one session per user) and keys sessions by `token_hash`, so a second browser or device no longer signs the first one out. |
 | `113` | pagination | `113_lawyer_time_slots_client_index.sql` — index on `lawyer_time_slots (client_id, start_time, id)` for a client's own bookings: My Consultations' active list, its paged completed/cancelled history and `/summary`. Additive only. |
 | `115` | pagination | `115_audit_logs_badge_request_index.sql` — partial index on `audit_logs ((details ->> 'lawyer_npub'), occurred_at DESC)` for badge-request events: the Host's Lawyer onboarding list looks up each lawyer's latest one to put pending badge requests first, and counts the waiting requests. Additive only. `114` is claimed on another branch. |
+| `116` | pagination | `116_audit_logs_category_occurred_index.sql` — index on `audit_logs (category, occurred_at DESC)` for Server Logs filtered by category, newest first; the handler now sends a plain `category = $1` so generic plans can use it. Additive only (the one-column category index becomes redundant, not dropped). |
 
-Next free number: **116**.
+Next free number: **117**.
 
 **Check the branches, not just this line.** The "next free number" above is only as fresh as
 the last person to edit it, and `067`–`070` sat unrecorded here while they existed on

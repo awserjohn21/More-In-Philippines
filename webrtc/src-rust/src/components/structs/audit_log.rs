@@ -15,3 +15,11 @@ pub struct AuditLogItem {
     pub message: String,
     pub details: Option<serde_json::Value>,
 }
+
+/// `GET /api/audit_logs` response: one page, plus how many entries match the filters in all,
+/// so the Server Logs pager can number its pages.
+#[derive(Debug, Serialize)]
+pub struct AuditLogPage {
+    pub items: Vec<AuditLogItem>,
+    pub total: i64,
+}

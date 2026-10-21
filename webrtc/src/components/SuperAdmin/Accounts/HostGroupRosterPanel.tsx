@@ -4,18 +4,15 @@ import api, { extractApiError } from "../../Utils/apiClient";
 import { showAlert } from "../../Utils/AlertContext";
 import { SectionRule, SoftChip } from "../hostChrome";
 
-/** One member of the host-group roster, from `GET /api/host/organization/roster`. */
-interface HostGroupRosterMember {
-  user_id: number;
-  npub: string;
-}
-
+/** `GET /api/host/organization/roster`. `member_count` is what the last publish listed. */
 interface HostGroupRosterResponse {
-  members: HostGroupRosterMember[];
+  current_member_count: number;
   last_event_id: string | null;
   last_published_at: string | null;
   member_count: number;
 }
+
+const members = (n: number) => `${n} member${n === 1 ? "" : "s"}`;
 
 /**
  * Super-Admin panel for the NIP-51 kind-30000 host-group roster (see
@@ -74,11 +71,13 @@ function HostGroupRosterPanel() {
       {!loading && data && (
         <Stack spacing={1.5}>
           <Stack direction="row" spacing={1} sx={{ alignItems: "center", flexWrap: "wrap" }}>
-            <SoftChip label={`${data.member_count} member${data.member_count === 1 ? "" : "s"}`} tone="sage" />
+            <SoftChip label={members(data.current_member_count)} tone="sage" />
             {data.last_published_at ? (
               <Typography variant="body2" color="text.secondary">
                 Last published {new Date(data.last_published_at).toLocaleString()}
                 {data.last_event_id && ` (event ${data.last_event_id.slice(0, 12)}…)`}
+                {data.member_count !== data.current_member_count &&
+                  ` · ${members(data.member_count)} at that publish`}
               </Typography>
             ) : (
               <Typography variant="body2" color="text.secondary">Never published.</Typography>

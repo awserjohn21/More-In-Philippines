@@ -1,9 +1,9 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 
-// The real DataGrid measures itself through ResizeObserver, which jsdom reports as 0x0 — with
-// `rowCount={-1}` (server-side pagination, unknown total) it never settles and the suite hangs.
-// Stubbed to a marker so the desktop branch is still assertable. No other suite in this repo
-// mounts a real DataGrid, for the same reason.
+// The real DataGrid measures itself through ResizeObserver, which jsdom reports as 0x0, and the
+// suite hangs waiting for it. Stubbed to a marker so the desktop branch is still assertable; the
+// page footer sits outside the grid, so it renders for real. No other suite in this repo mounts a
+// real DataGrid, for the same reason.
 jest.mock("@mui/x-data-grid", () => ({
   __esModule: true,
   DataGrid: () => <div data-testid="data-grid" />,
@@ -41,6 +41,13 @@ function logRow(overrides: Record<string, unknown> = {}) {
   };
 }
 
+/** One page of the endpoint's `{ items, total }` answer. */
+function pageOf(items: ReturnType<typeof logRow>[], total = items.length) {
+  return { data: { items, total } };
+}
+
+const FULL_PAGE = Array.from({ length: 50 }, (_, i) => logRow({ id: i + 1 }));
+
 /** jsdom reports 0px, so every breakpoint has to be answered explicitly. */
 function setViewport(isPhone: boolean) {
   window.matchMedia = jest.fn().mockImplementation((query: string) => ({
@@ -56,7 +63,7 @@ function setViewport(isPhone: boolean) {
 
 describe("ServerLogsPage — phone layout", () => {
   beforeEach(() => {
-    mockedApi.get.mockResolvedValue({ data: [logRow()] });
+    mockedApi.get.mockResolvedValue(pageOf([logRow()]));
   });
 
   it("renders cards instead of the grid, so nothing needs sideways scrolling", async () => {
@@ -85,35 +92,87 @@ describe("ServerLogsPage — phone layout", () => {
 
   it("says so when a filter matches nothing, rather than leaving an empty box", async () => {
     setViewport(true);
-    mockedApi.get.mockResolvedValue({ data: [] });
+    mockedApi.get.mockResolvedValue(pageOf([]));
     render(<ServerLogsPage />);
 
     expect(await screen.findByText(/No log entries for this filter/)).toBeInTheDocument();
   });
 
-  it("offers a next page on a full page and refetches by offset", async () => {
-    // A full page is the only available hint that more rows may exist: pagination is
-    // server-side with `rowCount={-1}`, so there is no total to page against.
+  it("pages with Previous / Next and says which page of how many", async () => {
     setViewport(true);
-    const full = Array.from({ length: 50 }, (_, i) => logRow({ id: i + 1 }));
-    mockedApi.get.mockResolvedValue({ data: full });
+    mockedApi.get.mockResolvedValue(pageOf(FULL_PAGE, 743));
     render(<ServerLogsPage />);
-    await screen.findAllByText("Signature verification failed for npub1abc");
 
-    fireEvent.click(screen.getByRole("button", { name: /page 2/i }));
+    expect(await screen.findByText("Page 1 of 15")).toBeInTheDocument();
+    expect(screen.getByText("1–50 of 743")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Next page" }));
 
     // Offset, not a page number: the endpoint takes limit/offset, so page 2 of 50 is offset 50.
     await waitFor(() =>
       expect(mockedApi.get).toHaveBeenLastCalledWith(expect.stringContaining("offset=50")),
     );
+    expect(await screen.findByText("Page 2 of 15")).toBeInTheDocument();
+    expect(screen.getByText("51–100 of 743")).toBeInTheDocument();
   });
 
-  it("offers no next page on a short page, since that is the last one", async () => {
+  it("shows no pager when everything fits on one page", async () => {
     setViewport(true);
     render(<ServerLogsPage />);
     await screen.findByText("Signature verification failed for npub1abc");
 
-    // One row against a page size of 50 — paging forward would fetch nothing.
-    expect(screen.queryByRole("button", { name: /page 2/i })).not.toBeInTheDocument();
+    expect(screen.getByText("1–1 of 1")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Next page" })).not.toBeInTheDocument();
+  });
+
+  it("goes back to the first page when the filter changes", async () => {
+    setViewport(true);
+    mockedApi.get.mockResolvedValue(pageOf(FULL_PAGE, 743));
+    render(<ServerLogsPage />);
+    await screen.findByText("Page 1 of 15");
+
+    fireEvent.click(screen.getByRole("button", { name: "Next page" }));
+    await screen.findByText("Page 2 of 15");
+    fireEvent.click(screen.getByRole("button", { name: "Next page" }));
+    await screen.findByText("Page 3 of 15");
+
+    fireEvent.mouseDown(screen.getAllByRole("combobox")[0]);
+    fireEvent.click(within(screen.getByRole("listbox")).getByText("badge"));
+
+    await waitFor(() =>
+      expect(mockedApi.get).toHaveBeenLastCalledWith(expect.stringContaining("category=badge")),
+    );
+    expect(mockedApi.get).toHaveBeenLastCalledWith(expect.stringContaining("offset=0"));
+    expect(await screen.findByText("Page 1 of 15")).toBeInTheDocument();
+  });
+});
+
+describe("ServerLogsPage — desktop pager", () => {
+  beforeEach(() => {
+    setViewport(false);
+    mockedApi.get.mockResolvedValue(pageOf(FULL_PAGE, 743));
+  });
+
+  it("shows the range and a gapped pager, the same footer as Lawyer onboarding", async () => {
+    render(<ServerLogsPage />);
+
+    expect(await screen.findByText("1–50 of 743")).toBeInTheDocument();
+    for (const n of [1, 2, 3, 15]) {
+      expect(screen.getByRole("button", { name: `Page ${n}` })).toBeInTheDocument();
+    }
+    expect(screen.queryByRole("button", { name: "Page 4" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Page 1" })).toHaveAttribute("aria-current", "page");
+  });
+
+  it("asks for the page that was clicked", async () => {
+    render(<ServerLogsPage />);
+    await screen.findByText("1–50 of 743");
+
+    fireEvent.click(screen.getByRole("button", { name: "Page 15" }));
+
+    await waitFor(() =>
+      expect(mockedApi.get).toHaveBeenLastCalledWith(expect.stringContaining("offset=700")),
+    );
+    expect(mockedApi.get).toHaveBeenLastCalledWith(expect.stringContaining("limit=50"));
   });
 });

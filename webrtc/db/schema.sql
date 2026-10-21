@@ -4989,4 +4989,11 @@ CREATE INDEX IF NOT EXISTS idx_audit_logs_badge_request_npub
     WHERE category = 'badge'
       AND event_type IN ('badge.requested', 'badge.request_approved', 'badge.request_rejected');
 
+-- ---------------------------------------------------------------------------
+-- Mirror of db/migrations/116_audit_logs_category_occurred_index.sql. Server Logs filtered by
+-- category, newest first. CI loads only this file.
+-- ---------------------------------------------------------------------------
+CREATE INDEX IF NOT EXISTS idx_audit_logs_category_occurred_at
+    ON public.audit_logs (category, occurred_at DESC);
+
 

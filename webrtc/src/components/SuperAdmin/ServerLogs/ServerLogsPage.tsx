@@ -1,12 +1,12 @@
 import { useEffect, useState } from "react";
 import {
-  Box, Card, Chip, MenuItem, Pagination, Select, Stack, Typography,
+  Box, Card, Chip, MenuItem, Paper, Select, Stack, Typography,
   useMediaQuery, useTheme,
 } from "@mui/material";
-import { DataGrid, GridColDef, GridPaginationModel } from "@mui/x-data-grid";
+import { DataGrid, GridColDef } from "@mui/x-data-grid";
 import api from "../../Utils/apiClient";
 import { showAlert } from "../../Utils/AlertContext";
-import { HostPageHeader } from "../hostChrome";
+import { HostPageHeader, Pager, PhonePager } from "../hostChrome";
 
 interface AuditLogItem {
   id: number;
@@ -20,6 +20,14 @@ interface AuditLogItem {
   message: string;
   details: Record<string, unknown> | null;
 }
+
+interface AuditLogPage {
+  items: AuditLogItem[];
+  total: number;
+}
+
+// Fixed, with no rows-per-page picker, so the footer matches Lawyer onboarding's.
+const PAGE_SIZE = 50;
 
 // Mirrors audit_logs_category_check (db/dump.sql) -- keep in sync. A category present in
 // the DB constraint but absent from this list is simply unfilterable in the UI, not an
@@ -115,15 +123,16 @@ function LogCard({ item }: { item: AuditLogItem }) {
   );
 }
 
-/** MUI DataGrid, same pattern as LawyerScreeningQueuePage.tsx — server-side pagination + filters. */
+/** MUI DataGrid for the rows; paging and its footer are Lawyer onboarding's, from hostChrome. */
 function ServerLogsPage() {
   const theme = useTheme();
   const isPhone = useMediaQuery(theme.breakpoints.down("sm"));
   const [rows, setRows] = useState<AuditLogItem[]>([]);
   const [loading, setLoading] = useState(false);
+  const [total, setTotal] = useState(0);
   const [category, setCategory] = useState("all");
   const [severity, setSeverity] = useState("all");
-  const [paginationModel, setPaginationModel] = useState<GridPaginationModel>({ page: 0, pageSize: 50 });
+  const [page, setPage] = useState(0);
 
   useEffect(() => {
     const fetchLogs = async () => {
@@ -132,11 +141,12 @@ function ServerLogsPage() {
         const params = new URLSearchParams();
         if (category !== "all") params.set("category", category);
         if (severity !== "all") params.set("severity", severity);
-        params.set("limit", String(paginationModel.pageSize));
-        params.set("offset", String(paginationModel.page * paginationModel.pageSize));
+        params.set("limit", String(PAGE_SIZE));
+        params.set("offset", String(page * PAGE_SIZE));
 
-        const resp = await api.get<AuditLogItem[]>(`/api/audit_logs?${params.toString()}`);
-        setRows(resp.data);
+        const resp = await api.get<AuditLogPage>(`/api/audit_logs?${params.toString()}`);
+        setRows(resp.data.items);
+        setTotal(resp.data.total);
       } catch (err) {
         console.error("[ServerLogsPage] failed to load audit logs:", err);
         showAlert("Could not load server logs. Please refresh to try again.", "warning");
@@ -145,7 +155,30 @@ function ServerLogsPage() {
       }
     };
     fetchLogs();
-  }, [category, severity, paginationModel]);
+  }, [category, severity, page]);
+
+  const pageCount = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  const rangeStart = rows.length === 0 ? 0 : page * PAGE_SIZE + 1;
+  const rangeEnd = page * PAGE_SIZE + rows.length;
+
+  const pageFooter = (
+    <Box
+      sx={{
+        display: "flex", alignItems: "center", justifyContent: "space-between",
+        flexWrap: "wrap", gap: 1,
+        px: 2, py: 1.25,
+        bgcolor: "brand.surface2",
+        borderTop: "1px solid", borderColor: "divider",
+      }}
+    >
+      <Typography sx={{ fontSize: "0.66rem", color: "text.secondary" }}>
+        {rangeStart}–{rangeEnd} of {total}
+      </Typography>
+      {isPhone
+        ? <PhonePager page={page} pageCount={pageCount} onChange={setPage} />
+        : <Pager page={page} pageCount={pageCount} onChange={setPage} ellipsis />}
+    </Box>
+  );
 
   const filterSx = {
     height: 38,
@@ -156,25 +189,17 @@ function ServerLogsPage() {
 
   return (
     <Box>
-      <HostPageHeader
-        title="Server logs"
-        eyebrow="Audit trail"
-        right={
-          <Typography sx={{ fontSize: "0.72rem", color: "text.secondary", whiteSpace: "nowrap" }}>
-            {rows.length} shown · page {paginationModel.page + 1}
-          </Typography>
-        }
-      />
+      <HostPageHeader title="Server logs" eyebrow="Audit trail" />
 
       <Box sx={{ display: "flex", gap: 1, mb: 2, flexWrap: "wrap" }}>
-        <Select size="small" value={category} onChange={(e) => setCategory(e.target.value)} sx={filterSx}>
+        <Select size="small" value={category} onChange={(e) => { setCategory(e.target.value); setPage(0); }} sx={filterSx}>
           {CATEGORIES.map((c) => (
             <MenuItem key={c} value={c} sx={{ fontSize: "0.76rem" }}>
               {c === "all" ? "All categories" : c}
             </MenuItem>
           ))}
         </Select>
-        <Select size="small" value={severity} onChange={(e) => setSeverity(e.target.value)} sx={filterSx}>
+        <Select size="small" value={severity} onChange={(e) => { setSeverity(e.target.value); setPage(0); }} sx={filterSx}>
           {SEVERITIES.map((s) => (
             <MenuItem key={s} value={s} sx={{ fontSize: "0.76rem" }}>
               {s === "all" ? "All severities" : s}
@@ -199,24 +224,13 @@ function ServerLogsPage() {
             <LogCard key={item.id} item={item} />
           ))}
 
-          {/* Pagination is server-side with an unknown total, so this offers next/previous
-              rather than a page count it cannot know. Disabled forward at a short page, which
-              is the only signal available that this is the last one. */}
-          {rows.length > 0 && (
-            <Pagination
-              count={rows.length < paginationModel.pageSize ? paginationModel.page + 1 : paginationModel.page + 2}
-              page={paginationModel.page + 1}
-              onChange={(_, page) => setPaginationModel((prev) => ({ ...prev, page: page - 1 }))}
-              siblingCount={0}
-              boundaryCount={1}
-              sx={{ alignSelf: "center", mt: 1, "& .MuiPaginationItem-root": { minWidth: 44, height: 44 } }}
-            />
-          )}
+          <Paper elevation={0} sx={{ border: "1px solid", borderColor: "divider", overflow: "hidden" }}>
+            {pageFooter}
+          </Paper>
         </Stack>
       ) : (
       <Box
         sx={{
-          height: 600,
           bgcolor: "background.paper",
           border: "1px solid",
           borderColor: "divider",
@@ -224,37 +238,35 @@ function ServerLogsPage() {
           overflow: "hidden",
         }}
       >
-        <DataGrid
-          rows={rows}
-          columns={columns}
-          loading={loading}
-          paginationModel={paginationModel}
-          onPaginationModelChange={setPaginationModel}
-          paginationMode="server"
-          pageSizeOptions={[25, 50, 100]}
-          rowCount={-1}
-          disableRowSelectionOnClick
-          sx={{
-            border: "none",
-            fontSize: "0.72rem",
-            // The dark head is the dashboard's table signature; DataGrid paints the header
-            // row and each cell separately, so both have to be set.
-            "& .MuiDataGrid-columnHeaders, & .MuiDataGrid-columnHeader": {
-              bgcolor: "brand.thead",
-              color: "brand.onDark",
-              borderBottom: "none",
-            },
-            "& .MuiDataGrid-columnHeaderTitle": {
-              fontSize: "0.55rem",
-              letterSpacing: "0.16em",
-              textTransform: "uppercase",
-              fontWeight: 500,
-            },
-            "& .MuiDataGrid-columnSeparator": { display: "none" },
-            "& .MuiDataGrid-cell": { borderColor: "divider" },
-            "& .MuiDataGrid-footerContainer": { borderColor: "divider" },
-          }}
-        />
+        <Box sx={{ height: 600 }}>
+          <DataGrid
+            rows={rows}
+            columns={columns}
+            loading={loading}
+            hideFooter
+            disableRowSelectionOnClick
+            sx={{
+              border: "none",
+              fontSize: "0.72rem",
+              // The dark head is the dashboard's table signature; DataGrid paints the header
+              // row and each cell separately, so both have to be set.
+              "& .MuiDataGrid-columnHeaders, & .MuiDataGrid-columnHeader": {
+                bgcolor: "brand.thead",
+                color: "brand.onDark",
+                borderBottom: "none",
+              },
+              "& .MuiDataGrid-columnHeaderTitle": {
+                fontSize: "0.55rem",
+                letterSpacing: "0.16em",
+                textTransform: "uppercase",
+                fontWeight: 500,
+              },
+              "& .MuiDataGrid-columnSeparator": { display: "none" },
+              "& .MuiDataGrid-cell": { borderColor: "divider" },
+            }}
+          />
+        </Box>
+        {pageFooter}
       </Box>
       )}
     </Box>
