@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   Box, Typography, Table, TableBody, TableCell, TableContainer,
@@ -117,6 +117,16 @@ interface LawyerApplication {
 }
 
 type StatusFilter = "all" | "pending" | "approved" | "rejected";
+
+/** One page of `GET /api/host/lawyers?status&page&limit`. `counts` covers every status,
+ *  so the filter tabs stay right whichever page is on screen. */
+interface LawyerPage {
+  items: LawyerApplication[];
+  total: number;
+  counts: Record<StatusFilter, number>;
+}
+
+const NO_COUNTS: Record<StatusFilter, number> = { all: 0, pending: 0, approved: 0, rejected: 0 };
 
 function statusChip(status: string) {
   const map: Record<string, { label: string; color: "warning" | "success" | "error" | "default" }> = {
@@ -310,7 +320,11 @@ function LawyerCleanupToggle() {
 }
 
 function PendingLawyersList() {
-  const [lawyers, setLawyers] = useState<LawyerApplication[]>([]);
+  const [items, setItems] = useState<LawyerApplication[]>([]);
+  const [total, setTotal] = useState(0);
+  const [counts, setCounts] = useState<Record<StatusFilter, number>>(NO_COUNTS);
+  const [reloadKey, setReloadKey] = useState(0);
+  const latestRequestRef = useRef(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState<StatusFilter>("all");
@@ -326,39 +340,36 @@ function PendingLawyersList() {
   const theme = useTheme();
   const isMobile = useMediaQuery(theme.breakpoints.down("md"));
 
+  // The server filters, orders (pending badge requests first) and pages; a tab or page
+  // change is one request for six rows. Only the newest request may write state, so a
+  // slow answer for a tab the user already left can't replace the one on screen.
   useEffect(() => {
+    const requestId = ++latestRequestRef.current;
     api
-      .get("/api/host/lawyers")
-      .then((r) => setLawyers(r.data))
-      .catch((e) => setError(extractApiError(e)))
-      .finally(() => setLoading(false));
-  }, []);
+      .get<LawyerPage>("/api/host/lawyers", { params: { status: filter, page: rawPage, limit: PAGE_SIZE } })
+      .then((r) => {
+        if (requestId !== latestRequestRef.current) return;
+        setItems(r.data.items);
+        setTotal(r.data.total);
+        setCounts(r.data.counts);
+        setError(null);
+      })
+      .catch((e) => {
+        if (requestId === latestRequestRef.current) setError(extractApiError(e));
+      })
+      .finally(() => {
+        if (requestId === latestRequestRef.current) setLoading(false);
+      });
+  }, [filter, rawPage, reloadKey]);
 
-  const counts = {
-    all:      lawyers.length,
-    pending:  lawyers.filter((l) => l.approval_status === "pending").length,
-    approved: lawyers.filter((l) => l.approval_status === "approved").length,
-    rejected: lawyers.filter((l) => l.approval_status === "rejected").length,
-  };
-
-  const filtered = filter === "all" ? lawyers : lawyers.filter((l) => l.approval_status === filter);
-  // Pending badge requests float to the top regardless of the active filter —
-  // they need review attention independent of the lawyer's (already-approved)
-  // approval_status. Stable sort preserves relative order otherwise.
-  const visible = [...filtered].sort((a, b) => {
-    const aPending = a.badge_request_status === "pending" ? 1 : 0;
-    const bPending = b.badge_request_status === "pending" ? 1 : 0;
-    return bPending - aPending;
-  });
+  const reload = () => setReloadKey((k) => k + 1);
 
   async function handleApproveBadgeRequest(npub: string) {
     setBadgeRequestNpub(npub);
     setBadgeRequestError(null);
     try {
       await api.post(`/api/host/lawyers/${encodeURIComponent(npub)}/badge_request/approve`);
-      setLawyers((prev) =>
-        prev.map((l) => (l.npub === npub ? { ...l, has_badge: true, badge_request_status: null } : l))
-      );
+      reload();
     } catch (e) {
       setBadgeRequestError(extractApiError(e) || "Failed to approve badge request");
     } finally {
@@ -375,9 +386,7 @@ function PendingLawyersList() {
       await api.post(`/api/host/lawyers/${encodeURIComponent(npub)}/badge_request/reject`, {
         feedback: rejectBadgeFeedback.trim(),
       });
-      setLawyers((prev) =>
-        prev.map((l) => (l.npub === npub ? { ...l, badge_request_status: "rejected" } : l))
-      );
+      reload();
       setRejectBadgeNpub(null);
       setRejectBadgeFeedback("");
     } catch (e) {
@@ -387,13 +396,15 @@ function PendingLawyersList() {
     }
   }
 
-  const pageCount = Math.max(1, Math.ceil(visible.length / PAGE_SIZE));
-  // Clamp rather than store a page that no longer exists — deleting the last row of the last
-  // page would otherwise leave the table blank until the filter is touched.
+  const pageCount = Math.max(1, Math.ceil(total / PAGE_SIZE));
   const page = Math.min(rawPage, pageCount - 1);
-  const pageRows = visible.slice(page * PAGE_SIZE, page * PAGE_SIZE + PAGE_SIZE);
-  const rangeStart = visible.length === 0 ? 0 : page * PAGE_SIZE + 1;
-  const rangeEnd = page * PAGE_SIZE + pageRows.length;
+  // Deleting the last row of the last page leaves `rawPage` past the end; step back so the
+  // effect asks for a page that exists instead of showing an empty table.
+  useEffect(() => {
+    if (rawPage > pageCount - 1) setPage(pageCount - 1);
+  }, [rawPage, pageCount]);
+  const rangeStart = items.length === 0 ? 0 : page * PAGE_SIZE + 1;
+  const rangeEnd = page * PAGE_SIZE + items.length;
 
   async function handleDeleteConfirm() {
     if (!confirmNpub) return;
@@ -403,7 +414,7 @@ function PendingLawyersList() {
     setDeleteError(null);
     try {
       await api.delete(`/api/host/lawyers/${encodeURIComponent(npub)}/delete`);
-      setLawyers((prev) => prev.filter((l) => l.npub !== npub));
+      reload();
     } catch (e: unknown) {
       // Two failures worth naming precisely, both newly reachable now that deletion actually
       // works: ACCOUNT_HAS_HISTORY (the lawyer filed or was assigned support tickets, so the
@@ -452,6 +463,23 @@ function PendingLawyersList() {
         ))}
       </TableRow>
     </TableHead>
+  );
+
+  const pageFooter = (
+    <Box
+      sx={{
+        display: "flex", alignItems: "center", justifyContent: "space-between",
+        flexWrap: "wrap", gap: 1,
+        px: 2, py: 1.25,
+        bgcolor: "brand.surface2",
+        borderTop: "1px solid", borderColor: "divider",
+      }}
+    >
+      <Typography sx={{ fontSize: "0.66rem", color: "text.secondary" }}>
+        {rangeStart}–{rangeEnd} of {total}
+      </Typography>
+      <Pager page={page} pageCount={pageCount} onChange={setPage} />
+    </Box>
   );
 
   return (
@@ -536,7 +564,7 @@ function PendingLawyersList() {
       )}
 
       {/* Empty state — works at all sizes */}
-      {!loading && !error && visible.length === 0 && (
+      {!loading && !error && items.length === 0 && (
         <Box sx={{ textAlign: "center", py: 8 }}>
           <GavelIcon sx={{ fontSize: 56, mb: 1.5, color: "text.disabled" }} />
           <Typography variant="h6" color="text.secondary">
@@ -551,9 +579,9 @@ function PendingLawyersList() {
       )}
 
       {/* Mobile card list */}
-      {isMobile && !loading && visible.length > 0 && (
+      {isMobile && !loading && items.length > 0 && (
         <Box>
-          {visible.map((l) => (
+          {items.map((l) => (
             <Card key={l.user_id} sx={{ mb: 2, boxShadow: "0 2px 8px rgba(0,0,0,0.06)" }}>
               <CardContent sx={{ pb: "12px !important" }}>
                 <Box sx={{ display: "flex", alignItems: "flex-start", gap: 1.5, mb: 1 }}>
@@ -646,18 +674,21 @@ function PendingLawyersList() {
               </CardContent>
             </Card>
           ))}
+          <Paper elevation={0} sx={{ border: "1px solid", borderColor: "divider", overflow: "hidden" }}>
+            {pageFooter}
+          </Paper>
         </Box>
       )}
 
       {/* Desktop table — a fixed six rows per page, short pages padded with placeholder
           rows so the panel height and the footer never move between pages or filters. */}
-      {!isMobile && !loading && visible.length > 0 && (
+      {!isMobile && !loading && items.length > 0 && (
         <Paper elevation={0} sx={{ border: "1px solid", borderColor: "divider", overflow: "hidden" }}>
           <TableContainer>
             <Table size="small" sx={{ tableLayout: "fixed" }}>
               {tableHead}
               <TableBody>
-                {pageRows.map((l) => {
+                {items.map((l) => {
                   const isLegacy = !l.full_name;
                   const meta = metaSegments(l);
                   return (
@@ -791,7 +822,7 @@ function PendingLawyersList() {
                   );
                 })}
 
-                {Array.from({ length: PAGE_SIZE - pageRows.length }).map((_, i) => (
+                {Array.from({ length: Math.max(0, PAGE_SIZE - items.length) }).map((_, i) => (
                   <TableRow key={`filler-${i}`} aria-hidden sx={{ height: ROW_HEIGHT }}>
                     <TableCell sx={{ py: 1.25 }}>
                       <Box sx={{ display: "flex", alignItems: "center", gap: 1.25 }}>
@@ -813,20 +844,7 @@ function PendingLawyersList() {
             </Table>
           </TableContainer>
 
-          <Box
-            sx={{
-              display: "flex", alignItems: "center", justifyContent: "space-between",
-              flexWrap: "wrap", gap: 1,
-              px: 2, py: 1.25,
-              bgcolor: "brand.surface2",
-              borderTop: "1px solid", borderColor: "divider",
-            }}
-          >
-            <Typography sx={{ fontSize: "0.66rem", color: "text.secondary" }}>
-              {rangeStart}–{rangeEnd} of {visible.length}
-            </Typography>
-            <Pager page={page} pageCount={pageCount} onChange={setPage} />
-          </Box>
+          {pageFooter}
         </Paper>
       )}
 

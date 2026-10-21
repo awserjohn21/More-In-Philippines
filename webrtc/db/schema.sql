@@ -4980,4 +4980,13 @@ CREATE INDEX IF NOT EXISTS idx_refresh_tokens_user_id ON public.refresh_tokens (
 CREATE INDEX IF NOT EXISTS idx_lawyer_time_slots_client_start
     ON public.lawyer_time_slots (client_id, start_time, id);
 
+-- ---------------------------------------------------------------------------
+-- Mirror of db/migrations/114_audit_logs_badge_request_index.sql. A lawyer's latest badge-request
+-- event, looked up per row by the Host's Lawyer onboarding list. CI loads only this file.
+-- ---------------------------------------------------------------------------
+CREATE INDEX IF NOT EXISTS idx_audit_logs_badge_request_npub
+    ON public.audit_logs ((details ->> 'lawyer_npub'), occurred_at DESC)
+    WHERE category = 'badge'
+      AND event_type IN ('badge.requested', 'badge.request_approved', 'badge.request_rejected');
+
 

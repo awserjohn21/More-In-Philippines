@@ -189,8 +189,9 @@ for the next free number, not `ls db/migrations/`. As of this write-up its comme
 | `111` | henrik-dev (lawyer verification) | `111_lawyer_revocation_reason.sql` — `revoked_reason` / `revoked_note` / `revoked_at` on `lawyer_approval_requests`, backfilled from the `lawyer.verification_revoked` audit events and cleared by 092's trigger on a fresh approval; returned by the lawyer's own `GET /api/lawyer_verification/status` so the phone app can say why. 106 to 110 are taken (`landing-orgs`, `teammate-a-dev`, and `lost-key-reports` for `110_lost_key_reports.sql`, claimed on #253). |
 | `112` | teammate-f-dev | `112_refresh_tokens_per_session.sql` — drops `refresh_tokens_unique` (one session per user) and keys sessions by `token_hash`, so a second browser or device no longer signs the first one out. |
 | `113` | pagination | `113_lawyer_time_slots_client_index.sql` — index on `lawyer_time_slots (client_id, start_time, id)` for a client's own bookings: My Consultations' active list, its paged completed/cancelled history and `/summary`. Additive only. |
+| `114` | pagination | `114_audit_logs_badge_request_index.sql` — partial index on `audit_logs ((details ->> 'lawyer_npub'), occurred_at DESC)` for badge-request events: the Host's Lawyer onboarding list looks up each lawyer's latest one to put pending badge requests first. Additive only. |
 
-Next free number: **114**.
+Next free number: **115**.
 
 **Check the branches, not just this line.** The "next free number" above is only as fresh as
 the last person to edit it, and `067`–`070` sat unrecorded here while they existed on
