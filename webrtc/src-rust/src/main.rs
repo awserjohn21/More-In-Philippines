@@ -649,6 +649,7 @@ async fn main() -> std::io::Result<()> {
                     .configure(crate::components::api::turn::configure)
                     .configure(crate::components::api::lawyer_verification::configure)
                     .configure(crate::components::api::profile_display_name::configure)
+                    .configure(crate::components::api::profile_practice_details::configure)
                     .configure(crate::components::api::account_sessions::configure)
                     // Client-reported room activity (recording + document actions). Bearer
                     // only: every role that can be in a room is a legitimate caller, and the
