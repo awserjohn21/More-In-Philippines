@@ -4981,7 +4981,7 @@ CREATE INDEX IF NOT EXISTS idx_lawyer_time_slots_client_start
     ON public.lawyer_time_slots (client_id, start_time, id);
 
 -- ---------------------------------------------------------------------------
--- Mirror of db/migrations/114_audit_logs_badge_request_index.sql. A lawyer's latest badge-request
+-- Mirror of db/migrations/115_audit_logs_badge_request_index.sql. A lawyer's latest badge-request
 -- event, looked up per row by the Host's Lawyer onboarding list. CI loads only this file.
 -- ---------------------------------------------------------------------------
 CREATE INDEX IF NOT EXISTS idx_audit_logs_badge_request_npub

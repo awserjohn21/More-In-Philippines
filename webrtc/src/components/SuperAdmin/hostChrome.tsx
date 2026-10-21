@@ -1,3 +1,4 @@
+import { Fragment } from "react";
 import { Box, IconButton, Typography } from "@mui/material";
 
 /**
@@ -94,6 +95,7 @@ export function PagerButton({
       aria-current={active ? "page" : undefined}
       disabled={disabled}
       onClick={onClick}
+      data-pager-item=""
       sx={{
         // 28px is the reference's desktop size; a finger needs 44. Growing the button
         // rather than adding padding keeps the strip's spacing intact at both sizes.
@@ -112,18 +114,30 @@ export function PagerButton({
   );
 }
 
+/** Pages to draw: the first, the last and the current one ± 1, so the strip stays
+ *  short however long the list grows ("1 2 3 … 6", "1 … 4 5 6 … 10"). */
+function pagesWithGaps(page: number, pageCount: number): number[] {
+  if (pageCount <= 5) return Array.from({ length: pageCount }, (_, i) => i);
+  if (page <= 1) return [0, 1, 2, pageCount - 1];
+  if (page >= pageCount - 2) return [0, pageCount - 3, pageCount - 2, pageCount - 1];
+  return [0, page - 1, page, page + 1, pageCount - 1];
+}
+
 /**
  * Prev / numbered / next strip. Rendered only when there is more than one page — a single
- * page needs no controls, and showing a lone disabled "1" reads as broken.
+ * page needs no controls, and showing a lone disabled "1" reads as broken. `ellipsis`
+ * swaps the full row of numbers for `pagesWithGaps`.
  */
 export function Pager({
-  page, pageCount, onChange,
+  page, pageCount, onChange, ellipsis = false,
 }: {
   page: number;
   pageCount: number;
   onChange: (page: number) => void;
+  ellipsis?: boolean;
 }) {
   if (pageCount <= 1) return null;
+  const pages = ellipsis ? pagesWithGaps(page, pageCount) : Array.from({ length: pageCount }, (_, i) => i);
   return (
     <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
       <PagerButton
@@ -132,14 +146,25 @@ export function Pager({
         disabled={page === 0}
         onClick={() => onChange(Math.max(0, page - 1))}
       />
-      {Array.from({ length: pageCount }).map((_, i) => (
-        <PagerButton
-          key={i}
-          label={String(i + 1)}
-          ariaLabel={`Page ${i + 1}`}
-          active={i === page}
-          onClick={() => onChange(i)}
-        />
+      {pages.map((p, i) => (
+        <Fragment key={p}>
+          {i > 0 && p - pages[i - 1] > 1 && (
+            <Box
+              component="span"
+              aria-hidden
+              data-pager-item=""
+              sx={{ minWidth: 20, textAlign: "center", fontSize: "0.7rem", color: "text.secondary" }}
+            >
+              …
+            </Box>
+          )}
+          <PagerButton
+            label={String(p + 1)}
+            ariaLabel={`Page ${p + 1}`}
+            active={p === page}
+            onClick={() => onChange(p)}
+          />
+        </Fragment>
       ))}
       <PagerButton
         label="›"

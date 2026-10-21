@@ -217,20 +217,14 @@ pub struct PendingLawyerItem {
 pub struct LawyerStatusCounts {
     pub all: i64,
     pub pending: i64,
+    /// Pending with a submission to review: the "Needs review" tab.
+    pub needs_review: i64,
+    /// Pending with nothing submitted (legacy imports).
+    pub no_submission: i64,
     pub approved: i64,
     pub rejected: i64,
-}
-
-impl LawyerStatusCounts {
-    /// Rows the list holds under `status` (`None` = every status).
-    pub fn total_for(&self, status: Option<&str>) -> i64 {
-        match status {
-            Some("pending") => self.pending,
-            Some("approved") => self.approved,
-            Some("rejected") => self.rejected,
-            _ => self.all,
-        }
-    }
+    /// Lawyers whose latest badge event is an open request.
+    pub badge_requests: i64,
 }
 
 /// One page of the Super Admin lawyer applications list.
