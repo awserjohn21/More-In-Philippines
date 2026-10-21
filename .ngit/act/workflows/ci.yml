@@ -45,8 +45,15 @@ jobs:
         with:
           driver: docker
 
+      # act gives actions no ACTIONS_RUNTIME_TOKEN, and without one the build silently skips
+      # its type=gha cache. BuildKit reads this unsigned token's claims (scope main, read and
+      # write; nbf; exp in 2100) and never its signature, and act's cache server checks no
+      # token, so it grants nothing a job cannot already do. Measured 2026-10-21: a 12-minute
+      # cold build, then 1 minute from the cache after dind was emptied.
       - name: Build backend image (with layer cache)
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        env:
+          ACTIONS_RUNTIME_TOKEN: eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0.eyJhYyI6Ilt7XCJTY29wZVwiOlwicmVmcy9oZWFkcy9tYWluXCIsXCJQZXJtaXNzaW9uXCI6M31dIiwibmJmIjoxNzAwMDAwMDAwLCJleHAiOjQxMDI0NDQ4MDB9.unsigned
         with:
           context: webrtc
           file: webrtc/Dockerfile.backend

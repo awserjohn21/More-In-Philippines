@@ -10,9 +10,11 @@ Run (git ignores no __pycache__ here, hence the variable):
     PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover webrtc/scripts/gitworkshop
 """
 
+import base64
 import json
 import os
 import subprocess
+import time
 import unittest
 from pathlib import Path
 
@@ -156,6 +158,7 @@ class NgitUsesOnlyWhatTheCoordinatorAllows(unittest.TestCase):
     def setUpClass(cls):
         cls.text = NGIT.read_text()
         cls.ng = load(NGIT)
+        cls.gh = load(GITHUB)
 
     def test_no_services_containers_environments_or_self_hosted_runners(self):
         for job, spec in self.ng["jobs"].items():
@@ -198,6 +201,24 @@ class NgitUsesOnlyWhatTheCoordinatorAllows(unittest.TestCase):
     def test_the_image_builds_on_dockers_own_builder(self):
         (buildx,) = steps_using(self.ng, "build-backend", "docker/setup-buildx-action")
         self.assertEqual(buildx["with"], {"driver": "docker"})
+
+    # act gives actions no ACTIONS_RUNTIME_TOKEN, and without one the build skips
+    # its type=gha cache (2026-10-21). BuildKit reads the token's claims and
+    # never its signature; act's cache server checks no token at all, so a
+    # fixed unsigned one grants nothing. go-actions-cache refuses a token
+    # missing ac, nbf or exp, all with misleading messages.
+    def test_the_image_build_gets_a_token_buildkit_accepts(self):
+        (build,) = steps_using(self.ng, "build-backend", "docker/build-push-action")
+        token = build["env"]["ACTIONS_RUNTIME_TOKEN"]
+        header, claims, _ = token.split(".")
+        decode = lambda part: json.loads(base64.urlsafe_b64decode(part + "=" * (-len(part) % 4)))
+        self.assertEqual(decode(header)["alg"], "none")
+        claims = decode(claims)
+        self.assertEqual(json.loads(claims["ac"]), [{"Scope": "refs/heads/main", "Permission": 3}])
+        self.assertLess(claims["nbf"], time.time())
+        self.assertGreater(claims["exp"], time.time() + 10 * 365 * 24 * 3600)
+        (gh_build,) = steps_using(self.gh, "build-backend", "docker/build-push-action")
+        self.assertNotIn("env", gh_build)
 
     # v4 is what ngit-ci documents against act's cache server, and a
     # coordinator with its cache off must still build, only cold.
