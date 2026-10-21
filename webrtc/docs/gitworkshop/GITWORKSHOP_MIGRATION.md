@@ -69,8 +69,9 @@ same ids and the npubs as authors, pushed only as a fast-forward. What
 follows, read in the code and MIL - Offline's docs, not tried:
 
 - **CD needs a trusted path of its own** (AD.1, AD.3). Google's trust
-  accepts only GitHub jobs on `main` (CLAUDE.md; the condition itself is set
-  in Google Cloud and was not read). ngit-ci passes secrets to a confirmed
+  accepts only GitHub jobs of `main-dev-gh/MIL-Online` on `main` (read in
+  Google Cloud on 2026-10-21: `cd-deployer` trusts the `refs/heads/main`
+  subject, plus an `environment:production` one no workflow uses). ngit-ci passes secrets to a confirmed
   maintainer's own runs, on any branch, but a deploy job there would keep a
   long-lived Google key on the machine that runs strangers' pull requests.
   **Decided by the user on 2026-10-20: manual for now, automatic later.** A
