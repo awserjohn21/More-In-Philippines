@@ -236,6 +236,23 @@ class FixtureTest(unittest.TestCase):
         self.assertEqual(set(details), {"ip", "attempts"})
         self.assertEqual(details["attempts"], 3)
 
+    # A string inside JSON is often a role or event name that the schema also
+    # spells out; replaced everywhere, it rewrote a migration's name in a
+    # comment, and could rewrite a CHECK list. The guard reads a JSON column
+    # as one whole value, which is still replaced.
+    def test_strings_inside_json_are_replaced_only_in_their_own_field(self):
+        cols, rows = self.tables["audit_logs"]
+        rows.append(["2", "account_admin", "Role changed", '{"from_role": "tech_admin_x"}'])
+        self.tail += ("-- Mirror of 045_remove_tech_admin_x_role.sql\n"
+                      "ALTER TABLE public.users ADD CHECK (role <> 'tech_admin_x');\n")
+        self.write_inputs()
+        self.assertEqual(self.run_fixture()[0], 0)
+        dump, _ = self.made_up()
+        self.assertIn("-- Mirror of 045_remove_tech_admin_x_role.sql\n", dump)
+        self.assertIn("CHECK (role <> 'tech_admin_x')", dump)
+        details = json.loads(self.copy_rows(dump, "audit_logs")[1][3])
+        self.assertNotEqual(details["from_role"], "tech_admin_x")
+
     def test_images_become_a_small_placeholder(self):
         self.run_fixture()
         dump, _ = self.made_up()

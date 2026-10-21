@@ -213,6 +213,10 @@ class Faker:
         self.npub_hex = {}  # real npub's hex form -> made-up hex form
         self.emails = {}
         self.values = {}  # real value -> made-up value
+        # Strings inside JSON, kept apart from `values` so everywhere() never
+        # spreads them: they are often role or event names the schema also
+        # spells out, in comments and CHECK lists.
+        self.json_values = {}
         self.counts = {}
         self.taken = set(real_npubs)
 
@@ -292,7 +296,11 @@ class Faker:
                     return self.npub(node)
                 if EMAIL.fullmatch(node):
                     return self.email(node)
-                return self.value("text", f"{column} value", node)
+                if node == "" or node in self.allowed:
+                    return node
+                if node not in self.json_values:
+                    self.json_values[node] = self._make("text", f"{column} value", node)
+                return self.json_values[node]
             return node
 
         return json.dumps(walk(json.loads(real)))
