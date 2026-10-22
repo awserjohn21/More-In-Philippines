@@ -95,7 +95,7 @@ setup_test() {
   git config --global user.email tester@example.invalid
   make_fakes
   make_gitworkshop
-  export PATH="$T/bin:$PATH" AR_HOST="$AR" GCP_DEPLOY_SA="$SA" VM_NAME=test-vm VM_ZONE=test-zone \
+  export PATH="$T/bin:$PATH" AR_HOST="$AR" GCP_DEPLOY_SA="$SA" GCP_PROJECT=test-project VM_NAME=test-vm VM_ZONE=test-zone \
     CHUNK_BUCKET=test-bucket DEPLOY_RETRY_SLEEP=0
   unset CLOUDSDK_AUTH_IMPERSONATE_SERVICE_ACCOUNT FAKE_TOKEN_EXIT FAKE_CI_EXIT FAKE_BUILD_EXIT \
     FAKE_ROLL_EXITS FAKE_PUBLISHED
@@ -213,7 +213,15 @@ t_a_failed_build_pushes_nothing() {
 t_ships_the_bundle_of_the_commit_being_deployed() {
   deploy --no-chunks "$MAIN" || { fail "$(cat "$T/out")"; return; }
   called "^bundle .*deploy-$MAIN.tgz test" || { fail "$(calls)"; return; }
-  called "^gcloud compute scp .*deploy-$MAIN.tgz test-vm:/tmp/ --zone=test-zone --tunnel-through-iap" || fail "$(calls)"
+  called "^gcloud compute scp .*deploy-$MAIN.tgz test-vm:/tmp/ .*--zone=test-zone --tunnel-through-iap" || fail "$(calls)"
+}
+
+# A maintainer's gcloud may have no default project; GitHub's sign-in action set one.
+t_every_vm_call_names_the_project() {
+  deploy --no-chunks "$MAIN" || { fail "$(cat "$T/out")"; return; }
+  local missing
+  missing=$(calls | grep '^gcloud compute' | grep -v -- '--project=test-project' || true)
+  [[ $(count '^gcloud compute') -ge 4 && -z "$missing" ]] || fail "without --project: $missing"
 }
 
 t_a_refused_ssh_login_is_retried() {

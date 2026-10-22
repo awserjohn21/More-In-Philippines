@@ -19,13 +19,14 @@
 # deploy-roll.sh on the VM (backup, migrate, roll, health check, rollback).
 #
 # Settings, with the defaults of ci.yaml's deploy job: AR_HOST, GCP_DEPLOY_SA,
-# VM_NAME, VM_ZONE, CHUNK_BUCKET, WEB_LAWYER_SIGNUP.
+# GCP_PROJECT, VM_NAME, VM_ZONE, CHUNK_BUCKET, WEB_LAWYER_SIGNUP.
 
 set -euo pipefail
 
 TEAM_REPO="nostr://npub10s66qv7qjlrvpscqt87nguln2ug69d39j2qnk74agkgz07dswhvs0hw08v/relay.ngit.dev/More-In-Law---Online"
 AR_HOST="${AR_HOST:-asia-southeast1-docker.pkg.dev/white-list-504802-c8/autodrafter-video-test}"
 GCP_DEPLOY_SA="${GCP_DEPLOY_SA:-cd-deployer@white-list-504802-c8.iam.gserviceaccount.com}"
+GCP_PROJECT="${GCP_PROJECT:-white-list-504802-c8}"
 VM="${VM_NAME:-autodrafter-video-test}"
 ZONE="${VM_ZONE:-us-west1-b}"
 CHUNK_BUCKET="${CHUNK_BUCKET:-moreinlaw-chunk}"
@@ -109,7 +110,8 @@ docker build -f webrtc/Dockerfile.node-services -t "$AR_HOST/yjs:$sha" -t "$AR_H
 say "pushing them to $AR_HOST"
 for image in "${IMAGES[@]}"; do docker push "$image"; done
 
-vm() { gcloud compute "$1" "${@:2}" --zone="$ZONE" --tunnel-through-iap --quiet --strict-host-key-checking=no; }
+# --project: GitHub's sign-in action sets one; a maintainer's gcloud may have none.
+vm() { gcloud compute "$1" "${@:2}" --project="$GCP_PROJECT" --zone="$ZONE" --tunnel-through-iap --quiet --strict-host-key-checking=no; }
 retry() {
   local attempt
   for attempt in 1 2 3; do
