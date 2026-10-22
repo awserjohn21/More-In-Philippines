@@ -6,7 +6,8 @@
 # Sourced, never run.
 #
 # Settings, with the defaults of ci.yaml's deploy job: AR_HOST, GCP_DEPLOY_SA,
-# GCP_PROJECT, VM_NAME, VM_ZONE.
+# GCP_PROJECT, VM_NAME, VM_ZONE. DEPLOY_AS_SELF=1 when gcloud is already
+# signed in as the deploy account (the mini PC's test-deployer key).
 
 TEAM_REPO="nostr://npub10s66qv7qjlrvpscqt87nguln2ug69d39j2qnk74agkgz07dswhvs0hw08v/relay.ngit.dev/More-In-Law---Online"
 AR_HOST="${AR_HOST:-asia-southeast1-docker.pkg.dev/white-list-504802-c8/autodrafter-video-test}"
@@ -72,6 +73,7 @@ release_label() {
 # gcloud, and the docker credential helper that calls it, act as cd-deployer,
 # and Google logs who borrowed it.
 act_as_cd_deployer() {
+  [[ "${DEPLOY_AS_SELF:-}" == 1 ]] && return 0
   export CLOUDSDK_AUTH_IMPERSONATE_SERVICE_ACCOUNT="$GCP_DEPLOY_SA"
 }
 

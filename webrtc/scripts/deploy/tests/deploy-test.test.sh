@@ -97,7 +97,7 @@ setup_test() {
   make_gitworkshop
   export PATH="$T/bin:$PATH" AR_HOST="$AR" GCP_DEPLOY_SA="$SA" GCP_PROJECT=test-project VM_NAME=test-vm VM_ZONE=test-zone \
     CHUNK_BUCKET=test-bucket DEPLOY_RETRY_SLEEP=0
-  unset CLOUDSDK_AUTH_IMPERSONATE_SERVICE_ACCOUNT FAKE_TOKEN_EXIT FAKE_CI_EXIT FAKE_BUILD_EXIT \
+  unset CLOUDSDK_AUTH_IMPERSONATE_SERVICE_ACCOUNT DEPLOY_AS_SELF FAKE_TOKEN_EXIT FAKE_CI_EXIT FAKE_BUILD_EXIT \
     FAKE_ROLL_EXITS FAKE_PUBLISHED
 }
 
@@ -131,6 +131,29 @@ t_refuses_a_commit_whose_ci_is_not_green() {
   if FAKE_CI_EXIT=1 deploy --no-chunks "$MAIN"; then fail "deployed a commit CI did not pass"; return; fi
   called "ngit ci status $MAIN --require-ci-trust maintainer-directed" || { fail "$(calls)"; return; }
   nothing_shipped
+}
+
+# The watcher waits on this code and tries again later; any other failure
+# it records, so a broken commit is not deployed over and over.
+t_ci_not_green_exits_with_its_own_code() {
+  local status=0
+  FAKE_CI_EXIT=1 deploy --no-chunks "$MAIN" || status=$?
+  [[ $status == 3 ]] || fail "exit $status: $(cat "$T/out")"
+}
+
+t_other_refusals_do_not_use_the_ci_code() {
+  local status=0
+  deploy --no-chunks "$SIDE" || status=$?
+  [[ $status != 0 && $status != 3 ]] || fail "exit $status"
+}
+
+# On the mini PC the key is test-deployer itself: there is nobody to borrow.
+t_deploy_as_self_borrows_no_account() {
+  DEPLOY_AS_SELF=1 deploy --no-chunks "$MAIN" || { fail "$(cat "$T/out")"; return; }
+  local borrowed
+  borrowed=$(calls | grep 'as=[^ |]' || true)
+  [[ -z "$borrowed" ]] || { fail "impersonated: $borrowed"; return; }
+  called "^docker push $AR/backend:$MAIN " || fail "$(calls)"
 }
 
 t_reads_ci_inside_a_clone_of_gitworkshop() {

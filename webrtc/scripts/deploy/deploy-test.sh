@@ -55,8 +55,9 @@ cd "$WORK/src"
 
 sha=$(commit_on_main "$1" "$repo") || exit 1
 say "checking ngit-ci's result for $sha"
+# Exit 3, not die's 1: auto-deploy-test.sh tries again later on this one.
 ngit ci status "$sha" --require-ci-trust maintainer-directed ||
-  die "ngit-ci has no green result for $sha from a maintainer-directed run; nothing was deployed"
+  { echo "$PROG: ngit-ci has no green result for $sha from a maintainer-directed run; nothing was deployed" >&2; exit 3; }
 
 git checkout -q --detach "$sha"
 label=$(release_label "$sha") || exit 1
