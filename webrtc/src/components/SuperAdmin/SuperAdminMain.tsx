@@ -63,7 +63,7 @@ const TAB_RENDERERS: Record<TabKey, () => React.ReactNode> = {
   badge: () => (
     <>
       <HostPageHeader title="My badge" eyebrow="Identity" inline={false} />
-      <ProfileBadge />
+      <ProfileBadge layout="page" />
     </>
   ),
   github_config: () => <HostGithubConfigPanel />,

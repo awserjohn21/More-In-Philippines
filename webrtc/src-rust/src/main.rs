@@ -53,7 +53,8 @@ use crate::components::api::account_admin::{
 use crate::components::api::approval_status::{get_approval_status, get_my_approval_status};
 use crate::components::api::audit_logs::list_audit_logs;
 use crate::components::api::badge::{
-    create_badge_request, get_account_badge, get_badge_request_status, get_lawyer_badge,
+    create_badge_request, get_account_badge, get_account_badge_history, get_badge_request_status,
+    get_lawyer_badge,
 };
 use crate::components::api::lawyer_cleanup_settings::{
     get_lawyer_cleanup_status, toggle_lawyer_cleanup,
@@ -906,6 +907,11 @@ async fn main() -> std::io::Result<()> {
                         web::resource("/account/badge")
                             .wrap(from_fn(bearer_auth_middleware))
                             .route(web::get().to(get_account_badge)),
+                    )
+                    .service(
+                        web::resource("/account/badge/history")
+                            .wrap(from_fn(bearer_auth_middleware))
+                            .route(web::get().to(get_account_badge_history)),
                     )
                     // Notifications (any authenticated role, self-scoped)
                     .service(
