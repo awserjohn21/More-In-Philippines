@@ -40,16 +40,20 @@ require_sign_in() {
 }
 
 # `git clone nostr://` has hung; the grasp server's https address answers.
-# ngit then needs origin to be the nostr:// address to find the repository.
+git_url_of() {
+  if [[ "$1" =~ ^nostr://([^/]+)/([^/]+)/(.+)$ ]]; then
+    echo "https://${BASH_REMATCH[2]}/${BASH_REMATCH[1]}/${BASH_REMATCH[3]}.git"
+  else
+    echo "$1"
+  fi
+}
+
+# ngit needs origin to be the nostr:// address to find the repository.
 clone_gitworkshop() {
   local repo="$1" dir="$2"
   say "cloning $repo"
-  if [[ "$repo" =~ ^nostr://([^/]+)/([^/]+)/(.+)$ ]]; then
-    git clone -q "https://${BASH_REMATCH[2]}/${BASH_REMATCH[1]}/${BASH_REMATCH[3]}.git" "$dir"
-    git -C "$dir" remote set-url origin "$repo"
-  else
-    git clone -q "$repo" "$dir"
-  fi
+  git clone -q "$(git_url_of "$repo")" "$dir"
+  [[ "$repo" != nostr://* ]] || git -C "$dir" remote set-url origin "$repo"
 }
 
 # In the clone: prints the full id of $1, or stops if main does not have it.
