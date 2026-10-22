@@ -112,6 +112,7 @@ use crate::components::database::database_query::{
     update_unavailable_slot,
 };
 
+use crate::components::api::account_country::{get_account_country, set_account_country};
 use crate::components::api::account_tour::{complete_account_tour, get_account_tour};
 use crate::components::api::aws::{
     get_geocode_address, get_identity_upload_url, get_payment_proof_upload_url,
@@ -271,6 +272,10 @@ async fn main() -> std::io::Result<()> {
     dotenv().ok();
     init_logging();
 
+    // Both `ring` and `aws-lc-rs` are in the dependency graph, so rustls can't pick a
+    // CryptoProvider itself and panics at the first TLS handshake (relay connections).
+    let _ = rustls::crypto::ring::default_provider().install_default();
+
     // Determine if HTTPS should be used
     let use_https = std::env::var("USE_HTTPS").unwrap_or_else(|_| "true".to_string()) == "true";
 
@@ -283,6 +288,9 @@ async fn main() -> std::io::Result<()> {
     if !is_maintainer {
         tracing::info!("AUTODRAFTER_SECRET not set: this is not the maintainer instance, so the organization registry is off");
     }
+
+    crate::components::authentication::global_auth::validate_login_server_policy()
+        .map_err(|msg| std::io::Error::new(std::io::ErrorKind::InvalidData, msg))?;
 
     // Chat message encryption-at-rest key. Validate at startup so a missing/malformed
     // key fails the boot loud and fast rather than on the first message sent.
@@ -645,6 +653,7 @@ async fn main() -> std::io::Result<()> {
                     .configure(crate::components::api::turn::configure)
                     .configure(crate::components::api::lawyer_verification::configure)
                     .configure(crate::components::api::profile_display_name::configure)
+                    .configure(crate::components::api::profile_practice_details::configure)
                     .configure(crate::components::api::account_sessions::configure)
                     // Client-reported room activity (recording + document actions). Bearer
                     // only: every role that can be in a room is a legitimate caller, and the
@@ -894,6 +903,13 @@ async fn main() -> std::io::Result<()> {
                         web::resource("/account/tour/complete")
                             .wrap(from_fn(bearer_auth_middleware))
                             .route(web::post().to(complete_account_tour)),
+                    )
+                    // The caller's country (Pro Bono needs a certificate only in PH); self-scoped.
+                    .service(
+                        web::resource("/account/country")
+                            .wrap(from_fn(bearer_auth_middleware))
+                            .route(web::get().to(get_account_country))
+                            .route(web::put().to(set_account_country)),
                     )
                     // Structured audit log (gated paralegal/super_admin inline in the handler)
                     .service(

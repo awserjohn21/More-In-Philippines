@@ -19,7 +19,7 @@ import { useChatDiagToggle } from "../Chat/chatDiagVisibility";
 import FolderOutlinedIcon from "@mui/icons-material/FolderOutlined";
 import api, { extractApiError } from "../Utils/apiClient";
 import { convertToHex, fetchMetadata, fetchMetadataMany } from "../Utils/NostrUtilsGlobal";
-import { directoryLawyerName } from "../Utils/npubDisplay";
+import { directoryLawyerName, legalNameOf } from "../Utils/npubDisplay";
 import { showAlert } from "../Utils/AlertContext";
 import { UNSENT_WAITING_TEXT, confirmDiscardUnsent } from "../Chat/unsentGuard";
 import { useChat } from "../../hooks/useChat";
@@ -128,7 +128,7 @@ export default function ClientMessages() {
   // "New message" picker — lets a client open a thread with any approved lawyer
   // instead of only replying to threads started from a booking page.
   const [composeOpen, setComposeOpen] = useState(false);
-  const [lawyerOptions, setLawyerOptions] = useState<{ npub: string; name: string }[]>([]);
+  const [lawyerOptions, setLawyerOptions] = useState<{ npub: string; name: string; legalName?: string }[]>([]);
   const [lawyersLoading, setLawyersLoading] = useState(false);
   const [startingNpub, setStartingNpub] = useState<string | null>(null);
 
@@ -351,7 +351,7 @@ export default function ClientMessages() {
       const { data } = await api.get<{ id: number; npub: string; nostr_display_name?: string | null; verified_name?: string | null }[]>("/db_api/lawyers");
       const rows = (data ?? []).filter((l) => l.npub);
       // Show the roster immediately; names resolve in as Nostr answers.
-      setLawyerOptions(rows.map((l) => ({ npub: l.npub, name: directoryLawyerName(l) })));
+      setLawyerOptions(rows.map((l) => ({ npub: l.npub, name: directoryLawyerName(l), legalName: legalNameOf(l) })));
       // One batched lookup: a request per lawyer is refused by public relays.
       const hexByNpub = new Map<string, string>();
       for (const l of rows) {
@@ -364,7 +364,7 @@ export default function ClientMessages() {
           prev.map((o) => {
             const meta = profiles.get(hexByNpub.get(o.npub) ?? "");
             const name = meta?.display_name || meta?.name;
-            return name?.trim() ? { ...o, name: name.trim() } : o;
+            return !o.legalName && name?.trim() ? { ...o, name: name.trim() } : o;
           }),
         );
       }

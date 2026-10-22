@@ -4,7 +4,9 @@
 
 use actix_web::{web, HttpResponse};
 
-use crate::components::authentication::global_auth::{set_refresh_cookie, verify_challenge};
+use crate::components::authentication::global_auth::{
+    add_native_refresh_token, set_refresh_cookie, verify_challenge,
+};
 use crate::components::authentication::unified_auth::{
     fetch_login_user, gate_and_issue_session, LoginStatus,
 };
@@ -35,7 +37,7 @@ pub async fn verify_paralegal_login(
 
     let grant = gate_and_issue_session(pool.get_ref(), &user, "paralegal").await?;
 
-    let body = match grant.status {
+    let mut body = match grant.status {
         LoginStatus::PendingApproval => serde_json::json!({
             "status": "pending_approval",
             "message": "Your account is pending approval.",
@@ -52,6 +54,8 @@ pub async fn verify_paralegal_login(
             "gate_and_issue_session errors out on rejected staff before returning a grant"
         ),
     };
+
+    add_native_refresh_token(&mut body, form.client, grant.refresh_cookie.as_ref());
 
     let mut response = HttpResponse::Ok();
     if let Some(cookie) = grant.refresh_cookie {

@@ -1,0 +1,361 @@
+//! Tests for how a phone keeps its session: it asks for the refresh token in the login body
+//! (`"client":"native"`) and sends it back in the refresh body, because it cannot hold the
+//! browser's http-only cookie. A phone that fails here signs in from scratch on every call, or
+//! is signed out once the five-minute access token expires.
+//!
+//! They need a Postgres with the schema loaded and `JWT_SECRET` set:
+//! `DATABASE_URL=... JWT_SECRET=... cargo test --bins native_session_tests -- --ignored`
+
+use actix_web::{http::StatusCode, test, web, App};
+use nostr::{Keys, ToBech32};
+use secp256k1::Message;
+use sha2::{Digest, Sha256};
+use sqlx::{Connection, PgPool};
+
+use crate::components::api::user_invites::redeem_invite;
+use crate::components::authentication::client_auth::verify_login;
+use crate::components::authentication::global_auth::{
+    get_or_create_user, refresh_token as refresh_handler,
+};
+use crate::components::authentication::lawyer_auth::verify_lawyer_login;
+use crate::components::authentication::paralegal_auth::verify_paralegal_login;
+use crate::components::authentication::super_admin_auth::verify_super_admin_login;
+use crate::components::authentication::unified_auth::verify_unified_login;
+use crate::components::structs::auth::ChallengeStore;
+
+const CHALLENGE: &str = "native-session-test-challenge";
+
+async fn local_pool() -> PgPool {
+    let url = std::env::var("DATABASE_URL").expect("DATABASE_URL for the ignored DB tests");
+    PgPool::connect(&url).await.unwrap()
+}
+
+fn signed_login_body(keys: &Keys, npub: &str, client: Option<&str>) -> serde_json::Value {
+    let pubkey = keys.public_key().to_string();
+    let created_at = 1_700_000_000u64;
+    let tags: Vec<Vec<String>> = Vec::new();
+    let serialized = serde_json::json!([0, pubkey, created_at, 22242, tags, CHALLENGE]).to_string();
+    let message = Message::from_digest_slice(&Sha256::digest(serialized.as_bytes())).unwrap();
+    let signature = keys.sign_schnorr(&message).unwrap().to_string();
+
+    let mut body = serde_json::json!({
+        "npub": npub,
+        "signature": signature,
+        "event": {
+            "kind": 22242,
+            "created_at": created_at,
+            "tags": [],
+            "content": CHALLENGE,
+            "pubkey": pubkey,
+        },
+    });
+    if let Some(client) = client {
+        body["client"] = serde_json::json!(client);
+    }
+    body
+}
+
+/// One throwaway account; dropping it deletes it so the local DB is left as found.
+struct Fixture {
+    pool: PgPool,
+    keys: Keys,
+    npub: String,
+    invite_hash: Option<String>,
+}
+
+impl Fixture {
+    async fn new() -> Self {
+        let fx = Self::without_user().await;
+        get_or_create_user(&fx.pool, &fx.npub).await.unwrap();
+        fx
+    }
+
+    /// Keys only: the account does not exist yet, as for someone redeeming an invite.
+    async fn without_user() -> Self {
+        let keys = Keys::generate();
+        let npub = keys.public_key().to_bech32().unwrap();
+        Self {
+            pool: local_pool().await,
+            keys,
+            npub,
+            invite_hash: None,
+        }
+    }
+
+    async fn set_role(&self, role: &str) {
+        sqlx::query("UPDATE users SET role = $1 WHERE npub = $2")
+            .bind(role)
+            .bind(&self.npub)
+            .execute(&self.pool)
+            .await
+            .unwrap();
+    }
+
+    async fn add_invite(&mut self, raw_token: &str) {
+        let hash = hex::encode(Sha256::digest(raw_token.as_bytes()));
+        sqlx::query(
+            "INSERT INTO user_invites (token_hash, invited_role, full_name, expires_at) \
+             VALUES ($1, 'paralegal', 'Test Paralegal', now() + interval '1 day')",
+        )
+        .bind(&hash)
+        .execute(&self.pool)
+        .await
+        .unwrap();
+        self.invite_hash = Some(hash);
+    }
+}
+
+impl Drop for Fixture {
+    // Runs on a panic too, so a failed assertion no longer leaves the account in the DB. Own
+    // runtime and connection: the pool belongs to the test's runtime, which is shutting down.
+    fn drop(&mut self) {
+        let npub = self.npub.clone();
+        let invite_hash = self.invite_hash.take();
+        let _ = std::thread::spawn(move || {
+            tokio::runtime::Runtime::new().unwrap().block_on(async {
+                let url = std::env::var("DATABASE_URL").unwrap();
+                let mut conn = sqlx::PgConnection::connect(&url).await.unwrap();
+                sqlx::query("DELETE FROM users WHERE npub = $1")
+                    .bind(&npub)
+                    .execute(&mut conn)
+                    .await
+                    .unwrap();
+                if let Some(h) = invite_hash {
+                    sqlx::query("DELETE FROM user_invites WHERE token_hash = $1")
+                        .bind(h)
+                        .execute(&mut conn)
+                        .await
+                        .unwrap();
+                }
+            });
+        })
+        .join();
+    }
+}
+
+macro_rules! test_app {
+    ($fx:expr) => {{
+        let store = web::Data::new(ChallengeStore::new());
+        store
+            .challenges
+            .lock()
+            .unwrap()
+            .insert($fx.npub.clone(), CHALLENGE.to_string());
+        test::init_service(
+            App::new()
+                .app_data(web::Data::new($fx.pool.clone()))
+                .app_data(store)
+                .route(
+                    "/login/verify_unified",
+                    web::post().to(verify_unified_login),
+                )
+                .route("/login/verify", web::post().to(verify_login))
+                .route("/login/verify_lawyer", web::post().to(verify_lawyer_login))
+                .route(
+                    "/login/verify_super_admin",
+                    web::post().to(verify_super_admin_login),
+                )
+                .route(
+                    "/login/verify_paralegal",
+                    web::post().to(verify_paralegal_login),
+                )
+                .route("/invites/redeem", web::post().to(redeem_invite))
+                .route("/login/refresh", web::post().to(refresh_handler)),
+        )
+        .await
+    }};
+}
+
+fn refresh_cookie_value(resp: &actix_web::dev::ServiceResponse) -> Option<String> {
+    resp.response()
+        .cookies()
+        .find(|c| c.name().starts_with("refresh_token_") && !c.value().is_empty())
+        .map(|c| c.value().to_string())
+}
+
+#[actix_web::test]
+#[ignore]
+async fn native_login_returns_refresh_token_in_body() {
+    let fx = Fixture::new().await;
+    let app = test_app!(fx);
+
+    let resp = test::call_service(
+        &app,
+        test::TestRequest::post()
+            .uri("/login/verify_unified")
+            .set_json(signed_login_body(&fx.keys, &fx.npub, Some("native")))
+            .to_request(),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let cookie = refresh_cookie_value(&resp).expect("cookie is still set for native clients");
+    let body: serde_json::Value = test::read_body_json(resp).await;
+
+    assert_eq!(body["refresh_token"].as_str(), Some(cookie.as_str()));
+}
+
+#[actix_web::test]
+#[ignore]
+async fn web_login_omits_refresh_token_in_body() {
+    let fx = Fixture::new().await;
+    let app = test_app!(fx);
+
+    let resp = test::call_service(
+        &app,
+        test::TestRequest::post()
+            .uri("/login/verify_unified")
+            .set_json(signed_login_body(&fx.keys, &fx.npub, None))
+            .to_request(),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert!(refresh_cookie_value(&resp).is_some());
+    let body: serde_json::Value = test::read_body_json(resp).await;
+
+    assert!(body.get("refresh_token").is_none(), "{body}");
+}
+
+#[actix_web::test]
+#[ignore]
+async fn refresh_accepts_body_token_and_rotates() {
+    let fx = Fixture::new().await;
+    let app = test_app!(fx);
+
+    let login = test::call_service(
+        &app,
+        test::TestRequest::post()
+            .uri("/login/verify_unified")
+            .set_json(signed_login_body(&fx.keys, &fx.npub, Some("native")))
+            .to_request(),
+    )
+    .await;
+    let login: serde_json::Value = test::read_body_json(login).await;
+    let old = login["refresh_token"].as_str().unwrap().to_string();
+
+    let refreshed = test::call_service(
+        &app,
+        test::TestRequest::post()
+            .uri("/login/refresh")
+            .set_json(serde_json::json!({ "refresh_token": old }))
+            .to_request(),
+    )
+    .await;
+    assert_eq!(refreshed.status(), StatusCode::OK);
+    assert_eq!(
+        refreshed.headers().get_all("set-cookie").count(),
+        0,
+        "a body refresh must not set cookies"
+    );
+    let refreshed: serde_json::Value = test::read_body_json(refreshed).await;
+    assert!(refreshed["token"].as_str().is_some());
+    let new = refreshed["refresh_token"].as_str().unwrap();
+    assert_ne!(new, old);
+
+    let replayed = test::call_service(
+        &app,
+        test::TestRequest::post()
+            .uri("/login/refresh")
+            .set_json(serde_json::json!({ "refresh_token": old }))
+            .to_request(),
+    )
+    .await;
+    assert_eq!(replayed.status(), StatusCode::UNAUTHORIZED);
+}
+
+#[actix_web::test]
+#[ignore]
+async fn native_login_returns_refresh_token_on_every_login_path() {
+    for (path, role) in [
+        ("/login/verify_lawyer", None),
+        ("/login/verify_super_admin", Some("host")),
+        ("/login/verify_paralegal", Some("paralegal")),
+        ("/login/verify", None),
+    ] {
+        let fx = Fixture::new().await;
+        if let Some(role) = role {
+            fx.set_role(role).await;
+        }
+        let app = test_app!(fx);
+
+        let resp = test::call_service(
+            &app,
+            test::TestRequest::post()
+                .uri(path)
+                .set_json(signed_login_body(&fx.keys, &fx.npub, Some("native")))
+                .to_request(),
+        )
+        .await;
+        assert_eq!(resp.status(), StatusCode::OK, "{path}");
+        let cookie = refresh_cookie_value(&resp).unwrap_or_else(|| panic!("{path}: no cookie"));
+        let body: serde_json::Value = test::read_body_json(resp).await;
+
+        assert_eq!(
+            body["refresh_token"].as_str(),
+            Some(cookie.as_str()),
+            "{path}"
+        );
+    }
+}
+
+#[actix_web::test]
+#[ignore]
+async fn native_invite_redeem_returns_refresh_token_in_body() {
+    let mut fx = Fixture::without_user().await;
+    let raw = format!("native-invite-{}", fx.npub);
+    fx.add_invite(&raw).await;
+    let app = test_app!(fx);
+
+    let resp = test::call_service(
+        &app,
+        test::TestRequest::post()
+            .uri("/invites/redeem")
+            .set_json(serde_json::json!({
+                "token": raw,
+                "npub": fx.npub,
+                "client": "native",
+            }))
+            .to_request(),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let cookie = refresh_cookie_value(&resp).expect("cookie is still set for native clients");
+    let body: serde_json::Value = test::read_body_json(resp).await;
+
+    assert_eq!(body["refresh_token"].as_str(), Some(cookie.as_str()));
+}
+
+#[actix_web::test]
+#[ignore]
+async fn unknown_client_value_is_a_400() {
+    let fx = Fixture::new().await;
+    let app = test_app!(fx);
+
+    let resp = test::call_service(
+        &app,
+        test::TestRequest::post()
+            .uri("/login/verify_unified")
+            .set_json(signed_login_body(&fx.keys, &fx.npub, Some("ios")))
+            .to_request(),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+}
+
+#[actix_web::test]
+#[ignore]
+async fn a_malformed_refresh_body_is_a_400_not_a_missing_auth_context() {
+    let fx = Fixture::new().await;
+    let app = test_app!(fx);
+
+    let resp = test::call_service(
+        &app,
+        test::TestRequest::post()
+            .uri("/login/refresh")
+            .set_payload("{not json")
+            .to_request(),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+    let body: serde_json::Value = test::read_body_json(resp).await;
+    assert_eq!(body["code"], "INVALID_REFRESH_BODY");
+}

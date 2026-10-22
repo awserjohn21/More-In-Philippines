@@ -124,7 +124,10 @@ const SUBMISSION_COLUMNS: &str = "
     s.form_data,
     s.signed_declaration_key,
     s.form_soft_deleted_at,
-    cu.npub AS client_npub
+    cu.npub AS client_npub,
+    s.client_country,
+    s.location_check,
+    s.reason
     ";
 
 /// A key `pro_bono_upload` issued to this user: `pro-bono-uploads/<user_id>/<name>`.
@@ -140,6 +143,37 @@ fn is_own_upload_key(key: &str, user_id: i32) -> bool {
         })
 }
 
+/// A Certificate of Indigency is a Philippine barangay document, so it is asked only of a client
+/// in the Philippines, or of one who has not said where they are.
+fn certificate_required(country: Option<&str>) -> bool {
+    country.is_none_or(|c| c == "PH")
+}
+
+/// The request field still missing, if any: a certificate where one is required, otherwise a
+/// reason when there is no certificate, so the lawyer always has something to weigh.
+fn missing_part(
+    certificate_required: bool,
+    certificate: Option<&str>,
+    reason: Option<&str>,
+) -> Option<&'static str> {
+    let reason_given = reason.is_some_and(|r| !r.trim().is_empty());
+    match (certificate, certificate_required) {
+        (Some(_), _) => None,
+        (None, true) => Some("certificate_key"),
+        (None, false) if reason_given => None,
+        (None, false) => Some("reason"),
+    }
+}
+
+/// The device's own in/outside-the-Philippines answer, or `not_checked` for anything else.
+fn location_check_or_unchecked(value: Option<&str>) -> &'static str {
+    match value {
+        Some("in_philippines") => "in_philippines",
+        Some("outside_philippines") => "outside_philippines",
+        _ => "not_checked",
+    }
+}
+
 fn insert_submission_sql() -> String {
     format!(
         "WITH inserted AS (
@@ -149,9 +183,12 @@ fn insert_submission_sql() -> String {
                 certificate_key,
                 status,
                 form_data,
-                signed_declaration_key
+                signed_declaration_key,
+                client_country,
+                location_check,
+                reason
             )
-            VALUES ($1, $2, $3, 'pending', $4, $5)
+            VALUES ($1, $2, $3, 'pending', $4, $5, $6, $7, $8)
             RETURNING *
         )
         SELECT {SUBMISSION_COLUMNS}
@@ -171,8 +208,31 @@ pub async fn create_screening_submission(
         ));
     }
 
-    if payload.certificate_key.trim().is_empty() {
-        return Err(ApiError::BadRequest("certificate_key is required".into()));
+    let country: Option<String> = sqlx::query_scalar("SELECT country FROM users WHERE id = $1")
+        .bind(claims.user_id)
+        .fetch_optional(pool.get_ref())
+        .await
+        .map_err(|e| {
+            error!(error = ?e, "failed to read the client's country");
+            ApiError::Db(e)
+        })?
+        .flatten();
+    let certificate_key = payload
+        .certificate_key
+        .as_deref()
+        .map(str::trim)
+        .filter(|k| !k.is_empty());
+    let reason = payload
+        .reason
+        .as_deref()
+        .map(str::trim)
+        .filter(|r| !r.is_empty());
+    if let Some(field) = missing_part(
+        certificate_required(country.as_deref()),
+        certificate_key,
+        reason,
+    ) {
+        return Err(ApiError::BadRequest(format!("{field} is required")));
     }
 
     let lawyer_exists = sqlx::query_scalar::<_, i64>(
@@ -196,10 +256,12 @@ pub async fn create_screening_submission(
     // Only the uploader's own prefix, for both keys: each is later presigned for the client and
     // the lawyer (`resolve_document_access` trusts the row), so a client must not be able to
     // register someone else's object as their own upload.
-    if !is_own_upload_key(payload.certificate_key.trim(), claims.user_id) {
-        return Err(ApiError::BadRequest(
-            "certificate_key is not one of your uploads".into(),
-        ));
+    if let Some(key) = certificate_key {
+        if !is_own_upload_key(key, claims.user_id) {
+            return Err(ApiError::BadRequest(
+                "certificate_key is not one of your uploads".into(),
+            ));
+        }
     }
 
     let signed_key = payload
@@ -227,10 +289,15 @@ pub async fn create_screening_submission(
     let result = sqlx::query_as::<_, ScreeningSubmission>(&query)
         .bind(claims.user_id)
         .bind(payload.lawyer_id)
-        .bind(payload.certificate_key.trim())
+        .bind(certificate_key)
         // Passed straight through, never deserialised — see CreateSubmissionRequest.
         .bind(payload.form_data.clone())
         .bind(signed_key)
+        .bind(country.as_deref())
+        .bind(location_check_or_unchecked(
+            payload.location_check.as_deref(),
+        ))
+        .bind(reason)
         .fetch_one(pool.get_ref())
         .await;
 
@@ -541,6 +608,53 @@ mod tests {
         ));
         assert!(!is_own_upload_key("cert-uploads/test.pdf", 49));
         assert!(!is_own_upload_key("pro-bono-uploads/50/not-mine.jpg", 49));
+    }
+
+    // A Certificate of Indigency is a Philippine barangay document: outside the Philippines a
+    // client could never ask for Pro Bono. Unset still requires it, so nobody skips it by
+    // simply not choosing a country.
+    #[test]
+    fn a_certificate_is_required_only_in_the_philippines_or_without_a_country() {
+        assert!(certificate_required(Some("PH")));
+        assert!(certificate_required(None));
+        assert!(!certificate_required(Some("JP")));
+        assert!(!certificate_required(Some("US")));
+    }
+
+    #[test]
+    fn a_request_without_a_certificate_needs_a_reason() {
+        assert_eq!(
+            missing_part(true, None, Some("cannot afford a lawyer")),
+            Some("certificate_key")
+        );
+        assert_eq!(missing_part(true, Some("k"), None), None);
+        assert_eq!(
+            missing_part(false, None, Some("cannot afford a lawyer")),
+            None
+        );
+        assert_eq!(missing_part(false, None, None), Some("reason"));
+        assert_eq!(missing_part(false, None, Some("   ")), Some("reason"));
+        // A certificate given anyway (a Filipino abroad, say) stands in for the reason.
+        assert_eq!(missing_part(false, Some("k"), None), None);
+    }
+
+    #[test]
+    fn the_location_check_is_one_of_three_words() {
+        assert_eq!(
+            location_check_or_unchecked(Some("in_philippines")),
+            "in_philippines"
+        );
+        assert_eq!(
+            location_check_or_unchecked(Some("outside_philippines")),
+            "outside_philippines"
+        );
+        for other in [None, Some(""), Some("Manila"), Some("14.6,121.0")] {
+            assert_eq!(
+                location_check_or_unchecked(other),
+                "not_checked",
+                "{other:?}"
+            );
+        }
     }
 
     #[test]
