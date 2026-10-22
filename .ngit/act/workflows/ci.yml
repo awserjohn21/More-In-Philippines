@@ -149,6 +149,10 @@ jobs:
 
       - name: Tear down this leg's Compose stack
         if: always()
+        env:
+          # Must match the up step: `down` skips services whose profile is off, so the paywall
+          # container would outlive its network and a re-run would reuse it.
+          COMPOSE_PROFILES: ${{ matrix.collection == 'pro_bono.json' && 'paywall' || '' }}
         run: cd webrtc && docker compose down -v --remove-orphans
 
   migrations:
@@ -257,7 +261,14 @@ jobs:
 
       - name: Install sqlx-cli
         if: steps.sqlx-cli-cache.outputs.cache-hit != 'true'
-        run: cargo install sqlx-cli --version 0.7.1 --no-default-features --features native-tls,postgres --locked
+        # A cache miss can still find cargo-sqlx in ~/.cargo/bin, which a plain install refuses
+        # to overwrite.
+        run: |
+          if cargo sqlx --version 2>/dev/null | grep -q ' 0\.7\.1$'; then
+            echo "sqlx-cli 0.7.1 already present"
+          else
+            cargo install sqlx-cli --version 0.7.1 --no-default-features --features native-tls,postgres --locked --force
+          fi
 
       - name: Load schema into throwaway DB
         run: docker exec -i "$PG" psql -U postgres -d postgres < ../db/dump.sql
@@ -293,6 +304,12 @@ jobs:
         run: |
           cargo test --workspace --lib --bins
           cargo test --workspace --no-run
+
+      - name: Native session DB tests
+        env:
+          SQLX_OFFLINE: "true"
+          JWT_SECRET: ci-native-session-tests
+        run: cargo test --bins native_session_tests -- --ignored
 
       - name: Remove this run's throwaway Postgres
         if: always()
