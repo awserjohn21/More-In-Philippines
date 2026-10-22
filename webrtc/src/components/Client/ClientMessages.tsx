@@ -33,6 +33,7 @@ import { AttachmentBubble } from "../Chat/AttachmentBubble";
 import { ownBubbleColors } from "../Chat/messageBubble";
 import MessageMeta from "../Chat/MessageMeta";
 import { ChatElsewhereNotice } from "../Chat/ChatElsewhereNotice";
+import { ChatUnavailableNotice } from "../Chat/ChatUnavailableNotice";
 import { AttachmentArchivePanel } from "../Chat/AttachmentArchivePanel";
 import { useConversationAttachments } from "../Chat/useConversationAttachments";
 import { buildArchiveRows } from "../Utils/attachmentArchive";
@@ -752,6 +753,7 @@ export default function ClientMessages() {
               <ChatElsewhereNotice />
             </Box>
           )}
+          {status === "unavailable" && <ChatUnavailableNotice sx={{ mt: 1 }} />}
           {status === "closed" && (
             <Alert severity="warning" sx={{ mt: 1 }}>
               Connection closed. <Button size="small" onClick={() => window.location.reload()}>Reload</Button>

@@ -33,6 +33,7 @@ import { AttachmentBubble } from "../../Chat/AttachmentBubble";
 import { ownBubbleColors } from "../../Chat/messageBubble";
 import MessageMeta from "../../Chat/MessageMeta";
 import { ChatElsewhereNotice } from "../../Chat/ChatElsewhereNotice";
+import { ChatUnavailableNotice } from "../../Chat/ChatUnavailableNotice";
 import { AttachmentArchivePanel } from "../../Chat/AttachmentArchivePanel";
 import { useConversationAttachments } from "../../Chat/useConversationAttachments";
 import { buildArchiveRows } from "../../Utils/attachmentArchive";
@@ -798,13 +799,7 @@ export default function LawyerMessages() {
             <ChatElsewhereNotice />
           </Box>
         )}
-        {status === "unavailable" && (
-          <Alert severity="info" sx={{ mx: { xs: 1.5, sm: 2.5 }, mt: 1.5 }}>
-            Encrypted chat isn't available here yet. It needs signing in with your private key
-            directly (extension / NIP-07 sign-in isn't supported), and — for the MLS transport —
-            a browser with WebAssembly support.
-          </Alert>
-        )}
+        {status === "unavailable" && <ChatUnavailableNotice sx={{ mx: { xs: 1.5, sm: 2.5 }, mt: 1.5 }} />}
         {error === "MLS_HANDSHAKE_TIMEOUT" && status !== "open" && (
           <Alert severity="info" sx={{ mx: { xs: 1.5, sm: 2.5 }, mt: 1.5 }}>
             {UNSENT_WAITING_TEXT}
