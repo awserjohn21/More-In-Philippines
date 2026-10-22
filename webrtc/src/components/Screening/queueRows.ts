@@ -1,4 +1,5 @@
 import { LocationCheck, ScreeningStatus, ScreeningSubmission } from "./types";
+import { COUNTRIES } from "../Utils/countries";
 
 /**
  * Normalises the two eligibility tables into one queue row.
@@ -180,11 +181,15 @@ export function formsAwaitingDownload(items: ScreeningSubmission[]): { ids: numb
 }
 
 
-/** What the lawyer reads on a request from outside the Philippines. A client whose phone was in the
- *  Philippines when asking may have chosen another country, so the lawyer is told, not blocked. */
-export function abroadWording(row: QueueRow): { label: string; warning: string | null } {
+/** What the lawyer reads on a request made without a certificate. It names the client's country
+ *  rather than calling them "outside", and says why the certificate is missing and that the code is
+ *  not part of the Philippine 60. A client whose phone was in the Philippines when asking may have
+ *  chosen another country, so the lawyer is told, not blocked. */
+export function abroadWording(row: QueueRow): { label: string; caption: string; warning: string | null } {
+  const country = COUNTRIES.find((c) => c.code === row.clientCountry)?.label ?? row.clientCountry ?? "Unknown";
   return {
-    label: "Outside the Philippines: no certificate needed",
+    label: `Pro Bono request · ${country}`,
+    caption: "No certificate is required there. Its code does not count toward your 60.",
     warning:
       row.locationCheck === "in_philippines"
         ? "Their phone was in the Philippines when they asked. You may ask them for a Certificate of Indigency."

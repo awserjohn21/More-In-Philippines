@@ -66,9 +66,8 @@ export default function ProBonoRequestForm({
           Request Pro Bono
         </Typography>
         <Typography variant="body2" color="text.secondary" sx={{ mb: 3 }}>
-          You are based in {COUNTRIES.find((c) => c.code === country)?.label ?? country}. A
-          Certificate of Indigency is only needed in the Philippines, so you just tell the lawyer why
-          you need free legal help.{" "}
+          Based in {COUNTRIES.find((c) => c.code === country)?.label ?? country}. Pro Bono here asks for
+          a short note about your situation.{" "}
           <Button size="small" onClick={onChangeCountry} sx={{ textTransform: "none", p: 0, minWidth: 0 }}>
             Change country
           </Button>

@@ -37,10 +37,10 @@ function renderForm() {
 }
 
 describe("the Pro Bono form for a client outside the Philippines", () => {
-  it("says why no certificate is needed and what happens next", () => {
+  it("says what Pro Bono asks for there, the same way as for any country, and what happens next", () => {
     renderForm();
 
-    expect(screen.getByText(/A Certificate of Indigency is only needed in the Philippines/)).toBeInTheDocument();
+    expect(screen.getByText(/Based in Japan\. Pro Bono here asks for a short note about your situation\./)).toBeInTheDocument();
     expect(screen.getByText(/Describe your situation, for example your income and the legal problem/)).toBeInTheDocument();
     expect(screen.getByText(/If they approve it, your Pro Bono code appears in MoreInLaw/)).toBeInTheDocument();
   });

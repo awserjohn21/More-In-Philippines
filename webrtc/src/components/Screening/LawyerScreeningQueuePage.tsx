@@ -40,7 +40,6 @@ import {
   updateScreeningDecision,
 } from "./screeningApi";
 import SubmittedFormDialog from "./SubmittedFormDialog";
-import { COUNTRIES } from "../Utils/countries";
 import { renderAnnexB1, annexB1FileName } from "./annexB1";
 import { renderAnnexB, annexBFileName } from "./annexB";
 import { EMPTY_DECLARATION, type DeclarationDraft } from "./declarationForm";
@@ -102,13 +101,12 @@ function typeChip(row: QueueRow) {
   // No certificate: the lawyer decides on the country, the device's location when asking (a
   // client in the Philippines choosing another country shows here) and the reason.
   if (row.withoutCertificate) {
-    const country = COUNTRIES.find((c) => c.code === row.clientCountry)?.label ?? row.clientCountry ?? "Unknown";
-    const { label, warning } = abroadWording(row);
+    const { label, caption, warning } = abroadWording(row);
     return (
       <Stack spacing={0.25} sx={{ py: 0.5 }}>
         <SoftChip label={label} tone="sage" />
         <Typography variant="caption" color="text.secondary">
-          Based in {country}. Location when asking: {LOCATION_WORDS[row.locationCheck ?? "not_checked"]}
+          {caption} Location when asking: {LOCATION_WORDS[row.locationCheck ?? "not_checked"]}
         </Typography>
         {warning && (
           <Typography variant="caption" color="warning.main" sx={{ maxWidth: 260, whiteSpace: "normal" }}>
