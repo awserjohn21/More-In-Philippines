@@ -40,11 +40,19 @@ export function HostPageHeader({
 }) {
   if (!inline) {
     return (
-      <Box sx={{ mb: 3 }}>
-        <Typography sx={EYEBROW_SX}>{eyebrow}</Typography>
-        <Typography variant="h1" sx={{ fontSize: "1.9rem", fontWeight: 400, mt: 0.5 }}>
-          {title}
-        </Typography>
+      <Box
+        sx={{
+          display: "flex", alignItems: "flex-end", justifyContent: "space-between",
+          flexWrap: "wrap", gap: 1.5, mb: 3,
+        }}
+      >
+        <Box>
+          <Typography sx={EYEBROW_SX}>{eyebrow}</Typography>
+          <Typography variant="h1" sx={{ fontSize: "1.9rem", fontWeight: 400, mt: 0.5 }}>
+            {title}
+          </Typography>
+        </Box>
+        {right}
       </Box>
     );
   }

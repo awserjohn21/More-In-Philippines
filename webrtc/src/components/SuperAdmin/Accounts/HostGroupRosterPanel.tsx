@@ -1,8 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
-import { Box, Button, CircularProgress, Stack, Typography } from "@mui/material";
+import { Box, Button, Card, CircularProgress, Typography } from "@mui/material";
 import api, { extractApiError } from "../../Utils/apiClient";
 import { showAlert } from "../../Utils/AlertContext";
-import { SectionRule, SoftChip } from "../hostChrome";
 
 /** `GET /api/host/organization/roster`. `member_count` is what the last publish listed. */
 interface HostGroupRosterResponse {
@@ -21,7 +20,7 @@ const members = (n: number) => `${n} member${n === 1 ? "" : "s"}`;
  * membership metadata for a future MLS-based host-group chat feature (not built yet; this
  * panel only covers the roster). Membership is derived automatically from Postgres -- there is
  * nothing to add/remove here. Republishing also happens automatically on lawyer approval,
- * paralegal invite redemption, and deactivation/reactivation -- the "Republish to Nostr"
+ * paralegal invite redemption, and deactivation/reactivation -- the "Republish now"
  * button here is a manual backfill/force-refresh, not the primary mechanism.
  */
 function HostGroupRosterPanel() {
@@ -57,46 +56,49 @@ function HostGroupRosterPanel() {
   }, [fetchRoster]);
 
   return (
-    <Box sx={{ maxWidth: 1180, mt: 4 }}>
-      <SectionRule label="Host Group Roster" />
-      <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-        This Host's non-deactivated staff and lawyers (clients are not members), published as a
-        Nostr NIP-51 kind-30000 Follow Set signed by the Host operator key. Republishing happens
-        automatically on lawyer approval, paralegal invite redemption, and deactivation/
-        reactivation -- use Republish below only to force a manual refresh.
+    <Card sx={{ p: 2.5, display: "flex", flexDirection: "column", gap: 1.5 }}>
+      <Typography component="h2" sx={{ fontFamily: '"Cormorant Garamond", Georgia, serif', fontSize: "1.45rem" }}>
+        Host group roster
+      </Typography>
+      <Typography variant="body2" color="text.secondary">
+        Your staff and lawyers (not clients), published to Nostr and signed by this Host. It updates
+        by itself when a lawyer is approved, a paralegal joins, or an account is deactivated or
+        reactivated, so Republish is only for forcing a refresh.
       </Typography>
 
       {loading && <CircularProgress size={20} />}
 
       {!loading && data && (
-        <Stack spacing={1.5}>
-          <Stack direction="row" spacing={1} sx={{ alignItems: "center", flexWrap: "wrap" }}>
-            <SoftChip label={members(data.current_member_count)} tone="sage" />
-            {data.last_published_at ? (
-              <Typography variant="body2" color="text.secondary">
-                Last published {new Date(data.last_published_at).toLocaleString()}
-                {data.last_event_id && ` (event ${data.last_event_id.slice(0, 12)}…)`}
-                {data.member_count !== data.current_member_count &&
-                  ` · ${members(data.member_count)} at that publish`}
-              </Typography>
-            ) : (
-              <Typography variant="body2" color="text.secondary">Never published.</Typography>
-            )}
-          </Stack>
-
-          <Box>
+        <>
+          <Box sx={{ display: "flex", alignItems: "baseline", gap: 1, flexWrap: "wrap" }}>
+            <Typography sx={{ fontFamily: '"Cormorant Garamond", Georgia, serif', fontSize: "2.2rem", lineHeight: 1 }}>
+              {data.current_member_count}
+            </Typography>
+            <Typography variant="body2" color="text.secondary">
+              {data.current_member_count === 1 ? "member" : "members"} ·{" "}
+              {data.last_published_at
+                ? `last published ${new Date(data.last_published_at).toLocaleString()}`
+                : "never published"}
+            </Typography>
+          </Box>
+          {data.last_published_at && data.member_count !== data.current_member_count && (
+            <Typography variant="body2" color="text.secondary">
+              The last publish listed {members(data.member_count)}.
+            </Typography>
+          )}
+          <div>
             <Button
-              variant="contained"
+              variant="outlined"
               onClick={republish}
               disabled={publishing}
-              sx={{ textTransform: "uppercase", fontSize: "0.72rem", letterSpacing: "0.06em" }}
+              sx={{ textTransform: "none", minHeight: 44, px: 2.5 }}
             >
-              {publishing ? "Publishing…" : "Republish to Nostr"}
+              {publishing ? "Publishing…" : "Republish now"}
             </Button>
-          </Box>
-        </Stack>
+          </div>
+        </>
       )}
-    </Box>
+    </Card>
   );
 }
 

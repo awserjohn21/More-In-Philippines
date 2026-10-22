@@ -115,8 +115,8 @@ application, distinct from Super-Admin-only account administration.
 > [Tech Admin role removal](#tech-admin-role-removal-issue-272--ad-100-migration-045) below.
 
 The roster/deactivate/reactivate/delete controls live in the frontend under
-`SuperAdmin/Accounts/` (`AccountRosterPanel.tsx`, rendered alongside `CreateInvitePage.tsx` under
-the `accounts` tab), not in `TechAdminDashboard.tsx` where they briefly lived. That mattered for
+`SuperAdmin/Accounts/` (`AccountRosterPanel.tsx`, rendered alongside `InvitesPanel.tsx` on the
+People section of the `accounts` tab, `AccountsPage.tsx`), not in `TechAdminDashboard.tsx` where they briefly lived. That mattered for
 two reasons: `TechAdminDashboard.tsx` is a documented throwaway POC, and its old roster fetch hit
 a Super-Admin-only endpoint, so a Head Tech Admin — who the backend does authorize for tech-admin
 removal — saw no controls despite having permission to use them.

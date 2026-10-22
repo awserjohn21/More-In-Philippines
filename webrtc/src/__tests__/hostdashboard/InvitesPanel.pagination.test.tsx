@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import CreateInvitePage from "../../components/SuperAdmin/Accounts/CreateInvitePage";
+import InvitesPanel from "../../components/SuperAdmin/Accounts/InvitesPanel";
 import api from "../../components/Utils/apiClient";
 
 jest.mock("../../components/Utils/apiClient", () => ({
@@ -75,10 +75,10 @@ beforeEach(() => {
   setViewport(false);
 });
 
-describe("CreateInvitePage — one page of invites at a time", () => {
+describe("InvitesPanel — one page of invites at a time", () => {
   it("opens on active invites, six at a time", async () => {
     serve((s) => (s === "active" || s === "all" ? many(3) : []));
-    render(<CreateInvitePage />);
+    render(<InvitesPanel />);
 
     await waitFor(() =>
       expect(mockedApi.get).toHaveBeenCalledWith("/api/host/invites", {
@@ -90,7 +90,7 @@ describe("CreateInvitePage — one page of invites at a time", () => {
 
   it("shows each filter's count, and a filter starts from its first page", async () => {
     serve((s) => ({ active: many(14), used: many(3), expired: many(2), revoked: many(1), all: many(20) })[s] ?? []);
-    render(<CreateInvitePage />);
+    render(<InvitesPanel />);
 
     expect(await screen.findByRole("button", { name: /Active\s*\(14\)/ })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Used\s*\(3\)/ })).toBeInTheDocument();
@@ -107,7 +107,7 @@ describe("CreateInvitePage — one page of invites at a time", () => {
 
   it("puts onboarding's footer under the table: the range and a gapped pager", async () => {
     serve((s) => (s === "active" ? many(40) : []));
-    render(<CreateInvitePage />);
+    render(<InvitesPanel />);
 
     expect(await screen.findByText("1–6 of 40")).toBeInTheDocument();
     for (const n of [1, 2, 3, 7]) {
@@ -123,7 +123,7 @@ describe("CreateInvitePage — one page of invites at a time", () => {
   it("gives a phone Previous / Next with the page count", async () => {
     setViewport(true);
     serve((s) => (s === "active" ? many(40) : []));
-    render(<CreateInvitePage />);
+    render(<InvitesPanel />);
 
     expect(await screen.findByText("Page 1 of 7")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Next page" }));
@@ -134,7 +134,7 @@ describe("CreateInvitePage — one page of invites at a time", () => {
   // link can't be redeemed, so there is nothing left to revoke.
   it("offers Revoke only on invites that are really pending", async () => {
     serve((s) => (s === "all" ? [invite(1), invite(2, { status: "expired" })] : []));
-    render(<CreateInvitePage />);
+    render(<InvitesPanel />);
     fireEvent.click(await screen.findByRole("button", { name: /All\s*\(2\)/ }));
 
     const pendingRow = (await screen.findByText("Invitee 1")).closest("tr") as HTMLElement;
@@ -150,7 +150,7 @@ describe("CreateInvitePage — one page of invites at a time", () => {
       active = active.filter((i) => url !== `/api/host/invites/${i.id}/revoke`);
       return Promise.resolve({ data: { status: "ok" } });
     });
-    render(<CreateInvitePage />);
+    render(<InvitesPanel />);
 
     fireEvent.click(await screen.findByRole("button", { name: "Page 2" }));
     fireEvent.click(await screen.findByRole("button", { name: "Revoke" }));
@@ -160,28 +160,58 @@ describe("CreateInvitePage — one page of invites at a time", () => {
     expect(await screen.findByText("1–6 of 6")).toBeInTheDocument();
   });
 
-  it("returns to the first page of active invites after creating one", async () => {
-    serve((s) => (s === "revoked" ? many(2, { status: "revoked" }) : s === "active" ? many(1) : []));
-    mockedApi.post.mockResolvedValue({
-      data: { invite_link: "https://example.test/accept-invite?token=t", expires_at: "2026-11-01T00:00:00Z" },
-    });
-    render(<CreateInvitePage />);
-    fireEvent.click(await screen.findByRole("button", { name: /Revoked\s*\(2\)/ }));
-    await waitFor(() => expect(lastParams().status).toBe("revoked"));
-
-    fireEvent.change(screen.getByLabelText(/Full name/), { target: { value: "New Hire" } });
-    fireEvent.click(screen.getByRole("button", { name: "Create invite" }));
-
-    await waitFor(() => expect(mockedApi.post).toHaveBeenCalledWith("/api/host/invites", expect.anything()));
-    await waitFor(() => expect(lastParams()).toEqual({ status: "active", page: 0, limit: 6 }));
-  });
-
   it("names the filter when it has no invites", async () => {
     serve(() => []);
-    render(<CreateInvitePage />);
+    render(<InvitesPanel />);
     expect(await screen.findByText("No active invites.")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: /All\s*\(0\)/ }));
     expect(await screen.findByText("No invites yet.")).toBeInTheDocument();
+  });
+
+  it("shows each status as a pill, with the days an active invite has left", async () => {
+    const inDays = (d: number) => new Date(Date.now() + d * 86_400_000).toISOString();
+    serve((s) =>
+      s === "all"
+        ? [
+            invite(1, { expires_at: inDays(3.5) }),
+            invite(2, { status: "used" }),
+            invite(3, { status: "expired" }),
+            invite(4, { status: "revoked" }),
+          ]
+        : [],
+    );
+    render(<InvitesPanel />);
+    fireEvent.click(await screen.findByRole("button", { name: /All\s*\(4\)/ }));
+
+    const row = (name: string) => screen.getByText(name).closest("tr") as HTMLElement;
+    await screen.findByText("Invitee 4");
+    expect(within(row("Invitee 1")).getByText("Active")).toBeInTheDocument();
+    expect(within(row("Invitee 1")).getByText("4 days left")).toBeInTheDocument();
+    expect(within(row("Invitee 2")).getByText("Used")).toBeInTheDocument();
+    expect(within(row("Invitee 3")).getByText("Expired")).toBeInTheDocument();
+    expect(within(row("Invitee 4")).getByText("Revoked")).toBeInTheDocument();
+  });
+
+  // Paralegal is the only role an invite can carry, so a Role column said the same thing on every row.
+  it("drops the Role column", async () => {
+    serve((s) => (s === "active" ? many(1) : []));
+    render(<InvitesPanel />);
+    await screen.findByText("Invitee 1");
+
+    expect(screen.getByRole("columnheader", { name: "Name" })).toBeInTheDocument();
+    expect(screen.queryByRole("columnheader", { name: "Role" })).not.toBeInTheDocument();
+  });
+
+  it("lists invites as cards on a phone, each with its own Revoke", async () => {
+    setViewport(true);
+    serve((s) => (s === "active" ? many(2) : []));
+    render(<InvitesPanel />);
+
+    const card = await screen.findByRole("listitem", { name: "Invitee 1" });
+    expect(screen.queryByRole("table")).not.toBeInTheDocument();
+    expect(within(card).getByText("Active")).toBeInTheDocument();
+    fireEvent.click(within(card).getByRole("button", { name: "Revoke" }));
+    await waitFor(() => expect(mockedApi.post).toHaveBeenCalledWith("/api/host/invites/1/revoke"));
   });
 });

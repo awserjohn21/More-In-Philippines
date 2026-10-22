@@ -65,7 +65,7 @@ describe('TabPermissionsEditor', () => {
     await renderEditor();
 
     const hostOnly = screen.getByRole('region', { name: 'Host only' });
-    for (const label of ['Account Invites', 'Tab Permissions', 'GitHub Integration', 'Branding']) {
+    for (const label of ['Accounts', 'Tab Permissions', 'GitHub Integration', 'Branding']) {
       expect(within(hostOnly).getByText(label)).toBeInTheDocument();
     }
     expect(within(hostOnly).queryAllByRole('switch')).toHaveLength(0);

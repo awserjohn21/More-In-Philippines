@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import {
-  Alert, Box, Button, Card, Chip, CircularProgress, MenuItem, Select,
-  Table, TableBody, TableCell, TableContainer, TableHead, TableRow, TextField,
+  Box, Button, Card, CircularProgress, Stack,
+  Table, TableBody, TableCell, TableContainer, TableHead, TableRow,
   ToggleButton, ToggleButtonGroup, Typography, useMediaQuery, useTheme,
 } from "@mui/material";
 import api, { extractApiError } from "../../Utils/apiClient";
 import { showAlert } from "../../Utils/AlertContext";
-import { HostPageHeader, Pager, PhonePager, SectionRule } from "../hostChrome";
+import { Pager, PhonePager, PillHalf, SectionRule, StatusPill } from "../hostChrome";
 
 interface InviteItem {
   id: number;
@@ -18,13 +18,6 @@ interface InviteItem {
   used_at: string | null;
   created_at: string;
 }
-
-const STATUS_COLOR: Record<string, "default" | "success" | "warning" | "error"> = {
-  pending: "warning",
-  used: "success",
-  expired: "default",
-  revoked: "error",
-};
 
 type InviteFilter = "active" | "used" | "expired" | "revoked" | "all";
 
@@ -50,18 +43,39 @@ const NO_COUNTS: InviteCounts = { active: 0, used: 0, expired: 0, revoked: 0, al
 /** Six rows a page, matching the applications queue. */
 const PAGE_SIZE = 6;
 
+const DAY_MS = 86_400_000;
+
+function daysLeft(expiresAt: string): string {
+  const days = Math.max(1, Math.ceil((Date.parse(expiresAt) - Date.now()) / DAY_MS));
+  return `${days} day${days === 1 ? "" : "s"} left`;
+}
+
+function statusHalves(inv: InviteItem): PillHalf[] {
+  switch (inv.status) {
+    case "pending":
+      return [{ text: "Active", tone: "warning", icon: "clock" }, { text: daysLeft(inv.expires_at), tone: "plain" }];
+    case "used":
+      return [{ text: "Used", tone: "success", icon: "check" }];
+    case "expired":
+      return [{ text: "Expired", tone: "plain", icon: "clock" }];
+    case "revoked":
+      return [{ text: "Revoked", tone: "error", icon: "cross" }];
+    default:
+      return [{ text: inv.status, tone: "plain" }];
+  }
+}
+
+const formatExpiry = (iso: string) =>
+  new Date(iso).toLocaleString(undefined, {
+    day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit",
+  });
+
 /**
- * Super Admin ("Host") account provisioning: create a Paralegal invite and hand the
- * generated link to the new hire out-of-band. The raw token is shown here once, embedded in
- * the link, and is never retrievable again afterward.
+ * The Host's paralegal invites, a page at a time, with Revoke on the ones still pending. Creating
+ * an invite happens in `InviteDialog`; `AccountsPage` remounts this panel afterwards so it reopens
+ * on the first page of Active, where the new invite leads.
  */
-function CreateInvitePage() {
-  const [invitedRole, setInvitedRole] = useState("paralegal");
-  const [fullName, setFullName] = useState("");
-  const [department, setDepartment] = useState("");
-  const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [lastLink, setLastLink] = useState<string | null>(null);
+function InvitesPanel() {
   const theme = useTheme();
   const isPhone = useMediaQuery(theme.breakpoints.down("sm"));
   const [invites, setInvites] = useState<InviteItem[]>([]);
@@ -70,7 +84,7 @@ function CreateInvitePage() {
   const [loaded, setLoaded] = useState(false);
   const [filter, setFilter] = useState<InviteFilter>("active");
   const [rawPage, setPage] = useState(0);
-  // Bumped to reload the same filter and page after a create or revoke.
+  // Bumped to reload the same filter and page after a revoke.
   const [reloadTick, setReloadTick] = useState(0);
   const latestRequest = useRef(0);
 
@@ -85,56 +99,25 @@ function CreateInvitePage() {
         setTotal(resp.data.total);
         setCounts(resp.data.counts);
       })
-      .catch((err) => console.error("[CreateInvitePage] failed to load invites:", err))
+      .catch((err) => console.error("[InvitesPanel] failed to load invites:", err))
       .finally(() => {
         if (request === latestRequest.current) setLoaded(true);
       });
   }, [filter, rawPage, reloadTick]);
 
-  const reload = () => setReloadTick((t) => t + 1);
   const chooseFilter = (next: InviteFilter) => {
     setFilter(next);
     setPage(0);
-  };
-
-  const handleCreate = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setSubmitting(true);
-    setError(null);
-    setLastLink(null);
-    try {
-      const resp = await api.post("/api/host/invites", {
-        invited_role: invitedRole,
-        full_name: fullName,
-        department: department || undefined,
-      });
-      setLastLink(resp.data.invite_link);
-      setFullName("");
-      setDepartment("");
-      showAlert("Invite created", "success");
-      // The new invite is the newest active one, so it leads the first Active page.
-      chooseFilter("active");
-      reload();
-    } catch (err) {
-      setError(extractApiError(err));
-    } finally {
-      setSubmitting(false);
-    }
   };
 
   const handleRevoke = async (id: number) => {
     try {
       await api.post(`/api/host/invites/${id}/revoke`);
       showAlert("Invite revoked", "success");
-      reload();
+      setReloadTick((t) => t + 1);
     } catch (err) {
       showAlert(extractApiError(err), "danger");
     }
-  };
-
-  const copy = (text: string) => {
-    navigator.clipboard.writeText(text);
-    showAlert("Copied to clipboard!", "success");
   };
 
   const pageCount = Math.max(1, Math.ceil(total / PAGE_SIZE));
@@ -147,6 +130,21 @@ function CreateInvitePage() {
   const rangeStart = invites.length === 0 ? 0 : page * PAGE_SIZE + 1;
   const rangeEnd = page * PAGE_SIZE + invites.length;
   const filterLabel = FILTERS.find((f) => f.key === filter)?.label ?? "";
+
+  const revokeButton = (inv: InviteItem) => (
+    <Button
+      size="small"
+      variant={isPhone ? "outlined" : "text"}
+      onClick={() => handleRevoke(inv.id)}
+      sx={{
+        textTransform: "none", fontSize: "0.7rem", color: "primary.main",
+        // A bare text link is a ~20px tap target; give it a real one.
+        minHeight: { xs: 44, sm: 32 }, minWidth: 64,
+      }}
+    >
+      Revoke
+    </Button>
+  );
 
   const pageFooter = (
     <Box
@@ -169,66 +167,6 @@ function CreateInvitePage() {
 
   return (
     <Box sx={{ maxWidth: 1180 }}>
-      <HostPageHeader title="Account invites" eyebrow="Provisioning" inline={false} />
-
-      <Card sx={{ p: 2.5, mb: 1 }} component="form" onSubmit={handleCreate}>
-        <Box
-          sx={{
-            display: "grid",
-            gridTemplateColumns: { xs: "1fr", md: "200px 1fr 1fr auto" },
-            gap: 1.5,
-            alignItems: "start",
-          }}
-        >
-          {/* Paralegal is the only invitable persona since the Tech Admin role was removed
-              (issue #272 / AD-100). Kept as a Select rather than hardcoded so a future
-              invite-created persona is a one-line addition here. */}
-          <Select
-            value={invitedRole}
-            onChange={(e) => setInvitedRole(e.target.value)}
-            size="small"
-            sx={{ height: 42 }}
-          >
-            <MenuItem value="paralegal">Paralegal</MenuItem>
-          </Select>
-          <TextField
-            label="Full name"
-            required
-            size="small"
-            value={fullName}
-            onChange={(e) => setFullName(e.target.value)}
-            sx={{ "& .MuiInputBase-root": { height: 42 } }}
-          />
-          <TextField
-            label="Department (optional)"
-            size="small"
-            value={department}
-            onChange={(e) => setDepartment(e.target.value)}
-            sx={{ "& .MuiInputBase-root": { height: 42 } }}
-          />
-          <Button
-            type="submit"
-            variant="contained"
-            disabled={submitting}
-            startIcon={submitting ? <CircularProgress size={16} color="inherit" /> : undefined}
-            sx={{ height: 42, textTransform: "none", px: 3, whiteSpace: "nowrap" }}
-          >
-            {submitting ? "Creating…" : "Create invite"}
-          </Button>
-        </Box>
-
-        {error && <Alert severity="error" sx={{ mt: 2 }}>{error}</Alert>}
-        {lastLink && (
-          <Alert
-            severity="success"
-            onClick={() => copy(lastLink)}
-            sx={{ mt: 2, cursor: "pointer", wordBreak: "break-all" }}
-          >
-            {lastLink} (click to copy)
-          </Alert>
-        )}
-      </Card>
-
       <SectionRule label="Invites" />
 
       {loaded && (
@@ -254,6 +192,7 @@ function CreateInvitePage() {
                   textTransform: "none",
                   px: 2,
                   py: 0.65,
+                  minHeight: { xs: 44, sm: "auto" },
                   fontSize: "0.72rem",
                   fontWeight: 500,
                   borderColor: isSelected ? "primary.main" : "divider",
@@ -280,13 +219,41 @@ function CreateInvitePage() {
         <Typography variant="body2" color="text.secondary">
           {filter === "all" ? "No invites yet." : `No ${filterLabel.toLowerCase()} invites.`}
         </Typography>
+      ) : isPhone ? (
+        <>
+          <Stack component="ul" spacing={1.25} sx={{ listStyle: "none", m: 0, p: 0 }}>
+            {invites.map((inv) => (
+              <Card
+                key={inv.id}
+                component="li"
+                aria-label={inv.full_name}
+                elevation={0}
+                sx={{
+                  display: "flex", alignItems: "center", justifyContent: "space-between", gap: 1.25,
+                  border: "1px solid", borderColor: "divider", borderRadius: 2, px: 1.75, py: 1.5,
+                }}
+              >
+                <Box sx={{ minWidth: 0, display: "flex", flexDirection: "column", gap: 0.5 }}>
+                  <Typography sx={{ fontSize: "0.95rem" }}>{inv.full_name}</Typography>
+                  <Box sx={{ display: "flex", alignItems: "center", gap: 1, flexWrap: "wrap" }}>
+                    <StatusPill halves={statusHalves(inv)} />
+                    <Typography sx={{ fontSize: "0.72rem", color: "text.secondary" }}>
+                      expires {new Date(inv.expires_at).toLocaleDateString(undefined, { day: "numeric", month: "short" })}
+                    </Typography>
+                  </Box>
+                </Box>
+                {inv.status === "pending" && revokeButton(inv)}
+              </Card>
+            ))}
+          </Stack>
+          <Card elevation={0} sx={{ mt: 1.25, border: "1px solid", borderColor: "divider" }}>{pageFooter}</Card>
+        </>
       ) : (
         <Card>
           <TableContainer sx={{ overflowX: "auto" }}>
-            <Table size="small" sx={{ minWidth: 720 }}>
+            <Table size="small" sx={{ minWidth: 640 }}>
               <TableHead>
                 <TableRow sx={{ "& th": { bgcolor: "brand.thead", borderBottom: "none", color: "brand.onDark", fontSize: "0.55rem", letterSpacing: "0.16em", textTransform: "uppercase" } }}>
-                  <TableCell>Role</TableCell>
                   <TableCell>Name</TableCell>
                   <TableCell>Department</TableCell>
                   <TableCell>Status</TableCell>
@@ -297,36 +264,13 @@ function CreateInvitePage() {
               <TableBody>
                 {invites.map((inv) => (
                   <TableRow key={inv.id} sx={{ height: 48 }}>
-                    <TableCell sx={{ fontSize: "0.72rem" }}>{inv.invited_role}</TableCell>
                     <TableCell sx={{ fontSize: "0.72rem" }}>{inv.full_name}</TableCell>
                     <TableCell sx={{ fontSize: "0.72rem" }}>{inv.department ?? "—"}</TableCell>
-                    <TableCell>
-                      <Chip
-                        size="small"
-                        label={inv.status}
-                        color={STATUS_COLOR[inv.status] ?? "default"}
-                        variant="outlined"
-                        sx={{ fontSize: "0.58rem", height: 20, textTransform: "uppercase" }}
-                      />
-                    </TableCell>
+                    <TableCell><StatusPill halves={statusHalves(inv)} /></TableCell>
                     <TableCell sx={{ fontSize: "0.72rem", fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" }}>
-                      {new Date(inv.expires_at).toLocaleString()}
+                      {formatExpiry(inv.expires_at)}
                     </TableCell>
-                    <TableCell align="right">
-                      {inv.status === "pending" && (
-                        <Button
-                          size="small"
-                          onClick={() => handleRevoke(inv.id)}
-                          sx={{
-                            textTransform: "none", fontSize: "0.7rem", color: "primary.main",
-                            // A bare text link is a ~20px tap target; give it a real one.
-                            minHeight: { xs: 44, sm: 32 }, minWidth: 64,
-                          }}
-                        >
-                          Revoke
-                        </Button>
-                      )}
-                    </TableCell>
+                    <TableCell align="right">{inv.status === "pending" && revokeButton(inv)}</TableCell>
                   </TableRow>
                 ))}
               </TableBody>
@@ -339,4 +283,4 @@ function CreateInvitePage() {
   );
 }
 
-export default CreateInvitePage;
+export default InvitesPanel;
