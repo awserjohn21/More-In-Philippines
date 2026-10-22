@@ -16,10 +16,19 @@ pub struct AuditLogItem {
     pub details: Option<serde_json::Value>,
 }
 
+/// How many entries each category and each severity holds under the other filters, for the
+/// Server Logs pills and severity menu.
+#[derive(Debug, Serialize)]
+pub struct AuditLogCounts {
+    pub category: std::collections::BTreeMap<String, i64>,
+    pub severity: std::collections::BTreeMap<String, i64>,
+}
+
 /// `GET /api/audit_logs` response: one page, plus how many entries match the filters in all,
-/// so the Server Logs pager can number its pages.
+/// so the Server Logs pager can number its pages, and the counts behind each filter.
 #[derive(Debug, Serialize)]
 pub struct AuditLogPage {
     pub items: Vec<AuditLogItem>,
     pub total: i64,
+    pub counts: AuditLogCounts,
 }
