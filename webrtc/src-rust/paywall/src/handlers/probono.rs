@@ -99,7 +99,9 @@ pub async fn generate_monthly_probono_code(
     };
 
     let count_row = sqlx::query(
-        "SELECT COUNT(*) as count FROM pro_bono_codes WHERE lawyer_id = $1 AND valid_year = $2",
+        // Codes given to clients outside the Philippines are not part of the Philippine 60.
+        "SELECT COUNT(*) as count FROM pro_bono_codes
+         WHERE lawyer_id = $1 AND valid_year = $2 AND counts_toward_limit",
     )
     .bind(req.lawyer_id)
     .bind(req.valid_year)
@@ -218,7 +220,9 @@ pub async fn get_probono_settings(
     };
 
     let count_row = sqlx::query(
-        "SELECT COUNT(*) as count FROM pro_bono_codes WHERE lawyer_id = $1 AND valid_year = $2",
+        // Codes given to clients outside the Philippines are not part of the Philippine 60.
+        "SELECT COUNT(*) as count FROM pro_bono_codes
+         WHERE lawyer_id = $1 AND valid_year = $2 AND counts_toward_limit",
     )
     .bind(*lawyer_id)
     .bind(valid_year)
@@ -313,7 +317,7 @@ pub async fn get_lawyer_monthly_probono_codes(
         SELECT id, code, description, valid_month, valid_year,
                is_used, used_by_user_id, created_at, used_at,
                code_kind, reserved_client_id, screening_submission_id,
-               code_issued_at_unix, code_nonce
+               code_issued_at_unix, code_nonce, counts_toward_limit
         FROM pro_bono_codes
         WHERE lawyer_id = $1
             AND valid_month IS NOT NULL
@@ -363,6 +367,7 @@ pub async fn get_lawyer_monthly_probono_codes(
                         used_by_user_id: row.get("used_by_user_id"),
                         created_at: row.get("created_at"),
                         used_at: row.get("used_at"),
+                        counts_toward_limit: row.get("counts_toward_limit"),
                     }
                 })
                 .collect();

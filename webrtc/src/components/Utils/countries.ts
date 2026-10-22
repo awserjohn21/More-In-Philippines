@@ -1,13 +1,12 @@
 // ── Country list ──────────────────────────────────────────────────────────────
-// Philippines is pinned first (primary market). All 195 UN-recognised states follow
-// alphabetically. FATF-blacklisted countries (🇰🇵 North Korea, 🇮🇷 Iran, 🇲🇲 Myanmar)
+// All 195 UN-recognised states, alphabetically, the Philippines among them: pinning one
+// country first read as ranking its people above everyone else's. FATF-blacklisted countries (🇰🇵 North Korea, 🇮🇷 Iran, 🇲🇲 Myanmar)
 // are included — exclusion is a Super Admin responsibility at the review layer.
 // Flags are Unicode regional indicator pairs derived from ISO 3166-1 alpha-2 codes.
 // `code` is the ISO 3166-1 alpha-2 key used for routing logic (e.g. the IBP check);
 // `label` remains the display value and what's persisted server-side.
 export type CountryOption = { label: string; code: string; flag: string };
 export const COUNTRIES: CountryOption[] = [
-    { label: "Philippines", code: "PH", flag: "🇵🇭" },
     { label: "Afghanistan",                      code: "AF", flag: "🇦🇫" },
     { label: "Albania",                          code: "AL", flag: "🇦🇱" },
     { label: "Algeria",                          code: "DZ", flag: "🇩🇿" },
@@ -144,6 +143,7 @@ export const COUNTRIES: CountryOption[] = [
     { label: "Papua New Guinea",                 code: "PG", flag: "🇵🇬" },
     { label: "Paraguay",                         code: "PY", flag: "🇵🇾" },
     { label: "Peru",                             code: "PE", flag: "🇵🇪" },
+    { label: "Philippines",                      code: "PH", flag: "🇵🇭" },
     { label: "Poland",                           code: "PL", flag: "🇵🇱" },
     { label: "Portugal",                         code: "PT", flag: "🇵🇹" },
     { label: "Qatar",                            code: "QA", flag: "🇶🇦" },
