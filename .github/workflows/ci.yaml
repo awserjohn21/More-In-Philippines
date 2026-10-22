@@ -260,7 +260,6 @@ jobs:
 
   integration-tests:
     needs: build-backend
-    environment: LOCAL TESTING
     runs-on: [self-hosted, autodrafter]
     strategy:
       fail-fast: false
