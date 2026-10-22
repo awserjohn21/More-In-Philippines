@@ -54,12 +54,14 @@ legitimate MoreInLaw Host". It is a two-step handshake, so no Host ever holds th
 
 1. **You apply.** Your instance publishes a **kind-30779 registration**, signed with **your own**
    `HOST_OPERATOR_NSEC`, to `HOST_BADGE_RELAYS`. It is a claim, nothing more.
-2. **The maintainer vouches.** The maintainer instance reads registrations from the relays, lists
-   yours as *pending*, and checks that your site really answers for it: it calls
-   `<your API>/api/host_identity` and requires your slug and operator key back. A Super Admin on
-   the maintainer instance then approves it, and only then is the **kind-30778 directory entry**
-   published, signed by the maintainer key (`AUTODRAFTER_SECRET`, held by the maintainer instance
-   alone). This completes the two-tier signing model in
+2. **The maintainer lists you.** The maintainer instance reads registrations from the relays and
+   approves them automatically: your organization is listed as soon as the next sync reads it, and
+   the **kind-30778 directory entry** is published, signed by the maintainer key
+   (`AUTODRAFTER_SECRET`, held by the maintainer instance alone). The maintainer checks that your
+   site answers `<your API>/api/host_identity` with your slug and operator key and shows the result
+   ("Address proved" or "Not proved"), but listing does not wait on it. The maintainer can
+   **suspend** or **remove** an organization that does not meet its requirements. This completes
+   the two-tier signing model in
    [lawyer-badge-architecture.md](lawyer-badge-architecture.md#nostr-badge-layer).
 
 You do **not** need `AUTODRAFTER_SECRET`; leave it unset.
@@ -96,7 +98,7 @@ panel it shows every applicant with its status and whether its address has been 
 |---|---|
 | **Check relays now** | Reads registrations immediately instead of waiting for the timer (`REGISTRY_SYNC_SECS`, default 600). |
 | **Re-check** | Asks the site for `/api/host_identity` again. |
-| **Approve** | Disabled until the address is proved; proves it once more, then publishes the 30778 entry. |
+| **Approve** | Needed only to list a **suspended** organization again by hand: checks the address, records the result, then publishes the 30778 entry. New applications are approved by the sync. |
 | **Suspend** / **Remove** | Publishes a deletion plus a status-tagged entry, so the app stops listing it. A removed organization stays removed even if it keeps applying. |
 | **Republish all** | Signs and publishes every approved entry again, for relays that lost them. |
 
@@ -135,5 +137,6 @@ HOST_ORG_URL=https://<your-domain>
 ```
 
 Then, once deployed: log in as Super Admin under `/host/accounts`, republish the roster, and
-press **Publish registration** in the "MoreInLaw Directory" panel to apply to the directory. Ask
-the maintainer to approve it; your organization is listed in the app once they do.
+press **Publish registration** in the "MoreInLaw Directory" panel to apply to the directory. Your
+organization is listed in the app automatically on the maintainer's next sync (at most
+`REGISTRY_SYNC_SECS`, default 600, or at once when the maintainer presses **Check relays now**).
