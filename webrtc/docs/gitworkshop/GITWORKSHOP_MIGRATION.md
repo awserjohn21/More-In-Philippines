@@ -230,9 +230,15 @@ readable on private GitHub today, and stays so on the archived repository.
     2026-10-21, AD.1). The automatic version comes later.
     `deploy-test.sh` is built and was rehearsed on 2026-10-22: a commit of
     `autodrafter-test` with a green ngit-ci run reached the test server.
-    The other three are not built yet.
+    `rollback.sh` is built (2026-10-22, not run for real yet): it puts the
+    test server back on an earlier commit of gitworkshop's `main` whose four
+    images are still in Artifact Registry, rebuilding nothing. Production's
+    rollback is `deploy-production.sh` with an older commit. The steps both
+    scripts share live in `deploy-lib.sh`. `deploy-production.sh` and
+    `release.sh` are not built yet.
     ```bash
     webrtc/scripts/deploy/deploy-test.sh [--repo <nostr-url>] [--no-chunks] <commit-id>
+    webrtc/scripts/deploy/rollback.sh [--repo <nostr-url>] <commit-id>
     ```
 
 ### Phase 2: Migration day
