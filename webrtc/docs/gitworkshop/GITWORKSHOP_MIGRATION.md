@@ -228,6 +228,12 @@ readable on private GitHub today, and stays so on the archived repository.
     `webrtc/scripts/deploy/`, run by a maintainer, tests first. Maintainers
     sign in with their own Google account and act as `cd-deployer` (decided
     2026-10-21, AD.1). The automatic version comes later.
+    `deploy-test.sh` is built and was rehearsed on 2026-10-22: a commit of
+    `autodrafter-test` with a green ngit-ci run reached the test server.
+    The other three are not built yet.
+    ```bash
+    webrtc/scripts/deploy/deploy-test.sh [--repo <nostr-url>] [--no-chunks] <commit-id>
+    ```
 
 ### Phase 2: Migration day
 
