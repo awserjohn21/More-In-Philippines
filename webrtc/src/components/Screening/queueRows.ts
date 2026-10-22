@@ -179,3 +179,24 @@ export function formsAwaitingDownload(items: ScreeningSubmission[]): { ids: numb
   return { ids: rows.map((row) => row.id), earliest };
 }
 
+
+/** What the lawyer reads on a request from outside the Philippines. A client whose phone was in the
+ *  Philippines when asking may have chosen another country, so the lawyer is told, not blocked. */
+export function abroadWording(row: QueueRow): { label: string; warning: string | null } {
+  return {
+    label: "Outside the Philippines: no certificate needed",
+    warning:
+      row.locationCheck === "in_philippines"
+        ? "Their phone was in the Philippines when they asked. You may ask them for a Certificate of Indigency."
+        : null,
+  };
+}
+
+/** The approve confirmation. Outside the Philippines the code is minted for the client and is not
+ *  part of the Supreme Court's Philippine 60, which the lawyer should know before approving. */
+export function approveConfirmMessage(row: QueueRow): string {
+  const base = "This will mark the request as approved.";
+  return row.withoutCertificate
+    ? `${base} Approving gives this client a new Pro Bono code. It does not count toward your 60.`
+    : base;
+}

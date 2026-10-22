@@ -47,7 +47,7 @@ import { EMPTY_DECLARATION, type DeclarationDraft } from "./declarationForm";
 import { savableFiles } from "./queueRows";
 import { downloadStoredDocument } from "../Utils/documentViewer";
 import { downloadBlob } from "../Utils/downloadFile";
-import { buildQueue, QueueRow } from "./queueRows";
+import { abroadWording, approveConfirmMessage, buildQueue, QueueRow } from "./queueRows";
 import { ScreeningStatus } from "./types";
 
 type QueueFilter = ScreeningStatus | "all";
@@ -103,12 +103,18 @@ function typeChip(row: QueueRow) {
   // client in the Philippines choosing another country shows here) and the reason.
   if (row.withoutCertificate) {
     const country = COUNTRIES.find((c) => c.code === row.clientCountry)?.label ?? row.clientCountry ?? "Unknown";
+    const { label, warning } = abroadWording(row);
     return (
       <Stack spacing={0.25} sx={{ py: 0.5 }}>
-        <SoftChip label="Pro Bono request (no certificate)" tone="sage" />
+        <SoftChip label={label} tone="sage" />
         <Typography variant="caption" color="text.secondary">
           Based in {country}. Location when asking: {LOCATION_WORDS[row.locationCheck ?? "not_checked"]}
         </Typography>
+        {warning && (
+          <Typography variant="caption" color="warning.main" sx={{ maxWidth: 260, whiteSpace: "normal" }}>
+            {warning}
+          </Typography>
+        )}
         {row.reason && (
           <Tooltip title={row.reason}>
             <Typography variant="caption" noWrap sx={{ maxWidth: 260 }}>
@@ -339,7 +345,7 @@ export default function LawyerScreeningQueuePage() {
     const actionLabel = status === "approved" ? "Approve" : "Reject";
     const confirmed = await showConfirm(
       `${actionLabel} Request?`,
-      `This will mark the request as ${status}.`,
+      status === "approved" ? approveConfirmMessage(row) : `This will mark the request as ${status}.`,
       actionLabel,
       "Cancel",
     );
