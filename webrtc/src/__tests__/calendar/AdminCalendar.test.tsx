@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor, cleanup, fireEvent } from "@testing-library/react";
+import { act, render, screen, waitFor, cleanup, fireEvent, within } from "@testing-library/react";
 
 // AppCalendar pulls in @event-calendar/core (Svelte ESM, unparseable under Jest — see
 // AppCalendar.test.tsx). AdminCalendar doesn't need real calendar-library behavior here: it
@@ -318,7 +318,7 @@ describe("AdminCalendar", () => {
     expect(screen.getByText("Task status")).toBeInTheDocument();
   });
 
-  it("defaults to a phone-readable view on a narrow viewport, still offering the rest", async () => {
+  it("opens a phone on the week as an agenda, with one day on request", async () => {
     // setupTests stubs matchMedia to `matches: false` (desktop) for every query; this makes
     // the down("sm") query true so useMediaQuery reports a phone.
     (window.matchMedia as unknown as jest.Mock).mockImplementation((query: string) => ({
@@ -332,24 +332,21 @@ describe("AdminCalendar", () => {
     mockFetchAdminCalendarEvents.mockResolvedValue([]);
 
     render(<AdminCalendar />);
-    // Wait on the custom view's own control, not on AppCalendar — which is exactly what
-    // must NOT mount here.
-    await screen.findByText("Today");
 
-    // Daily is one of OUR views, not the library's, so AppCalendar is not rendered at all —
-    // which is also the proof that the custom view took over rather than sitting unused.
+    // A seven-column month grid is unreadable on a phone, so the library calendar never mounts.
+    expect(await screen.findAllByText("Nothing scheduled")).toHaveLength(7);
     expect(lastAppCalendarProps).toBeNull();
-    // The prev/Today/next strip only exists for custom views, which have no toolbar.
-    expect(screen.getByText("Today")).toBeInTheDocument();
+    expect(screen.queryByText("Monthly")).not.toBeInTheDocument();
 
-    // Switching scope keeps that reasoning rather than falling back to resource lanes.
+    fireEvent.click(screen.getByRole("button", { name: "Show one day" }));
+    await waitFor(() => expect(screen.getAllByText("Nothing scheduled")).toHaveLength(1));
+    expect(screen.getByRole("button", { name: "Show the week" })).toBeInTheDocument();
+
+    // Switching scope keeps the agenda rather than falling back to the month grid.
     fireEvent.click(screen.getByText("Paralegal"));
-    await waitFor(() => expect(screen.getByText("Today")).toBeInTheDocument());
+    expect(await screen.findAllByText("Nothing scheduled")).toHaveLength(1);
     expect(lastAppCalendarProps).toBeNull();
-
-    // Every remaining view is still offered — this changes the default, not the set.
-    expect(screen.getByText("Monthly")).toBeInTheDocument();
-    expect(screen.getByText("Weekly")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "+ Assign task" })).toBeInTheDocument();
   });
 
   it("gives the Lawyers scope the same custom Weekly and Daily as every other scope", async () => {
@@ -486,5 +483,106 @@ describe("AdminCalendar — loads only the dates on screen", () => {
     await waitFor(() => expect(mockDeleteAdminCalendarEvent).toHaveBeenCalledWith(5));
     await waitFor(() => expect(mockFetchAdminCalendarEvents).toHaveBeenCalledTimes(2));
     expect(mockFetchAdminCalendarEvents).toHaveBeenLastCalledWith("own", APRIL);
+  });
+});
+
+// Pinned to 15 April 2026 like the windowed-loading tests, so "today" is a known day.
+describe("AdminCalendar — create, filter and legend", () => {
+  const dateInputs = () =>
+    Array.from(document.querySelectorAll<HTMLInputElement>('input[type="datetime-local"]')).map((i) => i.value);
+
+  beforeEach(() => {
+    jest.useFakeTimers({ now: new Date("2026-04-15T12:00:00Z"), advanceTimers: true });
+    activeRole = "super_admin";
+    currentUserId = 1;
+    mockFetchAdminCalendarEvents.mockResolvedValue([]);
+    mockFetchParalegalResources.mockResolvedValue([{ id: "2", title: "Maria Santos" }]);
+    mockFetchLawyerResources.mockResolvedValue([
+      { id: "5", title: "Atty. Santos" },
+      { id: "6", title: "Atty. Reyes" },
+    ]);
+  });
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  it("says Schedule above the title", () => {
+    render(<AdminCalendar />);
+    expect(screen.getByText("Schedule")).toBeInTheDocument();
+  });
+
+  it("My Calendar's + New event opens a new event today, 09:00 to 10:00", async () => {
+    render(<AdminCalendar />);
+    await waitFor(() => expect(lastAppCalendarProps).not.toBeNull());
+
+    fireEvent.click(screen.getByRole("button", { name: "+ New event" }));
+
+    expect(await screen.findByRole("heading", { name: "Create Event" })).toBeInTheDocument();
+    expect(dateInputs()).toEqual(["2026-04-15T09:00", "2026-04-15T10:00"]);
+  });
+
+  it("Paralegal's + Assign task opens the task form with the same default", async () => {
+    render(<AdminCalendar />);
+    fireEvent.click(screen.getByText("Paralegal"));
+    await waitFor(() => expect(lastAppCalendarProps).not.toBeNull());
+
+    expect(screen.queryByRole("button", { name: "+ New event" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "+ Assign task" }));
+
+    expect(await screen.findByRole("heading", { name: "Assign Task" })).toBeInTheDocument();
+    expect(dateInputs()).toEqual(["2026-04-15T09:00", "2026-04-15T10:00"]);
+  });
+
+  // The button lives in the shell and the pane mounts later; an earlier click must not replay.
+  it("does not reopen the form when a tab is opened after a create", async () => {
+    render(<AdminCalendar />);
+    await waitFor(() => expect(lastAppCalendarProps).not.toBeNull());
+    fireEvent.click(screen.getByRole("button", { name: "+ New event" }));
+    fireEvent.click(await screen.findByRole("button", { name: /cancel/i }));
+
+    fireEvent.click(screen.getByText("Paralegal"));
+    await waitFor(() => expect(mockFetchParalegalResources).toHaveBeenCalled());
+    await waitFor(() => expect(lastAppCalendarProps?.resources).toBeDefined());
+    expect(screen.queryByRole("heading", { name: "Assign Task" })).not.toBeInTheDocument();
+  });
+
+  it("Lawyer has no create button, and the lawyer picker narrows the slots to one lawyer", async () => {
+    (api.get as jest.Mock).mockResolvedValue({
+      data: [
+        { id: 1, lawyer_id: 5, client_id: null, start_time: "2026-04-15T02:00:00Z", end_time: "2026-04-15T03:00:00Z", status: "booked", reason: null },
+        { id: 2, lawyer_id: 6, client_id: null, start_time: "2026-04-16T02:00:00Z", end_time: "2026-04-16T03:00:00Z", status: "unavailable", reason: null },
+      ],
+    });
+    render(<AdminCalendar />);
+    fireEvent.click(screen.getByText("Lawyer"));
+    await waitFor(() => expect((props().events ?? []).length).toBe(2));
+
+    expect(screen.queryByRole("button", { name: /\+ (New event|Assign task)/ })).not.toBeInTheDocument();
+    expect((props().events ?? []).map((e) => e.title)).toEqual(["Atty. Santos · Booked", "Atty. Reyes · Unavailable"]);
+
+    const picker = screen.getByLabelText("Lawyer");
+    expect(within(picker).getByRole("option", { name: "All lawyers (2)" })).toBeInTheDocument();
+    fireEvent.change(picker, { target: { value: "5" } });
+
+    // One lawyer's calendar needs no name on every slot.
+    await waitFor(() => expect((props().events ?? []).map((e) => e.title)).toEqual(["Booked"]));
+  });
+
+  it("shows only the colours the open tab uses", async () => {
+    render(<AdminCalendar />);
+    const legend = () => screen.getByRole("list", { name: "Legend" });
+
+    expect(within(legend()).getByText("Note")).toBeInTheDocument();
+    expect(within(legend()).getByText("Unavailable")).toBeInTheDocument();
+    expect(within(legend()).queryByText("Booked")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByText("Lawyer"));
+    expect(within(legend()).getByText("Booked")).toBeInTheDocument();
+    expect(within(legend()).queryByText("Note")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByText("Paralegal"));
+    for (const label of ["To do", "In progress", "Done"]) {
+      expect(within(legend()).getByText(label)).toBeInTheDocument();
+    }
   });
 });
