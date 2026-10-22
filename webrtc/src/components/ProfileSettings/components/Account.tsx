@@ -30,6 +30,7 @@ import { resetSharedMlsEngine, retireThisDevice } from "../../Utils/mlsEngineSha
 import { prepareChatForLogout } from "../../Chat/chatTabLock";
 import { resetIceServers } from "../../Utils/iceServers";
 import { usePracticeAreas } from "../../Utils/practiceAreas";
+import { practicingSinceError } from "../../Utils/practicingSince";
 import { confirmLogoutClearsChat } from "../../Chat/chatLogoutGuard";
 
 interface Props {
@@ -55,6 +56,9 @@ interface Props {
   isLawyer: boolean;
   practiceAreas: string[];
   setPracticeAreas: (v: string[]) => void;
+  /** Year admitted to the bar, as typed; empty means not set. Lawyers only. */
+  practicingSince: string;
+  setPracticingSince: (v: string) => void;
   /** True while the lawyer hasn't been approved yet (pending/rejected/needs verification). */
   isUnverifiedLawyer?: boolean;
 }
@@ -84,6 +88,8 @@ export default function AccountSettings({
   isLawyer,
   practiceAreas,
   setPracticeAreas,
+  practicingSince,
+  setPracticingSince,
   isUnverifiedLawyer,
 }: Props) {
   const navigate = useNavigate();
@@ -91,6 +97,7 @@ export default function AccountSettings({
   const { areas: areaOptions } = usePracticeAreas();
   const [file, setFile] = useState<File | null>(null);
   const [bannerFile, setBannerFile] = useState<File | null>(null);
+  const yearError = isLawyer ? practicingSinceError(practicingSince, new Date().getFullYear()) : null;
   const [npubCopied, setNpubCopied] = useState(false);
 
   const copyNpub = () => {
@@ -155,6 +162,11 @@ export default function AccountSettings({
   /** Uploads profile/banner (S3 or Blossom), then publishes kind-0 metadata. */
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
+    // Before any upload or publish: a half-typed year must not save the profile and wipe the stored year.
+    if (yearError) {
+      showAlert(yearError, "danger");
+      return;
+    }
     try {
       let uploadedUrl = picture;
       let uploadedBanner = banner;
@@ -169,6 +181,8 @@ export default function AccountSettings({
       if (bannerFile) {
         uploadedBanner = serverType === "s3" ? await uploadS3(bannerFile) : await uploadMedia(bannerFile);
       }
+
+      const practicingSinceYear = isLawyer && practicingSince.trim() ? Number(practicingSince.trim()) : undefined;
 
       let geocode;
       if (address) {
@@ -195,6 +209,7 @@ export default function AccountSettings({
           geohash: geocode?.data.geohash,
           label: geocode?.data.label,
           specialization: isLawyer ? practiceAreas : undefined,
+          practicingSince: practicingSinceYear,
         });
       } else {
         if (!accountInfo.nsec) {
@@ -214,6 +229,7 @@ export default function AccountSettings({
           geohash: geocode?.data.geohash,
           label: geocode?.data.label,
           specialization: isLawyer ? practiceAreas : undefined,
+          practicingSince: practicingSinceYear,
         });
       }
 
@@ -224,6 +240,22 @@ export default function AccountSettings({
           await api.put("/api/profile/display_name", { display_name: name });
         } catch (nameErr) {
           console.warn("[AccountSettings] could not store display name:", extractApiError(nameErr));
+        }
+      }
+
+      // Mirrors the geohash and year into the DB for the Lawyers list; the kind-0 publish above is
+      // already done, so a failure here must not fail the save. No geohash is sent when geocoding
+      // failed, so the stored one survives; a blank address clears it.
+      if (isLawyer) {
+        const details: { geohash?: string; practicing_since: number | null } = {
+          practicing_since: practicingSinceYear ?? null,
+        };
+        if (!address.trim()) details.geohash = "";
+        else if (geocode?.data.geohash) details.geohash = geocode.data.geohash;
+        try {
+          await api.put("/api/profile/practice_details", details);
+        } catch (detailsErr) {
+          console.warn("[AccountSettings] could not store location and years of practice:", extractApiError(detailsErr));
         }
       }
 
@@ -350,6 +382,18 @@ export default function AccountSettings({
             renderInput={(params) => (
               <TextField {...params} label="Practice Areas" size="small" />
             )}
+          />
+        )}
+        {isLawyer && (
+          <TextField
+            label="Year admitted to the bar (optional)"
+            value={practicingSince}
+            onChange={(e) => setPracticingSince(e.target.value.replace(/\D/g, "").slice(0, 4))}
+            fullWidth
+            size="small"
+            slotProps={{ htmlInput: { inputMode: "numeric" } }}
+            error={Boolean(yearError)}
+            helperText={yearError ?? "Shown on your lawyer card as years in practice."}
           />
         )}
         {/* Public key (npub) — read-only identity, copyable */}

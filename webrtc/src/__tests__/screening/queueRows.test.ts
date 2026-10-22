@@ -214,3 +214,34 @@ describe('formsAwaitingDownload', () => {
   });
 });
 
+
+// Outside the Philippines a request has no Certificate of Indigency (migration 113): the lawyer
+// weighs the client's country, whether their device was in the Philippines, and their reason.
+describe('a Pro Bono request from outside the Philippines', () => {
+  const outside = submission({
+    certificate_key: null,
+    client_country: 'JP',
+    location_check: 'outside_philippines',
+    reason: 'I lost my job and cannot pay for a lawyer.',
+  });
+
+  it('carries the country, location check and reason', () => {
+    const row = submissionRow(outside);
+    expect(row.clientCountry).toBe('JP');
+    expect(row.locationCheck).toBe('outside_philippines');
+    expect(row.reason).toBe('I lost my job and cannot pay for a lawyer.');
+    expect(row.documentKeys).toEqual([]);
+  });
+
+  it('is marked as having no certificate', () => {
+    expect(submissionRow(outside).withoutCertificate).toBe(true);
+    expect(submissionRow(submission()).withoutCertificate).toBe(false);
+  });
+
+  it('defaults to nothing on an older row or a legacy approval', () => {
+    const old = submissionRow(submission());
+    expect([old.clientCountry, old.locationCheck, old.reason]).toEqual([null, null, null]);
+    const legacy = legacyRow(approval());
+    expect([legacy.clientCountry, legacy.locationCheck, legacy.reason, legacy.withoutCertificate]).toEqual([null, null, null, false]);
+  });
+});

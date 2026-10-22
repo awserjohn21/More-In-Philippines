@@ -38,7 +38,7 @@ pub async fn republish_host_org_directory(
         LogEventParams {
             category: "account_admin",
             event_type: "account_admin.host_registration_published",
-            severity: if result.is_ok() { "info" } else { "warn" },
+            severity: if result.is_ok() { "info" } else { "warning" },
             actor_user_id: Some(claims.user_id),
             actor_npub: Some(&claims.sub),
             actor_role: Some(&claims.role),

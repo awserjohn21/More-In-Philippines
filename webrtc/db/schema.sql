@@ -4970,5 +4970,61 @@ ALTER TABLE public.refresh_tokens DROP CONSTRAINT IF EXISTS refresh_tokens_uniqu
 CREATE UNIQUE INDEX IF NOT EXISTS refresh_tokens_token_hash_key ON public.refresh_tokens (token_hash);
 CREATE INDEX IF NOT EXISTS idx_refresh_tokens_user_id ON public.refresh_tokens (user_id);
 
+-- Mirror of db/migrations/113_account_country_probono_without_certificate.sql. An account's
+-- country on users; outside the Philippines a Pro Bono request needs no Certificate of Indigency,
+-- and keeps the client's country and an in/outside-the-Philippines location check.
 
+ALTER TABLE public.users
+    ADD COLUMN IF NOT EXISTS country VARCHAR(2);
 
+DO $$ BEGIN
+    ALTER TABLE public.users
+        ADD CONSTRAINT users_country_check CHECK (country ~ '^[A-Z]{2}$');
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+
+ALTER TABLE public.screening_submissions
+    ALTER COLUMN certificate_key DROP NOT NULL,
+    ADD COLUMN IF NOT EXISTS client_country VARCHAR(2),
+    ADD COLUMN IF NOT EXISTS location_check VARCHAR(20),
+    -- Outside the Philippines the request has no certificate or declaration, only the client's
+    -- reason, so it is kept for the lawyer (the older free-text note still is not).
+    ADD COLUMN IF NOT EXISTS reason TEXT;
+
+DO $$ BEGIN
+    ALTER TABLE public.screening_submissions
+        ADD CONSTRAINT screening_submissions_location_check_check
+            CHECK (location_check IN ('in_philippines', 'outside_philippines', 'not_checked'));
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+
+-- The API enforces this too; here so no path can store a Philippine request without a certificate.
+DO $$ BEGIN
+    ALTER TABLE public.screening_submissions
+        ADD CONSTRAINT screening_submissions_certificate_outside_ph_only
+            CHECK (certificate_key IS NOT NULL OR (client_country IS NOT NULL AND client_country <> 'PH'));
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+
+-- ---------------------------------------------------------------------------
+-- Mirror of db/migrations/114_lawyer_profile_geohash_years.sql. The lawyer's geohash and the year
+-- admitted to the bar on lawyer_profiles, for the lawyer cards in GET /db_api/lawyers.
+-- ---------------------------------------------------------------------------
+
+ALTER TABLE public.lawyer_profiles
+    ADD COLUMN IF NOT EXISTS geohash TEXT,
+    ADD COLUMN IF NOT EXISTS practicing_since SMALLINT;
+
+DO $$ BEGIN
+    ALTER TABLE public.lawyer_profiles
+        ADD CONSTRAINT lawyer_profiles_geohash_format
+            CHECK (geohash IS NULL OR geohash ~ '^[0-9b-hjkmnp-z]{1,12}$');
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+
+DO $$ BEGIN
+    ALTER TABLE public.lawyer_profiles
+        ADD CONSTRAINT lawyer_profiles_practicing_since_range
+            CHECK (practicing_since IS NULL OR practicing_since BETWEEN 1900 AND 2100);
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;

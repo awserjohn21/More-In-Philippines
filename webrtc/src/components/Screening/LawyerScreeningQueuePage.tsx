@@ -40,6 +40,7 @@ import {
   updateScreeningDecision,
 } from "./screeningApi";
 import SubmittedFormDialog from "./SubmittedFormDialog";
+import { COUNTRIES } from "../Utils/countries";
 import { renderAnnexB1, annexB1FileName } from "./annexB1";
 import { renderAnnexB, annexBFileName } from "./annexB";
 import { EMPTY_DECLARATION, type DeclarationDraft } from "./declarationForm";
@@ -90,8 +91,34 @@ function applicantLabel(row: QueueRow, namesByNpub: Record<string, string>): str
 }
 
 /** Label for the Type column. `hasForm` is what distinguishes the two submission kinds. */
+const LOCATION_WORDS: Record<string, string> = {
+  in_philippines: "in the Philippines",
+  outside_philippines: "outside the Philippines",
+  not_checked: "not checked",
+};
+
 function typeChip(row: QueueRow) {
   if (row.source === "legacy_approval") return <SoftChip label="Legacy pro bono" tone="caution" />;
+  // No certificate: the lawyer decides on the country, the device's location when asking (a
+  // client in the Philippines choosing another country shows here) and the reason.
+  if (row.withoutCertificate) {
+    const country = COUNTRIES.find((c) => c.code === row.clientCountry)?.label ?? row.clientCountry ?? "Unknown";
+    return (
+      <Stack spacing={0.25} sx={{ py: 0.5 }}>
+        <SoftChip label="Pro Bono request (no certificate)" tone="sage" />
+        <Typography variant="caption" color="text.secondary">
+          Based in {country}. Location when asking: {LOCATION_WORDS[row.locationCheck ?? "not_checked"]}
+        </Typography>
+        {row.reason && (
+          <Tooltip title={row.reason}>
+            <Typography variant="caption" noWrap sx={{ maxWidth: 260 }}>
+              “{row.reason}”
+            </Typography>
+          </Tooltip>
+        )}
+      </Stack>
+    );
+  }
   if (row.hasForm) return <SoftChip label="Pro-bono application" tone="sage" />;
   return <SoftChip label="Certificate of indigency" tone="default" />;
 }

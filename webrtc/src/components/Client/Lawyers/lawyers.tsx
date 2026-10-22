@@ -23,7 +23,7 @@ import * as geohash from 'ngeohash';
 import api from '../../Utils/apiClient';
 import { useGeolocation } from '../../Utils/useGeolocation';
 import { reachableProfileRelays, resolveDisplayName, sanitizeBio } from '../../Utils/NostrUtilsGlobal';
-import { directoryLawyerName } from '../../Utils/npubDisplay';
+import { directoryLawyerName, legalNameOf } from '../../Utils/npubDisplay';
 import PublicNav from '../../Misc/PublicNav';
 import { LawyerCard, LawyerCardSkeleton, type Lawyer } from './LawyerCard';
 import { usePracticeAreas } from '../../Utils/practiceAreas';
@@ -191,7 +191,7 @@ const LawyersPage: React.FC = () => {
                     if (l.id !== match.id.toString()) return l;
                     return {
                       ...l,
-                      name: resolveDisplayName(meta) || meta.username || l.name,
+                      name: l.legalName || resolveDisplayName(meta) || meta.username || l.name,
                       image: meta.picture || meta.profileUrl || l.image,
                       about: sanitizeBio(meta.about || meta.bio || l.about),
                       address: meta.address || undefined,
@@ -227,6 +227,7 @@ const LawyersPage: React.FC = () => {
           setLawyers(data.map(l => ({
             id: l.id.toString(),
             name: directoryLawyerName(l),
+            legalName: legalNameOf(l),
             image: '',
             about: '',
             npub: l.npub,

@@ -18,13 +18,14 @@ use tracing::{debug, error, info, warn};
 use uuid::Uuid;
 
 use crate::components::enums::auth::TokenType;
+use crate::components::services::host_registration::check_https_url;
 
 use crate::components::database::database_query::create_room_for_user;
 use crate::components::errors::ApiError;
 use crate::components::services::account_lifecycle::ensure_account_active;
 use crate::components::structs::auth::{
-    ChallengeQuery, ChallengeStore, Claims, NostrEventPayload, SignupRequest, UserInfo,
-    VerifyLoginRequest,
+    ChallengeQuery, ChallengeStore, Claims, LoginClient, NostrEventPayload, RefreshBody,
+    SignupRequest, UserInfo, VerifyLoginRequest,
 };
 use crate::components::structs::roles::is_session_role;
 
@@ -761,30 +762,25 @@ async fn validate_refresh_token(pool: &sqlx::PgPool, token_str: &str) -> Result<
     Ok(claims)
 }
 
-/// Handler for token refresh requests.
+/// The refresh tokens a browser sent, in header order.
 ///
-/// Validates the `refresh_token` cookie, checks its JTI against the database,
-/// issues a new pair of access and refresh tokens (rotation), and updates the DB.
-pub async fn refresh_token(
-    req: HttpRequest,
-    pool: web::Data<sqlx::PgPool>,
-) -> Result<HttpResponse, ApiError> {
+/// `X-Auth-Context` only selects *which* cookie to read -- it carries no authority of its
+/// own. The role that actually gets minted comes from `claims.role`, decoded out of whichever
+/// cookie this picks, and the *response* cookie name is re-derived from that same
+/// `claims.role` at the end of `refresh_token`. (`super_admin` here is the browser's frozen
+/// context key, not a role value; it still selects the Host's cookie.) Sending
+/// `X-Auth-Context: super_admin` with only a `client` cookie set fails at the "No refresh
+/// token cookie" check below -- there is no escalation surface here, only a lookup key. Kept
+/// as an explicit allowlist (rather than passing the header straight to
+/// `refresh_cookie_name_for_role`, whose `_ =>` fallback would otherwise map garbage silently
+/// to `refresh_token_client`) so this fails loud on an unrecognized role instead of guessing.
+fn refresh_tokens_from_cookies(req: &HttpRequest) -> Result<Vec<String>, ApiError> {
     let auth_context = req
         .headers()
         .get("X-Auth-Context")
         .and_then(|v| v.to_str().ok())
         .map(|s| s.to_lowercase());
 
-    // `X-Auth-Context` only selects *which* cookie to read -- it carries no authority of its
-    // own. The role that actually gets minted below comes from `claims.role`, decoded out of
-    // whichever cookie this picks, and the *response* cookie name is re-derived from that same
-    // `claims.role` at the end of this function. (`super_admin` here is the browser's frozen context key,
-    // not a role value; it still selects the Host's cookie.) Sending `X-Auth-Context: super_admin` with
-    // only a `client` cookie set fails at the "No refresh token cookie" check just below --
-    // there is no escalation surface here, only a lookup key. Kept as an explicit allowlist
-    // (rather than passing the header straight to `refresh_cookie_name_for_role`, whose `_ =>`
-    // fallback would otherwise map garbage silently to `refresh_token_client`) so this fails
-    // loud on an unrecognized role instead of guessing.
     let refresh_cookie_name = match auth_context.as_deref() {
         Some(role @ ("lawyer" | "client" | "super_admin" | "host" | "paralegal")) => {
             refresh_cookie_name_for_role(role)
@@ -795,7 +791,7 @@ pub async fn refresh_token(
         }
     };
 
-    let candidates = refresh_cookie_candidates(&req, refresh_cookie_name);
+    let candidates = refresh_cookie_candidates(req, refresh_cookie_name);
     if candidates.is_empty() {
         warn!(
             cookie = refresh_cookie_name,
@@ -803,6 +799,51 @@ pub async fn refresh_token(
         );
         return Err(ApiError::Unauthorized("No refresh token cookie".into()));
     }
+    Ok(candidates)
+}
+
+/// `{}` (what the browser sends) or an empty body means "use the cookie". Anything else must be
+/// `{"refresh_token": "<token>"}`, so a broken phone request is a clear 400 rather than the
+/// cookie path's "Missing auth context".
+fn refresh_token_from_body(body: &[u8]) -> Result<Option<String>, ApiError> {
+    if body.iter().all(u8::is_ascii_whitespace) {
+        return Ok(None);
+    }
+    let bad = || ApiError::Coded {
+        status: StatusCode::BAD_REQUEST,
+        code: "INVALID_REFRESH_BODY",
+        message: "Expected {\"refresh_token\": \"<token>\"}".into(),
+    };
+    let value: serde_json::Value = serde_json::from_slice(body).map_err(|_| bad())?;
+    // Serde would read `[]` as a struct with every field defaulted, i.e. "use the cookie".
+    if !value.is_object() {
+        return Err(bad());
+    }
+    let parsed: RefreshBody = serde_json::from_value(value).map_err(|_| bad())?;
+    match parsed.refresh_token {
+        Some(t) if t.trim().is_empty() => Err(bad()),
+        other => Ok(other),
+    }
+}
+
+/// Handler for token refresh requests.
+///
+/// Validates the refresh token, checks its JTI against the database, issues a new pair of
+/// access and refresh tokens (rotation), and updates the DB. The token comes from the
+/// `refresh_token` cookie, or from the JSON body for the phone app, which has no cookie jar;
+/// a phone that is refused here falls back to signing in again, which it cannot do without
+/// the user's key, so the user is signed out of the app.
+pub async fn refresh_token(
+    req: HttpRequest,
+    pool: web::Data<sqlx::PgPool>,
+    body: web::Bytes,
+) -> Result<HttpResponse, ApiError> {
+    let body_token = refresh_token_from_body(&body)?;
+    let from_body = body_token.is_some();
+    let candidates = match body_token {
+        Some(t) => vec![t],
+        None => refresh_tokens_from_cookies(&req)?,
+    };
 
     // A browser can hold two cookies of this name (see `refresh_cookie_set_cookie_values`), and
     // the stale one may come first. Each candidate is fully validated, so trying them all can only
@@ -916,19 +957,15 @@ pub async fn refresh_token(
 
     info!(user_id, "[AUTH] refresh token rotated successfully");
 
-    let refresh_cookie_name = refresh_cookie_name_for_role(&role);
-
-    let refresh_cookie = Cookie::build(refresh_cookie_name, new_refresh.clone())
-        .path("/")
-        .http_only(true)
-        .same_site(SameSite::None)
-        .secure(true)
-        .expires(OffsetDateTime::now_utc() + Duration::days(30))
-        .finish();
-
     let mut response = HttpResponse::Ok();
-    set_refresh_cookie(&mut response, &refresh_cookie);
-    Ok(response.json(serde_json::json!({"token": new_access})))
+    let mut payload = serde_json::json!({"token": new_access});
+    if from_body {
+        payload["refresh_token"] = serde_json::json!(new_refresh);
+    } else {
+        let cookie = build_refresh_cookie(new_refresh, refresh_cookie_name_for_role(&role));
+        set_refresh_cookie(&mut response, &cookie);
+    }
+    Ok(response.json(payload))
 }
 
 /// Builds a `{error, code}` JSON response for handlers that don't go through `ApiError`.
@@ -937,6 +974,133 @@ pub fn error_response(status: StatusCode, error: &str, code: &str) -> HttpRespon
         "error": error,
         "code": code,
     }))
+}
+
+/// `LOGIN_REQUIRE_SERVER_TAG` parsing. Off unless asked for by name: older phone builds sign
+/// no `server` tag, so turning this on early locks them out (that switch is the last step of
+/// the rollout). While off, `HOST_ORG_URL` is neither compared nor validated for logins.
+pub fn parse_login_require_server_tag(raw: Option<&str>) -> bool {
+    matches!(
+        raw.map(|v| v.trim().to_ascii_lowercase()).as_deref(),
+        Some("true") | Some("1")
+    )
+}
+
+fn origin_of(raw: &str) -> Option<String> {
+    let url = url::Url::parse(raw.trim()).ok()?;
+    matches!(url.scheme(), "http" | "https").then(|| url.origin().ascii_serialization())
+}
+
+/// Refuses a login signed for a different organization, only while `required` is on. Gated by
+/// the flag so a wrong `HOST_ORG_URL` can never block web logins before enforcement is
+/// switched on. The signature covers `tags`, so a rogue Host that fetched this user's challenge
+/// here cannot move the signed event to another Host. Origins are compared (scheme, host,
+/// port), never whole URLs, so a trailing slash or path cannot cause a false mismatch.
+pub fn check_server_tag(
+    event: &NostrEventPayload,
+    expected_origin: Option<&str>,
+    required: bool,
+) -> Result<(), ApiError> {
+    if !required {
+        return Ok(());
+    }
+    let Some(expected) = expected_origin.and_then(origin_of) else {
+        return Ok(());
+    };
+
+    let claimed: Vec<&str> = event
+        .tags
+        .iter()
+        .filter(|t| t.first().map(String::as_str) == Some("server"))
+        .map(|t| t.get(1).map(String::as_str).unwrap_or(""))
+        .collect();
+
+    if !claimed.is_empty()
+        && claimed
+            .iter()
+            .all(|c| origin_of(c).as_ref() == Some(&expected))
+    {
+        return Ok(());
+    }
+
+    warn!(
+        pubkey = %event.pubkey,
+        claimed_count = claimed.len(),
+        expected = %expected,
+        "[AUTH] SERVER_MISMATCH: login names a different organization"
+    );
+    Err(ApiError::Coded {
+        status: StatusCode::FORBIDDEN,
+        code: "SERVER_MISMATCH",
+        message: "This sign-in was made for a different organization. Please sign in again.".into(),
+    })
+}
+
+struct LoginServerPolicy {
+    origin: Option<String>,
+    required: bool,
+}
+
+fn login_server_policy() -> &'static LoginServerPolicy {
+    static POLICY: OnceLock<LoginServerPolicy> = OnceLock::new();
+    POLICY.get_or_init(|| LoginServerPolicy {
+        origin: env::var("HOST_ORG_URL")
+            .ok()
+            .filter(|v| !v.trim().is_empty()),
+        required: parse_login_require_server_tag(
+            env::var("LOGIN_REQUIRE_SERVER_TAG").ok().as_deref(),
+        ),
+    })
+}
+
+/// Startup check: demanding a server tag with no origin to compare it to would silently
+/// accept everything, which is worse than refusing to boot. Only enforced while the switch is
+/// on, so a placeholder `HOST_ORG_URL` cannot stop a Host that has not enabled it.
+fn unrecognised_server_tag_switch(raw: Option<&str>) -> bool {
+    !matches!(
+        raw.map(|v| v.trim().to_ascii_lowercase()).as_deref(),
+        None | Some("") | Some("true") | Some("1") | Some("false") | Some("0")
+    )
+}
+
+pub fn validate_login_server_policy() -> Result<(), String> {
+    let raw = env::var("LOGIN_REQUIRE_SERVER_TAG").ok();
+    if unrecognised_server_tag_switch(raw.as_deref()) {
+        warn!(
+            value = ?raw,
+            "[AUTH] LOGIN_REQUIRE_SERVER_TAG is not true/1/false/0; treating it as off"
+        );
+    }
+    let policy = login_server_policy();
+    validate_server_policy(policy.origin.as_deref(), policy.required)?;
+    info!(
+        enforced = policy.required,
+        origin = ?policy.origin,
+        "[AUTH] login server-tag enforcement is {}",
+        if policy.required { "on" } else { "off" }
+    );
+    Ok(())
+}
+
+fn validate_server_policy(origin: Option<&str>, required: bool) -> Result<(), String> {
+    match (origin, required) {
+        (_, false) => Ok(()),
+        (None, true) => Err("LOGIN_REQUIRE_SERVER_TAG is on but HOST_ORG_URL is not set".into()),
+        (Some(url), true) => check_https_url("HOST_ORG_URL", url, false),
+    }
+}
+
+/// Signature first, so a forged event never reaches the tag comparison.
+fn verify_login_event(
+    event: &NostrEventPayload,
+    signature: &str,
+    expected_origin: Option<&str>,
+    required: bool,
+) -> Result<(), ApiError> {
+    if !verify_signature(event, signature) {
+        return Err(ApiError::InvalidSignature("Invalid signature".into()));
+    }
+    check_server_tag(event, expected_origin, required)
 }
 
 // Verify Challenge
@@ -959,11 +1123,22 @@ pub async fn verify_challenge(
         return Err(ApiError::ChallengeMismatch("Challenge mismatch".into()));
     }
 
-    if !verify_signature(&form.event, &form.signature) {
+    // The signature proves who signed, not who the caller says they are. Challenges are handed
+    // out for any npub, so without this a stranger signs with their own key and logs in as
+    // whoever they named.
+    let claimed = PublicKey::parse(&form.npub).ok();
+    let signer = PublicKey::from_str(&form.event.pubkey).ok();
+    if claimed.is_none() || claimed != signer {
         return Err(ApiError::InvalidSignature("Invalid signature".into()));
     }
 
-    Ok(())
+    let policy = login_server_policy();
+    verify_login_event(
+        &form.event,
+        &form.signature,
+        policy.origin.as_deref(),
+        policy.required,
+    )
 }
 
 // Try lookup user by npub
@@ -1103,6 +1278,18 @@ pub fn build_refresh_cookie(refresh_token: String, refresh_cookie_name: &str) ->
         .finish()
 }
 
+/// The phone app has no cookie jar, so it gets the refresh token in the login body too. The
+/// cookie is still set, because the app's in-app pages are ordinary web sessions.
+pub fn add_native_refresh_token(
+    body: &mut serde_json::Value,
+    client: LoginClient,
+    cookie: Option<&Cookie<'_>>,
+) {
+    if let (LoginClient::Native, Some(c)) = (client, cookie) {
+        body["refresh_token"] = serde_json::json!(c.value());
+    }
+}
+
 /// The `Set-Cookie` values for a refresh cookie: first a clearing header for the *unpartitioned*
 /// copy, then the real cookie, `Partitioned`.
 ///
@@ -1224,5 +1411,368 @@ mod refresh_cookie_tests {
             vec!["old".to_string(), "new".to_string()]
         );
         assert!(refresh_cookie_candidates(&req, "refresh_token_paralegal").is_empty());
+    }
+}
+
+#[cfg(test)]
+mod server_tag_tests {
+    use super::*;
+
+    const ORIGIN: &str = "https://morein.ph";
+
+    fn event_with(tags: Vec<Vec<&str>>) -> NostrEventPayload {
+        NostrEventPayload {
+            kind: 42069,
+            created_at: 1_700_000_000,
+            tags: tags
+                .into_iter()
+                .map(|t| t.into_iter().map(String::from).collect())
+                .collect(),
+            content: "challenge".into(),
+            pubkey: "00".repeat(32),
+        }
+    }
+
+    fn server(origin: &str) -> NostrEventPayload {
+        event_with(vec![vec!["server", origin]])
+    }
+
+    fn code_of(err: ApiError) -> &'static str {
+        match err {
+            ApiError::Coded { code, .. } => code,
+            other => panic!("expected a coded error, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn login_accepts_matching_server_tag() {
+        assert!(check_server_tag(&server(ORIGIN), Some(ORIGIN), false).is_ok());
+        assert!(check_server_tag(&server(ORIGIN), Some(ORIGIN), true).is_ok());
+    }
+
+    #[test]
+    fn login_rejects_mismatched_server_tag_when_required() {
+        let err = check_server_tag(&server("https://evil.example"), Some(ORIGIN), true)
+            .expect_err("another organization's origin must be refused");
+        assert_eq!(code_of(err), "SERVER_MISMATCH");
+    }
+
+    #[test]
+    fn nothing_is_checked_while_enforcement_is_off() {
+        assert!(check_server_tag(&server("https://evil.example"), Some(ORIGIN), false).is_ok());
+        assert!(check_server_tag(&event_with(vec![]), Some(ORIGIN), false).is_ok());
+        assert!(check_server_tag(&server(ORIGIN), Some("not a url"), false).is_ok());
+    }
+
+    #[test]
+    fn login_rejects_missing_server_tag_when_required() {
+        let err = check_server_tag(&event_with(vec![]), Some(ORIGIN), true)
+            .expect_err("a required tag must be present");
+        assert_eq!(code_of(err), "SERVER_MISMATCH");
+    }
+
+    #[test]
+    fn origins_compare_by_scheme_host_and_port_not_by_url() {
+        for same in [
+            "https://morein.ph/",
+            "https://morein.ph/some/path?q=1",
+            "https://MOREIN.PH",
+            "https://morein.ph:443",
+        ] {
+            assert!(
+                check_server_tag(&server(same), Some(ORIGIN), true).is_ok(),
+                "{same} is the same origin"
+            );
+        }
+        for other in [
+            "http://morein.ph",
+            "https://morein.ph:8443",
+            "https://www.morein.ph",
+            "https://morein.ph.evil.example",
+            "not a url",
+            "",
+        ] {
+            assert!(
+                check_server_tag(&server(other), Some(ORIGIN), true).is_err(),
+                "{other:?} is not this origin"
+            );
+        }
+    }
+
+    #[test]
+    fn only_http_and_https_count_as_an_origin() {
+        assert_eq!(
+            origin_of("http://morein.ph"),
+            Some("http://morein.ph".into())
+        );
+        assert_eq!(
+            origin_of("https://morein.ph"),
+            Some("https://morein.ph".into())
+        );
+        for other in [
+            "ws://morein.ph",
+            "wss://morein.ph",
+            "ftp://morein.ph",
+            "file:///etc",
+        ] {
+            assert_eq!(origin_of(other), None, "{other}");
+        }
+        assert!(check_server_tag(&server("wss://morein.ph"), Some(ORIGIN), true).is_err());
+    }
+
+    #[test]
+    fn a_configured_origin_with_a_trailing_slash_or_path_still_matches() {
+        assert!(check_server_tag(&server(ORIGIN), Some("https://morein.ph/"), true).is_ok());
+    }
+
+    #[test]
+    fn every_server_tag_must_match_not_just_the_first() {
+        let ev = event_with(vec![
+            vec!["server", ORIGIN],
+            vec!["server", "https://evil.example"],
+        ]);
+        assert!(check_server_tag(&ev, Some(ORIGIN), true).is_err());
+    }
+
+    #[test]
+    fn other_tags_and_a_bare_server_tag_are_not_a_server_claim() {
+        let ev = event_with(vec![vec!["p", "abc"], vec!["server"]]);
+        assert!(check_server_tag(&ev, Some(ORIGIN), true).is_err());
+    }
+
+    #[test]
+    fn nothing_is_checked_when_this_instance_has_no_origin_configured() {
+        assert!(check_server_tag(&server("https://evil.example"), None, true).is_ok());
+        assert!(check_server_tag(&event_with(vec![]), None, true).is_ok());
+    }
+
+    #[test]
+    fn a_bad_origin_cannot_stop_the_boot_while_enforcement_is_off() {
+        assert!(validate_server_policy(Some("https://<host-domain>"), false).is_ok());
+        assert!(validate_server_policy(Some("not a url"), false).is_ok());
+        assert!(validate_server_policy(None, false).is_ok());
+    }
+
+    #[test]
+    fn enforcement_needs_an_origin_publish_registration_would_accept() {
+        assert!(validate_server_policy(Some(ORIGIN), true).is_ok());
+        for bad in [
+            None,
+            Some("not a url"),
+            Some("wss://morein.ph"),
+            Some("http://morein.ph"),
+            Some("https://morein.ph/"),
+            Some("https://morein.ph/backend"),
+            Some("https://MOREIN.ph"),
+        ] {
+            assert!(validate_server_policy(bad, true).is_err(), "{bad:?}");
+        }
+    }
+
+    fn signed_login(tags: Vec<Tag>) -> (NostrEventPayload, String) {
+        let keys = Keys::generate();
+        let ev = EventBuilder::new(Kind::Custom(42069), "challenge", tags)
+            .to_event(&keys)
+            .expect("event signs");
+        let payload = NostrEventPayload {
+            kind: 42069,
+            created_at: ev.created_at.as_u64(),
+            tags: ev.tags.iter().map(|t| t.as_vec().to_vec()).collect(),
+            content: ev.content.clone(),
+            pubkey: ev.pubkey.to_string(),
+        };
+        (payload, ev.sig.to_string())
+    }
+
+    fn server_tag(origin: &str) -> Tag {
+        Tag::parse(&["server", origin]).unwrap()
+    }
+
+    #[test]
+    fn a_forged_signature_is_refused_as_invalid_before_the_tag_is_read() {
+        let (event, _) = signed_login(vec![server_tag("https://evil.example")]);
+        let err = verify_login_event(&event, &"00".repeat(64), Some(ORIGIN), true)
+            .expect_err("a forged signature must be refused");
+        assert!(matches!(err, ApiError::InvalidSignature(_)), "{err:?}");
+    }
+
+    #[test]
+    fn a_validly_signed_login_for_another_organization_is_a_server_mismatch() {
+        let (event, sig) = signed_login(vec![server_tag("https://evil.example")]);
+        let err = verify_login_event(&event, &sig, Some(ORIGIN), true)
+            .expect_err("another organization's login must be refused");
+        assert_eq!(code_of(err), "SERVER_MISMATCH");
+    }
+
+    #[test]
+    fn a_validly_signed_login_for_this_organization_passes() {
+        let (event, sig) = signed_login(vec![server_tag(ORIGIN)]);
+        assert!(verify_login_event(&event, &sig, Some(ORIGIN), true).is_ok());
+    }
+
+    #[test]
+    fn the_enforcement_switch_is_off_unless_asked_for_by_name() {
+        for off in [None, Some(""), Some("false"), Some("0"), Some("yes")] {
+            assert!(!parse_login_require_server_tag(off), "{off:?}");
+        }
+        for on in [Some("true"), Some("TRUE"), Some(" 1 ")] {
+            assert!(parse_login_require_server_tag(on), "{on:?}");
+        }
+    }
+
+    #[test]
+    fn a_server_mismatch_is_403_so_the_client_does_not_refresh_and_retry() {
+        let err =
+            check_server_tag(&server("https://evil.example"), Some(ORIGIN), true).unwrap_err();
+        assert!(
+            matches!(err, ApiError::Coded { status, code: "SERVER_MISMATCH", .. } if status == StatusCode::FORBIDDEN),
+            "{err:?}"
+        );
+    }
+
+    #[test]
+    fn only_unset_true_1_false_0_are_recognised_values_of_the_switch() {
+        for ok in [
+            None,
+            Some(""),
+            Some("true"),
+            Some(" TRUE "),
+            Some("1"),
+            Some("false"),
+            Some("0"),
+        ] {
+            assert!(!unrecognised_server_tag_switch(ok), "{ok:?}");
+        }
+        for bad in [Some("yes"), Some("on"), Some("ture")] {
+            assert!(unrecognised_server_tag_switch(bad), "{bad:?}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod npub_binding_tests {
+    use super::*;
+    use crate::components::structs::auth::ChallengeStore;
+
+    fn login_signed_by(keys: &Keys, claimed_npub: &str) -> (ChallengeStore, VerifyLoginRequest) {
+        let ev = EventBuilder::new(Kind::Custom(42069), "challenge", Vec::<Tag>::new())
+            .to_event(keys)
+            .expect("event signs");
+        let store = ChallengeStore::new();
+        store
+            .challenges
+            .lock()
+            .unwrap()
+            .insert(claimed_npub.to_string(), "challenge".to_string());
+        let form = VerifyLoginRequest {
+            npub: claimed_npub.to_string(),
+            signature: ev.sig.to_string(),
+            event: NostrEventPayload {
+                kind: 42069,
+                created_at: ev.created_at.as_u64(),
+                tags: vec![],
+                content: ev.content.clone(),
+                pubkey: ev.pubkey.to_string(),
+            },
+            client: Default::default(),
+        };
+        (store, form)
+    }
+
+    #[tokio::test]
+    async fn login_rejects_pubkey_not_matching_npub() {
+        let victim = Keys::generate();
+        let attacker = Keys::generate();
+        let (store, form) = login_signed_by(&attacker, &victim.public_key().to_bech32().unwrap());
+        let err = verify_challenge(&store, &form)
+            .await
+            .expect_err("a login signed by another key must not pass as the claimed npub");
+        assert!(matches!(err, ApiError::InvalidSignature(_)), "{err:?}");
+    }
+
+    #[tokio::test]
+    async fn login_accepts_pubkey_matching_npub() {
+        let user = Keys::generate();
+        let (store, form) = login_signed_by(&user, &user.public_key().to_bech32().unwrap());
+        assert!(verify_challenge(&store, &form).await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn login_rejects_unparseable_npub() {
+        let user = Keys::generate();
+        let (store, form) = login_signed_by(&user, "not-an-npub");
+        let err = verify_challenge(&store, &form)
+            .await
+            .expect_err("an npub that does not parse cannot be matched to a signer");
+        assert!(matches!(err, ApiError::InvalidSignature(_)), "{err:?}");
+    }
+
+    #[tokio::test]
+    async fn a_refused_login_still_uses_up_the_challenge() {
+        let victim = Keys::generate();
+        let attacker = Keys::generate();
+        let npub = victim.public_key().to_bech32().unwrap();
+        let (store, form) = login_signed_by(&attacker, &npub);
+        let _ = verify_challenge(&store, &form).await;
+        assert!(!store.challenges.lock().unwrap().contains_key(&npub));
+    }
+}
+
+#[cfg(test)]
+mod native_client_tests {
+    use super::*;
+
+    #[test]
+    fn login_client_is_web_unless_native_and_refuses_anything_else() {
+        use serde_json::json;
+        let parse = |v| serde_json::from_value::<LoginClient>(v);
+        assert_eq!(parse(json!("web")).unwrap(), LoginClient::Web);
+        assert_eq!(parse(json!("native")).unwrap(), LoginClient::Native);
+        for bad in [json!("Native"), json!("ios"), json!(""), json!(1)] {
+            assert!(parse(bad.clone()).is_err(), "{bad}");
+        }
+        let req: VerifyLoginRequest = serde_json::from_value(json!({
+            "npub": "n", "signature": "s",
+            "event": {"kind": 1, "created_at": 0, "tags": [], "content": "c", "pubkey": "p"}
+        }))
+        .unwrap();
+        assert_eq!(req.client, LoginClient::Web);
+    }
+
+    #[test]
+    fn the_refresh_token_goes_in_the_body_only_for_a_native_login_with_a_session() {
+        let cookie = build_refresh_cookie("tok".into(), "refresh_token_client");
+        let mut body = serde_json::json!({});
+        add_native_refresh_token(&mut body, LoginClient::Web, Some(&cookie));
+        assert!(body.get("refresh_token").is_none());
+        add_native_refresh_token(&mut body, LoginClient::Native, None);
+        assert!(body.get("refresh_token").is_none());
+        add_native_refresh_token(&mut body, LoginClient::Native, Some(&cookie));
+        assert_eq!(body["refresh_token"], "tok");
+    }
+
+    #[test]
+    fn an_empty_refresh_body_uses_the_cookie_and_a_broken_one_is_a_400() {
+        for cookie_path in [&b""[..], b"  ", b"{}"] {
+            assert_eq!(refresh_token_from_body(cookie_path).unwrap(), None);
+        }
+        assert_eq!(
+            refresh_token_from_body(br#"{"refresh_token":"abc"}"#)
+                .unwrap()
+                .as_deref(),
+            Some("abc")
+        );
+        for bad in [
+            &b"{not json"[..],
+            br#"{"refresh_token":5}"#,
+            br#"{"refresh_token":""}"#,
+            b"[]",
+        ] {
+            let err = refresh_token_from_body(bad).unwrap_err();
+            assert!(
+                matches!(err, ApiError::Coded { code: "INVALID_REFRESH_BODY", status, .. } if status == StatusCode::BAD_REQUEST),
+                "{err:?}"
+            );
+        }
     }
 }
