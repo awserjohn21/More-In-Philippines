@@ -227,7 +227,8 @@ readable on private GitHub today, and stays so on the archived repository.
     `deploy-production.sh`, `rollback.sh` and `release.sh` in
     `webrtc/scripts/deploy/`, run by a maintainer, tests first. Maintainers
     sign in with their own Google account and act as `cd-deployer` (decided
-    2026-10-21, AD.1). The automatic version comes later.
+    2026-10-21, AD.1). The automatic version comes later, and only for the test
+    server: production stays by hand (the user's decision, 2026-10-22).
     `deploy-test.sh` is built and was rehearsed on 2026-10-22: a commit of
     `autodrafter-test` with a green ngit-ci run reached the test server.
     `rollback.sh` is built and was run for real on 2026-10-22 (onto the commit the test server already ran, since the test repository's `main` holds one commit): it puts the
