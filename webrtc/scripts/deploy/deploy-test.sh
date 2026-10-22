@@ -23,18 +23,10 @@
 
 set -euo pipefail
 
-TEAM_REPO="nostr://npub10s66qv7qjlrvpscqt87nguln2ug69d39j2qnk74agkgz07dswhvs0hw08v/relay.ngit.dev/More-In-Law---Online"
-AR_HOST="${AR_HOST:-asia-southeast1-docker.pkg.dev/white-list-504802-c8/autodrafter-video-test}"
-GCP_DEPLOY_SA="${GCP_DEPLOY_SA:-cd-deployer@white-list-504802-c8.iam.gserviceaccount.com}"
-GCP_PROJECT="${GCP_PROJECT:-white-list-504802-c8}"
-VM="${VM_NAME:-autodrafter-video-test}"
-ZONE="${VM_ZONE:-us-west1-b}"
+# shellcheck source=deploy-lib.sh
+source "$(dirname "${BASH_SOURCE[0]}")/deploy-lib.sh"
 CHUNK_BUCKET="${CHUNK_BUCKET:-moreinlaw-chunk}"
-RETRY_SLEEP="${DEPLOY_RETRY_SLEEP:-20}"
 CHUNKED_SOURCE=(webrtc/src-rust/src webrtc/src webrtc/code-chunker webrtc/scripts/chunker.sh)
-
-die() { echo "deploy-test: $*" >&2; exit 1; }
-say() { echo "==> $*"; }
 
 repo="$TEAM_REPO" chunks=1
 while [[ $# -gt 0 ]]; do
@@ -46,14 +38,9 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 [[ $# -eq 1 ]] || die "usage: deploy-test.sh [--repo <nostr-url|folder>] [--no-chunks] <commit-id>"
-[[ "$1" =~ ^[0-9a-f]{7,40}$ ]] || die "\"$1\" is not a commit id; give the id of a commit on gitworkshop's main"
-
-for tool in git gcloud docker ngit jq; do
-  command -v "$tool" >/dev/null || die "$tool is not installed"
-done
-# As yourself: acting as cd-deployer starts from your own sign-in.
-gcloud auth print-access-token >/dev/null 2>&1 ||
-  die "your Google sign-in has expired; run gcloud auth login, then try again"
+require_commit_id "$1"
+require_tools git gcloud docker ngit jq
+require_sign_in
 
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/deploy-test.XXXXXXXX")"
 IMAGES=()
@@ -63,33 +50,19 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# `git clone nostr://` has hung; the grasp server's https address answers.
-# ngit then needs origin to be the nostr:// address to find the repository.
-say "cloning $repo"
-if [[ "$repo" =~ ^nostr://([^/]+)/([^/]+)/(.+)$ ]]; then
-  git clone -q "https://${BASH_REMATCH[2]}/${BASH_REMATCH[1]}/${BASH_REMATCH[3]}.git" "$WORK/src"
-  git -C "$WORK/src" remote set-url origin "$repo"
-else
-  git clone -q "$repo" "$WORK/src"
-fi
+clone_gitworkshop "$repo" "$WORK/src"
 cd "$WORK/src"
 
-sha=$(git rev-parse -q --verify "$1^{commit}" 2>/dev/null) || die "$1 is not on gitworkshop ($repo)"
-git merge-base --is-ancestor "$sha" refs/remotes/origin/main ||
-  die "$sha is not on main of $repo; only what was merged there is deployed"
+sha=$(commit_on_main "$1" "$repo") || exit 1
 say "checking ngit-ci's result for $sha"
 ngit ci status "$sha" --require-ci-trust maintainer-directed ||
   die "ngit-ci has no green result for $sha from a maintainer-directed run; nothing was deployed"
 
 git checkout -q --detach "$sha"
-label=$(git describe --tags --match 'v[0-9]*' --always)
-[[ "$label" =~ ^[0-9A-Za-z.-]+$ ]] || die "unexpected release label: $label"
+label=$(release_label "$sha") || exit 1
 say "release label: $label"
 
-# Exported here only, so it ends with the script: from now on gcloud, and the
-# docker credential helper that calls it, act as cd-deployer, and Google logs
-# who borrowed it.
-export CLOUDSDK_AUTH_IMPERSONATE_SERVICE_ACCOUNT="$GCP_DEPLOY_SA"
+act_as_cd_deployer
 gcloud auth configure-docker "${AR_HOST%%/*}" --quiet
 
 # Every image is built before any is pushed, so a failed build ships nothing.
@@ -110,40 +83,14 @@ docker build -f webrtc/Dockerfile.node-services -t "$AR_HOST/yjs:$sha" -t "$AR_H
 say "pushing them to $AR_HOST"
 for image in "${IMAGES[@]}"; do docker push "$image"; done
 
-# --project: GitHub's sign-in action sets one; a maintainer's gcloud may have none.
-vm() { gcloud compute "$1" "${@:2}" --project="$GCP_PROJECT" --zone="$ZONE" --tunnel-through-iap --quiet --strict-host-key-checking=no; }
-retry() {
-  local attempt
-  for attempt in 1 2 3; do
-    "$@" && return 0
-    echo "deploy-test: $1 $2 failed (attempt $attempt of 3)" >&2
-    [[ $attempt -lt 3 ]] && sleep $((attempt * RETRY_SLEEP))
-  done
-  return 1
-}
-
-# Retries as ci.yaml's job does: OS Login has refused a fresh key for a few
-# seconds after it was registered.
 say "copying the deploy files to $VM"
-retry vm ssh "$VM" --command true || die "could not log in to $VM over IAP; the server is untouched"
+check_vm_login
 bash webrtc/scripts/make-deploy-bundle.sh "$WORK/deploy-$sha.tgz" test
 retry vm scp "$WORK/deploy-$sha.tgz" "$VM:/tmp/" || die "could not copy the deploy files; the server is untouched"
 retry vm ssh "$VM" --command "if [ -f /tmp/deploy-$sha.tgz ]; then sudo tar xzf /tmp/deploy-$sha.tgz --no-same-owner -C /opt/autodrafter && rm -f /tmp/deploy-$sha.tgz; fi" ||
   die "could not unpack the deploy files on $VM"
 
-# Retried only when ssh itself failed (255). Any other code is deploy-roll.sh's
-# own result, a completed rollback included, and running it again would take a
-# second backup and swap; flock makes a retry wait for a run still going.
-say "backing up, migrating and rolling $VM to $sha"
-for attempt in 1 2 3; do
-  status=0
-  vm ssh "$VM" --command "sudo flock /opt/autodrafter/.deploy.lock bash /opt/autodrafter/scripts/deploy-roll.sh $sha $label" || status=$?
-  [[ $status -eq 255 ]] || break
-  echo "deploy-test: ssh to $VM failed before the deploy could start (attempt $attempt of 3)" >&2
-  [[ $attempt -lt 3 ]] && sleep $((attempt * RETRY_SLEEP))
-done
-[[ $status -eq 0 ]] || die "deploy-roll.sh on $VM ended with $status; see its output above (it rolls back by itself)"
-say "$VM now runs $sha ($label)"
+roll_vm "$sha" "$label"
 
 [[ $chunks == 1 ]] || { say "chunks skipped (--no-chunks)"; exit 0; }
 
