@@ -5020,3 +5020,11 @@ DO $$ BEGIN
             CHECK (practicing_since IS NULL OR practicing_since BETWEEN 1900 AND 2100);
 EXCEPTION WHEN duplicate_object THEN NULL;
 END $$;
+
+-- ---------------------------------------------------------------------------
+-- Mirror of db/migrations/115_probono_code_counts_toward_limit.sql. Whether a Pro Bono code counts
+-- toward the lawyer's yearly limit; a code given to a client outside the Philippines does not.
+-- ---------------------------------------------------------------------------
+
+ALTER TABLE public.pro_bono_codes
+    ADD COLUMN IF NOT EXISTS counts_toward_limit BOOLEAN NOT NULL DEFAULT TRUE;
