@@ -256,6 +256,27 @@ describe('PendingLawyersList review queue', () => {
     expect(pagerStrip()).toEqual(['‹', '1', '…', '4', '5', '6', '›']);
   });
 
+  // The search box waits 300 ms before searching. On first load nothing has been typed, so
+  // that wait must not reset a page picked in the meantime: it did, and Page 6 bounced back
+  // to page 1 whenever the click came quickly enough.
+  it('keeps a page picked before the search delay runs out', async () => {
+    jest.useFakeTimers();
+    try {
+      renderList();
+      await act(async () => {});
+      fireEvent.click(screen.getByRole('button', { name: /^Approved/ }));
+      await act(async () => {});
+      fireEvent.click(screen.getByRole('button', { name: 'Page 6' }));
+      await act(async () => {});
+      await act(async () => { jest.advanceTimersByTime(400); });
+
+      expect(listRequests().at(-1)).toEqual({ status: 'approved', page: 5, limit: 6 });
+      expect(screen.getByText('31–34 of 34')).toBeInTheDocument();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it('pads a short final page so the panel height is stable', async () => {
     renderList();
     await screen.findByText('Reviewee 1');

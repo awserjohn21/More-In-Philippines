@@ -1,5 +1,11 @@
 import { Fragment } from "react";
 import { Box, Button, IconButton, Typography } from "@mui/material";
+import type { Theme } from "@mui/material";
+import { alpha, darken, lighten } from "@mui/material/styles";
+import AccessTimeIcon from "@mui/icons-material/AccessTime";
+import CheckIcon from "@mui/icons-material/Check";
+import CloseIcon from "@mui/icons-material/Close";
+import ShieldOutlinedIcon from "@mui/icons-material/ShieldOutlined";
 
 /**
  * Chrome shared by the Host Dashboard panes, extracted once each pattern had a second
@@ -190,6 +196,113 @@ export function PhonePager({ page, pageCount, onChange }: { page: number; pageCo
       <Button variant="outlined" aria-label="Next page" disabled={page >= pageCount - 1} onClick={() => onChange(page + 1)} sx={{ minHeight: 44, textTransform: "none" }}>
         Next ›
       </Button>
+    </Box>
+  );
+}
+
+export type PillTone = "warning" | "success" | "error" | "info" | "plain";
+export type PillIcon = "clock" | "check" | "cross" | "shield";
+
+export interface PillHalf {
+  text: string;
+  tone: PillTone;
+  icon?: PillIcon;
+}
+
+const PILL_ICONS: Record<PillIcon, typeof CheckIcon> = {
+  clock: AccessTimeIcon,
+  check: CheckIcon,
+  cross: CloseIcon,
+  shield: ShieldOutlinedIcon,
+};
+
+const pillBorder = (t: Theme) => alpha(t.palette.text.primary, t.palette.mode === "dark" ? 0.24 : 0.18);
+
+/** Tinted, not filled: on a queue only the colour and the icon need to stand out, and
+ *  the text stays readable in both themes. */
+const pillHalfSx = (tone: PillTone) => (t: Theme) => {
+  const dark = t.palette.mode === "dark";
+  if (tone === "plain") {
+    return {
+      bgcolor: alpha(t.palette.text.primary, dark ? 0.1 : 0.06),
+      color: dark ? t.palette.text.primary : t.palette.text.secondary,
+    };
+  }
+  const main = t.palette[tone].main;
+  return {
+    bgcolor: alpha(main, dark ? 0.3 : 0.18),
+    color: dark ? lighten(main, 0.4) : darken(main, 0.3),
+  };
+};
+
+/** The dashboard's one status label: an outlined pill of one or two tinted halves, first
+ *  Lawyer onboarding's ("Pending | 18 days"), now every Host list's. */
+export function StatusPill({ halves }: { halves: PillHalf[] }) {
+  return (
+    <Box
+      component="span"
+      sx={{
+        display: "inline-flex", alignItems: "stretch", maxWidth: "100%",
+        height: 26, borderRadius: "7px", overflow: "hidden",
+        border: "1px solid", borderColor: pillBorder,
+        fontSize: "0.68rem", fontWeight: 600, whiteSpace: "nowrap",
+      }}
+    >
+      {halves.map((h, i) => {
+        const Icon = h.icon ? PILL_ICONS[h.icon] : null;
+        return (
+          <Box
+            key={`${i}-${h.text}`}
+            component="span"
+            sx={[
+              { display: "inline-flex", alignItems: "center", gap: 0.5, px: 1 },
+              i > 0 && { borderLeft: "1px solid", borderColor: pillBorder },
+              pillHalfSx(h.tone),
+            ]}
+          >
+            {Icon && <Icon aria-hidden sx={{ fontSize: 12 }} />}
+            {h.text}
+          </Box>
+        );
+      })}
+    </Box>
+  );
+}
+
+/**
+ * Unsaved-changes bar, pinned to the bottom of the pane. Shown only while there is
+ * something to save, so a page with no edits carries no Save button at all.
+ */
+export function SaveBar({
+  open, message, saveLabel = "Save changes", saving = false, onDiscard, onSave,
+}: {
+  open: boolean;
+  message: string;
+  saveLabel?: string;
+  saving?: boolean;
+  onDiscard: () => void;
+  onSave: () => void;
+}) {
+  if (!open) return null;
+  return (
+    <Box
+      sx={{
+        position: "sticky", bottom: 0, zIndex: 2, mt: 2,
+        display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 1.5,
+        px: 2, py: 1.5, borderRadius: "10px",
+        bgcolor: "background.paper", border: "1px solid", borderColor: "divider",
+        boxShadow: "0 -6px 20px rgba(0,0,0,0.18)",
+      }}
+    >
+      <Typography sx={{ fontSize: "0.82rem" }}>{message}</Typography>
+      <Box sx={{ display: "flex", gap: 1 }}>
+        <Button variant="outlined" onClick={onDiscard} disabled={saving} sx={{ textTransform: "none", minHeight: 40 }}>
+          Discard
+        </Button>
+        <Button variant="contained" onClick={onSave} disabled={saving} sx={{ textTransform: "none", minHeight: 40 }}>
+          {saving ? "Saving…" : saveLabel}
+        </Button>
+      </Box>
     </Box>
   );
 }

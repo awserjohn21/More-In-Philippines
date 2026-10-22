@@ -10,9 +10,6 @@ import {
   Menu, MenuItem, Divider, Drawer, InputAdornment,
 } from "@mui/material";
 import type { SxProps, Theme } from "@mui/material";
-import { alpha, darken, lighten } from "@mui/material/styles";
-import AccessTimeIcon from "@mui/icons-material/AccessTime";
-import ShieldOutlinedIcon from "@mui/icons-material/ShieldOutlined";
 import OpenInNewIcon from "@mui/icons-material/OpenInNew";
 import GavelIcon from "@mui/icons-material/Gavel";
 import MoreHorizIcon from "@mui/icons-material/MoreHoriz";
@@ -27,7 +24,7 @@ import { convertToHex, fetchMetadata } from "../../Utils/NostrUtilsGlobal";
 import { shortNpub } from "../../Utils/npubDisplay";
 import { showAlert } from "../../Utils/AlertContext";
 import { lastActiveLabel } from "./lastActive";
-import { HostPageHeader, Pager, PhonePager } from "../hostChrome";
+import { HostPageHeader, Pager, PhonePager, StatusPill, type PillHalf } from "../hostChrome";
 
 /**
  * Legacy lawyers (registered before affidavit screening existed, see the
@@ -164,39 +161,6 @@ const TABS: { key: ListTab; label: string }[] = [
 const SEARCH_DEBOUNCE_MS = 300;
 const DAY_MS = 86_400_000;
 
-type PillTone = "warning" | "success" | "error" | "info" | "plain";
-type PillIcon = "clock" | "check" | "cross" | "shield";
-
-interface PillHalf {
-  text: string;
-  tone: PillTone;
-  icon?: PillIcon;
-}
-
-const PILL_ICONS: Record<PillIcon, typeof CheckIcon> = {
-  clock: AccessTimeIcon,
-  check: CheckIcon,
-  cross: CloseIcon,
-  shield: ShieldOutlinedIcon,
-};
-
-/** Tinted, not filled: on a queue only the colour and the icon need to stand out, and
- *  the text stays readable in both themes. */
-const pillHalfSx = (tone: PillTone) => (t: Theme) => {
-  const dark = t.palette.mode === "dark";
-  if (tone === "plain") {
-    return {
-      bgcolor: alpha(t.palette.text.primary, dark ? 0.1 : 0.06),
-      color: dark ? t.palette.text.primary : t.palette.text.secondary,
-    };
-  }
-  const main = t.palette[tone].main;
-  return {
-    bgcolor: alpha(main, dark ? 0.3 : 0.18),
-    color: dark ? lighten(main, 0.4) : darken(main, 0.3),
-  };
-};
-
 /** How long an application has waited since its latest submission. Amber after a week
  *  and red after two: the order to work through the queue, not a deadline. */
 function waitingHalf(submittedAt: string): PillHalf {
@@ -222,38 +186,8 @@ function statusHalves(l: LawyerApplication): [PillHalf, PillHalf | null] {
   return [approved, null];
 }
 
-function StatusPill({ lawyer }: { lawyer: LawyerApplication }) {
-  const halves = statusHalves(lawyer).filter((h): h is PillHalf => h !== null);
-  return (
-    <Box
-      component="span"
-      sx={{
-        display: "inline-flex", alignItems: "stretch", maxWidth: "100%",
-        height: 26, borderRadius: "7px", overflow: "hidden",
-        border: "1px solid",
-        borderColor: (t) => alpha(t.palette.text.primary, t.palette.mode === "dark" ? 0.24 : 0.18),
-        fontSize: "0.68rem", fontWeight: 600, whiteSpace: "nowrap",
-      }}
-    >
-      {halves.map((h, i) => {
-        const Icon = h.icon ? PILL_ICONS[h.icon] : null;
-        return (
-          <Box
-            key={h.text}
-            component="span"
-            sx={[
-              { display: "inline-flex", alignItems: "center", gap: 0.5, px: 1 },
-              i > 0 && { borderLeft: "1px solid", borderColor: (t: Theme) => alpha(t.palette.text.primary, t.palette.mode === "dark" ? 0.24 : 0.18) },
-              pillHalfSx(h.tone),
-            ]}
-          >
-            {Icon && <Icon aria-hidden sx={{ fontSize: 12 }} />}
-            {h.text}
-          </Box>
-        );
-      })}
-    </Box>
-  );
+function LawyerStatusPill({ lawyer }: { lawyer: LawyerApplication }) {
+  return <StatusPill halves={statusHalves(lawyer).filter((h): h is PillHalf => h !== null)} />;
 }
 
 function classificationColor(label: string | null): "success" | "error" | "warning" | "default" {
@@ -459,14 +393,18 @@ function PendingLawyersList() {
   const theme = useTheme();
   const isMobile = useMediaQuery(theme.breakpoints.down("md"));
 
-  // The page resets in the same update as the search, so a new search is one request.
+  // The page resets in the same update as the search, so a new search is one request. Only a
+  // changed search resets it: on first load the wait fired anyway and sent a page picked
+  // within 300 ms back to page 1.
   useEffect(() => {
+    const next = searchInput.trim();
+    if (next === search) return;
     const timer = setTimeout(() => {
-      setSearch(searchInput.trim());
+      setSearch(next);
       setPage(0);
     }, SEARCH_DEBOUNCE_MS);
     return () => clearTimeout(timer);
-  }, [searchInput]);
+  }, [searchInput, search]);
 
   // The server filters, searches, orders and pages; a tab, search or page change is one
   // request for six rows. Only the newest request may write state, so a slow answer for a
@@ -921,7 +859,7 @@ function PendingLawyersList() {
                     {/* Its own line, not a side column: beside the name the pill squeezes
                         it to a few characters a line on a phone. */}
                     <Box sx={{ mt: 0.75 }}>
-                      <StatusPill lawyer={l} />
+                      <LawyerStatusPill lawyer={l} />
                     </Box>
                   </Box>
                 </Box>
@@ -1032,7 +970,7 @@ function PendingLawyersList() {
                       <TableCell sx={{ fontSize: "0.72rem" }}>{formatDay(l.created_at)}</TableCell>
 
                       <TableCell>
-                        <StatusPill lawyer={l} />
+                        <LawyerStatusPill lawyer={l} />
                       </TableCell>
 
                       <TableCell>
