@@ -87,7 +87,7 @@ jest.mock("../../components/States/AuthStates", () => ({
 
 import AdminCalendar, { useEventPalette } from "../../components/Admin/Calendar/AdminCalendar";
 import api from "../../components/Utils/apiClient";
-import { lightTheme } from "../../theme";
+import { darkTheme, lightTheme } from "../../theme";
 import type { AdminCalendarEventResponse } from "../../components/Admin/Calendar/adminCalendarApi";
 
 function makeEvent(overrides: Partial<AdminCalendarEventResponse>): AdminCalendarEventResponse {
@@ -590,14 +590,14 @@ describe("AdminCalendar — create, filter and legend", () => {
   });
 });
 
-describe("AdminCalendar — light mode", () => {
-  // The calendar library writes every event's title in primary.contrastText, white in light
-  // mode, so each fill has to carry white text at 4.5:1.
-  it("keeps event text readable on every event colour", () => {
+describe("AdminCalendar — event colours", () => {
+  // The calendar library writes every event's title in primary.contrastText (white in light
+  // mode, dark ink in dark mode), so each fill has to carry that text at 4.5:1.
+  it.each([["light", lightTheme], ["dark", darkTheme]])("keeps event text readable on every event colour in %s mode", (_mode, theme) => {
     const { result } = renderHook(() => useEventPalette(), {
-      wrapper: ({ children }: { children: ReactNode }) => <ThemeProvider theme={lightTheme}>{children}</ThemeProvider>,
+      wrapper: ({ children }: { children: ReactNode }) => <ThemeProvider theme={theme}>{children}</ThemeProvider>,
     });
-    const ink = lightTheme.palette.primary.contrastText;
+    const ink = theme.palette.primary.contrastText;
     const unreadable = Object.entries(result.current)
       .filter(([, fill]) => getContrastRatio(fill, ink) < 4.5)
       .map(([kind, fill]) => `${kind} ${fill} ${getContrastRatio(fill, ink).toFixed(2)}:1`);

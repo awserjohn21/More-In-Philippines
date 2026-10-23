@@ -6,7 +6,7 @@ import AppCalendar from "../../Calendar/AppCalendar";
 import EventDetailModal from "../../Calendar/EventDetailModal";
 import { detectUserCountry, toRealUtcDate } from "../../Calendar/timezone";
 import { useHolidays } from "../../Calendar/useHolidays";
-import { useTheme } from "@mui/material/styles";
+import { lighten, useTheme } from "@mui/material/styles";
 import { HostPageHeader } from "../../SuperAdmin/hostChrome";
 import { VIEWS, isCustomView, periodRange, stepDate, type ViewKey } from "./views/viewCatalog";
 import WeeklyView from "./views/WeeklyView";
@@ -82,7 +82,8 @@ export function useEventPalette(): EventPalette {
     inProgress: theme.palette.mode === "dark" ? theme.palette.warning.main : theme.palette.warning.dark,
     done: theme.palette.success.main,
     note: theme.palette.info.main,
-    unavailable: theme.palette.error.main,
+    // Dark ink on the dark theme's red is 4.16:1; a tenth lighter reads 4.78:1.
+    unavailable: theme.palette.mode === "dark" ? lighten(theme.palette.error.main, 0.1) : theme.palette.error.main,
     // A booking is not a warning; it was sharing amber with in-progress tasks, which made
     // the two indistinguishable in the lawyer scope.
     booked: theme.palette.primary.main,
