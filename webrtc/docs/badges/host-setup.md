@@ -29,6 +29,48 @@ somewhere you can find again, since the running app never prints it back out.
 If `HOST_OPERATOR_NSEC` is unset or invalid, badge/roster publishing is silently skipped —
 the platform badge (the DB-record + JPEG every account gets) is unaffected either way.
 
+## Host login account vs `HOST_OPERATOR_NSEC`
+
+"Host" is the Super Admin **account** (`users.role = 'host'`). It is a person, who signs in with
+their own key. `HOST_OPERATOR_NSEC` is not that account. It is the key of the **instance** that
+Host runs, and the word "operator" is there so the two are not confused.
+
+| | Host login account | `HOST_OPERATOR_NSEC` |
+|---|---|---|
+| What it is | A person's account (role `host`) | The instance's signing key |
+| Where the key lives | With the person: typed in or loaded when they sign in | In the server's `.env`; nobody types it |
+| Used for | Proving who the person is to this MIL - Online | Signing automatically: lawyer badges (30777), the roster, the 30779 registration |
+| Created | When the account is made (`BOOTSTRAP_SUPER_ADMIN_NPUB` on first boot) | Once, with `cargo run --example generate_host_key` (step 1) |
+| If it leaks | That person's account can be used | Anyone can sign badges and registrations as this Host |
+
+- **Never use the Host's login nsec as `HOST_OPERATOR_NSEC`**, and never the other way round. They
+  are two keys, and the operator key must be a dedicated one.
+- The operator npub is public: it is the `p` tag in the directory entry and on every badge. The
+  Host account's npub is not part of any of that.
+- Rotating `HOST_OPERATOR_NSEC` does not change anyone's login; rotating the login key does not
+  touch badges. See step 3 for what a rotated operator key means to the maintainer.
+
+## Which key is which
+
+Two different Nostr keys appear in the directory, and the MoreInLaw phone app trusts only one of
+them. Both belong to an MIL - Online instance, not to a person's account: nobody signs in with them.
+
+| | Maintainer key | Host operator key |
+|---|---|---|
+| Variable | `AUTODRAFTER_SECRET` | `HOST_OPERATOR_NSEC` (step 1) |
+| Who has one | One instance for all of MoreInLaw: the maintainer | Every Host, one per organization |
+| Signs | Kind 30778, the directory entry that lists you | Kind 30779 registration, kind 30777 badges, the roster |
+| In a 30778 entry | The event's author (`pubkey`) | The `p` tag |
+
+- The phone app **pins the maintainer's npub when it is built** and keeps only 30778 entries signed
+  by it. Give that npub to the app team; do not give them a Host operator key. A Host operator key
+  pinned by mistake makes every entry fail the signature check, and the app lists nothing from the
+  relays.
+- **Changing `AUTODRAFTER_SECRET` changes the maintainer npub**, so every already-released app
+  stops seeing any organization on the relays until a new release pins the new key.
+- To read the maintainer from a live entry: query the relays for kind 30778 with your `d` slug.
+  The author is the maintainer; the `p` tag is your operator key.
+
 ## 2. Badge visibility (kind 30777 + NIP-58)
 
 These control what your lawyer badges look like to both this platform and third-party
@@ -74,7 +116,7 @@ You do **not** need `AUTODRAFTER_SECRET`; leave it unset.
 | `HOST_API_URL` *(optional)* | Where clients reach your API. Default: `HOST_ORG_URL` + `/backend`, which is how the shipped Caddy config routes it. No trailing slash. |
 | `HOST_ORG_GEOHASH` *(optional)* | 1 to 12 geohash characters, so the app can sort "nearest organizations". |
 | `LOGIN_REQUIRE_SERVER_TAG` *(optional, default off)* | `true` refuses a login whose signed event has no `["server", <origin>]` tag, or whose tag names another origin than `HOST_ORG_URL`. While off, nothing is compared and `HOST_ORG_URL` is not checked at login. Needs an `HOST_ORG_URL` that Publish registration accepts (https origin, no path, no trailing slash) (the server will not start without it) and every app build to sign the tag, including the MIL - Offline bridge login, so it is switched on last. |
-| `HOST_BADGE_RELAYS` | Where the registration is published (1 to 10 `wss://` relays). **Must overlap the maintainer's `REGISTRY_RELAYS`**, or your application is never seen. |
+| `HOST_BADGE_RELAYS` | Where the registration is published (1 to 10 `wss://` relays). **Must overlap the maintainer's `REGISTRY_RELAYS`**, or your application is never seen. The maintainer should publish to every relay the app reads (`relay.damus.io`, `relay.snort.social`, `relay.primal.net`, `nos.lol`): on 2026-10-23 a directory entry was found on `nos.lol` only. |
 
 `HOST_ORG_SLUG`, `HOST_ORG_NAME`, `HOST_ORG_URL` and `HOST_BADGE_RELAYS` are required together.
 
