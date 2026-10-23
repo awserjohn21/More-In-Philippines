@@ -57,7 +57,6 @@ How a deploy works:
 | **Nostr** | The open network that gitworkshop is built on. Your account is a pair of keys, not a username and password |
 | **npub** | Your public key, starting `npub1…`. It is your name on gitworkshop. Safe to share |
 | **nsec** | Your private key, starting `nsec1…`. It is your password. **Never share it, and never put it in a file in the repository** |
-| **ncryptsec** | Your nsec, locked with a password, starting `ncryptsec1…`. This is how you receive your account |
 | **ngit** | The command-line tool that connects git to gitworkshop |
 | **ngit-ci** | The service that runs our checks (build, tests, lint) on gitworkshop. It runs on our own server, `serverlan` |
 | **push guard** | A git hook on your computer. It stops a push that holds real user data, a private key, or a name that is not an npub |
@@ -94,18 +93,27 @@ it over later ([step 6](#6-bring-over-unfinished-work)).
 
 #### 1. Log in with your Nostr account
 
-dev3 makes an account for you, so it does not carry your own name. You get two
-things, by two different private messages:
+dev3 makes an account for you, so it does not carry your own name. It is
+yours alone: every developer gets their own. You get two things by private
+message:
 
-- a code that starts with `ncryptsec1…`
-- its password
+- your **npub** (`npub1…`): your public name. Safe to share.
+- your **nsec** (`nsec1…`): your private key. Treat it like a password.
 
-Then run:
+Log in. `read -rs` lets you paste the nsec without it showing on screen or
+being saved in your shell history:
 
 ```bash
-ngit account login --nsec <the ncryptsec1… code> --password <its password>
-ngit account whoami      # must print the npub dev3 told you
+read -rs NSEC            # paste your nsec1… and press Enter (nothing shows)
+ngit account login --nsec "$NSEC"
+unset NSEC
+ngit account whoami      # must print the npub dev3 gave you
 ```
+
+Then keep the nsec only in a password manager, and delete the message it
+came in. Never put it in a file in a repository, a chat, an issue or a pull
+request. If you think it leaked, tell dev3 at once: you get a new pair, and
+the old one is no longer used.
 
 Your profile is public. Do not put your real name, your GitHub username, your
 photo or anything else that names you in it.
@@ -393,7 +401,6 @@ go on to a step that publishes.
 | `refusing to publish real data` | The push holds real user data | Remove it from the commits. Never push it anywhere public |
 | `refusing to publish commits that are on GitHub` | You pushed old history | Bring the work over with [step 6](#6-bring-over-unfinished-work) |
 | `no real dump.sql at …` | The guard cannot find the real data to compare with | Set `GITWORKSHOP_REAL_DUMP` and `GITWORKSHOP_REAL_POSTMAN` ([step 5](#5-install-the-push-guard)) |
-| `an encrypted nsec requires --password` | Login without the password | Add `--password <its password>` |
 | `your Google sign-in has expired` | Your gcloud login ran out | `gcloud auth login`, then run the script again |
 | `ngit-ci has no green result for …` | The checks did not pass, or did not finish yet | Wait for ngit-ci, or fix the pull request |
 | `… is not on main of …` | That commit was never merged | Use a commit id from `main` |
