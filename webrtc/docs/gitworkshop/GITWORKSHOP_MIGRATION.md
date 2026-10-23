@@ -238,11 +238,16 @@ readable on private GitHub today, and stays so on the archived repository.
     test server back on an earlier commit of gitworkshop's `main` whose four
     images are still in Artifact Registry, rebuilding nothing. Production's
     rollback is `deploy-production.sh` with an older commit. The steps both
-    scripts share live in `deploy-lib.sh`. `deploy-production.sh` and
-    `release.sh` are not built yet.
+    scripts share live in `deploy-lib.sh`. `deploy-production.sh` was built
+    on 2026-10-23: what `deploy-production.yaml` does. It builds nothing and
+    refuses a commit whose four images are not in the registry, so production
+    only runs what the test server ran. It asks for the production VM's name
+    to be typed, and reads `PROD_VM_NAME`/`PROD_VM_ZONE`, never the test
+    server's `VM_NAME`/`VM_ZONE`. `release.sh` is not built yet.
     ```bash
     webrtc/scripts/deploy/deploy-test.sh [--repo <nostr-url>] [--no-chunks] <commit-id>
     webrtc/scripts/deploy/rollback.sh [--repo <nostr-url>] <commit-id>
+    webrtc/scripts/deploy/deploy-production.sh [--repo <nostr-url>] <commit-id>
     ```
 
 ### Phase 2: Migration day
