@@ -18,7 +18,8 @@
 #              the title, "MIL - Online 1.0.0 (beta)"
 #   --summary  a line above the notes, such as what QA should test
 #
-# Nothing is built: it refuses a version that exists, a commit not on main,
+# Nothing is built: it refuses a version that exists (as a tag on gitworkshop
+# or as a label in Artifact Registry), a commit not on main,
 # one without a green maintainer-directed ngit-ci run, or one whose images are
 # not in Artifact Registry (it never reached the test server). The notes come
 # first, the labels next and the tag last, so a failure leaves no half-made
@@ -72,6 +73,14 @@ ngit ci status "$sha" --require-ci-trust maintainer-directed ||
   die "ngit-ci has no green result for $sha from a maintainer-directed run; nothing was released"
 
 act_as_cd_deployer
+# gitworkshop's one commit carries none of GitHub's tags, but GitHub's releases
+# labelled these images, and `tags add` would move such a label silently.
+for image in backend web yjs peerjs; do
+  labels=$(gcloud artifacts docker tags list "$AR_HOST/$image" --project="$GCP_PROJECT" --format='value(tag)' 2>/dev/null) ||
+    die "could not read the tags of $AR_HOST/$image; nothing was released"
+  ! grep -qxF "$tag" <<<"$labels" ||
+    die "$AR_HOST/$image is already labelled $tag, by an earlier release (perhaps on GitHub). Versions are never reused; pick the next one"
+done
 for image in backend web yjs peerjs; do
   gcloud artifacts docker images describe "$AR_HOST/$image:$sha" --project="$GCP_PROJECT" --quiet >/dev/null 2>&1 ||
     die "$AR_HOST/$image:$sha is not in the registry, so $sha never reached the test server; nothing was released"

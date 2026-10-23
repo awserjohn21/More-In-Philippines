@@ -35,6 +35,9 @@ case "$1 $2 $3 $4" in
     [[ -n "${FAKE_MISSING:-}" && "$5" == */"$FAKE_MISSING":* ]] && exit 1
     exit 0 ;;
   "artifacts docker tags add") exit "${FAKE_LABEL_EXIT:-0}" ;;
+  "artifacts docker tags list")
+    [[ -n "${FAKE_REGISTRY_TAG:-}" && "$5" == */"${FAKE_REGISTRY_IMAGE:-backend}" ]] && echo "$FAKE_REGISTRY_TAG"
+    exit "${FAKE_TAGS_LIST_EXIT:-0}" ;;
 esac
 exit 0
 EOF
@@ -86,7 +89,8 @@ setup_test() {
   make_gitworkshop
   export PATH="$T/bin:$PATH" AR_HOST="$AR" GCP_DEPLOY_SA="$SA" GCP_PROJECT=test-project TMPDIR="$T/tmp"
   mkdir -p "$T/tmp"
-  unset CLOUDSDK_AUTH_IMPERSONATE_SERVICE_ACCOUNT FAKE_TOKEN_EXIT FAKE_MISSING FAKE_LABEL_EXIT FAKE_CI_EXIT
+  unset CLOUDSDK_AUTH_IMPERSONATE_SERVICE_ACCOUNT FAKE_TOKEN_EXIT FAKE_MISSING FAKE_LABEL_EXIT FAKE_CI_EXIT \
+    FAKE_REGISTRY_TAG FAKE_REGISTRY_IMAGE FAKE_TAGS_LIST_EXIT
 }
 
 # The confirmation is typed on stdin: the tag, unless a test says otherwise.
@@ -130,6 +134,28 @@ t_refuses_a_version_that_already_exists() {
   if release 0.9.0; then fail "reused v0.9.0"; return; fi
   grep -q "already exists" "$T/out" || { fail "$(cat "$T/out")"; return; }
   if called 'tags add'; then fail "$(calls)"; fi
+}
+
+# The one-commit snapshot carries none of GitHub's tags, yet GitHub's releases
+# labelled the images; moving such a label would rewrite a released version.
+t_refuses_a_version_the_registry_already_holds() {
+  local img
+  for img in backend web yjs peerjs; do
+    : >"$T/calls"
+    if FAKE_REGISTRY_TAG=v1.0.0 FAKE_REGISTRY_IMAGE="$img" release 1.0.0; then fail "relabelled $img's v1.0.0"; return; fi
+    grep -q "$AR/$img is already labelled v1.0.0" "$T/out" || { fail "$(cat "$T/out")"; return; }
+    nothing_released || return
+  done
+}
+
+t_a_registry_tag_that_only_starts_the_same_is_no_clash() {
+  FAKE_REGISTRY_TAG=v1.0.0-rc.1 release 1.0.0 || fail "$(cat "$T/out")"
+}
+
+t_refuses_when_the_registry_tags_cannot_be_read() {
+  if FAKE_TAGS_LIST_EXIT=1 release 1.0.0; then fail "released without knowing the registry's tags"; return; fi
+  grep -q "could not read the tags of $AR/backend" "$T/out" || { fail "$(cat "$T/out")"; return; }
+  nothing_released
 }
 
 t_refuses_a_commit_not_on_main() {
