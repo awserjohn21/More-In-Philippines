@@ -243,11 +243,17 @@ readable on private GitHub today, and stays so on the archived repository.
     refuses a commit whose four images are not in the registry, so production
     only runs what the test server ran. It asks for the production VM's name
     to be typed, and reads `PROD_VM_NAME`/`PROD_VM_ZONE`, never the test
-    server's `VM_NAME`/`VM_ZONE`. `release.sh` is not built yet.
+    server's `VM_NAME`/`VM_ZONE`. `release.sh` was built on 2026-10-23.
+    gitworkshop has no Releases page, so a release is an annotated tag on
+    gitworkshop (title and notes, tagged as the maintainer's npub) plus the
+    version as a label on the commit's four images (the user's choice,
+    2026-10-23). It refuses a commit without a green ngit-ci run or without
+    images, and pushes the tag last.
     ```bash
     webrtc/scripts/deploy/deploy-test.sh [--repo <nostr-url>] [--no-chunks] <commit-id>
     webrtc/scripts/deploy/rollback.sh [--repo <nostr-url>] <commit-id>
     webrtc/scripts/deploy/deploy-production.sh [--repo <nostr-url>] <commit-id>
+    webrtc/scripts/deploy/release.sh [--repo <nostr-url>] [--stage <stage>] [--summary <text>] <version> [<commit-id>]
     ```
 
 ### Phase 2: Migration day
