@@ -87,14 +87,14 @@ it over later ([step 6](#6-bring-over-unfinished-work)).
 | Python 3 | any recent | `python3 --version`. The push guard needs it |
 | Node.js | the version in `webrtc/.nvmrc` | `nvm use` in `webrtc/` |
 | Rust | as today | `cargo --version` |
-| A Nostr account | | teammate-c gives you one ([step 1](#1-log-in-with-your-nostr-account)) |
+| A Nostr account | | dev3 gives you one ([step 1](#1-log-in-with-your-nostr-account)) |
 | A private copy of the real test data | | See the note in [step 5](#5-install-the-push-guard) |
 
 ### Set up once
 
 #### 1. Log in with your Nostr account
 
-teammate-c makes an account for you, so it does not carry your own name. You get two
+dev3 makes an account for you, so it does not carry your own name. You get two
 things, by two different private messages:
 
 - a code that starts with `ncryptsec1…`
@@ -104,13 +104,13 @@ Then run:
 
 ```bash
 ngit account login --nsec <the ncryptsec1… code> --password <its password>
-ngit account whoami      # must print the npub teammate-c told you
+ngit account whoami      # must print the npub dev3 told you
 ```
 
 Your profile is public. Do not put your real name, your GitHub username, your
 photo or anything else that names you in it.
 
-MIL - Online accounts are still being set up (GP.2). Ask teammate-c if you have not
+MIL - Online accounts are still being set up (GP.2). Ask dev3 if you have not
 received yours.
 
 #### 2. Make git use your npub
@@ -181,7 +181,7 @@ export GITWORKSHOP_REAL_POSTMAN=/path/to/private/postman
 ```
 
 Without them, every push to gitworkshop is refused. This is a known problem
-and will change ([Not decided yet](#not-decided-yet)). Ask teammate-c for the copy
+and will change ([Not decided yet](#not-decided-yet)). Ask dev3 for the copy
 until then.
 
 #### 6. Bring over unfinished work
@@ -322,7 +322,7 @@ webrtc/scripts/deploy/release.sh --stage beta 1.0.0 <commit id>
 ### Copying to the GitHub mirror
 
 Not ready yet (GP.6). The copy will turn each developer's npub into their
-GitHub account name. Until it is built, ask teammate-c.
+GitHub account name. Until it is built, ask dev3.
 
 ---
 
