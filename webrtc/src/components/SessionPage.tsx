@@ -996,6 +996,10 @@ function SessionPage() {
                   setVoiceEnhancement(ve);
                 }}
                 onSpeakerDeviceChange={setSelectedSpeakerId}
+                onDevicesChange={({ cameraId, micId }) => {
+                  if (cameraId) setSelectedCameraId(cameraId);
+                  if (micId) setSelectedMicId(micId);
+                }}
                 role={role}
                 isRecording={isRecording}
                 onRecordingChange={(recording) => {

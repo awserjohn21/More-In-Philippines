@@ -582,9 +582,11 @@ async fn main() -> std::io::Result<()> {
             // WebSockets
             .route("/ws/dm/{peer_npub}", web::get().to(ws_dm)) // Encrypted 1:1 chat
             .route("/ws/{room_id}", web::get().to(ws_index)) // VideoConference
-            .route(
-                "/ws/rooms/{room_id}/occupancy",
-                web::get().to(get_room_occupancy),
+            // Signed-in only: it says how many people are in a room right now.
+            .service(
+                web::resource("/ws/rooms/{room_id}/occupancy")
+                    .wrap(from_fn(bearer_auth_middleware))
+                    .route(web::get().to(get_room_occupancy)),
             )
             // Blossom endpoints for encrypted chat attachments (AD-101 M5). Root-level, not
             // under /api -- Blossom clients (including our own frontend's `CHAT_BLOSSOM_URL`)

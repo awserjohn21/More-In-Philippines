@@ -17,6 +17,7 @@ import {
   Skeleton,
   Switch,
   Typography,
+  type Theme,
 } from "@mui/material";
 import FiberManualRecordIcon from "@mui/icons-material/FiberManualRecord";
 import PlayArrowIcon from "@mui/icons-material/PlayArrow";
@@ -47,6 +48,8 @@ interface DeviceSettingsDialogProps {
     noiseCancel: boolean;
     voiceEnhance: boolean;
   }) => void;
+  /** Narrower, for opening on top of the join preview so that dialog still shows around it. */
+  compact?: boolean;
 }
 
 /**
@@ -62,6 +65,7 @@ const DeviceSettingsDialog: React.FC<DeviceSettingsDialogProps> = ({
   initialVoiceEnhance = true,
   initialSpeakerId,
   onClose,
+  compact = false,
 }) => {
   const [videoDevices, setVideoDevices] = useState<MediaDeviceInfo[]>([]);
   const [audioInputDevices, setAudioInputDevices] = useState<MediaDeviceInfo[]>([]);
@@ -655,14 +659,30 @@ const DeviceSettingsDialog: React.FC<DeviceSettingsDialogProps> = ({
   };
 
   return (
-    <Dialog open={open} maxWidth="sm" fullWidth onClose={handleClose}>
+    <Dialog
+      open={open}
+      maxWidth="sm"
+      fullWidth
+      onClose={handleClose}
+      // Narrower and shorter than the join preview, so that dialog still frames this one on every side.
+      slotProps={compact ? { paper: { sx: { maxWidth: 520, maxHeight: "min(72vh, 600px)" } } } : undefined}
+    >
       <DialogTitle>
         <Typography variant="h5" sx={{ fontWeight: 600 }}>
           Device Settings
         </Typography>
       </DialogTitle>
 
-      <DialogContent sx={{ display: "flex", flexDirection: "column", gap: 3, pt: 1 }}>
+      <DialogContent
+        sx={{
+          display: "flex",
+          flexDirection: "column",
+          gap: 3,
+          pt: 1,
+          // A shorter dialog scrolls more; this keeps that scrollbar dark in dark mode instead of white.
+          ...(compact && { colorScheme: (t: Theme) => t.palette.mode }),
+        }}
+      >
         {/* ── Camera ── */}
         <Box>
           <Typography
@@ -677,6 +697,7 @@ const DeviceSettingsDialog: React.FC<DeviceSettingsDialogProps> = ({
             sx={{
               position: "relative",
               width: "100%",
+              ...(compact && { maxWidth: 360, mx: "auto" }),
               aspectRatio: "16/9",
               bgcolor: "brand.surface2",
               borderRadius: 2,
