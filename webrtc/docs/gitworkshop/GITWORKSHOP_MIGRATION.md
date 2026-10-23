@@ -5,8 +5,14 @@ repository on gitworkshop.dev. The checklist with each row's status is
 [GITWORKSHOP_MIGRATION_REQUIREMENTS.md](GITWORKSHOP_MIGRATION_REQUIREMENTS.md);
 the dated log is [GITWORKSHOP_STATE.md](GITWORKSHOP_STATE.md).
 
-**Status, 2026-10-15: draft.** Nothing has run yet, apart from one test
-snapshot on `autodrafter-test`. **On migration day no history moves**
+**New to this? Start with [MIGRATION_GUIDE.md](MIGRATION_GUIDE.md)**, the
+plain-English guide for developers, maintainers and the migration-day runner.
+
+**Status, 2026-10-23: not migrated yet; migration day is Wednesday
+2026-10-28** (GD.7). ngit-ci and the deploy scripts are built and rehearsed
+on `autodrafter-test`, and production's deploy and rollback from gitworkshop
+ran for real on 2026-10-23 (AD.3). The GitHub mirror is not built yet
+(GP.6). **On migration day no history moves**
 ([One commit, no history](#one-commit-no-history)). **After it, CI and CD run
 on gitworkshop and GitHub is a mirror only** (2026-10-16,
 [A.3](#a3-what-is-different-ci-cd-and-issue-filing-run-on-github-today)).
@@ -137,7 +143,7 @@ dates, no commit messages, no branch names. Only `main` moves; other
 branches and the tags do not, and unfinished work comes back as `pr/*`
 branches (VD 3.1, step 5).
 
-![Migration day: the old GitHub repository's main files become one new commit with no parent, authored by the team npub and dated in UTC; it is rehearsed in two local folders, pushed first to a new private GitHub repository and last to the team repository on gitworkshop, so both hold the same commit id; afterwards merges happen on gitworkshop, where CI and deploys run, and each is mirrored unchanged to the new GitHub, where nothing runs. The old repository is archived as the private backup](one-commit-migration.svg)
+![Migration day: the old GitHub repository's main files become one new commit with no parent, authored by the team npub and dated in UTC; it is rehearsed in two local folders, pushed first to a new private GitHub repository and last to the team repository on gitworkshop, so both hold the same commit id; afterwards merges happen on gitworkshop, where CI and deploys run, and each is mirrored to the new GitHub, where nothing runs. The old repository is archived as the private backup](one-commit-migration.svg)
 
 - **A new GitHub repository, not a squash of the old one.** GitHub keeps a
   read-only `refs/pull/<n>/head` for every pull request ever opened (114
@@ -158,9 +164,11 @@ branches (VD 3.1, step 5).
   for good. Pushing the same object guarantees the same id.
 - **Author and committer: More In Law's team npub**
   (`npub10s66qv7qjlrvpscqt87nguln2ug69d39j2qnk74agkgz07dswhvs0hw08v`), as
-  `<npub> <npub>`, the user's choice of 2026-10-15. The mirror copies
-  commits unchanged, so the single commit keeps its id on GitHub and every
-  mirror push is a fast-forward. Not rehearsed (GP.5).
+  `<npub> <npub>`, the user's choice of 2026-10-15. The mirror copies the
+  single commit unchanged, so it keeps its id on GitHub. From the first
+  developer commit on, the mirror turns each npub into that developer's
+  GitHub dev account (GD.5, changed by the user 2026-10-23), so later ids
+  differ between the two. Not rehearsed (GP.5).
 - **Dated in UTC** (`+0000`).
 - **Only the history is hidden, not the files.** Docs and comments that name
   people, branches such as `teammate-c-dev`, emails or home-directory paths go
@@ -230,8 +238,12 @@ readable on private GitHub today, and stays so on the archived repository.
     `deploy-production.sh`, `rollback.sh` and `release.sh` in
     `webrtc/scripts/deploy/`, run by a maintainer, tests first. Maintainers
     sign in with their own Google account and act as `cd-deployer` (decided
-    2026-10-21, AD.1). The automatic version comes later, and only for the test
-    server: production stays by hand (the user's decision, 2026-10-22).
+    2026-10-21, AD.1). The automatic version is built for the test server
+    only: `auto-deploy-test.sh`, run every 5 minutes by `autodeploy.timer` on
+    the mini PC, signed in as `test-deployer`. It deployed for real on
+    2026-10-23 and was then paused until migration day, so GitHub alone
+    deploys the test server until then. Production stays by hand (the
+    user's decision, 2026-10-22).
     `deploy-test.sh` is built and was rehearsed on 2026-10-22: a commit of
     `autodrafter-test` with a green ngit-ci run reached the test server.
     `rollback.sh` is built and was run for real on 2026-10-22 (onto the commit the test server already ran, since the test repository's `main` holds one commit): it puts the
@@ -387,7 +399,9 @@ GD.5's.
 
 ### Phase 3: Developers
 
-MIL - Offline 3.1 to 3.3 (GT.1 to GT.3).
+MIL - Offline 3.1 to 3.3 (GT.1 to GT.3), adapted for MIL - Online in
+[MIGRATION_GUIDE.md](MIGRATION_GUIDE.md#developers): what to install, the
+one-time setup, and day-to-day work.
 
 ### Phase 4: After the migration
 
@@ -396,10 +410,10 @@ GA.1, GA.2: update CLAUDE.md's CI/CD and commit sections and `webrtc/docs/`
 automate the mirror push.
 
 How a change travels once the move is done: CI and CD on gitworkshop, GitHub
-a mirror only (GD.5). The planned design, not built or rehearsed yet (GP.5,
-GP.6), with the undecided parts drawn dashed.
+a mirror only (GD.5). CI and CD are built and rehearsed on `autodrafter-test`
+(AD.1 to AD.3); the mirror is not built yet (GP.6).
 
-![After migration day: a developer commits as their npub and the push guard refuses real data; the change goes to gitworkshop as a pull request, where ngit-ci runs the CI jobs with no secrets; a maintainer merges it into main on gitworkshop. After each merge, CD runs from gitworkshop (how it starts and signs in to Google Cloud is not decided), and the same commits are pushed to the private GitHub mirror as a fast-forward, where nothing runs. The old repository stays archived as the private backup; where Report an Issue tickets go is not decided](after-migration-mirror.svg)
+![After migration day: a developer commits as their npub and the push guard refuses real data; pushing a pr/ branch opens a pull request on gitworkshop, where ngit-ci runs the CI jobs; a maintainer merges it into main on gitworkshop. After each merge the mini PC deploys each green commit to the test server, signed in as test-deployer, and production, release and rollback are run by hand as cd-deployer; the commits are copied to the private GitHub mirror with each npub turned into the developer's GitHub account, and nothing runs there. The old repository stays archived as the private backup; problem reports arrive as pull requests from the MoreInLaw phone app](after-migration-mirror.svg)
 
 ---
 

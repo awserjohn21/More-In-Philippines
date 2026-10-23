@@ -8,6 +8,8 @@ log is in [GITWORKSHOP_STATE.md](GITWORKSHOP_STATE.md).
 
 **Who this is for:** whoever runs the migration, to see at a glance what is
 decided, what is left, and how they would know each part is finished.
+For what each person has to install and do, in plain English, see
+[MIGRATION_GUIDE.md](MIGRATION_GUIDE.md).
 
 Last updated **2026-10-21**: **not migrated, not started.** GitHub is the main
 repository. **On migration day no history moves:** the team repository and a

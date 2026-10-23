@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="960" height="960" viewBox="0 0 960 960" role="img" aria-labelledby="t d">
   <title id="t">After migration day: CI and CD on gitworkshop, GitHub a mirror</title>
-  <desc id="d">The planned design, not built or rehearsed yet. A developer commits as their npub on their own machine, where the push guard refuses real user data (1). The change is sent with ngit as a pull request to the team repository on gitworkshop, and ngit-ci runs the CI jobs on it with no secrets (2). A maintainer merges it into main on gitworkshop, the public and permanent source of truth (3). After each merge, CD runs from gitworkshop: a test deploy, and production, release and rollback by hand; how it is started and how it signs in to Google Cloud is not decided (4). Each merge is also pushed to the private GitHub mirror as the same commits, as a fast-forward; nothing runs there, its Actions are off (5). Side parts on the right: the push guard, ngit-ci, the old repository archived as a private backup, the undecided sign-in for CD, and the undecided destination of Report an Issue tickets.</desc>
+  <desc id="d">CI and CD are built and rehearsed on the test repository; the mirror is not built yet. A developer commits as their npub on their own machine, where the push guard refuses real user data (1). The change is pushed as a pr/ branch, which opens a pull request to the team repository on gitworkshop, and ngit-ci runs the CI jobs on it (2). A maintainer merges it into main on gitworkshop, the public and permanent source of truth (3). After each merge, the mini PC deploys each green commit to the test server by itself; production, release and rollback are run by hand (4). Each merge is also copied to the private GitHub mirror, with each developer's npub turned into their GitHub account; nothing runs there, its Actions are off (5). Side parts on the right: the push guard, ngit-ci, the old repository archived as a private backup, how CD signs in to Google Cloud, and problem reports, which the MoreInLaw phone app sends as pull requests.</desc>
   <style>
     text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; }
     .bg { fill: #FFFFFF; stroke: #D0D7DE; stroke-width: 1.5; }
@@ -38,7 +38,7 @@
   <rect class="bg" x="1" y="1" width="958" height="958" rx="16"/>
   <text class="title" x="32" y="44">After migration day: CI and CD on gitworkshop, GitHub a mirror</text>
   <text class="cap" x="32" y="68">Start at 1 and follow the numbers down. Grey arrows lead to side parts on the right.</text>
-  <text class="sub" x="32" y="88">The planned design: not built or rehearsed yet (GP.5, GP.6). Dashed boxes are not decided.</text>
+  <text class="sub" x="32" y="88">CI and CD are built and rehearsed on the test repository. The mirror is not built yet (GP.6).</text>
 
   <g>
     <rect class="grp" x="652" y="104" width="276" height="776" rx="12"/>
@@ -58,32 +58,32 @@
     <path class="es" d="M490,176 L676,176" marker-end="url(#as)"/>
     <path class="es" d="M490,312 L676,312" marker-end="url(#as)"/>
     <path class="es" d="M640,594 L676,594" marker-end="url(#as)"/>
-    <path class="es dash" d="M170,640 L170,710 L676,710" marker-end="url(#as)"/>
-    <path class="es dash" d="M110,640 L110,826 L676,826" marker-end="url(#as)"/>
+    <path class="es" d="M170,640 L170,710 L676,710" marker-end="url(#as)"/>
+    <path class="es" d="M676,826 L664,826 L664,340 L490,340" marker-end="url(#as)"/>
   </g>
 
   <g>
-    <rect class="lbg" x="346" y="235" width="66" height="18" rx="3"/><text class="el" x="350" y="247">ngit send</text>
+    <rect class="lbg" x="346" y="235" width="112" height="18" rx="3"/><text class="el" x="350" y="247">git push pr/&lt;topic&gt;</text>
     <rect class="lbg" x="346" y="371" width="52" height="18" rx="3"/><text class="el" x="350" y="383">merged</text>
     <rect class="lbg" x="346" y="497" width="104" height="18" rx="3"/><text class="el" x="350" y="509">after each merge</text>
     <rect class="lbg" x="512" y="158" width="76" height="18" rx="3"/><text class="el" x="516" y="170">checked by</text>
     <rect class="lbg" x="512" y="294" width="86" height="18" rx="3"/><text class="el" x="516" y="306">checks run on</text>
-    <rect class="lbg" x="512" y="692" width="84" height="18" rx="3"/><text class="el" x="516" y="704">signs in how?</text>
-    <rect class="lbg" x="512" y="808" width="104" height="18" rx="3"/><text class="el" x="516" y="820">app files issues</text>
+    <rect class="lbg" x="512" y="692" width="72" height="18" rx="3"/><text class="el" x="516" y="704">signs in as</text>
+    <rect class="lbg" x="512" y="344" width="112" height="18" rx="3"/><text class="el" x="516" y="356">reports arrive as</text>
   </g>
 
   <g>
     <g><rect class="box device" x="190" y="130" width="300" height="92" rx="10"/><text class="bt" x="340" y="155" text-anchor="middle">A developer's clone</text><text class="bd" x="340" y="174" text-anchor="middle">Commits as the developer's npub.</text><text class="bd" x="340" y="191" text-anchor="middle">The push guard runs before</text><text class="bd" x="340" y="208" text-anchor="middle">anything leaves the machine</text><circle class="num" cx="190" cy="130" r="12"/><text class="numt" x="190" y="134.6" text-anchor="middle">1</text></g>
     <g><rect class="box service" x="190" y="266" width="300" height="92" rx="10"/><text class="bt" x="340" y="291" text-anchor="middle">Pull request on gitworkshop</text><text class="bd" x="340" y="310" text-anchor="middle">Sent to the team repository and</text><text class="bd" x="340" y="327" text-anchor="middle">reviewed there. ngit-ci runs the</text><text class="bd" x="340" y="344" text-anchor="middle">CI jobs on it (AD.2)</text><circle class="num" cx="190" cy="266" r="12"/><text class="numt" x="190" y="270.6" text-anchor="middle">2</text></g>
     <g><rect class="box service" x="190" y="402" width="300" height="92" rx="10"/><text class="bt" x="340" y="427" text-anchor="middle">main on gitworkshop</text><text class="bd" x="340" y="446" text-anchor="middle">Merged by a maintainer. Public,</text><text class="bd" x="340" y="463" text-anchor="middle">permanent, kept on grasp servers.</text><text class="bd" x="340" y="480" text-anchor="middle">Everything else starts from here</text><circle class="num" cx="190" cy="402" r="12"/><text class="numt" x="190" y="406.6" text-anchor="middle">3</text></g>
-    <g><rect class="box ours" x="40" y="548" width="260" height="92" rx="10"/><text class="bt" x="170" y="573" text-anchor="middle">CD from gitworkshop</text><text class="bd" x="170" y="592" text-anchor="middle">Test deploy after each merge;</text><text class="bd" x="170" y="609" text-anchor="middle">production, release, rollback</text><text class="bd" x="170" y="626" text-anchor="middle">by hand (AD.1, AD.3)</text><circle class="num" cx="40" cy="548" r="12"/><text class="numt" x="40" y="552.6" text-anchor="middle">4</text></g>
-    <g><rect class="box service" x="380" y="548" width="260" height="92" rx="10"/><text class="bt" x="510" y="573" text-anchor="middle">GitHub mirror</text><text class="bd" x="510" y="592" text-anchor="middle">Private. The same commits and ids,</text><text class="bd" x="510" y="609" text-anchor="middle">pushed as a fast-forward. Nothing</text><text class="bd" x="510" y="626" text-anchor="middle">runs here: Actions are off</text><circle class="num" cx="380" cy="548" r="12"/><text class="numt" x="380" y="552.6" text-anchor="middle">5</text></g>
+    <g><rect class="box ours" x="40" y="548" width="260" height="92" rx="10"/><text class="bt" x="170" y="573" text-anchor="middle">CD from gitworkshop</text><text class="bd" x="170" y="592" text-anchor="middle">The mini PC deploys each green</text><text class="bd" x="170" y="609" text-anchor="middle">merge to the test server. Production,</text><text class="bd" x="170" y="626" text-anchor="middle">release, rollback by hand</text><circle class="num" cx="40" cy="548" r="12"/><text class="numt" x="40" y="552.6" text-anchor="middle">4</text></g>
+    <g><rect class="box service" x="380" y="548" width="260" height="92" rx="10"/><text class="bt" x="510" y="573" text-anchor="middle">GitHub mirror</text><text class="bd" x="510" y="592" text-anchor="middle">Private. Each npub becomes the</text><text class="bd" x="510" y="609" text-anchor="middle">developer's GitHub account. Not</text><text class="bd" x="510" y="626" text-anchor="middle">built yet. Nothing runs here</text><circle class="num" cx="380" cy="548" r="12"/><text class="numt" x="380" y="552.6" text-anchor="middle">5</text></g>
 
     <g><rect class="box ours" x="676" y="130" width="240" height="92" rx="10"/><text class="bt" x="796" y="155" text-anchor="middle">Push guard</text><text class="bd" x="796" y="174" text-anchor="middle">Refuses real user data, private</text><text class="bd" x="796" y="191" text-anchor="middle">keys, and any author that is</text><text class="bd" x="796" y="208" text-anchor="middle">not an npub (GD.11, C18)</text></g>
     <g><rect class="box ours" x="676" y="266" width="240" height="92" rx="10"/><text class="bt" x="796" y="291" text-anchor="middle">ngit-ci</text><text class="bd" x="796" y="310" text-anchor="middle">On our own server (GD.10). Runs</text><text class="bd" x="796" y="327" text-anchor="middle">every pull request, from anyone,</text><text class="bd" x="796" y="344" text-anchor="middle">so its jobs get no secrets</text></g>
     <g><rect class="box thirdparty" x="676" y="548" width="240" height="92" rx="10"/><text class="bt" x="796" y="573" text-anchor="middle">Old repository, archived</text><text class="bd" x="796" y="592" text-anchor="middle">Replaced by the mirror. Private,</text><text class="bd" x="796" y="609" text-anchor="middle">read-only backup with the full</text><text class="bd" x="796" y="626" text-anchor="middle">history. Never deleted</text></g>
-    <g><rect class="box open" x="676" y="664" width="240" height="92" rx="10"/><text class="bt" x="796" y="689" text-anchor="middle">How CD starts and signs in</text><text class="bd" x="796" y="708" text-anchor="middle">Not decided. Google's trust today</text><text class="bd" x="796" y="725" text-anchor="middle">accepts GitHub jobs only, and</text><text class="bd" x="796" y="742" text-anchor="middle">ngit-ci jobs get no secrets</text></g>
-    <g><rect class="box open" x="676" y="780" width="240" height="92" rx="10"/><text class="bt" x="796" y="805" text-anchor="middle">Report an Issue tickets</text><text class="bd" x="796" y="824" text-anchor="middle">Not decided: to gitworkshop, or</text><text class="bd" x="796" y="841" text-anchor="middle">issues on the GitHub mirror.</text><text class="bd" x="796" y="858" text-anchor="middle">Not the archived one (AD.4)</text></g>
+    <g><rect class="box thirdparty" x="676" y="664" width="240" height="92" rx="10"/><text class="bt" x="796" y="689" text-anchor="middle">How CD signs in</text><text class="bd" x="796" y="708" text-anchor="middle">Mini PC: the test-deployer key,</text><text class="bd" x="796" y="725" text-anchor="middle">test server only. By hand: your</text><text class="bd" x="796" y="742" text-anchor="middle">Google account as cd-deployer</text></g>
+    <g><rect class="box thirdparty" x="676" y="780" width="240" height="92" rx="10"/><text class="bt" x="796" y="805" text-anchor="middle">Problem reports</text><text class="bd" x="796" y="824" text-anchor="middle">Sent from the MoreInLaw phone</text><text class="bd" x="796" y="841" text-anchor="middle">app as pull requests. Tickets to</text><text class="bd" x="796" y="858" text-anchor="middle">GitHub are turned off (AD.4)</text></g>
   </g>
 
   <g>
@@ -91,9 +91,7 @@
     <rect class="box device" x="132" y="913" width="14" height="14" rx="3"/><text class="lg" x="152" y="924">Local only</text>
     <rect class="box service" x="228" y="913" width="14" height="14" rx="3"/><text class="lg" x="248" y="924">Online repository</text>
     <rect class="box thirdparty" x="364" y="913" width="14" height="14" rx="3"/><text class="lg" x="384" y="924">Kept aside</text>
-    <rect class="box open" x="462" y="913" width="14" height="14" rx="3"/><text class="lg" x="482" y="924">Not decided</text>
     <path class="em" d="M574,920 L606,920" marker-end="url(#am)"/><text class="lg" x="614" y="924">main path</text>
     <path class="es" d="M682,920 L714,920" marker-end="url(#as)"/><text class="lg" x="722" y="924">side link</text>
-    <path class="es dash" d="M790,920 L822,920" marker-end="url(#as)"/><text class="lg" x="830" y="924">not decided</text>
   </g>
 </svg>
