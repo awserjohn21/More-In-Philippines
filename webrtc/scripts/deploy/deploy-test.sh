@@ -18,6 +18,10 @@
 # images from that commit in a fresh clone, pushes them, and runs
 # deploy-roll.sh on the VM (backup, migrate, roll, health check, rollback).
 #
+# Exit 3: ngit-ci has no green result yet. Exit 4: it failed before the
+# server was touched (a clone, a build, a push, an ssh login), so running it
+# again is safe. Any other failure may have reached the server.
+#
 # Settings, with the defaults of ci.yaml's deploy job: AR_HOST, GCP_DEPLOY_SA,
 # GCP_PROJECT, VM_NAME, VM_ZONE, CHUNK_BUCKET, WEB_LAWYER_SIGNUP.
 
@@ -44,9 +48,14 @@ require_sign_in
 
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/deploy-test.XXXXXXXX")"
 IMAGES=()
+rolled=0
 cleanup() {
+  local status=$?
   [[ ${#IMAGES[@]} -eq 0 ]] || docker rmi "${IMAGES[@]}" >/dev/null 2>&1 || true
   rm -rf -- "$WORK"
+  # 4: the server was never touched, so auto-deploy-test.sh may try again. Once
+  # deploy-roll.sh may have run, trying again would back up and migrate twice.
+  [[ $status -eq 0 || $status -eq 3 || $rolled -eq 1 ]] || exit 4
 }
 trap cleanup EXIT
 
@@ -91,6 +100,7 @@ retry vm scp "$WORK/deploy-$sha.tgz" "$VM:/tmp/" || die "could not copy the depl
 retry vm ssh "$VM" --command "if [ -f /tmp/deploy-$sha.tgz ]; then sudo tar xzf /tmp/deploy-$sha.tgz --no-same-owner -C /opt/autodrafter && rm -f /tmp/deploy-$sha.tgz; fi" ||
   die "could not unpack the deploy files on $VM"
 
+rolled=1
 roll_vm "$sha" "$label"
 
 [[ $chunks == 1 ]] || { say "chunks skipped (--no-chunks)"; exit 0; }

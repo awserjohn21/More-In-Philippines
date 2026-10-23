@@ -36,7 +36,7 @@ exit "${FAKE_DEPLOY_EXIT:-0}"
 EOF
   chmod +x "$T/fake-deploy"
   export AUTODEPLOY_DEPLOY_CMD="$T/fake-deploy" AUTODEPLOY_STATE="$T/state"
-  unset FAKE_DEPLOY_EXIT DEPLOY_AS_SELF
+  unset FAKE_DEPLOY_EXIT DEPLOY_AS_SELF AUTODEPLOY_MAX_TRIES
 }
 
 new_commit() {
@@ -77,6 +77,39 @@ t_a_failed_deploy_is_not_retried() {
   if FAKE_DEPLOY_EXIT=1 watch; then fail "reported success"; return; fi
   watch || { fail "$(cat "$T/out")"; return; }
   [[ $(count '^deploy') == 1 ]] || fail "retried a failed commit: $(calls)"
+}
+
+# deploy-test.sh's 4: the server was never touched (a clone, a push or an ssh login failed).
+t_a_failure_before_the_server_is_touched_is_tried_again() {
+  if FAKE_DEPLOY_EXIT=4 watch; then fail "reported success"; return; fi
+  grep -q "try 1 of 3" "$T/out" || { fail "$(cat "$T/out")"; return; }
+  watch || { fail "$(cat "$T/out")"; return; }
+  [[ $(count "^deploy .* $FIRST ") == 2 ]] || fail "not tried again: $(calls)"
+}
+
+t_gives_up_on_a_commit_after_max_tries() {
+  local i
+  for i in 1 2 3; do
+    if FAKE_DEPLOY_EXIT=4 watch; then fail "try $i reported success"; return; fi
+  done
+  grep -q "gave up" "$T/out" || { fail "$(cat "$T/out")"; return; }
+  watch || { fail "$(cat "$T/out")"; return; }
+  [[ $(count '^deploy') == 3 ]] || fail "tried more than 3 times: $(calls)"
+}
+
+t_max_tries_can_be_set() {
+  AUTODEPLOY_MAX_TRIES=1 FAKE_DEPLOY_EXIT=4 watch
+  watch || { fail "$(cat "$T/out")"; return; }
+  [[ $(count '^deploy') == 1 ]] || fail "$(calls)"
+}
+
+t_each_commit_gets_its_own_tries() {
+  export AUTODEPLOY_MAX_TRIES=2
+  FAKE_DEPLOY_EXIT=4 watch
+  local next
+  next=$(new_commit)
+  if FAKE_DEPLOY_EXIT=4 watch; then fail "reported success"; return; fi
+  grep -q "try 1 of 2" "$T/out" || fail "$(cat "$T/out")"
 }
 
 t_a_new_commit_after_a_failure_is_deployed() {

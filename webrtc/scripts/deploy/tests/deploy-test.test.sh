@@ -147,6 +147,25 @@ t_other_refusals_do_not_use_the_ci_code() {
   [[ $status != 0 && $status != 3 ]] || fail "exit $status"
 }
 
+# auto-deploy-test.sh tries a commit again on 4: nothing reached the server yet.
+t_a_failed_build_exits_4() {
+  local status=0
+  FAKE_BUILD_EXIT=1 deploy --no-chunks "$MAIN" || status=$?
+  [[ $status == 4 ]] || fail "exit $status: $(cat "$T/out")"
+}
+
+t_a_failed_clone_exits_4() {
+  local status=0
+  "$SCRIPT" --repo "$T/missing.git" --no-chunks "$MAIN" >"$T/out" 2>&1 || status=$?
+  [[ $status == 4 ]] || fail "exit $status: $(cat "$T/out")"
+}
+
+t_a_failed_roll_does_not_exit_4() {
+  local status=0
+  FAKE_ROLL_EXITS="1" deploy --no-chunks "$MAIN" || status=$?
+  [[ $status != 0 && $status != 4 ]] || fail "exit $status: $(cat "$T/out")"
+}
+
 # On the mini PC the key is test-deployer itself: there is nobody to borrow.
 t_deploy_as_self_borrows_no_account() {
   DEPLOY_AS_SELF=1 deploy --no-chunks "$MAIN" || { fail "$(cat "$T/out")"; return; }

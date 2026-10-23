@@ -13,11 +13,13 @@
 # Each run reads the head of main. A commit not tried before goes to
 # deploy-test.sh --no-chunks (test-deployer cannot write the chunk bucket).
 # deploy-test.sh's exit 3 (no green CI yet) records nothing, so the next run
-# tries again; any other result is recorded, so a broken commit is deployed
-# once, not every few minutes.
+# tries again. Its exit 4 (failed before the server was touched) is tried
+# again up to AUTODEPLOY_MAX_TRIES times. Any other result is recorded, so a
+# broken commit is deployed once, not every few minutes.
 #
-# Settings: AUTODEPLOY_STATE (default ~/.local/state/autodeploy), and those
-# of deploy-lib.sh and deploy-test.sh.
+# Settings: AUTODEPLOY_STATE (default ~/.local/state/autodeploy),
+# AUTODEPLOY_MAX_TRIES (default 3), and those of deploy-lib.sh and
+# deploy-test.sh.
 
 set -euo pipefail
 
@@ -26,6 +28,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$HERE/deploy-lib.sh"
 STATE="${AUTODEPLOY_STATE:-$HOME/.local/state/autodeploy}"
 DEPLOY_CMD="${AUTODEPLOY_DEPLOY_CMD:-$HERE/deploy-test.sh}"
+MAX_TRIES="${AUTODEPLOY_MAX_TRIES:-3}"
 
 repo="$TEAM_REPO"
 while [[ $# -gt 0 ]]; do
@@ -50,6 +53,16 @@ DEPLOY_AS_SELF=1 "$DEPLOY_CMD" --repo "$repo" --no-chunks "$head" || status=$?
 case $status in
   0) echo "$head" >"$STATE/deployed"; say "deployed $head" ;;
   3) say "$head has no green CI result yet; trying again next run" ;;
+  4) tried_sha="" tries=0
+     read -r tried_sha tries <"$STATE/tries" 2>/dev/null || true
+     [[ "$tried_sha" == "$head" && "$tries" =~ ^[0-9]+$ ]] || tries=0
+     tries=$((tries + 1))
+     if [[ $tries -lt $MAX_TRIES ]]; then
+       echo "$head $tries" >"$STATE/tries"
+       die "deploying $head failed before the server was touched (try $tries of $MAX_TRIES); the next run tries again"
+     fi
+     echo "$head" >"$STATE/deployed"
+     die "deploying $head failed before the server was touched (try $tries of $MAX_TRIES); gave up, a new commit will be tried" ;;
   *) echo "$head" >"$STATE/deployed"
      die "deploying $head ended with $status; it will not be tried again (a new commit will)" ;;
 esac
