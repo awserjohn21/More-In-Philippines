@@ -343,6 +343,15 @@ class FixtureTest(unittest.TestCase):
                 kind = fixture.COLUMNS.get(table, {}).get(column)
                 self.assertNotIn(kind, (None, "keep"), f"{table}.{column}")
 
+    def test_every_faked_column_is_guarded(self):
+        # The two lists are kept by hand: a column the fixture treats as
+        # personal but the guard does not load lets its real values through.
+        for table, columns in fixture.COLUMNS.items():
+            for column, kind in columns.items():
+                if kind == "keep":
+                    continue
+                self.assertIn(column, guard.PERSONAL_COLUMNS.get(table, ()), f"{table}.{column}")
+
     def test_output_passes_the_guard(self):
         tables = {}
         for table, columns in guard.PERSONAL_COLUMNS.items():

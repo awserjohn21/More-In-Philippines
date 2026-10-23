@@ -39,7 +39,8 @@ npub1techadmintest0000000000000000000000000000000000000000
 nsec1z7pvhrdej5ac4hlvnx05and5muhqqwx3lud7uchdvm6rz6k5025qnauxwm
 
 # Text the code itself writes or shows, which the dump stores verbatim:
-# login and invite messages, the calendar's own reasons, worker log lines.
+# login and invite messages, the calendar's own reasons, worker log lines, the
+# paywall forwarder's expiry error.
 Login successful
 Invite created
 Automated lawyer cleanup enabled
@@ -51,6 +52,7 @@ Court hearing
 Personal note
 Personal time off
 All day unavailable
+Payment expired without receiving funds
 
 # The Integrated Bar of the Philippines' public website, typed as a registry.
 myibp.ph
@@ -67,3 +69,7 @@ bcrt1qtestaddress1234567890fake
 bcrt1qtestaddress9876543210fake
 npub1superadmintest0000000000000000000000000000000000000000
 npub1paralegaltest00000000000000000000000000000000000000000
+
+# A forward error the paywall's btcpay_db_e2e.rs writes, which reached the dump's
+# btcpay_onchain_payments.forward_error when that test ran against the dev database.
+insufficient funds

@@ -56,20 +56,23 @@ PERSONAL_COLUMNS = {
     "tickets": ("name", "description", "docs", "image"),
     "support_tickets": (
         "title", "body", "screenshot_key", "log_text", "diagnostic_context",
-        "attached_logs", "github_issue_url",
+        "attached_logs", "github_issue_url", "github_last_error",
     ),
     "host_github_config": ("repo_url", "api_token_enc"),
     "host_branding": ("product_name", "icon_key", "logo_data_url"),
     "invoices": (
         "lawyer_wallet", "platform_wallet", "user_invoice", "user_payment_hash",
         "lawyer_invoice", "lawyer_payment_hash", "verify_url", "nip57_zapper_pubkey",
+        "forward_error",
     ),
     "split_payment_sessions": (
         "attorney_invoice", "attorney_payment_hash", "attorney_wallet",
         "attorney_verify_url", "platform_invoice", "platform_payment_hash",
         "refund_url",
     ),
-    "btcpay_onchain_payments": ("btcpay_invoice_id", "address", "txid", "forward_txid"),
+    "btcpay_onchain_payments": (
+        "btcpay_invoice_id", "address", "txid", "forward_txid", "forward_error",
+    ),
 }
 
 # Shorter values ("Busy", "PH", "test") also occur in ordinary code and copy,
