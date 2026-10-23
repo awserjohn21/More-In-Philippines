@@ -74,6 +74,27 @@ t_a_real_value_in_an_annotated_tag_is_refused() {
   grep -q "npub" "$T/out" || fail "$(cat "$T/out")"
 }
 
+# No commit holds these objects, so only the tag reaches them.
+t_a_real_value_in_a_blob_only_a_tag_names_is_refused() {
+  local blob
+  blob=$(printf 'ask %s\n' "$REAL_NPUB" | git -C "$T/src" hash-object -w --stdin)
+  git -C "$T/src" tag -a data -m data "$blob"
+  if gpush "$GW" data; then fail "pushed a real npub in a tagged blob"; return; fi
+  grep -q "npub" "$T/out" || { fail "$(cat "$T/out")"; return; }
+  ! gw_has data || fail "data was pushed"
+}
+
+t_a_real_value_in_a_tree_only_a_tag_names_is_refused() {
+  local blob tree
+  blob=$(printf 'ask %s\n' "$REAL_NPUB" | git -C "$T/src" hash-object -w --stdin)
+  tree=$(printf '100644 blob %s\tsecret/note.md\n' "$blob" | sed 's|secret/||' | git -C "$T/src" mktree)
+  tree=$(printf '040000 tree %s\tsecret\n' "$tree" | git -C "$T/src" mktree)
+  git -C "$T/src" tag -a data -m data "$tree"
+  if gpush "$GW" data; then fail "pushed a real npub in a tagged tree"; return; fi
+  grep -q "secret/note.md" "$T/out" || { fail "$(cat "$T/out")"; return; }
+  ! gw_has data || fail "data was pushed"
+}
+
 t_a_backup_file_is_refused() {
   put "$T/src" db_backups/old.dump "x"; commit_all "$T/src"
   if gpush "$GW" main; then fail "pushed a backup"; return; fi

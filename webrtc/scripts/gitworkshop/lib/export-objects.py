@@ -5,7 +5,7 @@
 
 Run inside the repository. For the commits the arguments select, writes
 every file whose content is among the objects they add, at
-DIR/files/<blob id>/<path>, and every commit and annotated-tag message at
+DIR/files/<blob id>/<path> (a blob only a tag reaches included), and every commit and annotated-tag message at
 DIR/messages/<id>.txt. Identities are left out: authors are npubs by
 design, and the push guard's identity rule is a separate decision (GD.11).
 
@@ -45,8 +45,9 @@ def main(argv=None):
     (out / "messages").mkdir(parents=True, exist_ok=True)
 
     commits = git("rev-list", *revs).decode().split()
-    listed = git("rev-list", "--objects", *revs).decode().splitlines()
-    ids = "\n".join(line.split(" ", 1)[0] for line in listed if line) + "\n"
+    listed = git("rev-list", "--objects", *revs).decode("utf-8", "surrogateescape").splitlines()
+    names = dict((line.split(" ", 1) + [""])[:2] for line in listed if line)
+    ids = "\n".join(names) + "\n"
     blobs, tags = set(), []
     for line in git("cat-file", "--batch-check=%(objecttype) %(objectname)", data=ids.encode()).decode().splitlines():
         kind, oid = line.split(" ", 1)
@@ -66,6 +67,10 @@ def main(argv=None):
             _, kind, oid = meta.decode().split(" ")
             if kind == "blob" and oid in blobs:
                 wanted.add((oid, path.decode("utf-8", "surrogateescape")))
+    # A tag can name a blob or tree that no commit holds; rev-list still knows
+    # its path (relative to the tagged tree), or none for a tagged blob.
+    covered = {oid for oid, _ in wanted}
+    wanted.update((oid, names[oid] or "tagged-object") for oid in blobs - covered)
 
     unsafe = 0
     order = sorted(wanted)
