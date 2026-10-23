@@ -100,19 +100,32 @@ check_vm_login() {
   retry vm ssh "$VM" --command true || die "could not log in to $VM over IAP; the server is untouched"
 }
 
-# Retried only when ssh itself failed (255). Any other code is deploy-roll.sh's
-# own result, a completed rollback included, and running it again would take a
-# second backup and swap; flock makes a retry wait for a run still going.
+# Retried only when ssh failed (255) before the VM printed the marker. Any
+# other code is deploy-roll.sh's own result, a completed rollback included, and
+# running it again would take a second backup and swap. ssh also returns 255
+# when the tunnel drops mid-run, which is why the marker decides, not the code.
+# Exits 4 when every attempt failed before the marker: the server is untouched.
 roll_vm() {
-  local sha="$1" label="$2" attempt status
+  local sha="$1" label="$2" attempt status log marker="autodrafter-roll-started-$sha"
   say "backing up, migrating and rolling $VM to $sha"
+  log=$(mktemp "${TMPDIR:-/tmp}/roll.XXXXXXXX")
   for attempt in 1 2 3; do
     status=0
-    vm ssh "$VM" --command "sudo flock /opt/autodrafter/.deploy.lock bash /opt/autodrafter/scripts/deploy-roll.sh $sha $label" || status=$?
+    vm ssh "$VM" --command "echo $marker; sudo flock /opt/autodrafter/.deploy.lock bash /opt/autodrafter/scripts/deploy-roll.sh $sha $label" |
+      tee "$log" || status=${PIPESTATUS[0]}
     [[ $status -eq 255 ]] || break
+    if grep -q "^$marker" "$log"; then
+      rm -f -- "$log"
+      die "the connection to $VM dropped after deploy-roll.sh may have started; check the VM (its containers, /opt/autodrafter) before running this again"
+    fi
     echo "$PROG: ssh to $VM failed before the deploy could start (attempt $attempt of 3)" >&2
     [[ $attempt -lt 3 ]] && sleep $((attempt * RETRY_SLEEP))
   done
+  rm -f -- "$log"
+  if [[ $status -eq 255 ]]; then
+    echo "$PROG: could not reach $VM to start deploy-roll.sh; the server is untouched" >&2
+    exit 4
+  fi
   [[ $status -eq 0 ]] || die "deploy-roll.sh on $VM ended with $status; see its output above (it rolls back by itself)"
   say "$VM now runs $sha ($label)"
 }

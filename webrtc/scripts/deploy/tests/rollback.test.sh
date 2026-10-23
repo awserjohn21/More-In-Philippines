@@ -38,7 +38,11 @@ case "$1 $2" in
       if [[ "$a" == *deploy-roll.sh* ]]; then
         codes=(${FAKE_ROLL_EXITS:-0})
         n=$(grep -c 'deploy-roll.sh' "$T/calls")
-        exit "${codes[$((n - 1))]:-${codes[-1]}}"
+        code="${codes[$((n - 1))]:-${codes[-1]}}"
+        # 255: ssh never reached the VM. drop: the tunnel was lost after it had.
+        [[ "$code" == 255 ]] || sed -n 's/^echo \([^;]*\);.*/\1/p' <<<"$a"
+        [[ "$code" == drop ]] && exit 255
+        exit "$code"
       fi
       if [[ "$a" == true ]]; then
         codes=(${FAKE_LOGIN_EXITS:-0})
@@ -200,6 +204,12 @@ t_a_failed_roll_is_not_run_again() {
 t_the_clone_is_removed_afterwards() {
   rollback "$OLD" || { fail "$(cat "$T/out")"; return; }
   [[ -z "$(ls -A "$T/tmp")" ]] || fail "left behind: $(ls -A "$T/tmp")"
+}
+
+t_a_tunnel_lost_mid_roll_is_not_run_again() {
+  if FAKE_ROLL_EXITS="drop 0" rollback "$OLD"; then fail "reported success"; return; fi
+  [[ $(grep -c 'deploy-roll.sh' "$T/calls") == 1 ]] || { fail "ran deploy-roll.sh again: $(calls)"; return; }
+  grep -q "check the VM" "$T/out" || fail "$(cat "$T/out")"
 }
 
 run_tests() {

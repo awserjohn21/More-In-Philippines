@@ -36,7 +36,11 @@ case "$1 $2" in
       if [[ "$a" == *deploy-roll.sh* ]]; then
         codes=(${FAKE_ROLL_EXITS:-0})
         n=$(grep -c 'deploy-roll.sh' "$T/calls")
-        exit "${codes[$((n - 1))]:-${codes[-1]}}"
+        code="${codes[$((n - 1))]:-${codes[-1]}}"
+        # 255: ssh never reached the VM. drop: the tunnel was lost after it had.
+        [[ "$code" == 255 ]] || sed -n 's/^echo \([^;]*\);.*/\1/p' <<<"$a"
+        [[ "$code" == drop ]] && exit 255
+        exit "$code"
       fi
     done
     exit 0 ;;
@@ -157,6 +161,13 @@ t_a_failed_build_exits_4() {
 t_a_failed_clone_exits_4() {
   local status=0
   "$SCRIPT" --repo "$T/missing.git" --no-chunks "$MAIN" >"$T/out" 2>&1 || status=$?
+  [[ $status == 4 ]] || fail "exit $status: $(cat "$T/out")"
+}
+
+t_an_ssh_that_never_reached_the_vm_exits_4() {
+  local status=0
+  FAKE_ROLL_EXITS="255" deploy --no-chunks "$MAIN" || status=$?
+  [[ $(count 'deploy-roll.sh') == 3 ]] || { fail "$(calls)"; return; }
   [[ $status == 4 ]] || fail "exit $status: $(cat "$T/out")"
 }
 
@@ -320,6 +331,12 @@ t_chunks_are_published_when_the_chunked_source_changed() {
 t_chunks_wait_for_a_successful_roll() {
   FAKE_ROLL_EXITS="1" deploy "$MAIN"
   if called '^chunker' || called '^gcloud storage cp'; then fail "$(calls)"; fi
+}
+
+t_a_tunnel_lost_mid_roll_is_not_run_again() {
+  if FAKE_ROLL_EXITS="drop 0" deploy --no-chunks "$MAIN"; then fail "reported success"; return; fi
+  [[ $(grep -c 'deploy-roll.sh' "$T/calls") == 1 ]] || { fail "ran deploy-roll.sh again: $(calls)"; return; }
+  grep -q "check the VM" "$T/out" || fail "$(cat "$T/out")"
 }
 
 run_tests() {
