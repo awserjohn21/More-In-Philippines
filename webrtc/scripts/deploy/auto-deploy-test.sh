@@ -49,7 +49,10 @@ done_sha=$(cat "$STATE/deployed" 2>/dev/null || true)
 
 say "new commit on main: $head"
 status=0
-DEPLOY_AS_SELF=1 "$DEPLOY_CMD" --repo "$repo" --no-chunks "$head" || status=$?
+# While a commit's CI is red, every run deploys it again; the mirror keeps
+# that to a fetch instead of a full clone every few minutes.
+GITWORKSHOP_CACHE="${GITWORKSHOP_CACHE:-$STATE/mirror}" DEPLOY_AS_SELF=1 \
+  "$DEPLOY_CMD" --repo "$repo" --no-chunks "$head" || status=$?
 case $status in
   0) echo "$head" >"$STATE/deployed"; say "deployed $head" ;;
   3) say "$head has no green CI result yet; trying again next run" ;;

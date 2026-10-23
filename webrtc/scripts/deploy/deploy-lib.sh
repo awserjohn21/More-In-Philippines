@@ -8,6 +8,7 @@
 # Settings, with the defaults of ci.yaml's deploy job: AR_HOST, GCP_DEPLOY_SA,
 # GCP_PROJECT, VM_NAME, VM_ZONE. DEPLOY_AS_SELF=1 when gcloud is already
 # signed in as the deploy account (the mini PC's test-deployer key).
+# GITWORKSHOP_CACHE: a folder for a mirror of gitworkshop reused between runs.
 
 TEAM_REPO="nostr://npub10s66qv7qjlrvpscqt87nguln2ug69d39j2qnk74agkgz07dswhvs0hw08v/relay.ngit.dev/More-In-Law---Online"
 AR_HOST="${AR_HOST:-asia-southeast1-docker.pkg.dev/white-list-504802-c8/autodrafter-video-test}"
@@ -49,10 +50,24 @@ git_url_of() {
 }
 
 # ngit needs origin to be the nostr:// address to find the repository.
+# GITWORKSHOP_CACHE names a mirror kept between runs: the clone is then made
+# from it after a fetch, which costs almost nothing when nothing is new.
 clone_gitworkshop() {
-  local repo="$1" dir="$2"
+  local repo="$1" dir="$2" url cache="${GITWORKSHOP_CACHE:-}"
+  url="$(git_url_of "$repo")"
   say "cloning $repo"
-  git clone -q "$(git_url_of "$repo")" "$dir"
+  if [[ -z "$cache" ]]; then
+    git clone -q "$url" "$dir"
+  else
+    if [[ -d "$cache/objects" ]]; then
+      git -C "$cache" remote set-url origin "$url"
+      git -C "$cache" fetch -q --prune origin
+    else
+      # A half-made mirror would fail every later run.
+      git clone -q --mirror "$url" "$cache" || { rm -rf -- "$cache"; return 1; }
+    fi
+    git clone -q "$cache" "$dir"
+  fi
   [[ "$repo" != nostr://* ]] || git -C "$dir" remote set-url origin "$repo"
 }
 

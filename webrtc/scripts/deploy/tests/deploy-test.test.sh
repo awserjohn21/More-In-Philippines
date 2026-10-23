@@ -102,7 +102,7 @@ setup_test() {
   export PATH="$T/bin:$PATH" AR_HOST="$AR" GCP_DEPLOY_SA="$SA" GCP_PROJECT=test-project VM_NAME=test-vm VM_ZONE=test-zone \
     CHUNK_BUCKET=test-bucket DEPLOY_RETRY_SLEEP=0
   unset CLOUDSDK_AUTH_IMPERSONATE_SERVICE_ACCOUNT DEPLOY_AS_SELF FAKE_TOKEN_EXIT FAKE_CI_EXIT FAKE_BUILD_EXIT \
-    FAKE_ROLL_EXITS FAKE_PUBLISHED
+    FAKE_ROLL_EXITS FAKE_PUBLISHED GITWORKSHOP_CACHE
 }
 
 deploy() { "$SCRIPT" --repo "$T/gw.git" "$@" >"$T/out" 2>&1; }
@@ -149,6 +149,31 @@ t_other_refusals_do_not_use_the_ci_code() {
   local status=0
   deploy --no-chunks "$SIDE" || status=$?
   [[ $status != 0 && $status != 3 ]] || fail "exit $status"
+}
+
+# auto-deploy-test.sh keeps a mirror so a run with nothing new downloads almost nothing.
+t_a_cache_is_filled_and_then_fetched_into() {
+  GITWORKSHOP_CACHE="$T/cache" deploy --no-chunks "$MAIN" || { fail "$(cat "$T/out")"; return; }
+  git -C "$T/cache" rev-parse -q --verify "$MAIN^{commit}" >/dev/null || { fail "no mirror at $T/cache"; return; }
+  put "$T/work" webrtc/src/app.ts "four"
+  commit_all "$T/work" four
+  git -C "$T/work" push -q "$T/gw.git" main
+  local next
+  next=$(git -C "$T/work" rev-parse HEAD)
+  GITWORKSHOP_CACHE="$T/cache" deploy --no-chunks "$next" || { fail "the mirror missed the new commit: $(cat "$T/out")"; return; }
+  called "deploy-roll.sh $next" || fail "$(calls)"
+}
+
+t_a_cache_drops_what_gitworkshop_dropped() {
+  GITWORKSHOP_CACHE="$T/cache" deploy --no-chunks "$MAIN" || { fail "$(cat "$T/out")"; return; }
+  git -C "$T/gw.git" branch -D -q side
+  GITWORKSHOP_CACHE="$T/cache" deploy --no-chunks "$MAIN" || { fail "$(cat "$T/out")"; return; }
+  ! git -C "$T/cache" rev-parse -q --verify refs/heads/side >/dev/null || fail "side is still in the mirror"
+}
+
+t_without_a_cache_nothing_is_kept() {
+  deploy --no-chunks "$MAIN" || { fail "$(cat "$T/out")"; return; }
+  [[ ! -e "$T/cache" ]] || fail "made a mirror"
 }
 
 # auto-deploy-test.sh tries a commit again on 4: nothing reached the server yet.

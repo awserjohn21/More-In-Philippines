@@ -31,12 +31,12 @@ setup_test() {
   git -C "$T/work" push -q "$T/gw.git" main
   cat >"$T/fake-deploy" <<'EOF'
 #!/usr/bin/env bash
-echo "deploy $* | as_self=${DEPLOY_AS_SELF:-}" >>"$T/calls"
+echo "deploy $* | cache=${GITWORKSHOP_CACHE:-} | as_self=${DEPLOY_AS_SELF:-}" >>"$T/calls"
 exit "${FAKE_DEPLOY_EXIT:-0}"
 EOF
   chmod +x "$T/fake-deploy"
   export AUTODEPLOY_DEPLOY_CMD="$T/fake-deploy" AUTODEPLOY_STATE="$T/state"
-  unset FAKE_DEPLOY_EXIT DEPLOY_AS_SELF AUTODEPLOY_MAX_TRIES
+  unset FAKE_DEPLOY_EXIT DEPLOY_AS_SELF AUTODEPLOY_MAX_TRIES GITWORKSHOP_CACHE
 }
 
 new_commit() {
@@ -57,6 +57,11 @@ t_deploys_the_head_of_main_once() {
 t_runs_the_deploy_as_the_deploy_account_itself() {
   watch || { fail "$(cat "$T/out")"; return; }
   [[ $(count "as_self=1$") == 1 ]] || fail "$(calls)"
+}
+
+t_the_deploy_keeps_a_mirror_in_the_state_folder() {
+  watch || { fail "$(cat "$T/out")"; return; }
+  [[ $(count "| cache=$T/state/mirror |") == 1 ]] || fail "$(calls)"
 }
 
 t_a_new_commit_on_main_is_deployed() {
