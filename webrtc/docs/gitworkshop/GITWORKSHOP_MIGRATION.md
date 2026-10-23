@@ -193,16 +193,19 @@ readable on private GitHub today, and stays so on the archived repository.
    personal value; values listed in `made-up-allow.txt` (test keys, test
    placeholders) stay as they are. Re-run it after a schema change until
    migration day, when the copies replace the real files.
-4. **No author mapping (GD.12).** Dropped 2026-10-16: the GitHub mirror
-   copies commits unchanged.
+4. **Author mapping for the mirror (GD.12).** Dropped 2026-10-16, back
+   2026-10-23 (the user): the mirror turns each developer's npub into their
+   GitHub dev account, with VD's `to-github.sh`. The single commit is the
+   team account's and needs no mapping.
 5. **ngit everywhere (GP.1).** MIL - Offline 1.1.
 6. **Nostr identities (GP.2).** MIL - Offline 1.2.
 7. **Prove the push on a scratch repository (GP.3, Q.6).** MIL - Offline 1.3.
    Pushing one commit was shown on 2026-10-15 (17.3 MiB, `autodrafter-test`);
    repeat it with the real single commit once 2 is done.
 8. **Commits under your npub (GP.4).** MIL - Offline 3.4.
-9. **Mirror to GitHub (GP.6, GD.5).** A fetch of gitworkshop's `main` and a
-   push to the new GitHub repository, never forced; nothing is rewritten.
+9. **Mirror to GitHub (GP.6, GD.5).** gitworkshop's `main` copied to the
+   new GitHub repository by `to-github.sh`, developers' npubs rewritten to
+   their GitHub dev accounts (step 4), never forced.
 10. **CI on gitworkshop pull requests (AD.2, GD.10).** MIL - Offline's
     coordinator and its `NGIT_CI.md`, with Docker given to jobs behind a
     guard. In order: the guard and its escape tests on a scratch copy of the
