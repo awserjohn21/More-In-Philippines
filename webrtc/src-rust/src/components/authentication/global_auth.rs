@@ -462,13 +462,36 @@ pub async fn logout_user(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> imp
         );
     }
 
-    if let Err(e) = sqlx::query!(
-        "DELETE FROM refresh_tokens WHERE user_id = $1",
-        claims.user_id as i64
-    )
-    .execute(pool.get_ref())
-    .await
-    {
+    let refresh_cookie_name = refresh_cookie_name_for_role(&claims.role);
+
+    let mut session_jtis = Vec::new();
+    for token in refresh_cookie_candidates(&req, refresh_cookie_name) {
+        if let Some(jti) = extract_jti(&token).await {
+            session_jtis.push(jti);
+        }
+    }
+
+    // Only this browser's session ends; the account's other devices stay signed in. With no
+    // readable refresh cookie nothing identifies this browser's session, so every session ends
+    // rather than leaving this one alive.
+    let revoked = if session_jtis.is_empty() {
+        sqlx::query!(
+            "DELETE FROM refresh_tokens WHERE user_id = $1",
+            claims.user_id as i64
+        )
+        .execute(pool.get_ref())
+        .await
+    } else {
+        sqlx::query!(
+            "DELETE FROM refresh_tokens WHERE user_id = $1 AND token_hash = ANY($2)",
+            claims.user_id as i64,
+            &session_jtis[..]
+        )
+        .execute(pool.get_ref())
+        .await
+    };
+
+    if let Err(e) = revoked {
         error!(error = ?e, user_id = claims.user_id, "[AUTH] failed to revoke refresh token during logout");
         return error_response(
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -478,8 +501,6 @@ pub async fn logout_user(req: HttpRequest, pool: web::Data<sqlx::PgPool>) -> imp
     }
 
     info!(user_id = claims.user_id, "[AUTH] user logged out");
-
-    let refresh_cookie_name = refresh_cookie_name_for_role(&claims.role);
 
     let end_cookie = Cookie::build(refresh_cookie_name, "")
         .path("/")
@@ -700,8 +721,8 @@ async fn validate_refresh_token(pool: &sqlx::PgPool, token_str: &str) -> Result<
 
     // Everything below validates the *token*; nothing validates the *account*. Without this
     // check a deleted or deactivated user keeps rotating fresh access tokens for the remaining
-    // 30-day refresh window, because `refresh_tokens` is consulted by user_id alone and the
-    // `users` row is never re-read. Deleting the account now cascades its refresh_tokens row
+    // 30-day refresh window, because `refresh_tokens` is consulted by user_id and jti alone and
+    // the `users` row is never re-read. Deleting the account now cascades its refresh_tokens rows
     // away (migration 022), so this is belt-and-braces for the delete case and the primary
     // enforcement point for deactivation.
     ensure_account_active(pool, user_id).await?;
@@ -715,10 +736,11 @@ async fn validate_refresh_token(pool: &sqlx::PgPool, token_str: &str) -> Result<
         }
     };
 
-    // Verify JTI in DB
-    let db_row = sqlx::query!(
-        "SELECT token_hash, expires_at FROM refresh_tokens WHERE user_id = $1",
-        user_id as i64
+    // Fetch expires_at as epoch seconds (bigint) to avoid numeric mapping issues
+    let expires_epoch: Option<i64> = sqlx::query_scalar!(
+        r#"SELECT (EXTRACT(EPOCH FROM expires_at))::bigint AS "expires_epoch!" FROM refresh_tokens WHERE user_id = $1 AND token_hash = $2"#,
+        user_id as i64,
+        jti
     )
     .fetch_optional(pool)
     .await
@@ -727,42 +749,13 @@ async fn validate_refresh_token(pool: &sqlx::PgPool, token_str: &str) -> Result<
         ApiError::Db(e)
     })?;
 
-    let row = match db_row {
-        Some(r) => r,
-        None => {
-            warn!(user_id, "[AUTH] no refresh token stored in db");
-            return Err(ApiError::Unauthorized("No refresh token stored".into()));
-        }
-    };
-
-    // compare jti
-    if row.token_hash != jti {
+    let Some(exp_secs) = expires_epoch else {
         warn!(user_id, "[AUTH] refresh token mismatch");
         return Err(ApiError::Unauthorized("Refresh token mismatch".into()));
-    }
+    };
 
-    // check expiration using epoch to avoid sqlx mapping issues
-    let now_ts = chrono::Utc::now().timestamp();
-    // Fetch expires_at as epoch seconds (bigint) to avoid numeric mapping issues
-    let expires_epoch_opt: Option<i64> = sqlx::query_scalar!(
-        "SELECT (EXTRACT(EPOCH FROM expires_at))::bigint FROM refresh_tokens WHERE user_id = $1",
-        user_id as i64
-    )
-    .fetch_optional(pool)
-    .await
-    .map_err(|e| {
-        error!(error = ?e, user_id, "[AUTH] db error while reading refresh token expiry");
-        ApiError::Db(e)
-    })?
-    .flatten();
-
-    if let Some(exp_secs) = expires_epoch_opt {
-        if exp_secs < now_ts {
-            warn!(user_id, "[AUTH] refresh token expired");
-            return Err(ApiError::Unauthorized("Refresh token expired".into()));
-        }
-    } else {
-        warn!(user_id, "[AUTH] refresh token expiry missing");
+    if exp_secs < chrono::Utc::now().timestamp() {
+        warn!(user_id, "[AUTH] refresh token expired");
         return Err(ApiError::Unauthorized("Refresh token expired".into()));
     }
 
@@ -930,13 +923,19 @@ pub async fn refresh_token(
         }
     };
 
+    let old_jti = claims
+        .jti
+        .clone()
+        .ok_or_else(|| ApiError::Unauthorized("Missing JTI in token".into()))?;
     let expiration = chrono::Utc::now() + chrono::Duration::days(30);
     let created_at = chrono::Utc::now();
 
-    // Update DB
-    sqlx::query!(
-        "INSERT INTO refresh_tokens (user_id, token_hash, created_at, expires_at) VALUES ($1, $2, $3, $4) ON CONFLICT (user_id) DO UPDATE SET token_hash = EXCLUDED.token_hash, created_at = EXCLUDED.created_at, expires_at = EXCLUDED.expires_at",
+    // Matching on the old jti, not just the user, rotates only this session, and makes two
+    // refreshes racing with the same cookie fail one of them instead of both "succeeding".
+    let rotated = sqlx::query!(
+        "UPDATE refresh_tokens SET token_hash = $3, created_at = $4, expires_at = $5 WHERE user_id = $1 AND token_hash = $2",
         user_id as i64,
+        old_jti,
         new_jti,
         created_at,
         expiration
@@ -947,6 +946,14 @@ pub async fn refresh_token(
         error!(error = ?e, user_id, "[AUTH] failed to update refresh token in db");
         ApiError::Db(e)
     })?;
+
+    if rotated.rows_affected() == 0 {
+        warn!(
+            user_id,
+            "[AUTH] refresh token was rotated or revoked by a concurrent request"
+        );
+        return Err(ApiError::Unauthorized("Refresh token mismatch".into()));
+    }
 
     info!(user_id, "[AUTH] refresh token rotated successfully");
 
@@ -1159,6 +1166,55 @@ pub async fn get_or_create_user(pool: &sqlx::PgPool, npub: &str) -> Result<UserI
     Ok(new_user)
 }
 
+/// Records a new refresh session for a sign-in. Each sign-in gets its own row, so signing in on a
+/// second browser or device no longer signs the first one out when its access token next renews.
+///
+/// While a database still has the old one-row-per-user `refresh_tokens_unique` constraint
+/// (before migration 112), the insert does nothing and the user's single row is replaced, as
+/// before. That keeps this build working on a database that has not applied 112 yet, such as
+/// the shared dev DB, which is caught up by hand.
+pub async fn store_refresh_session(
+    pool: &sqlx::PgPool,
+    user_id: i32,
+    jti: &str,
+) -> Result<(), sqlx::Error> {
+    let created_at = Utc::now();
+    let expires_at = created_at + ChronoDuration::days(30);
+
+    sqlx::query!(
+        "DELETE FROM refresh_tokens WHERE user_id = $1 AND expires_at < now()",
+        user_id as i64
+    )
+    .execute(pool)
+    .await?;
+
+    let inserted = sqlx::query!(
+        "INSERT INTO refresh_tokens (user_id, token_hash, created_at, expires_at)
+         VALUES ($1, $2, $3, $4)
+         ON CONFLICT DO NOTHING",
+        user_id as i64,
+        jti,
+        created_at,
+        expires_at
+    )
+    .execute(pool)
+    .await?;
+
+    if inserted.rows_affected() == 0 {
+        sqlx::query!(
+            "UPDATE refresh_tokens SET token_hash = $2, created_at = $3, expires_at = $4 WHERE user_id = $1",
+            user_id as i64,
+            jti,
+            created_at,
+            expires_at
+        )
+        .execute(pool)
+        .await?;
+    }
+
+    Ok(())
+}
+
 pub async fn issue_token(
     pool: &sqlx::PgPool,
     user: &UserInfo,
@@ -1186,26 +1242,7 @@ pub async fn issue_token(
         .await
         .ok_or_else(|| ApiError::TokenCreation("Failed to extract JTI".into()))?;
 
-    let expiration = Utc::now() + ChronoDuration::days(30);
-    let created_at = Utc::now();
-
-    sqlx::query!(
-        "
-        INSERT INTO refresh_tokens (user_id, token_hash, created_at, expires_at)
-        VALUES ($1, $2, $3, $4)
-        ON CONFLICT (user_id)
-        DO UPDATE SET
-            token_hash = EXCLUDED.token_hash,
-            created_at = EXCLUDED.created_at,
-            expires_at = EXCLUDED.expires_at
-        ",
-        user.id as i64,
-        jti,
-        created_at,
-        expiration
-    )
-    .execute(pool)
-    .await?;
+    store_refresh_session(pool, user.id, &jti).await?;
 
     // Login-activity stamp, used by the inactive-account cleanup tool. Best-effort:
     // a failure here must not fail an otherwise successful login (§7.1) -- matches

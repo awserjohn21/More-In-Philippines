@@ -4962,6 +4962,17 @@ BEGIN
   RETURN NEW;
 END $$;
 
+-- ---------------------------------------------------------------------------
+-- Mirror of db/migrations/112_refresh_tokens_per_session.sql. One refresh_tokens row per sign-in, not per
+-- user, so a second browser or device no longer signs the first one out. CI loads only this file.
+-- ---------------------------------------------------------------------------
+ALTER TABLE public.refresh_tokens DROP CONSTRAINT IF EXISTS refresh_tokens_unique;
+CREATE UNIQUE INDEX IF NOT EXISTS refresh_tokens_token_hash_key ON public.refresh_tokens (token_hash);
+CREATE INDEX IF NOT EXISTS idx_refresh_tokens_user_id ON public.refresh_tokens (user_id);
+
+
+
+
 -- Mirror of db/migrations/113_account_country_probono_without_certificate.sql. An account's
 -- country on users; outside the Philippines a Pro Bono request needs no Certificate of Indigency,
 -- and keeps the client's country and an in/outside-the-Philippines location check.
@@ -5020,3 +5031,11 @@ DO $$ BEGIN
             CHECK (practicing_since IS NULL OR practicing_since BETWEEN 1900 AND 2100);
 EXCEPTION WHEN duplicate_object THEN NULL;
 END $$;
+
+-- ---------------------------------------------------------------------------
+-- Mirror of db/migrations/115_probono_code_counts_toward_limit.sql. Whether a Pro Bono code counts
+-- toward the lawyer's yearly limit; a code given to a client outside the Philippines does not.
+-- ---------------------------------------------------------------------------
+
+ALTER TABLE public.pro_bono_codes
+    ADD COLUMN IF NOT EXISTS counts_toward_limit BOOLEAN NOT NULL DEFAULT TRUE;

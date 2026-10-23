@@ -827,6 +827,23 @@ SELECT count(*) FROM case_documents WHERE matter_id IS NULL;
 SELECT count(*) FROM referrals WHERE matter_id IS NULL;
 ```
 
+## Follow-on: migration 112 (one session per sign-in) — NOT applied to shared
+
+`112_refresh_tokens_per_session.sql` drops `refresh_tokens_unique` and adds `refresh_tokens_token_hash_key` (unique)
+and `idx_refresh_tokens_user_id`. It deletes nothing.
+
+**Hold it until every backend that uses the shared DB runs code from the same release.** A backend built before it
+still upserts with `ON CONFLICT (user_id)`, which fails without the constraint, so every login and session refresh
+through that backend errors once 112 is applied. The reverse is safe: the new backend on a DB without 112 keeps working,
+one session per account as before.
+
+```bash
+psql "$SHARED" -v ON_ERROR_STOP=1 -1 -f db/migrations/112_refresh_tokens_per_session.sql
+psql "$SHARED" -c '\d refresh_tokens'   # no refresh_tokens_unique; both new indexes listed
+```
+
+Undoing it (keeps each user's newest session) is in the migration's ROLLBACK comment.
+
 ## Verified on shared 2026-10-21: 100–105, 109, 111 already applied; 113 applied
 
 100–105, 109 and 111 were found already on the shared DB, with no dated record of when they ran. Checked by the

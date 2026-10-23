@@ -48,9 +48,10 @@ export default function ProBonoRequestForm({
         reason: reason.trim(),
         location_check: await checkLocation(),
       });
+      const lawyerName = lawyers.find((l) => l.id === id)?.name || "the lawyer";
       setReason("");
       onSubmitted(created);
-      showAlert("Request sent. The lawyer will grant or decline it.", "success");
+      showAlert(`Request sent to ${lawyerName}. You will be notified when they decide.`, "success");
     } catch (err) {
       showAlert(extractApiError(err), "danger");
     } finally {
@@ -65,8 +66,8 @@ export default function ProBonoRequestForm({
           Request Pro Bono
         </Typography>
         <Typography variant="body2" color="text.secondary" sx={{ mb: 3 }}>
-          You are based in {COUNTRIES.find((c) => c.code === country)?.label ?? country}, so no
-          Certificate of Indigency is needed.{" "}
+          Based in {COUNTRIES.find((c) => c.code === country)?.label ?? country}. Pro Bono here asks for
+          a short note about your situation.{" "}
           <Button size="small" onClick={onChangeCountry} sx={{ textTransform: "none", p: 0, minWidth: 0 }}>
             Change country
           </Button>
@@ -90,12 +91,17 @@ export default function ProBonoRequestForm({
           label="Why are you asking for Pro Bono?"
           value={reason}
           onChange={(e) => setReason(e.target.value)}
+          helperText="Describe your situation, for example your income and the legal problem. The lawyer reads this to decide."
           multiline
           minRows={3}
           fullWidth
           disabled={sending}
-          sx={{ mb: 3 }}
+          sx={{ mb: 2 }}
         />
+        <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+          The lawyer reviews your request. If they approve it, your Pro Bono code appears in MoreInLaw
+          and you can book with it.
+        </Typography>
         <Box sx={{ display: "flex", justifyContent: "flex-end" }}>
           <Button variant="contained" onClick={() => void submit()} disabled={sending}>
             {sending ? "Sending…" : "Send request"}

@@ -1486,11 +1486,12 @@ impl Handler<RegisterSession> for WebSocketManager {
             }
         }
 
-        // 4. Replay any pending knock requests to the newly joined peer so they can
-        //    admit clients who knocked before anyone was in the room.
+        // 4. Replay any pending knock requests to a newly joined host so they can
+        //    admit clients who knocked before anyone was in the room. Only the host, whose
+        //    `role` was proven from its token, ever learns who is waiting.
         //    Skipped for re-registrations (is_new_peer = false) to prevent duplicate
         //    knock cards appearing in the UI on the lawyer's side.
-        if is_new_peer {
+        if is_new_peer && msg.role.as_deref() == Some("admin") {
             let pending_in_room: Vec<(String, String)> = {
                 let pending = self.pending.lock().unwrap_or_else(|p| p.into_inner());
                 pending
@@ -1776,9 +1777,9 @@ impl Handler<KnockSession> for WebSocketManager {
             return;
         }
 
-        // Queue the knocking client in pending and notify any existing room members.
-        // When the room is empty the notification loop is a no-op — the client waits
-        // until the lawyer joins, at which point RegisterSession replays pending knocks.
+        // Queue the knocking client in pending and tell the room's host. Only the host can admit
+        // or deny, so no one else learns who is waiting. With no host in the room the client
+        // waits until the lawyer joins, at which point RegisterSession replays pending knocks.
         {
             let mut pending = self.pending.lock().unwrap_or_else(|p| p.into_inner());
             pending.insert(
@@ -1793,8 +1794,17 @@ impl Handler<KnockSession> for WebSocketManager {
             );
         }
 
+        let host_peer = self
+            .host_peers
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .get(&msg.room_id)
+            .cloned();
         let sessions = self.sessions.lock().unwrap_or_else(|p| p.into_inner());
-        for (peer_id, _) in &existing_peers {
+        for (peer_id, _) in existing_peers
+            .iter()
+            .filter(|(id, _)| host_peer.as_deref() == Some(id.as_str()))
+        {
             if let Some(addr) = sessions.get(peer_id) {
                 let _ = addr.try_send(WebRTCMessage {
                     from: msg.id.clone(),
@@ -3191,6 +3201,125 @@ mod tests {
             assert!(seen.admitted.is_empty());
             assert_eq!(seen.texts.len(), 1);
             assert!(seen.texts[0].contains("\"denied\""));
+        }
+
+        fn empty_manager() -> WebSocketManager {
+            let pool = PgPoolOptions::new()
+                .connect_lazy("postgres://user:pass@localhost/db")
+                .expect("lazy pool construction should never need a live connection");
+            WebSocketManager::new(pool)
+        }
+
+        fn seat(mgr: &WebSocketManager, room_id: &str, peer_id: &str, probe: &Addr<Probe>) {
+            mgr.sessions
+                .lock()
+                .unwrap()
+                .insert(peer_id.to_string(), probe.clone().recipient());
+            mgr.rooms
+                .lock()
+                .unwrap()
+                .entry(room_id.to_string())
+                .or_default()
+                .insert(
+                    peer_id.to_string(),
+                    RoomParticipant {
+                        display_name: peer_id.to_string(),
+                        npub: None,
+                    },
+                );
+        }
+
+        fn knock_at(mgr: &mut WebSocketManager, room_id: &str, knocker: &Addr<Probe>) {
+            Handler::handle(
+                mgr,
+                KnockSession {
+                    id: "knocker".to_string(),
+                    addr: knocker.clone().recipient(),
+                    room_id: room_id.to_string(),
+                    display_name: "Client".to_string(),
+                    user_id: 7,
+                    admit_addr: knocker.clone().recipient(),
+                },
+                &mut Context::new(),
+            );
+        }
+
+        fn join(
+            mgr: &mut WebSocketManager,
+            peer_id: &str,
+            probe: &Addr<Probe>,
+            role: Option<&str>,
+        ) {
+            Handler::handle(
+                mgr,
+                RegisterSession {
+                    id: peer_id.to_string(),
+                    addr: probe.clone().recipient(),
+                    room_id: "42".to_string(),
+                    display_name: peer_id.to_string(),
+                    role: role.map(str::to_string),
+                    npub: None,
+                },
+                &mut Context::new(),
+            );
+        }
+
+        async fn knocks_seen(probe: &Addr<Probe>) -> usize {
+            let seen = probe.send(Drain).await.unwrap();
+            seen.texts
+                .iter()
+                .filter(|t| t.contains("\"type\":\"knock\""))
+                .count()
+        }
+
+        /// Only the host can admit or deny, so only the host is told who is waiting; the other
+        /// participants never see the knocker's name.
+        #[actix::test]
+        async fn only_the_host_hears_a_knock() {
+            let host = Probe(Seen::default()).start();
+            let guest = Probe(Seen::default()).start();
+            let knocker = Probe(Seen::default()).start();
+            let mut mgr = empty_manager();
+            seat(&mgr, "42", "host", &host);
+            seat(&mgr, "42", "guest", &guest);
+            mgr.host_peers
+                .lock()
+                .unwrap()
+                .insert("42".to_string(), "host".to_string());
+
+            knock_at(&mut mgr, "42", &knocker);
+
+            assert_eq!(knocks_seen(&host).await, 1);
+            assert_eq!(knocks_seen(&guest).await, 0);
+            assert!(mgr.pending.lock().unwrap().contains_key("knocker"));
+        }
+
+        #[actix::test]
+        async fn a_knock_waits_unheard_while_the_host_is_away() {
+            let guest = Probe(Seen::default()).start();
+            let knocker = Probe(Seen::default()).start();
+            let mut mgr = empty_manager();
+            seat(&mgr, "42", "guest", &guest);
+
+            knock_at(&mut mgr, "42", &knocker);
+
+            assert_eq!(knocks_seen(&guest).await, 0);
+            assert!(mgr.pending.lock().unwrap().contains_key("knocker"));
+        }
+
+        /// Waiting knocks are replayed when the host arrives, never to anyone else who joins.
+        #[actix::test]
+        async fn waiting_knocks_are_replayed_to_the_host_only() {
+            let knocker = Probe(Seen::default()).start();
+            let guest = Probe(Seen::default()).start();
+            let host = Probe(Seen::default()).start();
+            let mut mgr = manager_with_knock(&knocker);
+
+            join(&mut mgr, "guest", &guest, None);
+            join(&mut mgr, "host", &host, Some("admin"));
+
+            assert_eq!(knocks_seen(&guest).await, 0);
+            assert_eq!(knocks_seen(&host).await, 1);
         }
     }
 }
