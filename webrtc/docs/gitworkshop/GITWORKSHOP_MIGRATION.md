@@ -256,6 +256,8 @@ readable on private GitHub today, and stays so on the archived repository.
     webrtc/scripts/deploy/release.sh [--repo <nostr-url>] [--stage <stage>] [--summary <text>] <version> [<commit-id>]
     ```
 
+    ![Deploying from gitworkshop: a merge into main on gitworkshop is checked by ngit-ci; every 5 minutes the mini PC's autodeploy.timer runs auto-deploy-test.sh, signed in with the test-deployer key, which hands a new green commit to deploy-test.sh; it builds the four images, pushes them to Artifact Registry by commit id, and runs deploy-roll.sh on the test server, which rolls itself back if unhealthy. By hand, a maintainer acting as cd-deployer runs rollback.sh onto the test server, deploy-production.sh onto the production server with images the test server already ran, and release.sh, which tags gitworkshop and labels the images. All four scripts share deploy-lib.sh](gitworkshop-deploy-pipeline.svg)
+
 ### Phase 2: Migration day
 
 MIL - Offline 2.1 to 2.7, with MIL - Online's GS.1 to GS.7. GS.7 includes a
