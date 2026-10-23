@@ -184,4 +184,54 @@ t_this_clone_is_left_as_it_was() {
   assert_eq "$after" "$before"
 }
 
+# origin stands in for GitHub; a commit pushed there that this clone never
+# pulled makes local main stale.
+with_origin_ahead() {
+  git init -q --bare "$T/origin.git"
+  git -C "$T/src" remote add origin "$T/origin.git"
+  git -C "$T/src" push -q origin main
+  git clone -q "$T/origin.git" "$T/other"
+  put "$T/other" README.md "merged since"; commit_all "$T/other" merged
+  git -C "$T/other" push -q origin main
+}
+
+t_refuses_to_push_a_main_behind_origin() {
+  with_origin_ahead
+  if copy --push "$T/dest.git"; then fail "pushed a stale main"; return; fi
+  grep -q "origin's main" "$T/out" || { fail "$(cat "$T/out")"; return; }
+  ! dest_has_main || fail "main was created"
+}
+
+t_a_stale_main_is_only_a_warning_without_push() {
+  with_origin_ahead
+  copy "$T/dest.git" || { fail "$(cat "$T/out")"; return; }
+  grep -q "origin's main" "$T/out" || fail "$(cat "$T/out")"
+}
+
+t_refuses_to_push_when_origin_cannot_be_read() {
+  git -C "$T/src" remote add origin "$T/missing.git"
+  if copy --push "$T/dest.git"; then fail "pushed without knowing origin's main"; return; fi
+  grep -q "could not read origin's main" "$T/out" || fail "$(cat "$T/out")"
+}
+
+t_a_main_equal_to_origins_pushes() {
+  git init -q --bare "$T/origin.git"
+  git -C "$T/src" remote add origin "$T/origin.git"
+  git -C "$T/src" push -q origin main
+  copy --push "$T/dest.git" || fail "$(cat "$T/out")"
+}
+
+t_a_named_revision_is_not_compared_with_origin() {
+  with_origin_ahead
+  copy --push "$T/dest.git" main || fail "$(cat "$T/out")"
+}
+
+t_comparing_with_origin_moves_no_ref() {
+  with_origin_ahead
+  local before
+  before="$(git -C "$T/src" for-each-ref)"
+  copy "$T/dest.git"
+  assert_eq "$(git -C "$T/src" for-each-ref)" "$before"
+}
+
 run_tests "$@"

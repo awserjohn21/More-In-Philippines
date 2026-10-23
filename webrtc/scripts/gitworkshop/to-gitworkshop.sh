@@ -10,7 +10,8 @@
 # Usage:
 #   webrtc/scripts/gitworkshop/to-gitworkshop.sh [--push [--replace]] <nostr-url|folder> [<rev>]
 #
-#   <rev>      what to copy, main by default
+#   <rev>      what to copy, main by default; with --push, a main that is
+#              not origin's main is refused
 #   --push     send it to the destination's main; without it, only build,
 #              check and report
 #   --replace  force the push: every run makes a new commit with no parent,
@@ -48,6 +49,23 @@ esac
 [[ "$replace" == 0 || "$push" == 1 ]] || die "--replace only makes sense with --push"
 
 source_commit="$(git rev-parse --verify -q "$rev^{commit}")" || die "cannot read $rev"
+
+# The one commit can only be replaced by force, so a main that missed recent
+# merges must not slip out. ls-remote reads origin without moving any ref; a
+# clone without an origin has nothing to compare with.
+if [[ $# -eq 1 ]] && git remote get-url origin >/dev/null 2>&1; then
+  stale=""
+  if origin_main="$(git ls-remote --exit-code origin refs/heads/main 2>/dev/null | cut -f1)" && [[ -n "$origin_main" ]]; then
+    [[ "$origin_main" == "$source_commit" ]] ||
+      stale="main here is ${source_commit:0:8} but origin's main is ${origin_main:0:8}"
+  else
+    stale="could not read origin's main"
+  fi
+  if [[ -n "$stale" ]]; then
+    [[ "$push" == 0 ]] || die "$stale, so nothing was sent. Update main (git pull --ff-only), or name the commit to copy"
+    echo "warning: $stale; --push would refuse"
+  fi
+fi
 top="$(git rev-parse --show-toplevel)"
 
 copy="$(mktemp -d)"
