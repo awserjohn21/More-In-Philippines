@@ -212,7 +212,10 @@ class Faker:
         self.npubs = {}  # real npub -> made-up npub
         self.npub_hex = {}  # real npub's hex form -> made-up hex form
         self.emails = {}
-        self.values = {}  # real value -> made-up value
+        self.values = {}  # real value -> its first made-up value, for everywhere()
+        # Keyed by kind too, and kept whole: a real value repeated in a uuid or
+        # a varchar(10) column must still get a value that column accepts.
+        self.by_kind = {}
         # Strings inside JSON, kept apart from `values` so everywhere() never
         # spreads them: they are often role or event names the schema also
         # spells out, in comments and CHECK lists.
@@ -255,9 +258,11 @@ class Faker:
             return real
         if kind == "npub" and NPUB.fullmatch(real):
             return self.npub(real)
-        if real not in self.values:
-            self.values[real] = self._make(kind, column, real)[:limit]
-        return self.values[real]
+        key = (kind, real)
+        if key not in self.by_kind:
+            self.by_kind[key] = self._make(kind, column, real)
+            self.values.setdefault(real, self.by_kind[key])
+        return self.by_kind[key][:limit]
 
     def _make(self, kind, column, real):
         if kind in ("key", "image") and real.startswith("data:"):

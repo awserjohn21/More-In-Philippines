@@ -104,6 +104,28 @@ def base_tables():
     }
 
 
+class FakerTest(unittest.TestCase):
+    """A real value cached for one column must still fit the next one."""
+
+    def test_a_value_first_made_up_unlimited_fits_a_narrower_column(self):
+        faker = fixture.Faker([])
+        faker.value("text", "reason", "Real reason given at length")
+        self.assertLessEqual(len(faker.value("text", "code", "Real reason given at length", 10)), 10)
+
+    def test_a_value_first_shortened_is_whole_in_a_wider_column(self):
+        faker = fixture.Faker([])
+        short = faker.value("text", "code", "Real reason given at length", 10)
+        self.assertGreater(len(faker.value("text", "reason", "Real reason given at length")), len(short))
+
+    def test_a_value_seen_as_text_still_becomes_a_uuid_in_a_uuid_column(self):
+        faker = fixture.Faker([])
+        real = sample("uuid", "x")
+        faker.value("text", "notes", real)
+        made_up = faker.value("uuid", "token_hash", real)
+        self.assertRegex(made_up, r"^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-8[0-9a-f]{3}-[0-9a-f]{12}$")
+        self.assertNotEqual(made_up, real)
+
+
 class FixtureTest(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
