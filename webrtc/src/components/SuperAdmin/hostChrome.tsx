@@ -1,4 +1,11 @@
-import { Box, IconButton, Typography } from "@mui/material";
+import { Fragment } from "react";
+import { Box, Button, IconButton, Typography } from "@mui/material";
+import type { Theme } from "@mui/material";
+import { alpha, darken, lighten } from "@mui/material/styles";
+import AccessTimeIcon from "@mui/icons-material/AccessTime";
+import CheckIcon from "@mui/icons-material/Check";
+import CloseIcon from "@mui/icons-material/Close";
+import ShieldOutlinedIcon from "@mui/icons-material/ShieldOutlined";
 
 /**
  * Chrome shared by the Host Dashboard panes, extracted once each pattern had a second
@@ -33,11 +40,19 @@ export function HostPageHeader({
 }) {
   if (!inline) {
     return (
-      <Box sx={{ mb: 3 }}>
-        <Typography sx={EYEBROW_SX}>{eyebrow}</Typography>
-        <Typography variant="h1" sx={{ fontSize: "1.9rem", fontWeight: 400, mt: 0.5 }}>
-          {title}
-        </Typography>
+      <Box
+        sx={{
+          display: "flex", alignItems: "flex-end", justifyContent: "space-between",
+          flexWrap: "wrap", gap: 1.5, mb: 3,
+        }}
+      >
+        <Box>
+          <Typography sx={EYEBROW_SX}>{eyebrow}</Typography>
+          <Typography variant="h1" sx={{ fontSize: "1.9rem", fontWeight: 400, mt: 0.5 }}>
+            {title}
+          </Typography>
+        </Box>
+        {right}
       </Box>
     );
   }
@@ -94,6 +109,7 @@ export function PagerButton({
       aria-current={active ? "page" : undefined}
       disabled={disabled}
       onClick={onClick}
+      data-pager-item=""
       sx={{
         // 28px is the reference's desktop size; a finger needs 44. Growing the button
         // rather than adding padding keeps the strip's spacing intact at both sizes.
@@ -112,18 +128,30 @@ export function PagerButton({
   );
 }
 
+/** Pages to draw: the first, the last and the current one ± 1, so the strip stays
+ *  short however long the list grows ("1 2 3 … 6", "1 … 4 5 6 … 10"). */
+function pagesWithGaps(page: number, pageCount: number): number[] {
+  if (pageCount <= 5) return Array.from({ length: pageCount }, (_, i) => i);
+  if (page <= 1) return [0, 1, 2, pageCount - 1];
+  if (page >= pageCount - 2) return [0, pageCount - 3, pageCount - 2, pageCount - 1];
+  return [0, page - 1, page, page + 1, pageCount - 1];
+}
+
 /**
  * Prev / numbered / next strip. Rendered only when there is more than one page — a single
- * page needs no controls, and showing a lone disabled "1" reads as broken.
+ * page needs no controls, and showing a lone disabled "1" reads as broken. `ellipsis`
+ * swaps the full row of numbers for `pagesWithGaps`.
  */
 export function Pager({
-  page, pageCount, onChange,
+  page, pageCount, onChange, ellipsis = false,
 }: {
   page: number;
   pageCount: number;
   onChange: (page: number) => void;
+  ellipsis?: boolean;
 }) {
   if (pageCount <= 1) return null;
+  const pages = ellipsis ? pagesWithGaps(page, pageCount) : Array.from({ length: pageCount }, (_, i) => i);
   return (
     <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
       <PagerButton
@@ -132,14 +160,25 @@ export function Pager({
         disabled={page === 0}
         onClick={() => onChange(Math.max(0, page - 1))}
       />
-      {Array.from({ length: pageCount }).map((_, i) => (
-        <PagerButton
-          key={i}
-          label={String(i + 1)}
-          ariaLabel={`Page ${i + 1}`}
-          active={i === page}
-          onClick={() => onChange(i)}
-        />
+      {pages.map((p, i) => (
+        <Fragment key={p}>
+          {i > 0 && p - pages[i - 1] > 1 && (
+            <Box
+              component="span"
+              aria-hidden
+              data-pager-item=""
+              sx={{ minWidth: 20, textAlign: "center", fontSize: "0.7rem", color: "text.secondary" }}
+            >
+              …
+            </Box>
+          )}
+          <PagerButton
+            label={String(p + 1)}
+            ariaLabel={`Page ${p + 1}`}
+            active={p === page}
+            onClick={() => onChange(p)}
+          />
+        </Fragment>
       ))}
       <PagerButton
         label="›"
@@ -147,6 +186,131 @@ export function Pager({
         disabled={page >= pageCount - 1}
         onClick={() => onChange(Math.min(pageCount - 1, page + 1))}
       />
+    </Box>
+  );
+}
+
+/** A finger can't hit a row of 28 px page numbers, so a phone gets two big buttons. */
+export function PhonePager({ page, pageCount, onChange }: { page: number; pageCount: number; onChange: (page: number) => void }) {
+  if (pageCount <= 1) return null;
+  return (
+    <Box sx={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", alignItems: "center", gap: 1, width: "100%" }}>
+      <Button variant="outlined" aria-label="Previous page" disabled={page === 0} onClick={() => onChange(page - 1)} sx={{ minHeight: 44, textTransform: "none" }}>
+        ‹ Previous
+      </Button>
+      <Typography variant="body2" sx={{ textAlign: "center", color: "text.secondary" }}>
+        Page {page + 1} of {pageCount}
+      </Typography>
+      <Button variant="outlined" aria-label="Next page" disabled={page >= pageCount - 1} onClick={() => onChange(page + 1)} sx={{ minHeight: 44, textTransform: "none" }}>
+        Next ›
+      </Button>
+    </Box>
+  );
+}
+
+export type PillTone = "warning" | "success" | "error" | "info" | "plain";
+export type PillIcon = "clock" | "check" | "cross" | "shield";
+
+export interface PillHalf {
+  text: string;
+  tone: PillTone;
+  icon?: PillIcon;
+}
+
+const PILL_ICONS: Record<PillIcon, typeof CheckIcon> = {
+  clock: AccessTimeIcon,
+  check: CheckIcon,
+  cross: CloseIcon,
+  shield: ShieldOutlinedIcon,
+};
+
+const pillBorder = (t: Theme) => alpha(t.palette.text.primary, t.palette.mode === "dark" ? 0.24 : 0.18);
+
+/** Tinted, not filled: on a queue only the colour and the icon need to stand out, and
+ *  the text stays readable in both themes. */
+const pillHalfSx = (tone: PillTone) => (t: Theme) => {
+  const dark = t.palette.mode === "dark";
+  if (tone === "plain") {
+    return {
+      bgcolor: alpha(t.palette.text.primary, dark ? 0.1 : 0.06),
+      color: dark ? t.palette.text.primary : t.palette.text.secondary,
+    };
+  }
+  const main = t.palette[tone].main;
+  return {
+    bgcolor: alpha(main, dark ? 0.3 : 0.18),
+    color: dark ? lighten(main, 0.4) : darken(main, 0.3),
+  };
+};
+
+/** The dashboard's one status label: an outlined pill of one or two tinted halves, first
+ *  Lawyer onboarding's ("Pending | 18 days"), now every Host list's. */
+export function StatusPill({ halves }: { halves: PillHalf[] }) {
+  return (
+    <Box
+      component="span"
+      sx={{
+        display: "inline-flex", alignItems: "stretch", maxWidth: "100%",
+        height: 26, borderRadius: "7px", overflow: "hidden",
+        border: "1px solid", borderColor: pillBorder,
+        fontSize: "0.68rem", fontWeight: 600, whiteSpace: "nowrap",
+      }}
+    >
+      {halves.map((h, i) => {
+        const Icon = h.icon ? PILL_ICONS[h.icon] : null;
+        return (
+          <Box
+            key={`${i}-${h.text}`}
+            component="span"
+            sx={[
+              { display: "inline-flex", alignItems: "center", gap: 0.5, px: 1 },
+              i > 0 && { borderLeft: "1px solid", borderColor: pillBorder },
+              pillHalfSx(h.tone),
+            ]}
+          >
+            {Icon && <Icon aria-hidden sx={{ fontSize: 12 }} />}
+            {h.text}
+          </Box>
+        );
+      })}
+    </Box>
+  );
+}
+
+/**
+ * Unsaved-changes bar, pinned to the bottom of the pane. Shown only while there is
+ * something to save, so a page with no edits carries no Save button at all.
+ */
+export function SaveBar({
+  open, message, saveLabel = "Save changes", saving = false, onDiscard, onSave,
+}: {
+  open: boolean;
+  message: string;
+  saveLabel?: string;
+  saving?: boolean;
+  onDiscard: () => void;
+  onSave: () => void;
+}) {
+  if (!open) return null;
+  return (
+    <Box
+      sx={{
+        position: "sticky", bottom: 0, zIndex: 2, mt: 2,
+        display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 1.5,
+        px: 2, py: 1.5, borderRadius: "10px",
+        bgcolor: "brand.surface2", border: "1px solid", borderColor: "divider",
+        boxShadow: "0 -6px 20px rgba(0,0,0,0.18)",
+      }}
+    >
+      <Typography sx={{ fontSize: "0.82rem" }}>{message}</Typography>
+      <Box sx={{ display: "flex", gap: 1 }}>
+        <Button variant="outlined" onClick={onDiscard} disabled={saving} sx={{ textTransform: "none", minHeight: 40 }}>
+          Discard
+        </Button>
+        <Button variant="contained" onClick={onSave} disabled={saving} sx={{ textTransform: "none", minHeight: 40 }}>
+          {saving ? "Saving…" : saveLabel}
+        </Button>
+      </Box>
     </Box>
   );
 }

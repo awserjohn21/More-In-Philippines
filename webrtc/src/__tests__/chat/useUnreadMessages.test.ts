@@ -1,6 +1,12 @@
 import { renderHook, waitFor, act } from '@testing-library/react';
 import { useUnreadMessages, triggerUnreadRefresh } from '../../hooks/useUnreadMessages';
 
+let mockTransport: 'websocket' | 'nostr' | 'mls' = 'websocket';
+jest.mock('../../config/api', () => ({
+  ...jest.requireActual('../../config/api'),
+  get CHAT_TRANSPORT() { return mockTransport; },
+}));
+
 jest.mock('../../components/Utils/apiClient', () => ({
   __esModule: true,
   default: { get: jest.fn() },
@@ -24,6 +30,7 @@ describe('useUnreadMessages', () => {
     mockedGet.mockReset();
     mockedCode.mockReset().mockReturnValue(undefined);
     localStorage.clear();
+    mockTransport = 'websocket';
   });
 
   afterEach(() => {
@@ -46,6 +53,16 @@ describe('useUnreadMessages', () => {
 
     await waitFor(() => expect(result.current.unread).toBe(5));
     expect(localStorage.getItem(CACHE_KEY)).toBe('5');
+  });
+
+  it('ignores the server count in end-to-end chat, where only app-written notices ever reached it', async () => {
+    mockTransport = 'mls';
+    mockedGet.mockResolvedValue(conversations(2, 3));
+
+    const { result } = renderHook(() => useUnreadMessages(CACHE_KEY));
+
+    await waitFor(() => expect(localStorage.getItem(CACHE_KEY)).toBe('0'));
+    expect(result.current.unread).toBe(0);
   });
 
   it('polls again on the interval', async () => {

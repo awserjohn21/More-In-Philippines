@@ -31,7 +31,6 @@ import { extractApiError, extractApiErrorCode } from "../Utils/apiClient";
 import { convertToHex, fetchMetadata } from "../Utils/NostrUtilsGlobal";
 import { resolveDocumentUrl } from "../Utils/documentViewer";
 import { showAlert, showConfirm } from "../Utils/AlertContext";
-import { notifyClient, probonoApprovedDmBody } from "../Utils/notifyMessaging";
 import { HostPageHeader, SoftChip } from "../SuperAdmin/hostChrome";
 import {
   decideLegacyApproval,
@@ -380,19 +379,6 @@ export default function LawyerScreeningQueuePage() {
         }));
         // Straight to the downloads: the form is removed shortly after this decision.
         if (status === "approved") setFormKey(row.key);
-
-        // Tell the applicant, best-effort and unawaited, because a relay that will not take the
-        // message must not make a recorded decision look like it failed. The DM carries no code:
-        // the applicant views it in-app after login.
-        // `.catch` rather than a bare `void`: an unreachable relay or a 500 from /api/chat/send
-        // would otherwise reject unhandled, and the app's `unhandledrejection` listener buffers
-        // those into the escalation widget's diagnostic context — a failed DM would start
-        // showing up as an app error in unrelated bug reports.
-        if (status === "approved" && updated.client_npub) {
-          void notifyClient(updated.client_npub, probonoApprovedDmBody()).catch((err) => {
-            console.error("[LawyerScreeningQueuePage] failed to send the approval message:", err);
-          });
-        }
       }
 
       setCodeShortage(null);

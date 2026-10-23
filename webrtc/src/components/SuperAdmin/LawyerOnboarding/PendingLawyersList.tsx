@@ -1,22 +1,30 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   Box, Typography, Table, TableBody, TableCell, TableContainer,
   TableHead, TableRow, Paper, Chip, Button, Alert,
-  ToggleButtonGroup, ToggleButton, Tooltip, IconButton, Avatar,
+  ToggleButtonGroup, ToggleButton, IconButton, Avatar,
   Dialog, DialogTitle, DialogContent, DialogContentText, DialogActions,
   Skeleton, Card, CardContent, useTheme, useMediaQuery,
   Switch, FormControlLabel, CircularProgress, TextField,
+  Menu, MenuItem, Divider, Drawer, InputAdornment,
 } from "@mui/material";
 import type { SxProps, Theme } from "@mui/material";
 import OpenInNewIcon from "@mui/icons-material/OpenInNew";
-import DeleteIcon from "@mui/icons-material/Delete";
 import GavelIcon from "@mui/icons-material/Gavel";
+import MoreHorizIcon from "@mui/icons-material/MoreHoriz";
+import ContentCopyIcon from "@mui/icons-material/ContentCopy";
+import SearchIcon from "@mui/icons-material/Search";
+import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
+import CheckIcon from "@mui/icons-material/Check";
+import CloseIcon from "@mui/icons-material/Close";
 import api, { extractApiError } from "../../Utils/apiClient";
 import { normalizeWireRole } from "../../Utils/AuthContext";
 import { convertToHex, fetchMetadata } from "../../Utils/NostrUtilsGlobal";
+import { shortNpub } from "../../Utils/npubDisplay";
+import { showAlert } from "../../Utils/AlertContext";
 import { lastActiveLabel } from "./lastActive";
-import { HostPageHeader, Pager } from "../hostChrome";
+import { HostPageHeader, Pager, PhonePager, StatusPill, type PillHalf } from "../hostChrome";
 
 /**
  * Legacy lawyers (registered before affidavit screening existed, see the
@@ -116,26 +124,70 @@ interface LawyerApplication {
   badge_request_status: "pending" | "rejected" | null;
 }
 
-type StatusFilter = "all" | "pending" | "approved" | "rejected";
+type ListTab = "needs_review" | "no_submission" | "approved" | "rejected" | "all";
 
-function statusChip(status: string) {
-  const map: Record<string, { label: string; color: "warning" | "success" | "error" | "default" }> = {
-    pending:  { label: "Pending",  color: "warning" },
-    approved: { label: "Approved", color: "success" },
-    rejected: { label: "Rejected", color: "error" },
-  };
-  const cfg = map[status] ?? { label: status, color: "default" };
-  return <Chip label={cfg.label} size="small" color={cfg.color} />;
+interface ListCounts {
+  all: number;
+  pending: number;
+  needs_review: number;
+  no_submission: number;
+  approved: number;
+  rejected: number;
+  badge_requests: number;
 }
 
-function badgeRequestChip(status: LawyerApplication["badge_request_status"]) {
-  if (status === "pending") {
-    return <Chip label="Badge Requested" size="small" color="warning" sx={{ ml: 0.5 }} />;
+/** One page of `GET /api/host/lawyers?status&q&page&limit`. `counts` covers every tab,
+ *  whatever page or search is on screen; `total` is this tab and search across all pages. */
+interface LawyerPage {
+  items: LawyerApplication[];
+  total: number;
+  counts: ListCounts;
+}
+
+const NO_COUNTS: ListCounts = {
+  all: 0, pending: 0, needs_review: 0, no_submission: 0, approved: 0, rejected: 0, badge_requests: 0,
+};
+
+/** "Needs review" leads: on the local data two thirds of the pending rows are legacy
+ *  imports with nothing to review, and they used to bury the real applications. */
+const TABS: { key: ListTab; label: string }[] = [
+  { key: "needs_review",  label: "Needs review" },
+  { key: "no_submission", label: "Pending, no submission" },
+  { key: "approved",      label: "Approved" },
+  { key: "rejected",      label: "Rejected" },
+  { key: "all",           label: "All" },
+];
+
+const SEARCH_DEBOUNCE_MS = 300;
+const DAY_MS = 86_400_000;
+
+/** How long an application has waited since its latest submission. Amber after a week
+ *  and red after two: the order to work through the queue, not a deadline. */
+function waitingHalf(submittedAt: string): PillHalf {
+  const days = Math.max(0, Math.floor((Date.now() - Date.parse(submittedAt)) / DAY_MS));
+  return {
+    text: days === 0 ? "Today" : days === 1 ? "1 day" : `${days} days`,
+    tone: days >= 14 ? "error" : days >= 7 ? "warning" : "plain",
+  };
+}
+
+/** Approval on the left; on the right what goes with it: days waiting or "No submission"
+ *  for a pending lawyer, the badge for an approved one. */
+function statusHalves(l: LawyerApplication): [PillHalf, PillHalf | null] {
+  if (l.approval_status === "pending") {
+    const pending: PillHalf = { text: "Pending", tone: "warning", icon: "clock" };
+    return [pending, l.created_at && l.submission_id !== null ? waitingHalf(l.created_at) : { text: "No submission", tone: "plain" }];
   }
-  if (status === "rejected") {
-    return <Chip label="Badge Rejected" size="small" variant="outlined" color="error" sx={{ ml: 0.5 }} />;
-  }
-  return null;
+  if (l.approval_status === "rejected") return [{ text: "Rejected", tone: "error", icon: "cross" }, null];
+  const approved: PillHalf = { text: "Approved", tone: "success", icon: "check" };
+  if (l.badge_request_status === "pending") return [approved, { text: "Badge requested", tone: "info", icon: "shield" }];
+  if (l.badge_request_status === "rejected") return [approved, { text: "Badge rejected", tone: "error", icon: "shield" }];
+  if (l.has_badge) return [approved, { text: "Badge ✓", tone: "plain", icon: "shield" }];
+  return [approved, null];
+}
+
+function LawyerStatusPill({ lawyer }: { lawyer: LawyerApplication }) {
+  return <StatusPill halves={statusHalves(lawyer).filter((h): h is PillHalf => h !== null)} />;
 }
 
 function classificationColor(label: string | null): "success" | "error" | "warning" | "default" {
@@ -149,6 +201,9 @@ function classificationColor(label: string | null): "success" | "error" | "warni
 const toExternalUrl = (url: string) =>
   /^https?:\/\//i.test(url) ? url : `https://${url}`;
 
+const formatDay = (iso: string | null) =>
+  iso ? new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }) : "—";
+
 /** The reference fixes the table at six rows per page, padding short pages, so the panel
  *  height and footer position never shift between pages or filters. */
 const PAGE_SIZE = 6;
@@ -157,13 +212,14 @@ const PAGE_SIZE = 6;
 const ROW_HEIGHT = 68;
 const LEGACY_NAME = "Unnamed legacy record";
 const LEGACY_FEEDBACK = "Legacy record — imported before AI screening";
+const LEGACY_LABEL = "Legacy · no submission";
 
-const FILTER_CONFIG = [
-  { key: "all"      as StatusFilter, label: "All",      paletteKey: "primary"  },
-  { key: "pending"  as StatusFilter, label: "Pending",  paletteKey: "warning"  },
-  { key: "approved" as StatusFilter, label: "Approved", paletteKey: "success"  },
-  { key: "rejected" as StatusFilter, label: "Rejected", paletteKey: "error"    },
-] as const;
+/** Applicant · Registry · Submitted · Waiting/Status · AI screening · Action */
+/** Status is sized for the widest pill, "Approved | Badge requested": the table layout is
+ *  fixed and the pill clips rather than overflow, so a narrower column cuts it off. */
+const COLUMN_WIDTHS = [undefined, 92, 118, 250, 160, 200];
+/** Below this the table scrolls sideways in its own box instead of squeezing Applicant. */
+const TABLE_MIN_WIDTH = 1080;
 
 function SkeletonRows() {
   return (
@@ -175,12 +231,14 @@ function SkeletonRows() {
               <Skeleton variant="circular" width={26} height={26} />
               <Box sx={{ flex: 1 }}>
                 <Skeleton variant="text" width={160} />
-                <Skeleton variant="text" width={280} height={10} />
+                <Skeleton variant="text" width={120} height={10} />
               </Box>
             </Box>
           </TableCell>
-          <TableCell><Skeleton variant="rounded" width={110} height={22} /></TableCell>
+          <TableCell><Skeleton variant="text" width={48} /></TableCell>
+          <TableCell><Skeleton variant="text" width={80} /></TableCell>
           <TableCell><Skeleton variant="rounded" width={72} height={22} /></TableCell>
+          <TableCell><Skeleton variant="rounded" width={110} height={22} /></TableCell>
           <TableCell align="right"><Skeleton variant="rounded" width={56} height={24} sx={{ ml: "auto" }} /></TableCell>
         </TableRow>
       ))}
@@ -202,8 +260,7 @@ function MobileSkeletonCards() {
               </Box>
               <Skeleton variant="rounded" width={64} height={24} />
             </Box>
-            <Skeleton variant="text" width="80%" />
-            <Skeleton variant="rounded" width={80} height={28} sx={{ mt: 1.5 }} />
+            <Skeleton variant="rounded" height={44} sx={{ mt: 1.5 }} />
           </CardContent>
         </Card>
       ))}
@@ -309,12 +366,22 @@ function LawyerCleanupToggle() {
   );
 }
 
+// The Host's and paralegals' lawyer review queue. It opens on the applications that need
+// a decision, oldest first, and holds the badge requests, search, and the delete action.
 function PendingLawyersList() {
-  const [lawyers, setLawyers] = useState<LawyerApplication[]>([]);
+  const [items, setItems] = useState<LawyerApplication[]>([]);
+  const [total, setTotal] = useState(0);
+  const [counts, setCounts] = useState<ListCounts>(NO_COUNTS);
+  const [reloadKey, setReloadKey] = useState(0);
+  const latestRequestRef = useRef(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [filter, setFilter] = useState<StatusFilter>("all");
+  const [tab, setTab] = useState<ListTab>("needs_review");
+  const [searchInput, setSearchInput] = useState("");
+  const [search, setSearch] = useState("");
   const [rawPage, setPage] = useState(0);
+  const [filterSheetOpen, setFilterSheetOpen] = useState(false);
+  const [actionsFor, setActionsFor] = useState<{ lawyer: LawyerApplication; anchor: HTMLElement } | null>(null);
   const [confirmNpub, setConfirmNpub] = useState<string | null>(null);
   const [deletingNpub, setDeletingNpub] = useState<string | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
@@ -326,39 +393,63 @@ function PendingLawyersList() {
   const theme = useTheme();
   const isMobile = useMediaQuery(theme.breakpoints.down("md"));
 
+  // The page resets in the same update as the search, so a new search is one request. Only a
+  // changed search resets it: on first load the wait fired anyway and sent a page picked
+  // within 300 ms back to page 1.
   useEffect(() => {
-    api
-      .get("/api/host/lawyers")
-      .then((r) => setLawyers(r.data))
-      .catch((e) => setError(extractApiError(e)))
-      .finally(() => setLoading(false));
-  }, []);
+    const next = searchInput.trim();
+    if (next === search) return;
+    const timer = setTimeout(() => {
+      setSearch(next);
+      setPage(0);
+    }, SEARCH_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+  }, [searchInput, search]);
 
-  const counts = {
-    all:      lawyers.length,
-    pending:  lawyers.filter((l) => l.approval_status === "pending").length,
-    approved: lawyers.filter((l) => l.approval_status === "approved").length,
-    rejected: lawyers.filter((l) => l.approval_status === "rejected").length,
+  // The server filters, searches, orders and pages; a tab, search or page change is one
+  // request for six rows. Only the newest request may write state, so a slow answer for a
+  // tab the user already left can't replace the one on screen.
+  useEffect(() => {
+    const requestId = ++latestRequestRef.current;
+    const params: Record<string, string | number> = { status: tab, page: rawPage, limit: PAGE_SIZE };
+    if (search) params.q = search;
+    api
+      .get<LawyerPage>("/api/host/lawyers", { params })
+      .then((r) => {
+        if (requestId !== latestRequestRef.current) return;
+        setItems(r.data.items);
+        setTotal(r.data.total);
+        setCounts(r.data.counts);
+        setError(null);
+      })
+      .catch((e) => {
+        if (requestId === latestRequestRef.current) setError(extractApiError(e));
+      })
+      .finally(() => {
+        if (requestId === latestRequestRef.current) setLoading(false);
+      });
+  }, [tab, rawPage, search, reloadKey]);
+
+  const reload = () => setReloadKey((k) => k + 1);
+
+  const pickTab = (next: ListTab) => {
+    setTab(next);
+    setPage(0);
+    setFilterSheetOpen(false);
   };
 
-  const filtered = filter === "all" ? lawyers : lawyers.filter((l) => l.approval_status === filter);
-  // Pending badge requests float to the top regardless of the active filter —
-  // they need review attention independent of the lawyer's (already-approved)
-  // approval_status. Stable sort preserves relative order otherwise.
-  const visible = [...filtered].sort((a, b) => {
-    const aPending = a.badge_request_status === "pending" ? 1 : 0;
-    const bPending = b.badge_request_status === "pending" ? 1 : 0;
-    return bPending - aPending;
-  });
+  const clearSearch = () => {
+    setSearchInput("");
+    setSearch("");
+    setPage(0);
+  };
 
   async function handleApproveBadgeRequest(npub: string) {
     setBadgeRequestNpub(npub);
     setBadgeRequestError(null);
     try {
       await api.post(`/api/host/lawyers/${encodeURIComponent(npub)}/badge_request/approve`);
-      setLawyers((prev) =>
-        prev.map((l) => (l.npub === npub ? { ...l, has_badge: true, badge_request_status: null } : l))
-      );
+      reload();
     } catch (e) {
       setBadgeRequestError(extractApiError(e) || "Failed to approve badge request");
     } finally {
@@ -375,9 +466,7 @@ function PendingLawyersList() {
       await api.post(`/api/host/lawyers/${encodeURIComponent(npub)}/badge_request/reject`, {
         feedback: rejectBadgeFeedback.trim(),
       });
-      setLawyers((prev) =>
-        prev.map((l) => (l.npub === npub ? { ...l, badge_request_status: "rejected" } : l))
-      );
+      reload();
       setRejectBadgeNpub(null);
       setRejectBadgeFeedback("");
     } catch (e) {
@@ -387,13 +476,15 @@ function PendingLawyersList() {
     }
   }
 
-  const pageCount = Math.max(1, Math.ceil(visible.length / PAGE_SIZE));
-  // Clamp rather than store a page that no longer exists — deleting the last row of the last
-  // page would otherwise leave the table blank until the filter is touched.
+  const pageCount = Math.max(1, Math.ceil(total / PAGE_SIZE));
   const page = Math.min(rawPage, pageCount - 1);
-  const pageRows = visible.slice(page * PAGE_SIZE, page * PAGE_SIZE + PAGE_SIZE);
-  const rangeStart = visible.length === 0 ? 0 : page * PAGE_SIZE + 1;
-  const rangeEnd = page * PAGE_SIZE + pageRows.length;
+  // Deleting the last row of the last page leaves `rawPage` past the end; step back so the
+  // effect asks for a page that exists instead of showing an empty table.
+  useEffect(() => {
+    if (rawPage > pageCount - 1) setPage(pageCount - 1);
+  }, [rawPage, pageCount]);
+  const rangeStart = items.length === 0 ? 0 : page * PAGE_SIZE + 1;
+  const rangeEnd = page * PAGE_SIZE + items.length;
 
   async function handleDeleteConfirm() {
     if (!confirmNpub) return;
@@ -403,7 +494,7 @@ function PendingLawyersList() {
     setDeleteError(null);
     try {
       await api.delete(`/api/host/lawyers/${encodeURIComponent(npub)}/delete`);
-      setLawyers((prev) => prev.filter((l) => l.npub !== npub));
+      reload();
     } catch (e: unknown) {
       // Two failures worth naming precisely, both newly reachable now that deletion actually
       // works: ACCOUNT_HAS_HISTORY (the lawyer filed or was assigned support tickets, so the
@@ -416,8 +507,28 @@ function PendingLawyersList() {
     }
   }
 
-  // The reference's condensed metadata line: one ` · `-joined row under the name. Legacy
-  // imports carry no name, dates or registry link, so those segments simply drop out.
+  const copyNpub = (npub: string) => {
+    setActionsFor(null);
+    if (!navigator.clipboard) {
+      showAlert("Copying isn't available in this browser", "warning");
+      return;
+    }
+    navigator.clipboard.writeText(npub).then(
+      () => showAlert("npub copied", "success"),
+      () => showAlert("Couldn't copy the npub", "danger"),
+    );
+  };
+
+  const askDelete = (npub: string) => {
+    setActionsFor(null);
+    setConfirmNpub(npub);
+  };
+
+  const reviewHref = (npub: string) => `/host/lawyers/${encodeURIComponent(npub)}`;
+  const displayName = (l: LawyerApplication) => l.full_name ?? LEGACY_NAME;
+  const isLegacy = (l: LawyerApplication) => l.submission_id === null;
+
+  // The old one-line summary, now only in the name's tooltip: the columns carry the rest.
   const metaSegments = (l: LawyerApplication): string[] =>
     [
       l.npub,
@@ -432,15 +543,143 @@ function PendingLawyersList() {
           : null,
     ].filter(Boolean) as string[];
 
+  const tabLabel = TABS.find((t) => t.key === tab)?.label ?? "";
+  const badgeCount = counts.badge_requests;
+
+  // Sized and shaped like the filter pills below it, so the header reads as one set of
+  // controls; the browser's own clear "×" is hidden for a themed one.
+  const searchField = (
+    <TextField
+      type="search"
+      size="small"
+      placeholder="Search name or npub"
+      value={searchInput}
+      onChange={(e) => setSearchInput(e.target.value)}
+      sx={{
+        width: { xs: "100%", md: 280 },
+        "& .MuiInputBase-root": {
+          height: { xs: 44, md: 34 },
+          borderRadius: "40px",
+          bgcolor: "background.paper",
+          fontSize: "0.72rem",
+          pl: 1.5,
+          pr: 0.5,
+        },
+        "& .MuiOutlinedInput-notchedOutline": { borderColor: "divider" },
+        "& .MuiInputBase-input::placeholder": { color: "text.secondary", opacity: 1 },
+        "& .MuiInputBase-input::-webkit-search-cancel-button": { display: "none" },
+      }}
+      slotProps={{
+        htmlInput: { "aria-label": "Search applications" },
+        input: {
+          startAdornment: (
+            <InputAdornment position="start" sx={{ mr: 0.75 }}>
+              <SearchIcon sx={{ fontSize: 16, color: "text.secondary" }} />
+            </InputAdornment>
+          ),
+          endAdornment: searchInput ? (
+            <InputAdornment position="end">
+              <IconButton size="small" aria-label="Clear search text" onClick={clearSearch} sx={{ p: 0.5 }}>
+                <CloseIcon sx={{ fontSize: 14 }} />
+              </IconButton>
+            </InputAdornment>
+          ) : undefined,
+        },
+      }}
+    />
+  );
+
+  const reviewButton = (l: LawyerApplication, fullWidth = false) => {
+    const pending = l.approval_status === "pending";
+    const filled = pending && !isLegacy(l);
+    return (
+      <Button
+        size={fullWidth ? "medium" : "small"}
+        fullWidth={fullWidth}
+        variant={filled ? "contained" : "outlined"}
+        onClick={() => navigate(reviewHref(l.npub))}
+        sx={{
+          textTransform: fullWidth ? "none" : "uppercase",
+          fontSize: fullWidth ? "0.9rem" : "0.62rem",
+          letterSpacing: fullWidth ? 0 : "0.08em",
+          borderRadius: "8px", px: 1.5, minWidth: 0,
+          minHeight: fullWidth ? 44 : undefined,
+          ...(pending ? {} : { color: "text.secondary", borderColor: "divider" }),
+        }}
+      >
+        {pending ? "Review" : "View"}
+      </Button>
+    );
+  };
+
+  const badgeButtons = (l: LawyerApplication, fullWidth = false) =>
+    l.badge_request_status === "pending" && (
+      <>
+        <Button
+          fullWidth={fullWidth}
+          size="small"
+          variant="contained"
+          color="success"
+          disabled={badgeRequestNpub === l.npub}
+          onClick={() => handleApproveBadgeRequest(l.npub)}
+          sx={{ textTransform: "uppercase", fontSize: "0.62rem", letterSpacing: "0.08em", borderRadius: "8px", px: 1.25, minWidth: 0, minHeight: fullWidth ? 44 : undefined }}
+        >
+          Approve Badge
+        </Button>
+        <Button
+          fullWidth={fullWidth}
+          size="small"
+          variant="outlined"
+          color="error"
+          disabled={badgeRequestNpub === l.npub}
+          onClick={() => setRejectBadgeNpub(l.npub)}
+          sx={{ textTransform: "uppercase", fontSize: "0.62rem", letterSpacing: "0.08em", borderRadius: "8px", px: 1.25, minWidth: 0, minHeight: fullWidth ? 44 : undefined }}
+        >
+          Reject Badge
+        </Button>
+      </>
+    );
+
+  const moreButton = (l: LawyerApplication, size: number) => (
+    <IconButton
+      aria-label={`More actions for ${displayName(l)}`}
+      aria-haspopup={isMobile ? "dialog" : "menu"}
+      disabled={deletingNpub === l.npub}
+      onClick={(e) => setActionsFor({ lawyer: l, anchor: e.currentTarget })}
+      sx={{ width: size, height: size, border: "1px solid", borderColor: "divider", borderRadius: "8px" }}
+    >
+      <MoreHorizIcon fontSize="small" />
+    </IconButton>
+  );
+
+  const pageFooter = (
+    <Box
+      sx={{
+        display: "flex", alignItems: "center", justifyContent: "space-between",
+        flexWrap: "wrap", gap: 1,
+        px: 2, py: 1.25,
+        bgcolor: "brand.surface2",
+        borderTop: "1px solid", borderColor: "divider",
+      }}
+    >
+      <Typography sx={{ fontSize: "0.66rem", color: "text.secondary" }}>
+        {rangeStart}–{rangeEnd} of {total}
+      </Typography>
+      {isMobile
+        ? <PhonePager page={page} pageCount={pageCount} onChange={setPage} />
+        : <Pager page={page} pageCount={pageCount} onChange={setPage} ellipsis />}
+    </Box>
+  );
+
   const tableHead = (
     <TableHead>
       <TableRow sx={{ "& th": { bgcolor: "brand.thead", borderBottom: "none", py: 1.25 } }}>
-        {["Applicant", "AI screening", "Status", "Action"].map((label, i) => (
+        {["Applicant", "Registry", "Submitted", "Status", "AI screening", "Action"].map((label, i) => (
           <TableCell
-            key={label}
+            key={i}
             align={label === "Action" ? "right" : "left"}
             sx={{
-              width: [undefined, 160, 118, 116][i],
+              width: COLUMN_WIDTHS[i],
               color: "brand.onDark",
               fontSize: "0.55rem",
               letterSpacing: "0.16em",
@@ -454,17 +693,11 @@ function PendingLawyersList() {
     </TableHead>
   );
 
+  const showEmpty = !loading && !error && items.length === 0;
+
   return (
     <Box>
-      <HostPageHeader
-        title="Lawyer applications"
-        eyebrow="Verification queue"
-        right={
-          <Typography sx={{ fontSize: "0.72rem", color: "text.secondary", whiteSpace: "nowrap" }}>
-            {counts.pending} pending · {counts.approved} approved · {counts.rejected} rejected
-          </Typography>
-        }
-      />
+      <HostPageHeader title="Lawyer applications" eyebrow="Verification queue" right={searchField} />
 
       <LawyerCleanupToggle />
 
@@ -480,135 +713,156 @@ function PendingLawyersList() {
         </Alert>
       )}
 
-      <ToggleButtonGroup
-        value={filter}
-        exclusive
-        onChange={(_, v) => { if (v) { setFilter(v); setPage(0); } }}
-        size="small"
-        sx={{
-          mb: 2,
-          gap: 1,
-          flexWrap: "wrap",
-          "& .MuiToggleButtonGroup-grouped": { borderRadius: "40px !important", border: "1px solid !important", mx: 0 },
-        }}
-      >
-        {FILTER_CONFIG.map(({ key, label }) => {
-          const isSelected = filter === key;
-          return (
-            <ToggleButton
-              key={key}
-              value={key}
-              sx={{
-                textTransform: "none",
-                px: 2,
-                py: 0.65,
-                fontSize: "0.72rem",
-                fontWeight: 500,
-                borderColor: isSelected ? "primary.main" : "divider",
-                color: isSelected ? "primary.contrastText" : "text.primary",
-                bgcolor: isSelected ? "primary.main" : "background.paper",
-                "&.Mui-selected": { bgcolor: "primary.main", color: "primary.contrastText" },
-                "&.Mui-selected:hover": { bgcolor: "primary.dark" },
-                "&:hover": { bgcolor: isSelected ? "primary.dark" : "action.hover" },
-              }}
+      {isMobile ? (
+        <Button
+          fullWidth
+          variant="outlined"
+          aria-haspopup="dialog"
+          onClick={() => setFilterSheetOpen(true)}
+          endIcon={<ExpandMoreIcon />}
+          sx={{
+            mb: 2, minHeight: 48, justifyContent: "space-between", textTransform: "none",
+            color: "text.primary", borderColor: "divider", bgcolor: "background.paper",
+          }}
+        >
+          <Box component="span" sx={{ display: "flex", alignItems: "center", gap: 1, minWidth: 0 }}>
+            <Box component="span" sx={{ color: "text.secondary", fontSize: "0.85rem" }}>Show</Box>
+            <Box component="span" sx={{ fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{tabLabel}</Box>
+            <Chip label={counts[tab]} size="small" color="primary" />
+          </Box>
+        </Button>
+      ) : (
+        <ToggleButtonGroup
+          value={tab}
+          exclusive
+          onChange={(_, v) => { if (v) pickTab(v); }}
+          size="small"
+          sx={{
+            mb: 2,
+            gap: 1,
+            flexWrap: "wrap",
+            "& .MuiToggleButtonGroup-grouped": { borderRadius: "40px !important", border: "1px solid !important", mx: 0 },
+          }}
+        >
+          {TABS.map(({ key, label }) => {
+            const isSelected = tab === key;
+            return (
+              <ToggleButton
+                key={key}
+                value={key}
+                sx={{
+                  textTransform: "none",
+                  px: 2,
+                  py: 0.65,
+                  fontSize: "0.72rem",
+                  fontWeight: 500,
+                  borderColor: isSelected ? "primary.main" : "divider",
+                  color: isSelected ? "primary.contrastText" : "text.primary",
+                  bgcolor: isSelected ? "primary.main" : "background.paper",
+                  "&.Mui-selected": { bgcolor: "primary.main", color: "primary.contrastText" },
+                  "&.Mui-selected:hover": { bgcolor: "primary.dark" },
+                  "&:hover": { bgcolor: isSelected ? "primary.dark" : "action.hover" },
+                }}
+              >
+                {label}&nbsp;
+                <Box component="span" sx={{ fontWeight: 400, opacity: 0.8 }}>
+                  ({counts[key]})
+                </Box>
+              </ToggleButton>
+            );
+          })}
+        </ToggleButtonGroup>
+      )}
+
+      {badgeCount > 0 && (
+        <Alert
+          severity="info"
+          sx={{ mb: 2, alignItems: "center" }}
+          action={
+            <Button
+              color="inherit"
+              size="small"
+              variant="outlined"
+              onClick={() => { clearSearch(); pickTab("approved"); }}
+              sx={{ textTransform: "none", fontWeight: 600, minHeight: isMobile ? 40 : undefined }}
             >
-              {label}&nbsp;
-              <Box component="span" sx={{ fontWeight: 400, opacity: 0.8 }}>
-                ({counts[key]})
-              </Box>
-            </ToggleButton>
-          );
-        })}
-      </ToggleButtonGroup>
+              Review badge requests
+            </Button>
+          }
+        >
+          {badgeCount === 1
+            ? "1 approved lawyer is waiting for a badge decision."
+            : `${badgeCount} approved lawyers are waiting for a badge decision.`}
+        </Alert>
+      )}
 
+      {tab === "no_submission" && (
+        <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+          These accounts were imported before verification existed, so there's no submission to review.
+        </Typography>
+      )}
 
-      {/* Mobile skeleton */}
       {isMobile && loading && <MobileSkeletonCards />}
 
-      {/* Desktop skeleton */}
       {!isMobile && loading && (
         <TableContainer component={Paper} elevation={0} sx={{ border: "1px solid", borderColor: "divider" }}>
-          <Table size="small" stickyHeader sx={{ tableLayout: "fixed" }}>
+          <Table size="small" stickyHeader sx={{ tableLayout: "fixed", minWidth: TABLE_MIN_WIDTH }}>
             {tableHead}
             <TableBody><SkeletonRows /></TableBody>
           </Table>
         </TableContainer>
       )}
 
-      {/* Empty state — works at all sizes */}
-      {!loading && !error && visible.length === 0 && (
+      {showEmpty && (
         <Box sx={{ textAlign: "center", py: 8 }}>
           <GavelIcon sx={{ fontSize: 56, mb: 1.5, color: "text.disabled" }} />
           <Typography variant="h6" color="text.secondary">
-            No {filter === "all" ? "" : filter} applications
+            {search
+              ? `No applications match “${search}”`
+              : tab === "needs_review"
+                ? "All caught up"
+                : `No ${tabLabel.toLowerCase()} applications`}
           </Typography>
-          <Typography variant="body2" color="text.disabled" sx={{ mt: 0.5 }}>
-            {filter === "pending"
-              ? "All caught up — no applications awaiting review."
-              : `No ${filter === "all" ? "" : filter} applications to display.`}
-          </Typography>
+          {search ? (
+            <Button variant="outlined" onClick={clearSearch} sx={{ mt: 2, textTransform: "none", minHeight: 44 }}>
+              Clear search
+            </Button>
+          ) : (
+            tab === "needs_review" && (
+              <Typography variant="body2" color="text.disabled" sx={{ mt: 0.5 }}>
+                No application is waiting for a review.
+              </Typography>
+            )
+          )}
         </Box>
       )}
 
-      {/* Mobile card list */}
-      {isMobile && !loading && visible.length > 0 && (
+      {isMobile && !loading && items.length > 0 && (
         <Box>
-          {visible.map((l) => (
+          {items.map((l) => (
             <Card key={l.user_id} sx={{ mb: 2, boxShadow: "0 2px 8px rgba(0,0,0,0.06)" }}>
               <CardContent sx={{ pb: "12px !important" }}>
-                <Box sx={{ display: "flex", alignItems: "flex-start", gap: 1.5, mb: 1 }}>
+                <Box sx={{ display: "flex", alignItems: "flex-start", gap: 1.5, mb: 1.5 }}>
                   <LawyerAvatar npub={l.npub} profilePicUrl={l.profile_pic_url} fullName={l.full_name} size={44} />
                   <Box sx={{ flex: 1, minWidth: 0 }}>
                     <Typography variant="subtitle1" sx={{ fontWeight: 600, lineHeight: 1.3 }}>
-                      <LawyerName npub={l.npub} fullName={l.full_name} fallback="Unknown" />
+                      <LawyerName npub={l.npub} fullName={l.full_name} fallback={LEGACY_NAME} />
                     </Typography>
-                    <Typography variant="caption" color="text.secondary">
-                      {[l.country, l.created_at ? new Date(l.created_at).toLocaleDateString() : null]
-                        .filter(Boolean).join(" · ")}
+                    <Typography variant="caption" color="text.secondary" sx={{ display: "block" }}>
+                      {isLegacy(l)
+                        ? `${LEGACY_LABEL} · ${shortNpub(l.npub)}`
+                        : [l.country, l.created_at ? `submitted ${formatDay(l.created_at)}` : null].filter(Boolean).join(" · ")}
                     </Typography>
                     <Typography variant="caption" color="text.secondary" sx={{ display: "block" }}>
                       Last active: {lastActiveLabel(l.last_login_at, l.account_created_at)}
                     </Typography>
+                    {/* Its own line, not a side column: beside the name the pill squeezes
+                        it to a few characters a line on a phone. */}
+                    <Box sx={{ mt: 0.75 }}>
+                      <LawyerStatusPill lawyer={l} />
+                    </Box>
                   </Box>
-                  {statusChip(l.approval_status)}
-                  {badgeRequestChip(l.badge_request_status)}
                 </Box>
-
-                {l.badge_request_status === "pending" && (
-                  <Box sx={{ display: "flex", gap: 1, mb: 1 }}>
-                    <Button
-                      fullWidth
-                      size="small"
-                      variant="contained"
-                      color="success"
-                      disabled={badgeRequestNpub === l.npub}
-                      onClick={() => handleApproveBadgeRequest(l.npub)}
-                    >
-                      Approve Badge
-                    </Button>
-                    <Button
-                      fullWidth
-                      size="small"
-                      variant="outlined"
-                      color="error"
-                      disabled={badgeRequestNpub === l.npub}
-                      onClick={() => setRejectBadgeNpub(l.npub)}
-                    >
-                      Reject Badge
-                    </Button>
-                  </Box>
-                )}
-
-                {l.classification_label && (
-                  <Box sx={{ display: "flex", alignItems: "center", gap: 1, mb: 1 }}>
-                    <Chip label={l.classification_label} size="small" color={classificationColor(l.classification_label)} />
-                    {l.classification_confidence != null && (
-                      <Typography variant="caption" color="text.secondary">
-                        {(l.classification_confidence * 100).toFixed(1)}%
-                      </Typography>
-                    )}
-                  </Box>
-                )}
 
                 {l.rejection_feedback && (
                   <Typography variant="caption" color="text.secondary" sx={{ fontStyle: "italic", display: "block", mb: 1 }}>
@@ -616,55 +870,38 @@ function PendingLawyersList() {
                   </Typography>
                 )}
 
-                {l.lawyer_registry_website && (
-                  <Box sx={{ mb: 1 }}>
-                    <a href={toExternalUrl(l.lawyer_registry_website)} target="_blank" rel="noreferrer" style={{ fontSize: "0.8rem" }}>
-                      <OpenInNewIcon sx={{ fontSize: 12, verticalAlign: "middle", mr: 0.5 }} />
-                      Registry
-                    </a>
-                  </Box>
+                {l.badge_request_status === "pending" && (
+                  <Box sx={{ display: "flex", gap: 1, mb: 1 }}>{badgeButtons(l, true)}</Box>
                 )}
 
-                <Box sx={{ display: "flex", gap: 1, mt: 1.5 }}>
-                  <Button
-                    fullWidth
-                    size="small"
-                    variant={l.approval_status === "pending" ? "outlined" : "text"}
-                    onClick={() => navigate(`/host/lawyers/${encodeURIComponent(l.npub)}`)}
-                  >
-                    {l.approval_status === "pending" ? "Review" : "View"}
-                  </Button>
-                  <IconButton
-                    size="small"
-                    color="error"
-                    disabled={deletingNpub === l.npub}
-                    onClick={() => setConfirmNpub(l.npub)}
-                  >
-                    <DeleteIcon fontSize="small" />
-                  </IconButton>
+                <Box sx={{ display: "flex", gap: 1 }}>
+                  {reviewButton(l, true)}
+                  {moreButton(l, 44)}
                 </Box>
               </CardContent>
             </Card>
           ))}
+          <Paper elevation={0} sx={{ border: "1px solid", borderColor: "divider", overflow: "hidden" }}>
+            {pageFooter}
+          </Paper>
         </Box>
       )}
 
       {/* Desktop table — a fixed six rows per page, short pages padded with placeholder
           rows so the panel height and the footer never move between pages or filters. */}
-      {!isMobile && !loading && visible.length > 0 && (
+      {!isMobile && !loading && items.length > 0 && (
         <Paper elevation={0} sx={{ border: "1px solid", borderColor: "divider", overflow: "hidden" }}>
           <TableContainer>
-            <Table size="small" sx={{ tableLayout: "fixed" }}>
+            <Table size="small" sx={{ tableLayout: "fixed", minWidth: TABLE_MIN_WIDTH }}>
               {tableHead}
               <TableBody>
-                {pageRows.map((l) => {
-                  const isLegacy = !l.full_name;
-                  const meta = metaSegments(l);
+                {items.map((l) => {
+                  const legacy = isLegacy(l);
                   return (
                     <TableRow
                       key={l.user_id}
                       hover
-                      sx={{ height: ROW_HEIGHT, bgcolor: isLegacy ? "brand.surface2" : "transparent" }}
+                      sx={{ height: ROW_HEIGHT, bgcolor: !l.full_name ? "brand.surface2" : "transparent" }}
                     >
                       <TableCell sx={{ py: 1.25 }}>
                         <Box sx={{ display: "flex", alignItems: "center", gap: 1.25, minWidth: 0 }}>
@@ -675,34 +912,65 @@ function PendingLawyersList() {
                             size={26}
                             sx={{
                               fontSize: "0.7rem",
-                              bgcolor: isLegacy ? "action.disabledBackground" : "primary.light",
-                              color: isLegacy ? "text.disabled" : "primary.main",
+                              bgcolor: !l.full_name ? "action.disabledBackground" : "primary.light",
+                              color: !l.full_name ? "text.disabled" : "primary.main",
                             }}
                           />
                           <Box sx={{ minWidth: 0 }}>
                             <Typography
+                              // The full npub, dates, feedback and last-active ride in the
+                              // tooltip; the columns show what a reviewer scans for.
+                              title={`${metaSegments(l).join(" · ")} · last active ${lastActiveLabel(l.last_login_at, l.account_created_at)}`}
                               sx={{
                                 fontFamily: '"Cormorant Garamond", Georgia, serif',
                                 fontSize: "0.95rem", lineHeight: 1.25,
-                                color: isLegacy ? "text.secondary" : "text.primary",
+                                color: !l.full_name ? "text.secondary" : "text.primary",
                                 overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap",
                               }}
                             >
                               <LawyerName npub={l.npub} fullName={l.full_name} fallback={LEGACY_NAME} />
                             </Typography>
-                            <Typography
-                              // Last-active is not in the visible line the reference specifies,
-                              // so it rides in the tooltip rather than being dropped outright.
-                              title={`${meta.join(" · ")} · last active ${lastActiveLabel(l.last_login_at, l.account_created_at)}`}
-                              sx={{
-                                fontSize: "0.66rem", color: "text.secondary",
-                                overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap",
-                              }}
-                            >
-                              {meta.join(" · ")}
-                            </Typography>
+                            <Box sx={{ display: "flex", alignItems: "center", gap: 0.5, minWidth: 0, fontSize: "0.66rem", color: "text.secondary" }}>
+                              <Box component="span" sx={{ fontFamily: '"DM Mono", ui-monospace, monospace', whiteSpace: "nowrap" }}>
+                                {shortNpub(l.npub)}
+                              </Box>
+                              <IconButton size="small" aria-label="Copy npub" onClick={() => copyNpub(l.npub)} sx={{ p: 0.25 }}>
+                                <ContentCopyIcon sx={{ fontSize: 13 }} />
+                              </IconButton>
+                              {legacy ? (
+                                <Box
+                                  component="span"
+                                  sx={{
+                                    px: 0.75, py: 0.1, border: "1px solid", borderColor: "divider", borderRadius: "4px",
+                                    fontSize: "0.55rem", letterSpacing: "0.08em", textTransform: "uppercase", whiteSpace: "nowrap",
+                                  }}
+                                >
+                                  {LEGACY_LABEL}
+                                </Box>
+                              ) : (
+                                <Box component="span" sx={{ whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                                  · {l.country ?? "—"}
+                                </Box>
+                              )}
+                            </Box>
                           </Box>
                         </Box>
+                      </TableCell>
+
+                      <TableCell sx={{ fontSize: "0.72rem" }}>
+                        {l.lawyer_registry_website ? (
+                          <a href={toExternalUrl(l.lawyer_registry_website)} target="_blank" rel="noreferrer">
+                            Open <OpenInNewIcon sx={{ fontSize: 11, verticalAlign: "middle" }} />
+                          </a>
+                        ) : (
+                          <Typography component="span" sx={{ fontSize: "0.72rem", color: "text.secondary" }}>No link</Typography>
+                        )}
+                      </TableCell>
+
+                      <TableCell sx={{ fontSize: "0.72rem" }}>{formatDay(l.created_at)}</TableCell>
+
+                      <TableCell>
+                        <LawyerStatusPill lawyer={l} />
                       </TableCell>
 
                       <TableCell>
@@ -726,72 +994,20 @@ function PendingLawyersList() {
                         )}
                       </TableCell>
 
-                      <TableCell>
-                        {statusChip(l.approval_status)}
-                        {badgeRequestChip(l.badge_request_status)}
-                      </TableCell>
-
                       <TableCell align="right">
                         {/* Wraps because a pending badge request adds two more controls to this
                             cell, and the table's fixed layout gives it no extra width. */}
                         <Box sx={{ display: "flex", alignItems: "center", justifyContent: "flex-end", gap: 0.5, flexWrap: "wrap" }}>
-                          <Button
-                            size="small"
-                            variant="outlined"
-                            onClick={() => navigate(`/host/lawyers/${encodeURIComponent(l.npub)}`)}
-                            sx={{
-                              textTransform: "uppercase", fontSize: "0.62rem", letterSpacing: "0.08em",
-                              borderRadius: "8px", px: 1.25, minWidth: 0,
-                              color: l.approval_status === "pending" ? "primary.main" : "text.secondary",
-                              borderColor: l.approval_status === "pending" ? "primary.main" : "divider",
-                            }}
-                          >
-                            {l.approval_status === "pending" ? "Review" : "View"}
-                          </Button>
-                          {l.badge_request_status === "pending" && (
-                            <>
-                              <Button
-                                size="small"
-                                variant="contained"
-                                color="success"
-                                disabled={badgeRequestNpub === l.npub}
-                                onClick={() => handleApproveBadgeRequest(l.npub)}
-                                sx={{ textTransform: "uppercase", fontSize: "0.62rem", letterSpacing: "0.08em", borderRadius: "8px", px: 1.25, minWidth: 0 }}
-                              >
-                                Approve Badge
-                              </Button>
-                              <Button
-                                size="small"
-                                variant="outlined"
-                                color="error"
-                                disabled={badgeRequestNpub === l.npub}
-                                onClick={() => setRejectBadgeNpub(l.npub)}
-                                sx={{ textTransform: "uppercase", fontSize: "0.62rem", letterSpacing: "0.08em", borderRadius: "8px", px: 1.25, minWidth: 0 }}
-                              >
-                                Reject Badge
-                              </Button>
-                            </>
-                          )}
-                          <Tooltip title="Delete application" placement="top" arrow>
-                            <span>
-                              <IconButton
-                                size="small"
-                                color="error"
-                                disabled={deletingNpub === l.npub}
-                                onClick={() => setConfirmNpub(l.npub)}
-                                sx={{ p: 0.5 }}
-                              >
-                                <DeleteIcon sx={{ fontSize: 15 }} />
-                              </IconButton>
-                            </span>
-                          </Tooltip>
+                          {reviewButton(l)}
+                          {badgeButtons(l)}
+                          {moreButton(l, 30)}
                         </Box>
                       </TableCell>
                     </TableRow>
                   );
                 })}
 
-                {Array.from({ length: PAGE_SIZE - pageRows.length }).map((_, i) => (
+                {Array.from({ length: Math.max(0, PAGE_SIZE - items.length) }).map((_, i) => (
                   <TableRow key={`filler-${i}`} aria-hidden sx={{ height: ROW_HEIGHT }}>
                     <TableCell sx={{ py: 1.25 }}>
                       <Box sx={{ display: "flex", alignItems: "center", gap: 1.25 }}>
@@ -807,29 +1023,128 @@ function PendingLawyersList() {
                     <TableCell />
                     <TableCell />
                     <TableCell />
+                    <TableCell />
+                    <TableCell />
                   </TableRow>
                 ))}
               </TableBody>
             </Table>
           </TableContainer>
 
-          <Box
-            sx={{
-              display: "flex", alignItems: "center", justifyContent: "space-between",
-              flexWrap: "wrap", gap: 1,
-              px: 2, py: 1.25,
-              bgcolor: "brand.surface2",
-              borderTop: "1px solid", borderColor: "divider",
-            }}
-          >
-            <Typography sx={{ fontSize: "0.66rem", color: "text.secondary" }}>
-              {rangeStart}–{rangeEnd} of {visible.length}
-            </Typography>
-            <Pager page={page} pageCount={pageCount} onChange={setPage} />
-          </Box>
+          {pageFooter}
         </Paper>
       )}
 
+      <Menu
+        anchorEl={actionsFor?.anchor ?? null}
+        open={!isMobile && actionsFor !== null}
+        onClose={() => setActionsFor(null)}
+        anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
+        transformOrigin={{ vertical: "top", horizontal: "right" }}
+      >
+        {actionsFor && [
+          <MenuItem
+            key="open"
+            component="a"
+            href={reviewHref(actionsFor.lawyer.npub)}
+            target="_blank"
+            rel="noopener"
+            onClick={() => setActionsFor(null)}
+          >
+            Open in a new tab
+          </MenuItem>,
+          <MenuItem key="copy" onClick={() => copyNpub(actionsFor.lawyer.npub)}>Copy npub</MenuItem>,
+          <Divider key="divider" />,
+          <MenuItem key="delete" onClick={() => askDelete(actionsFor.lawyer.npub)} sx={{ color: "error.main" }}>
+            Delete application…
+          </MenuItem>,
+        ]}
+      </Menu>
+
+      <Drawer
+        anchor="bottom"
+        open={isMobile && filterSheetOpen}
+        onClose={() => setFilterSheetOpen(false)}
+        slotProps={{
+          paper: {
+            role: "dialog",
+            "aria-labelledby": "lawyer-filter-title",
+            sx: { borderRadius: "16px 16px 0 0", px: 2, pt: 1.5, pb: 3 },
+          },
+        }}
+      >
+        <Typography id="lawyer-filter-title" variant="h6" sx={{ mb: 1 }}>Show</Typography>
+        {TABS.map(({ key, label }) => (
+          <Button
+            key={key}
+            fullWidth
+            aria-pressed={tab === key}
+            onClick={() => pickTab(key)}
+            startIcon={<CheckIcon sx={{ opacity: tab === key ? 1 : 0 }} />}
+            sx={{
+              minHeight: 52, justifyContent: "flex-start", textTransform: "none", fontSize: "0.95rem",
+              color: "text.primary", fontWeight: tab === key ? 600 : 400,
+              bgcolor: tab === key ? "action.selected" : "transparent",
+            }}
+          >
+            <Box component="span" sx={{ flex: 1, textAlign: "left" }}>{label}</Box>
+            <Box component="span" sx={{ color: "text.secondary", fontSize: "0.85rem" }}>{counts[key]}</Box>
+          </Button>
+        ))}
+      </Drawer>
+
+      <Drawer
+        anchor="bottom"
+        open={isMobile && actionsFor !== null}
+        onClose={() => setActionsFor(null)}
+        slotProps={{
+          paper: {
+            role: "dialog",
+            "aria-labelledby": "lawyer-actions-title",
+            sx: { borderRadius: "16px 16px 0 0", px: 2, pt: 1.5, pb: 3, display: "flex", flexDirection: "column", gap: 1 },
+          },
+        }}
+      >
+        <Typography id="lawyer-actions-title" variant="h6" sx={{ mb: 0.5 }}>
+          {actionsFor ? displayName(actionsFor.lawyer) : ""}
+        </Typography>
+        {actionsFor && (
+          <>
+            <Button
+              fullWidth
+              variant="outlined"
+              component="a"
+              href={reviewHref(actionsFor.lawyer.npub)}
+              target="_blank"
+              rel="noopener"
+              onClick={() => setActionsFor(null)}
+              sx={{ minHeight: 48, justifyContent: "flex-start", textTransform: "none" }}
+            >
+              Open in a new tab
+            </Button>
+            <Button
+              fullWidth
+              variant="outlined"
+              onClick={() => copyNpub(actionsFor.lawyer.npub)}
+              sx={{ minHeight: 48, justifyContent: "flex-start", textTransform: "none" }}
+            >
+              Copy npub
+            </Button>
+            <Button
+              fullWidth
+              variant="outlined"
+              color="error"
+              onClick={() => askDelete(actionsFor.lawyer.npub)}
+              sx={{ minHeight: 48, justifyContent: "flex-start", textTransform: "none" }}
+            >
+              Delete application…
+            </Button>
+          </>
+        )}
+        <Button fullWidth onClick={() => setActionsFor(null)} sx={{ minHeight: 48, textTransform: "none" }}>
+          Cancel
+        </Button>
+      </Drawer>
 
       <Dialog open={confirmNpub !== null} onClose={() => setConfirmNpub(null)}>
         <DialogTitle>Delete application?</DialogTitle>

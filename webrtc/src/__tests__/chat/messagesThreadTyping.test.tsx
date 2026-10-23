@@ -31,8 +31,8 @@ jest.mock("../../components/Utils/apiClient", () => ({
 									peer_user_id: 2,
 									peer_npub: "npub1peerxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
 									peer_profile_pic: null,
-									last_message_at: null,
-									last_message_body: null,
+									last_message_at: "2026-10-20T06:00:00Z",
+									last_message_body: "A very long message that has to stop at the edge of the conversation list with an ellipsis instead of running off it",
 									last_message_sender_user_id: null,
 									unread_count: 0,
 								},
@@ -148,4 +148,16 @@ describe.each([
 		fireEvent.change(reply, { target: { value: "h" } });
 		expect(mockMetaRender).toHaveBeenCalledWith(expect.objectContaining({ status: "delivered" }));
 	});
+});
+
+test("the client's conversation preview is a block, so a long one ends in an ellipsis", async () => {
+	// MUI's caption variant is an inline <span>, and noWrap's text-overflow cannot cut an inline box.
+	render(
+		<MemoryRouter initialEntries={["/messages"]}>
+			<ClientMessages />
+		</MemoryRouter>,
+	);
+	const preview = await screen.findByText(/A very long message that has to stop/);
+	expect(preview).toHaveClass("MuiTypography-noWrap");
+	expect(preview).toHaveStyle({ display: "block" });
 });

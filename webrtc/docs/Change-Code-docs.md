@@ -115,8 +115,8 @@ application, distinct from Super-Admin-only account administration.
 > [Tech Admin role removal](#tech-admin-role-removal-issue-272--ad-100-migration-045) below.
 
 The roster/deactivate/reactivate/delete controls live in the frontend under
-`SuperAdmin/Accounts/` (`AccountRosterPanel.tsx`, rendered alongside `CreateInvitePage.tsx` under
-the `accounts` tab), not in `TechAdminDashboard.tsx` where they briefly lived. That mattered for
+`SuperAdmin/Accounts/` (`AccountRosterPanel.tsx`, rendered alongside `InvitesPanel.tsx` on the
+People section of the `accounts` tab, `AccountsPage.tsx`), not in `TechAdminDashboard.tsx` where they briefly lived. That mattered for
 two reasons: `TechAdminDashboard.tsx` is a documented throwaway POC, and its old roster fetch hit
 a Super-Admin-only endpoint, so a Head Tech Admin — who the backend does authorize for tech-admin
 removal — saw no controls despite having permission to use them.
@@ -190,8 +190,12 @@ for the next free number, not `ls db/migrations/`. As of this write-up its comme
 | `112` | teammate-f-dev | `112_refresh_tokens_per_session.sql` — drops `refresh_tokens_unique` (one session per user) and keys sessions by `token_hash`, so a second browser or device no longer signs the first one out. |
 | `113` | henrik-dev (Pro Bono outside the Philippines) | `113_account_country_probono_without_certificate.sql` — `users.country` (two-letter, chosen by the user through `GET`/`PUT /api/account/country`); on `screening_submissions`, `certificate_key` becomes nullable with `client_country`, `location_check` (`in_philippines`/`outside_philippines`/`not_checked`, worked out on the device) and `reason`. A CHECK keeps a Philippine request from being stored without a certificate. 112 is taken by `teammate-f-dev` (#376); claimed on #253. |
 | `114` | teammate-a-dev-n4 (lawyer cards, #N4) | `114_lawyer_profile_geohash_years.sql` — `lawyer_profiles.geohash` (lowercase geohash characters, 1 to 12) and `lawyer_profiles.practicing_since` (year admitted to the bar, 1900 to 2100), both nullable. Returned by `GET /db_api/lawyers` as `geohash` and `years_of_practice` so the phone can sort "nearest" and show years without reading Nostr relays; saved by the profile page through `PUT /api/profile/practice_details` (a field left out keeps the stored value, `null` clears it). The city name is not stored: it stays in the lawyer's Nostr profile. 112 is taken by `teammate-f-dev` (#376) and 113 by `henrik-dev`. |
+| `115` | henrik-dev (Pro Bono outside the Philippines) | `115_probono_code_counts_toward_limit.sql` — `pro_bono_codes.counts_toward_limit` (boolean, default true): a code given to a client outside the Philippines does not count toward the lawyer's yearly Pro Bono limit of 60. Every existing code counts. Additive only. |
+| `116` | pagination | `116_audit_logs_category_occurred_index.sql` — index on `audit_logs (category, occurred_at DESC)` for Server Logs filtered by category, newest first; the handler now sends a plain `category = $1` so generic plans can use it. Additive only (the one-column category index becomes redundant, not dropped). |
+| `117` | pagination | `117_lawyer_time_slots_client_index.sql` — index on `lawyer_time_slots (client_id, start_time, id)` for a client's own bookings: My Consultations' active list, its paged completed/cancelled history and `/summary`. Additive only. |
+| `118` | pagination | `118_audit_logs_badge_request_index.sql` — partial index on `audit_logs ((details ->> 'lawyer_npub'), occurred_at DESC)` for badge-request events: the Host's Lawyer onboarding list looks up each lawyer's latest one to put pending badge requests first, and counts the waiting requests. Additive only. |
 
-Next free number: **117**. `pagination` (unmerged) has already claimed 115 and 116.
+Next free number: **119**.
 
 **Check the branches, not just this line.** The "next free number" above is only as fresh as
 the last person to edit it, and `067`–`070` sat unrecorded here while they existed on

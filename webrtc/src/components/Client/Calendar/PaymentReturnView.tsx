@@ -5,7 +5,6 @@ import CheckCircleOutlinedIcon from '@mui/icons-material/CheckCircleOutlined';
 import api from "../../Utils/apiClient";
 import { paywallFetch } from "../../Utils/paywallClient";
 import { updatePendingPayment, clearPendingPayment, type PendingPayment } from "./pendingPayment";
-import { notifyLawyer, bookingDmBody, onchainHireDmBody } from "../../Utils/notifyMessaging";
 
 type ReturnState = "checking" | "success" | "expired" | "pending" | "error" | "awaiting_lawyer" | "declined";
 const POLL_INTERVAL_MS = 3000;
@@ -84,22 +83,14 @@ export default function PaymentReturnView({
       } catch (e) { console.error("add_booked_slot failed on return:", e); return false; }
     };
 
-    const complete = async (data: { amount_received_sats?: number; txid?: string | null }) => {
-      // Run the one-time side-effects (booking, DM, clear) once. completedRef persists
-      // across React StrictMode's double effect-invoke; bookingRef guards the POST.
+    const complete = async () => {
+      // Run the one-time side-effects (booking, clear) once. completedRef persists across React
+      // StrictMode's double effect-invoke; bookingRef guards the POST. The lawyer hears about it
+      // from the server (booking_created, and payment_received for an on-chain payment).
       if (!completedRef.current) {
         completedRef.current = true;
         bookOkRef.current = await bookSlot();
-        if (bookOkRef.current) {
-          if (pending.lawyerNpub && !pending.notified) {
-            const body = pending.isHire
-              ? onchainHireDmBody({ amountSats: data?.amount_received_sats, txid: data?.txid })
-              : bookingDmBody({ timeSlotDisplay: pending.timeSlotDisplay, selectedDateISO: pending.selectedDateISO });
-            void notifyLawyer(pending.lawyerNpub, body).catch((e) => console.error("notifyLawyer failed on return:", e));
-            updatePendingPayment(pending.lawyerId, { notified: true });
-          }
-          clearPendingPayment(pending.lawyerId);
-        }
+        if (bookOkRef.current) clearPendingPayment(pending.lawyerId);
       }
       // ALWAYS surface success — never gate on the per-run `cancelled` flag. Under
       // StrictMode the first (immediately-cancelled) run wins the completedRef race, so
@@ -119,12 +110,6 @@ export default function PaymentReturnView({
       if (!completedRef.current) {
         completedRef.current = true;
         bookOkRef.current = await bookSlot();
-        if (bookOkRef.current && pending.lawyerNpub && !pending.notified) {
-          void notifyLawyer(pending.lawyerNpub, bookingDmBody({
-            timeSlotDisplay: pending.timeSlotDisplay, selectedDateISO: pending.selectedDateISO,
-          })).catch((e) => console.error("notifyLawyer failed on return:", e));
-          updatePendingPayment(pending.lawyerId, { notified: true });
-        }
       }
       if (cancelled) return;
       if (bookOkRef.current === false) {
@@ -188,7 +173,7 @@ export default function PaymentReturnView({
       polls += 1;
       try {
         const res = await paywallFetch(checkPath); const data = await res.json();
-        if (data.paid === true) { await complete(data); return; }
+        if (data.paid === true) { await complete(); return; }
         if (data.expired === true) { if (cancelled) return; clearPendingPayment(pending.lawyerId); setState("expired"); setMessage("This payment expired before it was confirmed."); return; }
       } catch (e) { console.error("PaymentReturn poll error:", e); }
       if (polls >= MAX_POLLS) { if (!cancelled) { setState("pending"); setMessage("Payment is still processing. We'll confirm it automatically — you can also re-check."); } return; }

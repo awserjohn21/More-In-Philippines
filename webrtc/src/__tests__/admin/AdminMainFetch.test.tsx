@@ -1,0 +1,95 @@
+import { render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
+
+import AdminMain from '../../components/Admin/AdminMain';
+import api from '../../components/Utils/apiClient';
+import { fetchMetadataMany } from '../../components/Utils/NostrUtilsGlobal';
+
+jest.mock('../../components/Utils/apiClient', () => ({
+  __esModule: true,
+  default: { get: jest.fn(), post: jest.fn() },
+}));
+
+jest.mock('../../components/Utils/NostrUtilsGlobal', () => ({
+  fetchMetadata: jest.fn().mockResolvedValue({ display_name: 'Lawyer Alice' }),
+  fetchMetadataMany: jest.fn(),
+  convertToHex: jest.fn((npub: string) => `hex-${npub}`),
+}));
+
+const mockedGet = (api as unknown as { get: jest.Mock }).get;
+const mockedMany = fetchMetadataMany as jest.Mock;
+
+const pendingBooking = {
+  id: 1,
+  client_id: 5,
+  client_npub: 'npub1clienta',
+  start_time: '2030-01-10T02:00:00Z',
+  end_time: '2030-01-10T03:00:00Z',
+  status: 'booked',
+  reason: 'Land dispute',
+  attorney_confirmed: false,
+  created_at: null,
+};
+
+const reschedule = {
+  id: 9,
+  slot_id: 2,
+  client_id: 6,
+  client_npub: 'npub1clientb',
+  current_start_time: '2030-01-11T02:00:00Z',
+  current_end_time: '2030-01-11T03:00:00Z',
+  requested_start_time: '2030-01-12T02:00:00Z',
+  requested_end_time: '2030-01-12T03:00:00Z',
+  reason: null,
+  created_at: '2026-10-20T00:00:00Z',
+};
+
+describe('AdminMain dashboard fetches', () => {
+  beforeEach(() => {
+    mockedGet.mockReset();
+    mockedMany.mockReset();
+    mockedMany.mockImplementation(async (pubkeys: string[]) => {
+      const names: Record<string, string> = { 'hex-npub1clienta': 'Client Ana', 'hex-npub1clientb': 'Client Ben' };
+      return new Map(pubkeys.filter((p) => names[p]).map((p) => [p, { display_name: names[p] }]));
+    });
+    mockedGet.mockImplementation((url: string) => {
+      if (url === '/db_api/lawyer_bookings') return Promise.resolve({ data: [pendingBooking] });
+      if (url === '/db_api/lawyer_bookings/reschedule_requests') return Promise.resolve({ data: [reschedule] });
+      if (url === '/db_api/lawyer_unavailable_slots') return Promise.resolve({ data: [] });
+      if (url === '/db_api/user') return Promise.resolve({ data: { user: { npub: 'npub1lawyer', role: 'lawyer' } } });
+      if (url === '/db_api/user_room') {
+        return Promise.resolve({ data: { room_id: 1, room_name: 'npub1lawyer', active: true, user_count: 1 } });
+      }
+      return Promise.resolve({ data: [] });
+    });
+  });
+
+  it('asks only for bookings still waiting on the lawyer', async () => {
+    render(<MemoryRouter><AdminMain /></MemoryRouter>);
+
+    await waitFor(() =>
+      expect(mockedGet).toHaveBeenCalledWith('/db_api/lawyer_bookings', { params: { pending: true } })
+    );
+  });
+
+  it('asks for calendar entries from the start of today, not the whole history', async () => {
+    render(<MemoryRouter><AdminMain /></MemoryRouter>);
+
+    const midnight = new Date();
+    midnight.setHours(0, 0, 0, 0);
+    await waitFor(() =>
+      expect(mockedGet).toHaveBeenCalledWith('/db_api/lawyer_unavailable_slots', {
+        params: { from: midnight.toISOString() },
+      })
+    );
+  });
+
+  it('resolves client names in batches instead of one relay request per row', async () => {
+    render(<MemoryRouter><AdminMain /></MemoryRouter>);
+
+    expect(await screen.findByText('Client Ana')).toBeInTheDocument();
+    expect(await screen.findByText('Client Ben')).toBeInTheDocument();
+    const asked = mockedMany.mock.calls.flatMap(([pubkeys]) => pubkeys as string[]);
+    expect(asked).toEqual(expect.arrayContaining(['hex-npub1clienta', 'hex-npub1clientb']));
+  });
+});

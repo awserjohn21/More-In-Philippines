@@ -53,7 +53,8 @@ use crate::components::api::account_admin::{
 use crate::components::api::approval_status::{get_approval_status, get_my_approval_status};
 use crate::components::api::audit_logs::list_audit_logs;
 use crate::components::api::badge::{
-    create_badge_request, get_account_badge, get_badge_request_status, get_lawyer_badge,
+    create_badge_request, get_account_badge, get_account_badge_history, get_badge_request_status,
+    get_lawyer_badge,
 };
 use crate::components::api::lawyer_cleanup_settings::{
     get_lawyer_cleanup_status, toggle_lawyer_cleanup,
@@ -106,10 +107,10 @@ use crate::components::database::database_query::{
     create_admin_calendar_event, decline_booking, delete_admin_calendar_event,
     get_admin_calendar_events, get_all_unavailable_slots, get_approved_lawyers_resources,
     get_booking_by_id, get_lawyer_unavailable_slots, get_lawyers, get_my_bookings,
-    get_my_client_bookings, get_my_unavailable_slots, get_paralegal_resources, get_rooms,
-    get_user_bookings_from_a_lawyer, get_users_table, join_room, leave_room, release_slot,
-    reserve_slot, store_probono_docs, update_admin_calendar_event, update_task_status,
-    update_unavailable_slot,
+    get_my_client_bookings, get_my_client_bookings_summary, get_my_unavailable_slots,
+    get_paralegal_resources, get_rooms, get_user_bookings_from_a_lawyer, get_users_table,
+    join_room, leave_room, release_slot, reserve_slot, store_probono_docs,
+    update_admin_calendar_event, update_task_status, update_unavailable_slot,
 };
 
 use crate::components::api::account_country::{get_account_country, set_account_country};
@@ -149,7 +150,6 @@ use crate::components::services::host_registry::{start_host_registry_worker, Mai
 use crate::components::services::lawyer_cleanup_worker::start_lawyer_cleanup_worker;
 use crate::components::services::lawyer_renewal::start_lawyer_renewal_worker;
 use crate::components::services::lawyer_verification_worker::start_lawyer_verification_worker;
-use crate::components::services::{bug_log, log_ring_buffer};
 use crate::components::services::nostr_badge_outbox::start_nostr_badge_outbox_worker;
 use crate::components::services::nostr_keys::maintainer_secret_state;
 use crate::components::services::screening_retention::start_screening_retention_worker;
@@ -158,6 +158,7 @@ use crate::components::services::status_monitor::start_status_monitor;
 use crate::components::services::super_admin_bootstrap::bootstrap_super_admin;
 use crate::components::services::tab_access_cache::{start_tab_access_refresher, TabAccessCache};
 use crate::components::services::vd_report_outbox::start_vd_report_outbox_worker;
+use crate::components::services::{bug_log, log_ring_buffer};
 
 /// Health check endpoint. Probes the database with a cheap `SELECT 1` and returns 200
 /// with body "ok" only if it succeeds; returns 503 (via `ApiError::ServiceUnavailable`)
@@ -925,6 +926,11 @@ async fn main() -> std::io::Result<()> {
                             .wrap(from_fn(bearer_auth_middleware))
                             .route(web::get().to(get_account_badge)),
                     )
+                    .service(
+                        web::resource("/account/badge/history")
+                            .wrap(from_fn(bearer_auth_middleware))
+                            .route(web::get().to(get_account_badge_history)),
+                    )
                     // Notifications (any authenticated role, self-scoped)
                     .service(
                         web::scope("/notifications")
@@ -1272,6 +1278,10 @@ async fn main() -> std::io::Result<()> {
                             // "my consultations" list get_my_bookings/{lawyer_id} above can't,
                             // since that route is scoped to a single lawyer.
                             .route("/my_client_bookings", web::get().to(get_my_client_bookings))
+                            .route(
+                                "/my_client_bookings/summary",
+                                web::get().to(get_my_client_bookings_summary),
+                            )
                             .route("/user", web::get().to(get_user_info))
                             // Any authenticated user's own lud16 (unlike payment_settings
                             // below, not lawyer-gated) — needed so a client has a refund

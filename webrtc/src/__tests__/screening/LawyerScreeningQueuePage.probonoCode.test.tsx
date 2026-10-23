@@ -8,7 +8,6 @@ import {
   updateScreeningDecision,
 } from "../../components/Screening/screeningApi";
 import { showAlert } from "../../components/Utils/AlertContext";
-import { notifyClient } from "../../components/Utils/notifyMessaging";
 
 jest.mock("../../components/Screening/screeningApi", () => ({
   __esModule: true,
@@ -35,17 +34,17 @@ jest.mock("../../components/Utils/documentViewer", () => ({
   resolveDocumentUrl: jest.fn(() => Promise.resolve("https://example.test/doc")),
 }));
 
-jest.mock("../../components/Utils/notifyMessaging", () => ({
+const mockApiPost = jest.fn();
+jest.mock("../../components/Utils/apiClient", () => ({
+  ...jest.requireActual("../../components/Utils/apiClient"),
   __esModule: true,
-  notifyClient: jest.fn(() => Promise.resolve(true)),
-  probonoApprovedDmBody: jest.fn(() => "approved, see the app"),
+  default: { post: (...a: unknown[]) => mockApiPost(...a) },
 }));
 
 const mockedList = listScreeningSubmissions as jest.Mock;
 const mockedLegacy = listLegacyApprovals as jest.Mock;
 const mockedDecide = updateScreeningDecision as jest.Mock;
 const mockedAlert = showAlert as jest.Mock;
-const mockedNotify = notifyClient as jest.Mock;
 
 const SUBMISSION = {
   id: 12,
@@ -111,7 +110,7 @@ describe("LawyerScreeningQueuePage — the pro-bono code on a decision", () => {
     mockedLegacy.mockResolvedValue([]);
     // `clearMocks` resets calls but not implementations, so a test that makes the DM reject
     // would otherwise leak that into every test after it.
-    mockedNotify.mockResolvedValue(true);
+    mockApiPost.mockReset();
 
     // jsdom reports 0px, so every `useMediaQuery` breakpoint has to be answered explicitly.
     // Matching everything puts the page on its phone card path, which renders the same
@@ -176,64 +175,22 @@ describe("LawyerScreeningQueuePage — the pro-bono code on a decision", () => {
     expect(await screen.findByText("Gain page")).toBeInTheDocument();
   });
 
-  it("tells the applicant to check the app once the approval is recorded, without any code", async () => {
-    // The decision response no longer carries the code; it is shown in-app after login.
-    mockedDecide.mockResolvedValue({
-      ...SUBMISSION,
-      status: "approved",
-      client_npub: SUBMISSION.client_npub,
-    });
-    renderQueue();
-    await approve();
-
-    await waitFor(() =>
-      expect(mockedNotify).toHaveBeenCalledWith(SUBMISSION.client_npub, "approved, see the app"),
-    );
-  });
-
-  it("sends nothing when the decision names no applicant npub", async () => {
-    mockedDecide.mockResolvedValue({ ...SUBMISSION, status: "approved", client_npub: null });
+  it("records an approval without writing a chat message; the server's notification tells the applicant", async () => {
+    mockedDecide.mockResolvedValue({ ...SUBMISSION, status: "approved", client_npub: SUBMISSION.client_npub });
     renderQueue();
     await approve();
 
     await waitFor(() => expect(mockedAlert).toHaveBeenCalledWith(expect.any(String), "success"));
-    expect(mockedNotify).not.toHaveBeenCalled();
+    expect(mockApiPost).not.toHaveBeenCalledWith("/api/chat/send", expect.anything());
   });
 
-  it("sends nothing on a rejection", async () => {
-    mockedDecide.mockResolvedValue({
-      ...SUBMISSION,
-      status: "rejected",
-    });
+  it("writes no chat message on a rejection either", async () => {
+    mockedDecide.mockResolvedValue({ ...SUBMISSION, status: "rejected" });
     renderQueue();
 
     fireEvent.click(await screen.findByRole("button", { name: "Deny request #12" }));
-    await waitFor(() => expect(mockedDecide).toHaveBeenCalled());
-
     await waitFor(() => expect(mockedAlert).toHaveBeenCalledWith(expect.any(String), "success"));
-    expect(mockedNotify).not.toHaveBeenCalled();
-  });
-
-  it("still reports a recorded decision when the message cannot be delivered", async () => {
-    // The decision is already committed server-side by this point. A relay that will not take
-    // the DM must not make a saved approval look like it failed — and must not reject
-    // unhandled, since the app buffers those into bug reports.
-    mockedNotify.mockRejectedValue(new Error("relay unreachable"));
-    mockedDecide.mockResolvedValue({
-      ...SUBMISSION,
-      status: "approved",
-      client_npub: SUBMISSION.client_npub,
-    });
-    const onUnhandled = jest.fn();
-    process.on("unhandledRejection", onUnhandled);
-
-    renderQueue();
-    await approve();
-
-    await waitFor(() => expect(mockedAlert).toHaveBeenCalledWith(expect.any(String), "success"));
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(onUnhandled).not.toHaveBeenCalled();
-    process.off("unhandledRejection", onUnhandled);
+    expect(mockApiPost).not.toHaveBeenCalledWith("/api/chat/send", expect.anything());
   });
 
   it("shows no banner for an unrelated failure", async () => {

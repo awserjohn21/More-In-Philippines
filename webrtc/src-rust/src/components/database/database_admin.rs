@@ -580,18 +580,27 @@ pub async fn get_data(
     Ok(HttpResponse::Ok().json(documents))
 }
 
-/// Fetches pending approval requests for the authenticated lawyer.
+/// Lists the pro bono requests addressed to the signed-in lawyer, for the screening queue and the
+/// notification bell. If a client's request never shows up there, this list came back without it.
 ///
-/// Returns a list of `RequestApproval` objects in JSON format.
+/// `?pending=true` returns only requests not yet approved or rejected, which is all the bell
+/// shows; without it every request is returned, as the screening queue needs.
 /// Requires a valid Bearer token.
 pub async fn fetch_approvals(
     claims: Claims,
     pool: web::Data<sqlx::PgPool>,
+    query: web::Query<std::collections::HashMap<String, String>>,
 ) -> Result<HttpResponse, ApiError> {
+    let pending_only = query.get("pending").is_some_and(|v| v == "true");
+    // NULL-safe on purpose: the status CHECK admits NULL, and the bell has always counted a
+    // request with no status as undecided.
     let result = sqlx::query_as!(
         RequestApproval,
-        r#"Select id, lawyer_id, client_id AS "client_id?", matter_id, document1, document2, status, created_at::date as created_at, updated_at::date as updated_at from probono_requests WHERE lawyer_id = $1"#,
-        claims.user_id
+        r#"Select id, lawyer_id, client_id AS "client_id?", matter_id, document1, document2, status, created_at::date as created_at, updated_at::date as updated_at from probono_requests
+           WHERE lawyer_id = $1
+             AND ($2 = false OR status IS NULL OR status NOT IN ('approved', 'rejected'))"#,
+        claims.user_id,
+        pending_only
     ).
     fetch_all(pool.get_ref())
     .await;

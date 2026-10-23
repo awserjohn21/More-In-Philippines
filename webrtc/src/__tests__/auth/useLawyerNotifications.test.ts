@@ -16,6 +16,7 @@ function respond(
   approvals: unknown,
   screening: unknown = [],
   referrals: unknown = [],
+  notifications: unknown = [],
 ) {
   const settle = (payload: unknown) =>
     payload instanceof Error ? Promise.reject(payload) : Promise.resolve({ data: payload });
@@ -26,6 +27,7 @@ function respond(
     // Routed explicitly rather than left to the fallback: the hook gained a fourth source, and
     // a catch-all returning `approvals` fed the same rows in twice.
     if (url.includes('/api/referrals')) return settle(referrals);
+    if (url.includes('/api/notifications')) return settle(notifications);
     return settle(approvals);
   });
 }
@@ -132,6 +134,62 @@ describe('useLawyerNotifications', () => {
     await waitFor(() => expect(result.current.loading).toBe(false));
     expect(result.current.bookings).toBe(1);
     expect(result.current.proBono).toBe(0);
+  });
+
+  it('asks each source only for the items the bell can show', async () => {
+    // Runs every minute on every lawyer page: downloading whole histories to discard most of
+    // them in the browser is what this guards against.
+    respond([], []);
+
+    renderHook(() => useLawyerNotifications());
+
+    await waitFor(() => expect(mockedGet).toHaveBeenCalledTimes(5));
+    expect(mockedGet).toHaveBeenCalledWith('/db_api/lawyer_bookings', { params: { pending: true } });
+    expect(mockedGet).toHaveBeenCalledWith('/db_api/approvals', { params: { pending: true } });
+    expect(mockedGet).toHaveBeenCalledWith('/screening/submissions', {
+      params: { role: 'lawyer', status: 'pending' },
+    });
+    expect(mockedGet).toHaveBeenCalledWith('/api/referrals', {
+      params: { role: 'received', status: 'pending' },
+    });
+    expect(mockedGet).toHaveBeenCalledWith('/api/notifications', {
+      params: { limit: 50, offset: 0, unread: true },
+    });
+  });
+
+  it.each([
+    ['referral_accepted', 'Referral accepted'],
+    ['referral_declined', 'Referral declined'],
+  ])('tells the referring lawyer about a %s from the server, linking to Counsel', async (notifType, title) => {
+    // Replaces the chat message the colleague's browser used to send, which never showed
+    // inside an end-to-end encrypted conversation.
+    respond([], [], [], [], [{
+      id: 41, notif_type: notifType, title, body: '{"referred_lawyer_npub":"npub1colleague"}',
+      reference_id: 77, created_at: '2026-10-20T07:00:00Z', read_at: null,
+    }]);
+
+    const { result } = renderHook(() => useLawyerNotifications());
+
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(result.current.items).toEqual([
+      expect.objectContaining({ id: 'notification-41', kind: 'referral', title, href: '/admin/counsel', sourceNotificationId: 41 }),
+    ]);
+  });
+
+  it('tells the lawyer an on-chain payment arrived, including a hire with no booking', async () => {
+    respond([], [], [], [], [{
+      id: 52, notif_type: 'payment_received', title: 'Payment received',
+      body: '{"client_npub":"npub1client","amount_sats":25000,"txid":"abc123"}',
+      reference_id: 9, created_at: '2026-10-20T07:10:00Z', read_at: null,
+    }]);
+
+    const { result } = renderHook(() => useLawyerNotifications());
+
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(result.current.items).toEqual([
+      expect.objectContaining({ id: 'notification-52', kind: 'payment', title: 'Payment received', href: '/admin/gain' }),
+    ]);
+    expect(result.current.items[0].detail).toContain('25,000 sats');
   });
 
   it('orders newest first and sorts undated items last', async () => {

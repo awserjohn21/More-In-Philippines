@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, lawyer_id, client_id, start_time, end_time, status, reason, attorney_confirmed, sp.payment_tier, sp.lightning_payment_hash, sp.payment_proof_key, NULL::varchar AS event_type, NULL::text AS title, NULL::text AS description FROM public.lawyer_time_slots s LEFT JOIN public.slot_payments sp ON sp.slot_id = s.id WHERE lawyer_id = $1 AND status = 'booked' ORDER BY start_time ASC",
+  "query": "SELECT s.id, s.lawyer_id, s.client_id, u.npub AS \"client_npub?\", s.start_time, s.end_time, s.status, s.reason, s.attorney_confirmed, sp.payment_tier, sp.lightning_payment_hash, sp.payment_proof_key, s.created_at, s.matter_id\n         FROM public.lawyer_time_slots s\n         LEFT JOIN public.slot_payments sp ON sp.slot_id = s.id\n         LEFT JOIN public.users u ON u.id = s.client_id\n         WHERE s.lawyer_id = $1 AND s.status = 'booked'\n           AND ($2 = false OR s.attorney_confirmed = false)\n         ORDER BY s.start_time ASC",
   "describe": {
     "columns": [
       {
@@ -20,63 +20,64 @@
       },
       {
         "ordinal": 3,
+        "name": "client_npub?",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 4,
         "name": "start_time",
         "type_info": "Timestamptz"
       },
       {
-        "ordinal": 4,
+        "ordinal": 5,
         "name": "end_time",
         "type_info": "Timestamptz"
       },
       {
-        "ordinal": 5,
+        "ordinal": 6,
         "name": "status",
         "type_info": "Varchar"
       },
       {
-        "ordinal": 6,
+        "ordinal": 7,
         "name": "reason",
         "type_info": "Text"
       },
       {
-        "ordinal": 7,
+        "ordinal": 8,
         "name": "attorney_confirmed",
         "type_info": "Bool"
       },
       {
-        "ordinal": 8,
+        "ordinal": 9,
         "name": "payment_tier",
         "type_info": "Varchar"
       },
       {
-        "ordinal": 9,
+        "ordinal": 10,
         "name": "lightning_payment_hash",
         "type_info": "Text"
       },
       {
-        "ordinal": 10,
+        "ordinal": 11,
         "name": "payment_proof_key",
         "type_info": "Text"
       },
       {
-        "ordinal": 11,
-        "name": "event_type",
-        "type_info": "Varchar"
-      },
-      {
         "ordinal": 12,
-        "name": "title",
-        "type_info": "Text"
+        "name": "created_at",
+        "type_info": "Timestamptz"
       },
       {
         "ordinal": 13,
-        "name": "description",
-        "type_info": "Text"
+        "name": "matter_id",
+        "type_info": "Int8"
       }
     ],
     "parameters": {
       "Left": [
-        "Int8"
+        "Int8",
+        "Bool"
       ]
     },
     "nullable": [
@@ -86,15 +87,15 @@
       false,
       false,
       false,
+      false,
       true,
       false,
       true,
       true,
       true,
-      null,
-      null,
-      null
+      true,
+      true
     ]
   },
-  "hash": "731dc998b75b47e8a0ed00506f7161304748986de48e428da392a3d778f442b9"
+  "hash": "0641d20777865f9e4d0d4a9853a0b48b3238fee4f65dc11638889255256a31b0"
 }
