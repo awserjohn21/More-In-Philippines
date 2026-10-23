@@ -13,6 +13,7 @@ Run (git ignores no __pycache__ here, hence the variable):
 import base64
 import json
 import os
+import re
 import subprocess
 import time
 import unittest
@@ -255,6 +256,21 @@ class NgitUsesOnlyWhatTheCoordinatorAllows(unittest.TestCase):
     def test_the_integration_legs_use_the_compose_override(self):
         spec = self.ng["jobs"]["integration-tests"]
         self.assertEqual(spec["env"]["COMPOSE_FILE"], f"docker-compose.yaml:{OVERRIDE}")
+
+    # dind has 12 GB and nothing else prunes it; --rmi all would also remove
+    # the backend image the other legs are still running.
+    def test_teardown_removes_the_legs_own_images(self):
+        run = step_named(self.ng, "integration-tests", "Tear down this leg's Compose stack")["run"]
+        removals = [l for l in logical_lines(run) if l.startswith("docker image rm ")]
+        self.assertEqual(len(removals), 1, run)
+        # Read as text: PyYAML cannot load the override's !reset tags.
+        images = re.findall(r"^\s+image: ([\w.-]+):\$\{COMPOSE_PROJECT_NAME",
+                            (WEBRTC / OVERRIDE).read_text(), re.M)
+        self.assertEqual(len(images), 2)
+        for image in images:
+            with self.subTest(image=image):
+                self.assertIn(f'"{image}:$COMPOSE_PROJECT_NAME"', removals[0])
+        self.assertNotIn("--rmi", run)
 
 
 class TheComposeOverrideMountsNoFolders(unittest.TestCase):
