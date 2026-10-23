@@ -224,7 +224,7 @@ function TabPermissionsEditor() {
             aria-label="What a paralegal sees"
             sx={{
               flex: "1 1 260px", minWidth: 0, display: "flex", flexDirection: "column", gap: 1.25,
-              p: 2.25, borderRadius: "12px", bgcolor: "brand.thead", color: "brand.onDark",
+              p: 2.25, borderRadius: "12px", bgcolor: "brand.sidebar", color: "brand.onDark",
             }}
           >
             <Typography sx={{ fontSize: "0.6rem", letterSpacing: "0.16em", textTransform: "uppercase", opacity: 0.8 }}>

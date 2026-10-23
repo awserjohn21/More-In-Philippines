@@ -133,10 +133,15 @@ function LogDetails({ item }: { item: AuditLogItem }) {
       <Typography sx={{ fontSize: "0.76rem", color: "text.secondary" }}>Details</Typography>
       <Box
         component="pre"
-        sx={{
-          m: 0, p: 1.25, borderRadius: "8px", bgcolor: "brand.thead", color: "brand.onDark",
-          fontFamily: "monospace", fontSize: "0.74rem", whiteSpace: "pre-wrap", wordBreak: "break-all",
-        }}
+        sx={[
+          {
+            m: 0, p: 1.25, borderRadius: "8px",
+            fontFamily: "monospace", fontSize: "0.74rem", whiteSpace: "pre-wrap", wordBreak: "break-all",
+          },
+          (t) => t.palette.mode === "dark"
+            ? { bgcolor: t.palette.brand.thead, color: t.palette.brand.onDark }
+            : { bgcolor: t.palette.background.paper, color: t.palette.text.primary, border: `1px solid ${t.palette.divider}` },
+        ]}
       >
         {item.details ? JSON.stringify(item.details, null, 2) : "—"}
       </Box>
