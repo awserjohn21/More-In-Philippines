@@ -1,4 +1,6 @@
-import { act, render, screen, waitFor, cleanup, fireEvent, within } from "@testing-library/react";
+import { act, render, renderHook, screen, waitFor, cleanup, fireEvent, within } from "@testing-library/react";
+import type { ReactNode } from "react";
+import { ThemeProvider, getContrastRatio } from "@mui/material/styles";
 
 // AppCalendar pulls in @event-calendar/core (Svelte ESM, unparseable under Jest — see
 // AppCalendar.test.tsx). AdminCalendar doesn't need real calendar-library behavior here: it
@@ -83,8 +85,9 @@ jest.mock("../../components/States/AuthStates", () => ({
     selector({ accessToken: "fake-token" }),
 }));
 
-import AdminCalendar from "../../components/Admin/Calendar/AdminCalendar";
+import AdminCalendar, { useEventPalette } from "../../components/Admin/Calendar/AdminCalendar";
 import api from "../../components/Utils/apiClient";
+import { lightTheme } from "../../theme";
 import type { AdminCalendarEventResponse } from "../../components/Admin/Calendar/adminCalendarApi";
 
 function makeEvent(overrides: Partial<AdminCalendarEventResponse>): AdminCalendarEventResponse {
@@ -584,5 +587,20 @@ describe("AdminCalendar — create, filter and legend", () => {
     for (const label of ["To do", "In progress", "Done"]) {
       expect(within(legend()).getByText(label)).toBeInTheDocument();
     }
+  });
+});
+
+describe("AdminCalendar — light mode", () => {
+  // The calendar library writes every event's title in primary.contrastText, white in light
+  // mode, so each fill has to carry white text at 4.5:1.
+  it("keeps event text readable on every event colour", () => {
+    const { result } = renderHook(() => useEventPalette(), {
+      wrapper: ({ children }: { children: ReactNode }) => <ThemeProvider theme={lightTheme}>{children}</ThemeProvider>,
+    });
+    const ink = lightTheme.palette.primary.contrastText;
+    const unreadable = Object.entries(result.current)
+      .filter(([, fill]) => getContrastRatio(fill, ink) < 4.5)
+      .map(([kind, fill]) => `${kind} ${fill} ${getContrastRatio(fill, ink).toFixed(2)}:1`);
+    expect(unreadable).toEqual([]);
   });
 });

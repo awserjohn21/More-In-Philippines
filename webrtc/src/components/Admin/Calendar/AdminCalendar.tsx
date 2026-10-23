@@ -77,7 +77,9 @@ export function useEventPalette(): EventPalette {
   const theme = useTheme();
   return useMemo(() => ({
     pending: theme.palette.text.secondary,
-    inProgress: theme.palette.warning.main,
+    // Event titles are white in light mode, and white on the light amber is 3.25:1; the
+    // darker amber reads 5.25:1. Dark mode writes dark ink, which the brighter amber suits.
+    inProgress: theme.palette.mode === "dark" ? theme.palette.warning.main : theme.palette.warning.dark,
     done: theme.palette.success.main,
     note: theme.palette.info.main,
     unavailable: theme.palette.error.main,
