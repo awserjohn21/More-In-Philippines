@@ -71,14 +71,14 @@ describe("HostOrganizationsPanel", () => {
     expect(within(rowOf("Bacani Chambers")).getByText("Not proved")).toBeInTheDocument();
   });
 
-  it("disables Approve until the address is proved, and says why", async () => {
+  it("allows Approve before the address is proved, since listing no longer waits on it", async () => {
     mockedApi.get.mockResolvedValueOnce({ data: [org({ url_verified: false })] });
 
     render(<HostOrganizationsPanel />);
 
-    const approve = await within(await findRow("main-org")).findByRole("button", { name: "Approve" });
-    expect(approve).toBeDisabled();
-    expect(approve.closest("span")).toHaveAttribute("title", expect.stringMatching(/not proved/i));
+    const row = await findRow("main-org");
+    expect(within(row).getByText("Not proved")).toBeInTheDocument();
+    expect(await within(row).findByRole("button", { name: "Approve" })).toBeEnabled();
   });
 
   it("approves an organization and refreshes the list", async () => {

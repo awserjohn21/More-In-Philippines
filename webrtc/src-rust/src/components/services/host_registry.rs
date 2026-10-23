@@ -4,9 +4,11 @@
 //! but missing from the app", the answer is in these rows: still pending, the address not
 //! proved yet, or the directory entry not published.
 //!
-//! Nothing here is trusted from the network until a person approves it. Applications arrive as
-//! signed events, are checked (`host_registration`), compared with what is stored
-//! (`host_registry_intake::decide`) and written as `pending`; approval needs a proved address.
+//! Applications arrive as signed events, are checked (`host_registration`), compared with what
+//! is stored (`host_registry_intake::decide`) and written as `pending`. Every sync then approves
+//! the pending ones on its own, whether or not the address is proved yet: the proof is recorded
+//! for the maintainer to judge, and Suspend or Remove takes an organization off the list. A
+//! suspended or removed organization is never approved again by the sync.
 
 use std::time::Duration;
 
@@ -26,7 +28,7 @@ use super::nostr_org_directory::{
 use crate::components::errors::ApiError;
 use crate::components::structs::host_organizations::{
     HostOrganization, HostOrganizationAdmin, IngestReport, PublicHostOrganization, STATUS_ACTIVE,
-    STATUS_REMOVED, STATUS_SUSPENDED,
+    STATUS_PENDING, STATUS_REMOVED, STATUS_SUSPENDED,
 };
 
 /// A stranger can publish a registration, so how many may wait for a person is bounded.
@@ -51,10 +53,6 @@ pub fn require_approvable(org: &HostOrganization) -> Result<(), ApiError> {
         STATUS_REMOVED => Err(ApiError::Conflict(
             "This organization was removed; it has to apply again after it is re-added by hand."
                 .to_string(),
-        )),
-        _ if org.url_verified_at.is_none() => Err(ApiError::ConflictWithCode(
-            "The organization's site has not proved it controls this address yet.".to_string(),
-            "URL_NOT_VERIFIED",
         )),
         _ => Ok(()),
     }
@@ -385,8 +383,8 @@ pub async fn reverify(pool: &PgPool, id: i32) -> Result<HostOrganization, ApiErr
     get(pool, id).await
 }
 
-/// Proves the address again, then publishes the maintainer-signed entry and activates. The
-/// address is re-proved here because the earlier proof may be hours old.
+/// Checks the address once more and records the result, then publishes the maintainer-signed
+/// entry and activates, whatever the check said.
 pub async fn approve(
     pool: &PgPool,
     id: i32,
@@ -394,13 +392,12 @@ pub async fn approve(
 ) -> Result<HostOrganization, ApiError> {
     let org = get(pool, id).await?;
     require_approvable(&org)?;
-    if let Err(reason) = verify_host_identity(&org, allow_private_urls()).await {
-        set_url_verified(pool, id, false).await?;
-        return Err(ApiError::ConflictWithCode(
-            format!("The organization's site did not prove it controls this address: {reason}."),
-            "URL_NOT_VERIFIED",
-        ));
+    // Recorded for the maintainer to judge, not a condition: listing does not wait on it.
+    let proved = verify_host_identity(&org, allow_private_urls()).await;
+    if let Err(reason) = &proved {
+        warn!(slug = %org.slug, %reason, "[HOST_REGISTRY] approved without a proved address");
     }
+    set_url_verified(pool, id, proved.is_ok()).await?;
     let event_id = publish_entry(&org, EntryStatus::Listed).await?;
     activate(pool, id, &event_id, actor).await?;
     get(pool, id).await
@@ -494,6 +491,28 @@ pub async fn verify_unproved(pool: &PgPool) -> Result<(), ApiError> {
     Ok(())
 }
 
+/// Only a pending organization is approved by the sync. A suspended one stays off the list until
+/// the maintainer approves it by hand, or the sync would undo every revocation.
+pub fn auto_approvable(org: &HostOrganization) -> bool {
+    org.status == STATUS_PENDING
+}
+
+/// Approves every organization still waiting. One that fails to publish stays pending and is
+/// tried again on the next sync, without holding up the others.
+pub async fn auto_approve_pending(pool: &PgPool) -> Result<(), ApiError> {
+    let waiting = sqlx::query_as::<_, HostOrganization>(&format!(
+        "SELECT {COLUMNS} FROM host_organizations WHERE status = 'pending' ORDER BY id"
+    ))
+    .fetch_all(pool)
+    .await?;
+    for org in waiting.iter().filter(|o| auto_approvable(o)) {
+        if let Err(e) = approve(pool, org.id, None).await {
+            warn!(slug = %org.slug, error = %e, "[HOST_REGISTRY] automatic approval failed; will retry");
+        }
+    }
+    Ok(())
+}
+
 async fn fetch_registrations() -> Result<Vec<Event>, ApiError> {
     let relays = registry_relays();
     if relays.is_empty() {
@@ -522,12 +541,13 @@ async fn fetch_registrations() -> Result<Vec<Event>, ApiError> {
     })
 }
 
-/// Reads registrations from the relays, folds them in, proves new addresses, and republishes
-/// entries whose public details changed.
+/// Reads registrations from the relays, folds them in, checks new addresses, approves the
+/// pending ones, and republishes entries whose public details changed.
 pub async fn sync_once(pool: &PgPool) -> Result<IngestReport, ApiError> {
     let events = fetch_registrations().await?;
     let outcome = ingest_events(pool, &events, MAX_PENDING_ROWS).await?;
     verify_unproved(pool).await?;
+    auto_approve_pending(pool).await?;
     for id in outcome.republish_ids {
         let org = get(pool, id).await?;
         match publish_entry(&org, EntryStatus::Listed).await {
@@ -567,8 +587,6 @@ mod tests {
     };
     use std::sync::atomic::{AtomicU32, Ordering};
 
-    const STATUS_PENDING: &str = "pending";
-
     fn org(status: &str, verified: bool) -> HostOrganization {
         let now = Utc::now();
         HostOrganization {
@@ -591,14 +609,19 @@ mod tests {
     }
 
     #[test]
-    fn approve_requires_verified_url() {
-        let err = require_approvable(&org(STATUS_PENDING, false)).unwrap_err();
-        assert!(
-            matches!(err, ApiError::ConflictWithCode(_, "URL_NOT_VERIFIED")),
-            "got {err:?}"
-        );
+    fn an_unproved_pending_organization_can_be_approved() {
+        assert!(require_approvable(&org(STATUS_PENDING, false)).is_ok());
         assert!(require_approvable(&org(STATUS_PENDING, true)).is_ok());
-        assert!(require_approvable(&org(STATUS_SUSPENDED, true)).is_ok());
+        assert!(require_approvable(&org(STATUS_SUSPENDED, false)).is_ok());
+    }
+
+    #[test]
+    fn only_pending_organizations_are_approved_automatically() {
+        assert!(auto_approvable(&org(STATUS_PENDING, false)));
+        assert!(auto_approvable(&org(STATUS_PENDING, true)));
+        assert!(!auto_approvable(&org(STATUS_SUSPENDED, true)));
+        assert!(!auto_approvable(&org(STATUS_REMOVED, true)));
+        assert!(!auto_approvable(&org(STATUS_ACTIVE, true)));
     }
 
     #[test]
