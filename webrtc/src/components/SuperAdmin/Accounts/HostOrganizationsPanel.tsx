@@ -43,9 +43,6 @@ const STATUS_TONE: Record<OrganizationStatus, "default" | "sage" | "caution"> = 
 function approveBlockedReason(org: HostOrganizationRow): string | null {
   if (org.status === "active") return "Already approved.";
   if (org.status === "removed") return "A removed organization cannot be approved.";
-  if (!org.url_verified) {
-    return "The site has not proved it controls this address (not proved yet). Use Re-check once it is set up.";
-  }
   return null;
 }
 
@@ -161,8 +158,9 @@ function HostOrganizationsPanel() {
         <>
           <SectionRule label="Organizations" />
           <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-            Hosts that applied. An organization is listed in the app only after its site has proved
-            it controls its address and you approve it.
+            Hosts that applied. An organization is listed in the app automatically when it applies,
+            whether or not its site has proved its address; suspend or remove one that does not
+            meet your requirements.
           </Typography>
           <Stack direction="row" spacing={1} sx={{ mb: 2, flexWrap: "wrap" }}>
             <Button variant="contained" onClick={syncNow} disabled={busy !== null} sx={ACTION_SX}>
