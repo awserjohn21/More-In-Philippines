@@ -125,6 +125,7 @@ import { showAlert, showConfirm } from "../Utils/AlertContext";
 import { applyRnnoiseToStream } from "../Utils/NoiseSuppression";
 import { applyVoiceEnhancementToStream } from "../Utils/VoiceEnhancement";
 import { buildAudioConstraint } from "../Utils/buildAudioConstraint";
+import { changedDevices, openCamera, openMicrophone } from "./switchDevices";
 import {
   buildVideoConstraint,
   describeCaptureSettings,
@@ -180,6 +181,9 @@ interface VideoChatProps {
   /** Reports a mid-call speaker change back to the owner (SessionPage), same reasoning
    * as onAudioPrefsChange above. */
   onSpeakerDeviceChange?: (speakerDeviceId: string) => void;
+  /** Reports a camera or microphone picked mid-call, so a reconnect opens the same devices and
+   * later mic rebuilds reopen the new one rather than the first. */
+  onDevicesChange?: (ids: { cameraId?: string; micId?: string }) => void;
   onScreenShareChange?: (isSharing: boolean) => void;
   role?: string | null;
   onLobbyStateChange?: (state: LobbyState) => void;
@@ -590,6 +594,7 @@ const VideoChat: React.FC<VideoChatProps> = ({
   voiceEnhancement = true,
   onAudioPrefsChange,
   onSpeakerDeviceChange,
+  onDevicesChange,
   onScreenShareChange,
   role,
   onLobbyStateChange,
@@ -2130,6 +2135,92 @@ const buildDspChainSafe = async (
   // calls the CURRENT closure -- reapplyAudioDsp itself captures render-scoped values
   // (e.g. micDeviceId) and is redefined every render, unlike the refs above it closes over.
   reapplyAudioDspRef.current = reapplyAudioDsp;
+
+  /**
+   * Moves the call to the camera picked in Settings. The old camera keeps sending until the new
+   * one is open, so a camera that won't open changes nothing. While a screen is shared, peers keep
+   * the screen; stopping the share sends them this camera, which it reads from localStreamRef.
+   */
+  const switchCamera = async (deviceId: string): Promise<boolean> => {
+    const track = await openCamera(deviceId, isCameraOffRef.current);
+    if (!track) return false;
+    const previous = localStreamRef.current?.getVideoTracks() ?? [];
+    for (const stream of new Set([localStreamRef.current, rawStreamRef.current])) {
+      if (!stream) continue;
+      stream.getVideoTracks().forEach((t) => stream.removeTrack(t));
+      stream.addTrack(track);
+    }
+    if (!screenTrackRef.current) {
+      replaceVideoTrackInPeers(track);
+      const preview = localVideoRef.current;
+      if (preview && localStreamRef.current) {
+        // Same stream object with a new track in it: reassigning makes the element pick it up.
+        preview.srcObject = null;
+        preview.srcObject = localStreamRef.current;
+        preview.play().catch(console.warn);
+      }
+    }
+    refreshLocalRecordingSource();
+    previous.forEach((t) => { if (t !== track) t.stop(); });
+    return true;
+  };
+
+  /**
+   * Moves the call to the microphone picked in Settings, through the same noise chain the current
+   * one runs, with mute kept. Mirrors reapplyAudioDsp's re-acquire path: the old mic keeps sending
+   * until the new chain is swapped in, so a mic that won't open changes nothing.
+   */
+  const switchMicrophone = async (
+    deviceId: string,
+    prefs: { noiseCancellation: boolean; voiceEnhancement: boolean },
+  ): Promise<boolean> => {
+    const runId = ++dspRunIdRef.current;
+    const opened = await openMicrophone(deviceId, prefs.noiseCancellation);
+    if (!opened) return false;
+    if (runId !== dspRunIdRef.current) {
+      opened.getTracks().forEach((t) => t.stop());
+      return true;
+    }
+
+    const raw = rawStreamRef.current;
+    const oldCtx = dspContextRef.current;
+    const oldRnnoiseCleanup = rnnoiseCleanupRef.current;
+    const oldEnhanceCleanup = enhanceCleanupRef.current;
+    const oldSignalTimer = signalCheckTimerRef.current;
+
+    const video = localStreamRef.current?.getVideoTracks() ?? [];
+    const merged = new MediaStream([...video, ...opened.getAudioTracks()]);
+    let rebuilt: DspChainResult;
+    try {
+      rebuilt = await buildDspChain(merged, prefs);
+    } catch (err: unknown) {
+      dspLog.error(`switch mic: chain build failed, keeping current mic (${err instanceof Error ? err.message : String(err)})`);
+      opened.getTracks().forEach((t) => t.stop());
+      return false;
+    }
+    if (runId !== dspRunIdRef.current) {
+      discardStaleDspChain(rebuilt);
+      opened.getTracks().forEach((t) => t.stop());
+      return true;
+    }
+
+    const audioTrack = rebuilt.stream.getAudioTracks()[0] ?? null;
+    applyMuteState(audioTrack);
+    pushMicAudioToPeers(audioTrack);
+    rawStreamRef.current = merged;
+    localStreamRef.current = rebuilt.stream;
+    attachSpeakerAnalyser("__local__", rebuilt.stream);
+    refreshLocalRecordingSource();
+    commitDspChain(rebuilt, merged);
+    if (oldSignalTimer !== null) window.clearTimeout(oldSignalTimer);
+    oldRnnoiseCleanup?.();
+    oldEnhanceCleanup?.();
+    oldCtx?.close().catch(() => {});
+    // Audio only: the video track lives on in `merged` and every peer's sender.
+    raw?.getAudioTracks().forEach((t) => t.stop());
+    dspLog.info("switch mic: new microphone swapped in");
+    return true;
+  };
 
   const startScreenShare = async (withAudio: boolean) => {
     if (!canCaptureDisplay()) {
@@ -5655,23 +5746,55 @@ const buildDspChainSafe = async (
           // is a harmless no-op, and a real change must always propagate regardless of
           // whether noise cancellation/voice enhancement were also touched.
           onSpeakerDeviceChange?.(selected.speakerId);
+          const prefs = {
+            noiseCancellation: selected.noiseCancel,
+            voiceEnhancement: selected.voiceEnhance,
+          };
           const changed =
             selected.noiseCancel !== noiseCancellation ||
             selected.voiceEnhance !== voiceEnhancement;
-          if (!changed) return;
           // SessionPage owns these prefs; report up rather than shadowing in local
           // state, which would desync on the `key={sessionRetryKey}` remount.
-          onAudioPrefsChange?.({
-            noiseCancellation: selected.noiseCancel,
-            voiceEnhancement: selected.voiceEnhance,
-          });
+          if (changed) onAudioPrefsChange?.(prefs);
+
+          // Compared with what the tracks report, not the props: on the browser's default device
+          // the dialog fills in the first device's id, and the props alone would reopen the same
+          // mic on every close.
+          const switching = changedDevices(
+            {
+              cameraId: localStreamRef.current?.getVideoTracks()[0]?.getSettings().deviceId ?? cameraDeviceId,
+              micId: rawStreamRef.current?.getAudioTracks()[0]?.getSettings().deviceId ?? micDeviceId,
+            },
+            selected,
+          );
+          if (switching.camera && !audioOnlyMode && !noMediaMode) {
+            void switchCamera(selected.cameraId).then((ok) => {
+              if (ok) onDevicesChange?.({ cameraId: selected.cameraId });
+              else showAlert("Couldn't switch to that camera. You're still using the previous one.", "warning");
+            });
+          }
+          if (switching.mic && !noMediaMode) {
+            // The new mic is built with the dialog's noise settings, so it covers a change to them too.
+            switchMicrophone(selected.micId, prefs)
+              .then((ok) => {
+                if (ok) {
+                  onDevicesChange?.({ micId: selected.micId });
+                  return;
+                }
+                showAlert("Couldn't switch to that microphone. You're still using the previous one.", "warning");
+                if (changed) return reapplyAudioDsp(prefs);
+              })
+              .catch((err: unknown) => {
+                dspLog.error(`switch mic: threw unexpectedly (${err instanceof Error ? err.message : String(err)})`);
+                showAlert("Couldn't switch to that microphone. You're still using the previous one.", "warning");
+              });
+            return;
+          }
+          if (!changed) return;
           // Backstop only -- every awaited step inside reapplyAudioDsp is now guarded and
           // resolves normally on its own known failure paths. This exists so a future edit
           // that adds a new unguarded await here doesn't go silent again the same way.
-          reapplyAudioDsp({
-            noiseCancellation: selected.noiseCancel,
-            voiceEnhancement: selected.voiceEnhance,
-          }).catch((err: unknown) => {
+          reapplyAudioDsp(prefs).catch((err: unknown) => {
             dspLog.error(`toggle: reapplyAudioDsp threw unexpectedly (${err instanceof Error ? err.message : String(err)})`);
             showAlert("Failed to apply audio settings. Your previous audio settings are still active.", "warning");
           });

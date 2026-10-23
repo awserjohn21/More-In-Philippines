@@ -16,7 +16,8 @@ use sqlx::PgPool;
 use tracing::error;
 
 use crate::components::authentication::global_auth::{
-    check_auth_bearer, create_jwt, error_response, extract_jti,
+    add_native_refresh_token, build_refresh_cookie, check_auth_bearer, create_jwt, error_response,
+    extract_jti,
 };
 use crate::components::enums::auth::TokenType;
 use crate::components::errors::ApiError;
@@ -25,11 +26,6 @@ use crate::components::services::badge_issuance::attempt_account_badge;
 use crate::components::services::nostr_roster::sync_host_group_roster;
 use crate::components::structs::user_invites::{
     CreateInviteRequest, InviteCounts, InviteItem, InviteMetadata, InvitePage, RedeemInviteRequest,
-};
-
-use actix_web::cookie::{
-    time::{Duration as CookieDuration, OffsetDateTime},
-    Cookie, SameSite,
 };
 
 const VALID_INVITED_ROLES: &[&str] = &["paralegal"];
@@ -566,13 +562,7 @@ pub async fn redeem_invite(
             &invite.invited_role,
         );
 
-    let refresh_cookie = Cookie::build(refresh_cookie_name, refresh_token.clone())
-        .path("/")
-        .http_only(true)
-        .same_site(SameSite::None)
-        .secure(true)
-        .expires(OffsetDateTime::now_utc() + CookieDuration::days(30))
-        .finish();
+    let refresh_cookie = build_refresh_cookie(refresh_token.clone(), refresh_cookie_name);
 
     if let Err(e) = crate::components::authentication::global_auth::store_refresh_session(
         pool.get_ref(),
@@ -594,13 +584,15 @@ pub async fn redeem_invite(
         &mut response,
         &refresh_cookie,
     );
-    response.json(serde_json::json!({
+    let mut resp_body = serde_json::json!({
         "status": "ok",
         "npub": user.npub,
         "role": invite.invited_role,
         "token": access_token,
         "approval_status": "approved",
-    }))
+    });
+    add_native_refresh_token(&mut resp_body, body.client, Some(&refresh_cookie));
+    response.json(resp_body)
 }
 
 #[cfg(test)]

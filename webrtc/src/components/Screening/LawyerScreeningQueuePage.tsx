@@ -45,7 +45,7 @@ import { EMPTY_DECLARATION, type DeclarationDraft } from "./declarationForm";
 import { savableFiles } from "./queueRows";
 import { downloadStoredDocument } from "../Utils/documentViewer";
 import { downloadBlob } from "../Utils/downloadFile";
-import { buildQueue, QueueRow } from "./queueRows";
+import { abroadWording, approveConfirmMessage, buildQueue, QueueRow } from "./queueRows";
 import { ScreeningStatus } from "./types";
 
 type QueueFilter = ScreeningStatus | "all";
@@ -89,8 +89,39 @@ function applicantLabel(row: QueueRow, namesByNpub: Record<string, string>): str
 }
 
 /** Label for the Type column. `hasForm` is what distinguishes the two submission kinds. */
+const LOCATION_WORDS: Record<string, string> = {
+  in_philippines: "in the Philippines",
+  outside_philippines: "outside the Philippines",
+  not_checked: "not checked",
+};
+
 function typeChip(row: QueueRow) {
   if (row.source === "legacy_approval") return <SoftChip label="Legacy pro bono" tone="caution" />;
+  // No certificate: the lawyer decides on the country, the device's location when asking (a
+  // client in the Philippines choosing another country shows here) and the reason.
+  if (row.withoutCertificate) {
+    const { label, caption, warning } = abroadWording(row);
+    return (
+      <Stack spacing={0.25} sx={{ py: 0.5 }}>
+        <SoftChip label={label} tone="sage" />
+        <Typography variant="caption" color="text.secondary">
+          {caption} Location when asking: {LOCATION_WORDS[row.locationCheck ?? "not_checked"]}
+        </Typography>
+        {warning && (
+          <Typography variant="caption" color="warning.main" sx={{ maxWidth: 260, whiteSpace: "normal" }}>
+            {warning}
+          </Typography>
+        )}
+        {row.reason && (
+          <Tooltip title={row.reason}>
+            <Typography variant="caption" noWrap sx={{ maxWidth: 260 }}>
+              “{row.reason}”
+            </Typography>
+          </Tooltip>
+        )}
+      </Stack>
+    );
+  }
   if (row.hasForm) return <SoftChip label="Pro-bono application" tone="sage" />;
   return <SoftChip label="Certificate of indigency" tone="default" />;
 }
@@ -311,7 +342,7 @@ export default function LawyerScreeningQueuePage() {
     const actionLabel = status === "approved" ? "Approve" : "Reject";
     const confirmed = await showConfirm(
       `${actionLabel} Request?`,
-      `This will mark the request as ${status}.`,
+      status === "approved" ? approveConfirmMessage(row) : `This will mark the request as ${status}.`,
       actionLabel,
       "Cancel",
     );

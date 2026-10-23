@@ -10,7 +10,7 @@ import LockOutlinedIcon from "@mui/icons-material/LockOutlined";
 import PersonOutlineIcon from "@mui/icons-material/PersonOutlined";
 import api from "../Utils/apiClient";
 import { convertToHex, fetchMetadataMany, resolveDisplayName } from "../Utils/NostrUtilsGlobal";
-import { directoryLawyerName, shortNpub } from "../Utils/npubDisplay";
+import { directoryLawyerName, legalNameOf, shortNpub } from "../Utils/npubDisplay";
 import VerifiedBadge from "../Utils/VerifiedBadge";
 import { chatEncryptionLabel } from "../Utils/chatEncryptionLabel";
 import { useProductName } from "../States/BrandingState";
@@ -30,6 +30,8 @@ interface LawyerOption {
   name: string;
   /** False while `name` is only the shortened key. */
   named: boolean;
+  /** Set when the directory has a legal name: a relay profile name never replaces it. */
+  legalName?: string;
   picture: string | null;
   areas: string[];
   hasBadge: boolean;
@@ -44,6 +46,7 @@ function toOption(l: LawyerApiRow): LawyerOption {
     npub: l.npub,
     name,
     named: name !== shortNpub(l.npub),
+    legalName: legalNameOf(l),
     picture: null,
     areas: l.specialization ?? [],
     hasBadge: !!l.has_badge,
@@ -164,7 +167,7 @@ export default function NewMessageDialog({ open, onClose, onPick, startingNpub, 
           const name = resolveDisplayName(meta);
           return {
             ...o,
-            name: name ?? o.name,
+            name: o.legalName ? o.name : name ?? o.name,
             named: o.named || !!name,
             picture: meta.picture?.trim() || o.picture,
           };

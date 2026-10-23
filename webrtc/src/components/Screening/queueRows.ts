@@ -1,4 +1,5 @@
-import { ScreeningStatus, ScreeningSubmission } from "./types";
+import { LocationCheck, ScreeningStatus, ScreeningSubmission } from "./types";
+import { COUNTRIES } from "../Utils/countries";
 
 /**
  * Normalises the two eligibility tables into one queue row.
@@ -44,6 +45,15 @@ export interface QueueRow {
   /** When the form was soft-deleted (the decision); null if it was never stamped. */
   formDeletedAt: string | null;
   reviewerNotes: string | null;
+  /**
+   * A Pro Bono request from outside the Philippines (migration 113): no certificate, so the
+   * lawyer weighs the client's country, whether their device was in the Philippines when they
+   * asked, and their reason. All null on older rows and legacy approvals.
+   */
+  withoutCertificate: boolean;
+  clientCountry: string | null;
+  locationCheck: LocationCheck | null;
+  reason: string | null;
 }
 
 /** A legacy `approval` row as `GET /db_api/approvals` returns it. */
@@ -84,6 +94,10 @@ export function submissionRow(item: ScreeningSubmission): QueueRow {
     signedDeclarationKey: item.signed_declaration_key ?? null,
     formDeletedAt: item.form_soft_deleted_at ?? null,
     reviewerNotes: item.reviewer_notes ?? null,
+    withoutCertificate: !item.certificate_key,
+    clientCountry: item.client_country ?? null,
+    locationCheck: item.location_check ?? null,
+    reason: item.reason ?? null,
   };
 }
 
@@ -106,6 +120,10 @@ export function legacyRow(item: LegacyApproval): QueueRow {
     signedDeclarationKey: null,
     formDeletedAt: null,
     reviewerNotes: null,
+    withoutCertificate: false,
+    clientCountry: null,
+    locationCheck: null,
+    reason: null,
   };
 }
 
@@ -162,3 +180,28 @@ export function formsAwaitingDownload(items: ScreeningSubmission[]): { ids: numb
   return { ids: rows.map((row) => row.id), earliest };
 }
 
+
+/** What the lawyer reads on a request made without a certificate. It names the client's country
+ *  rather than calling them "outside", and says why the certificate is missing and that the code is
+ *  not part of the Philippine 60. A client whose phone was in the Philippines when asking may have
+ *  chosen another country, so the lawyer is told, not blocked. */
+export function abroadWording(row: QueueRow): { label: string; caption: string; warning: string | null } {
+  const country = COUNTRIES.find((c) => c.code === row.clientCountry)?.label ?? row.clientCountry ?? "Unknown";
+  return {
+    label: `Pro Bono request · ${country}`,
+    caption: "No certificate is required there. Its code does not count toward your 60.",
+    warning:
+      row.locationCheck === "in_philippines"
+        ? "Their phone was in the Philippines when they asked. You may ask them for a Certificate of Indigency."
+        : null,
+  };
+}
+
+/** The approve confirmation. Outside the Philippines the code is minted for the client and is not
+ *  part of the Supreme Court's Philippine 60, which the lawyer should know before approving. */
+export function approveConfirmMessage(row: QueueRow): string {
+  const base = "This will mark the request as approved.";
+  return row.withoutCertificate
+    ? `${base} Approving gives this client a new Pro Bono code. It does not count toward your 60.`
+    : base;
+}

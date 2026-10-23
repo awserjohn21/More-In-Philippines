@@ -96,7 +96,7 @@ async fn audit(
         LogEventParams {
             category: "account_admin",
             event_type,
-            severity: if ok { "info" } else { "warn" },
+            severity: if ok { "info" } else { "warning" },
             actor_user_id: Some(claims.user_id),
             actor_npub: Some(&claims.sub),
             actor_role: Some(&claims.role),

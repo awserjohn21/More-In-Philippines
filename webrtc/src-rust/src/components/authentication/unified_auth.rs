@@ -22,8 +22,8 @@
 use actix_web::{web, HttpResponse};
 
 use crate::components::authentication::global_auth::{
-    build_refresh_cookie, create_jwt, extract_jti, refresh_cookie_name_for_role,
-    set_refresh_cookie, store_refresh_session, verify_challenge,
+    add_native_refresh_token, build_refresh_cookie, create_jwt, extract_jti,
+    refresh_cookie_name_for_role, set_refresh_cookie, store_refresh_session, verify_challenge,
 };
 use crate::components::enums::auth::TokenType;
 use crate::components::errors::ApiError;
@@ -382,7 +382,7 @@ pub async fn verify_unified_login(
         _ => "Login successful",
     };
 
-    let body = serde_json::json!({
+    let mut body = serde_json::json!({
         "status": status,
         "role": grant.role,
         "message": message,
@@ -392,6 +392,7 @@ pub async fn verify_unified_login(
         "rejection_feedback": grant.rejection_feedback,
         "verification_revoked": verification_revoked,
     });
+    add_native_refresh_token(&mut body, form.client, grant.refresh_cookie.as_ref());
 
     let mut response = HttpResponse::Ok();
     if let Some(cookie) = grant.refresh_cookie {

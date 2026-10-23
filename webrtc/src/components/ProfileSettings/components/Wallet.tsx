@@ -113,6 +113,7 @@ export default function WalletSettings({
         address: current.address,
         geohash: current.geohash,
         label: current.label,
+        practicingSince: current.practicing_since,
       };
 
       if (signerType === "nip-07") await publishMetadataExtension(opts);

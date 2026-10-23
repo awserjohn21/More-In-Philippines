@@ -23,6 +23,16 @@ pub struct SignupRequest {
     pub live_check_photo: Option<String>,
 }
 
+/// Who is signing in. Anything but these two is refused with 400, so a typo in the phone app
+/// fails loudly instead of quietly falling back to the web (cookie-only) behaviour.
+#[derive(Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum LoginClient {
+    #[default]
+    Web,
+    Native,
+}
+
 /// Request payload for verifying a login signature.
 #[derive(Deserialize)]
 pub struct VerifyLoginRequest {
@@ -32,6 +42,17 @@ pub struct VerifyLoginRequest {
     pub signature: String,
     /// The event payload associated with the login.
     pub event: NostrEventPayload,
+    /// `"native"` from the phone app, which cannot read the refresh cookie and so asks for the
+    /// token in the response body. Absent from the web login.
+    #[serde(default)]
+    pub client: LoginClient,
+}
+
+/// Body of `POST /api/login/refresh` for a caller that cannot send the refresh cookie.
+#[derive(Deserialize)]
+pub struct RefreshBody {
+    #[serde(default)]
+    pub refresh_token: Option<String>,
 }
 
 /// Request payload for promoting a user to lawyer status.
@@ -296,10 +317,17 @@ pub struct LawyerWithSpecialization {
     /// page and, if published, on public Nostr relays via kind 30777), only the underlying
     /// image/detail lookup stays self-scoped by JWT.
     pub has_badge: bool,
-    /// Name verified at approval (`lawyer_profiles.verified_name`); last-resort display name.
+    /// The lawyer's legal name, set at approval (`lawyer_profiles.verified_name`) and public (the Roll
+    /// of Attorneys already lists it): the lawyer card shows it first.
     pub verified_name: Option<String>,
     /// Last Nostr display name the lawyer saved through MIL - Online; fallback when relays fail.
     pub nostr_display_name: Option<String>,
+    /// Where the lawyer is, as a geohash saved with their profile (`lawyer_profiles.geohash`); the
+    /// app decodes it to sort "nearest". The city name is not stored: the app reads it from the
+    /// lawyer's Nostr profile (`label.municipality`).
+    pub geohash: Option<String>,
+    /// Whole years since admission to the bar, worked out from `lawyer_profiles.practicing_since`.
+    pub years_of_practice: Option<i32>,
 }
 
 /// Request wrapper for base64 encoded data.

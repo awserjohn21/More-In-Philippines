@@ -62,4 +62,6 @@ pub struct InviteMetadata {
 pub struct RedeemInviteRequest {
     pub token: String,
     pub npub: String,
+    #[serde(default)]
+    pub client: crate::components::structs::auth::LoginClient,
 }

@@ -39,7 +39,7 @@ import api from '../Utils/apiClient';
 import { usePracticeAreas } from '../Utils/practiceAreas';
 import { useGeolocation } from '../Utils/useGeolocation';
 import { convertToHex, fetchMetadataMany, sanitizeBio } from '../Utils/NostrUtilsGlobal';
-import { displayNameFromMetadata, directoryLawyerName } from '../Utils/npubDisplay';
+import { displayNameFromMetadata, directoryLawyerName, legalNameOf } from '../Utils/npubDisplay';
 import JoinSessionPreview from '../Video/JoinSessionPreview';
 import { useMyConsultations } from './useMyConsultations';
 import RescheduleDialog from './Calendar/RescheduleDialog';
@@ -61,6 +61,8 @@ const ALL_AREAS = 'all';
 interface Lawyer {
   id: string;
   name: string;
+  /** Legal name from the directory; kept over any relay profile name. */
+  legalName?: string;
   image: string;
   about?: string;
   npub?: string;
@@ -829,6 +831,7 @@ function CHome() {
           id: String(l.id),
           npub: l.npub,
           name: directoryLawyerName(l),
+          legalName: legalNameOf(l),
           image: '',
           hasBadge: l.has_badge,
         }));
@@ -864,7 +867,7 @@ function CHome() {
               if (!meta) return entry;
               return {
                 ...entry,
-                name: displayNameFromMetadata(meta) ?? entry.name,
+                name: entry.legalName ?? displayNameFromMetadata(meta) ?? entry.name,
                 image: meta.picture || entry.image,
                 about: sanitizeBio(meta.about || entry.about),
                 address: meta.address || entry.address,
