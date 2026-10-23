@@ -26,6 +26,11 @@ NPUB_B = "npub1pcdjsd2zfawxja5rjzw64d7y680wh7q9zg0jcw2x2dsx6758jjsse4cnpn"
 # Split so this file passes the guard it tests: any whole nsec literal is refused.
 NSEC_C = "nsec" + "1z53z70zf2e3hqlv2j7jtr0ktmrjl9lcvrynrxszdtfnhfqvwnw5q9xrv7z"
 TOKEN_HASH = "ab" * 32
+# Split for the same reason as NSEC_C: a whole key header is refused anywhere.
+PEM_PRIVATE = "-----BEGIN " + "PRIVATE KEY-----\nMIIBVQIBADANBgkqhkiG9w0BAQEFAASC\n-----END PRIVATE KEY-----\n"
+PEM_RSA = "-----BEGIN RSA " + "PRIVATE KEY-----\nMIIBOgIBAAJBAKj34GkxFhD90vcNLYLInFEX\n"
+PEM_OPENSSH = "-----BEGIN OPENSSH " + "PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAA\n"
+SERVICE_ACCOUNT = '{\n  "type": ' + '"service_account",\n  "project_id": "made-up"\n}\n'
 
 
 def make_dump(values=None, drop=None):
@@ -159,6 +164,34 @@ class GuardTest(unittest.TestCase):
         code, _ = self.run_guard(allow=f"{NPUB_A}\n{HEX_A}\n")
         self.assertEqual(code, 0)
 
+    def test_a_private_key_block_is_refused_in_any_file(self):
+        for rel, content in [
+            ("webrtc/test-deployer.txt", PEM_PRIVATE),
+            ("notes/rsa.md", PEM_RSA),
+            ("id_ed25519", PEM_OPENSSH),
+            ("escaped.json", '{"key": "' + PEM_PRIVATE.replace("\n", "\\n") + '"}'),
+        ]:
+            with self.subTest(rel=rel):
+                self.put(rel, content)
+                self.assertEqual([(f.path, f.kind) for f in self.findings()], [(rel, "private key")])
+                (self.tree / rel).unlink()
+
+    def test_a_google_service_account_key_is_refused(self):
+        self.put("webrtc/test-deployer.json", SERVICE_ACCOUNT)
+        self.assertEqual([f.kind for f in self.findings()], ["service account key"])
+        code, out = self.run_guard()
+        self.assertEqual(code, 1)
+        self.assertNotIn("made-up", out)
+
+    def test_a_listed_value_does_not_let_a_private_key_through(self):
+        self.put("key.txt", PEM_PRIVATE)
+        code, _ = self.run_guard(allow=PEM_PRIVATE)
+        self.assertEqual(code, 1)
+
+    def test_a_public_key_passes(self):
+        self.put("pub.pem.txt", "-----BEGIN PUBLIC KEY-----\nMFwwDQYJKoZIhvcNAQEBBQADSwAwSAJBAK\n")
+        self.assertEqual(self.findings(), [])
+
     def test_risky_paths_are_refused(self):
         for rel in [
             "shared_auto_db_backup_1.dump",
@@ -166,6 +199,9 @@ class GuardTest(unittest.TestCase):
             ".env",
             "webrtc/.env.test",
             "webrtc/localhost+2-key.pem",
+            "webrtc/localhost.key",
+            "certs/client.p12",
+            "certs/client.pfx",
             "webrtc/src-rust/data/GeoLite2-Country.mmdb",
         ]:
             with self.subTest(rel=rel):

@@ -14,9 +14,10 @@ written down, so the guard itself holds nothing worth leaking:
   - every npub, nsec, 64-hex value and email anywhere in the real dump or
     Postman files, plus the hex form of each real npub;
   - every value of PERSONAL_COLUMNS at least MIN_TEXT_LEN long.
-Any nsec not in the --allow file is refused too, real or not, as are files
-whose path alone means a backup, an env file, a TLS key or a MaxMind
-database (not ours to publish).
+Any nsec not in the --allow file is refused too, real or not, as is any
+private key block or Google service-account key, and files whose path alone
+means a backup, an env file, a TLS key or a MaxMind database (not ours to
+publish).
 """
 
 import argparse
@@ -83,6 +84,12 @@ SHAPES = {
     # The lookbehind is what keeps this linear: unanchored, every byte of a
     # base64 image starts a match attempt that runs to the end of the image.
     "email": re.compile(rb"(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}"),
+}
+# Refused wherever they appear and whatever --allow says: a key is never made
+# up for a test, and its header alone would let an allow entry pass them all.
+KEYS = {
+    "private key": re.compile(rb"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----"),
+    "service account key": re.compile(rb'"type"\s*:\s*"service_account"'),
 }
 MASKED_KINDS = {"npub", "nsec", "hex", "npub (hex form)"}
 COPY_HEADER = re.compile(r"^COPY public\.(\w+) \((.*)\) FROM stdin;$")
@@ -222,7 +229,7 @@ def _risky_path(rel):
     return (
         "db_backups" in rel.parts
         # .mmdb: MaxMind's GeoLite2 licence forbids disclosing the database (§6.1).
-        or name.endswith((".dump", ".pem", ".mmdb"))
+        or name.endswith((".dump", ".pem", ".key", ".p12", ".pfx", ".mmdb"))
         or name == ".env"
         or (name.startswith(".env.") and not name.endswith(".example"))
     )
@@ -258,6 +265,8 @@ def scan(tree, real_values, allowed):
                 continue
             data = path.read_bytes()
             hits = []
+            for kind, pattern in KEYS.items():
+                hits.extend((m.start(), kind, m.group()) for m in pattern.finditer(data))
             for kind, pattern in SHAPES.items():
                 for m in pattern.finditer(data):
                     value = m.group()
