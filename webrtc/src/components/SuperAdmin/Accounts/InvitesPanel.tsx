@@ -152,7 +152,8 @@ function InvitesPanel() {
         display: "flex", alignItems: "center", justifyContent: "space-between",
         flexWrap: "wrap", gap: 1,
         px: 2, py: 1.25,
-        bgcolor: "brand.surface2",
+        // Grey text on the light-mode tan is 4.25:1; light footers sit on paper instead.
+        bgcolor: (t) => (t.palette.mode === "dark" ? t.palette.brand.surface2 : t.palette.background.paper),
         borderTop: "1px solid", borderColor: "divider",
       }}
     >

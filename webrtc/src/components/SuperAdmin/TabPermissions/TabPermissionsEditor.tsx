@@ -182,6 +182,7 @@ function TabPermissionsEditor() {
                     <Box sx={{ display: "flex", justifyContent: "flex-end" }}>
                       {canGrant ? (
                         <Switch
+                          color="success"
                           checked={!!matrix[tabKey]?.paralegal}
                           onChange={() => toggle(tabKey, "paralegal")}
                           slotProps={{ input: { role: "switch", "aria-label": `${label} for paralegals` } }}

@@ -603,4 +603,29 @@ describe("AdminCalendar — event colours", () => {
       .map(([kind, fill]) => `${kind} ${fill} ${getContrastRatio(fill, ink).toFixed(2)}:1`);
     expect(unreadable).toEqual([]);
   });
+
+  const inProgressTask = makeEvent({ id: 7, event_type: "task", task_status: "in_progress", title: "Draft checklist" });
+
+  it("draws month chips in light mode as a tint with dark, readable text", async () => {
+    activeRole = "super_admin";
+    mockFetchAdminCalendarEvents.mockResolvedValue([inProgressTask]);
+    render(<ThemeProvider theme={lightTheme}><AdminCalendar /></ThemeProvider>);
+
+    await waitFor(() => expect(props().events ?? []).toHaveLength(1));
+    const [chip] = props().events ?? [];
+    expect(chip.chipColor).toBeDefined();
+    expect(chip.chipTextColor).toBeDefined();
+    expect(getContrastRatio(chip.chipTextColor ?? "", chip.chipColor ?? "")).toBeGreaterThanOrEqual(4.5);
+    // The hand-built Weekly and Daily views keep reading the solid tone.
+    expect(chip.backgroundColor).toBe(lightTheme.palette.warning.dark);
+  });
+
+  it("keeps dark mode's solid chips", async () => {
+    activeRole = "super_admin";
+    mockFetchAdminCalendarEvents.mockResolvedValue([inProgressTask]);
+    render(<ThemeProvider theme={darkTheme}><AdminCalendar /></ThemeProvider>);
+
+    await waitFor(() => expect(props().events ?? []).toHaveLength(1));
+    expect(props().events?.[0].chipColor).toBeUndefined();
+  });
 });

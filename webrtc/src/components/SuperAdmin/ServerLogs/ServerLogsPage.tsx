@@ -233,7 +233,9 @@ function ServerLogsPage() {
     <Box
       sx={{
         display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 1,
-        px: 2, py: 1.25, bgcolor: "brand.surface2", borderTop: "1px solid", borderColor: "divider",
+        // Grey text on the light-mode tan is 4.25:1; light footers sit on paper instead.
+        px: 2, py: 1.25, borderTop: "1px solid", borderColor: "divider",
+        bgcolor: (t) => (t.palette.mode === "dark" ? t.palette.brand.surface2 : t.palette.background.paper),
       }}
     >
       <Typography sx={{ fontSize: "0.66rem", color: "text.secondary" }}>
@@ -402,7 +404,8 @@ function ServerLogsPage() {
                       sx={{
                         font: "inherit", color: "inherit", width: "100%", textAlign: "left", cursor: "pointer",
                         display: "grid", gridTemplateColumns: COLUMNS, alignItems: "center", minHeight: 56,
-                        p: 0, border: 0, bgcolor: open ? "action.selected" : "transparent",
+                        p: 0, border: 0,
+                        bgcolor: (t) => (open ? (t.palette.mode === "dark" ? t.palette.action.selected : t.palette.background.default) : "transparent"),
                         "&:hover": { bgcolor: "action.hover" },
                         "& > span": { px: 2, minWidth: 0 },
                       }}
@@ -426,7 +429,7 @@ function ServerLogsPage() {
                       </Box>
                     </Box>
                     {open && (
-                      <Box sx={{ px: 2, py: 2, bgcolor: "action.selected" }}>
+                      <Box sx={{ px: 2, py: 2, bgcolor: (t) => (t.palette.mode === "dark" ? t.palette.action.selected : t.palette.background.default) }}>
                         <LogDetails item={item} />
                       </Box>
                     )}

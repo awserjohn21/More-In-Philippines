@@ -348,7 +348,11 @@ export default function ProfileBadge({ layout = "card" }: { layout?: "card" | "p
                     </Button>
                 )}
                 {layout === "page" && savedFile && (
-                    <Typography role="status" variant="body2" color="success.main">
+                    <Typography
+                        role="status"
+                        variant="body2"
+                        sx={{ color: (t) => (t.palette.mode === "dark" ? t.palette.success.main : t.palette.success.dark) }}
+                    >
                         Saved as {savedFile}
                     </Typography>
                 )}

@@ -496,7 +496,7 @@ function BrandingPanel() {
                 </Stack>
               </Collapse>
 
-              <Alert severity={readable ? "success" : "warning"} variant="outlined" sx={{ py: 0 }}>
+              <Alert severity={readable ? "success" : "warning"} sx={{ py: 0 }}>
                 {readable
                   ? `Text on buttons is easy to read (${buttonRatio.toFixed(1)}:1). It switches to dark text on light colours by itself.`
                   : `Text on buttons is hard to read on this colour (${buttonRatio.toFixed(1)}:1). Pick a darker accent.`}

@@ -298,7 +298,7 @@ export function SaveBar({
         position: "sticky", bottom: 0, zIndex: 2, mt: 2,
         display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 1.5,
         px: 2, py: 1.5, borderRadius: "10px",
-        bgcolor: "background.paper", border: "1px solid", borderColor: "divider",
+        bgcolor: "brand.surface2", border: "1px solid", borderColor: "divider",
         boxShadow: "0 -6px 20px rgba(0,0,0,0.18)",
       }}
     >

@@ -6,7 +6,7 @@ import AppCalendar from "../../Calendar/AppCalendar";
 import EventDetailModal from "../../Calendar/EventDetailModal";
 import { detectUserCountry, toRealUtcDate } from "../../Calendar/timezone";
 import { useHolidays } from "../../Calendar/useHolidays";
-import { lighten, useTheme } from "@mui/material/styles";
+import { darken, lighten, useTheme } from "@mui/material/styles";
 import { HostPageHeader } from "../../SuperAdmin/hostChrome";
 import { VIEWS, isCustomView, periodRange, stepDate, type ViewKey } from "./views/viewCatalog";
 import WeeklyView from "./views/WeeklyView";
@@ -108,13 +108,29 @@ function adminEventLabel(e: AdminCalendarEventResponse): string {
   return "Unavailable";
 }
 
-function toAppCalendarEvent(e: AdminCalendarEventResponse, withResource: boolean, palette: EventPalette): AppCalendarEvent {
+type ChipColours = (fill: string) => Pick<AppCalendarEvent, "chipColor" | "chipTextColor">;
+
+/** Light mode draws the library's chips like the status pills: the colour at 18% over white
+ *  with its dark shade as text. Dark mode keeps the solid fill under its dark ink. */
+function useChipColours(): ChipColours {
+  const dark = useTheme().palette.mode === "dark";
+  return useCallback<ChipColours>(
+    (fill) => (dark ? {} : { chipColor: lighten(fill, 0.82), chipTextColor: darken(fill, 0.3) }),
+    [dark],
+  );
+}
+
+function toAppCalendarEvent(
+  e: AdminCalendarEventResponse, withResource: boolean, palette: EventPalette, chip: ChipColours,
+): AppCalendarEvent {
+  const fill = adminEventColor(e, palette);
   return {
     id: `event-${e.id}`,
     start: e.start_time,
     end: e.end_time,
     title: adminEventLabel(e),
-    backgroundColor: adminEventColor(e, palette),
+    backgroundColor: fill,
+    ...chip(fill),
     resourceId: withResource ? String(e.owner_user_id) : undefined,
     // Edits happen through the detail modal, never by dragging — every event is non-editable
     // at the calendar-interaction level regardless of who owns it.
@@ -223,7 +239,8 @@ const OwnCalendarPane: React.FC<PaneProps & { myUserId: number | null; createReq
   const [deleteTargetId, setDeleteTargetId] = useState<number | null>(null);
 
   const palette = useEventPalette();
-  const events = useMemo(() => rows.map((r) => toAppCalendarEvent(r, false, palette)), [rows, palette]);
+  const chip = useChipColours();
+  const events = useMemo(() => rows.map((r) => toAppCalendarEvent(r, false, palette, chip)), [rows, palette, chip]);
 
   const handleSelectSlot = (start: Date, end: Date) => {
     setEditingRow(null);
@@ -454,16 +471,17 @@ const ParalegalsResourceView: React.FC<PaneProps & { myUserId: number | null; cr
   }, []);
 
   const palette = useEventPalette();
+  const chip = useChipColours();
   // The resource lane used to say whose event this was. Without it the title carries the
   // owner, which is why this pane still loads the roster.
   const events = useMemo(
     () =>
       rows.map((r) => {
-        const e = toAppCalendarEvent(r, true, palette);
+        const e = toAppCalendarEvent(r, true, palette, chip);
         const owner = resources.find((res) => res.id === String(r.owner_user_id))?.title;
         return owner ? { ...e, title: `${owner} · ${e.title}` } : e;
       }),
-    [rows, palette, resources],
+    [rows, palette, chip, resources],
   );
 
   const resourceName = (ownerUserId: number) =>
@@ -654,6 +672,7 @@ const LawyersResourceView: React.FC<PaneProps & {
   onLawyers: (lawyers: { id: string; title: string }[]) => void;
 }> = ({ viewKey, date, onRange, onItems, agenda, lawyerId, onLawyers }) => {
   const palette = useEventPalette();
+  const chip = useChipColours();
   const [resources, setResources] = useState<{ id: string; title: string }[]>([]);
   const [resourcesLoaded, setResourcesLoaded] = useState(false);
   const { rows: slots, loaded } = useWindowedRows(viewKey, date, fetchLawyerSlots, lawyerSlotsFailed);
@@ -688,6 +707,7 @@ const LawyersResourceView: React.FC<PaneProps & {
             // lane that used to identify the owner is gone. One lawyer's calendar needs no prefix.
             title: lawyerId === "all" ? `${lawyer} · ${label}` : label,
             backgroundColor: slot.status === "booked" ? palette.booked : palette.unavailable,
+            ...chip(slot.status === "booked" ? palette.booked : palette.unavailable),
             resourceId: String(slot.lawyer_id),
             editable: false,
             extendedProps: {
@@ -699,7 +719,7 @@ const LawyersResourceView: React.FC<PaneProps & {
             },
           };
         }),
-    [slots, resources, palette, lawyerId],
+    [slots, resources, palette, chip, lawyerId],
   );
 
   useEffect(() => { onItems(events); }, [events, onItems]);
