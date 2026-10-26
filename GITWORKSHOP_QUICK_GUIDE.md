@@ -54,6 +54,44 @@ That is how gitworkshop knows it is a pull request.
 - Push any other name: it tries to change the team repository directly.
   Only maintainers may do that.
 
+## How do I create a branch?
+
+Start from the latest `main`:
+
+```bash
+git switch main
+git pull
+git switch -c pr/<topic>          # creates the branch and moves you onto it
+```
+
+## How do I change to another branch?
+
+Commit your work first, then:
+
+```bash
+git branch                        # lists your branches; * marks the one you are on
+git switch <branch>               # for example: git switch main
+```
+
+## How do I delete a branch?
+
+Move off it first, then:
+
+```bash
+git switch main
+git branch -d pr/<topic>
+```
+
+If git says the branch is "not fully merged", it holds work that is not in
+`main` yet. Only if you are sure you do not need it:
+
+```bash
+git branch -D pr/<topic>          # deletes it anyway; that work is lost
+```
+
+This deletes the branch on your computer only. A pull request you already
+pushed stays on gitworkshop.
+
 ## I have a branch. How do I open a pull request?
 
 Rename it, then push it. **You do not make a second branch, and you do not
