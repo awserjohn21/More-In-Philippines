@@ -113,14 +113,14 @@ t_an_unrelated_history_is_refused() {
 # The authors file arrives after the first commits were mirrored: what already
 # went keeps its id and its npub, so the mirror still fast-forwards.
 t_an_author_added_after_a_copy_gets_only_their_later_commits_renamed() {
-  on_gitworkshop teammate-c "$NPUB4" teammate-c "$NPUB4" early
+  on_gitworkshop dev3 "$NPUB4" dev3 "$NPUB4" early
   back --push "$T/gw.git" "$T/gh.git" main || { fail "$(cat "$T/out")"; return; }
   local first; first="$(gh_tip)"
   printf '%s juan %s\n' 99+juan@users.noreply.github.com "$NPUB4" >>"$GITWORKSHOP_AUTHORS"
   on_gitworkshop "$NPUB4" "$NPUB4" "$NPUB4" "$NPUB4" later
   back --push "$T/gw.git" "$T/gh.git" main || { fail "$(cat "$T/out")"; return; }
   assert_eq "$(gh_tip main~1)" "$first" || return
-  assert_eq "$(gh_log '%an <%ae>' main~1)" "teammate-c <$NPUB4>" || return
+  assert_eq "$(gh_log '%an <%ae>' main~1)" "dev3 <$NPUB4>" || return
   assert_eq "$(gh_log '%an <%ae>')" "juan <99+juan@users.noreply.github.com>"
 }
 
@@ -196,7 +196,7 @@ t_an_unlisted_npub_already_on_github_is_not_named_again() {
 }
 
 t_a_listed_npub_under_another_name_is_restored() {
-  on_gitworkshop "teammate-c" "$NPUB" "Juan D." "$NPUB3"
+  on_gitworkshop "dev3" "$NPUB" "Juan D." "$NPUB3"
   back --push "$T/gw.git" "$T/gh.git" main || { fail "$(cat "$T/out")"; return; }
   assert_eq "$(gh_log '%an <%ae> | %cn <%ce>')" "octo-you <$GH> | Juan D. <$NPUB3>"
 }
