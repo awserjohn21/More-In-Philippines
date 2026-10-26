@@ -11,8 +11,9 @@ plain-English guide for developers, maintainers and the migration-day runner.
 **Status, 2026-10-23: not migrated yet; migration day is Wednesday
 2026-10-28** (GD.7). ngit-ci and the deploy scripts are built and rehearsed
 on `autodrafter-test`, and production's deploy and rollback from gitworkshop
-ran for real on 2026-10-23 (AD.3). The GitHub mirror is not built yet
-(GP.6). **On migration day no history moves**
+ran for real on 2026-10-23 (AD.3). The GitHub mirror, `to-github.sh`, is
+built and tested on local folders (2026-10-26, GP.6), not yet rehearsed on
+GitHub. **On migration day no history moves**
 ([One commit, no history](#one-commit-no-history)). **After it, CI and CD run
 on gitworkshop and GitHub is a mirror only** (2026-10-16,
 [A.3](#a3-what-is-different-ci-cd-and-issue-filing-run-on-github-today)).
@@ -129,8 +130,9 @@ single commit is part of AD.5/AD.7's check.
 
 History carries 26 distinct author emails, personal Gmail addresses and a
 student address among them. Since 2026-10-15 none of them is published: the
-single commit is authored by the team npub. Since 2026-10-16 the GitHub
-mirror copies commits unchanged, so no authors file is needed (GD.12).
+single commit is authored by the team npub. Since 2026-10-23 the GitHub
+mirror turns each developer's npub into their GitHub account from a gitignored
+authors file (GD.12; [Mirror to GitHub](#mirror-to-github)).
 
 ### One commit, no history
 
@@ -203,7 +205,8 @@ readable on private GitHub today, and stays so on the archived repository.
    migration day, when the copies replace the real files.
 4. **Author mapping for the mirror (GD.12).** Dropped 2026-10-16, back
    2026-10-23 (the user): the mirror turns each developer's npub into their
-   GitHub dev account, with VD's `to-github.sh`. The single commit is the
+   GitHub dev account, with `to-github.sh` (built 2026-10-26, see
+   [Mirror to GitHub](#mirror-to-github)). The single commit is the
    team account's and needs no mapping.
 5. **ngit everywhere (GP.1).** MoreInLaw - Offline 1.1.
 6. **Nostr identities (GP.2).** MoreInLaw - Offline 1.2.
@@ -411,11 +414,45 @@ automate the mirror push.
 
 How a change travels once the move is done: CI and CD on gitworkshop, GitHub
 a mirror only (GD.5). CI and CD are built and rehearsed on `autodrafter-test`
-(AD.1 to AD.3); the mirror is not built yet (GP.6).
+(AD.1 to AD.3); the mirror is built, not yet rehearsed on GitHub (GP.6).
 
 ![After migration day: a developer commits as their npub and the push guard refuses real data; pushing a pr/ branch opens a pull request on gitworkshop, where ngit-ci runs the CI jobs; a maintainer merges it into main on gitworkshop. After each merge the mini PC deploys each green commit to the test server, signed in as test-deployer, and production, release and rollback are run by hand as cd-deployer; the commits are copied to the private GitHub mirror with each npub turned into the developer's GitHub account, and nothing runs there. The old repository stays archived as the private backup; problem reports arrive as pull requests from the MoreInLaw phone app](after-migration-mirror.svg)
 
 ---
+
+## Mirror to GitHub
+
+`webrtc/scripts/gitworkshop/to-github.sh` copies gitworkshop's `main` to the
+GitHub mirror (GD.5, GP.6), ported from MoreInLaw - Offline's on 2026-10-26:
+
+```bash
+# Report only; nothing is sent
+webrtc/scripts/gitworkshop/to-github.sh nostr://<team npub>/More-In-Law---Online git@github.com:<account>/<repo>.git main
+# Send, as a fast-forward of GitHub's main
+webrtc/scripts/gitworkshop/to-github.sh --push nostr://… git@github.com:… main
+# Rehearse onto a scratch branch that starts from GitHub's main
+webrtc/scripts/gitworkshop/to-github.sh --push --onto main nostr://… git@github.com:… main:mirror-test
+```
+
+- **Who becomes whom:** `webrtc/gitworkshop-authors.txt`, gitignored, in
+  MoreInLaw - Offline's format (`<email> <username> <npub>`), so one list
+  serves both repositories. Copy `gitworkshop-authors.example.txt` to start.
+  An npub becomes a GitHub account when the file gives it one username and
+  one `@users.noreply.github.com` email, which is how GitHub links a commit
+  to the account.
+- **An npub not in the file still goes through,** as an npub, and the copy
+  names it so a forgotten developer can be added (the user, 2026-10-23,
+  option C). The team npub stays an npub too, since several people share it.
+- **The single commit keeps its id** on GitHub, so both repositories start
+  from the same commit. Every later commit gets a new id on GitHub, since its
+  names change; files, message and dates stay byte for byte.
+- **Commits already on GitHub are recognised by content** (files, message,
+  dates, parents), not by name. So adding someone to the authors file later,
+  or two maintainers' files differing, never blocks the mirror: what was
+  copied keeps its names, and only new commits use today's file.
+- **It never forces.** A commit made directly on GitHub, or a branch that does
+  not start from GitHub's single commit, is refused before anything is sent.
+- Tests: `bash webrtc/scripts/gitworkshop/tests/to-github.test.sh` (offline).
 
 ## Rollback
 
