@@ -11,7 +11,6 @@ import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import SendIcon from "@mui/icons-material/Send";
 import ForumOutlinedIcon from "@mui/icons-material/ForumOutlined";
 import AddCommentOutlinedIcon from "@mui/icons-material/AddCommentOutlined";
-import LockOutlinedIcon from "@mui/icons-material/LockOutlined";
 import NetworkCheckIcon from "@mui/icons-material/NetworkCheck";
 import ChatDiagPanel from "../Chat/ChatDiagPanel";
 import { useChatDiagToggle } from "../Chat/chatDiagVisibility";
@@ -23,7 +22,6 @@ import NewMessageDialog from "./NewMessageDialog";
 import { UNSENT_WAITING_TEXT, confirmDiscardUnsent } from "../Chat/unsentGuard";
 import { useChat } from "../../hooks/useChat";
 import { CHAT_TRANSPORT } from "../../config/api";
-import { chatEncryptionLabel } from "../Utils/chatEncryptionLabel";
 import type { ChatAttachment } from "../Utils/chatSocket";
 import { getCachedPeerActivity } from "../Utils/chatCache";
 import { markPeerReadAt, migrateMissingLastReadMarkers, unreadCountsFromActivity } from "../Utils/chatLastRead";
@@ -36,6 +34,10 @@ import { ChatElsewhereNotice } from "../Chat/ChatElsewhereNotice";
 import { ChatSignerNotice } from "../Chat/ChatSignerNotice";
 import { ChatSecurityLink } from "../Chat/ChatSecurityLink";
 import { AttachmentArchivePanel } from "../Chat/AttachmentArchivePanel";
+import { ConversationDetailsPanel } from "../Chat/ConversationDetailsPanel";
+import { ChatEncryptionChip } from "../Chat/ChatEncryptionChip";
+import { PeerNpubCopy } from "../Chat/PeerNpubCopy";
+import { CHAT_HEADER_MIN_HEIGHT } from "../Chat/chatLayout";
 import { useConversationAttachments } from "../Chat/useConversationAttachments";
 import { buildArchiveRows } from "../Utils/attachmentArchive";
 import { useTokenState } from "../States/AuthStates";
@@ -115,6 +117,9 @@ function mapConversation(row: ConversationApiRow): Conversation {
 export default function ClientMessages() {
   const theme = useTheme();
   const isMobile = useMediaQuery(theme.breakpoints.down("md"));
+  // Below lg, a 320px list plus a 380px docked panel leaves the chat too narrow to read, so the
+  // folder opens the Files drawer there instead.
+  const panelDocked = useMediaQuery(theme.breakpoints.up("lg"));
   const ownBubble = useMemo(() => ownBubbleColors(theme), [theme]);
 
   const [conversations, setConversations] = useState<Conversation[]>([]);
@@ -443,6 +448,7 @@ export default function ClientMessages() {
     >
       <Box
         sx={{
+          minHeight: CHAT_HEADER_MIN_HEIGHT, boxSizing: "border-box",
           px: 2.5, py: 2, borderBottom: "1px solid", borderColor: "divider",
           display: "flex", alignItems: "center", gap: 1,
         }}
@@ -465,7 +471,7 @@ export default function ClientMessages() {
         </Button>
       </Box>
 
-      <Box sx={{ flex: 1, overflowY: "auto" }}>
+      <Box sx={{ flex: 1, overflowY: "auto", py: 0.75 }}>
         {loadPhase === "loading" &&
           [0, 1, 2, 3].map((i) => (
             <Box key={i} sx={{ display: "flex", alignItems: "center", gap: 1.5, px: 2, py: 1.5 }}>
@@ -521,17 +527,18 @@ export default function ClientMessages() {
               <Box
                 key={conv.conversationId}
                 onClick={() => selectConversation(conv)}
+                aria-current={isActive ? "true" : undefined}
                 sx={{
                   display: "flex",
                   alignItems: "center",
                   gap: 1.5,
-                  px: 2,
+                  mx: 1,
+                  px: 1.5,
                   py: 1.5,
+                  borderRadius: "10px",
                   cursor: "pointer",
                   bgcolor: isActive ? "action.selected" : "transparent",
-                  borderLeft: isActive ? "3px solid" : "3px solid transparent",
-                  borderColor: isActive ? "primary.main" : "transparent",
-                  transition: "background-color 180ms ease, border-color 180ms ease",
+                  transition: "background-color 180ms ease",
                   "&:hover": { bgcolor: isActive ? "action.selected" : "action.hover" },
                 }}
               >
@@ -555,7 +562,7 @@ export default function ClientMessages() {
                     <Typography
                       variant="body2"
                       noWrap
-                      sx={{ fontWeight: conv.unread > 0 ? 700 : 500, maxWidth: "70%" }}
+                      sx={{ fontWeight: conv.unread > 0 ? 700 : isActive ? 600 : 500, maxWidth: "70%" }}
                     >
                       {conv.displayName}
                     </Typography>
@@ -643,25 +650,87 @@ export default function ClientMessages() {
 
     return (
       <Box sx={{ display: "flex", flexDirection: "column", flex: 1, bgcolor: "background.default" }}>
-        <Box sx={{ p: 2, borderBottom: "1px solid", borderColor: "divider", bgcolor: "background.paper" }}>
-          <Stack direction="row" spacing={2} sx={{ alignItems: "center" }}>
-            {isMobile && (
-              <IconButton size="small" onClick={() => setMobileView("list")}>
-                <ArrowBackIcon />
-              </IconButton>
-            )}
-            <Typography variant="h6" sx={{ fontWeight: 600 }}>
-              {activeConv.displayName}
-            </Typography>
-            <Tooltip title="Files in this conversation">
-              <IconButton size="small" onClick={() => setArchiveOpen(true)} sx={{ ml: "auto" }}>
-                <Badge badgeContent={withdrawnCount} color="warning">
-                  <FolderOutlinedIcon sx={{ fontSize: 18 }} />
-                </Badge>
-              </IconButton>
-            </Tooltip>
-          </Stack>
+        <Box
+          sx={{
+            minHeight: CHAT_HEADER_MIN_HEIGHT,
+            boxSizing: "border-box",
+            px: 2,
+            py: 0.75,
+            borderBottom: "1px solid",
+            borderColor: "divider",
+            bgcolor: "background.paper",
+            display: "flex",
+            alignItems: "center",
+            gap: 2,
+          }}
+        >
+          {isMobile && (
+            <IconButton size="small" onClick={() => setMobileView("list")}>
+              <ArrowBackIcon />
+            </IconButton>
+          )}
+          <Avatar
+            src={activeConv.peerProfilePic ?? undefined}
+            sx={{
+              width: 36,
+              height: 36,
+              bgcolor: avatarColorKey(activeConv.peerNpub),
+              fontFamily: '"Cormorant Garamond", serif',
+              fontSize: "0.95rem",
+              fontWeight: 500,
+              flexShrink: 0,
+              // A phone header has no room for it beside the name, npub and lock label.
+              display: { xs: "none", sm: "flex" },
+            }}
+          >
+            {avatarLetter(activeConv.displayName, activeConv.peerNpub)}
+          </Avatar>
+          <Box sx={{ minWidth: 0 }}>
+            <Stack direction="row" sx={{ alignItems: "center", flexWrap: "wrap", columnGap: 1 }}>
+              <Typography variant="h6" sx={{ fontWeight: 600, fontSize: "1.1rem", lineHeight: 1.3 }}>
+                {activeConv.displayName}
+              </Typography>
+              <PeerNpubCopy npub={activeConv.peerNpub} name={activeConv.displayName} />
+            </Stack>
+            <Stack direction="row" sx={{ alignItems: "center", flexWrap: "wrap", mt: 0.25 }}>
+              <ChatEncryptionChip />
+              {CHAT_TRANSPORT === "mls" && <ChatSecurityLink />}
+              {CHAT_TRANSPORT === "mls" && (
+                <Tooltip title={diagVisible ? "Hide connection details" : "Show connection details"}>
+                  <IconButton
+                    size="small"
+                    onClick={toggleDiag}
+                    aria-label="Chat connection details"
+                    aria-pressed={diagVisible}
+                    sx={{ ml: 0.5, color: diagVisible ? "primary.main" : "text.disabled" }}
+                  >
+                    <NetworkCheckIcon sx={{ fontSize: 15 }} />
+                  </IconButton>
+                </Tooltip>
+              )}
+              {isLoading && <CircularProgress size={16} aria-label="Loading messages" sx={{ ml: 1 }} />}
+            </Stack>
+          </Box>
+          <Tooltip title="Files in this conversation">
+            <IconButton
+              size="small"
+              onClick={() => setArchiveOpen((open) => !open)}
+              aria-label="Files in this conversation"
+              aria-pressed={archiveOpen}
+              sx={{ ml: "auto", ...(archiveOpen && { bgcolor: "action.selected", color: "primary.main" }) }}
+            >
+              <Badge badgeContent={withdrawnCount} color="warning">
+                <FolderOutlinedIcon sx={{ fontSize: 18 }} />
+              </Badge>
+            </IconButton>
+          </Tooltip>
         </Box>
+
+        {CHAT_TRANSPORT === "mls" && (
+          <Box sx={{ px: { xs: 2, sm: 3 }, pt: 1.5, "&:empty": { display: "none" } }}>
+            <ChatSignerNotice status={status} error={error} />
+          </Box>
+        )}
 
         <Box
           ref={threadRef}
@@ -676,43 +745,11 @@ export default function ClientMessages() {
             bgcolor: "background.default",
           }}
         >
-          <Box sx={{ display: "flex", justifyContent: "center", alignItems: "center", mb: 1 }}>
-            <Chip
-              icon={<LockOutlinedIcon sx={{ fontSize: "14px !important" }} />}
-              // Same wording as the Lawyer View; see chatEncryptionLabel.
-              label={chatEncryptionLabel(CHAT_TRANSPORT).chip}
-              size="small"
-              sx={{
-                bgcolor: "background.paper",
-                border: "1px solid",
-                borderColor: "divider",
-                color: "text.disabled",
-                fontSize: "0.62rem",
-                letterSpacing: "0.06em",
-                fontWeight: 600,
-              }}
-            />
-            {CHAT_TRANSPORT === "mls" && <ChatSecurityLink />}
-            {CHAT_TRANSPORT === "mls" && (
-              <Tooltip title={diagVisible ? "Hide connection details" : "Show connection details"}>
-                <IconButton
-                  size="small"
-                  onClick={toggleDiag}
-                  aria-label="Chat connection details"
-                  aria-pressed={diagVisible}
-                  sx={{ ml: 0.5, color: diagVisible ? "primary.main" : "text.disabled" }}
-                >
-                  <NetworkCheckIcon sx={{ fontSize: 15 }} />
-                </IconButton>
-              </Tooltip>
-            )}
-          </Box>
           <ChatDiagPanel
             kind="dm"
             peers={activeConv ? [{ npub: activeConv.peerNpub, label: activeConv.displayName }] : []}
           />
 
-          {isLoading && <CircularProgress size={24} sx={{ alignSelf: "center", mt: 2 }} />}
           {bubbles}
         </Box>
 
@@ -755,11 +792,6 @@ export default function ClientMessages() {
               <ChatElsewhereNotice />
             </Box>
           )}
-          {CHAT_TRANSPORT === "mls" && (
-            <Box sx={{ mt: 1, "&:empty": { display: "none" } }}>
-              <ChatSignerNotice status={status} error={error} />
-            </Box>
-          )}
           {status === "closed" && (
             <Alert severity="warning" sx={{ mt: 1 }}>
               Connection closed. <Button size="small" onClick={() => window.location.reload()}>Reload</Button>
@@ -788,9 +820,21 @@ export default function ClientMessages() {
       {(!isMobile || mobileView === "list") && renderConversationList()}
       {(!isMobile || mobileView === "thread") && renderThread()}
 
+      {activeConv && archiveOpen && panelDocked && (
+        <ConversationDetailsPanel
+          conversationName={activeConv.displayName}
+          onClose={() => setArchiveOpen(false)}
+          rows={archiveRows}
+          loading={attachmentsLoading}
+          error={attachmentsError}
+          onRefresh={refreshAttachments}
+          decryptAttachment={decryptAttachment}
+        />
+      )}
+
       {activeConv && (
         <AttachmentArchivePanel
-          open={archiveOpen}
+          open={archiveOpen && !panelDocked}
           onClose={() => setArchiveOpen(false)}
           conversationName={activeConv.displayName}
           rows={archiveRows}

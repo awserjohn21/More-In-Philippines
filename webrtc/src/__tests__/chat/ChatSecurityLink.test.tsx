@@ -59,3 +59,13 @@ test("is an icon button with a hover label, not a text link", () => {
 	expect(button.textContent).toBe("");
 	expect(button.querySelector("svg")).not.toBeNull();
 });
+
+// In the conversation's details panel it reads as a labelled text button, opening the same explainer.
+test("the text variant shows its label and opens the same explainer", () => {
+	mockAccountInfo = { signerType: "nsec", nsec: "nsec1xxx" };
+	render(<ChatSecurityLink variant="text" />);
+	const button = screen.getByRole("button", { name: "How your chat is protected" });
+	expect(button).toHaveTextContent("How your chat is protected");
+	fireEvent.click(button);
+	expect(screen.getByRole("dialog")).toHaveTextContent("How your chat is protected");
+});
