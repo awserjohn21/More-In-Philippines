@@ -9,9 +9,9 @@ then the part for your role:
   does the move itself.
 
 This guide says what to do in plain words. The full details, and the reasons
-behind each choice, are in [GITWORKSHOP_MIGRATION.md](GITWORKSHOP_MIGRATION.md).
+behind each choice, are in [GITWORKSHOP_MIGRATION.md](webrtc/docs/gitworkshop/GITWORKSHOP_MIGRATION.md).
 What is done and what is left is in
-[GITWORKSHOP_MIGRATION_REQUIREMENTS.md](GITWORKSHOP_MIGRATION_REQUIREMENTS.md).
+[GITWORKSHOP_MIGRATION_REQUIREMENTS.md](webrtc/docs/gitworkshop/GITWORKSHOP_MIGRATION_REQUIREMENTS.md).
 If this guide and those files disagree, those files are right, and this guide
 needs fixing.
 
@@ -43,11 +43,11 @@ A tool on your computer (the **push guard**) checks this before each push.
 
 How a change travels after migration day:
 
-![After migration day: a developer commits as their npub and the push guard checks the push; the change goes to gitworkshop as a pull request, where ngit-ci runs the checks; a maintainer merges it into main. After each merge the test server updates by itself and production is deployed by hand, and the commits are copied to the private GitHub mirror](after-migration-mirror.svg)
+![After migration day: a developer commits as their npub and the push guard checks the push; the change goes to gitworkshop as a pull request, where ngit-ci runs the checks; a maintainer merges it into main. After each merge the test server updates by itself and production is deployed by hand, and the commits are copied to the private GitHub mirror](webrtc/docs/gitworkshop/after-migration-mirror.svg)
 
 How a deploy works:
 
-![Deploying from gitworkshop: ngit-ci checks each merge; the mini PC deploys each new green commit to the test server by itself; by hand, a maintainer rolls back, deploys to production or makes a release](gitworkshop-deploy-pipeline.svg)
+![Deploying from gitworkshop: ngit-ci checks each merge; the mini PC deploys each new green commit to the test server by itself; by hand, a maintainer rolls back, deploys to production or makes a release](webrtc/docs/gitworkshop/gitworkshop-deploy-pipeline.svg)
 
 ### Words you will see
 
@@ -143,9 +143,9 @@ Clone it fresh. Do not add a GitHub remote.
 
 ```bash
 L=npub10s66qv7qjlrvpscqt87nguln2ug69d39j2qnk74agkgz07dswhvs0hw08v   # the team account
-git clone https://relay.ngit.dev/$L/More-In-Law---Online.git autodrafter
+git clone https://relay.ngit.dev/$L/MoreInLaw-Online.git autodrafter
 cd autodrafter
-git remote set-url origin nostr://$L/relay.ngit.dev/More-In-Law---Online
+git remote set-url origin nostr://$L/relay.ngit.dev/MoreInLaw-Online
 ```
 
 We clone over `https://` first because cloning straight from `nostr://` has
@@ -342,7 +342,7 @@ You do the move itself, in one sitting. Plan for half a day.
 
 | You need | Why |
 |---|---|
-| The team account's key, logged in to ngit | Only the team account can replace the placeholder on `More-In-Law---Online` |
+| The team account's key, logged in to ngit | Only the team account can replace the placeholder on `MoreInLaw-Online` |
 | Admin on `main-dev-gh/MIL-Online` on GitHub, and `gh` | To archive it at the end |
 | The new GitHub repository's account and name | Not given yet ([Not decided yet](#not-decided-yet)) |
 | A private copy of the real `webrtc/db/dump.sql` and `webrtc/postman/`, outside the repository | The guard compares with them, and `main` will not hold them any more |
@@ -352,7 +352,7 @@ You do the move itself, in one sitting. Plan for half a day.
 ### The steps
 
 Each step has exact commands in
-[the migration-day list](GITWORKSHOP_MIGRATION.md#migration-day-list). Use
+[the migration-day list](webrtc/docs/gitworkshop/GITWORKSHOP_MIGRATION.md#migration-day-list). Use
 those. Do one step, check it, then go on. **If a check fails, stop.** Do not
 go on to a step that publishes.
 
@@ -427,4 +427,4 @@ These are open. This guide will change when they are decided.
   private copy of the real data. That puts real data on more machines than
   before. It should be fixed before migration day, as its own task.
 - **How to undo the move** is not written yet
-  ([Rollback](GITWORKSHOP_MIGRATION.md#rollback)).
+  ([Rollback](webrtc/docs/gitworkshop/GITWORKSHOP_MIGRATION.md#rollback)).

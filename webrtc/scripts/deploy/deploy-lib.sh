@@ -10,7 +10,7 @@
 # signed in as the deploy account (the mini PC's test-deployer key).
 # GITWORKSHOP_CACHE: a folder for a mirror of gitworkshop reused between runs.
 
-TEAM_REPO="nostr://npub10s66qv7qjlrvpscqt87nguln2ug69d39j2qnk74agkgz07dswhvs0hw08v/relay.ngit.dev/More-In-Law---Online"
+TEAM_REPO="nostr://npub10s66qv7qjlrvpscqt87nguln2ug69d39j2qnk74agkgz07dswhvs0hw08v/relay.ngit.dev/MoreInLaw-Online"
 AR_HOST="${AR_HOST:-asia-southeast1-docker.pkg.dev/white-list-504802-c8/autodrafter-video-test}"
 GCP_DEPLOY_SA="${GCP_DEPLOY_SA:-cd-deployer@white-list-504802-c8.iam.gserviceaccount.com}"
 GCP_PROJECT="${GCP_PROJECT:-white-list-504802-c8}"

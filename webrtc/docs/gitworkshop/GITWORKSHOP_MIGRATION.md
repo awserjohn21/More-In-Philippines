@@ -5,7 +5,7 @@ repository on gitworkshop.dev. The checklist with each row's status is
 [GITWORKSHOP_MIGRATION_REQUIREMENTS.md](GITWORKSHOP_MIGRATION_REQUIREMENTS.md);
 the dated log is [GITWORKSHOP_STATE.md](GITWORKSHOP_STATE.md).
 
-**New to this? Start with [MIGRATION_GUIDE.md](MIGRATION_GUIDE.md)**, the
+**New to this? Start with [MIGRATION_GUIDE.md](../../../MIGRATION_GUIDE.md)**, the
 plain-English guide for developers, maintainers and the migration-day runner.
 
 **Status, 2026-10-23: not migrated yet; migration day is Wednesday
@@ -323,7 +323,7 @@ GD.5's.
    harmless values (AD.7's row).
    Also on `main` before the commit: point the migrations job's
    `BASE_REPO_URL` in `.ngit/act/workflows/ci.yml` at
-   `https://relay.ngit.dev/npub10s66qv7qjlrvpscqt87nguln2ug69d39j2qnk74agkgz07dswhvs0hw08v/More-In-Law---Online.git`
+   `https://relay.ngit.dev/npub10s66qv7qjlrvpscqt87nguln2ug69d39j2qnk74agkgz07dswhvs0hw08v/MoreInLaw-Online.git`
    (AD.2). Until then it reads `autodrafter-test`'s `main`.
 2. **Make the one commit.**
    ```bash
@@ -369,15 +369,15 @@ GD.5's.
    It needs no federation trust, runners or secrets: CI and CD run from
    gitworkshop (AD.1–AD.3). `HOST_GITHUB_*` is emptied on the servers before
    the archive (AD.4), and the mirror push is pointed at it.
-5. **The team repository, last** (permanent). It is `More-In-Law---Online`
+5. **The team repository, last** (permanent). It is `MoreInLaw-Online`
    (GD.3), which already holds a placeholder commit (`12738c70`, "Initial
    commit", `README.md` only), so the single commit replaces it with **one
    forced push, signed by the lead**. First check `main` is still only that
    placeholder; anything else means someone pushed to it, so stop:
    ```bash
    L=npub10s66qv7qjlrvpscqt87nguln2ug69d39j2qnk74agkgz07dswhvs0hw08v
-   git ls-remote https://relay.ngit.dev/$L/More-In-Law---Online.git   # main at 12738c70 only
-   git push --force nostr://$L/relay.ngit.dev/More-In-Law---Online "$root:refs/heads/main"
+   git ls-remote https://relay.ngit.dev/$L/MoreInLaw-Online.git   # main at 12738c70 only
+   git push --force nostr://$L/relay.ngit.dev/MoreInLaw-Online "$root:refs/heads/main"
    ```
    Run it only once 4 has passed. (`git ls-remote nostr://…` hung twice on
    2026-10-20; the grasp server's `https://` address answers.) The same
@@ -403,7 +403,7 @@ GD.5's.
 ### Phase 3: Developers
 
 MoreInLaw - Offline 3.1 to 3.3 (GT.1 to GT.3), adapted for MoreInLaw - Online in
-[MIGRATION_GUIDE.md](MIGRATION_GUIDE.md#developers): what to install, the
+[MIGRATION_GUIDE.md](../../../MIGRATION_GUIDE.md#developers): what to install, the
 one-time setup, and day-to-day work.
 
 ### Phase 4: After the migration
@@ -427,7 +427,7 @@ GitHub mirror (GD.5, GP.6), ported from MoreInLaw - Offline's on 2026-10-26:
 
 ```bash
 # Report only; nothing is sent
-webrtc/scripts/gitworkshop/to-github.sh nostr://<team npub>/More-In-Law---Online git@github.com:<account>/<repo>.git main
+webrtc/scripts/gitworkshop/to-github.sh nostr://<team npub>/MoreInLaw-Online git@github.com:<account>/<repo>.git main
 # Send, as a fast-forward of GitHub's main
 webrtc/scripts/gitworkshop/to-github.sh --push nostr://… git@github.com:… main
 # Rehearse onto a scratch branch that starts from GitHub's main
