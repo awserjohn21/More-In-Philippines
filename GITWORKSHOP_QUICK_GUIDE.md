@@ -92,6 +92,34 @@ git branch -D pr/<topic>          # deletes it anyway; that work is lost
 This deletes the branch on your computer only. A pull request you already
 pushed stays on gitworkshop.
 
+## How do I push?
+
+Always push one `pr/` branch at a time:
+
+| When | Command |
+|---|---|
+| The first push of a branch (opens the pull request) | `git push -u origin pr/<topic>` |
+| After a new commit | `git push` |
+| After you changed a commit (amend or rebase) | `git push --force origin pr/<topic>` |
+
+**Do not use `git push --all`.** It also pushes your branches that are not
+`pr/` ones.
+
+## How do I push to `main`?
+
+**You don't.** Changes reach `main` only through a pull request:
+
+1. You push your `pr/<topic>` branch.
+2. The checks run on it.
+3. A maintainer presses **Merge** once the checks pass.
+
+Maintainers too: they change `main` only by merging a pull request, never
+with `git push`.
+
+There is no branch protection on gitworkshop to stop a direct push to `main`,
+so this rule is the only protection. A direct push skips the review and the
+checks.
+
 ## I have a branch. How do I open a pull request?
 
 Rename it, then push it. **You do not make a second branch, and you do not
