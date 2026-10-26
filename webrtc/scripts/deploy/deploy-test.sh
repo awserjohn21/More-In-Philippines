@@ -9,7 +9,7 @@
 #   webrtc/scripts/deploy/deploy-test.sh [--repo <nostr-url|folder>] [--no-chunks] <commit-id>
 #
 #   --repo       the gitworkshop repository, the team's by default
-#   --no-chunks  skip the upload of the chunks MIL - Offline's drafting
+#   --no-chunks  skip the upload of the chunks MoreInLaw - Offline's drafting
 #                helper searches
 #
 # Before anything is built it refuses a commit that is not on gitworkshop's

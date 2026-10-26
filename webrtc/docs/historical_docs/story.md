@@ -2,7 +2,7 @@
 
 ## 💡 Story
 
-We completed a comprehensive audit of the MIL - Online codebase to identify and fix blocking issues preventing the frontend from loading and the Lightning payment booking flow from functioning end-to-end. The audit uncovered 12 repo bugs and 1 infrastructure configuration issue. We fixed all repo bugs and diagnosed the infrastructure issue to a single actionable step.
+We completed a comprehensive audit of the MoreInLaw - Online codebase to identify and fix blocking issues preventing the frontend from loading and the Lightning payment booking flow from functioning end-to-end. The audit uncovered 12 repo bugs and 1 infrastructure configuration issue. We fixed all repo bugs and diagnosed the infrastructure issue to a single actionable step.
 
 The branch is now in a **functional state**: the frontend loads cleanly, authentication works, the paywall server connects to BTCPay, and invoice generation produces valid LNURL codes. The remaining work is regtest liquidity setup (opening a channel between the two LND nodes to test client payments).
 

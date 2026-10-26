@@ -1,7 +1,7 @@
-# Nostr, in Plain English (and how MIL - Online uses it)
+# Nostr, in Plain English (and how MoreInLaw - Online uses it)
 
 > A no-jargon guide for anyone on the team who keeps hearing "Nostr" and isn't
-> sure what it actually is. It explains the idea, shows exactly where MIL - Online
+> sure what it actually is. It explains the idea, shows exactly where MoreInLaw - Online
 > relies on it today, and answers the common question: *"can we delete something
 > once it's been sent to Nostr?"* (short answer: no, not reliably — see the
 > [deletion section](#can-you-delete-something-youve-sent-to-nostr)).
@@ -17,7 +17,7 @@
   on our server, each account is a cryptographic **key pair**: a public `npub`
   (like a username anyone can see) and a secret `nsec` (like a password that also
   signs things).
-- **MIL - Online uses Nostr for three things today:** logging in, publishing public
+- **MoreInLaw - Online uses Nostr for three things today:** logging in, publishing public
   **profiles**, and issuing the **"verified lawyer" badge**.
 - **Chat is *not* Nostr by default.** Today messages go through our own server
   (encrypted at rest, but the server *can* read them). Nostr-based chat exists in
@@ -68,12 +68,12 @@ question later.
 
 Everything on Nostr is an **event** — a small JSON message signed by your `nsec`.
 Every event has a **kind**, which is just a number saying *what type* of thing it
-is. A few you'll see in MIL - Online:
+is. A few you'll see in MoreInLaw - Online:
 
 | Kind | What it is |
 |---|---|
 | `0` | **Profile** metadata (display name, bio, picture) |
-| `30777` | MIL - Online's custom **"verified lawyer" badge** (not a public standard) |
+| `30777` | MoreInLaw - Online's custom **"verified lawyer" badge** (not a public standard) |
 | `5` | A **deletion request** — "please remove event X" (relays may ignore it) |
 
 ### 4. NIPs: the rulebook
@@ -83,17 +83,17 @@ standard things work (e.g. NIP-09 is the deletion-request spec). You don't need 
 memorize them; just know that when someone says "NIP-XX," they mean "the agreed
 way to do that thing."
 
-### Why MIL - Online chose this
+### Why MoreInLaw - Online chose this
 
 Nostr gives users an identity **they own and carry with them**. A lawyer's account
-isn't locked inside one MIL - Online server — the same key pair works across
+isn't locked inside one MoreInLaw - Online server — the same key pair works across
 independent "Host" instances, and their public profile lives on relays rather than
-in one company's database. That portability is the whole point of MIL - Online's
+in one company's database. That portability is the whole point of MoreInLaw - Online's
 federation model.
 
 ---
 
-## How MIL - Online uses Nostr today
+## How MoreInLaw - Online uses Nostr today
 
 Here's every place Nostr shows up, and — importantly — whether it's **live** or
 **planned**.
@@ -129,7 +129,7 @@ database.
 
 ### The lawyer badge (kind 30777)
 
-When a lawyer is verified, MIL - Online issues a custom **kind-30777** event that
+When a lawyer is verified, MoreInLaw - Online issues a custom **kind-30777** event that
 acts as a signed "this account is a verified lawyer" stamp. It's an
 **addressable/parameterized-replaceable** event, issued server-side only —
 our backend signs and publishes it (`services/nostr_badge.rs`, fired from
@@ -144,7 +144,7 @@ badge design in depth.
 
 This is the most common point of confusion, so to be clear:
 
-- **By default, chat does not use Nostr.** Messages go through MIL - Online's own
+- **By default, chat does not use Nostr.** Messages go through MoreInLaw - Online's own
   server and are stored encrypted at rest (AES-256-GCM, `message_crypto.rs`). This
   is **not** end-to-end encryption — the platform *can* read message content (for
   compliance/audit).
@@ -154,7 +154,7 @@ This is the most common point of confusion, so to be clear:
 
 ### Relays we use
 
-MIL - Online ships with a default set of public relays (e.g. `wss://relay.damus.io`,
+MoreInLaw - Online ships with a default set of public relays (e.g. `wss://relay.damus.io`,
 `wss://nos.lol`, `wss://relay.primal.net`, and others), plus a local development
 relay. Two practical notes for developers:
 
@@ -202,9 +202,9 @@ relay. Two practical notes for developers:
 - So even in a perfectly built app, **deletion on Nostr is best-effort at best.**
   Once something is out, assume it's out for good.
 
-### Reason 2 — MIL - Online reality (today)
+### Reason 2 — MoreInLaw - Online reality (today)
 
-- MIL - Online currently has **no "delete my account" feature at all**, and **no
+- MoreInLaw - Online currently has **no "delete my account" feature at all**, and **no
   code that sends NIP-09 deletion requests**. (Verified across the codebase.)
 - That means today, nothing gets retracted: a published **profile** (kind 0), your
   **relay lists**, and the **lawyer badge** (kind 30777) all remain on the public
@@ -214,14 +214,14 @@ relay. Two practical notes for developers:
 
 | | Can it be removed? |
 |---|---|
-| Data in **MIL - Online's own database** (the account row, encrypted fields) | ✅ Yes — once a delete-account flow is built, it can be erased from our servers |
+| Data in **MoreInLaw - Online's own database** (the account row, encrypted fields) | ✅ Yes — once a delete-account flow is built, it can be erased from our servers |
 | Events already **published to Nostr relays** (profile, badge, relay lists) | ❌ No — copies live on relays outside our control; a deletion request is best-effort only |
 
 ### The practical rule
 
 > **Treat anything published to Nostr as public and permanent.** Don't put
 > sensitive personal data in a Nostr profile or any Nostr event. Sensitive
-> material (case files, ID documents, private messages) belongs in MIL - Online's
+> material (case files, ID documents, private messages) belongs in MoreInLaw - Online's
 > controlled database, **not** on public relays.
 
 This is also why the lawyer badge is designed so the platform's own database — not
@@ -243,7 +243,7 @@ in §2.5.)
 - **kind** — a number on each event saying what type it is (0 = profile, etc.).
 - **NIP** — "Nostr Implementation Possibility," a numbered spec for standard behavior.
 - **kind 0** — profile metadata (name, bio, picture).
-- **kind 30777** — MIL - Online's custom "verified lawyer" badge (not a public standard).
+- **kind 30777** — MoreInLaw - Online's custom "verified lawyer" badge (not a public standard).
 - **kind 5 / NIP-09** — a "please delete this event" request; relays may ignore it.
 
 ---

@@ -262,7 +262,7 @@ Only the **top box is code we wrote.** The WebSocket protocol itself (the middle
 
 **About `tokio-tungstenite` (the first library the attorney linked):** it is an alternative low-level WebSocket library for a *different* stack (raw Tokio, without actix). It already exists in our project, but only **indirectly** - it is pulled in by another dependency (`warp`), not by our chat. Our chat does not use it. Switching our chat over to it would mean changing web frameworks for no real benefit, because `actix-web-actors` already gives us the same capability and matches the rest of the backend.
 
-### WebSockets are already used across Auto Drafter (quick fact)
+### WebSockets are already used across MoreInLaw - Online (quick fact)
 
 WebSockets are not new to our app. They already power several live features:
 

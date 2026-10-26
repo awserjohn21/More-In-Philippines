@@ -1,4 +1,4 @@
-# MIL - Online — Issues Fixed (2026-06-19)
+# MoreInLaw - Online — Issues Fixed (2026-06-19)
 
 Full-session audit and fix log. Covers everything from initial repo audit through frontend auth fixes.
 

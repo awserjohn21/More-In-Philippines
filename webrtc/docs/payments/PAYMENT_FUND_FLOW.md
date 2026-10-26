@@ -1,7 +1,7 @@
-# MIL - Online Payment Fund Flow — Technical Reference
+# MoreInLaw - Online Payment Fund Flow — Technical Reference
 
 **Prepared for:** Tax Advisor / Legal Counsel  
-**Purpose:** Accurate technical description of how client payments flow through the MIL - Online platform, where funds are held, and the platform's role at each step.  
+**Purpose:** Accurate technical description of how client payments flow through the MoreInLaw - Online platform, where funds are held, and the platform's role at each step.  
 **Scope:** Lightning Network payments and on-chain Bitcoin payments.
 
 ---
@@ -11,7 +11,7 @@
 | Component | What It Is | Role in Payments |
 |-----------|-----------|-----------------|
 | **Client (user)** | Person booking a legal consultation | Initiates and sends payment |
-| **MIL - Online App** | React web application | Displays invoices, QR codes, payment status |
+| **MoreInLaw - Online App** | React web application | Displays invoices, QR codes, payment status |
 | **Paywall Service** | Rust microservice (port 8084) | Orchestrates payment logic; calls BTCPay |
 | **BTCPay Server** | Open-source Bitcoin payment processor (self-hosted) | Generates invoices, receives funds, sends payouts |
 | **Attorney Wallet** | The lawyer's own Lightning/Bitcoin wallet | Final destination of attorney's share |
@@ -173,7 +173,7 @@ Platform retains:         100,000 sats  ← stays in BTCPay on-chain wallet
 
 ### Why Non-Custodial Is Impractical for On-Chain
 
-Bitcoin's on-chain protocol does not support native payment splitting to multiple recipients without the sender constructing a multi-output transaction. Standard Bitcoin wallets send to one address. Any fee-splitting mechanism on-chain requires the platform to act as an intermediary. This is an industry-wide constraint, not specific to MIL - Online.
+Bitcoin's on-chain protocol does not support native payment splitting to multiple recipients without the sender constructing a multi-output transaction. Standard Bitcoin wallets send to one address. Any fee-splitting mechanism on-chain requires the platform to act as an intermediary. This is an industry-wide constraint, not specific to MoreInLaw - Online.
 
 ---
 
@@ -218,8 +218,8 @@ Attorneys may issue single-use pro bono codes to clients. When a valid code is u
 | **Satoshi (sat)** | The smallest unit of Bitcoin. 1 Bitcoin = 100,000,000 satoshis. |
 | **LNURL / Lightning Address** | A protocol that lets Lightning wallets be identified by a human-readable address (e.g., `lawyer@getalby.com`), similar to an email address for receiving payments. |
 | **HTLC** | Hash Time-Locked Contract — the cryptographic mechanism Lightning uses to route payments. Funds are locked until the recipient proves they received payment, ensuring atomicity. |
-| **BTCPay Server** | An open-source, self-hosted payment processor for Bitcoin and Lightning. MIL - Online runs its own instance rather than using a third-party processor. |
-| **BTCPay Store** | A logical account within BTCPay Server. MIL - Online has one store that acts as the platform wallet for all transactions. |
+| **BTCPay Server** | An open-source, self-hosted payment processor for Bitcoin and Lightning. MoreInLaw - Online runs its own instance rather than using a third-party processor. |
+| **BTCPay Store** | A logical account within BTCPay Server. MoreInLaw - Online has one store that acts as the platform wallet for all transactions. |
 | **Custody** | Having control over funds — the ability to move, hold, or restrict them. Technical custody (funds passing through a node) may or may not equate to legal custody depending on jurisdiction. |
 | **BTCPay Prism** | A BTCPay Server plugin that automatically splits incoming Lightning payments to multiple destinations according to configured percentages, without requiring custom code. |
 | **Satoshi Dust Limit** | 546 satoshis — the minimum amount that can be sent in an on-chain Bitcoin transaction. Amounts below this threshold cannot be forwarded. |

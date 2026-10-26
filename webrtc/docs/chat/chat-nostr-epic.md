@@ -38,7 +38,7 @@ NIP-17 tickets above remain valid for the fallback path.
 ## Notes for the team
 
 - Messages live on Nostr relays; the local cache is **IndexedDB** (the chat is
-  web content in both the browser and the MIL - Offline WebView, so native
+  web content in both the browser and the MoreInLaw - Offline WebView, so native
   SQLite is not available there).
 - Libraries already installed: `@nostr-dev-kit/ndk` (relay pool / reconnection /
   NIP-65 outbox / Dexie cache) and `nostr-tools` (NIP-17/44/59 crypto). Reuse
@@ -64,8 +64,8 @@ NIP-17 tickets above remain valid for the fallback path.
 A question that will come up: "can't the web app's chat just use SQLite?" The
 short answer is **no, not for the web app - and here is exactly why.**
 
-- The chat is part of the **MIL - Online web app**, which runs in two places: a
-  normal web browser, and as a **WebView inside the MIL - Offline (VD) mobile
+- The chat is part of the **MoreInLaw - Online web app**, which runs in two places: a
+  normal web browser, and as a **WebView inside the MoreInLaw - Offline (VD) mobile
   app**. In both places the chat is **web content** (a web page).
 - **SQLite is a native database.** It is available to native mobile/desktop
   code, not to a web page. A web page - even one displayed inside a WebView -
@@ -311,7 +311,7 @@ We need to know whether to add Double Ratchet forward secrecy on top of NIP-44, 
 
 ## 📌 Recommendation: SUPERSEDED — pivot (see chat-marmot-decision.md)
 The original "wait" recommendation below no longer holds for two reasons:
-- **The "one real blocker is licensing" finding was wrong.** The MDK toolkit (`mdk-core`) and OpenMLS are **MIT**; only the White Noise *app* (`whitenoise`/`whitenoise-rs`) is AGPL. We reuse `mdk-core` (MIT) directly — no clean-room, and the MIL - Online web app stays proprietary. (Verified via GitHub license API + crates.io; see the decision doc §5.)
+- **The "one real blocker is licensing" finding was wrong.** The MDK toolkit (`mdk-core`) and OpenMLS are **MIT**; only the White Noise *app* (`whitenoise`/`whitenoise-rs`) is AGPL. We reuse `mdk-core` (MIT) directly — no clean-room, and the MoreInLaw - Online web app stays proprietary. (Verified via GitHub license API + crates.io; see the decision doc §5.)
 - **Interop became a forcing function.** VD-mobile is committing to `whitenoise-rs`/MLS; NIP-17 and MLS are different protocols on the same `nsec`, so a web app on NIP-17 would give one user two mutually-unreadable inboxes across platforms. The web must speak MLS too.
 
 **Current decision: pivot the web chat to Marmot/MLS (`mdk-core`-over-WASM); NIP-17 (T1–T5) becomes the fallback behind `CHAT_TRANSPORT`.** A Step-2 build plan (AD-55) carries it. Full rationale, licensing analysis, and effort/risk: `chat-marmot-decision.md`.
@@ -319,7 +319,7 @@ The original "wait" recommendation below no longer holds for two reasons:
 <details><summary>Original "wait" recommendation (superseded, kept for history)</summary>
 
 - **Keep NIP-17 (T5, shipped) as the web chat transport.** It's the lower-risk, already-working near-term path for the WebView MVP; do not build Double Ratchet on top of it.
-- **Treat Marmot/MLS as a future *native* MIL - Offline option**, not a web-chat concern — it fits when/if the chat goes native in VD (native Rust/MLS core under Tauri, per the feasibility PoC), and is the right path *if* group chat becomes a real requirement.
+- **Treat Marmot/MLS as a future *native* MoreInLaw - Offline option**, not a web-chat concern — it fits when/if the chat goes native in VD (native Rust/MLS core under Tauri, per the feasibility PoC), and is the right path *if* group chat becomes a real requirement.
 - **Effort/risk if revisited later**: building a clean-room Marmot/MLS client (avoiding AGPL) is real engineering work — reusing the Rust/MLS core under Tauri, writing a native UI — not a small addition. Not worth starting without a concrete native-VD or group-chat driver.
 
 </details>

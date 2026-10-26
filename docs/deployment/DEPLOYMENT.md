@@ -1,4 +1,4 @@
-# Deploying MoreInLaw (MIL - Online)
+# Deploying MoreInLaw - Online
 
 How code gets from a merged pull request onto the test server and production, how to roll it
 back, how releases and backups work, and how production was built in case it ever has to be
@@ -229,7 +229,7 @@ test server**. Nothing is rebuilt.
 
 **Numbering:** `0.9.x` for QA builds, `1.0.0-rc.N` for launch candidates, `1.0.0` at launch.
 After that, a bug fix bumps the last number, a new feature bumps the middle one, and a change that
-breaks how the MIL - Offline app uses the API bumps the first. A version with a `-` part is a
+breaks how the MoreInLaw - Offline app uses the API bumps the first. A version with a `-` part is a
 pre-release and never becomes "latest".
 
 **Release notes** are built from the commit messages since the last release, grouped into
@@ -364,9 +364,9 @@ other way round.
 | `HOST_GITHUB_TOKEN`, `HOST_GITHUB_REPO_URL` | Filing "Report an Issue" tickets as GitHub issues. Can also be set from the Host Dashboard. |
 | `HOST_OPERATOR_NSEC`, `HOST_BADGE_RELAYS` | Host-signed Nostr badges for approved lawyers. See `webrtc/docs/badges/host-setup.md`. |
 | `HOST_ORG_SLUG`, `HOST_ORG_NAME`, `HOST_ORG_URL` | This Host's entry in the server directory |
-| `EVIDENCE_MASTER_KEY`, `EVIDENCE_SERVICE_NSEC` | Encrypted lawyer-verification submissions from MIL - Offline. **Losing `EVIDENCE_MASTER_KEY` makes all stored evidence unreadable.** |
+| `EVIDENCE_MASTER_KEY`, `EVIDENCE_SERVICE_NSEC` | Encrypted lawyer-verification submissions from MoreInLaw - Offline. **Losing `EVIDENCE_MASTER_KEY` makes all stored evidence unreadable.** |
 | `ROLL_NUMBER_HMAC_KEY` | Linking a lawyer's new account to an old one by roll number. Never change it once set. |
-| `CHUNK_BUCKET`, `CHUNK_SIGNING_SA` | The code chunks MIL - Offline's drafting helper reads |
+| `CHUNK_BUCKET`, `CHUNK_SIGNING_SA` | The code chunks MoreInLaw - Offline's drafting helper reads |
 | `LOG_FORMAT` | `json` for one JSON object per log line |
 | `PAYMENTS_ENABLED` | Paid booking. **Leave it out**: pro bono is the only booking route for now. Turning it on also requires `PLATFORM_WALLET`, `BTCPAY_URL`, `BTCPAY_API_KEY`, `BTCPAY_STORE_ID`, or the paywall won't start. |
 

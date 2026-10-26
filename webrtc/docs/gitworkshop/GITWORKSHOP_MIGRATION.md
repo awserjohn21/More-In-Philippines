@@ -1,6 +1,6 @@
-# Moving MIL - Online's development to gitworkshop
+# Moving MoreInLaw - Online's development to gitworkshop
 
-The findings and the steps for moving MIL - Online from GitHub to a team
+The findings and the steps for moving MoreInLaw - Online from GitHub to a team
 repository on gitworkshop.dev. The checklist with each row's status is
 [GITWORKSHOP_MIGRATION_REQUIREMENTS.md](GITWORKSHOP_MIGRATION_REQUIREMENTS.md);
 the dated log is [GITWORKSHOP_STATE.md](GITWORKSHOP_STATE.md).
@@ -16,21 +16,21 @@ ran for real on 2026-10-23 (AD.3). The GitHub mirror is not built yet
 ([One commit, no history](#one-commit-no-history)). **After it, CI and CD run
 on gitworkshop and GitHub is a mirror only** (2026-10-16,
 [A.3](#a3-what-is-different-ci-cd-and-issue-filing-run-on-github-today)).
-MIL - Offline went through
+MoreInLaw - Offline went through
 the same move first, and its `mil-offline/docs/gitworkshop/GITWORKSHOP_MIGRATION.md` holds
-the tested commands. The steps below name the MIL - Offline section to adapt;
+the tested commands. The steps below name the MoreInLaw - Offline section to adapt;
 a step gets its own commands here only once they have run for real on
-MIL - Online.
+MoreInLaw - Online.
 
 ---
 
 ## Part A: What was checked
 
-### A.1 What is the same as MIL - Offline
+### A.1 What is the same as MoreInLaw - Offline
 
 The tool facts: what can be migrated (code, branches, tags; not issues or pull
 requests), what gitworkshop lacks, ngit-ci, and encrypting before Blossom.
-MIL - Offline's A.1, A.2, A.4 and A.5.
+MoreInLaw - Offline's A.1, A.2, A.4 and A.5.
 
 ### A.2 What is different: personal data in history (2026-10-14)
 
@@ -72,7 +72,7 @@ own files: `dump.sql` and the five backups are in them today, and must leave
 gitworkshop, and the new GitHub repository is a mirror only, where nothing
 runs** (GD.5). It receives gitworkshop's `main` as the same commits, with the
 same ids and the npubs as authors, pushed only as a fast-forward. What
-follows, read in the code and MIL - Offline's docs, not tried:
+follows, read in the code and MoreInLaw - Offline's docs, not tried:
 
 - **CD needs a trusted path of its own** (AD.1, AD.3). Google's trust
   accepts only GitHub jobs of `main-dev-gh/MIL-Online` on `main` (read in
@@ -91,7 +91,7 @@ follows, read in the code and MIL - Offline's docs, not tried:
   `release.sh` pushes the tag through ngit and tags the images; no release
   notes page.
 - **CI needs Docker on ngit-ci** (AD.2, GD.10). Four of the five jobs use
-  Docker, which MIL - Offline's coordinator keeps from jobs. Decided
+  Docker, which MoreInLaw - Offline's coordinator keeps from jobs. Decided
   2026-10-20: jobs get it, for anyone, behind a guard in front of Docker,
   once escape tests prove the guard refuses every way out.
 - **The mirror's Actions must be off.** `.github/workflows/` is in the files,
@@ -134,7 +134,7 @@ mirror copies commits unchanged, so no authors file is needed (GD.12).
 
 ### One commit, no history
 
-**Decided by the user on 2026-10-15, the same decision as MIL - Offline's
+**Decided by the user on 2026-10-15, the same decision as MoreInLaw - Offline's
 that day** (VD's GITWORKSHOP_MIGRATION.md, "One commit, no history"). On
 migration day neither repository receives the history: the team repository
 on gitworkshop and a **new** GitHub repository each start from **one and the
@@ -205,19 +205,19 @@ readable on private GitHub today, and stays so on the archived repository.
    2026-10-23 (the user): the mirror turns each developer's npub into their
    GitHub dev account, with VD's `to-github.sh`. The single commit is the
    team account's and needs no mapping.
-5. **ngit everywhere (GP.1).** MIL - Offline 1.1.
-6. **Nostr identities (GP.2).** MIL - Offline 1.2.
-7. **Prove the push on a scratch repository (GP.3, Q.6).** MIL - Offline 1.3.
+5. **ngit everywhere (GP.1).** MoreInLaw - Offline 1.1.
+6. **Nostr identities (GP.2).** MoreInLaw - Offline 1.2.
+7. **Prove the push on a scratch repository (GP.3, Q.6).** MoreInLaw - Offline 1.3.
    Pushing one commit was shown on 2026-10-15 (17.3 MiB, `autodrafter-test`);
    repeat it with the real single commit once 2 is done.
-8. **Commits under your npub (GP.4).** MIL - Offline 3.4.
+8. **Commits under your npub (GP.4).** MoreInLaw - Offline 3.4.
 9. **Mirror to GitHub (GP.6, GD.5).** gitworkshop's `main` copied to the
    new GitHub repository by `to-github.sh`, developers' npubs rewritten to
    their GitHub dev accounts (step 4), never forced.
-10. **CI on gitworkshop pull requests (AD.2, GD.10).** MIL - Offline's
+10. **CI on gitworkshop pull requests (AD.2, GD.10).** MoreInLaw - Offline's
     coordinator and its `NGIT_CI.md`, with Docker given to jobs behind a
     guard. In order: the guard and its escape tests on a scratch copy of the
-    coordinator, then the live one; MIL - Online's `.ngit/act/workflows/ci.yml`
+    coordinator, then the live one; MoreInLaw - Online's `.ngit/act/workflows/ci.yml`
     with a drift test against `ci.yaml`; one maintainer-triggered run on
     `autodrafter-test`, timed; then the standing request. The workflow and
     its drift test (`webrtc/scripts/gitworkshop/test_ci_workflows.py`, which
@@ -225,12 +225,12 @@ readable on private GitHub today, and stays so on the archived repository.
     build the fixture into their images through
     `webrtc/ci/ngit/docker-compose.ngit.yaml`, since the guard refuses folder
     mounts. Not yet run on the coordinator.
-11. **The push guard (GD.11).** MIL - Offline's GD.14. Built 2026-10-20:
+11. **The push guard (GD.11).** MoreInLaw - Offline's GD.14. Built 2026-10-20:
     `webrtc/scripts/gitworkshop/hooks/pre-push` refuses real data, GitHub's
     history, and any author, committer or tagger not `<npub> <npub>`.
 12. **Rehearse on a test repository (GP.5),** the one-commit method of the
     Migration-day list below, including the mirror push fast-forwarding over
-    the single commit between two local folders. MIL - Offline 1.4. The test
+    the single commit between two local folders. MoreInLaw - Offline 1.4. The test
     repository is `autodrafter-test` on the user's test key (user's choice,
     2026-10-15):
     https://gitworkshop.dev/npub1kz3y64xq7u27tyhreh30t7cn0056ychmgdsl7fd5atg6dldk845s3nqj5h/relay.ngit.dev/autodrafter-test
@@ -272,13 +272,13 @@ readable on private GitHub today, and stays so on the archived repository.
 
 ### Phase 2: Migration day
 
-MIL - Offline 2.1 to 2.7, with MIL - Online's GS.1 to GS.7. GS.7 includes a
+MoreInLaw - Offline 2.1 to 2.7, with MoreInLaw - Online's GS.1 to GS.7. GS.7 includes a
 deploy from gitworkshop reaching the test server. Where those steps clone, push or compare a
 history, the Migration-day list below wins.
 
 #### Migration-day list
 
-Adapted on 2026-10-15 from MIL - Offline's items 4, 5, 7, 12 and 13.
+Adapted on 2026-10-15 from MoreInLaw - Offline's items 4, 5, 7, 12 and 13.
 **Items 1–3 rehearsed 2026-10-20** (TODO C13) in a scratch clone of `teammate-c-dev`
 with no remote, after doing C17 there; item 6's checks ran on
 `autodrafter-test`. Items 4, 5 and 7 are not rehearsed. `<team-repo>` is GD.3's name, `<new-github-url>`
@@ -385,7 +385,7 @@ GD.5's.
    origin/main` equals `$root`; `git rev-list --count --all` is 1;
    `git log --all --format='%an <%ae>%n%cn <%ce> %ad' | sort -u` is the team
    npub alone, `+0000`; no other branches, no tags; `ngit repo --json`
-   `health.status: ok`. MIL - Offline's item 7 has the commands. Rehearsed
+   `health.status: ok`. MoreInLaw - Offline's item 7 has the commands. Rehearsed
    on `autodrafter-test` 2026-10-20: all as described. **But `--all` only
    counts what was fetched:** also run `git ls-remote <grasp-https-url>` on
    every grasp server. On `autodrafter-test` it showed five `refs/nostr/…`
@@ -399,7 +399,7 @@ GD.5's.
 
 ### Phase 3: Developers
 
-MIL - Offline 3.1 to 3.3 (GT.1 to GT.3), adapted for MIL - Online in
+MoreInLaw - Offline 3.1 to 3.3 (GT.1 to GT.3), adapted for MoreInLaw - Online in
 [MIGRATION_GUIDE.md](MIGRATION_GUIDE.md#developers): what to install, the
 one-time setup, and day-to-day work.
 

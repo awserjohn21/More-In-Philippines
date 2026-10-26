@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# The only way to send MIL - Online to gitworkshop. It sends one commit with no
+# The only way to send MoreInLaw - Online to gitworkshop. It sends one commit with no
 # history, with the made-up dump.sql and Postman collections from
 # webrtc/ci/ngit/ in place of the real ones, and only if
 # check-no-real-data.py finds nothing real in it. GitHub is never touched:

@@ -1,7 +1,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 
-// MIL - Offline drafts a fix by searching these files' own comments for the words in a report, so
+// MoreInLaw - Offline drafts a fix by searching these files' own comments for the words in a report, so
 // each file behind one of its six web pages must open with a paragraph that says when it runs.
 const SRC = path.resolve(__dirname, '../../components');
 const RUST = path.resolve(__dirname, '../../../src-rust/src/components');

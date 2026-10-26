@@ -1,8 +1,8 @@
 # Lightning Payment Methods — Comparison & Custody Analysis
 
-**Purpose:** Compare the ways MIL - Online can collect a client's Lightning payment for a lawyer consultation, and decide which keep us (the super admin) **out of custody** of the lawyer's money.
+**Purpose:** Compare the ways MoreInLaw - Online can collect a client's Lightning payment for a lawyer consultation, and decide which keep us (the super admin) **out of custody** of the lawyer's money.
 
-**North-star goal:** *The consultation fee must go directly from client → lawyer. MIL - Online (super admin) must never hold the lawyer's funds.*
+**North-star goal:** *The consultation fee must go directly from client → lawyer. MoreInLaw - Online (super admin) must never hold the lawyer's funds.*
 
 > **Scope note:** This document assumes **no platform fee is taken on the payment rail** — the client pays the lawyer's consultation fee and nothing else flows through us. (Any monetization is handled outside the payment path and is out of scope here.) That means the custody question is clean: *does the lawyer's money ever touch our node?*
 
@@ -284,7 +284,7 @@ Custody is **not** a property of "having a store." It depends on how each rail i
 ### When to use it
 
 - **Acceptable** as a middle-ground when lawyers can't self-host but you want to avoid holding on-chain funds: per-lawyer stores with **xpub-only on-chain** + **lawyer's own Lightning node (invoice-only macaroon)**.
-- **Not sufficient** if the lawyer needs **privacy from the platform** or a clean "we operate nothing" story — for that, the lawyer must run their **own instance/wallet** and expose only a **lightningURL / BOLT12 offer**, which MIL - Online consumes via Methods 2/3/4. That keeps the payment rail — not just the keys — out of our hands.
+- **Not sufficient** if the lawyer needs **privacy from the platform** or a clean "we operate nothing" story — for that, the lawyer must run their **own instance/wallet** and expose only a **lightningURL / BOLT12 offer**, which MoreInLaw - Online consumes via Methods 2/3/4. That keeps the payment rail — not just the keys — out of our hands.
 
 > **Verdict:** The per-lawyer store model removes *fund custody* (done right) but **not operator visibility or operational responsibility**. It is strictly weaker on privacy than the lawyer holding their own node and us consuming their lightningURL/BOLT12.
 
@@ -294,7 +294,7 @@ Custody is **not** a property of "having a store." It depends on how each rail i
 
 **BOLT12 ("Offers") is the successor to BOLT11 invoices.** Instead of a single-use, amount-locked, expiring invoice that must be freshly fetched over an HTTPS LNURL endpoint, BOLT12 introduces a **reusable static "offer"** (an `lno1…` string / QR).
 
-### Why it matters for MIL - Online
+### Why it matters for MoreInLaw - Online
 
 | BOLT11 + LNURL (today's Methods 2/3/4) | BOLT12 Offers |
 |----------------------------------------|---------------|
@@ -303,7 +303,7 @@ Custody is **not** a property of "having a store." It depends on how each rail i
 | Recipient node identity somewhat exposed | **Blinded paths hide the recipient node** → better privacy |
 | Amount fixed at fetch time | Amount can be **fixed or payer-chosen** |
 
-**Concrete MIL - Online win:** a lawyer could publish **one static BOLT12 offer** (e.g., embedded in their Nostr kind-0 profile alongside their lightningURL). Clients pay it **directly and non-custodially**, with **no fragile HTTPS LNURL endpoint** to keep alive — removing the biggest failure mode of Methods 2/3 ("lawyer's LNURL endpoint is down → 502"). It's the most elegant, future-proof form of the native non-custodial approach.
+**Concrete MoreInLaw - Online win:** a lawyer could publish **one static BOLT12 offer** (e.g., embedded in their Nostr kind-0 profile alongside their lightningURL). Clients pay it **directly and non-custodially**, with **no fragile HTTPS LNURL endpoint** to keep alive — removing the biggest failure mode of Methods 2/3 ("lawyer's LNURL endpoint is down → 502"). It's the most elegant, future-proof form of the native non-custodial approach.
 
 ### Caveats
 - **Wallet & node support is still maturing.** Paying offers needs a payer wallet that supports BOLT12; serving them needs the lawyer's node (CLN, LDK, phoenixd, etc.) to support **onion messages**. Not every wallet does yet.
@@ -374,21 +374,21 @@ Legend: ✅ good / ◑ conditional / ❌ bad or disqualifying.
 **Client — Maria (mobile):** "A QR appeared right in the app *(Method 2)*; I tapped 'Open in Wallet' *(Method 3)*, my wallet had the exact amount pre-filled, I confirmed, done — never left the app, never typed an amount."
 > Contrast (Method 4): "It showed me an address and told me to pay 1,000 sats — I wasn't sure I typed the amount right, and the app didn't seem to know I'd paid."
 
-**Lawyer — Atty. Reyes:** "The sats land straight in my own wallet the instant the client pays — no waiting on MIL - Online to forward anything, no way for them to hold my money. I set my Lightning Address (or a BOLT12 offer) once in Profile → Lightning."
+**Lawyer — Atty. Reyes:** "The sats land straight in my own wallet the instant the client pays — no waiting on MoreInLaw - Online to forward anything, no way for them to hold my money. I set my Lightning Address (or a BOLT12 offer) once in Profile → Lightning."
 
 **Lawyer — Atty. Cruz (wants zero setup, uses Wallet of Satoshi)**
 > "I'm not running a node or messing with xpubs. I installed Wallet of Satoshi, and it gave me `lawyer@wallet.example`. I pasted that into Profile → Lightning as my lightningURL. Done."
 >
-> How the client then pays Atty. Cruz — same non-custodial guarantee for MIL - Online regardless of method:
-> - **Method 2 (inline QR):** MIL - Online resolves `lawyer@wallet.example`, fetches a BOLT11 from WoS, and shows the QR in the modal. The client scans it; the sats land in Atty. Cruz's WoS account. MIL - Online never touches the money.
+> How the client then pays Atty. Cruz — same non-custodial guarantee for MoreInLaw - Online regardless of method:
+> - **Method 2 (inline QR):** MoreInLaw - Online resolves `lawyer@wallet.example`, fetches a BOLT11 from WoS, and shows the QR in the modal. The client scans it; the sats land in Atty. Cruz's WoS account. MoreInLaw - Online never touches the money.
 > - **Method 3 (new tab):** identical, but on a `/pay` page with an "Open in Wallet" deep-link — nicer on mobile.
-> - **Method 4 (manual):** MIL - Online just displays `lawyer@wallet.example` + the amount; the client pastes it into their own wallet.
+> - **Method 4 (manual):** MoreInLaw - Online just displays `lawyer@wallet.example` + the amount; the client pastes it into their own wallet.
 >
-> **Custody outcome:** In every case the money goes client → Atty. Cruz's WoS account. **The super admin holds nothing.** The only custodial relationship is between Atty. Cruz and WoS — his choice, his risk. The trade-off he accepts: WoS custodies his funds and can see his activity, and (if WoS doesn't expose LUD-21) MIL - Online can't cryptographically confirm his leg, so it falls back to trusting him to verify receipt.
+> **Custody outcome:** In every case the money goes client → Atty. Cruz's WoS account. **The super admin holds nothing.** The only custodial relationship is between Atty. Cruz and WoS — his choice, his risk. The trade-off he accepts: WoS custodies his funds and can see his activity, and (if WoS doesn't expose LUD-21) MoreInLaw - Online can't cryptographically confirm his leg, so it falls back to trusting him to verify receipt.
 
 *(This is the recurring pattern for any custodial-address wallet: it's non-custodial from the platform's side and custodial from the lawyer's side. The lawyer trades self-sovereignty for convenience — and that trade never lands custody back on the super admin.)*
 
-**Super Admin — Compliance:** "I want MIL - Online to be a **broker, not a bank**. Non-custodial methods mean the lawyer's money never enters our node. I'll only keep a platform-run generator as a labeled custodial fallback."
+**Super Admin — Compliance:** "I want MoreInLaw - Online to be a **broker, not a bank**. Non-custodial methods mean the lawyer's money never enters our node. I'll only keep a platform-run generator as a labeled custodial fallback."
 
 **Developer:** "Methods 2 and 3 share one backend (`fetch_lnurl_invoice()` + LUD-21); Method 3 is a `/pay/:sessionId` UI variant. External generators owned by the lawyer need *zero* new code — they're just another lightningURL. BOLT12 is a later drop-in that removes the LNURL HTTPS dependency."
 

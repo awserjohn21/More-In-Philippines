@@ -1,11 +1,11 @@
-//! Builds the sealed message that carries a support ticket to the reporter's own MIL - Offline
-//! phone, where the fix is drafted. A reporter who files a bug or an idea in MIL - Online and then
+//! Builds the sealed message that carries a support ticket to the reporter's own MoreInLaw - Offline
+//! phone, where the fix is drafted. A reporter who files a bug or an idea in MoreInLaw - Online and then
 //! never sees a draft on their phone is looking at a failure of this file or of the outbox that
 //! sends it (`vd_report_outbox.rs`).
 //!
 //! The ticket becomes a kind-4243 rumor signed by the Host key and gift-wrapped (NIP-59) to the
 //! reporter's npub, so a public relay holds only a blob only that reporter can open. The rumor's
-//! author is the Host key on purpose: MIL - Offline drops any `AD_REPORT` whose author isn't the
+//! author is the Host key on purpose: MoreInLaw - Offline drops any `AD_REPORT` whose author isn't the
 //! Host it was built to trust.
 
 use nostr_sdk::prelude::*;
@@ -14,7 +14,7 @@ use serde_json::{json, Value};
 /// Regular (non-replaceable, non-ephemeral) kind; checked against the NIPs kind list.
 pub const AD_REPORT_KIND: u16 = 4243;
 
-/// The relays MIL - Offline listens on (`mls_chat/constants.rs::DEFAULT_RELAYS` there). A report
+/// The relays MoreInLaw - Offline listens on (`mls_chat/constants.rs::DEFAULT_RELAYS` there). A report
 /// published anywhere else is never seen by the phone.
 const VD_DEFAULT_RELAYS: [&str; 5] = [
     "wss://relay.damus.io",
@@ -37,7 +37,7 @@ pub struct ReportInput<'a> {
     pub attached_logs: Option<&'a Value>,
 }
 
-/// Relays to publish to: `VD_REPORT_RELAYS` (comma-separated) when set, else MIL - Offline's own.
+/// Relays to publish to: `VD_REPORT_RELAYS` (comma-separated) when set, else MoreInLaw - Offline's own.
 pub fn relays() -> Vec<String> {
     relays_from(std::env::var("VD_REPORT_RELAYS").ok().as_deref())
 }
@@ -56,7 +56,7 @@ fn relays_from(env: Option<&str>) -> Vec<String> {
     }
 }
 
-/// The JSON the phone reads. `chunkSha` is the code snapshot MIL - Online had when this was sent,
+/// The JSON the phone reads. `chunkSha` is the code snapshot MoreInLaw - Online had when this was sent,
 /// so the phone knows whether it must sync before drafting.
 pub fn rumor_content(input: &ReportInput, chunk_sha: Option<&str>) -> Value {
     let kind = if input.severity == IDEA_SEVERITY {

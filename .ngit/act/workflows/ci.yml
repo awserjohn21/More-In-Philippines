@@ -1,4 +1,4 @@
-# The Nostr CI (ngit-ci) port of .github/workflows/ci.yaml, run by MIL - Offline's coordinator on
+# The Nostr CI (ngit-ci) port of .github/workflows/ci.yaml, run by MoreInLaw - Offline's coordinator on
 # serverlan. What each job checks, and why, is explained in that file. Keep the commands the same:
 # webrtc/scripts/gitworkshop/test_ci_workflows.py fails when the two drift apart, and runs first
 # here. What differs, and why, is AD.2 in webrtc/docs/gitworkshop/GITWORKSHOP_MIGRATION_REQUIREMENTS.md:

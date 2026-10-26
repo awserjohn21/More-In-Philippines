@@ -30,7 +30,7 @@ name: API Integration Tests
 # website) is tested but never deployed. See both jobs' comments at the bottom of this file, and
 # rollback.yaml for putting an earlier deploy back by hand.
 #
-# A seventh job, chunk-sync, runs after deploy and publishes the code chunks MIL - Offline
+# A seventh job, chunk-sync, runs after deploy and publishes the code chunks MoreInLaw - Offline
 # searches, unless the chunked source is unchanged.
 
 on:
@@ -39,9 +39,9 @@ on:
   pull_request:
     branches: [ main ]
 
-# Runs only on MIL - Online's self-hosted runners: 4 instances on the runner PC `main-org`
+# Runs only on MoreInLaw - Online's self-hosted runners: 4 instances on the runner PC `main-org`
 # (main-org-autodrafter-1..4, label `autodrafter`), running as the unprivileged `ghrunner`
-# account. The same PC also hosts 4 MIL - Offline runners, so every job here shares one
+# account. The same PC also hosts 4 MoreInLaw - Offline runners, so every job here shares one
 # machine and one Docker daemon with them -- hence the per-run image tag and per-leg Compose
 # project names below. Host build dependencies (pkg-config, libssl-dev, postgresql-client,
 # Docker with buildx/compose) are preinstalled on the PC, so no job needs sudo. Setup and
@@ -63,10 +63,10 @@ env:
   BACKEND_IMAGE: auto_drafter_backend:ci-${{ github.run_id }}
   # main-org (8 cores / 16 threads, non-ECC RAM) crashes compilers and corrupts data under peak
   # load: rustc and npm SIGSEGVs, and a "crc32 mismatch" while buildx decompressed a layer. These
-  # happen most on merge-to-main runs, when every job compiles at once next to MIL - Offline's
+  # happen most on merge-to-main runs, when every job compiles at once next to MoreInLaw - Offline's
   # runners. Each cargo defaults to one rustc per thread, so three jobs used to ask for 48 at
   # once. Three each (code-quality, frontend's wasm build) leaves room for the 8-thread image build
-  # running beside them: 8 + 3 + 3 = 14 of 16, before MIL - Offline. Applies to every cargo invoked
+  # running beside them: 8 + 3 + 3 = 14 of 16, before MoreInLaw - Offline. Applies to every cargo invoked
   # from a job step, wasm-pack's included; not to the docker builds, which run in their own
   # containers (capped by cpuset-cpus below).
   CARGO_BUILD_JOBS: "3"
@@ -208,7 +208,7 @@ jobs:
   # taking ~14-19 minutes regardless of Postman collection size, meaning that fixed,
   # duplicated build cost (not test execution) was the dominant expense.
   #
-  # No artifact hand-off: all MIL - Online runners live on one PC and share its Docker
+  # No artifact hand-off: all MoreInLaw - Online runners live on one PC and share its Docker
   # daemon, so `load: true` already puts the image where every leg can use it. Uploading
   # it and downloading it 18 times cost several GB of transfer per run and filled the
   # account's artifact storage quota. If runners are ever added on a second machine, legs
@@ -225,7 +225,7 @@ jobs:
       # The image builds inside this builder container, so its CPU set is what the build sees:
       # 8 of main-org's 16 threads, and cargo sizes its parallelism to that (one rustc per
       # thread it can see). Uncapped, a dependency recompile took all 16 threads for minutes --
-      # the moment the PC crashed most -- and starved every other job, MIL - Offline's Forgejo
+      # the moment the PC crashed most -- and starved every other job, MoreInLaw - Offline's Forgejo
       # runners included. Set here, not in Dockerfile.backend, because a Dockerfile change
       # would throw away the cached dependency layer and force exactly that recompile.
       - name: Set up Docker
@@ -252,7 +252,7 @@ jobs:
       # on the old runner host). The per-run tagged images themselves are removed by the
       # runner PC's nightly cleanup timer, not here, because integration legs of this run
       # still need them. `until=1h` is a deliberate safety margin: other runners on this
-      # same Docker daemon, including MIL - Offline's, may be mid-build, and an unqualified
+      # same Docker daemon, including MoreInLaw - Offline's, may be mid-build, and an unqualified
       # prune could remove layers they rely on -- 1h is comfortably longer than a real build.
       - name: Prune old dangling images
         if: always()
@@ -874,7 +874,7 @@ jobs:
           rm -f "deploy-$TAG.tgz"
           docker image prune -f --filter "until=1h"
 
-  # Last, after deploy: the chunks MIL - Offline's drafting helper searches are cut from the
+  # Last, after deploy: the chunks MoreInLaw - Offline's drafting helper searches are cut from the
   # code that just shipped, so a report's chunkSha matches what the server runs. Skips itself
   # when nothing it chunks changed. Setup: webrtc/docs/vd-chunk/chunk-sync-runbook.md
   chunk-sync:

@@ -26,19 +26,19 @@ Two vocabularies are in play and are easy to confuse:
   | `30000–39999` | Addressable (parameterized-replaceable) | keeps newest per `(pubkey, kind, d-tag)` |
 
   This table is why the badge kind moved from `10777` to `30777` — see
-  [Kind 30777](#kind-30777--autodrafter-verified-lawyer-badge-proprietary).
+  [Kind 30777](#kind-30777--moreinlaw---online-verified-lawyer-badge-proprietary).
 
 ---
 
 ## 1. NIPs in use
 
-| NIP | What the spec is | Why MIL - Online uses it | Primary locations |
+| NIP | What the spec is | Why MoreInLaw - Online uses it | Primary locations |
 |---|---|---|---|
 | **NIP-01** | Base protocol: event structure, ids, Schnorr signatures, `REQ`/`EVENT`/`EOSE`, kind ranges | Everything. Server-side signature verification is a hand-rolled NIP-01 implementation (serialize `[0,pubkey,created_at,kind,tags,content]` → SHA-256 → Schnorr verify), which is what makes passwordless login possible | [global_auth.rs:223-260](webrtc/src-rust/src/components/authentication/global_auth.rs#L223-L260) (`verify_signature`), [events.tsx:53](webrtc/src/components/Feed/events.tsx#L53) |
 | **NIP-07** | `window.nostr` browser-extension signer API (`getPublicKey`, `signEvent`) | Lets users log in and publish with nos2x/Alby without ever pasting an `nsec` into the app. Every login screen offers it as the preferred path; manual-`nsec` is the fallback | [NostrUtilsExt.ts](webrtc/src/components/Utils/NostrUtilsExt.ts) (the whole file is the NIP-07 branch), [login.tsx](webrtc/src/components/Admin/Auth/login.tsx), [CLogin.tsx](webrtc/src/components/Client/Auth/CLogin.tsx), [useChat.ts:21](webrtc/src/hooks/useChat.ts#L21) |
 | **NIP-17** | Private DMs: kind-14 chat rumors, gift-wrapped, delivered to a kind-10050 DM relay list | One of three selectable chat transports (`VITE_CHAT_TRANSPORT=nostr`). Superseded as the *intended* design by MLS/Marmot, but the implementation is still live and selectable | [nostrDmSocket.ts](webrtc/src/components/Utils/nostrDmSocket.ts), [api.ts:44](webrtc/src/config/api.ts#L44), [NostrUtilsGlobal.ts:143](webrtc/src/components/Utils/NostrUtilsGlobal.ts#L143) |
 | **NIP-33** | The (now-folded-into-NIP-01) addressable-event convention: `d` tag makes a replaceable event uniquely addressable | Gives each lawyer availability slot a stable identity derived from its Postgres row id, so re-publishing a slot (cancel/edit) *replaces* rather than duplicates | [database_query.rs:452](webrtc/src-rust/src/components/database/database_query.rs#L452), [NostrCalendar.tsx:169-190](webrtc/src/components/Admin/Calendar/NostrCalendar.tsx#L169-L190) |
-| **NIP-52** | Calendar events (kinds 31922 date-based / 31923 time-based) | Publishes a lawyer's busy blocks in a standard format so their MIL - Online schedule interoperates with any NIP-52 calendar client. Postgres stays the source of truth; this is a best-effort mirror | [Admin/Calendar/NostrCalendar.tsx](webrtc/src/components/Admin/Calendar/NostrCalendar.tsx), [Client/Calendar/NostrCalendar.tsx](webrtc/src/components/Client/Calendar/NostrCalendar.tsx) |
+| **NIP-52** | Calendar events (kinds 31922 date-based / 31923 time-based) | Publishes a lawyer's busy blocks in a standard format so their MoreInLaw - Online schedule interoperates with any NIP-52 calendar client. Postgres stays the source of truth; this is a best-effort mirror | [Admin/Calendar/NostrCalendar.tsx](webrtc/src/components/Admin/Calendar/NostrCalendar.tsx), [Client/Calendar/NostrCalendar.tsx](webrtc/src/components/Client/Calendar/NostrCalendar.tsx) |
 | **NIP-59** | Gift wrap: seal a rumor, then wrap it in a kind-1059 event signed by a throwaway key, with a randomized `created_at` | Hides *who is talking to whom* on public relays. Used to deliver MLS welcome invitations and (under the NIP-17 transport) DMs, so relay operators can't build the client↔lawyer social graph | [mlsTransport.ts](webrtc/src/components/Utils/mlsTransport.ts) (`nip59`), [nostrDmSocket.ts](webrtc/src/components/Utils/nostrDmSocket.ts) |
 | **NIP-65** | Relay list metadata (kind 10002, "outbox model") | Publishes each user's preferred relays so peers know where to *find* their events, rather than guessing from a hardcoded list | [NostrUtilsExt.ts:100-115](webrtc/src/components/Utils/NostrUtilsExt.ts#L100-L115), [NostrUtilsMan.ts:105](webrtc/src/components/Utils/NostrUtilsMan.ts#L105), [NostrUtilsGlobal.ts:129](webrtc/src/components/Utils/NostrUtilsGlobal.ts#L129) |
 | **NIP-EE / Marmot** | Draft spec for MLS (Messaging Layer Security, RFC 9420) over Nostr: key packages, welcomes, group messages | The end-to-end-encrypted 1:1 client↔lawyer chat. Chosen over NIP-17 for forward secrecy and post-compromise security that per-message DM encryption can't give | [mls-wasm/src/lib.rs](webrtc/mls-wasm/src/lib.rs), [mlsTransport.ts](webrtc/src/components/Utils/mlsTransport.ts), [mlsChatSocket.ts](webrtc/src/components/Utils/mlsChatSocket.ts) |
@@ -50,7 +50,7 @@ Two vocabularies are in play and are easy to confuse:
 |---|---|
 | **NIP-04** | **Removed.** Legacy encrypted DMs. Every remaining mention is a tombstone comment marking what replaced it — the WebSocket+Postgres chat ([chat.rs:1-8](webrtc/src-rust/src/components/websockets/chat.rs#L1-L8), [chatSocket.ts:4-8](webrtc/src/components/Utils/chatSocket.ts#L4-L8)) and the removal of the DM-based lawyer-approval notification ([lawyer_onboarding.rs:185](webrtc/src-rust/src/components/api/lawyer_onboarding.rs#L185)). No NIP-04 code path remains. |
 | **NIP-09** | **Not implemented.** Deletion requests (kind 5) are described in [nostr-explainer.md:82](nostr-explainer.md#L82) as background, and [nostr_badge.rs](webrtc/src-rust/src/components/services/nostr_badge.rs) cites NIP-09's advisory-only nature as the *reason* badge revocation uses addressable supersession instead. Nothing publishes a kind-5 event. |
-| **NIP-58** | **Deliberately rejected.** Standard badge definitions/awards (kinds 30008/30009/8). [nostr_badge.rs:15-30](webrtc/src-rust/src/components/services/nostr_badge.rs#L15-L30) documents the decision (2026-07-27): the Global Server Directory and lawyer multi-homing are designed to work only between MIL - Online instances, so a kind third-party clients don't recognize is intentional. |
+| **NIP-58** | **Deliberately rejected.** Standard badge definitions/awards (kinds 30008/30009/8). [nostr_badge.rs:15-30](webrtc/src-rust/src/components/services/nostr_badge.rs#L15-L30) documents the decision (2026-07-27): the Global Server Directory and lawyer multi-homing are designed to work only between MoreInLaw - Online instances, so a kind third-party clients don't recognize is intentional. |
 | **NIP-42** | **Not implemented as such** — but see the [kind 22242 finding](#f1-two-different-login-kinds-for-one-endpoint) below. |
 
 ---
@@ -74,7 +74,7 @@ subscribes to relays for their kind-0 events.
 
 #### Kind 1 — short text note (NIP-01, regular)
 The Nostr feed: notes tagged `#t` with Philippine-law hashtags, rendered in the in-app
-feed. Read-only consumption of the public network — MIL - Online doesn't publish kind 1.
+feed. Read-only consumption of the public network — MoreInLaw - Online doesn't publish kind 1.
 
 - [events.tsx:71](webrtc/src/components/Feed/events.tsx#L71)
 
@@ -139,7 +139,7 @@ re-publication on cancellation a replacement rather than a duplicate.
 
 ### Badges
 
-#### Kind 30777 — MIL - Online verified-lawyer badge (proprietary)
+#### Kind 30777 — MoreInLaw - Online verified-lawyer badge (proprietary)
 A **Host-authored attestation**: signed with the per-Host operator key
 (`HOST_OPERATOR_NSEC`), subject referenced via `["p", <lawyer hex>]`. The event's own
 signature *is* the attestation — which is what makes multi-homing meaningful (Host A's

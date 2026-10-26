@@ -1,8 +1,8 @@
-# Auto Drafter — Design Reference
+# MoreInLaw - Online — Design Reference
 
 ## Why This Document Exists
 
-This is the design foundation for Auto Drafter. Every future UI feature should check this
+This is the design foundation for MoreInLaw - Online. Every future UI feature should check this
 document before making design decisions. The patterns, laws, and principles documented here
 were confirmed directly from the code of two shipped features — the Lawyer Signup wizard and
 the Rooms Loading interface — and represent the established standard for the rest of the app.
@@ -335,7 +335,7 @@ In the lawyer signup wizard, card titles (`variant="h5"`) render in Playfair Dis
 All body text, labels, captions, and buttons render in Inter.
 
 **Rule:** Do not introduce additional fonts. The Inter + Playfair Display pairing is the
-established typographic identity of Auto Drafter — Inter for clarity, Playfair Display
+established typographic identity of MoreInLaw - Online — Inter for clarity, Playfair Display
 for legal authority. Any exception requires explicit team approval.
 
 ### Variant Reference
@@ -361,7 +361,7 @@ emphasized value inside a card (e.g. a generated key label) with `fontWeight: 50
 
 ## How to Use This Document
 
-Before building any new UI feature in Auto Drafter, work through this checklist:
+Before building any new UI feature in MoreInLaw - Online, work through this checklist:
 
 - [ ] **Check Laws of UX** — which laws apply to this feature? Does it involve waiting
       (Zeigarnik, Doherty), multiple choices (Hick's), a result the user cares about

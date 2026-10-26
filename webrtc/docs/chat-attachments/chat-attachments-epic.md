@@ -7,7 +7,7 @@ transport, and the other five media call sites (profile pics, screening images, 
 pro-bono docs) are untouched. Attachments are encrypted client-side using the group's own MLS
 key material, uploaded as opaque ciphertext to a Blossom server we operate ourselves, and
 referenced from the message via a Marmot `imeta` tag. The same feature ships to both the web
-app and MIL - Offline (VD-mobile, Tauri), which already shares the MLS toolkit.
+app and MoreInLaw - Offline (VD-mobile, Tauri), which already shares the MLS toolkit.
 
 ## Why a separate epic
 
@@ -28,7 +28,7 @@ parity with VD, without reopening AD-65's shipped transport/persistence work.
   evaluating eight options (two named by management, six found during research); see M5's Notes
   and the underlying plan for the full comparison. The deciding factors were that only our own
   backend can check "is this uploader one of our users?" against the live `users` table, and
-  that MIL - Offline already authenticates against this same backend with no separate
+  that MoreInLaw - Offline already authenticates against this same backend with no separate
   integration contract needed.
 - **The GCS storage layer already exists — extend it, don't re-invent it.** `src-rust/src/components/services/storage.rs` (merged from `main`) already builds an S3-compatible client against GCS's interop endpoint (custom `endpoint_url` + `force_path_style(true)` + HMAC credentials, selected purely by env var) and already exposes `media_bucket()`/`document_bucket()`/`public_url()`. `webrtc/.env` already carries live credentials and a bucket earmarked for this feature, `STORAGE_MESSAGING_BUCKET=autovisiondrafter-messaging-001`. M5 adds one `messaging_bucket()` accessor to this file; it does not introduce a new storage abstraction. This also matches existing house policy (CLAUDE.md): sensitive documents always go through this S3-compatible layer, never the user-facing Blossom/S3 toggle in `Servers.tsx`.
 - **Never invent an attachment envelope.** Use mdk's `create_imeta_tag`/`parse_imeta_tag`
@@ -103,9 +103,9 @@ We need to let clients and lawyers attach files to their private chat so that a 
 - [ ] A user can attach a file (images, PDF, DOCX, TXT; up to 25 MB) to a chat message, see its upload progress, and retry a failed upload.
 - [ ] The recipient sees the attachment inline for images and as a downloadable file otherwise, and both parties still see it after a page reload.
 - [ ] The file leaves the device already encrypted: the stored blob is unreadable without being a participant in that conversation.
-- [ ] Only signed-in MIL - Online users can upload, and chat attachments go only to our own storage — never to a user-configured third-party server.
+- [ ] Only signed-in MoreInLaw - Online users can upload, and chat attachments go only to our own storage — never to a user-configured third-party server.
 - [ ] An oversized or unsupported file is refused with a clear message before any upload starts.
-- [ ] An attachment sent from the MIL - Offline mobile app opens on the web app, and vice versa.
+- [ ] An attachment sent from the MoreInLaw - Offline mobile app opens on the web app, and vice versa.
 ## 📜 Notes
 - Sub-tickets M1–M8; see the build order above. M5 (the Blossom endpoints) is the only one touching `src-rust`, and M2/M5 are parallelisable. M8 (letting a user nominate their own Blossom server) builds on top of M2/M5's core upload/fetch path.
 - Built on Marmot's adopted `encrypted-media` spec, already implemented upstream in `mdk-core` 0.8 behind its `mip04` feature flag. This closes an item AD-65 deliberately deferred — that epic's own M1 notes recorded the media crates as already non-optional in our wasm bundle, which is exactly why enabling them now adds no new dependencies. It also retires the risk logged in `chat-marmot-feasibility-plan.md` ("media files may complicate the WebAssembly build, so we turn them off for now"). Our vendored storage layer already persists the media keys.
@@ -211,7 +211,7 @@ We need clients and lawyers to actually attach and open files, so a client can s
 We need our own server to be the gatekeeper for stored files, so only our users can upload and only the two people in a conversation can retrieve what was shared in it. This is what keeps client documents in our own storage under our own retention rules.
 ## 🛠️ Acceptance Criteria
 - [ ] Upload, preflight and download endpoints exist and store blobs in the configured bucket, keyed by content hash, returning byte-identical content on retrieval.
-- [ ] Upload is rejected unless the request carries a valid, unexpired Nostr authorization signed by a known MIL - Online user and matching the bytes actually sent.
+- [ ] Upload is rejected unless the request carries a valid, unexpired Nostr authorization signed by a known MoreInLaw - Online user and matching the bytes actually sent.
 - [ ] Download is rejected unless the requester is the uploader or that uploader's peer in the conversation the file belongs to.
 - [ ] The bucket is not publicly readable, downloads are served through the backend rather than redirected to storage, and no endpoint allows listing or enumerating blobs.
 - [ ] Oversized uploads are refused before the body is read, and uploads are rate-limited per user.
@@ -238,7 +238,7 @@ We need our own server to be the gatekeeper for stored files, so only our users 
 ```
 
 ```md
-# M6 — Add attachment support to MIL - Offline mobile
+# M6 — Add attachment support to MoreInLaw - Offline mobile
 ## 💡 Story
 We need the mobile app to send and open the same attachments as the web app, so a client on their phone and a lawyer at a desk are in one conversation with one set of files.
 ## 🛠️ Acceptance Criteria
@@ -330,7 +330,7 @@ Some users (or firms) want their chat attachments to also land on a Blossom serv
 flowchart TB
     subgraph Clients["Clients"]
         WebApp["Web App (Browser)<br/>mls-wasm via wasm-bindgen"]
-        VDMobile["MIL - Offline (Tauri, mobile)<br/>native mdk-core, no wasm bridge"]
+        VDMobile["MoreInLaw - Offline (Tauri, mobile)<br/>native mdk-core, no wasm bridge"]
     end
 
     subgraph MLS["Client-side MLS/MIP-04 encryption (messaging only)"]
@@ -338,7 +338,7 @@ flowchart TB
         MipEnc["ChaCha20-Poly1305, key = HKDF-SHA256(group exporter secret)<br/>independent of the group's own AES-128-GCM MLS ciphersuite"]
     end
 
-    subgraph Backend["MIL - Online Rust Backend (src-rust, Actix)"]
+    subgraph Backend["MoreInLaw - Online Rust Backend (src-rust, Actix)"]
         Presign["Presign endpoints<br/>get_upload_url / get_pro_bono_upload_url /<br/>get_identity_upload_url / sign_url"]
         PresignAuth["Auth per bucket:<br/>- media: unauthenticated, long-lived (public-designated content only)<br/>- document/identity: JWT + DB-row ownership check<br/>(resolve_document_access)"]
         BlossomEP["Blossom endpoints (AD-101, M5 — new)<br/>PUT /media/upload · GET /media/{sha256_ext} · HEAD /media/upload"]

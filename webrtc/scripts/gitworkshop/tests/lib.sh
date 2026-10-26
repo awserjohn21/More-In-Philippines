@@ -36,7 +36,7 @@ dump_with_npub "$OTHER_NPUB" >"$FIX/other.sql"
 put() { mkdir -p "$(dirname "$1/$2")" && printf '%s\n' "$3" >"$1/$2"; }
 commit_all() { git -C "$1" add -A && git -C "$1" commit -q -m "${2:-c$RANDOM}"; }
 
-# A clone shaped like MIL - Online's: the real files, their made-up copies in
+# A clone shaped like MoreInLaw - Online's: the real files, their made-up copies in
 # webrtc/ci/ngit/, and an executable script whose mode must survive a copy.
 make_source() {
   git init -q "$1"

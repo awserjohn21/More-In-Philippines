@@ -1,7 +1,7 @@
 # Open-sourcing MoreInLaw: licences and legal risk
 
 Ticket [#354](https://github.com/main-dev-gh/MIL-Online/issues/354). Audited 9 October 2026 for
-MoreInLaw Online (web app, this repository) and MoreInLaw Offline (mobile app, MIL - Offline).
+MoreInLaw Online (web app, this repository) and MoreInLaw Offline (mobile app, MoreInLaw - Offline).
 For the team and the web developers. Not legal advice.
 
 **The question:** if we publish both apps' code under the MIT licence, what could make us legally
@@ -94,7 +94,7 @@ responsible, and what do we fix before we do?
 - **Our own code:** MIT, "Copyright (c) 2024-2026 The MoreInLaw Authors".
 - **What ships:** 774 parts on Android and 694 on iPhone, all permissive. Every one is listed
   with its full licence under Settings > Open-source licenses, and a CI check fails the build
-  when a new part ships unlisted (MIL - Offline branch `feat/open-source-licenses`).
+  when a new part ships unlisted (MoreInLaw - Offline branch `feat/open-source-licenses`).
   - One part offers GPL as an option (`jszip`); we take MIT.
   - Eight small Rust parts are MPL-2.0; the screen shows where their source is.
   - The fonts are SIL Open Font License, the AI models Apache 2.0, and the Android robot

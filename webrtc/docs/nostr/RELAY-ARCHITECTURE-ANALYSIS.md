@@ -35,7 +35,7 @@ called out in [§6](#6-branch-divergence).
   and **nostr-rs-relay** as the stack-homogeneous (Rust) alternative. See
   [§8](#8-relay-recommendation).
 - **Interim test relay (ready to implement):** a stock strfry instance, no policy
-  layer, on the N100 test box — accepts every MIL - Online kind with zero config
+  layer, on the N100 test box — accepts every MoreInLaw - Online kind with zero config
   so the app can be exercised end-to-end before the khatru directory relay is
   built. See [§11](#11-interim-test-relay-stock-strfry).
 
@@ -54,7 +54,7 @@ Everything the app emits or reads, with file references.
 | **10002** | NIP-65 | publish + read | `Utils/NostrUtils*.ts`, `Utils/NostrUtilsGlobal.ts` (`fetchRelays`) | Relay list metadata. |
 | **10050** | NIP-17 | publish + read | `Utils/NostrUtils*.ts`, `Utils/NostrUtilsGlobal.ts` (`fetchDmRelays`) | DM relay list. |
 | **10063** | Blossom (BUD-03) | publish + read | `Utils/NostrUtils*.ts`, `Utils/NostrUtilsGlobal.ts` (`fetchServers`) | User media-server list (`server` tags). |
-| **30777** | **CUSTOM** (addressable/parameterized-replaceable) | server-signs and server-publishes | `src-rust/.../services/nostr_badge.rs` (`publish_lawyer_badge`), fired from `api/lawyer_onboarding.rs::approve_lawyer` | **MIL - Online lawyer verification badge / attestation.** Server-side only — there is no client-callable signing endpoint. See [§4](#4-the-30777-attestation-the-trust-primitive). |
+| **30777** | **CUSTOM** (addressable/parameterized-replaceable) | server-signs and server-publishes | `src-rust/.../services/nostr_badge.rs` (`publish_lawyer_badge`), fired from `api/lawyer_onboarding.rs::approve_lawyer` | **MoreInLaw - Online lawyer verification badge / attestation.** Server-side only — there is no client-callable signing endpoint. See [§4](#4-the-30777-attestation-the-trust-primitive). |
 | **22242** | NIP-42 | sign only (login) | `Client/Auth/CLogin.tsx` | **Client** login challenge event. |
 | **24242** | Blossom (BUD-01) | sign only (HTTP auth) | `Utils/NostrUtils*.ts` (`uploadBlossom*`) | Ephemeral upload-auth event, base64 in `Authorization: Nostr` header. **Never published to a relay.** |
 | **30000** | **CUSTOM** ⚠️ | publish + read | `Video/VideoConference2.tsx` | WebRTC signaling over Nostr (via NDK). **Collides with NIP-51 "Follow sets" (kind 30000).** Also ships a **hardcoded private key** — see [§7](#7-security-notes). |
@@ -194,7 +194,7 @@ Requirements derived from the inventory — the relay must:
 
 ### Options
 
-| Relay | Lang | Strengths | Fit for MIL - Online |
+| Relay | Lang | Strengths | Fit for MoreInLaw - Online |
 |-------|------|-----------|---------------------|
 | **khatru** (fiatjaf) | Go | Framework, not a fixed binary. Trivial custom **write policies**, custom kinds, embeddable app logic, pluggable storage (Postgres/SQLite/LMDB). | **Recommended for production.** Gate writes against the *existing Postgres of approved npubs*; serve a curated verified-lawyer directory; re-verify 30777 on ingest. |
 | **strfry** | C++ | Extremely fast, huge scale, **negentropy set-reconciliation** for efficient relay-to-relay sync; write policy via plugin (stdin/stdout). | Best **federation-sync** story, and — run stock, with no policy layer — the fastest way to stand up an **interim test relay** (see [§11](#11-interim-test-relay-stock-strfry)). Custom logic is a plugin, less ergonomic than khatru for the eventual production policy. |
@@ -277,7 +277,7 @@ the test relay's address added — see [§11.2](#112-point-the-app-at-it).
 
 **Target hardware:** Intel N100 mini PC, 16GB RAM, Debian headless.
 **Relay technology:** strfry (stock, no plugin, no policy layer).
-**Purpose:** a working relay that accepts every MIL - Online event kind, so the
+**Purpose:** a working relay that accepts every MoreInLaw - Online event kind, so the
 app can be exercised end-to-end. No approved-npub gating, no attestation
 re-verification — **this is a test surface, not the production directory
 relay** from [§8](#8-relay-recommendation).
@@ -286,7 +286,7 @@ relay** from [§8](#8-relay-recommendation).
 ### 11.0 Scope (read this first)
 
 This plan is deliberately minimal. It gives you one stock strfry relay that
-accepts all MIL - Online traffic so you can test the app. It does **not**
+accepts all MoreInLaw - Online traffic so you can test the app. It does **not**
 implement:
 
 - approved-npub write gating
@@ -298,7 +298,7 @@ and are only needed when moving past end-to-end app testing toward real
 federation.
 
 Stock strfry accepts arbitrary event kinds by default, so every custom
-MIL - Online kind (30777, 42069, 30000, etc.) works with zero extra
+MoreInLaw - Online kind (30777, 42069, 30000, etc.) works with zero extra
 configuration.
 
 ### 11.1 Setup
@@ -360,7 +360,7 @@ Reachable at `ws://<minipc-ip>:7777`.
 
 ### 11.2 Point the app at it
 
-The MIL - Online codebase has five hardcoded relay lists that disagree (per
+The MoreInLaw - Online codebase has five hardcoded relay lists that disagree (per
 [§9](#9-relay-list-consistency-fix-while-building)). For end-to-end testing,
 the test relay needs to be in **both** the publish path and the read path, or
 events published won't show up when the app reads back.
@@ -402,13 +402,13 @@ results. Stock strfry already does the right thing on both; the point is don't
 1. **Relay is live:** connect any Nostr client to `ws://<minipc-ip>:7777`;
    confirm the NIP-11 info document returns `autodrafter-test`.
 2. **Custom kinds accepted:** from the app (or a manual client), publish one of
-   each MIL - Online kind — at minimum a kind-0 profile, a 30777 badge, a 31923
+   each MoreInLaw - Online kind — at minimum a kind-0 profile, a 30777 badge, a 31923
    availability slot, and a 1059 gift wrap — and confirm each is stored and
    queryable back.
 3. **Replaceable behavior:** publish a 31923 slot, then publish again with the
    same `d`-tag and updated content; confirm the relay returns the newer one
    (old version replaced, not duplicated).
-4. **App round-trip:** run the actual MIL - Online flow that publishes then
+4. **App round-trip:** run the actual MoreInLaw - Online flow that publishes then
    reads back (e.g. create a lawyer profile, then load the directory) and
    confirm the data appears, sourced from the test relay.
 

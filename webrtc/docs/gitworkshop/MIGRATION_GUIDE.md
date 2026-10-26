@@ -1,6 +1,6 @@
 # Moving to gitworkshop: the simple guide
 
-**Who this is for:** everyone on the MIL - Online team. Read "For everyone",
+**Who this is for:** everyone on the MoreInLaw - Online team. Read "For everyone",
 then the part for your role:
 
 - [Developers](#developers): you write code and open pull requests.
@@ -118,7 +118,7 @@ the old one is no longer used.
 Your profile is public. Do not put your real name, your GitHub username, your
 photo or anything else that names you in it.
 
-MIL - Online accounts are still being set up (GP.2). Ask dev3 if you have not
+MoreInLaw - Online accounts are still being set up (GP.2). Ask dev3 if you have not
 received yours.
 
 #### 2. Make git use your npub
@@ -420,8 +420,8 @@ These are open. This guide will change when they are decided.
 - **The new GitHub repository's account and name** (GD.5).
 - **The list of npubs and GitHub accounts for the mirror** (GD.12). The user
   will provide it.
-- **The mirror copy for MIL - Online** is not built yet (GP.6).
-- **MIL - Online's Nostr accounts** are not all given out yet (GP.2).
+- **The mirror copy for MoreInLaw - Online** is not built yet (GP.6).
+- **MoreInLaw - Online's Nostr accounts** are not all given out yet (GP.2).
 - **The push guard needs real user data on every developer's machine.** As
   the guard works today, it refuses every push unless it can compare with a
   private copy of the real data. That puts real data on more machines than

@@ -1,17 +1,17 @@
-> **Historical.** The on-device AI screening subsystem this describes (Gemma/ONNX workers for certificates of indigency and lawyer affidavits) was removed. Lawyer identity and affidavit checks are now submitted through MIL - Offline and reviewed by people; see the repo-root `README.md` (Legal-aid screening and Roles sections). Kept only as a record of the old design.
+> **Historical.** The on-device AI screening subsystem this describes (Gemma/ONNX workers for certificates of indigency and lawyer affidavits) was removed. Lawyer identity and affidavit checks are now submitted through MoreInLaw - Offline and reviewed by people; see the repo-root `README.md` (Legal-aid screening and Roles sections). Kept only as a record of the old design.
 
 <a id="readme-top"></a>
 
-# MIL - Online — Certificate of Indigency AI Screening Module
+# MoreInLaw - Online — Certificate of Indigency AI Screening Module
 
-On-device AI pre-screening of Philippine Certificate of Indigency documents, built into MIL - Online's Rust backend using a quantized Gemma-4-E2B-IT ONNX vision-language model running entirely on CPU. This document covers the **AI screening integration** — specifically the inference engine, background worker, REST API, and the frontend components that interact with it.
+On-device AI pre-screening of Philippine Certificate of Indigency documents, built into MoreInLaw - Online's Rust backend using a quantized Gemma-4-E2B-IT ONNX vision-language model running entirely on CPU. This document covers the **AI screening integration** — specifically the inference engine, background worker, REST API, and the frontend components that interact with it.
 
 > 📌 **Commit reference:** All code described in this document was merged on **April 15, 2026** on the `ralph-dev` branch.
 > Full commit history: `https://github.com/main-dev-gh/MIL-Online/commits/ralph-dev/`
 
-> ⚠️ **Scope note:** This README covers only the screening-related parts of the project: the Rust inference backend (`src-rust/src/components/services/`), the screening REST API (`src-rust/src/components/api/screening.rs`), and the frontend screening pages (`src/components/Screening/`). The full MIL - Online application contains additional features not documented here.
+> ⚠️ **Scope note:** This README covers only the screening-related parts of the project: the Rust inference backend (`src-rust/src/components/services/`), the screening REST API (`src-rust/src/components/api/screening.rs`), and the frontend screening pages (`src/components/Screening/`). The full MoreInLaw - Online application contains additional features not documented here.
 >
-> **Migration target:** This document is specifically written to guide replication of this feature into **MIL - Offline** (Tauri v2 + Rust + React/TypeScript for Android). See [How to Replicate in MIL - Offline](#replicate).
+> **Migration target:** This document is specifically written to guide replication of this feature into **MoreInLaw - Offline** (Tauri v2 + Rust + React/TypeScript for Android). See [How to Replicate in MoreInLaw - Offline](#replicate).
 
 ## 📑 Table of Contents
 <ol>
@@ -20,7 +20,7 @@ On-device AI pre-screening of Philippine Certificate of Indigency documents, bui
   <li><a href="#model-download">⬇️ Downloading the Model Files</a></li>
   <li><a href="#architecture">🏗️ Key Files & Architecture</a></li>
   <li><a href="#math">📐 Critical Math & Logic</a></li>
-  <li><a href="#replicate">🚀 How to Replicate in MIL - Offline</a></li>
+  <li><a href="#replicate">🚀 How to Replicate in MoreInLaw - Offline</a></li>
   <li><a href="#comment-gaps">💬 Code Comment Gaps</a></li>
 </ol>
 
@@ -29,7 +29,7 @@ On-device AI pre-screening of Philippine Certificate of Indigency documents, bui
 <a id="about"></a>
 ## 📘 Feature Overview
 
-When a client submits a document for legal assistance in MIL - Online, a lawyer must manually verify it is a genuine Philippine **Certificate of Indigency** (Sertipiko ng Pagiging Mahirap) — a Barangay-issued document certifying the holder is indigent. This module automates that pre-check.
+When a client submits a document for legal assistance in MoreInLaw - Online, a lawyer must manually verify it is a genuine Philippine **Certificate of Indigency** (Sertipiko ng Pagiging Mahirap) — a Barangay-issued document certifying the holder is indigent. This module automates that pre-check.
 
 **What it does:**
 
@@ -375,13 +375,13 @@ Defined in `aiClassificationDisplay.ts`. The threshold is **0.8 (80% confidence)
 
 
 <a id="replicate"></a>
-## 🚀 How to Replicate in MIL - Offline
+## 🚀 How to Replicate in MoreInLaw - Offline
 
-MIL - Offline uses Tauri v2 + Rust (`src-tauri/src/`) + React/TypeScript (`src/`). The inference logic maps directly — the main differences are how the model is loaded, how results are delivered to the frontend, and that there is no HTTP server or PostgreSQL.
+MoreInLaw - Offline uses Tauri v2 + Rust (`src-tauri/src/`) + React/TypeScript (`src/`). The inference logic maps directly — the main differences are how the model is loaded, how results are delivered to the frontend, and that there is no HTTP server or PostgreSQL.
 
 ### Step 1 — Copy the inference core
 
-Copy `screening_inference.rs` into MIL - Offline's Rust backend at `src-tauri/src/screening/`. The following need **no changes**:
+Copy `screening_inference.rs` into MoreInLaw - Offline's Rust backend at `src-tauri/src/screening/`. The following need **no changes**:
 - `preprocess_image()` — image patch extraction logic
 - `run_vision_encoder()`, `run_embed()`, `inject_image_features()`
 - `run_decoder()`, `argmax_last_logit()`, `init_empty_kv_cache()`
@@ -389,9 +389,9 @@ Copy `screening_inference.rs` into MIL - Offline's Rust backend at `src-tauri/sr
 - All constants: `IMAGE_TOKEN_ID`, `IMAGE_SEQ_LEN`, `TURN_USER`, `TURN_MODEL`, `KV_HEAD_DIMS`, `IMG_W`, `IMG_H`, `PATCH`, `NP`, `NUM_LAYERS`
 
 **Changes required:**
-- Remove `reqwest::get()` — in MIL - Offline, the image is a local file path picked by the user. Replace the HTTP download with `std::fs::read(&image_path)`.
+- Remove `reqwest::get()` — in MoreInLaw - Offline, the image is a local file path picked by the user. Replace the HTTP download with `std::fs::read(&image_path)`.
 - Replace `tokio::task::spawn_blocking` with a plain synchronous Tauri command (or keep blocking but wrap in Tauri's async command pattern).
-- Remove `tracing::info!` — use `println!` or MIL - Offline's existing logging approach.
+- Remove `tracing::info!` — use `println!` or MoreInLaw - Offline's existing logging approach.
 
 ### Step 2 — Add the ONNX dependencies
 
@@ -403,7 +403,7 @@ tokenizers = { version = "0.21", default-features = false, features = ["onig"] }
 ndarray = "0.17"
 ```
 
-> ⚠️ `load-dynamic` means `libonnxruntime.so` is **not linked at compile time** — it is loaded at runtime. On Android this is placed in `jniLibs/` (as MIL - Offline already does). On desktop, set `ORT_DYLIB_PATH` in the environment.
+> ⚠️ `load-dynamic` means `libonnxruntime.so` is **not linked at compile time** — it is loaded at runtime. On Android this is placed in `jniLibs/` (as MoreInLaw - Offline already does). On desktop, set `ORT_DYLIB_PATH` in the environment.
 
 ### Step 3 — Expose as a Tauri command
 
@@ -448,11 +448,11 @@ src-tauri/models/gemma4-e2b-onnx-q4/
 
 For Android, these need to be either:
 - Bundled in the APK assets (large — ~2-3GB total)
-- Downloaded on first launch (same pattern as MIL - Offline's existing `MainActivity.kt` model downloader)
+- Downloaded on first launch (same pattern as MoreInLaw - Offline's existing `MainActivity.kt` model downloader)
 
 ### Step 5 — Frontend
 
-Copy `aiClassificationDisplay.ts` unchanged — no MIL-Online-specific dependencies.
+Copy `aiClassificationDisplay.ts` unchanged — no dependencies specific to MoreInLaw - Online.
 
 Replace `screeningApi.ts` with a direct Tauri invoke:
 
@@ -477,14 +477,14 @@ const imagePath = await open({ filters: [{ name: "Image", extensions: ["jpg", "j
 
 ### Step 6 — Remove server-side concerns
 
-The following are **MIL-Online-only** and **not needed** in MIL - Offline:
+The following are **MoreInLaw - Online only** and **not needed** in MoreInLaw - Offline:
 - `screening_processor.rs` (background worker) — no DB polling needed; call inference directly on user action
 - `screening.rs` (REST API) — no HTTP server
 - `screening.rs` (structs) — replace with local TypeScript types
 - AWS S3 presigning — images are local files
 - PostgreSQL `screening_submissions` table — no DB; store results in local state or SQLite if persistence needed
 
-### Environment Variables (MIL - Online reference)
+### Environment Variables (MoreInLaw - Online reference)
 
 ```env
 SCREENING_MODEL_DIR=/absolute/path/to/gemma4-e2b-onnx-q4

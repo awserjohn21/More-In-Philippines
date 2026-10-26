@@ -2,7 +2,7 @@
 
 ## Overview
 
-This document details all changes made to the MIL - Online repository in the current session, including .gitignore improvements, comprehensive paywall code migration, and environment configuration setup.
+This document details all changes made to the MoreInLaw - Online repository in the current session, including .gitignore improvements, comprehensive paywall code migration, and environment configuration setup.
 
 ---
 

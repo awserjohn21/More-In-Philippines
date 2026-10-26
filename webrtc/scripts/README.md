@@ -118,7 +118,7 @@ It fails when:
 
 # Releases
 
-Versions follow [SemVer](https://semver.org) and MIL - Offline's convention: tag `v0.9.0`, title
+Versions follow [SemVer](https://semver.org) and MoreInLaw - Offline's convention: tag `v0.9.0`, title
 "MIL - Online 0.9.0 (alpha)". Cut one from GitHub → Actions → **Release** → Run workflow, with the
 version (no `v`) and a stage. It only accepts a commit that already passed CI on `main`, labels
 that commit's images in Artifact Registry with the version (nothing is rebuilt), and creates the
@@ -138,7 +138,7 @@ bash webrtc/scripts/release-notes.sh v0.9.1 origin/main
 This is why commit messages matter: a `fix(video): ...` subject is exactly the line QA reads.
 
 - `0.9.x`: QA builds. `1.0.0-rc.N`: launch candidates. `1.0.0`: launch.
-- Then: bug fix → PATCH, new feature → MINOR, a change that breaks the MIL - Offline app's use of
+- Then: bug fix → PATCH, new feature → MINOR, a change that breaks the MoreInLaw - Offline app's use of
   the API → MAJOR.
 
 # `deploy/deploy-test.sh`
