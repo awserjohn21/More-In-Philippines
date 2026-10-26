@@ -14,7 +14,11 @@ jest.mock("../../components/Utils/blossomBlob", () => {
 });
 
 jest.mock("../../components/Utils/AuthContext", () => ({
-	getNamespacedAccountInfo: jest.fn(() => ({ nsec: "nsec1fake", npub: "npub1fake" })),
+	// A real (throwaway) key: the chat signer decodes it.
+	getNamespacedAccountInfo: jest.fn(() => ({
+		nsec: jest.requireActual("nostr-tools").nip19.nsecEncode(new Uint8Array(32).fill(7)),
+		npub: "npub1fake",
+	})),
 }));
 
 const mockShowAlert = jest.fn();

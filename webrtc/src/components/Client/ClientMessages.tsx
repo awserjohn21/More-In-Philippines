@@ -33,6 +33,8 @@ import { AttachmentBubble } from "../Chat/AttachmentBubble";
 import { ownBubbleColors } from "../Chat/messageBubble";
 import MessageMeta from "../Chat/MessageMeta";
 import { ChatElsewhereNotice } from "../Chat/ChatElsewhereNotice";
+import { ChatSignerNotice } from "../Chat/ChatSignerNotice";
+import { ChatSecurityLink } from "../Chat/ChatSecurityLink";
 import { AttachmentArchivePanel } from "../Chat/AttachmentArchivePanel";
 import { useConversationAttachments } from "../Chat/useConversationAttachments";
 import { buildArchiveRows } from "../Utils/attachmentArchive";
@@ -690,6 +692,7 @@ export default function ClientMessages() {
                 fontWeight: 600,
               }}
             />
+            {CHAT_TRANSPORT === "mls" && <ChatSecurityLink />}
             {CHAT_TRANSPORT === "mls" && (
               <Tooltip title={diagVisible ? "Hide connection details" : "Show connection details"}>
                 <IconButton
@@ -750,6 +753,11 @@ export default function ClientMessages() {
           {status === "elsewhere" && (
             <Box sx={{ mt: 1 }}>
               <ChatElsewhereNotice />
+            </Box>
+          )}
+          {CHAT_TRANSPORT === "mls" && (
+            <Box sx={{ mt: 1, "&:empty": { display: "none" } }}>
+              <ChatSignerNotice status={status} error={error} />
             </Box>
           )}
           {status === "closed" && (

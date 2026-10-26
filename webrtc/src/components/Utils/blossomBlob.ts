@@ -1,4 +1,4 @@
-import { nip19, getPublicKey, finalizeEvent } from "nostr-tools";
+import type { ChatSigner } from "./chatSigner";
 import { buildBlossomAuth, sha256Hex } from "./blossomAuth";
 import { getNominatedServer } from "./NostrUtilsGlobal";
 import { CHAT_BLOSSOM_URL } from "../../config/api";
@@ -11,17 +11,9 @@ import { CHAT_BLOSSOM_URL } from "../../config/api";
  * Blossom server, reusing `Servers.tsx`'s existing kind-10063 list) rather than defaulting to
  * `CHAT_BLOSSOM_URL` unconditionally.
  *
- * MLS chat requires an nsec-based login (no NIP-07 signer), so unlike `NostrUtilsMan`/
- * `NostrUtilsExt`'s generic upload helpers, these only take an nsec.
+ * Blossom auth is signed by the chat signer, so this works the same for a private-key login and
+ * a NIP-07 extension login.
  */
-
-function decodeNsec(nsec: string): Uint8Array {
-  const { type, data } = nip19.decode(nsec);
-  if (type !== "nsec") {
-    throw new Error("Invalid nsec key format");
-  }
-  return data;
-}
 
 /**
  * Extracts the ciphertext content-address hash from a Blossom blob URL
@@ -80,12 +72,11 @@ async function throwBlossomHttpError(response: Response, fallbackMessage: string
 export async function uploadEncryptedBlob(
   bytes: Uint8Array,
   server: string,
-  nsec: string,
+  signer: ChatSigner,
   peerPubkeyHex: string,
 ): Promise<string> {
   const base = server.trim().replace(/\/+$/, "");
-  const sk = decodeNsec(nsec);
-  const pubkey = getPublicKey(sk);
+  const pubkey = signer.pubkeyHex;
   const shaHex = sha256Hex(bytes);
 
   const authHeader = await buildBlossomAuth(
@@ -93,7 +84,7 @@ export async function uploadEncryptedBlob(
     shaHex,
     base,
     pubkey,
-    (draft) => finalizeEvent(draft, sk),
+    (draft) => signer.signEvent(draft),
     [["p", peerPubkeyHex]],
   );
 
@@ -133,19 +124,18 @@ export async function mirrorEncryptedBlob(
   sourceUrl: string,
   ciphertextShaHex: string,
   ourServer: string,
-  nsec: string,
+  signer: ChatSigner,
   peerPubkeyHex: string,
 ): Promise<{ url: string; sha256: string }> {
   const base = ourServer.trim().replace(/\/+$/, "");
-  const sk = decodeNsec(nsec);
-  const pubkey = getPublicKey(sk);
+  const pubkey = signer.pubkeyHex;
 
   const authHeader = await buildBlossomAuth(
     "upload",
     ciphertextShaHex,
     base,
     pubkey,
-    (draft) => finalizeEvent(draft, sk),
+    (draft) => signer.signEvent(draft),
     [["p", peerPubkeyHex]],
   );
 
@@ -180,12 +170,12 @@ const MIRROR_RETRY_BASE_MS = 3_000;
 async function mirrorWithRetry(
   sourceUrl: string,
   ciphertextShaHex: string,
-  nsec: string,
+  signer: ChatSigner,
   peerPubkeyHex: string,
   attempt = 1,
 ): Promise<void> {
   try {
-    const result = await mirrorEncryptedBlob(sourceUrl, ciphertextShaHex, CHAT_BLOSSOM_URL, nsec, peerPubkeyHex);
+    const result = await mirrorEncryptedBlob(sourceUrl, ciphertextShaHex, CHAT_BLOSSOM_URL, signer, peerPubkeyHex);
     console.info(`[blossom] mirror landed in our storage on attempt ${attempt}: ${result.url}`);
   } catch (e) {
     if (attempt >= MIRROR_MAX_ATTEMPTS) {
@@ -193,7 +183,7 @@ async function mirrorWithRetry(
       return;
     }
     await new Promise((resolve) => setTimeout(resolve, MIRROR_RETRY_BASE_MS * 2 ** (attempt - 1)));
-    return mirrorWithRetry(sourceUrl, ciphertextShaHex, nsec, peerPubkeyHex, attempt + 1);
+    return mirrorWithRetry(sourceUrl, ciphertextShaHex, signer, peerPubkeyHex, attempt + 1);
   }
 }
 
@@ -215,28 +205,28 @@ async function mirrorWithRetry(
 export async function uploadAttachmentBlob(
   ciphertext: Uint8Array,
   ciphertextShaHex: string,
-  nsec: string,
+  signer: ChatSigner,
   peerPubkeyHex: string,
 ): Promise<string> {
   const nominated = getNominatedServer();
   if (!nominated) {
     console.info(`[blossom] no nominated server configured -- uploading directly to our own server (${CHAT_BLOSSOM_URL})`);
-    return uploadEncryptedBlob(ciphertext, CHAT_BLOSSOM_URL, nsec, peerPubkeyHex);
+    return uploadEncryptedBlob(ciphertext, CHAT_BLOSSOM_URL, signer, peerPubkeyHex);
   }
 
   console.info(`[blossom] nominated server configured (${nominated}) -- uploading there first`);
   let nominatedUrl: string;
   try {
-    nominatedUrl = await uploadEncryptedBlob(ciphertext, nominated, nsec, peerPubkeyHex);
+    nominatedUrl = await uploadEncryptedBlob(ciphertext, nominated, signer, peerPubkeyHex);
     console.info(`[blossom] upload to nominated server succeeded: ${nominatedUrl}`);
   } catch (e) {
     console.warn(`[blossom] upload to nominated server ${nominated} failed, falling back to default`, e);
-    return uploadEncryptedBlob(ciphertext, CHAT_BLOSSOM_URL, nsec, peerPubkeyHex);
+    return uploadEncryptedBlob(ciphertext, CHAT_BLOSSOM_URL, signer, peerPubkeyHex);
   }
 
   const ourUrl = `${CHAT_BLOSSOM_URL.replace(/\/+$/, "")}/media/${ciphertextShaHex}`;
   console.info(`[blossom] kicking off background mirror: ${nominatedUrl} -> our storage (${ourUrl})`);
-  void mirrorWithRetry(nominatedUrl, ciphertextShaHex, nsec, peerPubkeyHex);
+  void mirrorWithRetry(nominatedUrl, ciphertextShaHex, signer, peerPubkeyHex);
   return ourUrl;
 }
 
@@ -255,13 +245,12 @@ export async function fetchEncryptedBlob(
   url: string,
   server: string,
   shaHex: string,
-  nsec: string,
+  signer: ChatSigner,
 ): Promise<Uint8Array> {
-  const sk = decodeNsec(nsec);
-  const pubkey = getPublicKey(sk);
+  const pubkey = signer.pubkeyHex;
 
   const authHeader = await buildBlossomAuth("get", shaHex, server, pubkey, (draft) =>
-    finalizeEvent(draft, sk),
+    signer.signEvent(draft),
   );
 
   const response = await fetch(url, {
@@ -290,12 +279,11 @@ export async function fetchEncryptedBlob(
  * can't be replayed here. Idempotent server-side; callers should re-run `fetchEncryptedBlob`
  * after this resolves to actually load the now-available blob.
  */
-export async function restoreAttachment(shaHex: string, server: string, nsec: string): Promise<void> {
+export async function restoreAttachment(shaHex: string, server: string, signer: ChatSigner): Promise<void> {
   const base = server.trim().replace(/\/+$/, "");
-  const sk = decodeNsec(nsec);
-  const pubkey = getPublicKey(sk);
+  const pubkey = signer.pubkeyHex;
 
-  const authHeader = await buildBlossomAuth("restore", shaHex, base, pubkey, (draft) => finalizeEvent(draft, sk));
+  const authHeader = await buildBlossomAuth("restore", shaHex, base, pubkey, (draft) => signer.signEvent(draft));
 
   const response = await fetch(`${base}/media/${shaHex}/restore`, {
     method: "POST",

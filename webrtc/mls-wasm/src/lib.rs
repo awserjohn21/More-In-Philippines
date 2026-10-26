@@ -6,9 +6,13 @@
 //! boundary as a JSON string (serde ↔ `nostr` types); MLS group ids cross as hex.
 //!
 //! In-memory only (session-scoped) — snapshot/restore persistence is M2, relay
-//! I/O is M3, and wiring into MlsChatSocket/useChat is M5. Signing is synchronous
-//! (`EventBuilder::sign_with_keys`), so the whole engine is sync — no async/futures
-//! and no `&self`-across-await concerns at the wasm-bindgen boundary.
+//! I/O is M3, and wiring into MlsChatSocket/useChat is M5.
+//!
+//! The engine holds only the user's PUBLIC key. Its one signature, the key-package
+//! event, is returned unsigned and signed in JS by the chat signer, which may be a
+//! NIP-07 browser extension that never reveals the secret. Extension calls are async
+//! and this engine is deliberately sync (no `&self`-across-await at the wasm-bindgen
+//! boundary), which is why signing stays outside it.
 
 use wasm_bindgen::prelude::*;
 
@@ -17,7 +21,7 @@ use mdk_core::messages::MessageProcessingResult;
 use mdk_core::prelude::*;
 use mdk_storage_traits::welcomes::types::WelcomeState;
 use nostr::event::builder::EventBuilder;
-use nostr::{Event, EventId, Keys, Kind, RelayUrl, Tag, TagKind, Timestamp, UnsignedEvent};
+use nostr::{Event, EventId, Kind, PublicKey, RelayUrl, Tag, TagKind, Timestamp, UnsignedEvent};
 use serde_json::json;
 use storage::MdkMemoryStorage;
 
@@ -67,7 +71,7 @@ fn group_name_for_kind(kind: &str) -> Option<&'static str> {
     }
 }
 
-/// A per-user MLS engine. Create one with the logged-in user's secret key.
+/// A per-user MLS engine. Create one with the logged-in user's public key.
 ///
 /// Holds its own `storage` handle alongside `mdk` (rather than reaching into
 /// `mdk` for it) because `MDK::storage()` is `pub(crate)` upstream — a caller
@@ -77,7 +81,7 @@ fn group_name_for_kind(kind: &str) -> Option<&'static str> {
 /// something to call `create_snapshot()` on.
 #[wasm_bindgen]
 pub struct MlsEngine {
-    keys: Keys,
+    pubkey: PublicKey,
     mdk: MDK<MdkMemoryStorage>,
     storage: MdkMemoryStorage,
     /// This install's id among the account's devices; see `setDeviceId`.
@@ -86,32 +90,29 @@ pub struct MlsEngine {
 
 #[wasm_bindgen]
 impl MlsEngine {
-    /// Build an engine from the user's secret key (hex, `nsec`, or bech32),
-    /// with empty (session-only) storage.
-    #[wasm_bindgen(js_name = create)]
-    pub fn create(secret_key: &str) -> Result<MlsEngine, JsError> {
-        let keys = Keys::parse(secret_key).map_err(err)?;
-        let storage = MdkMemoryStorage::default();
-        let mdk = MDK::new(storage.clone());
-        Ok(MlsEngine {
-            keys,
-            mdk,
-            storage,
-            device_id: Default::default(),
-        })
+    /// Build an engine for the user's public key (hex or `npub`), with empty
+    /// (session-only) storage.
+    ///
+    /// Named apart from the old secret-key `create` on purpose: a stale JS build
+    /// calling this wasm fails loudly instead of having a 64-hex value read as the
+    /// wrong kind of key.
+    #[wasm_bindgen(js_name = createForPubkey)]
+    pub fn create_for_pubkey(pubkey: &str) -> Result<MlsEngine, JsError> {
+        Self::create_for_pubkey_with_snapshot(pubkey, "")
     }
 
     /// Build an engine restoring state from a previously exported snapshot
     /// (hex-encoded bytes from `exportSnapshot`) — the reload/persistence
     /// path (AD-65 M2). Falls back to empty storage if `snapshot_hex` is
     /// empty, so callers can pass through a possibly-absent cached snapshot
-    /// without a separate branch.
-    #[wasm_bindgen(js_name = createWithSnapshot)]
-    pub fn create_with_snapshot(
-        secret_key: &str,
+    /// without a separate branch. Snapshots never held keys, so ones saved by
+    /// the secret-key engine restore unchanged.
+    #[wasm_bindgen(js_name = createForPubkeyWithSnapshot)]
+    pub fn create_for_pubkey_with_snapshot(
+        pubkey: &str,
         snapshot_hex: &str,
     ) -> Result<MlsEngine, JsError> {
-        let keys = Keys::parse(secret_key).map_err(err)?;
+        let pubkey = PublicKey::parse(pubkey).map_err(err)?;
         let storage = MdkMemoryStorage::default();
         if !snapshot_hex.is_empty() {
             let bytes = hex::decode(snapshot_hex).map_err(err)?;
@@ -119,7 +120,7 @@ impl MlsEngine {
         }
         let mdk = MDK::new(storage.clone());
         Ok(MlsEngine {
-            keys,
+            pubkey,
             mdk,
             storage,
             device_id: Default::default(),
@@ -153,17 +154,18 @@ impl MlsEngine {
     /// This user's public key (hex).
     #[wasm_bindgen(js_name = publicKeyHex)]
     pub fn public_key_hex(&self) -> String {
-        self.keys.public_key().to_hex()
+        self.pubkey.to_hex()
     }
 
-    /// Create + sign this user's key-package event (kind 30443) to publish so
-    /// peers can add them to a group. Returns the signed Nostr event as JSON.
-    #[wasm_bindgen(js_name = createKeyPackage)]
-    pub fn create_key_package(&self, relays: Vec<String>) -> Result<String, JsError> {
+    /// Create this user's key-package event (kind 30443) so peers can add them
+    /// to a group. Returns it UNSIGNED as JSON; the chat signer signs it before
+    /// it is published.
+    #[wasm_bindgen(js_name = createUnsignedKeyPackage)]
+    pub fn create_unsigned_key_package(&self, relays: Vec<String>) -> Result<String, JsError> {
         let relays = parse_relays(relays)?;
         let data = self
             .mdk
-            .create_key_package_for_event(&self.keys.public_key(), relays)
+            .create_key_package_for_event(&self.pubkey, relays)
             .map_err(err)?;
         let tags: Vec<Tag> = match self.device_id.borrow().as_deref() {
             Some(device_id) => data
@@ -181,9 +183,7 @@ impl MlsEngine {
         };
         let event = EventBuilder::new(Kind::Custom(KIND_KEY_PACKAGE_ADDRESSABLE), data.content)
             .tags(tags)
-            .build(self.keys.public_key())
-            .sign_with_keys(&self.keys)
-            .map_err(err)?;
+            .build(self.pubkey);
         serde_json::to_string(&event).map_err(err)
     }
 
@@ -218,11 +218,11 @@ impl MlsEngine {
             None,
             None,
             relays,
-            vec![self.keys.public_key(), peer_kp.pubkey],
+            vec![self.pubkey, peer_kp.pubkey],
         );
         let result = self
             .mdk
-            .create_group(&self.keys.public_key(), vec![peer_kp], config)
+            .create_group(&self.pubkey, vec![peer_kp], config)
             .map_err(err)?;
         let welcome_rumors: Vec<String> = result
             .welcome_rumors
@@ -266,7 +266,7 @@ impl MlsEngine {
             .collect::<Result<_, _>>()
             .map_err(err)?;
         let relays = parse_relays(relays)?;
-        let own = self.keys.public_key();
+        let own = self.pubkey;
         let config = NostrGroupConfigData::new(
             name.to_owned(),
             String::new(),
@@ -448,7 +448,7 @@ impl MlsEngine {
                 builder = builder.custom_created_at(Timestamp::from_secs(secs as u64));
             }
         }
-        let rumor = builder.build(self.keys.public_key());
+        let rumor = builder.build(self.pubkey);
         let event = self
             .mdk
             .create_message(&group_id, rumor, None)
@@ -688,6 +688,76 @@ impl EncryptedAttachment {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use nostr::Keys;
+
+    /// An engine plus the keys that sign for it, standing in for the app's chat signer: the
+    /// engine itself never holds a secret key.
+    struct TestEngine {
+        engine: MlsEngine,
+        keys: Keys,
+    }
+
+    impl TestEngine {
+        fn new(keys: Keys) -> Self {
+            let engine = MlsEngine::create_for_pubkey(&keys.public_key().to_hex()).unwrap();
+            TestEngine { engine, keys }
+        }
+
+        /// The engine's unsigned mailbox, signed the way the app's signer does it.
+        fn create_key_package(&self, relays: Vec<String>) -> Result<String, JsError> {
+            let unsigned: UnsignedEvent =
+                serde_json::from_str(&self.engine.create_unsigned_key_package(relays)?).unwrap();
+            Ok(serde_json::to_string(&unsigned.sign_with_keys(&self.keys).unwrap()).unwrap())
+        }
+    }
+
+    impl std::ops::Deref for TestEngine {
+        type Target = MlsEngine;
+        fn deref(&self) -> &MlsEngine {
+            &self.engine
+        }
+    }
+
+    // The engine holds only a public key; whoever holds the secret (the app's signer, possibly a
+    // browser extension) signs its mailbox. A peer must be able to build a room from that
+    // externally signed mailbox, and the pubkey-only engine must join, read, and survive a
+    // snapshot restore.
+    #[test]
+    fn a_pubkey_only_engine_joins_from_an_externally_signed_mailbox() {
+        let relays = vec!["ws://localhost:8080".to_owned()];
+        let alice = TestEngine::new(Keys::generate());
+        let bob_keys = Keys::generate();
+        let bob = MlsEngine::create_for_pubkey(&bob_keys.public_key().to_hex()).unwrap();
+        assert_eq!(bob.public_key_hex(), bob_keys.public_key().to_hex());
+
+        let unsigned: UnsignedEvent =
+            serde_json::from_str(&bob.create_unsigned_key_package(relays.clone()).unwrap())
+                .unwrap();
+        assert_eq!(unsigned.pubkey, bob_keys.public_key());
+        assert_eq!(unsigned.kind, Kind::Custom(KIND_KEY_PACKAGE_ADDRESSABLE));
+        let signed = serde_json::to_string(&unsigned.sign_with_keys(&bob_keys).unwrap()).unwrap();
+
+        let group = alice.create_group(&signed, relays, "dm").unwrap();
+        let group: serde_json::Value = serde_json::from_str(&group).unwrap();
+        let group_id = group["mlsGroupId"].as_str().unwrap().to_owned();
+        let message = alice
+            .create_message(&group_id, "Hi Bob!", "[]", None)
+            .unwrap();
+        bob.join_group(group["welcomeRumors"][0].as_str().unwrap(), "")
+            .unwrap();
+        let processed: serde_json::Value =
+            serde_json::from_str(&bob.process_message(&message).unwrap()).unwrap();
+        assert_eq!(processed["content"], "Hi Bob!");
+
+        let restored = MlsEngine::create_for_pubkey_with_snapshot(
+            &bob_keys.public_key().to_hex(),
+            &bob.export_snapshot().unwrap(),
+        )
+        .unwrap();
+        let history: serde_json::Value =
+            serde_json::from_str(&restored.get_messages(&group_id).unwrap()).unwrap();
+        assert_eq!(history[0]["content"], "Hi Bob!");
+    }
 
     // Drives the per-call MlsEngine API through a full 1:1 flow, mirroring
     // mdk-core's own example: Alice creates a group from Bob's key package,
@@ -695,8 +765,8 @@ mod tests {
     #[test]
     fn per_call_round_trip_hi_bob() {
         let relays = vec!["ws://localhost:8080".to_owned()];
-        let alice = MlsEngine::create(&Keys::generate().secret_key().to_secret_hex()).unwrap();
-        let bob = MlsEngine::create(&Keys::generate().secret_key().to_secret_hex()).unwrap();
+        let alice = TestEngine::new(Keys::generate());
+        let bob = TestEngine::new(Keys::generate());
 
         // Bob publishes a key package; Alice creates the group with it.
         let bob_kp = bob.create_key_package(relays.clone()).unwrap();
@@ -727,8 +797,8 @@ mod tests {
     fn group_kind_name_reaches_the_joiner() {
         for (kind, expected) in [("dm", DM_GROUP_NAME), ("room", ROOM_GROUP_NAME)] {
             let relays = vec!["ws://localhost:8080".to_owned()];
-            let alice = MlsEngine::create(&Keys::generate().secret_key().to_secret_hex()).unwrap();
-            let bob = MlsEngine::create(&Keys::generate().secret_key().to_secret_hex()).unwrap();
+            let alice = TestEngine::new(Keys::generate());
+            let bob = TestEngine::new(Keys::generate());
 
             let bob_kp = bob.create_key_package(relays.clone()).unwrap();
             let group = alice.create_group(&bob_kp, relays, kind).unwrap();
@@ -773,8 +843,8 @@ mod tests {
     #[test]
     fn create_message_honors_custom_sent_at() {
         let relays = vec!["ws://localhost:8080".to_owned()];
-        let alice = MlsEngine::create(&Keys::generate().secret_key().to_secret_hex()).unwrap();
-        let bob = MlsEngine::create(&Keys::generate().secret_key().to_secret_hex()).unwrap();
+        let alice = TestEngine::new(Keys::generate());
+        let bob = TestEngine::new(Keys::generate());
 
         let bob_kp = bob.create_key_package(relays.clone()).unwrap();
         let group = alice.create_group(&bob_kp, relays, "dm").unwrap();
@@ -806,8 +876,8 @@ mod tests {
     #[test]
     fn join_group_is_idempotent_for_a_redelivered_welcome() {
         let relays = vec!["ws://localhost:8080".to_owned()];
-        let alice = MlsEngine::create(&Keys::generate().secret_key().to_secret_hex()).unwrap();
-        let bob = MlsEngine::create(&Keys::generate().secret_key().to_secret_hex()).unwrap();
+        let alice = TestEngine::new(Keys::generate());
+        let bob = TestEngine::new(Keys::generate());
 
         let bob_kp = bob.create_key_package(relays.clone()).unwrap();
         let group = alice.create_group(&bob_kp, relays, "dm").unwrap();
@@ -839,8 +909,8 @@ mod tests {
     #[test]
     fn get_messages_includes_real_event_id() {
         let relays = vec!["ws://localhost:8080".to_owned()];
-        let alice = MlsEngine::create(&Keys::generate().secret_key().to_secret_hex()).unwrap();
-        let bob = MlsEngine::create(&Keys::generate().secret_key().to_secret_hex()).unwrap();
+        let alice = TestEngine::new(Keys::generate());
+        let bob = TestEngine::new(Keys::generate());
 
         let bob_kp = bob.create_key_package(relays.clone()).unwrap();
         let group = alice.create_group(&bob_kp, relays, "dm").unwrap();
@@ -878,10 +948,10 @@ mod tests {
     #[test]
     fn shared_engine_joins_multiple_distinct_welcomes() {
         let relays = vec!["ws://localhost:8080".to_owned()];
-        let alice = MlsEngine::create(&Keys::generate().secret_key().to_secret_hex()).unwrap();
-        let carol = MlsEngine::create(&Keys::generate().secret_key().to_secret_hex()).unwrap();
+        let alice = TestEngine::new(Keys::generate());
+        let carol = TestEngine::new(Keys::generate());
         // Bob is the one shared engine, joining groups from two different peers.
-        let bob = MlsEngine::create(&Keys::generate().secret_key().to_secret_hex()).unwrap();
+        let bob = TestEngine::new(Keys::generate());
 
         let bob_kp_for_alice = bob.create_key_package(relays.clone()).unwrap();
         let group_with_alice = alice
@@ -932,8 +1002,8 @@ mod tests {
     #[test]
     fn encrypt_decrypt_attachment_round_trip() {
         let relays = vec!["ws://localhost:8080".to_owned()];
-        let alice = MlsEngine::create(&Keys::generate().secret_key().to_secret_hex()).unwrap();
-        let bob = MlsEngine::create(&Keys::generate().secret_key().to_secret_hex()).unwrap();
+        let alice = TestEngine::new(Keys::generate());
+        let bob = TestEngine::new(Keys::generate());
 
         let bob_kp = bob.create_key_package(relays.clone()).unwrap();
         let group = alice.create_group(&bob_kp, relays, "dm").unwrap();
@@ -971,8 +1041,8 @@ mod tests {
     #[test]
     fn decrypt_attachment_after_epoch_advance() {
         let relays = vec!["ws://localhost:8080".to_owned()];
-        let alice = MlsEngine::create(&Keys::generate().secret_key().to_secret_hex()).unwrap();
-        let bob = MlsEngine::create(&Keys::generate().secret_key().to_secret_hex()).unwrap();
+        let alice = TestEngine::new(Keys::generate());
+        let bob = TestEngine::new(Keys::generate());
 
         let bob_kp = bob.create_key_package(relays.clone()).unwrap();
         let group = alice.create_group(&bob_kp, relays, "dm").unwrap();
@@ -1031,9 +1101,9 @@ mod tests {
     #[test]
     fn a_file_from_the_old_room_can_be_relocked_for_the_new_room() {
         let relays = vec!["ws://localhost:8080".to_owned()];
-        let alice = MlsEngine::create(&Keys::generate().secret_key().to_secret_hex()).unwrap();
+        let alice = TestEngine::new(Keys::generate());
         let bob_keys = Keys::generate();
-        let bob = MlsEngine::create(&bob_keys.secret_key().to_secret_hex()).unwrap();
+        let bob = TestEngine::new(bob_keys.clone());
 
         let old_room = alice
             .create_group(
@@ -1067,7 +1137,7 @@ mod tests {
             .unwrap();
 
         // Bob logs out and back in: same identity, a brand-new engine with no rooms.
-        let bob_again = MlsEngine::create(&bob_keys.secret_key().to_secret_hex()).unwrap();
+        let bob_again = TestEngine::new(bob_keys.clone());
         let new_room = alice
             .create_group(
                 &bob_again.create_key_package(relays.clone()).unwrap(),
@@ -1108,8 +1178,8 @@ mod tests {
 
     #[test]
     fn a_reload_skips_events_this_device_already_finished() {
-        let alice = MlsEngine::create(&Keys::generate().secret_key().to_secret_hex()).unwrap();
-        let bob = MlsEngine::create(&Keys::generate().secret_key().to_secret_hex()).unwrap();
+        let alice = TestEngine::new(Keys::generate());
+        let bob = TestEngine::new(Keys::generate());
         let room = room_between(&alice, &bob);
         let sent = alice.create_message(&room, "hello", "[]", None).unwrap();
         let event: Event = serde_json::from_str(&sent).unwrap();
@@ -1138,8 +1208,8 @@ mod tests {
     #[ignore]
     fn measure_a_long_conversation() {
         use std::time::Instant;
-        let alice = MlsEngine::create(&Keys::generate().secret_key().to_secret_hex()).unwrap();
-        let bob = MlsEngine::create(&Keys::generate().secret_key().to_secret_hex()).unwrap();
+        let alice = TestEngine::new(Keys::generate());
+        let bob = TestEngine::new(Keys::generate());
         let room = room_between(&alice, &bob);
         let text = "A typical line about the hearing on Thursday, the documents, and the fee.";
         let mut from_alice = Vec::new();
@@ -1165,7 +1235,7 @@ mod tests {
         let save_ms = started.elapsed().as_millis();
         let started = Instant::now();
         let restored =
-            MlsEngine::create_with_snapshot(&bob.keys.secret_key().to_secret_hex(), &saved)
+            MlsEngine::create_for_pubkey_with_snapshot(&bob.keys.public_key().to_hex(), &saved)
                 .unwrap();
         let restore_ms = started.elapsed().as_millis();
         drop(restored);
@@ -1231,7 +1301,7 @@ mod tests {
     }
 
     /// A 1:1 room between `alice_pc` and `bob`; returns its id.
-    fn room_between(alice_pc: &MlsEngine, bob: &MlsEngine) -> String {
+    fn room_between(alice_pc: &TestEngine, bob: &TestEngine) -> String {
         let relays = vec!["ws://localhost:8080".to_owned()];
         let room = alice_pc
             .create_group(
@@ -1247,7 +1317,7 @@ mod tests {
     }
 
     /// `adder` adds `device` to `room`; everyone in `others` applies the change; `device` joins.
-    fn add_device(adder: &MlsEngine, room: &str, device: &MlsEngine, others: &[&MlsEngine]) {
+    fn add_device(adder: &TestEngine, room: &str, device: &TestEngine, others: &[&TestEngine]) {
         let relays = vec!["ws://localhost:8080".to_owned()];
         let added = adder
             .add_members(room, vec![device.create_key_package(relays).unwrap()])
@@ -1308,9 +1378,9 @@ mod tests {
     #[test]
     fn a_second_device_added_by_the_first_reads_and_is_read_by_everyone() {
         let alice_keys = Keys::generate();
-        let alice_pc = MlsEngine::create(&alice_keys.secret_key().to_secret_hex()).unwrap();
-        let alice_phone = MlsEngine::create(&alice_keys.secret_key().to_secret_hex()).unwrap();
-        let bob = MlsEngine::create(&Keys::generate().secret_key().to_secret_hex()).unwrap();
+        let alice_pc = TestEngine::new(alice_keys.clone());
+        let alice_phone = TestEngine::new(alice_keys.clone());
+        let bob = TestEngine::new(Keys::generate());
         let room = room_between(&alice_pc, &bob);
 
         add_device(&alice_pc, &room, &alice_phone, &[&bob]);
@@ -1330,9 +1400,9 @@ mod tests {
     #[test]
     fn the_other_person_can_add_your_second_device() {
         let alice_keys = Keys::generate();
-        let alice_pc = MlsEngine::create(&alice_keys.secret_key().to_secret_hex()).unwrap();
-        let alice_phone = MlsEngine::create(&alice_keys.secret_key().to_secret_hex()).unwrap();
-        let bob = MlsEngine::create(&Keys::generate().secret_key().to_secret_hex()).unwrap();
+        let alice_pc = TestEngine::new(alice_keys.clone());
+        let alice_phone = TestEngine::new(alice_keys.clone());
+        let bob = TestEngine::new(Keys::generate());
         let room = room_between(&alice_pc, &bob);
 
         add_device(&bob, &room, &alice_phone, &[&alice_pc]);
@@ -1344,10 +1414,10 @@ mod tests {
     fn two_devices_adding_at_the_same_moment_still_agree_on_one_room() {
         let relays = vec!["ws://localhost:8080".to_owned()];
         let alice_keys = Keys::generate();
-        let alice_pc = MlsEngine::create(&alice_keys.secret_key().to_secret_hex()).unwrap();
-        let alice_phone = MlsEngine::create(&alice_keys.secret_key().to_secret_hex()).unwrap();
-        let alice_tablet = MlsEngine::create(&alice_keys.secret_key().to_secret_hex()).unwrap();
-        let bob = MlsEngine::create(&Keys::generate().secret_key().to_secret_hex()).unwrap();
+        let alice_pc = TestEngine::new(alice_keys.clone());
+        let alice_phone = TestEngine::new(alice_keys.clone());
+        let alice_tablet = TestEngine::new(alice_keys.clone());
+        let bob = TestEngine::new(Keys::generate());
         let room = room_between(&alice_pc, &bob);
         add_device(&alice_pc, &room, &alice_phone, &[&bob]);
 
@@ -1419,8 +1489,8 @@ mod tests {
     #[test]
     fn a_mailbox_key_carries_the_device_id_and_still_builds_a_room() {
         let relays = vec!["ws://localhost:8080".to_owned()];
-        let alice = MlsEngine::create(&Keys::generate().secret_key().to_secret_hex()).unwrap();
-        let bob = MlsEngine::create(&Keys::generate().secret_key().to_secret_hex()).unwrap();
+        let alice = TestEngine::new(Keys::generate());
+        let bob = TestEngine::new(Keys::generate());
         bob.set_device_id(&device_id(1)).unwrap();
 
         let first = bob.create_key_package(relays.clone()).unwrap();
@@ -1453,10 +1523,10 @@ mod tests {
     #[test]
     fn one_invitation_serves_every_device_and_a_device_not_in_it_is_told_so() {
         let relays = vec!["ws://localhost:8080".to_owned()];
-        let alice = MlsEngine::create(&Keys::generate().secret_key().to_secret_hex()).unwrap();
+        let alice = TestEngine::new(Keys::generate());
         let bob_keys = Keys::generate();
-        let bob_pc = MlsEngine::create(&bob_keys.secret_key().to_secret_hex()).unwrap();
-        let bob_phone = MlsEngine::create(&bob_keys.secret_key().to_secret_hex()).unwrap();
+        let bob_pc = TestEngine::new(bob_keys.clone());
+        let bob_phone = TestEngine::new(bob_keys.clone());
         bob_pc.set_device_id(&device_id(3)).unwrap();
         bob_phone.set_device_id(&device_id(4)).unwrap();
         let room = alice
@@ -1506,7 +1576,7 @@ mod tests {
         let alice_keys = Keys::generate();
         let bob_keys = Keys::generate();
         let device = |keys: &Keys, n: u8| {
-            let engine = MlsEngine::create(&keys.secret_key().to_secret_hex()).unwrap();
+            let engine = TestEngine::new(keys.clone());
             engine.set_device_id(&device_id(n)).unwrap();
             engine
         };

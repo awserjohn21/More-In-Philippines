@@ -132,36 +132,15 @@ jurisdictions multiplies.
 
 ### Let NIP-07 extension signers use MLS chat
 
-Recorded because the opposite was believed for a while and acted on. MLS does **not**
-require the user's Nostr secret key: its key schedule is independent of Nostr identity.
-The coupling is ours, and it is thin.
+**Done (2026-10-26).** Extension logins get the same encrypted chat as private-key ones;
+see "Signing: private key or extension" in `docs/chat/mls-chat-architecture.md`.
 
-The secret is used in exactly three places, each with a NIP-07 equivalent:
-
-| Where | What for | NIP-07 |
-|---|---|---|
-| `mls-wasm/src/lib.rs` `sign_with_keys` | signs the key package event | `signEvent` |
-| `mlsTransport.ts` `nip59.wrapEvent` | wraps a welcome | `nip44.encrypt` |
-| `mlsTransport.ts` `nip59.unwrapEvent` | unwraps one | `nip44.decrypt` |
-
-Everything else in the engine uses `public_key()`, which an extension supplies.
-
-The real obstacle is that the WASM engine is deliberately synchronous (see the note at
-the top of `lib.rs`), and NIP-07 is async -- every signature is a round trip to the
-extension. Threading `async` through `wasm-bindgen` would change the crate's public API
-and every caller.
-
-**The cheap path avoids that entirely:** have `createKeyPackage` return the *unsigned*
-event and let JS sign it with whichever signer the user has. The engine stays sync and
-never needs the secret at all.
-
-Rough shape: transport wrap/unwrap behind a signer interface, 2-4 hours; the unsigned
-key package change, 1-2 days; wiring and tests, half a day. Call it 2-3 days. A
-half-day spike proving an extension can sign a key package and wrap a welcome would
-de-risk the rest.
-
-Until it lands, extension users can sign in but have no chat. Say that in the UI rather
-than letting it look broken.
+Recorded because the opposite was believed for a while and acted on: MLS does **not**
+require the user's Nostr secret key. The coupling was ours, in six places rather than the
+three this note first listed: the engine was built from the key, the key package was signed
+inside it, invitations were sealed and opened with `nip59`, attachment Blossom auth was
+signed with it, and logout signed the mailbox deletion. All six now go through one
+`ChatSigner`; the engine holds only the public key and returns its key package unsigned.
 
 ### Show the privacy notice in a dialog rather than navigating away
 

@@ -6,6 +6,7 @@ const NEW_METHODS = [
 	"addMembers",
 	"mergePendingCommit",
 	"alreadyProcessed",
+	"createUnsignedKeyPackage",
 ] as const;
 
 /** A function declaring `n` parameters: the guard reads `Function.length`, nothing else. */

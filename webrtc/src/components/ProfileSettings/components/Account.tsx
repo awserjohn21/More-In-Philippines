@@ -27,6 +27,7 @@ import { clearChatCache } from "../../Utils/chatCache";
 import { clearMlsStateCache } from "../../Utils/mlsStateCache";
 import { clearLastReadCache } from "../../Utils/chatLastRead";
 import { resetSharedMlsEngine, retireThisDevice } from "../../Utils/mlsEngineShared";
+import { currentChatSigner, resetChatSigner } from "../../Utils/chatSignerAccount";
 import { prepareChatForLogout } from "../../Chat/chatTabLock";
 import { resetIceServers } from "../../Utils/iceServers";
 import { usePracticeAreas } from "../../Utils/practiceAreas";
@@ -112,8 +113,8 @@ export default function AccountSettings({
     // The tab with chat saves its keys and stops before they're cleared below.
     await prepareChatForLogout();
     const loggedOutNpub = useTokenState.getState().npub;
-    const nsec = getNamespacedAccountInfo().nsec;
-    if (loggedOutNpub && typeof nsec === "string") await retireThisDevice(loggedOutNpub, nsec);
+    const chatSigner = currentChatSigner();
+    if (loggedOutNpub && chatSigner) await retireThisDevice(loggedOutNpub, chatSigner);
     try {
       await api.post(`/api/logout`, {}, { withCredentials: true });
     } catch (error) {
@@ -128,6 +129,7 @@ export default function AccountSettings({
       if (loggedOutNpub) void clearMlsStateCache(loggedOutNpub);
       if (loggedOutNpub) void clearLastReadCache(loggedOutNpub);
       resetSharedMlsEngine();
+      resetChatSigner();
       resetIceServers();
       navigate("/admin");
     }
