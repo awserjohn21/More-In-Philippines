@@ -4,7 +4,7 @@
 
 ## Why we made these changes
 
-MIL - Online's video conference was using audio settings designed for generic video calls — the kind
+MoreInLaw - Online's video conference was using audio settings designed for generic video calls — the kind
 of defaults used for casual meetings. Legal consultations have stricter requirements: every word must
 be captured clearly, clients may speak softly under stress, and law firm environments have specific
 background noises (keyboard typing, colleagues talking nearby, HVAC (Heating, Ventilation, and Air Conditioning), door sounds).

@@ -188,7 +188,7 @@ fn release_label(raw: Option<String>) -> String {
         .unwrap_or_else(|| "unknown".to_string())
 }
 
-/// `GET /api/version` — which release is running. Public on purpose: the MIL - Offline app
+/// `GET /api/version` — which release is running. Public on purpose: the MoreInLaw - Offline app
 /// checks compatibility before anyone signs in. Reports the label and nothing else.
 async fn version() -> actix_web::HttpResponse {
     actix_web::HttpResponse::Ok()
@@ -403,7 +403,7 @@ async fn main() -> std::io::Result<()> {
         start_host_registry_worker(pool.clone());
     }
 
-    // Sends each new support ticket, sealed, to the reporter's own MIL - Offline phone. Idles
+    // Sends each new support ticket, sealed, to the reporter's own MoreInLaw - Offline phone. Idles
     // while HOST_OPERATOR_NSEC is unset (dev, CI).
     start_vd_report_outbox_worker(pool.clone());
 
@@ -1088,8 +1088,8 @@ async fn main() -> std::io::Result<()> {
                             .wrap(from_fn(bearer_auth_middleware))
                             .route("", web::post().to(create_ticket)),
                     )
-                    // Download links for the newest MIL - Online code chunks, for a signed-in
-                    // MIL - Offline phone (any role); see api/vd_chunk.rs.
+                    // Download links for the newest MoreInLaw - Online code chunks, for a signed-in
+                    // MoreInLaw - Offline phone (any role); see api/vd_chunk.rs.
                     .service(
                         web::scope("/vd")
                             .wrap(from_fn(bearer_auth_middleware))

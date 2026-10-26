@@ -1,8 +1,8 @@
 # On-Chain Payment Methods — Comparison & Custody Analysis
 
-**Purpose:** Compare the ways MIL - Online can collect a client's **on-chain Bitcoin** payment for a lawyer consultation, decide which keep us (the super admin) **out of custody** of the lawyer's money, and record the implementation plan for the chosen one.
+**Purpose:** Compare the ways MoreInLaw - Online can collect a client's **on-chain Bitcoin** payment for a lawyer consultation, decide which keep us (the super admin) **out of custody** of the lawyer's money, and record the implementation plan for the chosen one.
 
-**North-star goal:** *The consultation fee must go directly from client → lawyer. MIL - Online (super admin) must never hold the lawyer's funds.*
+**North-star goal:** *The consultation fee must go directly from client → lawyer. MoreInLaw - Online (super admin) must never hold the lawyer's funds.*
 
 > This is the on-chain sibling of [LIGHTNING_PAYMENT_METHODS_COMPARISON.md](LIGHTNING_PAYMENT_METHODS_COMPARISON.md). Lightning already shipped its non-custodial path (direct client → lawyer via LNURL + LUD-21 `verify`; see [WALLET_PAYMENT_SETUP.md](WALLET_PAYMENT_SETUP.md) Steps 3–4).
 >

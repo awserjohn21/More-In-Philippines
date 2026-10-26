@@ -4,7 +4,7 @@
 //! up as a long wait on the phone after the weekly sync rather than as a visible error.
 //!
 //! This runs in the CI chunk-sync job, after the code is cut. Everything here is a copy of how
-//! MIL - Offline's `rag_source` (`semantic.rs`, `index.rs`, `hash.rs`, `rag_parameters.rs`) turns
+//! MoreInLaw - Offline's `rag_source` (`semantic.rs`, `index.rs`, `hash.rs`, `rag_parameters.rs`) turns
 //! code into vectors and writes them down; each copy must stay equal to its original, or the
 //! phone will reject the file.
 

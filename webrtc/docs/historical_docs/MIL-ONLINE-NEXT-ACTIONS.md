@@ -4,10 +4,10 @@
 > design reference only — see the repo-root `CLAUDE.md` for current
 > architecture.
 
-# Auto Drafter — What We Need to Build Next
+# MoreInLaw - Online — What We Need to Build Next
 
 > For the attorney and the dev team.
-> These are the web app tasks that must be completed before we bring down Auto Drafter features to MIL - Offline and its 
+> These are the web app tasks that must be completed before we bring down MoreInLaw - Online features to MoreInLaw - Offline and its 
 > mobile development can begin. Three problems, three solutions.
 >
 > Companion document: `../badges/lawyer-badge-architecture.md`
@@ -18,26 +18,26 @@
 ## A Note on the Word "Badge"
 
 This project uses the word "badge" to mean two different things. Both are real.
-Both are currently part of Auto Drafter. They are not the same thing, and it is
+Both are currently part of MoreInLaw - Online. They are not the same thing, and it is
 important to keep them distinct before reading the action items below.
 
 ---
 
 ### The Nostr badge — already in effect
 
-The Nostr badge is **already live** in Auto Drafter today.
+The Nostr badge is **already live** in MoreInLaw - Online today.
 
 When a lawyer completes the last step of the web app signup (generating their
-keys), Auto Drafter creates a custom **Nostr kind 30777** event, signs it with
-MIL - Online's private key (`AUTODRAFTER_SECRET`), and publishes it to Nostr
+keys), MoreInLaw - Online creates a custom **Nostr kind 30777** event, signs it with
+MoreInLaw - Online's private key (`AUTODRAFTER_SECRET`), and publishes it to Nostr
 relays. The event contains:
 
 - The lawyer's Nostr public key (NPub)
 - An `["attr", "is_lawyer", "true"]` tag
-- An `["attestation", "autodrafter_signature", "..."]` tag signed by MIL - Online
+- An `["attestation", "autodrafter_signature", "..."]` tag signed by MoreInLaw - Online
 
 This gives the lawyer a cryptographic credential on the Nostr network. Anyone
-who knows MIL - Online's public key can verify it. It lives in the relay network —
+who knows MoreInLaw - Online's public key can verify it. It lives in the relay network —
 not in our PostgreSQL database.
 
 **One important caveat:** Today this event is published at signup, before Super
@@ -47,7 +47,7 @@ badge technically precedes the human review. Fixing this is a future task
 and is not blocking any of the current action items.
 
 **What kind 30777 is not:** It is not a standard Nostr badge. The official Nostr
-badge standard is NIP-58 (kinds 30009, 8, 10008). Kind 30777 is MIL - Online's
+badge standard is NIP-58 (kinds 30009, 8, 10008). Kind 30777 is MoreInLaw - Online's
 own proprietary kind — no other Nostr client (Damus, Primal, etc.) will
 recognize or display it. Migrating to NIP-58 for full ecosystem interoperability
 is a future decision.
@@ -62,10 +62,10 @@ to build.
 This is a PostgreSQL record in a new `lawyer_badges` table, created automatically
 when Super Admin approves a lawyer. Alongside the record, the system generates
 a **digital badge card image** (.jpg) — a visual credential with the lawyer's
-name, NPub, approval date, and the MIL - Online issuing
+name, NPub, approval date, and the MoreInLaw - Online issuing
 authority — and stores it in the database.
 
-The lawyer then retrieves this image on MIL - Offline mobile and can save it
+The lawyer then retrieves this image on MoreInLaw - Offline mobile and can save it
 to their device as a portable proof of verified status.
 
 **How the two badges relate:**
@@ -75,9 +75,9 @@ to their device as a portable proof of verified status.
 | Already exists? | Yes — live today | No — to be built |
 | Where it lives | Nostr relay network | PostgreSQL (our database) |
 | Format | A signed Nostr event | A .jpg image + DB record |
-| Verified by | MIL - Online's ECDSA public key | Super Admin approval action |
+| Verified by | MoreInLaw - Online's ECDSA public key | Super Admin approval action |
 | Visible to other Nostr clients? | No (custom kind, non-standard) | No (platform-internal) |
-| Retrievable on MIL - Offline? | Post-approval (planned fix) | Yes — this is its purpose |
+| Retrievable on MoreInLaw - Offline? | Post-approval (planned fix) | Yes — this is its purpose |
 | Timing | Currently at signup (before approval) | On Super Admin approval |
 
 Both badges will eventually coexist for every approved lawyer. The Nostr badge
@@ -94,7 +94,7 @@ This is the right question to ask. Here is the direct answer.
 **The Nostr badge is a cryptographic signal. It is not a credential document.**
 
 Think of the Nostr badge as a digital fingerprint — it proves that a specific
-Nostr identity is associated with MIL - Online's signature. But it has no visual
+Nostr identity is associated with MoreInLaw - Online's signature. But it has no visual
 form. It cannot be printed. It cannot be shown to a client. It is not on
 letterhead. It does not carry the firm's name. No one outside of a Nostr relay
 network can read it or understand it.
@@ -108,13 +108,13 @@ before any paralegal has made a decision. It predates the human review entirely.
 
 It is issued only after you (Super Admin / paralegal) have reviewed the lawyer's
 affidavit and clicked approve. It carries the approval date, the issuing
-authority (MIL - Online), and the lawyer's verified identity.
+authority (MoreInLaw - Online), and the lawyer's verified identity.
 It is a .jpg file the lawyer can save to their phone, attach to a message,
 show to a client, or use as proof that they are registered and verified on
 this platform.
 
 It answers a question the Nostr badge cannot answer: "What does this lawyer
-have to show that Auto Drafter administrator has reviewed and approved them?"
+have to show that MoreInLaw - Online administrator has reviewed and approved them?"
 
 **In plain terms:**
 
@@ -142,16 +142,16 @@ gets a Nostr DM saying they are approved, but that is all.
 
 The intended behavior — that the platform automatically generates a digital
 lawyer badge card (a .jpg image with the lawyer's name, NPub, approval date,
-and the MIL - Online authority) and makes it available
-on MIL - Offline for the lawyer to save — does not exist yet. The database
+and the MoreInLaw - Online authority) and makes it available
+on MoreInLaw - Offline for the lawyer to save — does not exist yet. The database
 table for it does not exist. The image generator does not exist. The API
-endpoint MIL - Offline would call to download the badge does not exist.
+endpoint MoreInLaw - Offline would call to download the badge does not exist.
 
 **What you will see when this is done:**
 
 - The Super Admin dashboard workflow stays exactly the same — you approve a
   lawyer and that is it. No extra steps.
-- The lawyer opens MIL - Offline on their device, logs in, and sees their
+- The lawyer opens MoreInLaw - Offline on their device, logs in, and sees their
   badge card displayed. They can save it to their phone.
 - In the database (for audit), a `lawyer_badges` record is created with the
   timestamp of when the badge was issued.
@@ -209,10 +209,10 @@ or rejects them. The Super Admin (paralegals) cannot see any of them.
 
 The plan is for Super Admin to also be the human-in-the-loop gatekeeper for
 Certificate of Indigency — the same way they are for lawyer applications.
-MIL - Offline mobile will eventually have a CoI submission feature, and it
+MoreInLaw - Offline mobile will eventually have a CoI submission feature, and it
 must route to Super Admin review before any output is given to the client.
 That means the Super Admin dashboard must have a second section added now —
-before MIL - Offline mobile begins.
+before MoreInLaw - Offline mobile begins.
 
 **What you will see when this is done:**
 
@@ -273,11 +273,11 @@ Add second sidebar button:
 
 ---
 
-## Problem 3 — MIL - Offline has no way to know when it has been approved
+## Problem 3 — MoreInLaw - Offline has no way to know when it has been approved
 
 ### For the attorney
 
-Picture this: a lawyer downloads MIL - Offline on their device, completes
+Picture this: a lawyer downloads MoreInLaw - Offline on their device, completes
 their registration — uploads their affidavit, ID, and selfie — and reaches
 a "Pending Approval" screen. They close the app and wait.
 
@@ -285,19 +285,19 @@ Right now, they have absolutely no way to know when you have approved them,
 except by opening the app again and manually trying to log in. There is no
 notification. There is no badge appearing. The app just sits there.
 
-This must be solved before MIL - Offline mobile development begins, because
+This must be solved before MoreInLaw - Offline mobile development begins, because
 the mobile app's pending-approval screen needs to know how it will behave.
 
-The two apps — Auto Drafter web and MIL - Offline mobile — currently share
+The two apps — MoreInLaw - Online web and MoreInLaw - Offline mobile — currently share
 no real-time channel other than the database and Nostr relays. The solution
 uses both.
 
 **What you will see when this is done (the lawyer's experience):**
 
-- Lawyer submits registration on MIL - Offline. App shows: "Your application
+- Lawyer submits registration on MoreInLaw - Offline. App shows: "Your application
   is under review. We'll let you know when it is approved."
 - Super Admin approves in the web dashboard.
-- Within about 60 seconds, MIL - Offline transitions automatically to the
+- Within about 60 seconds, MoreInLaw - Offline transitions automatically to the
   approved state — no manual re-login needed.
 - The lawyer's badge card appears. They save it.
 - They also receive a Nostr DM as an additional notification on any Nostr
@@ -310,14 +310,14 @@ the dashboard exactly as today. The difference is entirely behind the scenes.
 
 Three steps, ordered by priority:
 
-**Step C1 — New polling endpoint (required before MIL - Offline mobile can build its pending screen)**
+**Step C1 — New polling endpoint (required before MoreInLaw - Offline mobile can build its pending screen)**
 
 New endpoint: `GET /api/lawyers/approval-status`
 
-- Auth: lightweight — Nostr challenge signature or pre-JWT token (TBD during MIL - Offline design)
+- Auth: lightweight — Nostr challenge signature or pre-JWT token (TBD during MoreInLaw - Offline design)
 - Returns: `{ approval_status: "pending" | "approved" | "rejected", rejection_feedback: string | null }`
 - Register in `main.rs`
-- MIL - Offline calls this every 60 seconds while on the pending approval screen
+- MoreInLaw - Offline calls this every 60 seconds while on the pending approval screen
 
 **Step C2 — Move NIP04 DM send from frontend to Actix backend (reliability fix)**
 
@@ -334,9 +334,9 @@ In `approve_lawyer()` and `reject_lawyer()` in `lawyer_onboarding.rs`:
 - DM on reject: "Your MIL - Online lawyer account application was rejected. Reason: {feedback}"
 - Remove `sendNip04DM()` call from `LawyerReviewDetail.tsx` once backend sends it
 
-**Step C3 — MIL - Offline subscribes to incoming DMs (done during mobile build phase)**
+**Step C3 — MoreInLaw - Offline subscribes to incoming DMs (done during mobile build phase)**
 
-When MIL - Offline is being built:
+When MoreInLaw - Offline is being built:
 
 - Subscribe to kind 4 events tagged to the lawyer's pubkey on the 3 configured relays
 - On DM receipt → immediately call `GET /api/lawyers/approval-status` (skip the 60-second wait)
@@ -348,19 +348,19 @@ When MIL - Offline is being built:
 ## Order of Work
 
 ```
-Before MIL - Offline mobile can be started:
+Before MoreInLaw - Offline mobile can be started:
 
   [1] Problem 1 — Badge pipeline (migration + generator + approve_lawyer() + endpoint)
   [2] Problem 3, Step C1 — Approval status polling endpoint
 
-        ↓ these two unlock MIL - Offline login + badge screen ↓
+        ↓ these two unlock MoreInLaw - Offline login + badge screen ↓
 
-In parallel with MIL - Offline mobile build:
+In parallel with MoreInLaw - Offline mobile build:
 
   [3] Problem 2 — CoI in Super Admin dashboard (backend + frontend)
   [4] Problem 3, Step C2 — Move DM send to Actix backend
 
-During MIL - Offline mobile build:
+During MoreInLaw - Offline mobile build:
 
   [5] Problem 3, Step C3 — DM subscription on mobile
 ```

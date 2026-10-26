@@ -1,4 +1,4 @@
-# MIL - Online — Issues Fixed (2026-06-19)
+# MoreInLaw - Online — Issues Fixed (2026-06-19)
 
 Full-session audit and fix log. Covers everything from initial repo audit through frontend auth fixes.
 
@@ -227,7 +227,7 @@ VITE_PAYWALL_SERVER_URL=http://localhost:8084
 ## 13. BTCPay Lightning Node Not Configured (Regtest)
 
 **Location**: BTCPay Server instance at `192.168.1.158`  
-**Problem**: The Lightning Network connection for the store (`[redacted]`) is not set up. When the paywall tries to generate a Lightning invoice (`POST .../lightning/BTC/invoices`), BTCPay relays the failure:
+**Problem**: The Lightning Network connection for the store (`<store-id>`) is not set up. When the paywall tries to generate a Lightning invoice (`POST .../lightning/BTC/invoices`), BTCPay relays the failure:
 
 ```json
 {
@@ -276,7 +276,7 @@ Once the node is reachable:
 1. **Booking modal**: Client → lawyer → slot → Lightning modal → **invoice QR renders** (no error card)
 2. **Client pays**: On regtest, pay the BOLT11 with a Lightning wallet (e.g., lnd CLI)
 3. **Slot booked**: Modal closes, calendar updates
-4. **Paywall log**: Confirms payment forwarded to `[redacted]` (the lawyer's wallet)
+4. **Paywall log**: Confirms payment forwarded to `regtest@<lnd1 host>` (the lawyer's wallet)
 
 ### Caveat on outbound liquidity
 

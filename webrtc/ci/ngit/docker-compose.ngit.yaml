@@ -1,0 +1,26 @@
+# Read only by gitworkshop's CI (.ngit/act/workflows/ci.yml, through COMPOSE_FILE), on top of
+# docker-compose.yaml. The Docker guard on ngit-ci's coordinator refuses every folder mount, so
+# the files docker-compose.yaml mounts are built into the images instead: the same files at the
+# same paths. ./reports is left out; nothing reads it there.
+#
+# Each image gets its own name: tagged as its base image, the build would replace postgres:16 in
+# dind, and check-migrations.sh's Postgres would then load this fixture when it starts.
+services:
+  test-db:
+    image: ad-ci-test-db:${COMPOSE_PROJECT_NAME:-local}
+    build:
+      context: db
+      dockerfile_inline: |
+        FROM postgres:16
+        COPY dump.sql /docker-entrypoint-initdb.d/01_schema.sql
+    volumes: !reset []
+
+  newman:
+    image: ad-ci-newman:${COMPOSE_PROJECT_NAME:-local}
+    build:
+      context: postman
+      dockerfile_inline: |
+        FROM postman/newman:alpine
+        COPY collections /etc/newman/collections
+        COPY environment.json /etc/newman/environment.json
+    volumes: !reset []

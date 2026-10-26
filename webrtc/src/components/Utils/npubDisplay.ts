@@ -40,7 +40,7 @@ export function displayNameFromMetadata(
 
 /**
  * Name for a directory lawyer on a card: the legal name verified at approval, then the name the
- * lawyer last saved through MIL - Online, then a shortened npub. A live kind-0 name replaces it when
+ * lawyer last saved through MoreInLaw - Online, then a shortened npub. A live kind-0 name replaces it when
  * one arrives, unless the card has a legal name (see `legalNameOf`).
  */
 export function directoryLawyerName(l: {

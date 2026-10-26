@@ -122,7 +122,7 @@ pub async fn bootstrap_super_admin(pool: &PgPool) {
 mod tests {
     use super::*;
 
-    const REAL: &str = "[redacted]";
+    const REAL: &str = "npub1z7pvhrdej5ac4hlvnx05and5muhqqwx3lud7uchdvm6rz6k5025qnauxwm";
 
     #[test]
     fn accepts_a_real_npub() {
@@ -134,8 +134,8 @@ mod tests {
         for v in [
             "",
             "npub1",                                                           // truncated
-            "npub1z5w6z6nmdp4q47s5fhlxwc8jpg",                                 // half a key
-            "[redacted]", // the PRIVATE key
+            "npub1z7pvhrdej5ac4hlvnx05and5mu",                                 // half a key
+            "nsec1z7pvhrdej5ac4hlvnx05and5muhqqwx3lud7uchdvm6rz6k5025qnauxwm", // the PRIVATE key
             "  npub1 with spaces inside 00000000000000000000000000000000000",
         ] {
             assert!(!looks_like_npub(v), "{v:?} should be rejected");
@@ -144,7 +144,7 @@ mod tests {
 
     /// A second valid npub, for the list cases. Differs from REAL only in its last character,
     /// which is enough — `looks_like_npub` is a shape check, not bech32 validation.
-    const SECOND: &str = "npub1z5w6z6nmdp4q47s5fhlxwc8jpgdwa8czyyr5mqlj5jlvlgfakr8shk3y5k";
+    const SECOND: &str = "npub1z7pvhrdej5ac4hlvnx05and5muhqqwx3lud7uchdvm6rz6k5025qnauxwk";
 
     #[test]
     fn seeds_a_primary_and_a_backup() {

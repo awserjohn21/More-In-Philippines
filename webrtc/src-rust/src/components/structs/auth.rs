@@ -320,7 +320,7 @@ pub struct LawyerWithSpecialization {
     /// The lawyer's legal name, set at approval (`lawyer_profiles.verified_name`) and public (the Roll
     /// of Attorneys already lists it): the lawyer card shows it first.
     pub verified_name: Option<String>,
-    /// Last Nostr display name the lawyer saved through MIL - Online; fallback when relays fail.
+    /// Last Nostr display name the lawyer saved through MoreInLaw - Online; fallback when relays fail.
     pub nostr_display_name: Option<String>,
     /// Where the lawyer is, as a geohash saved with their profile (`lawyer_profiles.geohash`); the
     /// app decodes it to sort "nearest". The city name is not stored: the app reads it from the

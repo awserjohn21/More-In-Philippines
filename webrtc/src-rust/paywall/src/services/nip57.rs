@@ -5,7 +5,7 @@
 // RECIPIENT's own LNURL-pay backend does all the work — it advertises `allowsNostr` /
 // `nostrPubkey`, accepts a signed zap request (kind 9734) on the invoice callback, and on
 // settlement signs + publishes a kind 9735 zap receipt to the requested relays. This
-// needs no lawyer setup beyond the `npub` MIL - Online already stores for every lawyer —
+// needs no lawyer setup beyond the `npub` MoreInLaw - Online already stores for every lawyer —
 // unlike NWC, which requires the lawyer to paste a connection string. Mirrors
 // services/nwc.rs's shape so the two verification paths read the same way at call sites.
 
@@ -138,7 +138,7 @@ pub fn npub_to_hex(npub: &str) -> Result<String, String> {
 /// Builds a kind-9734 **private** zap request (`nip57::private_zap_request`) addressed to
 /// the lawyer's pubkey, and returns it URL-encoded, ready to append as the LNURL callback's
 /// `nostr=` param. Deliberately private rather than public: a public zap request broadcasts
-/// its message and is signed by a stable key, so every MIL - Online zap ever sent would be
+/// its message and is signed by a stable key, so every MoreInLaw - Online zap ever sent would be
 /// linkable to every other one on the relay under `Config::nostr_zapper_keys`. A private
 /// zap instead derives a fresh signing/encryption keypair per request (from
 /// `platform_keys` + the lawyer's pubkey + timestamp) and moves the message into an

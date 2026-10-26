@@ -1,4 +1,4 @@
-We have Certificate of Indigency Screening already implemented in Auto Drafter.
+We have Certificate of Indigency Screening already implemented in MoreInLaw - Online.
 I now need to implement a new screening feature: "Affidavit of Lawyer," which is
 Step 2 of the existing Lawyer Signup wizard in signup.tsx.
 
@@ -9,7 +9,7 @@ integrated for Certificate of Indigency screening. No other AI model or
 external AI API is to be introduced.
 
 Context — Affidavit of Lawyer Document Format:
-The generated affidavit follows a standardized Auto Drafter template. It contains:
+The generated affidavit follows a standardized MoreInLaw - Online template. It contains:
   - Opening declaration: "I, [FULL NAME], of legal age, a citizen of [COUNTRY], 
     with address at [ADDRESS], after being duly sworn according to law, 
     hereby declare:"
@@ -44,7 +44,7 @@ The wizard is a single standardized flow in signup.tsx:
     Gemma generates a standardized Affidavit of Lawyer PDF from these inputs,
     with the Lawyer ID card image embedded inside Clause 1 of the document.
     Lawyer is given the option to download or print the generated PDF
-    directly from Auto Drafter.
+    directly from MoreInLaw - Online.
     Lawyer then processes the document offline:
       print → sign → notarize → apostille
     After offline processing, lawyer uploads ONE document:
@@ -58,7 +58,7 @@ The wizard is a single standardized flow in signup.tsx:
        of the uploaded affidavit.
        Crop the headshot/face from the ID card image.
        This cropped headshot becomes the lawyer's official profile picture
-       on Auto Drafter — uniform and consistent across all accounts.
+       on MoreInLaw - Online — uniform and consistent across all accounts.
        Use image processing to extract the face region from the ID card.
        Tool for extraction TBD — flag options: face-api.js (already 
        available in the app), Rust backend, or Gemma.
@@ -78,7 +78,7 @@ The wizard is a single standardized flow in signup.tsx:
        Extract all text content from the uploaded affidavit.
 
     c. Format compliance classification via Gemma
-       Score extracted text against the expected Auto Drafter affidavit 
+       Score extracted text against the expected MoreInLaw - Online affidavit 
        format — verify all required clauses and fields are present.
        Define: compliance threshold, required fields presence check,
        output format (numeric score? pass/fail? structured JSON?),

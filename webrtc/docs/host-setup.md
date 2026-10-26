@@ -1,6 +1,6 @@
 # Standing up your own MoreInLaw Host
 
-Entry point for anyone bringing up a new MoreInLaw (MIL - Online) instance — a Host. This is
+Entry point for anyone bringing up a new MoreInLaw (MoreInLaw - Online) instance — a Host. This is
 a map to the detailed guides, not a duplicate of them; each linked doc is the source of
 truth for its section.
 
