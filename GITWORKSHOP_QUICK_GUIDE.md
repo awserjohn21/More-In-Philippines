@@ -1,0 +1,89 @@
+# gitworkshop: common questions
+
+**Who this is for:** developers on the MoreInLaw - Online team who are unsure
+how git works after the move. Short answers only. To set up your computer,
+follow [MIGRATION_GUIDE.md](MIGRATION_GUIDE.md) first.
+
+---
+
+## Do I delete the GitHub repository after migration day?
+
+**No.** The old GitHub repository is archived: private, read-only, and never
+deleted. It is the backup of the old history.
+
+**Keep your old GitHub clone** on your computer until your unfinished branches
+are moved over ([step 6 of the migration guide](MIGRATION_GUIDE.md#6-bring-over-unfinished-work)).
+After that you may delete it.
+
+Never work in the old clone or push from it again.
+
+## Is this copy gitworkshop or GitHub?
+
+In the folder, run:
+
+```bash
+git remote -v
+```
+
+| `origin` shows | This copy is |
+|---|---|
+| `nostr://…/MoreInLaw-Online` | **gitworkshop.** Good |
+| `https://relay.ngit.dev/…/MoreInLaw-Online.git` | gitworkshop, but not finished. Run the `git remote set-url` line in [step 3](MIGRATION_GUIDE.md#3-clone-the-new-repository) |
+| `github.com/…/MIL-Online` | **the old GitHub copy.** Do not work here |
+
+## Are the git commands the same?
+
+**Yes.** `git commit`, `git pull`, `git push`, `git switch` and `git rebase`
+all work as before. What changes:
+
+| | GitHub | gitworkshop |
+|---|---|---|
+| Branch name | anything | `pr/<topic>`, for example `pr/fix-login` |
+| Open a pull request | push, then click a button | `git push -u origin pr/<topic>` opens it |
+| Update it | push more commits | change your commit, then `git push --force origin pr/<topic>` |
+| Approve | the Approve button | write "approved" in a comment |
+| Merge | | a maintainer does it on gitworkshop |
+
+**Never use `ngit send`.** It skips the push guard. Use `git push`.
+
+## Why must my branch start with `pr/`?
+
+That is how gitworkshop knows it is a pull request.
+
+- Push a `pr/…` branch: it opens a pull request, and the checks run on it.
+- Push any other name: it tries to change the team repository directly.
+  Only maintainers may do that.
+
+## I have a branch. How do I open a pull request?
+
+Rename it, then push it. **You do not make a second branch, and you do not
+merge into `main` yourself.**
+
+```bash
+git branch -m pr/<topic>          # rename the branch you are on
+git push -u origin pr/<topic>     # opens the pull request
+```
+
+A maintainer merges it once the checks pass and someone wrote "approved".
+
+Next time, name the branch `pr/<topic>` from the start:
+
+```bash
+git switch -c pr/<topic>
+```
+
+## Do I rename it back to keep using it?
+
+**No.** Keep working on `pr/<topic>`. Each push updates the same pull request.
+
+**Once it is merged, start a new branch from `main`** for your next change:
+
+```bash
+git switch main
+git pull
+git switch -c pr/<next-topic>
+git branch -d pr/<topic>          # optional: remove the merged one
+```
+
+There are no long-lived personal branches on gitworkshop. One change, one
+`pr/` branch.

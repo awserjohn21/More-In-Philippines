@@ -15,6 +15,9 @@ What is done and what is left is in
 If this guide and those files disagree, those files are right, and this guide
 needs fixing.
 
+Short answers to common questions (branch names, which copy you are in,
+pull requests) are in [GITWORKSHOP_QUICK_GUIDE.md](GITWORKSHOP_QUICK_GUIDE.md).
+
 ---
 
 ## For everyone
