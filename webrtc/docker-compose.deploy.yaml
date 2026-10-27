@@ -145,6 +145,12 @@ services:
       STORAGE_DOCUMENT_BUCKET: ${STORAGE_DOCUMENT_BUCKET:-}
       STORAGE_IDENTITY_BUCKET: ${STORAGE_IDENTITY_BUCKET:-}
       STORAGE_MESSAGING_BUCKET: ${STORAGE_MESSAGING_BUCKET:-}
+      # R2 storage (not Amazon) holds the Android APK; /api/app/android signs 6-hour links
+      # to it with a read-only key. Unset, the endpoint answers "not available yet".
+      R2_ACCOUNT_ID: ${R2_ACCOUNT_ID:-}
+      R2_ACCESS_KEY_ID: ${R2_ACCESS_KEY_ID:-}
+      R2_SECRET_ACCESS_KEY: ${R2_SECRET_ACCESS_KEY:-}
+      R2_BUCKET: ${R2_BUCKET:-}
       #
       # Optional, all off unless .env.deploy sets them. Each is passed as `${X:-}`, and every
       # reader treats an empty value exactly like an unset one, so leaving them out keeps
