@@ -189,6 +189,9 @@ function App() {
             <Button
               component="a"
               href={ANDROID_APP_URL}
+              // Drive answers a request carrying a Referer with its "too large to scan for viruses"
+              // page instead of the file; without one the download starts at once.
+              referrerPolicy="no-referrer"
               sx={{
                 // Twice the gap between Log In and Sign Up, so the badge reads as its own action.
                 mt: 3,
