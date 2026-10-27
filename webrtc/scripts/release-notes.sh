@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Writes the GitHub Release notes for one MIL - Online release to stdout: the commits since the
+# Writes the GitHub Release notes for one MoreInLaw - Online release to stdout: the commits since the
 # previous release, grouped by their conventional-commit type (feat, fix, ...), with the scope
 # in bold. Used by .github/workflows/release.yaml; safe to run locally to preview the notes.
 #
@@ -64,7 +64,7 @@ section() {
   printf '%s\n' "$@"
   echo
 }
-# A breaking change is one that changes how the MIL - Offline app uses the API: a MAJOR bump.
+# A breaking change is one that changes how the MoreInLaw - Offline app uses the API: a MAJOR bump.
 section "Breaking changes" ${breaking[@]+"${breaking[@]}"}
 section "Features" ${feats[@]+"${feats[@]}"}
 section "Fixes" ${fixes[@]+"${fixes[@]}"}

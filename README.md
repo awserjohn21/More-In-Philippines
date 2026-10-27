@@ -57,4 +57,4 @@ lists what has to be done first.
 - Feature docs by area: [`webrtc/docs/`](./webrtc/docs/)
 - Superseded docs, kept for history: [`webrtc/docs/historical_docs/`](./webrtc/docs/historical_docs/README.md)
 - API testing standards: [`webrtc/postman/README.md`](./webrtc/postman/README.md)
-- The phone app that pairs with this one: [MIL - Offline](https://github.com/main-dev-gh/MIL-Offline)
+- The phone app that pairs with this one: [MoreInLaw - Offline](https://github.com/main-dev-gh/MIL-Offline)

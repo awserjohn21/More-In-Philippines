@@ -13,6 +13,7 @@ jest.mock('../../components/Utils/apiClient', () => ({
 }));
 jest.mock('../../components/Utils/AlertContext', () => ({ showAlert: jest.fn(), showConfirm: jest.fn() }));
 jest.mock('../../components/SuperAdmin/hostChrome', () => ({
+  ...jest.requireActual('../../components/SuperAdmin/hostChrome'),
   HostPageHeader: ({ title }: { title: string }) => <h1>{title}</h1>,
 }));
 
@@ -38,7 +39,7 @@ describe('BrandingPanel landing banner', () => {
     renderPanel();
     fireEvent.change(await screen.findByLabelText('Banner headline'), { target: { value: 'Justice, simplified' } });
     expect(screen.getByTestId('banner-preview')).toHaveTextContent('Justice, simplified');
-    fireEvent.click(screen.getByRole('button', { name: 'Save branding' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save for everyone' }));
 
     await waitFor(() => expect(mockedApi.put).toHaveBeenCalled());
     expect(mockedApi.put.mock.calls[0][1]).toMatchObject({ banner_headline: 'Justice, simplified', banner_image_data_url: null });

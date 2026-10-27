@@ -53,7 +53,8 @@ use crate::components::api::account_admin::{
 use crate::components::api::approval_status::{get_approval_status, get_my_approval_status};
 use crate::components::api::audit_logs::list_audit_logs;
 use crate::components::api::badge::{
-    create_badge_request, get_account_badge, get_badge_request_status, get_lawyer_badge,
+    create_badge_request, get_account_badge, get_account_badge_history, get_badge_request_status,
+    get_lawyer_badge,
 };
 use crate::components::api::lawyer_cleanup_settings::{
     get_lawyer_cleanup_status, toggle_lawyer_cleanup,
@@ -106,12 +107,13 @@ use crate::components::database::database_query::{
     create_admin_calendar_event, decline_booking, delete_admin_calendar_event,
     get_admin_calendar_events, get_all_unavailable_slots, get_approved_lawyers_resources,
     get_booking_by_id, get_lawyer_unavailable_slots, get_lawyers, get_my_bookings,
-    get_my_client_bookings, get_my_unavailable_slots, get_paralegal_resources, get_rooms,
-    get_user_bookings_from_a_lawyer, get_users_table, join_room, leave_room, release_slot,
-    reserve_slot, store_probono_docs, update_admin_calendar_event, update_task_status,
-    update_unavailable_slot,
+    get_my_client_bookings, get_my_client_bookings_summary, get_my_unavailable_slots,
+    get_paralegal_resources, get_rooms, get_user_bookings_from_a_lawyer, get_users_table,
+    join_room, leave_room, release_slot, reserve_slot, store_probono_docs,
+    update_admin_calendar_event, update_task_status, update_unavailable_slot,
 };
 
+use crate::components::api::account_country::{get_account_country, set_account_country};
 use crate::components::api::account_tour::{complete_account_tour, get_account_tour};
 use crate::components::api::aws::{
     get_geocode_address, get_identity_upload_url, get_payment_proof_upload_url,
@@ -188,7 +190,7 @@ fn release_label(raw: Option<String>) -> String {
         .unwrap_or_else(|| "unknown".to_string())
 }
 
-/// `GET /api/version` — which release is running. Public on purpose: the MIL - Offline app
+/// `GET /api/version` — which release is running. Public on purpose: the MoreInLaw - Offline app
 /// checks compatibility before anyone signs in. Reports the label and nothing else.
 async fn version() -> actix_web::HttpResponse {
     actix_web::HttpResponse::Ok()
@@ -269,13 +271,13 @@ fn start_slot_hold_sweeper(pool: sqlx::PgPool) {
 /// Entry point: loads env, initializes WebSocket manager, DB pool, challenge store; mounts routes; starts HTTP or HTTPS server on 6969.
 #[actix_web::main]
 async fn main() -> std::io::Result<()> {
-    // Both ring (ours, async-wsocket) and aws-lc-rs (AWS SDK) are compiled in, so rustls cannot
-    // pick one itself and panics on the first TLS client (e.g. a relay connection). Pick ring.
-    let _ = rustls::crypto::ring::default_provider().install_default();
-
     // Load .env files
     dotenv().ok();
     init_logging();
+
+    // Both `ring` and `aws-lc-rs` are in the dependency graph, so rustls can't pick a
+    // CryptoProvider itself and panics at the first TLS handshake (relay connections).
+    let _ = rustls::crypto::ring::default_provider().install_default();
 
     // Determine if HTTPS should be used
     let use_https = std::env::var("USE_HTTPS").unwrap_or_else(|_| "true".to_string()) == "true";
@@ -289,6 +291,9 @@ async fn main() -> std::io::Result<()> {
     if !is_maintainer {
         tracing::info!("AUTODRAFTER_SECRET not set: this is not the maintainer instance, so the organization registry is off");
     }
+
+    crate::components::authentication::global_auth::validate_login_server_policy()
+        .map_err(|msg| std::io::Error::new(std::io::ErrorKind::InvalidData, msg))?;
 
     // Chat message encryption-at-rest key. Validate at startup so a missing/malformed
     // key fails the boot loud and fast rather than on the first message sent.
@@ -400,7 +405,7 @@ async fn main() -> std::io::Result<()> {
         start_host_registry_worker(pool.clone());
     }
 
-    // Sends each new support ticket, sealed, to the reporter's own MIL - Offline phone. Idles
+    // Sends each new support ticket, sealed, to the reporter's own MoreInLaw - Offline phone. Idles
     // while HOST_OPERATOR_NSEC is unset (dev, CI).
     start_vd_report_outbox_worker(pool.clone());
 
@@ -580,9 +585,11 @@ async fn main() -> std::io::Result<()> {
             // WebSockets
             .route("/ws/dm/{peer_npub}", web::get().to(ws_dm)) // Encrypted 1:1 chat
             .route("/ws/{room_id}", web::get().to(ws_index)) // VideoConference
-            .route(
-                "/ws/rooms/{room_id}/occupancy",
-                web::get().to(get_room_occupancy),
+            // Signed-in only: it says how many people are in a room right now.
+            .service(
+                web::resource("/ws/rooms/{room_id}/occupancy")
+                    .wrap(from_fn(bearer_auth_middleware))
+                    .route(web::get().to(get_room_occupancy)),
             )
             // Blossom endpoints for encrypted chat attachments (AD-101 M5). Root-level, not
             // under /api -- Blossom clients (including our own frontend's `CHAT_BLOSSOM_URL`)
@@ -651,6 +658,7 @@ async fn main() -> std::io::Result<()> {
                     .configure(crate::components::api::turn::configure)
                     .configure(crate::components::api::lawyer_verification::configure)
                     .configure(crate::components::api::profile_display_name::configure)
+                    .configure(crate::components::api::profile_practice_details::configure)
                     .configure(crate::components::api::account_sessions::configure)
                     // Client-reported room activity (recording + document actions). Bearer
                     // only: every role that can be in a room is a legitimate caller, and the
@@ -909,6 +917,13 @@ async fn main() -> std::io::Result<()> {
                             .wrap(from_fn(bearer_auth_middleware))
                             .route(web::post().to(complete_account_tour)),
                     )
+                    // The caller's country (Pro Bono needs a certificate only in PH); self-scoped.
+                    .service(
+                        web::resource("/account/country")
+                            .wrap(from_fn(bearer_auth_middleware))
+                            .route(web::get().to(get_account_country))
+                            .route(web::put().to(set_account_country)),
+                    )
                     // Structured audit log (gated paralegal/super_admin inline in the handler)
                     .service(
                         web::resource("/audit_logs")
@@ -920,6 +935,11 @@ async fn main() -> std::io::Result<()> {
                         web::resource("/account/badge")
                             .wrap(from_fn(bearer_auth_middleware))
                             .route(web::get().to(get_account_badge)),
+                    )
+                    .service(
+                        web::resource("/account/badge/history")
+                            .wrap(from_fn(bearer_auth_middleware))
+                            .route(web::get().to(get_account_badge_history)),
                     )
                     // Notifications (any authenticated role, self-scoped)
                     .service(
@@ -1078,8 +1098,8 @@ async fn main() -> std::io::Result<()> {
                             .wrap(from_fn(bearer_auth_middleware))
                             .route("", web::post().to(create_ticket)),
                     )
-                    // Download links for the newest MIL - Online code chunks, for a signed-in
-                    // MIL - Offline phone (any role); see api/vd_chunk.rs.
+                    // Download links for the newest MoreInLaw - Online code chunks, for a signed-in
+                    // MoreInLaw - Offline phone (any role); see api/vd_chunk.rs.
                     .service(
                         web::scope("/vd")
                             .wrap(from_fn(bearer_auth_middleware))
@@ -1268,6 +1288,10 @@ async fn main() -> std::io::Result<()> {
                             // "my consultations" list get_my_bookings/{lawyer_id} above can't,
                             // since that route is scoped to a single lawyer.
                             .route("/my_client_bookings", web::get().to(get_my_client_bookings))
+                            .route(
+                                "/my_client_bookings/summary",
+                                web::get().to(get_my_client_bookings_summary),
+                            )
                             .route("/user", web::get().to(get_user_info))
                             // Any authenticated user's own lud16 (unlike payment_settings
                             // below, not lawyer-gated) — needed so a client has a refund

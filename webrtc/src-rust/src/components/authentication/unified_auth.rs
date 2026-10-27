@@ -22,8 +22,8 @@
 use actix_web::{web, HttpResponse};
 
 use crate::components::authentication::global_auth::{
-    build_refresh_cookie, create_jwt, extract_jti, refresh_cookie_name_for_role,
-    set_refresh_cookie, verify_challenge,
+    add_native_refresh_token, build_refresh_cookie, create_jwt, extract_jti,
+    refresh_cookie_name_for_role, set_refresh_cookie, store_refresh_session, verify_challenge,
 };
 use crate::components::enums::auth::TokenType;
 use crate::components::errors::ApiError;
@@ -36,7 +36,6 @@ use crate::components::structs::auth::{ChallengeStore, LoginUserRow, VerifyLogin
 use crate::components::structs::roles::{is_host_role, HOST_ROLE};
 
 use actix_web::cookie::Cookie;
-use chrono::{Duration as ChronoDuration, Utc};
 
 /// What the login gate decided. Handlers turn this into their own JSON shape -- the unified
 /// endpoint into the shape below, the legacy wrappers into their existing ones.
@@ -249,23 +248,7 @@ pub async fn gate_and_issue_session(
         .await
         .ok_or_else(|| ApiError::TokenCreation("Failed to extract JTI".into()))?;
 
-    sqlx::query!(
-        "
-        INSERT INTO refresh_tokens (user_id, token_hash, created_at, expires_at)
-        VALUES ($1, $2, $3, $4)
-        ON CONFLICT (user_id)
-        DO UPDATE SET
-            token_hash = EXCLUDED.token_hash,
-            created_at = EXCLUDED.created_at,
-            expires_at = EXCLUDED.expires_at
-        ",
-        user.id as i64,
-        jti,
-        Utc::now(),
-        Utc::now() + ChronoDuration::days(30)
-    )
-    .execute(pool)
-    .await?;
+    store_refresh_session(pool, user.id, &jti).await?;
 
     // 7. Cookie.
     let refresh_cookie = build_refresh_cookie(refresh_token, refresh_cookie_name_for_role(role));
@@ -399,7 +382,7 @@ pub async fn verify_unified_login(
         _ => "Login successful",
     };
 
-    let body = serde_json::json!({
+    let mut body = serde_json::json!({
         "status": status,
         "role": grant.role,
         "message": message,
@@ -409,6 +392,7 @@ pub async fn verify_unified_login(
         "rejection_feedback": grant.rejection_feedback,
         "verification_revoked": verification_revoked,
     });
+    add_native_refresh_token(&mut body, form.client, grant.refresh_cookie.as_ref());
 
     let mut response = HttpResponse::Ok();
     if let Some(cookie) = grant.refresh_cookie {

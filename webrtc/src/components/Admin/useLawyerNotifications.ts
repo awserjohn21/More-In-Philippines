@@ -19,7 +19,7 @@ import { fetchNotifications, markNotificationRead, type NotificationItem } from 
  * "gone once handled" rule the other sources get for free from their own queries.
  */
 
-export type LawyerNotificationKind = "booking" | "pro_bono" | "referral" | "reschedule" | "cancellation" | "refund" | "reminder";
+export type LawyerNotificationKind = "booking" | "pro_bono" | "referral" | "reschedule" | "cancellation" | "refund" | "reminder" | "payment";
 
 /** Notification-table types surfaced in this bell — see notificationsApi.ts's NOTIFICATION_TYPES
  *  for the full wire contract. The two `reschedule_*` outcome types are excluded because they're
@@ -35,6 +35,9 @@ const RELEVANT_NOTIF_TYPES = new Set([
   "booking_cancelled",
   "refund_pending",
   "booking_created",
+  "referral_accepted",
+  "referral_declined",
+  "payment_received",
 ]);
 
 export interface LawyerNotification {
@@ -91,15 +94,18 @@ export function useLawyerNotifications() {
 
   const load = useCallback(async () => {
     // Settled, not all-or-nothing: one endpoint failing must not blank the other's items.
+    // Each source is asked server-side for only what the bell can show: this runs every minute
+    // on every lawyer page, and whole histories were being downloaded to be discarded here.
+    // The per-source checks below stay as a second guard.
     const [bookingsResult, approvalsResult, screeningResult, referralsResult, notificationsResult] =
       await Promise.allSettled([
-        api.get<LawyerBookingRow[]>("/db_api/lawyer_bookings"),
-        api.get("/db_api/approvals"),
-        api.get<ScreeningRow[]>("/screening/submissions", { params: { role: "lawyer" } }),
+        api.get<LawyerBookingRow[]>("/db_api/lawyer_bookings", { params: { pending: true } }),
+        api.get("/db_api/approvals", { params: { pending: true } }),
+        api.get<ScreeningRow[]>("/screening/submissions", { params: { role: "lawyer", status: "pending" } }),
         // Only referrals *to* me: one I sent is waiting on somebody else, so by this hook's own
         // rule it is not my notification.
         api.get<ReferralRow[]>("/api/referrals", { params: { role: "received", status: "pending" } }),
-        fetchNotifications(50),
+        fetchNotifications(50, 0, { unread: true }),
       ]);
 
     const next: LawyerNotification[] = [];
@@ -192,11 +198,12 @@ export function useLawyerNotifications() {
         if (n.notif_type === "booking_created" && n.reference_id != null && pendingBookingIds.has(n.reference_id)) {
           continue;
         }
-        const clientNpub = (() => {
+        const parsedBody = (() => {
           try {
-            return n.body ? (JSON.parse(n.body) as { client_npub?: string }).client_npub : undefined;
-          } catch { return undefined; }
+            return n.body ? (JSON.parse(n.body) as { client_npub?: string; amount_sats?: number }) : {};
+          } catch { return {}; }
         })();
+        const clientNpub = parsedBody.client_npub;
         const [kind, title, detail, href]: [LawyerNotificationKind, string, string, string] =
           n.notif_type === "booking_reminder"
             ? [
@@ -217,7 +224,20 @@ export function useLawyerNotifications() {
               ? ["cancellation", "Booking cancelled", "A client cancelled their booking.", "/admin/dashboard"]
               : n.notif_type === "booking_created"
                 ? ["booking", "New booking confirmed", "A client booked and paid — no action needed.", "/admin/dashboard"]
-                : [
+                : n.notif_type === "referral_accepted"
+                  ? ["referral", "Referral accepted", "A colleague took over the matter you referred. Settle any fee with them in chat.", "/admin/counsel"]
+                  : n.notif_type === "referral_declined"
+                    ? ["referral", "Referral declined", "A colleague declined the matter you referred. It is still yours.", "/admin/counsel"]
+                    : n.notif_type === "payment_received"
+                      ? [
+                          "payment",
+                          "Payment received",
+                          parsedBody.amount_sats != null
+                            ? `A client paid ${parsedBody.amount_sats.toLocaleString()} sats on-chain.`
+                            : "A client's on-chain payment arrived.",
+                          "/admin/gain",
+                        ]
+                      : [
                     "refund",
                     "Refund pending",
                     "A refund is owed for a cancelled booking.",

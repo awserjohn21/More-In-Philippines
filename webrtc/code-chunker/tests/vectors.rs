@@ -36,7 +36,7 @@ fn encoded(json: &str) -> Vec<u8> {
 
 #[test]
 fn hash_is_vds() {
-    // Worked out by hand from MIL - Offline's rag_source/hash.rs.
+    // Worked out by hand from MoreInLaw - Offline's rag_source/hash.rs.
     assert_eq!(hash(""), 4601193629175761);
     assert_eq!(hash("hello"), 2590856487044069224);
     assert_eq!(hash("hellp"), 2590862417509067241);

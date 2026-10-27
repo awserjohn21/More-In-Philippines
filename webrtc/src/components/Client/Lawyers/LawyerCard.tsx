@@ -19,6 +19,8 @@ export interface Lawyer {
   id: string;
   name: string;
   image: string;
+  /** Legal name from the directory; kept over any relay profile name. */
+  legalName?: string;
   about?: string;
   npub?: string;
   address?: string;

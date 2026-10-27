@@ -35,7 +35,7 @@ export default function PublicNav() {
   const [drawerOpen, setDrawerOpen] = useState(false);
 
   // Subscribed, not read once: a sign-in that lands while this bar is on
-  // screen (MIL - Offline's bridge can sign in on any public page) must swap Log In
+  // screen (MoreInLaw - Offline's bridge can sign in on any public page) must swap Log In
   // for the account at once, or a signed-in user is told to log in.
   const accessToken = useTokenState((s) => s.accessToken);
   const authContext = useTokenState((s) => s.authContext);

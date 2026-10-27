@@ -41,6 +41,8 @@ interface MonthlyProBonoCode {
   used_by_user_id: number | null;
   created_at: string;
   used_at: string | null;
+  /** False for a code given to a client outside the Philippines; optional for an older paywall. */
+  counts_toward_limit?: boolean;
 }
 
 interface ProBonoSettings {
@@ -196,12 +198,23 @@ export default function MonthlyProBonoCodeManager({ lawyerId, surface = "sage" }
     return false;
   };
 
-  const getStatusChip = (code: MonthlyProBonoCode) => {
+  const isCounted = (code: MonthlyProBonoCode) => code.counts_toward_limit !== false;
+
+  const getUsageChip = (code: MonthlyProBonoCode) => {
     if (code.is_used) return <Chip label="Used" size="small" color="default" />;
     if (isCodeExpired(code)) return <Chip label="Expired" size="small" color="error" />;
     if (isCodeActive(code)) return <Chip label="Active" size="small" color="success" />;
     return <Chip label="Scheduled" size="small" color="info" />;
   };
+
+  const getStatusChip = (code: MonthlyProBonoCode) => (
+    <>
+      {getUsageChip(code)}
+      {!isCounted(code) && (
+        <Chip label="Outside the Philippines, not counted" size="small" variant="outlined" sx={{ ml: 1 }} />
+      )}
+    </>
+  );
 
   useEffect(() => {
     fetchCodes();
@@ -234,7 +247,9 @@ export default function MonthlyProBonoCodeManager({ lawyerId, surface = "sage" }
     };
   }, [lawyerId]);
 
-  const activeCode = codes.find(isCodeActive);
+  // A code minted for a client outside the Philippines is already reserved for that client, so it
+  // is never the lawyer's own code to hand out this month.
+  const activeCode = codes.find((c) => isCodeActive(c) && isCounted(c));
   const availableCodes = codes.filter((c) => !c.is_used);
   const historyCodes = codes.filter((c) => c.is_used);
   const limitReached = settings != null && settings.remaining <= 0;
@@ -289,6 +304,9 @@ export default function MonthlyProBonoCodeManager({ lawyerId, surface = "sage" }
             color={limitReached ? "error" : "primary"}
             sx={{ borderRadius: 1, height: 6, mb: editingLimit ? 2 : 0 }}
           />
+          <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 1 }}>
+            Codes given to clients outside the Philippines are not counted.
+          </Typography>
           {editingLimit && (
             <Box sx={{ display: "flex", gap: 1, alignItems: "center", mt: 2 }}>
               <TextField

@@ -3,3 +3,6 @@
 pub mod booking_reschedule;
 pub mod database_admin;
 pub mod database_query;
+
+#[cfg(test)]
+mod lawyers_list_tests;

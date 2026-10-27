@@ -54,10 +54,11 @@ export interface PublishMetadataOptions {
   country?: string;
   registryWebsite?: string;
   specialization?: string[];
+  practicingSince?: number;
 }
 
 export const publishMetadata = async (nsec: string, options: PublishMetadataOptions) => {
-  const { displayName, bio, lnUrl, profilePicture, banner, address, geohash, label, country, registryWebsite, specialization } = options;
+  const { displayName, bio, lnUrl, profilePicture, banner, address, geohash, label, country, registryWebsite, specialization, practicingSince } = options;
 
   const metadata = {
     displayName: displayName,
@@ -71,7 +72,8 @@ export const publishMetadata = async (nsec: string, options: PublishMetadataOpti
     label: label ?? undefined,
     country: country ?? undefined,
     registryWebsite: registryWebsite ?? undefined,
-    specialization: specialization ?? undefined
+    specialization: specialization ?? undefined,
+    practicing_since: practicingSince ?? undefined
   }
 
   if (!nsec) throw new Error("No private key found in localStorage")

@@ -17,8 +17,12 @@ html, body {
 /* A phone never pans sideways. One element wider than the screen (a full npub
    as a name did it) otherwise lets the whole page slide, which inside Vision
    Drafter's in-app browser looked like a hidden half of the page. `clip`, not
-   `hidden`: it creates no scroll container, so sticky headers keep working. */
-html {
+   `hidden`: it creates no scroll container, so sticky headers keep working.
+   On #root, not html: any overflow set on html stops the browser applying
+   body's overflow to the window, so the `overflow: hidden` MUI puts on body
+   while a menu or dialog is open made body its own scroll box, and the sticky
+   header jumped off screen with it whenever the page was scrolled. */
+#root {
   overflow-x: clip;
 }
 

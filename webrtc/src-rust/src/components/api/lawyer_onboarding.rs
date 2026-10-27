@@ -21,7 +21,8 @@ use crate::components::services::roll_number;
 use crate::components::services::storage;
 use crate::components::services::watermark;
 use crate::components::structs::auth::{
-    AffidavitSubmissionHistoryItem, Claims, PendingLawyerItem, ReviewLawyerRequest,
+    AffidavitSubmissionHistoryItem, Claims, LawyerStatusCounts, PendingLawyerItem,
+    PendingLawyerPage, ReviewLawyerRequest,
 };
 
 /// Returns the image URL for Super Admin display.
@@ -42,13 +43,144 @@ async fn resolve_image_key(key: &Option<String>) -> Option<String> {
     }
 }
 
-/// GET /api/host/lawyers — returns all lawyer accounts with their approval status.
+const LIST_PAGE_DEFAULT: i64 = 6;
+const LIST_PAGE_MAX: i64 = 50;
+/// Far past any real queue; bounds OFFSET so a crafted page number can't make the
+/// database step over the whole table.
+const LIST_PAGE_NUMBER_MAX: i64 = 10_000;
+/// Characters of a search kept; a name or an npub is far shorter.
+const LIST_SEARCH_MAX: usize = 100;
+
+#[derive(Debug, PartialEq)]
+struct ListPage {
+    /// `None` lists every status.
+    status: Option<&'static str>,
+    /// `Some(true)`: only lawyers with a submission; `Some(false)`: only those without.
+    has_submission: Option<bool>,
+    /// The review queue serves whoever has waited longest first.
+    oldest_first: bool,
+    /// An ILIKE pattern matching the name or npub, wildcards in the input escaped.
+    search: Option<String>,
+    limit: i64,
+    offset: i64,
+}
+
+/// `%input%` for ILIKE, with the input's own `%`, `_` and `\` matched literally, so a
+/// search for "50%" doesn't turn into "everything containing 50".
+fn contains_pattern(input: &str) -> String {
+    let mut out = String::with_capacity(input.len() + 2);
+    out.push('%');
+    for c in input.chars() {
+        if matches!(c, '%' | '_' | '\\') {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out.push('%');
+    out
+}
+
+/// Reads `status`, `q`, `page` and `limit` for the applications list. `None` when none of
+/// them is present, so a tab still running a build from before paging gets the full array
+/// it expects. An unknown status is refused: silently listing everything would read as
+/// "these are the pending ones".
+fn parse_list_page(
+    query: &std::collections::HashMap<String, String>,
+) -> Result<Option<ListPage>, ApiError> {
+    if !["status", "q", "page", "limit"]
+        .iter()
+        .any(|k| query.contains_key(*k))
+    {
+        return Ok(None);
+    }
+    let (status, has_submission, oldest_first) =
+        match query.get("status").map(String::as_str) {
+            None | Some("all") => (None, None, false),
+            Some("needs_review") => (Some("pending"), Some(true), true),
+            Some("no_submission") => (Some("pending"), Some(false), false),
+            Some("pending") => (Some("pending"), None, false),
+            Some("approved") => (Some("approved"), None, false),
+            Some("rejected") => (Some("rejected"), None, false),
+            Some(_) => return Err(ApiError::BadRequest(
+                "status must be all, needs_review, no_submission, pending, approved or rejected"
+                    .into(),
+            )),
+        };
+    let search = query
+        .get("q")
+        .map(|q| q.trim().chars().take(LIST_SEARCH_MAX).collect::<String>())
+        .filter(|q| !q.is_empty())
+        .map(|q| contains_pattern(&q));
+    let limit = query
+        .get("limit")
+        .and_then(|v| v.parse::<i64>().ok())
+        .unwrap_or(LIST_PAGE_DEFAULT)
+        .clamp(1, LIST_PAGE_MAX);
+    let page = query
+        .get("page")
+        .and_then(|v| v.parse::<i64>().ok())
+        .unwrap_or(0)
+        .clamp(0, LIST_PAGE_NUMBER_MAX);
+    Ok(Some(ListPage {
+        status,
+        has_submission,
+        oldest_first,
+        search,
+        limit,
+        offset: page * limit,
+    }))
+}
+
+/// `rows` are (approval status, has a submission, lawyers).
+fn tally_counts(rows: &[(String, bool, i64)], badge_requests: i64) -> LawyerStatusCounts {
+    let mut counts = LawyerStatusCounts {
+        badge_requests,
+        ..Default::default()
+    };
+    for (status, has_submission, n) in rows {
+        counts.all += n;
+        match status.as_str() {
+            "pending" => {
+                counts.pending += n;
+                if *has_submission {
+                    counts.needs_review += n;
+                } else {
+                    counts.no_submission += n;
+                }
+            }
+            "approved" => counts.approved += n,
+            "rejected" => counts.rejected += n,
+            _ => {}
+        }
+    }
+    counts
+}
+
+/// GET /api/host/lawyers — the lawyer applications list behind the Host's Lawyer
+/// onboarding tab.
 ///
-/// Auth is enforced by `super_admin_auth_middleware` on the enclosing scope.
+/// With `status`, `q`, `page` or `limit` it answers one page plus every tab's count
+/// (`PendingLawyerPage`); with none of them, every lawyer as an array.
+///
+/// Auth is enforced by `require_tab_lawyers` on the enclosing scope.
 pub async fn list_pending(
     _req: HttpRequest,
     pool: web::Data<PgPool>,
+    query: web::Query<std::collections::HashMap<String, String>>,
 ) -> Result<HttpResponse, ApiError> {
+    let page = parse_list_page(&query)?;
+    let (status, has_submission, oldest_first, search, limit, offset) = match &page {
+        Some(p) => (
+            p.status,
+            p.has_submission,
+            p.oldest_first,
+            p.search.as_deref(),
+            Some(p.limit),
+            p.offset,
+        ),
+        None => (None, None, false, None, None, 0),
+    };
+
     let result = sqlx::query_as::<_, PendingLawyerItem>(
         "SELECT
             u.id AS user_id,
@@ -65,11 +197,6 @@ pub async fn list_pending(
             s.created_at,
             s.id AS submission_id,
             s.status AS submission_status,
-            s.selfie_key,
-            s.affidavit_key,
-            s.id_card_key,
-            s.face_match_distance,
-            s.verified_registry_url,
             EXISTS (
                 SELECT 1 FROM account_badges ab
                 WHERE ab.npub = u.npub AND ab.badge_type = 'lawyer' AND ab.revoked_at IS NULL
@@ -82,9 +209,7 @@ pub async fn list_pending(
          FROM users u
          JOIN account_approval aa ON aa.user_id = u.id
          LEFT JOIN LATERAL (
-             SELECT id, full_name, country, lawyer_registry_website,
-                    created_at, status, selfie_key, affidavit_key, id_card_key,
-                    face_match_distance, verified_registry_url
+             SELECT id, full_name, country, lawyer_registry_website, created_at, status
              FROM affidavit_screening_submissions
              WHERE lawyer_id = u.id
              ORDER BY created_at DESC
@@ -103,8 +228,23 @@ pub async fn list_pending(
              LIMIT 1
          ) br ON true
          WHERE u.role = 'lawyer'
-         ORDER BY s.created_at DESC NULLS LAST, u.id DESC",
+           AND ($1::text IS NULL OR aa.approval_status = $1)
+           AND ($4::bool IS NULL OR (s.id IS NOT NULL) = $4)
+           AND ($5::text IS NULL OR s.full_name ILIKE $5 OR u.npub ILIKE $5)
+         -- A pending badge request needs review whatever the lawyer's own approval
+         -- state, so those rows lead every page and filter. The review queue then runs
+         -- oldest first; every other tab, newest first.
+         ORDER BY CASE WHEN br.event_type = 'badge.requested' THEN 0 ELSE 1 END,
+                  CASE WHEN $6 THEN s.created_at END ASC,
+                  s.created_at DESC NULLS LAST, u.id DESC
+         LIMIT $2 OFFSET $3",
     )
+    .bind(status)
+    .bind(limit)
+    .bind(offset)
+    .bind(has_submission)
+    .bind(search)
+    .bind(oldest_first)
     .fetch_all(pool.get_ref())
     .await;
 
@@ -113,7 +253,80 @@ pub async fn list_pending(
         ApiError::Db(e)
     })?;
 
-    Ok(HttpResponse::Ok().json(items))
+    if page.is_none() {
+        return Ok(HttpResponse::Ok().json(items));
+    }
+
+    // Same filter and search as the page, so the pager is right even when the page
+    // asked for lies past the end (the last row of the last page was just deleted).
+    let (total,) = sqlx::query_as::<_, (i64,)>(
+        "SELECT COUNT(*)
+         FROM users u
+         JOIN account_approval aa ON aa.user_id = u.id
+         LEFT JOIN LATERAL (
+             SELECT id, full_name
+             FROM affidavit_screening_submissions
+             WHERE lawyer_id = u.id
+             ORDER BY created_at DESC
+             LIMIT 1
+         ) s ON true
+         WHERE u.role = 'lawyer'
+           AND ($1::text IS NULL OR aa.approval_status = $1)
+           AND ($2::bool IS NULL OR (s.id IS NOT NULL) = $2)
+           AND ($3::text IS NULL OR s.full_name ILIKE $3 OR u.npub ILIKE $3)",
+    )
+    .bind(status)
+    .bind(has_submission)
+    .bind(search)
+    .fetch_one(pool.get_ref())
+    .await
+    .map_err(|e| {
+        error!(error = ?e, "DB error counting the lawyer list");
+        ApiError::Db(e)
+    })?;
+
+    let rows = sqlx::query_as::<_, (String, bool, i64)>(
+        "SELECT aa.approval_status,
+                EXISTS (SELECT 1 FROM affidavit_screening_submissions a WHERE a.lawyer_id = u.id),
+                COUNT(*)
+         FROM users u
+         JOIN account_approval aa ON aa.user_id = u.id
+         WHERE u.role = 'lawyer'
+         GROUP BY 1, 2",
+    )
+    .fetch_all(pool.get_ref())
+    .await
+    .map_err(|e| {
+        error!(error = ?e, "DB error counting lawyer applications");
+        ApiError::Db(e)
+    })?;
+
+    let (badge_requests,) = sqlx::query_as::<_, (i64,)>(
+        "SELECT COUNT(*)
+         FROM users u
+         JOIN LATERAL (
+             SELECT event_type
+             FROM audit_logs
+             WHERE category = 'badge'
+               AND event_type IN ('badge.requested', 'badge.request_approved', 'badge.request_rejected')
+               AND details ->> 'lawyer_npub' = u.npub
+             ORDER BY occurred_at DESC
+             LIMIT 1
+         ) br ON true
+         WHERE u.role = 'lawyer' AND br.event_type = 'badge.requested'",
+    )
+    .fetch_one(pool.get_ref())
+    .await
+    .map_err(|e| {
+        error!(error = ?e, "DB error counting badge requests");
+        ApiError::Db(e)
+    })?;
+
+    Ok(HttpResponse::Ok().json(PendingLawyerPage {
+        total,
+        items,
+        counts: tally_counts(&rows, badge_requests),
+    }))
 }
 
 /// GET /api/host/lawyers/{npub} — returns full detail for one lawyer, including
@@ -1538,5 +1751,137 @@ mod revoke_note_tests {
         );
         assert!(clean_revoke_note(Some(&"a".repeat(500))).is_ok());
         assert!(clean_revoke_note(Some(&"a".repeat(501))).is_err());
+    }
+}
+
+#[cfg(test)]
+mod list_page_tests {
+    use super::*;
+    use std::collections::HashMap;
+
+    fn query(pairs: &[(&str, &str)]) -> HashMap<String, String> {
+        pairs
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect()
+    }
+
+    fn page_of(pairs: &[(&str, &str)]) -> ListPage {
+        parse_list_page(&query(pairs)).unwrap().unwrap()
+    }
+
+    #[test]
+    fn no_paging_parameters_keeps_the_full_list() {
+        assert_eq!(parse_list_page(&query(&[])).unwrap(), None);
+    }
+
+    #[test]
+    fn a_search_alone_also_answers_a_page() {
+        assert!(parse_list_page(&query(&[("q", "santos")]))
+            .unwrap()
+            .is_some());
+    }
+
+    #[test]
+    fn a_page_number_alone_asks_for_six_of_every_status() {
+        assert_eq!(
+            page_of(&[("page", "2")]),
+            ListPage {
+                status: None,
+                has_submission: None,
+                oldest_first: false,
+                search: None,
+                limit: 6,
+                offset: 12
+            }
+        );
+    }
+
+    #[test]
+    fn needs_review_is_pending_with_a_submission_oldest_first() {
+        let page = page_of(&[("status", "needs_review")]);
+        assert_eq!(page.status, Some("pending"));
+        assert_eq!(page.has_submission, Some(true));
+        assert!(page.oldest_first);
+    }
+
+    #[test]
+    fn no_submission_is_pending_without_one_in_the_usual_order() {
+        let page = page_of(&[("status", "no_submission")]);
+        assert_eq!(page.status, Some("pending"));
+        assert_eq!(page.has_submission, Some(false));
+        assert!(!page.oldest_first);
+    }
+
+    #[test]
+    fn all_means_no_filter_and_a_plain_status_filters_only_on_itself() {
+        let all = page_of(&[("status", "all")]);
+        assert_eq!((all.status, all.has_submission), (None, None));
+        for s in ["pending", "approved", "rejected"] {
+            let page = page_of(&[("status", s)]);
+            assert_eq!((page.status, page.has_submission), (Some(s), None));
+            assert!(!page.oldest_first);
+        }
+    }
+
+    #[test]
+    fn an_unknown_status_is_refused_rather_than_ignored() {
+        let err = parse_list_page(&query(&[("status", "bogus")])).unwrap_err();
+        assert!(matches!(err, ApiError::BadRequest(_)));
+    }
+
+    #[test]
+    fn search_is_trimmed_and_its_wildcards_match_literally() {
+        assert_eq!(
+            page_of(&[("q", "  50%_off\\ ")]).search.as_deref(),
+            Some("%50\\%\\_off\\\\%")
+        );
+        assert_eq!(page_of(&[("q", "   ")]).search, None);
+    }
+
+    #[test]
+    fn search_is_capped_so_a_huge_query_stays_cheap() {
+        let long = "a".repeat(150);
+        let pattern = page_of(&[("q", &long)]).search.unwrap();
+        assert_eq!(pattern.len(), LIST_SEARCH_MAX + 2);
+    }
+
+    #[test]
+    fn page_size_is_clamped_so_one_request_cannot_read_the_whole_table() {
+        let size = |v: &str| page_of(&[("limit", v)]).limit;
+        assert_eq!(size("1000"), LIST_PAGE_MAX);
+        assert_eq!(size("0"), 1);
+        assert_eq!(size("not-a-number"), LIST_PAGE_DEFAULT);
+    }
+
+    #[test]
+    fn page_number_is_bounded_both_ways() {
+        let offset = |v: &str| page_of(&[("page", v)]).offset;
+        assert_eq!(offset("-3"), 0);
+        assert_eq!(
+            offset("999999999"),
+            LIST_PAGE_NUMBER_MAX * LIST_PAGE_DEFAULT
+        );
+    }
+
+    #[test]
+    fn counts_split_pending_by_whether_a_submission_exists() {
+        let counts = tally_counts(
+            &[
+                ("pending".to_string(), true, 6),
+                ("pending".to_string(), false, 12),
+                ("approved".to_string(), true, 14),
+                ("approved".to_string(), false, 20),
+                ("rejected".to_string(), true, 2),
+                ("rejected".to_string(), false, 2),
+            ],
+            2,
+        );
+        assert_eq!(
+            (counts.all, counts.pending, counts.approved, counts.rejected),
+            (56, 18, 34, 4)
+        );
+        assert_eq!((counts.needs_review, counts.no_submission), (6, 12));
+        assert_eq!(counts.badge_requests, 2);
     }
 }

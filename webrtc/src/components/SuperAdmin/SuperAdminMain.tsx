@@ -20,10 +20,7 @@ import { clearNamespacedAccountInfo, getActiveAuthContext, AuthContextRole } fro
 import PendingLawyersList from "./LawyerOnboarding/PendingLawyersList";
 import LawyerReviewDetail from "./LawyerOnboarding/LawyerReviewDetail";
 import AdminCalendar from "../Admin/Calendar/AdminCalendar";
-import CreateInvitePage from "./Accounts/CreateInvitePage";
-import AccountRosterPanel from "./Accounts/AccountRosterPanel";
-import HostGroupRosterPanel from "./Accounts/HostGroupRosterPanel";
-import HostOrganizationsPanel from "./Accounts/HostOrganizationsPanel";
+import AccountsPage from "./Accounts/AccountsPage";
 import ServerLogsPage from "./ServerLogs/ServerLogsPage";
 import TabPermissionsEditor from "./TabPermissions/TabPermissionsEditor";
 import ProfileBadge from "../ProfileSettings/components/ProfileBadge";
@@ -48,14 +45,7 @@ const TAB_RENDERERS: Record<TabKey, () => React.ReactNode> = {
   schedule: () => <AdminCalendar />,
   // Invite creation + removal/deactivation live under the same tab: both are Super-Admin-only
   // privilege-delegation actions (creating an account vs. revoking one).
-  accounts: () => (
-    <>
-      <CreateInvitePage />
-      <AccountRosterPanel />
-      <HostGroupRosterPanel />
-      <HostOrganizationsPanel />
-    </>
-  ),
+  accounts: () => <AccountsPage />,
   logs: () => <ServerLogsPage />,
   tab_permissions: () => <TabPermissionsEditor />,
   // ProfileBadge is shared with the lawyer's Profile page, which supplies its own heading,
@@ -63,7 +53,7 @@ const TAB_RENDERERS: Record<TabKey, () => React.ReactNode> = {
   badge: () => (
     <>
       <HostPageHeader title="My badge" eyebrow="Identity" inline={false} />
-      <ProfileBadge />
+      <ProfileBadge layout="page" />
     </>
   ),
   github_config: () => <HostGithubConfigPanel />,

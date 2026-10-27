@@ -4,7 +4,7 @@ import { MemoryRouter } from "react-router-dom";
 
 import CSignup from "../../components/Client/Auth/CSignup";
 import CGenerateKey from "../../components/Client/Auth/CGenerateKey";
-import { usePendingKeyState } from "../../components/States/AuthStates";
+import { usePendingKeyState, useRegisterState } from "../../components/States/AuthStates";
 import { publishMetadata } from "../../components/Utils/NostrUtilsMan";
 import { publishMetadataExtension } from "../../components/Utils/NostrUtilsExt";
 import { generateSecretKey } from "nostr-tools";
@@ -68,6 +68,7 @@ function renderAt(Component: React.ComponentType, path: string) {
 
 beforeEach(() => {
   usePendingKeyState.getState().clearPendingKey();
+  useRegisterState.getState().clearFormData();
   mockedAxiosPost.mockClear();
 });
 
@@ -124,6 +125,57 @@ describe("CSignup — role chooser", () => {
     await user.click(screen.getByRole("button", { name: /looking for a lawyer/i }));
 
     expect(screen.getByLabelText(/full name/i)).toBeInTheDocument();
+  });
+});
+
+describe("CSignup — country", () => {
+  it("picks the country from the shared list rather than free text", async () => {
+    const user = userEvent.setup();
+    renderAt(CSignup, "/signup");
+    await user.click(screen.getByRole("button", { name: /looking for a lawyer/i }));
+
+    await user.type(screen.getByRole("combobox", { name: /country/i }), "Phil");
+    await user.click(await screen.findByRole("option", { name: /philippines/i }));
+
+    expect(useRegisterState.getState().formData.country).toBe("Philippines");
+  });
+});
+
+describe("CGenerateKey — publishes the country chosen at signup", () => {
+  it("includes the country in the profile signed with the nsec", async () => {
+    const user = userEvent.setup();
+    useRegisterState.getState().setFormData("country", "Philippines");
+    renderAt(CGenerateKey, "/generatekey");
+
+    await user.click(screen.getByRole("button", { name: /generate keys/i }));
+
+    expect(mockPublishMetadata).toHaveBeenCalledWith(
+      "nsec1generated",
+      expect.objectContaining({ country: "Philippines" })
+    );
+  });
+
+  it("includes the country in the profile signed through the extension", async () => {
+    const user = userEvent.setup();
+    useRegisterState.getState().setFormData("country", "Philippines");
+    usePendingKeyState.getState().setPendingKey({ npub: "npub1ext", signerType: "nip-07" });
+    renderAt(CGenerateKey, "/generatekey");
+
+    await user.click(screen.getByRole("button", { name: /register/i }));
+
+    expect(mockPublishMetadataExtension).toHaveBeenCalledWith(
+      expect.objectContaining({ country: "Philippines" })
+    );
+  });
+
+  it("leaves the country out, not blank, when none was picked", async () => {
+    const user = userEvent.setup();
+    renderAt(CGenerateKey, "/generatekey");
+
+    await user.click(screen.getByRole("button", { name: /generate keys/i }));
+
+    expect(mockPublishMetadata).toHaveBeenCalledTimes(1);
+    expect(mockPublishMetadata.mock.calls[0][1].country).toBeUndefined();
   });
 });
 

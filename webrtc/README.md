@@ -541,7 +541,7 @@ phone, where the app drafts a fix. The request returns immediately; a background
 files it as a GitHub issue, retrying with backoff and marking it abandoned after repeated
 permanent failures.
 
-There are two destinations: **Maintainer** (the MIL - Online developers' repository, set once by
+There are two destinations: **Maintainer** (the MoreInLaw - Online developers' repository, set once by
 `HOST_GITHUB_TOKEN` and `HOST_GITHUB_REPO_URL`) and **Host** (this deployment's own repository, set
 from the dashboard, token stored encrypted and unreadable afterwards). The reporter may choose;
 otherwise a fixed keyword list picks, defaulting to Maintainer.
@@ -682,10 +682,10 @@ See [License](../README.md#license) in the root README.
 - [`docs/calendar/`](docs/calendar/lawyer-schedule-tab-cleanup.md): calendar notes
 - [`docs/storage/`](docs/storage/mil-online-storage-architecture.md): file storage
 - [`docs/compliance/`](docs/compliance/README.md): retention, breach response, data requests
-- [`docs/vd-chunk/`](docs/vd-chunk/chunk-sync-runbook.md): the MIL - Offline chunk sync
+- [`docs/vd-chunk/`](docs/vd-chunk/chunk-sync-runbook.md): the MoreInLaw - Offline chunk sync
 - [`docs/historical_docs/`](docs/historical_docs/README.md): superseded docs, kept for history
 - [`postman/README.md`](postman/README.md): API testing standards
 - [`scripts/README.md`](scripts/README.md): first-time test setup
-- [Nostr](https://nostr.com), [Tauri-based phone app: MIL - Offline](https://github.com/main-dev-gh/MIL-Offline)
+- [Nostr](https://nostr.com), [Tauri-based phone app: MoreInLaw - Offline](https://github.com/main-dev-gh/MIL-Offline)
 
 <p align="right">(<a href="#readme-top">back to top</a>)</p>

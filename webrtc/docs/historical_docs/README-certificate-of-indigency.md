@@ -1,4 +1,4 @@
-> **Historical.** The on-device AI screening subsystem this describes (Gemma/ONNX workers for certificates of indigency and lawyer affidavits) was removed. Lawyer identity and affidavit checks are now submitted through MIL - Offline and reviewed by people; see the repo-root `README.md` (Legal-aid screening and Roles sections). Kept only as a record of the old design.
+> **Historical.** The on-device AI screening subsystem this describes (Gemma/ONNX workers for certificates of indigency and lawyer affidavits) was removed. Lawyer identity and affidavit checks are now submitted through MoreInLaw - Offline and reviewed by people; see the repo-root `README.md` (Legal-aid screening and Roles sections). Kept only as a record of the old design.
 
 # Certificate of Indigency Screening
 
@@ -16,7 +16,7 @@ A Gemma 4 ONNX vision model classifies the uploaded image automatically. A lawye
 
 ## 2. Role Model Difference: Web vs Mobile
 
-| Dimension | Web (Auto Drafter) | Mobile (MIL - Offline) |
+| Dimension | Web (MoreInLaw - Online) | Mobile (MoreInLaw - Offline) |
 |---|---|---|
 | **Client submits** | Yes — client uploads document via web form | No — lawyer handles the full end-to-end flow |
 | **Lawyer reviews** | Yes — lawyer receives queued submission, reviews AI result, approves or rejects | Yes — lawyer captures/uploads, AI runs locally, lawyer decides immediately |
@@ -278,7 +278,7 @@ Refer to the Queue which looks like a dashboard. From AI result to approve/rejec
 
 ## 6. Storage Implementation
 
-### Web (Auto Drafter) — AWS S3
+### Web (MoreInLaw - Online) — AWS S3
 
 | Aspect | Detail |
 |---|---|
@@ -289,7 +289,7 @@ Refer to the Queue which looks like a dashboard. From AI result to approve/rejec
 | Extension | `.pdf` for PDFs; `.bin` for everything else (JPEG/PNG images land as `.bin`) |
 | Access | Private bucket; all access via presigned URLs |
 
-### Mobile (MIL - Offline) — Local Tauri v2 Filesystem
+### Mobile (MoreInLaw - Offline) — Local Tauri v2 Filesystem
 
 | Aspect | Detail |
 |---|---|
@@ -300,17 +300,17 @@ Refer to the Queue which looks like a dashboard. From AI result to approve/rejec
 | Access | App-local only; no network storage |
 | Persistence | Must survive app restart; use `BaseDirectory::AppData` or `BaseDirectory::AppLocalData` |
 
-> When replicating for MIL - Offline: replace every `POST /api/pro_bono_upload` + `PUT presigned_url` call with a `tauri-plugin-fs` copy operation. Replace every `POST /api/get_document` presigned URL lookup with a local file path read. The `certificate_key` equivalent becomes a relative path within the app data directory.
+> When replicating for MoreInLaw - Offline: replace every `POST /api/pro_bono_upload` + `PUT presigned_url` call with a `tauri-plugin-fs` copy operation. Replace every `POST /api/get_document` presigned URL lookup with a local file path read. The `certificate_key` equivalent becomes a relative path within the app data directory.
 
 ---
 
-## 7. Replication Guide for MIL - Offline
+## 7. Replication Guide for MoreInLaw - Offline
 
-This section describes how to port the Certificate of Indigency screening to MIL - Offline (Tauri v2, mobile, lawyer-only).
+This section describes how to port the Certificate of Indigency screening to MoreInLaw - Offline (Tauri v2, mobile, lawyer-only).
 
 ### Architecture difference summary
 
-On MIL - Offline, the lawyer is both submitter and reviewer. There is no client-side form, no backend submission queue, and no polling. The flow is:
+On MoreInLaw - Offline, the lawyer is both submitter and reviewer. There is no client-side form, no backend submission queue, and no polling. The flow is:
 
 ```
 Lawyer picks image from device

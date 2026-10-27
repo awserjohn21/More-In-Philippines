@@ -173,6 +173,34 @@ describe('Client home dashboard', () => {
     expect(await screen.findByText('Hi, npub1cli')).toBeInTheDocument();
   });
 
+  it('keeps a lawyer\'s legal name when the relay profile arrives with a different name', async () => {
+    mockedApi.get.mockImplementation((url: string) => {
+      if (url === '/db_api/user') {
+        return Promise.resolve({ data: { user: { npub: 'npub1client', display_name: 'Alice' } } });
+      }
+      if (url === '/db_api/lawyers') {
+        return Promise.resolve({
+          data: FIXTURE_LAWYERS.map((l) =>
+            l.id === 4 ? { id: l.id, npub: l.npub, verified_name: 'Roberto J. Legal' } : { id: l.id, npub: l.npub },
+          ),
+        });
+      }
+      if (url === '/db_api/my_client_bookings') {
+        return Promise.resolve({ data: [] });
+      }
+      return Promise.reject(new Error(`unexpected url: ${url}`));
+    });
+
+    renderHome();
+
+    // The relay answers "Robert Johnson" for this lawyer. Another lawyer's relay name landing
+    // proves the enrichment finished, so a replaced legal name could not still be on its way.
+    const roster = await screen.findByTestId('lawyer-roster');
+    expect(await within(roster).findByText('Atty. Sarah Martinez')).toBeInTheDocument();
+    expect(within(roster).getByText('Atty. Roberto J. Legal')).toBeInTheDocument();
+    expect(within(roster).queryByText('Atty. Robert Johnson')).not.toBeInTheDocument();
+  });
+
   it('falls back to "User" when the display name request fails', async () => {
     mockedApi.get.mockImplementation((url: string) => {
       if (url === '/db_api/user') return Promise.reject(new Error('network failure'));

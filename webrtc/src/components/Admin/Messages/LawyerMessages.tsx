@@ -23,6 +23,7 @@ import { showAlert } from "../../Utils/AlertContext";
 import { UNSENT_WAITING_TEXT, confirmDiscardUnsent } from "../../Chat/unsentGuard";
 import { useChat } from "../../../hooks/useChat";
 import { CHAT_TRANSPORT } from "../../../config/api";
+import { serverChatSummary } from "../../Chat/serverChatSummary";
 import { chatEncryptionLabel } from "../../Utils/chatEncryptionLabel";
 import type { ChatAttachment } from "../../Utils/chatSocket";
 import { getCachedPeerActivity } from "../../Utils/chatCache";
@@ -33,6 +34,7 @@ import { AttachmentBubble } from "../../Chat/AttachmentBubble";
 import { ownBubbleColors } from "../../Chat/messageBubble";
 import MessageMeta from "../../Chat/MessageMeta";
 import { ChatElsewhereNotice } from "../../Chat/ChatElsewhereNotice";
+import { ChatUnavailableNotice } from "../../Chat/ChatUnavailableNotice";
 import { AttachmentArchivePanel } from "../../Chat/AttachmentArchivePanel";
 import { useConversationAttachments } from "../../Chat/useConversationAttachments";
 import { buildArchiveRows } from "../../Utils/attachmentArchive";
@@ -113,10 +115,7 @@ function mapConversation(row: ConversationApiRow): Conversation {
     peerNpub: row.peer_npub,
     peerProfilePic: row.peer_profile_pic,
     displayName: shortNpub(row.peer_npub),
-    lastMessageAt: row.last_message_at,
-    lastBody: row.last_message_body,
-    lastMessageIsMine: row.last_message_sender_user_id !== null && row.last_message_sender_user_id !== row.peer_user_id,
-    unread: row.unread_count,
+    ...serverChatSummary(row, CHAT_TRANSPORT),
   };
 }
 
@@ -798,13 +797,7 @@ export default function LawyerMessages() {
             <ChatElsewhereNotice />
           </Box>
         )}
-        {status === "unavailable" && (
-          <Alert severity="info" sx={{ mx: { xs: 1.5, sm: 2.5 }, mt: 1.5 }}>
-            Encrypted chat isn't available here yet. It needs signing in with your private key
-            directly (extension / NIP-07 sign-in isn't supported), and — for the MLS transport —
-            a browser with WebAssembly support.
-          </Alert>
-        )}
+        {status === "unavailable" && <ChatUnavailableNotice sx={{ mx: { xs: 1.5, sm: 2.5 }, mt: 1.5 }} />}
         {error === "MLS_HANDSHAKE_TIMEOUT" && status !== "open" && (
           <Alert severity="info" sx={{ mx: { xs: 1.5, sm: 2.5 }, mt: 1.5 }}>
             {UNSENT_WAITING_TEXT}

@@ -8,16 +8,17 @@ use tracing::error;
 
 use crate::components::errors::ApiError;
 use crate::components::services::audit_log::{log_event, LogEventParams};
-use crate::components::services::nostr_roster::{fetch_roster_members, publish_host_group_roster};
+use crate::components::services::nostr_roster::{count_roster_members, publish_host_group_roster};
 use crate::components::structs::auth::Claims;
 use crate::components::structs::host_group_roster::{
     HostGroupRosterResponse, RepublishHostGroupRosterResponse,
 };
 
-/// GET /api/host/organization/roster — current membership (from Postgres, no relay
-/// round-trip) plus metadata from the last publish.
+/// GET /api/host/organization/roster — how many members the roster has now (from Postgres, no
+/// relay round-trip) plus metadata from the last publish. The count, not the list: the Host's
+/// panel shows one number.
 pub async fn get_host_group_roster(pool: web::Data<PgPool>) -> Result<HttpResponse, ApiError> {
-    let members = fetch_roster_members(pool.get_ref()).await?;
+    let current_member_count = count_roster_members(pool.get_ref()).await?;
 
     let state = sqlx::query!(
         "SELECT last_event_id, last_published_at, member_count FROM host_group_roster_state WHERE id = 1"
@@ -35,7 +36,7 @@ pub async fn get_host_group_roster(pool: web::Data<PgPool>) -> Result<HttpRespon
     };
 
     Ok(HttpResponse::Ok().json(HostGroupRosterResponse {
-        members,
+        current_member_count,
         last_event_id,
         last_published_at,
         member_count,
@@ -56,7 +57,7 @@ pub async fn republish_host_group_roster(
         LogEventParams {
             category: "account_admin",
             event_type: "account_admin.host_group_roster_republished",
-            severity: if result.is_ok() { "info" } else { "warn" },
+            severity: if result.is_ok() { "info" } else { "warning" },
             actor_user_id: Some(claims.user_id),
             actor_npub: Some(&claims.sub),
             actor_role: Some(&claims.role),

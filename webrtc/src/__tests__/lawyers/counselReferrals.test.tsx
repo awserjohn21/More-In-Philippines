@@ -4,7 +4,6 @@ import { MemoryRouter } from "react-router-dom";
 import CounselPage from "../../components/Admin/Counsel/CounselPage";
 import api from "../../components/Utils/apiClient";
 import { showAlert } from "../../components/Utils/AlertContext";
-import { notifyLawyer } from "../../components/Utils/notifyMessaging";
 
 jest.mock("../../components/Utils/apiClient", () => {
   const actual = jest.requireActual("../../components/Utils/apiClient");
@@ -24,13 +23,6 @@ jest.mock("../../components/Utils/AlertContext", () => ({
   showConfirm: jest.fn(() => Promise.resolve(true)),
 }));
 
-jest.mock("../../components/Utils/notifyMessaging", () => ({
-  __esModule: true,
-  notifyLawyer: jest.fn(() => Promise.resolve(true)),
-  referralDmBody: jest.fn(() => "referred"),
-  referralAcceptedDmBody: jest.fn(() => "accepted"),
-}));
-
 jest.mock("../../components/Utils/NostrUtilsGlobal", () => ({
   __esModule: true,
   convertToHex: jest.fn(() => "hex"),
@@ -39,7 +31,6 @@ jest.mock("../../components/Utils/NostrUtilsGlobal", () => ({
 
 const mockedApi = api as unknown as { get: jest.Mock; post: jest.Mock };
 const mockedAlert = showAlert as jest.Mock;
-const mockedNotify = notifyLawyer as jest.Mock;
 
 const COLLEAGUE = { id: 7, npub: "npub1colleague", specialization: ["Family Law"] };
 const MY_MATTER = {
@@ -90,8 +81,6 @@ describe("CounselPage — refer a matter", () => {
     mockedApi.get.mockReset();
     mockedApi.post.mockReset();
     mockedAlert.mockReset();
-    mockedNotify.mockReset();
-    mockedNotify.mockResolvedValue(true);
     mockedApi.post.mockResolvedValue({ data: { id: 1 } });
   });
 
@@ -119,7 +108,8 @@ describe("CounselPage — refer a matter", () => {
       }),
     );
     // Best-effort nudge so it is not missed until they next open the tab.
-    expect(mockedNotify).toHaveBeenCalledWith("npub1colleague", "referred");
+    // The colleague hears about it from their bell (pending referrals), not a chat message.
+    expect(mockedApi.post).not.toHaveBeenCalledWith("/api/chat/send", expect.anything());
   });
 
   it("asks only for my open matters and offers exactly those", async () => {
@@ -195,8 +185,6 @@ describe("CounselPage — referrals to me", () => {
     mockedApi.get.mockReset();
     mockedApi.post.mockReset();
     mockedAlert.mockReset();
-    mockedNotify.mockReset();
-    mockedNotify.mockResolvedValue(true);
     mockedApi.post.mockResolvedValue({ data: { id: 91 } });
   });
 
@@ -223,7 +211,8 @@ describe("CounselPage — referrals to me", () => {
       expect.stringMatching(/matter is now in your caseload.*settle the fee.*chat.*nothing is transferred/i),
       "success",
     );
-    expect(mockedNotify).toHaveBeenCalledWith("npub1sender0000000000000", "accepted");
+    // The server notifies the sender (referral_accepted); the page writes nothing into chat.
+    expect(mockedApi.post).not.toHaveBeenCalledWith("/api/chat/send", expect.anything());
   });
 
   it("shows the server's reason when the matter has already moved on", async () => {
@@ -249,10 +238,10 @@ describe("CounselPage — referrals to me", () => {
         "danger",
       ),
     );
-    expect(mockedNotify).not.toHaveBeenCalled();
+    expect(mockedApi.post).not.toHaveBeenCalledWith("/api/chat/send", expect.anything());
   });
 
-  it("declining does not notify the sender", async () => {
+  it("declining writes no chat message; the server notifies the sender", async () => {
     wireApi({ received: [RECEIVED] });
     renderPage();
 
@@ -261,7 +250,7 @@ describe("CounselPage — referrals to me", () => {
     await waitFor(() =>
       expect(mockedApi.post).toHaveBeenCalledWith("/api/referrals/91/respond", { status: "declined" }),
     );
-    expect(mockedNotify).not.toHaveBeenCalled();
+    expect(mockedApi.post).not.toHaveBeenCalledWith("/api/chat/send", expect.anything());
   });
 
   it("hides answered referrals — an answered one is history", async () => {

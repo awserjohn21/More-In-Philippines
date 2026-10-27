@@ -1,6 +1,6 @@
-//! `GET /api/vd/chunk`: hands a signed-in MIL - Offline phone short-lived download links for the
-//! newest MIL - Online code chunks, so it can draft fixes for reports. A phone whose sync icon
-//! shows failed, or that says it cannot find the MIL - Online code, is failing here or in
+//! `GET /api/vd/chunk`: hands a signed-in MoreInLaw - Offline phone short-lived download links for the
+//! newest MoreInLaw - Online code chunks, so it can draft fixes for reports. A phone whose sync icon
+//! shows failed, or that says it cannot find the MoreInLaw - Online code, is failing here or in
 //! `services/chunk_store.rs`. The phone holds no storage credentials: it gets presigned links
 //! that expire after 15 minutes, and 204 while nothing has been published yet.
 

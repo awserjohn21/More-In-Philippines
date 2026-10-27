@@ -1,9 +1,9 @@
 # Chunk sync runbook
 
 After every pull request merged into `main`, once deploy succeeds, the `chunk-sync` job of the CI
-workflow (`.github/workflows/ci.yaml`) cuts MIL - Online's source into a set of search chunks (`chunk.json`), works out its search vectors
+workflow (`.github/workflows/ci.yaml`) cuts MoreInLaw - Online's source into a set of search chunks (`chunk.json`), works out its search vectors
 (`chunk.bin`, about 5 minutes, so phones don't have to) and publishes both to a private bucket,
-where MIL - Offline picks them up. It does nothing when the chunked source (`webrtc/src-rust/src`,
+where MoreInLaw - Offline picks them up. It does nothing when the chunked source (`webrtc/src-rust/src`,
 `webrtc/src`, `webrtc/code-chunker`, `webrtc/scripts/chunker.sh`) is unchanged since the published commit. The chunker is `webrtc/code-chunker`; the script that runs it
 and checks its output is `webrtc/scripts/chunker.sh`. The first run downloads a ~90 MB embedding
 model into `~/.cache/code-chunker` on the runner (override with `CHUNKER_MODEL_CACHE`).
@@ -101,14 +101,14 @@ To cut it locally without uploading: `bash webrtc/scripts/chunker.sh /tmp/chunk`
 - **A re-run** stops early when the chunked source is unchanged since the commit `latest.json` names.
 - **A corrupt toolchain or build**, or wanting a newer Rust: delete `~/.cache/autodrafter-chunk-sync` on the runner. The next run reinstalls and rebuilds (about 5 minutes longer once). The Rust version is otherwise frozen at whatever the first run installed.
 
-## Keeping in step with MIL - Offline
+## Keeping in step with MoreInLaw - Offline
 
-`webrtc/code-chunker` is a copy of the chunker in MIL - Offline's `mil-offline/src-tauri/build.rs`
-(`chunk_source`, `code_before_tests`, `item_end`). When MIL - Offline changes its chunking, its
+`webrtc/code-chunker` is a copy of the chunker in MoreInLaw - Offline's `mil-offline/src-tauri/build.rs`
+(`chunk_source`, `code_before_tests`, `item_end`). When MoreInLaw - Offline changes its chunking, its
 test blanking or its chunk JSON shape, port the change here and bump `FORMAT_VERSION` in
 `code-chunker/src/lib.rs`. The helper should refuse a `format_version` it doesn't know.
 
-`code-chunker/src/vectors.rs` also copies how MIL - Offline's `rag_source` (`semantic.rs`, `index.rs`,
+`code-chunker/src/vectors.rs` also copies how MoreInLaw - Offline's `rag_source` (`semantic.rs`, `index.rs`,
 `hash.rs`, `rag_parameters.rs`) turns chunks into vectors and writes the file. If any of those change
 (including `CACHE_VERSION`), port it here; until then phones reject `chunk.bin` and embed on the
 device instead, which is slow but correct.

@@ -5,7 +5,8 @@ export interface ScreeningSubmission {
   client_id?: number;
   client_npub?: string | null;
   lawyer_id: number;
-  certificate_key: string;
+  /** Null for a request from outside the Philippines, which needs no certificate. */
+  certificate_key: string | null;
   status: ScreeningStatus;
   reviewer_notes?: string | null;
   created_at: string;
@@ -22,11 +23,22 @@ export interface ScreeningSubmission {
   signed_declaration_key?: string | null;
   /** Set at the decision; the form is hard-deleted `FORM_RETENTION_DAYS` after it. */
   form_soft_deleted_at?: string | null;
+  /** The client's country when asking, two letters. */
+  client_country?: string | null;
+  location_check?: LocationCheck | null;
+  /** Why the client asks; given instead of a certificate outside the Philippines. */
+  reason?: string | null;
 }
+
+/** Whether the client's device was in the Philippines when asking; never a position. */
+export type LocationCheck = "in_philippines" | "outside_philippines" | "not_checked";
 
 export interface CreateSubmissionRequest {
   lawyer_id: number;
-  certificate_key: string;
+  /** Required in the Philippines; outside it, `reason` is required instead. */
+  certificate_key?: string;
+  reason?: string;
+  location_check?: LocationCheck;
   note?: string;
   /**
    * Filled-out Qualified Beneficiary Declaration, omitted for a plain certificate

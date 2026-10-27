@@ -50,7 +50,7 @@ export interface LawyerApprovalStatus {
  * an individual submission's own AI-screening `status` field), including
  * `rejection_feedback`. Bearer-authed and self-scoped — identity comes from the token,
  * not a client-supplied npub. The public `GET /api/lawyers/approval-status?npub=` route
- * (used for unauthenticated polling, e.g. MIL - Offline mobile) only returns the bare
+ * (used for unauthenticated polling, e.g. MoreInLaw - Offline mobile) only returns the bare
  * `approval_status` — it deliberately does not expose `rejection_feedback`. */
 export async function getLawyerApprovalStatus(): Promise<LawyerApprovalStatus> {
   const response = await api.get<LawyerApprovalStatus>("/api/lawyers/my-approval-status");

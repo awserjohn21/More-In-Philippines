@@ -5,7 +5,10 @@ use sqlx::FromRow;
 #[derive(Debug, Deserialize)]
 pub struct CreateSubmissionRequest {
     pub lawyer_id: i32,
-    pub certificate_key: String,
+    /// Required in the Philippines (or with no country set); a client elsewhere has no
+    /// Certificate of Indigency to give. See `certificate_required`.
+    #[serde(default)]
+    pub certificate_key: Option<String>,
     pub note: Option<String>,
     /// Filled-out Qualified Beneficiary Declaration, or `None` for a plain
     /// certificate-of-indigency submission — which is exactly how the reviewer tells the two
@@ -20,6 +23,13 @@ pub struct CreateSubmissionRequest {
     /// key inside `form_data`) so document access can be checked against it: a key nothing
     /// tracks is never presigned.
     pub signed_declaration_key: Option<String>,
+    /// Whether the client's device was in the Philippines when asking: `in_philippines`,
+    /// `outside_philippines` or `not_checked`. Worked out on the device; coordinates never sent.
+    #[serde(default)]
+    pub location_check: Option<String>,
+    /// Why the client asks, required when there is no certificate (outside the Philippines).
+    #[serde(default)]
+    pub reason: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -39,7 +49,8 @@ pub struct ScreeningSubmission {
     pub id: i64,
     pub client_id: i32,
     pub lawyer_id: i32,
-    pub certificate_key: String,
+    /// NULL for a request from outside the Philippines (migration 113).
+    pub certificate_key: Option<String>,
     pub status: String,
     pub reviewer_notes: Option<String>,
     pub created_at: DateTime<Utc>,
@@ -56,4 +67,9 @@ pub struct ScreeningSubmission {
     /// Joined from `users`, so a reviewer sees who applied rather than a bare client_id.
     /// Optional despite the inner join — see the note on the join in `api/screening.rs`.
     pub client_npub: Option<String>,
+    /// The client's country when asking, and whether their device was in the Philippines
+    /// (migration 113), so the lawyer can weigh a request without a certificate.
+    pub client_country: Option<String>,
+    pub location_check: Option<String>,
+    pub reason: Option<String>,
 }

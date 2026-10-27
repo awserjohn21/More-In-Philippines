@@ -45,18 +45,33 @@ const ROSTER_D_TAG: &str = "host-group";
 
 /// Every non-deactivated staff/lawyer account on this Host — clients excluded (see module
 /// doc). `npub` is `NOT NULL` on every row, so no filter beyond role + `deactivated_at` is
-/// needed.
+/// needed. Shared by the publisher and the count, so the admin panel's number is exactly who
+/// the next publish would list.
+const ROSTER_MEMBER_FILTER: &str =
+    "deactivated_at IS NULL AND role IN ('lawyer', 'paralegal', 'host')";
+
+/// Every current member, in id order, as the publish lists them.
 pub async fn fetch_roster_members(pool: &PgPool) -> Result<Vec<HostGroupRosterMember>, ApiError> {
-    sqlx::query_as::<_, HostGroupRosterMember>(
-        "SELECT id AS user_id, npub FROM users
-         WHERE deactivated_at IS NULL
-           AND role IN ('lawyer', 'paralegal', 'host')
-         ORDER BY id",
-    )
+    sqlx::query_as::<_, HostGroupRosterMember>(&format!(
+        "SELECT id AS user_id, npub FROM users WHERE {ROSTER_MEMBER_FILTER} ORDER BY id"
+    ))
     .fetch_all(pool)
     .await
     .map_err(|e| {
         error!(error = ?e, "[HOST_GROUP_ROSTER] failed to fetch roster members");
+        ApiError::Db(e)
+    })
+}
+
+/// How many accounts the roster holds right now, for the Host's Group Roster panel.
+pub async fn count_roster_members(pool: &PgPool) -> Result<i64, ApiError> {
+    sqlx::query_scalar::<_, i64>(&format!(
+        "SELECT COUNT(*) FROM users WHERE {ROSTER_MEMBER_FILTER}"
+    ))
+    .fetch_one(pool)
+    .await
+    .map_err(|e| {
+        error!(error = ?e, "[HOST_GROUP_ROSTER] failed to count roster members");
         ApiError::Db(e)
     })
 }

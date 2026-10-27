@@ -6,6 +6,8 @@ import {
   formRemovalDate,
   formsAwaitingDownload,
   submissionRow,
+  abroadWording,
+  approveConfirmMessage,
   LegacyApproval,
 } from '../../components/Screening/queueRows';
 import { ScreeningSubmission } from '../../components/Screening/types';
@@ -214,3 +216,60 @@ describe('formsAwaitingDownload', () => {
   });
 });
 
+
+// Outside the Philippines a request has no Certificate of Indigency (migration 113): the lawyer
+// weighs the client's country, whether their device was in the Philippines, and their reason.
+describe('a Pro Bono request from outside the Philippines', () => {
+  const outside = submission({
+    certificate_key: null,
+    client_country: 'JP',
+    location_check: 'outside_philippines',
+    reason: 'I lost my job and cannot pay for a lawyer.',
+  });
+
+  it('carries the country, location check and reason', () => {
+    const row = submissionRow(outside);
+    expect(row.clientCountry).toBe('JP');
+    expect(row.locationCheck).toBe('outside_philippines');
+    expect(row.reason).toBe('I lost my job and cannot pay for a lawyer.');
+    expect(row.documentKeys).toEqual([]);
+  });
+
+  it('is marked as having no certificate', () => {
+    expect(submissionRow(outside).withoutCertificate).toBe(true);
+    expect(submissionRow(submission()).withoutCertificate).toBe(false);
+  });
+
+  it('defaults to nothing on an older row or a legacy approval', () => {
+    const old = submissionRow(submission());
+    expect([old.clientCountry, old.locationCheck, old.reason]).toEqual([null, null, null]);
+    const legacy = legacyRow(approval());
+    expect([legacy.clientCountry, legacy.locationCheck, legacy.reason, legacy.withoutCertificate]).toEqual([null, null, null, false]);
+  });
+});
+
+describe('a request from outside the Philippines', () => {
+  const abroad = (over: Partial<ScreeningSubmission> = {}) =>
+    submissionRow(submission({ certificate_key: null, client_country: 'JP', reason: 'No income', ...over }));
+
+  it('names the country, not "outside", and says why there is no certificate', () => {
+    const wording = abroadWording(abroad({ location_check: 'outside_philippines' }));
+    expect(wording.label).toBe('Pro Bono request · 🇯🇵 Japan');
+    expect(wording.caption).toBe('No certificate is required there. Its code does not count toward your 60.');
+  });
+
+  it('warns only when the phone was in the Philippines when asking', () => {
+    expect(abroadWording(abroad({ location_check: 'in_philippines' })).warning).toBe(
+      'Their phone was in the Philippines when they asked. You may ask them for a Certificate of Indigency.',
+    );
+    expect(abroadWording(abroad({ location_check: 'outside_philippines' })).warning).toBeNull();
+    expect(abroadWording(abroad({ location_check: 'not_checked' })).warning).toBeNull();
+  });
+
+  it('tells the lawyer on approval that the code is not counted', () => {
+    expect(approveConfirmMessage(abroad())).toBe(
+      'This will mark the request as approved. Approving gives this client a new Pro Bono code. It does not count toward your 60.',
+    );
+    expect(approveConfirmMessage(submissionRow(submission()))).toBe('This will mark the request as approved.');
+  });
+});

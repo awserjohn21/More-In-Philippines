@@ -19,7 +19,7 @@ import { useAppNavigate } from "../../hooks/useAppNavigate"
 // badge pages and apiClient itself narrow errors.
 import axios from "axios"
 import api from "../Utils/apiClient"
-import { convertToHex, fetchMetadata } from "../Utils/NostrUtilsGlobal"
+import { convertToHex, fetchMetadata, fetchMetadataMany } from "../Utils/NostrUtilsGlobal"
 import { useTokenState } from "../States/AuthStates"
 import { clearNamespacedAccountInfo } from "../Utils/AuthContext"
 import { showAlert } from "../Utils/AlertContext"
@@ -171,30 +171,40 @@ const AdminMain = () => {
             if (mounted) setFetchError("Could not load your dashboard. Please try again later.")
         }
 
+        // One batched relay query per list: a fetchMetadata per row opened that many requests at
+        // once, which public relays refuse on a cold cache, leaving bare npubs in the rail.
+        const resolveClientNames = (rows: { client_id: number | null; client_npub: string | null }[]) => {
+            const wanted = new Map<number, { hex: string; npub: string }>()
+            for (const r of rows) {
+                if (r.client_id != null && r.client_npub) {
+                    wanted.set(r.client_id, { hex: convertToHex(r.client_npub) as string, npub: r.client_npub })
+                }
+            }
+            if (wanted.size === 0) return
+            fetchMetadataMany([...wanted.values()].map((w) => w.hex))
+                .then((found) => {
+                    if (!mounted) return
+                    setClientNames((prev) => {
+                        const next = { ...prev }
+                        for (const [clientId, { hex, npub }] of wanted) {
+                            const meta = found.get(hex)
+                            next[clientId] = meta?.display_name || meta?.name || npub
+                        }
+                        return next
+                    })
+                })
+                .catch(() => {})
+        }
+
         const fetchRequests = async () => {
             try {
-                const { data: list } = await api.get<LawyerBooking[]>('/db_api/lawyer_bookings')
+                const { data: list } = await api.get<LawyerBooking[]>('/db_api/lawyer_bookings', { params: { pending: true } })
                 const pending = Array.isArray(list) ? list.filter((b) => !b.attorney_confirmed) : []
                 if (mounted) {
                     setRequests(pending)
                     setRequestsLoading(false)
                 }
-                for (const b of pending) {
-                    // Bound to consts before the closure: narrowing a *property* does not survive
-                    // into an async callback (the compiler cannot prove `b` was not reassigned), so
-                    // reading `b.client_npub` inside `.then` would still be `string | null` and the
-                    // resolved name could be null. Consts keep the guard and drop two casts.
-                    const clientId = b.client_id
-                    const clientNpub = b.client_npub
-                    if (clientId != null && clientNpub) {
-                        fetchMetadata(convertToHex(clientNpub) as string)
-                            .then((meta) => {
-                                const clientName = meta?.display_name || meta?.name || clientNpub
-                                if (mounted) setClientNames((prev) => ({ ...prev, [clientId]: clientName }))
-                            })
-                            .catch(() => {})
-                    }
-                }
+                resolveClientNames(pending)
             } catch (err) {
                 console.warn("Could not fetch booking requests", err)
                 if (mounted) setRequestsLoading(false)
@@ -204,21 +214,7 @@ const AdminMain = () => {
             try {
                 const { data: list } = await api.get<RescheduleRequest[]>('/db_api/lawyer_bookings/reschedule_requests')
                 if (mounted) setRescheduleRequests(Array.isArray(list) ? list : [])
-                for (const r of Array.isArray(list) ? list : []) {
-                    // Hoisted for the same reason as the booking-requests block above:
-                    // narrowing does not survive into the .then closure, so without the
-                    // consts the fallback is `string | null` against a Record<number, string>.
-                    const clientId = r.client_id
-                    const clientNpub = r.client_npub
-                    if (clientId != null && clientNpub) {
-                        fetchMetadata(convertToHex(clientNpub) as string)
-                            .then((meta) => {
-                                const clientName = meta?.display_name || meta?.name || clientNpub
-                                if (mounted) setClientNames((prev) => ({ ...prev, [clientId]: clientName }))
-                            })
-                            .catch(() => {})
-                    }
-                }
+                resolveClientNames(Array.isArray(list) ? list : [])
             } catch (err) {
                 console.warn("Could not fetch reschedule requests", err)
             }
@@ -279,7 +275,12 @@ const AdminMain = () => {
 
         const fetchWeekEvents = async () => {
             try {
-                const result = await api.get<BookingResponse[]>(`/db_api/lawyer_unavailable_slots`)
+                // From local midnight, not now: the "Today" tile still counts this morning's bookings.
+                const startOfToday = new Date()
+                startOfToday.setHours(0, 0, 0, 0)
+                const result = await api.get<BookingResponse[]>(`/db_api/lawyer_unavailable_slots`, {
+                    params: { from: startOfToday.toISOString() },
+                })
                 if (mounted) {
                     setWeekEvents(Array.isArray(result.data) ? result.data : [])
                 }

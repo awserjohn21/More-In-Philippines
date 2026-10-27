@@ -48,7 +48,7 @@ Behavior summary:
   - Nostr events therefore directly affect which time slots appear available on the calendar and the daily availability indicator.
 
 Event format and parsing (implementation notes):
-- Autodrafter treats a Nostr calendar event as an `UnavailableSlot`-like object with at least `start_time` and `end_time` ISO strings.
+- MoreInLaw - Online treats a Nostr calendar event as an `UnavailableSlot`-like object with at least `start_time` and `end_time` ISO strings.
 - `fetchLawyerNostrCalendarEvents` should:
   - Query relays for events authored by the lawyer's pubkey (or tagged for the lawyer).
   - Parse event content into `{ start_time, end_time, ... }` entries matching the backend slot shape.

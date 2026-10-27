@@ -109,7 +109,7 @@ for the full transport comparison table.
 
 `30777` uses the addressable range specifically so revocation has real teeth (re-publish to the
 same `(pubkey, kind, d)` supersedes the prior event) — see why it moved off `10777` in the
-[historical audit](../historical_docs/nostr-nips-and-kinds-2026-07-28-audit.md#kind-30777--autodrafter-verified-lawyer-badge-proprietary).
+[historical audit](../historical_docs/nostr-nips-and-kinds-2026-07-28-audit.md#kind-30777--moreinlaw---online-verified-lawyer-badge-proprietary).
 Signing/key logic (`HOST_OPERATOR_NSEC`) is now shared with the roster feature below via
 `services::nostr_keys::host_operator_keys()`.
 

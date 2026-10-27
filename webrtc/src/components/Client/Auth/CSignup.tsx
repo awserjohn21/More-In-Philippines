@@ -1,5 +1,5 @@
 import { useRef, useState } from "react"
-import { Avatar, Box, Button, Chip, Stack, TextField, Typography } from "@mui/material"
+import { Autocomplete, Avatar, Box, Button, Chip, Stack, TextField, Typography } from "@mui/material"
 import ChevronRightIcon from "@mui/icons-material/ChevronRight"
 import PersonIcon from "@mui/icons-material/Person"
 import { Link, useNavigate, useSearchParams } from "react-router-dom"
@@ -7,6 +7,7 @@ import { Link, useNavigate, useSearchParams } from "react-router-dom"
 import AuthPageShell from "../../Auth/AuthPageShell"
 import { useRegisterState, useProfileState, usePendingKeyState } from "../../States/AuthStates"
 import { showAlert } from "../../Utils/AlertContext";
+import { CountryOption, COUNTRIES } from "../../Utils/countries";
 
 const CSignup = () => {
     const navigate = useNavigate();
@@ -157,12 +158,19 @@ const CSignup = () => {
                         onChange={(event) => handleInputChange('name', event)}
                     />
 
-                    <TextField
-                        label="Country"
-                        size="small"
-                        fullWidth
-                        value={formData.country}
-                        onChange={(event) => handleInputChange('country', event)}
+                    <Autocomplete<CountryOption>
+                        options={COUNTRIES}
+                        value={COUNTRIES.find(c => c.label === formData.country) ?? null}
+                        onChange={(_, val) => setFormData("country", val?.label ?? "")}
+                        getOptionLabel={(opt) => opt.label}
+                        isOptionEqualToValue={(opt, val) => opt.label === val.label}
+                        renderOption={(props, opt) => (
+                            <li {...props} key={opt.label}>
+                                <span style={{ marginRight: 8, fontSize: "1.2em" }}>{opt.flag}</span>
+                                {opt.label}
+                            </li>
+                        )}
+                        renderInput={(params) => <TextField {...params} label="Country" size="small" fullWidth />}
                     />
                 </Stack>
 

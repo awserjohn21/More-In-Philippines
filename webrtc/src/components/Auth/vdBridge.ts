@@ -1,5 +1,5 @@
 /*
-  Session handoff from MIL - Offline's embedded browser, so a lawyer or client
+  Session handoff from MoreInLaw - Offline's embedded browser, so a lawyer or client
   who is already signed in to VD does not have to paste their nsec a second
   time to reach this portal.
 

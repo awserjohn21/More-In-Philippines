@@ -4,7 +4,7 @@ import { SimplePool, nip19 } from 'nostr-tools';
 import api from '../../Utils/apiClient';
 import { reachableProfileRelays, resolveDisplayName, sanitizeBio } from '../../Utils/NostrUtilsGlobal';
 import { LawyerCard, LawyerCardSkeleton, type Lawyer } from './LawyerCard';
-import { directoryLawyerName } from '../../Utils/npubDisplay';
+import { directoryLawyerName, legalNameOf } from '../../Utils/npubDisplay';
 
 // Collapsed: a swipe row on phones; on wider screens a grid about two rows deep.
 const COLLAPSED_MAX = 12;
@@ -51,8 +51,9 @@ export default function LawyerShowcase({
           raw.map((l) => ({
             id: String(l.id),
             npub: l.npub,
-            // Stored name first, so a card is never just an npub while relays answer.
+            // Legal name first, so a card is never just an npub while relays answer.
             name: directoryLawyerName(l),
+            legalName: legalNameOf(l),
             image: '',
             specialization: l.specialization,
             hasBadge: l.has_badge,
@@ -100,7 +101,7 @@ export default function LawyerShowcase({
                     }
                     return {
                       ...l,
-                      name: resolveDisplayName(meta) || meta.username || l.name,
+                      name: l.legalName || resolveDisplayName(meta) || meta.username || l.name,
                       image: meta.picture || meta.profileUrl || l.image,
                       about: sanitizeBio(meta.about || meta.bio || l.about || ''),
                       address: meta.address || l.address,

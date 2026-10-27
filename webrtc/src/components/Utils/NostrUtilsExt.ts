@@ -31,7 +31,7 @@ function assertPublished(results: PromiseSettledResult<string>[]) {
 // ================= ** Publish Metadata Using Extension ** ======================
 // ===============================================================================
 export const publishMetadataExtension = async (options: PublishMetadataOptions) => {
-  const { displayName, bio, lnUrl, profilePicture, banner, address, geohash, label, country, registryWebsite, specialization } = options;
+  const { displayName, bio, lnUrl, profilePicture, banner, address, geohash, label, country, registryWebsite, specialization, practicingSince } = options;
   // const RELAYS = useNostrState.getState().relays;
   try {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -59,7 +59,8 @@ export const publishMetadataExtension = async (options: PublishMetadataOptions) 
           label: label ?? undefined,
           country: country ?? undefined,
           registryWebsite: registryWebsite ?? undefined,
-          specialization: specialization ?? undefined
+          specialization: specialization ?? undefined,
+          practicing_since: practicingSince ?? undefined
       };
 
     // Prepare event object

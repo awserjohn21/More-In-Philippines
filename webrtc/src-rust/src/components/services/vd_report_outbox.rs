@@ -1,4 +1,4 @@
-//! Background worker that sends each new support ticket to the reporter's own MIL - Offline
+//! Background worker that sends each new support ticket to the reporter's own MoreInLaw - Offline
 //! phone, sealed so only they can read it, with retry/backoff. A reporter who filed a bug or idea
 //! and never gets a draft on their phone is hitting this worker: it is not configured
 //! (`HOST_OPERATOR_NSEC` unset), the relays refused the message, or the reporter has no npub.

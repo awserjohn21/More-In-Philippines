@@ -37,7 +37,7 @@ function App() {
         const role = resp?.data?.role;
         // `replace`: a signed-in user only passes through this page. Pushed,
         // it stays one step back, and stepping back onto it redirects forward
-        // again, so back could never leave the portal. Inside MIL - Offline
+        // again, so back could never leave the portal. Inside MoreInLaw - Offline
         // that trapped its close button too, which was `history.back()`.
         if (role === 'lawyer') navigate('/admin/dashboard', { replace: true });
         else navigate('/home', { replace: true });

@@ -1,10 +1,10 @@
-# MIL - Online Storage Architecture
+# MoreInLaw - Online Storage Architecture
 
-![MIL - Online Storage destinations](./mil-online-storage-map.png)
+![MoreInLaw - Online Storage destinations](./mil-online-storage-map.png)
 
 ## Overview
 
-MIL - Online routes uploaded content to different storage destinations depending on **who uploaded it**, **what type of content it is**, and **who is allowed to see it**. This document is split into two parts: **Section 1** describes what's actually implemented today (with file/line references so it can be re-verified as the code changes), and **Section 2** covers two known gaps — the **Nostr relay broadcast path** (NIP-57 zap receipts) and **superadmin's storage read access** — along with hardening proposed for them that **has not been built yet**. Treat anything in Section 2 as a roadmap, not shipped behavior.
+MoreInLaw - Online routes uploaded content to different storage destinations depending on **who uploaded it**, **what type of content it is**, and **who is allowed to see it**. This document is split into two parts: **Section 1** describes what's actually implemented today (with file/line references so it can be re-verified as the code changes), and **Section 2** covers two known gaps — the **Nostr relay broadcast path** (NIP-57 zap receipts) and **superadmin's storage read access** — along with hardening proposed for them that **has not been built yet**. Treat anything in Section 2 as a roadmap, not shipped behavior.
 
 ---
 
@@ -38,7 +38,7 @@ Lawyer onboarding documents (bar ID, face verification, affidavits, IBP membersh
 
 Invoice verification is a real tiered cascade, implemented across `payment_method` values (`lud21_direct`, `nip57_zap_verify`, `lud16_manual_confirm`, plus BTCPay/on-chain fallbacks — see `database_query.rs` and `LightningPaymentModal.tsx`) and documented in detail in `docs/payments/BTC_WALLETS_OVERVIEW.md`. The actual order is:
 
-1. **LUD-21** — a private, point-to-point HTTPS call between MIL - Online and the lawyer's wallet server (no public broadcast).
+1. **LUD-21** — a private, point-to-point HTTPS call between MoreInLaw - Online and the lawyer's wallet server (no public broadcast).
 2. **NWC (NIP-47)** — Nostr Wallet Connect, when the lawyer's wallet supports it.
 3. **NIP-57 zap receipt (kind 9735)** — see Problem A below; implemented in `paywall/src/services/nip57.rs` (`build_zap_request`, `verify_zap_receipt`).
 4. **Manual confirmation / BTCPay on-chain fallback** — logged directly to Postgres (`btcpay_onchain_payments`, `invoices` tables).
@@ -63,7 +63,7 @@ When LUD-21/NWC verification isn't available, the system falls back to a Nostr *
 
 For a legal-services platform, this means a payment relationship between a specific client and lawyer — and potentially case-adjacent comment text — can end up sitting on public, third-party-operated relay infrastructure indefinitely. This is a genuine confidentiality leak vector, not just a technical inconvenience.
 
-**Proposed fix (not implemented):** `docs/payments/BTC_WALLETS_OVERVIEW.md` already frames this in future tense — a private, NIP-42-authenticated relay that MIL - Online controls, with write access restricted to MIL - Online's backend and the lawyer's LNURL server, and read access restricted to MIL - Online's backend plus the specific lawyer/client pair involved. The zap comment/content field should also be stripped of case-related text regardless of relay trust, since that's fully within MIL - Online's control today. **Known limitation to carry forward once built:** not every lawyer's wallet/LNURL backend honors a custom `relays` tag — some hardcode their own defaults — so a private relay would reduce, not eliminate, exposure risk. LUD-21/NWC should stay preferred whenever a lawyer's wallet supports them; a private relay is defense-in-depth for the NIP-57 tier, not a substitute for LUD-21/NWC's point-to-point privacy.
+**Proposed fix (not implemented):** `docs/payments/BTC_WALLETS_OVERVIEW.md` already frames this in future tense — a private, NIP-42-authenticated relay that MoreInLaw - Online controls, with write access restricted to MoreInLaw - Online's backend and the lawyer's LNURL server, and read access restricted to MoreInLaw - Online's backend plus the specific lawyer/client pair involved. The zap comment/content field should also be stripped of case-related text regardless of relay trust, since that's fully within MoreInLaw - Online's control today. **Known limitation to carry forward once built:** not every lawyer's wallet/LNURL backend honors a custom `relays` tag — some hardcode their own defaults — so a private relay would reduce, not eliminate, exposure risk. LUD-21/NWC should stay preferred whenever a lawyer's wallet supports them; a private relay is defense-in-depth for the NIP-57 tier, not a substitute for LUD-21/NWC's point-to-point privacy.
 
 ### Gap B — Object storage read access: application-layer part now FIXED; infra hardening still open
 
@@ -77,12 +77,12 @@ For a legal-services platform, this means a payment relationship between a speci
 > isn't the owner/an authorized reviewer gets `403 Forbidden`. This is real per-object access
 > control, not per-bucket/per-caller.
 
-Previously: access control at the storage layer was effectively "anyone with a valid bearer token and the key," not "only the client/lawyer pair this document belongs to." At the infrastructure level GCS/S3 itself is secure (encryption at rest/in transit, IAM, provider-side audit logging) — the gap was entirely in MIL - Online's own authorization layer, not the storage provider, and that layer is what got fixed.
+Previously: access control at the storage layer was effectively "anyone with a valid bearer token and the key," not "only the client/lawyer pair this document belongs to." At the infrastructure level GCS/S3 itself is secure (encryption at rest/in transit, IAM, provider-side audit logging) — the gap was entirely in MoreInLaw - Online's own authorization layer, not the storage provider, and that layer is what got fixed.
 
 **Still not implemented (infra-layer hardening, unrelated to the application-layer fix above):**
 - Narrow whatever role has standing bucket access at the IAM level (there is still no IAM layer distinguishing super_admin from any other authenticated caller *at the storage provider*, independent of the application-layer check now in place) so it retains bucket configuration/lifecycle-management permissions but not blanket `storage.objects.get` on buckets holding privileged client/lawyer documents.
 - A break-glass access path for legitimate emergencies (abuse reports, legal holds) — a separate, explicitly logged, time-boxed grant — instead of relying solely on the application-layer check.
 - CMEK (Customer-Managed Encryption Keys) on sensitive buckets, with the KMS key scoped away from whatever service account would otherwise have broad access.
-- Uniform bucket-level access (no legacy per-object ACLs) plus provider-side Cloud Audit Logs on the buckets, so every read of a privileged document is attributable to a specific identity and timestamp at the infrastructure level too. Note: this is distinct from MIL - Online's existing application-level `audit_logs` table (`audit_log.rs`), which logs auth/account/badge/ticket events but has no visibility into object-storage reads.
+- Uniform bucket-level access (no legacy per-object ACLs) plus provider-side Cloud Audit Logs on the buckets, so every read of a privileged document is attributable to a specific identity and timestamp at the infrastructure level too. Note: this is distinct from MoreInLaw - Online's existing application-level `audit_logs` table (`audit_log.rs`), which logs auth/account/badge/ticket events but has no visibility into object-storage reads.
 
 None of the above exists in code today, and there is no Terraform/IaC directory in this repo to configure it — this remaining work is infrastructure-layer configuration (IAM, CMEK, audit logs), not another application-layer code change.

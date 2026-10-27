@@ -43,13 +43,15 @@ describe("HostOrganizationsPanel", () => {
     jest.restoreAllMocks();
   });
 
-  it("hides the registry but keeps the apply button when this instance is not the maintainer's", async () => {
+  // Registration itself lives under Publishing; this tab only reviews the Hosts that applied.
+  it("says the registry is the maintainer's when this instance is not the maintainer's", async () => {
     mockedApi.get.mockRejectedValueOnce(notFound());
 
     render(<HostOrganizationsPanel />);
 
-    expect(await screen.findByRole("button", { name: /publish registration/i })).toBeInTheDocument();
-    expect(screen.queryByText("Organizations")).not.toBeInTheDocument();
+    expect(await screen.findByText(/only the MoreInLaw maintainer's site/i)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /publish registration/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /check relays now/i })).not.toBeInTheDocument();
     expect(showAlert).not.toHaveBeenCalled();
   });
 
@@ -65,20 +67,21 @@ describe("HostOrganizationsPanel", () => {
 
     expect(await screen.findByText("main-org")).toBeInTheDocument();
     expect(mockedApi.get).toHaveBeenCalledWith("/api/host/registry/organizations");
-    expect(within(rowOf("main-org")).getByText("pending")).toBeInTheDocument();
+    expect(within(rowOf("main-org")).getByText("Pending")).toBeInTheDocument();
     expect(within(rowOf("main-org")).getByText("Address proved")).toBeInTheDocument();
-    expect(within(rowOf("Bacani Chambers")).getByText("active")).toBeInTheDocument();
+    expect(within(rowOf("main-org")).getByText("main-org.example")).toBeInTheDocument();
+    expect(within(rowOf("Bacani Chambers")).getByText("Approved")).toBeInTheDocument();
     expect(within(rowOf("Bacani Chambers")).getByText("Not proved")).toBeInTheDocument();
   });
 
-  it("disables Approve until the address is proved, and says why", async () => {
+  it("allows Approve before the address is proved, since listing no longer waits on it", async () => {
     mockedApi.get.mockResolvedValueOnce({ data: [org({ url_verified: false })] });
 
     render(<HostOrganizationsPanel />);
 
-    const approve = await within(await findRow("main-org")).findByRole("button", { name: "Approve" });
-    expect(approve).toBeDisabled();
-    expect(approve.closest("span")).toHaveAttribute("title", expect.stringMatching(/not proved/i));
+    const row = await findRow("main-org");
+    expect(within(row).getByText("Not proved")).toBeInTheDocument();
+    expect(await within(row).findByRole("button", { name: "Approve" })).toBeEnabled();
   });
 
   it("approves an organization and refreshes the list", async () => {
@@ -93,7 +96,7 @@ describe("HostOrganizationsPanel", () => {
     await waitFor(() =>
       expect(mockedApi.post).toHaveBeenCalledWith("/api/host/registry/organizations/1/approve"),
     );
-    expect(await within(await findRow("main-org")).findByText("active")).toBeInTheDocument();
+    expect(await within(await findRow("main-org")).findByText("Approved")).toBeInTheDocument();
     expect(showAlert).toHaveBeenCalledWith(expect.stringContaining("main-org"), "success");
   });
 
@@ -166,19 +169,6 @@ describe("HostOrganizationsPanel", () => {
 
     await waitFor(() => expect(mockedApi.post).toHaveBeenCalledWith("/api/host/registry/sync"));
     expect(showAlert).toHaveBeenCalledWith(expect.stringContaining("2 new"), "success");
-  });
-
-  it("publishes this Host's registration", async () => {
-    mockedApi.get.mockRejectedValueOnce(notFound());
-    mockedApi.post.mockResolvedValueOnce({ data: { event_id: "abc123" } });
-
-    render(<HostOrganizationsPanel />);
-    fireEvent.click(await screen.findByRole("button", { name: /publish registration/i }));
-
-    await waitFor(() =>
-      expect(mockedApi.post).toHaveBeenCalledWith("/api/host/organization/directory/republish"),
-    );
-    expect(showAlert).toHaveBeenCalledWith(expect.stringMatching(/registration published/i), "success");
   });
 
   it("shows an alert when the registry cannot be loaded for another reason", async () => {
