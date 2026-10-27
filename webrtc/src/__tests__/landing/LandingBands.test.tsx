@@ -60,6 +60,7 @@ describe("landing bands", () => {
     const link = within(hero).getByRole("link", { name: "Get the Android app" });
     expect(link).toHaveAttribute("href", ANDROID_APP_URL);
     expect(link).not.toHaveAttribute("target");
+    expect(link).toHaveAttribute("referrerpolicy", "no-referrer");
     expect(within(link).getByTestId("AndroidIcon")).toBeInTheDocument();
     expect(ANDROID_APP_FILE_ID).toMatch(/^[\w-]{20,}$/);
     expect(ANDROID_APP_URL).toBe(
