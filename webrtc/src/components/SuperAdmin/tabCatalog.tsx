@@ -45,7 +45,7 @@ export const TAB_META: Record<TabKey, { label: string; icon: React.ReactNode; pa
     icon: <CalendarMonthIcon />,
     path: "/host/schedule",
   },
-  accounts: { label: "Account Invites", icon: <GroupAddIcon />, path: "/host/accounts" },
+  accounts: { label: "Accounts", icon: <GroupAddIcon />, path: "/host/accounts" },
   logs: { label: "Server Logs", icon: <ArticleIcon />, path: "/host/logs" },
   tab_permissions: {
     label: "Tab Permissions",

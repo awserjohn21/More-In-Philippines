@@ -220,22 +220,41 @@ pub struct PendingLawyerItem {
     pub created_at: Option<DateTime<Utc>>,
     pub submission_id: Option<i64>,
     pub submission_status: Option<String>,
-    pub selfie_key: Option<String>,
-    pub affidavit_key: Option<String>,
-    pub id_card_key: Option<String>,
     pub profile_pic_url: Option<String>,
     /// Account creation time (distinct from `created_at` above, which is the latest
     /// submission's). Mirrors the inactive-lawyer cleanup worker's eligibility clock.
     pub account_created_at: Option<DateTime<Utc>>,
     pub last_login_at: Option<DateTime<Utc>>,
-    pub face_match_distance: Option<f64>,
-    pub verified_registry_url: Option<String>,
     /// Whether this lawyer currently holds an active platform badge.
     pub has_badge: bool,
     /// Derived from `audit_logs` (category = 'badge'), not a stored column — the
     /// latest badge-request lifecycle event for this lawyer, if any. One of
     /// "pending" / "rejected" / `None` (never requested, or already badged).
     pub badge_request_status: Option<String>,
+}
+
+/// How many lawyers are in each approval state, for the list's filter tabs.
+#[derive(Debug, Default, Serialize)]
+pub struct LawyerStatusCounts {
+    pub all: i64,
+    pub pending: i64,
+    /// Pending with a submission to review: the "Needs review" tab.
+    pub needs_review: i64,
+    /// Pending with nothing submitted (legacy imports).
+    pub no_submission: i64,
+    pub approved: i64,
+    pub rejected: i64,
+    /// Lawyers whose latest badge event is an open request.
+    pub badge_requests: i64,
+}
+
+/// One page of the Super Admin lawyer applications list.
+#[derive(Debug, Serialize)]
+pub struct PendingLawyerPage {
+    pub items: Vec<PendingLawyerItem>,
+    /// Rows under the requested status, across every page.
+    pub total: i64,
+    pub counts: LawyerStatusCounts,
 }
 
 /// Request body for updating a submission's selfie S3 key and/or face-match result.

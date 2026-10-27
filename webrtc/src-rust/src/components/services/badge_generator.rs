@@ -24,7 +24,7 @@ const MUTED: Rgb<u8> = Rgb([157, 178, 184]); // #9DB2B8
 /// Paralegal accent — sage, matching that role's colour in the dashboard's own
 /// permission cards (dark-mode variant, since this sits on a dark ground).
 const SAGE: Rgb<u8> = Rgb([95, 160, 133]); // #5FA085
-/// Super Admin accent — clay, same source as `SAGE` above.
+/// Host accent — clay, same source as `SAGE` above.
 const CLAY: Rgb<u8> = Rgb([206, 129, 99]); // #CE8163
 
 const W: u32 = 800;
@@ -85,7 +85,7 @@ fn label_and_accent(badge_type: &str) -> (String, Rgb<u8>) {
         // alt text used elsewhere in the app.
         "lawyer" => ("CERTIFIED MoreInLawyer".to_string(), GOLD),
         "paralegal" => ("PARALEGAL".to_string(), SAGE),
-        "host" => ("SUPER ADMIN".to_string(), CLAY),
+        "host" => ("HOST".to_string(), CLAY),
         other => (other.to_uppercase().replace('_', " "), GOLD),
     }
 }
@@ -209,6 +209,12 @@ pub fn generate_badge_image(
 mod tests {
     use super::*;
     use chrono::Utc;
+
+    // The role was renamed super_admin -> host (migrations 081/100/105); the badge said the old name.
+    #[test]
+    fn the_host_badge_says_host() {
+        assert_eq!(label_and_accent("host").0, "HOST");
+    }
 
     #[test]
     fn badge_generates_nonempty_jpeg_per_role() {

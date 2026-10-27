@@ -1,11 +1,12 @@
 // The client's My Consultations page: counts of consultations ready, scheduled and cancelled, an
-// Up next card with Join now, the scheduled and cancelled lists, and a payment history.
+// Up next card with Join now, the scheduled list, past and cancelled consultations 20 at a time
+// with "Load more", and a payment history.
 //
 // This runs when a client opens My Consultations. It goes wrong as: a warning "Could not load your
 // consultations. Please refresh to try again.", an empty page for a client who booked, Join now
-// missing when a session should be starting, or a payment history that says "No payments yet.
-// Completed consultations will appear here once settled." or shows an error because the payment
-// server could not be reached.
+// missing when a session should be starting, Load more missing or not adding older consultations,
+// or a payment history that says "No payments yet. Completed consultations will appear here once
+// settled." or shows an error because the payment server could not be reached.
 
 import { useEffect, useMemo, useState } from 'react';
 import { Box, Container, Typography, Button, Card, CardContent, Chip, CircularProgress, Alert } from '@mui/material';
@@ -23,9 +24,13 @@ import JoinSessionPreview from '../Video/JoinSessionPreview';
  * views render identically.
  */
 // Shows the client's consultations grouped by status. The up-next card is the first one that is
-// ready to join; the payment history loads separately and can fail without hiding the rest.
+// ready to join; past and cancelled ones load a page at a time, and the tiles use the server's
+// totals. The payment history loads separately and can fail without hiding the rest.
 export default function ConsultationsPage() {
-  const { consultations, loading, error, refetch } = useMyConsultations();
+  const {
+    consultations, completed: past, cancelled, totals, hasMore, loadMore, loadingMore,
+    loading, error, refetch, resolveLawyerNames, lawyerNameFor,
+  } = useMyConsultations({ history: true });
 
   const upNext = useMemo(
     () => consultations.find(c => c.status === 'ready'),
@@ -43,18 +48,11 @@ export default function ConsultationsPage() {
     () => consultations.filter(c => c.status === 'pending_verification'),
     [consultations]
   );
-  const past = useMemo(
-    () => consultations.filter(c => c.status === 'completed'),
-    [consultations]
-  );
-  const cancelled = useMemo(
-    () => consultations.filter(c => c.status === 'cancelled'),
-    [consultations]
-  );
-  const consultHours = useMemo(
-    () => Math.round(past.reduce((sum, c) => sum + c.duration, 0) / 60),
-    [past]
-  );
+  // Past and cancelled are paged, so their counts come from the server's totals; the loaded
+  // rows are only a fallback for the moment before the totals arrive.
+  const completedCount = totals?.completed ?? past.length;
+  const cancelledCount = totals?.cancelled ?? cancelled.length;
+  const consultHours = Math.round((totals?.completedMinutes ?? past.reduce((sum, c) => sum + c.duration, 0)) / 60);
 
   /** One row of GET /client-payments — both payment rails, newest first. */
   interface PaymentHistoryRow {
@@ -69,6 +67,7 @@ export default function ConsultationsPage() {
     id: string;
     rail: 'onchain' | 'lightning';
     lawyer_id: number;
+    lawyer_npub: string | null;
     amount_sats: number;
     status: string;
     created_at: string;
@@ -87,7 +86,10 @@ export default function ConsultationsPage() {
         const res = await paywallFetch('/client-payments');
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const rows: ClientPaymentApiRow[] = await res.json();
-        if (!cancelled) setPayments(rows);
+        if (!cancelled) {
+          setPayments(rows);
+          resolveLawyerNames(rows.map((p) => p.lawyer_npub));
+        }
       } catch (err) {
         // `paywallFetch` is raw fetch, not Axios, so there is no API error envelope for
         // `extractApiError` to narrow — same handling as GainPage's own fetch.
@@ -96,15 +98,16 @@ export default function ConsultationsPage() {
       }
     })();
     return () => { cancelled = true; };
-  }, []);
+  }, [resolveLawyerNames]);
 
-  // Lawyer names come from the consultations already loaded above rather than a second Nostr
-  // round trip; a payment to someone they never booked in this window falls back to the id.
+  // Each payment names its own lawyer by npub: the consultations are paged, so a payment for an
+  // older one may have no loaded consultation to borrow a name from.
   const paymentHistory = useMemo<PaymentHistoryRow[]>(
     () => payments.map((p) => ({
       id: p.id,
       lawyerName:
-        consultations.find((c) => String(c.lawyerId) === String(p.lawyer_id))?.lawyerName
+        lawyerNameFor(p.lawyer_npub)
+        ?? [...consultations, ...past, ...cancelled].find((c) => String(c.lawyerId) === String(p.lawyer_id))?.lawyerName
         ?? `Attorney #${p.lawyer_id}`,
       service: p.rail === 'onchain' ? 'On-chain payment' : 'Lightning payment',
       date: new Date(p.created_at).toLocaleDateString(undefined, {
@@ -113,7 +116,7 @@ export default function ConsultationsPage() {
       status: p.status,
       amountSats: p.amount_sats,
     })),
-    [payments, consultations]
+    [payments, consultations, past, cancelled, lawyerNameFor]
   );
 
   return (
@@ -134,7 +137,7 @@ export default function ConsultationsPage() {
               <StatTile label="Pending verification" value={pendingVerification.length} accent="warning" />
               <StatTile label="Scheduled" value={scheduled.length} accent="primary" />
               <StatTile label="Ready now" value={readyCount} accent="success" />
-              <StatTile label="Completed" value={past.length} accent="info" />
+              <StatTile label="Completed" value={completedCount} accent="info" />
               <StatTile label="Consult hours" value={`${consultHours}h`} accent="warning" />
             </Box>
 
@@ -169,7 +172,7 @@ export default function ConsultationsPage() {
             {/* Past rooms section */}
             <Box data-testid="past-section" sx={{ mb: 4 }}>
               <Typography variant="h6" sx={{ mb: 2 }}>
-                Past rooms <Typography component="span" variant="body2" color="text.secondary">· {past.length}</Typography>
+                Past rooms <Typography component="span" variant="body2" color="text.secondary">· {completedCount}</Typography>
               </Typography>
               {past.length === 0 ? (
                 <Typography variant="body2" color="text.secondary">Nothing here yet.</Typography>
@@ -178,17 +181,31 @@ export default function ConsultationsPage() {
                   {past.map(c => <ConsultationCard key={c.id} consultation={c} onChanged={refetch} />)}
                 </Box>
               )}
+              {hasMore.completed && (
+                <LoadMoreButton
+                  remaining={completedCount - past.length}
+                  loading={loadingMore.completed}
+                  onClick={() => { void loadMore('completed'); }}
+                />
+              )}
             </Box>
 
             {/* Cancelled section */}
-            {cancelled.length > 0 && (
+            {cancelledCount > 0 && (
               <Box data-testid="cancelled-section" sx={{ mb: 4 }}>
                 <Typography variant="h6" sx={{ mb: 2 }}>
-                  Cancelled <Typography component="span" variant="body2" color="text.secondary">· {cancelled.length}</Typography>
+                  Cancelled <Typography component="span" variant="body2" color="text.secondary">· {cancelledCount}</Typography>
                 </Typography>
                 <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: 'repeat(auto-fill, minmax(262px, 1fr))' }, gap: 2 }}>
                   {cancelled.map(c => <ConsultationCard key={c.id} consultation={c} onChanged={refetch} />)}
                 </Box>
+                {hasMore.cancelled && (
+                  <LoadMoreButton
+                    remaining={cancelledCount - cancelled.length}
+                    loading={loadingMore.cancelled}
+                    onClick={() => { void loadMore('cancelled'); }}
+                  />
+                )}
               </Box>
             )}
           </>
@@ -247,6 +264,17 @@ export default function ConsultationsPage() {
           )}
         </CollapsibleSection>
       </Container>
+    </Box>
+  );
+}
+
+/** "Load more" under a paged section; says how many are left when the total is known. */
+function LoadMoreButton({ remaining, loading, onClick }: { remaining: number; loading: boolean; onClick: () => void }) {
+  return (
+    <Box sx={{ display: 'flex', justifyContent: 'center', mt: 2 }}>
+      <Button variant="outlined" onClick={onClick} disabled={loading}>
+        {loading ? 'Loading…' : remaining > 0 ? `Load more (${remaining} more)` : 'Load more'}
+      </Button>
     </Box>
   );
 }

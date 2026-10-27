@@ -25,9 +25,9 @@ jest.mock('../../components/Admin/Calendar/AdminCalendar', () => ({
   __esModule: true,
   default: () => <div>Schedule pane</div>,
 }));
-jest.mock('../../components/SuperAdmin/Accounts/CreateInvitePage', () => ({
+jest.mock('../../components/SuperAdmin/Accounts/AccountsPage', () => ({
   __esModule: true,
-  default: () => <div>Account Invites pane</div>,
+  default: () => <div>Accounts pane</div>,
 }));
 jest.mock('../../components/SuperAdmin/ServerLogs/ServerLogsPage', () => ({
   __esModule: true,
@@ -96,9 +96,9 @@ describe('SuperAdminMain tab gating', () => {
       renderAt('/host/accounts');
 
       expect(await screen.findByText(/tab not available/i)).toBeInTheDocument();
-      expect(screen.getByText(/Account Invites/)).toBeInTheDocument();
+      expect(screen.getByText(/Accounts/)).toBeInTheDocument();
       expect(screen.getByTestId('location')).toHaveTextContent('/host/accounts');
-      expect(screen.queryByText('Account Invites pane')).not.toBeInTheDocument();
+      expect(screen.queryByText('Accounts pane')).not.toBeInTheDocument();
     }
   );
 

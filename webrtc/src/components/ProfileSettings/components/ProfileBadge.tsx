@@ -10,6 +10,25 @@ import { BADGE_LABELS, pendingBadgeMessage } from "../../Badge/badgeCopy";
 import { getActiveAuthContext } from "../../Utils/AuthContext";
 import { publishProfileBadges } from "../../Utils/NostrUtilsMan";
 import { useProductName } from "../../States/BrandingState";
+import { StatusPill } from "../../SuperAdmin/hostChrome";
+
+/** One row of GET /api/account/badge/history: a version and when it was issued. */
+interface BadgeVersion {
+    version: number | null;
+    issued_at: string;
+}
+
+type HistoryState =
+    | { status: "closed" }
+    | { status: "loading" }
+    | { status: "ready"; items: BadgeVersion[] }
+    | { status: "error" };
+
+/** What a staff badge vouches for, in the holder's terms. */
+const BADGE_MEANING: Record<string, string> = {
+    host: "It shows you are the Host of this deployment.",
+    paralegal: "It shows you are a paralegal on this deployment.",
+};
 
 /** Shape returned by GET /api/account/badge. */
 interface AccountBadge {
@@ -45,8 +64,12 @@ type BadgeRequestState =
  * (server-scoped to their npub) and renders it with a save-to-device action. A
  * 404 is the expected "badge pending" state (e.g. a lawyer awaiting approval) and
  * is shown as an informational panel, never surfaced as an error alert.
+ *
+ * `layout="page"` is the Host dashboard's My Badge tab (Host and paralegals): the badge with
+ * a "What this badge is" panel and its earlier versions. The lawyer Profile tab keeps the
+ * default card, which carries the Nostr publish step staff badges never have.
  */
-export default function ProfileBadge() {
+export default function ProfileBadge({ layout = "card" }: { layout?: "card" | "page" } = {}) {
     const productName = useProductName();
     // File name follows the instance's own name, e.g. "main-org-lawyer-badge.jpg".
     const productSlug = productName.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "moreinlaw";
@@ -58,6 +81,23 @@ export default function ProfileBadge() {
     const [requestError, setRequestError] = useState<string | null>(null);
     const [nip58Publishing, setNip58Publishing] = useState(false);
     const [nip58Error, setNip58Error] = useState<string | null>(null);
+    const [savedFile, setSavedFile] = useState<string | null>(null);
+    const [history, setHistory] = useState<HistoryState>({ status: "closed" });
+
+    const toggleHistory = async () => {
+        if (history.status !== "closed") {
+            setHistory({ status: "closed" });
+            return;
+        }
+        setHistory({ status: "loading" });
+        try {
+            const resp = await api.get<{ items: BadgeVersion[] }>("/api/account/badge/history");
+            setHistory({ status: "ready", items: resp.data.items });
+        } catch (err) {
+            console.error("[ProfileBadge] failed to load badge history:", err);
+            setHistory({ status: "error" });
+        }
+    };
 
     useEffect(() => {
         let cancelled = false;
@@ -141,6 +181,7 @@ export default function ProfileBadge() {
         document.body.appendChild(link);
         link.click();
         document.body.removeChild(link);
+        setSavedFile(link.download);
     };
 
     if (state.status === "loading") {
@@ -217,8 +258,7 @@ export default function ProfileBadge() {
         ["Role", label],
     ];
 
-    return (
-        <Box sx={{ maxWidth: 820 }}>
+    const badgeCard = (
             <Card
                 elevation={0}
                 sx={{
@@ -282,8 +322,10 @@ export default function ProfileBadge() {
                     </Box>
                 )}
             </Card>
+    );
 
-            <Box sx={{ display: "flex", gap: 1.25, mt: 2, flexWrap: "wrap" }}>
+    const actions = (
+            <Box sx={{ display: "flex", gap: 1.25, mt: 2, flexWrap: "wrap", alignItems: "center" }}>
                 <Button
                     variant="contained"
                     startIcon={<DownloadIcon />}
@@ -305,7 +347,97 @@ export default function ProfileBadge() {
                         Copy npub
                     </Button>
                 )}
+                {layout === "page" && savedFile && (
+                    <Typography
+                        role="status"
+                        variant="body2"
+                        sx={{ color: (t) => (t.palette.mode === "dark" ? t.palette.success.main : t.palette.success.dark) }}
+                    >
+                        Saved as {savedFile}
+                    </Typography>
+                )}
             </Box>
+    );
+
+    if (layout === "page") {
+        const panelSx = { p: 2.25, border: "1px solid", borderColor: "divider", borderRadius: 2 } as const;
+        return (
+            <Box sx={{ display: "flex", flexWrap: "wrap", gap: 3, alignItems: "flex-start" }}>
+                <Box sx={{ flex: "3 1 480px", minWidth: 0 }}>
+                    {badgeCard}
+                    {actions}
+                </Box>
+                <Box sx={{ flex: "2 1 300px", minWidth: 0, display: "flex", flexDirection: "column", gap: 2 }}>
+                    <Card component="section" aria-label="What this badge is" elevation={0} sx={panelSx}>
+                        <Typography sx={{ fontFamily: '"Cormorant Garamond", serif', fontSize: "1.35rem", fontWeight: 600, mb: 1 }}>
+                            What this badge is
+                        </Typography>
+                        <Typography variant="body2" sx={{ mb: 1 }}>
+                            {BADGE_MEANING[badge.badge_type] ?? `It shows your role on this deployment: ${label}.`}{" "}
+                            It is issued by this server and kept here.
+                        </Typography>
+                        <Typography variant="body2" color="text.secondary">
+                            Staff badges are never published to Nostr. Only approved lawyers&apos; badges are,
+                            so other apps can check them.
+                        </Typography>
+                    </Card>
+
+                    <Card elevation={0} sx={panelSx}>
+                        <Button
+                            fullWidth
+                            color="inherit"
+                            onClick={toggleHistory}
+                            aria-expanded={history.status !== "closed"}
+                            sx={{ justifyContent: "space-between", textTransform: "none", fontSize: "0.95rem", minHeight: 44, px: 0 }}
+                        >
+                            Earlier versions
+                            <span aria-hidden>{history.status === "closed" ? "▾" : "▴"}</span>
+                        </Button>
+                        {history.status === "loading" && <CircularProgress size={18} sx={{ mt: 1 }} />}
+                        {history.status === "error" && (
+                            <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
+                                Couldn&apos;t load earlier versions. Try again in a moment.
+                            </Typography>
+                        )}
+                        {history.status === "ready" && (
+                            <Box component="ul" sx={{ listStyle: "none", m: 0, p: 0 }}>
+                                {history.items.length === 0 && (
+                                    <Typography component="li" variant="body2" color="text.secondary" sx={{ pt: 1 }}>
+                                        No earlier versions recorded.
+                                    </Typography>
+                                )}
+                                {history.items.map((v) => (
+                                    <Box
+                                        component="li"
+                                        key={`${v.version}-${v.issued_at}`}
+                                        sx={{
+                                            display: "flex", alignItems: "center", justifyContent: "space-between", gap: 1,
+                                            py: 1.1, borderTop: "1px solid", borderColor: "divider",
+                                        }}
+                                    >
+                                        <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
+                                            <Typography variant="body2">Version {v.version ?? "?"}</Typography>
+                                            {v.version === badge.badge_version
+                                                ? <StatusPill halves={[{ text: "Current", tone: "success", icon: "check" }]} />
+                                                : <StatusPill halves={[{ text: "Replaced", tone: "plain" }]} />}
+                                        </Box>
+                                        <Typography variant="body2" color="text.secondary" sx={{ fontVariantNumeric: "tabular-nums" }}>
+                                            {new Date(v.issued_at).toLocaleDateString()}
+                                        </Typography>
+                                    </Box>
+                                ))}
+                            </Box>
+                        )}
+                    </Card>
+                </Box>
+            </Box>
+        );
+    }
+
+    return (
+        <Box sx={{ maxWidth: 820 }}>
+            {badgeCard}
+            {actions}
 
             {badge.badge_type === "lawyer" && badge.nip58_badge_coordinate && (
                 <Box sx={{ mt: 2 }}>

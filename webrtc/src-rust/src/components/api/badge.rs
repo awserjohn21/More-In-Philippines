@@ -57,6 +57,58 @@ pub async fn get_account_badge(
     }
 }
 
+/// Most versions the badge history returns: a badge is reissued rarely, so this is all of them.
+const BADGE_HISTORY_LIMIT: i64 = 20;
+
+/// Issue and reissue events for one npub, newest first. `badge_issuance` logs every version
+/// with the npub and version in `details`.
+const BADGE_HISTORY_SQL: &str =
+    "SELECT (details ->> 'badge_version')::int AS version, occurred_at AS issued_at
+     FROM audit_logs
+     WHERE category = 'badge'
+       AND event_type IN ('badge.issued', 'badge.reissued')
+       AND details ->> 'npub' = $1
+     ORDER BY occurred_at DESC
+     LIMIT $2";
+
+#[derive(sqlx::FromRow)]
+struct BadgeHistoryRow {
+    version: Option<i32>,
+    issued_at: chrono::DateTime<chrono::Utc>,
+}
+
+/// GET /api/account/badge/history — when the caller's own badge was issued and reissued,
+/// newest first, for "Earlier versions" on My Badge. Self-scoped to `claims.sub` exactly like
+/// `/account/badge`: no parameter names whose history to read.
+pub async fn get_account_badge_history(
+    req: HttpRequest,
+    pool: web::Data<PgPool>,
+) -> Result<HttpResponse, ApiError> {
+    let claims = claims_from_req(&req).map_err(|e| ApiError::Unauthorized(e.to_string()))?;
+
+    let rows = sqlx::query_as::<_, BadgeHistoryRow>(BADGE_HISTORY_SQL)
+        .bind(&claims.sub)
+        .bind(BADGE_HISTORY_LIMIT)
+        .fetch_all(pool.get_ref())
+        .await
+        .map_err(|e| {
+            error!(error = ?e, npub = %claims.sub, "DB error fetching badge history");
+            ApiError::Db(e)
+        })?;
+
+    let items: Vec<_> = rows
+        .into_iter()
+        .map(|r| {
+            serde_json::json!({
+                "version": r.version,
+                "issued_at": r.issued_at,
+                "npub": claims.sub,
+            })
+        })
+        .collect();
+    Ok(HttpResponse::Ok().json(serde_json::json!({ "items": items })))
+}
+
 /// GET /api/lawyers/badge
 ///
 /// Thin alias kept for the shipped lawyer UI during the transition to
@@ -182,4 +234,24 @@ pub async fn create_badge_request(
     log_requested(pool.get_ref(), claims.user_id, &claims.sub).await;
 
     Ok(HttpResponse::Ok().json(serde_json::json!({ "status": "pending" })))
+}
+
+#[cfg(test)]
+mod history_tests {
+    use super::*;
+
+    // Self-scoped: the only npub in the query is the caller's own, bound as $1.
+    #[test]
+    fn history_reads_only_the_callers_own_issue_events() {
+        assert!(BADGE_HISTORY_SQL.contains("details ->> 'npub' = $1"));
+        assert!(BADGE_HISTORY_SQL.contains("category = 'badge'"));
+        assert!(BADGE_HISTORY_SQL.contains("event_type IN ('badge.issued', 'badge.reissued')"));
+    }
+
+    #[test]
+    fn history_is_newest_first_and_capped() {
+        assert!(BADGE_HISTORY_SQL.contains("ORDER BY occurred_at DESC"));
+        assert!(BADGE_HISTORY_SQL.contains("LIMIT $2"));
+        assert_eq!(BADGE_HISTORY_LIMIT, 20);
+    }
 }

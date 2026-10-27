@@ -27,13 +27,6 @@ jest.mock("../../components/Utils/apiClient", () => ({
   extractApiError: jest.fn(() => "error"),
 }));
 
-jest.mock("../../components/Utils/notifyMessaging", () => ({
-  __esModule: true,
-  notifyLawyer: jest.fn(() => Promise.resolve(true)),
-  bookingDmBody: jest.fn(() => "booked"),
-  onchainHireDmBody: jest.fn(() => "hired"),
-}));
-
 jest.mock("../../components/States/AuthStates", () => ({
   __esModule: true,
   useTokenState: (selector: (s: { accessToken: string | null; userId: number | null }) => unknown) =>
@@ -100,6 +93,9 @@ describe("PaymentModal — automatic pro-bono redemption", () => {
       expect.stringContaining("add_booked_slot"),
       expect.anything(),
     );
+    // The lawyer learns of the booking from the server (booking_created), not a chat message.
+    await waitFor(() => expect(mockApiPost).toHaveBeenCalled());
+    expect(mockApiPost).not.toHaveBeenCalledWith("/api/chat/send", expect.anything());
   });
 
   it("sends the code it was handed, not one typed in", async () => {

@@ -18,9 +18,18 @@ export interface AdminCalendarEventResponse {
 
 export type TaskStatus = "pending" | "in_progress" | "done";
 
-export async function fetchAdminCalendarEvents(scope: "own" | "all"): Promise<AdminCalendarEventResponse[]> {
+/** The dates on screen, half-open: an event is in it when it ends after `start` and begins before `end`. */
+export interface CalendarWindow {
+  start: Date;
+  end: Date;
+}
+
+export async function fetchAdminCalendarEvents(
+  scope: "own" | "all",
+  window: CalendarWindow,
+): Promise<AdminCalendarEventResponse[]> {
   const { data } = await api.get<AdminCalendarEventResponse[]>("/db_api/admin/schedule/events", {
-    params: { scope },
+    params: { scope, from: window.start.toISOString(), to: window.end.toISOString() },
   });
   return data;
 }

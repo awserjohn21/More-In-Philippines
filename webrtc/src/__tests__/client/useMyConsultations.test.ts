@@ -1,0 +1,93 @@
+import { act, renderHook, waitFor } from '@testing-library/react';
+
+import api from '../../components/Utils/apiClient';
+import { fetchMetadataMany } from '../../components/Utils/NostrUtilsGlobal';
+import { useMyConsultations } from '../../components/Client/useMyConsultations';
+
+jest.mock('../../components/Utils/apiClient', () => ({
+  __esModule: true,
+  default: { get: jest.fn() },
+}));
+
+jest.mock('nostr-tools', () => ({
+  nip19: { decode: jest.fn((npub: string) => ({ type: 'npub', data: `pk-${npub}` })) },
+}));
+
+jest.mock('../../components/Utils/NostrUtilsGlobal', () => ({
+  fetchMetadataMany: jest.fn().mockResolvedValue(new Map()),
+}));
+
+const mockedGet = (api as unknown as { get: jest.Mock }).get;
+const mockedMany = fetchMetadataMany as jest.Mock;
+
+const upcoming = {
+  id: 1, lawyer_id: 7, lawyer_npub: 'npub1lawyer7',
+  start_time: '2030-01-01T02:00:00Z', end_time: '2030-01-01T03:00:00Z',
+  status: 'booked', reason: null, attorney_confirmed: true,
+  pending_reschedule: null, pending_refund: null,
+};
+
+const scopesAsked = () =>
+  mockedGet.mock.calls.map(([url, config]) => `${url}${config?.params?.scope ? `?${config.params.scope}` : ''}`);
+
+describe('useMyConsultations', () => {
+  beforeEach(() => {
+    jest.useFakeTimers();
+    mockedGet.mockReset();
+    mockedMany.mockClear();
+    mockedGet.mockImplementation((url: string) => {
+      if (url === '/db_api/my_client_bookings/summary') {
+        return Promise.resolve({ data: { completed: 0, completed_minutes: 0, cancelled: 0 } });
+      }
+      return Promise.resolve({ data: url.endsWith('my_client_bookings') ? [upcoming] : [] });
+    });
+  });
+
+  afterEach(() => jest.useRealTimers());
+
+  it('refreshes only the active consultations every 30 seconds, never the history', async () => {
+    renderHook(() => useMyConsultations());
+    await waitFor(() => expect(mockedGet).toHaveBeenCalledTimes(1));
+
+    await act(async () => { jest.advanceTimersByTime(30_000); });
+
+    await waitFor(() => expect(mockedGet).toHaveBeenCalledTimes(2));
+    expect(scopesAsked()).toEqual([
+      '/db_api/my_client_bookings?active',
+      '/db_api/my_client_bookings?active',
+    ]);
+  });
+
+  it('loads the history and its totals once when asked, while the active list keeps refreshing', async () => {
+    mockedGet.mockImplementation((url: string, config?: { params?: Record<string, unknown> }) => {
+      if (url === '/db_api/my_client_bookings/summary') {
+        return Promise.resolve({ data: { completed: 3, completed_minutes: 150, cancelled: 1 } });
+      }
+      if (config?.params?.scope === 'active') return Promise.resolve({ data: [upcoming] });
+      return Promise.resolve({ data: { items: [], next_cursor: null } });
+    });
+
+    const { result } = renderHook(() => useMyConsultations({ history: true }));
+    await waitFor(() => expect(result.current.totals).toEqual({ completed: 3, completedMinutes: 150, cancelled: 1 }));
+
+    await act(async () => { jest.advanceTimersByTime(60_000); });
+    await waitFor(() => expect(scopesAsked().filter((s) => s.endsWith('?active'))).toHaveLength(3));
+
+    const asked = scopesAsked();
+    expect(asked.filter((s) => s === '/db_api/my_client_bookings/summary')).toHaveLength(1);
+    expect(asked.filter((s) => s.endsWith('?completed'))).toHaveLength(1);
+    expect(asked.filter((s) => s.endsWith('?cancelled'))).toHaveLength(1);
+    expect(mockedGet).toHaveBeenCalledWith('/db_api/my_client_bookings', { params: { scope: 'completed', limit: 20 } });
+  });
+
+  it('looks each lawyer up on Nostr once per visit, not on every refresh', async () => {
+    renderHook(() => useMyConsultations());
+    await waitFor(() => expect(mockedMany).toHaveBeenCalledTimes(1));
+
+    await act(async () => { jest.advanceTimersByTime(30_000); });
+    await waitFor(() => expect(mockedGet).toHaveBeenCalledTimes(2));
+
+    expect(mockedMany).toHaveBeenCalledTimes(1);
+    expect(mockedMany).toHaveBeenCalledWith(['pk-npub1lawyer7']);
+  });
+});
