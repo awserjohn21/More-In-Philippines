@@ -1,9 +1,12 @@
-import { useState } from "react";
-import { Box, Button, IconButton, InputAdornment, TextField, Typography } from "@mui/material";
+import { useEffect, useRef, useState } from "react";
+import { Alert, Box, Button, Checkbox, CircularProgress, Collapse, FormControlLabel, IconButton, InputAdornment, TextField, Typography } from "@mui/material";
+import CheckCircleOutlinedIcon from "@mui/icons-material/CheckCircleOutlined";
+import ContentCopyIcon from "@mui/icons-material/ContentCopy";
+import DownloadIcon from "@mui/icons-material/Download";
+import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
 import Visibility from "@mui/icons-material/Visibility";
 import VisibilityOff from "@mui/icons-material/VisibilityOff";
-import WarningAmberIcon from "@mui/icons-material/WarningAmber";
-import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { Navigate, useNavigate, useSearchParams } from "react-router-dom";
 import axios from "axios";
 
 import AuthPageShell from "../../Auth/AuthPageShell";
@@ -11,10 +14,15 @@ import AuthPageShell from "../../Auth/AuthPageShell";
 import { API_URL } from "../../../config/api";
 import { generateSecretKey, getPublicKey, nip19 } from "nostr-tools";
 import { useRegisterState, useProfileState, usePendingKeyState } from '../../States/AuthStates';
+import { useProductName } from "../../States/BrandingState";
 import { publishMetadata, uploadBlossom } from "../../Utils/NostrUtilsMan";
 import { publishMetadataExtension } from "../../Utils/NostrUtilsExt";
 import { useNostrState } from "../../States/NostrStates";
 import { showAlert } from "../../Utils/AlertContext";
+import { extractApiError } from "../../Utils/apiClient";
+import { downloadBlob } from "../../Utils/downloadFile";
+
+type Phase = "creating" | "failed" | "ready";
 
 function CGenerateKey() {
     const { formData: registerData, clearFormData } = useRegisterState((state) => state);
@@ -26,41 +34,50 @@ function CGenerateKey() {
     // profile-metadata publish below.
     const pendingKey = usePendingKeyState((state) => state);
     const hasPendingKey = pendingKey.npub !== null;
+    const productName = useProductName();
 
     const [searchParams] = useSearchParams();
     const rawRedirect = searchParams.get("redirect");
     const redirect = rawRedirect?.startsWith("/") ? rawRedirect : null;
 
+    // Read once: a successful signup clears the form, which must not then bounce the user to /signup.
+    const [cameFromForm] = useState(() => registerData.name.trim() !== "");
+    const [phase, setPhase] = useState<Phase>("creating");
     const [npub, setNpub] = useState("");
-    const [nsec, setNsec] = useState("");
+    const [nsec, setNsec] = useState(""); // "" for a pending nip-07 key — there is no private key to show
     const [showNsec, setShowNsec] = useState(false);
-    const [signupComplete, setSignupComplete] = useState(false);
+    const [showNpub, setShowNpub] = useState(false);
+    const [savedKey, setSavedKey] = useState(false);
+
+    // One key per visit: "Try again" re-sends this one, so a retry can never mint a second account.
+    const keysRef = useRef<{ npub: string; nsec: string } | null>(null);
+    const startedRef = useRef(false);
 
     const navigate = useNavigate();
 
-    const handleSignup = async (e: React.FormEvent) => {
-        e.preventDefault();
-    
+    const createAccount = async () => {
+        setPhase("creating");
+
+        if (!keysRef.current) {
+            if (hasPendingKey) {
+                keysRef.current = { npub: pendingKey.npub!, nsec: pendingKey.nsec ?? "" };
+            } else {
+                const privateKey = generateSecretKey();
+                keysRef.current = {
+                    npub: nip19.npubEncode(getPublicKey(privateKey)),
+                    nsec: nip19.nsecEncode(privateKey),
+                };
+            }
+            setNpub(keysRef.current.npub);
+            setNsec(keysRef.current.nsec);
+        }
+        const { npub: newNpub, nsec: newNsec } = keysRef.current;
+
         const defaultProfilePic = "https://www.pngall.com/wp-content/uploads/5/Profile-Male-PNG.png";
         const defaultBannerPic = "https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcTK1t1LCBqSBTxyrVY0xy_7fXXi9Sn1GdaSJQ&s";
-    
-        let newNpub: string;
-        let newNsec: string; // "" for a pending nip-07 key — there is no private key to show
-        if (hasPendingKey) {
-            newNpub = pendingKey.npub!;
-            newNsec = pendingKey.nsec ?? "";
-        } else {
-            const privateKey = generateSecretKey();
-            const publicKey = getPublicKey(privateKey);
-            newNsec = nip19.nsecEncode(privateKey);
-            newNpub = nip19.npubEncode(publicKey);
-        }
 
-        setNpub(newNpub);
-        setNsec(newNsec);
-    
         let fileUrl = defaultProfilePic; // fallback
-    
+
         try {
             // ⬇️ Only upload image if user actually selected one
             if (profileData.profilePic) {
@@ -118,149 +135,183 @@ function CGenerateKey() {
                 usePendingKeyState.getState().clearPendingKey();
             }
             clearFormData();
-            setSignupComplete(true);
+            setPhase("ready");
 
         } catch (err) {
             console.error("Signup error:", err);
+            showAlert(extractApiError(err), "danger");
+            setPhase("failed");
         }
-    };    
+    };
+
+    useEffect(() => {
+        // StrictMode runs mount effects twice in development, and a second run would create a
+        // second account with a second key.
+        if (!cameFromForm || startedRef.current) return;
+        startedRef.current = true;
+        void createAccount();
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, []);
 
     const copyToClipboard = (text: string) => {
         navigator.clipboard.writeText(text);
         showAlert("Copied to clipboard!", "success");
     };
 
+    const downloadKey = () => {
+        const productSlug = productName.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "moreinlaw";
+        const text = [
+            `${productName} secret key`,
+            "",
+            `Keep this private. Anyone with this key can sign in as you. ${productName} can't reset or recover it.`,
+            "",
+            `Secret key: ${nsec}`,
+            `Public ID: ${npub}`,
+            "",
+        ].join("\n");
+        downloadBlob(new Blob([text], { type: "text/plain" }), `${productSlug}-secret-key.txt`);
+    };
+
     const fieldLabelSx = {
         display: "block", textTransform: "uppercase", letterSpacing: "0.1em",
         color: "text.secondary", fontWeight: 600, fontSize: "0.7rem", mb: 0.75,
     };
+    const outlinedPillSx = { borderRadius: 5, textTransform: "uppercase", letterSpacing: "0.06em", fontSize: "0.75rem", flexShrink: 0 };
 
-    if (!npub) {
-        // Pre-generation: no reference mockup covers this step, so it's styled to match
-        // the rest of the wizard shell rather than left as a bare unstyled button.
+    if (!cameFromForm) {
+        return <Navigate to={redirect ? `/signup?redirect=${encodeURIComponent(redirect)}` : "/signup"} replace />;
+    }
+
+    const stepHeader = (
+        <Box sx={{ display: "flex", alignItems: "center", gap: 1.25, mb: 2 }}>
+            <Typography sx={{ ...fieldLabelSx, mb: 0 }}>Step 2 of 2</Typography>
+            <Box sx={{ flex: 1, display: "flex", gap: 0.75 }}>
+                <Box sx={{ flex: 1, height: 4, borderRadius: 2, bgcolor: "primary.main" }} />
+                <Box sx={{ flex: 1, height: 4, borderRadius: 2, bgcolor: "primary.main" }} />
+            </Box>
+        </Box>
+    );
+
+    if (phase === "creating") {
         return (
             <AuthPageShell maxWidth={480}>
-                <Typography sx={{ fontFamily: '"Cormorant Garamond", serif', fontSize: "2rem", color: "text.primary", mb: 0.5 }}>
-                    {hasPendingKey ? "Register your key" : "Nostr keys"}
-                </Typography>
-                <Typography variant="body2" color="text.secondary" sx={{ mb: 3 }}>
-                    {hasPendingKey
-                        ? "This registers the key you signed in with — nothing new is generated."
-                        : "We'll generate an NPub/NSec keypair for your account."}
-                </Typography>
-                <Box component="form" onSubmit={handleSignup}>
-                    <Button
-                        type="submit"
-                        variant="contained"
-                        fullWidth
-                        sx={{ borderRadius: 5, textTransform: "uppercase", letterSpacing: "0.08em", fontWeight: 700 }}
-                    >
-                        {hasPendingKey ? "Register →" : "Generate keys →"}
-                    </Button>
-                </Box>
-                <Box sx={{ mt: 2.5, textAlign: "center" }}>
-                    <Link to="/login" style={{ color: "inherit", textDecoration: "none" }}>
-                        <Typography variant="body2" color="text.secondary">Already have keys? Log in</Typography>
-                    </Link>
+                {stepHeader}
+                <Box role="status" sx={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 2, py: 5 }}>
+                    <CircularProgress size={32} />
+                    <Typography variant="body2" color="text.secondary">Creating your account…</Typography>
                 </Box>
             </AuthPageShell>
         );
     }
 
+    const ready = phase === "ready";
+    const canContinue = ready && (savedKey || !nsec);
+
     return (
         <AuthPageShell maxWidth={480}>
-            <Typography sx={{ fontFamily: '"Cormorant Garamond", serif', fontSize: "2rem", color: "text.primary", mb: 0.5 }}>
-                Nostr keys
-            </Typography>
-            <Typography variant="body2" color="text.secondary" sx={{ mb: 2.5 }}>
-                Please copy and keep your NPub and NSec keys — your NSec is your log-in credential.
-            </Typography>
+            {stepHeader}
 
-            <Typography sx={fieldLabelSx}>Npub key</Typography>
-            <Box sx={{ display: "flex", gap: 1, mb: 2 }}>
-                <TextField value={npub} slotProps={{ input: { readOnly: true } }} fullWidth />
-                <Button
-                    variant="outlined" color="inherit"
-                    onClick={() => copyToClipboard(npub)}
-                    sx={{ borderRadius: 5, textTransform: "uppercase", letterSpacing: "0.06em", fontSize: "0.75rem", flexShrink: 0 }}
+            {ready ? (
+                <Box sx={{ display: "flex", alignItems: "center", gap: 1, color: "success.main", mb: 1.5 }}>
+                    <CheckCircleOutlinedIcon fontSize="small" />
+                    <Typography variant="body2" sx={{ fontWeight: 600 }}>Your account is ready.</Typography>
+                </Box>
+            ) : (
+                <Alert
+                    severity="error"
+                    sx={{ mb: 2 }}
+                    action={<Button color="inherit" size="small" onClick={() => void createAccount()}>Try again</Button>}
                 >
-                    Copy
-                </Button>
-            </Box>
+                    We couldn't finish creating your account. Check your connection and try again. Your key is still here.
+                </Alert>
+            )}
 
             {nsec ? (
                 <>
-                    <Typography sx={fieldLabelSx}>Nsec key · Keep private</Typography>
-                    <Box sx={{ display: "flex", gap: 1, mb: 2 }}>
-                        <TextField
-                            type={showNsec ? "text" : "password"}
-                            value={nsec}
-                            fullWidth
-                            slotProps={{
-                                input: {
-                                    readOnly: true,
-                                    endAdornment: (
-                                        <InputAdornment position="end">
-                                            <IconButton
-                                                onClick={() => setShowNsec((prev) => !prev)}
-                                                edge="end"
-                                                size="small"
-                                                aria-label={showNsec ? "Hide nsec key" : "Show nsec key"}
-                                            >
-                                                {showNsec ? <VisibilityOff fontSize="small" /> : <Visibility fontSize="small" />}
-                                            </IconButton>
-                                        </InputAdornment>
-                                    ),
-                                },
-                            }}
-                        />
-                        <Button
-                            variant="outlined" color="inherit"
-                            onClick={() => copyToClipboard(nsec)}
-                            sx={{ borderRadius: 5, textTransform: "uppercase", letterSpacing: "0.06em", fontSize: "0.75rem", flexShrink: 0 }}
-                        >
+                    <Typography sx={{ fontFamily: '"Cormorant Garamond", serif', fontSize: "2rem", color: "text.primary", mb: 0.5 }}>
+                        Save your secret key
+                    </Typography>
+                    <Typography variant="body2" color="text.secondary" sx={{ mb: 2.5 }}>
+                        This key is your password. Only you have it, so {productName} can't reset or recover it.
+                    </Typography>
+
+                    <Typography component="label" htmlFor="signup-secret-key" sx={fieldLabelSx}>Secret key · Keep private</Typography>
+                    <TextField
+                        id="signup-secret-key"
+                        type={showNsec ? "text" : "password"}
+                        value={nsec}
+                        fullWidth
+                        sx={{ mb: 1.5 }}
+                        slotProps={{
+                            input: {
+                                readOnly: true,
+                                endAdornment: (
+                                    <InputAdornment position="end">
+                                        <IconButton
+                                            onClick={() => setShowNsec((prev) => !prev)}
+                                            edge="end"
+                                            size="small"
+                                            aria-label={showNsec ? "Hide secret key" : "Show secret key"}
+                                        >
+                                            {showNsec ? <VisibilityOff fontSize="small" /> : <Visibility fontSize="small" />}
+                                        </IconButton>
+                                    </InputAdornment>
+                                ),
+                            },
+                        }}
+                    />
+                    <Box sx={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 1.25, mb: 1 }}>
+                        <Button variant="outlined" color="inherit" startIcon={<ContentCopyIcon fontSize="small" />} onClick={() => copyToClipboard(nsec)} sx={outlinedPillSx}>
                             Copy
                         </Button>
-                    </Box>
-                    <Box sx={{ display: "flex", alignItems: "flex-start", gap: 1, border: "1px solid", borderColor: "warning.main", bgcolor: "warning.light", borderRadius: 2, p: 1.5, mb: 2.5 }}>
-                        <WarningAmberIcon color="warning" fontSize="small" sx={{ mt: "1px" }} />
-                        <Typography variant="body2" color="text.secondary">
-                            We can't recover a lost NSec. Store it somewhere safe before continuing.
-                        </Typography>
+                        <Button variant="outlined" color="inherit" startIcon={<DownloadIcon fontSize="small" />} onClick={downloadKey} sx={outlinedPillSx}>
+                            Download
+                        </Button>
                     </Box>
                 </>
             ) : (
-                <Typography variant="body2" color="text.secondary" sx={{ mb: 2.5 }}>
+                <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
                     Your private key stays in your Nostr extension — it was never shared with this page.
                 </Typography>
             )}
 
-            <Box sx={{ display: "flex", gap: 1.5 }}>
-                <Button
-                    variant="outlined"
-                    color="inherit"
-                    onClick={() => navigate("/signup")}
-                    sx={{ borderRadius: 5, textTransform: "uppercase", letterSpacing: "0.08em", fontSize: "0.78rem", px: 3 }}
-                >
-                    Back
-                </Button>
-                {signupComplete && (
-                    <Button
-                        variant="contained"
-                        fullWidth
-                        onClick={() => navigate(redirect ? `/login?redirect=${encodeURIComponent(redirect)}` : "/login")}
-                        sx={{ borderRadius: 5, textTransform: "uppercase", letterSpacing: "0.08em", fontWeight: 700 }}
-                    >
-                        To log in →
+            <Button
+                size="small"
+                color="inherit"
+                aria-expanded={showNpub}
+                onClick={() => setShowNpub((prev) => !prev)}
+                endIcon={<ExpandMoreIcon sx={{ transform: showNpub ? "rotate(180deg)" : "none" }} />}
+                sx={{ textTransform: "none", color: "text.secondary", px: 0, mb: 1 }}
+            >
+                {showNpub ? "Hide my public ID" : "Show my public ID"}
+            </Button>
+            <Collapse in={showNpub}>
+                <Typography component="label" htmlFor="signup-public-id" sx={fieldLabelSx}>Public ID</Typography>
+                <Box sx={{ display: "flex", gap: 1, mb: 2 }}>
+                    <TextField id="signup-public-id" value={npub} slotProps={{ input: { readOnly: true } }} fullWidth size="small" />
+                    <Button variant="outlined" color="inherit" onClick={() => copyToClipboard(npub)} sx={outlinedPillSx}>
+                        Copy
                     </Button>
-                )}
-            </Box>
+                </Box>
+            </Collapse>
 
-            <Box sx={{ mt: 2.5, textAlign: "center" }}>
-                <Link to="/login" style={{ color: "inherit", textDecoration: "none" }}>
-                    <Typography variant="body2" color="text.secondary">Already have keys? Log in</Typography>
-                </Link>
-            </Box>
+            {ready && nsec && (
+                <FormControlLabel
+                    control={<Checkbox checked={savedKey} onChange={(event) => setSavedKey(event.target.checked)} />}
+                    label="I've saved my secret key somewhere safe."
+                    sx={{ display: "flex", mx: 0, mb: 2.5, pr: 1.5, border: 1, borderColor: "divider", borderRadius: 2, bgcolor: "action.hover" }}
+                />
+            )}
+
+            <Button
+                variant="contained"
+                fullWidth
+                disabled={!canContinue}
+                onClick={() => navigate(redirect ? `/login?redirect=${encodeURIComponent(redirect)}` : "/login")}
+                sx={{ mt: 1, borderRadius: 5, textTransform: "uppercase", letterSpacing: "0.08em", fontWeight: 700 }}
+            >
+                Continue to log in →
+            </Button>
         </AuthPageShell>
     );
 }
