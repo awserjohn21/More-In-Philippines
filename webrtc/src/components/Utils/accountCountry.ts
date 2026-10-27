@@ -24,11 +24,24 @@ export function checkLocation(timeoutMs = 15000): Promise<LocationCheck> {
       resolve("not_checked");
       return;
     }
+    const found = ({ coords }: GeolocationPosition) =>
+      resolve(isInPhilippines(coords.latitude, coords.longitude) ? "in_philippines" : "outside_philippines");
+    // Fresh first: a position kept for 10 minutes answered for the old place after moving. The kept
+    // one is only a fallback when no fresh fix comes; a refusal (code 1) is not asked twice.
     navigator.geolocation.getCurrentPosition(
-      ({ coords }) =>
-        resolve(isInPhilippines(coords.latitude, coords.longitude) ? "in_philippines" : "outside_philippines"),
-      () => resolve("not_checked"),
-      { enableHighAccuracy: false, timeout: timeoutMs, maximumAge: 10 * 60 * 1000 },
+      found,
+      (err) => {
+        if (err.code === 1) {
+          resolve("not_checked");
+          return;
+        }
+        navigator.geolocation.getCurrentPosition(found, () => resolve("not_checked"), {
+          enableHighAccuracy: false,
+          timeout: timeoutMs,
+          maximumAge: 10 * 60 * 1000,
+        });
+      },
+      { enableHighAccuracy: false, timeout: timeoutMs, maximumAge: 0 },
     );
   });
 }

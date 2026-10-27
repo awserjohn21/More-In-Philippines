@@ -1,5 +1,5 @@
 import { LocationCheck, ScreeningStatus, ScreeningSubmission } from "./types";
-import { COUNTRIES } from "../Utils/countries";
+import { countryWithFlag } from "../Utils/countryChoice";
 
 /**
  * Normalises the two eligibility tables into one queue row.
@@ -186,7 +186,7 @@ export function formsAwaitingDownload(items: ScreeningSubmission[]): { ids: numb
  *  not part of the Philippine 60. A client whose phone was in the Philippines when asking may have
  *  chosen another country, so the lawyer is told, not blocked. */
 export function abroadWording(row: QueueRow): { label: string; caption: string; warning: string | null } {
-  const country = COUNTRIES.find((c) => c.code === row.clientCountry)?.label ?? row.clientCountry ?? "Unknown";
+  const country = row.clientCountry ? countryWithFlag(row.clientCountry) : "Unknown";
   return {
     label: `Pro Bono request · ${country}`,
     caption: "No certificate is required there. Its code does not count toward your 60.",

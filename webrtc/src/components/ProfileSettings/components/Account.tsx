@@ -1,4 +1,4 @@
-import { useState, useRef, ChangeEvent, FormEvent } from "react";
+import { useState, useRef, useEffect, ChangeEvent, FormEvent } from "react";
 import ContentCopyIcon from "@mui/icons-material/ContentCopy";
 import CheckIcon from "@mui/icons-material/Check";
 import { useNavigate } from "react-router-dom";
@@ -13,6 +13,9 @@ import {
   Autocomplete,
   Chip,
 } from "@mui/material";
+import CountryChooser from "../../Screening/CountryChooser";
+import { getAccountCountry } from "../../Utils/accountCountry";
+import { countryWithFlag } from "../../Utils/countryChoice";
 import axios from "axios";
 import api, { extractApiError } from "../../Utils/apiClient";
 import { API_URL } from "../../../config/api";
@@ -96,6 +99,15 @@ export default function AccountSettings({
   const { serverType } = useNostrState();
   const { areas: areaOptions } = usePracticeAreas();
   const [file, setFile] = useState<File | null>(null);
+  /* The account's country (users.country), which Pro Bono uses. The profile's own "country" above is
+     a separate name saved at sign-up, and showing it here once disagreed with what Pro Bono used. */
+  const [accountCountry, setAccountCountryState] = useState<string | null | undefined>(undefined);
+  const [changingCountry, setChangingCountry] = useState(false);
+  useEffect(() => {
+    getAccountCountry()
+      .then(setAccountCountryState)
+      .catch(() => setAccountCountryState(null));
+  }, []);
   const [bannerFile, setBannerFile] = useState<File | null>(null);
   const yearError = isLawyer ? practicingSinceError(practicingSince, new Date().getFullYear()) : null;
   const [npubCopied, setNpubCopied] = useState(false);
@@ -361,12 +373,30 @@ export default function AccountSettings({
         />
         <TextField
           label="Country"
-          value={country || "Not set"}
+          value={accountCountry === undefined ? "Loading…" : countryWithFlag(accountCountry)}
           fullWidth
           size="small"
-          slotProps={{ input: { readOnly: true } }}
-          helperText="Set during signup or the affidavit step — not editable here."
+          slotProps={{
+            input: {
+              readOnly: true,
+              endAdornment: (
+                <Button size="small" onClick={() => setChangingCountry((v) => !v)} sx={{ textTransform: "none" }}>
+                  {changingCountry ? "Close" : "Change"}
+                </Button>
+              ),
+            },
+          }}
+          helperText="Where you are based. It decides what a Pro Bono request asks for."
         />
+        {changingCountry && (
+          <CountryChooser
+            initial={accountCountry ?? null}
+            onChosen={(chosen) => {
+              setAccountCountryState(chosen);
+              setChangingCountry(false);
+            }}
+          />
+        )}
         {isLawyer && (
           <Autocomplete
             multiple

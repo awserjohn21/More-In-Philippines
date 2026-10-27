@@ -1,9 +1,9 @@
 import { useState } from "react";
+import { countryWithFlag, isCountryMismatch } from "../Utils/countryChoice";
 import { Box, Button, Card, CardContent, FormControl, InputLabel, MenuItem, Select, TextField, Typography } from "@mui/material";
 import { createScreeningSubmission } from "./screeningApi";
 import type { LawyerOption, ScreeningSubmission } from "./types";
 import { checkLocation } from "../Utils/accountCountry";
-import { COUNTRIES } from "../Utils/countries";
 import { extractApiError } from "../Utils/apiClient";
 import { showAlert } from "../Utils/AlertContext";
 
@@ -19,6 +19,7 @@ export default function ProBonoRequestForm({
   initialLawyerId,
   onChangeCountry,
   onSubmitted,
+  onCountryMismatch,
 }: {
   country: string;
   lawyers: LawyerOption[];
@@ -26,6 +27,8 @@ export default function ProBonoRequestForm({
   initialLawyerId: string;
   onChangeCountry: () => void;
   onSubmitted: (created: ScreeningSubmission) => void;
+  /** The server wanted the other country's form: the page reloads the account's country. */
+  onCountryMismatch?: () => void;
 }) {
   const [lawyerId, setLawyerId] = useState(initialLawyerId);
   const [reason, setReason] = useState("");
@@ -53,7 +56,13 @@ export default function ProBonoRequestForm({
       onSubmitted(created);
       showAlert(`Request sent to ${lawyerName}. You will be notified when they decide.`, "success");
     } catch (err) {
-      showAlert(extractApiError(err), "danger");
+      const message = extractApiError(err);
+      if (isCountryMismatch(message) && onCountryMismatch) {
+        onCountryMismatch();
+        showAlert("Your country was changed elsewhere, so this form was updated to match it. Please check it and send again.", "warning");
+      } else {
+        showAlert(message, "danger");
+      }
     } finally {
       setSending(false);
     }
@@ -66,7 +75,7 @@ export default function ProBonoRequestForm({
           Request Pro Bono
         </Typography>
         <Typography variant="body2" color="text.secondary" sx={{ mb: 3 }}>
-          Based in {COUNTRIES.find((c) => c.code === country)?.label ?? country}. Pro Bono here asks for
+          Based in {countryWithFlag(country)}. Pro Bono here asks for
           a short note about your situation.{" "}
           <Button size="small" onClick={onChangeCountry} sx={{ textTransform: "none", p: 0, minWidth: 0 }}>
             Change country
