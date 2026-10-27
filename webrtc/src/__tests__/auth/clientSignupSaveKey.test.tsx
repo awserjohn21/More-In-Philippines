@@ -162,11 +162,13 @@ describe("Client key screen", () => {
     expect(mockedAxiosPost).not.toHaveBeenCalled();
   });
 
-  it("shows progress while the account is being created, not the key", async () => {
+  it("shows the real steps while the account is being created, not the key", async () => {
     mockedAxiosPost.mockReturnValueOnce(new Promise(() => {}));
     renderKeyScreen();
 
-    expect(await screen.findByText(/creating your account/i)).toBeInTheDocument();
+    expect(await screen.findByText("Secret key made")).toBeInTheDocument();
+    expect(screen.getByText(/saving your account/i)).toBeInTheDocument();
+    expect(screen.getByText("Publishing your profile")).toBeInTheDocument();
     expect(screen.queryByLabelText(/keep private/i)).not.toBeInTheDocument();
   });
 
@@ -219,14 +221,15 @@ describe("Client key screen", () => {
     expect(text).toContain("npub1generated");
   });
 
-  it("shows a clear error when saving fails, keeps the key, and retries with the same key", async () => {
+  it("marks the step that failed when saving fails, and retries with the same key", async () => {
     const user = userEvent.setup();
     mockedAxiosPost.mockRejectedValueOnce(new Error("Network Error"));
     renderKeyScreen();
 
-    expect(await screen.findByText(/couldn't finish creating your account/i)).toBeInTheDocument();
-    expect(screen.getByLabelText(/keep private/i)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /continue to log in/i })).toBeDisabled();
+    expect(await screen.findByText(/couldn't save your account/i)).toBeInTheDocument();
+    // Nothing was created, so there is no key worth saving and nothing to continue to yet.
+    expect(screen.queryByLabelText(/keep private/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /continue to log in/i })).not.toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: /try again/i }));
 
@@ -238,12 +241,16 @@ describe("Client key screen", () => {
     }
   });
 
-  it("retries the profile publish when that is what failed", async () => {
+  it("keeps the key on screen when only the profile publish failed, then retries", async () => {
     const user = userEvent.setup();
     mockPublishMetadata.mockRejectedValueOnce(new Error("relays down"));
     renderKeyScreen();
 
-    await screen.findByText(/couldn't finish creating your account/i);
+    expect(await screen.findByText(/couldn't publish your profile/i)).toBeInTheDocument();
+    expect(screen.getByText("Account saved")).toBeInTheDocument();
+    // The account already exists at this point, so its key must stay savable while retrying.
+    expect(screen.getByLabelText(/keep private/i)).toBeInTheDocument();
+
     await user.click(screen.getByRole("button", { name: /try again/i }));
 
     expect(await screen.findByText(/your account is ready/i)).toBeInTheDocument();

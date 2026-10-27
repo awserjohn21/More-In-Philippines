@@ -1,41 +1,51 @@
-import { useState } from "react";
-import { Link } from "react-router-dom";
+import { useRef, useState } from "react";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import {
-    Box, Typography, Button, Stack, LinearProgress,
-    TextField, IconButton, Alert, AlertTitle, Divider,
-    Autocomplete,
+    Box, Typography, Button, Stack, TextField, IconButton, Alert, Autocomplete, Checkbox,
+    Collapse, FormControlLabel, InputAdornment,
 } from "@mui/material";
+import BadgeOutlinedIcon from "@mui/icons-material/BadgeOutlined";
+import CheckCircleOutlinedIcon from "@mui/icons-material/CheckCircleOutlined";
 import ContentCopyIcon from "@mui/icons-material/ContentCopy";
+import DownloadIcon from "@mui/icons-material/Download";
+import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
 import VisibilityIcon from "@mui/icons-material/Visibility";
 import VisibilityOffIcon from "@mui/icons-material/VisibilityOff";
-import VpnKeyIcon from "@mui/icons-material/VpnKey";
-import CheckCircleIcon from "@mui/icons-material/CheckCircle";
-import BadgeIcon from "@mui/icons-material/Badge";
 import axios from "axios";
 import { API_URL } from "../../../../config/api";
 import { generateSecretKey, getPublicKey, nip19 } from "nostr-tools";
 import { useAffidavitState, useIdState, usePendingKeyState } from "../../../States/AuthStates";
+import { useProductName } from "../../../States/BrandingState";
 import { CountryOption, COUNTRIES } from "../../../Utils/countries";
 import { publishMetadata } from "../../../Utils/NostrUtilsMan";
 import { publishMetadataExtension } from "../../../Utils/NostrUtilsExt";
 import { showAlert } from "../../../Utils/AlertContext";
 import { extractApiError } from "../../../Utils/apiClient";
+import { downloadBlob } from "../../../Utils/downloadFile";
 import AuthPageShell from "../../../Auth/AuthPageShell";
+import SignupProgress, { SignupStepStatuses } from "../../../Auth/SignupProgress";
 
-type Phase = "intro" | "details" | "keys";
-type KeyPhase = "idle" | "generating" | "complete";
-
-const requirements = [
-    {
-        icon: <BadgeIcon sx={{ fontSize: 28, color: "primary.dark" }} />,
-        bg: "primary.light",
-        label: "Name, Country & Address",
-        detail: "Your legal name, country of practice, and address — used to route you to the right verification path.",
-    },
-];
+type Phase = "details" | "creating" | "failed" | "ready";
 
 const authButtonSx = { borderRadius: 5, textTransform: "uppercase", letterSpacing: "0.08em", fontWeight: 700 };
 const authTitleSx = { fontFamily: '"Cormorant Garamond", serif', fontSize: "2rem", color: "text.primary", mb: 0.5 };
+const fieldLabelSx = {
+    display: "block", textTransform: "uppercase", letterSpacing: "0.1em",
+    color: "text.secondary", fontWeight: 600, fontSize: "0.7rem", mb: 0.75,
+};
+const outlinedPillSx = { borderRadius: 5, textTransform: "uppercase", letterSpacing: "0.06em", fontSize: "0.75rem", flexShrink: 0 };
+
+function StepHeader({ step }: { step: 1 | 2 }) {
+    return (
+        <Box sx={{ display: "flex", alignItems: "center", gap: 1.25, mb: 2 }}>
+            <Typography sx={{ ...fieldLabelSx, mb: 0 }}>Step {step} of 2</Typography>
+            <Box sx={{ flex: 1, display: "flex", gap: 0.75 }}>
+                <Box sx={{ flex: 1, height: 4, borderRadius: 2, bgcolor: "primary.main" }} />
+                <Box sx={{ flex: 1, height: 4, borderRadius: 2, bgcolor: step === 2 ? "primary.main" : "divider" }} />
+            </Box>
+        </Box>
+    );
+}
 
 /**
  * Lawyer Sign Up — the entire signup flow. Captures name, country, and address,
@@ -58,55 +68,68 @@ const AccountCreation = () => {
     // extension instead.
     const pendingKey = usePendingKeyState((state) => state);
     const hasPendingKey = pendingKey.npub !== null;
+    const productName = useProductName();
 
-    const [phase, setPhase] = useState<Phase>("intro");
-    const [keyPhase, setKeyPhase] = useState<KeyPhase>("idle");
+    const navigate = useNavigate();
+    const [searchParams] = useSearchParams();
+    const rawRedirect = searchParams.get("redirect");
+    const redirect = rawRedirect?.startsWith("/") ? rawRedirect : null;
+    const withRedirect = (path: string) => (redirect ? `${path}?redirect=${encodeURIComponent(redirect)}` : path);
+
+    const [phase, setPhase] = useState<Phase>("details");
+    const [statuses, setStatuses] = useState<SignupStepStatuses>({ save: "pending", profile: "pending" });
+    const [showErrors, setShowErrors] = useState(false);
+    const [profileNotPublished, setProfileNotPublished] = useState(false);
     const [npub, setNpub] = useState("");
-    const [nsec, setNsec] = useState("");
+    const [nsec, setNsec] = useState(""); // "" for a pending nip-07 key — there is no private key to show
     const [showNsec, setShowNsec] = useState(false);
-    const [genProgress, setGenProgress] = useState(0);
-    const [genLabel, setGenLabel] = useState("Generating your keys…");
+    const [showNpub, setShowNpub] = useState(false);
+    const [savedKey, setSavedKey] = useState(false);
 
-    const genStages = [
-        { progress: 20, label: "Generating your keys…" },
-        { progress: 55, label: "Creating your account…" },
-        { progress: 88, label: "Almost done…" },
-    ];
-
-    const runGenStages = () => {
-        setGenProgress(genStages[0].progress);
-        setGenLabel(genStages[0].label);
-        const timings = [900, 1800];
-        timings.forEach((t, i) => {
-            setTimeout(() => {
-                setGenProgress(genStages[i + 1].progress);
-                setGenLabel(genStages[i + 1].label);
-            }, t);
-        });
-    };
+    // One key per visit: "Try again" re-sends this one, so a retry never registers a second account.
+    const keysRef = useRef<{ npub: string; nsec: string } | null>(null);
 
     const copyToClipboard = (text: string) => {
         navigator.clipboard.writeText(text);
         showAlert("Copied to clipboard!", "success");
     };
 
-    const detailsValid = formData.fullName.trim() && formData.country.trim() && formData.address.trim();
+    const downloadKey = () => {
+        const productSlug = productName.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "moreinlaw";
+        const text = [
+            `${productName} secret key`,
+            "",
+            `Keep this private. Anyone with this key can sign in as you. ${productName} can't reset or recover it.`,
+            "",
+            `Secret key: ${nsec}`,
+            `Public ID: ${npub}`,
+            "",
+        ].join("\n");
+        downloadBlob(new Blob([text], { type: "text/plain" }), `${productSlug}-secret-key.txt`);
+    };
 
-    const handleSignup = async () => {
-        setKeyPhase("generating");
-        runGenStages();
+    const missingName = !formData.fullName.trim();
+    const missingCountry = !formData.country.trim();
+    const missingAddress = !formData.address.trim();
 
-        let newNpub: string;
-        let newNsec: string; // "" for a pending nip-07 key — there is no private key to show
-        if (hasPendingKey) {
-            newNpub = pendingKey.npub!;
-            newNsec = pendingKey.nsec ?? "";
-        } else {
-            const privateKey = generateSecretKey();
-            const publicKey = getPublicKey(privateKey);
-            newNsec = nip19.nsecEncode(privateKey);
-            newNpub = nip19.npubEncode(publicKey);
+    const createAccount = async () => {
+        setPhase("creating");
+        setStatuses({ save: "active", profile: "pending" });
+
+        if (!keysRef.current) {
+            if (hasPendingKey) {
+                keysRef.current = { npub: pendingKey.npub!, nsec: pendingKey.nsec ?? "" };
+            } else {
+                const privateKey = generateSecretKey();
+                keysRef.current = {
+                    npub: nip19.npubEncode(getPublicKey(privateKey)),
+                    nsec: nip19.nsecEncode(privateKey),
+                };
+            }
+            setNpub(keysRef.current.npub);
+            setNsec(keysRef.current.nsec);
         }
+        const { npub: newNpub, nsec: newNsec } = keysRef.current;
 
         try {
             // No live-check photo exists yet at this point (see file header) — profile
@@ -118,6 +141,7 @@ const AccountCreation = () => {
             });
 
             setFormData("npub", newNpub);
+            setStatuses({ save: "done", profile: "active" });
 
             // The verified-lawyer badge (kind 10777) is NO LONGER published here.
             // A badge attests that the platform has vouched for this account, so it
@@ -160,12 +184,15 @@ const AccountCreation = () => {
                         label: geocode?.data.label,
                     });
                 }
+                setStatuses({ save: "done", profile: "done" });
             } catch (postSignupErr) {
                 console.error("[AccountCreation] profile publishing failed:", postSignupErr);
+                setStatuses({ save: "done", profile: "failed" });
                 showAlert(
                     "Account created, but profile publishing failed. You can still continue — this can be retried later from your profile.",
                     "warning"
                 );
+                setProfileNotPublished(true);
             }
 
             if (hasPendingKey) {
@@ -174,77 +201,45 @@ const AccountCreation = () => {
 
             // This is now the last step — nothing downstream needs the captured
             // form data anymore, so clear it (npub/nsec for display are already
-            // held in this component's own local state below).
+            // held in this component's own local state).
             clearAffidavitData();
             clearIdData();
-            setNpub(newNpub);
-            setNsec(newNsec);
-            setGenProgress(100);
-            setKeyPhase("complete");
+            setPhase("ready");
         } catch (err) {
             const message = extractApiError(err);
             console.error("[AccountCreation] signup failed:", err);
             showAlert(message, "danger");
-            setKeyPhase("idle");
+            setStatuses((prev) => ({ ...prev, save: "failed" }));
+            setPhase("failed");
         }
     };
 
-    // ── Phase: Intro ──────────────────────────────────────────────────────────────
-    if (phase === "intro") {
-        return (
-            <AuthPageShell maxWidth={480}>
-                <Typography sx={authTitleSx}>Lawyer Signup</Typography>
-                <Typography variant="body2" color="text.secondary" sx={{ mb: 3 }}>
-                    Before you begin, make sure you have the following ready.
-                </Typography>
+    const submitDetails = () => {
+        if (missingName || missingCountry || missingAddress) {
+            setShowErrors(true);
+            return;
+        }
+        void createAccount();
+    };
 
-                <Stack spacing={2} sx={{ mb: 4 }}>
-                    {requirements.map(({ icon, bg, label, detail }) => (
-                        <Box key={label} sx={{ display: "flex", alignItems: "flex-start", gap: 2 }}>
-                            <Box sx={{ width: 52, height: 52, borderRadius: 2, bgcolor: bg, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
-                                {icon}
-                            </Box>
-                            <Box>
-                                <Typography variant="body2" sx={{ fontWeight: 600 }}>{label}</Typography>
-                                <Typography variant="caption" color="text.secondary" sx={{ lineHeight: 1.5 }}>{detail}</Typography>
-                            </Box>
-                        </Box>
-                    ))}
-                </Stack>
-
-                <Button variant="contained" fullWidth onClick={() => setPhase("details")} sx={{ ...authButtonSx, mb: 2 }}>
-                    I'm ready — Start
-                </Button>
-
-                <Divider sx={{ mb: 2 }} />
-
-                <Box sx={{ textAlign: "center" }}>
-                    <Link to="/admin" style={{ color: "inherit", textDecoration: "none" }}>
-                        <Typography variant="body2" color="text.secondary">Already have an account? Log in</Typography>
-                    </Link>
-                </Box>
-            </AuthPageShell>
-        );
-    }
-
-    // ── Phase: Details (name, country, address) ──────────────────────────────────
     if (phase === "details") {
         return (
             <AuthPageShell maxWidth={480}>
-                <LinearProgress variant="determinate" value={50} sx={{ mb: 3, borderRadius: 1 }} />
-
-                <Typography sx={authTitleSx}>Tell us about yourself</Typography>
+                <StepHeader step={1} />
+                <Typography sx={authTitleSx}>Create your lawyer account</Typography>
                 <Typography variant="body2" color="text.secondary" sx={{ mb: 3 }}>
-                    This autofills your affidavit later, so you won't need to enter it twice.
+                    We'll use these for your affidavit and verification.
                 </Typography>
 
                 <Stack spacing={2}>
                     <TextField
-                        label="Full name"
+                        label="Full legal name"
                         size="small"
                         fullWidth
                         value={formData.fullName}
                         onChange={(e) => setFormData("fullName", e.target.value)}
+                        error={showErrors && missingName}
+                        helperText={showErrors && missingName ? "Enter your full legal name." : undefined}
                     />
 
                     <Autocomplete<CountryOption>
@@ -259,115 +254,178 @@ const AccountCreation = () => {
                                 {opt.label}
                             </li>
                         )}
-                        renderInput={(params) => <TextField {...params} label="Country" size="small" fullWidth />}
+                        renderInput={(params) => (
+                            <TextField
+                                {...params}
+                                label="Country of practice"
+                                size="small"
+                                fullWidth
+                                error={showErrors && missingCountry}
+                                helperText={showErrors && missingCountry ? "Choose your country of practice." : undefined}
+                            />
+                        )}
                     />
 
                     <TextField
-                        label="Address"
+                        label="Office address"
                         size="small"
                         fullWidth
                         value={formData.address}
                         onChange={(e) => setFormData("address", e.target.value)}
+                        error={showErrors && missingAddress}
+                        helperText={showErrors && missingAddress ? "Enter your office address." : undefined}
                     />
                 </Stack>
 
-                <Button
-                    fullWidth
-                    variant="contained"
-                    disabled={!detailsValid}
-                    onClick={() => setPhase("keys")}
-                    sx={{ ...authButtonSx, mt: 3 }}
-                >
-                    Continue
-                </Button>
+                <Box sx={{ display: "flex", gap: 1.5, mt: 3 }}>
+                    <Button
+                        variant="outlined"
+                        color="inherit"
+                        onClick={() => navigate(withRedirect("/signup"))}
+                        sx={{ borderRadius: 5, textTransform: "uppercase", letterSpacing: "0.08em", fontSize: "0.78rem", px: 3 }}
+                    >
+                        Back
+                    </Button>
+                    <Button variant="contained" fullWidth onClick={submitDetails} sx={authButtonSx}>
+                        Create my account →
+                    </Button>
+                </Box>
+
+                <Typography variant="body2" color="text.secondary" sx={{ mt: 2.5, textAlign: "center" }}>
+                    Already have an account?{" "}
+                    <Link to="/login" style={{ color: "inherit", fontWeight: 600 }}>Log in</Link>
+                </Typography>
             </AuthPageShell>
         );
     }
 
-    // ── Phase: Keys (idle / generating / complete) ───────────────────────────────
-    return (
-        <AuthPageShell maxWidth={500}>
-            <LinearProgress variant="determinate" value={100} sx={{ mb: 3, borderRadius: 1 }} />
-
-            {keyPhase === "idle" && (
-                <Stack spacing={3} sx={{ alignItems: "center" }}>
-                    <Box sx={{ width: 72, height: 72, borderRadius: "50%", bgcolor: "primary.light", display: "flex", alignItems: "center", justifyContent: "center" }}>
-                        <VpnKeyIcon sx={{ fontSize: 36, color: "primary.dark" }} />
-                    </Box>
-                    <Box sx={{ textAlign: "center" }}>
-                        <Typography sx={{ ...authTitleSx, mb: 0.75 }}>
-                            {hasPendingKey ? "Register Your Key" : "Generate Your Keys"}
-                        </Typography>
-                        <Typography variant="body2" color="text.secondary">
-                            {hasPendingKey
-                                ? "The key you signed in with isn't registered yet — we'll create your lawyer account with it."
-                                : "MoreInLaw uses Nostr — a decentralized protocol. Your keys are generated locally and never stored on our servers."}
-                        </Typography>
-                    </Box>
-                    <Button fullWidth variant="contained" onClick={handleSignup} sx={authButtonSx}>
-                        {hasPendingKey ? "Register" : "Generate Keys"}
-                    </Button>
-                </Stack>
-            )}
-
-            {keyPhase === "generating" && (
-                <Box sx={{ py: 6, display: "flex", flexDirection: "column", gap: 2 }}>
-                    <Typography variant="body1" sx={{ fontWeight: 500 }}>{genLabel}</Typography>
-                    <LinearProgress variant="determinate" value={genProgress} sx={{ height: 8, borderRadius: 1 }} />
-                    <Typography variant="body2" color="text.secondary">This may take a moment.</Typography>
+    // A failure here is always the server save, so no account exists yet and there is no key to keep.
+    if (phase === "creating" || phase === "failed") {
+        return (
+            <AuthPageShell maxWidth={480}>
+                <StepHeader step={2} />
+                <Box role="status" aria-live="polite">
+                    <Typography sx={authTitleSx}>Creating your account</Typography>
+                    <Typography variant="body2" color="text.secondary" sx={{ mb: 2.5 }}>
+                        {phase === "failed"
+                            ? "Check your connection and try again. Trying again won't make a second account."
+                            : "This takes a few seconds. Keep this page open."}
+                    </Typography>
+                    <SignupProgress usingSignInKey={hasPendingKey} statuses={statuses} onRetry={() => void createAccount()} />
                 </Box>
+            </AuthPageShell>
+        );
+    }
+
+    const canContinue = savedKey || !nsec;
+
+    return (
+        <AuthPageShell maxWidth={480}>
+            <StepHeader step={2} />
+
+            <Box sx={{ display: "flex", alignItems: "center", gap: 1, color: "success.main", mb: 1.5 }}>
+                <CheckCircleOutlinedIcon fontSize="small" />
+                <Typography variant="body2" sx={{ fontWeight: 600 }}>Your account is ready.</Typography>
+            </Box>
+
+            {profileNotPublished && (
+                <Alert severity="warning" sx={{ mb: 2 }}>
+                    Your account is ready, but your profile couldn't be published yet. You can retry from your profile.
+                </Alert>
             )}
 
-            {keyPhase === "complete" && (
-                <Stack spacing={2.5}>
-                    <Alert severity="success" icon={<CheckCircleIcon />}>
-                        <AlertTitle>Account Created</AlertTitle>
-                        Save your keys above — you'll need them to log back in.
-                    </Alert>
+            {nsec ? (
+                <>
+                    <Typography sx={authTitleSx}>Save your secret key</Typography>
+                    <Typography variant="body2" color="text.secondary" sx={{ mb: 2.5 }}>
+                        This key is your password. Only you have it, so {productName} can't reset or recover it.
+                    </Typography>
 
-                    <Box>
-                        <Typography variant="caption" color="text.secondary" sx={{ display: "block", mb: 1, fontWeight: 600, textTransform: "uppercase", letterSpacing: 0.5 }}>
-                            Your Public Key (npub)
-                        </Typography>
-                        <Box sx={{ display: "flex", gap: 1 }}>
-                            <TextField value={npub} size="small" fullWidth slotProps={{ input: { readOnly: true, style: { fontFamily: "monospace", fontSize: "0.78rem" } } }} />
-                            <IconButton onClick={() => copyToClipboard(npub)} size="small" sx={{ border: "1px solid", borderColor: "divider", borderRadius: 1, px: 1.5, flexShrink: 0 }}>
-                                <ContentCopyIcon fontSize="small" />
-                            </IconButton>
-                        </Box>
+                    <Typography component="label" htmlFor="lawyer-signup-secret-key" sx={fieldLabelSx}>Secret key · Keep private</Typography>
+                    <TextField
+                        id="lawyer-signup-secret-key"
+                        type={showNsec ? "text" : "password"}
+                        value={nsec}
+                        fullWidth
+                        sx={{ mb: 1.5 }}
+                        slotProps={{
+                            input: {
+                                readOnly: true,
+                                endAdornment: (
+                                    <InputAdornment position="end">
+                                        <IconButton
+                                            onClick={() => setShowNsec((prev) => !prev)}
+                                            edge="end"
+                                            size="small"
+                                            aria-label={showNsec ? "Hide secret key" : "Show secret key"}
+                                        >
+                                            {showNsec ? <VisibilityOffIcon fontSize="small" /> : <VisibilityIcon fontSize="small" />}
+                                        </IconButton>
+                                    </InputAdornment>
+                                ),
+                            },
+                        }}
+                    />
+                    <Box sx={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 1.25, mb: 1 }}>
+                        <Button variant="outlined" color="inherit" startIcon={<ContentCopyIcon fontSize="small" />} onClick={() => copyToClipboard(nsec)} sx={outlinedPillSx}>
+                            Copy
+                        </Button>
+                        <Button variant="outlined" color="inherit" startIcon={<DownloadIcon fontSize="small" />} onClick={downloadKey} sx={outlinedPillSx}>
+                            Download
+                        </Button>
                     </Box>
-
-                    {nsec ? (
-                        <Box>
-                            <Typography variant="caption" color="text.secondary" sx={{ display: "block", mb: 1, fontWeight: 600, textTransform: "uppercase", letterSpacing: 0.5 }}>
-                                Your Private Key (nsec)
-                            </Typography>
-                            <Box sx={{ display: "flex", gap: 1 }}>
-                                <TextField value={nsec} type={showNsec ? "text" : "password"} size="small" fullWidth slotProps={{ input: { readOnly: true, style: { fontFamily: "monospace", fontSize: "0.78rem" } } }} />
-                                <IconButton onClick={() => setShowNsec(!showNsec)} size="small" sx={{ border: "1px solid", borderColor: "divider", borderRadius: 1, px: 1.5, flexShrink: 0 }}>
-                                    {showNsec ? <VisibilityOffIcon fontSize="small" /> : <VisibilityIcon fontSize="small" />}
-                                </IconButton>
-                                <IconButton onClick={() => copyToClipboard(nsec)} size="small" sx={{ border: "1px solid", borderColor: "divider", borderRadius: 1, px: 1.5, flexShrink: 0 }}>
-                                    <ContentCopyIcon fontSize="small" />
-                                </IconButton>
-                            </Box>
-                            <Alert severity="error" sx={{ mt: 1 }}>
-                                Save your nsec somewhere safe. It cannot be recovered if lost.
-                            </Alert>
-                        </Box>
-                    ) : (
-                        <Typography variant="body2" color="text.secondary">
-                            Your private key stays in your Nostr extension — it was never shared with this page.
-                        </Typography>
-                    )}
-
-                    <Divider />
-
-                    <Button fullWidth variant="contained" component={Link} to="/admin" sx={authButtonSx}>
-                        Go to Login
-                    </Button>
-                </Stack>
+                </>
+            ) : (
+                <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
+                    Your private key stays in your Nostr extension — it was never shared with this page.
+                </Typography>
             )}
+
+            <Button
+                size="small"
+                color="inherit"
+                aria-expanded={showNpub}
+                onClick={() => setShowNpub((prev) => !prev)}
+                endIcon={<ExpandMoreIcon sx={{ transform: showNpub ? "rotate(180deg)" : "none" }} />}
+                sx={{ textTransform: "none", color: "text.secondary", px: 0, mb: 1 }}
+            >
+                {showNpub ? "Hide my public ID" : "Show my public ID"}
+            </Button>
+            <Collapse in={showNpub}>
+                <Typography component="label" htmlFor="lawyer-signup-public-id" sx={fieldLabelSx}>Public ID</Typography>
+                <Box sx={{ display: "flex", gap: 1, mb: 2 }}>
+                    <TextField id="lawyer-signup-public-id" value={npub} slotProps={{ input: { readOnly: true } }} fullWidth size="small" />
+                    <Button variant="outlined" color="inherit" onClick={() => copyToClipboard(npub)} sx={outlinedPillSx}>
+                        Copy
+                    </Button>
+                </Box>
+            </Collapse>
+
+            {nsec && (
+                <FormControlLabel
+                    control={<Checkbox checked={savedKey} onChange={(event) => setSavedKey(event.target.checked)} />}
+                    label="I've saved my secret key somewhere safe."
+                    sx={{ display: "flex", mx: 0, mb: 2, pr: 1.5, border: 1, borderColor: "divider", borderRadius: 2, bgcolor: "action.hover" }}
+                />
+            )}
+
+            <Box sx={{ display: "flex", gap: 1.25, alignItems: "flex-start", borderTop: 1, borderColor: "divider", pt: 1.5, mb: 2 }}>
+                <BadgeOutlinedIcon fontSize="small" sx={{ color: "text.secondary", mt: "2px" }} />
+                <Typography variant="body2">
+                    <b>Next: verify your identity.</b> After you log in, we'll ask for your lawyer ID and affidavit.
+                    You won't appear to clients until a reviewer approves you.
+                </Typography>
+            </Box>
+
+            <Button
+                variant="contained"
+                fullWidth
+                disabled={!canContinue}
+                onClick={() => navigate(withRedirect("/login"))}
+                sx={{ mt: 1, ...authButtonSx }}
+            >
+                Continue to log in →
+            </Button>
         </AuthPageShell>
     );
 };
