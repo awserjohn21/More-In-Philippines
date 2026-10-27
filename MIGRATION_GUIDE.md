@@ -406,6 +406,7 @@ go on to a step that publishes.
 | `no real dump.sql at …` | The guard cannot find the real data to compare with | Set `GITWORKSHOP_REAL_DUMP` and `GITWORKSHOP_REAL_POSTMAN` ([step 5](#5-install-the-push-guard)) |
 | `your Google sign-in has expired` | Your gcloud login ran out | `gcloud auth login`, then run the script again |
 | `ngit-ci has no green result for …` | The checks did not pass, or did not finish yet | Wait for ngit-ci, or fix the pull request |
+| The same check fails on every run with `error[E0786]: found invalid metadata files`, though the code did not change | ngit-ci's saved build cache is corrupt. The `code-quality` job deletes a corrupt one by itself, so this means another job's cache | A maintainer on `serverlan`, once no run is going: in `/srv/ngit-ci`, `docker compose stop coordinator`, delete that repository's folder under `work/act-job-cache/` in the `ngit-ci_coordinator-data` volume (its name is the sha256 of `30617:<owner hex>:<repository>`), then `docker compose up -d coordinator` and run the checks again |
 | `… is not on main of …` | That commit was never merged | Use a commit id from `main` |
 | `… is not in the registry` | The commit never reached the test server, or it is too old | Deploy it to the test server first, or pick a newer commit |
 | `you did not type …` | The production name did not match | Run it again and type the name exactly |

@@ -227,7 +227,12 @@ readable on private GitHub today, and stays so on the archived repository.
     the workflow runs first) were written on 2026-10-21; integration legs
     build the fixture into their images through
     `webrtc/ci/ngit/docker-compose.ngit.yaml`, since the guard refuses folder
-    mounts. Not yet run on the coordinator.
+    mounts. Not yet run on the coordinator. On 2026-10-27 a saved cargo
+    target went corrupt and failed every later `code-quality` run (rustc
+    E0786), so that job now builds once right after restoring its cache and
+    deletes a corrupt target first (`discard-corrupt-target.sh`, tested in
+    `tests/` and by the drift test). Clearing a cache by hand is in
+    `MIGRATION_GUIDE.md`, "When something goes wrong".
 11. **The push guard (GD.11).** MoreInLaw - Offline's GD.14. Built 2026-10-20:
     `webrtc/scripts/gitworkshop/hooks/pre-push` refuses real data, GitHub's
     history, and any author, committer or tagger not `<npub> <npub>`.
