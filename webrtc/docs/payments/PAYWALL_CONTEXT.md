@@ -1,12 +1,12 @@
 # Paywall Service — Current Setup & Next Steps
 
-Context/handoff doc for the MIL - Online **paywall** microservice (Bitcoin Lightning + on-chain consultation payments). Trust the code over this doc if they diverge.
+Context/handoff doc for the MoreInLaw - Online **paywall** microservice (Bitcoin Lightning + on-chain consultation payments). Trust the code over this doc if they diverge.
 
 ---
 
 ## 1. Where the paywall sits in the repo
 
-MIL - Online is a monorepo, but **`webrtc/` is the only actively developed app**. The paywall is a standalone Rust (Actix Web) microservice:
+MoreInLaw - Online is a monorepo, but **`webrtc/` is the only actively developed app**. The paywall is a standalone Rust (Actix Web) microservice:
 
 ```
 webrtc/src-rust/paywall/          # this service

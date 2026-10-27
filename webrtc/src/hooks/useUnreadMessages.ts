@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { CHAT_TRANSPORT } from '../config/api';
+import { serverChatSummary } from '../components/Chat/serverChatSummary';
 import api, { extractApiErrorCode } from '../components/Utils/apiClient';
 import { useTokenState } from '../components/States/AuthStates';
 import { computeCacheUnreadCounts } from '../components/Utils/chatLastRead';
@@ -92,15 +94,18 @@ export function useUnreadMessages(cacheKey: string) {
         const { data } = await api.get<{ conversations: UnreadRow[] }>('/api/chat/conversations');
         if (!active) return;
         const rows = data.conversations ?? [];
-        // Same MLS blind spot chatCache.ts/chatLastRead.ts fix for the sidebars: the server's
-        // unread_count is always 0 for a conversation whose messages never reach the backend.
-        // Take the max of the server's count and what this device's local cache knows.
+        // Same MLS blind spot chatCache.ts/chatLastRead.ts fix for the sidebars: a conversation's
+        // messages never reach the backend in the end-to-end modes, so serverChatSummary drops
+        // the server's count there and what this device's local cache knows decides.
         const ownNpub = useTokenState.getState().npub;
         const cacheCounts = ownNpub
           ? await computeCacheUnreadCounts(ownNpub, rows.map((r) => ({ peerNpub: r.peer_npub, peerUserId: r.peer_user_id })))
           : new Map<string, number>();
         if (!active) return;
-        const total = rows.reduce((sum, c) => sum + Math.max(c.unread_count || 0, cacheCounts.get(c.peer_npub) ?? 0), 0);
+        const total = rows.reduce(
+          (sum, c) => sum + Math.max(serverChatSummary(c, CHAT_TRANSPORT).unread, cacheCounts.get(c.peer_npub) ?? 0),
+          0,
+        );
         setUnread(total);
         localStorage.setItem(cacheKey, total.toString());
       } catch (err) {

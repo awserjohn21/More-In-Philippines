@@ -1,0 +1,13 @@
+[Unit]
+Description=Check gitworkshop's main for a new green commit every 5 minutes
+
+[Timer]
+# OnActiveSec starts it when the timer is enabled; OnBootSec alone had long
+# passed, and OnUnitInactiveSec has nothing to count from before a first run.
+OnActiveSec=1min
+OnBootSec=3min
+OnUnitInactiveSec=5min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

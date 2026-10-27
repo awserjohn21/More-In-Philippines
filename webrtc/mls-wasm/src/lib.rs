@@ -1,4 +1,4 @@
-//! Marmot/MLS WebAssembly bindings for the MIL - Online web chat (AD-65).
+//! Marmot/MLS WebAssembly bindings for the MoreInLaw - Online web chat (AD-65).
 //!
 //! `MlsEngine` is the per-user MLS engine: it wraps one `MDK<MdkMemoryStorage>`
 //! plus the user's `nostr::Keys`, and exposes the real per-call MLS API (M4) to

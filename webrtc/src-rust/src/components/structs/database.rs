@@ -146,6 +146,22 @@ pub struct ClientBookingWithLawyerNpub {
     pub pending_refund: Option<Json<PendingRefundPreview>>,
 }
 
+/// One page of a client's past consultations (`scope=completed` or `scope=cancelled` on
+/// `GET /db_api/my_client_bookings`), newest first. `next_cursor` is null on the last page.
+#[derive(Debug, Serialize)]
+pub struct ClientBookingPage {
+    pub items: Vec<ClientBookingWithLawyerNpub>,
+    pub next_cursor: Option<ClientBookingCursor>,
+}
+
+/// Where the next page starts: the last row's `(start_time, id)`, sent back as
+/// `before_start` / `before_id`. The id breaks ties between bookings at the same start time.
+#[derive(Debug, Serialize)]
+pub struct ClientBookingCursor {
+    pub before_start: DateTime<Utc>,
+    pub before_id: i64,
+}
+
 /// Wrapper for a lawyer's Nostr public key.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct LawyerNpub {
@@ -224,10 +240,22 @@ pub struct AdminCalendarEvent {
 }
 
 /// Query params for `GET /db_api/admin/schedule/events`. `scope` is ignored for a paralegal
-/// caller (always forced to their own rows) and defaults to `"all"` for a Host.
+/// caller (always forced to their own rows) and defaults to `"all"` for a Host. `from`/`to`
+/// are the dates on screen, checked by `calendar_window`.
 #[derive(Debug, Deserialize)]
 pub struct AdminCalendarEventsQuery {
     pub scope: Option<String>,
+    pub from: Option<String>,
+    pub to: Option<String>,
+}
+
+/// Query params for `GET /db_api/admin/all_unavailable_slots`: the dates on screen, checked by
+/// `calendar_window`. Text, not `DateTime`, so a malformed date gets the JSON error contract
+/// instead of actix's plain-text query rejection.
+#[derive(Debug, Deserialize)]
+pub struct CalendarWindowQuery {
+    pub from: Option<String>,
+    pub to: Option<String>,
 }
 
 /// Body for `POST /db_api/admin/schedule/events` -- a Host or Paralegal creating their own

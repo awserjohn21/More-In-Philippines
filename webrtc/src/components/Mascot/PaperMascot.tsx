@@ -2,7 +2,7 @@ import type { CSSProperties, ReactNode } from "react";
 import { STATUS_FACES } from "./mascotFaces";
 import type { Brows, Expression, Mouth, StatusFace } from "./mascotFaces";
 
-// MIL - Offline's paper mascot, copied with its colours so it looks the same in both apps. Fixed
+// MoreInLaw - Offline's paper mascot, copied with its colours so it looks the same in both apps. Fixed
 // constants on purpose: a Host's branding or the light/dark theme must never recolour it.
 export const MASCOT = {
   paper: "#F1E9D2",

@@ -106,11 +106,15 @@ function escapeHtml(value: string): string {
  * so cancelled slots are visually suppressed without relying on a nonexistent library feature.
  */
 function toLibraryEvents(events: AppCalendarEvent[]): EventCalendar.EventInput[] {
-  return events.map(({ display, ...rest }) => {
+  return events.map(({ display, chipColor, chipTextColor, ...rest }) => {
+    const chip = {
+      ...(chipColor && { backgroundColor: chipColor }),
+      ...(chipTextColor && { textColor: chipTextColor }),
+    };
     if (display === "hidden") {
-      return { ...rest, display: "background", classNames: ["ec-app-hidden"] };
+      return { ...rest, ...chip, display: "background", classNames: ["ec-app-hidden"] };
     }
-    return { ...rest, display: display as "auto" | "background" | undefined };
+    return { ...rest, ...chip, display: display as "auto" | "background" | undefined };
   });
 }
 

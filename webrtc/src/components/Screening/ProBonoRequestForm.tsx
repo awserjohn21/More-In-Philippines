@@ -1,9 +1,9 @@
 import { useState } from "react";
+import { countryWithFlag, isCountryMismatch } from "../Utils/countryChoice";
 import { Box, Button, Card, CardContent, FormControl, InputLabel, MenuItem, Select, TextField, Typography } from "@mui/material";
 import { createScreeningSubmission } from "./screeningApi";
 import type { LawyerOption, ScreeningSubmission } from "./types";
 import { checkLocation } from "../Utils/accountCountry";
-import { COUNTRIES } from "../Utils/countries";
 import { extractApiError } from "../Utils/apiClient";
 import { showAlert } from "../Utils/AlertContext";
 
@@ -19,6 +19,7 @@ export default function ProBonoRequestForm({
   initialLawyerId,
   onChangeCountry,
   onSubmitted,
+  onCountryMismatch,
 }: {
   country: string;
   lawyers: LawyerOption[];
@@ -26,6 +27,8 @@ export default function ProBonoRequestForm({
   initialLawyerId: string;
   onChangeCountry: () => void;
   onSubmitted: (created: ScreeningSubmission) => void;
+  /** The server wanted the other country's form: the page reloads the account's country. */
+  onCountryMismatch?: () => void;
 }) {
   const [lawyerId, setLawyerId] = useState(initialLawyerId);
   const [reason, setReason] = useState("");
@@ -48,11 +51,18 @@ export default function ProBonoRequestForm({
         reason: reason.trim(),
         location_check: await checkLocation(),
       });
+      const lawyerName = lawyers.find((l) => l.id === id)?.name || "the lawyer";
       setReason("");
       onSubmitted(created);
-      showAlert("Request sent. The lawyer will grant or decline it.", "success");
+      showAlert(`Request sent to ${lawyerName}. You will be notified when they decide.`, "success");
     } catch (err) {
-      showAlert(extractApiError(err), "danger");
+      const message = extractApiError(err);
+      if (isCountryMismatch(message) && onCountryMismatch) {
+        onCountryMismatch();
+        showAlert("Your country was changed elsewhere, so this form was updated to match it. Please check it and send again.", "warning");
+      } else {
+        showAlert(message, "danger");
+      }
     } finally {
       setSending(false);
     }
@@ -65,8 +75,8 @@ export default function ProBonoRequestForm({
           Request Pro Bono
         </Typography>
         <Typography variant="body2" color="text.secondary" sx={{ mb: 3 }}>
-          You are based in {COUNTRIES.find((c) => c.code === country)?.label ?? country}, so no
-          Certificate of Indigency is needed.{" "}
+          Based in {countryWithFlag(country)}. Pro Bono here asks for
+          a short note about your situation.{" "}
           <Button size="small" onClick={onChangeCountry} sx={{ textTransform: "none", p: 0, minWidth: 0 }}>
             Change country
           </Button>
@@ -90,12 +100,17 @@ export default function ProBonoRequestForm({
           label="Why are you asking for Pro Bono?"
           value={reason}
           onChange={(e) => setReason(e.target.value)}
+          helperText="Describe your situation, for example your income and the legal problem. The lawyer reads this to decide."
           multiline
           minRows={3}
           fullWidth
           disabled={sending}
-          sx={{ mb: 3 }}
+          sx={{ mb: 2 }}
         />
+        <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+          The lawyer reviews your request. If they approve it, your Pro Bono code appears in MoreInLaw
+          and you can book with it.
+        </Typography>
         <Box sx={{ display: "flex", justifyContent: "flex-end" }}>
           <Button variant="contained" onClick={() => void submit()} disabled={sending}>
             {sending ? "Sending…" : "Send request"}

@@ -2,7 +2,7 @@
 
 ## 💡 Story
 
-We conducted a comprehensive audit of the MIL - Online repository to identify blocking issues before running the application. The audit revealed 9 issues across build configuration, dependencies, database setup, and environment configuration that will prevent the application from starting. We need to document and fix these issues so that developers can successfully run the app locally and in Docker without encountering runtime failures.
+We conducted a comprehensive audit of the MoreInLaw - Online repository to identify blocking issues before running the application. The audit revealed 9 issues across build configuration, dependencies, database setup, and environment configuration that will prevent the application from starting. We need to document and fix these issues so that developers can successfully run the app locally and in Docker without encountering runtime failures.
 
 A follow-up audit found an additional issue: three source files referenced by the Vite build were never committed to the repository, preventing the frontend from loading at all (`npm run dev` starts but every page load fails with Vite import resolution errors).
 

@@ -4,13 +4,13 @@
 > design reference only — see the repo-root `CLAUDE.md` for current
 > architecture.
 
-# Auto Drafter — Backend API Reference for MIL - Offline
+# MoreInLaw - Online — Backend API Reference for MoreInLaw - Offline
 
-MIL - Offline is a Tauri v2 + Rust + React/TypeScript mobile/desktop app.
-Auto Drafter is its **shared backend** — MIL - Offline is a client that calls
-Auto Drafter's Actix-web API. There is no separate MIL - Offline server.
+MoreInLaw - Offline is a Tauri v2 + Rust + React/TypeScript mobile/desktop app.
+MoreInLaw - Online is its **shared backend** — MoreInLaw - Offline is a client that calls
+MoreInLaw - Online's Actix-web API. There is no separate MoreInLaw - Offline server.
 
-The Auto Drafter source lives at `./auto-drafter/` relative to the MIL - Offline
+The MoreInLaw - Online source lives at `./auto-drafter/` relative to the MoreInLaw - Offline
 repo root (when the repos are co-located). When in doubt about API behaviour,
 read the actual Rust handler in
 `auto-drafter/webrtc/src-rust/src/components/api/`.
@@ -28,9 +28,9 @@ refresh, cookie strategy), see `auth/AUTO_DRAFTER_AUTH.md`.
 | Protocol | HTTPS (self-signed mkcert cert — accept in Tauri's HTTP client) |
 | Backend stack | Actix-web 4 · PostgreSQL (192.168.1.74:5432, db `auto_db`) |
 | Source root | `auto-drafter/webrtc/src-rust/` |
-| Frontend root | `auto-drafter/webrtc/src/` (React SPA — not relevant to MIL - Offline) |
+| Frontend root | `auto-drafter/webrtc/src/` (React SPA — not relevant to MoreInLaw - Offline) |
 
-For MIL - Offline Tauri builds, add the server origin to `tauri.conf.json`
+For MoreInLaw - Offline Tauri builds, add the server origin to `tauri.conf.json`
 `allowlist.http.scope` and configure `reqwest` / `tauri-plugin-http` to accept
 the self-signed certificate.
 
@@ -113,7 +113,7 @@ All protected endpoints expect: `Authorization: Bearer <JWT>`
 
 ## Approval Status Polling
 
-MIL - Offline polls this while a lawyer is in `pending_approval` state.
+MoreInLaw - Offline polls this while a lawyer is in `pending_approval` state.
 
 ```
 GET /api/lawyers/approval-status?npub=<npub>
@@ -140,7 +140,7 @@ via the web signup flow — direct them to complete registration on the web app.
 ## Platform Badge
 
 After a lawyer is approved, a platform badge (800×500 JPEG) is generated and
-stored in PostgreSQL. MIL - Offline fetches it to display in the lawyer profile.
+stored in PostgreSQL. MoreInLaw - Offline fetches it to display in the lawyer profile.
 
 ```
 GET /api/lawyers/badge
@@ -181,8 +181,8 @@ See `auth/AUTO_DRAFTER_AUTH.md` section 8 for the Tauri cookie-handling caveat.
 
 ## Nostr Badge (kind 30777)
 
-Auto Drafter publishes a proprietary Nostr badge event (kind 30777) on lawyer
-approval. MIL - Offline can subscribe to this kind on the lawyer's npub to
+MoreInLaw - Online publishes a proprietary Nostr badge event (kind 30777) on lawyer
+approval. MoreInLaw - Offline can subscribe to this kind on the lawyer's npub to
 detect approval via Nostr relays.
 
 **Important:** kind 30777 is NOT an official Nostr NIP. It is a custom,
@@ -247,12 +247,12 @@ Current allowed origins (in `main.rs`):
 - `http(s)://192.168.1.144:5173`
 - `http(s)://192.168.1.144:4173`
 
-For MIL - Offline Tauri: add `tauri://localhost` to the CORS allowed origins
+For MoreInLaw - Offline Tauri: add `tauri://localhost` to the CORS allowed origins
 list in `auto-drafter/webrtc/src-rust/src/main.rs` before shipping.
 
 ---
 
-## Database Tables MIL - Offline Cares About
+## Database Tables MoreInLaw - Offline Cares About
 
 ```sql
 -- User accounts
@@ -296,21 +296,21 @@ Migration source: `auto-drafter/webrtc/db/004_lawyer_badges.sql`
 | `webrtc/src-rust/src/components/services/dm_sender.rs` | NIP-17 DM on approval |
 | `webrtc/src-rust/src/components/structs/auth.rs` | JWT Claims struct + all auth request types |
 | `webrtc/db/` | All SQL migrations in order |
-| `MIL-ONLINE-NEXT-ACTIONS.md` | Build order for MIL - Offline mobile steps |
+| `MIL-ONLINE-NEXT-ACTIONS.md` | Build order for MoreInLaw - Offline mobile steps |
 | `auth/AUTO_DRAFTER_AUTH.md` | Full auth implementation details (this file's companion) |
 | `../badges/lawyer-badge-architecture.md` | Two-layer badge architecture rationale |
 
 ---
 
-## MIL - Offline's Responsibility
+## MoreInLaw - Offline's Responsibility
 
-Auto Drafter handles:
+MoreInLaw - Online handles:
 - User/lawyer registration and authentication
 - Approval workflow (Super Admin reviews lawyers)
 - Badge generation and storage
 - NIP-17 DM notification on approval
 
-MIL - Offline handles:
+MoreInLaw - Offline handles:
 - Tauri app shell + native UI
 - Nostr keypair generation and local secure storage (nsec must never leave device)
 - Challenge signing (local, using the stored nsec)

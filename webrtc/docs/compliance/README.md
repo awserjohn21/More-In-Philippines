@@ -1,6 +1,6 @@
 # Compliance
 
-Documents a Host operating an MIL - Online instance needs in order to run it
+Documents a Host operating a MoreInLaw - Online instance needs in order to run it
 lawfully under the Data Privacy Act of 2012 (RA 10173).
 
 This is a legal aid platform. Its records show that a named person sought legal

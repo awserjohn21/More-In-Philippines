@@ -19,7 +19,6 @@ import SearchIcon from "@mui/icons-material/Search";
 import CheckIcon from "@mui/icons-material/Check";
 import PlaceOutlinedIcon from "@mui/icons-material/PlaceOutlined";
 import api, { extractApiError, extractApiErrorCode } from "../../Utils/apiClient";
-import { notifyLawyer, referralDmBody, referralAcceptedDmBody } from "../../Utils/notifyMessaging";
 import { convertToHex, fetchMetadata } from "../../Utils/NostrUtilsGlobal";
 import { directoryLawyerName } from "../../Utils/npubDisplay";
 import { showAlert } from "../../Utils/AlertContext";
@@ -199,9 +198,6 @@ export default function CounselPage() {
         matter_id: Number(chosenMatter),
         note: referNote.trim() || undefined,
       });
-      // Best-effort nudge so it does not sit unseen until they next open this tab. Never
-      // treated as delivery: notifyLawyer returns false for a nip-07 signer.
-      void notifyLawyer(referTarget.npub, referralDmBody()).catch(() => {});
       showAlert(`Referral sent to ${referTarget.name}. Agree the fee with them in chat.`, "success");
       setReferTarget(null);
       await loadReferrals();
@@ -221,9 +217,6 @@ export default function CounselPage() {
     setActingId(r.id);
     try {
       await api.post(`/api/referrals/${r.id}/respond`, { status });
-      if (status === "accepted" && r.referring_lawyer_npub) {
-        void notifyLawyer(r.referring_lawyer_npub, referralAcceptedDmBody()).catch(() => {});
-      }
       showAlert(
         status === "accepted"
           ? "Referral accepted — the matter is now in your caseload. Settle the fee with the referring lawyer in chat; nothing is transferred automatically."

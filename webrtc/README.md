@@ -541,7 +541,7 @@ phone, where the app drafts a fix. The request returns immediately; a background
 files it as a GitHub issue, retrying with backoff and marking it abandoned after repeated
 permanent failures.
 
-There are two destinations: **Maintainer** (the MIL - Online developers' repository, set once by
+There are two destinations: **Maintainer** (the MoreInLaw - Online developers' repository, set once by
 `HOST_GITHUB_TOKEN` and `HOST_GITHUB_REPO_URL`) and **Host** (this deployment's own repository, set
 from the dashboard, token stored encrypted and unreadable afterwards). The reporter may choose;
 otherwise a fixed keyword list picks, defaulting to Maintainer.
@@ -626,11 +626,14 @@ webrtc/
 | **BTCPay** | The self-hosted Bitcoin payment server the paywall uses |
 | **Certificate of indigency** | A document proving a client cannot afford a lawyer; the basis for free help |
 | **coturn** | Our relay server for video when two browsers cannot reach each other directly |
-| **Host** | The organisation running a deployment. Super Admin is being renamed Host |
+| **Host** | The Super Admin account (role `host`): the person who runs a deployment. An account that signs in with its own key, not the organisation, the server or a key |
+| **Maintainer** | The one deployment that keeps the registry of MoreInLaw organizations and signs the directory entries (kind 30778) that list them. It is identified by the maintainer key, `AUTODRAFTER_SECRET`, whose npub the MoreInLaw app pins at build time |
 | **MLS** | Messaging Layer Security: group-chat encryption where only the participants hold keys |
 | **npub / nsec** | A Nostr public key (shareable) and private key (never leaves the device) |
+| **Operator key** | `HOST_OPERATOR_NSEC`: the signing key of a deployment, held in its server's `.env` and never typed in. It signs lawyer badges, the roster and the deployment's registration for the directory (kind 30779). It is not the Host's login key. See [Host login account vs `HOST_OPERATOR_NSEC`](docs/badges/host-setup.md#host-login-account-vs-host_operator_nsec) |
+| **Organization** | A law firm or legal-aid group listed in MoreInLaw, with its own deployment and site. Its Host is the account that runs that deployment |
 | **Outbox** | A database table a background worker drains, so a slow service never blocks a request |
-| **Persona** | A staff role in the shared dashboard (Super Admin, Paralegal) |
+| **Persona** | A staff role in the shared dashboard: Host (earlier called Super Admin; the two names mean the same account) and Paralegal |
 | **Pro bono code** | A code a client gets on approval that waives the consultation fee |
 | **Relay** | A Nostr server that stores and forwards signed events |
 | **Yjs / CRDT** | The library that merges simultaneous edits to a shared document without conflicts |
@@ -682,10 +685,10 @@ See [License](../README.md#license) in the root README.
 - [`docs/calendar/`](docs/calendar/lawyer-schedule-tab-cleanup.md): calendar notes
 - [`docs/storage/`](docs/storage/mil-online-storage-architecture.md): file storage
 - [`docs/compliance/`](docs/compliance/README.md): retention, breach response, data requests
-- [`docs/vd-chunk/`](docs/vd-chunk/chunk-sync-runbook.md): the MIL - Offline chunk sync
+- [`docs/vd-chunk/`](docs/vd-chunk/chunk-sync-runbook.md): the MoreInLaw - Offline chunk sync
 - [`docs/historical_docs/`](docs/historical_docs/README.md): superseded docs, kept for history
 - [`postman/README.md`](postman/README.md): API testing standards
 - [`scripts/README.md`](scripts/README.md): first-time test setup
-- [Nostr](https://nostr.com), [Tauri-based phone app: MIL - Offline](https://github.com/main-dev-gh/MIL-Offline)
+- [Nostr](https://nostr.com), [Tauri-based phone app: MoreInLaw - Offline](https://github.com/main-dev-gh/MIL-Offline)
 
 <p align="right">(<a href="#readme-top">back to top</a>)</p>

@@ -1,15 +1,15 @@
-# Auto Drafter — Payment System Onboarding
+# MoreInLaw - Online — Payment System Onboarding
 
 > **Update:** BTCPay has since fully replaced the LDK-based flow described as a future goal in this document — see `webrtc/src-rust/paywall/src/handlers/btcpay_onchain.rs` and the `btcpay_onchain_payments` table for the current implementation. LDK Node and Alby Hub are gone from the codebase (no `ldk_onchain.rs`/`alby.rs` exist), and the paywall service now lives at `webrtc/src-rust/paywall/` (a Cargo workspace member), not the standalone `webrtc/paywall-server/` described below (that directory no longer exists). Everything past this point describes the pre-migration state and the (completed) mandate to bridge BTCPay in — read it as history, not as the current architecture.
 
-> **Who this is for:** Two engineers joining to bridge the BTCPay Server to the Auto Drafter web app.
+> **Who this is for:** Two engineers joining to bridge the BTCPay Server to the MoreInLaw - Online web app.
 > After reading this document you will know exactly where payments live in the codebase, how money moves from a client to a lawyer, and which files you own.
 
 ---
 
-## 1. What Auto Drafter Does (Business Logic First)
+## 1. What MoreInLaw - Online Does (Business Logic First)
 
-Auto Drafter is a legal-tech web app that connects **clients** (people who need legal help) with **lawyers**. The entire commercial relationship is concentrated on one page:
+MoreInLaw - Online is a legal-tech web app that connects **clients** (people who need legal help) with **lawyers**. The entire commercial relationship is concentrated on one page:
 
 ```
 https://<host>/lawyers/:lawyerId/bookings

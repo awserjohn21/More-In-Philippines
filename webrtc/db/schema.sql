@@ -5031,3 +5031,36 @@ DO $$ BEGIN
             CHECK (practicing_since IS NULL OR practicing_since BETWEEN 1900 AND 2100);
 EXCEPTION WHEN duplicate_object THEN NULL;
 END $$;
+
+-- ---------------------------------------------------------------------------
+-- Mirror of db/migrations/115_probono_code_counts_toward_limit.sql. Whether a Pro Bono code counts
+-- toward the lawyer's yearly limit; a code given to a client outside the Philippines does not.
+-- ---------------------------------------------------------------------------
+
+ALTER TABLE public.pro_bono_codes
+    ADD COLUMN IF NOT EXISTS counts_toward_limit BOOLEAN NOT NULL DEFAULT TRUE;
+
+-- ---------------------------------------------------------------------------
+-- Mirror of db/migrations/116_audit_logs_category_occurred_index.sql. Server Logs filtered by
+-- category, newest first. CI loads only this file.
+-- ---------------------------------------------------------------------------
+CREATE INDEX IF NOT EXISTS idx_audit_logs_category_occurred_at
+    ON public.audit_logs (category, occurred_at DESC);
+
+-- ---------------------------------------------------------------------------
+-- Mirror of db/migrations/117_lawyer_time_slots_client_index.sql. A client's own bookings, paged by
+-- (start_time, id) for My Consultations. CI loads only this file.
+-- ---------------------------------------------------------------------------
+CREATE INDEX IF NOT EXISTS idx_lawyer_time_slots_client_start
+    ON public.lawyer_time_slots (client_id, start_time, id);
+
+-- ---------------------------------------------------------------------------
+-- Mirror of db/migrations/118_audit_logs_badge_request_index.sql. A lawyer's latest badge-request
+-- event, looked up per row by the Host's Lawyer onboarding list. CI loads only this file.
+-- ---------------------------------------------------------------------------
+CREATE INDEX IF NOT EXISTS idx_audit_logs_badge_request_npub
+    ON public.audit_logs ((details ->> 'lawyer_npub'), occurred_at DESC)
+    WHERE category = 'badge'
+      AND event_type IN ('badge.requested', 'badge.request_approved', 'badge.request_rejected');
+
+

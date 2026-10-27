@@ -4,10 +4,10 @@
 > design reference only — see the repo-root `CLAUDE.md` for current
 > architecture.
 
-# Auto Drafter — Authentication Implementation Reference
+# MoreInLaw - Online — Authentication Implementation Reference
 
 This document is a precise implementation reference for the authentication
-system in Auto Drafter, written for MIL - Offline mobile development.
+system in MoreInLaw - Online, written for MoreInLaw - Offline mobile development.
 It is derived directly from the source code — treat it as ground truth.
 
 Source files:
@@ -65,7 +65,7 @@ A second verify attempt with the same npub will fail with `CHALLENGE_NOT_FOUND`.
 
 ## 3. Signature Verification — NIP-01 Schnorr
 
-Auto Drafter verifies using the full NIP-01 event serialization, not a bare
+MoreInLaw - Online verifies using the full NIP-01 event serialization, not a bare
 challenge signature. The client must build a proper Nostr event struct.
 
 **What the backend verifies** (`global_auth.rs` → `verify_signature()`):
@@ -249,7 +249,7 @@ Sets cookie: `refresh_token_client` — http-only, secure, SameSite=None, 30d
 
 ## 6. Client Registration (Web Flow — Reference Only)
 
-MIL - Offline does not need to replicate this because client
+MoreInLaw - Offline does not need to replicate this because client
 auto-registration happens on first login (section 5 above).
 
 Web flow (`CSignup.tsx` → `CGenerateKey.tsx`):
@@ -266,8 +266,8 @@ The nsec is shown once to the user and never stored on the server.
 
 ## 7. Lawyer Registration (Web Multi-Step Flow — Reference Only)
 
-MIL - Offline assumes lawyers complete registration through the Auto Drafter
-web app before using MIL - Offline. The registration is a 5-step wizard.
+MoreInLaw - Offline assumes lawyers complete registration through the MoreInLaw - Online
+web app before using MoreInLaw - Offline. The registration is a 5-step wizard.
 
 **Entry points:**
 - New lawyer (no key yet): `/admin/signup` → starts at Step 1
@@ -319,11 +319,11 @@ Each refresh call rotates the JTI:
 - Old JTI replaced in `refresh_tokens` table
 - A replayed old refresh token is rejected with `UNAUTHORIZED`
 
-### ⚠️ MIL - Offline — cookie handling caveat
+### ⚠️ MoreInLaw - Offline — cookie handling caveat
 
-Auto Drafter's refresh mechanism uses `Set-Cookie` headers with
+MoreInLaw - Online's refresh mechanism uses `Set-Cookie` headers with
 `SameSite=None; Secure; HttpOnly`. Native Tauri apps do not have a browser
-cookie jar. MIL - Offline must handle this manually:
+cookie jar. MoreInLaw - Offline must handle this manually:
 
 1. On login, read the `Set-Cookie` response header and extract the refresh
    token value (e.g. `refresh_token_lawyer=<value>`).
@@ -338,7 +338,7 @@ cookie jar. MIL - Offline must handle this manually:
 The backend currently only accepts the refresh token via cookie, not request
 body. If manual cookie injection proves difficult in Tauri, the cleanest fix
 is to add an optional `refresh_token` body field fallback in
-`global_auth.rs → refresh_token()` on the Auto Drafter side.
+`global_auth.rs → refresh_token()` on the MoreInLaw - Online side.
 
 ---
 
@@ -381,7 +381,7 @@ serialized `CustomMetadata` struct (pubkey + attr tags only).
 Signing key: `AUTODRAFTER_SECRET` env var (32-byte secp256k1 hex private key).
 
 > Note: `verify_attribute` exists in `lawyer_auth.rs` but is not currently
-> mounted as a route in `main.rs`. If MIL - Offline needs to verify badge
+> mounted as a route in `main.rs`. If MoreInLaw - Offline needs to verify badge
 > attestations locally, it can replicate the same hash + Schnorr verify logic.
 
 ---
@@ -421,7 +421,7 @@ protected API calls.
 
 ## 13. Frontend Crypto Libraries (Web Reference)
 
-The Auto Drafter React frontend uses:
+The MoreInLaw - Online React frontend uses:
 
 ```
 nostr-tools              generateSecretKey, getPublicKey, nip19 (encode/decode npub/nsec),
@@ -430,7 +430,7 @@ nostr-tools              generateSecretKey, getPublicKey, nip19 (encode/decode n
 @noble/hashes/utils      bytesToHex, hexToBytes
 ```
 
-For MIL - Offline (Rust), equivalent crates:
+For MoreInLaw - Offline (Rust), equivalent crates:
 - Key generation: `secp256k1` + `rand`
 - Schnorr signing: `secp256k1::schnorr`
 - bech32 npub/nsec encoding: `nostr` crate (already used in the backend)
@@ -438,7 +438,7 @@ For MIL - Offline (Rust), equivalent crates:
   as compact JSON, then SHA256 via `sha2` crate
 
 The `nostr` crate is already a dependency in `webrtc/src-rust/Cargo.toml` —
-the same crate version can be used in MIL - Offline's Rust layer.
+the same crate version can be used in MoreInLaw - Offline's Rust layer.
 
 ---
 

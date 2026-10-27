@@ -1,16 +1,17 @@
-// Loads the client's booked consultations and works out each one's status and the lawyer's name
-// for My Consultations and the Dashboard, refreshing every 30 seconds.
+// Loads the client's consultations and works out each one's status and the lawyer's name for My
+// Consultations and the Dashboard. Upcoming and unconfirmed ones refresh every 30 seconds; past and
+// cancelled ones load 20 at a time behind "Load more", with the totals for the tiles.
 //
 // This runs when a client opens the Dashboard or My Consultations. It goes wrong as: the message
 // "Could not load your consultations. Please refresh to try again.", a lawyer shown by a short key
 // instead of a name (no profile found on the relays), a consultation stuck as Upcoming when it
-// should be Ready to join (the ready window opens five minutes before the start), or a changed
-// time or refund request not showing.
+// should be Ready to join (the ready window opens five minutes before the start), a changed time
+// or refund request not showing, Load more not appearing, or Completed / Consult hours reading wrong.
 
-import { useEffect, useState } from 'react';
-import { SimplePool, nip19 } from 'nostr-tools';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { nip19 } from 'nostr-tools';
 import api from '../Utils/apiClient';
-import { rankRelays } from '../Utils/relayScoring';
+import { fetchMetadataMany } from '../Utils/NostrUtilsGlobal';
 import { shortNpub } from '../Utils/npubDisplay';
 import type { Consultation } from './Home';
 
@@ -29,20 +30,16 @@ interface ClientBooking {
   pending_refund: { id: number; status: string; amount_sats: number; original_rail: string } | null;
 }
 
-const POLL_MS = 30_000;
+export type HistoryKind = 'completed' | 'cancelled';
 
-const RELAYS = [
-  "wss://relay.damus.io",
-  "wss://eden.nostr.land",
-  "wss://nos.lol",
-  "wss://nostr.wine",
-  "wss://nostr.bitcoiner.social",
-  "wss://feeds.nostr.band",
-  "wss://relay.snort.social",
-  "wss://nostr.oxtr.dev",
-  "wss://relay.primal.net",
-  "wss://purplerelay.com",
-];
+interface HistoryCursor { before_start: string; before_id: number }
+interface HistoryPage { items: ClientBooking[]; next_cursor: HistoryCursor | null }
+
+export interface ConsultationTotals { completed: number; completedMinutes: number; cancelled: number }
+
+const BOOKINGS_URL = '/db_api/my_client_bookings';
+const POLL_MS = 30_000;
+const HISTORY_PAGE = 20;
 
 /** "Ready to join" means the session has started (or starts within a few minutes)
  *  and hasn't ended — not simply "some day in the future." Everything else before
@@ -111,102 +108,162 @@ function toConsultation(b: ClientBooking, now: Date): Consultation {
 }
 
 /**
- * Fetches the authenticated client's real bookings across every lawyer
- * (GET /db_api/my_client_bookings) and enriches each with the lawyer's Nostr
- * display name in the background. Shared by the Dashboard's upcoming-conference
- * ribbon and the full Consultations page, so both reflect one real fetch instead
- * of two independent copies that could drift out of sync with each other.
+ * The authenticated client's consultations across every lawyer, shared by the Dashboard's
+ * upcoming strip and the full Consultations page so both read one source.
+ *
+ * Only the active list (upcoming, in progress, or still awaiting the lawyer) is refreshed every
+ * 30 seconds. With `history`, past and cancelled consultations load once, a page at a time, plus
+ * the server's totals, since a paged list can no longer be counted here. Lawyer names come from
+ * the shared profile cache and each lawyer is looked up once per visit, not on every refresh.
  */
-export function useMyConsultations() {
-  const [consultations, setConsultations] = useState<Consultation[]>([]);
+export function useMyConsultations({ history = false }: { history?: boolean } = {}) {
+  const [active, setActive] = useState<ClientBooking[]>([]);
+  const [past, setPast] = useState<Record<HistoryKind, ClientBooking[]>>({ completed: [], cancelled: [] });
+  const [cursors, setCursors] = useState<Record<HistoryKind, HistoryCursor | null>>({ completed: null, cancelled: null });
+  const [totals, setTotals] = useState<ConsultationTotals | null>(null);
+  const [names, setNames] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState<Record<HistoryKind, boolean>>({ completed: false, cancelled: false });
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    let cancelled = false;
-    // Cache resolved lawyer names by npub across polls, so a background refetch
-    // doesn't destructively reset a name that already resolved back to the
-    // shortened-npub placeholder while a fresh relay lookup is in flight.
-    const resolvedNames = new Map<string, string>();
+  const alive = useRef(true);
+  const askedNpubs = useRef(new Set<string>());
+  const npubByHex = useRef(new Map<string, string>());
+  const activeIds = useRef<Set<number> | null>(null);
 
-    const fetchBookings = async (showSpinner: boolean) => {
-      if (showSpinner) setLoading(true);
-      setError(null);
+  const resolveLawyerNames = useCallback((npubs: (string | null | undefined)[]) => {
+    const hexes: string[] = [];
+    for (const npub of npubs) {
+      if (!npub || askedNpubs.current.has(npub)) continue;
+      askedNpubs.current.add(npub);
       try {
-        const { data } = await api.get<ClientBooking[]>('/db_api/my_client_bookings');
-        if (cancelled) return;
-        const now = new Date();
-        setConsultations(
-          data.map((b) => {
-            const c = toConsultation(b, now);
-            const cached = b.lawyer_npub ? resolvedNames.get(b.lawyer_npub) : undefined;
-            return cached ? { ...c, lawyerName: cached } : c;
-          })
-        );
-
-        // Enrich lawyer names from Nostr kind-0 metadata, same relay list/pattern
-        // lawyers.tsx uses. Best-effort: a lawyer whose profile never resolves keeps
-        // the shortened-npub placeholder rather than blocking the page.
-        const authors = data
-          .map((b) => {
-            if (!b.lawyer_npub || resolvedNames.has(b.lawyer_npub)) return null;
-            try {
-              const { type, data: pk } = nip19.decode(b.lawyer_npub);
-              return type === 'npub' ? { lawyerId: b.lawyer_id, pk: pk as string } : null;
-            } catch { return null; }
-          })
-          .filter((v): v is { lawyerId: number; pk: string } => v !== null);
-
-        if (authors.length === 0) return;
-
-        const pool = new SimplePool();
-        const pubkeys = authors.map((a) => a.pk);
-        const relays = await rankRelays(pool, RELAYS);
-        let settled = false;
-        const finish = () => { if (!settled) { settled = true; pool.close(relays); } };
-
-        try {
-          const sub = pool.subscribeMany(relays, { kinds: [0], authors: pubkeys }, {
-            onevent: (ev) => {
-              if (cancelled) return;
-              try {
-                const meta = JSON.parse(ev.content);
-                const name = meta.display_name || meta.name;
-                if (!name?.trim()) return;
-                const match = authors.find((a) => a.pk === ev.pubkey);
-                if (!match) return;
-                const npub = data.find((b) => b.lawyer_id === match.lawyerId)?.lawyer_npub;
-                if (npub) resolvedNames.set(npub, name.trim());
-                setConsultations((prev) =>
-                  prev.map((c) =>
-                    c.lawyerId === String(match.lawyerId) ? { ...c, lawyerName: name.trim() } : c
-                  )
-                );
-              } catch { /* malformed metadata — keep the placeholder */ }
-            },
-            oneose: finish,
-          });
-          setTimeout(() => { sub.close(); finish(); }, 6000);
-        } catch { finish(); }
-      } catch {
-        if (!cancelled) setError('Could not load your consultations. Please refresh to try again.');
-      } finally {
-        if (!cancelled && showSpinner) setLoading(false);
-      }
-    };
-
-    fetchBookings(true);
-    const interval = setInterval(() => fetchBookings(false), POLL_MS);
-    return () => { cancelled = true; clearInterval(interval); };
+        const { type, data } = nip19.decode(npub);
+        if (type !== 'npub') continue;
+        npubByHex.current.set(data as string, npub);
+        hexes.push(data as string);
+      } catch { /* not a valid npub — keep the placeholder */ }
+    }
+    if (hexes.length === 0) return;
+    // Best-effort: a lawyer whose profile never resolves keeps the shortened-npub placeholder.
+    Promise.resolve()
+      .then(() => fetchMetadataMany(hexes))
+      .then((found) => {
+        if (!alive.current) return;
+        const resolved: Record<string, string> = {};
+        for (const [hex, meta] of found) {
+          const name = (meta.display_name || meta.name || '').trim();
+          const npub = npubByHex.current.get(hex);
+          if (name && npub) resolved[npub] = name;
+        }
+        if (Object.keys(resolved).length) setNames((prev) => ({ ...prev, ...resolved }));
+      })
+      .catch(() => {});
   }, []);
 
-  const refetch = () => {
-    api.get<ClientBooking[]>('/db_api/my_client_bookings').then(({ data }) => {
-      const now = new Date();
-      setConsultations(data.map((b) => toConsultation(b, now)));
-    }).catch(() => { /* best-effort refetch after an action; polling will retry */ });
+  const loadHistory = useCallback(async () => {
+    if (!history) return;
+    try {
+      const [summary, completed, cancelled] = await Promise.all([
+        api.get<{ completed: number; completed_minutes: number; cancelled: number }>(`${BOOKINGS_URL}/summary`),
+        api.get<HistoryPage>(BOOKINGS_URL, { params: { scope: 'completed', limit: HISTORY_PAGE } }),
+        api.get<HistoryPage>(BOOKINGS_URL, { params: { scope: 'cancelled', limit: HISTORY_PAGE } }),
+      ]);
+      if (!alive.current) return;
+      setTotals({
+        completed: summary.data.completed,
+        completedMinutes: summary.data.completed_minutes,
+        cancelled: summary.data.cancelled,
+      });
+      setPast({ completed: completed.data.items, cancelled: cancelled.data.items });
+      setCursors({ completed: completed.data.next_cursor, cancelled: cancelled.data.next_cursor });
+      resolveLawyerNames([...completed.data.items, ...cancelled.data.items].map((b) => b.lawyer_npub));
+    } catch {
+      if (alive.current) setError('Could not load your consultations. Please refresh to try again.');
+    }
+  }, [history, resolveLawyerNames]);
+
+  const fetchActive = useCallback(async () => {
+    try {
+      const { data } = await api.get<ClientBooking[]>(BOOKINGS_URL, { params: { scope: 'active' } });
+      if (!alive.current) return;
+      const rows = Array.isArray(data) ? data : [];
+      setError(null);
+      setActive(rows);
+      resolveLawyerNames(rows.map((b) => b.lawyer_npub));
+
+      // A booking that dropped out of the active list has ended or been cancelled, so the history
+      // and its totals it moved into are stale.
+      const before = activeIds.current;
+      const current = new Set(rows.map((b) => b.id));
+      activeIds.current = current;
+      if (before && [...before].some((id) => !current.has(id))) void loadHistory();
+    } catch {
+      if (alive.current) setError('Could not load your consultations. Please refresh to try again.');
+    }
+  }, [loadHistory, resolveLawyerNames]);
+
+  useEffect(() => {
+    alive.current = true;
+    Promise.all([fetchActive(), loadHistory()]).finally(() => {
+      if (alive.current) setLoading(false);
+    });
+    const interval = setInterval(() => { void fetchActive(); }, POLL_MS);
+    return () => { alive.current = false; clearInterval(interval); };
+  }, [fetchActive, loadHistory]);
+
+  const loadMore = useCallback(async (kind: HistoryKind) => {
+    const cursor = cursors[kind];
+    if (!cursor || loadingMore[kind]) return;
+    setLoadingMore((prev) => ({ ...prev, [kind]: true }));
+    try {
+      const { data } = await api.get<HistoryPage>(BOOKINGS_URL, {
+        params: { scope: kind, limit: HISTORY_PAGE, before_start: cursor.before_start, before_id: cursor.before_id },
+      });
+      if (!alive.current) return;
+      setPast((prev) => ({ ...prev, [kind]: [...prev[kind], ...data.items] }));
+      setCursors((prev) => ({ ...prev, [kind]: data.next_cursor }));
+      resolveLawyerNames(data.items.map((b) => b.lawyer_npub));
+    } catch {
+      if (alive.current) setError('Could not load more consultations. Please try again.');
+    } finally {
+      if (alive.current) setLoadingMore((prev) => ({ ...prev, [kind]: false }));
+    }
+  }, [cursors, loadingMore, resolveLawyerNames]);
+
+  /** Reloads after the client acts on a booking (cancel, reschedule, refund). */
+  const refetch = useCallback(() => {
+    void fetchActive();
+    void loadHistory();
+  }, [fetchActive, loadHistory]);
+
+  const named = useCallback((rows: ClientBooking[]) => {
+    const now = new Date();
+    return rows.map((b) => {
+      const c = toConsultation(b, now);
+      const name = b.lawyer_npub ? names[b.lawyer_npub] : undefined;
+      return name ? { ...c, lawyerName: name } : c;
+    });
+  }, [names]);
+
+  const consultations = useMemo(() => named(active), [named, active]);
+  const completed = useMemo(() => named(past.completed), [named, past.completed]);
+  const cancelled = useMemo(() => named(past.cancelled), [named, past.cancelled]);
+
+  /** The lawyer's display name if it has resolved, for rows that aren't consultations (payments). */
+  const lawyerNameFor = useCallback((npub: string | null | undefined) => (npub ? names[npub] : undefined), [names]);
+
+  return {
+    consultations,
+    completed,
+    cancelled,
+    totals,
+    hasMore: { completed: cursors.completed !== null, cancelled: cursors.cancelled !== null },
+    loadMore,
+    loadingMore,
+    loading,
+    error,
+    refetch,
+    resolveLawyerNames,
+    lawyerNameFor,
   };
-
-
-  return { consultations, loading, error, refetch };
 }

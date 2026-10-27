@@ -1271,7 +1271,7 @@ pub fn build_refresh_cookie(refresh_token: String, refresh_cookie_name: &str) ->
         // (0.16) has no builder method for it. Send the cookie through `set_refresh_cookie`,
         // which adds it (and retires the unpartitioned copy), never as a bare header.
         //
-        // Why: inside another site's iframe (MIL - Offline's in-app browser), Android's WebView
+        // Why: inside another site's iframe (MoreInLaw - Offline's in-app browser), Android's WebView
         // drops a third-party cookie unless it is `Partitioned`, so every reload signed the user
         // out. Opened directly, nothing changes.
         .expires(OffsetDateTime::now_utc() + Duration::hours(24 * 30))

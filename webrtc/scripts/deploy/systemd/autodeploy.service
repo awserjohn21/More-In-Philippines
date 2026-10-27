@@ -1,0 +1,31 @@
+# Runs auto-deploy-test.sh once (autodeploy.timer starts it every 5 minutes).
+# As the autodeploy user, signed in with test-deployer's key: an account that
+# can push images and roll the test server, never production (AD.1).
+[Unit]
+Description=Deploy new green commits of gitworkshop's main to the test server
+Wants=network-online.target
+After=network-online.target docker.service
+
+[Service]
+Type=oneshot
+User=autodeploy
+Group=autodeploy
+WorkingDirectory=/home/autodeploy
+# ssh runs gcloud's IAP ProxyCommand through $SHELL; for this user that is
+# nologin, which ends every VM login with "Connection closed by UNKNOWN port".
+Environment=SHELL=/bin/bash
+Environment=PATH=/home/autodeploy/.local/bin:/home/autodeploy/google-cloud-sdk/bin:/usr/local/bin:/usr/bin:/bin
+# gcloud reads the key where it is, so no copy lands in its own config folder.
+Environment=CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE=/home/autodeploy/.config/test-deployer.json
+Environment=CLOUDSDK_CORE_PROJECT=white-list-504802-c8
+# Without it the override leaves gcloud's account empty, and OS Login refuses
+# every VM login: "Request for user [None] does not match the credential".
+Environment=CLOUDSDK_CORE_ACCOUNT=test-deployer@white-list-504802-c8.iam.gserviceaccount.com
+Environment=GCP_DEPLOY_SA=test-deployer@white-list-504802-c8.iam.gserviceaccount.com
+EnvironmentFile=/home/autodeploy/.config/autodeploy.env
+ExecStart=/home/autodeploy/deploy/auto-deploy-test.sh --repo ${AUTODEPLOY_REPO}
+# A deploy builds four images; deploy-roll.sh's own timeouts end a stuck roll.
+TimeoutStartSec=90min
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=full

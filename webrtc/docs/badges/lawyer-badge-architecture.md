@@ -1,13 +1,13 @@
-# MIL - Online — Account Badge Architecture (all roles)
+# MoreInLaw - Online — Account Badge Architecture (all roles)
 
 > Status: Lawyer platform badge **implemented and shipping**. Account badges are
 > now an **adopted product requirement** (management, ~2026-07-21), so this is no
 > longer an exploratory generalization — it is the **leading written spec**,
 > ahead of the User Stories doc (Rev. 6), for extending the badge to **all
-> account roles**. Aligned to the MIL - Online Security Plan
+> account roles**. Aligned to the MoreInLaw - Online Security Plan
 > (`docs/plan-docs/MIL-Online Security.md`) and User Stories
 > (`docs/plan-docs/MIL-Online User Stories.md`).
-> Original lawyer-only plan confirmed 2026-05-29 ([redacted]);
+> Original lawyer-only plan confirmed 2026-05-29;
 > generalized 2026-07-22.
 
 > **Update (post-AD-100).** Tech Admin was removed entirely (migration 045, issue #272/AD-100)
@@ -61,7 +61,7 @@
 
 ## Context
 
-Every MIL - Online account is a Nostr identity (npub/nsec) with a role. Today only
+Every MoreInLaw - Online account is a Nostr identity (npub/nsec) with a role. Today only
 **Contact Lawyers** receive a badge on approval. This document extends the badge
 concept to **all Host-local roles** — End-user, Contact Lawyer, Super Admin,
 Tech Admin / Head Tech Admin, and Paralegal — while keeping the two-layer model
@@ -81,7 +81,7 @@ defined below; **which layers a given role receives is set by the decided scope*
 
 - **Platform badge** — a PostgreSQL record + generated `.jpg` card image.
   Server-authoritative, gated behind JWT, deliverable as a file to the owner.
-  This is what the MIL - Online ecosystem (web app, MIL - Offline, future
+  This is what the MoreInLaw - Online ecosystem (web app, MoreInLaw - Offline, future
   integrations) uses to display and gate. **Issued for every role.**
 - **Nostr badge** — a signed, relay-portable event. Cryptographically
   verifiable by anyone holding the issuer's public key. Currently a custom
@@ -349,7 +349,7 @@ access-control claims — the real false-attestation hole.
 ### Timing — FIXED (was a symptom of C1/C2, not a separate defect)
 
 - Previously kind 10777 was published at the **last step of signup — before**
-  Super Admin approval, broadcasting an MIL-Online-attested lawyer claim for an
+  Super Admin approval, broadcasting a lawyer claim attested by MoreInLaw - Online for an
   unvetted account — a false-attestation window against the threat model's
   "Rogue/Malicious Lawyer" concern. **Fixed** alongside C1/C2: both badge layers
   now issue only from the `approve_lawyer()` success arm, server-side, and the
@@ -418,9 +418,9 @@ kind 10008 profile badges, kind 30008 badge set).
 
 **DECIDED (2026-07-27): closed federation, no NIP-58 migration.** The Global
 Server Directory and lawyer multi-homing are designed to work **only between
-MIL - Online instances** — including white-labelled ones running under a firm's
+MoreInLaw - Online instances** — including white-labelled ones running under a firm's
 own branding. Worked example: Lawyer A registers with *Gaming Firm* and *Baller
-Firm*, both MIL - Online Hosts; he exists on both firms' servers, and each Host
+Firm*, both MoreInLaw - Online Hosts; he exists on both firms' servers, and each Host
 independently vouches for him. Verification is Host-to-Host within that
 federation, bootstrapped by the directory — not by any third-party Nostr
 client. Kind 30777 being unrecognised by third-party Nostr apps (Damus,
@@ -476,7 +476,7 @@ publish had never actually succeeded end-to-end in this environment.
 
 **Privacy assessment (requested, 2026-07-27) — public-relay publishing is
 acceptable, with two mitigations.** `HOST_BADGE_RELAYS` points at public relays
-by design (MIL - Online is a Nostr application; no federation-run relay
+by design (MoreInLaw - Online is a Nostr application; no federation-run relay
 infrastructure exists or is planned). The apparent risk — that a relay query
 like `{"kinds":[30777],"authors":["<Host>"]}` enumerates a Host's full lawyer
 roster — turns out to be **no new disclosure**: `GET /db_api/lawyers` is
@@ -590,7 +590,7 @@ the event's own signature (by the Host operator key) is the attestation.
   layer.
 - **Verification:** a verifier checks the event's own signature against the
   issuing Host's public key (resolved from the directory / the badge's `pubkey`
-  field), not via any MIL-Online-hosted verifier endpoint. The originally-
+  field), not via any verifier endpoint hosted by MoreInLaw - Online. The originally-
   sketched `verify_attribute()` served a different, now-removed flow (verifying
   `AUTODRAFTER_SECRET`-signed metadata events) and was deleted as dead code
   2026-07-27 — it was never wired to badge verification and had no route.

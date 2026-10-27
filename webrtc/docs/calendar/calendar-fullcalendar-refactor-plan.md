@@ -8,7 +8,7 @@
 
 ## Context
 
-MIL - Online has **two hand-rolled month-grid calendars** built from raw `Date`/`date-fns` math — no calendar library is actually used:
+MoreInLaw - Online has **two hand-rolled month-grid calendars** built from raw `Date`/`date-fns` math — no calendar library is actually used:
 
 - **Client booking** — `webrtc/src/components/Client/Calendar/calendar.tsx` (~1822 lines, MUI). Booking slots are **hard-coded** (`generateDayTimeSlots`, line ~160): fixed hourly slots 08:00–16:30; availability computed client-side by intersecting with fetched unavailable slots.
 - **Lawyer availability** — `webrtc/src/components/Admin/Calendar/LawyerCalendar.tsx` (~720 lines, Bootstrap + inline styles), plus a second hand-built date/time picker.

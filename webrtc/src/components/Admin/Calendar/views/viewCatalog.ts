@@ -84,3 +84,22 @@ export function periodRange(period: "day" | "week" | "month", cursor: Date): { s
   end.setUTCMonth(end.getUTCMonth() + 1);
   return { start, end };
 }
+
+/** Days the month grid draws around the month itself: up to six from the month before, and up
+ *  to two weeks from the month after when it fills six rows. */
+const MONTH_GRID_LEAD_DAYS = 7;
+const MONTH_GRID_TRAIL_DAYS = 14;
+
+/**
+ * The UTC half-open range a pane loads from the server: the period on screen, widened for
+ * Monthly by the neighbouring days the grid also draws. A day the grid shows but this range
+ * missed would look empty while holding an event. At most 52 days, inside the server's 62.
+ */
+export function fetchWindow(period: "day" | "week" | "month", cursor: Date): { start: Date; end: Date } {
+  const { start, end } = periodRange(period, cursor);
+  if (period === "month") {
+    start.setUTCDate(start.getUTCDate() - MONTH_GRID_LEAD_DAYS);
+    end.setUTCDate(end.getUTCDate() + MONTH_GRID_TRAIL_DAYS);
+  }
+  return { start, end };
+}

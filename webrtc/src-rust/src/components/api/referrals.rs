@@ -37,6 +37,9 @@ use sqlx::{Postgres, QueryBuilder, Row};
 use tracing::error;
 
 use crate::components::errors::ApiError;
+use crate::components::services::notifications::{
+    create_notification, CreateNotificationParams, NotifType,
+};
 use crate::components::structs::auth::Claims;
 use crate::components::structs::referrals::{
     CreateReferralRequest, ListReferralsQuery, Referral, RespondReferralRequest,
@@ -292,9 +295,10 @@ pub async fn respond_to_referral(
         ));
     };
 
+    let referring_lawyer_id: i32 = answered.get("referring_lawyer_id");
+
     if status == "accepted" {
         let matter_id: Option<i64> = answered.get("matter_id");
-        let referring_lawyer_id: i32 = answered.get("referring_lawyer_id");
 
         // Hand the matter over. The WHERE is what keeps this honest: it only moves a matter that
         // is still open and still with the lawyer who made the referral. If that lawyer already
@@ -324,6 +328,25 @@ pub async fn respond_to_referral(
             }
         }
     }
+
+    // Inside the transaction, like every notification: a refused accept rolls back without
+    // telling the referring lawyer anything happened.
+    let body = serde_json::json!({ "referred_lawyer_npub": claims.sub }).to_string();
+    create_notification(
+        &mut *tx,
+        CreateNotificationParams {
+            recipient_user_id: referring_lawyer_id,
+            notif_type: if status == "accepted" {
+                NotifType::ReferralAccepted
+            } else {
+                NotifType::ReferralDeclined
+            },
+            body: Some(&body),
+            reference_id: Some(referral_id),
+        },
+    )
+    .await
+    .map_err(ApiError::Db)?;
 
     tx.commit().await.map_err(|e| {
         error!(error = ?e, "failed to commit referral answer");

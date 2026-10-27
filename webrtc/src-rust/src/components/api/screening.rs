@@ -68,7 +68,7 @@ async fn lawyer_badge_active_by_id(
 }
 
 pub async fn check_pro_bono_availability(
-    _claims: Claims,
+    claims: Claims,
     pool: web::Data<sqlx::PgPool>,
     path: web::Path<i32>,
 ) -> Result<HttpResponse, ApiError> {
@@ -85,13 +85,23 @@ pub async fn check_pro_bono_availability(
     // approval path in `update_screening_decision` refuses it), so surface
     // `available: false` here too rather than letting the client think a slot
     // exists.
-    let available = lawyer_badged
-        && pro_bono_code_available(pool.get_ref(), lawyer_id)
+    // A client outside the Philippines gets a code minted at approval, so the lawyer's monthly
+    // codes do not limit them.
+    let caller_country: Option<String> =
+        sqlx::query_scalar("SELECT country FROM users WHERE id = $1")
+            .bind(claims.user_id)
+            .fetch_optional(pool.get_ref())
             .await
-            .map_err(|e| {
-                error!(error = ?e, "failed to check pro bono availability");
-                ApiError::Db(e)
-            })?;
+            .map_err(ApiError::Db)?
+            .flatten();
+    let available = lawyer_badged
+        && (!counts_toward_limit(caller_country.as_deref())
+            || pro_bono_code_available(pool.get_ref(), lawyer_id)
+                .await
+                .map_err(|e| {
+                    error!(error = ?e, "failed to check pro bono availability");
+                    ApiError::Db(e)
+                })?);
 
     Ok(HttpResponse::Ok().json(serde_json::json!({
         "available": available,
@@ -147,6 +157,24 @@ fn is_own_upload_key(key: &str, user_id: i32) -> bool {
 /// in the Philippines, or of one who has not said where they are.
 fn certificate_required(country: Option<&str>) -> bool {
     country.is_none_or(|c| c == "PH")
+}
+
+/// The lawyer's yearly 60 is the Supreme Court's Philippine Pro Bono requirement, so a code given to
+/// a client outside the Philippines is still given, but not counted toward it.
+fn counts_toward_limit(country: Option<&str>) -> bool {
+    certificate_required(country)
+}
+
+/// Approving a request from outside the Philippines mints its own code rather than taking one of
+/// the lawyer's monthly codes, which are all counted. Bind order matches the pool claim's, so the
+/// same binds serve both. No parentheses inside VALUES: `insert_arity` in the tests stops at one.
+fn insert_uncounted_code_sql() -> &'static str {
+    "INSERT INTO pro_bono_codes (lawyer_id, description, valid_month, valid_year, is_used,
+        reserved_client_id, screening_submission_id, reserved_at, code_hash, code_kind,
+        code_issued_at_unix, counts_toward_limit)
+    VALUES ($3, 'Outside the Philippines', $4, $5, FALSE, $1, $2, CURRENT_TIMESTAMP, $6,
+        'submission', $7, FALSE)
+    RETURNING id"
 }
 
 /// The request field still missing, if any: a certificate where one is required, otherwise a
@@ -388,6 +416,7 @@ pub async fn update_screening_decision(
 
     let submission_id = path.into_inner();
 
+    let mut counted = true;
     if status == "approved" {
         if key.0.is_none() {
             return Err(codes_disabled());
@@ -403,9 +432,23 @@ pub async fn update_screening_decision(
             ));
         }
 
-        if !pro_bono_code_available(pool.get_ref(), claims.user_id)
-            .await
-            .map_err(ApiError::Db)?
+        // The country stored on the request, not the account's current one: a client who moves
+        // after asking does not change which rule the request was made under.
+        let client_country: Option<String> = sqlx::query_scalar(
+            "SELECT client_country FROM screening_submissions WHERE id = $1 AND lawyer_id = $2",
+        )
+        .bind(submission_id)
+        .bind(claims.user_id)
+        .fetch_optional(pool.get_ref())
+        .await
+        .map_err(ApiError::Db)?
+        .flatten();
+        counted = counts_toward_limit(client_country.as_deref());
+
+        if counted
+            && !pro_bono_code_available(pool.get_ref(), claims.user_id)
+                .await
+                .map_err(ApiError::Db)?
         {
             return Err(ApiError::ConflictWithCode(
                 "Generate a pro bono code for this month before approving requests.".into(),
@@ -463,7 +506,7 @@ pub async fn update_screening_decision(
             code_key,
             &codes::submission_input(submission_id, client_id, lawyer_id, approved_at),
         );
-        let claimed = sqlx::query_scalar::<_, i32>(
+        let claim_sql = if counted {
             "UPDATE pro_bono_codes
             SET reserved_client_id = $1, screening_submission_id = $2, reserved_at = NOW(),
                 code = NULL, code_hash = $6, code_kind = 'submission',
@@ -477,18 +520,21 @@ pub async fn update_screening_decision(
                 LIMIT 1
                 FOR UPDATE SKIP LOCKED
             )
-            RETURNING id",
-        )
-        .bind(client_id)
-        .bind(submission_id)
-        .bind(lawyer_id)
-        .bind(now.month() as i32)
-        .bind(now.year())
-        .bind(codes::hash_input(&code))
-        .bind(approved_at)
-        .fetch_optional(&mut *tx)
-        .await
-        .map_err(ApiError::Db)?;
+            RETURNING id"
+        } else {
+            insert_uncounted_code_sql()
+        };
+        let claimed = sqlx::query_scalar::<_, i32>(claim_sql)
+            .bind(client_id)
+            .bind(submission_id)
+            .bind(lawyer_id)
+            .bind(now.month() as i32)
+            .bind(now.year())
+            .bind(codes::hash_input(&code))
+            .bind(approved_at)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(ApiError::Db)?;
 
         if claimed.is_none() {
             tx.rollback().await.ok();
@@ -585,6 +631,20 @@ mod tests {
             .0;
         let n = |s: &str| s.split(',').filter(|p| !p.trim().is_empty()).count();
         (n(cols), n(vals))
+    }
+
+    #[test]
+    fn only_a_certificate_request_counts_toward_the_lawyers_60() {
+        assert!(counts_toward_limit(Some("PH")));
+        assert!(counts_toward_limit(None));
+        assert!(!counts_toward_limit(Some("JP")));
+    }
+
+    #[test]
+    fn uncounted_code_insert_has_a_value_for_every_column() {
+        let sql = insert_uncounted_code_sql();
+        let (cols, vals) = insert_arity(sql.split_once("INSERT INTO pro_bono_codes").unwrap().1);
+        assert_eq!(cols, vals);
     }
 
     #[test]

@@ -1663,7 +1663,7 @@ pub async fn probe_wallet_match(
 /// lawyer's BOLT12 offer instead of the invoice's own BOLT11. Unlike every other tier,
 /// there is no payment_hash to key on here: paying a BOLT12 offer makes the CLIENT's
 /// wallet fetch its own fresh invoice from the lawyer's node via `invoice_request` —
-/// MIL - Online never sees that exchange, so it has nothing to poll or exact-match
+/// MoreInLaw - Online never sees that exchange, so it has nothing to poll or exact-match
 /// against. This only works at all when the lawyer has an NWC connection configured;
 /// it then does a HEURISTIC match (amount + a time window since the invoice/offer was
 /// shown) against the lawyer's own incoming transactions via `list_transactions`.

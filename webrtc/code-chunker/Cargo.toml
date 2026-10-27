@@ -17,7 +17,7 @@ embed = ["dep:fastembed", "dep:turbovec"]
 
 [dependencies]
 serde_json = "1"
-# Exact pins: the vectors must be what MIL - Offline's own build would produce.
+# Exact pins: the vectors must be what MoreInLaw - Offline's own build would produce.
 fastembed = { version = "=6.0.3", optional = true }
 turbovec = { version = "=1.0.0", optional = true }
 
