@@ -3,6 +3,7 @@ import { Alert, Autocomplete, Box, Button, Card, CardContent, CircularProgress, 
 import MyLocationOutlinedIcon from "@mui/icons-material/MyLocationOutlined";
 import { COUNTRIES, type CountryOption } from "../Utils/countries";
 import { checkLocation, setAccountCountry } from "../Utils/accountCountry";
+import { applyLocation } from "../Utils/countryChoice";
 import { extractApiError } from "../Utils/apiClient";
 
 /**
@@ -28,11 +29,10 @@ export default function CountryChooser({
     setLocationNote(null);
     const where = await checkLocation();
     setLocating(false);
+    setCountry((current) => applyLocation(current, where));
     if (where === "in_philippines") {
-      setCountry("PH");
       setLocationNote("You are in the Philippines.");
     } else if (where === "outside_philippines") {
-      if (country === "PH") setCountry(null);
       setLocationNote("You are outside the Philippines. Choose your country below.");
     } else {
       setLocationNote("Your location is not available. Choose your country below.");
@@ -83,7 +83,7 @@ export default function CountryChooser({
           getOptionLabel={(c) => `${c.flag} ${c.label}`}
           isOptionEqualToValue={(a, b) => a.code === b.code}
           renderInput={(params) => <TextField {...params} label="Country" />}
-          disabled={saving}
+          disabled={saving || locating}
           sx={{ mb: 2 }}
         />
         {error && (

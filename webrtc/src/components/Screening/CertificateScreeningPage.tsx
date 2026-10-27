@@ -1,4 +1,5 @@
 import { ChangeEvent, FormEvent, useEffect, useMemo, useState } from "react";
+import { isCountryMismatch } from "../Utils/countryChoice";
 import { useLocation } from "react-router-dom";
 import { useAppNavigate } from "../../hooks/useAppNavigate";
 import {
@@ -93,13 +94,16 @@ export default function CertificateScreeningPage() {
   const [country, setCountry] = useState<string | null | undefined>(undefined);
   const [choosingCountry, setChoosingCountry] = useState(false);
 
-  useEffect(() => {
+  const loadCountry = () =>
     getAccountCountry()
       .then(setCountry)
       .catch((err) => {
         console.error("[CertificateScreeningPage] failed to load country:", err);
         setCountry(null);
       });
+
+  useEffect(() => {
+    void loadCountry();
   }, []);
 
   const previewUrl = useMemo(() => {
@@ -286,6 +290,12 @@ export default function CertificateScreeningPage() {
       showAlert("Certificate submitted. Status is now Pending review.", "success");
     } catch (err) {
       const message = extractApiError(err);
+      // The country changed elsewhere since this page loaded: show the form it now needs.
+      if (isCountryMismatch(message)) {
+        void loadCountry();
+        showAlert("Your country was changed elsewhere, so this form was updated to match it. Please check it and send again.", "warning");
+        return;
+      }
       setError(message);
       showAlert(message, "danger");
       console.error("[CertificateScreeningPage] failed to submit screening request:", err);
@@ -363,6 +373,7 @@ export default function CertificateScreeningPage() {
             initialLawyerId={lawyerId}
             onChangeCountry={() => setChoosingCountry(true)}
             onSubmitted={(created) => setSubmissions((prev) => [created, ...prev])}
+            onCountryMismatch={() => void loadCountry()}
           />
         ) : (
         <Card
