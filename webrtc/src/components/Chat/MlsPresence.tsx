@@ -1,7 +1,8 @@
 import { useEffect, useRef } from "react";
 import { nip19 } from "nostr-tools";
 import { useTokenState } from "../States/AuthStates";
-import { getNamespacedAccountInfo } from "../Utils/AuthContext";
+import { getChatSigner, hasChatKey, subscribeChatSignerPaused } from "../Utils/chatSignerAccount";
+import type { ChatSigner } from "../Utils/chatSigner";
 import { CHAT_OFFLINE_DELIVERY, CHAT_TRANSPORT } from "../../config/api";
 import { isMlsSupported } from "../Utils/mlsEngine";
 import { getSharedMlsSession, ensureOwnKeyPackagePublished, KEY_PACKAGE_REFRESH_MS } from "../Utils/mlsEngineShared";
@@ -72,7 +73,7 @@ export default function MlsPresence() {
     CHAT_TRANSPORT === "mls" &&
     loggedIn &&
     (authContext === "client" || authContext === "lawyer") &&
-    !!getNamespacedAccountInfo().nsec &&
+    hasChatKey() &&
     isMlsSupported();
   // Presence never pulls chat to this tab, it only claims chat when no tab has it.
   const ownership = useChatOwnerGate(runsMlsChat ? npub : null, null);
@@ -85,9 +86,8 @@ export default function MlsPresence() {
       return; // only the two roles that participate in 1:1 MLS chat at all
     }
 
-    const accountInfo = getNamespacedAccountInfo();
-    if (accountInfo.signerType === "nip-07" || !accountInfo.nsec) {
-      return; // MLS needs the raw nsec, same gate useChat.ts uses
+    if (!hasChatKey()) {
+      return; // no key and no usable extension for this session: chat can't run
     }
     if (!isMlsSupported()) {
       return; // no WebAssembly support
@@ -95,9 +95,9 @@ export default function MlsPresence() {
     if (!chatMayRunHere()) {
       return; // another tab of this account runs chat; this effect re-runs if that changes
     }
-    const nsec = accountInfo.nsec as string;
-
     let cancelled = false;
+    let signer: ChatSigner | null = null;
+    let unsubscribePaused: (() => void) | null = null;
     let heartbeat: ReturnType<typeof setInterval> | null = null;
     let unregisterWelcome: (() => void) | null = null;
     let unregisterUnrouted: (() => void) | null = null;
@@ -123,12 +123,13 @@ export default function MlsPresence() {
         await new Promise((r) => setTimeout(r, PRESENCE_RETRY_MS));
         if (cancelled) return;
         try {
-          const session = await getSharedMlsSession(nsec);
+          if (!signer) return;
+          const session = await getSharedMlsSession(signer);
           const relays = await resolveMlsRelays([await session.publicKeyHex()], {
             fetchDmRelays,
             defaultRelays: DEFAULT_RELAYS,
           });
-          if (await ensureOwnKeyPackagePublished(nsec, relays)) {
+          if (await ensureOwnKeyPackagePublished(signer, relays)) {
             log(`key package published after ${keyPackageFailures} rejected attempt(s)`);
             keyPackageFailures = 0;
             return;
@@ -149,7 +150,15 @@ export default function MlsPresence() {
     };
 
     const attemptStart = async () => {
-      const session = await getSharedMlsSession(nsec);
+      const signerResult = await getChatSigner();
+      if (cancelled) return;
+      if (!signerResult.ok) {
+        log("no chat signer for this session:", signerResult.reason);
+        return;
+      }
+      const ownSigner = signerResult.signer;
+      signer = ownSigner;
+      const session = await getSharedMlsSession(ownSigner);
       if (cancelled) return;
       const ownPubkeyHex = await session.publicKeyHex();
       const relays = await resolveMlsRelays([ownPubkeyHex], { fetchDmRelays, defaultRelays: DEFAULT_RELAYS });
@@ -159,7 +168,7 @@ export default function MlsPresence() {
       // package, so nobody can START a conversation with this user. Retried in the
       // background (re-resolving relays each time) rather than thrown -- the inbox
       // below must still open, or existing conversations would go deaf too.
-      const published = await ensureOwnKeyPackagePublished(nsec, relays);
+      const published = await ensureOwnKeyPackagePublished(ownSigner, relays);
       if (cancelled) return;
       if (published) {
         log("presence established; key package published, starting heartbeat");
@@ -168,14 +177,9 @@ export default function MlsPresence() {
         void retryKeyPackage(1);
       }
       heartbeat = setInterval(() => {
-        void ensureOwnKeyPackagePublished(nsec, relays);
+        void ensureOwnKeyPackagePublished(ownSigner, relays);
       }, KEY_PACKAGE_REFRESH_MS);
-
-      const decoded = nip19.decode(nsec);
-      if (decoded.type !== "nsec" || cancelled) {
-        return;
-      }
-      const ownSk = decoded.data as Uint8Array;
+      if (cancelled) return;
 
       const ownNpub = nip19.npubEncode(ownPubkeyHex);
 
@@ -227,7 +231,21 @@ export default function MlsPresence() {
         return true;
       };
 
-      const inbox = getSharedInbox(session, ownPubkeyHex, ownSk, relays);
+      const inbox = getSharedInbox(session, ownSigner, relays);
+      // Shown on every page, not only Messages: while the extension withholds permission
+      // the mailbox can't be refreshed, so nobody new can start a chat with this person.
+      unsubscribePaused = subscribeChatSignerPaused((paused) => {
+        if (cancelled) return;
+        if (paused) {
+          showAlert(
+            "Chat needs your Nostr extension's permission. Unlock it and choose Try again in Messages, or others can't reach you in chat.",
+            "warning",
+          );
+          return;
+        }
+        inbox.retryRefused();
+        void ensureOwnKeyPackagePublished(ownSigner, relays);
+      });
       unregisterWelcome = inbox.registerWelcomeListener({
         onGroupJoined: ({ mlsGroupId, welcomeCreatedAt }) => {
           void (async () => {
@@ -358,6 +376,8 @@ export default function MlsPresence() {
           unregisterWelcome = null;
           unregisterUnrouted?.();
           unregisterUnrouted = null;
+          unsubscribePaused?.();
+          unsubscribePaused = null;
           catchUp?.stop();
           catchUp = null;
           await new Promise((r) => setTimeout(r, PRESENCE_RETRY_MS));
@@ -373,6 +393,7 @@ export default function MlsPresence() {
       }
       unregisterWelcome?.();
       unregisterUnrouted?.();
+      unsubscribePaused?.();
       catchUp?.stop();
     };
   }, [loggedIn, npub, authContext, ownership]);

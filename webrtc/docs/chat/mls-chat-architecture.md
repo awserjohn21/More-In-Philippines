@@ -60,16 +60,40 @@ What does what, and the one line to grep for it:
 | --- | --- | --- |
 | Real MLS state lives here | `mls-wasm/src/lib.rs` | `mdk: MDK<MdkMemoryStorage>` |
 | Snapshot export/import | `mls-wasm/src/storage/persist.rs` | `pub(crate) fn export_snapshot_bytes(storage: &MdkMemoryStorage)` |
-| JS engine API, restores from snapshot | `src/components/Utils/mlsEngine.ts` | `createEngine(secretKey: string, snapshotHex?: string, deviceId?: string)` |
+| JS engine API, restores from snapshot | `src/components/Utils/mlsEngine.ts` | `createEngine(pubkeyHex: string, snapshotHex?: string, deviceId?: string)` |
+| Everything that needs the account key | `src/components/Utils/chatSigner.ts` | `export interface ChatSigner {` |
+| Which signer this login gets | `src/components/Utils/chatSignerAccount.ts` | `export async function getChatSigner()` |
 | Chat in one tab per account | `src/components/Chat/chatTabLock.ts` | `export function createChatTabLock({` |
-| One engine per session | `src/components/Utils/mlsEngineShared.ts` | `getSharedMlsSession(nsec: string)` |
-| Relay I/O only, no own relay list | `src/components/Utils/mlsTransport.ts` | `openInbox(session, ownPubkeyHex, ownSecretKey, relays, handlers, pool)` |
+| One engine per session | `src/components/Utils/mlsEngineShared.ts` | `getSharedMlsSession(signer: ChatSigner)` |
+| Relay I/O only, no own relay list | `src/components/Utils/mlsTransport.ts` | `openInbox(session, signer, relays, handlers, pool, options)` |
 | Handshake + history replay | `src/components/Utils/mlsChatSocket.ts` | `private async loadHistory(groupId: string)` |
 | IndexedDB snapshot cache | `src/components/Utils/mlsStateCache.ts` | `putCachedMlsSnapshot(npub: string, snapshotHex: string)` |
 | Backend: pairing only, zero content | `src-rust/src/components/api/chat.rs` | `INSERT INTO conversations (user_a_id, user_b_id)` |
 
 That SQL line is the proof: two integer user ids, no message column. Nothing
 said in a chat is ever written there.
+
+**Signing: private key or extension.** The engine holds only the account's
+public key. The few things that need the secret go through one `ChatSigner`:
+signing the mailbox key (kind 30443, re-signed every 90 s), sealing and
+opening invitations (NIP-59), Blossom auth for attachments, and the logout
+deletion of this device's mailbox key. A private-key login signs with the key
+in the browser, exactly the nostr-tools calls used before; a NIP-07 extension
+login asks the extension (`signEvent`, `nip44.encrypt`/`decrypt`), which never
+hands the key over. Everything above the signer is the same code for both.
+
+- Extension requests run one at a time, each with a 60 s limit. After a
+  refusal or timeout the signer pauses: nothing reaches the extension until the
+  person presses Try again (`resumeChatSigner`), so timer-driven retries never
+  open a stack of prompts.
+- An extension user needs NIP-44 support (nos2x, Alby 3.7+) and the extension
+  set to the signed-in account; otherwise chat says which of the two is wrong.
+- Opened invitations are remembered per account (`mlsStateCache`,
+  `unwrapped:` keys), so a reload doesn't open days of replayed gift wraps
+  again: two extension round trips each. Other apps' DMs are stored only as
+  "not ours", never their content.
+- `VITE_CHAT_EXTENSION_SIGNER=false` turns extension chat off without a code
+  change.
 
 **Reload, step by step:**
 

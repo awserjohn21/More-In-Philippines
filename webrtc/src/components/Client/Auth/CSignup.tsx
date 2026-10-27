@@ -43,7 +43,7 @@ const CSignup = () => {
         e.preventDefault();
         try{
             if (!formData.name.trim()) {
-                showAlert('Please fill in all fields', 'warning')
+                showAlert('Please enter your name.', 'warning')
                 return;
             }
             navigate(redirect ? `/generatekey?redirect=${encodeURIComponent(redirect)}` : '/generatekey');
@@ -119,36 +119,26 @@ const CSignup = () => {
 
     return(
         <AuthPageShell maxWidth={480}>
+            <Box sx={{ display: "flex", alignItems: "center", gap: 1.25, mb: 2 }}>
+                <Typography sx={{ textTransform: "uppercase", letterSpacing: "0.1em", color: "text.secondary", fontWeight: 600, fontSize: "0.7rem" }}>
+                    Step 1 of 2
+                </Typography>
+                <Box sx={{ flex: 1, display: "flex", gap: 0.75 }}>
+                    <Box sx={{ flex: 1, height: 4, borderRadius: 2, bgcolor: "primary.main" }} />
+                    <Box sx={{ flex: 1, height: 4, borderRadius: 2, bgcolor: "divider" }} />
+                </Box>
+            </Box>
             <Chip label="CLIENT" size="small" variant="outlined" color="info" sx={{ mb: 2, fontWeight: 600, letterSpacing: "0.05em" }} />
             <Typography sx={{ fontFamily: '"Cormorant Garamond", serif', fontSize: "2rem", color: "text.primary", mb: 0.5 }}>
-                Sign up
+                Create your account
             </Typography>
             <Typography variant="body2" color="text.secondary" sx={{ mb: 3 }}>
                 {joiningSession
                     ? "You’re creating a client account to join a private session."
-                    : "Tell us who you are — we'll generate your Nostr keys next."}
+                    : "Your name is what lawyers see. Next we'll make your secret key: it's how you sign in, like a password."}
             </Typography>
 
             <Box component="form" onSubmit={verifyStep1}>
-                <Box sx={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 1, mb: 3 }}>
-                    <Avatar
-                        src={avatarPreview || undefined}
-                        sx={{ width: 96, height: 96, border: "2px solid", borderColor: "primary.main", bgcolor: "brand.surface2" }}
-                    >
-                        {!avatarPreview && <PersonIcon sx={{ fontSize: 44, color: "text.secondary" }} />}
-                    </Avatar>
-                    <input ref={avatarInputRef} type="file" accept="image/*" hidden onChange={handleImageUpload} />
-                    <Button
-                        size="small"
-                        variant="outlined"
-                        color="inherit"
-                        onClick={() => avatarInputRef.current?.click()}
-                        sx={{ borderRadius: 5, textTransform: "none", fontSize: "0.75rem" }}
-                    >
-                        {avatarPreview ? "Change Photo" : "Add Photo (optional)"}
-                    </Button>
-                </Box>
-
                 <Stack spacing={2}>
                     <TextField
                         label="Full name"
@@ -170,8 +160,26 @@ const CSignup = () => {
                                 {opt.label}
                             </li>
                         )}
-                        renderInput={(params) => <TextField {...params} label="Country" size="small" fullWidth />}
+                        renderInput={(params) => <TextField {...params} label="Country (optional)" size="small" fullWidth />}
                     />
+
+                    <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, flexWrap: "wrap" }}>
+                        <Avatar src={avatarPreview || undefined} sx={{ width: 40, height: 40, bgcolor: "brand.surface2" }}>
+                            {!avatarPreview && <PersonIcon sx={{ fontSize: 22, color: "text.secondary" }} />}
+                        </Avatar>
+                        <input ref={avatarInputRef} type="file" accept="image/*" hidden onChange={handleImageUpload} />
+                        <Button
+                            variant="text"
+                            color="inherit"
+                            onClick={() => avatarInputRef.current?.click()}
+                            sx={{ p: 0, minWidth: 0, textTransform: "none", fontWeight: 600, textDecoration: "underline" }}
+                        >
+                            {avatarPreview ? "Change photo" : "Add a photo"}
+                        </Button>
+                        <Typography variant="body2" color="text.secondary">
+                            Optional, you can add it later
+                        </Typography>
+                    </Box>
                 </Stack>
 
                 <Box sx={{ display: "flex", gap: 1.5, mt: 3 }}>
@@ -189,16 +197,15 @@ const CSignup = () => {
                         fullWidth
                         sx={{ borderRadius: 5, textTransform: "uppercase", letterSpacing: "0.08em", fontWeight: 700 }}
                     >
-                        Generate keys →
+                        Create my account →
                     </Button>
                 </Box>
             </Box>
 
-            <Box sx={{ mt: 2.5, textAlign: "center" }}>
-                <Link to="/login" style={{ color: "inherit", textDecoration: "none" }}>
-                    <Typography variant="body2" color="text.secondary">Back to Log in</Typography>
-                </Link>
-            </Box>
+            <Typography variant="body2" color="text.secondary" sx={{ mt: 2.5, textAlign: "center" }}>
+                Already have an account?{" "}
+                <Link to="/login" style={{ color: "inherit", fontWeight: 600 }}>Log in</Link>
+            </Typography>
         </AuthPageShell>
     )
 }

@@ -371,6 +371,19 @@ test("a terminal error does mark the line failed — that socket never retries",
 	expect(onStatusChanged.mock.calls.at(-1)?.[0].get(A.npub)).toBe("failed");
 });
 
+test("a line with no usable signer is failed; one waiting for the extension's permission is not", () => {
+	const onStatusChanged = jest.fn();
+	const manager = new RoomMlsManager({ onMessagesChanged: jest.fn(), onStatusChanged });
+	manager.openLine(A.npub);
+	manager.openLine(B.npub);
+
+	sockets.get(A.npub)!.handlers.onError?.("SIGNER_REFUSED");
+	sockets.get(B.npub)!.handlers.onError?.("SIGNER_EXTENSION_WRONG_ACCOUNT");
+	const statuses = onStatusChanged.mock.calls.at(-1)?.[0];
+	expect(statuses.get(A.npub)).toBe("connecting");
+	expect(statuses.get(B.npub)).toBe("failed");
+});
+
 test("closeAll tears down every open line", () => {
 	const manager = new RoomMlsManager({ onMessagesChanged: jest.fn(), onStatusChanged: jest.fn() });
 	manager.openLine(A.npub);

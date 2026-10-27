@@ -17,6 +17,8 @@ import api from "../../components/Utils/apiClient";
 import { getCachedPeerInvite, putCachedPeerInvite } from "../../components/Utils/mlsStateCache";
 import { useChatOwnership } from "../../components/Chat/chatOwnership";
 import { ensureChatOwnership } from "../../components/Chat/chatTabLock";
+import { resetChatSigner, resumeChatSigner } from "../../components/Utils/chatSignerAccount";
+import type { ChatSigner } from "../../components/Utils/chatSigner";
 
 let mockChatTransport: "websocket" | "nostr" | "mls" = "mls";
 let mockOfflineDelivery = false;
@@ -27,6 +29,7 @@ jest.mock("../../config/api", () => ({
 	get CHAT_OFFLINE_DELIVERY() {
 		return mockOfflineDelivery;
 	},
+	CHAT_EXTENSION_SIGNER: true,
 }));
 
 const mockEnqueue = jest.fn();
@@ -88,6 +91,7 @@ jest.mock("nostr-tools", () => ({
 		decode: jest.fn(() => ({ type: "nsec", data: new Uint8Array(32) })),
 		npubEncode: jest.fn((hex: string) => `npub-${hex}`),
 	},
+	getPublicKey: jest.fn(() => "ownhex"),
 }));
 
 jest.mock("../../components/Utils/chatCache", () => ({
@@ -114,6 +118,7 @@ const flush = async () => {
 };
 
 let registerWelcomeListener: jest.Mock;
+const retryRefusedMock = jest.fn();
 let welcomeHandlers: { onGroupJoined?: (info: { mlsGroupId: string; welcomeCreatedAt?: number }) => void } | undefined;
 let unroutedHandler: UnroutedMessageHandler | undefined;
 let session: { createMessage: jest.Mock } & Record<string, unknown>;
@@ -168,6 +173,7 @@ describe("MlsPresence", () => {
 				unroutedHandler = handler;
 				return jest.fn();
 			}),
+			retryRefused: retryRefusedMock,
 		});
 	});
 
@@ -204,9 +210,12 @@ describe("MlsPresence", () => {
 		render(<MlsPresence />);
 		await flush();
 
-		expect(getSharedMlsSession).toHaveBeenCalledWith("nsec1xxx");
+		expect(getSharedMlsSession).toHaveBeenCalledWith(expect.objectContaining({ kind: "nsec", pubkeyHex: "ownhex" }));
 		expect(resolveMlsRelays).toHaveBeenCalledWith(["ownhex"], expect.objectContaining({ defaultRelays: ["wss://relay.test"] }));
-		expect(ensureOwnKeyPackagePublished).toHaveBeenCalledWith("nsec1xxx", ["wss://relay.test"]);
+		expect(ensureOwnKeyPackagePublished).toHaveBeenCalledWith(
+			expect.objectContaining({ kind: "nsec", pubkeyHex: "ownhex" }),
+			["wss://relay.test"],
+		);
 		expect(getSharedInbox).toHaveBeenCalled();
 	});
 
@@ -440,7 +449,10 @@ describe("MlsPresence", () => {
 		expect(getSharedInbox).not.toHaveBeenCalled();
 
 		await jest.advanceTimersByTimeAsync(5_000);
-		expect(ensureOwnKeyPackagePublished).toHaveBeenCalledWith("nsec1xxx", ["wss://relay.test"]);
+		expect(ensureOwnKeyPackagePublished).toHaveBeenCalledWith(
+			expect.objectContaining({ kind: "nsec", pubkeyHex: "ownhex" }),
+			["wss://relay.test"],
+		);
 		expect(getSharedInbox).toHaveBeenCalled();
 
 		jest.useRealTimers();
@@ -611,6 +623,47 @@ describe("MlsPresence", () => {
 			act(() => useChatOwnership.setState({ status: "elsewhere" }));
 			await flush();
 			expect(unregisterWelcome).toHaveBeenCalled();
+		});
+	});
+	describe("signed in with a NIP-07 extension", () => {
+		const EXT_HEX = "e".repeat(64);
+		beforeEach(() => {
+			resetChatSigner();
+			(getNamespacedAccountInfo as jest.Mock).mockReturnValue({ signerType: "nip-07", pubkey: EXT_HEX });
+			(window as unknown as { nostr?: unknown }).nostr = {
+				getPublicKey: jest.fn(async () => EXT_HEX),
+				signEvent: jest.fn().mockRejectedValueOnce(new Error("denied")),
+				nip44: { encrypt: jest.fn(), decrypt: jest.fn() },
+			};
+		});
+		afterEach(() => {
+			delete (window as unknown as { nostr?: unknown }).nostr;
+			resetChatSigner();
+		});
+
+		it("keeps presence for an extension login, through the extension signer", async () => {
+			render(<MlsPresence />);
+			await flush();
+
+			expect(getSharedMlsSession).toHaveBeenCalledWith(expect.objectContaining({ kind: "nip-07", pubkeyHex: EXT_HEX }));
+			expect(getSharedInbox).toHaveBeenCalled();
+		});
+
+		it("asks once for the extension's permission after a refusal, and resumes on Try again", async () => {
+			render(<MlsPresence />);
+			await flush();
+			const signer = (getSharedMlsSession as jest.Mock).mock.calls[0][0] as ChatSigner;
+			const publishesBefore = (ensureOwnKeyPackagePublished as jest.Mock).mock.calls.length;
+
+			await act(async () => {
+				await signer.signEvent({ kind: 1, content: "", tags: [], created_at: 1 }).catch(() => {});
+			});
+			expect(showAlert).toHaveBeenCalledWith(expect.stringMatching(/extension/i), "warning");
+
+			await act(async () => resumeChatSigner());
+			await flush();
+			expect(retryRefusedMock).toHaveBeenCalled();
+			expect((ensureOwnKeyPackagePublished as jest.Mock).mock.calls.length).toBeGreaterThan(publishesBefore);
 		});
 	});
 });

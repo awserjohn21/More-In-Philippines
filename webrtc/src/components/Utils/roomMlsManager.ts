@@ -9,6 +9,7 @@ import {
 } from "./roomChatCache";
 import { convertToHex } from "./NostrUtilsGlobal";
 import { forgetChatLine } from "./chatDiagnostics";
+import { SIGNER_REFUSED } from "./chatSignerAccount";
 
 /**
  * roomMlsManager — pairwise MLS fan-out for video-room chat (AD-100-ish room
@@ -50,11 +51,13 @@ const echoKey = (m: { created_at: string; body: string }) => `${m.created_at}|${
 
 export type LineStatus = "connecting" | "open" | "failed";
 
-/** The only `onError` codes that actually stop a line for good — all three are
- * constructor aborts in `MlsChatSocket`, after which it never retries. Every
- * other code (`MLS_SETUP_FAILED`, `MLS_HANDSHAKE_TIMEOUT`, …) is raised from
- * inside a loop that carries on trying, so it must not be treated as final. */
-const TERMINAL_LINE_ERRORS = new Set(["NIP07_UNSUPPORTED", "INVALID_PEER_NPUB", "INVALID_NSEC"]);
+/** The only `onError` codes that actually stop a line for good: `MlsChatSocket` gives up
+ * after them (bad peer, bad stored key, or no usable signer, e.g. no extension). Every
+ * other code (`MLS_SETUP_FAILED`, `MLS_HANDSHAKE_TIMEOUT`, `SIGNER_REFUSED`, …) is raised
+ * from inside a loop that carries on trying, so it must not be treated as final. */
+const TERMINAL_LINE_ERRORS = new Set(["INVALID_PEER_NPUB", "INVALID_NSEC"]);
+const isTerminalLineError = (code: string) =>
+  TERMINAL_LINE_ERRORS.has(code) || (code.startsWith("SIGNER_") && code !== SIGNER_REFUSED);
 
 export interface RoomChatMessage extends ChatMessage {
   /** Which pairwise line (the other participant's npub) this message arrived
@@ -262,7 +265,7 @@ export class RoomMlsManager {
         // "Can't reach the other participants" and, with all-peers gating, the
         // composer stayed locked while messages were flowing perfectly well.
         // An already-open line is never downgraded for the same reason.
-        if (line.status === "open" || !TERMINAL_LINE_ERRORS.has(code)) {
+        if (line.status === "open" || !isTerminalLineError(code)) {
           return;
         }
         line.status = "failed";

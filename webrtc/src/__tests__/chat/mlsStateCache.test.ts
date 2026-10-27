@@ -4,8 +4,11 @@ import {
 	clearMlsStateCache,
 	getCachedCreatedGroup,
 	getCachedMlsSnapshot,
+	getCachedUnwrap,
+	pruneCachedUnwraps,
 	putCachedCreatedGroup,
 	putCachedMlsSnapshot,
+	putCachedUnwrap,
 } from "../../components/Utils/mlsStateCache";
 
 describe("mlsStateCache", () => {
@@ -59,5 +62,34 @@ describe("the record of a room this account built", () => {
 	it("an older record without the flag reads back without it", async () => {
 		await putCachedCreatedGroup("npubF", "peerhex", { groupId: "room-2", at: 100 });
 		expect(await getCachedCreatedGroup("npubF", "peerhex")).toEqual({ groupId: "room-2", at: 100 });
+	});
+});
+
+// Gift wraps already opened, so a reload replaying days of them doesn't open each again (two
+// extension round trips each for a NIP-07 login).
+describe("the record of opened gift wraps", () => {
+	const rumor = { kind: 444, content: "welcome", tags: [], created_at: 1, pubkey: "peer", id: "r1" };
+
+	it("remembers an invitation, and a wrap that wasn't ours", async () => {
+		await putCachedUnwrap("npubW", "wrap-1", 1_000, rumor);
+		await putCachedUnwrap("npubW", "wrap-2", 1_000, null);
+		expect(await getCachedUnwrap("npubW", "wrap-1")).toEqual(rumor);
+		expect(await getCachedUnwrap("npubW", "wrap-2")).toBeNull();
+		expect(await getCachedUnwrap("npubW", "wrap-3")).toBeUndefined();
+	});
+
+	it("forgets wraps older than the replay window, keeping newer ones", async () => {
+		await putCachedUnwrap("npubP", "old", 100, rumor);
+		await putCachedUnwrap("npubP", "new", 900, rumor);
+		await pruneCachedUnwraps("npubP", 500);
+		expect(await getCachedUnwrap("npubP", "old")).toBeUndefined();
+		expect(await getCachedUnwrap("npubP", "new")).toEqual(rumor);
+		expect(await getCachedMlsSnapshot("npubP")).toBeNull();
+	});
+
+	it("is wiped at logout with the rest of the chat keys", async () => {
+		await putCachedUnwrap("npubL", "wrap-1", 1_000, rumor);
+		await clearMlsStateCache("npubL");
+		expect(await getCachedUnwrap("npubL", "wrap-1")).toBeUndefined();
 	});
 });

@@ -1,4 +1,5 @@
 import { openDB, deleteDB, type IDBPDatabase } from "idb";
+import type { Rumor } from "./chatSigner";
 
 /**
  * Per-user IndexedDB persistence for the MLS engine's exported snapshot
@@ -208,6 +209,74 @@ export async function putCachedDeviceId(npub: string, deviceId: string): Promise
     db.close();
   } catch {
     // Best-effort, like the snapshot: a lost id only makes the next start a new device.
+  }
+}
+
+/**
+ * Gift wraps this account already opened, keyed by wrap id: the invitation inside, or null for
+ * one that wasn't ours. A reload replays days of wraps, and opening each again costs two
+ * extension round trips for a NIP-07 login. Only invitations are kept: anything else (another
+ * app's DM to this account) is stored as null, never its content.
+ */
+const UNWRAP_KEY_PREFIX = "unwrapped:";
+
+interface UnwrapRecord {
+  /** The wrap's own `created_at`, which the inbox subscription's `since` filters on. */
+  wrapCreatedAt: number;
+  rumorJson: string | null;
+}
+
+/** The invitation a wrap held, null if it wasn't ours, or undefined if it hasn't been opened. */
+export async function getCachedUnwrap(npub: string, wrapId: string): Promise<Rumor | null | undefined> {
+  if (!canUseIndexedDB()) {
+    return undefined;
+  }
+  try {
+    const db = await openCacheDb(npub);
+    const value = (await db.get(STORE_NAME, `${UNWRAP_KEY_PREFIX}${wrapId}`)) as UnwrapRecord | undefined;
+    db.close();
+    if (!value) return undefined;
+    return value.rumorJson === null ? null : (JSON.parse(value.rumorJson) as Rumor);
+  } catch {
+    return undefined;
+  }
+}
+
+export async function putCachedUnwrap(
+  npub: string,
+  wrapId: string,
+  wrapCreatedAt: number,
+  rumor: Rumor | null,
+): Promise<void> {
+  if (!canUseIndexedDB()) {
+    return;
+  }
+  try {
+    const db = await openCacheDb(npub);
+    const record: UnwrapRecord = { wrapCreatedAt, rumorJson: rumor === null ? null : JSON.stringify(rumor) };
+    await db.put(STORE_NAME, record, `${UNWRAP_KEY_PREFIX}${wrapId}`);
+    db.close();
+  } catch {
+    // Best-effort: a lost record only means that wrap is opened again next time.
+  }
+}
+
+/** Drop records for wraps older than `sinceS`, which the inbox no longer asks relays for. */
+export async function pruneCachedUnwraps(npub: string, sinceS: number): Promise<void> {
+  if (!canUseIndexedDB()) {
+    return;
+  }
+  try {
+    const db = await openCacheDb(npub);
+    const range = IDBKeyRange.bound(UNWRAP_KEY_PREFIX, `${UNWRAP_KEY_PREFIX}\uffff`);
+    const tx = db.transaction(STORE_NAME, "readwrite");
+    for (let cursor = await tx.store.openCursor(range); cursor; cursor = await cursor.continue()) {
+      if ((cursor.value as UnwrapRecord).wrapCreatedAt < sinceS) await cursor.delete();
+    }
+    await tx.done;
+    db.close();
+  } catch {
+    // Best-effort, like every write here.
   }
 }
 

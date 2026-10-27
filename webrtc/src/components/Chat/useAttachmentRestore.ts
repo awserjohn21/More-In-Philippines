@@ -1,13 +1,13 @@
 import { useCallback, useRef, useState } from "react";
 import { restoreAttachment } from "../Utils/blossomBlob";
-import { getNamespacedAccountInfo } from "../Utils/AuthContext";
+import { requireChatSigner } from "../Utils/chatSignerAccount";
 import { CHAT_BLOSSOM_URL } from "../../config/api";
 
 /**
  * Self-service restore of one or more lifecycle-withdrawn attachments (AD-101 Phase 6). Owns the
- * nsec lookup, the `restoreAttachment` call, and per-hash in-flight/error state -- keyed by
+ * signer lookup, the `restoreAttachment` call, and per-hash in-flight/error state -- keyed by
  * ciphertext sha so one hook instance can drive a whole archive panel's Restore-all as well as a
- * single `AttachmentBubble`'s button, without either caller re-implementing the nsec lookup.
+ * single `AttachmentBubble`'s button, without either caller re-implementing the signer lookup.
  *
  * Deliberately does NOT own "what to reload afterwards": a bubble re-decrypts and repaints its
  * canvas, a panel row just refetches the status map. `restore()` returns a boolean rather than
@@ -25,12 +25,7 @@ export function useAttachmentRestore() {
 		setInFlight((prev) => new Set(prev).add(ciphertextSha));
 		errorsRef.current.delete(ciphertextSha);
 		try {
-			const accountInfo = getNamespacedAccountInfo();
-			const nsec = accountInfo.nsec as string | undefined;
-			if (!nsec) {
-				throw new Error("Sign in with your private key to restore attachments");
-			}
-			await restoreAttachment(ciphertextSha, CHAT_BLOSSOM_URL, nsec);
+			await restoreAttachment(ciphertextSha, CHAT_BLOSSOM_URL, await requireChatSigner());
 			return true;
 		} catch (e) {
 			errorsRef.current.set(ciphertextSha, e instanceof Error ? e.message : "Failed to restore this attachment");
