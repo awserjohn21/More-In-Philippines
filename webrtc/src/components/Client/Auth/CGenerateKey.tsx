@@ -103,12 +103,14 @@ function CGenerateKey() {
                     displayName: registerData.name,
                     profilePicture: fileUrl,
                     banner: defaultBannerPic,
+                    country: registerData.country || undefined,
                 });
             } else {
                 await publishMetadataExtension({
                     displayName: registerData.name,
                     profilePicture: fileUrl,
                     banner: defaultBannerPic,
+                    country: registerData.country || undefined,
                 });
             }
 

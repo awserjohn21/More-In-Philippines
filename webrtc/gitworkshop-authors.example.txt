@@ -1,0 +1,25 @@
+# Who shows as which GitHub account on the GitHub mirror.
+#
+# Copy this file to gitworkshop-authors.txt (gitignored) and list real people
+# there, never here: this file is committed and published.
+# webrtc/scripts/gitworkshop/to-github.sh reads it.
+#
+# One line per email a person commits as, MoreInLaw - Offline's format, so the
+# same list serves both repositories:
+#   <email>  <username>  <npub>
+# - email:    the GitHub no-reply email (<id>+<username>@users.noreply.github.com)
+#             is the one the mirror writes; other emails are kept for
+#             MoreInLaw - Offline and change nothing here
+# - username: the GitHub account the npub's commits show as
+# - npub:     the developer's Nostr identity, as on gitworkshop
+# An npub becomes a GitHub account only with one username and one no-reply
+# line. The team npub (several people) and any npub not listed here stay
+# npubs on GitHub, and the copy names them. Lines starting with # are ignored.
+#
+# Adding a line later is safe: commits already on GitHub keep their names,
+# and only that person's later commits show their GitHub account.
+
+12345678+octocat@users.noreply.github.com  octocat    npub1qpzry9x8gf2tvdw0s3jn54khce6mua7lqpzry9x8gf2tvdw0s3jn54khce
+octocat@laptop.example                     octocat    npub1qpzry9x8gf2tvdw0s3jn54khce6mua7lqpzry9x8gf2tvdw0s3jn54khce
+former.dev@mail.example                    formerdev  npub1zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz
+left.too@mail.example                      lefttoo    npub1zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz

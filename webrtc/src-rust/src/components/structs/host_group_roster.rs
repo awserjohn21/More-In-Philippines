@@ -11,10 +11,11 @@ pub struct HostGroupRosterMember {
     pub npub: String,
 }
 
-/// `GET /api/host/organization/roster` response.
+/// `GET /api/host/organization/roster` response. `member_count` is what the last publish
+/// listed; `current_member_count` is who the next one would.
 #[derive(Debug, Serialize)]
 pub struct HostGroupRosterResponse {
-    pub members: Vec<HostGroupRosterMember>,
+    pub current_member_count: i64,
     pub last_event_id: Option<String>,
     pub last_published_at: Option<chrono::DateTime<chrono::Utc>>,
     pub member_count: i32,

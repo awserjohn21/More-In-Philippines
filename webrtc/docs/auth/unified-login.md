@@ -6,7 +6,7 @@
 
 ## Context
 
-MIL - Online ships **five separate login pages**, one per persona, each duplicating the same
+MoreInLaw - Online ships **five separate login pages**, one per persona, each duplicating the same
 challenge → sign → verify flow against its own backend endpoint:
 
 | Role | Page | Route | Endpoint |
@@ -226,7 +226,7 @@ it.)
 Renders either a terminal status panel (staff `pending_approval` / non-`ok`, with a "use a
 different key" reset) or the form: nsec field with show/hide, submit, divider, **"Use Extension
 (NIP-07)"**, error `Alert`, and a `/signup` footer. `USER_NOT_FOUND` gets its own panel — "This key
-isn't registered on MIL - Online" plus a primary **Create an account** button and a "try a different
+isn't registered on MoreInLaw - Online" plus a primary **Create an account** button and a "try a different
 key" reset. Narrow errors with `extractApiError` from `apiClient.ts` — mandated by
 `.github/instructions/error-handling.instructions.md`, which all five current pages violate with ad-hoc
 `err.response?.data?.error`.

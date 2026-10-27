@@ -9,7 +9,6 @@ import {
 } from '@mui/material';
 import api, { extractApiError } from '../../Utils/apiClient';
 import { showAlert } from '../../Utils/AlertContext';
-import { notifyLawyer, bookingCancelledDmBody } from '../../Utils/notifyMessaging';
 
 /**
  * Client-owned booking cancellation confirmation. Mirrors the confirm-dialog pattern
@@ -21,17 +20,11 @@ export default function CancelBookingDialog({
   open,
   onClose,
   slotId,
-  lawyerNpub,
-  dateDisplay,
-  timeDisplay,
   onCancelled,
 }: {
   open: boolean;
   onClose: () => void;
   slotId: number;
-  lawyerNpub: string | null;
-  dateDisplay: string;
-  timeDisplay: string;
   onCancelled: () => void;
 }) {
   const [submitting, setSubmitting] = useState(false);
@@ -57,17 +50,6 @@ export default function CancelBookingDialog({
         showAlert('Booking cancelled. A refund is being processed.', 'success');
       } else {
         showAlert('Booking cancelled.', 'success');
-      }
-
-      if (lawyerNpub) {
-        try {
-          await notifyLawyer(
-            lawyerNpub,
-            bookingCancelledDmBody({ dateDisplay, timeDisplay, lightningAddress: lightningContact })
-          );
-        } catch (e) {
-          console.error('notifyLawyer failed after cancellation:', e);
-        }
       }
 
       onCancelled();

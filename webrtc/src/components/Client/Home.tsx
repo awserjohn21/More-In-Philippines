@@ -645,9 +645,6 @@ export function ConsultationCard({
           open={cancelOpen}
           onClose={() => setCancelOpen(false)}
           slotId={consultation.slotId}
-          lawyerNpub={consultation.lawyerNpub}
-          dateDisplay={consultation.date}
-          timeDisplay={consultation.time}
           onCancelled={() => onChanged?.()}
         />
       )}

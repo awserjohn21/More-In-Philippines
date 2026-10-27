@@ -82,7 +82,7 @@ The `watchPosition` error handler treated a TIMEOUT error (code 3) identically t
 
 ## Product
 
-The Available Lawyers page (`webrtc/src/components/Client/Lawyers/lawyers.tsx`) is the public-facing directory for clients to find and book verified lawyers on MIL - Online.
+The Available Lawyers page (`webrtc/src/components/Client/Lawyers/lawyers.tsx`) is the public-facing directory for clients to find and book verified lawyers on MoreInLaw - Online.
 
 **Core features:**
 

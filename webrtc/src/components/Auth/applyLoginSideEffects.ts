@@ -18,7 +18,7 @@ const HOST_ROLES: LoginRole[] = ["super_admin", "paralegal"];
 
 export function applyLoginSideEffects(
   resp: UnifiedLoginResponse,
-  // Only what gets stored, so the MIL - Offline bridge can run the same
+  // Only what gets stored, so the MoreInLaw - Offline bridge can run the same
   // effects as every login page. `vd-bridge`: VD keeps the key, so a session
   // signed in that way holds no nsec and cannot sign anything here.
   signer: Pick<LoginSigner, "pubkeyHex" | "nsec"> & {

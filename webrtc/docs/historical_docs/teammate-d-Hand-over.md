@@ -3,8 +3,7 @@
 # teammate-d-Dev Hand-Over
 
 **Scope**: everything on `teammate-d-dev` that isn't on `main` (merge-base `330c29f`).
-**Size**: 664 commits, ~125k insertions / 16k deletions across 664 files, ~12 contributors
-(heaviest: Nuli, HZpyro99, teammate-e, rcbernos, John, [redacted], annzzz37).
+**Size**: 664 commits, ~125k insertions / 16k deletions across 664 files, ~12 contributors.
 This branch absorbed multiple feature branches (`UI/UX-Rework`, `teammate-a-dev`, `teammate-f-dev`,
 `ann-dev`, `ralph-dev`, `lawyer-affidavit`, `lawyer-signup`, `paywall-server-dev_orticio`,
 `test_runner_main`) via the PR merges visible in `git log --oneline main..teammate-d-dev`.

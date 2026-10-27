@@ -5,7 +5,6 @@ import {
   Box, Typography, Stack, Avatar, Chip, Button, IconButton,
   TextField, CircularProgress, Alert, Skeleton,
   useTheme, useMediaQuery,
-  Dialog, DialogTitle, DialogContent,
   Badge, Tooltip,
 } from "@mui/material";
 import ArrowBackIcon from "@mui/icons-material/ArrowBack";
@@ -18,12 +17,13 @@ import ChatDiagPanel from "../Chat/ChatDiagPanel";
 import { useChatDiagToggle } from "../Chat/chatDiagVisibility";
 import FolderOutlinedIcon from "@mui/icons-material/FolderOutlined";
 import api, { extractApiError } from "../Utils/apiClient";
-import { convertToHex, fetchMetadata, fetchMetadataMany } from "../Utils/NostrUtilsGlobal";
-import { directoryLawyerName, legalNameOf } from "../Utils/npubDisplay";
+import { convertToHex, fetchMetadata } from "../Utils/NostrUtilsGlobal";
 import { showAlert } from "../Utils/AlertContext";
+import NewMessageDialog from "./NewMessageDialog";
 import { UNSENT_WAITING_TEXT, confirmDiscardUnsent } from "../Chat/unsentGuard";
 import { useChat } from "../../hooks/useChat";
 import { CHAT_TRANSPORT } from "../../config/api";
+import { serverChatSummary } from "../Chat/serverChatSummary";
 import { chatEncryptionLabel } from "../Utils/chatEncryptionLabel";
 import type { ChatAttachment } from "../Utils/chatSocket";
 import { getCachedPeerActivity } from "../Utils/chatCache";
@@ -34,6 +34,7 @@ import { AttachmentBubble } from "../Chat/AttachmentBubble";
 import { ownBubbleColors } from "../Chat/messageBubble";
 import MessageMeta from "../Chat/MessageMeta";
 import { ChatElsewhereNotice } from "../Chat/ChatElsewhereNotice";
+import { ChatUnavailableNotice } from "../Chat/ChatUnavailableNotice";
 import { AttachmentArchivePanel } from "../Chat/AttachmentArchivePanel";
 import { useConversationAttachments } from "../Chat/useConversationAttachments";
 import { buildArchiveRows } from "../Utils/attachmentArchive";
@@ -99,10 +100,7 @@ function mapConversation(row: ConversationApiRow): Conversation {
     peerNpub: row.peer_npub,
     peerProfilePic: row.peer_profile_pic,
     displayName: shortNpub(row.peer_npub),
-    lastMessageAt: row.last_message_at,
-    lastBody: row.last_message_body,
-    lastMessageIsMine: row.last_message_sender_user_id !== null && row.last_message_sender_user_id !== row.peer_user_id,
-    unread: row.unread_count,
+    ...serverChatSummary(row, CHAT_TRANSPORT),
   };
 }
 
@@ -128,9 +126,8 @@ export default function ClientMessages() {
   // "New message" picker — lets a client open a thread with any approved lawyer
   // instead of only replying to threads started from a booking page.
   const [composeOpen, setComposeOpen] = useState(false);
-  const [lawyerOptions, setLawyerOptions] = useState<{ npub: string; name: string; legalName?: string }[]>([]);
-  const [lawyersLoading, setLawyersLoading] = useState(false);
   const [startingNpub, setStartingNpub] = useState<string | null>(null);
+  const [startError, setStartError] = useState<string | null>(null);
 
   const threadRef = useRef<HTMLDivElement>(null);
 
@@ -344,44 +341,10 @@ export default function ClientMessages() {
     if (ownNpub) markPeerReadAt(ownNpub, selectedNpub, latest);
   }, [selectedNpub, messages, isMobile, mobileView]);
 
-  /** Approved-lawyer roster for the picker, with real Nostr display names. */
-  const loadLawyerOptions = useCallback(async () => {
-    setLawyersLoading(true);
-    try {
-      const { data } = await api.get<{ id: number; npub: string; nostr_display_name?: string | null; verified_name?: string | null }[]>("/db_api/lawyers");
-      const rows = (data ?? []).filter((l) => l.npub);
-      // Show the roster immediately; names resolve in as Nostr answers.
-      setLawyerOptions(rows.map((l) => ({ npub: l.npub, name: directoryLawyerName(l), legalName: legalNameOf(l) })));
-      // One batched lookup: a request per lawyer is refused by public relays.
-      const hexByNpub = new Map<string, string>();
-      for (const l of rows) {
-        const hex = convertToHex(l.npub);
-        if (hex) hexByNpub.set(l.npub, hex);
-      }
-      const profiles = await fetchMetadataMany([...hexByNpub.values()]).catch(() => null);
-      if (profiles) {
-        setLawyerOptions((prev) =>
-          prev.map((o) => {
-            const meta = profiles.get(hexByNpub.get(o.npub) ?? "");
-            const name = meta?.display_name || meta?.name;
-            return !o.legalName && name?.trim() ? { ...o, name: name.trim() } : o;
-          }),
-        );
-      }
-    } catch {
-      setLawyerOptions([]);
-    } finally {
-      setLawyersLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    if (composeOpen && lawyerOptions.length === 0) void loadLawyerOptions();
-  }, [composeOpen, lawyerOptions.length, loadLawyerOptions]);
-
   /** Opens (or creates) the thread with a lawyer, then selects it. */
   const startConversation = useCallback(async (npub: string) => {
     setStartingNpub(npub);
+    setStartError(null);
     try {
       // Resolves or creates server-side, so this is safe for a first-ever thread.
       await api.get(`/api/chat/conversations/with/${npub}`);
@@ -390,7 +353,7 @@ export default function ClientMessages() {
       setMobileView("thread");
       setComposeOpen(false);
     } catch (err) {
-      setErrorMsg(extractApiError(err));
+      setStartError(extractApiError(err));
     } finally {
       setStartingNpub(null);
     }
@@ -599,7 +562,7 @@ export default function ClientMessages() {
                       </Typography>
                     )}
                   </Stack>
-                  <Typography variant="caption" color="text.secondary" noWrap sx={{ mt: 0.25 }}>
+                  <Typography variant="caption" color="text.secondary" noWrap sx={{ mt: 0.25, display: "block" }}>
                     {preview}
                   </Typography>
                 </Box>
@@ -788,6 +751,7 @@ export default function ClientMessages() {
               <ChatElsewhereNotice />
             </Box>
           )}
+          {status === "unavailable" && <ChatUnavailableNotice sx={{ mt: 1 }} />}
           {status === "closed" && (
             <Alert severity="warning" sx={{ mt: 1 }}>
               Connection closed. <Button size="small" onClick={() => window.location.reload()}>Reload</Button>
@@ -829,58 +793,13 @@ export default function ClientMessages() {
         />
       )}
 
-      {/* New-message picker. The roster is the same approved-lawyer list the rest
-          of the client view uses; selecting one resolves-or-creates the thread. */}
-      <Dialog
+      <NewMessageDialog
         open={composeOpen}
-        onClose={() => setComposeOpen(false)}
-        maxWidth="xs"
-        fullWidth
-        slotProps={{ paper: { sx: { borderRadius: 3 } } }}
-      >
-        <DialogTitle sx={{ pb: 1 }}>
-          <Typography variant="overline" color="primary.main" sx={{ display: "block", lineHeight: 1.6 }}>
-            New message
-          </Typography>
-          <Typography variant="h6" sx={{ fontWeight: 600 }}>Choose a lawyer</Typography>
-        </DialogTitle>
-        <DialogContent>
-          {lawyersLoading && lawyerOptions.length === 0 && (
-            <Box sx={{ display: "flex", justifyContent: "center", py: 4 }}>
-              <CircularProgress size={24} />
-            </Box>
-          )}
-          {!lawyersLoading && lawyerOptions.length === 0 && (
-            <Typography variant="body2" color="text.secondary" sx={{ py: 3, textAlign: "center" }}>
-              No lawyers are available to message right now.
-            </Typography>
-          )}
-          <Stack spacing={1} sx={{ py: 1 }}>
-            {lawyerOptions.map((opt) => (
-              <Box
-                key={opt.npub}
-                onClick={() => { if (!startingNpub) void startConversation(opt.npub); }}
-                sx={{
-                  display: "flex", alignItems: "center", gap: 1.5,
-                  px: 1.5, py: 1.25, borderRadius: 1,
-                  border: "1px solid", borderColor: "divider",
-                  cursor: startingNpub ? "default" : "pointer",
-                  opacity: startingNpub && startingNpub !== opt.npub ? 0.5 : 1,
-                  "&:hover": startingNpub ? undefined : { borderColor: "primary.main" },
-                }}
-              >
-                <Avatar sx={{ width: 36, height: 36 }}>
-                  {opt.name.charAt(0).toUpperCase()}
-                </Avatar>
-                <Typography variant="body2" sx={{ flex: 1, minWidth: 0, wordBreak: "break-all" }}>
-                  {opt.name}
-                </Typography>
-                {startingNpub === opt.npub && <CircularProgress size={18} />}
-              </Box>
-            ))}
-          </Stack>
-        </DialogContent>
-      </Dialog>
+        onClose={() => { setComposeOpen(false); setStartError(null); }}
+        onPick={(npub) => void startConversation(npub)}
+        startingNpub={startingNpub}
+        startError={startError}
+      />
     </Box>
   );
 }

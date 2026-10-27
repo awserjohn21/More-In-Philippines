@@ -1,14 +1,14 @@
-# Auto Drafter — Codebase Brief
+# MoreInLaw - Online — Codebase Brief
 
 > **⚠️ Outdated snapshot (2026-04-27).** This document predates several major features now documented in the repo-root `CLAUDE.md` — MLS/Marmot end-to-end encrypted chat, account badges (all roles), the paralegal role and Host Dashboard tab-permissions matrix, and GitHub-issue-based ticketing (Tech Admin and its in-app ticket board were later removed entirely). Treat this file as historical context only; **CLAUDE.md is the current source of truth.**
 
 This file is the shared context for every future onboarding and engineering
-session on Auto Drafter. It is grounded in the actual files on disk as of
+session on MoreInLaw - Online. It is grounded in the actual files on disk as of
 **2026-04-27** on branch `ralph-dev` (uncommitted changes included). It is
 not a marketing document — see [README.md](README.md) for that.
 
 > **Note for anyone reading the original onboarding brief:** that brief
-> framed Auto Drafter as a Tauri app with `src-tauri/src/` as the Rust
+> framed MoreInLaw - Online as a Tauri app with `src-tauri/src/` as the Rust
 > backend. There is no Tauri in this repo. The Rust backend is Actix-web
 > at `webrtc/src-rust/`, served as an HTTPS API to a browser SPA. The
 > brief also said signup is a 4-step flow; the code is 5 steps. Both

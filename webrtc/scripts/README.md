@@ -118,7 +118,7 @@ It fails when:
 
 # Releases
 
-Versions follow [SemVer](https://semver.org) and MIL - Offline's convention: tag `v0.9.0`, title
+Versions follow [SemVer](https://semver.org) and MoreInLaw - Offline's convention: tag `v0.9.0`, title
 "MIL - Online 0.9.0 (alpha)". Cut one from GitHub → Actions → **Release** → Run workflow, with the
 version (no `v`) and a stage. It only accepts a commit that already passed CI on `main`, labels
 that commit's images in Artifact Registry with the version (nothing is rebuilt), and creates the
@@ -138,5 +138,22 @@ bash webrtc/scripts/release-notes.sh v0.9.1 origin/main
 This is why commit messages matter: a `fix(video): ...` subject is exactly the line QA reads.
 
 - `0.9.x`: QA builds. `1.0.0-rc.N`: launch candidates. `1.0.0`: launch.
-- Then: bug fix → PATCH, new feature → MINOR, a change that breaks the MIL - Offline app's use of
+- Then: bug fix → PATCH, new feature → MINOR, a change that breaks the MoreInLaw - Offline app's use of
   the API → MAJOR.
+
+# `deploy/deploy-test.sh`
+
+For after the move to gitworkshop, when nothing deploys from GitHub: a maintainer deploys one
+commit of gitworkshop's `main` to the test server from their own machine, doing what the `deploy`
+and `chunk-sync` jobs in `.github/workflows/ci.yaml` do today.
+
+```bash
+webrtc/scripts/deploy/deploy-test.sh [--repo <nostr-url>] [--no-chunks] <commit-id>
+```
+
+It refuses a commit that is not on gitworkshop's `main`, one without a green maintainer-directed
+ngit-ci run, or an expired Google sign-in (`gcloud auth login`), before building anything. Then it
+acts as `cd-deployer` (your Google account needs Service Account Token Creator on it), builds the
+four images from that commit, pushes them and runs `deploy-roll.sh` on the VM. Google's logs
+record who did it. Tests: `bash webrtc/scripts/deploy/tests/deploy-test.test.sh`.
+

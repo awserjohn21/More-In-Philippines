@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useState } from "react";
 import axios from "axios";
 import {
-  Box, Button, CircularProgress, Stack, Table, TableBody, TableCell, TableHead, TableRow, Typography,
+  Box, Button, Card, CircularProgress, Stack, Table, TableBody, TableCell, TableContainer, TableHead,
+  TableRow, Typography, useMediaQuery, useTheme,
 } from "@mui/material";
 import api, { extractApiError } from "../../Utils/apiClient";
 import { showAlert } from "../../Utils/AlertContext";
-import { SectionRule, SoftChip } from "../hostChrome";
+import { PillHalf, StatusPill } from "../hostChrome";
 
 type OrganizationStatus = "pending" | "active" | "suspended" | "removed";
 
@@ -32,12 +33,20 @@ interface SyncReport {
 
 const ACTION_SX = { textTransform: "uppercase", fontSize: "0.68rem", letterSpacing: "0.06em" } as const;
 
-const STATUS_TONE: Record<OrganizationStatus, "default" | "sage" | "caution"> = {
-  pending: "caution",
-  active: "sage",
-  suspended: "default",
-  removed: "default",
+const STATUS_PILL: Record<OrganizationStatus, PillHalf> = {
+  pending: { text: "Pending", tone: "warning", icon: "clock" },
+  active: { text: "Approved", tone: "success", icon: "check" },
+  suspended: { text: "Suspended", tone: "error", icon: "cross" },
+  removed: { text: "Removed", tone: "plain", icon: "cross" },
 };
+
+function hostOf(url: string): string {
+  try {
+    return new URL(url).host;
+  } catch {
+    return url;
+  }
+}
 
 /** Why Approve is unavailable, or null when it is allowed. Disabled with a reason rather than hidden. */
 function approveBlockedReason(org: HostOrganizationRow): string | null {
@@ -61,16 +70,16 @@ function ActionButton({
 }
 
 /**
- * Host Dashboard panel for the MoreInLaw organization directory.
- *
- * Every instance gets "Publish registration": it applies this organization to the directory
- * (`POST /api/host/organization/directory/republish`). Only the maintainer instance also gets
- * the registry below it, where a Super Admin proves, approves, suspends or removes the Hosts
- * that applied (`/api/host/registry/*`). On any other instance those routes answer 404, which is
- * how this panel knows to show just the first part.
+ * The maintainer's registry of Hosts that applied to the MoreInLaw directory: prove, approve,
+ * suspend or remove them (`/api/host/registry/*`). Those routes answer 404 on every other instance,
+ * which is how this panel knows to say so instead. Applying this organization to the directory is
+ * `DirectoryRegistrationPanel`, under Publishing.
  */
 function HostOrganizationsPanel() {
+  const theme = useTheme();
+  const isPhone = useMediaQuery(theme.breakpoints.down("sm"));
   const [orgs, setOrgs] = useState<HostOrganizationRow[] | null>(null);
+  const [notMaintainer, setNotMaintainer] = useState(false);
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
 
@@ -81,7 +90,9 @@ function HostOrganizationsPanel() {
       setOrgs(resp.data);
     } catch (err) {
       setOrgs(null);
-      if (!(axios.isAxiosError(err) && err.response?.status === 404)) {
+      if (axios.isAxiosError(err) && err.response?.status === 404) {
+        setNotMaintainer(true);
+      } else {
         showAlert(extractApiError(err), "danger");
       }
     } finally {
@@ -114,12 +125,6 @@ function HostOrganizationsPanel() {
     act(org, "remove", "Removed");
   };
 
-  const publishRegistration = () =>
-    run("publish", async () => {
-      await api.post("/api/host/organization/directory/republish");
-      return "Registration published. The MoreInLaw maintainer will review it.";
-    });
-
   const syncNow = () =>
     run("sync", async () => {
       const { data } = await api.post<SyncReport>("/api/host/registry/sync");
@@ -134,49 +139,106 @@ function HostOrganizationsPanel() {
         : `Republished ${data.published} entries.`;
     });
 
-  return (
-    <Box sx={{ maxWidth: 1180, mt: 4 }}>
-      <SectionRule label="MoreInLaw Directory" />
-      <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-        Apply this organization to the MoreInLaw directory. The registration is signed with the Host
-        operator key; the maintainer checks that this site answers for it, then approves it.
+  const proofPill = (org: HostOrganizationRow) => (
+    <StatusPill
+      halves={[org.url_verified
+        ? { text: "Address proved", tone: "success", icon: "check" }
+        : { text: "Not proved", tone: "warning", icon: "clock" }]}
+    />
+  );
+
+  const actions = (org: HostOrganizationRow) => {
+    const rowBusy = busy !== null;
+    return (
+      <>
+        <ActionButton
+          label="Approve"
+          blockedReason={approveBlockedReason(org)}
+          disabled={rowBusy}
+          onClick={() => act(org, "approve", "Approved")}
+        />
+        <ActionButton
+          label="Re-check"
+          disabled={rowBusy}
+          onClick={() => act(org, "reverify", "Checked the address of")}
+        />
+        <ActionButton
+          label="Suspend"
+          blockedReason={org.status === "active" ? null : "Only an approved organization can be suspended."}
+          disabled={rowBusy}
+          onClick={() => act(org, "suspend", "Suspended")}
+        />
+        <ActionButton
+          label="Remove"
+          blockedReason={org.status === "removed" ? "Already removed." : null}
+          disabled={rowBusy}
+          onClick={() => removeOrg(org)}
+        />
+      </>
+    );
+  };
+
+  if (loading && !orgs) return <CircularProgress size={20} />;
+
+  if (notMaintainer) {
+    return (
+      <Typography variant="body2" color="text.secondary" sx={{ maxWidth: 640 }}>
+        Only the MoreInLaw maintainer's site keeps the list of organizations that applied to the
+        directory, so there is nothing to review here. To list this organization, use Publishing.
       </Typography>
-      <Box sx={{ mb: 3 }}>
-        <Button
-          variant="contained"
-          onClick={publishRegistration}
-          disabled={busy !== null}
-          sx={ACTION_SX}
-        >
-          {busy === "publish" ? "Publishing…" : "Publish registration"}
+    );
+  }
+
+  if (!orgs) return null;
+
+  return (
+    <Box sx={{ maxWidth: 1180 }}>
+      <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+        Hosts that applied. An organization is listed in the app automatically when it applies,
+        whether or not its site has proved its address; suspend or remove one that does not
+        meet your requirements.
+      </Typography>
+      <Stack direction="row" spacing={1} sx={{ mb: 2, flexWrap: "wrap" }}>
+        <Button variant="contained" onClick={syncNow} disabled={busy !== null} sx={ACTION_SX}>
+          {busy === "sync" ? "Checking…" : "Check relays now"}
         </Button>
-      </Box>
+        <Button variant="outlined" onClick={republishAll} disabled={busy !== null} sx={ACTION_SX}>
+          {busy === "republish-all" ? "Republishing…" : "Republish all"}
+        </Button>
+      </Stack>
 
-      {loading && <CircularProgress size={20} />}
-
-      {!loading && orgs && (
-        <>
-          <SectionRule label="Organizations" />
-          <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-            Hosts that applied. An organization is listed in the app automatically when it applies,
-            whether or not its site has proved its address; suspend or remove one that does not
-            meet your requirements.
-          </Typography>
-          <Stack direction="row" spacing={1} sx={{ mb: 2, flexWrap: "wrap" }}>
-            <Button variant="contained" onClick={syncNow} disabled={busy !== null} sx={ACTION_SX}>
-              {busy === "sync" ? "Checking…" : "Check relays now"}
-            </Button>
-            <Button variant="outlined" onClick={republishAll} disabled={busy !== null} sx={ACTION_SX}>
-              {busy === "republish-all" ? "Republishing…" : "Republish all"}
-            </Button>
-          </Stack>
-
-          {orgs.length === 0 ? (
-            <Typography variant="body2" color="text.secondary">No organizations have applied yet.</Typography>
-          ) : (
-            <Table size="small">
+      {orgs.length === 0 ? (
+        <Typography variant="body2" color="text.secondary">No organizations have applied yet.</Typography>
+      ) : isPhone ? (
+        <Stack component="ul" spacing={1.25} sx={{ listStyle: "none", m: 0, p: 0 }}>
+          {orgs.map((org) => (
+            <Card
+              key={org.id}
+              component="li"
+              aria-label={org.name}
+              elevation={0}
+              sx={{ border: "1px solid", borderColor: "divider", borderRadius: 2, p: 1.75, display: "flex", flexDirection: "column", gap: 1 }}
+            >
+              <Typography sx={{ fontSize: "0.95rem" }}>{org.name}</Typography>
+              <Box sx={{ display: "flex", alignItems: "center", gap: 1, flexWrap: "wrap" }}>
+                <StatusPill halves={[STATUS_PILL[org.status]]} />
+                {proofPill(org)}
+              </Box>
+              <Typography sx={{ fontSize: "0.72rem", color: "text.secondary", wordBreak: "break-all" }}>
+                {hostOf(org.portal_url)}
+              </Typography>
+              <Box sx={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 1, "& > span": { display: "block" }, "& .MuiButton-root": { width: "100%", minHeight: 44 } }}>
+                {actions(org)}
+              </Box>
+            </Card>
+          ))}
+        </Stack>
+      ) : (
+        <Card>
+          <TableContainer sx={{ overflowX: "auto" }}>
+            <Table size="small" sx={{ minWidth: 720 }}>
               <TableHead>
-                <TableRow>
+                <TableRow sx={{ "& th": { bgcolor: "brand.thead", borderBottom: "none", color: "brand.onDark", fontSize: "0.55rem", letterSpacing: "0.16em", textTransform: "uppercase" } }}>
                   <TableCell>Organization</TableCell>
                   <TableCell>Status</TableCell>
                   <TableCell>Address</TableCell>
@@ -184,59 +246,31 @@ function HostOrganizationsPanel() {
                 </TableRow>
               </TableHead>
               <TableBody>
-                {orgs.map((org) => {
-                  const rowBusy = busy !== null;
-                  return (
-                    <TableRow key={org.id}>
-                      <TableCell>
-                        <Typography sx={{ fontFamily: '"Cormorant Garamond", Georgia, serif', fontSize: "1.05rem" }}>
-                          {org.name}
-                        </Typography>
-                        <Typography variant="caption" color="text.secondary" sx={{ wordBreak: "break-all" }}>
-                          {org.portal_url}
-                        </Typography>
-                      </TableCell>
-                      <TableCell><SoftChip label={org.status} tone={STATUS_TONE[org.status]} /></TableCell>
-                      <TableCell>
-                        <SoftChip
-                          label={org.url_verified ? "Address proved" : "Not proved"}
-                          tone={org.url_verified ? "sage" : "caution"}
-                        />
-                      </TableCell>
-                      <TableCell align="right">
-                        <Stack direction="row" spacing={0.5} sx={{ justifyContent: "flex-end", flexWrap: "wrap" }}>
-                          <ActionButton
-                            label="Approve"
-                            blockedReason={approveBlockedReason(org)}
-                            disabled={rowBusy}
-                            onClick={() => act(org, "approve", "Approved")}
-                          />
-                          <ActionButton
-                            label="Re-check"
-                            disabled={rowBusy}
-                            onClick={() => act(org, "reverify", "Checked the address of")}
-                          />
-                          <ActionButton
-                            label="Suspend"
-                            blockedReason={org.status === "active" ? null : "Only an approved organization can be suspended."}
-                            disabled={rowBusy}
-                            onClick={() => act(org, "suspend", "Suspended")}
-                          />
-                          <ActionButton
-                            label="Remove"
-                            blockedReason={org.status === "removed" ? "Already removed." : null}
-                            disabled={rowBusy}
-                            onClick={() => removeOrg(org)}
-                          />
-                        </Stack>
-                      </TableCell>
-                    </TableRow>
-                  );
-                })}
+                {orgs.map((org) => (
+                  <TableRow key={org.id}>
+                    <TableCell>
+                      <Typography sx={{ fontFamily: '"Cormorant Garamond", Georgia, serif', fontSize: "1.05rem" }}>
+                        {org.name}
+                      </Typography>
+                    </TableCell>
+                    <TableCell><StatusPill halves={[STATUS_PILL[org.status]]} /></TableCell>
+                    <TableCell>
+                      <Box sx={{ display: "flex", alignItems: "center", gap: 1, flexWrap: "wrap" }}>
+                        <Typography sx={{ fontSize: "0.72rem", wordBreak: "break-all" }}>{hostOf(org.portal_url)}</Typography>
+                        {proofPill(org)}
+                      </Box>
+                    </TableCell>
+                    <TableCell align="right">
+                      <Stack direction="row" spacing={0.5} sx={{ justifyContent: "flex-end", flexWrap: "wrap" }}>
+                        {actions(org)}
+                      </Stack>
+                    </TableCell>
+                  </TableRow>
+                ))}
               </TableBody>
             </Table>
-          )}
-        </>
+          </TableContainer>
+        </Card>
       )}
     </Box>
   );

@@ -1,6 +1,6 @@
 # Accessing the dev site from both Mobile and PC on the LAN
 
-How to run MIL - Online locally so a phone **and** a PC can use it at the same time —
+How to run MoreInLaw - Online locally so a phone **and** a PC can use it at the same time —
 e.g. to simulate a real client ↔ lawyer session across two devices.
 
 > **The one idea that explains everything below:** `localhost` is *device-relative*.
