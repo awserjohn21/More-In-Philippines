@@ -254,7 +254,7 @@ describe('a request from outside the Philippines', () => {
 
   it('names the country, not "outside", and says why there is no certificate', () => {
     const wording = abroadWording(abroad({ location_check: 'outside_philippines' }));
-    expect(wording.label).toBe('Pro Bono request · Japan');
+    expect(wording.label).toBe('Pro Bono request · 🇯🇵 Japan');
     expect(wording.caption).toBe('No certificate is required there. Its code does not count toward your 60.');
   });
 

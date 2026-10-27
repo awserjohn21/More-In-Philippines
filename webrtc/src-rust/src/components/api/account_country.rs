@@ -10,7 +10,7 @@
 use actix_web::{web, HttpRequest, HttpResponse};
 use serde::Deserialize;
 use sqlx::PgPool;
-use tracing::error;
+use tracing::{error, info};
 
 use crate::components::authentication::global_auth::claims_from_req;
 use crate::components::errors::ApiError;
@@ -53,6 +53,17 @@ pub async fn set_account_country(
     let claims = claims_from_req(&req)?;
     let country = normalized_country(&payload.country)
         .ok_or_else(|| ApiError::BadRequest("country must be a two-letter ISO code".into()))?;
+    // Read first so the change can be logged: on 2026-10-22 a test account's Japan became PH and
+    // nothing recorded which save did it.
+    let previous: Option<String> = sqlx::query_scalar("SELECT country FROM users WHERE npub = $1")
+        .bind(&claims.sub)
+        .fetch_optional(pool.get_ref())
+        .await
+        .map_err(|e| {
+            error!(error = ?e, "[COUNTRY] failed to read country before saving");
+            ApiError::Db(e)
+        })?
+        .ok_or_else(|| ApiError::user_not_found("Account not found"))?;
     let updated = sqlx::query("UPDATE users SET country = $2 WHERE npub = $1")
         .bind(&claims.sub)
         .bind(&country)
@@ -65,12 +76,37 @@ pub async fn set_account_country(
     if updated.rows_affected() == 0 {
         return Err(ApiError::user_not_found("Account not found"));
     }
+    if previous.as_deref() != Some(country.as_str()) {
+        info!(
+            "{}",
+            change_line(&claims.sub, previous.as_deref(), &country)
+        );
+    }
     Ok(HttpResponse::Ok().json(serde_json::json!({ "country": country })))
+}
+
+fn change_line(npub: &str, previous: Option<&str>, new: &str) -> String {
+    format!(
+        "[COUNTRY] {npub} changed country {} -> {new}",
+        previous.unwrap_or("(none)")
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_country_change_is_logged_with_who_and_from_what() {
+        assert_eq!(
+            change_line("npub1abc", Some("JP"), "PH"),
+            "[COUNTRY] npub1abc changed country JP -> PH"
+        );
+        assert_eq!(
+            change_line("npub1abc", None, "JP"),
+            "[COUNTRY] npub1abc changed country (none) -> JP"
+        );
+    }
 
     #[test]
     fn a_country_is_a_two_letter_code_in_upper_case() {
