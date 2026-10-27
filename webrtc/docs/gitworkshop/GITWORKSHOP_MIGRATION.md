@@ -326,10 +326,10 @@ GD.5's.
    ```
    Rehearsed: the guard found nothing real; gitleaks found the six known
    harmless values (AD.7's row).
-   Also on `main` before the commit: point the migrations job's
-   `BASE_REPO_URL` in `.ngit/act/workflows/ci.yml` at
+   The migrations job's `BASE_REPO_URL` in `.ngit/act/workflows/ci.yml`
+   already points at
    `https://relay.ngit.dev/npub10s66qv7qjlrvpscqt87nguln2ug69d39j2qnk74agkgz07dswhvs0hw08v/MoreInLaw-Online.git`
-   (AD.2). Until then it reads `autodrafter-test`'s `main`.
+   (AD.2, changed 2026-10-27); check that `main` still says so.
 2. **Make the one commit.**
    ```bash
    T=npub10s66qv7qjlrvpscqt87nguln2ug69d39j2qnk74agkgz07dswhvs0hw08v

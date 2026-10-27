@@ -164,8 +164,8 @@ jobs:
     if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     env:
-      # autodrafter-test until migration day, then the team repository (Migration-day list).
-      BASE_REPO_URL: https://relay.ngit.dev/npub1kz3y64xq7u27tyhreh30t7cn0056ychmgdsl7fd5atg6dldk845s3nqj5h/autodrafter-test.git
+      # The team repository, whose main is the single commit from migration day on.
+      BASE_REPO_URL: https://relay.ngit.dev/npub10s66qv7qjlrvpscqt87nguln2ug69d39j2qnk74agkgz07dswhvs0hw08v/MoreInLaw-Online.git
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
