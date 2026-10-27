@@ -6,6 +6,11 @@ import LawyerShowcase from './components/Client/Lawyers/LawyerShowcase';
 import PublicNav from './components/Misc/PublicNav';
 import Logomark from './components/Misc/Logomark';
 import StatusLink from './components/Status/StatusLink';
+import AndroidIcon from '@mui/icons-material/Android';
+import { ANDROID_APP_URL } from './config/androidApp';
+
+// Android's own brand green, so the badge reads as "Android" before the words do.
+const ANDROID_GREEN = '#3DDC84';
 import { useBrandingState, useProductName } from './components/States/BrandingState';
 
 // Below this height the page scrolls rather than squeezing the lawyer row.
@@ -181,6 +186,43 @@ function App() {
                 Sign Up
               </Button>
             </Stack>
+            <Button
+              component="a"
+              href={ANDROID_APP_URL}
+              sx={{
+                // Twice the gap between Log In and Sign Up, so the badge reads as its own action.
+                mt: 3,
+                minHeight: 52,
+                pl: 1.75,
+                pr: 2.25,
+                py: 0.75,
+                gap: 1.25,
+                borderRadius: '14px',
+                textTransform: 'none',
+                textAlign: 'left',
+                color: '#fff',
+                bgcolor: '#000',
+                border: `1px solid ${alpha('#fff', 0.28)}`,
+                boxShadow: `0 8px 22px ${alpha('#000', 0.4)}`,
+                transition: 'transform 160ms ease, border-color 160ms ease',
+                '&:hover': { bgcolor: '#000', borderColor: ANDROID_GREEN, transform: 'translateY(-1px)' },
+                '&.Mui-focusVisible': focusOnDark,
+                '@media (prefers-reduced-motion: reduce)': { transition: 'none', '&:hover': { transform: 'none' } },
+              }}
+            >
+              <AndroidIcon sx={{ fontSize: 30, color: ANDROID_GREEN }} />
+              <Box component="span" sx={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
+                <Box
+                  component="span"
+                  sx={{ fontSize: '0.66rem', fontWeight: 500, lineHeight: 1, letterSpacing: '0.1em', textTransform: 'uppercase', opacity: 0.8 }}
+                >
+                  Get the
+                </Box>{' '}
+                <Box component="span" sx={{ fontSize: '1.125rem', fontWeight: 600, lineHeight: 1.1, letterSpacing: '-0.005em' }}>
+                  Android app
+                </Box>
+              </Box>
+            </Button>
           </Box>
         </Box>
 
