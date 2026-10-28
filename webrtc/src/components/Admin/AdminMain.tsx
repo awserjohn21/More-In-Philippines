@@ -13,6 +13,7 @@ import {
   Box, Card, CardContent, Typography,
   Button, Skeleton, Alert, Container, Chip,
 } from "@mui/material"
+import { useEmbedSheet } from '../Routes/EmbedSheet'
 import { useAppNavigate } from "../../hooks/useAppNavigate"
 // The axios module, not the `api` instance below: `isAxiosError` is a static on the default
 // export and is not copied onto instances from `axios.create()`. Matches how PaymentModal, the
@@ -116,6 +117,7 @@ function greeting(hour: number): string {
 /** Lawyer Home tab: greeting/clock, real-data stat tiles, up-next (static room), agenda, requests rail. */
 const AdminMain = () => {
     const navigate = useAppNavigate()
+    const sheet = useEmbedSheet()
     const [name, setName] = useState("")
     const [room, setRoom] = useState<UserRoom | null>(null)
     const [roomLoading, setRoomLoading] = useState(true)
@@ -328,7 +330,7 @@ const AdminMain = () => {
                         <Button
                             variant="contained"
                             fullWidth
-                            onClick={() => navigate("/profile", { state: { openVerificationTab: true } })}
+                            onClick={() => sheet.open("/profile", { openVerificationTab: true })}
                         >
                             Go to Verification
                         </Button>
@@ -395,7 +397,7 @@ const AdminMain = () => {
                                 <Typography
                                     variant="caption"
                                     sx={{ letterSpacing: "0.05em", cursor: "pointer" }}
-                                    onClick={() => navigate("/admin/calendar")}
+                                    onClick={() => sheet.open("/admin/calendar")}
                                 >
                                     Full calendar &rsaquo;
                                 </Typography>
@@ -524,7 +526,7 @@ const AdminMain = () => {
                                                     <Button
                                                         size="small"
                                                         variant="text"
-                                                        onClick={() => navigate(`/admin/bookings/${item.data.id}`)}
+                                                        onClick={() => sheet.open(`/admin/bookings/${item.data.id}`)}
                                                         sx={{ textTransform: "none" }}
                                                     >
                                                         View submission
@@ -592,6 +594,7 @@ const AdminMain = () => {
                     )}
                 </Container>
             </Box>
+            {sheet.element}
         </Box>
     )
 }

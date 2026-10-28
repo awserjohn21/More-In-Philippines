@@ -9,7 +9,7 @@
 // Accept or Decline that does nothing, or the referring lawyer never being told it was accepted.
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { useAppNavigate } from "../../../hooks/useAppNavigate";
+import { useEmbedSheet } from '../../Routes/EmbedSheet';
 import {
   Alert, Avatar, Box, Chip, Container, Typography, CardContent, Button, TextField,
   InputAdornment, Skeleton, Dialog, DialogTitle, DialogContent, DialogActions,
@@ -84,7 +84,7 @@ interface Referral {
 // caseload and tells the referring lawyer by message.
 export default function CounselPage() {
   const { areas: allAreas } = usePracticeAreas();
-  const navigate = useAppNavigate();
+  const sheet = useEmbedSheet();
   const [colleagues, setColleagues] = useState<Colleague[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
@@ -490,7 +490,7 @@ export default function CounselPage() {
                             sx={{ flex: 1 }}
                             onClick={() => {
                               setSentState((prev) => ({ ...prev, [c.id]: "consult" }));
-                              navigate(`/book/${c.id}`, { state: { lawyer: { id: c.id.toString(), npub: c.npub, name: c.name } } });
+                              sheet.open(`/book/${c.id}`, { lawyer: { id: c.id.toString(), npub: c.npub, name: c.name } });
                             }}
                           >
                             Request consult
@@ -565,6 +565,7 @@ export default function CounselPage() {
           </Button>
         </DialogActions>
       </Dialog>
+      {sheet.element}
     </Box>
   );
 }

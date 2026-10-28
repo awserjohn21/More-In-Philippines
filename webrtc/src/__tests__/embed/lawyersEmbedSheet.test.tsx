@@ -20,9 +20,9 @@ jest.mock("../../components/Utils/apiClient", () => ({
   default: { get: jest.fn(), post: jest.fn() },
 }));
 
-jest.mock("../../components/Client/Lawyers/BookingSheet", () => ({
+jest.mock("../../components/Routes/EmbedSheetView", () => ({
   __esModule: true,
-  default: ({ lawyer }: { lawyer: { name: string } }) => <div>sheet:{lawyer.name}</div>,
+  default: ({ to, state }: { to: string; state: { lawyer: { name: string } } }) => <div>sheet:{state.lawyer.name}@{to}</div>,
 }));
 
 let handlers: { onevent: (e: object) => void; oneose: () => void } | null = null;
@@ -66,7 +66,7 @@ describe("lawyers page booking", () => {
   it("opens the booking sheet over the list under /app", async () => {
     await renderAt("/app/lawyers");
     fireEvent.click((await screen.findAllByRole("button", { name: /Book appointment with/ }))[0]);
-    expect(await screen.findByText(`sheet:${lawyer.name}`)).toBeInTheDocument();
+    expect(await screen.findByText(`sheet:${lawyer.name}@/app/lawyers/${lawyer.id}/bookings`)).toBeInTheDocument();
     expect(mockNavigate).not.toHaveBeenCalled();
   });
 
