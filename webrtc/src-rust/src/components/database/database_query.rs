@@ -10,6 +10,7 @@
 use actix_web::{web, HttpRequest, HttpResponse};
 use sqlx::types::Json;
 
+use crate::components::api::lawyer_onboarding::contains_pattern;
 use crate::components::authentication::calendar_task_guard::{
     authorize_calendar_event_edit, validate_assignee_is_paralegal, CalendarEventOwnership,
 };
@@ -20,7 +21,9 @@ use crate::components::services::notifications::{
     create_notification, CreateNotificationParams, NotifType,
 };
 use crate::components::services::refunds;
-use crate::components::structs::auth::{Claims, LawyerInfo, LawyerWithSpecialization, UserInfo};
+use crate::components::structs::auth::{
+    Claims, LawyerDirectoryPage, LawyerInfo, LawyerWithSpecialization, UserInfo,
+};
 use crate::components::structs::database::{
     AdminCalendarEvent, AdminCalendarEventsQuery, CalendarWindowQuery, ClientBookingCursor,
     ClientBookingPage, ClientBookingWithLawyerNpub, DeclineBookingRequest, LawyerNpub,
@@ -183,7 +186,92 @@ pub async fn leave_room(
 pub struct LawyersFilterQuery {
     /// Comma-separated practice areas, e.g. "Litigation,Immigration".
     pub specialization: Option<String>,
+    /// Any one of `limit`, `offset`, `q` or `exclude` switches the answer to one page
+    /// (`LawyerDirectoryPage`). Read leniently, like the Host's lawyer list: junk falls back to
+    /// the default rather than failing the whole directory.
+    pub limit: Option<String>,
+    pub offset: Option<String>,
+    /// Matches the legal name, the saved Nostr display name or the npub.
+    pub q: Option<String>,
+    /// One npub to leave out. The endpoint is public, so the Counsel tab names its own lawyer.
+    pub exclude: Option<String>,
 }
+
+const LAWYER_PAGE_DEFAULT: i64 = 9;
+const LAWYER_PAGE_MAX: i64 = 50;
+/// Far past any real directory; stops a crafted offset making Postgres walk the whole table.
+const LAWYER_PAGE_OFFSET_MAX: i64 = 100_000;
+const LAWYER_SEARCH_MAX: usize = 100;
+
+#[derive(Debug)]
+struct LawyerPageParams {
+    limit: i64,
+    offset: i64,
+    /// An ILIKE pattern, wildcards in the input escaped.
+    search: Option<String>,
+    exclude: Option<String>,
+}
+
+/// `None` unless a paging option is present: the client Dashboard, the landing showcase and the
+/// screening picker never send one and keep getting the whole array they expect.
+fn parse_lawyer_page(query: &LawyersFilterQuery) -> Option<LawyerPageParams> {
+    if query.limit.is_none()
+        && query.offset.is_none()
+        && query.q.is_none()
+        && query.exclude.is_none()
+    {
+        return None;
+    }
+    let number = |v: &Option<String>| v.as_deref().and_then(|s| s.trim().parse::<i64>().ok());
+    Some(LawyerPageParams {
+        limit: number(&query.limit)
+            .unwrap_or(LAWYER_PAGE_DEFAULT)
+            .clamp(1, LAWYER_PAGE_MAX),
+        offset: number(&query.offset)
+            .unwrap_or(0)
+            .clamp(0, LAWYER_PAGE_OFFSET_MAX),
+        search: query
+            .q
+            .as_deref()
+            .map(|q| q.trim().chars().take(LAWYER_SEARCH_MAX).collect::<String>())
+            .filter(|q| !q.is_empty())
+            .map(|q| contains_pattern(&q)),
+        exclude: query
+            .exclude
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(String::from),
+    })
+}
+
+const SELECT_LAWYERS: &str = r#"SELECT u.id, u.npub,
+                      COALESCE(array_agg(pa.name) FILTER (WHERE pa.name IS NOT NULL), '{}') AS specialization,
+                      COALESCE(bool_or(ab.id IS NOT NULL), false) AS has_badge,
+                      lp.verified_name, lp.nostr_display_name, lp.geohash,
+                      (EXTRACT(YEAR FROM now())::int - lp.practicing_since)::int AS years_of_practice
+               FROM users u
+               JOIN lawyer_approval_requests lar
+                 ON lar.user_id = u.id AND lar.approval_status = 'approved'
+               LEFT JOIN lawyer_profiles lp ON lp.user_id = u.id
+               LEFT JOIN lawyer_practice_areas lpa ON lpa.lawyer_id = u.id
+               LEFT JOIN practice_areas pa ON pa.id = lpa.practice_area_id
+               LEFT JOIN account_badges ab
+                       ON ab.npub = u.npub AND ab.badge_type = 'lawyer' AND ab.revoked_at IS NULL
+               WHERE u.role = 'lawyer'"#;
+const GROUP_LAWYERS: &str =
+    " GROUP BY u.id, u.npub, lp.verified_name, lp.nostr_display_name, lp.geohash, lp.practicing_since";
+/// A page's filters, shared with its count so the pager always agrees with the rows:
+/// `$1` practice areas (empty = any), `$2` the search pattern, `$3` the npub to leave out.
+const LAWYER_PAGE_FILTERS: &str = "
+                 AND (cardinality($1::text[]) = 0 OR EXISTS (
+                   SELECT 1 FROM lawyer_practice_areas pa2
+                   JOIN practice_areas p2 ON p2.id = pa2.practice_area_id
+                   WHERE pa2.lawyer_id = u.id AND p2.name = ANY($1)
+                 ))
+                 AND ($2::text IS NULL OR lp.verified_name ILIKE $2
+                      OR lp.nostr_display_name ILIKE $2 OR u.npub ILIKE $2)
+                 AND ($3::text IS NULL OR u.npub <> $3)";
 
 /// Lists the lawyers clients can book, optionally only those in the chosen practice areas. An
 /// empty list means none matched; an error here shows as "Could not load lawyers" on the Dashboard.
@@ -191,6 +279,10 @@ pub struct LawyersFilterQuery {
 /// `years_of_practice` for the lawyer cards, with no sign-in needed. The last three are
 /// null until the lawyer saves them on their profile; the lawyer is listed anyway. There is no city
 /// name here: it lives in the lawyer's Nostr profile (`label.municipality`), which the app reads.
+///
+/// With `limit`, `offset`, `q` or `exclude` it answers one page instead (`{ items, total, areas }`):
+/// the lawyer's Counsel tab loads nine colleagues at a time this way. A page that never arrives
+/// shows there as "Could not load colleagues."
 pub async fn get_lawyers(
     pool: web::Data<sqlx::PgPool>,
     query: web::Query<LawyersFilterQuery>,
@@ -205,22 +297,9 @@ pub async fn get_lawyers(
         .map(String::from)
         .collect();
 
-    const SELECT_LAWYERS: &str = r#"SELECT u.id, u.npub,
-                      COALESCE(array_agg(pa.name) FILTER (WHERE pa.name IS NOT NULL), '{}') AS specialization,
-                      COALESCE(bool_or(ab.id IS NOT NULL), false) AS has_badge,
-                      lp.verified_name, lp.nostr_display_name, lp.geohash,
-                      (EXTRACT(YEAR FROM now())::int - lp.practicing_since)::int AS years_of_practice
-               FROM users u
-               JOIN lawyer_approval_requests lar
-                 ON lar.user_id = u.id AND lar.approval_status = 'approved'
-               LEFT JOIN lawyer_profiles lp ON lp.user_id = u.id
-               LEFT JOIN lawyer_practice_areas lpa ON lpa.lawyer_id = u.id
-               LEFT JOIN practice_areas pa ON pa.id = lpa.practice_area_id
-               LEFT JOIN account_badges ab
-                       ON ab.npub = u.npub AND ab.badge_type = 'lawyer' AND ab.revoked_at IS NULL
-               WHERE u.role = 'lawyer'"#;
-    const GROUP_LAWYERS: &str =
-        " GROUP BY u.id, u.npub, lp.verified_name, lp.nostr_display_name, lp.geohash, lp.practicing_since";
+    if let Some(page) = parse_lawyer_page(&query) {
+        return lawyer_page(pool.get_ref(), &areas, &page).await;
+    }
 
     let result = if areas.is_empty() {
         sqlx::query_as::<_, LawyerWithSpecialization>(&format!("{SELECT_LAWYERS}{GROUP_LAWYERS}"))
@@ -246,6 +325,80 @@ pub async fn get_lawyers(
     })?;
 
     Ok(HttpResponse::Ok().json(lawyers))
+}
+
+/// One page of the directory plus what the pager and the area filter need. Lawyers who listed a
+/// practice area, then those with a saved name, come first: most of the directory is unfinished
+/// profiles, and leading with them made the Counsel tab's first page a wall of blank cards.
+async fn lawyer_page(
+    pool: &sqlx::PgPool,
+    areas: &[String],
+    page: &LawyerPageParams,
+) -> Result<HttpResponse, ApiError> {
+    let items = sqlx::query_as::<_, LawyerWithSpecialization>(&format!(
+        "{SELECT_LAWYERS}{LAWYER_PAGE_FILTERS}{GROUP_LAWYERS}
+         ORDER BY (COUNT(pa.name) > 0) DESC,
+                  (COALESCE(NULLIF(TRIM(lp.verified_name), ''),
+                            NULLIF(TRIM(lp.nostr_display_name), '')) IS NOT NULL) DESC,
+                  u.id
+         LIMIT $4 OFFSET $5"
+    ))
+    .bind(areas)
+    .bind(&page.search)
+    .bind(&page.exclude)
+    .bind(page.limit)
+    .bind(page.offset)
+    .fetch_all(pool)
+    .await
+    .map_err(|e| {
+        error!(error = ?e, "database query failed while fetching a lawyer page");
+        ApiError::Db(e)
+    })?;
+
+    let (total,) = sqlx::query_as::<_, (i64,)>(&format!(
+        "SELECT COUNT(*)
+         FROM users u
+         JOIN lawyer_approval_requests lar
+           ON lar.user_id = u.id AND lar.approval_status = 'approved'
+         LEFT JOIN lawyer_profiles lp ON lp.user_id = u.id
+         WHERE u.role = 'lawyer'{LAWYER_PAGE_FILTERS}"
+    ))
+    .bind(areas)
+    .bind(&page.search)
+    .bind(&page.exclude)
+    .fetch_one(pool)
+    .await
+    .map_err(|e| {
+        error!(error = ?e, "database query failed while counting lawyers");
+        ApiError::Db(e)
+    })?;
+
+    let areas_in_use = sqlx::query_as::<_, (String,)>(
+        "SELECT DISTINCT pa.name
+         FROM lawyer_practice_areas lpa
+         JOIN practice_areas pa ON pa.id = lpa.practice_area_id
+         JOIN users u ON u.id = lpa.lawyer_id AND u.role = 'lawyer'
+         JOIN lawyer_approval_requests lar
+           ON lar.user_id = u.id AND lar.approval_status = 'approved'
+         WHERE ($1::text IS NULL OR u.npub <> $1)
+         ORDER BY pa.name",
+    )
+    .bind(&page.exclude)
+    .fetch_all(pool)
+    .await
+    .map_err(|e| {
+        error!(error = ?e, "database query failed while listing practised areas");
+        ApiError::Db(e)
+    })?
+    .into_iter()
+    .map(|(name,)| name)
+    .collect();
+
+    Ok(HttpResponse::Ok().json(LawyerDirectoryPage {
+        items,
+        total,
+        areas: areas_in_use,
+    }))
 }
 
 // Reserves a time slot for a short-lived 'pending' hold for the authenticated end-user
@@ -2370,5 +2523,77 @@ mod calendar_window_tests {
         )
         .unwrap();
         assert_eq!(from.to_rfc3339(), "2026-04-01T00:00:00+00:00");
+    }
+}
+
+#[cfg(test)]
+mod lawyer_page_tests {
+    use super::*;
+
+    fn query(pairs: &[(&str, &str)]) -> LawyersFilterQuery {
+        let get = |k: &str| {
+            pairs
+                .iter()
+                .find(|(key, _)| *key == k)
+                .map(|(_, v)| v.to_string())
+        };
+        LawyersFilterQuery {
+            specialization: get("specialization"),
+            limit: get("limit"),
+            offset: get("offset"),
+            q: get("q"),
+            exclude: get("exclude"),
+        }
+    }
+
+    fn page(pairs: &[(&str, &str)]) -> LawyerPageParams {
+        parse_lawyer_page(&query(pairs)).expect("paging options were given")
+    }
+
+    #[test]
+    fn no_paging_options_keeps_the_plain_list() {
+        assert!(parse_lawyer_page(&query(&[])).is_none());
+        // The client Dashboard filters by area without paging and must still get the array.
+        assert!(parse_lawyer_page(&query(&[("specialization", "Litigation")])).is_none());
+    }
+
+    #[test]
+    fn limit_defaults_to_one_page_of_nine_and_is_clamped() {
+        assert_eq!(page(&[("offset", "0")]).limit, 9);
+        assert_eq!(page(&[("limit", "abc")]).limit, 9);
+        assert_eq!(page(&[("limit", "0")]).limit, 1);
+        assert_eq!(page(&[("limit", "500")]).limit, 50);
+    }
+
+    #[test]
+    fn offset_is_never_negative_or_unbounded() {
+        assert_eq!(page(&[("limit", "9"), ("offset", "-5")]).offset, 0);
+        assert_eq!(page(&[("limit", "9"), ("offset", "18")]).offset, 18);
+        assert_eq!(
+            page(&[("limit", "9"), ("offset", "99999999999")]).offset,
+            LAWYER_PAGE_OFFSET_MAX
+        );
+    }
+
+    #[test]
+    fn search_is_trimmed_and_matched_literally() {
+        assert_eq!(
+            page(&[("q", "  Santos ")]).search.as_deref(),
+            Some("%Santos%")
+        );
+        assert_eq!(
+            page(&[("q", "50%_off")]).search.as_deref(),
+            Some("%50\\%\\_off%")
+        );
+        assert!(page(&[("limit", "9"), ("q", "   ")]).search.is_none());
+    }
+
+    #[test]
+    fn an_empty_exclude_leaves_nobody_out() {
+        assert!(page(&[("limit", "9"), ("exclude", " ")]).exclude.is_none());
+        assert_eq!(
+            page(&[("exclude", "npub1me")]).exclude.as_deref(),
+            Some("npub1me")
+        );
     }
 }
