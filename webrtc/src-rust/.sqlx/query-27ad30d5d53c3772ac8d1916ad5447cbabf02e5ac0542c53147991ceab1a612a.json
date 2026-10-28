@@ -1,0 +1,41 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT COUNT(*) AS \"all!\",\n                  COUNT(*) FILTER (WHERE COALESCE(s.awaiting_confirmation, 0) > 0) AS \"verify!\",\n                  COUNT(*) FILTER (WHERE s.next_consultation IS NOT NULL) AS \"booked!\",\n                  COALESCE(SUM(s.awaiting_confirmation), 0)::bigint AS \"awaiting!\"\n             FROM matters m\n             LEFT JOIN LATERAL (\n                   SELECT MIN(ls.start_time) FILTER (WHERE ls.start_time > NOW()) AS next_consultation,\n                          COUNT(*) FILTER (WHERE ls.attorney_confirmed = false) AS awaiting_confirmation\n                     FROM lawyer_time_slots ls\n                    WHERE ls.matter_id = m.id\n                      AND ls.lawyer_id = m.lawyer_id\n                      AND ls.status = 'booked'\n                  ) s ON true\n            WHERE m.lawyer_id = $1\n              AND ($2::text IS NULL OR m.status = $2)",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "all!",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 1,
+        "name": "verify!",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 2,
+        "name": "booked!",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 3,
+        "name": "awaiting!",
+        "type_info": "Int8"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Text"
+      ]
+    },
+    "nullable": [
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "27ad30d5d53c3772ac8d1916ad5447cbabf02e5ac0542c53147991ceab1a612a"
+}

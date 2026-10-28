@@ -36,6 +36,22 @@ PREV_TAG=$(cat .deployed-tag 2>/dev/null || echo latest)
 # claims a release the server isn't running.
 PREV_VERSION=$(cat .deployed-version 2>/dev/null || echo "$PREV_TAG")
 
+# Postgres answers "in recovery mode" while it replays its log after a crash (an OOM kill, a VM
+# restart). That is minutes at worst, and nothing here has changed yet, so waiting is safe; a
+# bare pg_dump would fail the whole deploy on it.
+db_ready() { "${DC[@]}" exec -T db pg_isready -q -U test_user -d autodrafter; }
+if ! db_ready; then
+  echo "==> waiting for the database to accept connections (recovering from a crash?)"
+  for _ in $(seq 1 36); do # up to 3 min
+    sleep 5
+    db_ready && break
+  done
+  if ! db_ready; then
+    echo "==> the database is not accepting connections; check 'docker compose logs db' before re-running" >&2
+    exit 1
+  fi
+fi
+
 echo "==> backing up the database (keeping the last 7)"
 mkdir -p backups
 "${DC[@]}" exec -T db pg_dump -U test_user -d autodrafter -Fc > "backups/pre-$NEW_TAG.dump"
@@ -119,6 +135,11 @@ if roll "$NEW_TAG" "$NEW_VERSION" && healthy "$NEW_TAG"; then
   echo "$NEW_TAG" > .deployed-tag
   echo "$NEW_VERSION" > .deployed-version
   echo "==> deployed $NEW_TAG ($NEW_VERSION)"
+  # Every deploy pulls four SHA-tagged images and nothing removed the old ones: 182 images filled
+  # the test VM's 30 GB disk, and Postgres crashed when it could no longer write its log. Only after
+  # a healthy deploy, so a failed one still has the previous images to roll back to; a rollback
+  # pulls from the registry anyway. A failed cleanup must not fail a deploy that is already live.
+  docker image prune -a -f > /dev/null || echo "==> could not prune old images; check the disk" >&2
   exit 0
 fi
 
