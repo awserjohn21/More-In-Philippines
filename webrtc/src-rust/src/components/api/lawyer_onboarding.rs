@@ -358,9 +358,16 @@ pub async fn get_detail(
         }
     };
 
-    let verification: Option<(String, Option<chrono::DateTime<chrono::Utc>>)> = sqlx::query_as(
-        "SELECT verification_status, last_renewed_at FROM lawyer_approval_requests
-          WHERE user_id = $1",
+    type Verification = (
+        String,
+        Option<chrono::DateTime<chrono::Utc>>,
+        Option<String>,
+        Option<String>,
+        Option<chrono::DateTime<chrono::Utc>>,
+    );
+    let verification: Option<Verification> = sqlx::query_as(
+        "SELECT verification_status, last_renewed_at, revoked_reason, revoked_note, revoked_at
+           FROM lawyer_approval_requests WHERE user_id = $1",
     )
     .bind(user.id)
     .fetch_optional(pool.get_ref())
@@ -369,10 +376,11 @@ pub async fn get_detail(
         error!(error = ?e, "DB error fetching lawyer verification state");
         ApiError::Db(e)
     })?;
-    let (verification_status, last_renewed_at) = match verification {
-        Some((status, renewed)) => (Some(status), renewed),
-        None => (None, None),
-    };
+    let (verification_status, last_renewed_at, revoked_reason, revoked_note, revoked_at) =
+        match verification {
+            Some((status, renewed, reason, note, at)) => (Some(status), renewed, reason, note, at),
+            None => (None, None, None, None, None),
+        };
     // Only meaningful while approved: the window the renewal worker and guards enforce.
     let verification_expires_at = last_renewed_at
         .filter(|_| user.approval_status == "approved")
@@ -555,6 +563,9 @@ pub async fn get_detail(
         "rejection_feedback": user.rejection_feedback,
         "reviewed_at": user.reviewed_at,
         "verification_status": verification_status,
+        "revoked_reason": revoked_reason,
+        "revoked_note": revoked_note,
+        "revoked_at": revoked_at,
         "lost_key_report_id": lost_key_report.as_ref().map(|r| r.0),
         "lost_key_report_status": lost_key_report.as_ref().map(|r| r.1.clone()),
         "last_renewed_at": last_renewed_at,

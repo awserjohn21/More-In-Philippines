@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 
 import api from '../../components/Utils/apiClient';
@@ -50,6 +50,12 @@ function detail(overrides: Record<string, unknown> = {}) {
   };
 }
 
+/** Opens the MUI select in the revoke dialog and picks an option by its label. */
+function chooseReason(label: string) {
+  fireEvent.mouseDown(screen.getByRole('combobox', { name: /Reason/ }));
+  fireEvent.click(within(screen.getByRole('listbox')).getByText(label));
+}
+
 function renderPage(data: Record<string, unknown>) {
   mockedApi.get.mockResolvedValue({ data });
   return render(
@@ -81,14 +87,15 @@ describe('LawyerReviewDetail actions', () => {
       },
     });
     fireEvent.click(await screen.findByRole('button', { name: 'Revoke verification' }));
-    fireEvent.change(screen.getByLabelText(/Reason/), { target: { value: 'lost licence' } });
+    chooseReason('Misconduct');
+    fireEvent.change(screen.getByLabelText(/Details/), { target: { value: 'lost licence' } });
     fireEvent.click(screen.getByRole('button', { name: 'Revoke' }));
 
     expect(await screen.findByText(/on hold — handle them manually/)).toBeInTheDocument();
     expect(screen.getByText(/Slot 42/)).toBeInTheDocument();
     expect(mockedApi.post).toHaveBeenCalledWith(
       '/api/host/lawyers/npub1lawyer/revoke',
-      { reason: 'lost licence' }
+      { category: 'misconduct', reason: 'lost licence' }
     );
   });
 
@@ -131,19 +138,113 @@ describe('LawyerReviewDetail actions', () => {
     expect(screen.queryByRole('button', { name: 'Open lost-key report' })).not.toBeInTheDocument();
   });
 
-  it('the lost-key checkbox sends lost_device: true', async () => {
+  it('Revoke stays disabled until a reason is chosen, and Other needs details', async () => {
     renderPage(detail());
     mockedApi.post.mockResolvedValue({ data: { status: 'revoked', upcoming_bookings: [] } });
     fireEvent.click(await screen.findByRole('button', { name: 'Revoke verification' }));
-    fireEvent.click(screen.getByLabelText(/Lost or stolen key/));
-    fireEvent.click(screen.getByRole('button', { name: 'Revoke' }));
+    const revoke = screen.getByRole('button', { name: 'Revoke' });
+    expect(revoke).toBeDisabled();
+    expect(screen.getByLabelText(/Details \(optional\)/)).toBeInTheDocument();
+
+    chooseReason('Other');
+    expect(screen.queryByLabelText(/Details \(optional\)/)).not.toBeInTheDocument();
+    expect(revoke).toBeDisabled();
+    fireEvent.change(screen.getByLabelText(/Details/), { target: { value: 'Fake ID' } });
+    expect(revoke).toBeEnabled();
+    fireEvent.click(revoke);
 
     await waitFor(() =>
       expect(mockedApi.post).toHaveBeenCalledWith(
         '/api/host/lawyers/npub1lawyer/revoke',
-        { lost_device: true }
+        { category: 'other', reason: 'Fake ID' }
       )
     );
+  });
+
+  it('a category without details sends only the category', async () => {
+    renderPage(detail());
+    mockedApi.post.mockResolvedValue({ data: { status: 'revoked', upcoming_bookings: [] } });
+    fireEvent.click(await screen.findByRole('button', { name: 'Revoke verification' }));
+    chooseReason('Lost or stolen key');
+    fireEvent.click(screen.getByRole('button', { name: 'Revoke' }));
+    await waitFor(() =>
+      expect(mockedApi.post).toHaveBeenCalledWith(
+        '/api/host/lawyers/npub1lawyer/revoke',
+        { category: 'lost_device' }
+      )
+    );
+  });
+
+  it('shows a server error from the revoke call', async () => {
+    renderPage(detail());
+    mockedApi.post.mockRejectedValue({ code: 'REVOKE_REASON_REQUIRED' });
+    fireEvent.click(await screen.findByRole('button', { name: 'Revoke verification' }));
+    chooseReason('Disbarred');
+    fireEvent.click(screen.getByRole('button', { name: 'Revoke' }));
+    await waitFor(() => expect(showAlert).toHaveBeenCalledWith('server said no', 'danger'));
+  });
+
+  describe('revoked states', () => {
+    const revokedAt = '2026-10-01T08:00:00Z';
+    const date = new Date(revokedAt).toLocaleDateString();
+    const sub = (status: string) => ({
+      id: 7, status, reviewer_notes: null, created_at: '2026-06-16T00:00:00Z',
+      id_card_url: null, affidavit_url: null, selfie_url: null,
+      face_match_distance: null, verified_registry_url: null,
+    });
+
+    it('a revoked lawyer shows the red reason, "Approved · revoked" and the escalate button', async () => {
+      renderPage(detail({
+        approval_status: 'pending',
+        verification_status: 'revoked',
+        revoked_reason: 'host_revoked',
+        revoked_note: 'Disbarred',
+        revoked_at: revokedAt,
+        submissions: [sub('approved')],
+      }));
+      expect(await screen.findByText(new RegExp(`Verification revoked on ${date}: Disbarred`))).toBeInTheDocument();
+      expect(screen.getByText('Approved · revoked')).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Revoke verification' })).not.toBeInTheDocument();
+
+      mockedApi.post.mockResolvedValue({ data: { status: 'revoked', upcoming_bookings: [] } });
+      fireEvent.click(screen.getByRole('button', { name: 'Mark key lost or stolen' }));
+      expect(screen.getByRole('combobox', { name: /Reason/ })).toHaveTextContent('Lost or stolen key');
+      fireEvent.click(screen.getByRole('button', { name: 'Revoke' }));
+      await waitFor(() =>
+        expect(mockedApi.post).toHaveBeenCalledWith(
+          '/api/host/lawyers/npub1lawyer/revoke',
+          { category: 'lost_device' }
+        )
+      );
+    });
+
+    it('an inactive revoke reads "inactive for too long"', async () => {
+      renderPage(detail({
+        approval_status: 'pending', verification_status: 'revoked',
+        revoked_reason: 'inactive', revoked_note: null, revoked_at: revokedAt,
+      }));
+      expect(await screen.findByText(/inactive for too long/)).toBeInTheDocument();
+    });
+
+    it('a compromised lawyer shows the red state and no revoke button', async () => {
+      renderPage(detail({
+        approval_status: 'pending',
+        verification_status: 'compromised',
+        revoked_reason: 'lost_device',
+        revoked_note: null,
+        revoked_at: revokedAt,
+        submissions: [sub('approved')],
+      }));
+      expect(await screen.findByText(new RegExp(`Verification revoked on ${date}: Lost or stolen key`))).toBeInTheDocument();
+      expect(screen.getByText('Approved · revoked')).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /Revoke verification|Mark key lost/ })).not.toBeInTheDocument();
+    });
+
+    it('an approved lawyer keeps "Revoke verification" and a plain Approved label', async () => {
+      renderPage(detail({ submissions: [sub('approved')] }));
+      expect(await screen.findByRole('button', { name: 'Revoke verification' })).toBeInTheDocument();
+      expect(screen.queryByText('Approved · revoked')).not.toBeInTheDocument();
+    });
   });
 
   it('reopen shows a friendly message when evidence is destroyed', async () => {
