@@ -8,7 +8,8 @@
 // server could not be reached.
 
 import { useEffect, useMemo, useState } from 'react';
-import { Box, Container, Typography, Button, Card, CardContent, Chip, CircularProgress, Alert } from '@mui/material';
+import { Box, Container, Typography, Button, Card, CardContent, Chip, CircularProgress, Alert, ToggleButton, ToggleButtonGroup } from '@mui/material';
+import { useIsEmbedded } from '../../hooks/useAppNavigate';
 import { ConsultationCard, type Consultation } from './Home';
 import { useMyConsultations } from './useMyConsultations';
 import { CollapsibleSection } from '../Utils/LawyerPrimitives';
@@ -26,6 +27,11 @@ import JoinSessionPreview from '../Video/JoinSessionPreview';
 // ready to join; the payment history loads separately and can fail without hiding the rest.
 export default function ConsultationsPage() {
   const { consultations, loading, error, refetch } = useMyConsultations();
+  const embedded = useIsEmbedded();
+  // Phone only: one list at a time instead of four stacked sections.
+  const [tab, setTab] = useState<'upcoming' | 'completed'>('upcoming');
+  const showUpcoming = !embedded || tab === 'upcoming';
+  const showCompleted = !embedded || tab === 'completed';
 
   const upNext = useMemo(
     () => consultations.find(c => c.status === 'ready'),
@@ -117,9 +123,9 @@ export default function ConsultationsPage() {
   );
 
   return (
-    <Box sx={{ minHeight: '100vh', display: 'flex', flexDirection: 'column' }}>
-      <Container maxWidth="lg" sx={{ py: 4, flex: 1 }}>
-        <Typography variant="h4" sx={{ fontWeight: 700, mb: 3 }}>Your Consultations.</Typography>
+    <Box sx={{ minHeight: embedded ? 'auto' : '100vh', display: 'flex', flexDirection: 'column' }}>
+      <Container maxWidth="lg" sx={{ py: embedded ? 2 : 4, px: embedded ? 2 : undefined, flex: 1 }}>
+        <Typography variant={embedded ? 'h5' : 'h4'} sx={{ fontWeight: 700, mb: embedded ? 2 : 3 }}>Your Consultations.</Typography>
 
         {error && <Alert severity="warning" sx={{ mb: 3 }}>{error}</Alert>}
 
@@ -129,8 +135,22 @@ export default function ConsultationsPage() {
           </Box>
         ) : (
           <>
+            {embedded && (
+              <ToggleButtonGroup
+                exclusive
+                fullWidth
+                value={tab}
+                onChange={(_, v) => v && setTab(v)}
+                aria-label="Consultation list"
+                sx={{ mb: 2, '& .MuiToggleButton-root': { minHeight: 44, textTransform: 'none', fontWeight: 600 } }}
+              >
+                <ToggleButton value="upcoming">Upcoming</ToggleButton>
+                <ToggleButton value="completed">Completed</ToggleButton>
+              </ToggleButtonGroup>
+            )}
+
             {/* Stat tiles */}
-            <Box sx={{ display: 'flex', gap: 2, flexWrap: 'wrap', mb: 4 }}>
+            <Box sx={{ display: 'flex', gap: 2, flexWrap: embedded ? 'nowrap' : 'wrap', overflowX: embedded ? 'auto' : undefined, mx: embedded ? -2 : 0, px: embedded ? 2 : 0, mb: embedded ? 3 : 4 }}>
               <StatTile label="Pending verification" value={pendingVerification.length} accent="warning" />
               <StatTile label="Scheduled" value={scheduled.length} accent="primary" />
               <StatTile label="Ready now" value={readyCount} accent="success" />
@@ -138,10 +158,10 @@ export default function ConsultationsPage() {
               <StatTile label="Consult hours" value={`${consultHours}h`} accent="warning" />
             </Box>
 
-            {upNext && <UpNextCard consultation={upNext} />}
+            {showUpcoming && upNext && <UpNextCard consultation={upNext} />}
 
             {/* Pending verification section: only shown when there is something to verify */}
-            {pendingVerification.length > 0 && (
+            {showUpcoming && pendingVerification.length > 0 && (
               <Box data-testid="pending-verification-section" sx={{ mb: 4 }}>
                 <Typography variant="h6" sx={{ mb: 2 }}>
                   Pending verification <Typography component="span" variant="body2" color="text.secondary">· {pendingVerification.length}</Typography>
@@ -153,7 +173,7 @@ export default function ConsultationsPage() {
             )}
 
             {/* Scheduled section */}
-            <Box data-testid="scheduled-section" sx={{ mb: 4 }}>
+            {showUpcoming && <Box data-testid="scheduled-section" sx={{ mb: 4 }}>
               <Typography variant="h6" sx={{ mb: 2 }}>
                 Scheduled <Typography component="span" variant="body2" color="text.secondary">· {scheduled.length}</Typography>
               </Typography>
@@ -164,10 +184,10 @@ export default function ConsultationsPage() {
                   {scheduled.map(c => <ConsultationCard key={c.id} consultation={c} onChanged={refetch} />)}
                 </Box>
               )}
-            </Box>
+            </Box>}
 
             {/* Past rooms section */}
-            <Box data-testid="past-section" sx={{ mb: 4 }}>
+            {showCompleted && <Box data-testid="past-section" sx={{ mb: 4 }}>
               <Typography variant="h6" sx={{ mb: 2 }}>
                 Past rooms <Typography component="span" variant="body2" color="text.secondary">· {past.length}</Typography>
               </Typography>
@@ -178,10 +198,10 @@ export default function ConsultationsPage() {
                   {past.map(c => <ConsultationCard key={c.id} consultation={c} onChanged={refetch} />)}
                 </Box>
               )}
-            </Box>
+            </Box>}
 
             {/* Cancelled section */}
-            {cancelled.length > 0 && (
+            {showCompleted && cancelled.length > 0 && (
               <Box data-testid="cancelled-section" sx={{ mb: 4 }}>
                 <Typography variant="h6" sx={{ mb: 2 }}>
                   Cancelled <Typography component="span" variant="body2" color="text.secondary">· {cancelled.length}</Typography>
