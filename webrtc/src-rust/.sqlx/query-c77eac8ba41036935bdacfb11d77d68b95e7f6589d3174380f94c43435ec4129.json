@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT s.id, s.lawyer_id, s.client_id, u.npub AS \"client_npub?\", s.start_time, s.end_time, s.status, s.reason, s.attorney_confirmed, sp.payment_tier, sp.lightning_payment_hash, sp.payment_proof_key, s.created_at, s.matter_id\n         FROM public.lawyer_time_slots s\n         LEFT JOIN public.slot_payments sp ON sp.slot_id = s.id\n         LEFT JOIN public.users u ON u.id = s.client_id\n         WHERE s.lawyer_id = $1 AND s.status = 'booked'\n           AND ($2 = false OR s.attorney_confirmed = false)\n         ORDER BY s.start_time ASC",
+  "query": "SELECT s.id, s.lawyer_id, s.client_id, u.npub AS \"client_npub?\", s.start_time, s.end_time, s.status, s.reason, s.attorney_confirmed, sp.payment_tier, sp.lightning_payment_hash, sp.payment_proof_key, s.created_at, s.matter_id\n         FROM public.lawyer_time_slots s\n         LEFT JOIN public.slot_payments sp ON sp.slot_id = s.id\n         LEFT JOIN public.users u ON u.id = s.client_id\n         WHERE s.lawyer_id = $1 AND s.status = 'booked'\n           AND ($2 = false OR s.attorney_confirmed = false)\n           AND ($3::bigint IS NULL OR s.matter_id = $3)\n         ORDER BY s.start_time ASC",
   "describe": {
     "columns": [
       {
@@ -77,7 +77,8 @@
     "parameters": {
       "Left": [
         "Int8",
-        "Bool"
+        "Bool",
+        "Int8"
       ]
     },
     "nullable": [
@@ -97,5 +98,5 @@
       true
     ]
   },
-  "hash": "0641d20777865f9e4d0d4a9853a0b48b3238fee4f65dc11638889255256a31b0"
+  "hash": "c77eac8ba41036935bdacfb11d77d68b95e7f6589d3174380f94c43435ec4129"
 }

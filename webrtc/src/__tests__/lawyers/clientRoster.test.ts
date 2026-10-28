@@ -1,28 +1,30 @@
 import {
-  byRecentActivity,
-  pendingByMatter,
+  allDatesPassed,
+  datePassed,
+  matterSubline,
+  shortNpub,
+  splitMatterBookings,
   type LawyerBooking,
   type Matter,
 } from "../../components/Admin/Clients/clientRoster";
 
 /**
- * The Clients tab is built on matters now, and the consultation counts and first/last/next dates
- * that `summariseClients` used to derive in the browser are columns of `GET /api/matters`,
- * computed in SQL. That arithmetic is asserted where it lives -- the Postman `matters` collection
- * checks each matter's numbers against the lawyer's own booking list. What is left to test here
- * is the small amount of logic the browser still owns: attaching a waiting request to its matter,
- * and ordering.
+ * The Clients tab's list comes from `GET /api/matters` one page at a time, ordered and counted in
+ * SQL (asserted by the Postman `matters` collection). What the browser still owns is turning one
+ * client's bookings into the file panel's sections, and the short labels on each row.
  */
+
+const NOW = Date.parse("2026-10-28T06:00:00Z");
 
 const booking = (over: Partial<LawyerBooking>): LawyerBooking => ({
   id: 1,
   client_id: 7,
   client_npub: "npub1client",
   matter_id: 100,
-  start_time: "2026-09-25T09:00:00Z",
-  end_time: "2026-09-25T10:00:00Z",
+  start_time: "2026-11-02T09:00:00Z",
+  end_time: "2026-11-02T10:00:00Z",
   status: "booked",
-  attorney_confirmed: false,
+  attorney_confirmed: true,
   ...over,
 });
 
@@ -40,75 +42,78 @@ const matter = (over: Partial<Matter>): Matter => ({
   ...over,
 });
 
-describe("attaching waiting requests to their matter", () => {
-  it("keys each request by matter_id, so one client's two matters keep their own requests", () => {
-    // The reason the key is matter_id and not client_id: matching on the client would have put
-    // both of these under whichever of the client's matters came first.
-    const grouped = pendingByMatter([
-      booking({ id: 1, matter_id: 100 }),
-      booking({ id: 2, matter_id: 200 }),
-      booking({ id: 3, matter_id: 100 }),
-    ]);
-
-    expect(grouped.get(100)?.map((b) => b.id)).toEqual([1, 3]);
-    expect(grouped.get(200)?.map((b) => b.id)).toEqual([2]);
+describe("splitting one client's bookings for the file panel", () => {
+  it("puts unconfirmed bookings under verification, soonest first, whatever their date", () => {
+    const { pending } = splitMatterBookings([
+      booking({ id: 2, attorney_confirmed: false, start_time: "2026-07-30T08:00:00Z", end_time: "2026-07-30T09:00:00Z" }),
+      booking({ id: 1, attorney_confirmed: false, start_time: "2026-07-25T08:00:00Z", end_time: "2026-07-25T09:00:00Z" }),
+    ], NOW);
+    expect(pending.map((b) => b.id)).toEqual([1, 2]);
   });
 
-  it("keeps only booked requests the lawyer has not confirmed", () => {
-    const grouped = pendingByMatter([
-      booking({ id: 1, attorney_confirmed: false }),
-      booking({ id: 2, attorney_confirmed: true }),
-      booking({ id: 3, status: "cancelled", attorney_confirmed: false }),
-      booking({ id: 4, status: "pending", attorney_confirmed: false }),
-    ]);
-
-    expect(grouped.get(100)?.map((b) => b.id)).toEqual([1]);
+  it("lists confirmed sessions ahead soonest first and those behind latest first", () => {
+    const { pending, upcoming, past } = splitMatterBookings([
+      booking({ id: 1, start_time: "2026-10-01T09:00:00Z", end_time: "2026-10-01T10:00:00Z" }),
+      booking({ id: 2, start_time: "2026-11-20T09:00:00Z", end_time: "2026-11-20T10:00:00Z" }),
+      booking({ id: 3, start_time: "2026-10-20T09:00:00Z", end_time: "2026-10-20T10:00:00Z" }),
+      booking({ id: 4, start_time: "2026-11-02T09:00:00Z", end_time: "2026-11-02T10:00:00Z" }),
+    ], NOW);
+    expect(pending).toEqual([]);
+    expect(upcoming.map((b) => b.id)).toEqual([4, 2]);
+    expect(past.map((b) => b.id)).toEqual([3, 1]);
   });
 
-  it("ignores a booking that belongs to no matter", () => {
-    const grouped = pendingByMatter([
-      booking({ id: 1, matter_id: null }),
-      booking({ id: 2, matter_id: undefined }),
-    ]);
-    expect(grouped.size).toBe(0);
+  it("counts a session still in progress as ahead, not done", () => {
+    const { upcoming, past } = splitMatterBookings([
+      booking({ id: 5, start_time: "2026-10-28T05:30:00Z", end_time: "2026-10-28T06:30:00Z" }),
+    ], NOW);
+    expect(upcoming.map((b) => b.id)).toEqual([5]);
+    expect(past).toEqual([]);
   });
 
-  it("lists the soonest request first", () => {
-    const grouped = pendingByMatter([
-      booking({ id: 1, start_time: "2026-10-05T09:00:00Z" }),
-      booking({ id: 2, start_time: "2026-09-26T09:00:00Z" }),
-    ]);
-    expect(grouped.get(100)?.map((b) => b.id)).toEqual([2, 1]);
-  });
-
-  it("returns an empty map for no bookings", () => {
-    expect(pendingByMatter([]).size).toBe(0);
+  it("ignores anything that is not a booked slot", () => {
+    const split = splitMatterBookings([booking({ status: "cancelled" }), booking({ status: "pending" })], NOW);
+    expect(split).toEqual({ pending: [], upcoming: [], past: [] });
   });
 });
 
-describe("ordering matters", () => {
-  it("puts whoever is waiting on the lawyer first, however recent the others are", () => {
-    const waiting = matter({ id: 1, awaiting_confirmation: 1, last_consultation: "2026-01-01T00:00:00Z" });
-    const busy = matter({ id: 2, awaiting_confirmation: 0, next_consultation: "2026-12-01T00:00:00Z" });
-    expect([busy, waiting].sort(byRecentActivity).map((m) => m.id)).toEqual([1, 2]);
+describe("dates that have already gone by", () => {
+  it("marks a booking whose start is behind us", () => {
+    expect(datePassed(booking({ start_time: "2026-07-25T08:00:00Z" }), NOW)).toBe(true);
+    expect(datePassed(booking({ start_time: "2026-11-02T09:00:00Z" }), NOW)).toBe(false);
   });
 
-  it("orders the rest by their most recent or upcoming activity", () => {
-    const old = matter({ id: 1, last_consultation: "2026-03-01T00:00:00Z" });
-    const upcoming = matter({ id: 2, next_consultation: "2026-11-01T00:00:00Z" });
-    const recent = matter({ id: 3, last_consultation: "2026-09-10T00:00:00Z" });
-    expect([old, upcoming, recent].sort(byRecentActivity).map((m) => m.id)).toEqual([2, 3, 1]);
+  it("treats an unparseable time as not passed rather than flagging it", () => {
+    expect(datePassed(booking({ start_time: "not a date" }), NOW)).toBe(false);
   });
 
-  it("treats an unparseable timestamp as never rather than letting NaN poison the sort", () => {
-    const broken = matter({ id: 1, last_consultation: "not-a-date" });
-    const real = matter({ id: 2, last_consultation: "2026-09-10T00:00:00Z" });
-    expect([broken, real].sort(byRecentActivity).map((m) => m.id)).toEqual([2, 1]);
+  it("says all have passed only when every one has", () => {
+    const past = booking({ start_time: "2026-07-25T08:00:00Z" });
+    const ahead = booking({ start_time: "2026-11-02T09:00:00Z" });
+    expect(allDatesPassed([past, past], NOW)).toBe(true);
+    expect(allDatesPassed([past, ahead], NOW)).toBe(false);
+    expect(allDatesPassed([], NOW)).toBe(false);
+  });
+});
+
+describe("row labels", () => {
+  it("shortens a long key to its start and end", () => {
+    expect(shortNpub("npub1m7lzt4j4nff4gohytxx9qqqqqjtvlf")).toBe("npub1m7l…jtvlf");
   });
 
-  it("does not reorder matters with no activity at all", () => {
-    const a = matter({ id: 1 });
-    const b = matter({ id: 2 });
-    expect([a, b].sort(byRecentActivity).map((m) => m.id)).toEqual([1, 2]);
+  it("leaves a short key alone", () => {
+    expect(shortNpub("npub1abc")).toBe("npub1abc");
+  });
+
+  const fmt = (iso: string) => `<${iso.slice(0, 10)}>`;
+
+  it("leads with the next session when one is booked", () => {
+    expect(matterSubline(matter({ next_consultation: "2026-11-02T09:00:00Z", last_consultation: "2026-10-01T10:00:00Z" }), fmt))
+      .toBe("Next: <2026-11-02>");
+  });
+
+  it("falls back to the last session, then to none", () => {
+    expect(matterSubline(matter({ last_consultation: "2026-10-01T10:00:00Z" }), fmt)).toBe("Last: <2026-10-01>");
+    expect(matterSubline(matter({}), fmt)).toBe("No sessions yet");
   });
 });

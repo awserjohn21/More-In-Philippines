@@ -1670,9 +1670,11 @@ pub async fn cancel_unavailable_slot(
 /// If the requests or the bell show nothing while a client is waiting, this list came back empty.
 ///
 /// `?pending=true` returns only bookings the lawyer has not confirmed yet, which is all the
-/// dashboard and the bell show; without it every booking is returned, as the Clients tab and
-/// calendar need. Returns `LawyerTimeSlot` rows with status 'booked', ordered by start_time.
-/// Requires Bearer authentication.
+/// dashboard and the bell show; without it every booking is returned, as the calendar needs.
+/// `?matter_id=N` returns one client's bookings for the Clients tab's client file (the sessions
+/// and the requests to verify); a client's file that stays empty or shows "Could not load this
+/// client's sessions." means this came back empty or failed. Returns `LawyerTimeSlot` rows with
+/// status 'booked', ordered by start_time. Requires Bearer authentication.
 pub async fn get_my_bookings(
     req: HttpRequest,
     pool: web::Data<sqlx::PgPool>,
@@ -1683,6 +1685,16 @@ pub async fn get_my_bookings(
     // Read from the raw map rather than a typed bool: this app has no QueryConfig error
     // handler, so `?pending=abc` on a typed query would get Actix's plain-text 400.
     let pending_only = query.get("pending").is_some_and(|v| v == "true");
+    // The Clients tab's file panel asks for one matter at a time instead of the whole history.
+    // Still scoped by `lawyer_id` below, so another lawyer's matter id answers an empty list.
+    let matter_id = match query.get("matter_id") {
+        None => None,
+        Some(v) => Some(
+            v.trim()
+                .parse::<i64>()
+                .map_err(|_| ApiError::BadRequest("Invalid matter_id".into()))?,
+        ),
+    };
 
     // Union of both sides of the 2026-08-07 rebase: the client-npub LEFT JOIN (needed by
     // the Clients tab and AdminMain's client-name resolution) plus the payment columns
@@ -1696,9 +1708,11 @@ pub async fn get_my_bookings(
          LEFT JOIN public.users u ON u.id = s.client_id
          WHERE s.lawyer_id = $1 AND s.status = 'booked'
            AND ($2 = false OR s.attorney_confirmed = false)
+           AND ($3::bigint IS NULL OR s.matter_id = $3)
          ORDER BY s.start_time ASC"#,
         lawyer_id,
-        pending_only
+        pending_only,
+        matter_id
     )
     .fetch_all(pool.get_ref())
     .await
