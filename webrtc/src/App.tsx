@@ -12,24 +12,6 @@ import { usePracticeAreas } from './components/Utils/practiceAreas';
 import { landingBandBackground, landingDeepest } from './components/Landing/landingHero';
 import { LandingMascot, LandingPromos, PracticeAreaTiles } from './components/Landing/LandingExtras';
 import type { Lawyer } from './components/Client/Lawyers/LawyerCard';
-import AndroidIcon from '@mui/icons-material/Android';
-import { ANDROID_APP_URL } from './config/androidApp';
-
-// Android's own brand green, so the link reads as "Android" before the words do.
-const ANDROID_GREEN = '#3DDC84';
-const ANDROID_DOWNLOAD_NOTE = 'Your browser may ask you to confirm. Tap "Download anyway".';
-// Read by screen readers as the link's description, not shown. Pixel strings: in sx, 1 means 100%.
-const visuallyHidden = {
-  position: 'absolute',
-  width: '1px',
-  height: '1px',
-  margin: '-1px',
-  padding: 0,
-  border: 0,
-  overflow: 'hidden',
-  clip: 'rect(0 0 0 0)',
-  whiteSpace: 'nowrap',
-} as const;
 
 // Below this height the page scrolls rather than squeezing the lawyer row.
 const ONE_SCREEN = '@media (min-height: 600px) and (min-width: 600px)';
@@ -297,24 +279,6 @@ function App() {
                 mx: -0.5,
               }}
             >
-              <Typography
-                component="a"
-                href={ANDROID_APP_URL}
-                aria-describedby="android-download-note"
-                title={ANDROID_DOWNLOAD_NOTE}
-                // Drive answers a request carrying a Referer with its "too large to scan for viruses"
-                // page instead of the file; without one the download starts at once.
-                referrerPolicy="no-referrer"
-                sx={{ ...footerLink, gap: 0.5 }}
-              >
-                <AndroidIcon aria-hidden sx={{ fontSize: 16, color: ANDROID_GREEN }} />
-                Get the Android app
-              </Typography>
-              {/* Chrome asks before saving any APK and no site can turn that off; saying so keeps its
-                  "File might be harmful" prompt from looking like a failure. */}
-              <Box component="span" id="android-download-note" sx={visuallyHidden}>
-                {ANDROID_DOWNLOAD_NOTE}
-              </Box>
               <Typography component="a" href="/about" sx={footerLink}>
                 About
               </Typography>

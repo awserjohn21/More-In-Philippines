@@ -81,22 +81,17 @@ describe("landing bands", () => {
     expect(link).toHaveAttribute("href", ANDROID_APP_URL);
     expect(link).toHaveAttribute("referrerpolicy", "no-referrer");
     expect(within(link).getByTestId("AndroidIcon")).toBeInTheDocument();
-  });
-
-  it("footer badge starts the Android app download straight from Google Drive", async () => {
-    renderApp();
-    const footer = await screen.findByRole("contentinfo");
-    const link = within(footer).getByRole("link", { name: "Get the Android app" });
-    expect(link).toHaveAttribute("href", ANDROID_APP_URL);
     expect(link).not.toHaveAttribute("target");
-    expect(link).toHaveAttribute("referrerpolicy", "no-referrer");
-    expect(within(link).getByTestId("AndroidIcon")).toBeInTheDocument();
-    // Chrome asks before saving any APK, whatever the site does; its button reads "Download anyway".
-    expect(link).toHaveAccessibleDescription('Your browser may ask you to confirm. Tap "Download anyway".');
     // The Drive API serves the file to visitors signed in to Google too, without Drive's own page.
     expect(ANDROID_APP_URL).toContain("https://www.googleapis.com/drive/v3/files/");
     expect(ANDROID_APP_FILE_ID).toMatch(/^[\w-]{20,}$/);
     expect(ANDROID_APP_URL).toBe(androidAppUrl(ANDROID_APP_FILE_ID, ANDROID_DRIVE_API_KEY));
+  });
+
+  it("footer has no Android download", async () => {
+    renderApp();
+    const footer = await screen.findByRole("contentinfo");
+    expect(within(footer).queryByRole("link", { name: /android/i })).not.toBeInTheDocument();
   });
 
   it("renders with a custom light sidebar colour", async () => {

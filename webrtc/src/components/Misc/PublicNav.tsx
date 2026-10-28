@@ -84,9 +84,9 @@ export default function PublicNav() {
             </Box>
 
             {isMobile ? (
-              // Keep the Log In pill visible in the bar; hamburger opens the nav links.
+              // Sign Up and Log In live in the menu on phones, which keeps the bar uncluttered.
               <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
-                {accountHome ? (
+                {accountHome && (
                   <Button
                     variant="contained"
                     onClick={() => navigate(accountHome)}
@@ -94,23 +94,6 @@ export default function PublicNav() {
                   >
                     My account
                   </Button>
-                ) : (
-                  <>
-                    <Button
-                      variant="outlined"
-                      onClick={() => navigate('/signup')}
-                      sx={{ ...outlinedSx, textTransform: 'uppercase', fontWeight: 600, fontSize: '0.72rem', letterSpacing: '0.06em', borderRadius: 999, px: 2, minHeight: 40 }}
-                    >
-                      Sign Up
-                    </Button>
-                    <Button
-                      variant="contained"
-                      onClick={() => navigate('/login')}
-                      sx={{ textTransform: 'uppercase', fontWeight: 600, fontSize: '0.72rem', letterSpacing: '0.06em', borderRadius: 999, px: 2, minHeight: 40 }}
-                    >
-                      Log In
-                    </Button>
-                  </>
                 )}
                 <IconButton aria-label="Open menu" onClick={() => setDrawerOpen(true)} sx={{ color: ink }}>
                   <MenuIcon />
