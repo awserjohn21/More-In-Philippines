@@ -112,6 +112,7 @@ export interface Metadata {
   label?: string;
   registryWebsite?: string;
   specialization?: string[];
+  practicing_since?: number;
 }
 
 /** Matches a bio/`about` value that is *entirely* an image reference (a base64 data URI, or a

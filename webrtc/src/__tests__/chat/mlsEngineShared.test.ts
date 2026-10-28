@@ -34,10 +34,19 @@ jest.mock("nostr-tools", () => ({
 import { ensureOwnKeyPackagePublished, resetSharedMlsEngine } from "../../components/Utils/mlsEngineShared";
 import { createEngine } from "../../components/Utils/mlsEngine";
 import { publishKeyPackage } from "../../components/Utils/mlsTransport";
+import type { ChatSigner } from "../../components/Utils/chatSigner";
+
+const signer: ChatSigner = {
+	kind: "nsec",
+	pubkeyHex: "ownhex",
+	signEvent: jest.fn(),
+	wrapGift: jest.fn(),
+	unwrapGift: jest.fn(),
+};
 
 const makeSession = () => ({
 	publicKeyHex: jest.fn(async () => "ownhex"),
-	createKeyPackage: jest.fn(async () => "{}"),
+	createUnsignedKeyPackage: jest.fn(async () => "{}"),
 	createGroup: jest.fn(),
 	joinGroup: jest.fn(),
 	createMessage: jest.fn(),
@@ -58,17 +67,17 @@ afterEach(() => jest.useRealTimers());
 test("publishes once, reuses within the refresh window, then republishes once stale", async () => {
 	jest.useFakeTimers();
 
-	await ensureOwnKeyPackagePublished("nsec1", ["wss://r"]);
+	await ensureOwnKeyPackagePublished(signer, ["wss://r"]);
 	expect(publishKeyPackage).toHaveBeenCalledTimes(1);
 
 	// A second call shortly after reuses the cached publish — no republish.
 	await jest.advanceTimersByTimeAsync(10_000);
-	await ensureOwnKeyPackagePublished("nsec1", ["wss://r"]);
+	await ensureOwnKeyPackagePublished(signer, ["wss://r"]);
 	expect(publishKeyPackage).toHaveBeenCalledTimes(1);
 
 	// Past the ~90s refresh window, the next call republishes a fresh package.
 	await jest.advanceTimersByTimeAsync(85_000); // now ~95s since first publish
-	await ensureOwnKeyPackagePublished("nsec1", ["wss://r"]);
+	await ensureOwnKeyPackagePublished(signer, ["wss://r"]);
 	expect(publishKeyPackage).toHaveBeenCalledTimes(2);
 });
 
@@ -76,12 +85,12 @@ test("a rejected publish is not treated as a successful timestamped publish (sti
 	jest.useFakeTimers();
 	(publishKeyPackage as jest.Mock).mockResolvedValueOnce(false); // first attempt rejected by all relays
 
-	const first = await ensureOwnKeyPackagePublished("nsec1", ["wss://r"]);
+	const first = await ensureOwnKeyPackagePublished(signer, ["wss://r"]);
 	expect(first).toBe(false);
 
 	// Immediately retryable (rejection clears the memoized promise), and this
 	// time it succeeds — proving the refresh timestamp only advances on success.
-	const second = await ensureOwnKeyPackagePublished("nsec1", ["wss://r"]);
+	const second = await ensureOwnKeyPackagePublished(signer, ["wss://r"]);
 	expect(second).toBe(true);
 	expect(publishKeyPackage).toHaveBeenCalledTimes(2);
 });
@@ -92,12 +101,12 @@ test("a publish that THROWS is not memoized: the next call publishes again", asy
 	// awaited the same rejection until a reload.
 	(publishKeyPackage as jest.Mock).mockRejectedValueOnce(new Error("createKeyPackage failed"));
 
-	expect(await ensureOwnKeyPackagePublished("nsec1", ["wss://r"])).toBe(false);
-	expect(await ensureOwnKeyPackagePublished("nsec1", ["wss://r"])).toBe(true);
+	expect(await ensureOwnKeyPackagePublished(signer, ["wss://r"])).toBe(false);
+	expect(await ensureOwnKeyPackagePublished(signer, ["wss://r"])).toBe(true);
 	expect(publishKeyPackage).toHaveBeenCalledTimes(2);
 });
 
-test("a new key package is saved before createKeyPackage returns, so it can't be published unsaved", async () => {
+test("a new key package is saved before createUnsignedKeyPackage returns, so it can't be published unsaved", async () => {
 	const { getSharedMlsSession } = await import("../../components/Utils/mlsEngineShared");
 	const { putCachedMlsSnapshot } = await import("../../components/Utils/mlsStateCache");
 	const order: string[] = [];
@@ -105,8 +114,8 @@ test("a new key package is saved before createKeyPackage returns, so it can't be
 		order.push("persisted");
 	});
 
-	const session = await getSharedMlsSession("nsec1");
-	await session.createKeyPackage(["wss://r"]);
+	const session = await getSharedMlsSession(signer);
+	await session.createUnsignedKeyPackage(["wss://r"]);
 	order.push("returned");
 
 	expect(order).toEqual(["persisted", "returned"]);
@@ -131,7 +140,7 @@ test("snapshot writes run one after another, in order", async () => {
 			written.push(hex);
 		});
 
-	const session = await getSharedMlsSession("nsec1");
+	const session = await getSharedMlsSession(signer);
 	void session.createMessage("g", "one");
 	void session.createMessage("g", "two");
 	await new Promise((r) => setTimeout(r, 0));
@@ -151,7 +160,7 @@ describe("one chat tab per account", () => {
 		const { useChatOwnership, ChatElsewhereError } = await import("../../components/Chat/chatOwnership");
 		useChatOwnership.setState({ status: "elsewhere" });
 
-		await expect(getSharedMlsSession("nsec1")).rejects.toBeInstanceOf(ChatElsewhereError);
+		await expect(getSharedMlsSession(signer)).rejects.toBeInstanceOf(ChatElsewhereError);
 		expect(createEngine).not.toHaveBeenCalled();
 	});
 
@@ -159,14 +168,14 @@ describe("one chat tab per account", () => {
 		const { useChatOwnership } = await import("../../components/Chat/chatOwnership");
 		useChatOwnership.setState({ status: "elsewhere" });
 
-		await expect(ensureOwnKeyPackagePublished("nsec1", ["wss://r"])).resolves.toBe(false);
+		await expect(ensureOwnKeyPackagePublished(signer, ["wss://r"])).resolves.toBe(false);
 	});
 
 	test("after handing chat over, nothing can change the keys and nothing more is saved", async () => {
 		const { getSharedMlsSession, releaseSharedMlsEngine } = await import("../../components/Utils/mlsEngineShared");
 		const { putCachedMlsSnapshot } = await import("../../components/Utils/mlsStateCache");
 		const { ChatElsewhereError } = await import("../../components/Chat/chatOwnership");
-		const session = await getSharedMlsSession("nsec1");
+		const session = await getSharedMlsSession(signer);
 
 		await releaseSharedMlsEngine();
 		const writes = (putCachedMlsSnapshot as jest.Mock).mock.calls.length;
@@ -175,7 +184,7 @@ describe("one chat tab per account", () => {
 		await expect(session.processMessage("{}")).rejects.toBeInstanceOf(ChatElsewhereError);
 		await expect(session.createGroup("{}", [], "dm")).rejects.toBeInstanceOf(ChatElsewhereError);
 		await expect(session.joinGroup("{}", "id")).rejects.toBeInstanceOf(ChatElsewhereError);
-		await expect(session.createKeyPackage([])).rejects.toBeInstanceOf(ChatElsewhereError);
+		await expect(session.createUnsignedKeyPackage([])).rejects.toBeInstanceOf(ChatElsewhereError);
 		expect((putCachedMlsSnapshot as jest.Mock).mock.calls.length).toBe(writes);
 	});
 
@@ -186,7 +195,7 @@ describe("one chat tab per account", () => {
 		let finishSend: (value: string) => void = () => {};
 		inner.createMessage.mockImplementation(() => new Promise((r) => (finishSend = r)));
 		(createEngine as jest.Mock).mockResolvedValue(inner);
-		const session = await getSharedMlsSession("nsec1");
+		const session = await getSharedMlsSession(signer);
 
 		const send = session.createMessage("g", "in flight");
 		let released = false;
@@ -213,7 +222,7 @@ describe("one chat tab per account", () => {
 			mergePendingCommit: jest.fn(async () => {}),
 		});
 		(createEngine as jest.Mock).mockResolvedValue(inner);
-		const session = await getSharedMlsSession("nsec1");
+		const session = await getSharedMlsSession(signer);
 
 		await expect(session.addMembers("g", ["phone-key-package"])).resolves.toEqual({
 			commitEventJson: "{}",
@@ -235,7 +244,7 @@ describe("one chat tab per account", () => {
 		let finishSend: (value: string) => void = () => {};
 		inner.createMessage.mockImplementation(() => new Promise((r) => (finishSend = r)));
 		(createEngine as jest.Mock).mockResolvedValue(inner);
-		const session = await getSharedMlsSession("nsec1");
+		const session = await getSharedMlsSession(signer);
 
 		const send = session.createMessage("g", "in flight");
 		await releaseSharedMlsEngine({ abandon: true });
@@ -253,17 +262,17 @@ describe("this device's id", () => {
 		const { getSharedMlsSession, getOwnDeviceId } = await import("../../components/Utils/mlsEngineShared");
 		const { getCachedDeviceId, putCachedDeviceId } = await import("../../components/Utils/mlsStateCache");
 
-		await getSharedMlsSession("nsec1");
+		await getSharedMlsSession(signer);
 		const made = (putCachedDeviceId as jest.Mock).mock.calls[0]?.[1] as string;
 		expect(made).toMatch(/^[0-9a-f]{64}$/);
-		expect(createEngine).toHaveBeenLastCalledWith("nsec1", undefined, made);
+		expect(createEngine).toHaveBeenLastCalledWith("ownhex", undefined, made);
 		expect(getOwnDeviceId()).toBe(made);
 
 		// A reload: same account, stored id.
 		resetSharedMlsEngine();
 		(getCachedDeviceId as jest.Mock).mockResolvedValueOnce(made);
-		await getSharedMlsSession("nsec1");
-		expect(createEngine).toHaveBeenLastCalledWith("nsec1", undefined, made);
+		await getSharedMlsSession(signer);
+		expect(createEngine).toHaveBeenLastCalledWith("ownhex", undefined, made);
 		expect(putCachedDeviceId).toHaveBeenCalledTimes(1);
 	});
 });
@@ -279,11 +288,11 @@ describe("logging out", () => {
 		const { retireDeviceKeyPackage } = await import("../../components/Utils/mlsTransport");
 		(getCachedDeviceId as jest.Mock).mockResolvedValueOnce("d".repeat(64));
 
-		await retireThisDevice("npubOWN", "nsec1");
+		await retireThisDevice("npubOWN", signer);
 		// Read before returning: the caller clears the store straight after.
 		expect(getCachedDeviceId).toHaveBeenCalledWith("npubOWN");
 		await settle();
-		expect(retireDeviceKeyPackage).toHaveBeenCalledWith(expect.any(Uint8Array), "d".repeat(64), ["wss://mine"]);
+		expect(retireDeviceKeyPackage).toHaveBeenCalledWith(signer, "d".repeat(64), ["wss://mine"]);
 	});
 
 	test("a relay failure never holds up or fails logout", async () => {
@@ -294,10 +303,25 @@ describe("logging out", () => {
 		(retireDeviceKeyPackage as jest.Mock).mockRejectedValueOnce(new Error("offline"));
 		const warn = jest.spyOn(console, "warn").mockImplementation(() => {});
 
-		await expect(retireThisDevice("npubOWN", "nsec1")).resolves.toBeUndefined();
+		await expect(retireThisDevice("npubOWN", signer)).resolves.toBeUndefined();
 		await settle();
 		expect(warn).toHaveBeenCalled();
 		warn.mockRestore();
+	});
+
+	// nos2x asks to sign each kind of note separately, so this would be a permission pop-up at the
+	// moment the person is leaving. Skipped: a leftover mailbox only adds an unused member to rooms.
+	test("an extension login logs out without asking the extension to sign anything", async () => {
+		const { retireThisDevice } = await import("../../components/Utils/mlsEngineShared");
+		const { getCachedDeviceId } = await import("../../components/Utils/mlsStateCache");
+		const { retireDeviceKeyPackage } = await import("../../components/Utils/mlsTransport");
+		(getCachedDeviceId as jest.Mock).mockResolvedValueOnce("d".repeat(64));
+
+		await retireThisDevice("npubOWN", { ...signer, kind: "nip-07" });
+		await settle();
+		expect(retireDeviceKeyPackage).not.toHaveBeenCalled();
+		// The stored id above was never read; don't let it leak into the next test.
+		(getCachedDeviceId as jest.Mock).mockReset().mockResolvedValue(null);
 	});
 
 	test("a device that never opened chat has no key to drop", async () => {
@@ -305,7 +329,7 @@ describe("logging out", () => {
 		const { retireDeviceKeyPackage } = await import("../../components/Utils/mlsTransport");
 		(retireDeviceKeyPackage as jest.Mock).mockClear();
 
-		await retireThisDevice("npubOWN", "nsec1");
+		await retireThisDevice("npubOWN", signer);
 		await settle();
 		expect(retireDeviceKeyPackage).not.toHaveBeenCalled();
 	});

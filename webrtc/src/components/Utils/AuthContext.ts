@@ -5,8 +5,7 @@ import { clearCachedFix } from "./useGeolocation";
 // "Host" (see CLAUDE.md, the Host Dashboard, and `__tests__/hostdashboard/`). The server is renaming
 // the stored/minted VALUE to "host" (finished in stage C: `normalizeWireRole` below maps what it sends onto this
 // key), but this union member, the derived localStorage key below, the `refresh_token_super_admin`
-// cookie name and the `/api/superadmin/*` and `/superadmin/*` path prefixes are deliberately NOT part
-// of that rename. Renaming this union member (or `ACCOUNT_INFO_KEYS.super_admin` below) would
+// cookie name are deliberately NOT part of that rename (the `/host/*` URLs were renamed separately). Renaming this union member (or `ACCOUNT_INFO_KEYS.super_admin` below) would
 // silently orphan the `accountInfo.super_admin` key already sitting in every logged-in Host's
 // browser localStorage -- a rename here is a data migration, not a find-and-replace. See
 // webrtc/docs/Change-Code-docs.md ("Super Admin vs Host") for the full boundary list and why

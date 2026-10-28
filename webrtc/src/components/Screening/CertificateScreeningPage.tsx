@@ -1,4 +1,5 @@
 import { ChangeEvent, FormEvent, useEffect, useMemo, useState } from "react";
+import { isCountryMismatch } from "../Utils/countryChoice";
 import { useLocation } from "react-router-dom";
 import { useAppNavigate, useIsEmbedded } from "../../hooks/useAppNavigate";
 import {
@@ -28,6 +29,9 @@ import { createScreeningSubmission, fetchLawyers, listScreeningSubmissions, uplo
 import { convertToHex, fetchMetadata } from "../Utils/NostrUtilsGlobal";
 import { displayNameFromMetadata, shortNpub } from "../Utils/npubDisplay";
 import QualifiedBeneficiaryForm from "./QualifiedBeneficiaryForm";
+import CountryChooser from "./CountryChooser";
+import ProBonoRequestForm from "./ProBonoRequestForm";
+import { checkLocation, getAccountCountry } from "../Utils/accountCountry";
 import { renderAnnexB, annexBFileName } from "./annexB";
 import { downloadBlob } from "../Utils/downloadFile";
 import {
@@ -86,6 +90,21 @@ export default function CertificateScreeningPage() {
   const [lawyers, setLawyers] = useState<LawyerOption[]>([]);
   const [loadingLawyers, setLoadingLawyers] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
+  /** The account's country: undefined while loading, null when never chosen. */
+  const [country, setCountry] = useState<string | null | undefined>(undefined);
+  const [choosingCountry, setChoosingCountry] = useState(false);
+
+  const loadCountry = () =>
+    getAccountCountry()
+      .then(setCountry)
+      .catch((err) => {
+        console.error("[CertificateScreeningPage] failed to load country:", err);
+        setCountry(null);
+      });
+
+  useEffect(() => {
+    void loadCountry();
+  }, []);
 
   const previewUrl = useMemo(() => {
     if (!file) return null;
@@ -259,6 +278,7 @@ export default function CertificateScreeningPage() {
         note: note.trim() || undefined,
         form_data: buildFormData(declaration, signedKey),
         signed_declaration_key: signedKey,
+        location_check: await checkLocation(),
       });
 
       setSubmissions((prev) => [created, ...prev]);
@@ -270,6 +290,12 @@ export default function CertificateScreeningPage() {
       showAlert("Certificate submitted. Status is now Pending review.", "success");
     } catch (err) {
       const message = extractApiError(err);
+      // The country changed elsewhere since this page loaded: show the form it now needs.
+      if (isCountryMismatch(message)) {
+        void loadCountry();
+        showAlert("Your country was changed elsewhere, so this form was updated to match it. Please check it and send again.", "warning");
+        return;
+      }
       setError(message);
       showAlert(message, "danger");
       console.error("[CertificateScreeningPage] failed to submit screening request:", err);
@@ -305,11 +331,17 @@ export default function CertificateScreeningPage() {
         Back to Home
       </Button>
       <Typography variant="h5" sx={{ fontWeight: 700, mb: 0.5, color: "text.primary" }}>
-        Certificate of Indigency Screening
+        {country && country !== "PH" ? "Request Pro Bono" : "Certificate of Indigency Screening"}
       </Typography>
       <Typography variant="body2" color="text.secondary" sx={{ mb: 4 }}>
-        Upload a clear image of your Barangay-issued Certificate of Indigency. Submissions stay in
-        pending review until a lawyer validates them.
+        {country && country !== "PH"
+          ? "Tell the lawyer why you are asking. Requests stay pending until the lawyer grants or declines them."
+          : "Upload a clear image of your Barangay-issued Certificate of Indigency. Submissions stay in pending review until a lawyer validates them."}
+        {country === "PH" && !choosingCountry && (
+          <Button size="small" onClick={() => setChoosingCountry(true)} sx={{ textTransform: "none", ml: 1 }}>
+            Not in the Philippines?
+          </Button>
+        )}
       </Typography>
 
       {/* Two-column grid — matches original lg={7}+lg={5} proportion */}
@@ -322,6 +354,29 @@ export default function CertificateScreeningPage() {
         }}
       >
         {/* ── LEFT: Submission form (Law of Proximity — grouped field sets) ── */}
+        {country === undefined ? (
+          <Box sx={{ display: "flex", justifyContent: "center", py: 6 }}>
+            <CircularProgress size={28} />
+          </Box>
+        ) : country === null || choosingCountry ? (
+          <CountryChooser
+            initial={country}
+            onChosen={(chosen) => {
+              setCountry(chosen);
+              setChoosingCountry(false);
+            }}
+          />
+        ) : country !== "PH" ? (
+          <ProBonoRequestForm
+            country={country}
+            lawyers={lawyers}
+            loadingLawyers={loadingLawyers}
+            initialLawyerId={lawyerId}
+            onChangeCountry={() => setChoosingCountry(true)}
+            onSubmitted={(created) => setSubmissions((prev) => [created, ...prev])}
+            onCountryMismatch={() => void loadCountry()}
+          />
+        ) : (
         <Card
           elevation={0}
           sx={{ border: "1px solid", borderColor: "divider", borderRadius: 2 }}
@@ -568,6 +623,7 @@ export default function CertificateScreeningPage() {
             </form>
           </CardContent>
         </Card>
+        )}
 
         {/* ── RIGHT: Submission history (Peak-End Rule — most polished section) ── */}
         <Card

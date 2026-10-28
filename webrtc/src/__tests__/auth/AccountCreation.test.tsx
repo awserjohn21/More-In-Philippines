@@ -1,10 +1,13 @@
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 
 import AccountCreation from '../../components/Admin/Auth/signup/accountCreation';
-import { useAffidavitState, useIdState } from '../../components/States/AuthStates';
+import { useAffidavitState, useIdState, usePendingKeyState } from '../../components/States/AuthStates';
 import { publishMetadata } from '../../components/Utils/NostrUtilsMan';
+import { publishMetadataExtension } from '../../components/Utils/NostrUtilsExt';
+import { downloadBlob } from '../../components/Utils/downloadFile';
+import { generateSecretKey } from 'nostr-tools';
 
 // Every test here drives the full details phase through userEvent (typing plus an
 // MUI Autocomplete selection), which runs comfortably under a second in isolation
@@ -53,15 +56,38 @@ jest.mock('../../components/Utils/NostrUtilsExt', () => ({
   publishMetadataExtension: jest.fn(),
 }));
 
+jest.mock('../../components/Utils/downloadFile', () => ({
+  downloadBlob: jest.fn(),
+}));
+
 const mockedAxiosPost = jest.fn();
 jest.mock('axios', () => ({
   __esModule: true,
   default: { post: (...args: unknown[]) => mockedAxiosPost(...args) },
 }));
 
+const SIGNUP_URL = 'http://localhost:6969/api/signup';
+
+function LoginPage() {
+  const { search } = useLocation();
+  return <p>Login page{search}</p>;
+}
+
+function renderSignup(path = '/admin/signup') {
+  render(
+    <MemoryRouter initialEntries={[path]}>
+      <Routes>
+        <Route path="/admin/signup" element={<AccountCreation />} />
+        <Route path="/signup" element={<p>Signup page</p>} />
+        <Route path="/login" element={<LoginPage />} />
+      </Routes>
+    </MemoryRouter>
+  );
+}
+
 /** Selects a country from the MUI Autocomplete by visible label text. */
 async function selectCountry(name: string) {
-  const combobox = screen.getByRole('combobox', { name: 'Country' });
+  const combobox = screen.getByRole('combobox', { name: 'Country of practice' });
   await userEvent.click(combobox);
   await userEvent.clear(combobox);
   await userEvent.type(combobox, name);
@@ -69,101 +95,116 @@ async function selectCountry(name: string) {
   await userEvent.click(option);
 }
 
-/** Renders AccountCreation, advances past intro, and fills in the full name field.
- * Name, country, and address all live on this single "details" phase — there's no
- * ID upload here anymore (it's redundant with the affidavit itself, captured later
- * from the Verification tab instead). */
-async function renderAtDetails() {
-  render(
-    <MemoryRouter>
-      <AccountCreation />
-    </MemoryRouter>
-  );
-  await userEvent.click(screen.getByRole('button', { name: "I'm ready — Start" }));
-  await screen.findByText('Tell us about yourself');
-  await userEvent.type(screen.getByLabelText('Full name'), 'Juan Dela Cruz');
+/** Fills every required field (name, country, address) and creates the account. */
+async function createAccount(path?: string) {
+  renderSignup(path);
+  await userEvent.type(screen.getByLabelText('Full legal name'), 'Juan Dela Cruz');
+  await selectCountry('Japan');
+  await userEvent.type(screen.getByLabelText('Office address'), '123 Main St');
+  await userEvent.click(screen.getByRole('button', { name: /create my account/i }));
 }
 
-/** Fills every required field on the details phase (name, country, address). */
-async function fillAllDetails(country: string) {
-  await renderAtDetails();
-  await selectCountry(country);
-  await userEvent.type(screen.getByLabelText('Address'), '123 Main St');
-}
-
-describe('AccountCreation — details phase', () => {
-  beforeEach(() => {
-    useAffidavitState.setState({
-      formData: {
-        npub: '', submissionId: null, fullName: '', country: '', address: '',
-        idCardImage: '', lawyerRegistryWebsite: '', verifiedRegistryUrl: '',
-        generatedPdfBlob: null, uploadedAffidavit: '', affidavitKey: '', idCardKey: '',
-      },
-    });
-    useIdState.setState({ formData: { id: '', liveCheckPhoto: '' } });
+function readBlob(blob: Blob): Promise<string> {
+  return new Promise((resolve) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result as string);
+    reader.readAsText(blob);
   });
+}
 
-  it('requires name, country, and address before Continue is enabled — no ID upload here', async () => {
-    await renderAtDetails();
-    expect(screen.getByRole('button', { name: 'Continue' })).toBeDisabled();
+beforeEach(() => {
+  useAffidavitState.setState({
+    formData: {
+      npub: '', submissionId: null, fullName: '', country: '', address: '',
+      idCardImage: '', lawyerRegistryWebsite: '', verifiedRegistryUrl: '',
+      generatedPdfBlob: null, uploadedAffidavit: '', affidavitKey: '', idCardKey: '',
+    },
+  });
+  useIdState.setState({ formData: { id: '', liveCheckPhoto: '' } });
+  usePendingKeyState.getState().clearPendingKey();
+  mockedAxiosPost.mockReset().mockResolvedValue({ data: {} });
+});
 
-    await selectCountry('Japan');
-    expect(screen.getByRole('button', { name: 'Continue' })).toBeDisabled();
+describe('AccountCreation — details', () => {
+  it('opens straight on a short details form, with no intro or key-generation screen', () => {
+    renderSignup();
 
-    await userEvent.type(screen.getByLabelText('Address'), '123 Main St');
-    expect(screen.getByRole('button', { name: 'Continue' })).not.toBeDisabled();
-
+    expect(screen.getByText('Create your lawyer account')).toBeInTheDocument();
+    expect(screen.getByText('Step 1 of 2')).toBeInTheDocument();
+    // Kept short enough to fit a laptop screen without scrolling; what comes next is on step 2.
+    expect(screen.queryByText('What happens next')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: "I'm ready — Start" })).not.toBeInTheDocument();
+    expect(screen.queryByText('Generate Your Keys')).not.toBeInTheDocument();
     expect(document.getElementById('lawyer-id-upload')).not.toBeInTheDocument();
   });
 
-  it('advances straight to key generation on Continue — no intermediate phase', async () => {
-    await fillAllDetails('Japan');
-    await userEvent.click(screen.getByRole('button', { name: 'Continue' }));
+  it('says which fields are missing instead of sending anything', async () => {
+    renderSignup();
 
-    expect(await screen.findByText('Generate Your Keys')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: /create my account/i }));
+
+    expect(screen.getByText('Enter your full legal name.')).toBeInTheDocument();
+    expect(screen.getByText('Choose your country of practice.')).toBeInTheDocument();
+    expect(screen.getByText('Enter your office address.')).toBeInTheDocument();
+    expect(mockedAxiosPost).not.toHaveBeenCalled();
+  });
+
+  it('goes back to the role chooser', async () => {
+    renderSignup();
+
+    await userEvent.click(screen.getByRole('button', { name: /^back$/i }));
+
+    expect(await screen.findByText('Signup page')).toBeInTheDocument();
   });
 });
 
-describe('AccountCreation — key generation and terminal screen', () => {
-  beforeEach(() => {
-    useAffidavitState.setState({
-      formData: {
-        npub: '', submissionId: null, fullName: '', country: '', address: '',
-        idCardImage: '', lawyerRegistryWebsite: '', verifiedRegistryUrl: '',
-        generatedPdfBlob: null, uploadedAffidavit: '', affidavitKey: '', idCardKey: '',
-      },
-    });
-    useIdState.setState({ formData: { id: '', liveCheckPhoto: '' } });
-    mockedAxiosPost.mockReset().mockResolvedValue({ data: {} });
-  });
+describe('AccountCreation — creating the account', () => {
+  it('creates the lawyer account in one step', async () => {
+    await createAccount();
 
-  it('ends on a "Go to Login" terminal screen instead of advancing to a next step', async () => {
-    await fillAllDetails('Japan');
-    await userEvent.click(screen.getByRole('button', { name: 'Continue' }));
-    await screen.findByText('Generate Your Keys');
-
-    await userEvent.click(screen.getByRole('button', { name: 'Generate Keys' }));
-
-    const loginLink = await screen.findByRole('link', { name: 'Go to Login' });
-    expect(loginLink).toHaveAttribute('href', '/admin');
-    // There is no "Continue to Affidavit" (or any other next-step) action anymore.
-    expect(screen.queryByText('Continue to Affidavit')).not.toBeInTheDocument();
-
-    // Signup calls /api/signup with the generated npub — no submission_id, no
-    // affidavit-related fields, since there's no affidavit step in this flow.
+    expect(await screen.findByText('Your account is ready.')).toBeInTheDocument();
     expect(mockedAxiosPost).toHaveBeenCalledWith(
-      'http://localhost:6969/api/signup',
+      SIGNUP_URL,
       expect.objectContaining({ npub: 'npub1fake', is_lawyer: true })
     );
   });
 
-  it('clears the affidavit and ID form state once the account is created', async () => {
-    await fillAllDetails('Japan');
-    await userEvent.click(screen.getByRole('button', { name: 'Continue' }));
-    await screen.findByText('Generate Your Keys');
+  it('unlocks Continue only after the save box is ticked, then goes to log in', async () => {
+    await createAccount();
+    await screen.findByText('Your account is ready.');
 
-    await userEvent.click(screen.getByRole('button', { name: 'Generate Keys' }));
-    await screen.findByRole('link', { name: 'Go to Login' });
+    const continueButton = screen.getByRole('button', { name: /continue to log in/i });
+    expect(continueButton).toBeDisabled();
+
+    await userEvent.click(screen.getByRole('checkbox', { name: /saved my secret key/i }));
+    expect(continueButton).toBeEnabled();
+
+    await userEvent.click(continueButton);
+    expect(await screen.findByText('Login page')).toBeInTheDocument();
+  });
+
+  it('keeps the redirect on the way to log in', async () => {
+    await createAccount('/admin/signup?redirect=%2Fsession%2Froom1');
+    await screen.findByText('Your account is ready.');
+
+    await userEvent.click(screen.getByRole('checkbox', { name: /saved my secret key/i }));
+    await userEvent.click(screen.getByRole('button', { name: /continue to log in/i }));
+
+    expect(await screen.findByText('Login page?redirect=%2Fsession%2Froom1')).toBeInTheDocument();
+  });
+
+  it('offers no Back once the account exists, and says what comes next', async () => {
+    await createAccount();
+    await screen.findByText('Your account is ready.');
+
+    expect(screen.queryByRole('button', { name: /^back$/i })).not.toBeInTheDocument();
+    expect(screen.getByText(/next: verify your identity/i)).toBeInTheDocument();
+  });
+
+  it('clears the affidavit and ID form state once the account is created', async () => {
+    useIdState.setState({ formData: { id: 'some-id', liveCheckPhoto: '' } });
+    await createAccount();
+    await screen.findByText('Your account is ready.');
 
     expect(useAffidavitState.getState().formData.fullName).toBe('');
     expect(useIdState.getState().formData.id).toBe('');
@@ -177,11 +218,8 @@ describe('AccountCreation — key generation and terminal screen', () => {
       return Promise.resolve({ data: {} });
     });
 
-    await fillAllDetails('Japan');
-    await userEvent.click(screen.getByRole('button', { name: 'Continue' }));
-    await screen.findByText('Generate Your Keys');
-    await userEvent.click(screen.getByRole('button', { name: 'Generate Keys' }));
-    await screen.findByRole('link', { name: 'Go to Login' });
+    await createAccount();
+    await screen.findByText('Your account is ready.');
 
     expect(publishMetadata).toHaveBeenCalledWith(
       'nsec1fake',
@@ -197,20 +235,85 @@ describe('AccountCreation — key generation and terminal screen', () => {
       return Promise.resolve({ data: {} });
     });
 
-    await fillAllDetails('Japan');
-    await userEvent.click(screen.getByRole('button', { name: 'Continue' }));
-    await screen.findByText('Generate Your Keys');
-    await userEvent.click(screen.getByRole('button', { name: 'Generate Keys' }));
+    await createAccount();
 
-    // Proves the swallowed geocode rejection never reached the outer catch — the
-    // terminal screen still renders instead of falling back to keyPhase "idle".
-    const loginLink = await screen.findByRole('link', { name: 'Go to Login' });
-    expect(loginLink).toHaveAttribute('href', '/admin');
-
-    // Proves the profile itself still publishes despite the geocode failure.
+    // Proves the swallowed geocode rejection never reached the outer catch.
+    expect(await screen.findByText('Your account is ready.')).toBeInTheDocument();
     expect(publishMetadata).toHaveBeenCalledWith(
       'nsec1fake',
       expect.objectContaining({ geohash: undefined })
     );
+  });
+
+  it('shows the real steps while the account is being created', async () => {
+    mockedAxiosPost.mockImplementation((url: string) =>
+      url === SIGNUP_URL ? new Promise(() => {}) : Promise.resolve({ data: {} })
+    );
+
+    await createAccount();
+
+    expect(await screen.findByText(/saving your account/i)).toBeInTheDocument();
+    expect(screen.getByText('Secret key made')).toBeInTheDocument();
+    expect(screen.getByText('Publishing your profile')).toBeInTheDocument();
+  });
+
+  it('marks the step that failed when the server save fails, and retries with the same key', async () => {
+    let signupAttempts = 0;
+    mockedAxiosPost.mockImplementation((url: string) => {
+      if (url === SIGNUP_URL && signupAttempts++ === 0) {
+        return Promise.reject(new Error('Network Error'));
+      }
+      return Promise.resolve({ data: {} });
+    });
+
+    await createAccount();
+
+    expect(await screen.findByText(/couldn't save your account/i)).toBeInTheDocument();
+    // Nothing was created, so there is no key worth saving and nothing to continue to yet.
+    expect(screen.queryByLabelText(/keep private/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /continue to log in/i })).not.toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole('button', { name: /try again/i }));
+
+    expect(await screen.findByText('Your account is ready.')).toBeInTheDocument();
+    expect(generateSecretKey).toHaveBeenCalledTimes(1);
+    const signupBodies = mockedAxiosPost.mock.calls.filter(([url]) => url === SIGNUP_URL).map(([, body]) => body);
+    expect(signupBodies).toHaveLength(2);
+    for (const body of signupBodies) {
+      expect(body).toEqual(expect.objectContaining({ npub: 'npub1fake', is_lawyer: true }));
+    }
+  });
+
+  it('still finishes when only the profile publish fails, and says so on the screen', async () => {
+    (publishMetadata as jest.Mock).mockRejectedValueOnce(new Error('relays down'));
+
+    await createAccount();
+
+    expect(await screen.findByText('Your account is ready.')).toBeInTheDocument();
+    expect(screen.getByText(/couldn't be published yet/i)).toBeInTheDocument();
+  });
+
+  it('downloads the secret key as a text file', async () => {
+    await createAccount();
+    await screen.findByText('Your account is ready.');
+
+    await userEvent.click(screen.getByRole('button', { name: /download/i }));
+
+    const mockDownloadBlob = downloadBlob as jest.Mock;
+    expect(mockDownloadBlob).toHaveBeenCalledTimes(1);
+    const [blob, filename] = mockDownloadBlob.mock.calls[0];
+    expect(filename).toBe('moreinlaw-secret-key.txt');
+    expect(await readBlob(blob)).toContain('nsec1fake');
+  });
+
+  it('lets an extension key continue straight away, with nothing to save', async () => {
+    usePendingKeyState.getState().setPendingKey({ npub: 'npub1ext', signerType: 'nip-07' });
+
+    await createAccount();
+
+    expect(await screen.findByText('Your account is ready.')).toBeInTheDocument();
+    expect(publishMetadataExtension).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /continue to log in/i })).toBeEnabled();
   });
 });

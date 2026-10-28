@@ -1,16 +1,17 @@
+// Tab Permissions: the Host chooses which dashboard tabs paralegals may open. This is real
+// backend access, not just the sidebar. When it goes wrong the Host sees "Couldn't load",
+// a switch that doesn't stick after Save, or a paralegal still seeing a tab that was turned off.
 import { useEffect, useState } from "react";
-import {
-  Alert, Box, Button, Card, Chip, CircularProgress, Switch, Typography, Tooltip,
-} from "@mui/material";
+import { Alert, Box, Button, Card, CircularProgress, Switch, Tooltip, Typography } from "@mui/material";
 import LockIcon from "@mui/icons-material/Lock";
 import api, { extractApiError } from "../../Utils/apiClient";
 import { showAlert } from "../../Utils/AlertContext";
 import { useTabPermissionState } from "../../States/TabPermissionStates";
 import {
-  CONFIGURABLE_TAB_KEYS, TAB_ELIGIBILITY, TAB_META, TabKey,
+  CONFIGURABLE_TAB_KEYS, TAB_ELIGIBILITY, TAB_META, TAB_ORDER, TabKey,
 } from "../tabCatalog";
 import { AuthContextRole } from "../../Utils/AuthContext";
-import { HostPageHeader } from "../hostChrome";
+import { HostPageHeader, SaveBar, StatusPill } from "../hostChrome";
 
 interface TabPermissionRow {
   role: string;
@@ -27,27 +28,43 @@ const CONFIGURABLE_ROLES: readonly AuthContextRole[] = ["paralegal"];
 type Matrix = Record<TabKey, Partial<Record<AuthContextRole, boolean>>>;
 type EligibleMap = Record<TabKey, Partial<Record<AuthContextRole, boolean>>>;
 
+/** What each switch gives a paralegal, in their terms rather than the tab's. */
+const PARALEGAL_ACCESS: Partial<Record<TabKey, string>> = {
+  lawyers: "Review lawyer applications and approve or reject them.",
+  schedule: "Their own calendar and the tasks you assign them.",
+  logs: "Read the audit trail: sign-ins, invites, permission changes.",
+  badge: "See and download their own staff badge.",
+};
+
+/** Why a tab never reaches a paralegal; the ceiling itself lives in `TAB_ELIGIBILITY`. */
+const HOST_ONLY_REASON: Partial<Record<TabKey, string>> = {
+  accounts: "Creates accounts, so it stays with the Host.",
+  tab_permissions: "This page: who can open what.",
+  github_config: "Where issue reports are filed.",
+  branding: "Changes the look for everyone.",
+};
+
+const HOST_ONLY_TABS = TAB_ORDER.filter((key) => !CONFIGURABLE_TAB_KEYS.includes(key));
+
 /**
- * Host-only matrix editor: checkboxes per (tab, role), bounded by the `TAB_ELIGIBILITY`
- * ceiling. `accounts` and `tab_permissions` are Super-Admin-only under the ceiling, so they're
- * excluded from this grid entirely (see `CONFIGURABLE_TAB_KEYS`) rather than shown as
- * permanently-disabled dead rows. The Super Admin column is likewise not a column of checkboxes
- * -- every tab is unconditionally granted to Super Admin, so it renders as a plain "Always"
- * label instead of implying it's a setting.
+ * Host-only editor for what paralegals may open, bounded by the `TAB_ELIGIBILITY` ceiling.
+ * Host-only tabs are listed, locked, rather than drawn as dead switches, and the Host
+ * column is a fixed "Always" pill: the server rejects disabling the Host anywhere.
  */
 function TabPermissionsEditor() {
   const [matrix, setMatrix] = useState<Matrix>({} as Matrix);
+  const [saved, setSaved] = useState<Matrix>({} as Matrix);
   const [eligible, setEligible] = useState<EligibleMap>({} as EligibleMap);
-  const [loading, setLoading] = useState(true);
+  const [loaded, setLoaded] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [savedNote, setSavedNote] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const reloadTabPermissions = useTabPermissionState((state) => state.load);
 
   const load = async () => {
-    setLoading(true);
     setError(null);
     try {
-      const resp = await api.get<TabPermissionRow[]>("/api/superadmin/tab_permissions");
+      const resp = await api.get<TabPermissionRow[]>("/api/host/tab_permissions");
       const nextMatrix = {} as Matrix;
       const nextEligible = {} as EligibleMap;
       for (const row of resp.data) {
@@ -57,11 +74,11 @@ function TabPermissionsEditor() {
         nextEligible[tabKey] = { ...nextEligible[tabKey], [role]: row.eligible };
       }
       setMatrix(nextMatrix);
+      setSaved(nextMatrix);
       setEligible(nextEligible);
+      setLoaded(true);
     } catch (err) {
       setError(extractApiError(err));
-    } finally {
-      setLoading(false);
     }
   };
 
@@ -72,8 +89,13 @@ function TabPermissionsEditor() {
   const isEligible = (tabKey: TabKey, role: AuthContextRole) =>
     eligible[tabKey]?.[role] ?? TAB_ELIGIBILITY[tabKey].includes(role);
 
+  const changedTabs = CONFIGURABLE_TAB_KEYS.filter((tabKey) =>
+    CONFIGURABLE_ROLES.some((role) => !!matrix[tabKey]?.[role] !== !!saved[tabKey]?.[role])
+  );
+
   const toggle = (tabKey: TabKey, role: AuthContextRole) => {
     if (!isEligible(tabKey, role)) return;
+    setSavedNote(false);
     setMatrix((prev) => ({
       ...prev,
       [tabKey]: { ...prev[tabKey], [role]: !prev[tabKey]?.[role] },
@@ -85,8 +107,7 @@ function TabPermissionsEditor() {
     setError(null);
     try {
       // Submit exactly the toggleable cells -- never a super_admin row (the server forces
-      // those true and rejects disabling them) and never accounts/tab_permissions (excluded
-      // from the grid entirely). 7 configurable tabs x 2 roles = 14 rows.
+      // those true and rejects disabling them) and never a Host-only tab.
       const updates = CONFIGURABLE_TAB_KEYS.flatMap((tabKey) =>
         CONFIGURABLE_ROLES.map((role) => ({
           role,
@@ -94,10 +115,10 @@ function TabPermissionsEditor() {
           enabled: !!matrix[tabKey]?.[role],
         }))
       );
-      await api.put("/api/superadmin/tab_permissions", { updates });
+      await api.put("/api/host/tab_permissions", { updates });
       await load();
       await reloadTabPermissions({ force: true });
-      showAlert("Tab permissions saved", "success");
+      setSavedNote(true);
     } catch (err) {
       showAlert(extractApiError(err), "danger");
     } finally {
@@ -105,178 +126,156 @@ function TabPermissionsEditor() {
     }
   };
 
-  if (loading) {
-    return (
-      <Box sx={{ display: "flex", justifyContent: "center", p: 4 }}>
-        <CircularProgress size={24} />
-      </Box>
-    );
-  }
-
-  const roleCards = [
-    {
-      role: null as AuthContextRole | null,
-      label: "Host",
-      scope: "Every tab, always — cannot be revoked",
-      accent: "primary.main",
-    },
-    {
-      role: "paralegal" as AuthContextRole,
-      label: "Paralegal",
-      scope: "Client-facing screening and scheduling",
-      accent: "success.main",
-    },
-  ];
+  const preview = CONFIGURABLE_TAB_KEYS.filter((tabKey) => !!matrix[tabKey]?.paralegal);
 
   return (
-    <Box sx={{ maxWidth: 1000 }}>
+    <Box sx={{ maxWidth: 1100 }}>
       <HostPageHeader title="Tab permissions" eyebrow="Access control" inline={false} />
-      <Typography variant="body2" color="text.secondary" sx={{ mb: 3, mt: -2 }}>
-        Grants or revokes real backend access, not just sidebar visibility. Account Invites and
-        Tab Permissions themselves always stay Host-only.
+      <Typography variant="body2" color="text.secondary" sx={{ mb: 3, mt: -2, maxWidth: 760 }}>
+        Choose what paralegals can open. This is real access, not just what the sidebar shows;
+        the Host always has every tab.
       </Typography>
 
-      {error ? (
-        <Alert
-          severity="error"
-          sx={{ mb: 2 }}
-          action={
-            <Button color="inherit" size="small" onClick={load}>
-              Retry
-            </Button>
-          }
-        >
+      {error && (
+        <Alert severity="error" sx={{ mb: 2 }} action={<Button color="inherit" size="small" onClick={load}>Retry</Button>}>
           {error}
         </Alert>
-      ) : (
-        <>
-          <Box
-            sx={{
-              display: "grid",
-              // `min(300px, 100%)`, not a bare 300px: a bare minimum still applies when the
-              // container is narrower than it, so on a 320px phone the track would be wider
-              // than the space available and the cards would overflow sideways.
-              gridTemplateColumns: "repeat(auto-fit, minmax(min(300px, 100%), 1fr))",
-              gap: 2,
-            }}
-          >
-            {roleCards.map(({ role, label, scope, accent }) => {
-              const granted = role === null
-                ? CONFIGURABLE_TAB_KEYS.length
-                : CONFIGURABLE_TAB_KEYS.filter((t) => isEligible(t, role) && matrix[t]?.[role]).length;
+      )}
+      {savedNote && (
+        <Alert severity="success" sx={{ mb: 2 }} onClose={() => setSavedNote(false)}>
+          Saved. Paralegals get the change the next time they open the dashboard.
+        </Alert>
+      )}
 
-              return (
-                <Card
-                  key={label}
-                  elevation={0}
-                  sx={{
-                    border: "1px solid", borderColor: "divider", borderRadius: 2,
-                    borderTop: "4px solid", borderTopColor: accent, overflow: "hidden",
-                  }}
-                >
-                  <Box
-                    sx={{
-                      display: "flex", alignItems: "flex-start", justifyContent: "space-between",
-                      gap: 1, p: 2, bgcolor: "brand.surface2",
-                    }}
-                  >
-                    <Box sx={{ minWidth: 0 }}>
-                      <Typography
-                        sx={{ fontFamily: '"Cormorant Garamond", Georgia, serif', fontSize: "1.3rem" }}
-                      >
-                        {label}
-                      </Typography>
-                      <Typography sx={{ fontSize: "0.66rem", color: "text.secondary" }}>
-                        {scope}
+      {!loaded && !error && (
+        <Box sx={{ display: "flex", justifyContent: "center", p: 4 }}>
+          <CircularProgress size={24} />
+        </Box>
+      )}
+
+      {loaded && (
+        <Box sx={{ display: "flex", flexWrap: "wrap", gap: 2.5, alignItems: "flex-start" }}>
+          <Box sx={{ flex: "999 1 560px", minWidth: 0, display: "flex", flexDirection: "column", gap: 2 }}>
+            <Card elevation={0} sx={{ border: "1px solid", borderColor: "divider", overflow: "hidden" }}>
+              <Box sx={rowGridSx({ head: true })}>
+                <span>Tab</span>
+                <Box component="span" sx={{ textAlign: "center" }}>Host</Box>
+                <Box component="span" sx={{ textAlign: "right" }}>Paralegal</Box>
+              </Box>
+              {CONFIGURABLE_TAB_KEYS.map((tabKey) => {
+                const label = TAB_META[tabKey].label;
+                const canGrant = isEligible(tabKey, "paralegal");
+                return (
+                  <Box key={tabKey} sx={rowGridSx({ head: false })}>
+                    <Box sx={{ display: "flex", flexDirection: "column", gap: 0.4, minWidth: 0 }}>
+                      <Box sx={{ display: "flex", alignItems: "center", gap: 1, flexWrap: "wrap" }}>
+                        <Typography sx={{ fontSize: "0.86rem" }}>{label}</Typography>
+                        {changedTabs.includes(tabKey) && <StatusPill halves={[{ text: "Unsaved", tone: "warning" }]} />}
+                      </Box>
+                      <Typography sx={{ fontSize: "0.74rem", color: "text.secondary" }}>
+                        {PARALEGAL_ACCESS[tabKey] ?? ""}
                       </Typography>
                     </Box>
-                    <Chip
-                      size="small"
-                      label={`${granted} / ${CONFIGURABLE_TAB_KEYS.length}`}
-                      variant="outlined"
-                      sx={{ flexShrink: 0, fontSize: "0.62rem", height: 22, borderColor: accent, color: accent }}
-                    />
+                    <Box sx={{ textAlign: "center" }}>
+                      <StatusPill halves={[{ text: "Always", tone: "plain", icon: "shield" }]} />
+                    </Box>
+                    <Box sx={{ display: "flex", justifyContent: "flex-end" }}>
+                      {canGrant ? (
+                        <Switch
+                          color="success"
+                          checked={!!matrix[tabKey]?.paralegal}
+                          onChange={() => toggle(tabKey, "paralegal")}
+                          slotProps={{ input: { role: "switch", "aria-label": `${label} for paralegals` } }}
+                        />
+                      ) : (
+                        <Tooltip title={`${label} is not available to paralegals. This is fixed in code, not a setting.`} arrow>
+                          <LockIcon fontSize="small" color="disabled" aria-label="Locked" />
+                        </Tooltip>
+                      )}
+                    </Box>
                   </Box>
+                );
+              })}
+            </Card>
 
-                  {CONFIGURABLE_TAB_KEYS.map((tabKey) => {
-                    const cellEligible = role !== null && isEligible(tabKey, role);
-                    const on = role === null || !!matrix[tabKey]?.[role];
-                    return (
-                      <Box
-                        key={tabKey}
-                        sx={{
-                          display: "flex", alignItems: "center", justifyContent: "space-between",
-                          gap: 1, px: 2, minHeight: 44,
-                          borderTop: "1px solid", borderColor: "divider",
-                        }}
-                      >
-                        <Typography
-                          sx={{
-                            fontSize: "0.76rem",
-                            color: on ? "text.primary" : "text.disabled",
-                          }}
-                        >
-                          {TAB_META[tabKey].label}
-                        </Typography>
-
-                        {role === null ? (
-                          <Tooltip title="The Host always has access to every tab" arrow>
-                            <Typography
-                              sx={{
-                                fontSize: "0.55rem", letterSpacing: "0.14em",
-                                textTransform: "uppercase", color: "text.secondary",
-                              }}
-                            >
-                              Always on
-                            </Typography>
-                          </Tooltip>
-                        ) : cellEligible ? (
-                          <Switch
-                            size="small"
-                            checked={!!matrix[tabKey]?.[role]}
-                            onChange={() => toggle(tabKey, role)}
-                            slotProps={{ input: { "aria-label": `${TAB_META[tabKey].label} for ${label}` } }}
-                          />
-                        ) : (
-                          <Tooltip
-                            title={`${TAB_META[tabKey].label} is not available to this role. This is fixed in code, not a setting.`}
-                            arrow
-                          >
-                            <Box component="span" sx={{ display: "inline-flex", alignItems: "center" }}>
-                              <Switch size="small" checked={false} disabled />
-                              <LockIcon fontSize="small" color="disabled" sx={{ ml: -0.5 }} />
-                            </Box>
-                          </Tooltip>
-                        )}
-                      </Box>
-                    );
-                  })}
-                </Card>
-              );
-            })}
+            <Card component="section" aria-label="Host only" elevation={0} sx={{ border: "1px solid", borderColor: "divider", overflow: "hidden" }}>
+              <Box sx={headStripSx}>Host only</Box>
+              {HOST_ONLY_TABS.map((tabKey) => (
+                <Box
+                  key={tabKey}
+                  sx={{
+                    display: "flex", alignItems: "center", justifyContent: "space-between", gap: 1.5,
+                    minHeight: 52, px: 2.25, borderTop: "1px solid", borderColor: "divider",
+                  }}
+                >
+                  <Box sx={{ display: "flex", flexDirection: "column", gap: 0.25 }}>
+                    <Typography sx={{ fontSize: "0.86rem" }}>{TAB_META[tabKey].label}</Typography>
+                    <Typography sx={{ fontSize: "0.74rem", color: "text.secondary" }}>
+                      {HOST_ONLY_REASON[tabKey] ?? "Only the Host can open this tab."}
+                    </Typography>
+                  </Box>
+                  <LockIcon fontSize="small" sx={{ color: "text.secondary" }} aria-label="Locked" />
+                </Box>
+              ))}
+            </Card>
           </Box>
 
-          <Box sx={{ display: "flex", alignItems: "center", gap: 2, mt: 3, flexWrap: "wrap" }}>
-            <Button
-              variant="contained"
-              onClick={handleSave}
-              disabled={saving}
-              startIcon={saving ? <CircularProgress size={18} color="inherit" /> : undefined}
-              sx={{ textTransform: "none", px: 3 }}
-            >
-              {saving ? "Saving…" : "Save changes"}
-            </Button>
-            <Typography sx={{ fontSize: "0.66rem", color: "text.secondary" }}>
-              {CONFIGURABLE_ROLES.map((role) => {
-                const n = CONFIGURABLE_TAB_KEYS.filter((t) => isEligible(t, role) && matrix[t]?.[role]).length;
-                return `Paralegal has ${n} of ${CONFIGURABLE_TAB_KEYS.length} tabs`;
-              }).join(" · ")}
+          <Box
+            component="section"
+            aria-label="What a paralegal sees"
+            sx={{
+              flex: "1 1 260px", minWidth: 0, display: "flex", flexDirection: "column", gap: 1.25,
+              p: 2.25, borderRadius: "12px", bgcolor: "brand.sidebar", color: "brand.onDark",
+            }}
+          >
+            <Typography sx={{ fontSize: "0.6rem", letterSpacing: "0.16em", textTransform: "uppercase", opacity: 0.8 }}>
+              What a paralegal sees
             </Typography>
+            {preview.length === 0 ? (
+              <Typography sx={{ fontSize: "0.8rem", opacity: 0.85 }}>
+                Nothing yet: a paralegal would see an empty dashboard.
+              </Typography>
+            ) : (
+              preview.map((tabKey) => (
+                <Box
+                  key={tabKey}
+                  sx={{
+                    display: "flex", alignItems: "center", gap: 1.25, minHeight: 36, px: 1.5,
+                    borderRadius: "8px", bgcolor: "rgba(255,255,255,0.08)", fontSize: "0.86rem",
+                    "& svg": { fontSize: 18 },
+                  }}
+                >
+                  {TAB_META[tabKey].icon}
+                  <span>{TAB_META[tabKey].label}</span>
+                </Box>
+              ))
+            )}
           </Box>
-        </>
+        </Box>
       )}
+
+      <SaveBar
+        open={changedTabs.length > 0}
+        message={`${changedTabs.length} unsaved change${changedTabs.length === 1 ? "" : "s"}`}
+        saving={saving}
+        onDiscard={() => setMatrix(saved)}
+        onSave={handleSave}
+      />
     </Box>
   );
+}
+
+const headStripSx = {
+  px: 2.25, py: 1.5, bgcolor: "brand.thead", color: "brand.onDark",
+  fontSize: "0.6rem", letterSpacing: "0.16em", textTransform: "uppercase", fontWeight: 500,
+} as const;
+
+/** Tab | Host | Paralegal, the same three tracks for the head and every row. */
+function rowGridSx({ head }: { head: boolean }) {
+  const grid = { display: "grid", gridTemplateColumns: "minmax(0, 1fr) 96px 110px", alignItems: "center", gap: 1 } as const;
+  return head
+    ? { ...grid, ...headStripSx }
+    : { ...grid, px: 2.25, py: 1, minHeight: 64, borderTop: "1px solid", borderColor: "divider" };
 }
 
 export default TabPermissionsEditor;

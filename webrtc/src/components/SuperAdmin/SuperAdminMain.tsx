@@ -20,9 +20,7 @@ import { clearNamespacedAccountInfo, getActiveAuthContext, AuthContextRole } fro
 import PendingLawyersList from "./LawyerOnboarding/PendingLawyersList";
 import LawyerReviewDetail from "./LawyerOnboarding/LawyerReviewDetail";
 import AdminCalendar from "../Admin/Calendar/AdminCalendar";
-import CreateInvitePage from "./Accounts/CreateInvitePage";
-import AccountRosterPanel from "./Accounts/AccountRosterPanel";
-import HostGroupRosterPanel from "./Accounts/HostGroupRosterPanel";
+import AccountsPage from "./Accounts/AccountsPage";
 import ServerLogsPage from "./ServerLogs/ServerLogsPage";
 import TabPermissionsEditor from "./TabPermissions/TabPermissionsEditor";
 import ProfileBadge from "../ProfileSettings/components/ProfileBadge";
@@ -34,7 +32,7 @@ import { HostPageHeader } from "./hostChrome";
 /** Render closures for each tab's pane. Deliberately NOT part of `tabCatalog.tsx` (a leaf
  * module with no component imports) so that module can be shared with `TabPermissionsEditor`
  * and `Routes.tsx` without pulling in this whole component tree. */
-/** One applicant's review, or the queue. `/superadmin/lawyers/:npub` resolves to the
+/** One applicant's review, or the queue. `/host/lawyers/:npub` resolves to the
  *  `lawyers` tab, so both live behind one renderer and the sidebar stays put across the
  *  click — the detail used to render bare, dropping the shell entirely. */
 function LawyerOnboardingPane() {
@@ -47,13 +45,7 @@ const TAB_RENDERERS: Record<TabKey, () => React.ReactNode> = {
   schedule: () => <AdminCalendar />,
   // Invite creation + removal/deactivation live under the same tab: both are Super-Admin-only
   // privilege-delegation actions (creating an account vs. revoking one).
-  accounts: () => (
-    <>
-      <CreateInvitePage />
-      <AccountRosterPanel />
-      <HostGroupRosterPanel />
-    </>
-  ),
+  accounts: () => <AccountsPage />,
   logs: () => <ServerLogsPage />,
   tab_permissions: () => <TabPermissionsEditor />,
   // ProfileBadge is shared with the lawyer's Profile page, which supplies its own heading,
@@ -61,7 +53,7 @@ const TAB_RENDERERS: Record<TabKey, () => React.ReactNode> = {
   badge: () => (
     <>
       <HostPageHeader title="My badge" eyebrow="Identity" inline={false} />
-      <ProfileBadge />
+      <ProfileBadge layout="page" />
     </>
   ),
   github_config: () => <HostGithubConfigPanel />,
@@ -85,12 +77,12 @@ const SIDEBAR_WIDTH = 238;
 const ON_DARK_FALLBACK = "#F7EDE4";
 
 const ROLE_LOGOUT_PATH: Record<string, string> = {
-  super_admin: "/superadmin/login",
+  super_admin: "/host/login",
   paralegal: "/paralegal/login",
 };
 
 /** Resolves the current pathname to a tab key, tolerating a trailing-slash sub-path
- * (e.g. `/superadmin/lawyers/some-npub` still matches the `lawyers` tab). */
+ * (e.g. `/host/lawyers/some-npub` still matches the `lawyers` tab). */
 function matchTabKey(pathname: string): TabKey | undefined {
   return TAB_ORDER.find((key) => {
     const p = TAB_META[key].path;
@@ -129,7 +121,7 @@ function SuperAdminMain() {
     clearAccessToken();
     setAuthContext(null);
     clearNamespacedAccountInfo(activeRole);
-    navigate(ROLE_LOGOUT_PATH[activeRole] ?? "/superadmin/login");
+    navigate(ROLE_LOGOUT_PATH[activeRole] ?? "/host/login");
   };
 
   // Catalog order, not the server's `ORDER BY tab_key` (alphabetical) — deterministic sidebar

@@ -23,6 +23,7 @@ import { showAlert } from "../../Utils/AlertContext";
 import { UNSENT_WAITING_TEXT, confirmDiscardUnsent } from "../../Chat/unsentGuard";
 import { useChat } from "../../../hooks/useChat";
 import { CHAT_TRANSPORT } from "../../../config/api";
+import { serverChatSummary } from "../../Chat/serverChatSummary";
 import { chatEncryptionLabel } from "../../Utils/chatEncryptionLabel";
 import type { ChatAttachment } from "../../Utils/chatSocket";
 import { getCachedPeerActivity } from "../../Utils/chatCache";
@@ -33,7 +34,14 @@ import { AttachmentBubble } from "../../Chat/AttachmentBubble";
 import { ownBubbleColors } from "../../Chat/messageBubble";
 import MessageMeta from "../../Chat/MessageMeta";
 import { ChatElsewhereNotice } from "../../Chat/ChatElsewhereNotice";
+import { ChatSignerNotice } from "../../Chat/ChatSignerNotice";
+import { ChatSecurityLink } from "../../Chat/ChatSecurityLink";
+import { ChatUnavailableNotice } from "../../Chat/ChatUnavailableNotice";
 import { AttachmentArchivePanel } from "../../Chat/AttachmentArchivePanel";
+import { ConversationDetailsPanel } from "../../Chat/ConversationDetailsPanel";
+import { ChatEncryptionChip } from "../../Chat/ChatEncryptionChip";
+import { PeerNpubCopy } from "../../Chat/PeerNpubCopy";
+import { CHAT_HEADER_MIN_HEIGHT } from "../../Chat/chatLayout";
 import { useConversationAttachments } from "../../Chat/useConversationAttachments";
 import { buildArchiveRows } from "../../Utils/attachmentArchive";
 import { useTokenState } from "../../States/AuthStates";
@@ -113,10 +121,7 @@ function mapConversation(row: ConversationApiRow): Conversation {
     peerNpub: row.peer_npub,
     peerProfilePic: row.peer_profile_pic,
     displayName: shortNpub(row.peer_npub),
-    lastMessageAt: row.last_message_at,
-    lastBody: row.last_message_body,
-    lastMessageIsMine: row.last_message_sender_user_id !== null && row.last_message_sender_user_id !== row.peer_user_id,
-    unread: row.unread_count,
+    ...serverChatSummary(row, CHAT_TRANSPORT),
   };
 }
 
@@ -125,6 +130,9 @@ function mapConversation(row: ConversationApiRow): Conversation {
 export default function LawyerMessages() {
   const theme = useTheme();
   const isMobile = useMediaQuery(theme.breakpoints.down("md"));
+  // Below lg, a 320px list plus a 380px docked panel leaves the chat too narrow to read, so the
+  // folder opens the Files drawer there instead.
+  const panelDocked = useMediaQuery(theme.breakpoints.up("lg"));
   const ownBubble = useMemo(() => ownBubbleColors(theme), [theme]);
 
   const [conversations, setConversations] = useState<Conversation[]>([]);
@@ -437,7 +445,13 @@ export default function LawyerMessages() {
         bgcolor: "background.paper",
       }}
     >
-      <Box sx={{ px: 2.5, py: 2, borderBottom: "1px solid", borderColor: "divider" }}>
+      <Box
+        sx={{
+          minHeight: CHAT_HEADER_MIN_HEIGHT, boxSizing: "border-box",
+          px: 2.5, py: 2, borderBottom: "1px solid", borderColor: "divider",
+          display: "flex", alignItems: "center",
+        }}
+      >
         <Typography
           variant="caption"
           sx={{ fontWeight: 600, textTransform: "uppercase", letterSpacing: 0.5, color: "text.secondary" }}
@@ -446,7 +460,7 @@ export default function LawyerMessages() {
         </Typography>
       </Box>
 
-      <Box sx={{ flex: 1, overflowY: "auto" }}>
+      <Box sx={{ flex: 1, overflowY: "auto", py: 0.75 }}>
         {loadPhase === "loading" &&
           [0, 1, 2, 3].map((i) => (
             <Box key={i} sx={{ display: "flex", alignItems: "center", gap: 1.5, px: 2, py: 1.5 }}>
@@ -493,17 +507,18 @@ export default function LawyerMessages() {
               <Box
                 key={conv.conversationId}
                 onClick={() => selectConversation(conv)}
+                aria-current={isActive ? "true" : undefined}
                 sx={{
                   display: "flex",
                   alignItems: "center",
                   gap: 1.5,
-                  px: 2,
+                  mx: 1,
+                  px: 1.5,
                   py: 1.5,
+                  borderRadius: "10px",
                   cursor: "pointer",
                   bgcolor: isActive ? "action.selected" : "transparent",
-                  borderLeft: isActive ? "3px solid" : "3px solid transparent",
-                  borderColor: isActive ? "primary.main" : "transparent",
-                  transition: "background-color 180ms ease, border-color 180ms ease",
+                  transition: "background-color 180ms ease",
                   "&:hover": { bgcolor: isActive ? "action.selected" : "action.hover" },
                 }}
               >
@@ -527,7 +542,7 @@ export default function LawyerMessages() {
                     <Typography
                       variant="body2"
                       noWrap
-                      sx={{ fontWeight: conv.unread > 0 ? 700 : 500, maxWidth: "70%" }}
+                      sx={{ fontWeight: conv.unread > 0 ? 700 : isActive ? 600 : 500, maxWidth: "70%" }}
                     >
                       {conv.displayName}
                     </Typography>
@@ -669,8 +684,10 @@ export default function LawyerMessages() {
         {/* Thread header */}
         <Box
           sx={{
+            minHeight: CHAT_HEADER_MIN_HEIGHT,
+            boxSizing: "border-box",
             px: 2.5,
-            py: 1.5,
+            py: 0.75,
             borderBottom: "1px solid",
             borderColor: "divider",
             bgcolor: "background.paper",
@@ -701,42 +718,79 @@ export default function LawyerMessages() {
               fontFamily: '"Cormorant Garamond", serif',
               fontSize: "0.95rem",
               fontWeight: 500,
+              flexShrink: 0,
+              // A phone header has no room for it beside the name, npub and lock label.
+              display: { xs: "none", sm: "flex" },
             }}
           >
             {avatarLetter(activeConv.displayName, activeConv.peerNpub)}
           </Avatar>
-          <Box>
-            <Typography variant="body2" sx={{ fontWeight: 700 }}>
-              {activeConv.displayName}
-            </Typography>
-            <Typography
-              variant="caption"
-              color="text.disabled"
-              sx={{ fontFamily: "monospace", fontSize: "0.7rem" }}
-            >
-              {shortNpub(activeConv.peerNpub)}
-            </Typography>
+          <Box sx={{ minWidth: 0 }}>
+            <Stack direction="row" sx={{ alignItems: "center", flexWrap: "wrap", columnGap: 1 }}>
+              <Typography variant="h6" sx={{ fontWeight: 600, fontSize: "1.1rem", lineHeight: 1.3 }}>
+                {activeConv.displayName}
+              </Typography>
+              <PeerNpubCopy npub={activeConv.peerNpub} name={activeConv.displayName} />
+            </Stack>
+            <Stack direction="row" sx={{ alignItems: "center", flexWrap: "wrap", mt: 0.25 }}>
+              <ChatEncryptionChip />
+              {CHAT_TRANSPORT === "mls" && <ChatSecurityLink />}
+              {CHAT_TRANSPORT === "mls" && (
+                <Tooltip title={diagVisible ? "Hide connection details" : "Show connection details"}>
+                  <IconButton
+                    size="small"
+                    onClick={toggleDiag}
+                    aria-label="Chat connection details"
+                    aria-pressed={diagVisible}
+                    sx={{ ml: 0.5, color: diagVisible ? "primary.main" : "text.disabled" }}
+                  >
+                    <NetworkCheckIcon sx={{ fontSize: 15 }} />
+                  </IconButton>
+                </Tooltip>
+              )}
+            </Stack>
           </Box>
           <Stack direction="row" spacing={0.5} sx={{ alignItems: "center", ml: "auto" }}>
+            {/* On a phone "Encrypted" only repeats the lock label beside it; a problem state still shows. */}
+            <Stack
+              direction="row"
+              spacing={0.5}
+              sx={{ alignItems: "center", display: { xs: status === "open" ? "none" : "flex", sm: "flex" } }}
+            >
+              <LockOutlinedIcon sx={{ fontSize: 14, color: "text.disabled" }} />
+              <Typography variant="caption" color="text.disabled">
+                {status === "open"
+                  ? "Encrypted"
+                  : status === "connecting"
+                    ? "Connecting…"
+                    : status === "unavailable"
+                      ? "Unavailable"
+                      : "Reconnecting…"}
+              </Typography>
+            </Stack>
             <Tooltip title="Files in this conversation">
-              <IconButton size="small" onClick={() => setArchiveOpen(true)}>
+              <IconButton
+                size="small"
+                onClick={() => setArchiveOpen((open) => !open)}
+                aria-label="Files in this conversation"
+                aria-pressed={archiveOpen}
+                sx={archiveOpen ? { bgcolor: "action.selected", color: "primary.main" } : undefined}
+              >
                 <Badge badgeContent={withdrawnCount} color="warning">
                   <FolderOutlinedIcon sx={{ fontSize: 18 }} />
                 </Badge>
               </IconButton>
             </Tooltip>
-            <LockOutlinedIcon sx={{ fontSize: 14, color: "text.disabled" }} />
-            <Typography variant="caption" color="text.disabled">
-              {status === "open"
-                ? "Encrypted"
-                : status === "connecting"
-                  ? "Connecting…"
-                  : status === "unavailable"
-                    ? "Unavailable"
-                    : "Reconnecting…"}
-            </Typography>
           </Stack>
         </Box>
+
+        {CHAT_TRANSPORT === "mls" ? (
+          <Box sx={{ mx: { xs: 2, sm: 3 }, mt: 1.5, "&:empty": { display: "none" } }}>
+            <ChatSignerNotice status={status} error={error} />
+          </Box>
+        ) : (
+          status === "unavailable" && <ChatUnavailableNotice sx={{ mx: { xs: 2, sm: 3 }, mt: 1.5 }} />
+        )}
 
         {/* Messages */}
         <Box
@@ -752,38 +806,6 @@ export default function LawyerMessages() {
             bgcolor: "background.default",
           }}
         >
-          <Box sx={{ display: "flex", justifyContent: "center", alignItems: "center", mb: 1 }}>
-            <Chip
-              icon={<LockOutlinedIcon sx={{ fontSize: "14px !important" }} />}
-              // Only the websocket transport is platform-readable (message_crypto.rs);
-              // claiming end-to-end there would overstate confidentiality, and under
-              // the default MLS, "at rest" would understate it.
-              label={chatEncryptionLabel(CHAT_TRANSPORT).chip}
-              size="small"
-              sx={{
-                bgcolor: "background.paper",
-                border: "1px solid",
-                borderColor: "divider",
-                color: "text.disabled",
-                fontSize: "0.62rem",
-                letterSpacing: "0.06em",
-                fontWeight: 600,
-              }}
-            />
-            {CHAT_TRANSPORT === "mls" && (
-              <Tooltip title={diagVisible ? "Hide connection details" : "Show connection details"}>
-                <IconButton
-                  size="small"
-                  onClick={toggleDiag}
-                  aria-label="Chat connection details"
-                  aria-pressed={diagVisible}
-                  sx={{ ml: 0.5, color: diagVisible ? "primary.main" : "text.disabled" }}
-                >
-                  <NetworkCheckIcon sx={{ fontSize: 15 }} />
-                </IconButton>
-              </Tooltip>
-            )}
-          </Box>
           <ChatDiagPanel
             kind="dm"
             peers={activeConv ? [{ npub: activeConv.peerNpub, label: activeConv.displayName }] : []}
@@ -797,13 +819,6 @@ export default function LawyerMessages() {
           <Box sx={{ mx: { xs: 1.5, sm: 2.5 }, mt: 1.5 }}>
             <ChatElsewhereNotice />
           </Box>
-        )}
-        {status === "unavailable" && (
-          <Alert severity="info" sx={{ mx: { xs: 1.5, sm: 2.5 }, mt: 1.5 }}>
-            Encrypted chat isn't available here yet. It needs signing in with your private key
-            directly (extension / NIP-07 sign-in isn't supported), and — for the MLS transport —
-            a browser with WebAssembly support.
-          </Alert>
         )}
         {error === "MLS_HANDSHAKE_TIMEOUT" && status !== "open" && (
           <Alert severity="info" sx={{ mx: { xs: 1.5, sm: 2.5 }, mt: 1.5 }}>
@@ -907,11 +922,22 @@ export default function LawyerMessages() {
       <Box sx={{ flex: 1, minHeight: 0, display: "flex", overflow: "hidden" }}>
         {(!isMobile || mobileView === "list") && renderConversationList()}
         {(!isMobile || mobileView === "thread") && renderThread()}
+        {activeConv && archiveOpen && panelDocked && (
+          <ConversationDetailsPanel
+            conversationName={activeConv.displayName}
+            onClose={() => setArchiveOpen(false)}
+            rows={archiveRows}
+            loading={attachmentsLoading}
+            error={attachmentsError}
+            onRefresh={refreshAttachments}
+            decryptAttachment={decryptAttachment}
+          />
+        )}
       </Box>
 
       {activeConv && (
         <AttachmentArchivePanel
-          open={archiveOpen}
+          open={archiveOpen && !panelDocked}
           onClose={() => setArchiveOpen(false)}
           conversationName={activeConv.displayName}
           rows={archiveRows}

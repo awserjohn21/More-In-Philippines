@@ -23,7 +23,7 @@
 3. Start the network, then use Polar's **Mine** button to generate blocks and fund each node's on-chain balance from the built-in regtest faucet.
 4. Open a channel between the two nodes (Polar's UI: drag one node onto another, or use the "Open Channel" action) so they can route payments to each other.
 
-### Wiring into MIL - Online
+### Wiring into MoreInLaw - Online
 
 The paywall server's Tier 1/2 flows expect a **lud16 Lightning Address** resolving to an LNURL-pay endpoint (`users.lightning_contact`) — a bare Polar LND/CLN node doesn't expose one natively. For regtest, the practical options are:
 
@@ -47,7 +47,7 @@ The paywall server's Tier 1/2 flows expect a **lud16 Lightning Address** resolvi
 ### Setup
 
 1. Fund a Mutinynet-compatible wallet from the faucet — [Mutiny Wallet's signet build](https://signet-app.mutinywallet.com) is the reference client, and it's LDK-based (same backend family as Alby Hub), so behavior transfers reasonably well to Stage 3's Alby Hub testing.
-2. Point MIL - Online's paywall server config at signet where relevant — this repo's dev config already runs against whatever chain the lawyer's own backend is configured for, so the change is on the **wallet/backend side**, not MIL - Online's code.
+2. Point MoreInLaw - Online's paywall server config at signet where relevant — this repo's dev config already runs against whatever chain the lawyer's own backend is configured for, so the change is on the **wallet/backend side**, not MoreInLaw - Online's code.
 3. **Zeus** can connect to a self-run signet LND/CLN node, or to a signet-configured Alby Hub instance, giving you an NWC-capable client on signet.
 
 ### What to validate here

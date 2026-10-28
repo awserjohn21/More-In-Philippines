@@ -135,7 +135,7 @@ export function buildTheme(mode: ThemeMode): Theme {
       mode,
       primary: isDark
         ? {
-            // Parchment with dark ink, the same accent MIL - Offline ships, so the two apps
+            // Parchment with dark ink, the same accent MoreInLaw - Offline ships, so the two apps
             // read as one product in the dark. Hue no longer marks the active item: brightness
             // does. Anything that fills a background with primary must take its text from
             // contrastText (dark ink here), never a literal white.

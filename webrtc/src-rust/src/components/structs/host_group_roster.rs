@@ -1,5 +1,5 @@
-//! DTOs for `GET /api/superadmin/host_group/roster` and
-//! `POST /api/superadmin/host_group/roster/republish`.
+//! DTOs for `GET /api/host/organization/roster` and
+//! `POST /api/host/organization/roster/republish`.
 
 use serde::Serialize;
 
@@ -11,16 +11,17 @@ pub struct HostGroupRosterMember {
     pub npub: String,
 }
 
-/// `GET /api/superadmin/host_group/roster` response.
+/// `GET /api/host/organization/roster` response. `member_count` is what the last publish
+/// listed; `current_member_count` is who the next one would.
 #[derive(Debug, Serialize)]
 pub struct HostGroupRosterResponse {
-    pub members: Vec<HostGroupRosterMember>,
+    pub current_member_count: i64,
     pub last_event_id: Option<String>,
     pub last_published_at: Option<chrono::DateTime<chrono::Utc>>,
     pub member_count: i32,
 }
 
-/// `POST /api/superadmin/host_group/roster/republish` response.
+/// `POST /api/host/organization/roster/republish` response.
 #[derive(Debug, Serialize)]
 pub struct RepublishHostGroupRosterResponse {
     pub event_id: String,

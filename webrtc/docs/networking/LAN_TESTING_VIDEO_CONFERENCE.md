@@ -1,6 +1,6 @@
 # LAN Testing Guide — Video Conference on Local Network
 
-This guide explains how to run MIL - Online so that a lawyer on this development machine and a
+This guide explains how to run MoreInLaw - Online so that a lawyer on this development machine and a
 client on another device (phone, tablet, laptop) on the same WiFi can test the video conference
 session together.
 
@@ -134,7 +134,7 @@ python3 -m http.server 8888 --directory ~/.local/share/mkcert
 1. Open Chrome → go to `http://<your-machine-ip>:8888/rootCA.crt`
 2. The file downloads. Chrome may offer to install it automatically.
 3. If not: Settings → Security → Encryption & credentials → Install a certificate → CA certificate → select `rootCA.crt`
-4. Name it (e.g. "MIL - Online Dev") and confirm.
+4. Name it (e.g. "MoreInLaw - Online Dev") and confirm.
 
 **Step 3 — iOS (if needed):**
 

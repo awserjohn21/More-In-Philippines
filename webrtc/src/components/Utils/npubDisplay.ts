@@ -39,15 +39,20 @@ export function displayNameFromMetadata(
 }
 
 /**
- * First-paint name for a directory lawyer, before any relay answers: the name the lawyer last
- * saved through MIL - Online, then the name verified at approval, then a shortened npub.
- * A live kind-0 name replaces it when one arrives.
+ * Name for a directory lawyer on a card: the legal name verified at approval, then the name the
+ * lawyer last saved through MoreInLaw - Online, then a shortened npub. A live kind-0 name replaces it when
+ * one arrives, unless the card has a legal name (see `legalNameOf`).
  */
 export function directoryLawyerName(l: {
   npub: string;
   nostr_display_name?: string | null;
   verified_name?: string | null;
 }): string {
-  const stored = [l.nostr_display_name, l.verified_name].find((v) => v && v.trim());
+  const stored = [l.verified_name, l.nostr_display_name].find((v) => v && v.trim());
   return stored ? stored.trim() : shortNpub(l.npub);
+}
+
+/** The legal name from the directory, or undefined: relay profile names must not overwrite it. */
+export function legalNameOf(l: { verified_name?: string | null }): string | undefined {
+  return l.verified_name?.trim() || undefined;
 }

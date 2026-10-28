@@ -100,7 +100,7 @@ unit-testable and stopped the checks being copy-pasted inline at each call site.
 
 ## Role-agnostic account administration
 
-`api::account_admin` (mounted at `/api/superadmin/accounts`, Super-Admin-only) generalizes what
+`api::account_admin` (mounted at `/api/host/accounts`, Super-Admin-only) generalizes what
 used to be tech-admin-only tooling in `tech_admin_onboarding.rs`. Before this, a paralegal could
 be invited but never removed or deactivated — no roster, no route, nothing; `is_paralegal`
 appeared in the backend only in `redeem_invite`'s `INSERT`. An offboarded paralegal kept
@@ -115,8 +115,8 @@ application, distinct from Super-Admin-only account administration.
 > [Tech Admin role removal](#tech-admin-role-removal-issue-272--ad-100-migration-045) below.
 
 The roster/deactivate/reactivate/delete controls live in the frontend under
-`SuperAdmin/Accounts/` (`AccountRosterPanel.tsx`, rendered alongside `CreateInvitePage.tsx` under
-the `accounts` tab), not in `TechAdminDashboard.tsx` where they briefly lived. That mattered for
+`SuperAdmin/Accounts/` (`AccountRosterPanel.tsx`, rendered alongside `InvitesPanel.tsx` on the
+People section of the `accounts` tab, `AccountsPage.tsx`), not in `TechAdminDashboard.tsx` where they briefly lived. That mattered for
 two reasons: `TechAdminDashboard.tsx` is a documented throwaway POC, and its old roster fetch hit
 a Super-Admin-only endpoint, so a Head Tech Admin — who the backend does authorize for tech-admin
 removal — saw no controls despite having permission to use them.
@@ -170,7 +170,7 @@ for the next free number, not `ls db/migrations/`. As of this write-up its comme
 | `067, 068, 069, 070` | teammate-a-dev | `067_nip58_badge_award.sql`, `068_host_group_roster_state.sql`, `069_account_badges_nostr_outbox.sql`, `070_host_org_directory_state.sql`. Not on `main` — found by listing `origin/teammate-a-dev`, not from this table, which still advertised `067` as free. |
 | `071` | UI/UX-Rework | `071_host_branding.sql` — singleton white-label config (product name, three palette tokens, icon/logo) for the Super Admin branding tab. |
 | `089` | main (service status) | `089_service_status.sql` — the public status page. Never registered on #253. |
-| `090` | main (VD report outbox) | `090_vd_report_outbox.sql` — MIL - Offline delivery columns on `support_tickets`. Merged without a row here or on #253, after `lawyer-verification` had registered 090, so that branch's file moved to 094. |
+| `090` | main (VD report outbox) | `090_vd_report_outbox.sql` — MoreInLaw - Offline delivery columns on `support_tickets`. Merged without a row here or on #253, after `lawyer-verification` had registered 090, so that branch's file moved to 094. |
 | `091` | lawyer-verification | `091_affidavit_submission_manifest.sql` — the signed VD manifest (minus the wrapped key) and a unique manifest event id against replays. |
 | `092` | lawyer-verification | `092_lawyer_verification_renewal.sql` — `verification_status` and `last_renewed_at` on `lawyer_approval_requests`, plus a trigger that restarts the 30-day window on approval. |
 | `093` | lawyer-verification | `093_lawyer_roll_number_link.sql` — keyed hash of the IBP roll number on `lawyer_profiles` and submissions, `account_badges.retired_npub`, and `ON UPDATE CASCADE` on the badge `npub` FKs so a confirmed link can move a lawyer to a new key. (The other branch that held 093 moved off it, 2026-10-08.) |
@@ -185,8 +185,18 @@ for the next free number, not `ls db/migrations/`. As of this write-up its comme
 | `102` | teammate-e / teammate-a-dev | **Reserved, not on disk.** The NOT NULL / `case_documents.lawyer_id` tightening was deferred out of deploy 2 (a49cb462) because it needs a one-off cleanup of rows on the shared dev DB first. |
 | `103` | teammate-e / teammate-a-dev | `103_drop_users_legacy_columns.sql` — contract part 3 of 4: drops the legacy `users` columns, the role/lawyer sync triggers and their indexes. |
 | `104` | teammate-e / teammate-a-dev | `104_drop_slot_payment_columns.sql` — contract part 4 of 4: drops the five payment-rail columns from `lawyer_time_slots` (now only in `slot_payments`). |
+| `109` | host-organizations | `109_host_organizations.sql` — `host_organizations` registry (maintainer instance only): slug, name, origin URL, operator npub, relays, status, address-proof time, last directory entry. Replaces each Host signing its own kind-30778 entry with the maintainer key. `host_org_directory_state` is left in place, no longer written. |
+| `111` | henrik-dev (lawyer verification) | `111_lawyer_revocation_reason.sql` — `revoked_reason` / `revoked_note` / `revoked_at` on `lawyer_approval_requests`, backfilled from the `lawyer.verification_revoked` audit events and cleared by 092's trigger on a fresh approval; returned by the lawyer's own `GET /api/lawyer_verification/status` so the phone app can say why. 106 to 110 are taken (`landing-orgs`, `teammate-a-dev`, and `lost-key-reports` for `110_lost_key_reports.sql`, claimed on #253). |
+| `112` | teammate-f-dev | `112_refresh_tokens_per_session.sql` — drops `refresh_tokens_unique` (one session per user) and keys sessions by `token_hash`, so a second browser or device no longer signs the first one out. |
+| `113` | henrik-dev (Pro Bono outside the Philippines) | `113_account_country_probono_without_certificate.sql` — `users.country` (two-letter, chosen by the user through `GET`/`PUT /api/account/country`); on `screening_submissions`, `certificate_key` becomes nullable with `client_country`, `location_check` (`in_philippines`/`outside_philippines`/`not_checked`, worked out on the device) and `reason`. A CHECK keeps a Philippine request from being stored without a certificate. 112 is taken by `teammate-f-dev` (#376); claimed on #253. |
+| `114` | teammate-a-dev-n4 (lawyer cards, #N4) | `114_lawyer_profile_geohash_years.sql` — `lawyer_profiles.geohash` (lowercase geohash characters, 1 to 12) and `lawyer_profiles.practicing_since` (year admitted to the bar, 1900 to 2100), both nullable. Returned by `GET /db_api/lawyers` as `geohash` and `years_of_practice` so the phone can sort "nearest" and show years without reading Nostr relays; saved by the profile page through `PUT /api/profile/practice_details` (a field left out keeps the stored value, `null` clears it). The city name is not stored: it stays in the lawyer's Nostr profile. 112 is taken by `teammate-f-dev` (#376) and 113 by `henrik-dev`. |
+| `115` | henrik-dev (Pro Bono outside the Philippines) | `115_probono_code_counts_toward_limit.sql` — `pro_bono_codes.counts_toward_limit` (boolean, default true): a code given to a client outside the Philippines does not count toward the lawyer's yearly Pro Bono limit of 60. Every existing code counts. Additive only. |
+| `116` | pagination | `116_audit_logs_category_occurred_index.sql` — index on `audit_logs (category, occurred_at DESC)` for Server Logs filtered by category, newest first; the handler now sends a plain `category = $1` so generic plans can use it. Additive only (the one-column category index becomes redundant, not dropped). |
+| `117` | pagination | `117_lawyer_time_slots_client_index.sql` — index on `lawyer_time_slots (client_id, start_time, id)` for a client's own bookings: My Consultations' active list, its paged completed/cancelled history and `/summary`. Additive only. |
+| `118` | pagination | `118_audit_logs_badge_request_index.sql` — partial index on `audit_logs ((details ->> 'lawyer_npub'), occurred_at DESC)` for badge-request events: the Host's Lawyer onboarding list looks up each lawyer's latest one to put pending badge requests first, and counts the waiting requests. Additive only. |
+| `119` | app download | `119_app_download_links.sql`: table `app_download_links (id, ip_hash, issued_at)` plus an `issued_at` index, one row per signed link to the MoreInLaw Android APK on R2 storage, counted to cap 5 links per visitor and 1,000 per day. Additive only. |
 
-Next free number: **105**.
+Next free number: **119**.
 
 **Check the branches, not just this line.** The "next free number" above is only as fresh as
 the last person to edit it, and `067`–`070` sat unrecorded here while they existed on
@@ -275,7 +285,7 @@ comparison that used to be against the literal goes through `structs/roles.rs`, 
 copying it (details in the runbook). The "frozen wire values" list below therefore needs one amendment:
 the `"super_admin"` literal in the database and the JWT *is* changing, deliberately, behind a compatibility window.
 What stays frozen is the browser-side `AuthContextRole` / `accountInfo.super_admin` key, the `refresh_token_super_admin`
-cookie name, and the `/superadmin/*` / `/api/superadmin/*` URL prefixes — the browser maps a received `host` onto its
+cookie name — the browser maps a received `host` onto its
 existing key with `normalizeWireRole`. Runbook: `db/migrations/SHARED_DB_CATCHUP.md` ("migration 081").
 
 **What the eventual rename covers:** ~64 user-visible strings ("Super Admin" → "Host" in page
@@ -294,8 +304,11 @@ history follows.
 - `users.is_super_admin`, the `role` claim in every issued JWT (`Claims.role`, `create_jwt`), and
   every `role IN ('super_admin', ...)` DB `CHECK` constraint (first introduced in migration
   `013_persona_tab_permissions.sql`).
-- The `/api/superadmin/*` backend path prefix and the `/superadmin/*` frontend route prefix —
-  client/server and bookmark contracts.
+- (Not frozen any more.) The URL prefixes were renamed to `/api/host/*` and `/host/*` once the role
+  value had settled. `/superadmin/*` page URLs redirect to `/host/*` (`Routes/LegacyHostRedirect.tsx`);
+  the `/api/superadmin/*` paths were not kept. Sub-paths that repeated "host" were shortened:
+  `host_github_config` -> `github_config`, `host_branding` -> `branding`, `host_group` -> `organization`
+  (URL only: the `host_group_roster_state` table and the Rust/TS names are unchanged).
 - `TAB_ELIGIBILITY` in `structs/tab_permissions.rs` (Rust) and `tabCatalog.tsx` (frontend) — here
   `super_admin` is a *value* matched against DB rows and kept in sync by
   `tabEligibility.parity.test.ts`, not a label.

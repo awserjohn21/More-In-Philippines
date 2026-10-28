@@ -5,26 +5,24 @@ import {
   Box, Typography, Stack, Avatar, Chip, Button, IconButton,
   TextField, CircularProgress, Alert, Skeleton,
   useTheme, useMediaQuery,
-  Dialog, DialogTitle, DialogContent,
   Badge, Tooltip,
 } from "@mui/material";
 import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import SendIcon from "@mui/icons-material/Send";
 import ForumOutlinedIcon from "@mui/icons-material/ForumOutlined";
 import AddCommentOutlinedIcon from "@mui/icons-material/AddCommentOutlined";
-import LockOutlinedIcon from "@mui/icons-material/LockOutlined";
 import NetworkCheckIcon from "@mui/icons-material/NetworkCheck";
 import ChatDiagPanel from "../Chat/ChatDiagPanel";
 import { useChatDiagToggle } from "../Chat/chatDiagVisibility";
 import FolderOutlinedIcon from "@mui/icons-material/FolderOutlined";
 import api, { extractApiError } from "../Utils/apiClient";
-import { convertToHex, fetchMetadata, fetchMetadataMany } from "../Utils/NostrUtilsGlobal";
-import { directoryLawyerName } from "../Utils/npubDisplay";
+import { convertToHex, fetchMetadata } from "../Utils/NostrUtilsGlobal";
 import { showAlert } from "../Utils/AlertContext";
+import NewMessageDialog from "./NewMessageDialog";
 import { UNSENT_WAITING_TEXT, confirmDiscardUnsent } from "../Chat/unsentGuard";
 import { useChat } from "../../hooks/useChat";
 import { CHAT_TRANSPORT } from "../../config/api";
-import { chatEncryptionLabel } from "../Utils/chatEncryptionLabel";
+import { serverChatSummary } from "../Chat/serverChatSummary";
 import type { ChatAttachment } from "../Utils/chatSocket";
 import { getCachedPeerActivity } from "../Utils/chatCache";
 import { markPeerReadAt, migrateMissingLastReadMarkers, unreadCountsFromActivity } from "../Utils/chatLastRead";
@@ -34,7 +32,14 @@ import { AttachmentBubble } from "../Chat/AttachmentBubble";
 import { ownBubbleColors } from "../Chat/messageBubble";
 import MessageMeta from "../Chat/MessageMeta";
 import { ChatElsewhereNotice } from "../Chat/ChatElsewhereNotice";
+import { ChatSignerNotice } from "../Chat/ChatSignerNotice";
+import { ChatSecurityLink } from "../Chat/ChatSecurityLink";
+import { ChatUnavailableNotice } from "../Chat/ChatUnavailableNotice";
 import { AttachmentArchivePanel } from "../Chat/AttachmentArchivePanel";
+import { ConversationDetailsPanel } from "../Chat/ConversationDetailsPanel";
+import { ChatEncryptionChip } from "../Chat/ChatEncryptionChip";
+import { PeerNpubCopy } from "../Chat/PeerNpubCopy";
+import { CHAT_HEADER_MIN_HEIGHT } from "../Chat/chatLayout";
 import { useConversationAttachments } from "../Chat/useConversationAttachments";
 import { buildArchiveRows } from "../Utils/attachmentArchive";
 import { useTokenState } from "../States/AuthStates";
@@ -99,10 +104,7 @@ function mapConversation(row: ConversationApiRow): Conversation {
     peerNpub: row.peer_npub,
     peerProfilePic: row.peer_profile_pic,
     displayName: shortNpub(row.peer_npub),
-    lastMessageAt: row.last_message_at,
-    lastBody: row.last_message_body,
-    lastMessageIsMine: row.last_message_sender_user_id !== null && row.last_message_sender_user_id !== row.peer_user_id,
-    unread: row.unread_count,
+    ...serverChatSummary(row, CHAT_TRANSPORT),
   };
 }
 
@@ -114,6 +116,9 @@ function mapConversation(row: ConversationApiRow): Conversation {
 export default function ClientMessages() {
   const theme = useTheme();
   const isMobile = useMediaQuery(theme.breakpoints.down("md"));
+  // Below lg, a 320px list plus a 380px docked panel leaves the chat too narrow to read, so the
+  // folder opens the Files drawer there instead.
+  const panelDocked = useMediaQuery(theme.breakpoints.up("lg"));
   const ownBubble = useMemo(() => ownBubbleColors(theme), [theme]);
 
   const [conversations, setConversations] = useState<Conversation[]>([]);
@@ -128,9 +133,8 @@ export default function ClientMessages() {
   // "New message" picker — lets a client open a thread with any approved lawyer
   // instead of only replying to threads started from a booking page.
   const [composeOpen, setComposeOpen] = useState(false);
-  const [lawyerOptions, setLawyerOptions] = useState<{ npub: string; name: string }[]>([]);
-  const [lawyersLoading, setLawyersLoading] = useState(false);
   const [startingNpub, setStartingNpub] = useState<string | null>(null);
+  const [startError, setStartError] = useState<string | null>(null);
 
   const threadRef = useRef<HTMLDivElement>(null);
 
@@ -344,44 +348,10 @@ export default function ClientMessages() {
     if (ownNpub) markPeerReadAt(ownNpub, selectedNpub, latest);
   }, [selectedNpub, messages, isMobile, mobileView]);
 
-  /** Approved-lawyer roster for the picker, with real Nostr display names. */
-  const loadLawyerOptions = useCallback(async () => {
-    setLawyersLoading(true);
-    try {
-      const { data } = await api.get<{ id: number; npub: string; nostr_display_name?: string | null; verified_name?: string | null }[]>("/db_api/lawyers");
-      const rows = (data ?? []).filter((l) => l.npub);
-      // Show the roster immediately; names resolve in as Nostr answers.
-      setLawyerOptions(rows.map((l) => ({ npub: l.npub, name: directoryLawyerName(l) })));
-      // One batched lookup: a request per lawyer is refused by public relays.
-      const hexByNpub = new Map<string, string>();
-      for (const l of rows) {
-        const hex = convertToHex(l.npub);
-        if (hex) hexByNpub.set(l.npub, hex);
-      }
-      const profiles = await fetchMetadataMany([...hexByNpub.values()]).catch(() => null);
-      if (profiles) {
-        setLawyerOptions((prev) =>
-          prev.map((o) => {
-            const meta = profiles.get(hexByNpub.get(o.npub) ?? "");
-            const name = meta?.display_name || meta?.name;
-            return name?.trim() ? { ...o, name: name.trim() } : o;
-          }),
-        );
-      }
-    } catch {
-      setLawyerOptions([]);
-    } finally {
-      setLawyersLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    if (composeOpen && lawyerOptions.length === 0) void loadLawyerOptions();
-  }, [composeOpen, lawyerOptions.length, loadLawyerOptions]);
-
   /** Opens (or creates) the thread with a lawyer, then selects it. */
   const startConversation = useCallback(async (npub: string) => {
     setStartingNpub(npub);
+    setStartError(null);
     try {
       // Resolves or creates server-side, so this is safe for a first-ever thread.
       await api.get(`/api/chat/conversations/with/${npub}`);
@@ -390,7 +360,7 @@ export default function ClientMessages() {
       setMobileView("thread");
       setComposeOpen(false);
     } catch (err) {
-      setErrorMsg(extractApiError(err));
+      setStartError(extractApiError(err));
     } finally {
       setStartingNpub(null);
     }
@@ -477,6 +447,7 @@ export default function ClientMessages() {
     >
       <Box
         sx={{
+          minHeight: CHAT_HEADER_MIN_HEIGHT, boxSizing: "border-box",
           px: 2.5, py: 2, borderBottom: "1px solid", borderColor: "divider",
           display: "flex", alignItems: "center", gap: 1,
         }}
@@ -499,7 +470,7 @@ export default function ClientMessages() {
         </Button>
       </Box>
 
-      <Box sx={{ flex: 1, overflowY: "auto" }}>
+      <Box sx={{ flex: 1, overflowY: "auto", py: 0.75 }}>
         {loadPhase === "loading" &&
           [0, 1, 2, 3].map((i) => (
             <Box key={i} sx={{ display: "flex", alignItems: "center", gap: 1.5, px: 2, py: 1.5 }}>
@@ -555,17 +526,18 @@ export default function ClientMessages() {
               <Box
                 key={conv.conversationId}
                 onClick={() => selectConversation(conv)}
+                aria-current={isActive ? "true" : undefined}
                 sx={{
                   display: "flex",
                   alignItems: "center",
                   gap: 1.5,
-                  px: 2,
+                  mx: 1,
+                  px: 1.5,
                   py: 1.5,
+                  borderRadius: "10px",
                   cursor: "pointer",
                   bgcolor: isActive ? "action.selected" : "transparent",
-                  borderLeft: isActive ? "3px solid" : "3px solid transparent",
-                  borderColor: isActive ? "primary.main" : "transparent",
-                  transition: "background-color 180ms ease, border-color 180ms ease",
+                  transition: "background-color 180ms ease",
                   "&:hover": { bgcolor: isActive ? "action.selected" : "action.hover" },
                 }}
               >
@@ -589,7 +561,7 @@ export default function ClientMessages() {
                     <Typography
                       variant="body2"
                       noWrap
-                      sx={{ fontWeight: conv.unread > 0 ? 700 : 500, maxWidth: "70%" }}
+                      sx={{ fontWeight: conv.unread > 0 ? 700 : isActive ? 600 : 500, maxWidth: "70%" }}
                     >
                       {conv.displayName}
                     </Typography>
@@ -599,7 +571,7 @@ export default function ClientMessages() {
                       </Typography>
                     )}
                   </Stack>
-                  <Typography variant="caption" color="text.secondary" noWrap sx={{ mt: 0.25 }}>
+                  <Typography variant="caption" color="text.secondary" noWrap sx={{ mt: 0.25, display: "block" }}>
                     {preview}
                   </Typography>
                 </Box>
@@ -677,25 +649,87 @@ export default function ClientMessages() {
 
     return (
       <Box sx={{ display: "flex", flexDirection: "column", flex: 1, bgcolor: "background.default" }}>
-        <Box sx={{ p: 2, borderBottom: "1px solid", borderColor: "divider", bgcolor: "background.paper" }}>
-          <Stack direction="row" spacing={2} sx={{ alignItems: "center" }}>
-            {isMobile && (
-              <IconButton size="small" onClick={() => setMobileView("list")}>
-                <ArrowBackIcon />
-              </IconButton>
-            )}
-            <Typography variant="h6" sx={{ fontWeight: 600 }}>
-              {activeConv.displayName}
-            </Typography>
-            <Tooltip title="Files in this conversation">
-              <IconButton size="small" onClick={() => setArchiveOpen(true)} sx={{ ml: "auto" }}>
-                <Badge badgeContent={withdrawnCount} color="warning">
-                  <FolderOutlinedIcon sx={{ fontSize: 18 }} />
-                </Badge>
-              </IconButton>
-            </Tooltip>
-          </Stack>
+        <Box
+          sx={{
+            minHeight: CHAT_HEADER_MIN_HEIGHT,
+            boxSizing: "border-box",
+            px: 2,
+            py: 0.75,
+            borderBottom: "1px solid",
+            borderColor: "divider",
+            bgcolor: "background.paper",
+            display: "flex",
+            alignItems: "center",
+            gap: 2,
+          }}
+        >
+          {isMobile && (
+            <IconButton size="small" onClick={() => setMobileView("list")}>
+              <ArrowBackIcon />
+            </IconButton>
+          )}
+          <Avatar
+            src={activeConv.peerProfilePic ?? undefined}
+            sx={{
+              width: 36,
+              height: 36,
+              bgcolor: avatarColorKey(activeConv.peerNpub),
+              fontFamily: '"Cormorant Garamond", serif',
+              fontSize: "0.95rem",
+              fontWeight: 500,
+              flexShrink: 0,
+              // A phone header has no room for it beside the name, npub and lock label.
+              display: { xs: "none", sm: "flex" },
+            }}
+          >
+            {avatarLetter(activeConv.displayName, activeConv.peerNpub)}
+          </Avatar>
+          <Box sx={{ minWidth: 0 }}>
+            <Stack direction="row" sx={{ alignItems: "center", flexWrap: "wrap", columnGap: 1 }}>
+              <Typography variant="h6" sx={{ fontWeight: 600, fontSize: "1.1rem", lineHeight: 1.3 }}>
+                {activeConv.displayName}
+              </Typography>
+              <PeerNpubCopy npub={activeConv.peerNpub} name={activeConv.displayName} />
+            </Stack>
+            <Stack direction="row" sx={{ alignItems: "center", flexWrap: "wrap", mt: 0.25 }}>
+              <ChatEncryptionChip />
+              {CHAT_TRANSPORT === "mls" && <ChatSecurityLink />}
+              {CHAT_TRANSPORT === "mls" && (
+                <Tooltip title={diagVisible ? "Hide connection details" : "Show connection details"}>
+                  <IconButton
+                    size="small"
+                    onClick={toggleDiag}
+                    aria-label="Chat connection details"
+                    aria-pressed={diagVisible}
+                    sx={{ ml: 0.5, color: diagVisible ? "primary.main" : "text.disabled" }}
+                  >
+                    <NetworkCheckIcon sx={{ fontSize: 15 }} />
+                  </IconButton>
+                </Tooltip>
+              )}
+              {isLoading && <CircularProgress size={16} aria-label="Loading messages" sx={{ ml: 1 }} />}
+            </Stack>
+          </Box>
+          <Tooltip title="Files in this conversation">
+            <IconButton
+              size="small"
+              onClick={() => setArchiveOpen((open) => !open)}
+              aria-label="Files in this conversation"
+              aria-pressed={archiveOpen}
+              sx={{ ml: "auto", ...(archiveOpen && { bgcolor: "action.selected", color: "primary.main" }) }}
+            >
+              <Badge badgeContent={withdrawnCount} color="warning">
+                <FolderOutlinedIcon sx={{ fontSize: 18 }} />
+              </Badge>
+            </IconButton>
+          </Tooltip>
         </Box>
+
+        {CHAT_TRANSPORT === "mls" && (
+          <Box sx={{ px: { xs: 2, sm: 3 }, pt: 1.5, "&:empty": { display: "none" } }}>
+            <ChatSignerNotice status={status} error={error} />
+          </Box>
+        )}
 
         <Box
           ref={threadRef}
@@ -710,42 +744,11 @@ export default function ClientMessages() {
             bgcolor: "background.default",
           }}
         >
-          <Box sx={{ display: "flex", justifyContent: "center", alignItems: "center", mb: 1 }}>
-            <Chip
-              icon={<LockOutlinedIcon sx={{ fontSize: "14px !important" }} />}
-              // Same wording as the Lawyer View; see chatEncryptionLabel.
-              label={chatEncryptionLabel(CHAT_TRANSPORT).chip}
-              size="small"
-              sx={{
-                bgcolor: "background.paper",
-                border: "1px solid",
-                borderColor: "divider",
-                color: "text.disabled",
-                fontSize: "0.62rem",
-                letterSpacing: "0.06em",
-                fontWeight: 600,
-              }}
-            />
-            {CHAT_TRANSPORT === "mls" && (
-              <Tooltip title={diagVisible ? "Hide connection details" : "Show connection details"}>
-                <IconButton
-                  size="small"
-                  onClick={toggleDiag}
-                  aria-label="Chat connection details"
-                  aria-pressed={diagVisible}
-                  sx={{ ml: 0.5, color: diagVisible ? "primary.main" : "text.disabled" }}
-                >
-                  <NetworkCheckIcon sx={{ fontSize: 15 }} />
-                </IconButton>
-              </Tooltip>
-            )}
-          </Box>
           <ChatDiagPanel
             kind="dm"
             peers={activeConv ? [{ npub: activeConv.peerNpub, label: activeConv.displayName }] : []}
           />
 
-          {isLoading && <CircularProgress size={24} sx={{ alignSelf: "center", mt: 2 }} />}
           {bubbles}
         </Box>
 
@@ -788,6 +791,7 @@ export default function ClientMessages() {
               <ChatElsewhereNotice />
             </Box>
           )}
+          {CHAT_TRANSPORT !== "mls" && status === "unavailable" && <ChatUnavailableNotice sx={{ mt: 1 }} />}
           {status === "closed" && (
             <Alert severity="warning" sx={{ mt: 1 }}>
               Connection closed. <Button size="small" onClick={() => window.location.reload()}>Reload</Button>
@@ -816,9 +820,21 @@ export default function ClientMessages() {
       {(!isMobile || mobileView === "list") && renderConversationList()}
       {(!isMobile || mobileView === "thread") && renderThread()}
 
+      {activeConv && archiveOpen && panelDocked && (
+        <ConversationDetailsPanel
+          conversationName={activeConv.displayName}
+          onClose={() => setArchiveOpen(false)}
+          rows={archiveRows}
+          loading={attachmentsLoading}
+          error={attachmentsError}
+          onRefresh={refreshAttachments}
+          decryptAttachment={decryptAttachment}
+        />
+      )}
+
       {activeConv && (
         <AttachmentArchivePanel
-          open={archiveOpen}
+          open={archiveOpen && !panelDocked}
           onClose={() => setArchiveOpen(false)}
           conversationName={activeConv.displayName}
           rows={archiveRows}
@@ -829,58 +845,13 @@ export default function ClientMessages() {
         />
       )}
 
-      {/* New-message picker. The roster is the same approved-lawyer list the rest
-          of the client view uses; selecting one resolves-or-creates the thread. */}
-      <Dialog
+      <NewMessageDialog
         open={composeOpen}
-        onClose={() => setComposeOpen(false)}
-        maxWidth="xs"
-        fullWidth
-        slotProps={{ paper: { sx: { borderRadius: 3 } } }}
-      >
-        <DialogTitle sx={{ pb: 1 }}>
-          <Typography variant="overline" color="primary.main" sx={{ display: "block", lineHeight: 1.6 }}>
-            New message
-          </Typography>
-          <Typography variant="h6" sx={{ fontWeight: 600 }}>Choose a lawyer</Typography>
-        </DialogTitle>
-        <DialogContent>
-          {lawyersLoading && lawyerOptions.length === 0 && (
-            <Box sx={{ display: "flex", justifyContent: "center", py: 4 }}>
-              <CircularProgress size={24} />
-            </Box>
-          )}
-          {!lawyersLoading && lawyerOptions.length === 0 && (
-            <Typography variant="body2" color="text.secondary" sx={{ py: 3, textAlign: "center" }}>
-              No lawyers are available to message right now.
-            </Typography>
-          )}
-          <Stack spacing={1} sx={{ py: 1 }}>
-            {lawyerOptions.map((opt) => (
-              <Box
-                key={opt.npub}
-                onClick={() => { if (!startingNpub) void startConversation(opt.npub); }}
-                sx={{
-                  display: "flex", alignItems: "center", gap: 1.5,
-                  px: 1.5, py: 1.25, borderRadius: 1,
-                  border: "1px solid", borderColor: "divider",
-                  cursor: startingNpub ? "default" : "pointer",
-                  opacity: startingNpub && startingNpub !== opt.npub ? 0.5 : 1,
-                  "&:hover": startingNpub ? undefined : { borderColor: "primary.main" },
-                }}
-              >
-                <Avatar sx={{ width: 36, height: 36 }}>
-                  {opt.name.charAt(0).toUpperCase()}
-                </Avatar>
-                <Typography variant="body2" sx={{ flex: 1, minWidth: 0, wordBreak: "break-all" }}>
-                  {opt.name}
-                </Typography>
-                {startingNpub === opt.npub && <CircularProgress size={18} />}
-              </Box>
-            ))}
-          </Stack>
-        </DialogContent>
-      </Dialog>
+        onClose={() => { setComposeOpen(false); setStartError(null); }}
+        onPick={(npub) => void startConversation(npub)}
+        startingNpub={startingNpub}
+        startError={startError}
+      />
     </Box>
   );
 }

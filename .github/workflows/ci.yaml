@@ -30,7 +30,7 @@ name: API Integration Tests
 # website) is tested but never deployed. See both jobs' comments at the bottom of this file, and
 # rollback.yaml for putting an earlier deploy back by hand.
 #
-# A seventh job, chunk-sync, runs after deploy and publishes the code chunks MIL - Offline
+# A seventh job, chunk-sync, runs after deploy and publishes the code chunks MoreInLaw - Offline
 # searches, unless the chunked source is unchanged.
 
 on:
@@ -39,9 +39,9 @@ on:
   pull_request:
     branches: [ main ]
 
-# Runs only on MIL - Online's self-hosted runners: 4 instances on the runner PC `main-org`
+# Runs only on MoreInLaw - Online's self-hosted runners: 4 instances on the runner PC `main-org`
 # (main-org-autodrafter-1..4, label `autodrafter`), running as the unprivileged `ghrunner`
-# account. The same PC also hosts 4 MIL - Offline runners, so every job here shares one
+# account. The same PC also hosts 4 MoreInLaw - Offline runners, so every job here shares one
 # machine and one Docker daemon with them -- hence the per-run image tag and per-leg Compose
 # project names below. Host build dependencies (pkg-config, libssl-dev, postgresql-client,
 # Docker with buildx/compose) are preinstalled on the PC, so no job needs sudo. Setup and
@@ -63,10 +63,10 @@ env:
   BACKEND_IMAGE: auto_drafter_backend:ci-${{ github.run_id }}
   # main-org (8 cores / 16 threads, non-ECC RAM) crashes compilers and corrupts data under peak
   # load: rustc and npm SIGSEGVs, and a "crc32 mismatch" while buildx decompressed a layer. These
-  # happen most on merge-to-main runs, when every job compiles at once next to MIL - Offline's
+  # happen most on merge-to-main runs, when every job compiles at once next to MoreInLaw - Offline's
   # runners. Each cargo defaults to one rustc per thread, so three jobs used to ask for 48 at
   # once. Three each (code-quality, frontend's wasm build) leaves room for the 8-thread image build
-  # running beside them: 8 + 3 + 3 = 14 of 16, before MIL - Offline. Applies to every cargo invoked
+  # running beside them: 8 + 3 + 3 = 14 of 16, before MoreInLaw - Offline. Applies to every cargo invoked
   # from a job step, wasm-pack's included; not to the docker builds, which run in their own
   # containers (capped by cpuset-cpus below).
   CARGO_BUILD_JOBS: "3"
@@ -208,7 +208,7 @@ jobs:
   # taking ~14-19 minutes regardless of Postman collection size, meaning that fixed,
   # duplicated build cost (not test execution) was the dominant expense.
   #
-  # No artifact hand-off: all MIL - Online runners live on one PC and share its Docker
+  # No artifact hand-off: all MoreInLaw - Online runners live on one PC and share its Docker
   # daemon, so `load: true` already puts the image where every leg can use it. Uploading
   # it and downloading it 18 times cost several GB of transfer per run and filled the
   # account's artifact storage quota. If runners are ever added on a second machine, legs
@@ -225,7 +225,7 @@ jobs:
       # The image builds inside this builder container, so its CPU set is what the build sees:
       # 8 of main-org's 16 threads, and cargo sizes its parallelism to that (one rustc per
       # thread it can see). Uncapped, a dependency recompile took all 16 threads for minutes --
-      # the moment the PC crashed most -- and starved every other job, MIL - Offline's Forgejo
+      # the moment the PC crashed most -- and starved every other job, MoreInLaw - Offline's Forgejo
       # runners included. Set here, not in Dockerfile.backend, because a Dockerfile change
       # would throw away the cached dependency layer and force exactly that recompile.
       - name: Set up Docker
@@ -252,7 +252,7 @@ jobs:
       # on the old runner host). The per-run tagged images themselves are removed by the
       # runner PC's nightly cleanup timer, not here, because integration legs of this run
       # still need them. `until=1h` is a deliberate safety margin: other runners on this
-      # same Docker daemon, including MIL - Offline's, may be mid-build, and an unqualified
+      # same Docker daemon, including MoreInLaw - Offline's, may be mid-build, and an unqualified
       # prune could remove layers they rely on -- 1h is comfortably longer than a real build.
       - name: Prune old dangling images
         if: always()
@@ -260,7 +260,6 @@ jobs:
 
   integration-tests:
     needs: build-backend
-    environment: LOCAL TESTING
     runs-on: [self-hosted, autodrafter]
     strategy:
       fail-fast: false
@@ -304,16 +303,20 @@ jobs:
             exit 1
           }
 
+      # The same throwaway values scripts/setup-docker.sh writes to .env.test, not secrets: this
+      # database and backend live on the leg's own compose network and publish no ports. They
+      # used to come from the LOCAL TESTING environment, which recorded a GitHub deployment per
+      # leg per run. POSTGRES_USER must stay test_user: dump.sql's OWNER TO lines name that role.
       - name: Create env file for Docker Compose
         run: |
           cat <<EOF > webrtc/.env
-          POSTGRES_DB=${{ secrets.POSTGRES_DB }}
-          POSTGRES_USER=${{ secrets.POSTGRES_USER }}
-          POSTGRES_PASSWORD=${{ secrets.POSTGRES_PASSWORD }}
-          DATABASE_URL=${{ secrets.DATABASE_URL }}
-          JWT_SECRET=${{ secrets.JWT_SECRET }}
-          USE_HTTPS=${{ secrets.USE_HTTPS }}
-          AUTODRAFTER_SECRET=${{ secrets.AUTODRAFTER_SECRET }}
+          POSTGRES_DB=autodrafter_test
+          POSTGRES_USER=test_user
+          POSTGRES_PASSWORD=autodrafter_test
+          DATABASE_URL=postgres://test_user:autodrafter_test@test-db:5432/autodrafter_test
+          JWT_SECRET=local-test-secret
+          USE_HTTPS=false
+          AUTODRAFTER_SECRET=$(openssl rand -hex 32)
           CHAT_ENCRYPTION_KEY=${{ secrets.CHAT_ENCRYPTION_KEY || '0000000000000000000000000000000000000000000000000000000000000000' }}
           PROBONO_CODE_HMAC_KEY=${{ secrets.PROBONO_CODE_HMAC_KEY || '1111111111111111111111111111111111111111111111111111111111111111' }}
           EOF
@@ -351,6 +354,10 @@ jobs:
         if: always()
         env:
           COMPOSE_PROJECT_NAME: ci-${{ github.run_id }}-${{ strategy.job-index }}
+          # Must match the up step: `down` skips services whose profile is off, so the paywall
+          # container outlived its network and a "Re-run failed jobs" (same project name) reused
+          # it -- "failed to set up container networking: network ... not found".
+          COMPOSE_PROFILES: ${{ matrix.collection == 'pro_bono.json' && 'paywall' || '' }}
         run: cd webrtc && docker compose down -v --remove-orphans
 
   # Gives every new db/migrations file the strict run deploy-migrate.sh will give it on the
@@ -475,7 +482,14 @@ jobs:
 
       - name: Install sqlx-cli
         if: steps.sqlx-cli-cache.outputs.cache-hit != 'true'
-        run: cargo install sqlx-cli --version 0.7.1 --no-default-features --features native-tls,postgres --locked
+        # rust-cache (cache-bin) can restore cargo-sqlx even when the cache above misses, and
+        # a plain `cargo install` then refuses to overwrite it.
+        run: |
+          if cargo sqlx --version 2>/dev/null | grep -q ' 0\.7\.1$'; then
+            echo "sqlx-cli 0.7.1 already present"
+          else
+            cargo install sqlx-cli --version 0.7.1 --no-default-features --features native-tls,postgres --locked --force
+          fi
 
       # The postgres service starts empty; load the same schema snapshot
       # integration-tests uses so `cargo sqlx prepare` has real tables to introspect.
@@ -540,6 +554,14 @@ jobs:
         run: |
           cargo test --workspace --lib --bins
           cargo test --workspace --no-run
+
+      # The phone-session tests need a real database; this job already has dump.sql loaded and
+      # DATABASE_URL exported, so run the ignored DB tests here.
+      - name: Native session DB tests
+        env:
+          SQLX_OFFLINE: "true"
+          JWT_SECRET: ci-native-session-tests
+        run: cargo test --bins native_session_tests -- --ignored
 
   # The frontend's own gate: the exact `npm run build` the deploy runs (wasm + `tsc -b` + Vite),
   # plus lint and the Jest suite. Until this existed none of the three ran in CI, so a type error
@@ -852,7 +874,7 @@ jobs:
           rm -f "deploy-$TAG.tgz"
           docker image prune -f --filter "until=1h"
 
-  # Last, after deploy: the chunks MIL - Offline's drafting helper searches are cut from the
+  # Last, after deploy: the chunks MoreInLaw - Offline's drafting helper searches are cut from the
   # code that just shipped, so a report's chunkSha matches what the server runs. Skips itself
   # when nothing it chunks changed. Setup: webrtc/docs/vd-chunk/chunk-sync-runbook.md
   chunk-sync:

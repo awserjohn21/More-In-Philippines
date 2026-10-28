@@ -1,7 +1,6 @@
 import { nip19 } from "nostr-tools";
 import { parseImetaTag, type ChatAttachment, type ChatSocketHandlers } from "./chatSocket";
 import { convertToHex, fetchDmRelays, DEFAULT_RELAYS } from "./NostrUtilsGlobal";
-import { getNamespacedAccountInfo } from "./AuthContext";
 import { CHAT_BLOSSOM_URL, CHAT_MULTI_DEVICE, CHAT_OFFLINE_DELIVERY } from "../../config/api";
 import { ciphertextHashFromUrl, fetchEncryptedBlob, uploadAttachmentBlob } from "./blossomBlob";
 import { resolveAttachmentType } from "./attachmentPolicy";
@@ -24,6 +23,14 @@ import {
   KEY_PACKAGE_REFRESH_MS,
 } from "./mlsEngineShared";
 import { getSharedInbox, type SharedInbox } from "./mlsInboxShared";
+import type { ChatSigner } from "./chatSigner";
+import {
+  SIGNER_REFUSED,
+  getChatSigner,
+  isChatSignerPaused,
+  signerUnavailableCode,
+  subscribeChatSignerPaused,
+} from "./chatSignerAccount";
 import { RESENT_OF_TAG, mlsToChatMessage } from "./mlsChatMessage";
 import {
   getCachedActiveGroupId,
@@ -65,8 +72,9 @@ import {
  * on (CHAT_OFFLINE_DELIVERY), a NEW one can start from the other person's
  * week-old key (DM_KEY_PACKAGE_MAX_AGE_S); with it off, both must be online
  * within STALE_KEY_PACKAGE_MAX_AGE_S. Connection-state polling /
- * `onReconnected` parity is left to M6. NIP-07 signers are unsupported (MLS needs
- * raw nsec bytes), matching the NIP-17 transport.
+ * `onReconnected` parity is left to M6. Everything that needs the account's key
+ * goes through the chat signer, so a NIP-07 extension login works the same as
+ * an nsec one.
  */
 
 const KEY_PACKAGE_RETRY_MS = 3_000;
@@ -273,7 +281,8 @@ const log = (...args: unknown[]) => console.debug("[mls]", ...args);
 export class MlsChatSocket {
   private handlers: ChatSocketHandlers;
   private peerPubkeyHex: string | null;
-  private ownSk: Uint8Array | null = null;
+  private signer: ChatSigner | null = null;
+  private unsubscribeSignerPaused: (() => void) | null = null;
   private ownPubkeyHex: string | null = null;
   /** Own npub — the key `mlsStateCache` stores this identity's MLS state
    * under. Derived from `ownPubkeyHex` (the engine's own key) rather than read
@@ -376,31 +385,14 @@ export class MlsChatSocket {
     this.peerPubkeyHex = convertToHex(peerNpub);
     log("constructing socket; peerNpub set:", !!peerNpub, "peerPubkeyHex resolved:", !!this.peerPubkeyHex);
 
-    const accountInfo = getNamespacedAccountInfo();
-    if (accountInfo.signerType === "nip-07") {
-      log("aborted: NIP-07 signer unsupported");
-      this.handlers.onError?.("NIP07_UNSUPPORTED");
-      return;
-    }
-    if (!accountInfo.nsec || !this.peerPubkeyHex) {
-      log("aborted: missing nsec or peer pubkey (nsec present:", !!accountInfo.nsec, ", peerPubkeyHex:", !!this.peerPubkeyHex, ")");
+    if (!this.peerPubkeyHex) {
+      log("aborted: missing peer pubkey");
       this.handlers.onError?.("INVALID_PEER_NPUB");
-      return;
-    }
-    try {
-      const decoded = nip19.decode(accountInfo.nsec as string);
-      if (decoded.type !== "nsec") {
-        throw new Error("not nsec");
-      }
-      this.ownSk = decoded.data as Uint8Array;
-    } catch {
-      log("aborted: nsec decode failed");
-      this.handlers.onError?.("INVALID_NSEC");
       return;
     }
 
     log("constructor OK, starting setup()");
-    void this.setup(accountInfo.nsec as string);
+    void this.setup();
   }
 
   /**
@@ -420,12 +412,28 @@ export class MlsChatSocket {
    * conversation's socket (AD-65 M2 phase 4), so most sockets after the first
    * just borrow an already-created one instead of loading the wasm again.
    */
-  private async setup(nsec: string): Promise<void> {
+  private async setup(): Promise<void> {
+    const signerResult = await getChatSigner();
+    if (this.closed) {
+      return;
+    }
+    if (!signerResult.ok) {
+      log("aborted: no chat signer:", signerResult.reason);
+      this.handlers.onError?.(signerUnavailableCode(signerResult.reason));
+      return;
+    }
+    const signer = signerResult.signer;
+    this.signer = signer;
+    this.unsubscribeSignerPaused = subscribeChatSignerPaused((paused) => this.onSignerPausedChange(signer, paused));
+    if (isChatSignerPaused()) {
+      this.handlers.onError?.(SIGNER_REFUSED);
+    }
+
     while (!this.session && !this.closed) {
       try {
         log("getting shared engine (loading wasm on first call)…");
         recordChatStage(this.peerPubkeyHex ?? "", "engine");
-        this.session = await getSharedMlsSession(nsec);
+        this.session = await getSharedMlsSession(signer);
         this.ownPubkeyHex = await this.session.publicKeyHex();
         try {
           this.ownNpub = nip19.npubEncode(this.ownPubkeyHex);
@@ -472,7 +480,7 @@ export class MlsChatSocket {
     // state must not wait on its publish (up to PUBLISH_RELAY_TIMEOUT_MS, or retrying
     // forever while relays reject it). DM lines wait only before establishGroup. Room
     // lines never resume, so they wait up front.
-    const keyPackageReady = this.publishOwnKeyPackage(nsec).then(() => this.startKeyPackageHeartbeat(nsec));
+    const keyPackageReady = this.publishOwnKeyPackage(signer).then(() => this.startKeyPackageHeartbeat(signer));
     if (!this.resumeExisting) {
       await keyPackageReady;
     }
@@ -480,7 +488,7 @@ export class MlsChatSocket {
       return;
     }
 
-    this.sharedInbox = getSharedInbox(session, ownPubkeyHex, this.ownSk as Uint8Array, this.relays);
+    this.sharedInbox = getSharedInbox(session, signer, this.relays);
     // Every welcome this user's shared inbox sees is broadcast to every open
     // socket's welcome listener (the underlying join only ever runs once,
     // regardless of listener count — see mlsInboxShared.ts) — so this checks
@@ -551,13 +559,31 @@ export class MlsChatSocket {
     void this.establishGroup();
   }
 
-  private startKeyPackageHeartbeat(nsec: string): void {
+  /**
+   * The extension refused or ignored a request (paused), or the person pressed Try again
+   * (resumed): on resume, republish the mailbox and re-open the invitations it refused.
+   */
+  private onSignerPausedChange(signer: ChatSigner, paused: boolean): void {
+    if (this.closed) {
+      return;
+    }
+    if (paused) {
+      this.handlers.onError?.(SIGNER_REFUSED);
+      return;
+    }
+    this.sharedInbox?.retryRefused();
+    if (this.relays.length > 0) {
+      void ensureOwnKeyPackagePublished(signer, this.relays);
+    }
+  }
+
+  private startKeyPackageHeartbeat(signer: ChatSigner): void {
     if (this.closed) {
       return;
     }
     this.heartbeatTimer = setInterval(() => {
       log("heartbeat: refreshing own key package");
-      void ensureOwnKeyPackagePublished(nsec, this.relays)
+      void ensureOwnKeyPackagePublished(signer, this.relays)
         .then(() => log("heartbeat: key package refresh check done"))
         .catch((e) => log("heartbeat: key package refresh check threw:", e));
     }, KEY_PACKAGE_REFRESH_MS);
@@ -574,7 +600,7 @@ export class MlsChatSocket {
     this.visibilityHandler = () => {
       if (document.visibilityState !== "visible") return;
       log("tab foregrounded -- forcing key package refresh check");
-      void ensureOwnKeyPackagePublished(nsec, this.relays)
+      void ensureOwnKeyPackagePublished(signer, this.relays)
         .then(() => log("foreground refresh check done"))
         .catch((e) => log("foreground refresh check threw:", e));
     };
@@ -1175,11 +1201,11 @@ export class MlsChatSocket {
    * socket's call here typically resolves instantly against an
    * already-accepted publish instead of firing a new one.
    */
-  private async publishOwnKeyPackage(nsec: string): Promise<void> {
+  private async publishOwnKeyPackage(signer: ChatSigner): Promise<void> {
     for (let attempt = 1; !this.closed; attempt++) {
       try {
         recordChatStage(this.peerPubkeyHex ?? "", "publishing-key-package", { attempt });
-        const accepted = await ensureOwnKeyPackagePublished(nsec, this.relays);
+        const accepted = await ensureOwnKeyPackagePublished(signer, this.relays);
         log(`own key package publish attempt ${attempt}:`, accepted ? "accepted" : "rejected by all relays, retrying");
         if (accepted) {
           return;
@@ -1382,7 +1408,14 @@ export class MlsChatSocket {
     // rejection (e.g. size limit) would leave the peer unable to join, so
     // retry until at least one relay accepts, checking the real result.
     for (let w = 1; !this.closed; w++) {
-      const accepted = await sendWelcome(rumor, to, this.ownSk as Uint8Array, this.relays);
+      let accepted = false;
+      try {
+        accepted = await sendWelcome(rumor, to, this.signer as ChatSigner, this.relays);
+      } catch (e) {
+        // The extension refused or ignored sealing it: the signer is paused (no new prompts),
+        // so this loop just waits out "Try again" at the usual retry pace.
+        log(`welcome send attempt ${w} could not be sealed, retrying:`, e);
+      }
       log(`welcome send attempt ${w}:`, accepted ? "accepted" : "rejected by all relays, retrying");
       recordChatStage(this.peerPubkeyHex as string, "sending-welcome", { attempt: w });
       if (accepted) {
@@ -1958,21 +1991,21 @@ export class MlsChatSocket {
    */
   private async relockFile(tag: string[], abandonedGroupId: string | null): Promise<ChatAttachment> {
     const old = parseImetaTag(tag);
-    const nsec = getNamespacedAccountInfo().nsec as string | undefined;
+    const signer = this.signer;
     const session = this.session;
     const groupId = this.groupId;
     const peerHex = this.peerPubkeyHex;
-    if (!old || !nsec || !session || !groupId || !peerHex || !abandonedGroupId) {
+    if (!old || !signer || !session || !groupId || !peerHex || !abandonedGroupId) {
       throw new Error("can't re-send this file here");
     }
-    const ciphertext = await fetchEncryptedBlob(old.url, CHAT_BLOSSOM_URL, ciphertextHashFromUrl(old.url), nsec);
+    const ciphertext = await fetchEncryptedBlob(old.url, CHAT_BLOSSOM_URL, ciphertextHashFromUrl(old.url), signer);
     const bytes = await session.decryptAttachment(abandonedGroupId, old.imetaTagJson, ciphertext);
     const type = resolveAttachmentType(old.filename, bytes);
     if (!type.ok) {
       throw new Error(type.reason);
     }
     const relocked = await session.encryptAttachment(groupId, bytes, type.mime, old.filename, type.maxBytes);
-    const url = await uploadAttachmentBlob(relocked.ciphertext, relocked.ciphertextSha256(), nsec, peerHex);
+    const url = await uploadAttachmentBlob(relocked.ciphertext, relocked.ciphertextSha256(), signer, peerHex);
     const fresh = parseImetaTag(JSON.parse(await session.imetaTag(groupId, relocked, url)) as string[]);
     if (!fresh) {
       throw new Error("the new file reference was malformed");
@@ -2238,6 +2271,8 @@ export class MlsChatSocket {
   close(): void {
     log("closing socket");
     this.closed = true;
+    this.unsubscribeSignerPaused?.();
+    this.unsubscribeSignerPaused = null;
     this.stopRoomConfirmation();
     // Anything still queued for the handshake will never be published now.
     const dropped = this.pending;

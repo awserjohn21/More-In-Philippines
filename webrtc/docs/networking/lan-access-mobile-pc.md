@@ -1,6 +1,6 @@
 # Accessing the dev site from both Mobile and PC on the LAN
 
-How to run MIL - Online locally so a phone **and** a PC can use it at the same time —
+How to run MoreInLaw - Online locally so a phone **and** a PC can use it at the same time —
 e.g. to simulate a real client ↔ lawyer session across two devices.
 
 > **The one idea that explains everything below:** `localhost` is *device-relative*.
@@ -63,7 +63,7 @@ PeerJS certs in `webrtc/` were already up to date and included the LAN IP.)
 
    `FRONTEND_BASE_URL` is easy to miss because it isn't `VITE_`-prefixed and doesn't
    affect the page load itself — it's read server-side by the Rust backend to build
-   Paralegal invite links (`POST /api/superadmin/invites`; invite-based account
+   Paralegal invite links (`POST /api/host/invites`; invite-based account
    creation is paralegal-only — there is no more Tech Admin role). If it's left at
    `localhost`, invites generated on the PC still say `localhost` in the link even
    though every other part of the site already works over LAN.

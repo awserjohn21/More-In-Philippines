@@ -10,8 +10,8 @@ changed by this. Companion docs: `chat-marmot-research.md`,
 
 Can we run the same encryption that White Noise uses (the Marmot protocol, which
 is MLS over Nostr) **inside our web chat**? Our lawyer-client chat lives on the
-MIL - Online bookings page, which is a web page, both in a normal browser and
-inside the MIL - Offline (VD) mobile app's WebView. So the real question is whether
+MoreInLaw - Online bookings page, which is a web page, both in a normal browser and
+inside the MoreInLaw - Offline (VD) mobile app's WebView. So the real question is whether
 that strong encryption can run in a web page, with our own UI on top.
 
 ## What the code review found (why it looks possible)
@@ -93,7 +93,7 @@ concept.
 
 ## Scope: this is the web path (and what to expect for native VD mobile)
 
-**This plan is for the web.** It covers the chat on the MIL - Online bookings page,
+**This plan is for the web.** It covers the chat on the MoreInLaw - Online bookings page,
 which runs in a browser and inside the VD WebView. It is web code.
 
 A **native VD mobile** version is a separate path, for later. Short version of

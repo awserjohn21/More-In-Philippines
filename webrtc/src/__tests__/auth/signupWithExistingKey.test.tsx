@@ -4,7 +4,7 @@ import { MemoryRouter } from "react-router-dom";
 
 import CSignup from "../../components/Client/Auth/CSignup";
 import CGenerateKey from "../../components/Client/Auth/CGenerateKey";
-import { usePendingKeyState } from "../../components/States/AuthStates";
+import { usePendingKeyState, useRegisterState } from "../../components/States/AuthStates";
 import { publishMetadata } from "../../components/Utils/NostrUtilsMan";
 import { publishMetadataExtension } from "../../components/Utils/NostrUtilsExt";
 import { generateSecretKey } from "nostr-tools";
@@ -68,6 +68,7 @@ function renderAt(Component: React.ComponentType, path: string) {
 
 beforeEach(() => {
   usePendingKeyState.getState().clearPendingKey();
+  useRegisterState.getState().clearFormData();
   mockedAxiosPost.mockClear();
 });
 
@@ -127,12 +128,69 @@ describe("CSignup — role chooser", () => {
   });
 });
 
-describe("CGenerateKey — registers a supplied key instead of generating one", () => {
-  it("generates a fresh keypair when there is no pending key", async () => {
+describe("CSignup — country", () => {
+  it("picks the country from the shared list rather than free text", async () => {
     const user = userEvent.setup();
+    renderAt(CSignup, "/signup");
+    await user.click(screen.getByRole("button", { name: /looking for a lawyer/i }));
+
+    await user.type(screen.getByRole("combobox", { name: /country/i }), "Phil");
+    await user.click(await screen.findByRole("option", { name: /philippines/i }));
+
+    expect(useRegisterState.getState().formData.country).toBe("Philippines");
+  });
+});
+
+// The key screen creates the account on arrival, and only for a visitor who filled in the
+// form, so each test starts with a name in the store instead of clicking a button.
+describe("CGenerateKey — publishes the country chosen at signup", () => {
+  beforeEach(() => {
+    useRegisterState.getState().setFormData("name", "Test Client");
+  });
+
+  it("includes the country in the profile signed with the nsec", async () => {
+    useRegisterState.getState().setFormData("country", "Philippines");
     renderAt(CGenerateKey, "/generatekey");
 
-    await user.click(screen.getByRole("button", { name: /generate keys/i }));
+    await screen.findByText(/your account is ready/i);
+
+    expect(mockPublishMetadata).toHaveBeenCalledWith(
+      "nsec1generated",
+      expect.objectContaining({ country: "Philippines" })
+    );
+  });
+
+  it("includes the country in the profile signed through the extension", async () => {
+    useRegisterState.getState().setFormData("country", "Philippines");
+    usePendingKeyState.getState().setPendingKey({ npub: "npub1ext", signerType: "nip-07" });
+    renderAt(CGenerateKey, "/generatekey");
+
+    await screen.findByText(/your account is ready/i);
+
+    expect(mockPublishMetadataExtension).toHaveBeenCalledWith(
+      expect.objectContaining({ country: "Philippines" })
+    );
+  });
+
+  it("leaves the country out, not blank, when none was picked", async () => {
+    renderAt(CGenerateKey, "/generatekey");
+
+    await screen.findByText(/your account is ready/i);
+
+    expect(mockPublishMetadata).toHaveBeenCalledTimes(1);
+    expect(mockPublishMetadata.mock.calls[0][1].country).toBeUndefined();
+  });
+});
+
+describe("CGenerateKey — registers a supplied key instead of generating one", () => {
+  beforeEach(() => {
+    useRegisterState.getState().setFormData("name", "Test Client");
+  });
+
+  it("generates a fresh keypair when there is no pending key", async () => {
+    renderAt(CGenerateKey, "/generatekey");
+
+    await screen.findByText(/your account is ready/i);
 
     expect(generateSecretKey).toHaveBeenCalled();
     expect(mockedAxiosPost).toHaveBeenCalledWith(
@@ -144,7 +202,6 @@ describe("CGenerateKey — registers a supplied key instead of generating one", 
   });
 
   it("registers the pending key (nsec) instead of generating a new one", async () => {
-    const user = userEvent.setup();
     usePendingKeyState.getState().setPendingKey({
       npub: "npub1pending",
       nsec: "nsec1pending",
@@ -152,7 +209,7 @@ describe("CGenerateKey — registers a supplied key instead of generating one", 
     });
     renderAt(CGenerateKey, "/generatekey");
 
-    await user.click(screen.getByRole("button", { name: /register/i }));
+    await screen.findByText(/your account is ready/i);
 
     expect(generateSecretKey).not.toHaveBeenCalled();
     expect(mockedAxiosPost).toHaveBeenCalledWith(
@@ -167,11 +224,10 @@ describe("CGenerateKey — registers a supplied key instead of generating one", 
   });
 
   it("registers a pending nip-07 key (no nsec) by signing metadata through the extension", async () => {
-    const user = userEvent.setup();
     usePendingKeyState.getState().setPendingKey({ npub: "npub1ext", signerType: "nip-07" });
     renderAt(CGenerateKey, "/generatekey");
 
-    await user.click(screen.getByRole("button", { name: /register/i }));
+    await screen.findByText(/your account is ready/i);
 
     expect(mockedAxiosPost).toHaveBeenCalledWith(
       expect.stringContaining("/api/signup"),

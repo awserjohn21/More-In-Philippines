@@ -1,6 +1,6 @@
 # Complete Full-Stack Setup Guide
 
-**MIL - Online** - Frontend + Rust Backend + Paywall Server Setup
+**MoreInLaw - Online** - Frontend + Rust Backend + Paywall Server Setup
 
 **Date:** 2026-06-17  
 **Status:** ✅ Ready to Deploy
@@ -712,5 +712,5 @@ Database connected
 
 ---
 
-**🚀 Setup Complete! You're ready to develop and test MIL - Online.**
+**🚀 Setup Complete! You're ready to develop and test MoreInLaw - Online.**
 

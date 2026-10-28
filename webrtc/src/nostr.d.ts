@@ -40,6 +40,11 @@ interface Nip07Provider {
     encrypt(pubkey: string, plaintext: string): Promise<string>;
     decrypt(pubkey: string, ciphertext: string): Promise<string>;
   };
+  /** Optional in NIP-07; encrypted chat needs it (older extensions lack it). */
+  nip44?: {
+    encrypt(pubkey: string, plaintext: string): Promise<string>;
+    decrypt(pubkey: string, ciphertext: string): Promise<string>;
+  };
 }
 
 interface Window {

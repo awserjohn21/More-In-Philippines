@@ -22,14 +22,15 @@ use crate::components::services::notifications::{
 use crate::components::services::refunds;
 use crate::components::structs::auth::{Claims, LawyerInfo, LawyerWithSpecialization, UserInfo};
 use crate::components::structs::database::{
-    AdminCalendarEvent, AdminCalendarEventsQuery, ClientBookingWithLawyerNpub,
-    DeclineBookingRequest, LawyerNpub, LawyerTimeSlot, LawyerTimeSlotWithClientNpub,
-    LawyerTimeSlotWithNpub, NewAdminEventRequest, NewBookedSlot, NewTaskAssignmentRequest,
-    NewUnavailableSlot, PendingRefundPreview, PendingReschedulePreview, ProBonoDocs, RoomInfo,
-    TaskStatusUpdateRequest, UpdateSlotRequest,
+    AdminCalendarEvent, AdminCalendarEventsQuery, CalendarWindowQuery, ClientBookingCursor,
+    ClientBookingPage, ClientBookingWithLawyerNpub, DeclineBookingRequest, LawyerNpub,
+    LawyerTimeSlot, LawyerTimeSlotWithClientNpub, LawyerTimeSlotWithNpub, NewAdminEventRequest,
+    NewBookedSlot, NewTaskAssignmentRequest, NewUnavailableSlot, PendingRefundPreview,
+    PendingReschedulePreview, ProBonoDocs, RoomInfo, TaskStatusUpdateRequest, UpdateSlotRequest,
 };
 // use crate::components::authentication::global_auth::check_auth;
 
+use chrono::{DateTime, Utc};
 use tracing::{debug, error, info, warn};
 
 // pub async fn get_data(
@@ -186,8 +187,11 @@ pub struct LawyersFilterQuery {
 
 /// Lists the lawyers clients can book, optionally only those in the chosen practice areas. An
 /// empty list means none matched; an error here shows as "Could not load lawyers" on the Dashboard.
+/// Each lawyer also carries `verified_name` (legal name), `nostr_display_name`, `geohash` and
+/// `years_of_practice` for the lawyer cards, with no sign-in needed. The last three are
+/// null until the lawyer saves them on their profile; the lawyer is listed anyway. There is no city
+/// name here: it lives in the lawyer's Nostr profile (`label.municipality`), which the app reads.
 pub async fn get_lawyers(
-    req: HttpRequest,
     pool: web::Data<sqlx::PgPool>,
     query: web::Query<LawyersFilterQuery>,
 ) -> Result<HttpResponse, ApiError> {
@@ -204,7 +208,8 @@ pub async fn get_lawyers(
     const SELECT_LAWYERS: &str = r#"SELECT u.id, u.npub,
                       COALESCE(array_agg(pa.name) FILTER (WHERE pa.name IS NOT NULL), '{}') AS specialization,
                       COALESCE(bool_or(ab.id IS NOT NULL), false) AS has_badge,
-                      lp.verified_name, lp.nostr_display_name
+                      lp.verified_name, lp.nostr_display_name, lp.geohash,
+                      (EXTRACT(YEAR FROM now())::int - lp.practicing_since)::int AS years_of_practice
                FROM users u
                JOIN lawyer_approval_requests lar
                  ON lar.user_id = u.id AND lar.approval_status = 'approved'
@@ -212,9 +217,10 @@ pub async fn get_lawyers(
                LEFT JOIN lawyer_practice_areas lpa ON lpa.lawyer_id = u.id
                LEFT JOIN practice_areas pa ON pa.id = lpa.practice_area_id
                LEFT JOIN account_badges ab
-                      ON ab.npub = u.npub AND ab.badge_type = 'lawyer' AND ab.revoked_at IS NULL
+                       ON ab.npub = u.npub AND ab.badge_type = 'lawyer' AND ab.revoked_at IS NULL
                WHERE u.role = 'lawyer'"#;
-    const GROUP_LAWYERS: &str = " GROUP BY u.id, u.npub, lp.verified_name, lp.nostr_display_name";
+    const GROUP_LAWYERS: &str =
+        " GROUP BY u.id, u.npub, lp.verified_name, lp.nostr_display_name, lp.geohash, lp.practicing_since";
 
     let result = if areas.is_empty() {
         sqlx::query_as::<_, LawyerWithSpecialization>(&format!("{SELECT_LAWYERS}{GROUP_LAWYERS}"))
@@ -234,17 +240,10 @@ pub async fn get_lawyers(
         .await
     };
 
-    let mut lawyers = result.map_err(|e| {
+    let lawyers = result.map_err(|e| {
         error!(error = ?e, "database query failed while fetching lawyers");
         ApiError::Db(e)
     })?;
-
-    // The verified name comes from identity evidence: signed-in users only, not the public list.
-    if check_auth_bearer(&req).is_err() {
-        for l in &mut lawyers {
-            l.verified_name = None;
-        }
-    }
 
     Ok(HttpResponse::Ok().json(lawyers))
 }
@@ -570,16 +569,28 @@ pub async fn get_lawyer_unavailable_slots(
     Ok(HttpResponse::Ok().json(slots_with_npub))
 }
 
-/// Lists the signed-in lawyer's own unavailable and booked times for the home dashboard's agenda.
+/// Lists the signed-in lawyer's own unavailable and booked times, for the home dashboard's
+/// "Today" and "Upcoming" tiles and the lawyer's calendar. If those show no consultations that
+/// exist, this list came back without them.
 ///
-/// Fetches all unavailable and booked slots for the currently authenticated lawyer.
-///
-/// Intended for use in the lawyer's admin dashboard. Requires Bearer authentication.
+/// `?from=<RFC 3339 time>` returns only entries ending at or after that time, which is all the
+/// dashboard needs; without it the whole history is returned, as the calendar still expects.
+/// A `from` that isn't a valid time is refused with 400. Requires Bearer authentication.
 pub async fn get_my_unavailable_slots(
     req: HttpRequest,
     pool: web::Data<sqlx::PgPool>,
+    query: web::Query<std::collections::HashMap<String, String>>,
 ) -> Result<HttpResponse, ApiError> {
     let claims = claims_from_req(&req).map_err(|e| ApiError::Unauthorized(e.to_string()))?;
+
+    let from = match query.get("from") {
+        Some(raw) => Some(
+            chrono::DateTime::parse_from_rfc3339(raw)
+                .map_err(|_| ApiError::BadRequest("from must be an RFC 3339 date and time".into()))?
+                .with_timezone(&chrono::Utc),
+        ),
+        None => None,
+    };
 
     let lawyer_id = claims.user_id;
 
@@ -612,8 +623,9 @@ pub async fn get_my_unavailable_slots(
 
     // Fetch unavailable slots from calendar_events (both 'unavailable' and 'note' types)
     let unavailable = sqlx::query!(
-        "SELECT id, owner_user_id, start_time, end_time, reason, event_type, title, description FROM public.calendar_events WHERE owner_user_id = $1 AND status = 'active'",
-        lawyer_id_i64
+        "SELECT id, owner_user_id, start_time, end_time, reason, event_type, title, description FROM public.calendar_events WHERE owner_user_id = $1 AND status = 'active' AND ($2::timestamptz IS NULL OR end_time >= $2)",
+        lawyer_id_i64,
+        from
     )
     .fetch_all(pool.get_ref())
     .await
@@ -625,8 +637,9 @@ pub async fn get_my_unavailable_slots(
     // Fetch booked slots from lawyer_time_slots (no title/description columns there — see above).
     let booked = sqlx::query_as!(
         LawyerTimeSlot,
-        "SELECT id, lawyer_id, client_id, start_time, end_time, status, reason, attorney_confirmed, sp.payment_tier, sp.lightning_payment_hash, sp.payment_proof_key, NULL::varchar AS event_type, NULL::text AS title, NULL::text AS description FROM public.lawyer_time_slots s LEFT JOIN public.slot_payments sp ON sp.slot_id = s.id WHERE lawyer_id = $1 AND status = 'booked' ORDER BY start_time ASC",
-        lawyer_id_i64
+        "SELECT id, lawyer_id, client_id, start_time, end_time, status, reason, attorney_confirmed, sp.payment_tier, sp.lightning_payment_hash, sp.payment_proof_key, NULL::varchar AS event_type, NULL::text AS title, NULL::text AS description FROM public.lawyer_time_slots s LEFT JOIN public.slot_payments sp ON sp.slot_id = s.id WHERE lawyer_id = $1 AND status = 'booked' AND ($2::timestamptz IS NULL OR end_time >= $2) ORDER BY start_time ASC",
+        lawyer_id_i64,
+        from
     )
     .fetch_all(pool.get_ref())
     .await
@@ -1160,24 +1173,47 @@ pub async fn get_user_bookings_from_a_lawyer(
     Ok(HttpResponse::Ok().json(slots))
 }
 
-/// Lists the signed-in client's own bookings for My Consultations, with the lawyer, status, and any
-/// pending reschedule or refund. An empty list means the client has no bookings; a failure shows as
-/// "Could not load your consultations."
+const CLIENT_HISTORY_PAGE_DEFAULT: i64 = 20;
+const CLIENT_HISTORY_PAGE_MAX: i64 = 50;
+
+/// Lists the signed-in client's own bookings for My Consultations and the client Home card, with
+/// the lawyer, status, and any pending reschedule or refund. An empty list means the client has no
+/// bookings; a failure shows as "Could not load your consultations."
 ///
-/// Every booking belonging to the authenticated client, across all lawyers.
+/// `scope` picks which bookings, because the page refreshes upcoming ones every 30 seconds but
+/// shows history a page at a time:
+/// - none: every booking, oldest first (the original contract, kept for older clients);
+/// - `active`: booked and either not over yet or still unconfirmed, oldest first. An unconfirmed
+///   booking stays here after its time so the client still sees it was never honoured;
+/// - `completed` / `cancelled`: newest first, `limit` per page (default 20, at most 50), continued
+///   with `before_start` + `before_id` from the previous page's `next_cursor`.
 ///
-/// The existing client route (`get_my_bookings/{lawyer_id}`) is scoped to a single
-/// lawyer, which suits the per-lawyer calendar but can't back a "my consultations"
-/// list. `client_id` is bound from the caller's claims, never from the path, so a
-/// client can only ever read their own bookings.
+/// `client_id` is bound from the caller's claims, never from the request, so a client can only
+/// ever read their own bookings. An unknown scope or a broken cursor is refused with 400.
 pub async fn get_my_client_bookings(
     claims: Claims,
     pool: web::Data<sqlx::PgPool>,
+    query: web::Query<std::collections::HashMap<String, String>>,
 ) -> Result<HttpResponse, ApiError> {
     let client_id = f64::from(claims.user_id) as i64;
 
-    info!(client_id, "fetching all bookings for client");
+    match query.get("scope").map(String::as_str) {
+        None => list_client_bookings(pool.get_ref(), client_id, false).await,
+        Some("active") => list_client_bookings(pool.get_ref(), client_id, true).await,
+        Some(kind @ ("completed" | "cancelled")) => {
+            page_client_history(pool.get_ref(), client_id, kind, &query).await
+        }
+        Some(_) => Err(ApiError::BadRequest(
+            "scope must be active, completed or cancelled".into(),
+        )),
+    }
+}
 
+async fn list_client_bookings(
+    pool: &sqlx::PgPool,
+    client_id: i64,
+    active_only: bool,
+) -> Result<HttpResponse, ApiError> {
     let bookings = sqlx::query_as!(
         ClientBookingWithLawyerNpub,
         r#"SELECT s.id, s.lawyer_id, u.npub AS lawyer_npub, s.start_time, s.end_time,
@@ -1200,10 +1236,13 @@ pub async fn get_my_client_bookings(
            FROM public.lawyer_time_slots s
            LEFT JOIN public.users u ON u.id = s.lawyer_id
            WHERE s.client_id = $1 AND s.status IN ('booked', 'cancelled')
+             AND ($2 = false OR (s.status = 'booked'
+                                 AND (s.attorney_confirmed = false OR s.end_time > now())))
            ORDER BY s.start_time ASC"#,
-        client_id
+        client_id,
+        active_only
     )
-    .fetch_all(pool.get_ref())
+    .fetch_all(pool)
     .await
     .map_err(|e| {
         error!(client_id, error = ?e, "failed fetching client bookings");
@@ -1211,6 +1250,129 @@ pub async fn get_my_client_bookings(
     })?;
 
     Ok(HttpResponse::Ok().json(bookings))
+}
+
+async fn page_client_history(
+    pool: &sqlx::PgPool,
+    client_id: i64,
+    kind: &str,
+    query: &std::collections::HashMap<String, String>,
+) -> Result<HttpResponse, ApiError> {
+    let limit = query
+        .get("limit")
+        .and_then(|v| v.parse::<i64>().ok())
+        .unwrap_or(CLIENT_HISTORY_PAGE_DEFAULT)
+        .clamp(1, CLIENT_HISTORY_PAGE_MAX);
+
+    let (before_start, before_id) = match (query.get("before_start"), query.get("before_id")) {
+        (None, None) => (None, None),
+        (Some(start), Some(id)) => {
+            let start = chrono::DateTime::parse_from_rfc3339(start)
+                .map_err(|_| {
+                    ApiError::BadRequest("before_start must be an RFC 3339 date and time".into())
+                })?
+                .with_timezone(&chrono::Utc);
+            let id = id
+                .parse::<i64>()
+                .map_err(|_| ApiError::BadRequest("before_id must be a booking id".into()))?;
+            (Some(start), Some(id))
+        }
+        _ => {
+            return Err(ApiError::BadRequest(
+                "before_start and before_id must be sent together".into(),
+            ))
+        }
+    };
+
+    // One row past the page tells whether another page exists without a second COUNT query.
+    let mut items = sqlx::query_as!(
+        ClientBookingWithLawyerNpub,
+        r#"SELECT s.id, s.lawyer_id, u.npub AS lawyer_npub, s.start_time, s.end_time,
+                  s.status, s.reason, s.attorney_confirmed,
+                  (SELECT jsonb_build_object(
+                       'id', r.id,
+                       'requested_start_time', r.requested_start_time,
+                       'requested_end_time', r.requested_end_time
+                   ) FROM public.booking_reschedule_requests r
+                    WHERE r.slot_id = s.id AND r.status = 'pending'
+                    LIMIT 1) AS "pending_reschedule: Json<PendingReschedulePreview>",
+                  (SELECT jsonb_build_object(
+                       'id', rf.id,
+                       'status', rf.status,
+                       'amount_sats', rf.amount_sats,
+                       'original_rail', rf.original_rail
+                   ) FROM public.refund_requests rf
+                    WHERE rf.slot_id = s.id AND rf.status <> 'cancelled'
+                    LIMIT 1) AS "pending_refund: Json<PendingRefundPreview>"
+           FROM public.lawyer_time_slots s
+           LEFT JOIN public.users u ON u.id = s.lawyer_id
+           WHERE s.client_id = $1
+             AND (CASE WHEN $2::text = 'cancelled' THEN s.status = 'cancelled'
+                       ELSE s.status = 'booked' AND s.attorney_confirmed AND s.end_time <= now()
+                  END)
+             AND ($3::timestamptz IS NULL OR (s.start_time, s.id) < ($3, $4::bigint))
+           ORDER BY s.start_time DESC, s.id DESC
+           LIMIT $5"#,
+        client_id,
+        kind,
+        before_start,
+        before_id,
+        limit + 1
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(|e| {
+        error!(client_id, kind, error = ?e, "failed paging client booking history");
+        ApiError::Db(e)
+    })?;
+
+    let next_cursor = if items.len() as i64 > limit {
+        items.truncate(limit as usize);
+        items.last().map(|last| ClientBookingCursor {
+            before_start: last.start_time,
+            before_id: last.id,
+        })
+    } else {
+        None
+    };
+
+    Ok(HttpResponse::Ok().json(ClientBookingPage { items, next_cursor }))
+}
+
+/// Totals for the client's My Consultations tiles: completed consultations, their minutes, and
+/// cancelled bookings. The history is paged, so the page can no longer count it itself; if the
+/// Completed or Consult hours tiles read wrong, these numbers are where they come from.
+pub async fn get_my_client_bookings_summary(
+    claims: Claims,
+    pool: web::Data<sqlx::PgPool>,
+) -> Result<HttpResponse, ApiError> {
+    let client_id = f64::from(claims.user_id) as i64;
+
+    let totals = sqlx::query!(
+        r#"SELECT
+             COUNT(*) FILTER (WHERE status = 'booked' AND attorney_confirmed AND end_time <= now())
+               AS "completed!",
+             COALESCE(SUM(GREATEST(0, ROUND(EXTRACT(EPOCH FROM (end_time - start_time)) / 60)))
+                        FILTER (WHERE status = 'booked' AND attorney_confirmed AND end_time <= now()),
+                      0)::bigint
+               AS "completed_minutes!",
+             COUNT(*) FILTER (WHERE status = 'cancelled') AS "cancelled!"
+           FROM public.lawyer_time_slots
+           WHERE client_id = $1"#,
+        client_id
+    )
+    .fetch_one(pool.get_ref())
+    .await
+    .map_err(|e| {
+        error!(client_id, error = ?e, "failed summarising client bookings");
+        ApiError::Db(e)
+    })?;
+
+    Ok(HttpResponse::Ok().json(serde_json::json!({
+        "completed": totals.completed,
+        "completed_minutes": totals.completed_minutes,
+        "cancelled": totals.cancelled,
+    })))
 }
 
 /// Updates an unavailable slot (reschedule and/or edit its title, description, event type).
@@ -1351,18 +1513,23 @@ pub async fn cancel_unavailable_slot(
 }
 
 /// Lists the signed-in lawyer's booked consultations, including those still waiting on them. This is
-/// the list behind the requests on the home dashboard and the Clients tab.
+/// the list behind the requests on the home dashboard, the notification bell and the Clients tab.
+/// If the requests or the bell show nothing while a client is waiting, this list came back empty.
 ///
-/// Fetches all bookings (booked slots) for the authenticated lawyer.
-///
-/// Returns a list of `LawyerTimeSlot` objects with status 'booked', ordered by start_time.
+/// `?pending=true` returns only bookings the lawyer has not confirmed yet, which is all the
+/// dashboard and the bell show; without it every booking is returned, as the Clients tab and
+/// calendar need. Returns `LawyerTimeSlot` rows with status 'booked', ordered by start_time.
 /// Requires Bearer authentication.
 pub async fn get_my_bookings(
     req: HttpRequest,
     pool: web::Data<sqlx::PgPool>,
+    query: web::Query<std::collections::HashMap<String, String>>,
 ) -> Result<HttpResponse, ApiError> {
     let claims = claims_from_req(&req).map_err(|e| ApiError::Unauthorized(e.to_string()))?;
     let lawyer_id = i64::from(claims.user_id);
+    // Read from the raw map rather than a typed bool: this app has no QueryConfig error
+    // handler, so `?pending=abc` on a typed query would get Actix's plain-text 400.
+    let pending_only = query.get("pending").is_some_and(|v| v == "true");
 
     // Union of both sides of the 2026-08-07 rebase: the client-npub LEFT JOIN (needed by
     // the Clients tab and AdminMain's client-name resolution) plus the payment columns
@@ -1375,8 +1542,10 @@ pub async fn get_my_bookings(
          LEFT JOIN public.slot_payments sp ON sp.slot_id = s.id
          LEFT JOIN public.users u ON u.id = s.client_id
          WHERE s.lawyer_id = $1 AND s.status = 'booked'
+           AND ($2 = false OR s.attorney_confirmed = false)
          ORDER BY s.start_time ASC"#,
-        lawyer_id
+        lawyer_id,
+        pending_only
     )
     .fetch_all(pool.get_ref())
     .await
@@ -1695,14 +1864,48 @@ pub async fn get_approved_lawyers_resources(
     Ok(HttpResponse::Ok().json(lawyers))
 }
 
-/// GET /db_api/admin/all_unavailable_slots — SuperAdmin-only endpoint returning all lawyers' unavailable slots.
-/// Used for the resource-timeline overview view.
+/// Longest range one Admin calendar request may cover. A month on screen plus the days the
+/// month grid draws around it is at most 52.
+const MAX_CALENDAR_WINDOW_DAYS: i64 = 62;
+
+/// The dates an Admin calendar request asks for, as a half-open `[from, to)` range. Both ends are
+/// required and the range is capped, so no request can download the whole history again.
+fn calendar_window(
+    from: Option<&String>,
+    to: Option<&String>,
+) -> Result<(DateTime<Utc>, DateTime<Utc>), ApiError> {
+    let parse = |raw: Option<&String>, name: &str| {
+        let raw = raw.ok_or_else(|| ApiError::BadRequest("from and to are required".into()))?;
+        DateTime::parse_from_rfc3339(raw)
+            .map(|d| d.with_timezone(&Utc))
+            .map_err(|_| ApiError::BadRequest(format!("{name} must be an RFC 3339 timestamp")))
+    };
+    let (from, to) = (parse(from, "from")?, parse(to, "to")?);
+    if to <= from {
+        return Err(ApiError::BadRequest("to must be after from".into()));
+    }
+    if to - from > chrono::Duration::days(MAX_CALENDAR_WINDOW_DAYS) {
+        return Err(ApiError::BadRequest(format!(
+            "A calendar request can cover at most {MAX_CALENDAR_WINDOW_DAYS} days"
+        )));
+    }
+    Ok((from, to))
+}
+
+/// GET /db_api/admin/all_unavailable_slots?from=&to= — every lawyer's booked and blocked time
+/// overlapping the dates on screen, for the Host's Admin calendar "Lawyer" tab. When this goes
+/// wrong the Host sees an empty lawyer calendar or a booking missing from it.
 pub async fn get_all_unavailable_slots(
     pool: web::Data<sqlx::PgPool>,
+    query: web::Query<CalendarWindowQuery>,
 ) -> Result<HttpResponse, ApiError> {
+    let (from, to) = calendar_window(query.from.as_ref(), query.to.as_ref())?;
+
     // Fetch unavailable slots from calendar_events (only 'unavailable' type, not 'note')
     let calendar_rows = sqlx::query!(
-        "SELECT id, owner_user_id, start_time, end_time, reason, event_type, title, description FROM public.calendar_events WHERE status = 'active' AND event_type = 'unavailable'"
+        "SELECT id, owner_user_id, start_time, end_time, reason, event_type, title, description FROM public.calendar_events WHERE status = 'active' AND event_type = 'unavailable' AND end_time > $1 AND start_time < $2",
+        from,
+        to
     )
     .fetch_all(pool.get_ref())
     .await
@@ -1715,7 +1918,9 @@ pub async fn get_all_unavailable_slots(
     // get_lawyer_unavailable_slots).
     let booked_slots = sqlx::query_as!(
         LawyerTimeSlot,
-        "SELECT id, lawyer_id, client_id, start_time, end_time, status, reason, attorney_confirmed, sp.payment_tier, sp.lightning_payment_hash, sp.payment_proof_key, NULL::varchar as event_type, NULL::text AS title, NULL::text AS description FROM public.lawyer_time_slots s LEFT JOIN public.slot_payments sp ON sp.slot_id = s.id WHERE status = 'booked' ORDER BY start_time ASC"
+        "SELECT id, lawyer_id, client_id, start_time, end_time, status, reason, attorney_confirmed, sp.payment_tier, sp.lightning_payment_hash, sp.payment_proof_key, NULL::varchar as event_type, NULL::text AS title, NULL::text AS description FROM public.lawyer_time_slots s LEFT JOIN public.slot_payments sp ON sp.slot_id = s.id WHERE status = 'booked' AND end_time > $1 AND start_time < $2 ORDER BY start_time ASC",
+        from,
+        to
     )
     .fetch_all(pool.get_ref())
     .await
@@ -1809,7 +2014,8 @@ pub async fn create_admin_calendar_event(
     Ok(HttpResponse::Ok().json(serde_json::json!({ "id": result.id })))
 }
 
-/// GET /db_api/admin/schedule/events?scope=own|all — the Admin Calendar's read endpoint,
+/// GET /db_api/admin/schedule/events?scope=own|all&from=&to= — the Admin Calendar's read
+/// endpoint, limited to events overlapping the dates on screen (see `calendar_window`), and
 /// role-branched:
 ///   - paralegal: always their own rows (self-created personal events + tasks assigned to
 ///     them), regardless of the `scope` query param -- a paralegal has no legitimate reason
@@ -1825,6 +2031,7 @@ pub async fn get_admin_calendar_events(
     let claims = claims_from_req(&req).map_err(|e| ApiError::Unauthorized(e.to_string()))?;
     let caller_id = i64::from(claims.user_id);
     let scope_all = query.scope.as_deref() == Some("all");
+    let (from, to) = calendar_window(query.from.as_ref(), query.to.as_ref())?;
 
     let events = if claims.role == "paralegal" || !scope_all {
         sqlx::query_as!(
@@ -1833,8 +2040,11 @@ pub async fn get_admin_calendar_events(
                       end_time, status, event_type, task_status, title, description, reason
                FROM public.calendar_events
                WHERE owner_user_id = $1 AND status = 'active'
+                 AND end_time > $2 AND start_time < $3
                ORDER BY start_time ASC"#,
-            caller_id
+            caller_id,
+            from,
+            to
         )
         .fetch_all(pool.get_ref())
         .await
@@ -1846,7 +2056,10 @@ pub async fn get_admin_calendar_events(
                FROM public.calendar_events
                WHERE status = 'active'
                  AND owner_user_id IN (SELECT id FROM public.users WHERE role = 'paralegal')
-               ORDER BY start_time ASC"#
+                 AND end_time > $1 AND start_time < $2
+               ORDER BY start_time ASC"#,
+            from,
+            to
         )
         .fetch_all(pool.get_ref())
         .await
@@ -2089,4 +2302,73 @@ pub async fn update_task_status(
     })?;
 
     Ok(HttpResponse::Ok().json(serde_json::json!({ "status": "ok" })))
+}
+
+#[cfg(test)]
+mod calendar_window_tests {
+    use super::*;
+
+    fn window(
+        from: Option<&str>,
+        to: Option<&str>,
+    ) -> Result<(DateTime<Utc>, DateTime<Utc>), ApiError> {
+        calendar_window(
+            from.map(String::from).as_ref(),
+            to.map(String::from).as_ref(),
+        )
+    }
+
+    #[test]
+    fn both_ends_are_required() {
+        assert!(matches!(
+            window(None, Some("2026-04-01T00:00:00Z")),
+            Err(ApiError::BadRequest(_))
+        ));
+        assert!(matches!(
+            window(Some("2026-04-01T00:00:00Z"), None),
+            Err(ApiError::BadRequest(_))
+        ));
+        assert!(matches!(window(None, None), Err(ApiError::BadRequest(_))));
+    }
+
+    #[test]
+    fn a_malformed_date_is_a_bad_request() {
+        assert!(matches!(
+            window(Some("last tuesday"), Some("2026-04-01T00:00:00Z")),
+            Err(ApiError::BadRequest(_))
+        ));
+    }
+
+    #[test]
+    fn the_end_must_come_after_the_start() {
+        let at = Some("2026-04-01T00:00:00Z");
+        assert!(matches!(window(at, at), Err(ApiError::BadRequest(_))));
+        assert!(matches!(
+            window(Some("2026-04-02T00:00:00Z"), at),
+            Err(ApiError::BadRequest(_))
+        ));
+    }
+
+    // A month on screen plus the grid's spill-over days is at most 52; 62 leaves room without
+    // letting one request ask for the whole history again.
+    #[test]
+    fn at_most_62_days_in_one_request() {
+        let (from, to) =
+            window(Some("2026-03-01T00:00:00Z"), Some("2026-05-02T00:00:00Z")).unwrap();
+        assert_eq!((to - from).num_days(), 62);
+        assert!(matches!(
+            window(Some("2026-03-01T00:00:00Z"), Some("2026-05-02T00:00:01Z")),
+            Err(ApiError::BadRequest(_))
+        ));
+    }
+
+    #[test]
+    fn offsets_are_read_as_the_same_instant_in_utc() {
+        let (from, _) = window(
+            Some("2026-04-01T08:00:00+08:00"),
+            Some("2026-04-02T00:00:00Z"),
+        )
+        .unwrap();
+        assert_eq!(from.to_rfc3339(), "2026-04-01T00:00:00+00:00");
+    }
 }

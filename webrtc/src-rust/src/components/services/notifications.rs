@@ -5,7 +5,7 @@
 //!
 //! That contract is also why `notif_type` is an enum rather than a `&str`: the DB CHECK
 //! that used to police the column was dropped in
-//! `db/migrations/057_notification_types_drop_check.sql`, because a value missing from it
+//! `db/migrations/archive/057_notification_types_drop_check.sql`, because a value missing from it
 //! failed the INSERT and therefore rolled back the whole approval/booking. `NotifType`
 //! moves that guarantee to compile time instead, which is strictly stronger -- a typo is
 //! now a build error rather than a runtime 500.
@@ -49,6 +49,10 @@ pub enum NotifType {
     BookingReminder,
     /// The lawyer moved a booking to a new time.
     BookingRescheduled,
+    /// A colleague accepted a referral; sent to the lawyer who made it.
+    ReferralAccepted,
+    /// A colleague declined a referral; sent to the lawyer who made it.
+    ReferralDeclined,
 }
 
 impl NotifType {
@@ -68,6 +72,8 @@ impl NotifType {
             Self::BookingCreated => "booking_created",
             Self::BookingReminder => "booking_reminder",
             Self::BookingRescheduled => "booking_rescheduled",
+            Self::ReferralAccepted => "referral_accepted",
+            Self::ReferralDeclined => "referral_declined",
         }
     }
 
@@ -89,6 +95,8 @@ impl NotifType {
             Self::BookingCreated => "New booking",
             Self::BookingReminder => "Consultation starts within the hour",
             Self::BookingRescheduled => "Booking rescheduled",
+            Self::ReferralAccepted => "Referral accepted",
+            Self::ReferralDeclined => "Referral declined",
         }
     }
 }
@@ -109,7 +117,7 @@ pub struct CreateNotificationParams<'a> {
 }
 
 /// `ON CONFLICT DO NOTHING` guards the `idx_notifications_dedupe` unique index
-/// (`db/migrations/062_notifications_dedupe_unique_index.sql`) on
+/// (`db/migrations/archive/062_notifications_dedupe_unique_index.sql`) on
 /// `(recipient_user_id, notif_type, reference_id)`. Without it, a duplicate call for the
 /// same event (e.g. a double-submitted approve/reject click racing two requests) would
 /// raise a unique-violation error here and roll back the whole transaction this runs

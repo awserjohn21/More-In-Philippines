@@ -23,7 +23,6 @@ import api, { extractApiError } from "../../Utils/apiClient";
 import { paywallFetch } from "../../Utils/paywallClient";
 import { isProBonoCodeFormat } from "../../Utils/proBonoCode";
 import { PendingPayment, persistPendingPayment, updatePendingPayment, clearPendingPayment, isLightningResumable, type PaymentMethod } from "./pendingPayment";
-import { notifyLawyer, bookingDmBody } from "../../Utils/notifyMessaging";
 import LightningPaymentModal, { type LightningInvoiceResponse } from "./LightningPaymentModal";
 import PaymentReturnView from "./PaymentReturnView";
 
@@ -558,14 +557,6 @@ export default function PaymentModal({
                 const status = axios.isAxiosError(e) ? e.response?.status : undefined;
                 if (status === 409) { setSlotProblem('taken'); setStep('slot-unavailable'); }
             }
-        }
-        if (lawyerNpub) {
-            try {
-                await notifyLawyer(lawyerNpub, bookingDmBody({
-                    timeSlotDisplay: ctxTimeSlot,
-                    selectedDateISO: ctxDateISO,
-                }));
-            } catch (e) { console.error('notifyLawyer failed (onchain):', e); }
         }
     };
 

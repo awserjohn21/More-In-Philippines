@@ -12,7 +12,7 @@ import { getActiveAuthContext } from "../Utils/AuthContext";
 export const BADGE_LABELS: Record<string, string> = {
     lawyer: "Certified MoreInLawyer",
     paralegal: "Paralegal",
-    host: "Super Admin",
+    host: "Host",
 };
 
 /**
@@ -30,7 +30,7 @@ export const BADGE_LABELS: Record<string, string> = {
 export const pendingBadgeMessage = (): string => {
     switch (getActiveAuthContext()) {
         case "lawyer":
-            return "You don't have a badge yet. Your badge is issued once a Super Admin or Paralegal approves your application. Check back after approval.";
+            return "You don't have a badge yet. Your badge is issued once the Host or a paralegal approves your application. Check back after approval.";
         case "paralegal":
         case "super_admin":
             return "You don't have a badge yet. Staff badges are issued automatically — if this persists, contact your administrator.";

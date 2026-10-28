@@ -82,8 +82,8 @@ export interface MlsGroupInfo {
  */
 export interface MlsSession {
   publicKeyHex(): Promise<string>;
-  /** Signed kind-30443 key-package event JSON to publish. */
-  createKeyPackage(relays: string[]): Promise<string>;
+  /** UNSIGNED kind-30443 key-package event JSON; the chat signer signs it before publishing. */
+  createUnsignedKeyPackage(relays: string[]): Promise<string>;
   /**
    * `kind` says what the group is for -- `"dm"` (1:1 Messages chat) or `"room"` (a
    * video-room chat line) -- and becomes its name, which the peer receives in the welcome.
@@ -203,6 +203,7 @@ const REQUIRED_ENGINE_METHODS = [
   "addMembers",
   "mergePendingCommit",
   "alreadyProcessed",
+  "createUnsignedKeyPackage",
 ] as const;
 
 /**
@@ -228,19 +229,20 @@ export function assertWasmUpToDate(proto: object = WasmMlsEngine.prototype): voi
 }
 
 /**
- * Create an MLS session for the logged-in user from their secret key (hex,
- * `nsec`, or bech32). Instantiates the wasm on first call.
+ * Create an MLS session for the logged-in user from their public key (hex or
+ * `npub`). The engine never holds a secret key; see `createUnsignedKeyPackage`.
+ * Instantiates the wasm on first call.
  *
  * `snapshotHex`, if given (a previously exported, non-empty snapshot),
  * restores the engine's groups/messages/key material instead of starting
  * empty — the reload/persistence path (AD-65 M2).
  */
-export async function createEngine(secretKey: string, snapshotHex?: string, deviceId?: string): Promise<MlsSession> {
+export async function createEngine(pubkeyHex: string, snapshotHex?: string, deviceId?: string): Promise<MlsSession> {
   await ensureInit();
   assertWasmUpToDate();
   const inner = snapshotHex
-    ? WasmMlsEngine.createWithSnapshot(secretKey, snapshotHex)
-    : WasmMlsEngine.create(secretKey);
+    ? WasmMlsEngine.createForPubkeyWithSnapshot(pubkeyHex, snapshotHex)
+    : WasmMlsEngine.createForPubkey(pubkeyHex);
   if (deviceId) {
     inner.setDeviceId(deviceId);
   }
@@ -248,8 +250,8 @@ export async function createEngine(secretKey: string, snapshotHex?: string, devi
     async publicKeyHex() {
       return inner.publicKeyHex();
     },
-    async createKeyPackage(relays) {
-      return inner.createKeyPackage(relays);
+    async createUnsignedKeyPackage(relays) {
+      return inner.createUnsignedKeyPackage(relays);
     },
     async createGroup(peerKeyPackageEventJson, relays, kind) {
       const group = JSON.parse(inner.createGroup(peerKeyPackageEventJson, relays, kind)) as MlsGroup;

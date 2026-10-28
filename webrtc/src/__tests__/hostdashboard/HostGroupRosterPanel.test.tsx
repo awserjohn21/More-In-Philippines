@@ -20,23 +20,56 @@ describe("HostGroupRosterPanel", () => {
     jest.clearAllMocks();
   });
 
-  it("fetches and displays the current roster on mount", async () => {
+  it("shows today's member count, not the last publish's", async () => {
     mockedApi.get.mockResolvedValueOnce({
       data: {
-        members: [{ user_id: 1, npub: "npub1abc" }, { user_id: 2, npub: "npub1def" }],
+        current_member_count: 41,
         last_event_id: null,
         last_published_at: null,
-        member_count: 2,
+        member_count: 0,
       },
     });
 
     render(<HostGroupRosterPanel />);
 
     await waitFor(() => {
-      expect(mockedApi.get).toHaveBeenCalledWith("/api/superadmin/host_group/roster");
+      expect(mockedApi.get).toHaveBeenCalledWith("/api/host/organization/roster");
     });
-    expect(await screen.findByText("2 members")).toBeInTheDocument();
-    expect(screen.getByText("Never published.")).toBeInTheDocument();
+    expect(await screen.findByText("41")).toBeInTheDocument();
+    expect(screen.getByText("members · never published")).toBeInTheDocument();
+  });
+
+  it("says how many the last publish listed when that differs from today", async () => {
+    mockedApi.get.mockResolvedValueOnce({
+      data: {
+        current_member_count: 41,
+        last_event_id: "abc123def456789",
+        last_published_at: "2026-09-17T00:00:00Z",
+        member_count: 39,
+      },
+    });
+
+    render(<HostGroupRosterPanel />);
+
+    expect(await screen.findByText("41")).toBeInTheDocument();
+    expect(screen.getByText("The last publish listed 39 members.")).toBeInTheDocument();
+  });
+
+  it("does not repeat the count when the last publish is up to date", async () => {
+    mockedApi.get.mockResolvedValueOnce({
+      data: {
+        current_member_count: 41,
+        last_event_id: "abc123def456789",
+        last_published_at: "2026-09-17T00:00:00Z",
+        member_count: 41,
+      },
+    });
+
+    render(<HostGroupRosterPanel />);
+
+    expect(await screen.findByText("41")).toBeInTheDocument();
+    expect(screen.getByText(/^members · last published/)).toBeInTheDocument();
+    expect(screen.queryByText(/last publish listed/)).not.toBeInTheDocument();
   });
 
   it("shows an error alert if the initial fetch fails", async () => {
@@ -52,11 +85,11 @@ describe("HostGroupRosterPanel", () => {
   it("republishes to Nostr and refetches on success", async () => {
     mockedApi.get
       .mockResolvedValueOnce({
-        data: { members: [], last_event_id: null, last_published_at: null, member_count: 0 },
+        data: { current_member_count: 0, last_event_id: null, last_published_at: null, member_count: 0 },
       })
       .mockResolvedValueOnce({
         data: {
-          members: [],
+          current_member_count: 0,
           last_event_id: "abc123",
           last_published_at: "2026-09-17T00:00:00Z",
           member_count: 0,
@@ -65,12 +98,12 @@ describe("HostGroupRosterPanel", () => {
     mockedApi.post.mockResolvedValueOnce({ data: { event_id: "abc123", member_count: 0 } });
 
     render(<HostGroupRosterPanel />);
-    await screen.findByText("Never published.");
+    await screen.findByText("members · never published");
 
-    fireEvent.click(screen.getByText("Republish to Nostr"));
+    fireEvent.click(screen.getByRole("button", { name: "Republish now" }));
 
     await waitFor(() => {
-      expect(mockedApi.post).toHaveBeenCalledWith("/api/superadmin/host_group/roster/republish");
+      expect(mockedApi.post).toHaveBeenCalledWith("/api/host/organization/roster/republish");
     });
     expect(showAlert).toHaveBeenCalledWith("Host group roster republished to Nostr", "success");
     expect(mockedApi.get).toHaveBeenCalledTimes(2);
@@ -78,14 +111,14 @@ describe("HostGroupRosterPanel", () => {
 
   it("shows an error alert if republish fails", async () => {
     mockedApi.get.mockResolvedValue({
-      data: { members: [], last_event_id: null, last_published_at: null, member_count: 0 },
+      data: { current_member_count: 0, last_event_id: null, last_published_at: null, member_count: 0 },
     });
     mockedApi.post.mockRejectedValueOnce(new Error("boom"));
 
     render(<HostGroupRosterPanel />);
-    await screen.findByText("Never published.");
+    await screen.findByText("members · never published");
 
-    fireEvent.click(screen.getByText("Republish to Nostr"));
+    fireEvent.click(screen.getByRole("button", { name: "Republish now" }));
 
     await waitFor(() => {
       expect(showAlert).toHaveBeenCalledWith("mocked error", "danger");

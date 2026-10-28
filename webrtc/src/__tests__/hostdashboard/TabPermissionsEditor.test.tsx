@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 import api from '../../components/Utils/apiClient';
@@ -19,18 +19,28 @@ jest.mock('../../components/Utils/AlertContext', () => ({
 
 const mockedApi = api as unknown as { get: jest.Mock; put: jest.Mock };
 
-/** A full matrix mirroring migration 045's post-tech_admin-removal defaults. */
+const HOST_ONLY = ['accounts', 'tab_permissions', 'github_config', 'branding'];
+
+/** A full matrix: the Host on everything, paralegals on nothing yet. */
 function seedRows() {
   const roles = ['super_admin', 'paralegal'];
-  const allTabs = [...CONFIGURABLE_TAB_KEYS, 'accounts', 'tab_permissions'];
+  const allTabs = [...CONFIGURABLE_TAB_KEYS, ...HOST_ONLY];
   return roles.flatMap((role) =>
     allTabs.map((tab_key) => ({
       role,
       tab_key,
       enabled: role === 'super_admin',
-      eligible: role === 'super_admin' || !['accounts', 'tab_permissions'].includes(tab_key),
+      eligible: role === 'super_admin' || !HOST_ONLY.includes(tab_key),
     }))
   );
+}
+
+const savedOk = { data: { status: 'ok', requested: CONFIGURABLE_TAB_KEYS.length, rows_affected: CONFIGURABLE_TAB_KEYS.length } };
+
+async function renderEditor() {
+  mockedApi.get.mockResolvedValue({ data: seedRows() });
+  render(<TabPermissionsEditor />);
+  await screen.findByRole('switch', { name: 'Lawyer Onboarding for paralegals' });
 }
 
 describe('TabPermissionsEditor', () => {
@@ -40,88 +50,100 @@ describe('TabPermissionsEditor', () => {
     useTabPermissionState.getState().reset();
   });
 
-  it('does not render a row for accounts or tab_permissions', async () => {
-    mockedApi.get.mockResolvedValue({ data: seedRows() });
+  it('lists each tab a paralegal can be given once, saying what it allows', async () => {
+    await renderEditor();
 
-    render(<TabPermissionsEditor />);
-
-    await screen.findAllByText('Lawyer Onboarding');
-    // Two role cards (Host, Paralegal) each list every configurable tab once.
-    expect(screen.getAllByText('Lawyer Onboarding')).toHaveLength(2);
-    expect(screen.queryByText('Account Invites')).not.toBeInTheDocument();
-    // The page heading is "Tab permissions" (sentence case); a row for the tab would carry
-    // the catalog label "Tab Permissions", so this distinguishes the two.
-    expect(screen.queryByText('Tab Permissions')).not.toBeInTheDocument();
-  });
-
-  it('renders friendly labels, not raw tab_key/role strings', async () => {
-    mockedApi.get.mockResolvedValue({ data: seedRows() });
-
-    render(<TabPermissionsEditor />);
-
-    expect((await screen.findAllByText('Lawyer Onboarding')).length).toBeGreaterThan(0);
-    expect(screen.getByText('Paralegal')).toBeInTheDocument();
-    expect(screen.getByText('Host')).toBeInTheDocument();
+    expect(screen.getAllByRole('switch')).toHaveLength(CONFIGURABLE_TAB_KEYS.length);
+    expect(screen.getByText('Review lawyer applications and approve or reject them.')).toBeInTheDocument();
+    expect(screen.getByText('Read the audit trail: sign-ins, invites, permission changes.')).toBeInTheDocument();
+    // The Host column is a fixed pill per row, never a switch.
+    expect(screen.getAllByText('Always')).toHaveLength(CONFIGURABLE_TAB_KEYS.length);
     expect(screen.queryByText('lawyers')).not.toBeInTheDocument();
   });
 
-  it("shows the Host card as fixed \"Always on\" rows with no switch", async () => {
-    mockedApi.get.mockResolvedValue({ data: seedRows() });
+  it('lists the Host-only tabs, locked and without a switch', async () => {
+    await renderEditor();
 
-    render(<TabPermissionsEditor />);
-
-    await screen.findAllByText('Lawyer Onboarding');
-    expect(screen.getAllByText('Always on')).toHaveLength(CONFIGURABLE_TAB_KEYS.length);
-    // One switch per configurable tab, all on the Paralegal card -- the Host card offers
-    // none, and Tech Admin was removed as a configurable role (issue #272 / AD-100).
-    expect(screen.getAllByRole('switch')).toHaveLength(CONFIGURABLE_TAB_KEYS.length);
+    const hostOnly = screen.getByRole('region', { name: 'Host only' });
+    for (const label of ['Accounts', 'Tab Permissions', 'GitHub Integration', 'Branding']) {
+      expect(within(hostOnly).getByText(label)).toBeInTheDocument();
+    }
+    expect(within(hostOnly).queryAllByRole('switch')).toHaveLength(0);
   });
 
-  it('submits exactly the toggleable cells, none for super_admin, none for a dropped tab', async () => {
-    mockedApi.get.mockResolvedValue({ data: seedRows() });
-    mockedApi.put.mockResolvedValue({
-      data: { status: 'ok', requested: CONFIGURABLE_TAB_KEYS.length, rows_affected: CONFIGURABLE_TAB_KEYS.length },
-    });
+  it('shows the save bar only while something is unsaved', async () => {
+    await renderEditor();
+    expect(screen.queryByRole('button', { name: 'Save changes' })).not.toBeInTheDocument();
 
-    render(<TabPermissionsEditor />);
-    await screen.findAllByText('Lawyer Onboarding');
+    await userEvent.click(screen.getByRole('switch', { name: 'Server Logs for paralegals' }));
+    expect(screen.getByText('1 unsaved change')).toBeInTheDocument();
+    expect(screen.getByText('Unsaved')).toBeInTheDocument();
 
-    await userEvent.click(screen.getByRole('button', { name: /save/i }));
+    await userEvent.click(screen.getByRole('switch', { name: 'Server Logs for paralegals' }));
+    expect(screen.queryByText('1 unsaved change')).not.toBeInTheDocument();
+    expect(screen.queryByText('Unsaved')).not.toBeInTheDocument();
+  });
+
+  it('puts every switch back on Discard', async () => {
+    await renderEditor();
+    const logs = screen.getByRole('switch', { name: 'Server Logs for paralegals' });
+    await userEvent.click(logs);
+    await userEvent.click(screen.getByRole('switch', { name: 'My Badge for paralegals' }));
+    expect(screen.getByText('2 unsaved changes')).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole('button', { name: 'Discard' }));
+
+    expect(logs).not.toBeChecked();
+    expect(screen.queryByText('2 unsaved changes')).not.toBeInTheDocument();
+  });
+
+  it('previews the sidebar a paralegal would get', async () => {
+    await renderEditor();
+    const preview = screen.getByRole('region', { name: 'What a paralegal sees' });
+    expect(within(preview).getByText(/empty dashboard/)).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole('switch', { name: 'Lawyer Onboarding for paralegals' }));
+
+    expect(within(preview).getByText('Lawyer Onboarding')).toBeInTheDocument();
+    expect(within(preview).queryByText(/empty dashboard/)).not.toBeInTheDocument();
+  });
+
+  it('submits exactly the switchable cells, none for the Host and none for a Host-only tab', async () => {
+    mockedApi.put.mockResolvedValue(savedOk);
+    await renderEditor();
+    await userEvent.click(screen.getByRole('switch', { name: 'Server Logs for paralegals' }));
+
+    await userEvent.click(screen.getByRole('button', { name: 'Save changes' }));
 
     await waitFor(() => expect(mockedApi.put).toHaveBeenCalledTimes(1));
     const [, body] = mockedApi.put.mock.calls[0];
     expect(body.updates).toHaveLength(CONFIGURABLE_TAB_KEYS.length);
-    expect(body.updates.every((u: { role: string }) => u.role !== 'super_admin')).toBe(true);
-    expect(
-      body.updates.every((u: { tab_key: string }) => !['accounts', 'tab_permissions'].includes(u.tab_key))
-    ).toBe(true);
+    expect(body.updates.every((u: { role: string }) => u.role === 'paralegal')).toBe(true);
+    expect(body.updates.some((u: { tab_key: string }) => HOST_ONLY.includes(u.tab_key))).toBe(false);
+    expect(body.updates).toContainEqual({ role: 'paralegal', tab_key: 'logs', enabled: true });
   });
 
-  it('re-fetches the matrix after a successful save', async () => {
-    mockedApi.get.mockResolvedValue({ data: seedRows() });
-    mockedApi.put.mockResolvedValue({
-      data: { status: 'ok', requested: CONFIGURABLE_TAB_KEYS.length, rows_affected: CONFIGURABLE_TAB_KEYS.length },
-    });
-
-    render(<TabPermissionsEditor />);
-    await screen.findAllByText('Lawyer Onboarding');
+  it('reloads the matrix and the sidebar after saving, and says when paralegals get it', async () => {
+    mockedApi.put.mockResolvedValue(savedOk);
+    await renderEditor();
     expect(mockedApi.get).toHaveBeenCalledTimes(1);
+    await userEvent.click(screen.getByRole('switch', { name: 'Server Logs for paralegals' }));
 
-    await userEvent.click(screen.getByRole('button', { name: /save/i }));
+    await userEvent.click(screen.getByRole('button', { name: 'Save changes' }));
 
-    // 1 (initial mount) + 1 (editor's own re-fetch of the full matrix) + 1 (the shared
-    // sidebar/route store's /api/tab_permissions/me refresh, so the Host sees any change
-    // reflected in their own sidebar without a page reload).
+    // 1 (mount) + 1 (the editor's own re-fetch) + 1 (the shared sidebar store's
+    // /api/tab_permissions/me refresh, so the Host's own sidebar follows without a reload).
     await waitFor(() => expect(mockedApi.get).toHaveBeenCalledTimes(3));
+    expect(await screen.findByText(/Paralegals get the change the next time they open the dashboard/)).toBeInTheDocument();
   });
 
-  it('renders a retry-able error instead of the table when the initial load fails', async () => {
+  it('renders a retry-able error instead of the list when the first load fails', async () => {
     mockedApi.get.mockRejectedValue(new Error('boom'));
 
     render(<TabPermissionsEditor />);
 
     expect(await screen.findByText('error')).toBeInTheDocument();
-    expect(screen.queryByRole('table')).not.toBeInTheDocument();
+    expect(screen.queryAllByRole('switch')).toHaveLength(0);
     expect(screen.getByRole('button', { name: /retry/i })).toBeInTheDocument();
   });
 });

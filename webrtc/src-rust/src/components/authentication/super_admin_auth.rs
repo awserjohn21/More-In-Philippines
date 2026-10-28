@@ -2,7 +2,7 @@ use actix_web::{http::StatusCode, web, HttpMessage, HttpResponse};
 use tracing::warn;
 
 use crate::components::authentication::global_auth::{
-    error_response, set_refresh_cookie, verify_challenge,
+    add_native_refresh_token, error_response, set_refresh_cookie, verify_challenge,
 };
 use crate::components::authentication::unified_auth::{fetch_login_user, gate_and_issue_session};
 use crate::components::errors::ApiError;
@@ -47,7 +47,7 @@ pub async fn require_super_admin_role(
     next.call(req).await.map(|res| res.map_into_boxed_body())
 }
 
-// `require_super_admin_or_paralegal` was removed: `/superadmin/lawyers`, `/superadmin/screenings`,
+// `require_super_admin_or_paralegal` was removed: `/host/lawyers`, the old `/superadmin/screenings`,
 // and the admin schedule-overview endpoint are now gated by the tab authorization matrix
 // (`authentication::tab_guard::require_tab_lawyers` /
 // `require_tab_schedule`), which is a strict superset check (super_admin + paralegal, bounded
@@ -78,15 +78,18 @@ pub async fn verify_super_admin_login(
     let grant = gate_and_issue_session(pool.get_ref(), &user, HOST_ROLE).await?;
 
     let mut response = HttpResponse::Ok();
-    if let Some(cookie) = grant.refresh_cookie {
-        set_refresh_cookie(&mut response, &cookie);
+    let refresh_cookie = grant.refresh_cookie;
+    if let Some(cookie) = &refresh_cookie {
+        set_refresh_cookie(&mut response, cookie);
     }
 
-    Ok(response.json(serde_json::json!({
+    let mut body = serde_json::json!({
         "status": "ok",
         "message": "Super admin login successful",
         "npub": user.npub,
         "token": grant.access_token,
         "approval_status": grant.approval_status
-    })))
+    });
+    add_native_refresh_token(&mut body, form.client, refresh_cookie.as_ref());
+    Ok(response.json(body))
 }

@@ -1,8 +1,8 @@
 # On-Chain Payment Methods — Comparison & Custody Analysis
 
-**Purpose:** Compare the ways MIL - Online can collect a client's **on-chain Bitcoin** payment for a lawyer consultation, decide which keep us (the super admin) **out of custody** of the lawyer's money, and record the implementation plan for the chosen one.
+**Purpose:** Compare the ways MoreInLaw - Online can collect a client's **on-chain Bitcoin** payment for a lawyer consultation, decide which keep us (the super admin) **out of custody** of the lawyer's money, and record the implementation plan for the chosen one.
 
-**North-star goal:** *The consultation fee must go directly from client → lawyer. MIL - Online (super admin) must never hold the lawyer's funds.*
+**North-star goal:** *The consultation fee must go directly from client → lawyer. MoreInLaw - Online (super admin) must never hold the lawyer's funds.*
 
 > This is the on-chain sibling of [LIGHTNING_PAYMENT_METHODS_COMPARISON.md](LIGHTNING_PAYMENT_METHODS_COMPARISON.md). Lightning already shipped its non-custodial path (direct client → lawyer via LNURL + LUD-21 `verify`; see [WALLET_PAYMENT_SETUP.md](WALLET_PAYMENT_SETUP.md) Steps 3–4).
 >
@@ -246,7 +246,7 @@ Each on-chain payment becomes **direct** (issued on the lawyer's store) or **cus
 ### Size estimate
 **MEDIUM** — comparable to the Lightning Path A effort, plus one new credential-encryption surface. No heavyweight crates beyond `aes-gcm` (already used in the main backend); **no `bitcoin`/BIP32/explorer code** — BTCPay does the derivation and confirmation.
 
-### 11.1 DB — migration `db/migrations/016_lawyer_btcpay_credentials.sql` (+ mirror into `webrtc/db/dump.sql`)
+### 11.1 DB — migration `db/migrations/archive/016_lawyer_btcpay_credentials.sql` (+ mirror into `webrtc/db/dump.sql`)
 ```sql
 ALTER TABLE public.users
   ADD COLUMN IF NOT EXISTS btcpay_url TEXT,
@@ -285,7 +285,7 @@ Add `AND is_direct = FALSE` to the `onchain_payment_forwarder` select (direct ro
 Three lawyer-only fields under the on-chain section: **BTCPay URL**, **Store ID**, **API key** (write-only — render "••• set", never echo back), sent in the existing `PATCH /db_api/user/payment_settings`. Keep the `onchain_address` field (drives the fallback). Helper copy: fill in BTCPay → payments settle directly to you; leave blank → custodial fallback. Optional: a paywall `GET /probe-btcpay` that pings the lawyer's `/stores/{id}` and returns a non-blocking reachability warning on save (mirrors the LNURL probe). The `PaymentModal` on-chain flow needs **no change**.
 
 ### 11.8 Files to modify
-- `db/migrations/016_lawyer_btcpay_credentials.sql` (new) + `webrtc/db/dump.sql` (mirror both column sets)
+- `db/migrations/archive/016_lawyer_btcpay_credentials.sql` (new) + `webrtc/db/dump.sql` (mirror both column sets)
 - `webrtc/src-rust/paywall/Cargo.toml` (add `aes-gcm`)
 - `webrtc/src-rust/paywall/src/config.rs` (`load_lawyer_btcpay` + decrypt helper)
 - `webrtc/src-rust/paywall/src/handlers/btcpay_onchain.rs` (direct/fallback branch in generate + check)

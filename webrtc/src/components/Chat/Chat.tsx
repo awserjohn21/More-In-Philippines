@@ -2,7 +2,7 @@ import { useState, useEffect, useRef, useMemo } from "react";
 import { useParams } from "react-router-dom";
 import * as Y from "yjs";
 import { ROOM_CHAT_TRANSPORT } from "../../config/api";
-import { Box, Button, IconButton, InputBase, Link, Stack, Tooltip, Typography } from "@mui/material";
+import { Box, Button, IconButton, InputBase, Stack, Tooltip, Typography } from "@mui/material";
 import SendIcon from "@mui/icons-material/Send";
 import LockOutlinedIcon from "@mui/icons-material/LockOutlined";
 import NetworkCheckIcon from "@mui/icons-material/NetworkCheck";
@@ -33,6 +33,11 @@ import { createAuthedProvider } from "../Utils/yjsProvider";
 import { chatMayRunHere } from "./chatOwnership";
 import { useChatOwnerGate } from "./useChatOwnerGate";
 import { ChatElsewhereNotice } from "./ChatElsewhereNotice";
+import { ChatSignerNotice } from "./ChatSignerNotice";
+import { useRoomChatSigner } from "./useRoomChatSigner";
+import { SIGNER_REFUSED, chatUnavailableText } from "../Utils/chatSignerAccount";
+import RoomChatBubble from "./RoomChatBubble";
+import { formatRoomTime, roomMessageStatus } from "./roomChatDisplay";
 import type { SimplePool } from "nostr-tools";
 
 interface Message {
@@ -48,7 +53,8 @@ interface Message {
    * relying on the display name. Absent on messages written before this
    * existed, which fall back to the old name comparison. */
   senderId?: string;
-  /** Yjs transport only: when this message was sent, for the join-cutoff filter below.
+  /** When this message was sent (epoch ms): its shown time and transcript time, and on the
+   * Yjs transport also the join-cutoff filter below.
    * Kept separate from `id` so `id` is free to be a collision-proof React key -- two
    * participants sending in the same millisecond (or one rapid double-send) would
    * otherwise mint the same `Date.now()` value for both `id` and this filter's cutoff
@@ -59,6 +65,10 @@ interface Message {
   delivery?: RoomChatDelivery;
   /** MLS transport only: what `RoomMlsManager.retry` takes. */
   clientId?: string;
+  /** MLS transport only: "sending" while an own message is in flight. */
+  status?: RoomChatMessage["status"];
+  /** MLS transport only: sent while alone in the room, so nobody was sent it. */
+  localOnly?: boolean;
 }
 
 /** What actually goes into the shared `Y.Array`. `isMine` is a per-viewer
@@ -83,56 +93,10 @@ interface ChatSidebarProps {
   sessionEpoch: number;
 }
 
-/** Shown when MLS can't run for this login at all (no WebAssembly, or no raw
- * account key — e.g. a NIP-07 signer). The composer is disabled rather than
- * left open to send into nothing. */
+/** Shown when MLS can't run for this login at all (no WebAssembly, or no key or
+ * usable extension to sign with). The composer is disabled rather than left open
+ * to send into nothing. A known signer problem shows its own reason instead. */
 const UNAVAILABLE_LABEL = "Encrypted chat isn't available on this login";
-
-/** "Juan", "Juan and Maria", "Juan, Maria and Ana". */
-const listNames = (names: string[]) =>
-  names.length <= 1 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
-
-/**
- * The line under your own bubble while someone hasn't received it. Nothing is
- * rendered once everyone has, so a normal conversation shows no captions at
- * all. Your own message coming back is only a relay round trip, not proof that
- * each participant got it; this is built from each line's own publish result.
- */
-const DeliveryCaption = ({
-  delivery,
-  nameFor,
-  onRetry,
-}: {
-  delivery: RoomChatDelivery;
-  nameFor: (npub: string) => string;
-  onRetry?: () => void;
-}) => (
-  <Box aria-live="polite" sx={{ mt: 0.25, display: "flex", flexDirection: "column", alignItems: "flex-end" }}>
-    {delivery.pending.length > 0 && (
-      <Typography variant="caption" color="text.disabled">
-        Sending…
-      </Typography>
-    )}
-    {delivery.failed.length > 0 && (
-      <Typography variant="caption" color="warning.main">
-        Not delivered to {listNames(delivery.failed.map(nameFor))}
-        {onRetry && (
-          <>
-            {" · "}
-            <Link component="button" variant="caption" color="inherit" onClick={onRetry} sx={{ fontWeight: 600, verticalAlign: "baseline" }}>
-              Retry
-            </Link>
-          </>
-        )}
-      </Typography>
-    )}
-    {delivery.left.length > 0 && (
-      <Typography variant="caption" color="text.disabled">
-        {listNames(delivery.left.map(nameFor))} left before it was delivered
-      </Typography>
-    )}
-  </Box>
-);
 
 /**
  * Chat thread for the room panel's Chat tab. Renders only the thread and
@@ -217,6 +181,7 @@ const ChatSidebar = ({ userName, isActive, onUnreadChange, role, sessionEpoch }:
    * catches the case where our roster entry carries no npub at all.
    */
   const ownRoomHex = useMemo(() => resolveRoomChatOwnerKey(), []);
+  const roomSigner = useRoomChatSigner(ROOM_CHAT_TRANSPORT === "mls");
   const peerNpubs = useMemo(() => {
     const out = new Set<string>();
     Object.entries(participantNpubs).forEach(([peerId, npub]) => {
@@ -400,12 +365,12 @@ const ChatSidebar = ({ userName, isActive, onUnreadChange, role, sessionEpoch }:
         ? { badge: "none" as const, canCompose: true }
         : roomChatGate({
             mlsSupported: isMlsSupported(),
-            ownKeyResolved: ownRoomHex !== null,
+            ownKeyResolved: ownRoomHex !== null && roomSigner.problem === null,
             relayDegraded: relayHealthDegraded,
             expectedLineCount,
             lineStatuses,
           }),
-    [ownRoomHex, expectedLineCount, lineStatuses, relayHealthDegraded],
+    [ownRoomHex, roomSigner.problem, expectedLineCount, lineStatuses, relayHealthDegraded],
   );
   const encryptionBadgeStatus: EncryptionBadgeStatus = gate.badge;
 
@@ -431,6 +396,7 @@ const ChatSidebar = ({ userName, isActive, onUnreadChange, role, sessionEpoch }:
 
   const isUnreachable = encryptionBadgeStatus === "unreachable";
   const isUnavailable = encryptionBadgeStatus === "unavailable";
+  const unavailableLabel = roomSigner.problem ? chatUnavailableText(roomSigner.problem) : UNAVAILABLE_LABEL;
   // Sending requires EVERY participant to be connected, not merely one — see
   // `roomChatGate` for why, and why no warning state may bypass it. Made safe
   // to enforce by the guards that keep a target reachable: `expectedLineCount`
@@ -497,8 +463,11 @@ const ChatSidebar = ({ userName, isActive, onUnreadChange, role, sessionEpoch }:
               ? userName
               : knownNames.get(String(m.sender_user_id)) || m.senderName || "Participant",
             isMine,
+            ts: Date.parse(m.created_at),
             delivery: m.delivery,
             clientId: m.clientId,
+            status: m.status,
+            localOnly: m.sourceNpub === "__self__" && !m.status,
           };
         })
       : messages.map((m) => ({
@@ -542,6 +511,7 @@ const ChatSidebar = ({ userName, isActive, onUnreadChange, role, sessionEpoch }:
           Yjs over WSS it would be a lie, and the room header's "Privileged &
           confidential" already carries the honest statement. */}
       {ROOM_CHAT_TRANSPORT === "mls" && <ChatElsewhereNotice />}
+      {roomSigner.paused && <ChatSignerNotice status="open" error={SIGNER_REFUSED} />}
       {(ROOM_CHAT_TRANSPORT === "mls" || isLawyer) && (
         <Stack
           direction="row"
@@ -635,7 +605,7 @@ const ChatSidebar = ({ userName, isActive, onUnreadChange, role, sessionEpoch }:
             )}
             <Typography variant="body2" color="text.disabled" sx={{ mt: 1.5, textAlign: "center", px: 2 }}>
               {isUnavailable
-                ? UNAVAILABLE_LABEL
+                ? unavailableLabel
                 : isUnreachable
                   ? "Can't reach the other participants"
                   : (waitingLabel ?? "Connecting to chat")}
@@ -646,44 +616,20 @@ const ChatSidebar = ({ userName, isActive, onUnreadChange, role, sessionEpoch }:
             No messages yet.
           </Typography>
         ) : (
-          displayMessages.map((msg) => {
-            const isOwn = msg.isMine;
-            return (
-              <Box key={msg.id} sx={{ display: "flex", flexDirection: "column", alignItems: isOwn ? "flex-end" : "flex-start" }}>
-                <Box sx={{ display: "flex", alignItems: "baseline", gap: 0.75, mb: 0.25 }}>
-                  <Typography variant="caption" sx={{ fontWeight: 600, color: isOwn ? "success.main" : "text.secondary" }}>
-                    {isOwn ? "You" : msg.sender}
-                  </Typography>
-                </Box>
-                <Box
-                  sx={{
-                    maxWidth: "85%",
-                    px: isOwn ? 1.25 : 0,
-                    py: isOwn ? 1 : 0,
-                    borderRadius: 1.5,
-                    ...(isOwn && {
-                      bgcolor: "brand.surfaceRaise",
-                      border: "1px solid",
-                      borderColor: "divider",
-                      borderRightColor: "success.main",
-                      borderRightWidth: 2,
-                    }),
-                  }}
-                >
-                  <Typography variant="body2" sx={{ color: "text.primary", overflowWrap: "anywhere", lineHeight: 1.5 }}>
-                    {msg.text}
-                  </Typography>
-                </Box>
-                {isOwn && msg.delivery && (
-                  <DeliveryCaption
-                    delivery={msg.delivery}
-                    nameFor={nameForNpub}
-                    onRetry={msg.clientId ? () => managerRef.current?.retry(msg.clientId as string) : undefined}
-                  />
-                )}
-              </Box>
-            );
-          })
+          displayMessages.map((msg) => (
+            <RoomChatBubble
+              key={msg.id}
+              text={msg.text}
+              sender={msg.sender}
+              isMine={msg.isMine}
+              time={formatRoomTime(msg.ts)}
+              // The Yjs transport has no delivery signal at all, so it shows the time without a tick.
+              status={ROOM_CHAT_TRANSPORT === "mls" ? roomMessageStatus(msg) : undefined}
+              delivery={msg.delivery}
+              nameFor={nameForNpub}
+              onRetry={msg.clientId ? () => managerRef.current?.retry(msg.clientId as string) : undefined}
+            />
+          ))
         )}
       </Box>
 
@@ -703,7 +649,7 @@ const ChatSidebar = ({ userName, isActive, onUnreadChange, role, sessionEpoch }:
           fullWidth
           placeholder={
             isUnavailable
-              ? UNAVAILABLE_LABEL
+              ? unavailableLabel
               : isUnreachable
                 ? "No one is reachable right now"
                 : !canCompose

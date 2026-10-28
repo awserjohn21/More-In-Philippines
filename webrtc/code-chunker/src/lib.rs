@@ -1,7 +1,7 @@
-//! Cuts this app's source into the chunks MIL - Offline's drafting helper reads: Rust
+//! Cuts this app's source into the chunks MoreInLaw - Offline's drafting helper reads: Rust
 //! files labelled `src/…` and frontend files labelled `ui/…`, split into overlapping chunks
 //! with their real start line, tests blanked out. The chunking, the test blanking and the JSON
-//! shape are copied from MIL - Offline's `build.rs` and must stay compatible with its
+//! shape are copied from MoreInLaw - Offline's `build.rs` and must stay compatible with its
 //! `rag_source`; bump `FORMAT_VERSION` when either changes. If the chunks are wrong, a bug
 //! report finds no code, or the wrong code, to draft a fix from.
 
@@ -358,7 +358,7 @@ pub fn cut(rust_root: &Path, ui_root: &Path, rules: &Rules) -> Vec<Chunk> {
     all_chunks
 }
 
-/// Keys in the order MIL - Offline's own chunker writes them, so the two files compare byte for byte.
+/// Keys in the order MoreInLaw - Offline's own chunker writes them, so the two files compare byte for byte.
 pub fn to_json(chunks: &[Chunk]) -> String {
     let objects: Vec<serde_json::Value> = chunks
         .iter()

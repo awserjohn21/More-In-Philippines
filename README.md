@@ -26,7 +26,6 @@ MIL-Online/
 ├── webrtc/               # the app: React frontend, Rust backend, paywall. Work happens here.
 ├── db/migrations/        # numbered SQL migrations, shared across branches
 ├── docs/                 # feature write-ups with screenshots
-├── db_backups/           # real database dumps, ~30 MB each. Do not add more
 └── .github/              # CI, error-handling rules, PR conventions
 ```
 
@@ -57,4 +56,4 @@ lists what has to be done first.
 - Feature docs by area: [`webrtc/docs/`](./webrtc/docs/)
 - Superseded docs, kept for history: [`webrtc/docs/historical_docs/`](./webrtc/docs/historical_docs/README.md)
 - API testing standards: [`webrtc/postman/README.md`](./webrtc/postman/README.md)
-- The phone app that pairs with this one: [MIL - Offline](https://github.com/main-dev-gh/MIL-Offline)
+- The phone app that pairs with this one: [MoreInLaw - Offline](https://github.com/main-dev-gh/MIL-Offline)

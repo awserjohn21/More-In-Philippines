@@ -14,7 +14,6 @@ import type { LawyerBookingSlot } from "./PaymentReturnView";
 import { fetchLawyerNostrCalendarEvents } from "./NostrCalendar";
 import PaymentModal from "./PaymentModal";
 import { readPendingPayment, clearPendingPayment, isPendingPaymentStale, isLightningResumable, type PendingPayment } from "./pendingPayment";
-import { notifyLawyer, bookingDmBody } from "../../Utils/notifyMessaging";
 import { useChat } from "../../../hooks/useChat";
 import type { ChatAttachment } from "../../Utils/chatSocket";
 import { AttachmentPicker, type AttachmentPickerHandle } from "../../Chat/AttachmentPicker";
@@ -284,12 +283,6 @@ export default function Calendar() {
           taken = axios.isAxiosError(e) && e.response?.status === 409;
           if (!taken) console.error("add_booked_slot failed while settling:", e);
         }
-      }
-      if (rec.lawyerNpub) {
-        void notifyLawyer(rec.lawyerNpub, bookingDmBody({
-          timeSlotDisplay: rec.timeSlotDisplay,
-          selectedDateISO: rec.selectedDateISO,
-        })).catch((e) => console.error("notifyLawyer failed while settling:", e));
       }
       return taken;
     };
@@ -1024,7 +1017,9 @@ export default function Calendar() {
                 variant="outlined"
                 fullWidth
                 startIcon={<ArticleOutlinedIcon />}
-                onClick={() => requireClient(() => setIsProBonoOpen(true))}
+                // The country-aware Pro Bono page, as from the dashboard: it asks a client
+                // outside the Philippines for a note, where the old dialog demanded a certificate.
+                onClick={() => requireClient(() => navigate('/screening/certificate-indigency', { state: { lawyer } }))}
               >
                 Apply for Pro Bono
               </Button>
@@ -1756,33 +1751,9 @@ export default function Calendar() {
           slotStartTime={getSelectedTimeSlotTimes().start}
           slotEndTime={getSelectedTimeSlotTimes().end}
           resume={resumePayment}
+          // The lawyer hears about the booking from the server's booking_created notification.
           onPaymentSuccess={async () => {
-            if (!lawyerNpub) return;
-
-            const availableSlots = getAvailableSlotsForDate(selectedDate!);
-            const slot = availableSlots.find((s) => s.id === selectedTimeSlot);
-            if (!slot) return;
-
-            try {
-              const notified = await notifyLawyer(
-                lawyerNpub,
-                `New video conference:\nDate: ${format(
-                  selectedDate!,
-                  "MMMM d, yyyy"
-                )}\nTime: ${slot.display}`,
-              );
-              if (!notified) {
-                showAlert(
-                  "Payment successful, but the lawyer notification requires signing in with your private key directly.",
-                  "warning",
-                );
-              }
-            } catch (err) {
-              console.error("Failed to notify lawyer after payment:", err);
-              showAlert("Payment successful, but failed to notify lawyer.", "warning");
-            }
             refreshToCalendarView();
-
           }}
         />
       )}
@@ -1793,53 +1764,16 @@ export default function Calendar() {
           onClose={() => setShowOnchainModal(false)}
           lawyerId={lawyerId}
           lawyerNpub={lawyerNpub}
+          // The lawyer hears about the booking from the server's booking_created notification;
+          // this only tells the client where their payment stands.
           onPaymentSuccess={async (paymentData?: OnchainPaymentSuccessData) => {
-            if (!lawyerNpub) {
+            if (paymentData?.forward_txid) {
               showAlert(
-                "Unable to send notification. Please contact the lawyer directly.",
-                "warning"
+                `Payment successful! Your lawyer will receive ${paymentData.amount_sats?.toLocaleString() ?? "the"} sats.`,
+                "success"
               );
-              return;
-            }
-
-            try {
-              const message = paymentData?.forward_txid
-                ? `Bitcoin payment Received!\n\nTransaction ID: ${paymentData.forward_txid}\nAmount: ${
-                    paymentData.amount_sats?.toLocaleString() || "N/A"
-                  } sats\n\nThis transaction has been sent directly to your wallet!`
-                : `Bitcoin payment received but forwarding incomplete\n\nPayment received but forward transaction not yet available.\nOriginal TXID: ${
-                    paymentData?.incoming_txid || "N/A"
-                  }\nAmount: ${
-                    paymentData?.amount_sats?.toLocaleString() || "N/A"
-                  } sats\n\nPlease check your wallet or contact support.`;
-
-              const notified = await notifyLawyer(lawyerNpub, message);
-
-              if (!notified) {
-                showAlert(
-                  "Payment successful, but the lawyer notification requires signing in with your private key directly.",
-                  "warning",
-                );
-              } else if (paymentData?.forward_txid) {
-                showAlert(
-                  `Payment successful! Your lawyer has been notified and will receive ${paymentData.amount_sats?.toLocaleString()} sats.`,
-                  "success"
-                );
-              } else {
-                showAlert(
-                  "Payment received but forwarding is still processing. Your lawyer will be notified once complete.",
-                  "info"
-                );
-              }
-            } catch (err) {
-              console.error("Failed to send DM after on-chain payment:", err);
-              const errorMessage = extractApiError(err);
-              const txidToShow =
-                paymentData?.forward_txid || paymentData?.incoming_txid || "N/A";
-              showAlert(
-                `Payment successful! However, we couldn't send an automatic notification to the lawyer.\n\nError: ${errorMessage}\n\nTransaction ID: ${txidToShow}\n\nPlease contact the lawyer directly to confirm they received the payment.`,
-                "warning"
-              );
+            } else {
+              showAlert("Payment received. Forwarding it to your lawyer is still processing.", "info");
             }
           }}
           onOpenChat={() => setChatOpen(true)}

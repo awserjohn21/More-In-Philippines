@@ -1,0 +1,113 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="1130" viewBox="0 0 960 1130" role="img" aria-labelledby="t d">
+  <title id="t">Deploying from gitworkshop: the test server by itself, production by hand</title>
+  <desc id="d">A maintainer merges into main on gitworkshop, and every deploy names one of its commits (1). ngit-ci runs the CI jobs on it, on serverlan, with no secrets; a drift test keeps them the same as GitHub's ci.yaml (2). On the mini PC, autodeploy.timer runs auto-deploy-test.sh every 5 minutes, signed in with the test-deployer key, which cannot reach production; it asks whether main's head is new (3). deploy-test.sh refuses a commit that is not on main, whose CI is not green, or a sign-in that has expired; it builds all four images, then pushes them to Artifact Registry tagged with the commit id. While CI is not green yet it exits 3 and the next run tries again (4). Over an IAP tunnel, deploy-roll.sh on the test server takes a backup, migrates, rolls, checks health, and rolls itself back if unhealthy (5). By hand, from a maintainer's own machine acting as cd-deployer: rollback.sh puts the test server back on an earlier commit whose images are still in the registry; deploy-production.sh puts a commit the test server already ran on the production server, after the VM's name is typed, and an older commit is production's rollback; release.sh adds an annotated tag on gitworkshop and the version as a label on the commit's images. All four scripts share deploy-lib.sh.</desc>
+  <style>
+    text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; }
+    .bg { fill: #FFFFFF; stroke: #D0D7DE; stroke-width: 1.5; }
+    .title { font-size: 22px; font-weight: 700; fill: #1F2328; }
+    .sub { font-size: 13px; fill: #57606A; }
+    .cap { font-size: 13px; fill: #57606A; }
+    .grp { fill: none; stroke: #D0D7DE; stroke-width: 1.5; stroke-dasharray: 6 4; }
+    .glabel { font-size: 11.5px; font-weight: 700; fill: #57606A; letter-spacing: 0.06em; }
+    .tag { font-size: 10.5px; font-weight: 700; fill: #8C959F; letter-spacing: 0.06em; }
+    .box { stroke-width: 1.5; }
+    .ours { fill: #EEF4FF; stroke: #3B6FD8; }
+    .thirdparty { fill: #F6F8FA; stroke: #8C959F; }
+    .service { fill: #FFF6E5; stroke: #C98A12; }
+    .device { fill: #EAF7EE; stroke: #2E8B57; }
+    .bt { font-size: 15px; font-weight: 700; fill: #1F2328; }
+    .bd { font-size: 12.5px; fill: #57606A; }
+    .num { fill: #1F2328; }
+    .numt { font-size: 13px; font-weight: 700; fill: #FFFFFF; }
+    .em { fill: none; stroke: #1F2328; stroke-width: 2.2; }
+    .es { fill: none; stroke: #8C959F; stroke-width: 1.3; }
+    .dash { stroke-dasharray: 5 4; }
+    .lbg { fill: #FFFFFF; }
+    .el { font-size: 11.5px; fill: #57606A; }
+    .lg { font-size: 12px; fill: #57606A; }
+  </style>
+  <defs>
+    <marker id="am" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="10" markerHeight="10" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0,0 L10,5 L0,10 z" fill="#1F2328"/>
+    </marker>
+    <marker id="as" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0,0 L10,5 L0,10 z" fill="#8C959F"/>
+    </marker>
+  </defs>
+  <rect class="bg" x="1" y="1" width="958" height="1128" rx="16"/>
+  <text class="title" x="32" y="44">Deploying from gitworkshop: test server by itself, production by hand</text>
+  <text class="cap" x="32" y="68">Start at 1 and follow the numbers down. Grey arrows lead to side parts; the bottom row is run by hand.</text>
+  <text class="sub" x="32" y="88">Built in webrtc/scripts/deploy (AD.1, AD.3). The timer is paused until migration day; GitHub deploys until then.</text>
+
+  <g>
+    <rect class="grp" x="652" y="104" width="276" height="500" rx="12"/>
+    <text class="glabel" x="668" y="122">SIDE PARTS</text>
+    <text class="tag" x="40" y="140">THE SOURCE</text><text class="tag" x="40" y="155">OF TRUTH</text>
+    <text class="tag" x="40" y="260">ON</text><text class="tag" x="40" y="275">SERVERLAN</text>
+    <text class="tag" x="40" y="380">ON THE</text><text class="tag" x="40" y="395">MINI PC</text>
+    <text class="tag" x="40" y="680">AUTOMATIC:</text><text class="tag" x="40" y="695">THE TEST</text><text class="tag" x="40" y="710">SERVER ONLY</text>
+    <rect class="grp" x="32" y="784" width="896" height="280" rx="12"/>
+    <text class="glabel" x="48" y="804">BY HAND, BY A MAINTAINER</text>
+  </g>
+
+  <g>
+    <path class="em" d="M340,183 L340,226" marker-end="url(#am)"/>
+    <path class="em" d="M340,318 L340,362" marker-end="url(#am)"/>
+    <path class="em" d="M340,454 L340,498" marker-end="url(#am)"/>
+    <path class="em" d="M340,607 L340,651" marker-end="url(#am)"/>
+    <path class="es dash" d="M190,560 L166,560 L166,420 L190,420" marker-end="url(#as)"/>
+    <path class="es" d="M490,272 L676,272" marker-end="url(#as)"/>
+    <path class="es" d="M490,408 L676,408" marker-end="url(#as)"/>
+    <path class="es" d="M490,544 L676,544" marker-end="url(#as)"/>
+    <path class="em" d="M290,820 L290,743" marker-end="url(#am)"/>
+    <path class="em" d="M480,929 L480,975" marker-end="url(#am)"/>
+    <path class="em" d="M796,820 L796,590" marker-end="url(#am)"/>
+    <path class="em" d="M912,875 L944,875 L944,146 L490,146" marker-end="url(#am)"/>
+  </g>
+
+  <g>
+    <rect class="lbg" x="346" y="195" width="72" height="18" rx="3"/><text class="el" x="350" y="207">each merge</text>
+    <rect class="lbg" x="346" y="331" width="44" height="18" rx="3"/><text class="el" x="350" y="343">green</text>
+    <rect class="lbg" x="346" y="467" width="80" height="18" rx="3"/><text class="el" x="350" y="479">new commit</text>
+    <rect class="lbg" x="346" y="620" width="100" height="18" rx="3"/><text class="el" x="350" y="632">over IAP tunnel</text>
+    <text class="el" x="156" y="476" text-anchor="end">exit 3: no green</text>
+    <text class="el" x="156" y="491" text-anchor="end">CI yet; the next</text>
+    <text class="el" x="156" y="506" text-anchor="end">run tries again</text>
+    <rect class="lbg" x="512" y="254" width="88" height="18" rx="3"/><text class="el" x="516" y="266">kept in step by</text>
+    <rect class="lbg" x="512" y="390" width="68" height="18" rx="3"/><text class="el" x="516" y="402">signs in as</text>
+    <rect class="lbg" x="512" y="526" width="48" height="18" rx="3"/><text class="el" x="516" y="538">pushes</text>
+    <rect class="lbg" x="296" y="760" width="78" height="18" rx="3"/><text class="el" x="300" y="772">rolls back to</text>
+    <rect class="lbg" x="486" y="943" width="72" height="18" rx="3"/><text class="el" x="490" y="955">puts it live</text>
+    <rect class="lbg" x="802" y="696" width="88" height="18" rx="3"/><text class="el" x="806" y="708">labels images</text>
+    <rect class="lbg" x="830" y="128" width="72" height="18" rx="3"/><text class="el" x="834" y="140">release tag</text>
+  </g>
+
+  <g>
+    <g><rect class="box service" x="190" y="110" width="300" height="73" rx="10"/><text class="bt" x="340" y="135" text-anchor="middle">main on gitworkshop</text><text class="bd" x="340" y="154" text-anchor="middle">Merged by a maintainer. Every</text><text class="bd" x="340" y="171" text-anchor="middle">deploy names one of its commits</text><circle class="num" cx="190" cy="110" r="12"/><text class="numt" x="190" y="114.6" text-anchor="middle">1</text></g>
+    <g><rect class="box ours" x="190" y="226" width="300" height="92" rx="10"/><text class="bt" x="340" y="251" text-anchor="middle">ngit-ci checks it</text><text class="bd" x="340" y="270" text-anchor="middle">The CI jobs, one at a time, no</text><text class="bd" x="340" y="287" text-anchor="middle">secrets. Every deploy asks for a</text><text class="bd" x="340" y="304" text-anchor="middle">green, maintainer-directed run</text><circle class="num" cx="190" cy="226" r="12"/><text class="numt" x="190" y="230.6" text-anchor="middle">2</text></g>
+    <g><rect class="box device" x="190" y="362" width="300" height="92" rx="10"/><text class="bt" x="340" y="387" text-anchor="middle">Every 5 minutes</text><text class="bd" x="340" y="406" text-anchor="middle">autodeploy.timer runs auto-deploy-</text><text class="bd" x="340" y="423" text-anchor="middle">test.sh: is main's head new? A broken</text><text class="bd" x="340" y="440" text-anchor="middle">commit is tried once, not every run</text><circle class="num" cx="190" cy="362" r="12"/><text class="numt" x="190" y="366.6" text-anchor="middle">3</text></g>
+    <g><rect class="box ours" x="190" y="498" width="300" height="109" rx="10"/><text class="bt" x="340" y="523" text-anchor="middle">deploy-test.sh</text><text class="bd" x="340" y="542" text-anchor="middle">Refuses a commit not on main, CI</text><text class="bd" x="340" y="559" text-anchor="middle">not green, or an expired sign-in.</text><text class="bd" x="340" y="576" text-anchor="middle">Builds all four images, then pushes</text><text class="bd" x="340" y="593" text-anchor="middle">them tagged with the commit id</text><circle class="num" cx="190" cy="498" r="12"/><text class="numt" x="190" y="502.6" text-anchor="middle">4</text></g>
+    <g><rect class="box service" x="190" y="651" width="300" height="92" rx="10"/><text class="bt" x="340" y="676" text-anchor="middle">Test server</text><text class="bd" x="340" y="695" text-anchor="middle">deploy-roll.sh: backup, migrate,</text><text class="bd" x="340" y="712" text-anchor="middle">roll, health check; rolls itself</text><text class="bd" x="340" y="729" text-anchor="middle">back to the last tag if unhealthy</text><circle class="num" cx="190" cy="651" r="12"/><text class="numt" x="190" y="655.6" text-anchor="middle">5</text></g>
+
+    <g><rect class="box ours" x="676" y="226" width="240" height="92" rx="10"/><text class="bt" x="796" y="251" text-anchor="middle">Drift test</text><text class="bd" x="796" y="270" text-anchor="middle">test_ci_workflows.py fails when</text><text class="bd" x="796" y="287" text-anchor="middle">ngit-ci and GitHub's ci.yaml</text><text class="bd" x="796" y="304" text-anchor="middle">drift apart. It runs first</text></g>
+    <g><rect class="box thirdparty" x="676" y="362" width="240" height="92" rx="10"/><text class="bt" x="796" y="387" text-anchor="middle">test-deployer key</text><text class="bd" x="796" y="406" text-anchor="middle">The mini PC's own account. Pushes</text><text class="bd" x="796" y="423" text-anchor="middle">images, logs in to the test</text><text class="bd" x="796" y="440" text-anchor="middle">server; production refuses it</text></g>
+    <g><rect class="box service" x="676" y="498" width="240" height="92" rx="10"/><text class="bt" x="796" y="523" text-anchor="middle">Artifact Registry</text><text class="bd" x="796" y="542" text-anchor="middle">Four images per commit, by id.</text><text class="bd" x="796" y="559" text-anchor="middle">Keeps the last 10 of each, and</text><text class="bd" x="796" y="576" text-anchor="middle">any with a v* release label</text></g>
+
+    <g><rect class="box ours" x="48" y="820" width="270" height="109" rx="10"/><text class="bt" x="183" y="845" text-anchor="middle">rollback.sh &lt;commit&gt;</text><text class="bd" x="183" y="864" text-anchor="middle">Puts the test server back on an</text><text class="bd" x="183" y="881" text-anchor="middle">earlier commit. Builds nothing:</text><text class="bd" x="183" y="898" text-anchor="middle">its images must still be in the</text><text class="bd" x="183" y="915" text-anchor="middle">registry. Never undoes schema</text></g>
+    <g><rect class="box ours" x="345" y="820" width="270" height="109" rx="10"/><text class="bt" x="480" y="845" text-anchor="middle">deploy-production.sh &lt;commit&gt;</text><text class="bd" x="480" y="864" text-anchor="middle">Builds nothing, so production runs</text><text class="bd" x="480" y="881" text-anchor="middle">only what the test server ran.</text><text class="bd" x="480" y="898" text-anchor="middle">You type the VM's name to go on.</text><text class="bd" x="480" y="915" text-anchor="middle">An older commit is its rollback</text></g>
+    <g><rect class="box ours" x="642" y="820" width="270" height="109" rx="10"/><text class="bt" x="777" y="845" text-anchor="middle">release.sh &lt;version&gt;</text><text class="bd" x="777" y="864" text-anchor="middle">Needs green CI and the images.</text><text class="bd" x="777" y="881" text-anchor="middle">Annotated tag on gitworkshop, the</text><text class="bd" x="777" y="898" text-anchor="middle">version as a label on the images.</text><text class="bd" x="777" y="915" text-anchor="middle">A version is never reused</text></g>
+    <g><rect class="box thirdparty" x="48" y="975" width="270" height="73" rx="10"/><text class="bt" x="183" y="1000" text-anchor="middle">deploy-lib.sh</text><text class="bd" x="183" y="1019" text-anchor="middle">What all four share: settings,</text><text class="bd" x="183" y="1036" text-anchor="middle">sign-in check, clone, VM calls</text></g>
+    <g><rect class="box service" x="345" y="975" width="270" height="73" rx="10"/><text class="bt" x="480" y="1000" text-anchor="middle">Production server</text><text class="bd" x="480" y="1019" text-anchor="middle">The same deploy-roll.sh. Never</text><text class="bd" x="480" y="1036" text-anchor="middle">updates on its own</text></g>
+    <g><rect class="box thirdparty" x="642" y="975" width="270" height="73" rx="10"/><text class="bt" x="777" y="1000" text-anchor="middle">Acting as cd-deployer</text><text class="bd" x="777" y="1019" text-anchor="middle">Your own Google sign-in borrows</text><text class="bd" x="777" y="1036" text-anchor="middle">it while a script runs; each use logged</text></g>
+  </g>
+
+  <g>
+    <rect class="box ours" x="28" y="1093" width="14" height="14" rx="3"/><text class="lg" x="48" y="1104">Our script or job</text>
+    <rect class="box device" x="160" y="1093" width="14" height="14" rx="3"/><text class="lg" x="180" y="1104">Mini PC</text>
+    <rect class="box service" x="250" y="1093" width="14" height="14" rx="3"/><text class="lg" x="270" y="1104">Server or repository</text>
+    <rect class="box thirdparty" x="404" y="1093" width="14" height="14" rx="3"/><text class="lg" x="424" y="1104">Sign-in, shared code</text>
+    <path class="em" d="M562,1100 L594,1100" marker-end="url(#am)"/><text class="lg" x="602" y="1104">deploy path</text>
+    <path class="es" d="M686,1100 L718,1100" marker-end="url(#as)"/><text class="lg" x="726" y="1104">side link</text>
+    <path class="es dash" d="M796,1100 L828,1100" marker-end="url(#as)"/><text class="lg" x="836" y="1104">tried again</text>
+  </g>
+</svg>

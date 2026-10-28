@@ -23,6 +23,10 @@ export interface AppCalendarEvent {
   /** "hidden" replaces FullCalendar's "none" for cancelled/invisible slots. */
   display?: "auto" | "background" | "hidden";
   backgroundColor?: string;
+  /** Fill and text of the library's own chip (month grid, resource lanes) when it should differ
+   *  from `backgroundColor`, which the hand-built views read as the event's tone. */
+  chipColor?: string;
+  chipTextColor?: string;
   resourceId?: string;
   extendedProps?: Record<string, unknown>;
 }

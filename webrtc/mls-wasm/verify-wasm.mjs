@@ -7,23 +7,30 @@
 // (wired as `npm run verify:mls`).
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
+import { finalizeEvent, generateSecretKey, getPublicKey } from "nostr-tools";
 
 const pkg = fileURLToPath(new URL("../src/mls-wasm-pkg/", import.meta.url));
 const { default: init, MlsEngine } = await import(pkg + "mls_wasm.js");
 await init({ module_or_path: await readFile(pkg + "mls_wasm_bg.wasm") });
 
-// Random 32-byte secp256k1 secret keys (hex).
-const secretHex = () =>
-  [...crypto.getRandomValues(new Uint8Array(32))]
-    .map((b) => b.toString(16).padStart(2, "0"))
-    .join("");
+// The engine holds only a public key and hands out its key package unsigned; the app's chat
+// signer (here, the key itself) signs it.
+const newUser = () => {
+  const sk = generateSecretKey();
+  const engine = MlsEngine.createForPubkey(getPublicKey(sk));
+  engine.signedKeyPackage = (relayUrls) => {
+    const { kind, tags, content, created_at } = JSON.parse(engine.createUnsignedKeyPackage(relayUrls));
+    return JSON.stringify(finalizeEvent({ kind, tags, content, created_at }, sk));
+  };
+  return engine;
+};
 
 const relays = ["ws://localhost:8080"];
-const alice = MlsEngine.create(secretHex());
-const bob = MlsEngine.create(secretHex());
+const alice = newUser();
+const bob = newUser();
 
 // Bob publishes a key package; Alice creates a group with it and sends a message.
-const bobKeyPackage = bob.createKeyPackage(relays);
+const bobKeyPackage = bob.signedKeyPackage(relays);
 const group = JSON.parse(alice.createGroup(bobKeyPackage, relays, "dm"));
 const messageEvent = alice.createMessage(group.mlsGroupId, "Hi Bob!", "[]");
 
@@ -44,8 +51,8 @@ const nameSeenByJoiner = (engine, mlsGroupId) =>
 const dmNameOk = nameSeenByJoiner(bob, group.mlsGroupId) === "Direct message";
 console.log(`dm group name seen by joiner ${dmNameOk ? "OK" : "FAIL"}`);
 
-const carol = MlsEngine.create(secretHex());
-const roomGroup = JSON.parse(alice.createGroup(carol.createKeyPackage(relays), relays, "room"));
+const carol = newUser();
+const roomGroup = JSON.parse(alice.createGroup(carol.signedKeyPackage(relays), relays, "room"));
 carol.joinGroup(roomGroup.welcomeRumors[0], "");
 const roomNameOk = nameSeenByJoiner(carol, roomGroup.mlsGroupId) === "Room chat";
 console.log(`room group name seen by joiner ${roomNameOk ? "OK" : "FAIL"}`);
@@ -54,7 +61,7 @@ console.log(`room group name seen by joiner ${roomNameOk ? "OK" : "FAIL"}`);
 // here: building the JsError it returns can't run in a native cargo test.)
 let badKindRejected = false;
 try {
-  alice.createGroup(MlsEngine.create(secretHex()).createKeyPackage(relays), relays, "Direct message");
+  alice.createGroup(newUser().signedKeyPackage(relays), relays, "Direct message");
 } catch {
   badKindRejected = true;
 }

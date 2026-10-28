@@ -1206,7 +1206,7 @@ pub async fn lnurl_request_invoice(
                 // The wallet's LNURL metadata names the pubkey IT expects to see in a
                 // zap request's `p` tag (`nostrPubkey`) — this is often a key the wallet
                 // provisioned itself, and has no reason to match the npub the lawyer
-                // separately registered with MIL - Online. Building a zap request against
+                // separately registered with MoreInLaw - Online. Building a zap request against
                 // a mismatched recipient doesn't just fail the zap tier — wallets (e.g.
                 // Alby) reject the WHOLE callback for it, taking LUD-21/NWC down with it.
                 // So on a mismatch, skip the zap param entirely rather than let one
@@ -1466,7 +1466,7 @@ pub async fn init_btcpay_onchain_table(db: &Pool<Postgres>) -> Result<(), sqlx::
     .execute(db)
     .await?;
 
-    // Idempotent migration for a pre-existing table (mirrors db/migrations/004_payment_utc_timestamps.sql)
+    // Idempotent migration for a pre-existing table (mirrors db/migrations/archive/004_payment_utc_timestamps.sql)
     // so a running dev environment picks up the timestamptz conversion without a manual step.
     sqlx::query(r#"
         DO $$

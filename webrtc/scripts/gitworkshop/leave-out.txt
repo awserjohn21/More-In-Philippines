@@ -1,0 +1,2 @@
+# Files to-gitworkshop.sh leaves out of the copy it sends to gitworkshop.
+# Exact paths from the repository root, one per line.

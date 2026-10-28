@@ -107,7 +107,7 @@ A domain name is **not required**. The check only cares whether the resolved add
 
 **Home-hosting path (works, with caveats):**
 1. Requires port-forwarding on the home router, and using the router's public WAN IP (not the internal `192.168.x.x` address) as `btcpay_url`.
-2. **CGNAT caveat:** some ISPs (common on mobile connections and some cable providers) use Carrier-Grade NAT, meaning the customer never actually gets a true public IP at all. In that case self-hosting at home isn't possible regardless of this guard — it's an ISP-level limitation, not something MIL - Online imposes.
+2. **CGNAT caveat:** some ISPs (common on mobile connections and some cable providers) use Carrier-Grade NAT, meaning the customer never actually gets a true public IP at all. In that case self-hosting at home isn't possible regardless of this guard — it's an ISP-level limitation, not something MoreInLaw - Online imposes.
 3. A residential IP can also change over time (dynamic IP) — see hardening notes below.
 
 **Domain name:** entirely optional. It's a convenience for a stable, memorable address and easier TLS certificate issuance (e.g., via Let's Encrypt), not a functional requirement.
@@ -116,7 +116,7 @@ A domain name is **not required**. The check only cares whether the resolved add
 
 - **Use TLS even without a domain.** A reverse proxy (Caddy, nginx) with a self-signed certificate or an IP-SAN certificate keeps the BTCPay API key from being sent in plaintext over the public internet.
 - **Firewall aggressively.** Only expose the BTCPay port(s) actually needed for the API; block public access to Postgres, Redis, and any admin-only ports entirely.
-- **Scope and rotate the API key.** MIL - Online already stores it encrypted at rest (`btcpay_api_key_enc`) — lawyers should still use a key scoped to only the permissions BTCPay's API needs, and rotate it if ever exposed.
+- **Scope and rotate the API key.** MoreInLaw - Online already stores it encrypted at rest (`btcpay_api_key_enc`) — lawyers should still use a key scoped to only the permissions BTCPay's API needs, and rotate it if ever exposed.
 - **Keep everything patched.** BTCPay Server itself and the host OS should be kept up to date; enable `fail2ban` (or equivalent) on SSH to blunt brute-force attempts.
-- **Isolate the admin UI.** Restrict BTCPay's web admin panel to an allow-listed IP or a VPN, separate from the payment API port MIL - Online actually calls — the admin UI shouldn't be open to the whole internet.
+- **Isolate the admin UI.** Restrict BTCPay's web admin panel to an allow-listed IP or a VPN, separate from the payment API port MoreInLaw - Online actually calls — the admin UI shouldn't be open to the whole internet.
 - **Prefer a stable IP.** A static public IP (VPS default, or a dynamic-DNS-updated setup for home hosting) avoids the stored `btcpay_url` silently going stale when a residential IP changes.
