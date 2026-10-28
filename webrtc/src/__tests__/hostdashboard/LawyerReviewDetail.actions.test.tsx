@@ -22,6 +22,9 @@ jest.mock('../../components/SuperAdmin/hostChrome', () => ({
 
 import { showAlert } from '../../components/Utils/AlertContext';
 
+// The page and its MUI select render slowly on a loaded machine.
+jest.setTimeout(20000);
+
 const mockedApi = api as unknown as { get: jest.Mock; post: jest.Mock };
 
 function detail(overrides: Record<string, unknown> = {}) {

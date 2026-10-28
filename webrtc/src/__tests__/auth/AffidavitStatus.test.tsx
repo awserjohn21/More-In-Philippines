@@ -33,6 +33,11 @@ jest.mock('../../components/Utils/NostrUtilsExt', () => ({
   publishMetadataExtension: jest.fn(),
 }));
 
+// Has its own tests; here it would need a Router and the API.
+jest.mock('../../components/ProfileSettings/components/PreviousAccountCard', () => ({
+  __esModule: true,
+  default: () => null,
+}));
 jest.mock('../../components/Utils/AlertContext', () => ({
   showAlert: jest.fn(),
 }));
