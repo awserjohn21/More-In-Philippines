@@ -32,6 +32,8 @@ JOBS = ["build-backend", "integration-tests", "migrations", "code-quality", "fro
 GITHUB_ONLY_JOBS = {"changes", "merged-pr", "deploy", "chunk-sync"}
 COMMAND_WORDS = {"npm", "cargo", "rustup", "python3", "bash"}
 DRIFT_TEST = "python3 -B webrtc/scripts/gitworkshop/test_ci_workflows.py"
+# Repairs a corrupt restored cache and never fails, so it is not a check.
+REPAIR_SCRIPT = "discard-corrupt-target.sh"
 
 
 def load(path):
@@ -63,7 +65,12 @@ def is_check(line):
         line.split(" ", 1)[0] in COMMAND_WORDS
         or "docker compose up" in line
         or "docker compose down" in line
-    ) and line != DRIFT_TEST
+    ) and line != DRIFT_TEST and not is_repair(line)
+
+
+def is_repair(line):
+    words = line.split()
+    return len(words) > 1 and words[0] == "bash" and words[1].endswith("/" + REPAIR_SCRIPT)
 
 
 def commands(workflow, job):
@@ -242,6 +249,23 @@ class NgitUsesOnlyWhatTheCoordinatorAllows(unittest.TestCase):
                 self.assertTrue(target.startswith("/root/"), target)
                 paths = [s["with"]["path"] for s in steps_using(self.ng, job, "actions/cache")]
                 self.assertTrue(any(target in p.split() for p in paths), paths)
+
+    # 2026-10-27: a saved target went corrupt (rustc E0786) and failed every
+    # later run. A failed step fails the job however a later one retries, so
+    # the repair builds once before the real build, with the same command so
+    # the unit tests reuse what it compiled.
+    def test_code_quality_discards_a_corrupt_restored_target(self):
+        steps = self.ng["jobs"]["code-quality"]["steps"]
+        names = [s.get("name") for s in steps]
+        repairs = [i for i, s in enumerate(steps) if any(is_repair(l) for l in logical_lines(s.get("run", "")))]
+        self.assertEqual(repairs, [names.index("Cache cargo registry + target") + 1])
+        repair = steps[repairs[0]]
+        (line,) = logical_lines(repair["run"])
+        command = " ".join(line.split()[2:])
+        self.assertIn(command, logical_lines(step_named(self.ng, "code-quality", "Unit tests")["run"]))
+        self.assertEqual(repair.get("env", {}).get("SQLX_OFFLINE"), "true")
+        self.assertNotIn("continue-on-error", repair)
+        self.assertTrue((WEBRTC / "scripts/gitworkshop" / REPAIR_SCRIPT).is_file())
 
     # A job's checkout has no .git; only the migrations job makes one.
     def test_only_the_migrations_job_runs_git(self):
