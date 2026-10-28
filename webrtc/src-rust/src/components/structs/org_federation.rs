@@ -112,9 +112,6 @@ pub struct AdminListResponse {
 #[derive(Debug, Deserialize)]
 pub struct UrlBody {
     pub url: String,
-    /// Optional signed kind-30779 registration, for a site whose relays this instance cannot read.
-    #[serde(default)]
-    pub registration: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Deserialize)]

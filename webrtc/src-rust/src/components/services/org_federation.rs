@@ -596,6 +596,7 @@ fn npub_of(hex: &str) -> Result<String, String> {
 
 const OWN_SITE_ERROR: &str = "API address must be on the organization's own site";
 const NO_REGISTRATION_ERROR: &str = "No signed registration found for this key";
+const WAITING_ERROR: &str = "Waiting for this organization's signed registration on the relays";
 
 /// The API the proof calls must live on the organization's own site: same host, or a subdomain
 /// of it, over https. Otherwise a registration could name a victim's URL and an attacker's API.
@@ -647,65 +648,13 @@ pub fn accept_registration(
     Ok(reg)
 }
 
-const NEWER_ELSEWHERE_ERROR: &str = "A newer registration names a different address";
-const TOO_OLD_ERROR: &str = "Registration too old; publish it again";
-const MAX_UNCOMPARED_AGE_SECS: i64 = 30 * 24 * 3600;
-
-type Signed = (HostRegistration, Event);
-
-/// How the relay lookup for the newest registration went.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum RelayLookup {
-    NotConfigured,
-    /// Error or timeout: nothing was compared, and nothing may be proved this time.
-    Failed,
-    /// Answered, possibly with nothing.
-    Answered,
-}
-
-const RELAYS_UNREACHABLE_ERROR: &str =
-    "Could not reach the relays to confirm the registration; will retry";
-
-/// Picks the registration a hello or manual add may rely on: the newest of what was supplied,
-/// what the relays hold and what is already stored, so replaying an org's old registration from
-/// before it moved cannot prove the old address. `Ok(None)` means the stored one stands.
-pub fn choose_registration(
-    url: &str,
-    supplied: Option<Signed>,
-    relay: Option<Signed>,
-    stored: Option<(i64, String)>,
-    now: i64,
-) -> Result<Option<Signed>, String> {
-    // With nothing to compare against (no relay event, nothing stored), a supplied registration
-    // must at least be recent.
-    if relay.is_none() && stored.is_none() {
-        if let Some((reg, _)) = &supplied {
-            if now - reg.created_at > MAX_UNCOMPARED_AGE_SECS {
-                return Err(TOO_OLD_ERROR.to_string());
-            }
-        }
-    }
-    // Ties go to what is stored, then the relays: nothing replaces an equal-age registration.
-    let mut best: Option<(i64, String, Option<Signed>)> = stored.map(|(t, u)| (t, u, None));
-    for cand in [relay, supplied].into_iter().flatten() {
-        if best
-            .as_ref()
-            .map_or(true, |(t, _, _)| cand.0.created_at > *t)
-        {
-            best = Some((cand.0.created_at, cand.0.portal_url.clone(), Some(cand)));
-        }
-    }
-    match best {
-        Some((_, portal, _)) if portal != url => Err(NEWER_ELSEWHERE_ERROR.to_string()),
-        Some((_, _, signed)) => Ok(signed),
-        None => Ok(None),
-    }
-}
-
 /// The row's stored signed registration must come from its operator key and match its address.
 fn signed_registration_matches(org: &FederationOrg) -> Result<(), String> {
     let no_reg = || NO_REGISTRATION_ERROR.to_string();
-    let json = org.registration_event.as_ref().ok_or_else(no_reg)?;
+    let json = org
+        .registration_event
+        .as_ref()
+        .ok_or_else(|| WAITING_ERROR.to_string())?;
     let event = Event::from_json(json.to_string()).map_err(|_| no_reg())?;
     let key = PublicKey::from_hex(&org.operator_pubkey).map_err(|_| no_reg())?;
     let reg = accept_registration(&event, &key, &org.slug, &org.portal_url)?;
@@ -765,7 +714,6 @@ pub async fn add_org_by_url(
     pool: &PgPool,
     raw_url: &str,
     from_hello: bool,
-    supplied: Option<&serde_json::Value>,
 ) -> Result<FederationOrg, ApiError> {
     let url = raw_url.trim();
     check_https_url("url", url, false).map_err(ApiError::BadRequest)?;
@@ -789,62 +737,10 @@ pub async fn add_org_by_url(
         ));
     }
 
-    // The identity answer is unsigned, so the row only counts once a registration signed by that
-    // key says the same slug and address, and nothing newer names another address.
-    let supplied = supplied.and_then(|raw| {
-        let ev = Event::from_json(raw.to_string()).ok()?;
-        registration_for(&ev, &pubkey, &identity.slug)
-            .ok()
-            .map(|r| (r, ev))
-    });
-    let mut lookup = RelayLookup::NotConfigured;
-    let mut relay = None;
-    if !registry_relays().is_empty() {
-        lookup = RelayLookup::Failed;
-        let filter = Filter::new()
-            .kind(Kind::Custom(REGISTRATION_KIND))
-            .author(pubkey)
-            .identifier(identity.slug.clone())
-            .limit(5);
-        if let Ok(events) = fetch_from_relays(vec![filter]).await {
-            lookup = RelayLookup::Answered;
-            relay = events
-                .into_iter()
-                .filter_map(|ev| {
-                    registration_for(&ev, &pubkey, &identity.slug)
-                        .ok()
-                        .map(|r| (r, ev))
-                })
-                .max_by_key(|(r, _)| r.created_at);
-        }
-    }
-    let stored: Option<(i64, String)> = sqlx::query_as::<_, (Option<i64>, String)>(
-        "SELECT registration_created_at, portal_url FROM federation_orgs
-         WHERE operator_pubkey = $1 AND slug = $2",
-    )
-    .bind(pubkey.to_hex())
-    .bind(&identity.slug)
-    .fetch_optional(pool)
-    .await?
-    .and_then(|(t, u)| t.map(|t| (t, u)));
+    // The identity answer is unsigned, so this only records the claim. Name, address and logo
+    // come solely from the registration the relay sync stores, and a row without one is never
+    // proved, listed, counted or published.
     let source = if from_hello { "hello" } else { "manual" };
-    let rejection = match choose_registration(
-        url,
-        supplied,
-        relay,
-        stored,
-        Timestamp::now().as_u64() as i64,
-    ) {
-        Ok(Some((reg, ev))) => {
-            upsert_registration(pool, &reg, &ev, source).await?;
-            None
-        }
-        Ok(None) => None,
-        Err(e) => Some(e),
-    };
-    // Nothing could be compared against the relays: do not prove now, the next sync will.
-    let rejection = rejection
-        .or_else(|| (lookup == RelayLookup::Failed).then(|| RELAYS_UNREACHABLE_ERROR.to_string()));
     sqlx::query(
         "INSERT INTO federation_orgs (operator_pubkey, slug, name, portal_url, source)
          VALUES ($1, $2, $2, $3, $4) ON CONFLICT (operator_pubkey, slug) DO NOTHING",
@@ -855,18 +751,6 @@ pub async fn add_org_by_url(
     .bind(source)
     .execute(pool)
     .await?;
-    if let Some(reason) = &rejection {
-        // A proved row keeps its proof; a replay only annotates one that is not proved.
-        sqlx::query(
-            "UPDATE federation_orgs SET proof_error = $3, updated_at = now()
-             WHERE operator_pubkey = $1 AND slug = $2 AND proof_status <> 'proved'",
-        )
-        .bind(pubkey.to_hex())
-        .bind(&identity.slug)
-        .bind(reason)
-        .execute(pool)
-        .await?;
-    }
     // Never auto-activates: an unsolicited hello only queues the organization as a pending peer.
     if from_hello {
         sqlx::query(
@@ -879,6 +763,10 @@ pub async fn add_org_by_url(
         .execute(pool)
         .await?;
     }
+    // Pick the registration up sooner than the next sync. Empty or failed just means waiting.
+    if let Err(e) = fetch_registration_for(pool, &pubkey, &identity.slug).await {
+        warn!(slug = %identity.slug, error = %e, "[FEDERATION] targeted registration fetch failed");
+    }
     let org = sqlx::query_as::<_, FederationOrg>(&format!(
         "SELECT {COLS} FROM federation_orgs WHERE operator_pubkey = $1 AND slug = $2"
     ))
@@ -886,10 +774,31 @@ pub async fn add_org_by_url(
     .bind(&identity.slug)
     .fetch_one(pool)
     .await?;
-    if org.source != SOURCE_SELF && rejection.is_none() {
+    if org.source != SOURCE_SELF {
         run_proof(pool, &org).await?;
     }
     get_org(pool, org.id).await
+}
+
+/// Reads one operator's registration from the relays through the same upsert the sync uses.
+async fn fetch_registration_for(
+    pool: &PgPool,
+    pubkey: &PublicKey,
+    slug: &str,
+) -> Result<(), String> {
+    let filter = Filter::new()
+        .kind(Kind::Custom(REGISTRATION_KIND))
+        .author(*pubkey)
+        .identifier(slug)
+        .limit(5);
+    for ev in fetch_from_relays(vec![filter]).await? {
+        if let Ok(reg) = registration_for(&ev, pubkey, slug) {
+            upsert_registration(pool, &reg, &ev, "relay")
+                .await
+                .map_err(|e| e.to_string())?;
+        }
+    }
+    Ok(())
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1431,7 +1340,7 @@ mod tests {
         assert_eq!(
             signed_registration_matches(&row_with(None, "https://alpha.example", None))
                 .unwrap_err(),
-            NO_REGISTRATION_ERROR
+            WAITING_ERROR
         );
         // A hello cannot move a signed row to another address, or point its API elsewhere.
         assert!(
@@ -1443,112 +1352,5 @@ mod tests {
             Some("https://api.attacker.com")
         ))
         .is_err());
-    }
-
-    fn signed(keys: &Keys, url: &str, at: u64) -> Signed {
-        use crate::components::services::host_registration::build_registration_event_at;
-        let ev = build_registration_event_at(keys, &reg_input(url), Timestamp::from(at)).unwrap();
-        (parse_registration(&ev).unwrap(), ev)
-    }
-
-    const NOW: i64 = 1_800_000_000;
-
-    #[test]
-    fn a_supplied_registration_older_than_the_relays_is_rejected() {
-        let keys = Keys::generate();
-        let old = signed(&keys, "https://old.example", NOW as u64 - 5000);
-        let new = signed(&keys, "https://new.example", NOW as u64 - 100);
-        let err = choose_registration("https://old.example", Some(old), Some(new), None, NOW)
-            .unwrap_err();
-        assert_eq!(err, NEWER_ELSEWHERE_ERROR);
-    }
-
-    #[test]
-    fn a_supplied_registration_older_than_the_stored_one_does_not_overwrite() {
-        let keys = Keys::generate();
-        let old = signed(&keys, "https://alpha.example", NOW as u64 - 5000);
-        let stored = Some((NOW - 100, "https://alpha.example".to_string()));
-        assert_eq!(
-            choose_registration(
-                "https://alpha.example",
-                Some(old.clone()),
-                None,
-                stored,
-                NOW
-            )
-            .unwrap(),
-            None
-        );
-        // ...and when the stored one is at another address, the old address is refused.
-        let moved = Some((NOW - 100, "https://new.example".to_string()));
-        assert!(choose_registration("https://alpha.example", Some(old), None, moved, NOW).is_err());
-    }
-
-    #[test]
-    fn the_newest_matching_registration_is_accepted() {
-        let keys = Keys::generate();
-        let new = signed(&keys, "https://alpha.example", NOW as u64 - 100);
-        let old_relay = signed(&keys, "https://alpha.example", NOW as u64 - 5000);
-        let picked = choose_registration(
-            "https://alpha.example",
-            Some(new.clone()),
-            Some(old_relay),
-            Some((NOW - 9000, "https://alpha.example".to_string())),
-            NOW,
-        )
-        .unwrap()
-        .unwrap();
-        assert_eq!(picked.1.id, new.1.id);
-        // Equal age to the stored one: the stored registration stands.
-        let same = choose_registration(
-            "https://alpha.example",
-            Some(new.clone()),
-            None,
-            Some((new.0.created_at, "https://alpha.example".to_string())),
-            NOW,
-        )
-        .unwrap();
-        assert!(same.is_none());
-    }
-
-    #[test]
-    fn without_relays_a_stale_supplied_registration_is_refused() {
-        let keys = Keys::generate();
-        let stale = signed(&keys, "https://alpha.example", NOW as u64 - 31 * 24 * 3600);
-        let fresh = signed(&keys, "https://alpha.example", NOW as u64 - 24 * 3600);
-        assert_eq!(
-            choose_registration("https://alpha.example", Some(stale), None, None, NOW).unwrap_err(),
-            TOO_OLD_ERROR
-        );
-        assert!(
-            choose_registration("https://alpha.example", Some(fresh), None, None, NOW)
-                .unwrap()
-                .is_some()
-        );
-    }
-
-    #[test]
-    fn nothing_compared_means_an_old_supplied_registration_is_rejected() {
-        let keys = Keys::generate();
-        let old = signed(&keys, "https://alpha.example", NOW as u64 - 31 * 24 * 3600);
-        // Relay fetch failed or came back empty: both reach here as "no relay event, nothing stored".
-        assert_eq!(
-            choose_registration("https://alpha.example", Some(old), None, None, NOW).unwrap_err(),
-            TOO_OLD_ERROR
-        );
-    }
-
-    #[test]
-    fn a_failed_relay_lookup_leaves_the_org_unproved() {
-        // The caller turns Failed into the retry error; a fresh supplied event is still storable.
-        let keys = Keys::generate();
-        let fresh = signed(&keys, "https://alpha.example", NOW as u64 - 100);
-        assert!(
-            choose_registration("https://alpha.example", Some(fresh), None, None, NOW)
-                .unwrap()
-                .is_some()
-        );
-        assert_ne!(RelayLookup::Failed, RelayLookup::Answered);
-        assert!(RELAYS_UNREACHABLE_ERROR.contains("will retry"));
     }
 }
