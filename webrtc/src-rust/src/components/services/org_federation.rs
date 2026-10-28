@@ -653,6 +653,19 @@ const MAX_UNCOMPARED_AGE_SECS: i64 = 30 * 24 * 3600;
 
 type Signed = (HostRegistration, Event);
 
+/// How the relay lookup for the newest registration went.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum RelayLookup {
+    NotConfigured,
+    /// Error or timeout: nothing was compared, and nothing may be proved this time.
+    Failed,
+    /// Answered, possibly with nothing.
+    Answered,
+}
+
+const RELAYS_UNREACHABLE_ERROR: &str =
+    "Could not reach the relays to confirm the registration; will retry";
+
 /// Picks the registration a hello or manual add may rely on: the newest of what was supplied,
 /// what the relays hold and what is already stored, so replaying an org's old registration from
 /// before it moved cannot prove the old address. `Ok(None)` means the stored one stands.
@@ -661,10 +674,11 @@ pub fn choose_registration(
     supplied: Option<Signed>,
     relay: Option<Signed>,
     stored: Option<(i64, String)>,
-    relays_configured: bool,
     now: i64,
 ) -> Result<Option<Signed>, String> {
-    if !relays_configured {
+    // With nothing to compare against (no relay event, nothing stored), a supplied registration
+    // must at least be recent.
+    if relay.is_none() && stored.is_none() {
         if let Some((reg, _)) = &supplied {
             if now - reg.created_at > MAX_UNCOMPARED_AGE_SECS {
                 return Err(TOO_OLD_ERROR.to_string());
@@ -783,15 +797,17 @@ pub async fn add_org_by_url(
             .ok()
             .map(|r| (r, ev))
     });
-    let relays_configured = !registry_relays().is_empty();
+    let mut lookup = RelayLookup::NotConfigured;
     let mut relay = None;
-    if relays_configured {
+    if !registry_relays().is_empty() {
+        lookup = RelayLookup::Failed;
         let filter = Filter::new()
             .kind(Kind::Custom(REGISTRATION_KIND))
             .author(pubkey)
             .identifier(identity.slug.clone())
             .limit(5);
         if let Ok(events) = fetch_from_relays(vec![filter]).await {
+            lookup = RelayLookup::Answered;
             relay = events
                 .into_iter()
                 .filter_map(|ev| {
@@ -817,7 +833,6 @@ pub async fn add_org_by_url(
         supplied,
         relay,
         stored,
-        relays_configured,
         Timestamp::now().as_u64() as i64,
     ) {
         Ok(Some((reg, ev))) => {
@@ -827,6 +842,9 @@ pub async fn add_org_by_url(
         Ok(None) => None,
         Err(e) => Some(e),
     };
+    // Nothing could be compared against the relays: do not prove now, the next sync will.
+    let rejection = rejection
+        .or_else(|| (lookup == RelayLookup::Failed).then(|| RELAYS_UNREACHABLE_ERROR.to_string()));
     sqlx::query(
         "INSERT INTO federation_orgs (operator_pubkey, slug, name, portal_url, source)
          VALUES ($1, $2, $2, $3, $4) ON CONFLICT (operator_pubkey, slug) DO NOTHING",
@@ -1440,7 +1458,7 @@ mod tests {
         let keys = Keys::generate();
         let old = signed(&keys, "https://old.example", NOW as u64 - 5000);
         let new = signed(&keys, "https://new.example", NOW as u64 - 100);
-        let err = choose_registration("https://old.example", Some(old), Some(new), None, true, NOW)
+        let err = choose_registration("https://old.example", Some(old), Some(new), None, NOW)
             .unwrap_err();
         assert_eq!(err, NEWER_ELSEWHERE_ERROR);
     }
@@ -1456,7 +1474,6 @@ mod tests {
                 Some(old.clone()),
                 None,
                 stored,
-                true,
                 NOW
             )
             .unwrap(),
@@ -1464,10 +1481,7 @@ mod tests {
         );
         // ...and when the stored one is at another address, the old address is refused.
         let moved = Some((NOW - 100, "https://new.example".to_string()));
-        assert!(
-            choose_registration("https://alpha.example", Some(old), None, moved, true, NOW)
-                .is_err()
-        );
+        assert!(choose_registration("https://alpha.example", Some(old), None, moved, NOW).is_err());
     }
 
     #[test]
@@ -1480,7 +1494,6 @@ mod tests {
             Some(new.clone()),
             Some(old_relay),
             Some((NOW - 9000, "https://alpha.example".to_string())),
-            true,
             NOW,
         )
         .unwrap()
@@ -1492,7 +1505,6 @@ mod tests {
             Some(new.clone()),
             None,
             Some((new.0.created_at, "https://alpha.example".to_string())),
-            true,
             NOW,
         )
         .unwrap();
@@ -1505,14 +1517,38 @@ mod tests {
         let stale = signed(&keys, "https://alpha.example", NOW as u64 - 31 * 24 * 3600);
         let fresh = signed(&keys, "https://alpha.example", NOW as u64 - 24 * 3600);
         assert_eq!(
-            choose_registration("https://alpha.example", Some(stale), None, None, false, NOW)
-                .unwrap_err(),
+            choose_registration("https://alpha.example", Some(stale), None, None, NOW).unwrap_err(),
             TOO_OLD_ERROR
         );
         assert!(
-            choose_registration("https://alpha.example", Some(fresh), None, None, false, NOW)
+            choose_registration("https://alpha.example", Some(fresh), None, None, NOW)
                 .unwrap()
                 .is_some()
         );
+    }
+
+    #[test]
+    fn nothing_compared_means_an_old_supplied_registration_is_rejected() {
+        let keys = Keys::generate();
+        let old = signed(&keys, "https://alpha.example", NOW as u64 - 31 * 24 * 3600);
+        // Relay fetch failed or came back empty: both reach here as "no relay event, nothing stored".
+        assert_eq!(
+            choose_registration("https://alpha.example", Some(old), None, None, NOW).unwrap_err(),
+            TOO_OLD_ERROR
+        );
+    }
+
+    #[test]
+    fn a_failed_relay_lookup_leaves_the_org_unproved() {
+        // The caller turns Failed into the retry error; a fresh supplied event is still storable.
+        let keys = Keys::generate();
+        let fresh = signed(&keys, "https://alpha.example", NOW as u64 - 100);
+        assert!(
+            choose_registration("https://alpha.example", Some(fresh), None, None, NOW)
+                .unwrap()
+                .is_some()
+        );
+        assert_ne!(RelayLookup::Failed, RelayLookup::Answered);
+        assert!(RELAYS_UNREACHABLE_ERROR.contains("will retry"));
     }
 }
