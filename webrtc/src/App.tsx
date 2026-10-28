@@ -300,10 +300,10 @@ function App() {
                 </Box>
               </Box>
             </Button>
-            {/* Drive shows a visitor signed in to Google its "Download anyway" page whatever the link
-                does; saying so keeps that page from looking like a failure. */}
+            {/* Chrome asks before saving any APK and no site can turn that off; saying so keeps its
+                "File might be harmful" prompt from looking like a failure. */}
             <Typography id="android-download-note" variant="caption" sx={{ color: dim, fontSize: '0.72rem', lineHeight: 1.3 }}>
-              {'If Google asks, tap "Download anyway".'}
+              {'Your browser may ask you to confirm. Tap "Download anyway".'}
             </Typography>
             </Box>
             <Box
