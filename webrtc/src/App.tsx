@@ -231,7 +231,7 @@ function App() {
         </Box>
       </Box>
 
-      <Box component="footer" sx={{ bgcolor: deepest, color: dim, flex: '0 0 auto', pt: { xs: 2.5, md: 0.5 }, pb: { xs: 1, md: 0.5 } }}>
+      <Box component="footer" sx={{ bgcolor: deepest, color: dim, flex: '0 0 auto', pt: { xs: 2.5, md: 1.25 }, pb: { xs: 1, md: 1.25 } }}>
         <Container maxWidth="lg">
           <Box
             sx={{
@@ -250,16 +250,25 @@ function App() {
                 © All rights reserved
               </Typography>
             </Box>
+            <Box
+              sx={{
+                justifySelf: { xs: 'start', md: 'center' },
+                display: 'flex',
+                flexDirection: 'column',
+                alignItems: { xs: 'flex-start', md: 'center' },
+                gap: 0.75,
+              }}
+            >
             <Button
               component="a"
               href={ANDROID_APP_URL}
+              aria-describedby="android-download-note"
               // Drive answers a request carrying a Referer with its "too large to scan for viruses"
               // page instead of the file; without one the download starts at once.
               referrerPolicy="no-referrer"
               // The outline marks focus; the pulsing focus ripple turns the black badge a muddy grey.
               disableFocusRipple
               sx={{
-                justifySelf: { xs: 'start', md: 'center' },
                 minHeight: { xs: 52, md: 46 },
                 pl: 1.75,
                 pr: 2.25,
@@ -291,6 +300,12 @@ function App() {
                 </Box>
               </Box>
             </Button>
+            {/* Drive shows a visitor signed in to Google its "Download anyway" page whatever the link
+                does; saying so keeps that page from looking like a failure. */}
+            <Typography id="android-download-note" variant="caption" sx={{ color: dim, fontSize: '0.72rem', lineHeight: 1.3 }}>
+              {'If Google asks, tap "Download anyway".'}
+            </Typography>
+            </Box>
             <Box
               component="nav"
               aria-label="Footer"

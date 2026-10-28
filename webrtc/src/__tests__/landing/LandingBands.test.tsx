@@ -64,6 +64,8 @@ describe("landing bands", () => {
     expect(link).not.toHaveAttribute("target");
     expect(link).toHaveAttribute("referrerpolicy", "no-referrer");
     expect(within(link).getByTestId("AndroidIcon")).toBeInTheDocument();
+    // Google shows signed-in visitors its "Download anyway" page whatever the link does.
+    expect(link).toHaveAccessibleDescription('If Google asks, tap "Download anyway".');
     expect(ANDROID_APP_FILE_ID).toMatch(/^[\w-]{20,}$/);
     expect(ANDROID_APP_URL).toBe(
       `https://drive.usercontent.google.com/download?id=${ANDROID_APP_FILE_ID}&export=download&confirm=t`,
