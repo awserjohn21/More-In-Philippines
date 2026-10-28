@@ -20,6 +20,7 @@ pub mod host_org_directory;
 pub mod host_registry;
 pub mod lawyer_cleanup_settings;
 pub mod lawyer_onboarding;
+pub mod lawyer_previous_account;
 pub mod lawyer_verification;
 pub mod lost_key_reports;
 pub mod matters;

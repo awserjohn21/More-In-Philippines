@@ -1128,6 +1128,45 @@ pub struct LinkKeyRequest {
     pub submission_id: i64,
 }
 
+/// What a link needs. `approve` is the Host's call; a self-link never grants approval, so the
+/// moved submission keeps its own status.
+pub(crate) struct LinkRequest<'a> {
+    pub old_npub: &'a str,
+    pub new_npub: &'a str,
+    pub submission_id: i64,
+    pub approve: bool,
+    /// Who decided the settled lost-key report; `None` for a self-link.
+    pub decided_by: Option<i32>,
+}
+
+pub(crate) struct LinkOutcome {
+    pub old_id: i32,
+    pub moved_report: Option<i64>,
+    pub matched_by: &'static str,
+    pub approved: bool,
+}
+
+/// True when the account was approved before or holds any bookings, matters or invoices: what
+/// makes a new account non-empty for linking.
+pub(crate) async fn account_has_activity<'e, E>(
+    executor: E,
+    user_id: i32,
+) -> Result<bool, sqlx::Error>
+where
+    E: sqlx::PgExecutor<'e>,
+{
+    sqlx::query_scalar(
+        "SELECT COALESCE((SELECT previously_approved FROM lawyer_approval_requests
+                           WHERE user_id = $1), false)
+             OR EXISTS (SELECT 1 FROM lawyer_time_slots WHERE lawyer_id = $1 OR client_id = $1)
+             OR EXISTS (SELECT 1 FROM matters WHERE lawyer_id = $1 OR client_id = $1)
+             OR EXISTS (SELECT 1 FROM invoices WHERE lawyer_id = $1 OR client_id = $1)",
+    )
+    .bind(user_id as i64)
+    .fetch_one(executor)
+    .await
+}
+
 /// POST /api/host/lawyers/{old_npub}/link
 ///
 /// Moves a lawyer's account onto the key they re-registered with. The new account must be empty;
@@ -1143,6 +1182,83 @@ pub async fn link_lawyer_key(
     let old_npub = path.into_inner();
     let new_npub = body.new_npub.trim().to_string();
     let submission_id = body.submission_id;
+    let LinkOutcome {
+        old_id,
+        moved_report,
+        matched_by,
+        ..
+    } = perform_link(
+        pool.get_ref(),
+        cache.get_ref(),
+        &LinkRequest {
+            old_npub: &old_npub,
+            new_npub: &new_npub,
+            submission_id,
+            approve: true,
+            decided_by: Some(claims.user_id),
+        },
+    )
+    .await?;
+
+    log_event(
+        pool.get_ref(),
+        LogEventParams {
+            category: "account_admin",
+            event_type: "lawyer.key_linked",
+            severity: "warning",
+            actor_user_id: Some(claims.user_id),
+            actor_npub: Some(&claims.sub),
+            actor_role: Some(&claims.role),
+            message: "Lawyer account linked to a new key",
+            details: Some(serde_json::json!({
+                "user_id": old_id,
+                "old_npub": old_npub,
+                "new_npub": new_npub,
+                "submission_id": submission_id,
+                "matched_by": matched_by,
+            })),
+        },
+    )
+    .await;
+
+    if let Some(report_id) = moved_report {
+        log_event(
+            pool.get_ref(),
+            LogEventParams {
+                category: "account_admin",
+                event_type: "lost_key.moved",
+                severity: "warning",
+                actor_user_id: Some(claims.user_id),
+                actor_npub: Some(&claims.sub),
+                actor_role: Some(&claims.role),
+                message: "Lost-key report settled: account moved to a new key",
+                details: Some(serde_json::json!({
+                    "report_id": report_id,
+                    "lawyer_user_id": old_id,
+                    "old_npub": old_npub,
+                    "new_npub": new_npub,
+                    "decided_by_npub": claims.sub,
+                })),
+            },
+        )
+        .await;
+    }
+
+    Ok(HttpResponse::Ok().json(serde_json::json!({ "status": "linked", "npub": new_npub })))
+}
+
+/// The shared core of a Host link and a lawyer's self-link; one transaction, then the cache,
+/// badge and roster follow-ups.
+pub(crate) async fn perform_link(
+    pool: &PgPool,
+    cache: &ApprovalCache,
+    req: &LinkRequest<'_>,
+) -> Result<LinkOutcome, ApiError> {
+    let (old_npub, new_npub, submission_id) = (
+        req.old_npub.to_string(),
+        req.new_npub.to_string(),
+        req.submission_id,
+    );
     if old_npub == new_npub {
         return Err(ApiError::BadRequest(
             "The new key must differ from the old one".into(),
@@ -1160,10 +1276,8 @@ pub async fn link_lawyer_key(
         .await
         .map_err(db("starting link transaction"))?;
 
-    let users: Vec<(i32, String, bool)> = sqlx::query_as(
-        "SELECT id, npub,
-                COALESCE((SELECT previously_approved FROM lawyer_approval_requests
-                           WHERE user_id = users.id), false)
+    let users: Vec<(i32, String)> = sqlx::query_as(
+        "SELECT id, npub
            FROM users
           WHERE npub = ANY($1) AND role = 'lawyer' ORDER BY id FOR UPDATE",
     )
@@ -1178,7 +1292,7 @@ pub async fn link_lawyer_key(
     if !roll_number::enabled() {
         return Err(ApiError::roll_linking_disabled());
     }
-    let (old_id, new_id, new_previously_approved) = (old.0, new.0, new.2);
+    let (old_id, new_id) = (old.0, new.0);
     if key_is_compromised(&mut tx, new_id).await? {
         return Err(key_compromised_conflict());
     }
@@ -1209,10 +1323,17 @@ pub async fn link_lawyer_key(
     .fetch_optional(&mut *tx)
     .await
     .map_err(db("loading linking submission"))?;
-    let sub_hash = match sub {
-        Some((Some(status), Some(hash), true)) if status == "pending" => hash,
+    // The Host links a pending submission; a lawyer may also bring an already approved one
+    // (its evidence may be released, so no key is required then).
+    let (sub_status, sub_hash) = match sub {
+        Some((Some(status), Some(hash), has_key))
+            if (status == "pending" && has_key) || (!req.approve && status == "approved") =>
+        {
+            (status, hash)
+        }
         _ => return Err(not_linkable()),
     };
+    let approved = req.approve || sub_status == "approved";
 
     let old_hash: Option<String> =
         sqlx::query_scalar("SELECT roll_number_hmac FROM lawyer_profiles WHERE user_id = $1")
@@ -1232,16 +1353,10 @@ pub async fn link_lawyer_key(
         None => "reviewer",
     };
 
-    let has_history: bool = sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM lawyer_time_slots WHERE lawyer_id = $1 OR client_id = $1)
-             OR EXISTS (SELECT 1 FROM matters WHERE lawyer_id = $1 OR client_id = $1)
-             OR EXISTS (SELECT 1 FROM invoices WHERE lawyer_id = $1 OR client_id = $1)",
-    )
-    .bind(new_id as i64)
-    .fetch_one(&mut *tx)
-    .await
-    .map_err(db("probing new account history"))?;
-    if new_previously_approved || has_history {
+    if account_has_activity(&mut *tx, new_id)
+        .await
+        .map_err(db("probing new account history"))?
+    {
         return Err(ApiError::ConflictWithCode(
             "The new account already has activity".into(),
             "NEW_ACCOUNT_NOT_EMPTY",
@@ -1291,28 +1406,40 @@ pub async fn link_lawyer_key(
         .execute(&mut *tx)
         .await
         .map_err(db("re-keying the account"))?;
-    sqlx::query(
-        "UPDATE lawyer_approval_requests
-            SET approval_status = 'approved', verification_status = 'active',
-                last_renewed_at = now(), reviewed_at = now(), rejection_feedback = NULL,
-                updated_at = now()
-          WHERE user_id = $1",
-    )
-    .bind(old_id)
-    .execute(&mut *tx)
-    .await
-    .map_err(db("approving the linked account"))?;
-    sqlx::query(
-        "UPDATE affidavit_screening_submissions SET status = 'approved', updated_at = now()
-          WHERE id = $1",
-    )
-    .bind(submission_id)
-    .execute(&mut *tx)
-    .await
-    .map_err(db("approving the linking submission"))?;
-    store_verified_name(&mut tx, old_id, submission_id)
+    if approved {
+        sqlx::query(
+            "UPDATE lawyer_approval_requests
+                SET approval_status = 'approved', verification_status = 'active',
+                    last_renewed_at = now(), reviewed_at = now(), rejection_feedback = NULL,
+                    updated_at = now()
+              WHERE user_id = $1",
+        )
+        .bind(old_id)
+        .execute(&mut *tx)
         .await
-        .map_err(db("storing verified name"))?;
+        .map_err(db("approving the linked account"))?;
+        sqlx::query(
+            "UPDATE affidavit_screening_submissions SET status = 'approved', updated_at = now()
+              WHERE id = $1",
+        )
+        .bind(submission_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(db("approving the linking submission"))?;
+        store_verified_name(&mut tx, old_id, submission_id)
+            .await
+            .map_err(db("storing verified name"))?;
+    } else {
+        // The new key is clean, so the old flags no longer apply; approval stays with the Host.
+        sqlx::query(
+            "UPDATE lawyer_approval_requests SET verification_status = 'active', updated_at = now()
+              WHERE user_id = $1",
+        )
+        .bind(old_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(db("reopening the linked account for review"))?;
+    }
     sqlx::query(
         "INSERT INTO lawyer_profiles (user_id, roll_number_hmac) VALUES ($1, $2)
          ON CONFLICT (user_id) DO UPDATE
@@ -1341,13 +1468,15 @@ pub async fn link_lawyer_key(
     )
     .bind(old_id)
     .bind(&new_npub)
-    .bind(claims.user_id)
+    .bind(req.decided_by)
     .fetch_optional(&mut *tx)
     .await
     .map_err(db("settling lost-key report"))?;
     let moved_report = match moved_report {
         Some(id) => Some(id),
-        None if old_compromised => Some(
+        // A self-link always leaves a report behind: it retires the old key and gives the
+        // Host's notification something to point at.
+        None if old_compromised || !req.approve => Some(
             sqlx::query_scalar(
                 "INSERT INTO lost_key_reports
                     (user_id, reported_npub, status, new_npub, decided_by_user_id, decided_at)
@@ -1356,7 +1485,7 @@ pub async fn link_lawyer_key(
             .bind(old_id)
             .bind(&old_npub)
             .bind(&new_npub)
-            .bind(claims.user_id)
+            .bind(req.decided_by)
             .fetch_one(&mut *tx)
             .await
             .map_err(db("recording moved lost-key report"))?,
@@ -1378,55 +1507,18 @@ pub async fn link_lawyer_key(
     tx.commit().await.map_err(db("committing link"))?;
 
     cache.remove(old_id);
-    watermark::issue_on_approval(pool.get_ref(), old_id, &new_npub, submission_id).await;
-    attempt_account_badge(pool.get_ref(), &new_npub, "lawyer").await;
-    sync_host_group_roster(pool.get_ref(), old_id).await;
-
-    log_event(
-        pool.get_ref(),
-        LogEventParams {
-            category: "account_admin",
-            event_type: "lawyer.key_linked",
-            severity: "warning",
-            actor_user_id: Some(claims.user_id),
-            actor_npub: Some(&claims.sub),
-            actor_role: Some(&claims.role),
-            message: "Lawyer account linked to a new key",
-            details: Some(serde_json::json!({
-                "user_id": old_id,
-                "old_npub": old_npub,
-                "new_npub": new_npub,
-                "submission_id": submission_id,
-                "matched_by": matched_by,
-            })),
-        },
-    )
-    .await;
-
-    if let Some(report_id) = moved_report {
-        log_event(
-            pool.get_ref(),
-            LogEventParams {
-                category: "account_admin",
-                event_type: "lost_key.moved",
-                severity: "warning",
-                actor_user_id: Some(claims.user_id),
-                actor_npub: Some(&claims.sub),
-                actor_role: Some(&claims.role),
-                message: "Lost-key report settled: account moved to a new key",
-                details: Some(serde_json::json!({
-                    "report_id": report_id,
-                    "lawyer_user_id": old_id,
-                    "old_npub": old_npub,
-                    "new_npub": new_npub,
-                    "decided_by_npub": claims.sub,
-                })),
-            },
-        )
-        .await;
+    if approved {
+        watermark::issue_on_approval(pool, old_id, &new_npub, submission_id).await;
+        attempt_account_badge(pool, &new_npub, "lawyer").await;
     }
+    sync_host_group_roster(pool, old_id).await;
 
-    Ok(HttpResponse::Ok().json(serde_json::json!({ "status": "linked", "npub": new_npub })))
+    Ok(LinkOutcome {
+        old_id,
+        moved_report,
+        matched_by,
+        approved,
+    })
 }
 
 /// Why the Host revokes a lawyer: a required category plus optional details.

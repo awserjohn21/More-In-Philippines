@@ -171,6 +171,28 @@ where
     Ok(())
 }
 
+/// Tells every active Host and paralegal about a report once (idempotent per report).
+pub async fn notify_reviewers(
+    pool: &PgPool,
+    report_id: i64,
+    body: &str,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO notifications (recipient_user_id, notif_type, title, body, reference_id)
+         SELECT id, $1, $2, $3, $4 FROM users
+          WHERE role = ANY($5) AND deactivated_at IS NULL
+         ON CONFLICT (recipient_user_id, notif_type, reference_id) DO NOTHING",
+    )
+    .bind(NotifType::LostKeyReported.as_str())
+    .bind(NotifType::LostKeyReported.title())
+    .bind(body)
+    .bind(report_id)
+    .bind(vec![HOST_ROLE.to_string(), "paralegal".to_string()])
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
 /// Records a pending report for a lawyer whose key is now `compromised` and notifies every
 /// active Host and paralegal once. `Ok(None)` when nothing new was recorded (already pending,
 /// or the key is not marked compromised), in which case nobody is notified.

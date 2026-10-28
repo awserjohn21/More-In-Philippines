@@ -1326,6 +1326,24 @@ async fn main() -> std::io::Result<()> {
                                     .wrap(from_fn(require_approved_lawyer_role))
                                     .route("", web::patch().to(update_payment_settings)),
                             )
+                            // A lawyer re-registered after losing a key links the old account; works
+                            // before approval, so the plain role guard (registered before bearer auth).
+                            .service(
+                                web::scope("/lawyer/previous_account")
+                                    .wrap(from_fn(require_lawyer_role))
+                                    .route(
+                                        "",
+                                        web::get().to(
+                                            crate::components::api::lawyer_previous_account::get_previous_account,
+                                        ),
+                                    )
+                                    .route(
+                                        "/link",
+                                        web::post().to(
+                                            crate::components::api::lawyer_previous_account::link_previous_account,
+                                        ),
+                                    ),
+                            )
                             .service(
                                 web::scope("/user/practice_areas")
                                     .wrap(from_fn(require_lawyer_role))

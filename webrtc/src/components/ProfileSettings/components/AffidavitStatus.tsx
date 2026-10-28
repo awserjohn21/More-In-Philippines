@@ -30,6 +30,7 @@ import AffidavitScreening from "../../Admin/Auth/signup/affidavitScreening";
 import FaceVerification from "../../Admin/Auth/signup/faceVerification";
 import { WEB_LAWYER_SIGNUP_ENABLED } from "../../../config/api";
 import { useProductName } from "../../States/BrandingState";
+import PreviousAccountCard from "./PreviousAccountCard";
 
 interface AffidavitStatusProps {
   npub: string;
@@ -335,6 +336,7 @@ export default function AffidavitStatus({ npub }: AffidavitStatusProps) {
 
   return (
     <Stack spacing={3}>
+      <PreviousAccountCard />
       <Card sx={{ boxShadow: "0 2px 12px rgba(0,0,0,0.06)" }}>
         <CardContent>
           <Typography variant="h6" sx={{ fontWeight: 700, mb: 1 }}>
