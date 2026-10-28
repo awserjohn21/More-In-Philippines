@@ -109,9 +109,10 @@ follows, read in the code and MoreInLaw - Offline's docs, not tried:
 
 ### A.4 What is different: secrets in history (2026-10-14)
 
-Since 2026-10-15 none of this history is published; what matters is what
-is still at `HEAD` (the test-persona nsecs in `NOSTR_INTEGRATIONS.md`), and
-the live credential, readable on private GitHub today and still to rotate.
+Since 2026-10-15 none of this history is published; what matters is the
+live credential, readable on private GitHub today and still to rotate. The
+four test-persona nsecs in `NOSTR_INTEGRATIONS.md` are published on purpose
+(the user's decision 2026-10-27: MoreInLaw - Online is the development environment, real users' instances come from MoreInPhilippines), so they are on `made-up-allow.txt`.
 
 Every version of every file under 2 MB in history, dumps and binaries
 excluded (7,694 blobs), was scanned for recognisable secret formats: Nostr
@@ -158,8 +159,9 @@ branches (VD 3.1, step 5).
   stays private for good.
 - **`main`'s files must be clean first.** The commit is made from `main`'s
   tree as it is: `dump.sql`, `dump.sql.*` and the `*.dump` backups leave
-  `main` (CI moves to a fixture without personal data, AD.6), and the
-  test-persona nsecs leave `NOSTR_INTEGRATIONS.md`, before migration day.
+  `main` (CI moves to a fixture without personal data, AD.6), before
+  migration day. The test-persona nsecs in `NOSTR_INTEGRATIONS.md` stay
+  (2026-10-27, A.4).
   Then the single commit is scanned (AD.5, AD.7).
 - **Made once, then pushed to both:** GitHub first, because a mistake there
   can be deleted and redone; gitworkshop last, because a push there is public
@@ -193,8 +195,8 @@ readable on private GitHub today, and stays so on the archived repository.
 
 1. **Rotate the live secrets (AD.7).** The live credential; confirm the old database
    password was changed.
-2. **Clean `main`'s files (AD.5, AD.7).** Remove the dumps and backups and
-   the test-persona nsecs from `main`, then scan the tree with gitleaks or
+2. **Clean `main`'s files (AD.5, AD.7).** Remove the dumps and backups from
+   `main` (the backups went 2026-10-27), then scan the tree with gitleaks or
    trufflehog and for user rows. No history is rewritten.
 3. **CI fixture without personal data (AD.6).** Comes before 2: CI loads
    `dump.sql` today. Built 2026-10-16: `make-clean-fixture.py` writes made-up
@@ -227,7 +229,12 @@ readable on private GitHub today, and stays so on the archived repository.
     the workflow runs first) were written on 2026-10-21; integration legs
     build the fixture into their images through
     `webrtc/ci/ngit/docker-compose.ngit.yaml`, since the guard refuses folder
-    mounts. Not yet run on the coordinator.
+    mounts. Not yet run on the coordinator. On 2026-10-27 a saved cargo
+    target went corrupt and failed every later `code-quality` run (rustc
+    E0786), so that job now builds once right after restoring its cache and
+    deletes a corrupt target first (`discard-corrupt-target.sh`, tested in
+    `tests/` and by the drift test). Clearing a cache by hand is in
+    `MIGRATION_GUIDE.md`, "When something goes wrong".
 11. **The push guard (GD.11).** MoreInLaw - Offline's GD.14. Built 2026-10-20:
     `webrtc/scripts/gitworkshop/hooks/pre-push` refuses real data, GitHub's
     history, and any author, committer or tagger not `<npub> <npub>`.
@@ -287,12 +294,13 @@ with no remote, after doing C17 there; item 6's checks ran on
 `autodrafter-test`. Items 4, 5 and 7 are not rehearsed. `<team-repo>` is GD.3's name, `<new-github-url>`
 GD.5's.
 
-1. **Freeze GitHub (GS.1), and take `main` alone.** First, on `main`, delete
-   what `webrtc/scripts/gitworkshop/leave-out.txt` lists (the five backups;
-   the "Dummy Accounts" section with its nsecs in `NOSTR_INTEGRATIONS.md`,
-   keeping the rest of that doc; `GeoLite2-Country.mmdb`, unused, whose
-   licence forbids publishing it, GD.8) and empty the list, so the one commit is
-   `main` exactly. **Before C17 swaps the made-up files in, copy the real
+1. **Freeze GitHub (GS.1), and take `main` alone.** The five backups and
+   `GeoLite2-Country.mmdb` (unused, its licence forbids publishing it, GD.8)
+   were deleted on `teammate-c-dev` 2026-10-27 and `leave-out.txt` emptied, reaching
+   `main` with `teammate-c-dev`'s pull request; if anything is listed there again,
+   delete it from `main` and empty the list, so the one commit is `main`
+   exactly. The "Dummy Accounts" section of `NOSTR_INTEGRATIONS.md` stays and is
+   published (A.4). **Before C17 swaps the made-up files in, copy the real
    `webrtc/db/dump.sql` and `webrtc/postman/` somewhere private outside the
    repository:** the guard compares against them, and after C17 `main` no
    longer has them. In a clone of `main-dev-gh/MIL-Online`, check `main`'s
@@ -321,10 +329,10 @@ GD.5's.
    ```
    Rehearsed: the guard found nothing real; gitleaks found the six known
    harmless values (AD.7's row).
-   Also on `main` before the commit: point the migrations job's
-   `BASE_REPO_URL` in `.ngit/act/workflows/ci.yml` at
+   The migrations job's `BASE_REPO_URL` in `.ngit/act/workflows/ci.yml`
+   already points at
    `https://relay.ngit.dev/npub10s66qv7qjlrvpscqt87nguln2ug69d39j2qnk74agkgz07dswhvs0hw08v/MoreInLaw-Online.git`
-   (AD.2). Until then it reads `autodrafter-test`'s `main`.
+   (AD.2, changed 2026-10-27); check that `main` still says so.
 2. **Make the one commit.**
    ```bash
    T=npub10s66qv7qjlrvpscqt87nguln2ug69d39j2qnk74agkgz07dswhvs0hw08v

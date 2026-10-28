@@ -26,7 +26,6 @@ MIL-Online/
 ├── webrtc/               # the app: React frontend, Rust backend, paywall. Work happens here.
 ├── db/migrations/        # numbered SQL migrations, shared across branches
 ├── docs/                 # feature write-ups with screenshots
-├── db_backups/           # real database dumps, ~30 MB each. Do not add more
 └── .github/              # CI, error-handling rules, PR conventions
 ```
 

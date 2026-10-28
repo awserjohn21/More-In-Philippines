@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useParams, useLocation } from 'react-router-dom';
-import { useAppNavigate } from '../../hooks/useAppNavigate';
+import { useAppNavigate, useIsEmbedded } from '../../hooks/useAppNavigate';
 import { keyframes } from '@emotion/react';
 import {
   Box,
@@ -134,6 +134,7 @@ export default function BookingPage() {
   const { lawyerId } = useParams<{ lawyerId: string }>();
   const location = useLocation();
   const navigate = useAppNavigate();
+  const embedded = useIsEmbedded();
   /**
    * The lawyer normally arrives in `location.state` from whichever card was clicked, which
    * is why this page never fetched one. But any entry point that isn't a card click has only
@@ -594,8 +595,8 @@ export default function BookingPage() {
   );
 
   return (
-    <Box sx={{ minHeight: '100vh', bgcolor: 'background.default', display: 'flex', justifyContent: 'center', py: 6, px: 2 }}>
-      <Card sx={{ maxWidth: step === 'schedule' ? 1200 : 900, width: '100%', p: { xs: 2, sm: 4 }, height: 'fit-content' }}>
+    <Box sx={{ minHeight: embedded ? 'auto' : '100vh', bgcolor: 'background.default', display: 'flex', justifyContent: 'center', py: embedded ? 1 : 6, px: embedded ? 0 : 2 }}>
+      <Card sx={{ maxWidth: step === 'schedule' ? 1200 : 900, width: '100%', p: { xs: 2, sm: 4 }, height: 'fit-content', ...(embedded && { boxShadow: 'none', bgcolor: 'transparent', backgroundImage: 'none' }) }}>
         {Header}
 
         {step === 'schedule' && (
@@ -617,7 +618,7 @@ export default function BookingPage() {
                 sx={{
                   display: 'grid',
                   gridTemplateColumns: '1fr',
-                  gap: 4,
+                  gap: embedded ? 2.5 : 4,
                   // Exact ~720px stack breakpoint per the Client-View brief's
                   // mobile spec — not one of MUI's default breakpoints.
                   '@media (min-width:720px)': { gridTemplateColumns: '1fr 1fr' },
@@ -657,7 +658,7 @@ export default function BookingPage() {
                               >
                                 {group.label}
                               </Typography>
-                              <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 1 }}>
+                              <Box sx={{ display: 'grid', gridTemplateColumns: embedded ? 'repeat(3, 1fr)' : '1fr 1fr', gap: 1 }}>
                                 {group.slots.map((slot: TimeSlot) => {
                                   const isSelected = selectedSlot?.id === slot.id;
                                   const isTaken = !slot.available;
@@ -669,8 +670,9 @@ export default function BookingPage() {
                                       variant={isSelected ? 'contained' : 'outlined'}
                                       onClick={() => setSelectedSlot(slot)}
                                       sx={{
-                                        justifyContent: 'flex-start',
+                                        justifyContent: embedded ? 'center' : 'flex-start',
                                         textDecoration: isTaken ? 'line-through' : 'none',
+                                        ...(embedded && { minHeight: 44, fontFamily: '"DM Mono", ui-monospace, monospace' }),
                                       }}
                                     >
                                       {slot.display}

@@ -1,18 +1,2 @@
 # Files to-gitworkshop.sh leaves out of the copy it sends to gitworkshop.
-# They stay on GitHub, unchanged, until migration day, when C17 deletes the
-# backups and the keys section from main and this list is emptied.
 # Exact paths from the repository root, one per line.
-
-# Copies of the shared test database: real users' data.
-shared_auto_db_backup_20260807_1646.dump
-shared_auto_db_backup_20260810_0925.dump
-shared_auto_db_backup_20260810_1543.dump
-shared_auto_db_backup_20260917_1629_pre068.dump
-db_backups/shared_auto_db_backup_20260825_1102_pre051.dump
-
-# Lists four test lawyer accounts with their nsecs, which log in as them.
-webrtc/docs/nostr/NOSTR_INTEGRATIONS.md
-
-# MaxMind's GeoLite2 database: its licence forbids disclosing it (§6.1).
-# Unused by the code since it was added.
-webrtc/src-rust/data/GeoLite2-Country.mmdb

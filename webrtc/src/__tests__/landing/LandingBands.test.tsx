@@ -6,7 +6,7 @@ import { ThemeProvider } from "@mui/material/styles";
 import App from "../../App";
 import { EMPTY_BRANDING, useBrandingState } from "../../components/States/BrandingState";
 import { applyBranding, lightTheme } from "../../theme";
-import { ANDROID_APP_FILE_ID, ANDROID_APP_URL } from "../../config/androidApp";
+import { ANDROID_APP_FILE_ID, ANDROID_APP_URL, ANDROID_DRIVE_API_KEY, androidAppUrl } from "../../config/androidApp";
 
 jest.mock("../../components/Utils/apiClient", () => ({
   __esModule: true,
@@ -79,13 +79,24 @@ describe("landing bands", () => {
     const bar = await screen.findByTestId("public-nav");
     const link = within(bar).getByRole("link", { name: "Get the Android app" });
     expect(link).toHaveAttribute("href", ANDROID_APP_URL);
+    expect(link).toHaveAttribute("referrerpolicy", "no-referrer");
+    expect(within(link).getByTestId("AndroidIcon")).toBeInTheDocument();
+  });
+
+  it("footer badge starts the Android app download straight from Google Drive", async () => {
+    renderApp();
+    const footer = await screen.findByRole("contentinfo");
+    const link = within(footer).getByRole("link", { name: "Get the Android app" });
+    expect(link).toHaveAttribute("href", ANDROID_APP_URL);
     expect(link).not.toHaveAttribute("target");
     expect(link).toHaveAttribute("referrerpolicy", "no-referrer");
     expect(within(link).getByTestId("AndroidIcon")).toBeInTheDocument();
+    // Chrome asks before saving any APK, whatever the site does; its button reads "Download anyway".
+    expect(link).toHaveAccessibleDescription('Your browser may ask you to confirm. Tap "Download anyway".');
+    // The Drive API serves the file to visitors signed in to Google too, without Drive's own page.
+    expect(ANDROID_APP_URL).toContain("https://www.googleapis.com/drive/v3/files/");
     expect(ANDROID_APP_FILE_ID).toMatch(/^[\w-]{20,}$/);
-    expect(ANDROID_APP_URL).toBe(
-      `https://drive.usercontent.google.com/download?id=${ANDROID_APP_FILE_ID}&export=download&confirm=t`,
-    );
+    expect(ANDROID_APP_URL).toBe(androidAppUrl(ANDROID_APP_FILE_ID, ANDROID_DRIVE_API_KEY));
   });
 
   it("renders with a custom light sidebar colour", async () => {

@@ -10,6 +10,7 @@
 // Completed, Cancelled).
 
 import { useState, useEffect, useMemo, useRef } from 'react';
+import { useEmbedSheet } from '../Routes/EmbedSheet';
 import { useAppNavigate } from '../../hooks/useAppNavigate';
 import {
   Box,
@@ -725,6 +726,7 @@ export function FilterBar({ areas, selectedArea, onAreaChange }: { areas: string
 // changes; a failed fetch shows "Could not load lawyers. Please try again."
 function CHome() {
   const navigate = useAppNavigate();
+  const sheet = useEmbedSheet();
   const theme = useTheme();
   // Mobile pass: tighter spacing + fewer visible neighbors so peeking cards
   // don't overflow a phone-width viewport (the stage now clips via
@@ -1069,7 +1071,7 @@ function CHome() {
                     variant="grid"
                     roomActive={!!activeLawyerRooms[lawyer.id]}
                     onJoin={(l) => setPreviewLawyer(l)}
-                    onBook={(l) => navigate(`/book/${l.id}`, { state: { lawyer: l } })}
+                    onBook={(l) => sheet.open(`/book/${l.id}`, { lawyer: l })}
                   />
                 ))}
               </Box>
@@ -1157,7 +1159,7 @@ function CHome() {
                           lawyer={lawyer}
                           roomActive={!!activeLawyerRooms[lawyer.id]}
                           onJoin={(l) => setPreviewLawyer(l)}
-                          onBook={(l) => navigate(`/book/${l.id}`, { state: { lawyer: l } })}
+                          onBook={(l) => sheet.open(`/book/${l.id}`, { lawyer: l })}
                         />
                       </Box>
                     );
@@ -1266,6 +1268,7 @@ function CHome() {
             onClose={() => setPreviewLawyer(null)}
           />
         )}
+        {sheet.element}
       </Container>
     </Box>
   );

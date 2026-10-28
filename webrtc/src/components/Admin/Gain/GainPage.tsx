@@ -12,6 +12,7 @@ import api from '../../Utils/apiClient';
 import { PAYWALL_SERVER_URL } from '../../../config/api';
 import { CollapsibleSection } from '../../Utils/LawyerPrimitives';
 import MonthlyProBonoCodeManager from '../../ProfileSettings/components/ProBonoCodeManager';
+import { useIsEmbedded } from '../../../hooks/useAppNavigate';
 
 interface OnchainPayment {
   payment_id: number;
@@ -50,6 +51,7 @@ const STATUS_COLOR: Record<OnchainPayment['status'], 'success' | 'info' | 'warni
 // Shows pro bono codes and the lawyer's recent on-chain payments. The payment log is read from the
 // payment server, so it can fail on its own while the rest of the page loads.
 export default function GainPage() {
+  const embedded = useIsEmbedded();
   const [lawyerId, setLawyerId] = useState<number | null>(null);
   const [payments, setPayments] = useState<OnchainPayment[]>([]);
   const [paymentsLoading, setPaymentsLoading] = useState(true);
@@ -91,13 +93,13 @@ export default function GainPage() {
   }, [lawyerId]);
 
   return (
-    <Box sx={{ minHeight: '100vh', bgcolor: 'background.default', display: 'flex', flexDirection: 'column' }}>
+    <Box sx={{ minHeight: embedded ? 'auto' : '100vh', bgcolor: 'background.default', display: 'flex', flexDirection: 'column' }}>
       <Box sx={{ flex: 1, overflowY: 'auto' }}>
-        <Container maxWidth={false} sx={{ maxWidth: 1100, py: { xs: 3, md: 4 } }}>
+        <Container maxWidth={false} sx={{ maxWidth: 1100, py: embedded ? 2 : { xs: 3, md: 4 }, px: embedded ? 2 : undefined }}>
           <Typography variant="caption" color="text.secondary" sx={{ textTransform: 'uppercase', letterSpacing: '0.18em' }}>
             Payout &amp; Pro Bono
           </Typography>
-          <Typography sx={{ fontFamily: '"Cormorant Garamond", serif', fontSize: '2.3rem', mt: 0.5, mb: 3 }}>
+          <Typography sx={{ fontFamily: '"Cormorant Garamond", serif', fontSize: embedded ? '1.9rem' : '2.3rem', mt: 0.5, mb: embedded ? 2 : 3 }}>
             Gain
           </Typography>
 
@@ -149,7 +151,7 @@ export default function GainPage() {
                   >
                     <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.25, flexShrink: 0 }}>
                       <Chip label={p.status} size="small" color={STATUS_COLOR[p.status]} sx={{ flexShrink: 0, textTransform: 'capitalize' }} />
-                      <Typography variant="body2" sx={{ fontWeight: 600, flexShrink: 0 }}>
+                      <Typography variant="body2" sx={{ fontWeight: 600, flexShrink: 0, fontVariantNumeric: 'tabular-nums' }}>
                         {p.lawyer_amount_sats.toLocaleString()} sats
                       </Typography>
                     </Box>
