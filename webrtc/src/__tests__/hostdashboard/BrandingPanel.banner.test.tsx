@@ -31,18 +31,28 @@ beforeEach(() => {
   mockedApi.get.mockResolvedValue({ data: branding });
 });
 
-describe('BrandingPanel landing banner', () => {
-  it('sends the headline and image on save', async () => {
-    mockedApi.put.mockResolvedValue({
-      data: { ...branding, banner_headline: 'Justice, simplified' },
-    });
+describe('BrandingPanel top bar image', () => {
+  it('has no headline field and leaves the headline alone on save', async () => {
+    mockedApi.put.mockResolvedValue({ data: branding });
     renderPanel();
-    fireEvent.change(await screen.findByLabelText('Banner headline'), { target: { value: 'Justice, simplified' } });
-    expect(screen.getByTestId('banner-preview')).toHaveTextContent('Justice, simplified');
+    await screen.findByText('Top bar image');
+    expect(screen.queryByLabelText('Banner headline')).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText(/welcome line/i), { target: { value: 'Hi' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save for everyone' }));
 
     await waitFor(() => expect(mockedApi.put).toHaveBeenCalled());
-    expect(mockedApi.put.mock.calls[0][1]).toMatchObject({ banner_headline: 'Justice, simplified', banner_image_data_url: null });
+    const body = mockedApi.put.mock.calls[0][1];
+    expect(body).not.toHaveProperty('banner_headline');
+    expect(body).toMatchObject({ banner_image_data_url: null });
+  });
+
+  it('previews the image behind a mini top bar with the firm name', async () => {
+    mockedApi.get.mockResolvedValue({ data: { ...branding, product_name: 'Cruz Law', banner_image_data_url: 'data:image/png;base64,AAAA' } });
+    renderPanel();
+    const bar = await screen.findByTestId('topbar-preview');
+    expect(bar).toHaveTextContent('Cruz Law');
+    expect(bar).toHaveStyle({ backgroundImage: expect.stringContaining('data:image/png;base64,AAAA') });
+    expect(screen.queryByTestId('banner-preview')).not.toBeInTheDocument();
   });
 
   it('rejects an oversized banner image client-side', async () => {
@@ -51,14 +61,14 @@ describe('BrandingPanel landing banner', () => {
     const big = new File([new Uint8Array(2 * 1024 * 1024 + 1)], 'big.png', { type: 'image/png' });
     fireEvent.change(input, { target: { files: [big] } });
     expect(showAlert).toHaveBeenCalledWith(expect.stringMatching(/smaller than 2 MB/), 'warning');
-    expect(screen.queryByRole('button', { name: 'Remove banner image' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Remove top bar image' })).not.toBeInTheDocument();
   });
 
   it('shows the existing banner image and lets it be removed', async () => {
     mockedApi.get.mockResolvedValue({ data: { ...branding, banner_image_data_url: 'data:image/png;base64,AAAA' } });
     renderPanel();
-    fireEvent.click(await screen.findByRole('button', { name: 'Remove banner image' }));
-    expect(screen.queryByRole('button', { name: 'Remove banner image' })).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Upload banner image' })).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole('button', { name: 'Remove top bar image' }));
+    expect(screen.queryByRole('button', { name: 'Remove top bar image' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Upload top bar image' })).toBeInTheDocument();
   });
 });

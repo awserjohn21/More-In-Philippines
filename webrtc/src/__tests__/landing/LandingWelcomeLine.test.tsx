@@ -1,6 +1,5 @@
 /**
- * The landing page shows only what the host configured: a welcome line when one is set,
- * and no fallback tagline otherwise.
+ * The landing page no longer shows the welcome line (it lives on About) or any fallback tagline.
  */
 
 import { render, screen, waitFor } from "@testing-library/react";
@@ -37,12 +36,13 @@ describe("landing page welcome line", () => {
     useBrandingState.setState({ branding: EMPTY_BRANDING });
   });
 
-  it("shows the host's welcome line", async () => {
+  it("does not show the host's welcome line", async () => {
     useBrandingState.setState({
       branding: { ...EMPTY_BRANDING, welcome_line: "Welcome to main-dev Law." },
     });
     renderApp();
-    expect(await screen.findByText("Welcome to main-dev Law.")).toBeInTheDocument();
+    await waitFor(() => expect(screen.getAllByText("Log In").length).toBeGreaterThan(0));
+    expect(screen.queryByText("Welcome to main-dev Law.")).toBeNull();
   });
 
   it("shows no tagline when none is set", async () => {

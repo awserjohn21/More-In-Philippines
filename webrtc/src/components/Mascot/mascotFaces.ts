@@ -3,7 +3,7 @@ export type Brows = "worried" | "kind";
 
 export type StatusFace = "notFound" | "crashed" | "forbidden" | "offline";
 /** Every mood the mascot can draw: the status pages plus the Branding page's helper. */
-export type MascotMood = StatusFace | "helper";
+export type MascotMood = StatusFace | "helper" | "finder";
 
 export type Expression = {
   mouth: Mouth;
@@ -32,4 +32,5 @@ export const STATUS_FACES: Record<StatusFace, Expression> = {
 export const MASCOT_FACES: Record<MascotMood, Expression> = {
   ...STATUS_FACES,
   helper: { mouth: "smile", sway: "tilt", blush: 0.6, pace: 1.1, lift: 0.8, label: "Paper mascot holding a paintbrush, helping with your branding" },
+  finder: { mouth: "smile", looking: true, blush: 0.6, pace: 1.2, lift: 0.8, label: "Paper mascot with a magnifying glass, helping you find a lawyer" },
 };

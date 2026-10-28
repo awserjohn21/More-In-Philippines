@@ -60,9 +60,20 @@ describe("landing lawyer search", () => {
     expect(names(list)).toEqual(["Jose Cruz"]);
 
     await user.clear(screen.getByRole("searchbox", { name: "Search lawyers" }));
-    await user.click(screen.getByRole("combobox", { name: "Practice area" }));
-    await user.click(await screen.findByRole("option", { name: "Family Law" }));
+    const filter = screen.getByRole("button", { name: "Filter" });
+    expect(filter).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("button", { name: "Family Law" })).not.toBeInTheDocument();
+    await user.click(filter);
+    expect(filter).toHaveAttribute("aria-expanded", "true");
+    await user.click(await screen.findByRole("button", { name: "Family Law" }));
     expect(names(list)).toEqual(["Maria Reyes", "Ana Santos"]);
+
+    // Collapsed, the button names the active area and can clear it.
+    await user.click(filter);
+    expect(screen.getByRole("button", { name: /Filter: Family Law/ })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Clear practice area filter" }));
+    expect(names(list)).toHaveLength(3);
+    expect(screen.getByRole("button", { name: "Filter" })).toBeInTheDocument();
   });
 
   it("says so when nothing matches", async () => {

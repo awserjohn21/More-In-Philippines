@@ -22,6 +22,8 @@ import MenuIcon from '@mui/icons-material/Menu';
 import Logomark from './Logomark';
 import { useTokenState } from '../States/AuthStates';
 import { ROLE_HOME } from '../Auth/loginPolicy';
+import { useBrandingState } from '../States/BrandingState';
+import { topBarBackground } from '../Landing/landingHero';
 
 /**
  * The landing page's own sticky nav (App.tsx), lifted out so other public
@@ -41,22 +43,35 @@ export default function PublicNav() {
   const authContext = useTokenState((s) => s.authContext);
   const accountHome = accessToken && authContext ? ROLE_HOME[authContext] : null;
 
+  const bannerImage = useBrandingState((s) => s.branding.banner_image_data_url);
+  // Over the Host's image the bar is dark, so its text and buttons switch to the on-dark colour.
+  // `brand` is absent under a bare MUI theme (some tests); the image path then falls back to white.
+  const onDark = theme.palette.brand?.onDark ?? '#fff';
+  const ink = bannerImage ? onDark : theme.palette.text.primary;
+  const linkInk = bannerImage ? alpha(onDark, 0.85) : 'text.secondary';
+  const outlinedSx = bannerImage ? { color: onDark, borderColor: alpha(onDark, 0.7), '&:hover': { borderColor: onDark, bgcolor: alpha(onDark, 0.12) } } : {};
+
   return (
     <>
       <AppBar
         position="sticky"
         elevation={0}
-        sx={{
-          bgcolor: (t) => alpha(t.palette.background.default, 0.86),
-          backdropFilter: 'blur(8px)',
-          borderBottom: '1px solid',
-          borderColor: 'divider',
-        }}
+        data-testid="public-nav"
+        sx={
+          bannerImage
+            ? { background: topBarBackground(theme, bannerImage), color: onDark, borderBottom: '1px solid', borderColor: alpha(onDark, 0.18) }
+            : {
+                bgcolor: (t) => alpha(t.palette.background.default, 0.86),
+                backdropFilter: 'blur(8px)',
+                borderBottom: '1px solid',
+                borderColor: 'divider',
+              }
+        }
       >
         <Container maxWidth="lg">
           <Toolbar disableGutters sx={{ justifyContent: 'space-between', minHeight: { xs: 60, md: 68 } }}>
             <Box sx={{ cursor: 'pointer' }} onClick={() => navigate('/')}>
-              <Logomark color={theme.palette.text.primary} />
+              <Logomark color={ink} />
             </Box>
 
             {isMobile ? (
@@ -75,7 +90,7 @@ export default function PublicNav() {
                     <Button
                       variant="outlined"
                       onClick={() => navigate('/signup')}
-                      sx={{ textTransform: 'uppercase', fontWeight: 600, fontSize: '0.72rem', letterSpacing: '0.06em', borderRadius: 999, px: 2, minHeight: 40 }}
+                      sx={{ ...outlinedSx, textTransform: 'uppercase', fontWeight: 600, fontSize: '0.72rem', letterSpacing: '0.06em', borderRadius: 999, px: 2, minHeight: 40 }}
                     >
                       Sign Up
                     </Button>
@@ -88,13 +103,13 @@ export default function PublicNav() {
                     </Button>
                   </>
                 )}
-                <IconButton aria-label="Open menu" onClick={() => setDrawerOpen(true)} sx={{ color: 'text.primary' }}>
+                <IconButton aria-label="Open menu" onClick={() => setDrawerOpen(true)} sx={{ color: ink }}>
                   <MenuIcon />
                 </IconButton>
               </Stack>
             ) : (
               <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
-                <Button onClick={() => navigate('/organizations')} sx={{ color: 'text.secondary', textTransform: 'uppercase', fontWeight: 500, fontSize: '0.78rem', letterSpacing: '0.08em' }}>
+                <Button onClick={() => navigate('/organizations')} sx={{ color: linkInk, textTransform: 'uppercase', fontWeight: 500, fontSize: '0.78rem', letterSpacing: '0.08em' }}>
                   Organizations
                 </Button>
                 {accountHome ? (
@@ -110,7 +125,7 @@ export default function PublicNav() {
                     <Button
                       variant="outlined"
                       onClick={() => navigate('/signup')}
-                      sx={{ textTransform: 'uppercase', fontWeight: 600, fontSize: '0.78rem', letterSpacing: '0.08em', borderRadius: 999, px: 2.5 }}
+                      sx={{ ...outlinedSx, textTransform: 'uppercase', fontWeight: 600, fontSize: '0.78rem', letterSpacing: '0.08em', borderRadius: 999, px: 2.5 }}
                     >
                       Sign Up
                     </Button>

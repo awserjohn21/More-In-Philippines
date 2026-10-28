@@ -1,0 +1,244 @@
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { Box, ButtonBase, Chip, Divider, Link, Typography, alpha, useMediaQuery } from '@mui/material';
+import VolunteerActivismOutlinedIcon from '@mui/icons-material/VolunteerActivismOutlined';
+import WorkOutlineIcon from '@mui/icons-material/WorkOutlineOutlined';
+import ChevronRightIcon from '@mui/icons-material/ChevronRight';
+import { useProductName } from '../States/BrandingState';
+import type { Lawyer } from '../Client/Lawyers/LawyerCard';
+import { areaCounts } from './areaCounts';
+import { LANDING_TIPS, TIP_MS } from './landingTips';
+import PaperMascot from '../Mascot/PaperMascot';
+import { mascotSx, useBoop } from '../Mascot/mascotMotion';
+
+const headingSx = { fontSize: '0.95rem', fontWeight: 700, lineHeight: 1.3 } as const;
+
+/** Practice areas with a lawyer count, as chips in the side column; picking one filters the list. */
+export function PracticeAreaTiles({ lawyers, onPickArea }: { lawyers: Lawyer[]; onPickArea: (area: string) => void }) {
+  const tiles = useMemo(() => areaCounts(lawyers), [lawyers]);
+  if (tiles.length === 0) return null;
+  return (
+    <Box component="section" aria-labelledby="landing-areas">
+      <Divider sx={{ my: 2 }} />
+      <Typography id="landing-areas" component="h3" sx={{ ...headingSx, mb: 1 }}>
+        Browse by practice area
+      </Typography>
+      <Box role="list" sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.75 }}>
+        {tiles.map(({ area, count }) => (
+          <Box key={area} role="listitem">
+            <Chip
+              label={`${area} · ${count}`}
+              size="small"
+              variant="outlined"
+              onClick={() => onPickArea(area)}
+              aria-label={`Show ${area} lawyers (${count})`}
+            />
+          </Box>
+        ))}
+      </Box>
+    </Box>
+  );
+}
+
+function PromoRow({ icon, title, text, onClick }: { icon: ReactNode; title: string; text: string; onClick: () => void }) {
+  return (
+    <ButtonBase
+      onClick={onClick}
+      sx={{
+        width: '100%',
+        justifyContent: 'flex-start',
+        textAlign: 'left',
+        gap: 1.5,
+        p: 1.25,
+        borderRadius: 2,
+        '&:hover': { bgcolor: (t) => alpha(t.palette.primary.main, 0.06) },
+        '&.Mui-focusVisible': { outline: '2px solid', outlineColor: 'primary.main', outlineOffset: 1 },
+      }}
+    >
+      <Box
+        aria-hidden
+        sx={{
+          display: 'grid',
+          placeItems: 'center',
+          width: 40,
+          height: 40,
+          flexShrink: 0,
+          borderRadius: '50%',
+          color: 'primary.main',
+          bgcolor: (t) => alpha(t.palette.primary.main, 0.12),
+        }}
+      >
+        {icon}
+      </Box>
+      <Box sx={{ minWidth: 0, flex: 1 }}>
+        <Typography component="span" sx={{ ...headingSx, display: 'block' }}>
+          {title}
+        </Typography>
+        <Typography component="span" variant="body2" color="text.secondary" sx={{ display: 'block', lineHeight: 1.45 }}>
+          {text}
+        </Typography>
+      </Box>
+      <ChevronRightIcon sx={{ color: 'text.secondary', flexShrink: 0 }} aria-hidden />
+    </ButtonBase>
+  );
+}
+
+/** "Get started": one quiet card with a row for Pro Bono and a row for lawyers, each row the
+ *  whole button. Stacked in the side column (`stack`); rows side by side above the list on
+ *  smaller screens (`strip`). */
+export function LandingPromos({ layout }: { layout: 'stack' | 'strip' }) {
+  const navigate = useNavigate();
+  const productName = useProductName();
+  const rows = [
+    <PromoRow
+      key="probono"
+      icon={<VolunteerActivismOutlinedIcon fontSize="small" />}
+      title="Need free legal help?"
+      text="Request Pro Bono after creating a free account."
+      onClick={() => navigate('/signup')}
+    />,
+    <PromoRow
+      key="join"
+      icon={<WorkOutlineIcon fontSize="small" />}
+      title="Are you a lawyer?"
+      text={`Apply to join the verified lawyers on ${productName}.`}
+      onClick={() => navigate('/admin/signup')}
+    />,
+  ];
+
+  return (
+    <Box
+      component="section"
+      aria-labelledby="landing-get-started"
+      sx={{
+        borderRadius: 3,
+        border: '1px solid',
+        borderColor: 'divider',
+        bgcolor: (t) => alpha(t.palette.primary.main, t.palette.mode === 'dark' ? 0.08 : 0.04),
+        p: 1.5,
+      }}
+    >
+      <Typography id="landing-get-started" component="h3" sx={{ ...headingSx, px: 1.25, pt: 0.5, pb: 0.5 }}>
+        Get started
+      </Typography>
+      <Box sx={{ display: 'grid', gap: 0.5, gridTemplateColumns: layout === 'strip' ? { xs: '1fr', sm: 'repeat(2, minmax(0, 1fr))' } : '1fr' }}>
+        {rows}
+      </Box>
+      <Typography variant="caption" color="text.secondary" sx={{ display: 'block', px: 1.25, pt: 0.75 }}>
+        Already have an account?{' '}
+        <Link component="button" type="button" onClick={() => navigate('/login')} sx={{ fontWeight: 600, verticalAlign: 'baseline' }}>
+          Log in
+        </Link>
+      </Typography>
+    </Box>
+  );
+}
+
+/** The paper mascot with a magnifying glass and a short tip, under the practice areas in the
+ *  side column (web only). Shrinks on shorter windows and hides only on very short ones, so it never pushes
+ *  the column into scrolling. */
+export function LandingMascot() {
+  const { booping, boop } = useBoop();
+  const [tip, setTip] = useState(0);
+  const [paused, setPaused] = useState(false);
+  const reduceMotion = useMediaQuery('(prefers-reduced-motion: reduce)');
+
+  // Rotates the tip; paused while hovered or focused, and off for reduced motion (a tap still
+  // moves to the next one).
+  useEffect(() => {
+    if (paused || reduceMotion) return;
+    const id = window.setInterval(() => setTip((i) => (i + 1) % LANDING_TIPS.length), TIP_MS);
+    return () => window.clearInterval(id);
+  }, [paused, reduceMotion]);
+
+  const pause = { onMouseEnter: () => setPaused(true), onMouseLeave: () => setPaused(false), onFocus: () => setPaused(true), onBlur: () => setPaused(false) };
+
+  return (
+    <Box
+      data-testid="landing-mascot"
+      {...pause}
+      sx={{
+        display: 'flex',
+        flexDirection: 'column',
+        alignItems: 'center',
+        gap: 1,
+        // Right under the practice areas, not pushed to the foot of the column: it should sit
+        // above the level of the page controls.
+        mt: 3,
+        '@media (max-height: 760px)': { gap: 0.5, mt: 2, '& svg': { width: '120px !important' }, '& .landing-mascot-tip': { fontSize: '0.75rem' } },
+        '@media (max-height: 620px)': { display: 'none' },
+        // Same disc and fallbacks as StatusPage: the cream mascot needs contrast on a cream page.
+        '--halo': (t) => (t.palette.mode === 'dark' ? t.palette.brand?.surface2 ?? '#1C3138' : t.palette.brand?.surfaceRaise ?? '#EBDCCB'),
+        '--floor': (t) => (t.palette.mode === 'dark' ? 'rgba(0,0,0,0.45)' : 'rgba(16,45,55,0.18)'),
+      }}
+    >
+      <Box
+        sx={{
+          position: 'relative',
+          px: 1.5,
+          py: 1,
+          borderRadius: 2,
+          bgcolor: 'background.paper',
+          border: '1px solid',
+          borderColor: 'divider',
+          maxWidth: 260,
+          // Room for two lines, so the bubble does not jump as tips change length.
+          minHeight: 64,
+          display: 'flex',
+          alignItems: 'center',
+          // Tail pointing down at the mascot.
+          '&::after': {
+            content: '""',
+            position: 'absolute',
+            left: '50%',
+            bottom: -7,
+            width: 12,
+            height: 12,
+            bgcolor: 'background.paper',
+            borderRight: '1px solid',
+            borderBottom: '1px solid',
+            borderColor: 'divider',
+            transform: 'translateX(-50%) rotate(45deg)',
+          },
+        }}
+      >
+        <Typography
+          key={tip}
+          className="landing-mascot-tip"
+          variant="body2"
+          data-testid="landing-mascot-tip"
+          sx={{
+            textAlign: 'center',
+            lineHeight: 1.45,
+            animation: 'mascotTipIn 400ms ease-out both',
+            '@keyframes mascotTipIn': { from: { opacity: 0, transform: 'translateY(4px)' }, to: { opacity: 1, transform: 'none' } },
+            '@media (prefers-reduced-motion: reduce)': { animation: 'none' },
+          }}
+        >
+          {LANDING_TIPS[tip]}
+        </Typography>
+      </Box>
+      <Box
+        component="button"
+        type="button"
+        onClick={() => {
+          boop();
+          setTip((i) => (i + 1) % LANDING_TIPS.length);
+        }}
+        aria-label="Boop the mascot for another tip"
+        sx={{
+          background: 'none',
+          border: 0,
+          p: 0,
+          cursor: 'pointer',
+          borderRadius: 4,
+          '&:focus-visible': { outline: '2px solid', outlineColor: 'primary.main', outlineOffset: 2 },
+          ...mascotSx,
+          '& svg': { ...mascotSx['& svg'], width: 168 },
+        }}
+      >
+        <PaperMascot mood="finder" booping={booping} />
+      </Box>
+    </Box>
+  );
+}

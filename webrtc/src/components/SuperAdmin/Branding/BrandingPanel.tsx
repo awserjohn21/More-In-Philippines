@@ -23,7 +23,7 @@ import { useBrandingState, type HostBranding, DEFAULT_PRODUCT_NAME } from "../..
 import { lightTheme, darkTheme, applyBranding } from "../../../theme";
 import { BRAND_PALETTES, matchPalette, isDefaultSelection, shouldExposeCustom } from "./brandingThemes";
 import BrandingHelper from "./BrandingHelper";
-import { landingDeepest, landingHeroBackground } from "../../Landing/landingHero";
+import { landingBandBackground, landingDeepest, topBarBackground } from "../../Landing/landingHero";
 
 /** Must match `BRAND_ICON_KEYS` in `src-rust/.../structs/host_branding.rs`. */
 const ICON_CHOICES = [
@@ -40,7 +40,6 @@ const ICON_CHOICES = [
 const MAX_LOGO_BYTES = 256 * 1024;
 const ACCEPTED_LOGO_TYPES = ["image/png", "image/jpeg", "image/webp"];
 const MAX_BANNER_BYTES = 2 * 1024 * 1024;
-const MAX_HEADLINE = 80;
 
 const HEX = /^#[0-9a-fA-F]{6}$/;
 
@@ -209,7 +208,6 @@ interface BrandingFields {
   highlight: string;
   iconKey: string;
   logo: string | null;
-  bannerHeadline: string;
   bannerImage: string | null;
 }
 
@@ -221,7 +219,6 @@ const fieldsOf = (b: HostBranding): BrandingFields => ({
   highlight: b.highlight_color ?? "",
   iconKey: b.icon_key ?? "",
   logo: b.logo_data_url ?? null,
-  bannerHeadline: b.banner_headline ?? "",
   bannerImage: b.banner_image_data_url ?? null,
 });
 
@@ -250,7 +247,6 @@ function BrandingPanel() {
   const [highlight, setHighlight] = useState("");
   const [iconKey, setIconKey] = useState("");
   const [logo, setLogo] = useState<string | null>(null);
-  const [bannerHeadline, setBannerHeadline] = useState("");
   const [bannerImage, setBannerImage] = useState<string | null>(null);
   const [saved, setSaved] = useState<BrandingFields | null>(null);
   const [previewMode, setPreviewMode] = useState<"light" | "dark">(appMode === "dark" ? "dark" : "light");
@@ -270,7 +266,6 @@ function BrandingPanel() {
     setHighlight(f.highlight);
     setIconKey(f.iconKey);
     setLogo(f.logo);
-    setBannerHeadline(f.bannerHeadline);
     setBannerImage(f.bannerImage);
   }, []);
 
@@ -318,7 +313,7 @@ function BrandingPanel() {
   const anyInvalid = [accent, sidebar, highlight].some((c) => c !== "" && !HEX.test(c));
 
   const current: BrandingFields = {
-    productName, welcomeLine, accent, sidebar, highlight, iconKey, logo, bannerHeadline, bannerImage,
+    productName, welcomeLine, accent, sidebar, highlight, iconKey, logo, bannerImage,
   };
   const dirty = saved !== null && (Object.keys(current) as (keyof BrandingFields)[]).some((k) => current[k] !== saved[k]);
 
@@ -342,11 +337,11 @@ function BrandingPanel() {
 
   const onPickBanner = (file: File) => {
     if (!ACCEPTED_LOGO_TYPES.includes(file.type)) {
-      showAlert("The banner image must be a PNG, JPEG or WebP image.", "warning");
+      showAlert("The top bar image must be a PNG, JPEG or WebP image.", "warning");
       return;
     }
     if (file.size > MAX_BANNER_BYTES) {
-      showAlert(`The banner image must be smaller than ${MAX_BANNER_BYTES / (1024 * 1024)} MB.`, "warning");
+      showAlert(`The top bar image must be smaller than ${MAX_BANNER_BYTES / (1024 * 1024)} MB.`, "warning");
       return;
     }
     const reader = new FileReader();
@@ -372,7 +367,6 @@ function BrandingPanel() {
         highlight_color: highlight,
         icon_key: iconKey,
         logo_data_url: logo ?? "",
-        banner_headline: bannerHeadline.trim() || null,
         banner_image_data_url: bannerImage,
       });
       hydrate(data);
@@ -462,7 +456,7 @@ function BrandingPanel() {
                 size="small"
                 fullWidth
                 slotProps={{ htmlInput: { maxLength: 160 } }}
-                helperText={`Shown under your name on the home page. Leave empty to show nothing. ${welcomeLine.length}/160`}
+                helperText={`Shown on the About page. Leave empty to show nothing. ${welcomeLine.length}/160`}
               />
             </Stack>
           </Card>
@@ -618,16 +612,10 @@ function BrandingPanel() {
           </Card>
 
           <Card sx={{ p: 2.25 }}>
-            <Typography sx={{ ...sectionLabelSx, mb: 1.25 }}>Landing banner</Typography>
-            <TextField
-              label="Banner headline"
-              value={bannerHeadline}
-              onChange={(e) => setBannerHeadline(e.target.value)}
-              size="small"
-              fullWidth
-              slotProps={{ htmlInput: { maxLength: MAX_HEADLINE } }}
-              helperText={`Big heading on the home page. Leave empty to use the product name. ${bannerHeadline.length}/${MAX_HEADLINE}`}
-            />
+            <Typography sx={{ ...sectionLabelSx, mb: 1.25 }}>Top bar image</Typography>
+            <Typography variant="caption" color="text.secondary" sx={{ display: "block" }}>
+              Shown behind the top bar of the public pages (landing, About, Privacy, Status) under a dark overlay.
+            </Typography>
             <Box sx={{ mt: 1.5 }}>
               {bannerImage && (
                 <Box
@@ -639,11 +627,11 @@ function BrandingPanel() {
               )}
               <Stack direction="row" spacing={1} sx={{ flexWrap: "wrap", gap: 1 }}>
                 <Button variant="outlined" size="small" onClick={() => bannerRef.current?.click()}>
-                  {bannerImage ? "Replace banner image" : "Upload banner image"}
+                  {bannerImage ? "Replace top bar image" : "Upload top bar image"}
                 </Button>
                 {bannerImage && (
                   <Button size="small" color="inherit" onClick={() => setBannerImage(null)}>
-                    Remove banner image
+                    Remove top bar image
                   </Button>
                 )}
               </Stack>
@@ -656,7 +644,7 @@ function BrandingPanel() {
                 onChange={(e) => { const f = e.target.files?.[0]; if (f) onPickBanner(f); e.target.value = ""; }}
               />
               <Typography variant="caption" color="text.secondary" sx={{ mt: 0.5, display: "block" }}>
-                PNG, JPEG or WebP, up to {MAX_BANNER_BYTES / (1024 * 1024)} MB. Shown behind the headline with a dark overlay.
+                PNG, JPEG or WebP, up to {MAX_BANNER_BYTES / (1024 * 1024)} MB.
               </Typography>
             </Box>
           </Card>
@@ -677,7 +665,6 @@ function BrandingPanel() {
             productName={productName}
             welcomeLine={welcomeLine}
             logo={logo}
-            bannerHeadline={bannerHeadline}
             bannerImage={bannerImage}
             anyInvalid={anyInvalid}
           />
@@ -750,37 +737,23 @@ function BrandingPanel() {
               sx={{ borderRadius: 1.5, overflow: "hidden", border: "1px solid", borderColor: "divider", bgcolor: "brand.desk" }}
             >
               <Box
-                data-testid="banner-preview"
+                data-testid="topbar-preview"
                 sx={{
-                  px: 2, py: 3, textAlign: "center", color: "brand.onDark",
-                  background: (t) => landingHeroBackground(t, bannerImage),
+                  px: 1.5, py: 1, display: "flex", alignItems: "center", gap: 1,
+                  ...(bannerImage
+                    ? { background: (t) => topBarBackground(t, bannerImage), color: "brand.onDark" }
+                    : { bgcolor: "background.default", color: "text.primary", borderBottom: "1px solid", borderColor: "divider" }),
                 }}
               >
                 {logo && (
-                  <Box component="img" src={logo} alt="" sx={{ display: "block", mx: "auto", mb: 1, maxHeight: 28, maxWidth: 120, objectFit: "contain" }} />
+                  <Box component="img" src={logo} alt="" sx={{ maxHeight: 22, maxWidth: 90, objectFit: "contain" }} />
                 )}
-                <Typography sx={{ fontFamily: '"Cormorant Garamond", serif', fontWeight: 700, fontSize: "1.5rem", lineHeight: 1.1, overflowWrap: "anywhere" }}>
-                  {bannerHeadline.trim() || productName.trim() || DEFAULT_PRODUCT_NAME}
+                <Typography sx={{ fontWeight: 700, fontSize: "0.85rem", overflowWrap: "anywhere" }}>
+                  {productName.trim() || DEFAULT_PRODUCT_NAME}
                 </Typography>
-                <Box
-                  aria-hidden
-                  sx={{
-                    width: 48, height: 2, mx: "auto", my: 1, borderRadius: 2,
-                    background: (t) => `linear-gradient(90deg, transparent, ${t.palette.brand.goldBright}, transparent)`,
-                  }}
-                />
-                {welcomeLine.trim() ? (
-                  <Typography data-testid="welcome-preview" sx={{ fontSize: "0.85rem", lineHeight: 1.45, color: (t) => alpha(t.palette.brand.onDark, 0.72), overflowWrap: "anywhere" }}>
-                    {welcomeLine}
-                  </Typography>
-                ) : (
-                  <Typography sx={{ fontSize: "0.75rem", fontStyle: "italic", color: (t) => alpha(t.palette.brand.onDark, 0.45) }}>
-                    No welcome line yet
-                  </Typography>
-                )}
               </Box>
               {/* The lawyer listings band, with placeholder cards. */}
-              <Box sx={{ bgcolor: "brand.band", px: 1.5, py: 1.25, borderBottom: "1px solid", borderColor: "divider" }}>
+              <Box sx={{ background: (t) => landingBandBackground(t), px: 1.5, py: 1.25, borderBottom: "1px solid", borderColor: "divider" }}>
                 <Box sx={{ borderLeft: "3px solid", borderColor: "brand.gold", pl: 0.75, mb: 1 }}>
                   <Typography sx={{ fontSize: "0.75rem", fontWeight: 600 }}>Find a lawyer</Typography>
                 </Box>

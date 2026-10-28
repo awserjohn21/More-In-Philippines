@@ -72,18 +72,21 @@ const BURST = Array.from({ length: 7 }, (_, i) => {
 });
 
 // `held` is drawn inside the body so it hops with it; `loose` floats beside it.
+// Held magnifying glass: the 404 page's prop, and the landing page's finder.
+const MAGNIFIER = (
+  <>
+    <path className="pm-ink" d="M108 98 q16 6 32 -10" fill="none" stroke={ink} strokeWidth="3" strokeLinecap="round" />
+    <g className="pm-prop">
+      <line className="pm-ink" x1="134" y1="78" x2="142" y2="88" stroke={ink} strokeWidth="5" strokeLinecap="round" />
+      <circle cx="126" cy="70" r="11" fill={paperDeep} fillOpacity=".55" stroke={gold} strokeWidth="4" />
+      <path d="M120 66 q3 -4 7 -4" fill="none" stroke={paper} strokeWidth="2" strokeLinecap="round" />
+    </g>
+  </>
+);
+
 const PROPS: Record<MascotMood, { held: ReactNode; loose: ReactNode }> = {
   notFound: {
-    held: (
-      <>
-        <path className="pm-ink" d="M108 98 q16 6 32 -10" fill="none" stroke={ink} strokeWidth="3" strokeLinecap="round" />
-        <g className="pm-prop">
-          <line className="pm-ink" x1="134" y1="78" x2="142" y2="88" stroke={ink} strokeWidth="5" strokeLinecap="round" />
-          <circle cx="126" cy="70" r="11" fill={paperDeep} fillOpacity=".55" stroke={gold} strokeWidth="4" />
-          <path d="M120 66 q3 -4 7 -4" fill="none" stroke={paper} strokeWidth="2" strokeLinecap="round" />
-        </g>
-      </>
-    ),
+    held: MAGNIFIER,
     loose: (
       <text className="pm-float" x="6" y="44" fontFamily="DM Mono, ui-monospace, monospace" fontSize="22" fontWeight="500" fill={gold}>?</text>
     ),
@@ -130,6 +133,8 @@ const PROPS: Record<MascotMood, { held: ReactNode; loose: ReactNode }> = {
       </g>
     ),
   },
+  // The 404 page's magnifying glass without its floating "?": searching, not lost.
+  finder: { held: MAGNIFIER, loose: null },
   helper: {
     held: (
       <>

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 
 import api from '../../components/Utils/apiClient';
 import BrandingPanel from '../../components/SuperAdmin/Branding/BrandingPanel';
@@ -25,7 +25,7 @@ describe('BrandingPanel preview', () => {
     mockedApi.get.mockResolvedValue({ data: EMPTY_BRANDING });
     render(<BrandingPanel />);
 
-    // The banner preview also falls back to the name, so read the header preview only.
+    // The top bar preview also shows the name, so read the header preview only.
     const header = await screen.findByTestId('header-preview');
     expect(await within(header).findByText('MOREINLAW')).toBeInTheDocument();
     expect(screen.queryByText(/auto ?drafter/i)).not.toBeInTheDocument();
@@ -39,14 +39,14 @@ describe('BrandingPanel preview', () => {
     expect(await within(header).findByText('CRUZ LAW')).toBeInTheDocument();
   });
 
-  it('shows the welcome line on the landing preview as it is typed', async () => {
-    mockedApi.get.mockResolvedValue({ data: EMPTY_BRANDING });
+  it('shows no hero or welcome line on the landing preview', async () => {
+    mockedApi.get.mockResolvedValue({ data: { ...EMPTY_BRANDING, welcome_line: 'Welcome to Cruz Law.' } });
     render(<BrandingPanel />);
 
     const landing = await screen.findByTestId('landing-preview');
-    expect(within(landing).getByText('No welcome line yet')).toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText(/welcome line/i), { target: { value: 'Welcome to Cruz Law.' } });
-    expect(within(landing).getByTestId('welcome-preview')).toHaveTextContent('Welcome to Cruz Law.');
+    expect(within(landing).getByTestId('topbar-preview')).toBeInTheDocument();
+    expect(within(landing).queryByTestId('banner-preview')).not.toBeInTheDocument();
+    expect(within(landing).queryByText('Welcome to Cruz Law.')).not.toBeInTheDocument();
   });
 
   it('has the mascot offer the next step', async () => {
