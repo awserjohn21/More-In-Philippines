@@ -7,9 +7,10 @@ export const ANDROID_APP_FILE_ID = "1-hJ93W9cxLfCUUtr_pvjKzGPkeUHUakT";
 
 /**
  * A browser key from the company's Google Cloud project, restricted to the Drive API. It is not a
- * secret: it only reads files already shared with anyone who has the link. Empty until one exists.
+ * secret: it only reads files already shared with anyone who has the link. Created 2026-10-28 in
+ * Cloud Shell as "MoreInLaw Android download".
  */
-export const ANDROID_DRIVE_API_KEY = "";
+export const ANDROID_DRIVE_API_KEY = "AIzaSyDtIWwVKDSjEh_SdehkOsA6GiwS2vbvRp0";
 
 /**
  * Where the download button points. Drive's own download address (with `confirm=t` and no

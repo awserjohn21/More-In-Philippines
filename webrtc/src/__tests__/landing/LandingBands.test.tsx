@@ -64,8 +64,10 @@ describe("landing bands", () => {
     expect(link).not.toHaveAttribute("target");
     expect(link).toHaveAttribute("referrerpolicy", "no-referrer");
     expect(within(link).getByTestId("AndroidIcon")).toBeInTheDocument();
-    // Google shows signed-in visitors its "Download anyway" page whatever the link does.
-    expect(link).toHaveAccessibleDescription('If Google asks, tap "Download anyway".');
+    // Chrome asks before saving any APK, whatever the site does; its button reads "Download anyway".
+    expect(link).toHaveAccessibleDescription('Your browser may ask you to confirm. Tap "Download anyway".');
+    // The Drive API serves the file to visitors signed in to Google too, without Drive's own page.
+    expect(ANDROID_APP_URL).toContain("https://www.googleapis.com/drive/v3/files/");
     expect(ANDROID_APP_FILE_ID).toMatch(/^[\w-]{20,}$/);
     expect(ANDROID_APP_URL).toBe(androidAppUrl(ANDROID_APP_FILE_ID, ANDROID_DRIVE_API_KEY));
   });
