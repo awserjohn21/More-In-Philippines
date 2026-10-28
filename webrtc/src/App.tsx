@@ -18,11 +18,14 @@ import { ANDROID_APP_URL } from './config/androidApp';
 // Android's own brand green, so the link reads as "Android" before the words do.
 const ANDROID_GREEN = '#3DDC84';
 const ANDROID_DOWNLOAD_NOTE = 'Your browser may ask you to confirm. Tap "Download anyway".';
-// Read by screen readers as the link's description, not shown.
+// Read by screen readers as the link's description, not shown. Pixel strings: in sx, 1 means 100%.
 const visuallyHidden = {
   position: 'absolute',
-  width: 1,
-  height: 1,
+  width: '1px',
+  height: '1px',
+  margin: '-1px',
+  padding: 0,
+  border: 0,
   overflow: 'hidden',
   clip: 'rect(0 0 0 0)',
   whiteSpace: 'nowrap',
