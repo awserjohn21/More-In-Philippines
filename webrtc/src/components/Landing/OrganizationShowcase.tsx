@@ -1,155 +1,144 @@
-import { useEffect, useRef, useState } from 'react';
-import { Alert, Avatar, Box, Button, Card, CardContent, IconButton, Skeleton, Typography, useMediaQuery, useTheme } from '@mui/material';
-import ChevronLeftIcon from '@mui/icons-material/ChevronLeft';
-import ChevronRightIcon from '@mui/icons-material/ChevronRight';
-import { SimplePool } from 'nostr-tools';
-import api from '../Utils/apiClient';
+import { useEffect, useMemo, useState } from 'react';
+import { Alert, Avatar, Box, Button, Card, Chip, Skeleton, Typography } from '@mui/material';
+import { keyframes } from '@mui/system';
+import { alpha, type Theme } from '@mui/material/styles';
+import VerifiedIcon from '@mui/icons-material/Verified';
+import api, { extractApiError } from '../Utils/apiClient';
+import { useProductName } from '../States/BrandingState';
 import {
-  ORG_ENTRY_KIND, newestPerSlug, safeHttpUrl, withTimeout,
-  type OrgDirectoryInfo, type OrgEntry,
+  byVerificationsThenName, safeHttpUrl, siteHost,
+  type FederationSummary, type SummaryOrg,
 } from './orgDirectory';
 
 const CARD_W = 248;
-const ENTRY_WAIT_MS = 6000;
-const MAX_EVENTS = 200;
+const BAND = 44;
+const AVATAR = 56;
 
-/** Organization listing: a snap-scrolling row, or with `grid` a responsive grid (the
- *  /organizations page). Shows the maintainer-signed kind-30778 entries that are listed (no
- *  status tag), sorted by name; kinds 30778/30779 are also used by unrelated apps, so authors are filtered. */
-export default function OrganizationShowcase({ grid = false }: { grid?: boolean }) {
-  const theme = useTheme();
-  const showArrows = useMediaQuery(theme.breakpoints.up('md'));
-  const [orgs, setOrgs] = useState<OrgEntry[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(false);
-  const scroller = useRef<HTMLDivElement>(null);
+const enter = keyframes`
+  from { opacity: 0; transform: translateY(8px); }
+  to   { opacity: 1; transform: translateY(0); }
+`;
+
+const band = (t: Theme) =>
+  `linear-gradient(120deg, ${t.palette.brand?.sidebar ?? t.palette.primary.dark}, ${t.palette.primary.main})`;
+
+/** The /organizations lists: the organizations this firm verified, then every organization
+ *  this instance knows, from `GET /api/federation/summary`. Names and logos are third-party
+ *  data, shown as plain text and images only. */
+export default function OrganizationShowcase() {
+  const productName = useProductName();
+  const [summary, setSummary] = useState<FederationSummary | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
-    let pool: SimplePool | null = null;
-    let relays: string[] = [];
-
-    (async () => {
-      try {
-        const { data } = await api.get<OrgDirectoryInfo>('/api/org_directory');
-        if (cancelled) return;
-        const maintainer = data.maintainer_pubkey;
-        relays = data.relays ?? [];
-        if (!maintainer || relays.length === 0) {
-          setLoading(false);
-          return;
-        }
-
-        pool = new SimplePool();
-        const events = await withTimeout(
-          pool.querySync(relays, { kinds: [ORG_ENTRY_KIND], authors: [maintainer], limit: MAX_EVENTS }, { maxWait: ENTRY_WAIT_MS }),
-          ENTRY_WAIT_MS,
-          [],
-        );
-        if (cancelled) return;
-        const found = [...newestPerSlug(events, maintainer).values()];
-        found.sort((a, b) => a.name.localeCompare(b.name));
-        setOrgs(found);
-        setLoading(false);
-      } catch {
-        if (!cancelled) {
-          setError(true);
-          setLoading(false);
-        }
-      } finally {
-        pool?.close(relays);
-      }
-    })();
-
-    return () => {
-      cancelled = true;
-    };
+    api
+      .get<FederationSummary>('/api/federation/summary')
+      .then(({ data }) => { if (!cancelled) setSummary(data); })
+      .catch((err) => { if (!cancelled) setError(extractApiError(err)); });
+    return () => { cancelled = true; };
   }, []);
 
-  const scrollBy = (dir: 1 | -1) =>
-    scroller.current?.scrollBy({ left: dir * (CARD_W + 16) * 2, behavior: 'smooth' });
+  const firm = summary?.host.name || productName;
+  const { verified, all } = useMemo(() => {
+    const sorted = [...(summary?.orgs ?? [])].sort(byVerificationsThenName);
+    return { verified: sorted.filter((o) => o.verified_by_us), all: sorted };
+  }, [summary]);
 
-  if (error) return <Alert severity="warning">Could not load organizations right now.</Alert>;
-
-  if (!loading && orgs.length === 0) {
-    return <Typography color="text.secondary" sx={{ textAlign: 'center' }}>No organizations are listed yet.</Typography>;
-  }
+  if (error) return <Alert severity="warning">{error}</Alert>;
+  const loading = summary === null;
 
   return (
-    <Box sx={{ position: 'relative' }}>
-      {!grid && showArrows && !loading && orgs.length > 3 && (
-        <>
-          <IconButton aria-label="Previous organizations" onClick={() => scrollBy(-1)} sx={{ ...arrowSx, left: -12 }}>
-            <ChevronLeftIcon />
-          </IconButton>
-          <IconButton aria-label="Next organizations" onClick={() => scrollBy(1)} sx={{ ...arrowSx, right: -12 }}>
-            <ChevronRightIcon />
-          </IconButton>
-        </>
-      )}
-      {/* Focusable so keyboard users can scroll it with the arrow keys. */}
-      <Box
-        ref={scroller}
-        role="list"
-        aria-label="Organizations"
-        aria-busy={loading}
-        tabIndex={grid ? undefined : 0}
-        sx={{
-          display: grid ? 'grid' : 'flex',
-          gridTemplateColumns: `repeat(auto-fill, minmax(${CARD_W}px, 1fr))`,
-          gap: 2,
-          overflowX: grid ? 'visible' : 'auto',
-          scrollSnapType: grid ? 'none' : 'x mandatory',
-          scrollbarWidth: 'thin',
-          scrollbarColor: (t) => `${t.palette.primary.main} transparent`,
-          py: 1,
-          px: 0.5,
-          borderRadius: 3,
-          '&:focus-visible': { outline: '2px solid', outlineColor: 'primary.main', outlineOffset: 2 },
-          '@media (prefers-reduced-motion: reduce)': { scrollBehavior: 'auto' },
-        }}
-      >
-        {(loading ? Array.from({ length: 4 }, () => null) : orgs).map((o, i) => (
-          <Box
-            key={o?.coord ?? `sk-${i}`}
-            role={o ? 'listitem' : undefined}
-            sx={grid ? { minWidth: 0 } : { flex: `0 0 ${CARD_W}px`, maxWidth: '80vw', scrollSnapAlign: 'start' }}
-          >
-            {o ? <OrgCard org={o} /> : <OrgSkeleton />}
-          </Box>
-        ))}
-      </Box>
+    <Box sx={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+      <Section title={`Verified by ${firm}`} orgs={verified} loading={loading} empty={`${firm} has not verified any organization yet.`} />
+      <Section title="All organizations" orgs={all} loading={loading} empty="No organizations are listed yet." />
     </Box>
   );
 }
 
-function OrgCard({ org }: { org: OrgEntry }) {
-  const href = safeHttpUrl(org.url);
+function Section({ title, orgs, loading, empty }: { title: string; orgs: SummaryOrg[]; loading: boolean; empty: string }) {
   return (
-    <Card elevation={0} sx={cardSx}>
-      <CardContent sx={{ p: 2, display: 'flex', flexDirection: 'column', gap: 1, height: '100%' }}>
-        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}>
-          {/* Plain text only: names and abouts come from third-party events and are never HTML. */}
-          <Avatar
-            src={org.picture || undefined}
-            alt=""
-            slotProps={{ img: { referrerPolicy: 'no-referrer' } }}
-            sx={{ width: 48, height: 48, bgcolor: 'primary.main', color: 'primary.contrastText' }}
-          >
-            {org.name.charAt(0).toUpperCase()}
-          </Avatar>
-          <Typography variant="subtitle1" sx={{ fontWeight: 700, lineHeight: 1.25, overflowWrap: 'anywhere' }}>
-            {org.name}
-          </Typography>
+    <Box component="section" aria-label={title}>
+      <Typography component="h2" sx={{ fontFamily: '"Cormorant Garamond", serif', fontSize: '1.6rem', mb: 1.5 }}>
+        {title}
+      </Typography>
+      {!loading && orgs.length === 0 ? (
+        <Typography color="text.secondary">{empty}</Typography>
+      ) : (
+        <Box
+          role="list"
+          aria-label={title}
+          aria-busy={loading}
+          sx={{ display: 'grid', gridTemplateColumns: `repeat(auto-fill, minmax(${CARD_W}px, 1fr))`, gap: 2 }}
+        >
+          {(loading ? Array.from({ length: 4 }, () => null) : orgs).map((o, i) => (
+            <Box key={o?.coord ?? `sk-${i}`} role={o ? 'listitem' : undefined} sx={{ minWidth: 0 }}>
+              {o ? <OrgCard org={o} index={i} /> : <OrgSkeleton />}
+            </Box>
+          ))}
         </Box>
-        {org.about && (
-          <Typography
-            variant="body2"
-            color="text.secondary"
-            sx={{ display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}
-          >
-            {org.about}
-          </Typography>
+      )}
+    </Box>
+  );
+}
+
+function OrgCard({ org, index }: { org: SummaryOrg; index: number }) {
+  const href = safeHttpUrl(org.url);
+  const n = org.verified_by_count;
+  return (
+    <Card
+      elevation={0}
+      component="article"
+      aria-label={org.name}
+      sx={{
+        ...cardSx,
+        animation: `${enter} 240ms ease-out both`,
+        animationDelay: `${Math.min(index, 8) * 40}ms`,
+        '@media (prefers-reduced-motion: reduce)': { animation: 'none' },
+      }}
+    >
+      <Box aria-hidden sx={{ height: BAND, background: band, position: 'relative' }}>
+        {org.verified_by_us && (
+          <Chip
+            icon={<VerifiedIcon />}
+            label="Verified by us"
+            size="small"
+            sx={{
+              position: 'absolute', top: 8, right: 8, fontWeight: 700,
+              bgcolor: '#E8B730', color: '#3B2A00',
+              '& .MuiChip-icon': { color: '#3B2A00' },
+            }}
+          />
+        )}
+      </Box>
+      {/* Flex wrapper: an inline-flex avatar would sit on the text baseline. */}
+      <Box sx={{ display: 'flex', px: 2, mt: `-${AVATAR / 2}px` }}>
+        <Avatar
+          src={safeHttpUrl(org.picture) || undefined}
+          alt=""
+          slotProps={{ img: { referrerPolicy: 'no-referrer' } }}
+          sx={{
+            width: AVATAR, height: AVATAR, fontSize: '1.3rem',
+            bgcolor: 'brand.band', color: 'primary.main',
+            border: '3px solid', borderColor: 'brand.card',
+          }}
+        >
+          {org.name.charAt(0).toUpperCase()}
+        </Avatar>
+      </Box>
+      <Box sx={{ px: 2, pt: 1, pb: 2, display: 'flex', flexDirection: 'column', gap: 0.75, flexGrow: 1, minWidth: 0 }}>
+        <Typography component="h3" sx={{ fontSize: '1rem', fontWeight: 700, lineHeight: 1.3, overflowWrap: 'anywhere' }}>
+          {org.name}
+        </Typography>
+        <Typography variant="caption" color="text.secondary" sx={{ overflowWrap: 'anywhere' }}>
+          {siteHost(org.url)}
+        </Typography>
+        {n > 0 && (
+          <Chip
+            label={`✓ Verified by ${n} ${n === 1 ? 'firm' : 'firms'}`}
+            size="small"
+            sx={{ alignSelf: 'flex-start', bgcolor: (t) => alpha(t.palette.primary.main, 0.1), color: 'text.primary', fontWeight: 600 }}
+          />
         )}
         {href && (
           <Button
@@ -160,10 +149,10 @@ function OrgCard({ org }: { org: OrgEntry }) {
             size="small"
             sx={{ mt: 'auto', alignSelf: 'flex-start', minHeight: 44, textTransform: 'none', fontWeight: 600 }}
           >
-            Visit
+            Visit ↗
           </Button>
         )}
-      </CardContent>
+      </Box>
     </Card>
   );
 }
@@ -171,34 +160,23 @@ function OrgCard({ org }: { org: OrgEntry }) {
 function OrgSkeleton() {
   return (
     <Card elevation={0} aria-hidden sx={cardSx}>
-      <CardContent sx={{ p: 2, display: 'flex', flexDirection: 'column', gap: 1 }}>
-        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}>
-          <Skeleton variant="circular" width={48} height={48} sx={{ flexShrink: 0 }} />
-          <Skeleton variant="text" width="55%" height={28} />
-        </Box>
-        <Skeleton variant="text" width="90%" />
+      <Skeleton variant="rectangular" height={BAND} />
+      <Box sx={{ p: 2, display: 'flex', flexDirection: 'column', gap: 1 }}>
+        <Skeleton variant="text" width="60%" height={28} />
+        <Skeleton variant="text" width="40%" />
         <Skeleton variant="rounded" width={72} height={32} />
-      </CardContent>
+      </Box>
     </Card>
   );
 }
 
 const cardSx = {
+  display: 'flex',
+  flexDirection: 'column',
+  overflow: 'hidden',
   border: '1px solid',
   borderColor: 'divider',
   borderRadius: 3,
   bgcolor: 'brand.card',
   height: '100%',
-} as const;
-
-const arrowSx = {
-  position: 'absolute',
-  top: '50%',
-  transform: 'translateY(-50%)',
-  zIndex: 2,
-  bgcolor: 'background.paper',
-  border: '1px solid',
-  borderColor: 'divider',
-  boxShadow: 2,
-  '&:hover': { bgcolor: 'background.paper', borderColor: 'primary.main' },
 } as const;

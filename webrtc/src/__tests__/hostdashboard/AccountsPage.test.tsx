@@ -29,6 +29,10 @@ function serve() {
         });
       case "/api/host/accounts":
         return Promise.resolve({ data: [] });
+      case "/api/host/federation/orgs":
+        return Promise.resolve({
+          data: { orgs: [], state: { last_published_set_id: null, last_published_coords: [], last_sync_at: null, last_sync_error: null } },
+        });
       case "/api/host/registry/organizations":
         return Promise.reject(notFound());
       case "/api/host/organization/roster":
@@ -77,7 +81,8 @@ describe("AccountsPage", () => {
     render(<AccountsPage />);
 
     fireEvent.click(screen.getByRole("tab", { name: "Organizations" }));
-    expect(await screen.findByText(/only the MoreInLaw maintainer's site/i)).toBeInTheDocument();
+    expect(await screen.findByText("No organizations match this filter.")).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Maintainer registry" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "+ Invite paralegal" })).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("tab", { name: "Publishing" }));

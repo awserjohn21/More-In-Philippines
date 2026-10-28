@@ -28,10 +28,10 @@ export default function OrganizationsPage() {
               Organizations
             </Typography>
             <Typography variant="body2" color="text.secondary" sx={{ maxWidth: 520, lineHeight: 1.7 }}>
-              Law offices and legal aid groups that run their own portal on this platform.
+              Law offices and legal aid groups that run their own portal on this platform, and which firms have verified them.
             </Typography>
           </Box>
-          <OrganizationShowcase grid />
+          <OrganizationShowcase />
         </Container>
       </Box>
     </>
