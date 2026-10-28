@@ -54,10 +54,12 @@ describe("landing bands", () => {
     expect(within(hero).getByRole("button", { name: "Sign Up" })).toBeInTheDocument();
   });
 
-  it("hero badge starts the Android app download straight from Google Drive", async () => {
+  it("footer badge starts the Android app download straight from Google Drive", async () => {
     renderApp();
+    const footer = await screen.findByRole("contentinfo");
     const hero = await screen.findByTestId("landing-hero");
-    const link = within(hero).getByRole("link", { name: "Get the Android app" });
+    expect(within(hero).queryByRole("link", { name: "Get the Android app" })).not.toBeInTheDocument();
+    const link = within(footer).getByRole("link", { name: "Get the Android app" });
     expect(link).toHaveAttribute("href", ANDROID_APP_URL);
     expect(link).not.toHaveAttribute("target");
     expect(link).toHaveAttribute("referrerpolicy", "no-referrer");
