@@ -1418,17 +1418,41 @@ pub async fn link_lawyer_key(
     Ok(HttpResponse::Ok().json(serde_json::json!({ "status": "linked", "npub": new_npub })))
 }
 
-/// Optional free-text note stored on the revocation audit entry.
+/// Why the Host revokes a lawyer: a required category plus optional details.
 #[derive(serde::Deserialize, Default)]
 pub struct RevokeLawyerRequest {
+    /// Free text: the details, or the whole reason for `other`.
     #[serde(default)]
     pub reason: Option<String>,
-    /// The key was lost or stolen: it can never be verified again.
+    /// Legacy flag, read as category `lost_device` when no category is sent.
     #[serde(default)]
     pub lost_device: bool,
+    #[serde(default)]
+    pub category: Option<String>,
 }
 
 const MAX_REVOKE_NOTE_LEN: usize = 500;
+
+/// Allowed revoke categories and the label stored in `revoked_note`.
+const REVOKE_CATEGORIES: [(&str, &str); 9] = [
+    ("licence_suspended", "Licence suspended"),
+    ("licence_revoked", "Licence revoked"),
+    ("disbarred", "Disbarred"),
+    ("forged_documents", "Forged documents"),
+    ("identity_unconfirmed", "Identity not confirmed"),
+    ("misconduct", "Misconduct"),
+    ("requested_by_lawyer", "Requested by the lawyer"),
+    ("lost_device", "Lost or stolen key"),
+    ("other", "Other"),
+];
+
+fn revoke_reason_required(msg: &str) -> ApiError {
+    ApiError::Coded {
+        status: actix_web::http::StatusCode::BAD_REQUEST,
+        code: "REVOKE_REASON_REQUIRED",
+        message: msg.into(),
+    }
+}
 
 /// Trims the note; blank becomes `None`, over `MAX_REVOKE_NOTE_LEN` chars is a 400.
 fn clean_revoke_note(raw: Option<&str>) -> Result<Option<String>, ApiError> {
@@ -1441,6 +1465,44 @@ fn clean_revoke_note(raw: Option<&str>) -> Result<Option<String>, ApiError> {
     }
 }
 
+/// Validates the request and returns `(category, revoked_reason, revoked_note)`. The stored
+/// reason keeps its old two values; the category is readable in the note.
+fn build_revoke(
+    req: &RevokeLawyerRequest,
+) -> Result<(&'static str, &'static str, String), ApiError> {
+    let raw = req
+        .category
+        .as_deref()
+        .map(str::trim)
+        .filter(|c| !c.is_empty());
+    let raw = raw.or(req.lost_device.then_some("lost_device"));
+    let (slug, label) = raw
+        .and_then(|c| REVOKE_CATEGORIES.iter().find(|(s, _)| *s == c))
+        .copied()
+        .ok_or_else(|| revoke_reason_required("Choose a reason for the revocation"))?;
+    let details = clean_revoke_note(req.reason.as_deref())?;
+    if slug == "other" && details.is_none() {
+        return Err(revoke_reason_required(
+            "Describe the reason for the revocation",
+        ));
+    }
+    let note = match details {
+        Some(d) => format!("{label}: {d}"),
+        None => label.to_string(),
+    };
+    if note.chars().count() > MAX_REVOKE_NOTE_LEN {
+        return Err(ApiError::BadRequest(format!(
+            "Reason must be at most {MAX_REVOKE_NOTE_LEN} characters"
+        )));
+    }
+    let reason = if slug == "lost_device" {
+        "lost_device"
+    } else {
+        "host_revoked"
+    };
+    Ok((slug, reason, note))
+}
+
 /// POST /api/host/lawyers/{npub}/revoke
 pub async fn revoke_lawyer_verification(
     claims: Claims,
@@ -1450,7 +1512,8 @@ pub async fn revoke_lawyer_verification(
     body: Option<web::Json<RevokeLawyerRequest>>,
 ) -> Result<HttpResponse, ApiError> {
     let npub = path.into_inner();
-    let note = clean_revoke_note(body.as_deref().and_then(|b| b.reason.as_deref()))?;
+    let (category, reason_code, note) =
+        build_revoke(&body.map(|b| b.into_inner()).unwrap_or_default())?;
 
     let user_id: i32 =
         sqlx::query_scalar("SELECT id FROM users WHERE npub = $1 AND role = 'lawyer'")
@@ -1472,13 +1535,10 @@ pub async fn revoke_lawyer_verification(
         pool.get_ref(),
         cache.get_ref(),
         user_id,
-        if body.as_deref().is_some_and(|b| b.lost_device) {
-            "lost_device"
-        } else {
-            "host_revoked"
-        },
+        reason_code,
         Some(actor),
-        note.as_deref(),
+        Some(&note),
+        Some(category),
     )
     .await
     .map_err(|e| {
@@ -1825,6 +1885,70 @@ pub async fn reject_badge_request(
 #[cfg(test)]
 mod revoke_note_tests {
     use super::*;
+
+    fn req(category: Option<&str>, reason: Option<&str>, lost: bool) -> RevokeLawyerRequest {
+        RevokeLawyerRequest {
+            reason: reason.map(Into::into),
+            lost_device: lost,
+            category: category.map(Into::into),
+        }
+    }
+
+    fn code(e: ApiError) -> &'static str {
+        match e {
+            ApiError::Coded { code, .. } => code,
+            _ => "other",
+        }
+    }
+
+    #[test]
+    fn category_is_required_and_known() {
+        assert_eq!(
+            code(build_revoke(&req(None, None, false)).unwrap_err()),
+            "REVOKE_REASON_REQUIRED"
+        );
+        assert_eq!(
+            code(build_revoke(&req(Some("nope"), Some("x"), false)).unwrap_err()),
+            "REVOKE_REASON_REQUIRED"
+        );
+    }
+
+    #[test]
+    fn other_needs_text() {
+        assert!(build_revoke(&req(Some("other"), Some("  "), false)).is_err());
+        let (_, reason, note) = build_revoke(&req(Some("other"), Some("Fake ID"), false)).unwrap();
+        assert_eq!((reason, note.as_str()), ("host_revoked", "Other: Fake ID"));
+    }
+
+    #[test]
+    fn note_is_label_with_optional_details() {
+        let (slug, reason, note) = build_revoke(&req(Some("disbarred"), None, false)).unwrap();
+        assert_eq!(
+            (slug, reason, note.as_str()),
+            ("disbarred", "host_revoked", "Disbarred")
+        );
+        let (_, _, note) =
+            build_revoke(&req(Some("misconduct"), Some(" see file "), false)).unwrap();
+        assert_eq!(note, "Misconduct: see file");
+    }
+
+    #[test]
+    fn lost_device_flag_and_category_map_to_lost_device() {
+        for r in [req(None, None, true), req(Some("lost_device"), None, false)] {
+            let (slug, reason, note) = build_revoke(&r).unwrap();
+            assert_eq!(
+                (slug, reason, note.as_str()),
+                ("lost_device", "lost_device", "Lost or stolen key")
+            );
+        }
+    }
+
+    #[test]
+    fn whole_note_is_length_bounded() {
+        let near = "a".repeat(MAX_REVOKE_NOTE_LEN);
+        assert!(build_revoke(&req(Some("misconduct"), Some(&near), false)).is_err());
+        assert!(build_revoke(&req(Some("other"), Some(&near), false)).is_err());
+    }
 
     #[test]
     fn note_is_trimmed_and_bounded() {

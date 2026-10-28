@@ -32,6 +32,7 @@ pub async fn revoke_lawyer(
     reason: &str,
     actor: Option<RevocationActor<'_>>,
     note: Option<&str>,
+    category: Option<&str>,
 ) -> Result<Option<Vec<serde_json::Value>>, sqlx::Error> {
     let mut tx = pool.begin().await?;
 
@@ -101,6 +102,7 @@ pub async fn revoke_lawyer(
                 "lawyer_user_id": user_id,
                 "lawyer_npub": npub,
                 "reason": reason,
+                "category": category,
                 "compromised": compromised,
                 "note": note,
                 "upcoming_bookings": bookings,

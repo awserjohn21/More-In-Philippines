@@ -117,6 +117,7 @@ async fn report_lost_device(
             "lost_device",
             Some(actor),
             None,
+            Some("lost_device"),
         )
         .await
         .map_err(|e| {
