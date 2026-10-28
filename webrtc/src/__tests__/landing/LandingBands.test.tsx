@@ -6,7 +6,7 @@ import { ThemeProvider } from "@mui/material/styles";
 import App from "../../App";
 import { EMPTY_BRANDING, useBrandingState } from "../../components/States/BrandingState";
 import { applyBranding, lightTheme } from "../../theme";
-import { ANDROID_APP_FILE_ID, ANDROID_APP_URL } from "../../config/androidApp";
+import { ANDROID_APP_FILE_ID, ANDROID_APP_URL, ANDROID_DRIVE_API_KEY, androidAppUrl } from "../../config/androidApp";
 
 jest.mock("../../components/Utils/apiClient", () => ({
   __esModule: true,
@@ -67,9 +67,7 @@ describe("landing bands", () => {
     // Google shows signed-in visitors its "Download anyway" page whatever the link does.
     expect(link).toHaveAccessibleDescription('If Google asks, tap "Download anyway".');
     expect(ANDROID_APP_FILE_ID).toMatch(/^[\w-]{20,}$/);
-    expect(ANDROID_APP_URL).toBe(
-      `https://drive.usercontent.google.com/download?id=${ANDROID_APP_FILE_ID}&export=download&confirm=t`,
-    );
+    expect(ANDROID_APP_URL).toBe(androidAppUrl(ANDROID_APP_FILE_ID, ANDROID_DRIVE_API_KEY));
   });
 
   it("renders with a custom light sidebar colour", async () => {
