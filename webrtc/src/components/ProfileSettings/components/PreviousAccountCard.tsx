@@ -23,6 +23,7 @@ interface PreviousAccount {
 const REASON_TEXT: Record<string, string> = {
   LINKING_DISABLED: "Linking a previous account is turned off on this server. Ask the Host to link it for you.",
   PREVIOUS_ACCOUNT_ACTIVE: "Your previous account is still verified, so it can't be linked.",
+  SUBMISSION_NOT_APPROVED: "Your new account must be approved first. The Host can link it for you sooner.",
   ACCOUNT_NOT_EMPTY: "This account already has activity, so it can't replace another one. Ask the Host to link it for you.",
   NO_PREVIOUS_ACCOUNT: "We couldn't match a previous account to this one. Ask the Host to link it for you.",
 };

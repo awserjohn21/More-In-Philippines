@@ -1323,17 +1323,18 @@ pub(crate) async fn perform_link(
     .fetch_optional(&mut *tx)
     .await
     .map_err(db("loading linking submission"))?;
-    // The Host links a pending submission; a lawyer may also bring an already approved one
-    // (its evidence may be released, so no key is required then).
-    let (sub_status, sub_hash) = match sub {
+    // The Host links a pending submission; a lawyer only an approved one, so a self-link never
+    // moves history onto a key no Host has vouched for (approved evidence may be released).
+    let sub_hash = match sub {
         Some((Some(status), Some(hash), has_key))
-            if (status == "pending" && has_key) || (!req.approve && status == "approved") =>
+            if (req.approve && status == "pending" && has_key)
+                || (!req.approve && status == "approved") =>
         {
-            (status, hash)
+            hash
         }
         _ => return Err(not_linkable()),
     };
-    let approved = req.approve || sub_status == "approved";
+    let approved = true;
 
     let old_hash: Option<String> =
         sqlx::query_scalar("SELECT roll_number_hmac FROM lawyer_profiles WHERE user_id = $1")
@@ -1406,40 +1407,28 @@ pub(crate) async fn perform_link(
         .execute(&mut *tx)
         .await
         .map_err(db("re-keying the account"))?;
-    if approved {
-        sqlx::query(
-            "UPDATE lawyer_approval_requests
-                SET approval_status = 'approved', verification_status = 'active',
-                    last_renewed_at = now(), reviewed_at = now(), rejection_feedback = NULL,
-                    updated_at = now()
-              WHERE user_id = $1",
-        )
-        .bind(old_id)
-        .execute(&mut *tx)
+    sqlx::query(
+        "UPDATE lawyer_approval_requests
+            SET approval_status = 'approved', verification_status = 'active',
+                last_renewed_at = now(), reviewed_at = now(), rejection_feedback = NULL,
+                updated_at = now()
+          WHERE user_id = $1",
+    )
+    .bind(old_id)
+    .execute(&mut *tx)
+    .await
+    .map_err(db("approving the linked account"))?;
+    sqlx::query(
+        "UPDATE affidavit_screening_submissions SET status = 'approved', updated_at = now()
+          WHERE id = $1",
+    )
+    .bind(submission_id)
+    .execute(&mut *tx)
+    .await
+    .map_err(db("approving the linking submission"))?;
+    store_verified_name(&mut tx, old_id, submission_id)
         .await
-        .map_err(db("approving the linked account"))?;
-        sqlx::query(
-            "UPDATE affidavit_screening_submissions SET status = 'approved', updated_at = now()
-              WHERE id = $1",
-        )
-        .bind(submission_id)
-        .execute(&mut *tx)
-        .await
-        .map_err(db("approving the linking submission"))?;
-        store_verified_name(&mut tx, old_id, submission_id)
-            .await
-            .map_err(db("storing verified name"))?;
-    } else {
-        // The new key is clean, so the old flags no longer apply; approval stays with the Host.
-        sqlx::query(
-            "UPDATE lawyer_approval_requests SET verification_status = 'active', updated_at = now()
-              WHERE user_id = $1",
-        )
-        .bind(old_id)
-        .execute(&mut *tx)
-        .await
-        .map_err(db("reopening the linked account for review"))?;
-    }
+        .map_err(db("storing verified name"))?;
     sqlx::query(
         "INSERT INTO lawyer_profiles (user_id, roll_number_hmac) VALUES ($1, $2)
          ON CONFLICT (user_id) DO UPDATE

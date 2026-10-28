@@ -2,8 +2,8 @@
 //! under `/api/lawyer/previous_account` (web and phone app). Reachable before approval, so the
 //! scope uses the plain lawyer-role guard; every fact is re-read from the DB here.
 //!
-//! The move is `lawyer_onboarding::perform_link` with `approve = false`: it never grants
-//! approval, so a pending submission stays pending for the Host.
+//! The move is `lawyer_onboarding::perform_link` with `approve = false`, allowed only once a Host
+//! approved the new submission, so history never moves onto an unvouched key.
 
 use actix_web::cookie::{time::Duration, time::OffsetDateTime, Cookie, SameSite};
 use actix_web::{web, HttpResponse};
@@ -39,6 +39,8 @@ pub struct LinkFacts {
     pub candidate_status: Option<String>,
     /// The caller's pending or approved submissions with that roll number.
     pub matching_submissions: usize,
+    /// A Host approved the caller's latest submission; only then may history move to this key.
+    pub submission_approved: bool,
     pub caller_is_empty: bool,
 }
 
@@ -56,6 +58,9 @@ pub fn ineligible_reason(f: &LinkFacts) -> Option<&'static str> {
     if !matches!(status, "revoked" | "compromised") {
         return Some("PREVIOUS_ACCOUNT_ACTIVE");
     }
+    if !f.submission_approved {
+        return Some("SUBMISSION_NOT_APPROVED");
+    }
     if !f.caller_is_empty {
         return Some("ACCOUNT_NOT_EMPTY");
     }
@@ -67,6 +72,9 @@ fn reason_message(code: &str) -> &'static str {
         "LINKING_DISABLED" => "Account linking is turned off on this server.",
         "PREVIOUS_ACCOUNT_ACTIVE" => {
             "Your previous account is still verified, so it can't be linked."
+        }
+        "SUBMISSION_NOT_APPROVED" => {
+            "Your new account must be approved first. The Host can link it for you sooner."
         }
         "ACCOUNT_NOT_EMPTY" => {
             "This account already has activity, so it can't replace another one."
@@ -90,8 +98,8 @@ struct Found {
 
 async fn load(pool: &PgPool, caller_id: i32) -> Result<Found, ApiError> {
     let linking_enabled = roll_number::enabled();
-    let latest: Option<(i64, String)> = sqlx::query_as(
-        "SELECT id, roll_number_hmac FROM affidavit_screening_submissions
+    let latest: Option<(i64, String, String)> = sqlx::query_as(
+        "SELECT id, roll_number_hmac, status::text FROM affidavit_screening_submissions
           WHERE lawyer_id = $1 AND status IN ('pending', 'approved') AND roll_number_hmac IS NOT NULL
           ORDER BY created_at DESC, id DESC LIMIT 1",
     )
@@ -99,12 +107,13 @@ async fn load(pool: &PgPool, caller_id: i32) -> Result<Found, ApiError> {
     .fetch_optional(pool)
     .await
     .map_err(db("loading the caller's latest submission"))?;
-    let Some((submission_id, hash)) = latest else {
+    let Some((submission_id, hash, sub_status)) = latest else {
         return Ok(Found {
             facts: LinkFacts {
                 linking_enabled,
                 candidate_status: None,
                 matching_submissions: 0,
+                submission_approved: false,
                 caller_is_empty: true,
             },
             candidate: None,
@@ -152,6 +161,7 @@ async fn load(pool: &PgPool, caller_id: i32) -> Result<Found, ApiError> {
             linking_enabled,
             candidate_status: candidate.as_ref().map(|c| c.verification_status.clone()),
             matching_submissions: matching as usize,
+            submission_approved: sub_status == "approved",
             caller_is_empty,
         },
         candidate,
@@ -278,8 +288,16 @@ mod tests {
             linking_enabled: true,
             candidate_status: Some("revoked".into()),
             matching_submissions: 1,
+            submission_approved: true,
             caller_is_empty: true,
         }
+    }
+
+    #[test]
+    fn a_pending_submission_cannot_self_link() {
+        let mut f = facts();
+        f.submission_approved = false;
+        assert_eq!(ineligible_reason(&f), Some("SUBMISSION_NOT_APPROVED"));
     }
 
     #[test]
