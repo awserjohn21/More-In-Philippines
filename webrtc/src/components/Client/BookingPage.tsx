@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useParams, useLocation } from 'react-router-dom';
-import { useAppNavigate } from '../../hooks/useAppNavigate';
+import { useAppNavigate, useIsEmbedded } from '../../hooks/useAppNavigate';
 import { keyframes } from '@emotion/react';
 import {
   Box,
@@ -134,6 +134,7 @@ export default function BookingPage() {
   const { lawyerId } = useParams<{ lawyerId: string }>();
   const location = useLocation();
   const navigate = useAppNavigate();
+  const embedded = useIsEmbedded();
   /**
    * The lawyer normally arrives in `location.state` from whichever card was clicked, which
    * is why this page never fetched one. But any entry point that isn't a card click has only
@@ -594,8 +595,8 @@ export default function BookingPage() {
   );
 
   return (
-    <Box sx={{ minHeight: '100vh', bgcolor: 'background.default', display: 'flex', justifyContent: 'center', py: 6, px: 2 }}>
-      <Card sx={{ maxWidth: step === 'schedule' ? 1200 : 900, width: '100%', p: { xs: 2, sm: 4 }, height: 'fit-content' }}>
+    <Box sx={{ minHeight: embedded ? 'auto' : '100vh', bgcolor: 'background.default', display: 'flex', justifyContent: 'center', py: embedded ? 1 : 6, px: embedded ? 0 : 2 }}>
+      <Card sx={{ maxWidth: step === 'schedule' ? 1200 : 900, width: '100%', p: { xs: 2, sm: 4 }, height: 'fit-content', ...(embedded && { boxShadow: 'none', bgcolor: 'transparent', backgroundImage: 'none' }) }}>
         {Header}
 
         {step === 'schedule' && (
