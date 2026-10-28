@@ -6,6 +6,7 @@ import { ThemeProvider } from "@mui/material/styles";
 import App from "../../App";
 import { EMPTY_BRANDING, useBrandingState } from "../../components/States/BrandingState";
 import { applyBranding, lightTheme } from "../../theme";
+import { ANDROID_APP_FILE_ID, ANDROID_APP_URL } from "../../config/androidApp";
 
 jest.mock("../../components/Utils/apiClient", () => ({
   __esModule: true,
@@ -71,6 +72,20 @@ describe("landing bands", () => {
     renderApp();
     const bar = await screen.findByTestId("public-nav");
     expect(bar.getAttribute("style") ?? "").not.toContain("data:image");
+  });
+
+  it("top bar badge starts the Android app download straight from Google Drive", async () => {
+    renderApp();
+    const bar = await screen.findByTestId("public-nav");
+    const link = within(bar).getByRole("link", { name: "Get the Android app" });
+    expect(link).toHaveAttribute("href", ANDROID_APP_URL);
+    expect(link).not.toHaveAttribute("target");
+    expect(link).toHaveAttribute("referrerpolicy", "no-referrer");
+    expect(within(link).getByTestId("AndroidIcon")).toBeInTheDocument();
+    expect(ANDROID_APP_FILE_ID).toMatch(/^[\w-]{20,}$/);
+    expect(ANDROID_APP_URL).toBe(
+      `https://drive.usercontent.google.com/download?id=${ANDROID_APP_FILE_ID}&export=download&confirm=t`,
+    );
   });
 
   it("renders with a custom light sidebar colour", async () => {

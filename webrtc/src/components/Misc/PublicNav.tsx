@@ -19,11 +19,59 @@ import {
   alpha,
 } from '@mui/material';
 import MenuIcon from '@mui/icons-material/Menu';
+import AndroidIcon from '@mui/icons-material/Android';
 import Logomark from './Logomark';
+import { ANDROID_APP_URL } from '../../config/androidApp';
 import { useTokenState } from '../States/AuthStates';
 import { ROLE_HOME } from '../Auth/loginPolicy';
 import { useBrandingState } from '../States/BrandingState';
 import { topBarBackground } from '../Landing/landingHero';
+
+// Android's own brand green, so the badge reads as "Android" before the words do.
+const ANDROID_GREEN = '#3DDC84';
+
+/** Store-style download badge; black on any bar colour, like the official store badges. */
+function AndroidBadge({ fullWidth = false }: { fullWidth?: boolean }) {
+  return (
+    <Button
+      component="a"
+      href={ANDROID_APP_URL}
+      // Drive answers a request carrying a Referer with its "too large to scan for viruses"
+      // page instead of the file; without one the download starts at once.
+      referrerPolicy="no-referrer"
+      data-testid="android-app-badge"
+      fullWidth={fullWidth}
+      sx={{
+        minHeight: 40,
+        pl: 1.25,
+        pr: 1.75,
+        py: 0.5,
+        gap: 1,
+        justifyContent: fullWidth ? 'flex-start' : 'center',
+        borderRadius: '10px',
+        textTransform: 'none',
+        textAlign: 'left',
+        color: '#fff',
+        bgcolor: '#000',
+        border: `1px solid ${alpha('#fff', 0.28)}`,
+        transition: 'border-color 160ms ease',
+        '&:hover': { bgcolor: '#000', borderColor: ANDROID_GREEN },
+        '&.Mui-focusVisible': { outline: `2px solid ${ANDROID_GREEN}`, outlineOffset: 2 },
+        '@media (prefers-reduced-motion: reduce)': { transition: 'none' },
+      }}
+    >
+      <AndroidIcon sx={{ fontSize: 24, color: ANDROID_GREEN }} />
+      <Box component="span" sx={{ display: 'flex', flexDirection: 'column', gap: '1px' }}>
+        <Box component="span" sx={{ fontSize: '0.58rem', fontWeight: 500, lineHeight: 1, letterSpacing: '0.1em', textTransform: 'uppercase', opacity: 0.8 }}>
+          Get the
+        </Box>{' '}
+        <Box component="span" sx={{ fontSize: '0.92rem', fontWeight: 600, lineHeight: 1.1 }}>
+          Android app
+        </Box>
+      </Box>
+    </Button>
+  );
+}
 
 /**
  * The landing page's own sticky nav (App.tsx), lifted out so other public
@@ -112,6 +160,7 @@ export default function PublicNav() {
                 <Button onClick={() => navigate('/organizations')} sx={{ color: linkInk, textTransform: 'uppercase', fontWeight: 500, fontSize: '0.78rem', letterSpacing: '0.08em' }}>
                   Organizations
                 </Button>
+                <AndroidBadge />
                 {accountHome ? (
                   <Button
                     variant="contained"
@@ -177,6 +226,7 @@ export default function PublicNav() {
                 </Button>
               </>
             )}
+            <AndroidBadge fullWidth />
           </Box>
         </Box>
       </Drawer>

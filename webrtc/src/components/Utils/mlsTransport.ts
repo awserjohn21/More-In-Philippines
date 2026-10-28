@@ -11,13 +11,14 @@
  *  - Welcome      — kind 444 rumor, NIP-59 gift-wrapped as kind 1059 to the peer.
  *  - Group message— kind 445 (built + signed by mdk), tagged `h` = nostr group id.
  *
- * Functions take the relay `pool` and `relays` explicitly (and the user's secret
- * key where signing is needed) so they're pure and testable with an in-memory
- * fake relay. M5 supplies the real pool/relays/nsec (from AuthContext) when it
- * wraps this in the ChatSocket contract + useChat. No persistence (M2 deferred).
+ * Functions take the relay `pool` and `relays` explicitly (and the chat signer
+ * where signing or sealing is needed) so they're pure and testable with an
+ * in-memory fake relay. The signer may be a NIP-07 extension: nothing here ever
+ * holds the account's secret key.
  */
-import { SimplePool, finalizeEvent, getPublicKey, nip59, type Event as NostrEvent, type Filter } from "nostr-tools";
+import { SimplePool, type Event as NostrEvent, type Filter, type UnsignedEvent } from "nostr-tools";
 import type { MlsSession } from "./mlsEngine";
+import { SignerRefusedError, type ChatSigner, type Rumor } from "./chatSigner.ts";
 import { rankRelays } from "./relayScoring.ts";
 
 const KIND_KEY_PACKAGE = 30443;
@@ -314,13 +315,24 @@ export function getRelayConnectionStatus(pool: RelayPool = defaultPool()): { url
   }
 }
 
-/** Publish this user's key-package event (kind 30443) to their relays. */
+/**
+ * Publish this user's key-package event (kind 30443) to their relays: the engine builds it
+ * unsigned and the chat signer signs it.
+ */
 export async function publishKeyPackage(
   session: MlsSession,
+  signer: ChatSigner,
   relays: string[],
   pool: RelayPool = defaultPool(),
 ): Promise<boolean> {
-  const event = JSON.parse(await session.createKeyPackage(relays)) as NostrEvent;
+  const unsigned = JSON.parse(await session.createUnsignedKeyPackage(relays)) as UnsignedEvent;
+  const { kind, tags, content, created_at } = unsigned;
+  const event = await signer.signEvent({ kind, tags, content, created_at });
+  // The key package binds the MLS credential to the engine's pubkey. Signed by any other account
+  // (an extension switched mid-session), peers would build rooms this engine can never join.
+  if (event.pubkey !== unsigned.pubkey) {
+    throw new Error("key package was signed by a different account than the chat engine's");
+  }
   const settled = settleWithTimeout(pool.publish(relays, event), PUBLISH_RELAY_TIMEOUT_MS);
   // First accept, as in sendGroupMessage: chat setup awaits this, and one relay holding
   // the package is all a peer needs, so the slowest relay must not set the pace.
@@ -334,23 +346,20 @@ export async function publishKeyPackage(
  * costs a room an unused member.
  */
 export async function retireDeviceKeyPackage(
-  ownSecretKey: Uint8Array,
+  signer: ChatSigner,
   deviceId: string,
   relays: string[],
   pool: RelayPool = defaultPool(),
 ): Promise<boolean> {
-  const event = finalizeEvent(
-    {
-      kind: 5,
-      created_at: Math.floor(Date.now() / 1000),
-      tags: [
-        ["a", `${KIND_KEY_PACKAGE}:${getPublicKey(ownSecretKey)}:${deviceId}`],
-        ["k", String(KIND_KEY_PACKAGE)],
-      ],
-      content: "",
-    },
-    ownSecretKey,
-  );
+  const event = await signer.signEvent({
+    kind: 5,
+    created_at: Math.floor(Date.now() / 1000),
+    tags: [
+      ["a", `${KIND_KEY_PACKAGE}:${signer.pubkeyHex}:${deviceId}`],
+      ["k", String(KIND_KEY_PACKAGE)],
+    ],
+    content: "",
+  });
   return firstAccepted(settleWithTimeout(pool.publish(relays, event), PUBLISH_RELAY_TIMEOUT_MS));
 }
 
@@ -483,18 +492,18 @@ function newestPerDevice(
 }
 
 /**
- * Gift-wrap a welcome rumor (kind 444) to the peer via NIP-59 and publish the
- * kind-1059 wrap to their DM relays. `ownSecretKey` is the sender's nsec bytes.
+ * Gift-wrap a welcome rumor (kind 444) to the peer via NIP-59, sealed by the
+ * chat signer, and publish the kind-1059 wrap to their DM relays.
  */
 export async function sendWelcome(
   welcomeRumorJson: string,
   peerPubkeyHex: string,
-  ownSecretKey: Uint8Array,
+  signer: ChatSigner,
   relays: string[],
   pool: RelayPool = defaultPool(),
 ): Promise<boolean> {
   const rumor = JSON.parse(welcomeRumorJson);
-  const wrap = nip59.wrapEvent(rumor, ownSecretKey, peerPubkeyHex);
+  const wrap = await signer.wrapGift(rumor, peerPubkeyHex);
   const results = await Promise.all(settleWithTimeout(pool.publish(relays, wrap), PUBLISH_RELAY_TIMEOUT_MS));
   logPerRelayPublishResult("welcome publish", relays, results);
   return anyAccepted(results);
@@ -536,12 +545,28 @@ export interface InboxHandlers {
    */
   onGroupJoined?: (info: { mlsGroupId: string; welcomeCreatedAt?: number; welcomeFrom?: string }) => void;
   onError?: (code: string) => void;
+  /** The extension refused or never answered while opening an invitation; `retryRefused` tries it again. */
+  onSignerRefused?: (err: SignerRefusedError) => void;
 }
 
 export interface Inbox {
   /** Re-scan the engine's groups and subscribe to any new ones' kind-445 feed. */
   refresh: () => Promise<void>;
+  /** Re-open every invitation the extension refused or ignored, e.g. after "Try again". */
+  retryRefused: () => void;
   close: () => void;
+}
+
+/**
+ * Gift wraps this account already opened (see `mlsStateCache`), so a reload's replay of them
+ * doesn't open each again: two extension round trips apiece for a NIP-07 login. `get` returns
+ * the invitation, null for a wrap that wasn't ours, or undefined if it hasn't been opened.
+ */
+export interface UnwrapCache {
+  get(wrapId: string): Promise<Rumor | null | undefined>;
+  put(wrapId: string, wrapCreatedAt: number, rumor: Rumor | null): Promise<void>;
+  /** Forget wraps older than `sinceS`, which the inbox no longer asks relays for. */
+  prune(sinceS: number): Promise<void>;
 }
 
 /** OpenMLS's text when a Welcome carries no secrets for any of this device's keys. */
@@ -558,16 +583,18 @@ const NOT_OUR_INVITATION = "No matching key package";
  */
 export function openInbox(
   session: MlsSession,
-  ownPubkeyHex: string,
-  ownSecretKey: Uint8Array,
+  signer: ChatSigner,
   relays: string[],
   handlers: InboxHandlers,
   pool: RelayPool = defaultPool(),
-  options: { welcomeMaxAgeS?: number } = {},
+  options: { welcomeMaxAgeS?: number; unwrapCache?: UnwrapCache } = {},
 ): Inbox {
   type Closer = { close: () => void };
+  const ownPubkeyHex = signer.pubkeyHex;
   const welcomeMaxAgeS = options.welcomeMaxAgeS ?? STALE_WELCOME_MAX_AGE_S;
   const seen = new Set<string>();
+  /** Invitations the extension refused or ignored, kept so "Try again" can re-open them. */
+  const refused = new Map<string, NostrEvent>();
   /** One live kind-445 subscription per group, keyed by nostr group id. */
   const groupSubs = new Map<string, Closer>();
   let welcomeSub: Closer | null = null;
@@ -609,10 +636,27 @@ export function openInbox(
     // inbox subscription replays the last welcomeLookbackS() of gift wraps
     // relays hold for this pubkey, so most of what arrives here is backlog
     // that was never meant for MLS in the first place.
-    let rumor: { kind: number } & Record<string, unknown>;
-    try {
-      rumor = nip59.unwrapEvent(e, ownSecretKey);
-    } catch {
+    const cache = options.unwrapCache;
+    let rumor: Rumor | null | undefined = await cache?.get(e.id).catch(() => undefined);
+    if (rumor === undefined) {
+      try {
+        rumor = await signer.unwrapGift(e);
+      } catch (err) {
+        if (err instanceof SignerRefusedError) {
+          // Not "not ours": the extension never got to look. Forget it was seen so a relay
+          // re-delivery or retryRefused() opens it again, and never record it.
+          seen.delete(e.id);
+          refused.set(e.id, e);
+          handlers.onSignerRefused?.(err);
+          return;
+        }
+        rumor = null;
+      }
+      // Only invitations are kept; another app's DM to this account is stored as "not ours".
+      void cache?.put(e.id, e.created_at, rumor?.kind === KIND_WELCOME ? rumor : null).catch(() => {});
+    }
+    refused.delete(e.id);
+    if (rumor === null) {
       return;
     }
     if (rumor.kind !== KIND_WELCOME) {
@@ -706,6 +750,7 @@ export function openInbox(
     }
   };
 
+  void options.unwrapCache?.prune(Math.floor(Date.now() / 1000) - welcomeLookbackS(welcomeMaxAgeS)).catch(() => {});
   welcomeSub = openWelcomeSub();
 
   /**
@@ -772,6 +817,12 @@ export function openInbox(
 
   return {
     refresh,
+    retryRefused: () => {
+      if (closed) return;
+      const pending = [...refused.values()];
+      refused.clear();
+      for (const e of pending) void onWelcomeEvent(e);
+    },
     close: () => {
       closed = true;
       clearInterval(statusInterval);

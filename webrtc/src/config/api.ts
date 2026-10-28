@@ -117,6 +117,15 @@ export const CHAT_MULTI_DEVICE: boolean = ((): boolean => {
 	return !(value === "false" || value === "0" || value === "no");
 })();
 /**
+ * Encrypted chat for people signed in with a NIP-07 browser extension (from
+ * VITE_CHAT_EXTENSION_SIGNER, default on): the extension signs, locks and unlocks for them.
+ * "false" shows those people the "chat isn't available" notice again, without a code change.
+ */
+export const CHAT_EXTENSION_SIGNER: boolean = ((): boolean => {
+	const value = readEnv(import.meta.env.VITE_CHAT_EXTENSION_SIGNER, "true").toLowerCase();
+	return !(value === "false" || value === "0" || value === "no");
+})();
+/**
  * Video-room chat transport (from VITE_ROOM_CHAT_TRANSPORT), independent of
  * CHAT_TRANSPORT above (which governs the unrelated 1:1 client↔lawyer DM
  * feature, not room chat):

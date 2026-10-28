@@ -5102,4 +5102,17 @@ CREATE INDEX IF NOT EXISTS idx_audit_logs_badge_request_npub
     WHERE category = 'badge'
       AND event_type IN ('badge.requested', 'badge.request_approved', 'badge.request_rejected');
 
+-- ---------------------------------------------------------------------------
+-- Mirror of db/migrations/119_app_download_links.sql. One row per signed link to the Android
+-- APK, counted to cap downloads per visitor and per day. CI loads only this file.
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS public.app_download_links (
+    id BIGSERIAL PRIMARY KEY,
+    ip_hash TEXT NOT NULL,
+    issued_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_app_download_links_issued_at
+    ON public.app_download_links (issued_at);
+
 

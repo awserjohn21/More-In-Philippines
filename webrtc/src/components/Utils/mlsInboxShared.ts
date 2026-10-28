@@ -1,6 +1,9 @@
-import { OFFLINE_WELCOME_MAX_AGE_S, openInbox, type Inbox } from "./mlsTransport";
+import { nip19 } from "nostr-tools";
+import { OFFLINE_WELCOME_MAX_AGE_S, openInbox, type Inbox, type UnwrapCache } from "./mlsTransport";
+import { getCachedUnwrap, pruneCachedUnwraps, putCachedUnwrap } from "./mlsStateCache";
 import { CHAT_OFFLINE_DELIVERY } from "../../config/api";
 import type { MlsSession } from "./mlsEngine";
+import type { ChatSigner, SignerRefusedError } from "./chatSigner";
 
 /**
  * mlsInboxShared — one real relay inbox per logged-in user, shared across every
@@ -44,6 +47,8 @@ export interface WelcomeListenerHandlers {
    * matching field on mlsTransport.ts's `InboxHandlers`. */
   onGroupJoined?: (info: { mlsGroupId: string; welcomeCreatedAt?: number; welcomeFrom?: string }) => void;
   onError?: (code: string) => void;
+  /** The extension refused or ignored a request while opening an invitation. */
+  onSignerRefused?: (err: SignerRefusedError) => void;
 }
 
 export interface SharedInbox {
@@ -61,6 +66,8 @@ export interface SharedInbox {
   /** Re-scan the engine's groups and (re)build the nostrGroupId→mlsGroupId map
    * used for message routing. Call after creating/joining a group. */
   refresh(): Promise<void>;
+  /** Re-open invitations the extension refused or ignored ("Try again"). */
+  retryRefused(): void;
 }
 
 interface SharedInboxEntry {
@@ -83,6 +90,28 @@ async function buildGroupMap(session: MlsSession): Promise<Map<string, string>> 
   return map;
 }
 
+/**
+ * Opened invitations, kept in this account's chat store so logout wipes them with the keys.
+ * A pubkey that can't name the store just turns the memory off; the inbox works without it.
+ */
+function unwrapCacheFor(ownPubkeyHex: string): UnwrapCache {
+  let npub: string | null = null;
+  try {
+    npub = nip19.npubEncode(ownPubkeyHex);
+  } catch {
+    log("opened-invitation memory off: own pubkey isn't valid hex");
+  }
+  return {
+    get: async (wrapId) => (npub ? getCachedUnwrap(npub, wrapId) : undefined),
+    put: async (wrapId, wrapCreatedAt, rumor) => {
+      if (npub) await putCachedUnwrap(npub, wrapId, wrapCreatedAt, rumor);
+    },
+    prune: async (sinceS) => {
+      if (npub) await pruneCachedUnwraps(npub, sinceS);
+    },
+  };
+}
+
 function teardownIfUnused(target: SharedInboxEntry): void {
   if (target.refCount > 0) return;
   target.inbox.close();
@@ -99,10 +128,10 @@ function teardownIfUnused(target: SharedInboxEntry): void {
  */
 export function getSharedInbox(
   session: MlsSession,
-  ownPubkeyHex: string,
-  ownSecretKey: Uint8Array,
+  signer: ChatSigner,
   relays: string[],
 ): SharedInbox {
+  const ownPubkeyHex = signer.pubkeyHex;
   if (!entry || entryOwnPubkeyHex !== ownPubkeyHex) {
     log(`shared inbox opened for own pubkey ${short(ownPubkeyHex)}`);
     const newEntry: SharedInboxEntry = {
@@ -117,7 +146,7 @@ export function getSharedInbox(
       refCount: 0,
     };
 
-    newEntry.inbox = openInbox(session, ownPubkeyHex, ownSecretKey, relays, {
+    newEntry.inbox = openInbox(session, signer, relays, {
       onMessage: (m, nostrGroupId) => {
         void (async () => {
           let mlsGroupId = newEntry.nostrToMls.get(nostrGroupId);
@@ -164,7 +193,14 @@ export function getSharedInbox(
         newEntry.welcomeListeners.forEach((l) => l.onError?.(code));
         newEntry.groupListeners.forEach((l) => l.onError?.(code));
       },
-    }, undefined, { welcomeMaxAgeS: CHAT_OFFLINE_DELIVERY ? OFFLINE_WELCOME_MAX_AGE_S : undefined });
+      onSignerRefused: (err) => {
+        console.warn(`[mls] the Nostr extension refused or ignored opening an invitation: ${err.reason}`);
+        newEntry.welcomeListeners.forEach((l) => l.onSignerRefused?.(err));
+      },
+    }, undefined, {
+      welcomeMaxAgeS: CHAT_OFFLINE_DELIVERY ? OFFLINE_WELCOME_MAX_AGE_S : undefined,
+      unwrapCache: unwrapCacheFor(ownPubkeyHex),
+    });
 
     entry = newEntry;
     entryOwnPubkeyHex = ownPubkeyHex;
@@ -224,6 +260,9 @@ export function getSharedInbox(
     async refresh() {
       await current.inbox.refresh();
       current.nostrToMls = await buildGroupMap(current.session);
+    },
+    retryRefused() {
+      current.inbox.retryRefused();
     },
   };
 }

@@ -33,6 +33,9 @@ import { createAuthedProvider } from "../Utils/yjsProvider";
 import { chatMayRunHere } from "./chatOwnership";
 import { useChatOwnerGate } from "./useChatOwnerGate";
 import { ChatElsewhereNotice } from "./ChatElsewhereNotice";
+import { ChatSignerNotice } from "./ChatSignerNotice";
+import { useRoomChatSigner } from "./useRoomChatSigner";
+import { SIGNER_REFUSED, chatUnavailableText } from "../Utils/chatSignerAccount";
 import RoomChatBubble from "./RoomChatBubble";
 import { formatRoomTime, roomMessageStatus } from "./roomChatDisplay";
 import type { SimplePool } from "nostr-tools";
@@ -90,9 +93,9 @@ interface ChatSidebarProps {
   sessionEpoch: number;
 }
 
-/** Shown when MLS can't run for this login at all (no WebAssembly, or no raw
- * account key — e.g. a NIP-07 signer). The composer is disabled rather than
- * left open to send into nothing. */
+/** Shown when MLS can't run for this login at all (no WebAssembly, or no key or
+ * usable extension to sign with). The composer is disabled rather than left open
+ * to send into nothing. A known signer problem shows its own reason instead. */
 const UNAVAILABLE_LABEL = "Encrypted chat isn't available on this login";
 
 /**
@@ -178,6 +181,7 @@ const ChatSidebar = ({ userName, isActive, onUnreadChange, role, sessionEpoch }:
    * catches the case where our roster entry carries no npub at all.
    */
   const ownRoomHex = useMemo(() => resolveRoomChatOwnerKey(), []);
+  const roomSigner = useRoomChatSigner(ROOM_CHAT_TRANSPORT === "mls");
   const peerNpubs = useMemo(() => {
     const out = new Set<string>();
     Object.entries(participantNpubs).forEach(([peerId, npub]) => {
@@ -361,12 +365,12 @@ const ChatSidebar = ({ userName, isActive, onUnreadChange, role, sessionEpoch }:
         ? { badge: "none" as const, canCompose: true }
         : roomChatGate({
             mlsSupported: isMlsSupported(),
-            ownKeyResolved: ownRoomHex !== null,
+            ownKeyResolved: ownRoomHex !== null && roomSigner.problem === null,
             relayDegraded: relayHealthDegraded,
             expectedLineCount,
             lineStatuses,
           }),
-    [ownRoomHex, expectedLineCount, lineStatuses, relayHealthDegraded],
+    [ownRoomHex, roomSigner.problem, expectedLineCount, lineStatuses, relayHealthDegraded],
   );
   const encryptionBadgeStatus: EncryptionBadgeStatus = gate.badge;
 
@@ -392,6 +396,7 @@ const ChatSidebar = ({ userName, isActive, onUnreadChange, role, sessionEpoch }:
 
   const isUnreachable = encryptionBadgeStatus === "unreachable";
   const isUnavailable = encryptionBadgeStatus === "unavailable";
+  const unavailableLabel = roomSigner.problem ? chatUnavailableText(roomSigner.problem) : UNAVAILABLE_LABEL;
   // Sending requires EVERY participant to be connected, not merely one — see
   // `roomChatGate` for why, and why no warning state may bypass it. Made safe
   // to enforce by the guards that keep a target reachable: `expectedLineCount`
@@ -506,6 +511,7 @@ const ChatSidebar = ({ userName, isActive, onUnreadChange, role, sessionEpoch }:
           Yjs over WSS it would be a lie, and the room header's "Privileged &
           confidential" already carries the honest statement. */}
       {ROOM_CHAT_TRANSPORT === "mls" && <ChatElsewhereNotice />}
+      {roomSigner.paused && <ChatSignerNotice status="open" error={SIGNER_REFUSED} />}
       {(ROOM_CHAT_TRANSPORT === "mls" || isLawyer) && (
         <Stack
           direction="row"
@@ -599,7 +605,7 @@ const ChatSidebar = ({ userName, isActive, onUnreadChange, role, sessionEpoch }:
             )}
             <Typography variant="body2" color="text.disabled" sx={{ mt: 1.5, textAlign: "center", px: 2 }}>
               {isUnavailable
-                ? UNAVAILABLE_LABEL
+                ? unavailableLabel
                 : isUnreachable
                   ? "Can't reach the other participants"
                   : (waitingLabel ?? "Connecting to chat")}
@@ -643,7 +649,7 @@ const ChatSidebar = ({ userName, isActive, onUnreadChange, role, sessionEpoch }:
           fullWidth
           placeholder={
             isUnavailable
-              ? UNAVAILABLE_LABEL
+              ? unavailableLabel
               : isUnreachable
                 ? "No one is reachable right now"
                 : !canCompose

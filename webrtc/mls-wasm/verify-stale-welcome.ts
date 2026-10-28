@@ -12,6 +12,7 @@ import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { nip59 } from "nostr-tools";
 import * as transport from "../src/components/Utils/mlsTransport.ts";
+import { secretKeySigner } from "../src/components/Utils/chatSigner.ts";
 
 const pkg = fileURLToPath(new URL("../src/mls-wasm-pkg/", import.meta.url));
 const { default: init, MlsEngine } = await import(pkg + "mls_wasm.js");
@@ -20,12 +21,17 @@ await init({ module_or_path: await readFile(pkg + "mls_wasm_bg.wasm") });
 const secretHex = () =>
   [...crypto.getRandomValues(new Uint8Array(32))].map((b) => b.toString(16).padStart(2, "0")).join("");
 const hexToBytes = (h: string) => new Uint8Array(h.match(/.{2}/g)!.map((b) => parseInt(b, 16)));
+const signerOf = (sk: string) => secretKeySigner(hexToBytes(sk));
 
 const session = (sk: string) => {
-  const e = MlsEngine.create(sk);
+  const e = MlsEngine.createForPubkey(signerOf(sk).pubkeyHex);
   return {
     publicKeyHex: async () => e.publicKeyHex(),
-    createKeyPackage: async (r: string[]) => e.createKeyPackage(r),
+    createKeyPackage: async (r: string[]) => {
+      // The engine holds only a public key; the chat signer signs its key package.
+      const { kind, tags, content, created_at } = JSON.parse(e.createUnsignedKeyPackage(r));
+      return JSON.stringify(await signerOf(sk).signEvent({ kind, tags, content, created_at }));
+    },
     createGroup: async (kp: string, r: string[], kind = "dm") => JSON.parse(e.createGroup(kp, r, kind)),
     joinGroup: async (w: string, wid: string) => JSON.parse(e.joinGroup(w, wid)),
     createMessage: async (id: string, t: string) => e.createMessage(id, t, "[]"),
@@ -74,7 +80,7 @@ const bob = session(bobSk);
 const bobPub = await bob.publicKeyHex();
 
 let joined = false;
-transport.openInbox(bob, bobPub, hexToBytes(bobSk), relays, { onGroupJoined: () => (joined = true) }, pool as any);
+transport.openInbox(bob as any, signerOf(bobSk), relays, { onGroupJoined: () => (joined = true) }, pool as any);
 
 // Real group creation (real wasm), but we hand-craft the OUTER gift-wrap
 // ourselves with a stale inner rumor `created_at`, exactly reproducing what an
@@ -92,7 +98,7 @@ const staleRejected = !joined && (await bob.getGroups()).length === 0;
 console.log(`stale welcome rejected: joined=${joined} groups=${(await bob.getGroups()).length} ${staleRejected ? "OK" : "FAIL"}`);
 
 // Now the SAME group's real (fresh) welcome must still succeed normally.
-await transport.sendWelcome(group.welcomeRumors[0], bobPub, hexToBytes(aliceSk), relays, pool as any);
+await transport.sendWelcome(group.welcomeRumors[0], bobPub, signerOf(aliceSk), relays, pool as any);
 await new Promise((r) => setTimeout(r, 0));
 
 const freshAccepted = joined && (await bob.getGroups()).length === 1;

@@ -26,10 +26,19 @@ import { getSharedInbox, resetSharedInbox } from "../../components/Utils/mlsInbo
 import { openInbox } from "../../components/Utils/mlsTransport";
 import type { MlsSession, MlsGroupInfo } from "../../components/Utils/mlsEngine";
 import type { InboxHandlers } from "../../components/Utils/mlsTransport";
+import { SignerRefusedError, type ChatSigner } from "../../components/Utils/chatSigner";
+
+const signerFor = (pubkeyHex: string): ChatSigner => ({
+	kind: "nsec",
+	pubkeyHex,
+	signEvent: jest.fn(),
+	wrapGift: jest.fn(),
+	unwrapGift: jest.fn(),
+});
 
 const makeSession = (groups: MlsGroupInfo[]): MlsSession => ({
 	publicKeyHex: jest.fn(async () => "own"),
-	createKeyPackage: jest.fn(async () => "{}"),
+	createUnsignedKeyPackage: jest.fn(async () => "{}"),
 	addMembers: jest.fn(),
 	createGroupWithMembers: jest.fn(),
 	alreadyProcessed: jest.fn(async () => false),
@@ -51,6 +60,7 @@ const makeSession = (groups: MlsGroupInfo[]): MlsSession => ({
 let capturedHandlers: Required<InboxHandlers>;
 const fakeRefresh = jest.fn(async () => {});
 const fakeClose = jest.fn();
+const fakeRetryRefused = jest.fn();
 
 beforeEach(() => {
 	// Order matters: resetSharedInbox() tears down the PREVIOUS test's entry
@@ -61,15 +71,15 @@ beforeEach(() => {
 	jest.clearAllMocks();
 	mockOfflineDelivery = true;
 	(openInbox as jest.Mock).mockImplementation((...args: unknown[]) => {
-		capturedHandlers = args[4] as Required<InboxHandlers>;
-		return { refresh: fakeRefresh, close: fakeClose };
+		capturedHandlers = args[3] as Required<InboxHandlers>;
+		return { refresh: fakeRefresh, close: fakeClose, retryRefused: fakeRetryRefused };
 	});
 });
 
 test("opens the real inbox exactly once for one identity, no matter how many conversations register", () => {
 	const session = makeSession([]);
-	const a = getSharedInbox(session, "own", new Uint8Array(), ["wss://r"]);
-	const b = getSharedInbox(session, "own", new Uint8Array(), ["wss://r"]);
+	const a = getSharedInbox(session, signerFor("own"), ["wss://r"]);
+	const b = getSharedInbox(session, signerFor("own"), ["wss://r"]);
 	a.registerGroupListener("g1", {});
 	b.registerGroupListener("g2", {});
 	expect(openInbox).toHaveBeenCalledTimes(1);
@@ -77,8 +87,8 @@ test("opens the real inbox exactly once for one identity, no matter how many con
 
 test("a different identity gets its own real inbox", () => {
 	const session = makeSession([]);
-	getSharedInbox(session, "own-a", new Uint8Array(), ["wss://r"]);
-	getSharedInbox(session, "own-b", new Uint8Array(), ["wss://r"]);
+	getSharedInbox(session, signerFor("own-a"), ["wss://r"]);
+	getSharedInbox(session, signerFor("own-b"), ["wss://r"]);
 	expect(openInbox).toHaveBeenCalledTimes(2);
 });
 
@@ -87,7 +97,7 @@ test("routes an incoming message only to the listener for its own group — no c
 		{ mlsGroupId: "mls-a", nostrGroupId: "nostr-a", name: "", memberPubkeys: [] },
 		{ mlsGroupId: "mls-b", nostrGroupId: "nostr-b", name: "", memberPubkeys: [] },
 	]);
-	const shared = getSharedInbox(session, "own", new Uint8Array(), ["wss://r"]);
+	const shared = getSharedInbox(session, signerFor("own"), ["wss://r"]);
 	const onMessageA = jest.fn();
 	const onMessageB = jest.fn();
 	shared.registerGroupListener("mls-a", { onMessage: onMessageA });
@@ -103,7 +113,7 @@ test("routes an incoming message only to the listener for its own group — no c
 
 test("drops a message for a group with no registered listener instead of throwing", async () => {
 	const session = makeSession([{ mlsGroupId: "mls-a", nostrGroupId: "nostr-a", name: "", memberPubkeys: [] }]);
-	const shared = getSharedInbox(session, "own", new Uint8Array(), ["wss://r"]);
+	const shared = getSharedInbox(session, signerFor("own"), ["wss://r"]);
 	await shared.refresh();
 	expect(() =>
 		capturedHandlers.onMessage({ id: "e1", sender: "p", content: "x", tags: [], createdAt: 1 }, "nostr-a"),
@@ -112,7 +122,7 @@ test("drops a message for a group with no registered listener instead of throwin
 
 test("broadcasts onGroupJoined to every registered welcome listener", () => {
 	const session = makeSession([]);
-	const shared = getSharedInbox(session, "own", new Uint8Array(), ["wss://r"]);
+	const shared = getSharedInbox(session, signerFor("own"), ["wss://r"]);
 	const l1 = jest.fn();
 	const l2 = jest.fn();
 	shared.registerWelcomeListener({ onGroupJoined: l1 });
@@ -124,7 +134,7 @@ test("broadcasts onGroupJoined to every registered welcome listener", () => {
 
 test("closes the real inbox only once every listener (group + welcome) has unregistered", () => {
 	const session = makeSession([]);
-	const shared = getSharedInbox(session, "own", new Uint8Array(), ["wss://r"]);
+	const shared = getSharedInbox(session, signerFor("own"), ["wss://r"]);
 	const unregisterGroup = shared.registerGroupListener("g1", {});
 	const unregisterWelcome = shared.registerWelcomeListener({});
 	unregisterGroup();
@@ -135,7 +145,7 @@ test("closes the real inbox only once every listener (group + welcome) has unreg
 
 test("unregistering the same listener twice is a no-op (doesn't double-decrement the refcount)", () => {
 	const session = makeSession([]);
-	const shared = getSharedInbox(session, "own", new Uint8Array(), ["wss://r"]);
+	const shared = getSharedInbox(session, signerFor("own"), ["wss://r"]);
 	const unregisterA = shared.registerGroupListener("g1", {});
 	const unregisterB = shared.registerWelcomeListener({});
 	unregisterA();
@@ -150,7 +160,7 @@ test("unregistering a replaced listener doesn't silence the one that replaced it
 	// unregister used to delete by key -- removing the survivor too.
 	const warn = jest.spyOn(console, "warn").mockImplementation(() => {});
 	const session = makeSession([]);
-	const inbox = getSharedInbox(session, "own", new Uint8Array(), ["wss://r"]);
+	const inbox = getSharedInbox(session, signerFor("own"), ["wss://r"]);
 	const first = { onMessage: jest.fn() };
 	const second = { onMessage: jest.fn() };
 	const unregisterFirst = inbox.registerGroupListener("g1", first);
@@ -178,7 +188,7 @@ test("a message nobody is listening for goes to the unrouted listener; a listene
 		{ mlsGroupId: "open", nostrGroupId: "ng-open", name: "", memberPubkeys: [] },
 		{ mlsGroupId: "closed", nostrGroupId: "ng-closed", name: "", memberPubkeys: [] },
 	]);
-	const inbox = getSharedInbox(session, "own", new Uint8Array(), ["wss://r"]);
+	const inbox = getSharedInbox(session, signerFor("own"), ["wss://r"]);
 	const openListener = { onMessage: jest.fn() };
 	inbox.registerGroupListener("open", openListener);
 	const unrouted = jest.fn();
@@ -197,12 +207,39 @@ test("a message nobody is listening for goes to the unrouted listener; a listene
 // Offline delivery: invitations up to a week old are accepted, so someone away for days can
 // still join a room built while they were gone.
 test("with offline delivery on, the inbox accepts invitations up to a week old", () => {
-	getSharedInbox(makeSession([]), "own", new Uint8Array(), ["wss://r"]);
-	expect((openInbox as jest.Mock).mock.calls[0][6]).toEqual({ welcomeMaxAgeS: 7 * 24 * 60 * 60 });
+	getSharedInbox(makeSession([]), signerFor("own"), ["wss://r"]);
+	expect((openInbox as jest.Mock).mock.calls[0][5]).toEqual(expect.objectContaining({ welcomeMaxAgeS: 7 * 24 * 60 * 60 }));
 });
 
 test("with offline delivery off, the inbox keeps its default invitation window", () => {
 	mockOfflineDelivery = false;
-	getSharedInbox(makeSession([]), "own", new Uint8Array(), ["wss://r"]);
-	expect((openInbox as jest.Mock).mock.calls[0][6]).toEqual({ welcomeMaxAgeS: undefined });
+	getSharedInbox(makeSession([]), signerFor("own"), ["wss://r"]);
+	expect((openInbox as jest.Mock).mock.calls[0][5]).toEqual(expect.objectContaining({ welcomeMaxAgeS: undefined }));
+});
+
+// An extension that refused (or never answered) while opening an invitation: every open chat
+// shows the permission notice, and its "Try again" reaches the one real inbox.
+test("an extension refusal reaches every welcome listener, and retrying reaches the real inbox", () => {
+	const shared = getSharedInbox(makeSession([]), signerFor("own"), ["wss://r"]);
+	const first = { onSignerRefused: jest.fn() };
+	const second = { onSignerRefused: jest.fn() };
+	shared.registerWelcomeListener(first);
+	shared.registerWelcomeListener(second);
+
+	const refusal = new SignerRefusedError("timeout");
+	capturedHandlers.onSignerRefused(refusal);
+	expect(first.onSignerRefused).toHaveBeenCalledWith(refusal);
+	expect(second.onSignerRefused).toHaveBeenCalledWith(refusal);
+
+	shared.retryRefused();
+	expect(fakeRetryRefused).toHaveBeenCalledTimes(1);
+});
+
+// A reload must not open every replayed invitation again (two extension round trips each).
+test("the inbox remembers opened invitations in this account's chat store", () => {
+	getSharedInbox(makeSession([]), signerFor("ab".repeat(32)), ["wss://r"]);
+	const { unwrapCache } = (openInbox as jest.Mock).mock.calls[0][5];
+	expect(typeof unwrapCache?.get).toBe("function");
+	expect(typeof unwrapCache?.put).toBe("function");
+	expect(typeof unwrapCache?.prune).toBe("function");
 });

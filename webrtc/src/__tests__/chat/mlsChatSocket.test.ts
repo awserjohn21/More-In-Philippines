@@ -121,6 +121,7 @@ import {
 	putCachedPeerInvite,
 } from "../../components/Utils/mlsStateCache";
 import { getNamespacedAccountInfo } from "../../components/Utils/AuthContext";
+import { resetChatSigner, resumeChatSigner } from "../../components/Utils/chatSignerAccount";
 import { fetchEncryptedBlob, uploadAttachmentBlob } from "../../components/Utils/blossomBlob";
 import { showAlert } from "../../components/Utils/AlertContext";
 import { fetchDmRelays } from "../../components/Utils/NostrUtilsGlobal";
@@ -148,7 +149,7 @@ const staleKp = (ageS: number, eventJson = "peer-kp-json") => ({
 // initiator/non-initiator branch (initiator = smaller hex pubkey).
 const makeSession = (ownHex: string) => ({
 	publicKeyHex: jest.fn(async () => ownHex),
-	createKeyPackage: jest.fn(async () => "{}"),
+	createUnsignedKeyPackage: jest.fn(async () => "{}"),
 	createGroup: jest.fn(async () => ({ mlsGroupId: "group-1", welcomeRumors: ["welcome-json"] })),
 	joinGroup: jest.fn(async () => ({ mlsGroupId: "group-1" })),
 	// Typed with the real MlsSession param lists (not just `()`), even though the
@@ -186,6 +187,7 @@ let groupHandlersByGroupId: Map<string, GroupListenerHandlers>;
 let registerGroupListener: jest.Mock;
 let registerWelcomeListener: jest.Mock;
 let refreshMock: jest.Mock;
+let retryRefusedMock: jest.Mock;
 let unroutedHandler: UnroutedMessageHandler | undefined;
 let registerUnroutedListener: jest.Mock;
 
@@ -206,6 +208,7 @@ beforeEach(() => {
 	welcomeHandlers = undefined;
 	groupHandlersByGroupId = new Map();
 	refreshMock = jest.fn(async () => {});
+	retryRefusedMock = jest.fn();
 	registerGroupListener = jest.fn((mlsGroupId: string, handlers: GroupListenerHandlers) => {
 		groupHandlersByGroupId.set(mlsGroupId, handlers);
 		return jest.fn();
@@ -224,6 +227,7 @@ beforeEach(() => {
 		registerWelcomeListener,
 		registerUnroutedListener,
 		refresh: refreshMock,
+		retryRefused: retryRefusedMock,
 	});
 
 	(getNamespacedAccountInfo as jest.Mock).mockReturnValue({ signerType: "nsec", nsec: "nsec1xxx" });
@@ -235,12 +239,72 @@ beforeEach(() => {
 	(getCachedCreatedGroup as jest.Mock).mockResolvedValue(null);
 });
 
-test("rejects NIP-07 signers without setup", () => {
-	(getNamespacedAccountInfo as jest.Mock).mockReturnValue({ signerType: "nip-07" });
-	const handlers = makeHandlers();
-	new MlsChatSocket("npubPEER", handlers);
-	expect(handlers.onError).toHaveBeenCalledWith("NIP07_UNSUPPORTED");
-	expect(createEngine).not.toHaveBeenCalled();
+describe("signed in with a NIP-07 extension", () => {
+	const EXT_HEX = "e".repeat(64);
+	const installExtension = (overrides: Record<string, unknown> = {}) => {
+		const ext = {
+			getPublicKey: jest.fn(async () => EXT_HEX),
+			signEvent: jest.fn(async (t: object) => ({ ...t, pubkey: EXT_HEX, id: "id", sig: "sig" })),
+			nip44: { encrypt: jest.fn(), decrypt: jest.fn() },
+			...overrides,
+		};
+		(window as unknown as { nostr?: unknown }).nostr = ext;
+		return ext;
+	};
+	beforeEach(() => {
+		resetChatSigner();
+		(getNamespacedAccountInfo as jest.Mock).mockReturnValue({ signerType: "nip-07", pubkey: EXT_HEX });
+	});
+	afterEach(() => {
+		delete (window as Window & { nostr?: unknown }).nostr;
+		resetChatSigner();
+	});
+
+	test("without the extension, says why and never builds an engine", async () => {
+		const handlers = makeHandlers();
+		new MlsChatSocket("npubPEER", handlers);
+		await flush();
+		expect(handlers.onError).toHaveBeenCalledWith("SIGNER_NO_EXTENSION");
+		expect(createEngine).not.toHaveBeenCalled();
+	});
+
+	test("chat runs on the extension's account and its mailbox goes through the extension signer", async () => {
+		installExtension();
+		(createEngine as jest.Mock).mockResolvedValue(makeSession(EXT_HEX));
+		const handlers = makeHandlers();
+		new MlsChatSocket("npubPEER", handlers);
+		await flush();
+		expect(createEngine).toHaveBeenCalledWith(EXT_HEX, undefined, expect.any(String));
+		expect(publishKeyPackage).toHaveBeenCalledWith(
+			expect.anything(),
+			expect.objectContaining({ kind: "nip-07", pubkeyHex: EXT_HEX }),
+			expect.any(Array),
+		);
+		expect(handlers.onError).not.toHaveBeenCalled();
+	});
+
+	test("a refused request shows the permission notice; Try again republishes and re-opens invitations", async () => {
+		const ext = installExtension();
+		ext.signEvent.mockRejectedValueOnce(new Error("denied"));
+		(publishKeyPackage as jest.Mock).mockImplementation(
+			async (_session: unknown, signer: { signEvent: (t: object) => Promise<unknown> }) => {
+				await signer.signEvent({ kind: 30443, tags: [], content: "", created_at: 1 });
+				return true;
+			},
+		);
+		(createEngine as jest.Mock).mockResolvedValue(makeSession(EXT_HEX));
+		const handlers = makeHandlers();
+		new MlsChatSocket("npubPEER", handlers);
+		await flush();
+		expect(handlers.onError).toHaveBeenCalledWith("SIGNER_REFUSED");
+		const publishesBefore = (publishKeyPackage as jest.Mock).mock.calls.length;
+
+		resumeChatSigner();
+		await flush();
+		expect(retryRefusedMock).toHaveBeenCalled();
+		expect((publishKeyPackage as jest.Mock).mock.calls.length).toBeGreaterThan(publishesBefore);
+		(publishKeyPackage as jest.Mock).mockImplementation(async () => true);
+	});
 });
 
 test("initiator (smaller pubkey) fetches peer key package, creates group, sends welcome, opens", async () => {
@@ -260,7 +324,7 @@ test("initiator (smaller pubkey) fetches peer key package, creates group, sends 
 	expect(sendWelcome).toHaveBeenCalledWith(
 		"welcome-json",
 		"hexPEER",
-		expect.any(Uint8Array),
+		expect.objectContaining({ kind: "nsec", pubkeyHex: "ownhex" }),
 		["wss://relay.one", "wss://default"],
 	);
 	expect(handlers.onOpen).toHaveBeenCalledTimes(1);
@@ -1638,10 +1702,10 @@ async function moveToNewRoomWithAFileStuckInTheOldOne(stuck: StoredMessage[] = T
 test("a file stuck in the old room is re-locked for the new room and sent again", async () => {
 	const { session } = await moveToNewRoomWithAFileStuckInTheOldOne();
 
-	expect(fetchEncryptedBlob).toHaveBeenCalledWith("https://blossom.test/media/oldsha", expect.any(String), "oldsha", "nsec1xxx");
+	expect(fetchEncryptedBlob).toHaveBeenCalledWith("https://blossom.test/media/oldsha", expect.any(String), "oldsha", expect.objectContaining({ kind: "nsec", pubkeyHex: "ownhex" }));
 	expect(session.decryptAttachment).toHaveBeenCalledWith("doomed-group", JSON.stringify(OLD_FILE_TAG), new Uint8Array([7]));
 	expect(session.encryptAttachment).toHaveBeenCalledWith("live-group", new Uint8Array([1, 2, 3]), "application/pdf", "contract.pdf", expect.any(Number));
-	expect(uploadAttachmentBlob).toHaveBeenCalledWith(new Uint8Array([9, 9]), "newsha", "nsec1xxx", "hexPEER");
+	expect(uploadAttachmentBlob).toHaveBeenCalledWith(new Uint8Array([9, 9]), "newsha", expect.objectContaining({ kind: "nsec", pubkeyHex: "ownhex" }), "hexPEER");
 	expect(session.createMessage).toHaveBeenCalledWith(
 		"live-group",
 		"check this file out",

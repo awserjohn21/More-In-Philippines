@@ -613,6 +613,12 @@ async fn main() -> std::io::Result<()> {
                     .route("/version", web::get().to(version))
                     // Open: the status page must load when sign-in is what is down.
                     .configure(crate::components::api::status::configure)
+                    // Open: visitors download the app before they have an account. The
+                    // handler caps links per visitor and per day; see app_download.rs.
+                    .route(
+                        "/app/android",
+                        web::get().to(crate::components::api::app_download::android_download),
+                    )
                     // Open by necessity: both are reached during signup, before a token
                     // exists. Handler docs state what that leaves exposed.
                     .route("/upload", web::post().to(get_upload_url))

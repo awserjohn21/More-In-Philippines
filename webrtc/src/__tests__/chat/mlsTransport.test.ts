@@ -32,9 +32,11 @@ import {
 	retireDeviceKeyPackage,
 	publishKeyPackage,
 	sendGroupMessage,
+	sendWelcome,
 	type RelayPool,
 } from "../../components/Utils/mlsTransport";
 import type { MlsSession } from "../../components/Utils/mlsEngine";
+import { SignerRefusedError, secretKeySigner, type ChatSigner } from "../../components/Utils/chatSigner";
 import { nip59, type Event as NostrEvent } from "nostr-tools";
 
 const kpEvent = (createdAtSec: number, id = "kp"): NostrEvent =>
@@ -132,7 +134,7 @@ describe("publish per-relay timeout", () => {
 	afterEach(() => jest.useRealTimers());
 
 	const session = {
-		createKeyPackage: jest.fn(async () => JSON.stringify(kpEvent(1))),
+		createUnsignedKeyPackage: jest.fn(async () => JSON.stringify({ ...kpEvent(1), pubkey: "own" })),
 	} as unknown as MlsSession;
 
 	test("resolves within the timeout when one relay never settles, as long as another accepts", async () => {
@@ -145,7 +147,7 @@ describe("publish per-relay timeout", () => {
 			subscribeMany: () => ({ close: jest.fn() }),
 		};
 
-		const resultP = publishKeyPackage(session, ["wss://good", "wss://dead"], pool);
+		const resultP = publishKeyPackage(session, secretKeySigner(new Uint8Array(32)), ["wss://good", "wss://dead"], pool);
 		// Without the per-relay cap, Promise.all would hang forever on the dead
 		// relay. Advancing past PUBLISH_RELAY_TIMEOUT_MS lets it settle.
 		await jest.advanceTimersByTimeAsync(5000);
@@ -162,7 +164,7 @@ describe("publish per-relay timeout", () => {
 			subscribeMany: () => ({ close: jest.fn() }),
 		};
 
-		const resultP = publishKeyPackage(session, ["wss://a", "wss://dead"], pool);
+		const resultP = publishKeyPackage(session, secretKeySigner(new Uint8Array(32)), ["wss://a", "wss://dead"], pool);
 		await jest.advanceTimersByTimeAsync(5000);
 		expect(await resultP).toBe(false);
 	});
@@ -177,7 +179,7 @@ describe("publish per-relay timeout", () => {
 		};
 
 		let result: boolean | undefined;
-		void publishKeyPackage(session, ["wss://good", "wss://dead"], pool).then((ok) => {
+		void publishKeyPackage(session, secretKeySigner(new Uint8Array(32)), ["wss://good", "wss://dead"], pool).then((ok) => {
 			result = ok;
 		});
 		await jest.advanceTimersByTimeAsync(0);
@@ -266,7 +268,7 @@ describe("openInbox resubscription", () => {
 	afterEach(() => jest.useRealTimers());
 
 	const open = async () => {
-		const inbox = openInbox(session, "own", new Uint8Array(32), ["wss://r"], {}, makePool());
+		const inbox = openInbox(session, secretKeySigner(new Uint8Array(32)), ["wss://r"], {}, makePool());
 		await jest.advanceTimersByTimeAsync(0); // initial refresh() subscribes the group feed
 		return inbox;
 	};
@@ -376,7 +378,7 @@ describe("how old an invitation can be", () => {
 			getGroups: jest.fn(async () => []),
 			joinGroup: jest.fn(async () => ({ mlsGroupId: "invited-room" })),
 		} as unknown as MlsSession;
-		inbox = openInbox(session, "own", new Uint8Array(32), ["wss://r"], {}, pool, options);
+		inbox = openInbox(session, secretKeySigner(new Uint8Array(32)), ["wss://r"], {}, pool, options);
 		const inviteSub = subscriptions.find((x) => (x.filter.kinds as number[])[0] === 1059);
 		const deliverInvitationAged = async (ageS: number) => {
 			(nip59.unwrapEvent as jest.Mock).mockReturnValue({ kind: 444, created_at: Math.floor(Date.now() / 1000) - ageS });
@@ -429,7 +431,7 @@ describe("an invitation that holds none of this device's keys", () => {
 		};
 		const session = { getGroups: jest.fn(async () => []), joinGroup: jest.fn(join) } as unknown as MlsSession;
 		const handlers = { onError: jest.fn(), onGroupJoined: jest.fn() };
-		inbox = openInbox(session, "own", new Uint8Array(32), ["wss://r"], handlers, pool);
+		inbox = openInbox(session, secretKeySigner(new Uint8Array(32)), ["wss://r"], handlers, pool);
 		(nip59.unwrapEvent as jest.Mock).mockReturnValue({ kind: 444, pubkey: "own", created_at: Math.floor(Date.now() / 1000) });
 		onevent?.({ id: "wrap-1", kind: 1059, tags: [], content: "", pubkey: "x", sig: "", created_at: 0 } as unknown as NostrEvent);
 		await new Promise((r) => setTimeout(r, 0));
@@ -541,7 +543,7 @@ describe("retiring this device's mailbox key", () => {
 			subscribeMany: () => ({ close: jest.fn() }),
 		};
 		const deviceId = "d".repeat(64);
-		await expect(retireDeviceKeyPackage(new Uint8Array(32), deviceId, ["wss://r"], pool)).resolves.toBe(true);
+		await expect(retireDeviceKeyPackage(secretKeySigner(new Uint8Array(32)), deviceId, ["wss://r"], pool)).resolves.toBe(true);
 		expect(published).toHaveLength(1);
 		expect(published[0]).toMatchObject({
 			kind: 5,
@@ -574,7 +576,7 @@ describe("a reload's replay of room history", () => {
 			processMessage: jest.fn(async () => ({ type: "message", id: "x", sender: "peer", content: "hi", tags: [], createdAt: 1 })),
 		} as unknown as MlsSession;
 		const handlers = { onMessage: jest.fn() };
-		inbox = openInbox(session, "own", new Uint8Array(32), ["wss://r"], handlers, pool);
+		inbox = openInbox(session, secretKeySigner(new Uint8Array(32)), ["wss://r"], handlers, pool);
 		const tick = () => new Promise((r) => setTimeout(r, 0));
 		await tick();
 		const deliver = async (id: string) => {
@@ -602,3 +604,183 @@ describe("a reload's replay of room history", () => {
 	});
 });
 
+
+// Everything that needs the account's key goes through the chat signer, which may be a browser
+// extension: the engine only ever hands out its mailbox unsigned.
+describe("signing through the chat signer", () => {
+	const acceptingPool = (published: NostrEvent[]): RelayPool => ({
+		publish: (_relays, event) => {
+			published.push(event);
+			return [Promise.resolve("ok")];
+		},
+		subscribeMany: () => ({ close: jest.fn() }),
+	});
+	const stubSigner = (overrides: Partial<ChatSigner> = {}): ChatSigner => ({
+		kind: "nip-07",
+		pubkeyHex: "me",
+		signEvent: jest.fn(async (t) => ({ ...t, pubkey: "me", id: "signed-kp", sig: "sig" })),
+		wrapGift: jest.fn(async () => ({ id: "wrap", kind: 1059, tags: [], content: "", pubkey: "x", sig: "", created_at: 1 })),
+		unwrapGift: jest.fn(),
+		...overrides,
+	});
+
+	test("the mailbox is the engine's unsigned package, signed by the signer", async () => {
+		const unsigned = { kind: 30443, tags: [["d", "dev"]], content: "kp-bytes", created_at: 123, pubkey: "me" };
+		const session = { createUnsignedKeyPackage: jest.fn(async () => JSON.stringify(unsigned)) } as unknown as MlsSession;
+		const signer = stubSigner();
+		const published: NostrEvent[] = [];
+
+		await expect(publishKeyPackage(session, signer, ["wss://r"], acceptingPool(published))).resolves.toBe(true);
+		expect(signer.signEvent).toHaveBeenCalledWith({ kind: 30443, tags: [["d", "dev"]], content: "kp-bytes", created_at: 123 });
+		expect(published).toEqual([expect.objectContaining({ id: "signed-kp", content: "kp-bytes", pubkey: "me" })]);
+	});
+
+	test("a mailbox signed by a different account is never published", async () => {
+		const session = {
+			createUnsignedKeyPackage: jest.fn(async () => JSON.stringify({ kind: 30443, tags: [], content: "", created_at: 1, pubkey: "me" })),
+		} as unknown as MlsSession;
+		const signer = stubSigner({ signEvent: jest.fn(async (t) => ({ ...t, pubkey: "someone-else", id: "x", sig: "s" })) });
+		const published: NostrEvent[] = [];
+
+		await expect(publishKeyPackage(session, signer, ["wss://r"], acceptingPool(published))).rejects.toThrow(/different account/);
+		expect(published).toHaveLength(0);
+	});
+
+	test("an invitation is sealed and wrapped by the signer", async () => {
+		const signer = stubSigner();
+		const published: NostrEvent[] = [];
+		const rumor = { kind: 444, content: "welcome", tags: [], created_at: 1 };
+
+		await expect(sendWelcome(JSON.stringify(rumor), "peerhex", signer, ["wss://r"], acceptingPool(published))).resolves.toBe(true);
+		expect(signer.wrapGift).toHaveBeenCalledWith(rumor, "peerhex");
+		expect(published).toEqual([expect.objectContaining({ id: "wrap", kind: 1059 })]);
+	});
+
+	test("an invitation the extension refused is kept, reported, and opened on retry", async () => {
+		let onevent: ((e: NostrEvent) => void) | undefined;
+		const pool: RelayPool = {
+			publish: () => [],
+			subscribeMany: (_relays, filter, handlers) => {
+				if ((filter as { kinds: number[] }).kinds[0] === 1059) onevent = handlers.onevent;
+				return { close: jest.fn() };
+			},
+		};
+		const session = {
+			getGroups: jest.fn(async () => []),
+			joinGroup: jest.fn(async () => ({ mlsGroupId: "room-1" })),
+		} as unknown as MlsSession;
+		const unwrapGift = jest
+			.fn()
+			.mockRejectedValueOnce(new SignerRefusedError("denied"))
+			.mockResolvedValue({ kind: 444, pubkey: "peer", created_at: Math.floor(Date.now() / 1000), content: "", tags: [], id: "r" });
+		const handlers = { onError: jest.fn(), onGroupJoined: jest.fn(), onSignerRefused: jest.fn() };
+		const inbox = openInbox(session, stubSigner({ unwrapGift }), ["wss://r"], handlers, pool);
+		const tick = () => new Promise((r) => setTimeout(r, 0));
+
+		onevent?.({ id: "wrap-1", kind: 1059, tags: [], content: "", pubkey: "x", sig: "", created_at: 0 } as unknown as NostrEvent);
+		await tick();
+		expect(handlers.onSignerRefused).toHaveBeenCalledWith(expect.any(SignerRefusedError));
+		expect(session.joinGroup).not.toHaveBeenCalled();
+		expect(handlers.onError).not.toHaveBeenCalled();
+
+		inbox.retryRefused();
+		await tick();
+		expect(session.joinGroup).toHaveBeenCalledWith(expect.any(String), "wrap-1");
+		expect(handlers.onGroupJoined).toHaveBeenCalledTimes(1);
+		inbox.close();
+	});
+});
+
+// A reload replays days of gift wraps. Each was opened once already; opening it again costs two
+// extension round trips for a NIP-07 login and changes nothing.
+describe("remembering opened invitations", () => {
+	const nowS = () => Math.floor(Date.now() / 1000);
+	const memoryCache = () => {
+		const records = new Map<string, unknown>();
+		return {
+			records,
+			get: jest.fn(async (id: string) => records.get(id) as never),
+			put: jest.fn(async (id: string, _createdAt: number, rumor: unknown) => {
+				records.set(id, rumor);
+			}),
+			prune: jest.fn(async () => {}),
+		};
+	};
+	const openWithCache = (unwrapGift: jest.Mock, cache: ReturnType<typeof memoryCache>) => {
+		let onevent: ((e: NostrEvent) => void) | undefined;
+		const pool: RelayPool = {
+			publish: () => [],
+			subscribeMany: (_relays, filter, handlers) => {
+				if ((filter as { kinds: number[] }).kinds[0] === 1059) onevent = handlers.onevent;
+				return { close: jest.fn() };
+			},
+		};
+		const session = {
+			getGroups: jest.fn(async () => []),
+			joinGroup: jest.fn(async () => ({ mlsGroupId: "room-1" })),
+		} as unknown as MlsSession;
+		const signer: ChatSigner = {
+			kind: "nip-07",
+			pubkeyHex: "me",
+			signEvent: jest.fn(),
+			wrapGift: jest.fn(),
+			unwrapGift,
+		};
+		const inbox = openInbox(session, signer, ["wss://r"], {}, pool, { unwrapCache: cache });
+		const deliver = async (id: string) => {
+			onevent?.({ id, kind: 1059, tags: [], content: "", pubkey: "x", sig: "", created_at: nowS() } as unknown as NostrEvent);
+			await new Promise((r) => setTimeout(r, 0));
+		};
+		return { inbox, session, deliver };
+	};
+
+	test("an invitation opened once is not opened again on the next load, and joins the same way", async () => {
+		const cache = memoryCache();
+		const invitation = { kind: 444, pubkey: "peer", created_at: nowS(), content: "welcome", tags: [], id: "r" };
+		const unwrapGift = jest.fn(async () => invitation);
+
+		const first = openWithCache(unwrapGift, cache);
+		await first.deliver("wrap-1");
+		first.inbox.close();
+		const second = openWithCache(unwrapGift, cache);
+		await second.deliver("wrap-1");
+		second.inbox.close();
+
+		expect(unwrapGift).toHaveBeenCalledTimes(1);
+		expect(second.session.joinGroup).toHaveBeenCalledWith(JSON.stringify(invitation), "wrap-1");
+	});
+
+	test("a wrap that isn't ours, or isn't an invitation, is remembered without its content", async () => {
+		const cache = memoryCache();
+		const unwrapGift = jest
+			.fn()
+			.mockRejectedValueOnce(new Error("invalid MAC"))
+			.mockResolvedValueOnce({ kind: 14, pubkey: "friend", created_at: nowS(), content: "private DM", tags: [], id: "d" });
+		const { inbox, deliver } = openWithCache(unwrapGift, cache);
+		await deliver("someone-elses");
+		await deliver("a-dm");
+		inbox.close();
+
+		expect(cache.records.get("someone-elses")).toBeNull();
+		expect(cache.records.get("a-dm")).toBeNull();
+	});
+
+	test("a refusal is never remembered, so the invitation is opened once permission is given", async () => {
+		const cache = memoryCache();
+		const unwrapGift = jest.fn().mockRejectedValueOnce(new SignerRefusedError("denied"));
+		const { inbox, deliver } = openWithCache(unwrapGift, cache);
+		await deliver("wrap-1");
+		inbox.close();
+
+		expect(cache.put).not.toHaveBeenCalled();
+	});
+
+	test("records older than the invitation feed's window are dropped when the inbox opens", () => {
+		const cache = memoryCache();
+		const { inbox } = openWithCache(jest.fn(), cache);
+		inbox.close();
+		expect(cache.prune).toHaveBeenCalledWith(expect.any(Number));
+		const since = (cache.prune.mock.calls[0] as unknown as [number])[0];
+		expect(nowS() - since).toBeGreaterThan(2 * 24 * 60 * 60);
+	});
+});

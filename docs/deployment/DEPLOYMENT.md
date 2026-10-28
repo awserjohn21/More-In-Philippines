@@ -357,6 +357,34 @@ while it's happening, so check them.
 The test server uses its own `autodrafter-*` buckets. Never point production at them, or the
 other way round.
 
+### Android app download (R2 storage)
+
+The MoreInLaw Android APK carries its AI model, about 2.9 GB, which GitHub Releases refuses. It
+sits in a **private R2 storage bucket**. `GET /api/app/android` checks the daily limits
+(5 links per visitor, 1,000 for the site), then redirects to a link signed for 6 hours. The
+bytes go from R2 to the phone, never through Google Cloud.
+
+**No Amazon (AWS) is involved.** The code uses the `aws-sdk-s3` library only because "S3" is the
+file-storage standard that R2 and Google Cloud Storage both speak. The uploads above
+use the same library to talk to Google. Every request in this section goes to R2.
+
+| Variable | Value |
+|---|---|
+| `R2_ACCOUNT_ID` | the R2 account ID |
+| `R2_ACCESS_KEY_ID` / `R2_SECRET_ACCESS_KEY` | an R2 API token with **Object Read only**, limited to the bucket |
+| `R2_BUCKET` | `moreinlaw-downloads` (also the default) |
+
+Unset, the endpoint answers "The download is not available yet." and nothing else changes.
+
+**Staying at $0:**
+- The bucket stays private, with r2.dev public access off and no custom domain, so the only way
+  in is a signed link.
+- The site cap of 1,000 links a day is far inside R2's 10 million free requests a month, and R2
+  never charges for data sent.
+- The release script keeps at most two APKs, about 5.8 GB, inside the 10 GB of free storage.
+- A $1 billing notification on the R2 account is the last line, since R2 has no hard
+  spending cap.
+
 ### Optional: off unless set
 
 | Variable(s) | Turns on |

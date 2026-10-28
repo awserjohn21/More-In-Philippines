@@ -89,6 +89,18 @@ jest.mock('../../config/api', () => ({
   get CHAT_TRANSPORT() {
     return mockChatTransport;
   },
+  CHAT_EXTENSION_SIGNER: true,
+}));
+
+let mockPausedListener: ((paused: boolean) => void) | null = null;
+jest.mock('../../components/Utils/chatSignerAccount', () => ({
+  ...jest.requireActual('../../components/Utils/chatSignerAccount'),
+  subscribeChatSignerPaused: jest.fn((listener: (paused: boolean) => void) => {
+    mockPausedListener = listener;
+    return () => {
+      mockPausedListener = null;
+    };
+  }),
 }));
 
 const mockGetCachedMessages = getCachedMessages as jest.MockedFunction<typeof getCachedMessages>;
@@ -1026,3 +1038,40 @@ describe('useChat with chat open in another tab', () => {
   });
 });
 
+
+// Extension (NIP-07) logins get the same encrypted chat: the extension signs and seals for them.
+describe('useChat — MLS with a NIP-07 extension login', () => {
+  const EXT_HEX = 'e'.repeat(64);
+  beforeEach(() => {
+    mockChatTransport = 'mls';
+    mockGetCachedMessages.mockResolvedValue([]);
+    mockGetNamespacedAccountInfo.mockReturnValue({ signerType: 'nip-07', pubkey: EXT_HEX });
+    (isMlsSupported as jest.Mock).mockReturnValue(true);
+  });
+  afterEach(() => {
+    mockChatTransport = 'websocket';
+  });
+
+  it('builds the encrypted chat instead of showing it as unavailable', () => {
+    const { result } = renderHook(() => useChat('npub1peer', 42));
+    expect(MlsChatSocket).toHaveBeenCalled();
+    expect(result.current.status).not.toBe('unavailable');
+  });
+
+  it('shows chat as unavailable, with the reason, when the extension cannot be used', () => {
+    const { result } = renderHook(() => useChat('npub1peer', 42));
+    act(() => mockMls.handlers?.onError?.('SIGNER_EXTENSION_NO_NIP44'));
+    expect(result.current.status).toBe('unavailable');
+    expect(result.current.error).toBe('SIGNER_EXTENSION_NO_NIP44');
+  });
+
+  it('keeps chat usable while waiting for permission, and clears the notice on Try again', () => {
+    const { result } = renderHook(() => useChat('npub1peer', 42));
+    act(() => mockMls.handlers?.onError?.('SIGNER_REFUSED'));
+    expect(result.current.error).toBe('SIGNER_REFUSED');
+    expect(result.current.status).not.toBe('unavailable');
+
+    act(() => mockPausedListener?.(false));
+    expect(result.current.error).toBeNull();
+  });
+});
