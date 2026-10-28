@@ -13,6 +13,7 @@ pub mod host_org_directory;
 pub mod host_organizations;
 pub mod matters;
 pub mod notifications;
+pub mod org_federation;
 pub mod referrals;
 pub mod roles;
 pub mod screening;

@@ -8,8 +8,8 @@
 -- dump.sql is the CI fixture and must never be loaded into a deployment.
 --
 -- Rows kept: persona_tab_permissions, host_branding, host_github_config,
--- lawyer_cleanup_worker_config, and the seed INSERTs for practice_areas, host_group_roster_state
--- and host_org_directory_state — an instance does not function without them.
+-- lawyer_cleanup_worker_config, and the seed INSERTs for practice_areas, host_group_roster_state,
+-- host_org_directory_state and federation_state — an instance does not function without them.
 --
 -- A database loaded from this file has NO super admin. Set BOOTSTRAP_SUPER_ADMIN_NPUB
 -- before first boot; see docker-compose.deploy.yaml.
@@ -5114,5 +5114,58 @@ CREATE TABLE IF NOT EXISTS public.app_download_links (
 
 CREATE INDEX IF NOT EXISTS idx_app_download_links_issued_at
     ON public.app_download_links (issued_at);
+
+-- ---------------------------------------------------------------------------
+-- Mirror of db/migrations/120_org_federation.sql. Each instance's own list of MoreInLaw
+-- organizations, its private verifications, peers' cached lists and the sync bookkeeping.
+-- CI loads only this file.
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS public.federation_orgs (
+    id BIGSERIAL PRIMARY KEY,
+    operator_pubkey TEXT NOT NULL CHECK (operator_pubkey ~ '^[0-9a-f]{64}$'),
+    slug TEXT NOT NULL CHECK (slug ~ '^[a-z0-9-]{2,63}$'),
+    name TEXT NOT NULL,
+    portal_url TEXT NOT NULL,
+    api_url TEXT,
+    picture TEXT,
+    relays TEXT[] NOT NULL DEFAULT '{}',
+    registration_event JSONB,
+    registration_created_at BIGINT,
+    source TEXT NOT NULL CHECK (source IN ('relay', 'peer_set', 'manual', 'hello', 'self')),
+    proof_status TEXT NOT NULL DEFAULT 'unchecked'
+        CHECK (proof_status IN ('unchecked', 'proved', 'failed')),
+    proved_at TIMESTAMPTZ,
+    proof_error TEXT,
+    peer_status TEXT NOT NULL DEFAULT 'none'
+        CHECK (peer_status IN ('none', 'pending', 'active', 'blocked')),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    UNIQUE (operator_pubkey, slug)
+);
+
+CREATE TABLE IF NOT EXISTS public.org_verifications (
+    org_id BIGINT PRIMARY KEY REFERENCES public.federation_orgs (id) ON DELETE CASCADE,
+    verified_by BIGINT REFERENCES public.users (id) ON DELETE SET NULL,
+    note TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS public.peer_verification_lists (
+    org_id BIGINT PRIMARY KEY REFERENCES public.federation_orgs (id) ON DELETE CASCADE,
+    event JSONB NOT NULL,
+    coords TEXT[] NOT NULL DEFAULT '{}',
+    list_created_at BIGINT NOT NULL,
+    fetched_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS public.federation_state (
+    id SMALLINT PRIMARY KEY CHECK (id = 1),
+    last_published_set_id TEXT,
+    last_published_coords TEXT[] NOT NULL DEFAULT '{}',
+    last_sync_at TIMESTAMPTZ,
+    last_sync_error TEXT
+);
+
+INSERT INTO public.federation_state (id) VALUES (1) ON CONFLICT (id) DO NOTHING;
 
 

@@ -330,7 +330,7 @@ const DEFAULT_SYNC_SECS: u64 = 600;
 const FIRST_SYNC_DELAY: Duration = Duration::from_secs(30);
 
 /// Local development and tests only: lets the address check reach a private or http address.
-fn allow_private_urls() -> bool {
+pub(crate) fn allow_private_urls() -> bool {
     std::env::var("REGISTRY_ALLOW_PRIVATE_URLS").as_deref() == Ok("true")
 }
 
@@ -669,6 +669,7 @@ mod tests {
                     api_url: None,
                     relays: vec!["wss://nos.lol".into()],
                     geohash: None,
+                    picture: None,
                 },
             }
         }

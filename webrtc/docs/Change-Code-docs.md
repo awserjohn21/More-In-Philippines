@@ -199,8 +199,9 @@ for the next free number, not `ls db/migrations/`. As of this write-up its comme
 | `117` | pagination | `117_lawyer_time_slots_client_index.sql` — index on `lawyer_time_slots (client_id, start_time, id)` for a client's own bookings: My Consultations' active list, its paged completed/cancelled history and `/summary`. Additive only. |
 | `118` | pagination | `118_audit_logs_badge_request_index.sql` — partial index on `audit_logs ((details ->> 'lawyer_npub'), occurred_at DESC)` for badge-request events: the Host's Lawyer onboarding list looks up each lawyer's latest one to put pending badge requests first, and counts the waiting requests. Additive only. |
 | `119` | app download | `119_app_download_links.sql`: table `app_download_links (id, ip_hash, issued_at)` plus an `issued_at` index, one row per signed link to the MoreInLaw Android APK on R2 storage, counted to cap 5 links per visitor and 1,000 per day. Additive only. |
+| `120` | landing-orgs (org federation) | `120_org_federation.sql`: tables `federation_orgs` (each known organization's signed kind-30779 registration, address-proof and peer status), `org_verifications` (this Host's private verifications and notes), `peer_verification_lists` (signed lists cached from approved peers) and the `federation_state` singleton. Additive only. |
 
-Next free number: **119**.
+Next free number: **121**.
 
 **Check the branches, not just this line.** The "next free number" above is only as fresh as
 the last person to edit it, and `067`–`070` sat unrecorded here while they existed on

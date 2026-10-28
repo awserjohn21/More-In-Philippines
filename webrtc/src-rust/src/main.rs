@@ -139,6 +139,7 @@ use crate::components::api::host_registry::{
     require_maintainer_instance, reverify_host_organization, suspend_host_organization,
     sync_host_registry,
 };
+use crate::components::api::org_federation as org_federation_api;
 use crate::components::services::affidavit_evidence_retention::start_affidavit_evidence_retention_worker;
 use crate::components::services::approval_cache::ApprovalCache;
 use crate::components::services::attachment_lifecycle::start_attachment_lifecycle_worker;
@@ -154,6 +155,7 @@ use crate::components::services::lawyer_renewal::start_lawyer_renewal_worker;
 use crate::components::services::lawyer_verification_worker::start_lawyer_verification_worker;
 use crate::components::services::nostr_badge_outbox::start_nostr_badge_outbox_worker;
 use crate::components::services::nostr_keys::maintainer_secret_state;
+use crate::components::services::org_federation::start_federation_worker;
 use crate::components::services::screening_retention::start_screening_retention_worker;
 use crate::components::services::session_document_lifecycle::start_session_document_lifecycle_worker;
 use crate::components::services::status_monitor::start_status_monitor;
@@ -405,6 +407,10 @@ async fn main() -> std::io::Result<()> {
         start_host_registry_worker(pool.clone());
     }
 
+    // Org federation: every instance reads the other organizations' registrations from relays
+    // and publishes its own set. Idles until the operator key and relays are configured.
+    start_federation_worker(pool.clone());
+
     // Sends each new support ticket, sealed, to the reporter's own MoreInLaw - Offline phone. Idles
     // while HOST_OPERATOR_NSEC is unset (dev, CI).
     start_vd_report_outbox_worker(pool.clone());
@@ -504,6 +510,7 @@ async fn main() -> std::io::Result<()> {
     // authenticated role, so it needs a flood guard it didn't need while lawyer/super_admin
     // only). Not a global limiter.
     let invite_limiter = IpRateLimiter::new(std::time::Duration::from_secs(2), 10);
+    let hello_limiter = IpRateLimiter::new(std::time::Duration::from_secs(30), 5);
     let ticket_limiter = IpRateLimiter::new(std::time::Duration::from_secs(1), 20);
     // /idp_verify is public (called pre-account from the lawyer signup wizard) and decodes
     // an attacker-supplied image — rate-limited defense-in-depth alongside the dimension
@@ -878,6 +885,49 @@ async fn main() -> std::io::Result<()> {
                             )
                             .route("/sync", web::post().to(sync_host_registry))
                             .route("/republish_all", web::post().to(republish_all_host_entries)),
+                    )
+                    // Org federation. Host side: the Federation panel's list, verifications and peers.
+                    .service(
+                        web::scope("/host/federation")
+                            .wrap(from_fn(require_super_admin_role))
+                            .wrap(from_fn(bearer_auth_middleware))
+                            .route("/orgs", web::get().to(org_federation_api::list_orgs))
+                            .route("/orgs", web::post().to(org_federation_api::add_org))
+                            .route(
+                                "/orgs/{id}/verify",
+                                web::post().to(org_federation_api::verify_org),
+                            )
+                            .route(
+                                "/orgs/{id}/verify",
+                                web::delete().to(org_federation_api::unverify_org),
+                            )
+                            .route(
+                                "/orgs/{id}/peer",
+                                web::post().to(org_federation_api::set_peer_status),
+                            )
+                            .route(
+                                "/orgs/{id}/recheck",
+                                web::post().to(org_federation_api::recheck_org),
+                            )
+                            .route("/sync", web::post().to(org_federation_api::sync_now)),
+                    )
+                    // Org federation, public: the summary, the hello (rate limited) and the
+                    // peers-only verified list (NIP-98, checked in the handler).
+                    .service(
+                        web::resource("/federation/summary")
+                            .route(web::get().to(org_federation_api::get_summary)),
+                    )
+                    .service(
+                        web::resource("/federation/hello")
+                            .wrap(from_fn({
+                                let l = hello_limiter.clone();
+                                move |req, next| l.clone().handle(req, next)
+                            }))
+                            .route(web::post().to(org_federation_api::post_hello)),
+                    )
+                    .service(
+                        web::resource("/federation/verifications")
+                            .route(web::get().to(org_federation_api::get_verifications)),
                     )
                     // Public: who this instance says it is (the maintainer's address check), and
                     // the approved organizations (the phone app's list).

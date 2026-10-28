@@ -23,6 +23,7 @@ pub mod lawyer_onboarding;
 pub mod lawyer_verification;
 pub mod matters;
 pub mod notifications;
+pub mod org_federation;
 pub mod probono_codes;
 pub mod profile_display_name;
 pub mod profile_practice_details;
