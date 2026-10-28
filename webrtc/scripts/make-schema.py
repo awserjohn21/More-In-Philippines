@@ -28,7 +28,13 @@ KEEP = {
 #                            fresh instance offers no practice areas at all
 #   host_group_roster_state  singleton whose writer is `UPDATE ... WHERE id = 1`; with no row it
 #   host_org_directory_state silently records nothing
-KEEP_INSERTS = {"practice_areas", "host_group_roster_state", "host_org_directory_state"}
+#   federation_state         singleton the org-federation sync updates with `WHERE id = 1`
+KEEP_INSERTS = {
+    "practice_areas",
+    "host_group_roster_state",
+    "host_org_directory_state",
+    "federation_state",
+}
 
 HEADER = """--
 -- MIL - Online production schema.
@@ -40,8 +46,8 @@ HEADER = """--
 -- dump.sql is the CI fixture and must never be loaded into a deployment.
 --
 -- Rows kept: persona_tab_permissions, host_branding, host_github_config,
--- lawyer_cleanup_worker_config, and the seed INSERTs for practice_areas, host_group_roster_state
--- and host_org_directory_state — an instance does not function without them.
+-- lawyer_cleanup_worker_config, and the seed INSERTs for practice_areas, host_group_roster_state,
+-- host_org_directory_state and federation_state — an instance does not function without them.
 --
 -- A database loaded from this file has NO super admin. Set BOOTSTRAP_SUPER_ADMIN_NPUB
 -- before first boot; see docker-compose.deploy.yaml.

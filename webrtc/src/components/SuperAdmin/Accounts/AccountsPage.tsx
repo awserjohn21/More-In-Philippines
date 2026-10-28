@@ -4,6 +4,7 @@ import { HostPageHeader } from "../hostChrome";
 import AccountRosterPanel from "./AccountRosterPanel";
 import DirectoryRegistrationPanel from "./DirectoryRegistrationPanel";
 import HostGroupRosterPanel from "./HostGroupRosterPanel";
+import FederationPanel from "./FederationPanel";
 import HostOrganizationsPanel from "./HostOrganizationsPanel";
 import InviteDialog from "./InviteDialog";
 import InvitesPanel from "./InvitesPanel";
@@ -95,7 +96,12 @@ function AccountsPage() {
         </>
       )}
 
-      {section === "orgs" && <HostOrganizationsPanel />}
+      {section === "orgs" && (
+        <>
+          <FederationPanel />
+          <HostOrganizationsPanel />
+        </>
+      )}
 
       {section === "publishing" && (
         <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", md: "1fr 1fr" }, gap: 2, alignItems: "start" }}>

@@ -22,6 +22,8 @@ use crate::components::errors::ApiError;
 
 pub const REGISTRATION_KIND: u16 = 30779;
 pub const SCHEMA_VERSION: &str = "1";
+/// Hashtag every registration and org set carries so relays can be queried for MoreInLaw only.
+pub const DISCOVERY_TAG: &str = "moreinlaw";
 
 const MAX_NAME_CHARS: usize = 120;
 const MAX_RELAYS: usize = 10;
@@ -37,6 +39,8 @@ pub struct RegistrationInput {
     pub api_url: Option<String>,
     pub relays: Vec<String>,
     pub geohash: Option<String>,
+    /// Logo URL; when unset the builder points at this Host's Branding logo endpoint.
+    pub picture: Option<String>,
 }
 
 /// A registration that passed every check, with the facts the signature proves.
@@ -49,11 +53,12 @@ pub struct HostRegistration {
     pub operator_npub: String,
     pub relays: Vec<String>,
     pub geohash: Option<String>,
+    pub picture: Option<String>,
     pub event_id: String,
     pub created_at: i64,
 }
 
-fn valid_slug(slug: &str) -> bool {
+pub(crate) fn valid_slug(slug: &str) -> bool {
     (2..=63).contains(&slug.len())
         && slug
             .bytes()
@@ -132,6 +137,9 @@ pub fn validate_input(input: &RegistrationInput) -> Result<(), String> {
     for relay in &input.relays {
         check_relay(relay)?;
     }
+    if let Some(p) = &input.picture {
+        check_https_url("picture", p, true)?;
+    }
     if let Some(g) = &input.geohash {
         let ok = (1..=12).contains(&g.len()) && g.chars().all(|c| GEOHASH_ALPHABET.contains(c));
         if !ok {
@@ -166,9 +174,18 @@ pub fn build_registration_event_at(
     if let Some(g) = &input.geohash {
         tags.push(tag(&["g", g])?);
     }
+    let picture = match &input.picture {
+        Some(p) => p.clone(),
+        None => format!(
+            "{}/api/host_branding/logo",
+            effective_api_base(&input.portal_url, input.api_url.as_deref())
+        ),
+    };
+    tags.push(tag(&["picture", &picture])?);
     for relay in &input.relays {
         tags.push(tag(&["relay", relay])?);
     }
+    tags.push(tag(&["t", DISCOVERY_TAG])?);
     tags.push(tag(&["v", SCHEMA_VERSION])?);
 
     EventBuilder::new(Kind::Custom(REGISTRATION_KIND), "{}", tags)
@@ -196,8 +213,8 @@ pub fn parse_registration(event: &Event) -> Result<HostRegistration, String> {
         .verify()
         .map_err(|_| "the registration's signature does not verify".to_string())?;
 
-    let (mut slug, mut name, mut url, mut api, mut geohash, mut version) =
-        (None, None, None, None, None, None);
+    let (mut slug, mut name, mut url, mut api, mut geohash, mut version, mut picture) =
+        (None, None, None, None, None, None, None);
     let mut relays = Vec::new();
     for tag in event.tags() {
         let parts = tag.as_vec();
@@ -211,6 +228,7 @@ pub fn parse_registration(event: &Event) -> Result<HostRegistration, String> {
             "url" => set_once(&mut url, "url", value)?,
             "api" => set_once(&mut api, "api", value)?,
             "g" => set_once(&mut geohash, "g", value)?,
+            "picture" => set_once(&mut picture, "picture", value)?,
             "v" => set_once(&mut version, "v", value)?,
             "relay" => relays.push(value),
             _ => {}
@@ -227,6 +245,7 @@ pub fn parse_registration(event: &Event) -> Result<HostRegistration, String> {
         api_url: api,
         relays,
         geohash,
+        picture,
     };
     validate_input(&input)?;
 
@@ -241,6 +260,7 @@ pub fn parse_registration(event: &Event) -> Result<HostRegistration, String> {
             .map_err(|e| format!("could not encode the operator key: {e}"))?,
         relays: input.relays,
         geohash: input.geohash,
+        picture: input.picture,
         event_id: event.id.to_hex(),
         created_at: event.created_at.as_u64() as i64,
     })
@@ -265,7 +285,7 @@ pub async fn publish_host_registration() -> Result<Event, ApiError> {
 }
 
 /// Reads the registration a Host's own environment describes (`HOST_ORG_SLUG`, `HOST_ORG_NAME`,
-/// `HOST_ORG_URL`, `HOST_API_URL`, `HOST_BADGE_RELAYS`, `HOST_ORG_GEOHASH`).
+/// `HOST_ORG_URL`, `HOST_API_URL`, `HOST_BADGE_RELAYS`, `HOST_ORG_GEOHASH`, `HOST_ORG_PICTURE`).
 pub fn input_from_lookup<F>(get: F) -> Result<RegistrationInput, String>
 where
     F: Fn(&str) -> Option<String>,
@@ -288,6 +308,7 @@ where
             .filter(|r| !r.is_empty())
             .collect(),
         geohash: optional("HOST_ORG_GEOHASH"),
+        picture: optional("HOST_ORG_PICTURE"),
     };
     validate_input(&input)?;
     Ok(input)
@@ -314,6 +335,7 @@ mod tests {
             api_url: None,
             relays: vec!["wss://relay.damus.io".into(), "wss://nos.lol".into()],
             geohash: Some("wdw4f".into()),
+            picture: None,
         }
     }
 
@@ -334,6 +356,54 @@ mod tests {
         assert_eq!(reg.relays, i.relays);
         assert_eq!(reg.geohash, i.geohash);
         assert_eq!(reg.operator_npub, keys.public_key().to_bech32().unwrap());
+    }
+
+    #[test]
+    fn picture_defaults_to_branding_logo_and_roundtrips() {
+        let keys = Keys::generate();
+        let reg = parse_registration(&built(&keys, &input())).unwrap();
+        assert_eq!(
+            reg.picture.as_deref(),
+            Some("https://main-org.example/backend/api/host_branding/logo")
+        );
+        let mut i = input();
+        i.picture = Some("https://cdn.example/logo.png".into());
+        let reg = parse_registration(&built(&keys, &i)).unwrap();
+        assert_eq!(reg.picture, i.picture);
+    }
+
+    #[test]
+    fn picture_must_be_https_and_is_validated_on_parse() {
+        let mut i = input();
+        i.picture = Some("http://cdn.example/logo.png".into());
+        assert!(validate_input(&i).is_err());
+        let keys = Keys::generate();
+        let ev = EventBuilder::new(
+            Kind::Custom(REGISTRATION_KIND),
+            "{}",
+            vec![
+                Tag::identifier("main-org"),
+                Tag::parse(&["name", "main-org"]).unwrap(),
+                Tag::parse(&["url", "https://main-org.example"]).unwrap(),
+                Tag::parse(&["picture", "javascript:alert(1)"]).unwrap(),
+                Tag::parse(&["relay", "wss://nos.lol"]).unwrap(),
+                Tag::parse(&["v", "1"]).unwrap(),
+            ],
+        )
+        .to_event(&keys)
+        .unwrap();
+        assert!(parse_registration(&ev).is_err());
+    }
+
+    #[test]
+    fn built_registration_carries_the_discovery_tag() {
+        let ev = built(&Keys::generate(), &input());
+        let has_t = ev.tags().iter().any(|t| {
+            let v = t.as_vec();
+            v.first().map(String::as_str) == Some("t")
+                && v.get(1).map(String::as_str) == Some("moreinlaw")
+        });
+        assert!(has_t);
     }
 
     #[test]

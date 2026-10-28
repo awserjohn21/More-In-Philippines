@@ -8,37 +8,27 @@ import PublicNav from '../../components/Misc/PublicNav';
 import api from '../../components/Utils/apiClient';
 
 const mockedApi = api as unknown as { get: jest.Mock };
-const mockQuerySync = jest.fn();
 
-jest.mock('nostr-tools', () => ({
-  SimplePool: jest.fn().mockImplementation(() => ({
-    querySync: (...args: unknown[]) => mockQuerySync(...args),
-    close: jest.fn(),
-  })),
-}));
 jest.mock('../../components/Utils/apiClient', () => ({
   __esModule: true,
   default: { get: jest.fn() },
+  extractApiError: jest.fn(() => 'failed'),
 }));
-
-const MAINT = 'a'.repeat(64);
 
 function Where() {
   return <div data-testid="path">{useLocation().pathname}</div>;
 }
 
 describe('organizations page', () => {
-  it('shows listed organizations in a grid', async () => {
+  it('shows organizations from the federation summary', async () => {
     mockedApi.get.mockResolvedValue({
       data: {
-        maintainer_pubkey: MAINT,
-        relays: ['wss://relay.test'],
-        entry_kind: 30778,
+        host: { name: 'main-dev Law', url: null, picture: null, coord: null },
+        orgs: [
+          { coord: 'c', slug: 'main-dev', name: 'main-dev Law', url: 'https://main-org.com', picture: null, verified_by_count: 0, verified_by_us: false, is_self: true },
+        ],
       },
     });
-    mockQuerySync.mockResolvedValue([
-      { kind: 30778, pubkey: MAINT, created_at: 1, tags: [['d', 'main-dev']], content: JSON.stringify({ name: 'main-dev Law', url: 'https://main-org.com' }) },
-    ]);
 
     render(
       <MemoryRouter>
@@ -47,10 +37,9 @@ describe('organizations page', () => {
     );
 
     expect(screen.getByRole('heading', { name: 'Organizations' })).toBeInTheDocument();
-    const list = await screen.findByRole('list', { name: 'Organizations' });
+    const list = await screen.findByRole('list', { name: 'All organizations' });
     expect(await within(list).findByText('main-dev Law')).toBeInTheDocument();
-    // Grid mode: not a keyboard-scrolled row.
-    expect(list).not.toHaveAttribute('tabindex');
+    expect(mockedApi.get).toHaveBeenCalledWith('/api/federation/summary');
   });
 
   it('nav links to /organizations', async () => {

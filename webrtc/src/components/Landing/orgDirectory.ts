@@ -1,34 +1,20 @@
-/** Shared pieces of the Nostr organization directory: maintainer-signed kind-30778 entries. */
+/** Shared pieces of the public organizations list, served by `GET /api/federation/summary`. */
 
-export const ORG_ENTRY_KIND = 30778;
-
-/** Public descriptor from `GET /api/org_directory`. */
-export interface OrgDirectoryInfo {
-  maintainer_pubkey: string | null;
-  relays: string[];
-  entry_kind: number;
-}
-
-export interface OrgEntry {
-  slug: string;
+export interface SummaryOrg {
   coord: string;
+  slug: string;
   name: string;
   url: string;
-  about: string;
-  picture: string;
-  createdAt: number;
+  picture: string | null;
+  verified_by_count: number;
+  verified_by_us: boolean;
+  is_self: boolean;
 }
 
-interface NostrEventLike {
-  kind: number;
-  pubkey: string;
-  created_at: number;
-  tags: string[][];
-  content: string;
+export interface FederationSummary {
+  host: { name: string | null; url: string | null; picture: string | null; coord: string | null };
+  orgs: SummaryOrg[];
 }
-
-const MAX_NAME = 80;
-const MAX_ABOUT = 400;
 
 /** Returns the URL only when it is plain http(s); anything else (javascript:, data:) is dropped. */
 export function safeHttpUrl(raw: unknown): string | null {
@@ -41,59 +27,16 @@ export function safeHttpUrl(raw: unknown): string | null {
   }
 }
 
-export const orgCoord = (maintainer: string, slug: string) => `${ORG_ENTRY_KIND}:${maintainer}:${slug}`;
-
-/** Suspended/removed entries carry a status tag; a listed entry has none. */
-const hasStatusTag = (ev: NostrEventLike) => ev.tags.some((t) => t[0] === 'status');
-
-/** Validates one kind-30778 event; null unless it is the maintainer's, listed, and parses. */
-export function parseOrgEvent(ev: NostrEventLike, maintainer: string): OrgEntry | null {
-  if (ev.kind !== ORG_ENTRY_KIND || ev.pubkey !== maintainer) return null;
-  const slug = ev.tags.find((t) => t[0] === 'd')?.[1];
-  if (!slug || hasStatusTag(ev)) return null;
+/** Host part of a site address, for display under the name. */
+export function siteHost(raw: string): string {
   try {
-    const c = JSON.parse(ev.content);
-    const name = typeof c?.name === 'string' ? c.name.trim().slice(0, MAX_NAME) : '';
-    if (!name) return null;
-    return {
-      slug,
-      coord: orgCoord(maintainer, slug),
-      name,
-      url: safeHttpUrl(c.url) ?? '',
-      about: typeof c.about === 'string' ? c.about.trim().slice(0, MAX_ABOUT) : '',
-      picture: safeHttpUrl(c.picture) ?? '',
-      createdAt: ev.created_at,
-    };
+    return new URL(raw).host;
   } catch {
-    return null;
+    return raw;
   }
 }
 
-/** Newest maintainer event per d-tag wins; if that one is status-tagged the slug is hidden. */
-export function newestPerSlug(events: NostrEventLike[], maintainer: string): Map<string, OrgEntry> {
-  const newest = new Map<string, NostrEventLike>();
-  for (const ev of events) {
-    if (ev.kind !== ORG_ENTRY_KIND || ev.pubkey !== maintainer) continue;
-    const slug = ev.tags.find((t) => t[0] === 'd')?.[1];
-    if (!slug) continue;
-    const prev = newest.get(slug);
-    if (!prev || ev.created_at > prev.created_at) newest.set(slug, ev);
-  }
-  const out = new Map<string, OrgEntry>();
-  for (const [slug, ev] of newest) {
-    const e = parseOrgEvent(ev, maintainer);
-    if (e) out.set(slug, e);
-  }
-  return out;
-}
-
-/** Resolves with `fallback` if the promise has not settled in `ms`. */
-export function withTimeout<T>(p: Promise<T>, ms: number, fallback: T): Promise<T> {
-  return new Promise((resolve) => {
-    const t = setTimeout(() => resolve(fallback), ms);
-    p.then(
-      (v) => { clearTimeout(t); resolve(v); },
-      () => { clearTimeout(t); resolve(fallback); },
-    );
-  });
+/** Most verifications first, then by name. */
+export function byVerificationsThenName(a: SummaryOrg, b: SummaryOrg): number {
+  return b.verified_by_count - a.verified_by_count || a.name.localeCompare(b.name);
 }

@@ -34,6 +34,10 @@ function DirectoryRegistrationPanel() {
         Apply this organization to the directory. The registration is signed with the Host operator
         key; the maintainer checks that this site answers for it, then approves it.
       </Typography>
+      <Typography variant="body2" color="text.secondary">
+        The registration carries the logo from Branding and appears in every instance's "All
+        organizations" list once its address is proved.
+      </Typography>
       {sent && (
         <Typography variant="body2" role="status">
           Registration sent. Waiting for the MoreInLaw maintainer to approve it.

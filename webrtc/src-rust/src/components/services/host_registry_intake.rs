@@ -179,9 +179,47 @@ pub async fn verify_host_identity(
     org: &HostOrganization,
     allow_private: bool,
 ) -> Result<(), String> {
-    let base = effective_api_base(&org.portal_url, org.api_url.as_deref());
-    let url = Url::parse(&format!("{base}/api/host_identity"))
-        .map_err(|_| "the site's address is not a valid URL".to_string())?;
+    verify_site_identity(
+        &org.slug,
+        &org.operator_npub,
+        &org.portal_url,
+        org.api_url.as_deref(),
+        allow_private,
+    )
+    .await
+}
+
+/// The address proof on bare values, so the federation can run it without a registry row.
+pub async fn verify_site_identity(
+    slug: &str,
+    operator_npub: &str,
+    portal_url: &str,
+    api_url: Option<&str>,
+    allow_private: bool,
+) -> Result<(), String> {
+    let base = effective_api_base(portal_url, api_url);
+    let body = guarded_get(
+        &format!("{base}/api/host_identity"),
+        allow_private,
+        VERIFY_TIMEOUT,
+        MAX_IDENTITY_BODY,
+        None,
+    )
+    .await?;
+    check_identity(slug, operator_npub, &body)
+}
+
+/// GET a URL a stranger chose: public addresses only (unless `allow_private`), connection pinned
+/// to the address just checked, no redirects, body capped at `max_body`.
+pub(crate) async fn guarded_get(
+    raw_url: &str,
+    allow_private: bool,
+    timeout: Duration,
+    max_body: usize,
+    authorization: Option<&str>,
+) -> Result<Vec<u8>, String> {
+    let url =
+        Url::parse(raw_url).map_err(|_| "the site's address is not a valid URL".to_string())?;
     let host = url
         .host_str()
         .ok_or_else(|| "the site's address has no host".to_string())?
@@ -206,12 +244,15 @@ pub async fn verify_host_identity(
     // the request cannot steer the call at an internal host.
     let client = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
-        .timeout(VERIFY_TIMEOUT)
+        .timeout(timeout)
         .resolve(&host, first)
         .build()
         .map_err(|_| "could not prepare the check".to_string())?;
-    let mut response = client
-        .get(url)
+    let mut request = client.get(url);
+    if let Some(auth) = authorization {
+        request = request.header(reqwest::header::AUTHORIZATION, auth);
+    }
+    let mut response = request
         .send()
         .await
         .map_err(|_| "the site did not answer".to_string())?;
@@ -229,11 +270,11 @@ pub async fn verify_host_identity(
         .map_err(|_| "the site's answer was cut off".to_string())?
     {
         body.extend_from_slice(&chunk);
-        if body.len() > MAX_IDENTITY_BODY {
-            return Err("the site's identity answer is too large".to_string());
+        if body.len() > max_body {
+            return Err("the site's answer is too large".to_string());
         }
     }
-    check_identity(&org.slug, &org.operator_npub, &body)
+    Ok(body)
 }
 
 #[cfg(test)]
@@ -279,6 +320,7 @@ mod tests {
             operator_npub: NPUB.into(),
             relays: vec!["wss://nos.lol".into()],
             geohash: Some("wdw4f".into()),
+            picture: None,
             event_id: "e2".into(),
             created_at: 2_000,
         }
