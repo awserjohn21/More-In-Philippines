@@ -1,21 +1,21 @@
-// Orders the Clients tab's matters and attaches each waiting booking to its matter, so the card
-// shows the right client's request.
+// Sorts one client's bookings into the Clients tab's file panel, and labels each row of the
+// client list.
 //
-// This runs when the Clients tab builds its list. It goes wrong as: a waiting request showing under
-// the wrong client or not at all, a booking older than matters that has no card to sit on, or
-// matters listed in the wrong order (most recent activity should come first).
+// This runs when a lawyer opens the Clients tab or picks a client. It goes wrong as: a request to
+// verify missing from the client's file or listed under Sessions instead, "All 2 dates have
+// already passed." shown while a date is still ahead (or a red "Date passed" tag on a future
+// one), a session listed as Done that has not ended, or a client shown by a long key that runs
+// off the row.
 
 /**
  * Helpers for the Clients tab, which is built on matters.
  *
- * This file used to turn the lawyer's whole booking list into one row per client -- grouping by
- * `client_id` and working out consultation counts and first/last/next dates in the browser --
- * because there was no case entity to ask. There is now: `GET /api/matters` returns one row per
- * matter with those numbers already computed in SQL (`Matter` below), so nothing is inferred
- * here. What is left is deliberately small: attaching a booking that is waiting on the lawyer to
- * its matter by key, and ordering.
+ * The list itself -- which clients, in what order, how many per filter -- comes from
+ * `GET /api/matters` one page at a time, ordered and counted in SQL, so none of that is worked
+ * out here. What is left is turning one matter's bookings (`?matter_id=`) into the file's
+ * sections, and the short labels on each row.
  *
- * Pure, so the ordering rules can be asserted rather than eyeballed.
+ * Pure, so the rules can be asserted rather than eyeballed.
  */
 
 /** A matter as `GET /api/matters` returns it. */
@@ -36,12 +36,23 @@ export interface Matter {
   awaiting_confirmation: number;
 }
 
+export type MatterFilter = "all" | "verify" | "booked";
+
+/** One page of `GET /api/matters?limit=&offset=&filter=`. */
+export interface MatterPage {
+  items: Matter[];
+  /** Matters matching the active filter, across every page. */
+  total: number;
+  counts: Record<MatterFilter, number>;
+  /** Bookings waiting on the lawyer across all their matters. */
+  awaiting: number;
+}
+
 /** A booking as `GET /db_api/lawyer_bookings` returns it. */
 export interface LawyerBooking {
   id: number;
   client_id: number | null;
   client_npub: string | null;
-  /** The matter the booking belongs to; null only for a booking older than matters. */
   matter_id?: number | null;
   start_time: string;
   end_time: string;
@@ -53,39 +64,45 @@ export interface LawyerBooking {
   reason?: string | null;
 }
 
+const ms = (iso: string) => Date.parse(iso);
+
 /**
- * The bookings waiting on the lawyer, grouped by the matter they belong to, soonest first.
+ * One client's bookings, split the way the file panel shows them.
  *
- * These are the rows the lawyer can act on (confirm or decline). A booking is keyed to its matter
- * by `matter_id`, a real foreign key -- not matched up by comparing client ids -- so a client with
- * two matters with this lawyer cannot have a request land on the wrong one.
+ * `pending` is every booking the lawyer has not confirmed, whatever its date -- a request whose
+ * date has passed still needs an answer. A confirmed session still in progress counts as ahead.
  */
-export function pendingByMatter(bookings: LawyerBooking[]): Map<number, LawyerBooking[]> {
-  const byMatter = new Map<number, LawyerBooking[]>();
-  for (const b of bookings) {
-    if (b.matter_id == null) continue;
-    if (b.status !== "booked" || b.attorney_confirmed !== false) continue;
-    const list = byMatter.get(b.matter_id);
-    if (list) list.push(b);
-    else byMatter.set(b.matter_id, [b]);
-  }
-  for (const list of byMatter.values()) {
-    list.sort((x, y) => Date.parse(x.start_time) - Date.parse(y.start_time));
-  }
-  return byMatter;
+export function splitMatterBookings(bookings: LawyerBooking[], now: number) {
+  const booked = bookings.filter((b) => b.status === "booked");
+  const pending = booked
+    .filter((b) => b.attorney_confirmed === false)
+    .sort((a, b) => ms(a.start_time) - ms(b.start_time));
+  const confirmed = booked.filter((b) => b.attorney_confirmed !== false);
+  const upcoming = confirmed
+    .filter((b) => !(ms(b.end_time) <= now))
+    .sort((a, b) => ms(a.start_time) - ms(b.start_time));
+  const past = confirmed
+    .filter((b) => ms(b.end_time) <= now)
+    .sort((a, b) => ms(b.start_time) - ms(a.start_time));
+  return { pending, upcoming, past };
 }
 
-/** Most-recently-active first, so the list leads with whoever the lawyer is dealing with. */
-export function byRecentActivity(a: Matter, b: Matter): number {
-  // Unparseable timestamps count as "never" rather than becoming NaN and poisoning the sort.
-  const ms = (iso: string | null) => {
-    const t = iso ? Date.parse(iso) : NaN;
-    return Number.isFinite(t) ? t : 0;
-  };
-  const key = (m: Matter) => Math.max(ms(m.next_consultation), ms(m.last_consultation));
-  // Anyone waiting on the lawyer outranks pure recency — that is the actionable row.
-  if (a.awaiting_confirmation !== b.awaiting_confirmation) {
-    return b.awaiting_confirmation - a.awaiting_confirmation;
-  }
-  return key(b) - key(a);
+/** An unparseable time counts as not passed: a wrong red tag is worse than a missing one. */
+export function datePassed(b: LawyerBooking, now: number): boolean {
+  return ms(b.start_time) <= now;
+}
+
+export function allDatesPassed(pending: LawyerBooking[], now: number): boolean {
+  return pending.length > 0 && pending.every((b) => datePassed(b, now));
+}
+
+/** `npub1m7l…jtvlf`: enough to tell clients apart without running off the row. */
+export function shortNpub(npub: string): string {
+  return npub.length > 16 ? `${npub.slice(0, 8)}…${npub.slice(-5)}` : npub;
+}
+
+export function matterSubline(m: Matter, fmt: (iso: string) => string): string {
+  if (m.next_consultation) return `Next: ${fmt(m.next_consultation)}`;
+  if (m.last_consultation) return `Last: ${fmt(m.last_consultation)}`;
+  return "No sessions yet";
 }

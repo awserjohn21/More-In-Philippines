@@ -1,18 +1,24 @@
-// The lawyer's Requests home tab: greeting, the room where a waiting client can join, the week's
-// agenda, and the list of booking and reschedule requests waiting for the lawyer to answer.
+// The lawyer's home dashboard: greeting, a room card that says whether anyone is in the video room,
+// "Needs your decision" (booking and reschedule requests, grouped as "Date already passed",
+// "Today", "Reschedule" and "Coming up", with All / Bookings / Reschedules / Date passed filters),
+// and a Today / Coming up agenda beside it. On a phone a Decisions / Schedule switch shows one at a time.
 //
 // This runs when a lawyer opens the home dashboard, and again every 30 seconds while it stays open.
-// It goes wrong as: the requests list stays empty or says "No client is waiting right now." even
-// though a client booked (the booking list failed to load and the failure was only logged), a
-// request that stays in the list after the lawyer answered it, a reschedule request that is missing,
-// no room assigned ("No room assigned yet."), or the notice "Your account isn't verified as a lawyer
-// yet, so the dashboard isn't available." for an account that is still pending approval.
+// It goes wrong as: the requests list stays empty or says "You're all caught up." even though a
+// client booked (the booking list failed to load and the failure was only logged), a request that
+// stays in the list after the lawyer answered it, a reschedule request that is missing, "Room N is
+// empty" or "A client is in Room N" that does not match who is in the room, a client shown as a
+// short key instead of a name, no room assigned ("No room assigned yet."), or the notice "Your
+// account isn't verified as a lawyer yet, so the dashboard isn't available." for an account that is
+// still pending approval.
 
 import { useEffect, useState, useRef } from "react"
 import {
   Box, Card, CardContent, Typography,
-  Button, Skeleton, Alert, Container, Chip,
+  Button, Skeleton, Alert, Container, Avatar, IconButton, useMediaQuery, useTheme,
 } from "@mui/material"
+import PersonOutlinedIcon from "@mui/icons-material/PersonOutlined"
+import VisibilityOutlinedIcon from "@mui/icons-material/VisibilityOutlined"
 import { useEmbedSheet } from '../Routes/EmbedSheet'
 import { useAppNavigate } from "../../hooks/useAppNavigate"
 // The axios module, not the `api` instance below: `isAxiosError` is a static on the default
@@ -24,10 +30,14 @@ import { convertToHex, fetchMetadata, fetchMetadataMany } from "../Utils/NostrUt
 import { useTokenState } from "../States/AuthStates"
 import { clearNamespacedAccountInfo } from "../Utils/AuthContext"
 import { showAlert } from "../Utils/AlertContext"
-import { AccentCard, StatusChip } from "../Utils/LawyerPrimitives"
+import { InitialsAvatar } from "../Utils/LawyerPrimitives"
 import JoinSessionPreview, { readAlwaysShowPreference } from "../Video/JoinSessionPreview"
-import BookingActionButtons from "./Calendar/BookingActionButtons"
+import BookingActionButtons, { PROOF_HINT } from "./Calendar/BookingActionButtons"
 import RescheduleActionButtons from "./Calendar/RescheduleActionButtons"
+import {
+  clientLabel, groupRequests, roomState, shortNpub, slotWhen,
+  type LawyerBooking, type RequestFilter, type RequestItem, type RescheduleRequest,
+} from "./dashboardRequests"
 // Type-only imports (erased at compile time, no runtime dependency added). Both endpoints below
 // are already modelled elsewhere, and this payload is copied in four files as it is — reusing
 // beats adding a fifth partial copy.
@@ -36,37 +46,6 @@ import type { BookingResponse } from "./Calendar/LawyerCalendar"
 import { alpha } from "@mui/material/styles";
 
 const MAX_USERS = 5;
-
-interface LawyerBooking {
-  id: number;
-  client_id: number | null;
-  client_npub: string | null;
-  start_time: string;
-  end_time: string;
-  status: string;
-  reason: string | null;
-  attorney_confirmed: boolean;
-  created_at: string | null;
-}
-
-interface RescheduleRequest {
-  id: number;
-  slot_id: number;
-  client_id: number | null;
-  client_npub: string | null;
-  current_start_time: string;
-  current_end_time: string;
-  requested_start_time: string;
-  requested_end_time: string;
-  reason: string | null;
-  created_at: string;
-}
-
-/** Tagged union merging booking-confirmation and reschedule requests into one
- *  chronologically-sorted queue for the Requests rail — see RequestsRail below. */
-type RequestItem =
-  | { kind: 'booking'; data: LawyerBooking }
-  | { kind: 'reschedule'; data: RescheduleRequest };
 
 /**
  * The room this lawyer hosts, from `GET /db_api/user_room`. `host` is not on the wire — the
@@ -89,20 +68,6 @@ interface DataRecord {
   image: string | null;
   lawyer_id: number | null;
   created_at: string | null;
-}
-
-function fmtDateTime(dt: string): string {
-  const d = new Date(dt);
-  return isNaN(d.getTime()) ? dt : d.toLocaleString();
-}
-
-/*
-  An npub is one unbreakable 63-character word. Shown whole as a name, it made
-  the dashboard wider than a phone, so the page panned sideways inside Vision
-  Drafter's in-app browser. Same shape as Browse attorneys: npub1cmq...poltr.
-*/
-function shortNpub(value: string): string {
-    return value.startsWith("npub1") && value.length > 20 ? `${value.slice(0, 8)}...${value.slice(-5)}` : value
 }
 
 function greeting(hour: number): string {
@@ -140,9 +105,12 @@ const AdminMain = () => {
     const [isLawyer, setIsLawyer] = useState<boolean | null>(null)
     const redirectedRef = useRef(false)
     const [previewOpen, setPreviewOpen] = useState(false)
+    const [filter, setFilter] = useState<RequestFilter>("all")
+    const [phoneTab, setPhoneTab] = useState<"decisions" | "schedule">("decisions")
+    const isMobile = useMediaQuery(useTheme().breakpoints.down("md"))
 
     useEffect(() => {
-        const tick = setInterval(() => setNow(new Date()), 1000)
+        const tick = setInterval(() => setNow(new Date()), 30000)
         return () => clearInterval(tick)
     }, [])
 
@@ -309,15 +277,28 @@ const AdminMain = () => {
         }
     }, [])
 
-    const upcomingBookings = weekEvents
-        .filter((e) => e.status === 'booked' && new Date(e.start_time) >= now)
-        .sort((a, b) => new Date(a.start_time).getTime() - new Date(b.start_time).getTime())
+    const byStart = (a: BookingResponse, b: BookingResponse) =>
+        new Date(a.start_time).getTime() - new Date(b.start_time).getTime()
+    const isToday = (e: BookingResponse) => new Date(e.start_time).toDateString() === now.toDateString()
 
-    const todayCount = weekEvents.filter((e) => {
-        if (e.status !== 'booked') return false
-        const d = new Date(e.start_time)
-        return d.toDateString() === now.toDateString()
-    }).length
+    const bookedToday = weekEvents.filter((e) => e.status === 'booked' && isToday(e)).sort(byStart)
+    const nextToday = bookedToday.find((e) => new Date(e.start_time) >= now)
+    const comingUp = weekEvents
+        .filter((e) => e.status === 'booked' && !isToday(e) && new Date(e.start_time) >= now)
+        .sort(byStart)
+        .slice(0, 3)
+    const { groups, counts } = groupRequests(requests, rescheduleRequests, now, filter)
+    const roomMode = roomState(room, MAX_USERS)
+    // The calendar rows carry a client id but no npub, so a name exists only once the same client
+    // also has a pending request; otherwise the row cannot say who it is with.
+    const sessionName = (e: BookingResponse) =>
+        e.client_id != null && clientNames[e.client_id] ? clientLabel(clientNames[e.client_id], null) : 'Client consultation'
+    const joinSession = () => {
+        if (!room) return
+        if (readAlwaysShowPreference()) setPreviewOpen(true)
+        else navigate(`/session/${room.room_id.toString()}?role=admin`)
+    }
+
 
     if (isLawyer === false) {
         return (
@@ -341,233 +322,314 @@ const AdminMain = () => {
         )
     }
 
+    const sectionHeading = {
+        fontFamily: '"Cormorant Garamond", serif', fontSize: "1.5rem", fontWeight: 500, lineHeight: 1.2,
+    } as const
+    const panelSx = {
+        borderRadius: "12px", bgcolor: "background.paper", border: "1px solid", borderColor: "divider", overflow: "hidden",
+    } as const
+    const overline = {
+        fontSize: 12, fontWeight: 600, letterSpacing: "0.08em", textTransform: "uppercase", color: "text.secondary",
+    } as const
+
+    const roomCard = () => {
+        if (roomLoading) return <Skeleton variant="rounded" height={76} sx={{ borderRadius: "12px" }} />
+        if (!room || roomMode === "none") return null
+        const occupied = roomMode === "occupied"
+        const title = roomMode === "full" ? `Room ${room.room_id} is full`
+            : occupied ? `A client is in Room ${room.room_id}`
+            : `Room ${room.room_id} is empty`
+        return (
+            <Box sx={(t) => ({
+                display: "flex", alignItems: "center", flexWrap: "wrap", gap: 1.5, px: 2, py: 1.75, borderRadius: "12px",
+                border: "1px solid",
+                bgcolor: occupied ? alpha(t.palette.success.main, 0.12) : "background.paper",
+                borderColor: occupied ? alpha(t.palette.success.main, 0.5) : "divider",
+            })}>
+                <Box sx={(t) => ({
+                    width: 10, height: 10, borderRadius: "50%", flexShrink: 0,
+                    bgcolor: occupied ? "success.main" : "text.secondary",
+                    ...(occupied && {
+                        "@keyframes livePulse": {
+                            "0%": { boxShadow: `0 0 0 0 ${alpha(t.palette.success.main, 0.45)}` },
+                            "70%": { boxShadow: `0 0 0 9px ${alpha(t.palette.success.main, 0)}` },
+                            "100%": { boxShadow: `0 0 0 0 ${alpha(t.palette.success.main, 0)}` },
+                        },
+                        animation: "livePulse 1.8s ease-out infinite",
+                    }),
+                })} />
+                <Box sx={{ flex: "1 1 120px", minWidth: 0 }}>
+                    <Typography sx={{ fontWeight: 600 }}>{title}</Typography>
+                    <Typography variant="body2" color="text.secondary">{room.user_count} of {MAX_USERS} people</Typography>
+                </Box>
+                {roomMode === "full" ? (
+                    <Button variant="outlined" disabled sx={{ minHeight: 44 }}>Full</Button>
+                ) : (
+                    <Button
+                        variant={occupied ? "contained" : "outlined"}
+                        color={occupied ? "primary" : "inherit"}
+                        onClick={joinSession}
+                        sx={{ minHeight: 44, textTransform: "none", fontWeight: 600 }}
+                    >
+                        {occupied ? "Join session" : "Open room"}
+                    </Button>
+                )}
+            </Box>
+        )
+    }
+
+    const requestRow = (item: RequestItem, passed: boolean) => {
+        const d = item.data
+        const name = clientLabel(d.client_id != null ? clientNames[d.client_id] : undefined, d.client_npub)
+        const named = d.client_id != null && !!clientNames[d.client_id] && !clientNames[d.client_id].startsWith("npub1")
+        const isBooking = item.kind === "booking"
+        const first = isBooking
+            ? slotWhen(item.data.start_time, item.data.end_time, now)
+            : slotWhen(item.data.current_start_time, item.data.current_end_time, now)
+        const moved = item.kind === "reschedule"
+            ? slotWhen(item.data.requested_start_time, item.data.requested_end_time, now)
+            : null
+        return (
+            <Box
+                key={`${item.kind}-${d.id}`}
+                sx={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "12px 16px", px: 2.25, py: 1.75, borderTop: "1px solid", borderColor: "divider" }}
+            >
+                <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, flex: "1 1 220px", minWidth: 0 }}>
+                    {named
+                        ? <InitialsAvatar name={name} size={40} />
+                        : (
+                            <Avatar sx={{ width: 40, height: 40, bgcolor: "action.hover", color: "text.secondary" }}>
+                                <PersonOutlinedIcon fontSize="small" />
+                            </Avatar>
+                        )}
+                    <Box sx={{ minWidth: 0 }}>
+                        <Typography sx={{ fontWeight: 600, overflowWrap: "anywhere", ...(!named && { fontFamily: '"DM Mono", monospace', fontSize: 13 }) }}>
+                            {name}
+                        </Typography>
+                        <Typography variant="body2" sx={{ display: { xs: "none", md: "block" }, color: "text.secondary" }}>
+                            {isBooking ? "Booking request" : "Reschedule request"}
+                        </Typography>
+                        <Typography variant="body2" sx={{ display: { xs: "block", md: "none" }, color: passed ? "error.main" : "text.secondary" }}>
+                            {moved ? `Move to ${moved.day} · ${moved.time}` : `${first.day} · ${first.time}`}
+                        </Typography>
+                        {d.reason && (
+                            <Typography variant="caption" color="text.secondary" sx={{ display: "block", overflowWrap: "anywhere" }}>
+                                “{d.reason}”
+                            </Typography>
+                        )}
+                    </Box>
+                </Box>
+                <Box sx={{ display: { xs: "none", md: "block" }, flex: "1 1 200px", minWidth: 0 }}>
+                    {moved ? (
+                        <Typography variant="body2">
+                            <Box component="span" sx={{ textDecoration: "line-through", color: "text.secondary" }}>{first.day} · {first.time}</Box>
+                            {" → "}<strong>{moved.day} · {moved.time}</strong>
+                        </Typography>
+                    ) : (
+                        <>
+                            <Typography variant="body2" sx={{ fontWeight: 600, color: passed ? "error.main" : "text.primary" }}>{first.day}</Typography>
+                            <Typography variant="body2" color="text.secondary">{first.time}</Typography>
+                        </>
+                    )}
+                </Box>
+                <Box sx={{ display: "flex", alignItems: "center", gap: 1, flex: { xs: "1 1 100%", md: "0 0 auto" } }}>
+                    {item.kind === "booking" ? (
+                        <>
+                            <BookingActionButtons
+                                bookingId={item.data.id}
+                                showProofHint={false}
+                                stretch={isMobile}
+                                onActed={() => setRequests((prev) => prev.filter((x) => x.id !== item.data.id))}
+                            />
+                            <IconButton
+                                aria-label="View submission"
+                                onClick={() => sheet.open(`/admin/bookings/${item.data.id}`)}
+                                sx={{ width: 44, height: 44, border: "1px solid", borderColor: "divider", borderRadius: "10px" }}
+                            >
+                                <VisibilityOutlinedIcon fontSize="small" />
+                            </IconButton>
+                        </>
+                    ) : (
+                        <RescheduleActionButtons
+                            requestId={item.data.id}
+                            stretch={isMobile}
+                            onActed={() => setRescheduleRequests((prev) => prev.filter((x) => x.id !== item.data.id))}
+                        />
+                    )}
+                </Box>
+            </Box>
+        )
+    }
+
+    const filterButtons: { key: RequestFilter; label: string; count: number }[] = [
+        { key: "all", label: "All", count: counts.all },
+        { key: "bookings", label: "Bookings", count: counts.bookings },
+        { key: "reschedules", label: "Reschedules", count: counts.reschedules },
+        { key: "passed", label: "Date passed", count: counts.passed },
+    ]
+
     return (
         <Box sx={{ minHeight: "100vh", bgcolor: "background.default", display: "flex", flexDirection: "column" }}>
             <Box sx={{ flex: 1, overflowY: "auto" }}>
-                <Container maxWidth={false} sx={{ maxWidth: 1180, py: { xs: 3, md: 4.25 } }}>
+                <Container maxWidth={false} sx={{ maxWidth: 1240, py: { xs: 2.5, md: 4 } }}>
 
-                    {/* Header row: greeting + clock */}
-                    <Box sx={{ display: "flex", alignItems: "flex-end", justifyContent: "space-between", gap: 2, flexWrap: "wrap" }}>
-                        <Box sx={{ minWidth: 0 }}>
-                            <Typography sx={{ fontFamily: '"Cormorant Garamond", serif', fontSize: "1.75rem", letterSpacing: "0.03em", lineHeight: 1.15, overflowWrap: "anywhere" }}>
-                                {greeting(now.getHours())}, {name || <Skeleton component="span" width={100} sx={{ display: "inline-block" }} />}
+                    <Typography sx={{ fontFamily: '"Cormorant Garamond", serif', fontSize: { xs: "1.75rem", md: "2.25rem" }, letterSpacing: "0.01em", lineHeight: 1.1, overflowWrap: "anywhere" }}>
+                        {greeting(now.getHours())}, {name || <Skeleton component="span" width={100} sx={{ display: "inline-block" }} />}
+                    </Typography>
+                    <Typography variant="body2" color="text.secondary" sx={{ mt: 1, letterSpacing: "0.03em" }}>
+                        {now.toLocaleDateString(undefined, { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })}
+                        {" · "}
+                        {now.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}
+                    </Typography>
+
+                    {/* Summary strip. On a phone only the room card stays: the other two counts
+                        are already the tab labels right below it. */}
+                    <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", md: "repeat(3, minmax(0, 1fr))" }, gap: 1.5, mt: 2.75 }}>
+                        {roomCard()}
+                        <Box sx={{ display: { xs: "none", md: "block" }, px: 2, py: 1.75, borderRadius: "12px", bgcolor: "background.paper", border: "1px solid", borderColor: "divider" }}>
+                            <Typography sx={overline}>Today</Typography>
+                            <Typography sx={{ mt: 0.25 }}>
+                                <Box component="span" sx={{ fontSize: 22, fontWeight: 600, fontVariantNumeric: "tabular-nums" }}>{bookedToday.length}</Box>
+                                {bookedToday.length === 1 ? " session" : " sessions"}
                             </Typography>
-                            <Typography variant="body2" color="text.secondary" sx={{ mt: 1.1, letterSpacing: "0.05em" }}>
-                                {now.toLocaleDateString(undefined, { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })}
+                            <Typography variant="body2" color="text.secondary">
+                                {nextToday ? `Next: ${slotWhen(nextToday.start_time, nextToday.end_time, now).time.split(" – ")[0]}` : "Nothing else today"}
                             </Typography>
                         </Box>
-                        <Typography sx={{ fontSize: "3.2rem", fontWeight: 500, fontVariantNumeric: "tabular-nums", letterSpacing: "0.02em", lineHeight: 1, whiteSpace: "nowrap" }}>
-                            {now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                        </Typography>
+                        <Box sx={{ display: { xs: "none", md: "block" }, px: 2, py: 1.75, borderRadius: "12px", bgcolor: "background.paper", border: "1px solid", borderColor: "divider" }}>
+                            <Typography sx={overline}>Needs a decision</Typography>
+                            <Typography sx={{ mt: 0.25 }}>
+                                <Box component="span" sx={{ fontSize: 22, fontWeight: 600, fontVariantNumeric: "tabular-nums" }}>{counts.all}</Box>
+                                {counts.all === 1 ? " request" : " requests"}
+                            </Typography>
+                            <Typography variant="body2" sx={{ color: counts.passed > 0 ? "error.main" : "text.secondary" }}>
+                                {counts.passed > 0
+                                    ? `${counts.passed} ${counts.passed === 1 ? "has" : "have"} a date that has passed`
+                                    : "Nothing overdue"}
+                            </Typography>
+                        </Box>
                     </Box>
 
-                    {/* Stat strip — 2 tiles (pro-bono tile dropped: no quota data exists yet) */}
-                    <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", sm: "1fr 1fr" }, gap: 1.75, mt: 2.75 }}>
-                        <Card sx={{ boxShadow: (t) => t.shadows[2] }}>
-                            <CardContent sx={{ display: "flex", alignItems: "center", gap: 1.75 }}>
-                                <Box sx={{ width: 40, height: 40, borderRadius: "50%", bgcolor: "brand.surface2", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
-                                    <Typography sx={{ fontSize: "1.1rem" }}>📅</Typography>
-                                </Box>
-                                <Box>
-                                    <Typography sx={{ fontSize: "1.6rem", fontWeight: 600, fontVariantNumeric: "tabular-nums", lineHeight: 1 }}>{todayCount}</Typography>
-                                    <Typography variant="caption" color="text.disabled" sx={{ textTransform: "uppercase", letterSpacing: "0.06em", mt: 0.5, display: "block" }}>Today</Typography>
-                                </Box>
-                            </CardContent>
-                        </Card>
-                        <Card sx={{ boxShadow: (t) => t.shadows[2] }}>
-                            <CardContent sx={{ display: "flex", alignItems: "center", gap: 1.75 }}>
-                                <Box sx={{ width: 40, height: 40, borderRadius: "50%", bgcolor: "brand.surface2", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
-                                    <Typography sx={{ fontSize: "1.1rem" }}>📥</Typography>
-                                </Box>
-                                <Box>
-                                    <Typography sx={{ fontSize: "1.6rem", fontWeight: 600, fontVariantNumeric: "tabular-nums", lineHeight: 1 }}>{requests.length}</Typography>
-                                    <Typography variant="caption" color="text.disabled" sx={{ textTransform: "uppercase", letterSpacing: "0.06em", mt: 0.5, display: "block" }}>Requests</Typography>
-                                </Box>
-                            </CardContent>
-                        </Card>
+                    <Box
+                        role="group"
+                        aria-label="Show"
+                        sx={{ display: { xs: "grid", md: "none" }, gridTemplateColumns: "1fr 1fr", gap: 0.5, p: 0.5, mt: 2, borderRadius: "12px", bgcolor: "brand.surface2" }}
+                    >
+                        {([["decisions", `Decisions · ${counts.all}`], ["schedule", `Schedule · ${bookedToday.length}`]] as const).map(([key, label]) => (
+                            <Button
+                                key={key}
+                                aria-pressed={phoneTab === key}
+                                onClick={() => setPhoneTab(key)}
+                                sx={{
+                                    minHeight: 44, borderRadius: "9px", textTransform: "none", fontWeight: 600, color: "text.primary",
+                                    bgcolor: phoneTab === key ? "background.paper" : "transparent",
+                                    boxShadow: phoneTab === key ? 1 : 0,
+                                    "&:hover": { bgcolor: phoneTab === key ? "background.paper" : "action.hover" },
+                                }}
+                            >
+                                {label}
+                            </Button>
+                        ))}
                     </Box>
 
-                    {/* Two-column body */}
-                    <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", md: "minmax(0,1fr) 316px" }, gap: 3, mt: 3, alignItems: "start" }}>
+                    <Box
+                        data-testid="dashboard-body"
+                        data-phone-tab={phoneTab}
+                        sx={{ display: "flex", flexWrap: "wrap", alignItems: "flex-start", gap: 4, mt: { xs: 2.5, md: 3.5 } }}
+                    >
 
-                        {/* Left — Today */}
-                        <Box>
-                            <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, mb: 1.75 }}>
-                                <Typography sx={{ fontFamily: '"Cormorant Garamond", serif', fontSize: "1.3rem", fontWeight: 500 }}>Today</Typography>
+                        <Box sx={{ display: { xs: phoneTab === "decisions" ? "block" : "none", md: "block" }, flex: "999 1 600px", minWidth: 0 }}>
+                            <Box sx={{ display: "flex", alignItems: "center", gap: 1.5 }}>
+                                <Typography component="h2" sx={sectionHeading}>Needs your decision</Typography>
+                                <Box sx={{ flex: 1, height: "1px", bgcolor: "divider" }} />
+                            </Box>
+                            <Typography variant="body2" color="text.secondary" sx={{ mt: 0.75, mb: 1.75 }}>
+                                {PROOF_HINT}
+                            </Typography>
+
+                            <Box sx={{ display: { xs: "grid", md: "flex" }, gridTemplateColumns: "repeat(2, minmax(0, 1fr))", flexWrap: "wrap", gap: 1 }}>
+                                {filterButtons.map((f) => (
+                                    <Button
+                                        key={f.key}
+                                        aria-pressed={filter === f.key}
+                                        variant={filter === f.key ? "contained" : "outlined"}
+                                        color={filter === f.key ? "primary" : "inherit"}
+                                        onClick={() => setFilter(f.key)}
+                                        sx={{ borderRadius: 999, textTransform: "none", fontWeight: 600, gap: 1, minHeight: { xs: 44, md: 40 }, justifyContent: "center", whiteSpace: "nowrap", ...(filter !== f.key && { borderColor: "divider" }) }}
+                                    >
+                                        {f.label}
+                                        <Box component="span" sx={{ minWidth: 22, px: 0.9, borderRadius: 999, fontSize: 12, bgcolor: "action.selected" }}>{f.count}</Box>
+                                    </Button>
+                                ))}
+                            </Box>
+
+                            {requestsLoading ? (
+                                <Skeleton variant="rounded" height={120} sx={{ mt: 1.75, borderRadius: "12px" }} />
+                            ) : groups.length === 0 ? (
+                                <Typography variant="body2" color="text.disabled" sx={{ mt: 2 }}>You&apos;re all caught up.</Typography>
+                            ) : (
+                                <Box sx={{ ...panelSx, mt: 1.75 }}>
+                                    {groups.map((g, i) => (
+                                        <Box key={g.key} data-group={g.key}>
+                                            <Box sx={(t) => ({ px: 2.25, py: 1.25, bgcolor: alpha(t.palette.text.primary, 0.035), borderTop: i ? "1px solid" : 0, borderColor: "divider" })}>
+                                                <Typography sx={{ ...overline, fontWeight: 700, color: g.key === "passed" ? "error.main" : "text.secondary" }}>
+                                                    {g.label} · {g.items.length}
+                                                </Typography>
+                                            </Box>
+                                            {g.items.map((item) => requestRow(item, g.key === "passed"))}
+                                        </Box>
+                                    ))}
+                                </Box>
+                            )}
+                        </Box>
+
+                        <Box sx={{ display: { xs: phoneTab === "schedule" ? "block" : "none", md: "block" }, flex: "1 1 320px", minWidth: 0 }}>
+                            <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, mb: 1.5 }}>
+                                <Typography component="h2" sx={sectionHeading}>Today</Typography>
                                 <Box sx={{ flex: 1, height: "1px", bgcolor: "divider" }} />
                                 <Typography
+                                    component="button"
                                     variant="caption"
-                                    sx={{ letterSpacing: "0.05em", cursor: "pointer" }}
                                     onClick={() => sheet.open("/admin/calendar")}
+                                    sx={{ background: "none", border: 0, p: 0, py: 1.25, color: "primary.main", fontWeight: 600, letterSpacing: "0.03em", cursor: "pointer" }}
                                 >
                                     Full calendar &rsaquo;
                                 </Typography>
                             </Box>
-
-                            {roomLoading ? (
-                                <Card sx={{ mb: 1.75 }}>
-                                    <CardContent>
-                                        <Skeleton variant="text" width="40%" height={28} />
-                                        <Skeleton variant="text" width="60%" />
-                                    </CardContent>
-                                </Card>
-                            ) : room && room.active ? (
-                                <AccentCard accentPosition="left" sx={{ mb: 1.75 }}>
-                                    <CardContent sx={{ display: "flex", alignItems: "center", gap: 2, flexWrap: "wrap" }}>
-                                        <Box sx={{ flex: 1, minWidth: 200 }}>
-                                            <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
-                                                <Box sx={(theme) => ({
-                                                    width: 8, height: 8, borderRadius: "50%", bgcolor: "primary.main",
-                                                    // Ring colour follows primary.main, which the dot already uses —
-                                                    // hardcoding terracotta left a brown halo once dark mode's primary
-                                                    // stopped being brown.
-                                                    "@keyframes livePulse": {
-                                                        "0%": { boxShadow: `0 0 0 0 ${alpha(theme.palette.primary.main, 0.45)}` },
-                                                        "70%": { boxShadow: `0 0 0 9px ${alpha(theme.palette.primary.main, 0)}` },
-                                                        "100%": { boxShadow: `0 0 0 0 ${alpha(theme.palette.primary.main, 0)}` },
-                                                    },
-                                                    animation: "livePulse 1.8s ease-out infinite",
-                                                })} />
-                                                <Typography variant="caption" sx={{ letterSpacing: "0.05em", color: "primary.main" }}>Client waiting &middot; Up next</Typography>
+                            <Box sx={panelSx}>
+                                {bookedToday.length === 0 ? (
+                                    <Typography variant="body2" color="text.disabled" sx={{ px: 2, py: 1.75 }}>No sessions today.</Typography>
+                                ) : bookedToday.map((e, i) => {
+                                    const w = slotWhen(e.start_time, e.end_time, now)
+                                    return (
+                                        <Box key={e.id} sx={{ display: "flex", alignItems: "center", gap: 1.75, px: 2, py: 1.5, borderTop: i ? "1px solid" : 0, borderColor: "divider" }}>
+                                            <Typography sx={{ width: 76, flexShrink: 0, fontFamily: '"DM Mono", monospace', fontSize: 14 }}>
+                                                {w.time.split(" – ")[0]}
+                                            </Typography>
+                                            <Box sx={{ minWidth: 0 }}>
+                                                <Typography sx={{ fontWeight: 600, overflowWrap: "anywhere" }}>{sessionName(e)}</Typography>
+                                                <Typography variant="body2" color="text.secondary">{w.time}</Typography>
                                             </Box>
-                                            <Typography sx={{ fontFamily: '"Cormorant Garamond", serif', fontSize: "1.3rem", fontWeight: 500, mt: 0.5, overflowWrap: "anywhere" }}>
-                                                {shortNpub(room.host)}
-                                            </Typography>
-                                            <Typography variant="caption" color="text.secondary" sx={{ mt: 0.5, display: "block" }}>
-                                                Room {room.room_id} &middot; Users: {room.user_count} / {MAX_USERS}
-                                            </Typography>
                                         </Box>
-                                        <Button
-                                            variant={room.user_count >= MAX_USERS ? "outlined" : "contained"}
-                                            disabled={room.user_count >= MAX_USERS}
-                                            onClick={() => {
-                                                if (readAlwaysShowPreference()) setPreviewOpen(true);
-                                                else navigate(`/session/${room.room_id.toString()}?role=admin`);
-                                            }}
-                                        >
-                                            {room.user_count >= MAX_USERS ? "Full" : "Join Session"}
-                                        </Button>
-                                    </CardContent>
-                                </AccentCard>
-                            ) : null}
-                            {room && room.active && (
-                                <JoinSessionPreview
-                                    open={previewOpen}
-                                    room={room.room_id.toString()}
-                                    counterpartName={room.host}
-                                    viewerRole="lawyer"
-                                    onClose={() => setPreviewOpen(false)}
-                                />
-                            )}
-                            {!roomLoading && !(room && room.active) && (
-                                <Typography variant="body2" color="text.disabled" sx={{ mb: 1.75 }}>
-                                    No client is waiting right now.
-                                </Typography>
-                            )}
-
-                            {upcomingBookings.length > 0 && (
-                                <Box sx={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(240px,1fr))", gap: 1.75 }}>
-                                    {upcomingBookings.slice(0, 6).map((booking, idx) => (
-                                        <AccentCard key={idx}>
-                                            <CardContent>
-                                                <StatusChip status="upcoming" />
-                                                <Typography sx={{ mt: 1.25 }}>
-                                                    {new Date(booking.start_time).toLocaleDateString()}
-                                                </Typography>
-                                                <Typography variant="body2" color="text.secondary">
-                                                    {new Date(booking.start_time).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                                                </Typography>
-                                            </CardContent>
-                                        </AccentCard>
-                                    ))}
-                                </Box>
-                            )}
-                        </Box>
-
-                        {/* Right — Requests: booking confirmations and reschedule requests
-                            merged into one chronological (oldest-first) queue, so a lawyer
-                            never has to check two separate lists for "what needs my
-                            attention." */}
-                        <Box>
-                            <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, mb: 1.75 }}>
-                                <Typography sx={{ fontFamily: '"Cormorant Garamond", serif', fontSize: "1.3rem", fontWeight: 500 }}>Requests</Typography>
-                                <Box sx={{ flex: 1, height: "1px", bgcolor: "divider" }} />
-                                <Typography variant="caption" color="text.disabled">{requests.length + rescheduleRequests.length}</Typography>
+                                    )
+                                })}
                             </Box>
 
-                            {requestsLoading ? (
-                                <Skeleton variant="rectangular" height={100} sx={{ borderRadius: 1 }} />
-                            ) : requests.length === 0 && rescheduleRequests.length === 0 ? (
-                                <Typography variant="body2" color="text.disabled">You&apos;re all caught up.</Typography>
-                            ) : (
-                                <Box sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}>
-                                    {([
-                                        ...requests.map((b): RequestItem => ({ kind: 'booking', data: b })),
-                                        ...rescheduleRequests.map((r): RequestItem => ({ kind: 'reschedule', data: r })),
-                                    ]
-                                        .sort((a, b) => new Date(a.data.created_at ?? 0).getTime() - new Date(b.data.created_at ?? 0).getTime())
-                                    ).map((item) => item.kind === 'booking' ? (
-                                        <AccentCard key={`booking-${item.data.id}`} accentPosition="left">
-                                            <CardContent>
-                                                {item.data.client_id != null && clientNames[item.data.client_id] && (
-                                                    <Typography variant="body2" sx={{ fontWeight: 700, mb: 0.25 }}>
-                                                        {clientNames[item.data.client_id]}
-                                                    </Typography>
-                                                )}
-                                                <Typography variant="body2" sx={{ fontWeight: 600 }}>{fmtDateTime(item.data.start_time)}</Typography>
-                                                <Typography variant="caption" color="text.secondary">to {fmtDateTime(item.data.end_time)}</Typography>
-                                                {item.data.reason && (
-                                                    <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 0.5 }}>{item.data.reason}</Typography>
-                                                )}
-                                                <Box sx={{ mt: 1.25, display: "flex", gap: 1, alignItems: "center", flexWrap: "wrap" }}>
-                                                  <BookingActionButtons
-                                                      bookingId={item.data.id}
-                                                      onActed={() => setRequests((prev) => prev.filter((x) => x.id !== item.data.id))}
-                                                  />
-                                                    <Button
-                                                        size="small"
-                                                        variant="text"
-                                                        onClick={() => sheet.open(`/admin/bookings/${item.data.id}`)}
-                                                        sx={{ textTransform: "none" }}
-                                                    >
-                                                        View submission
-                                                    </Button>
-                                                </Box>
-                                            </CardContent>
-                                        </AccentCard>
-                                    ) : (
-                                        <AccentCard key={`reschedule-${item.data.id}`} accentPosition="left">
-                                            <CardContent>
-                                                <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", mb: 0.25 }}>
-                                                    {item.data.client_id != null && clientNames[item.data.client_id] ? (
-                                                        <Typography variant="body2" sx={{ fontWeight: 700 }}>
-                                                            {clientNames[item.data.client_id]}
-                                                        </Typography>
-                                                    ) : <span />}
-                                                    <Chip size="small" label="Reschedule" color="warning" variant="outlined" />
-                                                </Box>
-                                                <Typography variant="caption" color="text.secondary">Current time</Typography>
-                                                <Typography variant="body2" sx={{ fontWeight: 600, mb: 0.5 }}>
-                                                    {fmtDateTime(item.data.current_start_time)} → {fmtDateTime(item.data.current_end_time)}
-                                                </Typography>
-                                                <Typography variant="caption" color="text.secondary">Requested time</Typography>
-                                                <Typography variant="body2" sx={{ fontWeight: 600 }}>
-                                                    {fmtDateTime(item.data.requested_start_time)} → {fmtDateTime(item.data.requested_end_time)}
-                                                </Typography>
-                                                {item.data.reason && (
-                                                    <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 0.5 }}>{item.data.reason}</Typography>
-                                                )}
-                                                <Box sx={{ mt: 1.25 }}>
-                                                    <RescheduleActionButtons
-                                                        requestId={item.data.id}
-                                                        onActed={() => setRescheduleRequests((prev) => prev.filter((x) => x.id !== item.data.id))}
-                                                    />
-                                                </Box>
-                                            </CardContent>
-                                        </AccentCard>
-                                    ))}
-                                </Box>
-                            )}
+                            <Typography sx={{ ...overline, mt: 3, mb: 1.25 }}>Coming up</Typography>
+                            <Box sx={panelSx}>
+                                {comingUp.length === 0 ? (
+                                    <Typography variant="body2" color="text.disabled" sx={{ px: 2, py: 1.75 }}>Nothing booked yet.</Typography>
+                                ) : comingUp.map((e, i) => {
+                                    const w = slotWhen(e.start_time, e.end_time, now)
+                                    return (
+                                        <Box key={e.id} sx={{ px: 2, py: 1.5, borderTop: i ? "1px solid" : 0, borderColor: "divider" }}>
+                                            <Typography sx={{ fontWeight: 600, fontSize: 14 }}>{w.day}</Typography>
+                                            <Typography variant="body2" color="text.secondary">{w.time}</Typography>
+                                            <Typography variant="body2" sx={{ overflowWrap: "anywhere" }}>{sessionName(e)}</Typography>
+                                        </Box>
+                                    )
+                                })}
+                            </Box>
                         </Box>
                     </Box>
 
@@ -588,6 +650,16 @@ const AdminMain = () => {
                                 ))}
                             </Box>
                         </Box>
+                    )}
+
+                    {room && (
+                        <JoinSessionPreview
+                            open={previewOpen}
+                            room={room.room_id.toString()}
+                            counterpartName={room.host}
+                            viewerRole="lawyer"
+                            onClose={() => setPreviewOpen(false)}
+                        />
                     )}
 
                     {!roomLoading && !room && (

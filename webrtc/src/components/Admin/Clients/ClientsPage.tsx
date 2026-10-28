@@ -1,41 +1,81 @@
-// The lawyer's Clients tab: one card per open matter, with the client's name, how many
-// consultations they have had, the last and next dates, and any booking waiting on the lawyer
-// with its payment proof and Confirm and Decline buttons.
+// The lawyer's Clients tab: their open matters ten at a time, beside one client's file -- the
+// client's name, consultation counts, the bookings waiting on the lawyer (with payment proof,
+// Verify and Reject), their sessions past and upcoming, and a Message button that opens Chat.
 //
-// This runs when a lawyer opens the Clients tab. It goes wrong as: "No matters yet" shown to a lawyer
-// who has clients (loading the matters failed and was only logged, so the page looks empty), a
-// client shown as "Unknown client" or as a long key instead of a name (no profile could be found),
-// "View payment proof" reporting "That proof is no longer stored.", a request that stays on the card
-// after Confirm or Decline, or the buttons staying greyed out while the answer is sent.
+// This runs when a lawyer opens the Clients tab, changes page or filter (All, To verify, Booked)
+// or picks a client. It goes wrong as: "Could not load your clients." (the page request failed),
+// "No matters yet" shown to a lawyer who has clients, a client shown by a short key instead of a
+// name (no profile could be found), "Could not load this client's sessions.", "View payment
+// proof" reporting "That proof is no longer stored.", a request that stays after Verify or Reject,
+// or the buttons staying greyed out while the answer is sent.
 
-import { useEffect, useState } from "react";
-import { Alert, Box, Button, Chip, Container, Typography, CardContent, Skeleton } from "@mui/material";
+import { useEffect, useRef, useState } from "react";
+import { Link as RouterLink } from "react-router-dom";
+import {
+  Alert, Avatar, Box, Button, ButtonBase, Chip, Container, IconButton, Skeleton, ToggleButton,
+  ToggleButtonGroup, Typography, alpha, useMediaQuery, useTheme,
+} from "@mui/material";
+import AccessTimeIcon from "@mui/icons-material/AccessTime";
+import ChatBubbleOutlineIcon from "@mui/icons-material/ChatBubbleOutlined";
+import ChevronLeftIcon from "@mui/icons-material/ChevronLeft";
+import ChevronRightIcon from "@mui/icons-material/ChevronRight";
+import PersonOutlinedIcon from "@mui/icons-material/PersonOutlined";
 import api from "../../Utils/apiClient";
-import { convertToHex, fetchMetadata } from "../../Utils/NostrUtilsGlobal";
-import { AccentCard, InitialsAvatar } from "../../Utils/LawyerPrimitives";
+import { convertToHex, fetchMetadataMany } from "../../Utils/NostrUtilsGlobal";
+import { InitialsAvatar } from "../../Utils/LawyerPrimitives";
 import { showAlert } from "../../Utils/AlertContext";
 import { resolveDocumentUrl } from "../../Utils/documentViewer";
 import { confirmBooking, declineBooking, bookingActionError } from "./bookingActions";
 import {
-  pendingByMatter,
-  byRecentActivity,
+  allDatesPassed,
+  datePassed,
+  matterSubline,
+  shortNpub,
+  splitMatterBookings,
   type LawyerBooking,
   type Matter,
+  type MatterFilter,
+  type MatterPage,
 } from "./clientRoster";
 
-/** A matter card: the matter as the server returns it, the client's resolved name, and the
- *  bookings on it that are waiting on the lawyer. */
-interface MatterRow extends Matter {
-  name: string;
-  pending: LawyerBooking[];
-}
+const PAGE_SIZE = 10;
+const SESSIONS_SHOWN = 5;
+const SERIF = '"Cormorant Garamond", Georgia, serif';
+const MONO = '"DM Mono", ui-monospace, monospace';
+
+const FILTERS: { key: MatterFilter; label: string }[] = [
+  { key: "all", label: "All" },
+  { key: "verify", label: "To verify" },
+  { key: "booked", label: "Booked" },
+];
 
 const dateFmt = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short", year: "numeric" });
 const fmt = (iso: string | null) => (iso ? dateFmt.format(new Date(iso)) : "—");
-
-const timeFmt = new Intl.DateTimeFormat(undefined, {
-  day: "numeric", month: "short", hour: "numeric", minute: "2-digit",
+const whenFmt = new Intl.DateTimeFormat(undefined, {
+  weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit",
 });
+const monthFmt = new Intl.DateTimeFormat(undefined, { month: "short" });
+const weekdayTimeFmt = new Intl.DateTimeFormat(undefined, { weekday: "long", hour: "numeric", minute: "2-digit" });
+
+const srOnly = {
+  position: "absolute", width: 1, height: 1, overflow: "hidden", clip: "rect(0 0 0 0)", whiteSpace: "nowrap",
+} as const;
+
+/** How a client is shown: their profile name once looked up, otherwise a short key. */
+function clientLabel(m: Matter, names: Map<string, string>) {
+  if (!m.client_npub) return { text: "Unknown client", name: null };
+  const name = names.get(m.client_npub) ?? null;
+  return { text: name ?? shortNpub(m.client_npub), name };
+}
+
+function ClientAvatar({ name, size }: { name: string | null; size: number }) {
+  if (name) return <InitialsAvatar name={name} size={size} />;
+  return (
+    <Avatar sx={{ width: size, height: size, flexShrink: 0, bgcolor: "primary.main", color: "primary.contrastText" }}>
+      <PersonOutlinedIcon sx={{ fontSize: size * 0.5 }} />
+    </Avatar>
+  );
+}
 
 /**
  * One booking waiting on the lawyer, with the controls to answer it.
@@ -46,10 +86,11 @@ const timeFmt = new Intl.DateTimeFormat(undefined, {
  * wraps them in a blob: URL, keeping the presigned URL's credential out of browser history.
  */
 function PendingRequest({
-  booking, busy, onDecide,
+  booking, busy, showPassedTag, onDecide,
 }: {
   booking: LawyerBooking;
   busy: boolean;
+  showPassedTag: boolean;
   onDecide: (id: number, action: "confirm" | "decline") => void;
 }) {
   const [proofUrl, setProofUrl] = useState<string | null>(null);
@@ -75,37 +116,37 @@ function PendingRequest({
   };
 
   return (
-    <Box sx={{ border: "1px solid", borderColor: "warning.main", borderRadius: 1, p: 1.5, display: "flex", flexDirection: "column", gap: 1 }}>
-      <Box>
-        <Typography variant="caption" color="warning.main" sx={{ display: "block", textTransform: "uppercase", letterSpacing: "0.1em", fontSize: "0.65rem", fontWeight: 600 }}>
-          Needs verification
-        </Typography>
-        <Typography variant="body2" sx={{ fontWeight: 500 }}>
-          {timeFmt.format(new Date(booking.start_time))}
-          {booking.payment_tier ? ` · ${booking.payment_tier}` : ""}
-        </Typography>
-        {booking.reason && (
-          <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 0.25 }}>
-            {booking.reason}
+    <Box sx={{ border: "1px solid", borderColor: "warning.main", borderRadius: "8px", p: 1.5, display: "flex", flexWrap: "wrap", alignItems: "center", gap: 1.5 }}>
+      <Box sx={{ flex: "1 1 220px", minWidth: 0 }}>
+        <Box sx={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 1 }}>
+          <Typography sx={{ fontWeight: 600 }}>
+            {whenFmt.format(new Date(booking.start_time))}
+            {booking.payment_tier ? ` · ${booking.payment_tier}` : ""}
           </Typography>
+          {showPassedTag && <Chip size="small" color="error" variant="outlined" label="Date passed" />}
+        </Box>
+        {booking.reason && (
+          <Typography variant="caption" color="text.secondary" sx={{ display: "block" }}>{booking.reason}</Typography>
         )}
+        {booking.payment_proof_key ? (
+          !proofUrl && (
+            <Button size="small" onClick={showProof} disabled={loadingProof} sx={{ textTransform: "none", px: 0 }}>
+              {loadingProof ? "Loading proof…" : "View payment proof"}
+            </Button>
+          )
+        ) : (
+          <Typography variant="body2" color="text.secondary">No payment proof attached</Typography>
+        )}
+        {proofUrl && (
+          <Box component="img" src={proofUrl} alt="Payment proof" sx={{ display: "block", mt: 1, maxWidth: "100%", borderRadius: 1, border: "1px solid", borderColor: "divider" }} />
+        )}
+        {proofError && <Alert severity="warning" sx={{ py: 0, mt: 1 }}>{proofError}</Alert>}
       </Box>
-
-      {booking.payment_proof_key && !proofUrl && (
-        <Button size="small" onClick={showProof} disabled={loadingProof} sx={{ alignSelf: "flex-start", textTransform: "none" }}>
-          {loadingProof ? "Loading proof…" : "View payment proof"}
-        </Button>
-      )}
-      {proofUrl && (
-        <Box component="img" src={proofUrl} alt="Payment proof" sx={{ maxWidth: "100%", borderRadius: 1, border: "1px solid", borderColor: "divider" }} />
-      )}
-      {proofError && <Alert severity="warning" sx={{ py: 0 }}>{proofError}</Alert>}
-
-      <Box sx={{ display: "flex", gap: 1 }}>
-        <Button size="small" variant="contained" disabled={busy} onClick={() => onDecide(booking.id, "confirm")} sx={{ textTransform: "none" }}>
+      <Box sx={{ display: "flex", gap: 1, flex: { xs: "1 1 100%", sm: "0 0 auto" } }}>
+        <Button variant="contained" disabled={busy} onClick={() => onDecide(booking.id, "confirm")} sx={{ textTransform: "none", flex: { xs: 1, sm: "none" }, minHeight: 40 }}>
           Verify
         </Button>
-        <Button size="small" variant="outlined" color="error" disabled={busy} onClick={() => onDecide(booking.id, "decline")} sx={{ textTransform: "none" }}>
+        <Button variant="outlined" color="error" disabled={busy} onClick={() => onDecide(booking.id, "decline")} sx={{ textTransform: "none", flex: { xs: 1, sm: "none" }, minHeight: 40 }}>
           Reject
         </Button>
       </Box>
@@ -113,59 +154,87 @@ function PendingRequest({
   );
 }
 
-/** One derived fact about a client. Label above value, so the column reads as a table. */
-function Stat({ label, value }: { label: string; value: string }) {
+function SessionRow({ booking, status, now }: { booking: LawyerBooking; status: "Upcoming" | "Done"; now: number }) {
+  const start = new Date(booking.start_time);
+  const otherYear = start.getFullYear() !== new Date(now).getFullYear();
   return (
-    <Box>
-      <Typography variant="caption" color="text.disabled" sx={{ display: "block", textTransform: "uppercase", letterSpacing: "0.1em", fontSize: "0.65rem" }}>
+    <Box sx={{ display: "flex", alignItems: "center", gap: 2, px: 2, py: 1.5, "& + &": { borderTop: 1, borderColor: "divider" } }}>
+      <Box sx={{ width: 44, flexShrink: 0, textAlign: "center" }}>
+        <Typography variant="caption" color="text.secondary" sx={{ display: "block", textTransform: "uppercase", letterSpacing: "0.08em", lineHeight: 1.4 }}>
+          {monthFmt.format(start)}
+        </Typography>
+        <Typography sx={{ fontFamily: SERIF, fontSize: "1.5rem", lineHeight: 1 }}>{start.getDate()}</Typography>
+        {otherYear && <Typography variant="caption" color="text.secondary">{start.getFullYear()}</Typography>}
+      </Box>
+      <Box sx={{ flex: 1, minWidth: 0 }}>
+        <Typography sx={{ fontWeight: 500 }}>Consultation</Typography>
+        <Typography variant="body2" color="text.secondary">{weekdayTimeFmt.format(start)}</Typography>
+      </Box>
+      <Chip
+        size="small"
+        label={status}
+        sx={status === "Upcoming"
+          ? { bgcolor: "success.light", color: "success.main", fontWeight: 600 }
+          : { bgcolor: "action.selected", color: "text.secondary", fontWeight: 600 }}
+      />
+    </Box>
+  );
+}
+
+function Stat({ label, value, color }: { label: string; value: string; color?: string }) {
+  return (
+    <Box sx={{ border: 1, borderColor: "divider", borderRadius: "8px", px: 1.75, py: 1.25, minWidth: 0 }}>
+      <Typography variant="caption" color="text.secondary" sx={{ display: "block", textTransform: "uppercase", letterSpacing: "0.1em", fontSize: "0.68rem" }}>
         {label}
       </Typography>
-      <Typography variant="body2" sx={{ fontWeight: 500 }}>{value}</Typography>
+      <Typography sx={{ fontWeight: 600, fontSize: "1.05rem", color }}>{value}</Typography>
     </Box>
   );
 }
 
 /**
- * The lawyer's open matters, from `GET /api/matters`.
- *
- * Consultation counts and first/last/next dates used to be worked out here, in the browser, by
- * grouping the whole booking list by client. They are now columns of the matter itself, computed
- * in SQL, so nothing on this page is inferred. The booking list is still fetched, but only for
- * the requests waiting on the lawyer (they need the payment proof and the confirm/decline
- * controls), and each is attached to its card by `matter_id`.
- *
- * The card previously ended in an "Open file" button whose only effect was an alert reading
- * "Opening file · <name>". It opened nothing, so it is gone rather than left to look live.
+ * One client's file: who they are, their numbers, the bookings waiting on the lawyer and their
+ * sessions, loaded for this matter alone (`?matter_id=`) instead of the lawyer's whole history.
  */
-// Shows the lawyer's open matters and the bookings waiting on them. Confirm and Decline here
-// answer the client's booking; a failed answer shows the server's message and leaves the request
-// in place.
-export default function ClientsPage() {
-  const [clients, setClients] = useState<MatterRow[]>([]);
-  const [loading, setLoading] = useState(true);
+// Shows the chosen client's file. Verify and Reject here answer the client's booking; a failed
+// answer shows the server's message and leaves the request in place.
+function ClientFile({
+  matter, names, isPhone, onBack, onAnswered,
+}: {
+  matter: Matter;
+  names: Map<string, string>;
+  isPhone: boolean;
+  onBack: () => void;
+  onAnswered: () => void;
+}) {
+  const [bookings, setBookings] = useState<LawyerBooking[] | null>(null);
+  const [loadError, setLoadError] = useState(false);
   /** The slot currently being decided, so only its own buttons disable. */
   const [busyId, setBusyId] = useState<number | null>(null);
 
-  /**
-   * Answer a booking request, then drop it from the list.
-   *
-   * Removed locally rather than refetched: the server has already moved the row, and a refetch
-   * would re-resolve every client's Nostr profile for one decision.
-   */
+  useEffect(() => {
+    let live = true;
+    api.get<LawyerBooking[]>("/db_api/lawyer_bookings", { params: { matter_id: matter.id } })
+      .then(({ data }) => { if (live) setBookings(data ?? []); })
+      .catch((err) => {
+        if (!live) return;
+        console.warn("Could not load this client's bookings", err);
+        setLoadError(true);
+      });
+    return () => { live = false; };
+  }, [matter.id]);
+
   const decide = async (slotId: number, action: "confirm" | "decline") => {
     setBusyId(slotId);
     try {
       if (action === "confirm") await confirmBooking(slotId);
       else await declineBooking(slotId);
-      setClients((prev) =>
-        prev.map((c) => {
-          const pending = c.pending.filter((b) => b.id !== slotId);
-          return pending.length === c.pending.length
-            ? c
-            : { ...c, pending, awaiting_confirmation: pending.length };
-        }),
-      );
+      // A confirmed booking becomes a session; a declined one is cancelled and leaves the file.
+      setBookings((prev) => prev && (action === "confirm"
+        ? prev.map((b) => (b.id === slotId ? { ...b, attorney_confirmed: true } : b))
+        : prev.filter((b) => b.id !== slotId)));
       showAlert(action === "confirm" ? "Booking confirmed" : "Booking declined", "success");
+      onAnswered();
     } catch (err) {
       showAlert(bookingActionError(err), "danger");
     } finally {
@@ -173,45 +242,213 @@ export default function ClientsPage() {
     }
   };
 
+  const now = Date.now();
+  const label = clientLabel(matter, names);
+  const split = bookings ? splitMatterBookings(bookings, now) : null;
+  const passedAll = split ? allDatesPassed(split.pending, now) : false;
+  const sessions = split
+    ? [
+      ...split.upcoming.map((b) => ({ b, status: "Upcoming" as const })),
+      ...split.past.map((b) => ({ b, status: "Done" as const })),
+    ]
+    : [];
+  const earlier = sessions.length - SESSIONS_SHOWN;
+
+  return (
+    <Box
+      component="article"
+      aria-label="Client file"
+      sx={{ flex: "999 1 480px", minWidth: 0, bgcolor: "background.paper", border: 1, borderColor: "divider", borderRadius: "10px", p: { xs: 2, md: 3.5 } }}
+    >
+      {isPhone && (
+        <Button startIcon={<ChevronLeftIcon />} onClick={onBack} sx={{ textTransform: "none", minHeight: 44, ml: -1, mb: 1 }}>
+          All clients
+        </Button>
+      )}
+
+      <Box sx={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 2 }}>
+        <ClientAvatar name={label.name} size={isPhone ? 56 : 64} />
+        <Box sx={{ flex: 1, minWidth: 0 }}>
+          <Typography
+            component="h3"
+            sx={label.name
+              ? { fontFamily: SERIF, fontSize: isPhone ? "1.75rem" : "2rem", fontWeight: 500, lineHeight: 1.2, overflowWrap: "anywhere" }
+              : { fontFamily: MONO, fontSize: isPhone ? "1.05rem" : "1.2rem", overflowWrap: "anywhere" }}
+          >
+            {label.text}
+          </Typography>
+          <Typography variant="body2" color="text.secondary">{matter.title} · opened {fmt(matter.created_at)}</Typography>
+          {!label.name && matter.client_npub && (
+            <Typography variant="caption" color="text.secondary">This client has no profile name yet.</Typography>
+          )}
+        </Box>
+        {matter.client_npub && (
+          <Button
+            component={RouterLink}
+            to={`/admin/messages?peer=${encodeURIComponent(matter.client_npub)}`}
+            variant="outlined"
+            startIcon={<ChatBubbleOutlineIcon />}
+            sx={{ textTransform: "none", minHeight: 40, flex: { xs: "1 1 100%", sm: "0 0 auto" } }}
+          >
+            Message
+          </Button>
+        )}
+      </Box>
+
+      <Box sx={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: 1.25, mt: 2.5 }}>
+        <Stat label="Consults" value={String(matter.consultations)} />
+        <Stat label="Last" value={fmt(matter.last_consultation)} />
+        <Stat label="Next" value={fmt(matter.next_consultation)} color={matter.next_consultation ? "success.main" : undefined} />
+      </Box>
+
+      {loadError && <Alert severity="warning" sx={{ mt: 3 }}>Could not load this client's sessions.</Alert>}
+      {!split && !loadError && <Skeleton variant="rectangular" height={120} sx={{ mt: 3, borderRadius: "8px" }} />}
+
+      {split && split.pending.length > 0 && (
+        <Box sx={{ mt: 3.5 }}>
+          <Typography variant="caption" color="warning.main" sx={{ display: "block", textTransform: "uppercase", letterSpacing: "0.1em", fontWeight: 700 }}>
+            Needs verification · {split.pending.length}
+          </Typography>
+          <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5, mb: 1.5 }}>
+            These bookings couldn't be checked automatically. Check the payment proof or pro bono code, then verify or reject.
+          </Typography>
+          {passedAll && (
+            <Box sx={{ display: "flex", alignItems: "center", gap: 1, mb: 1.5, px: 1.5, py: 1.25, borderRadius: "8px", bgcolor: "error.light", color: "error.main", fontWeight: 600 }}>
+              <AccessTimeIcon fontSize="small" />
+              <Typography sx={{ fontWeight: 600, fontSize: "0.9rem" }}>
+                {split.pending.length === 1 ? "This date has already passed." : `All ${split.pending.length} dates have already passed.`}
+              </Typography>
+            </Box>
+          )}
+          <Box sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
+            {split.pending.map((b) => (
+              <PendingRequest
+                key={b.id}
+                booking={b}
+                busy={busyId === b.id}
+                showPassedTag={!passedAll && datePassed(b, now)}
+                onDecide={decide}
+              />
+            ))}
+          </Box>
+        </Box>
+      )}
+
+      {split && (
+        <Box sx={{ mt: 3.5 }}>
+          <Typography variant="caption" color="text.secondary" sx={{ display: "block", textTransform: "uppercase", letterSpacing: "0.1em", fontWeight: 700, mb: 1.25 }}>
+            Sessions
+          </Typography>
+          <Box sx={{ border: 1, borderColor: "divider", borderRadius: "8px", overflow: "hidden" }}>
+            {sessions.slice(0, SESSIONS_SHOWN).map(({ b, status }) => (
+              <SessionRow key={b.id} booking={b} status={status} now={now} />
+            ))}
+            {earlier > 0 && (
+              <Typography variant="body2" color="text.secondary" sx={{ px: 2, py: 1.25, borderTop: 1, borderColor: "divider" }}>
+                + {earlier} earlier {earlier === 1 ? "session" : "sessions"}
+              </Typography>
+            )}
+            {sessions.length === 0 && (
+              <Typography variant="body2" color="text.secondary" sx={{ px: 2, py: 1.5 }}>No other sessions yet.</Typography>
+            )}
+          </Box>
+        </Box>
+      )}
+    </Box>
+  );
+}
+
+/**
+ * The lawyer's open matters, one page of `GET /api/matters` at a time, beside the chosen client's
+ * file. The server orders and counts the matters, so nothing here re-sorts or infers numbers.
+ *
+ * The card previously ended in an "Open file" button whose only effect was an alert reading
+ * "Opening file · <name>". It opened nothing, so it is gone rather than left to look live.
+ */
+// Shows the lawyer's clients ten at a time with the To verify and Booked filters, and opens a
+// client's file when one is picked (on a phone, on its own screen with "All clients" to go back).
+export default function ClientsPage() {
+  const theme = useTheme();
+  const isPhone = useMediaQuery(theme.breakpoints.down("md"));
+  const [filter, setFilter] = useState<MatterFilter>("all");
+  const [page, setPage] = useState(0);
+  const [data, setData] = useState<MatterPage | null>(null);
+  const [loadError, setLoadError] = useState(false);
+  /** Bumped after a booking is answered, so the counts and badges come back from the server. */
+  const [reload, setReload] = useState(0);
+  const [selectedId, setSelectedId] = useState<number | null>(null);
+  const [phoneView, setPhoneView] = useState<"list" | "file">("list");
+  const [names, setNames] = useState<Map<string, string>>(new Map());
+  const requested = useRef(new Set<string>());
+  const requestSeq = useRef(0);
+
   useEffect(() => {
-    let mounted = true;
-    (async () => {
-      try {
-        // Independent requests, so neither waits on the other. Matters are the page; bookings are
-        // only there to answer the requests waiting on the lawyer, so if that one fails the
-        // cards still render, without their pending requests.
-        const [mattersRes, bookingsRes] = await Promise.allSettled([
-          api.get<Matter[]>("/api/matters", { params: { status: "open" } }),
-          api.get<LawyerBooking[]>("/db_api/lawyer_bookings"),
-        ]);
-        if (mattersRes.status === "rejected") throw mattersRes.reason;
-        if (bookingsRes.status === "rejected") {
-          console.warn("Could not load bookings for pending requests", bookingsRes.reason);
+    const seq = ++requestSeq.current;
+    api.get<MatterPage>("/api/matters", {
+      params: { status: "open", limit: PAGE_SIZE, offset: page * PAGE_SIZE, filter },
+    })
+      .then(({ data: next }) => {
+        // A slow answer to an older page or filter must not overwrite the newer one.
+        if (seq !== requestSeq.current) return;
+        if (!Array.isArray(next?.items)) {
+          throw new Error("GET /api/matters answered without a page: is the backend up to date?");
         }
-
-        const pending = pendingByMatter(bookingsRes.status === "fulfilled" ? bookingsRes.value.data ?? [] : []);
-        const matters = [...(mattersRes.value.data ?? [])].sort(byRecentActivity);
-        const resolved = await Promise.all(
-          matters.map(async (m): Promise<MatterRow> => {
-            const pendingHere = pending.get(m.id) ?? [];
-            // A client with no resolvable Nostr profile falls back to their npub.
-            if (!m.client_npub) return { ...m, name: "Unknown client", pending: pendingHere };
-            const meta = await fetchMetadata(convertToHex(m.client_npub) as string).catch(() => null) as
-              { display_name?: string; name?: string } | null;
-            return { ...m, name: meta?.display_name || meta?.name || m.client_npub, pending: pendingHere };
-          })
-        );
-        if (mounted) setClients(resolved);
-      } catch (err) {
+        const lastPage = Math.max(0, Math.ceil(next.total / PAGE_SIZE) - 1);
+        if (page > lastPage) {
+          setPage(lastPage);
+          return;
+        }
+        setData(next);
+        setLoadError(false);
+        setSelectedId((cur) => (cur !== null && next.items.some((m) => m.id === cur) ? cur : next.items[0]?.id ?? null));
+      })
+      .catch((err) => {
+        if (seq !== requestSeq.current) return;
         console.warn("Could not fetch matters", err);
-      } finally {
-        if (mounted) setLoading(false);
-      }
-    })();
-    return () => { mounted = false; };
-  }, []);
+        setLoadError(true);
+      });
+  }, [filter, page, reload]);
 
-  const awaiting = clients.reduce((n, c) => n + c.awaiting_confirmation, 0);
+  // Names for this page only, each looked up once per visit. One batched query: one request
+  // per client is refused by public relays ("too many concurrent REQs").
+  useEffect(() => {
+    const fresh = [...new Set((data?.items ?? []).map((m) => m.client_npub))]
+      .filter((n): n is string => !!n && !requested.current.has(n));
+    if (fresh.length === 0) return;
+    fresh.forEach((n) => requested.current.add(n));
+    const npubByHex = new Map<string, string>();
+    for (const n of fresh) {
+      const hex = convertToHex(n);
+      if (hex) npubByHex.set(hex as string, n);
+    }
+    fetchMetadataMany([...npubByHex.keys()])
+      .then((found) => setNames((prev) => {
+        const next = new Map(prev);
+        for (const [hex, meta] of found) {
+          const npub = npubByHex.get(hex);
+          const name = meta?.display_name || meta?.name;
+          if (npub && name) next.set(npub, name);
+        }
+        return next;
+      }))
+      .catch((err) => console.warn("Could not look up client profiles", err));
+  }, [data]);
+
+  const items = data?.items ?? [];
+  const selected = items.find((m) => m.id === selectedId) ?? null;
+  const total = data?.total ?? 0;
+  const pageCount = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  const rangeText = items.length
+    ? `${page * PAGE_SIZE + 1}–${page * PAGE_SIZE + items.length} of ${total}`
+    : "";
+  const showList = !isPhone || phoneView === "list";
+  const showFile = !!selected && (!isPhone || phoneView === "file");
+  const noMatters = data?.counts.all === 0;
+
+  const changeFilter = (next: MatterFilter) => {
+    setFilter(next);
+    setPage(0);
+  };
 
   return (
     <Box sx={{ minHeight: "100vh", bgcolor: "background.default", display: "flex", flexDirection: "column" }}>
@@ -220,68 +457,141 @@ export default function ClientsPage() {
           <Typography variant="caption" color="text.secondary" sx={{ textTransform: "uppercase", letterSpacing: "0.18em" }}>
             Your Book of Business
           </Typography>
-          <Typography sx={{ fontFamily: '"Cormorant Garamond", serif', fontSize: "2.3rem", mt: 0.5 }}>
+          <Typography sx={{ fontFamily: SERIF, fontSize: "2.3rem", mt: 0.5 }}>
             Clients
           </Typography>
 
           <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, mt: 3, mb: 2, flexWrap: "wrap" }}>
-            <Typography sx={{ fontFamily: '"Cormorant Garamond", serif', fontSize: "1.5rem", fontWeight: 500 }}>
+            <Typography sx={{ fontFamily: SERIF, fontSize: "1.5rem", fontWeight: 500 }}>
               Active matters
             </Typography>
-            {awaiting > 0 && (
-              <Chip
-                size="small"
-                color="warning"
-                label={`${awaiting} awaiting your confirmation`}
-              />
+            {!!data?.awaiting && (
+              <Chip size="small" color="warning" label={`${data.awaiting} awaiting your confirmation`} />
             )}
             <Box sx={{ flex: 1, height: "1px", bgcolor: "divider", minWidth: 24 }} />
-            {!loading && <Typography variant="caption" color="text.disabled">{clients.length} {clients.length === 1 ? "matter" : "matters"}</Typography>}
+            {data && (
+              <Typography variant="caption" color="text.disabled">
+                {data.counts.all} {data.counts.all === 1 ? "matter" : "matters"}
+              </Typography>
+            )}
           </Box>
 
-          {loading ? (
-            <Box sx={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(min(300px, 100%),1fr))", gap: 2 }}>
-              {[0, 1, 2].map((i) => <Skeleton key={i} variant="rectangular" height={160} sx={{ borderRadius: 1 }} />)}
-            </Box>
-          ) : clients.length === 0 ? (
+          {loadError && <Alert severity="warning" sx={{ mb: 2 }}>Could not load your clients.</Alert>}
+
+          {noMatters ? (
             <Typography variant="body2" color="text.disabled" sx={{ py: 5, textAlign: "center" }}>
               No matters yet — one opens here once a client books a consultation with you.
             </Typography>
           ) : (
-            <Box sx={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(min(300px, 100%),1fr))", gap: 2, alignItems: "start" }}>
-              {/* `start`: a card with several pending requests must not stretch its row-mates. */}
-              {clients.map((c) => (
-                <AccentCard key={c.id}>
-                  <CardContent sx={{ display: "flex", flexDirection: "column", gap: 1.75, flex: 1 }}>
-                    <Box sx={{ display: "flex", alignItems: "center", gap: 1.5 }}>
-                      <InitialsAvatar name={c.name} size={48} />
-                      <Box sx={{ minWidth: 0 }}>
-                        <Typography noWrap sx={{ fontFamily: '"Cormorant Garamond", serif', fontSize: "1.3rem", fontWeight: 500 }}>
-                          {c.name}
-                        </Typography>
-                        <Typography noWrap variant="caption" color="text.disabled" sx={{ display: "block" }}>
-                          {c.title} · opened {fmt(c.created_at)}
-                        </Typography>
-                      </Box>
-                    </Box>
+            <Box sx={{ display: "flex", gap: 2.5, alignItems: "flex-start" }}>
+              {showList && (
+                <Box
+                  component="section"
+                  aria-label="Clients"
+                  sx={{ flex: isPhone ? "1 1 100%" : "0 0 340px", minWidth: 0, bgcolor: "background.paper", border: 1, borderColor: "divider", borderRadius: "10px", overflow: "hidden" }}
+                >
+                  <Box sx={{ p: 1.5 }}>
+                    <ToggleButtonGroup
+                      exclusive
+                      fullWidth
+                      size="small"
+                      value={filter}
+                      onChange={(_, next: MatterFilter | null) => next && changeFilter(next)}
+                      aria-label="Filter clients"
+                    >
+                      {FILTERS.map((f) => (
+                        <ToggleButton key={f.key} value={f.key} sx={{ textTransform: "none", gap: 0.75, minHeight: isPhone ? 44 : 36 }}>
+                          {f.label}
+                          {data && (
+                            <Box component="span" sx={{ fontSize: "0.75rem", color: "text.secondary" }}>{data.counts[f.key]}</Box>
+                          )}
+                        </ToggleButton>
+                      ))}
+                    </ToggleButtonGroup>
+                  </Box>
 
-                    {c.pending.map((b) => (
-                      <PendingRequest
-                        key={b.id}
-                        booking={b}
-                        busy={busyId === b.id}
-                        onDecide={decide}
-                      />
-                    ))}
+                  {!data && !loadError && Array.from({ length: 4 }, (_, i) => (
+                    <Skeleton key={i} variant="rectangular" height={52} sx={{ mx: 1.5, mb: 1, borderRadius: "8px" }} />
+                  ))}
+                  {data && items.length === 0 && (
+                    <Typography variant="body2" color="text.secondary" sx={{ px: 2, py: 3, textAlign: "center", borderTop: 1, borderColor: "divider" }}>
+                      No clients match this filter.
+                    </Typography>
+                  )}
+                  {items.map((m) => {
+                    const label = clientLabel(m, names);
+                    const on = !isPhone && m.id === selectedId;
+                    return (
+                      <ButtonBase
+                        key={m.id}
+                        aria-current={on ? "true" : undefined}
+                        onClick={() => { setSelectedId(m.id); setPhoneView("file"); }}
+                        sx={{
+                          width: "100%", display: "flex", justifyContent: "flex-start", textAlign: "left", gap: 1.5,
+                          minHeight: 64, px: 2, py: 1.25, borderTop: 1, borderColor: "divider",
+                          bgcolor: on ? alpha(theme.palette.primary.main, 0.09) : "transparent",
+                          "&:hover": { bgcolor: on ? alpha(theme.palette.primary.main, 0.12) : "action.hover" },
+                        }}
+                      >
+                        <ClientAvatar name={label.name} size={36} />
+                        <Box component="span" sx={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column" }}>
+                          <Box
+                            component="span"
+                            sx={label.name
+                              ? { fontFamily: SERIF, fontSize: "1.1rem", fontWeight: on ? 600 : 500, lineHeight: 1.3, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }
+                              : { fontFamily: MONO, fontSize: "0.85rem", lineHeight: 1.5, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}
+                          >
+                            {label.text}
+                          </Box>
+                          <Box component="span" sx={{ fontSize: "0.8rem", color: m.next_consultation ? "success.main" : "text.secondary", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                            {matterSubline(m, fmt)}
+                          </Box>
+                        </Box>
+                        {m.awaiting_confirmation > 0 && (
+                          <Box component="span" sx={{ flexShrink: 0, minWidth: 24, height: 24, px: 0.75, borderRadius: "12px", bgcolor: "warning.main", color: "warning.contrastText", fontSize: "0.75rem", fontWeight: 700, display: "flex", alignItems: "center", justifyContent: "center" }}>
+                            {m.awaiting_confirmation}
+                            <Box component="span" sx={srOnly}> to verify</Box>
+                          </Box>
+                        )}
+                        {isPhone && <ChevronRightIcon fontSize="small" sx={{ color: "text.secondary" }} />}
+                      </ButtonBase>
+                    );
+                  })}
 
-                    <Box sx={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 1.25, mt: "auto" }}>
-                      <Stat label="Consults" value={String(c.consultations)} />
-                      <Stat label="Last" value={fmt(c.last_consultation)} />
-                      <Stat label="Next" value={fmt(c.next_consultation)} />
+                  {data && items.length > 0 && (
+                    <Box sx={{ display: "flex", alignItems: "center", gap: 1, p: 1.5, borderTop: 1, borderColor: "divider" }}>
+                      <IconButton
+                        aria-label="Previous page"
+                        disabled={page === 0}
+                        onClick={() => setPage((p) => Math.max(0, p - 1))}
+                        sx={{ border: 1, borderColor: "divider", borderRadius: "8px", width: isPhone ? 44 : 40, height: isPhone ? 44 : 40 }}
+                      >
+                        <ChevronLeftIcon />
+                      </IconButton>
+                      <Typography variant="body2" color="text.secondary" sx={{ flex: 1, textAlign: "center" }}>{rangeText}</Typography>
+                      <IconButton
+                        aria-label="Next page"
+                        disabled={page >= pageCount - 1}
+                        onClick={() => setPage((p) => p + 1)}
+                        sx={{ border: 1, borderColor: "divider", borderRadius: "8px", width: isPhone ? 44 : 40, height: isPhone ? 44 : 40 }}
+                      >
+                        <ChevronRightIcon />
+                      </IconButton>
                     </Box>
-                  </CardContent>
-                </AccentCard>
-              ))}
+                  )}
+                </Box>
+              )}
+
+              {showFile && selected && (
+                <ClientFile
+                  key={selected.id}
+                  matter={selected}
+                  names={names}
+                  isPhone={isPhone}
+                  onBack={() => setPhoneView("list")}
+                  onAnswered={() => setReload((n) => n + 1)}
+                />
+              )}
             </Box>
           )}
         </Container>

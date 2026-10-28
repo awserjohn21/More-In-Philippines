@@ -323,6 +323,16 @@ pub struct LawyerWithSpecialization {
     pub years_of_practice: Option<i32>,
 }
 
+/// One page of the lawyer directory: `GET /db_api/lawyers` with a paging option.
+#[derive(Serialize)]
+pub struct LawyerDirectoryPage {
+    pub items: Vec<LawyerWithSpecialization>,
+    /// Lawyers matching the area filter and search, across every page.
+    pub total: i64,
+    /// Practice areas at least one listed lawyer practises, for the area filter.
+    pub areas: Vec<String>,
+}
+
 /// Request wrapper for base64 encoded data.
 #[derive(Deserialize)]
 pub struct Base64Request {
