@@ -12,7 +12,7 @@
 // being told it was accepted.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useAppNavigate } from "../../../hooks/useAppNavigate";
+import { useEmbedSheet } from '../../Routes/EmbedSheet';
 import {
   Alert, Avatar, Box, Chip, Container, Typography, Button, TextField,
   InputAdornment, Skeleton, Dialog, DialogTitle, DialogContent, DialogActions,
@@ -235,7 +235,7 @@ export default function CounselPage() {
   const theme = useTheme();
   const isPhone = useMediaQuery(theme.breakpoints.down("sm"));
   const { areas: allAreas } = usePracticeAreas();
-  const navigate = useAppNavigate();
+  const sheet = useEmbedSheet();
   /** `undefined` until `/db_api/user` answers; `null` when it gave no npub. */
   const [ownNpub, setOwnNpub] = useState<string | null | undefined>(undefined);
   const [rows, setRows] = useState<LawyerRow[]>([]);
@@ -665,7 +665,7 @@ export default function CounselPage() {
                               variant="outlined"
                               onClick={() => {
                                 setSentState((prev) => ({ ...prev, [c.id]: "consult" }));
-                                navigate(`/book/${c.id}`, { state: { lawyer: { id: c.id.toString(), npub: c.npub, name: c.name } } });
+                                sheet.open(`/book/${c.id}`, { lawyer: { id: c.id.toString(), npub: c.npub, name: c.name } });
                               }}
                               sx={actionButtonSx}
                             >
@@ -895,6 +895,7 @@ export default function CounselPage() {
           </Button>
         </DialogActions>
       </Dialog>
+      {sheet.element}
     </Box>
   );
 }

@@ -782,7 +782,7 @@ export default function Calendar() {
   // ---------------------- loading skeleton ----------------------
   if (loading) {
     return (
-      <Box sx={{ bgcolor: "background.default", minHeight: "100vh", p: { xs: 2, sm: 4 } }}>
+      <Box sx={{ bgcolor: "background.default", minHeight: embedded ? "auto" : "100vh", p: { xs: 2, sm: 4 } }}>
         <Box
           sx={{
             maxWidth: 1100,
@@ -836,7 +836,7 @@ export default function Calendar() {
   // ---------------------- error state ----------------------
   if (error) {
     return (
-      <Box sx={{ bgcolor: "grey.50", minHeight: "100vh", p: { xs: 2, sm: 4 } }}>
+      <Box sx={{ bgcolor: embedded ? "background.default" : "grey.50", minHeight: embedded ? "auto" : "100vh", p: { xs: 2, sm: 4 } }}>
         <Box sx={{ maxWidth: 1100, mx: "auto" }}>
           <Alert
             severity="error"
@@ -855,7 +855,7 @@ export default function Calendar() {
 
   // ---------------------- main render ----------------------
   return (
-    <Box sx={{ bgcolor: "grey.50", minHeight: "100vh", pt: embedded ? { xs: 2, sm: 4 } : { xs: 9, sm: 10 }, px: { xs: 2, sm: 4 }, pb: { xs: 2, sm: 4 } }}>
+    <Box sx={{ bgcolor: embedded ? "background.default" : "grey.50", minHeight: embedded ? "auto" : "100vh", pt: embedded ? { xs: 2, sm: 4 } : { xs: 9, sm: 10 }, px: { xs: 2, sm: 4 }, pb: { xs: 2, sm: 4 } }}>
       {!embedded && <AppBar position="fixed" color="default" elevation={1}>
         <Toolbar>
           <IconButton edge="start" onClick={() => navigate(-1)} sx={{ mr: 1 }} aria-label="Back">
@@ -1017,7 +1017,9 @@ export default function Calendar() {
                 variant="outlined"
                 fullWidth
                 startIcon={<ArticleOutlinedIcon />}
-                onClick={() => requireClient(() => setIsProBonoOpen(true))}
+                // The country-aware Pro Bono page, as from the dashboard: it asks a client
+                // outside the Philippines for a note, where the old dialog demanded a certificate.
+                onClick={() => requireClient(() => navigate('/screening/certificate-indigency', { state: { lawyer } }))}
               >
                 Apply for Pro Bono
               </Button>

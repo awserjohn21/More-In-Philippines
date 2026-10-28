@@ -19,14 +19,9 @@ import CGenerateKey from '../Client/Auth/CGenerateKey';
 import CHome from '../Client/Home';
 import ConsultationsPage from '../Client/Consultations';
 import ClientMessages from '../Client/ClientMessages';
-import BookingPage from '../Client/BookingPage';
-import Calendar from '../Client/Calendar/calendar';
 import PaymentReturn from '../Client/Calendar/PaymentReturn';
 import LawyersPage from '../Client/Lawyers/lawyers';
-import LawyerCalendar from '../Admin/Calendar/LawyerCalendar';
-import BookingDetailPage from '../Admin/Calendar/BookingDetailPage';
 import Profile from '../ProfileSettings/Profile';
-import CertificateScreeningPage from '../Screening/CertificateScreeningPage';
 import LawyerScreeningQueuePage from '../Screening/LawyerScreeningQueuePage';
 import LawyerMessages from '../Admin/Messages/LawyerMessages';
 import ClientsPage from '../Admin/Clients/ClientsPage';
@@ -44,6 +39,7 @@ import BugTestingPage from '../BugTesting/BugTestingPage';
 import ProBonoDownloadReminder from '../Screening/ProBonoDownloadReminder';
 import { EmbedClientLayout, EmbedLawyerLayout } from './EmbedLayouts';
 import { EMBED_PREFIX } from './embedRoutes';
+import { guardedEmbedPages } from './embedGuards';
 const StatusPage = lazy(() => import('../Status/StatusPage'));
 const AboutPage = lazy(() => import('../About/AboutPage'));
 
@@ -109,6 +105,7 @@ function LawyerLayout() {
 /* One guarded element per page, shared by the normal tree and the `EMBED_PREFIX` tree below so
    the two can never disagree about who may open a page. */
 const guarded = {
+  ...guardedEmbedPages,
   home: (
     <ProtectedRoute fallbackPath='/login' allowedRoles={["client"]}>
       <CHome />
@@ -119,19 +116,9 @@ const guarded = {
       <ConsultationsPage />
     </ProtectedRoute>
   ),
-  profile: (
-    <ProtectedRoute fallbackPath='/admin' allowedRoles={["client", "lawyer"]}>
-      <Profile />
-    </ProtectedRoute>
-  ),
   adminDashboard: (
     <ProtectedRoute fallbackPath='/admin' allowedRoles={["lawyer"]} requireApproved>
       <AdminMain />
-    </ProtectedRoute>
-  ),
-  adminCalendar: (
-    <ProtectedRoute fallbackPath='/admin' allowedRoles={["lawyer"]} requireApproved>
-      <LawyerCalendar />
     </ProtectedRoute>
   ),
   adminClients: (
@@ -150,26 +137,6 @@ const guarded = {
   adminGain: (
     <ProtectedRoute fallbackPath='/admin' allowedRoles={["lawyer"]}>
       <GainPage />
-    </ProtectedRoute>
-  ),
-  bookingDetail: (
-    <ProtectedRoute fallbackPath='/admin' allowedRoles={["lawyer"]} requireApproved>
-      <BookingDetailPage />
-    </ProtectedRoute>
-  ),
-  lawyerBookings: (
-    <ProtectedRoute fallbackPath='/login' allowedRoles={["client"]}>
-      <Calendar />
-    </ProtectedRoute>
-  ),
-  book: (
-    <ProtectedRoute fallbackPath='/login' allowedRoles={["client", "lawyer"]}>
-      <BookingPage />
-    </ProtectedRoute>
-  ),
-  certificate: (
-    <ProtectedRoute fallbackPath='/login' allowedRoles={["client"]}>
-      <CertificateScreeningPage />
     </ProtectedRoute>
   ),
   lawyerScreening: (

@@ -19,6 +19,7 @@ import {
 } from "@mui/material"
 import PersonOutlinedIcon from "@mui/icons-material/PersonOutlined"
 import VisibilityOutlinedIcon from "@mui/icons-material/VisibilityOutlined"
+import { useEmbedSheet } from '../Routes/EmbedSheet'
 import { useAppNavigate } from "../../hooks/useAppNavigate"
 // The axios module, not the `api` instance below: `isAxiosError` is a static on the default
 // export and is not copied onto instances from `axios.create()`. Matches how PaymentModal, the
@@ -81,6 +82,7 @@ function greeting(hour: number): string {
 /** Lawyer Home tab: greeting/clock, real-data stat tiles, up-next (static room), agenda, requests rail. */
 const AdminMain = () => {
     const navigate = useAppNavigate()
+    const sheet = useEmbedSheet()
     const [name, setName] = useState("")
     const [room, setRoom] = useState<UserRoom | null>(null)
     const [roomLoading, setRoomLoading] = useState(true)
@@ -310,7 +312,7 @@ const AdminMain = () => {
                         <Button
                             variant="contained"
                             fullWidth
-                            onClick={() => navigate("/profile", { state: { openVerificationTab: true } })}
+                            onClick={() => sheet.open("/profile", { openVerificationTab: true })}
                         >
                             Go to Verification
                         </Button>
@@ -441,7 +443,7 @@ const AdminMain = () => {
                             />
                             <IconButton
                                 aria-label="View submission"
-                                onClick={() => navigate(`/admin/bookings/${item.data.id}`)}
+                                onClick={() => sheet.open(`/admin/bookings/${item.data.id}`)}
                                 sx={{ width: 44, height: 44, border: "1px solid", borderColor: "divider", borderRadius: "10px" }}
                             >
                                 <VisibilityOutlinedIcon fontSize="small" />
@@ -588,7 +590,7 @@ const AdminMain = () => {
                                 <Typography
                                     component="button"
                                     variant="caption"
-                                    onClick={() => navigate("/admin/calendar")}
+                                    onClick={() => sheet.open("/admin/calendar")}
                                     sx={{ background: "none", border: 0, p: 0, py: 1.25, color: "primary.main", fontWeight: 600, letterSpacing: "0.03em", cursor: "pointer" }}
                                 >
                                     Full calendar &rsaquo;
@@ -665,6 +667,7 @@ const AdminMain = () => {
                     )}
                 </Container>
             </Box>
+            {sheet.element}
         </Box>
     )
 }
