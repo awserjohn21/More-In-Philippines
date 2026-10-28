@@ -1,6 +1,6 @@
 # Session Room — Tech Stack Explained
 
-This document explains how the video conference session room works in Auto Drafter:
+This document explains how the video conference session room works in MoreInLaw - Online:
 what runs where, what each piece does, and how video, audio, and chat actually travel
 between a lawyer and a client.
 

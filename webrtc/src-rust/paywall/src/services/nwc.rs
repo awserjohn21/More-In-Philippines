@@ -100,7 +100,7 @@ pub async fn nwc_capabilities(connection_uri: &str) -> Result<NwcInfo, String> {
 /// Looks up a single invoice by its cryptographic payment hash and reports whether it
 /// has settled. This is the exact-match tier (`nwc_verify`) — strictly stronger than
 /// the heuristic offer match below, since the payment_hash ties the check to one
-/// specific invoice MIL - Online itself minted.
+/// specific invoice MoreInLaw - Online itself minted.
 pub async fn nwc_lookup_invoice(connection_uri: &str, payment_hash: &str) -> Result<bool, String> {
     let client = connect(connection_uri).await?;
     let result = client
@@ -118,7 +118,7 @@ pub async fn nwc_lookup_invoice(connection_uri: &str, payment_hash: &str) -> Res
 
 /// Best-effort match for a payment made via a BOLT12 offer, where no payment_hash is
 /// known in advance (the client's wallet fetches its own invoice from the lawyer's node
-/// on demand — MIL - Online never sees it). Filters the wallet's incoming, settled
+/// on demand — MoreInLaw - Online never sees it). Filters the wallet's incoming, settled
 /// transactions by amount and a time window around when the client claimed to pay.
 ///
 /// This is a HEURISTIC match, not a cryptographic one: an unrelated incoming payment of

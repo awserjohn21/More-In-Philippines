@@ -1,6 +1,6 @@
-//! Signs Google Cloud Storage download links as the VM's own service account, so MIL - Offline
+//! Signs Google Cloud Storage download links as the VM's own service account, so MoreInLaw - Offline
 //! chunk links keep working without any stored storage key. When a phone's sync icon shows
-//! failed or it says it cannot find the MIL - Online code, and the backend logs "chunk signing"
+//! failed or it says it cannot find the MoreInLaw - Online code, and the backend logs "chunk signing"
 //! errors, the metadata server, the IAM signBlob call or the storage read failed here.
 //!
 //! Why not the S3-interop client: its HMAC key belongs to a person's account and the org policy

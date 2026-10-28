@@ -71,7 +71,7 @@ function writeCachedFix(geohash: string, accuracyMeters: number): void {
 /**
  * Requests the browser's best-effort location and reduces it to a geohash immediately —
  * raw coordinates never leave the watchPosition callback, are never logged, and are never
- * stored in state or sent to the server. Mirrors the pattern used in Client/Lawyers/lawyers.tsx.
+ * stored in state or sent to the server.
  *
  * Pass `enabled: false` to defer the permission prompt until the caller is ready for it
  * (e.g. behind a "detect my location" button) instead of firing on mount.

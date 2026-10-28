@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   Avatar,
@@ -6,16 +6,24 @@ import {
   Button,
   Checkbox,
   Dialog,
-  FormControl,
+  Divider,
   FormControlLabel,
   IconButton,
+  ListItemIcon,
+  ListItemText,
+  Menu,
   MenuItem,
-  Select,
+  Tooltip,
   Typography,
   useMediaQuery,
   useTheme,
+  type SxProps,
+  type Theme,
 } from "@mui/material";
 import AccessTimeIcon from "@mui/icons-material/AccessTime";
+import ArrowDropDownIcon from "@mui/icons-material/ArrowDropDown";
+import ArrowForwardIcon from "@mui/icons-material/ArrowForward";
+import CheckIcon from "@mui/icons-material/Check";
 import CloseIcon from "@mui/icons-material/Close";
 import MicIcon from "@mui/icons-material/Mic";
 import MicOffIcon from "@mui/icons-material/MicOff";
@@ -91,13 +99,96 @@ const writeAlwaysShowPreference = (value: boolean) => {
 const previewTileSx = {
   flexShrink: 1,
   height: { xs: "44vh", sm: "min(600px, 60vh)" },
-  minHeight: { xs: 180, sm: 260 },
+  minHeight: { xs: 180, sm: 220 },
   aspectRatio: { xs: "4 / 3", sm: "16 / 9" },
   maxWidth: "100%",
   borderRadius: 3,
   // Without this the tile bleeds past its rounded corners and adds to the scroll height.
   overflow: "hidden",
 } as const;
+
+/** The dialog's own colour, translucent, so controls laid over a bright camera image stay readable. */
+const OVERLAY_BG = "rgba(16,45,55,0.72)";
+const CONTROL_FG = "#FBF3EA";
+
+/**
+ * A mic or camera control on the preview: the on/off toggle, and a ▾ that lists the devices to
+ * pick from. `selectedId` "" means the browser's default, shown as the first device ticked.
+ */
+function DeviceControl({
+  on,
+  onToggle,
+  onIcon,
+  offIcon,
+  noun,
+  devices,
+  selectedId,
+  onSelect,
+  emptyLabel,
+  toggleSx,
+  extraItems,
+}: {
+  on: boolean;
+  onToggle: () => void;
+  onIcon: ReactNode;
+  offIcon: ReactNode;
+  noun: "microphone" | "camera";
+  devices: MediaDeviceInfo[];
+  selectedId: string;
+  onSelect: (deviceId: string) => void;
+  emptyLabel: string;
+  toggleSx?: SxProps<Theme>;
+  extraItems?: (close: () => void) => ReactNode;
+}) {
+  const [anchor, setAnchor] = useState<HTMLElement | null>(null);
+  const close = () => setAnchor(null);
+  const toggleLabel = `Turn ${on ? "off" : "on"} ${noun}`;
+  const menuId = `join-preview-${noun}-menu`;
+
+  return (
+    <Box sx={{ display: "flex", alignItems: "center", bgcolor: OVERLAY_BG, borderRadius: 999, pr: 0.25 }}>
+      <Tooltip title={toggleLabel}>
+        <IconButton aria-label={toggleLabel} onClick={onToggle} sx={{ width: 48, height: 48, color: CONTROL_FG, ...toggleSx }}>
+          {on ? onIcon : offIcon}
+        </IconButton>
+      </Tooltip>
+      <Tooltip title={`Choose ${noun}`}>
+        <IconButton
+          aria-label={`Choose ${noun}`}
+          aria-haspopup="menu"
+          aria-controls={anchor ? menuId : undefined}
+          aria-expanded={anchor ? "true" : undefined}
+          onClick={(e) => setAnchor(e.currentTarget)}
+          size="small"
+          sx={{ color: CONTROL_FG, width: 28, height: 40 }}
+        >
+          <ArrowDropDownIcon />
+        </IconButton>
+      </Tooltip>
+      <Menu id={menuId} anchorEl={anchor} open={!!anchor} onClose={close}>
+        {devices.length === 0 && <MenuItem disabled>{emptyLabel}</MenuItem>}
+        {devices.map((d, i) => {
+          const checked = selectedId ? d.deviceId === selectedId : i === 0;
+          return (
+            <MenuItem
+              key={d.deviceId || i}
+              role="menuitemradio"
+              aria-checked={checked}
+              onClick={() => {
+                onSelect(d.deviceId);
+                close();
+              }}
+            >
+              <ListItemIcon>{checked && <CheckIcon fontSize="small" />}</ListItemIcon>
+              <ListItemText>{d.label || (noun === "microphone" ? "Microphone" : "Camera")}</ListItemText>
+            </MenuItem>
+          );
+        })}
+        {extraItems?.(close)}
+      </Menu>
+    </Box>
+  );
+}
 
 /**
  * Client-side pre-join preview — opens in place on whatever page ("Join now" on
@@ -313,6 +404,15 @@ export default function JoinSessionPreview({ open, room, counterpartName, date, 
     navigate(`/session/${room}${viewerRole === 'lawyer' ? '?role=admin' : ''}`);
   };
 
+  const sessionLine = `${[date, time].filter(Boolean).join(" · ")}${date || time ? " · " : ""}Privileged & confidential`;
+  const micTestMessage = micTestFailed
+    ? "No sound detected — check your mic"
+    : micTesting
+      ? micTestPassed
+        ? "Mic detected"
+        : "Say something…"
+      : null;
+
   return (
     <Dialog
       open={open}
@@ -342,22 +442,26 @@ export default function JoinSessionPreview({ open, room, counterpartName, date, 
         },
       }}
     >
-      <>
-          <Box sx={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 1, px: { xs: 2, sm: 4 }, pt: 3, flexShrink: 0 }}>
-        <Typography variant="h6" sx={{ fontWeight: 600, flex: 1, minWidth: 0 }}>
-          Virtual Consultation{counterpartName ? ` · ${viewerRole === 'lawyer' ? '' : 'Atty. '}${counterpartName}` : ""}
-        </Typography>
-        <IconButton onClick={onClose} sx={{ color: "rgba(251,243,234,0.7)", flexShrink: 0 }}>
+      <Box sx={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 1, px: { xs: 2, sm: 4 }, pt: 3, flexShrink: 0 }}>
+        <Box sx={{ flex: 1, minWidth: 0 }}>
+          <Typography variant="h6" sx={{ fontWeight: 600 }}>
+            Virtual Consultation{counterpartName ? ` · ${viewerRole === 'lawyer' ? '' : 'Atty. '}${counterpartName}` : ""}
+          </Typography>
+          <Typography variant="caption" sx={{ color: "rgba(251,243,234,0.6)" }}>
+            {sessionLine}
+          </Typography>
+        </Box>
+        <IconButton onClick={onClose} aria-label="Close" sx={{ color: "rgba(251,243,234,0.7)", flexShrink: 0 }}>
           <CloseIcon />
         </IconButton>
       </Box>
 
-      {/* Every child but the preview tile is pinned with `flexShrink: 0`, so the tile is the
-          one thing that gives when the viewport is short — otherwise a 52px control button
-          can be squeezed and clipped before the preview has given up any of its own height. */}
-      <Box sx={{ px: { xs: 2, sm: 4 }, py: { xs: 2, sm: 3 }, display: "flex", flexDirection: "column", alignItems: "center", gap: 1.5, overflowY: "auto", overflowX: "hidden", flex: 1, minHeight: 0 }}>
-        {videoEnabled && streamReady && !permissionError ? (
-          <Box sx={{ ...previewTileSx, bgcolor: "rgba(251,243,234,0.12)" }}>
+      {/* The preview tile is the only child that gives when the viewport is short (see
+          previewTileSx); the controls and every message sit on top of it, so nothing under the
+          preview grows when the camera is toggled, a mic is tested or permission is refused. */}
+      <Box sx={{ px: { xs: 2, sm: 4 }, py: 2, display: "flex", flexDirection: "column", alignItems: "center", gap: 1.5, overflowY: "auto", overflowX: "hidden", flex: 1, minHeight: 0 }}>
+        <Box sx={{ ...previewTileSx, position: "relative", bgcolor: videoEnabled && streamReady && !permissionError ? "rgba(251,243,234,0.12)" : "rgba(251,243,234,0.08)" }}>
+          {videoEnabled && streamReady && !permissionError ? (
             <Box
               component="video"
               ref={videoRef}
@@ -366,132 +470,113 @@ export default function JoinSessionPreview({ open, room, counterpartName, date, 
               playsInline
               sx={{ width: "100%", height: "100%", objectFit: "cover", transform: "scaleX(-1)" }}
             />
-          </Box>
-        ) : (
-          <Box
-            sx={{
-              ...previewTileSx,
-              bgcolor: "rgba(251,243,234,0.08)",
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "center",
-            }}
-          >
-            <Avatar sx={{ width: { xs: 96, sm: 128 }, height: { xs: 96, sm: 128 }, bgcolor: "rgba(251,243,234,0.16)", color: "#FBF3EA", fontSize: "2rem" }}>
-              You
-            </Avatar>
-          </Box>
-        )}
-        {/* Always mounted, only its visibility toggles. Rendering it conditionally
-            made the content taller the moment the camera was switched off, which
-            pushed the dialog past its max height and popped a scrollbar in and out
-            on every toggle. Reserving the line keeps the height constant. */}
-        <Typography
-          variant="caption"
-          aria-hidden={videoEnabled}
-          sx={{ color: "rgba(251,243,234,0.6)", visibility: videoEnabled ? "hidden" : "visible", flexShrink: 0 }}
-        >
-          Camera is off
-        </Typography>
-        {permissionError && (
-          <Typography variant="caption" color="error" sx={{ textAlign: "center" }}>
-            {permissionError}
-          </Typography>
-        )}
+          ) : (
+            <Box sx={{ height: "100%", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 1, px: 2, pb: 7 }}>
+              <Avatar sx={{ width: { xs: 80, sm: 112 }, height: { xs: 80, sm: 112 }, bgcolor: "rgba(251,243,234,0.16)", color: "#FBF3EA", fontSize: "1.75rem" }}>
+                You
+              </Avatar>
+              {permissionError ? (
+                <Typography variant="caption" color="error" sx={{ textAlign: "center" }}>
+                  {permissionError}
+                </Typography>
+              ) : !videoEnabled ? (
+                <Typography variant="caption" sx={{ color: "rgba(251,243,234,0.6)" }}>
+                  Camera is off
+                </Typography>
+              ) : null}
+            </Box>
+          )}
 
-        {/* gap 4 plus three 52px buttons runs to ~220px, which is most of a 320px phone once
-            padding is taken out. Tighter below sm so it cannot be the thing that overflows. */}
-        <Box sx={{ display: "flex", gap: { xs: 2.5, sm: 4 }, mt: 1, maxWidth: "100%", flexShrink: 0 }}>
-          <Box sx={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 0.75 }}>
-            <IconButton
-              onClick={() => setMicEnabled((v) => !v)}
+          {micTestMessage && (
+            <Typography
+              role="status"
+              variant="caption"
               sx={{
-                width: 52,
-                height: 52,
-                bgcolor: "rgba(251,243,234,0.12)",
-                color: "#FBF3EA",
+                position: "absolute", top: 12, left: "50%", transform: "translateX(-50%)",
+                px: 1.5, py: 0.5, borderRadius: 999, bgcolor: OVERLAY_BG, whiteSpace: "nowrap",
+                color: micTestFailed ? "error.light" : CONTROL_FG,
+              }}
+            >
+              {micTestMessage}
+            </Typography>
+          )}
+
+          <Box sx={{ position: "absolute", bottom: 12, left: "50%", transform: "translateX(-50%)", display: "flex", gap: { xs: 1, sm: 1.5 } }}>
+            <DeviceControl
+              noun="microphone"
+              on={micEnabled}
+              onToggle={() => setMicEnabled((v) => !v)}
+              onIcon={<MicIcon />}
+              offIcon={<MicOffIcon />}
+              devices={micDevices}
+              selectedId={selectedMicId}
+              onSelect={setSelectedMicId}
+              emptyLabel="No microphones found"
+              // The live level ring: visual proof the selected mic is picking up sound.
+              toggleSx={{
                 boxShadow: micEnabled ? `0 0 0 ${2 + micLevel / 12}px rgba(95,160,133,${Math.min(0.5, micLevel / 130)})` : "none",
                 transition: "box-shadow 90ms linear",
               }}
-            >
-              {micEnabled ? <MicIcon /> : <MicOffIcon />}
-            </IconButton>
-            <Typography variant="caption" sx={{ color: "rgba(251,243,234,0.7)" }}>Audio</Typography>
-            <Button
-              size="small"
-              disabled={!micEnabled || !streamReady}
-              onClick={handleTestMic}
-              sx={{ minWidth: 0, py: 0, color: "rgba(251,243,234,0.6)", textTransform: "none", fontSize: "0.7rem" }}
-            >
-              {micTesting ? (micTestPassed ? "Mic detected" : "Say something…") : "Test"}
-            </Button>
-          </Box>
-          <Box sx={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 0.75 }}>
-            <IconButton
-              onClick={() => setVideoEnabled((v) => !v)}
-              sx={{ width: 52, height: 52, bgcolor: "rgba(251,243,234,0.12)", color: "#FBF3EA" }}
-            >
-              {videoEnabled ? <VideocamIcon /> : <VideocamOffIcon />}
-            </IconButton>
-            <Typography variant="caption" sx={{ color: "rgba(251,243,234,0.7)" }}>Video</Typography>
-          </Box>
-          <Box sx={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 0.75 }}>
-            <IconButton
-              onClick={() => setDeviceSettingsOpen(true)}
-              sx={{ width: 52, height: 52, bgcolor: "rgba(251,243,234,0.12)", color: "#FBF3EA" }}
-            >
-              <SettingsIcon />
-            </IconButton>
-            <Typography variant="caption" sx={{ color: "rgba(251,243,234,0.7)" }}>Settings</Typography>
+              extraItems={(close) => [
+                <Divider key="divider" />,
+                <MenuItem
+                  key="test"
+                  disabled={!micEnabled || !streamReady}
+                  onClick={() => {
+                    close();
+                    handleTestMic();
+                  }}
+                >
+                  <ListItemIcon />
+                  <ListItemText>Test microphone</ListItemText>
+                </MenuItem>,
+              ]}
+            />
+            <DeviceControl
+              noun="camera"
+              on={videoEnabled}
+              onToggle={() => setVideoEnabled((v) => !v)}
+              onIcon={<VideocamIcon />}
+              offIcon={<VideocamOffIcon />}
+              devices={cameraDevices}
+              selectedId={selectedCameraId}
+              onSelect={setSelectedCameraId}
+              emptyLabel="No cameras found"
+            />
+            <Tooltip title="Settings">
+              <IconButton
+                aria-label="Device settings"
+                onClick={() => setDeviceSettingsOpen(true)}
+                sx={{ width: 48, height: 48, bgcolor: OVERLAY_BG, color: CONTROL_FG, "&:hover": { bgcolor: OVERLAY_BG } }}
+              >
+                <SettingsIcon />
+              </IconButton>
+            </Tooltip>
           </Box>
         </Box>
-        {micTestFailed && (
-          <Typography variant="caption" color="error" sx={{ textAlign: "center" }}>
-            No sound detected — check your mic
-          </Typography>
-        )}
 
-        {/* Stacked below sm: two device pickers side by side leaves each too narrow to read a
-            device name in, and long labels are what push a row like this past the viewport. */}
-        <Box sx={{ display: "flex", flexDirection: { xs: "column", sm: "row" }, gap: 2, width: "100%", maxWidth: 640, mt: 1.5, flexShrink: 0 }}>
-          <FormControl fullWidth sx={{ "& .MuiOutlinedInput-notchedOutline": { borderColor: "rgba(251,243,234,0.25)" } }}>
-            <Select
-              value={selectedMicId}
-              onChange={(e) => setSelectedMicId(e.target.value)}
-              displayEmpty
-              startAdornment={<MicIcon fontSize="small" sx={{ mr: 1, color: "rgba(251,243,234,0.6)" }} />}
-              sx={{ color: "#FBF3EA" }}
-            >
-              <MenuItem value="">{micDevices[0]?.label || "Built-in Microphone"}</MenuItem>
-              {micDevices.map((d) => (
-                <MenuItem key={d.deviceId} value={d.deviceId}>{d.label || "Microphone"}</MenuItem>
-              ))}
-            </Select>
-          </FormControl>
-          <FormControl fullWidth sx={{ "& .MuiOutlinedInput-notchedOutline": { borderColor: "rgba(251,243,234,0.25)" } }}>
-            <Select
-              value={selectedCameraId}
-              onChange={(e) => setSelectedCameraId(e.target.value)}
-              displayEmpty
-              startAdornment={<VideocamIcon fontSize="small" sx={{ mr: 1, color: "rgba(251,243,234,0.6)" }} />}
-              sx={{ color: "#FBF3EA" }}
-            >
-              <MenuItem value="">{cameraDevices[0]?.label || "Built-in HD Camera"}</MenuItem>
-              {cameraDevices.map((d) => (
-                <MenuItem key={d.deviceId} value={d.deviceId}>{d.label || "Camera"}</MenuItem>
-              ))}
-            </Select>
-          </FormControl>
-        </Box>
-
+        {/* The limit gets its own line: it is the one thing here that changes how the session behaves. */}
+        <Typography variant="caption" sx={{ color: "rgba(251,243,234,0.85)", fontWeight: 500, display: "flex", alignItems: "center", gap: 0.5, flexShrink: 0, textAlign: "center" }}>
+          <AccessTimeIcon sx={{ fontSize: 14, flexShrink: 0 }} />
+          {SLOT_MINUTES}-minute limit · ends automatically, with a warning 5 minutes before
+        </Typography>
       </Box>
 
-      {/* The checkbox lives in the footer rather than the scrolling column above: it was
-          costing ~54px of height that the preview could use, and the footer row had spare
-          width. Wraps on a phone rather than squeezing the Start button. */}
-      <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", px: { xs: 2, sm: 4 }, pb: { xs: 2, sm: 3 }, gap: 1.5, flexShrink: 0 }}>
+      <Box
+        sx={{
+          display: "flex",
+          flexDirection: { xs: "column", sm: "row" },
+          alignItems: { xs: "stretch", sm: "center" },
+          justifyContent: "space-between",
+          gap: 1.5,
+          px: { xs: 2, sm: 4 },
+          py: { xs: 1.5, sm: 2 },
+          borderTop: "1px solid rgba(251,243,234,0.12)",
+          flexShrink: 0,
+        }}
+      >
         <FormControlLabel
-          sx={{ m: 0, color: "rgba(251,243,234,0.8)", flexShrink: 1, minWidth: 0 }}
+          sx={{ m: 0, color: "rgba(251,243,234,0.8)" }}
           control={
             <Checkbox
               size="small"
@@ -500,35 +585,25 @@ export default function JoinSessionPreview({ open, room, counterpartName, date, 
               sx={{ color: "rgba(251,243,234,0.5)", "&.Mui-checked": { color: "#FBF3EA" } }}
             />
           }
-          label={<Typography variant="caption">Always show this preview when joining consultations</Typography>}
+          label={<Typography variant="caption">Always show this preview</Typography>}
         />
-        {/* The limit gets its own line: at the tail of the caption it was the easiest part to miss,
-            and it is the one thing here that changes how the session behaves. */}
-        <Box sx={{ display: "flex", flexDirection: "column", gap: 0.25, minWidth: 0 }}>
-          <Typography variant="caption" sx={{ color: "rgba(251,243,234,0.6)" }}>
-            {[date, time].filter(Boolean).join(" · ")}{(date || time) ? " · " : ""}privileged &amp; confidential
-          </Typography>
-          <Typography variant="caption" sx={{ color: "rgba(251,243,234,0.85)", fontWeight: 500, display: "flex", alignItems: "center", gap: 0.5 }}>
-            <AccessTimeIcon sx={{ fontSize: 14, flexShrink: 0 }} />
-            {SLOT_MINUTES}-minute limit · ends automatically, with a warning 5 minutes before
-          </Typography>
-        </Box>
         <Button
           variant="contained"
           size="large"
+          endIcon={<ArrowForwardIcon />}
           onClick={handleStart}
-          sx={{ bgcolor: "#D36E4F", "&:hover": { bgcolor: "#B85B3F" }, fontWeight: 600, px: 4, flexShrink: 0 }}
+          sx={{ bgcolor: "#D36E4F", "&:hover": { bgcolor: "#B85B3F" }, fontWeight: 600, px: 3, width: { xs: "100%", sm: "auto" } }}
         >
-          Start
+          Start consultation
         </Button>
       </Box>
-      </>
 
       <DeviceSettingsDialog
         open={deviceSettingsOpen}
         initialCameraId={selectedCameraId}
         initialMicId={selectedMicId}
         onClose={handleCloseDeviceSettings}
+        compact
       />
     </Dialog>
   );

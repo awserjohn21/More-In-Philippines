@@ -1,6 +1,6 @@
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { AttachmentArchivePanel } from "../../components/Chat/AttachmentArchivePanel";
+import { AttachmentArchiveList, AttachmentArchivePanel } from "../../components/Chat/AttachmentArchivePanel";
 import type { ArchiveRow } from "../../components/Utils/attachmentArchive";
 import type { ChatAttachment } from "../../components/Utils/chatSocket";
 
@@ -14,7 +14,11 @@ jest.mock("../../components/Utils/blossomBlob", () => {
 });
 
 jest.mock("../../components/Utils/AuthContext", () => ({
-	getNamespacedAccountInfo: jest.fn(() => ({ nsec: "nsec1fake", npub: "npub1fake" })),
+	// A real (throwaway) key: the chat signer decodes it.
+	getNamespacedAccountInfo: jest.fn(() => ({
+		nsec: jest.requireActual("nostr-tools").nip19.nsecEncode(new Uint8Array(32).fill(7)),
+		npub: "npub1fake",
+	})),
 }));
 
 const mockShowAlert = jest.fn();
@@ -184,5 +188,32 @@ describe("AttachmentArchivePanel — filters", () => {
 		await userEvent.click(screen.getByRole("button", { name: /recoverable/i }));
 		expect(screen.getByText("sha-withdrawn.pdf")).toBeInTheDocument();
 		expect(screen.queryByText("sha-erased.pdf")).not.toBeInTheDocument();
+	});
+});
+
+// Desktop Messages shows the same list docked beside the chat, not in a drawer over it.
+describe("AttachmentArchiveList — docked, without the drawer", () => {
+	it("lists the rows and filters them with no drawer around it", async () => {
+		const rows = [
+			makeRow({ ciphertextSha: "sha-avail", state: "available" }),
+			makeRow({ ciphertextSha: "sha-withdrawn", state: "withdrawn" }),
+		];
+		render(
+			<AttachmentArchiveList
+				rows={rows}
+				loading={false}
+				error={null}
+				onRefresh={jest.fn(async () => {})}
+				decryptAttachment={decryptAttachment}
+			/>,
+		);
+
+		expect(document.querySelector(".MuiDrawer-root")).toBeNull();
+		expect(screen.getByText("sha-avail.pdf")).toBeInTheDocument();
+		expect(screen.getByLabelText(/restore this attachment/i)).toBeInTheDocument();
+
+		await userEvent.click(screen.getByRole("button", { name: /recoverable/i }));
+		expect(screen.queryByText("sha-avail.pdf")).not.toBeInTheDocument();
+		expect(screen.getByText("sha-withdrawn.pdf")).toBeInTheDocument();
 	});
 });

@@ -2,7 +2,7 @@
 
 ## 👨‍⚖️ For the Attorney (Plain English)
 
-**MIL - Online's video conference is used to conduct legal consultations — where a lawyer may share their screen to walk a client through a contract, evidence, or document.** Reliability in those moments is non-negotiable. A client who cannot see what is being presented will lose trust in the platform and, by extension, the firm.
+**MoreInLaw - Online's video conference is used to conduct legal consultations — where a lawyer may share their screen to walk a client through a contract, evidence, or document.** Reliability in those moments is non-negotiable. A client who cannot see what is being presented will lose trust in the platform and, by extension, the firm.
 
 ### 🔴 What Was Broken
 

@@ -1,4 +1,4 @@
-# MIL - Online — Wallet & Payment Setup
+# MoreInLaw - Online — Wallet & Payment Setup
 
 **Purpose:** Describe the full wallet setup and payment flow of the app — how a lawyer configures their wallet, how a client pays, how payment is confirmed, and what happens after — and set the direction we are steering toward.
 
@@ -16,7 +16,7 @@ The direction we are building toward, in priority order:
 4. **Give lawyers instructions to set up their own BTCPay Server.** Each lawyer runs (or is guided to run) **their own** BTCPay store/instance so the invoice is issued by *their* wallet and money settles **directly to them**. The platform consumes their `lightning_contact` / on-chain address and never holds their funds. See [Appendix A](#appendix-a--lawyer-btcpay-server-setup-instructions).
 5. **A 24-hour access window.** A confirmed payment grants the client a **24-hour access window** to the consultation/session. Access is time-boxed and derived from the payment, not open-ended.
 
-> **North star:** *The consultation fee goes directly from client → lawyer. MIL - Online must never hold the lawyer's money, and must never add a surcharge on top of the lawyer's fee.*
+> **North star:** *The consultation fee goes directly from client → lawyer. MoreInLaw - Online must never hold the lawyer's money, and must never add a surcharge on top of the lawyer's fee.*
 
 ---
 
@@ -92,7 +92,7 @@ The goal is **not** "the platform's BTCPay *or* the lawyer's BTCPay." In the tar
 
 | Tier | Who owns & operates it | What it's for | Whose money it receives |
 |------|------------------------|---------------|--------------------------|
-| **Platform BTCPay Server** | **Super Admin** (the org hosting MIL - Online) | The platform's own Bitcoin operations, and a **labeled custodial fallback** for lawyers who have no wallet/server of their own | The platform's (never a surcharge on consultations — that's deleted) |
+| **Platform BTCPay Server** | **Super Admin** (the org hosting MoreInLaw - Online) | The platform's own Bitcoin operations, and a **labeled custodial fallback** for lawyers who have no wallet/server of their own | The platform's (never a surcharge on consultations — that's deleted) |
 | **Lawyer BTCPay Server** | **Each lawyer**, one per lawyer | Issuing that lawyer's consultation invoices so the client pays **them directly** | That lawyer's — settles straight to their node/wallet, non-custodial |
 
 So the Super Admin's BTCPay Server does **not** disappear when lawyers get their own — it stays for platform-side needs and as the fallback. What changes is that a **consultation payment is issued by the lawyer's own server by default**, and only falls back to the platform server when a given lawyer hasn't set one up. Each lawyer's server is fully independent: its own instance/store, its own keys, its own uptime, its own `checkout_url` domain.
@@ -100,7 +100,7 @@ So the Super Admin's BTCPay Server does **not** disappear when lawyers get their
 ```
                           ┌─────────────────────────────┐
    Super Admin  ───owns──►│  Platform BTCPay Server     │  platform ops + custodial fallback
-   (hosts MIL - Online)    └─────────────────────────────┘
+   (hosts the app)        └─────────────────────────────┘
 
    Lawyer A     ───owns──►┌─────────────────────────────┐┐
    Lawyer B     ───owns──►│  Lawyer's own BTCPay Server │ │  one per lawyer — issues THEIR
@@ -236,7 +236,7 @@ All payment logic is owned by the **paywall server on :8084**; the frontend call
 The zap **request** (kind 9734) is NIP-04 encrypted (`private_zap_request`, [`nip57.rs:138-166`](../../src-rust/paywall/src/services/nip57.rs#L138-L166)) — its message content is a static, generic string ("MIL - Online consultation payment") with no booking ID, room ID, client npub, or case detail ever attached, and no `e` (event) tag is added. However, this tier has a residual, currently-accepted gap:
 
 - The request's `relays` tag ([`nip57.rs:22-28`](../../src-rust/paywall/src/services/nip57.rs#L22-L28), `resolve_relays`) still points at public well-known relays (damus, nos.lol, snort, primal, nostr.band) — there is no private/auth-gated relay infra set up yet.
-- That tag tells the **lawyer's own LNURL/wallet server** (not MIL - Online) where to publish the zap **receipt** (kind 9735) once payment settles. MIL - Online only reads the receipt back (`find_zap_receipt`) — it doesn't control the receipt's content or where it's published.
+- That tag tells the **lawyer's own LNURL/wallet server** (not MoreInLaw - Online) where to publish the zap **receipt** (kind 9735) once payment settles. MoreInLaw - Online only reads the receipt back (`find_zap_receipt`) — it doesn't control the receipt's content or where it's published.
 - The receipt is a plaintext event containing the `bolt11` invoice (which reveals the **payment amount**) and the lawyer's pubkey (already public). **No client identity, booking ID, or case data is exposed** — only amount + lawyer pubkey.
 
 **Accepted as good enough for now** because: (a) this tier is strictly last-resort — a lawyer only reaches it if their wallet supports neither LUD-21 verify nor NWC; (b) no sensitive client/booking data leaks, only the amount; (c) lawyers who configure NWC or an LUD-21-capable wallet avoid public relays entirely. If private relay infrastructure is stood up later, point `resolve_relays()` at it instead of `DEFAULT_RELAYS` to close this gap for the remaining fallback tier.
@@ -285,10 +285,10 @@ Goal #4: each lawyer issues invoices from **their own** BTCPay store so funds se
    - ❌ Do **not** use "let BTCPay generate a wallet" — that stores the seed on the server (custodial).
 4. **Wire Lightning:** connect the lawyer's **own Lightning node** (or an Alby Hub / self-custodial backend) with an **invoice-only (restricted) macaroon** — never an admin macaroon.
 5. **Expose a Lightning Address / LNURL (lud16)** from the store, and note the on-chain receive address / xpub.
-6. **Enter these in MIL - Online → Profile → Wallet** (Step 1): put the lud16 in the Lightning address field and the on-chain address in the Bitcoin address field, then set the consultation fee.
-7. **(Recommended) Enable LUD-21 `verify`** on the Lightning endpoint so MIL - Online can confirm payment cryptographically without holding funds.
+6. **Enter these in MoreInLaw - Online → Profile → Wallet** (Step 1): put the lud16 in the Lightning address field and the on-chain address in the Bitcoin address field, then set the consultation fee.
+7. **(Recommended) Enable LUD-21 `verify`** on the Lightning endpoint so MoreInLaw - Online can confirm payment cryptographically without holding funds.
 
-Result: when a client pays, the invoice is **the lawyer's**, the money lands in **the lawyer's** wallet, and MIL - Online simply reads the lawyer's address and confirms settlement — **no surcharge, no custody, minimal platform code.**
+Result: when a client pays, the invoice is **the lawyer's**, the money lands in **the lawyer's** wallet, and MoreInLaw - Online simply reads the lawyer's address and confirms settlement — **no surcharge, no custody, minimal platform code.**
 
 ---
 

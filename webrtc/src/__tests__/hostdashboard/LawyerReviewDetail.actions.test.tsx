@@ -266,5 +266,24 @@ describe('LawyerReviewDetail actions', () => {
     expect(screen.getByText('ab'.repeat(32))).toBeInTheDocument();
     expect(screen.queryByText('ID Card / Registry Photo')).not.toBeInTheDocument();
     expect(screen.queryByText('AI Affidavit Screening')).not.toBeInTheDocument();
+    expect(screen.getByText('watermarked copy').tagName).toBe('STRONG');
+    expect(screen.getByText("Waiting for the lawyer's VD app to download it.")).toBeInTheDocument();
+  });
+
+  it('an approved application shows when the VD app downloaded the copy', async () => {
+    renderPage(
+      detail({
+        approval_status: 'approved',
+        submission_status: 'approved',
+        evidence_released: true,
+        approved_hash: 'ab'.repeat(32),
+        watermark_fetched_at: '2026-03-04T10:00:00Z',
+        watermark_fetch_count: 3,
+        id_card_url: null,
+        selfie_url: null,
+      })
+    );
+    expect(await screen.findByText(/Delivered to the lawyer's VD app on/)).toHaveTextContent('downloaded 3 times');
+    expect(screen.queryByText(/Waiting for the lawyer's VD app/)).not.toBeInTheDocument();
   });
 });

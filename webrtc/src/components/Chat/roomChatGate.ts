@@ -9,15 +9,15 @@ export type EncryptionBadgeStatus =
   | "unreachable"
   /** Every relay in the fixed list failed its health check. A warning only. */
   | "degraded"
-  /** No WebAssembly, or no usable account key (e.g. a NIP-07 login) — MLS can't run at all. */
+  /** No WebAssembly, or nothing to sign with (no key, or an extension chat can't use) — MLS can't run at all. */
   | "unavailable"
   /** Not on the MLS transport. */
   | "none";
 
 export interface RoomChatGateInput {
   mlsSupported: boolean;
-  /** Whether our own account key resolved (`resolveRoomChatOwnerKey()`), which is
-   * synchronous from the stored nsec. Deliberately NOT the in-memory auth store's
+  /** Whether our own account key resolved (`resolveRoomChatOwnerKey()`, synchronous from the
+   * stored nsec or extension pubkey) and the chat signer is usable. Deliberately NOT the in-memory auth store's
    * npub: that is empty after every hard reload until a token refresh lands, and
    * gating on it both mislabelled the pill "Unavailable" and opened the composer
    * during that window. */

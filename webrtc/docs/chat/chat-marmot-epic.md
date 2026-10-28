@@ -14,7 +14,7 @@ shipped; this epic owns the MLS architecture without rewriting that record.
 
 ## Ground rules / decisions carried in
 
-- **Licensing:** `mdk-core` + OpenMLS are MIT → MIL - Online web stays proprietary
+- **Licensing:** `mdk-core` + OpenMLS are MIT → MoreInLaw - Online web stays proprietary
   (see decision doc §5). Do **not** vendor the AGPL White Noise app/`whitenoise-rs`.
 - **Interop (confirmed):** VD-mobile is committed to `whitenoise-rs`/MLS, which is
   built on MDK → same protocol; web-on-`mdk-core` ↔ mobile is the goal.
@@ -42,7 +42,7 @@ shipped; this epic owns the MLS architecture without rewriting that record.
 ```md
 # [EPIC] AD-65 — Marmot/MLS web chat over WebAssembly
 ## 💡 Story
-We are making Marmot/MLS (MLS-over-Nostr, via the MIT mdk-core toolkit compiled to WebAssembly) the primary web chat transport, so a user's messages are the same end-to-end-encrypted conversation on both the MIL - Online web app and MIL - Offline mobile (which uses the MDK-based whitenoise-rs), with forward secrecy and a path to group chat. NIP-17 remains the fallback behind CHAT_TRANSPORT.
+We are making Marmot/MLS (MLS-over-Nostr, via the MIT mdk-core toolkit compiled to WebAssembly) the primary web chat transport, so a user's messages are the same end-to-end-encrypted conversation on both the MoreInLaw - Online web app and MoreInLaw - Offline mobile (which uses the MDK-based whitenoise-rs), with forward secrecy and a path to group chat. NIP-17 remains the fallback behind CHAT_TRANSPORT.
 ## 🛠️ Acceptance Criteria
 - [ ] mdk-core compiles to WebAssembly and loads in the browser and the VD WebView via the existing Vite ?url asset path.
 - [ ] A full create-group + encrypt + send + receive + decrypt round-trip works in-app over real Nostr relays (NIP-EE), 1:1.

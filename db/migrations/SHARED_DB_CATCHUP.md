@@ -764,7 +764,7 @@ URL prefixes, the `accountInfo.super_admin` localStorage key, and the `refresh_t
 repo's own note (`webrtc/docs/Change-Code-docs.md`, "Super Admin vs Host") lists these as wire boundaries; PR #243,
 which blocked the mechanical rename, merged 2026-07-30 and no longer does.
 
-## Follow-on: migrations 082 and 100–104 (Deploy 1 amendment and Deploy 2) — LOCAL ONLY, not applied to shared
+## Follow-on: migrations 082 and 100–104 (Deploy 1 amendment and Deploy 2) — LOCAL ONLY, not applied to shared (since applied: see "Verified on shared 2026-10-21" at the end)
 
 Built and verified on a scratch Postgres loaded from `dump.sql`; nothing here has touched the shared dev DB. They ship
 as **two separate deploys**, because the VM applies every file in `db/migrations/` on a merge to main and each deploy's
@@ -826,3 +826,56 @@ SELECT count(*) FROM probono_requests WHERE client_id IS NULL;
 SELECT count(*) FROM case_documents WHERE matter_id IS NULL;
 SELECT count(*) FROM referrals WHERE matter_id IS NULL;
 ```
+
+## Applied to shared 2026-10-15: 102, 105, 106–108
+
+Backup first: `~/shared-db-backups/auto_db-before-102-108-20261015-1511.dump` (operator's machine). The shared DB
+answers at `192.168.1.92` when `main-org.local` does not resolve. 100, 101, 103 and 104 were already present.
+Verified by what each created: `case_documents.lawyer_id` gone and `probono_requests.client_id` NOT NULL (102, real
+NOT NULL since the legacy rows were already cleaned); no `super_admin` left in the `users` CHECKs and no user holding
+it (105); `host_branding.banner_headline` (106), `host_org_directory_state.listed_orgs` (107),
+`affidavit_screening_submissions.watermark_fetched_at` (108). After 105 a session still carrying `super_admin`
+answers 401 at refresh; the Host logs in again once.
+
+Migration 107 was later dropped before merging (the org list was replaced by the maintainer-signed registry, 109). The shared DB keeps its columns on `host_org_directory_state` (`listed_orgs`, `last_list_event_id`, `last_list_published_at`); nothing reads them, they are harmless leftovers and need no action. Never reuse number 107.
+
+## Follow-on: migration 112 (one session per sign-in) — NOT applied to shared
+
+`112_refresh_tokens_per_session.sql` drops `refresh_tokens_unique` and adds `refresh_tokens_token_hash_key` (unique)
+and `idx_refresh_tokens_user_id`. It deletes nothing.
+
+**Hold it until every backend that uses the shared DB runs code from the same release.** A backend built before it
+still upserts with `ON CONFLICT (user_id)`, which fails without the constraint, so every login and session refresh
+through that backend errors once 112 is applied. The reverse is safe: the new backend on a DB without 112 keeps working,
+one session per account as before.
+
+```bash
+psql "$SHARED" -v ON_ERROR_STOP=1 -1 -f db/migrations/112_refresh_tokens_per_session.sql
+psql "$SHARED" -c '\d refresh_tokens'   # no refresh_tokens_unique; both new indexes listed
+```
+
+Undoing it (keeps each user's newest session) is in the migration's ROLLBACK comment.
+
+## Verified on shared 2026-10-21: 100–105, 109, 111 already applied; 113 applied
+
+100–105, 109 and 111 were found already on the shared DB, with no dated record of when they ran. Checked by the
+objects they create or remove, not by any tracking table:
+
+| Migration | Check on shared |
+|---|---|
+| 100 | `users` rows with role `host` / `super_admin`: 2 / 0 |
+| 101 | the `approval` view is gone |
+| 102 | `case_documents.lawyer_id` is gone |
+| 103 | `users.is_lawyer` is gone |
+| 104 | `lawyer_time_slots.payment_tier` is gone |
+| 105 | the `users` role CHECK allows only `client`, `lawyer`, `paralegal`, `tech`, `host` |
+| 109 | `host_organizations` exists |
+| 111 | `lawyer_approval_requests.revoked_reason` exists |
+
+`113_account_country_probono_without_certificate.sql` was applied on 2026-10-21 with
+`psql -v ON_ERROR_STOP=1 --single-transaction -f`, after a `pg_dump -Fc` backup
+(`~/db_backups/shared_auto_db_<timestamp>_pre113.dump` on the operator's machine). Verified by `users.country` and
+`screening_submissions.client_country`, `.location_check` and `.reason` being present.
+
+Not applied: `114_lawyer_profile_geohash_years.sql` (PR #380 is still open, so its number can change before it
+merges) and `112_refresh_tokens_per_session.sql` (on `teammate-f-dev`, unmerged).

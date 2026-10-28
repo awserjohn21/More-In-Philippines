@@ -1,18 +1,18 @@
-> **Historical.** The on-device AI screening subsystem this describes (Gemma/ONNX workers for certificates of indigency and lawyer affidavits) was removed. Lawyer identity and affidavit checks are now submitted through MIL - Offline and reviewed by people; see the repo-root `README.md` (Legal-aid screening and Roles sections). Kept only as a record of the old design.
+> **Historical.** The on-device AI screening subsystem this describes (Gemma/ONNX workers for certificates of indigency and lawyer affidavits) was removed. Lawyer identity and affidavit checks are now submitted through MoreInLaw - Offline and reviewed by people; see the repo-root `README.md` (Legal-aid screening and Roles sections). Kept only as a record of the old design.
 
 <a id="readme-top"></a>
 
-# MIL - Online — Affidavit of Lawyer Screening (Onboarding Guide for Bayani)
+# MoreInLaw - Online — Affidavit of Lawyer Screening (Onboarding Guide for Bayani)
 
 Welcome, Bayani. 👋 This document explains the **Affidavit of Lawyer screening process end-to-end**, why it exists, how a lawyer goes through it, what the code does at each step, and **what is still unfinished** (your upcoming task: international / global lawyer verification).
 
 Read this top to bottom once. It is written so you can be productive fast and **make zero wrong assumptions**. When in doubt, trust the code at the file:line references over any prose, including this doc.
 
-> 📌 **Branch & context:** All code described here lives on the `ralph-dev` branch of MIL - Online (the `webrtc/` app — the only actively developed app in this monorepo). Doc written 2026-06-24.
+> 📌 **Branch & context:** All code described here lives on the `ralph-dev` branch of MoreInLaw - Online (the `webrtc/` app — the only actively developed app in this monorepo). Doc written 2026-06-24.
 
 > 🧭 **One-line summary:** A lawyer cannot be auto-verified against a global bar registry (no such API exists), so instead they submit a **notarized + apostilled Affidavit of Lawyer**, an on-device AI model (**Gemma-4-E2B-IT**) pre-screens the scanned affidavit for format compliance, and a **Super Admin or Paralegal human reviewer** makes the final approve/reject decision.
 
-> ⚠️ **Scope note:** This feature was completed in **MIL - Online (AD) web app** and, like the Certificate of Indigency screening, was **ported to the MIL - Offline (VD) mobile app**. This guide documents the AD web implementation, which is the source of truth.
+> ⚠️ **Scope note:** This feature was completed in **MoreInLaw - Online (AD) web app** and, like the Certificate of Indigency screening, was **ported to the MoreInLaw - Offline (VD) mobile app**. This guide documents the AD web implementation, which is the source of truth.
 
 ## 📑 Table of Contents
 
@@ -40,7 +40,7 @@ There are two ways to answer it:
 
 | Approach | Status | Why |
 |---|---|---|
-| **API call to a lawyer registry** (auto verification) | ❌ Not available globally | There is **no single public "lawyer list" API** that works across countries. For the **Philippines** we *do* have the **Integrated Bar of the Philippines (IBP)** as a reference registry, but there is still **no programmatic lawyer-list API** wired into MIL - Online today. |
+| **API call to a lawyer registry** (auto verification) | ❌ Not available globally | There is **no single public "lawyer list" API** that works across countries. For the **Philippines** we *do* have the **Integrated Bar of the Philippines (IBP)** as a reference registry, but there is still **no programmatic lawyer-list API** wired into MoreInLaw - Online today. |
 | **Affidavit of Lawyer + human review** (this feature) | ✅ Complete for the Philippine path | Instead of trusting an API, we make the lawyer swear a legally binding, **notarized and apostilled** affidavit. AI pre-screens it for format; a **Super Admin or Paralegal** reviewer makes the final call. |
 
 So the **Affidavit of Lawyer screening is the alternative to API-based lawyer verification.** It deliberately keeps a **human in the loop** because we are accepting legal liability for who we vouch for — we cannot fully automate that decision.
@@ -58,7 +58,7 @@ Don't skip this — the process is full of legal terms that the code references 
 
 | Term | What it means here |
 |---|---|
-| **Affidavit of Lawyer** | A sworn written statement where the lawyer declares, under oath, that they are a duly admitted, active, in-good-standing licensed lawyer. MIL - Online **generates this document** as a PDF for the lawyer to print. |
+| **Affidavit of Lawyer** | A sworn written statement where the lawyer declares, under oath, that they are a duly admitted, active, in-good-standing licensed lawyer. MoreInLaw - Online **generates this document** as a PDF for the lawyer to print. |
 | **IBP** | **Integrated Bar of the Philippines** — the official national organization of Philippine lawyers. The affidavit embeds the lawyer's IBP ID card image as proof of identity (Philippine path). |
 | **Notarization** | A notary public witnesses the lawyer signing the affidavit and stamps/seals it. This produces the **jurat** ("SUBSCRIBED AND SWORN to before me...") and the **notarial registry** (Doc. No. / Page No. / Book No. / Series of). |
 | **Jurat** | The notary's certification block at the bottom of the affidavit confirming the affiant swore to it. |
@@ -80,7 +80,7 @@ Don't skip this — the process is full of legal terms that the code references 
                           ┌─────────────────────────────────────────────┐
    LAWYER (browser)       │  1. Fills signup form: name, country,        │
                           │     address, IBP/ID card photo, registry URL │
-                          │  2. MIL - Online GENERATES the Affidavit PDF   │
+                          │  2. MoreInLaw - Online GENERATES the PDF      │
                           │     (jsPDF, client-side)                      │
                           └───────────────────┬─────────────────────────┘
                                               │  prints the PDF
@@ -214,7 +214,7 @@ The reviewer — Super Admin or Paralegal — sees a queue of lawyers (`GET /api
 
 > 🔒 The `/host/lawyers/*` scope is **not** gated by a plain `require_super_admin(&req)` role check. It's wrapped with `require_tab_lawyers`, the tab-authorization middleware that consults the `persona_tab_permissions` matrix (`authentication::tab_guard::tab_decision`). Super Admin is unconditionally granted (anti-lockout), and **Paralegal is a genuine, independently-eligible reviewer role under the same guard** — not merely a label standing in for Super Admin — because `lawyers` sits inside the code-defined `TAB_ELIGIBILITY` ceiling for both roles (see root `CLAUDE.md` → "Admin dashboard and tab permissions"). Whether a given Paralegal account can actually reach this queue still depends on the matrix's current configuration for that role, which a Super Admin can restrict per-persona from `/host/permissions`. The affidavit-submission endpoints themselves are **unauthenticated** on purpose (they're part of the pre-login signup flow) — authorization happens here, at the review layer.
 
-For what happens to the badge after approval and how MIL - Offline consumes it, see the doc `../badges/lawyer-badge-architecture.md`. For the lawyer login / `needs_verification` status, see `../historical_docs/AUTO_DRAFTER_AUTH.md`.
+For what happens to the badge after approval and how MoreInLaw - Offline consumes it, see the doc `../badges/lawyer-badge-architecture.md`. For the lawyer login / `needs_verification` status, see `../historical_docs/AUTO_DRAFTER_AUTH.md`.
 
 <p align="right">(<a href="#readme-top">back to top</a>)</p>
 

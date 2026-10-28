@@ -1,0 +1,98 @@
+#!/usr/bin/env bash
+#
+# Refuses a push to gitworkshop that would publish real user data: a value
+# from the real dump.sql or Postman files, any nsec, or a backup or env file,
+# in any file or message of any commit or annotated tag the push adds. It
+# also refuses outright a push carrying commits that are on GitHub, since no
+# history is ever published (GD.2): to-gitworkshop.sh is the way to send
+# those. And it refuses any commit or annotated tag whose author, committer
+# or tagger is not "<npub> <npub>" (GD.11), so no developer's name or email
+# is published. Pushes to anywhere else (GitHub included) are not checked.
+#
+# It runs the checkout's own webrtc/scripts/gitworkshop/ tools (or
+# $GITWORKSHOP_TOOLS) against the real files lib/real-sources.sh finds, and
+# fails closed: no guard or no real files means no push.
+#
+# Install, keeping whatever pre-push hook the clone had. Safe to rerun:
+#   h="$(git rev-parse --git-path hooks)"
+#   [ -e "$h/pre-push.previous" ] || [ ! -e "$h/pre-push" ] || mv "$h/pre-push" "$h/pre-push.previous"
+#   cp webrtc/scripts/gitworkshop/hooks/pre-push "$h/pre-push"
+#
+# git passes the remote's name and address as arguments, and one line per
+# ref on standard input: "<local ref> <local id> <remote ref> <remote id>".
+
+set -uo pipefail
+
+remote="$1"
+url="$2"
+# Read once: both the check and the previous hook need the ref lines.
+refs="$(cat)"
+refuse() { echo "pre-push: $*" >&2; exit 1; }
+
+# A nostr:// address, or one of gitworkshop's git servers pushed to directly,
+# whose address names the owner's npub. GitHub addresses never hold "npub1".
+if [[ "$url" == nostr://* || "$url" == *npub1* ]]; then
+  # What this push adds: each pushed tip less what the remote has, by its
+  # tracking refs and, when we hold it, the tip it reported.
+  revs=()
+  while read -r _ local_oid _ remote_oid; do
+    [[ -n "$local_oid" && ! "$local_oid" =~ ^0+$ ]] || continue
+    revs+=("$local_oid")
+    if [[ ! "$remote_oid" =~ ^0+$ ]] && git cat-file -e "$remote_oid^{commit}" 2>/dev/null; then
+      revs+=("^$remote_oid")
+    fi
+  done <<<"$refs"
+
+  if [[ ${#revs[@]} -gt 0 ]]; then
+    revs+=(--not "--remotes=$remote")
+    # Cheap and first: a push of this clone's history would otherwise make
+    # the content check below unpack every old dump.sql in it.
+    total="$(git rev-list --count "${revs[@]}")"
+    while read -r name; do
+      [[ "$(git rev-list --count "${revs[@]}" "--remotes=$name")" == "$total" ]] \
+        || refuse "refusing to publish commits that are on GitHub ($name) to $remote ($url): no history goes to gitworkshop. Send a snapshot with webrtc/scripts/gitworkshop/to-gitworkshop.sh."
+    done < <(git config --get-regexp '^remote\..*\.url$' | awk '$2 ~ /github\.com/ { sub(/^remote\./, "", $1); sub(/\.url$/, "", $1); print $1 }')
+
+    # A tagger is in no commit, so each pushed annotated tag is read too. Only
+    # its header: a "tagger" line in the message is text, not an identity.
+    # A real npub is "npub1" and 58 bech32 characters.
+    bad="$( {
+      git log --format=$'%h\t%an\t%ae%n%h\t%cn\t%ce' "${revs[@]}"
+      while read -r _ local_oid _ _; do
+        [[ -n "$local_oid" && ! "$local_oid" =~ ^0+$ ]] || continue
+        [[ "$(git cat-file -t "$local_oid" 2>/dev/null)" == tag ]] || continue
+        git cat-file tag "$local_oid" | awk -v id="${local_oid:0:8}" '
+          /^$/ { exit }
+          /^tagger / && match($0, /<[^<>]*>/) {
+            printf "%s\t%s\t%s\n", id, substr($0, 8, RSTART - 9), substr($0, RSTART + 1, RLENGTH - 2)
+            exit
+          }'
+      done <<<"$refs"
+    } | awk -F'\t' '!($2 == $3 && length($3) == 63 && $3 ~ /^npub1[02-9ac-hj-np-z]+$/) { print "  " $1 " " $2 " <" $3 ">" }' | sort -u)"
+    [[ -z "$bad" ]] || refuse "refusing to publish a name or email that is not an npub, to $remote ($url):
+$bad
+Commit as your npub (webrtc/docs/gitworkshop/GITWORKSHOP_MIGRATION.md, item 8). If these commits are already on $remote, run 'git fetch $remote' and push again."
+
+    top="$(git rev-parse --show-toplevel 2>/dev/null)"
+    tools="${GITWORKSHOP_TOOLS:-$top/webrtc/scripts/gitworkshop}"
+    for f in check-no-real-data.py made-up-allow.txt lib/real-sources.sh lib/export-objects.py; do
+      [[ -f "$tools/$f" ]] || refuse "cannot find $tools/$f, so this push to $url cannot be checked for real data"
+    done
+    source "$tools/lib/real-sources.sh"
+    resolve_real_sources "$top" || refuse "$REAL_SOURCES_ERROR"
+
+    scratch="$(mktemp -d)"
+    trap 'rm -rf -- "$scratch"' EXIT
+    python3 -I -B "$tools/lib/export-objects.py" --out "$scratch" -- "${revs[@]}" \
+      || refuse "could not read what this push adds, so it was not checked"
+    run_guard "$tools" "$scratch" >&2 \
+      || refuse "refusing to publish real data to $remote ($url), listed above (files/<blob>/<path>, or messages/<id>.txt). Every Nostr repository is public."
+  fi
+fi
+
+# The hook that was here before this one (renamed pre-push.previous at
+# install). Its exit code becomes this hook's, so it can still cancel the push.
+previous="$(git rev-parse --git-path hooks)/pre-push.previous"
+if [[ -x "$previous" ]]; then
+  printf '%s' "$refs${refs:+$'\n'}" | "$previous" "$@"
+fi

@@ -22,6 +22,7 @@ export const PAYMENTS_ENABLED = false;
 /** Mirrors the real module's default: offline delivery on. */
 export const CHAT_OFFLINE_DELIVERY = true;
 export const CHAT_MULTI_DEVICE = true;
+export const CHAT_EXTENSION_SIGNER = true;
 export const CHAT_BLOSSOM_URL = "http://localhost:6969";
 /**
  * The STUN baseline. `iceServers.ts` spreads this to build its live config, so it must be a real

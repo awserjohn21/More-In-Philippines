@@ -10,7 +10,6 @@ import CheckCircleIcon from "@mui/icons-material/CheckCircle";
 import api, { extractApiError } from "../../Utils/apiClient";
 import { paywallFetch } from "../../Utils/paywallClient";
 import { showAlert } from "../../Utils/AlertContext";
-import { notifyClient, refundSentDmBody } from "../../Utils/notifyMessaging";
 
 /** Mirrors the Rust `OwedRefund` struct (structs/database.rs) — snake_case, no rename. */
 interface OwedRefund {
@@ -151,16 +150,10 @@ export default function RefundModal({
   const announceSettled = useCallback(async (amountSats: number) => {
     if (settledRef.current) return;
     settledRef.current = true;
-    showAlert("Refund confirmed. The client has been notified.", "success");
-    try {
-      await notifyClient(peerNpub, refundSentDmBody({ amountSats }));
-    } catch (e) {
-      // The refund itself is already settled server-side and the bell notification is
-      // written there too — a chat-delivery hiccup must not read as a failed refund.
-      console.error("notifyClient failed after refund settlement:", e);
-    }
+    // The client's bell notification (refund_settled) is written by the paywall when it settles.
+    showAlert(`Refund of ${amountSats.toLocaleString()} sats confirmed. The client has been notified.`, "success");
     onClose();
-  }, [peerNpub, onClose]);
+  }, [onClose]);
 
   // `announceSettled` is rebuilt whenever the parent passes a new `onClose` identity
   // (LawyerMessages re-renders often — chat polling, websocket ticks — and doesn't

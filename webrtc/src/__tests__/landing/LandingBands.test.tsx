@@ -1,4 +1,4 @@
-/** Landing page bands: dark hero, lawyer band, dark footer; all driven by branding tokens. */
+/** Landing page bands: top bar, lawyer band, dark footer; all driven by branding tokens. */
 
 import { render, screen, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
@@ -6,6 +6,7 @@ import { ThemeProvider } from "@mui/material/styles";
 import App from "../../App";
 import { EMPTY_BRANDING, useBrandingState } from "../../components/States/BrandingState";
 import { applyBranding, lightTheme } from "../../theme";
+import { ANDROID_APP_FILE_ID, ANDROID_APP_URL } from "../../config/androidApp";
 
 jest.mock("../../components/Utils/apiClient", () => ({
   __esModule: true,
@@ -41,16 +42,50 @@ describe("landing bands", () => {
     expect(within(footer).getByRole("button", { name: "Status" })).toBeInTheDocument();
   });
 
-  it("hero shows product name and welcome line", async () => {
+  it("has no hero banner, headline or welcome line", async () => {
     useBrandingState.setState({
-      branding: { ...EMPTY_BRANDING, product_name: "main-dev Law", welcome_line: "Welcome to main-dev Law." },
+      branding: {
+        ...EMPTY_BRANDING,
+        product_name: "main-dev Law",
+        welcome_line: "Welcome to main-dev Law.",
+        banner_headline: "Justice, simplified",
+      },
     });
     renderApp();
-    const hero = await screen.findByTestId("landing-hero");
-    expect(within(hero).getByRole("heading", { name: "main-dev Law" })).toBeInTheDocument();
-    expect(within(hero).getByText("Welcome to main-dev Law.")).toBeInTheDocument();
-    expect(within(hero).getByRole("button", { name: "Log In" })).toBeInTheDocument();
-    expect(within(hero).getByRole("button", { name: "Sign Up" })).toBeInTheDocument();
+    await screen.findByRole("contentinfo");
+    expect(screen.queryByTestId("landing-hero")).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { level: 1 })).not.toBeInTheDocument();
+    expect(screen.queryByText("Welcome to main-dev Law.")).not.toBeInTheDocument();
+    expect(screen.queryByText("Justice, simplified")).not.toBeInTheDocument();
+  });
+
+  it("uses the banner image as the top bar background", async () => {
+    useBrandingState.setState({
+      branding: { ...EMPTY_BRANDING, banner_image_data_url: "data:image/png;base64,AAAA" },
+    });
+    renderApp();
+    const bar = await screen.findByTestId("public-nav");
+    expect(bar).toHaveStyle({ backgroundImage: expect.stringContaining("data:image/png;base64,AAAA") });
+  });
+
+  it("keeps the plain top bar when no image is set", async () => {
+    renderApp();
+    const bar = await screen.findByTestId("public-nav");
+    expect(bar.getAttribute("style") ?? "").not.toContain("data:image");
+  });
+
+  it("top bar badge starts the Android app download straight from Google Drive", async () => {
+    renderApp();
+    const bar = await screen.findByTestId("public-nav");
+    const link = within(bar).getByRole("link", { name: "Get the Android app" });
+    expect(link).toHaveAttribute("href", ANDROID_APP_URL);
+    expect(link).not.toHaveAttribute("target");
+    expect(link).toHaveAttribute("referrerpolicy", "no-referrer");
+    expect(within(link).getByTestId("AndroidIcon")).toBeInTheDocument();
+    expect(ANDROID_APP_FILE_ID).toMatch(/^[\w-]{20,}$/);
+    expect(ANDROID_APP_URL).toBe(
+      `https://drive.usercontent.google.com/download?id=${ANDROID_APP_FILE_ID}&export=download&confirm=t`,
+    );
   });
 
   it("renders with a custom light sidebar colour", async () => {
@@ -60,7 +95,7 @@ describe("landing bands", () => {
       highlight_color: "#C9A24A",
     });
     renderApp(themed);
-    expect(await screen.findByTestId("landing-hero")).toBeInTheDocument();
+    expect(await screen.findByTestId("public-nav")).toBeInTheDocument();
     expect(screen.getByRole("contentinfo")).toBeInTheDocument();
   });
 });

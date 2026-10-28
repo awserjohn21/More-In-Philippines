@@ -6,17 +6,17 @@ applyTo: |
   webrtc/src/**/*.tsx
 ---
 
-# MIL - Online — Error Handling Instructions
+# MoreInLaw - Online — Error Handling Instructions
 
 > These instructions are scoped to all Rust backend, paywall server, and React/TypeScript frontend files.
-> They encode mandatory error handling patterns specific to the MIL - Online codebase.
+> They encode mandatory error handling patterns specific to the MoreInLaw - Online codebase.
 > Follow them when writing new code or modifying existing files, especially with your preferred coding agent.
 
 ---
 
 ## 1. Project Context
 
-MIL - Online is a legal collaboration platform with three distinct runtime targets:
+MoreInLaw - Online is a legal collaboration platform with three distinct runtime targets:
 
 | Target | Location | Framework |
 |---|---|---|

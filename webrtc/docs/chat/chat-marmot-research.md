@@ -23,7 +23,7 @@ unchanged. Companion docs: `chat-architecture-decision.md`,
 ## Why this doc
 
 The attorney suggested we look at replicating **White Noise**
-(https://github.com/marmot-protocol/whitenoise) on MIL - Offline. This explains
+(https://github.com/marmot-protocol/whitenoise) on MoreInLaw - Offline. This explains
 what White Noise actually is, how it compares to our current chat plan, and the
 real roadblocks, so we can choose a direction with eyes open.
 
@@ -65,7 +65,7 @@ real roadblocks, so we can choose a direction with eyes open.
 
 1. **Licensing (most important for a law firm).** White Noise and its code are
    **AGPL-3.0**, a strict copyleft license. If we copy or link their code into
-   MIL - Offline, we would likely be **forced to open-source our own app**, and
+   MoreInLaw - Offline, we would likely be **forced to open-source our own app**, and
    AGPL's network clause is especially aggressive. For a proprietary firm
    product, that is probably unacceptable. **The clean alternative is to adopt
    the open protocol, not their code:** Marmot is an open specification and MLS is
@@ -77,11 +77,11 @@ real roadblocks, so we can choose a direction with eyes open.
    > Only the White Noise **app** (`whitenoise`/`whitenoise-rs`) is AGPL-3.0; the
    > **MDK toolkit (`mdk-core`) and OpenMLS are MIT** (verified via GitHub license
    > API + crates.io). We reuse `mdk-core` (MIT) directly — no clean-room, and
-   > **the MIL - Online web app stays proprietary** (no AGPL, no open-sourcing).
+   > **the MoreInLaw - Online web app stays proprietary** (no AGPL, no open-sourcing).
    > The "adopt the open protocol, not their code" instinct above still holds; it
    > just isn't forced by licensing, because the toolkit is already MIT.
 2. **Different technology stack.** White Noise is **Flutter + Rust**.
-   MIL - Offline is **Tauri** (Rust core + web frontend). We cannot drop White
+   MoreInLaw - Offline is **Tauri** (Rust core + web frontend). We cannot drop White
    Noise in as-is. "Replicating it" realistically means **reusing the Rust/MLS
    core inside VD's Tauri backend and building our own web UI** on top. That is a
    significant effort, not a copy-paste.
@@ -99,7 +99,7 @@ real roadblocks, so we can choose a direction with eyes open.
   VD WebView. It is the **near-term path** for the WebView MVP and continues
   unchanged.
 - **Marmot/MLS (White Noise style)** is **native**. It would be the **future,
-  native MIL - Offline messenger**: the strongest-security option, and the right
+  native MoreInLaw - Offline messenger**: the strongest-security option, and the right
   place for SQLite-class native storage too, if and when we decide to go native.
 
 ## Recommendation — SUPERSEDED (see chat-marmot-decision.md)
@@ -123,7 +123,7 @@ real roadblocks, so we can choose a direction with eyes open.
 
 - Are we willing to build a Marmot/MLS client from the open protocol (to avoid
   AGPL), given the larger effort?
-- Is a fully native MIL - Offline messenger a goal worth the investment, or is the
+- Is a fully native MoreInLaw - Offline messenger a goal worth the investment, or is the
   web chat enough for our clients and lawyers?
 - Do we actually need **group chat**? MLS's biggest advantage is groups; if we
   only ever need one-to-one, NIP-17 may be sufficient.

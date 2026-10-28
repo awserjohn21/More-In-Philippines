@@ -14,7 +14,9 @@
 // Node type-stripping alone is enough to load this module.
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
+import { finalizeEvent, nip44 } from "nostr-tools";
 import * as transport from "../src/components/Utils/mlsTransport.ts";
+import { extensionSigner, secretKeySigner, type ChatSigner } from "../src/components/Utils/chatSigner.ts";
 
 const pkg = fileURLToPath(new URL("../src/mls-wasm-pkg/", import.meta.url));
 const { default: init, MlsEngine } = await import(pkg + "mls_wasm.js");
@@ -31,11 +33,11 @@ const tick = () => new Promise((r) => setTimeout(r, 0));
 
 // Wrap a wasm MlsEngine into the async MlsSession shape (what createEngine does
 // in mlsEngine.ts, minus the browser `?url` wasm load).
-const session = (sk: string) => {
-  const e = MlsEngine.create(sk);
+const session = (signer: ChatSigner) => {
+  const e = MlsEngine.createForPubkey(signer.pubkeyHex);
   return {
     publicKeyHex: async () => e.publicKeyHex(),
-    createKeyPackage: async (r: string[]) => e.createKeyPackage(r),
+    createUnsignedKeyPackage: async (r: string[]) => e.createUnsignedKeyPackage(r),
     createGroup: async (kp: string, r: string[], kind = "dm") => JSON.parse(e.createGroup(kp, r, kind)),
     joinGroup: async (w: string, wid: string) => JSON.parse(e.joinGroup(w, wid)),
     createMessage: async (id: string, t: string) => e.createMessage(id, t, "[]"),
@@ -84,44 +86,68 @@ const fakeRelay = () => {
   };
 };
 
+// A NIP-07 extension backed by a real key, doing what nos2x's background.js does, so the
+// extension signer runs its real NIP-59 path against the real engine and transport.
+const fakeExtensionSigner = (skHex: string) => {
+  const sk = hexToBytes(skHex);
+  const provider = {
+    signEvent: async (t: any) => finalizeEvent(t, sk),
+    nip44: {
+      encrypt: async (peer: string, text: string) => nip44.encrypt(text, nip44.getConversationKey(sk, peer)),
+      decrypt: async (peer: string, text: string) => nip44.decrypt(text, nip44.getConversationKey(sk, peer)),
+    },
+  };
+  return extensionSigner(provider, secretKeySigner(sk).pubkeyHex);
+};
+const nsec = (skHex: string) => secretKeySigner(hexToBytes(skHex));
+
 // --- flow ------------------------------------------------------------------
-const relays = ["ws://fake"];
-const pool = fakeRelay();
-const aliceSk = secretHex();
-const bobSk = secretHex();
-const alice = session(aliceSk);
-const bob = session(bobSk);
-const alicePub = await alice.publicKeyHex();
-const bobPub = await bob.publicKeyHex();
+// Alice invites Bob and sends "Hi Bob!", once per pairing of login kinds: an extension user and a
+// private-key user must be able to start a chat in either direction.
+const run = async (label: string, aliceSigner: ChatSigner, bobSigner: ChatSigner): Promise<boolean> => {
+  const relays = ["ws://fake"];
+  const pool = fakeRelay();
+  const alice = session(aliceSigner);
+  const bob = session(bobSigner);
+  const alicePub = await alice.publicKeyHex();
+  const bobPub = await bob.publicKeyHex();
 
-let received: any = null;
-let joined = false;
-const bobInbox = transport.openInbox(
-  bob, bobPub, hexToBytes(bobSk), relays,
-  { onMessage: (m) => (received = m), onGroupJoined: () => (joined = true) },
-  pool as any,
-);
+  let received: any = null;
+  let joined = false;
+  const bobInbox = transport.openInbox(
+    bob as any, bobSigner, relays,
+    { onMessage: (m) => (received = m), onGroupJoined: () => (joined = true) },
+    pool as any,
+  );
 
-await transport.publishKeyPackage(bob, relays, pool as any);
-await tick();
-const bobKp = await transport.fetchPeerKeyPackage(bobPub, relays, pool as any);
-if (!bobKp) throw new Error("Alice could not fetch Bob's key package");
+  await transport.publishKeyPackage(bob as any, bobSigner, relays, pool as any);
+  await tick();
+  const bobKp = await transport.fetchPeerKeyPackage(bobPub, relays, pool as any);
+  if (!bobKp) throw new Error(`${label}: Alice could not fetch Bob's key package`);
 
-const group = await alice.createGroup(bobKp.eventJson, relays);
-await transport.sendWelcome(group.welcomeRumors[0], bobPub, hexToBytes(aliceSk), relays, pool as any);
-await tick(); await tick(); // let Bob unwrap + join + subscribe
+  const group = await alice.createGroup(bobKp.eventJson, relays);
+  await transport.sendWelcome(group.welcomeRumors[0], bobPub, aliceSigner, relays, pool as any);
+  for (let i = 0; i < 6; i++) await tick(); // let Bob unwrap (extension calls are async) + join + subscribe
 
-const messageEvent = await alice.createMessage(group.mlsGroupId, "Hi Bob!");
-await transport.sendGroupMessage(messageEvent, relays, pool as any);
-await tick(); await tick(); // let Bob decrypt
+  const messageEvent = await alice.createMessage(group.mlsGroupId, "Hi Bob!");
+  await transport.sendGroupMessage(messageEvent, relays, pool as any);
+  for (let i = 0; i < 4; i++) await tick(); // let Bob decrypt
 
-bobInbox.close();
+  bobInbox.close();
 
-const ok =
-  joined &&
-  received &&
-  received.type === "message" &&
-  received.content === "Hi Bob!" &&
-  received.sender === alicePub;
-console.log(`inbox joined=${joined} received=${JSON.stringify(received)} ${ok ? "OK" : "FAIL"}`);
-process.exit(ok ? 0 : 1);
+  const ok =
+    joined &&
+    received &&
+    received.type === "message" &&
+    received.content === "Hi Bob!" &&
+    received.sender === alicePub;
+  console.log(`${label}: inbox joined=${joined} received=${JSON.stringify(received)} ${ok ? "OK" : "FAIL"}`);
+  return Boolean(ok);
+};
+
+const results = [
+  await run("private key -> private key", nsec(secretHex()), nsec(secretHex())),
+  await run("extension -> private key", fakeExtensionSigner(secretHex()), nsec(secretHex())),
+  await run("private key -> extension", nsec(secretHex()), fakeExtensionSigner(secretHex())),
+];
+process.exit(results.every(Boolean) ? 0 : 1);

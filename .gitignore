@@ -113,6 +113,9 @@ docs/plan-docs/
 webrtc/docs/plan-docs/
 UI-UX-REWORK-PROGRESS-2026-07-21.md
 HANDOFF*.md
+webrtc/docs/gitworkshop/GITWORKSHOP_STATE.md
+# Which npub is which GitHub account (to-github.sh); the .example.txt is committed
+webrtc/gitworkshop-authors.txt
 
 # Ignore the local Graphify skill configuration for Claude Code
 .claude/

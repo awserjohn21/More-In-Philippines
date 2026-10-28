@@ -13,6 +13,7 @@
 // (mirrors verify-relay.ts / verify-stale-welcome.ts's own loading pattern).
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
+import { secretKeySigner } from "../src/components/Utils/chatSigner.ts";
 
 const pkg = fileURLToPath(new URL("../src/mls-wasm-pkg/", import.meta.url));
 const { default: init, MlsEngine } = await import(pkg + "mls_wasm.js");
@@ -21,9 +22,16 @@ await init({ module_or_path: await readFile(pkg + "mls_wasm_bg.wasm") });
 const secretHex = () =>
   [...crypto.getRandomValues(new Uint8Array(32))].map((b) => b.toString(16).padStart(2, "0")).join("");
 
-const session = (e: any) => ({
+const hexToBytes = (h: string) => new Uint8Array(h.match(/.{2}/g)!.map((b) => parseInt(b, 16)));
+const signerOf = (sk: string) => secretKeySigner(hexToBytes(sk));
+
+const session = (e: any, sk: string) => ({
   publicKeyHex: async () => e.publicKeyHex(),
-  createKeyPackage: async (r: string[]) => e.createKeyPackage(r),
+  createKeyPackage: async (r: string[]) => {
+    // The engine holds only a public key; the chat signer signs its key package.
+    const { kind, tags, content, created_at } = JSON.parse(e.createUnsignedKeyPackage(r));
+    return JSON.stringify(await signerOf(sk).signEvent({ kind, tags, content, created_at }));
+  },
   createGroup: async (kp: string, r: string[], kind = "dm") => JSON.parse(e.createGroup(kp, r, kind)),
   joinGroup: async (w: string, wid: string) => JSON.parse(e.joinGroup(w, wid)),
   createMessage: async (id: string, t: string) => e.createMessage(id, t, "[]"),
@@ -37,8 +45,8 @@ const relays = ["ws://localhost:8080"];
 const aliceSk = secretHex();
 const bobSk = secretHex();
 
-let alice = session(MlsEngine.create(aliceSk));
-const bob = session(MlsEngine.create(bobSk));
+let alice = session(MlsEngine.createForPubkey(signerOf(aliceSk).pubkeyHex), aliceSk);
+const bob = session(MlsEngine.createForPubkey(signerOf(bobSk).pubkeyHex), bobSk);
 
 // Alice creates a group with Bob and sends a first message before any
 // snapshotting happens.
@@ -54,7 +62,7 @@ await bob.processMessage(firstMessage);
 // mirroring what a page reload does today (a fresh MdkMemoryStorage).
 const snapshot = await alice.exportSnapshot();
 if (!snapshot || snapshot.length === 0) throw new Error("exportSnapshot returned empty");
-alice = session(MlsEngine.createWithSnapshot(aliceSk, snapshot));
+alice = session(MlsEngine.createForPubkeyWithSnapshot(signerOf(aliceSk).pubkeyHex, snapshot), aliceSk);
 
 // (a) Known state survived the reload.
 const groups = await alice.getGroups();

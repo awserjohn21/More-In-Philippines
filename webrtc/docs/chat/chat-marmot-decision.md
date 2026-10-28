@@ -7,11 +7,11 @@
 `chat-marmot-poc-findings.md`, `chat-nostr-epic.md`.
 
 ## 1. Decision (TL;DR)
-Pivot the MIL - Online **web** chat off NIP-17 onto **Marmot/MLS (MLS-over-Nostr)**
+Pivot the MoreInLaw - Online **web** chat off NIP-17 onto **Marmot/MLS (MLS-over-Nostr)**
 using `mdk-core` compiled to WebAssembly — the same protocol family VD-mobile
 will run via `whitenoise-rs`. The shipped NIP-17 stack (T1–T5) becomes the
 **fallback behind the `CHAT_TRANSPORT` flag, not the primary**. Licensing:
-`mdk-core` and OpenMLS are **MIT**, so reusing them keeps MIL - Online web
+`mdk-core` and OpenMLS are **MIT**, so reusing them keeps MoreInLaw - Online web
 **proprietary** (no AGPL) — we **reuse `mdk-core` directly**, the fastest,
 PoC-proven path, rather than clean-rooming on OpenMLS. (See §5.)
 
@@ -65,7 +65,7 @@ crates.io API, raw LICENSE files):
   **`whitenoise`** (the app) = **AGPL-3.0**.
 
 The AD-54 PoC and the web build use **`mdk-core` (MIT)** plus our own
-UI/relay/storage — **not** `whitenoise-rs`. So **MIL - Online web carries no
+UI/relay/storage — **not** `whitenoise-rs`. So **MoreInLaw - Online web carries no
 copyleft and stays proprietary**: there is no AGPL obligation and no whole-app
 open-sourcing. AGPL applies only to the White Noise *application* code, which we
 do not use.

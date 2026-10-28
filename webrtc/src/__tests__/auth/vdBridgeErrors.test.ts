@@ -1,5 +1,6 @@
 import {
   answerVdErrorRequest,
+  bridgeErrorReply,
   errorsForVd,
   isVdOrigin,
 } from "../../components/Auth/vdBridge";
@@ -66,5 +67,33 @@ describe("VD error-lines request", () => {
     ["", "http://localhost", "tauri://localhost.evil.example", "https://evil.example/tauri.localhost"].forEach(
       (o) => expect(isVdOrigin(o)).toBe(false)
     );
+  });
+});
+
+describe("bridgeErrorReply", () => {
+  const axiosError = (data: unknown) => ({
+    message: "Request failed with status code 404",
+    response: { data },
+  });
+
+  it("returns the server's sentence and code from an ApiError body", () => {
+    expect(
+      bridgeErrorReply(axiosError({ error: "This key isn't registered on MoreInLaw", code: "USER_NOT_FOUND" }))
+    ).toEqual({ detail: "This key isn't registered on MoreInLaw", code: "USER_NOT_FOUND" });
+  });
+
+  it("falls back to a message field, then to the error's own message", () => {
+    expect(bridgeErrorReply(axiosError({ message: "old shape" }))).toEqual({
+      detail: "old shape",
+      code: undefined,
+    });
+    expect(bridgeErrorReply(axiosError({}))).toEqual({
+      detail: "Request failed with status code 404",
+      code: undefined,
+    });
+  });
+
+  it("has a last-resort sentence for something that is not an error", () => {
+    expect(bridgeErrorReply(undefined)).toEqual({ detail: "bridge login failed", code: undefined });
   });
 });

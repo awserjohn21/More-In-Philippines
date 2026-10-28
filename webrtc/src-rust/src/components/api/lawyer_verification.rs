@@ -365,6 +365,15 @@ fn verification_state(
     }
 }
 
+/// Where the approved lawyer's watermarked copy stands. Pure so the precedence is testable.
+fn watermarked_copy_state(has_hash: bool, keys_present: bool) -> &'static str {
+    match (has_hash, keys_present) {
+        (true, true) => "ready",
+        (true, false) => "destroyed",
+        (false, _) => "preparing",
+    }
+}
+
 /// Why a revoked verification ended, for the lawyer's own status; empty for any other status, so a
 /// lawyer back in review or approved again is never shown an old reason. The phone app shows these
 /// in a "Why" card. A revoke from before reasons were kept reads as null, which the app treats as
@@ -459,10 +468,37 @@ pub async fn get_status(claims: Claims, pool: web::Data<PgPool>) -> Result<HttpR
         .flatten()
         .map(|e| e.to_rfc3339_opts(chrono::SecondsFormat::Secs, true));
     let rejection_feedback = (status == "rejected").then_some(feedback).flatten();
+
+    let mut watermarked_copy: Option<&'static str> = None;
+    let mut fetched_at: Option<String> = None;
+    if matches!(status, "active" | "expired") {
+        let sub: Option<(bool, bool, Option<chrono::DateTime<chrono::Utc>>)> = sqlx::query_as(
+            "SELECT watermark_hash IS NOT NULL,
+                    (watermark_file_key IS NOT NULL AND watermark_affidavit_key IS NOT NULL
+                     AND watermark_id_card_key IS NOT NULL),
+                    watermark_fetched_at
+               FROM affidavit_screening_submissions
+              WHERE lawyer_id = $1 AND status = 'approved'
+              ORDER BY updated_at DESC LIMIT 1",
+        )
+        .bind(claims.user_id)
+        .fetch_optional(pool.get_ref())
+        .await
+        .map_err(|e| {
+            error!(error = ?e, "DB error loading watermarked copy state");
+            ApiError::Db(e)
+        })?;
+        if let Some((has_hash, keys, fetched)) = sub {
+            watermarked_copy = Some(watermarked_copy_state(has_hash, keys));
+            fetched_at = fetched.map(|t| t.to_rfc3339_opts(chrono::SecondsFormat::Secs, true));
+        }
+    }
     let mut body = serde_json::json!({
         "status": status,
         "expires_at": expires_at,
         "rejection_feedback": rejection_feedback,
+        "watermarked_copy": watermarked_copy,
+        "watermarked_copy_fetched_at": fetched_at,
     });
     if let Some(obj) = body.as_object_mut() {
         obj.extend(revocation_fields(
@@ -600,6 +636,21 @@ pub async fn get_watermarked_copy(
         },
     )
     .await;
+
+    // The receipt is bookkeeping: a failed write must not cost the lawyer their download.
+    if let Err(e) = sqlx::query(
+        "UPDATE affidavit_screening_submissions
+            SET watermark_fetched_at = COALESCE(watermark_fetched_at, NOW()),
+                watermark_last_fetched_at = NOW(),
+                watermark_fetch_count = watermark_fetch_count + 1
+          WHERE id = $1",
+    )
+    .bind(submission_id)
+    .execute(pool)
+    .await
+    {
+        error!(error = ?e, submission_id, "failed to record watermarked copy receipt");
+    }
 
     Ok(HttpResponse::Ok()
         .insert_header(("Cache-Control", "no-store"))
@@ -878,6 +929,14 @@ mod tests {
     use aes_gcm::{Aes256Gcm, Key};
     use nostr::{EventBuilder, Keys, Kind, Timestamp};
     use serde_json::{json, Value};
+
+    #[test]
+    fn watermarked_copy_states() {
+        assert_eq!(watermarked_copy_state(true, true), "ready");
+        assert_eq!(watermarked_copy_state(true, false), "destroyed");
+        assert_eq!(watermarked_copy_state(false, false), "preparing");
+        assert_eq!(watermarked_copy_state(false, true), "preparing");
+    }
 
     const NOW: i64 = 1_800_000_000;
     const WRAPPED: &str = "wrapped-key-payload";

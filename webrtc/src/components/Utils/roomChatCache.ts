@@ -1,7 +1,6 @@
 import { openDB, deleteDB, type IDBPDatabase } from "idb";
-import { nip19, getPublicKey } from "nostr-tools";
 import type { RoomChatMessage } from "./roomMlsManager";
-import { getNamespacedAccountInfo } from "./AuthContext";
+import { chatIdentityHex } from "./chatSignerAccount";
 
 /**
  * Per-room IndexedDB persistence for the lawyer's video-room chat history.
@@ -51,27 +50,18 @@ const log = (...args: unknown[]) => console.debug("[room-chat-cache]", ...args);
 const canUseIndexedDB = () => typeof indexedDB !== "undefined";
 
 /**
- * Which account these rows belong to: the owner's pubkey hex, derived from
- * the stored nsec — the same account source `MlsChatSocket` reads, so it
- * resolves synchronously and agrees with whatever identity the chat itself is
- * running as, with no dependence on the in-memory auth store (which is empty
- * until an async refresh lands after a reload).
+ * Which account these rows belong to: the owner's pubkey hex, from the same
+ * account source the chat signer reads (`chatIdentityHex`), so it resolves
+ * synchronously and agrees with whatever identity the chat itself is running as,
+ * with no dependence on the in-memory auth store (which is empty until an async
+ * refresh lands after a reload).
  *
- * Null when there's no usable key — a NIP-07 signer, or no session. Callers
+ * Null when chat can't run for this session at all. Callers
  * skip persistence entirely in that case rather than falling back to a shared
  * name, which would recreate the cross-account pooling this key exists to stop.
  */
 export function resolveRoomChatOwnerKey(): string | null {
-  try {
-    const { nsec } = getNamespacedAccountInfo();
-    if (typeof nsec !== "string") {
-      return null;
-    }
-    const decoded = nip19.decode(nsec);
-    return decoded.type === "nsec" ? getPublicKey(decoded.data as Uint8Array) : null;
-  } catch {
-    return null;
-  }
+  return chatIdentityHex();
 }
 
 /** Everything before the epoch. The trailing `-` matters: without it room 12's

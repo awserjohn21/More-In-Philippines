@@ -68,8 +68,8 @@ export default function VdBridgeNavigator() {
 
   useEffect(() => {
     // Only the landing page moves on, to wherever a normal login sends that
-    // role. Anywhere else the user asked for that page (Browse attorneys opens
-    // `/lawyers`), so they stay on it, now signed in.
+    // role (Browse attorneys lands there: `/lawyers` redirects to `/`). Anywhere
+    // else the user asked for that page, so they stay on it, now signed in.
     //
     // `replace`: the landing page is one the user never chose to see. Left
     // behind as a back step, back from the dashboard lands on it and it

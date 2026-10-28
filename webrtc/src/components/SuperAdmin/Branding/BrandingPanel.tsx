@@ -1,9 +1,12 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+// Branding: the Host sets this deployment's name, welcome line, colours and brand mark. When it
+// goes wrong the Host sees a preview that doesn't match the saved app, colours that didn't stick
+// after "Save for everyone", or a logo refused as too large or the wrong type.
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  Alert, Box, Button, Card, CircularProgress, Collapse, Divider, Stack, TextField, ToggleButton,
+  Alert, Box, Button, Card, CircularProgress, Collapse, Stack, TextField, ToggleButton,
   ToggleButtonGroup, Typography,
 } from "@mui/material";
-import { ThemeProvider } from "@mui/material/styles";
+import { ThemeProvider, alpha, getContrastRatio } from "@mui/material/styles";
 import BalanceIcon from "@mui/icons-material/Balance";
 import GavelIcon from "@mui/icons-material/Gavel";
 import AccountBalanceIcon from "@mui/icons-material/AccountBalance";
@@ -11,13 +14,16 @@ import DescriptionIcon from "@mui/icons-material/Description";
 import ShieldIcon from "@mui/icons-material/Shield";
 import PolicyIcon from "@mui/icons-material/Policy";
 import WorkspacesIcon from "@mui/icons-material/Workspaces";
+import CheckIcon from "@mui/icons-material/Check";
 import api, { extractApiError } from "../../Utils/apiClient";
 import { showAlert, showConfirm } from "../../Utils/AlertContext";
-import { HostPageHeader } from "../hostChrome";
+import { HostPageHeader, SaveBar, StatusPill } from "../hostChrome";
 import { useThemeState } from "../../States/ThemeState";
 import { useBrandingState, type HostBranding, DEFAULT_PRODUCT_NAME } from "../../States/BrandingState";
 import { lightTheme, darkTheme, applyBranding } from "../../../theme";
 import { BRAND_PALETTES, matchPalette, isDefaultSelection, shouldExposeCustom } from "./brandingThemes";
+import BrandingHelper from "./BrandingHelper";
+import { landingBandBackground, landingDeepest, topBarBackground } from "../../Landing/landingHero";
 
 /** Must match `BRAND_ICON_KEYS` in `src-rust/.../structs/host_branding.rs`. */
 const ICON_CHOICES = [
@@ -33,6 +39,7 @@ const ICON_CHOICES = [
 /** Mirrors the server's ceiling so an oversized file is refused before it is read, not after. */
 const MAX_LOGO_BYTES = 256 * 1024;
 const ACCEPTED_LOGO_TYPES = ["image/png", "image/jpeg", "image/webp"];
+const MAX_BANNER_BYTES = 2 * 1024 * 1024;
 
 const HEX = /^#[0-9a-fA-F]{6}$/;
 
@@ -41,6 +48,9 @@ const HEX = /^#[0-9a-fA-F]{6}$/;
 const ACCENT_PRESETS = ["#1f6f78", "#8c5c46", "#1f3a5f", "#2c6a50", "#7b2d3b", "#44546a"] as const;
 const SIDEBAR_PRESETS = ["#102d37", "#14181c", "#16243a", "#262b2e", "#2f2a26", "#1c2b25"] as const;
 const HIGHLIGHT_PRESETS = ["#b8860b", "#c98a00", "#7a9a7e", "#a0522d", "#5f8fa8", "#8d6e63"] as const;
+
+/** WCAG AA for body-size text. */
+const READABLE_RATIO = 4.5;
 
 /**
  * The custom-colour affordance. A bare `input[type=color]` paints itself with its own value,
@@ -77,7 +87,16 @@ function CustomColorButton({ label, value, onChange }: {
 /** Stands in for a palette colour on the "Default" tile, which has no colours of its own. */
 const DEFAULT_SWATCH = "#c9c4bd";
 
-/** One colour scheme: three stacked bands, so the combination is what gets judged, not a dot. */
+/** A strip of equal colour bands: the combination is what gets judged, not a dot. */
+function ColourStrip({ colours }: { colours: readonly string[] }) {
+  return (
+    <Box aria-hidden sx={{ display: "flex", height: 48, borderRadius: "8px", overflow: "hidden" }}>
+      {colours.map((c, i) => <Box key={i} sx={{ flex: 1, bgcolor: c }} />)}
+    </Box>
+  );
+}
+
+/** One colour scheme as a compact card: its strip, its name, and a tick when chosen. */
 function PaletteChoice({ name, swatches, selected, onSelect }: {
   name: string; swatches: readonly string[]; selected: boolean; onSelect: () => void;
 }) {
@@ -90,23 +109,18 @@ function PaletteChoice({ name, swatches, selected, onSelect }: {
       onClick={onSelect}
       onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onSelect(); } }}
       sx={{
-        cursor: "pointer", borderRadius: 1, p: 0.75,
-        border: "2px solid",
+        cursor: "pointer", borderRadius: "10px", p: 0.75, minWidth: 0,
+        display: "flex", flexDirection: "column", gap: 0.75,
+        border: "1px solid",
         borderColor: selected ? "primary.main" : "divider",
+        bgcolor: selected ? "action.selected" : "transparent",
       }}
     >
-      <Box sx={{ display: "flex", height: 34, borderRadius: 0.5, overflow: "hidden" }}>
-        {swatches.map((c, i) => (
-          <Box key={i} sx={{ flex: i === 1 ? 1.6 : 1, bgcolor: c }} />
-        ))}
+      <ColourStrip colours={swatches} />
+      <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 0.5, minWidth: 0 }}>
+        <Typography noWrap sx={{ fontSize: "0.74rem" }}>{name}</Typography>
+        {selected && <CheckIcon aria-hidden sx={{ fontSize: 14, color: "primary.main", flexShrink: 0 }} />}
       </Box>
-      <Typography
-        variant="caption"
-        sx={{ mt: 0.5, display: "block", textAlign: "center", lineHeight: 1.2 }}
-        color={selected ? "primary.main" : "text.secondary"}
-      >
-        {name}
-      </Typography>
     </Box>
   );
 }
@@ -185,19 +199,46 @@ function ColorField({ label, help, value, presets, onChange }: ColorFieldProps) 
   );
 }
 
+/** The editable fields, as last saved: the save bar compares against these. */
+interface BrandingFields {
+  productName: string;
+  welcomeLine: string;
+  accent: string;
+  sidebar: string;
+  highlight: string;
+  iconKey: string;
+  logo: string | null;
+  bannerImage: string | null;
+}
+
+const fieldsOf = (b: HostBranding): BrandingFields => ({
+  productName: b.product_name ?? "",
+  welcomeLine: b.welcome_line ?? "",
+  accent: b.accent_color ?? "",
+  sidebar: b.sidebar_color ?? "",
+  highlight: b.highlight_color ?? "",
+  iconKey: b.icon_key ?? "",
+  logo: b.logo_data_url ?? null,
+  bannerImage: b.banner_image_data_url ?? null,
+});
+
+const sectionLabelSx = { fontSize: "0.6rem", letterSpacing: "0.16em", textTransform: "uppercase", color: "text.secondary" } as const;
+
 /**
  * Super-Admin-only branding pane: product name, three palette tokens, and an icon or uploaded
  * logo, for white-labelling an instance under a firm's own identity.
  *
  * The preview is a real `ThemeProvider` over the edited values rather than a mock-up, so what
- * it shows is what `applyBranding` will actually produce — the same function the app runs.
+ * it shows is what `applyBranding` will actually produce — the same function the app runs. It
+ * has its own light/dark switch, so a Host can check the mode they are not using before saving
+ * for everyone.
  *
  * An empty field clears that value back to the built-in default; the server reads `""` as
  * "clear" and an omitted key as "leave alone".
  */
 function BrandingPanel() {
   const setStoreBranding = useBrandingState((s) => s.set);
-  const mode = useThemeState((s) => s.mode);
+  const appMode = useThemeState((s) => s.mode);
 
   const [productName, setProductName] = useState("");
   const [welcomeLine, setWelcomeLine] = useState("");
@@ -206,22 +247,33 @@ function BrandingPanel() {
   const [highlight, setHighlight] = useState("");
   const [iconKey, setIconKey] = useState("");
   const [logo, setLogo] = useState<string | null>(null);
+  const [bannerImage, setBannerImage] = useState<string | null>(null);
+  const [saved, setSaved] = useState<BrandingFields | null>(null);
+  const [previewMode, setPreviewMode] = useState<"light" | "dark">(appMode === "dark" ? "dark" : "light");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   /** Opened on load only for colours no scheme accounts for; a manual toggle wins after that. */
   const [showCustom, setShowCustom] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
+  const bannerRef = useRef<HTMLInputElement>(null);
 
-  const hydrate = (b: HostBranding) => {
-    setProductName(b.product_name ?? "");
-    setWelcomeLine(b.welcome_line ?? "");
-    setAccent(b.accent_color ?? "");
-    setSidebar(b.sidebar_color ?? "");
-    setHighlight(b.highlight_color ?? "");
-    setIconKey(b.icon_key ?? "");
-    setLogo(b.logo_data_url ?? null);
-  };
+  const restore = useCallback((f: BrandingFields) => {
+    setProductName(f.productName);
+    setWelcomeLine(f.welcomeLine);
+    setAccent(f.accent);
+    setSidebar(f.sidebar);
+    setHighlight(f.highlight);
+    setIconKey(f.iconKey);
+    setLogo(f.logo);
+    setBannerImage(f.bannerImage);
+  }, []);
+
+  const hydrate = useCallback((b: HostBranding) => {
+    const f = fieldsOf(b);
+    restore(f);
+    setSaved(f);
+  }, [restore]);
 
   useEffect(() => {
     let cancelled = false;
@@ -242,22 +294,31 @@ function BrandingPanel() {
       }
     })();
     return () => { cancelled = true; };
-  }, []);
+  }, [hydrate]);
 
   const previewTheme = useMemo(
-    () => applyBranding(mode === "dark" ? darkTheme : lightTheme, {
+    () => applyBranding(previewMode === "dark" ? darkTheme : lightTheme, {
       accent_color: accent,
       sidebar_color: sidebar,
       highlight_color: highlight,
     }),
-    [mode, accent, sidebar, highlight],
+    [previewMode, accent, sidebar, highlight],
   );
 
   const selection = { accent, sidebar, highlight };
   const activePalette = matchPalette(selection);
   const isDefaultScheme = isDefaultSelection(selection);
+  const isCustom = !isDefaultScheme && !activePalette;
 
   const anyInvalid = [accent, sidebar, highlight].some((c) => c !== "" && !HEX.test(c));
+
+  const current: BrandingFields = {
+    productName, welcomeLine, accent, sidebar, highlight, iconKey, logo, bannerImage,
+  };
+  const dirty = saved !== null && (Object.keys(current) as (keyof BrandingFields)[]).some((k) => current[k] !== saved[k]);
+
+  const buttonRatio = getContrastRatio(previewTheme.palette.primary.main, previewTheme.palette.primary.contrastText);
+  const readable = buttonRatio >= READABLE_RATIO;
 
   const onPickLogo = (file: File) => {
     if (!ACCEPTED_LOGO_TYPES.includes(file.type)) {
@@ -274,7 +335,26 @@ function BrandingPanel() {
     reader.readAsDataURL(file);
   };
 
+  const onPickBanner = (file: File) => {
+    if (!ACCEPTED_LOGO_TYPES.includes(file.type)) {
+      showAlert("The top bar image must be a PNG, JPEG or WebP image.", "warning");
+      return;
+    }
+    if (file.size > MAX_BANNER_BYTES) {
+      showAlert(`The top bar image must be smaller than ${MAX_BANNER_BYTES / (1024 * 1024)} MB.`, "warning");
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => setBannerImage(typeof reader.result === "string" ? reader.result : null);
+    reader.onerror = () => showAlert("That file could not be read.", "danger");
+    reader.readAsDataURL(file);
+  };
+
   const save = async () => {
+    if (anyInvalid) {
+      showAlert("Fix the highlighted colour before saving.", "warning");
+      return;
+    }
     setSaving(true);
     setError(null);
     try {
@@ -287,6 +367,7 @@ function BrandingPanel() {
         highlight_color: highlight,
         icon_key: iconKey,
         logo_data_url: logo ?? "",
+        banner_image_data_url: bannerImage,
       });
       hydrate(data);
       // Push into the shared store so the rest of the app rebrands without a reload.
@@ -307,7 +388,7 @@ function BrandingPanel() {
   const resetAll = async () => {
     const confirmed = await showConfirm(
       "Reset branding to defaults?",
-      "This clears the name, colours and logo for everyone on this deployment, and cannot be undone.",
+      "This clears the name, colours, logo and banner for everyone on this deployment, and cannot be undone.",
       "Reset",
       "Cancel",
     );
@@ -319,6 +400,7 @@ function BrandingPanel() {
       const { data } = await api.put<HostBranding>("/api/host/branding", {
         product_name: "", welcome_line: "", accent_color: "", sidebar_color: "",
         highlight_color: "", icon_key: "", logo_data_url: "",
+        banner_headline: null, banner_image_data_url: null,
       });
       hydrate(data);
       setStoreBranding(data);
@@ -336,55 +418,56 @@ function BrandingPanel() {
 
   const ActiveIcon = ICON_CHOICES.find((c) => c.key === iconKey)?.Icon ?? BalanceIcon;
   const previewName = (productName.trim() || DEFAULT_PRODUCT_NAME).toUpperCase();
+  const brand = previewTheme.palette.brand;
+  const effective = [
+    { label: "Sidebar", value: sidebar, shown: brand.sidebar },
+    { label: "Accent", value: accent, shown: previewTheme.palette.primary.main },
+    { label: "Highlight", value: highlight, shown: brand.gold },
+  ];
 
   return (
     <Box>
-      <HostPageHeader
-        title="Branding"
-        eyebrow="White-labelling"
-      />
+      <HostPageHeader title="Branding" eyebrow="White-labelling" />
       <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
         Name, colours and logo for this deployment. Leave a field empty to keep the built-in default.
       </Typography>
 
       {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
 
-      <Stack direction={{ xs: "column", md: "row" }} spacing={2} sx={{ alignItems: "flex-start" }}>
-        <Card sx={{ p: 2.5, flex: 1, minWidth: 0 }}>
-          <Stack spacing={2.5}>
-            <TextField
-              label="Product name"
-              value={productName}
-              onChange={(e) => setProductName(e.target.value)}
-              placeholder={DEFAULT_PRODUCT_NAME}
-              size="small"
-              fullWidth
-              slotProps={{ htmlInput: { maxLength: 60 } }}
-              helperText="Shown in the wordmark, page titles and exported files."
-            />
+      <Box sx={{ display: "flex", flexWrap: "wrap", gap: 2.5, alignItems: "flex-start" }}>
+        <Stack spacing={2} sx={{ flex: "1 1 400px", minWidth: 0 }}>
+          <Card sx={{ p: 2.25 }}>
+            <Stack spacing={2}>
+              <Typography sx={sectionLabelSx}>Name &amp; welcome</Typography>
+              <TextField
+                label="Product name"
+                value={productName}
+                onChange={(e) => setProductName(e.target.value)}
+                placeholder={DEFAULT_PRODUCT_NAME}
+                size="small"
+                fullWidth
+                slotProps={{ htmlInput: { maxLength: 60 } }}
+                helperText="Shown in the wordmark, page titles and exported files."
+              />
+              <TextField
+                label="Welcome line"
+                value={welcomeLine}
+                onChange={(e) => setWelcomeLine(e.target.value)}
+                size="small"
+                fullWidth
+                slotProps={{ htmlInput: { maxLength: 160 } }}
+                helperText={`Shown on the About page. Leave empty to show nothing. ${welcomeLine.length}/160`}
+              />
+            </Stack>
+          </Card>
 
-            <TextField
-              label="Welcome line"
-              value={welcomeLine}
-              onChange={(e) => setWelcomeLine(e.target.value)}
-              size="small"
-              fullWidth
-              slotProps={{ htmlInput: { maxLength: 160 } }}
-              helperText={`Shown under your name on the home page. Leave empty to show nothing. ${welcomeLine.length}/160`}
-            />
-
-            <Divider />
-
-            <Box>
-              <Typography variant="subtitle2" sx={{ mb: 0.25 }}>Colour scheme</Typography>
-              <Typography variant="caption" color="text.secondary" sx={{ mb: 1.25, display: "block" }}>
-                Pick a scheme — each one sets all three colours to shades chosen to work together.
-              </Typography>
-
+          <Card sx={{ p: 2.25 }}>
+            <Stack spacing={1.5}>
+              <Typography sx={sectionLabelSx}>Theme colours</Typography>
               <Box
                 role="radiogroup"
                 aria-label="Colour scheme"
-                sx={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(104px, 1fr))", gap: 1 }}
+                sx={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: 1 }}
               >
                 <PaletteChoice
                   name="Default"
@@ -407,155 +490,300 @@ function BrandingPanel() {
                 size="small"
                 color="inherit"
                 onClick={() => setShowCustom((v) => !v)}
-                sx={{ mt: 1.5, px: 0.5 }}
+                sx={{ alignSelf: "flex-start", px: 0.5, textTransform: "none", textDecoration: "underline" }}
                 aria-expanded={showCustom}
               >
-                {showCustom ? "Hide individual colours" : "Set colours individually"}
+                {showCustom
+                  ? "Hide individual colours"
+                  : isCustom ? "Set colours individually (custom colours in use)" : "Set colours individually"}
               </Button>
 
               <Collapse in={showCustom} unmountOnExit>
-                <Stack spacing={2.5} sx={{ mt: 1.5 }}>
-                  {!isDefaultScheme && !activePalette && (
-                    <Typography variant="caption" color="text.secondary">
-                      These colours are your own, not one of the schemes above.
-                    </Typography>
-                  )}
+                <Stack spacing={2.25} sx={{ mt: 0.5 }}>
+                  <Box
+                    role="group"
+                    aria-label="Your colours"
+                    sx={{ display: "flex", flexDirection: "column", gap: 0.75, p: 0.75, borderRadius: "10px", border: "1px solid", borderColor: "divider" }}
+                  >
+                    <ColourStrip colours={effective.map((c) => c.shown)} />
+                    <Box sx={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: 0.5 }}>
+                      {effective.map((c) => (
+                        <Box key={c.label} sx={{ display: "flex", flexDirection: "column", minWidth: 0 }}>
+                          <Typography sx={{ fontSize: "0.74rem" }}>{c.label}</Typography>
+                          <Typography sx={{ fontSize: "0.68rem", color: "text.secondary", fontFamily: "monospace" }}>
+                            {c.value || "default"}
+                          </Typography>
+                        </Box>
+                      ))}
+                    </Box>
+                  </Box>
                   <ColorField label="Accent" help="Buttons, links and highlights." presets={ACCENT_PRESETS} value={accent} onChange={setAccent} />
                   <ColorField label="Sidebar & table headers" help="The dashboard chrome. Text on it is contrasted automatically." presets={SIDEBAR_PRESETS} value={sidebar} onChange={setSidebar} />
                   <ColorField label="Highlight" help="Secondary brand accent." presets={HIGHLIGHT_PRESETS} value={highlight} onChange={setHighlight} />
                 </Stack>
               </Collapse>
-            </Box>
 
-            <Divider />
-
-            <Box>
-              {/* One mark, one choice. These were two controls and the server silently
-                  preferred the logo, so an instance could look like it had both set. */}
-              <Typography variant="subtitle2" sx={{ mb: 1 }}>Brand mark</Typography>
-              <ToggleButtonGroup
-                exclusive
-                size="small"
-                value={logo ? "image" : "icon"}
-                onChange={(_, next) => {
-                  if (!next) return;
-                  // Switching is what clears the other, so the two can never both be set.
-                  if (next === "icon") setLogo(null);
-                  else setIconKey("");
-                }}
-                sx={{ mb: 1.5 }}
-              >
-                <ToggleButton value="icon">Icon</ToggleButton>
-                <ToggleButton value="image">Image</ToggleButton>
-              </ToggleButtonGroup>
-
-              {logo ? (
-                <Stack direction="row" spacing={1.5} sx={{ alignItems: "center" }}>
-                  <Box
-                    component="img"
-                    src={logo}
-                    alt=""
-                    sx={{ height: 44, maxWidth: 160, objectFit: "contain", border: "1px solid", borderColor: "divider", borderRadius: 1, p: 0.5 }}
-                  />
-                  <Button variant="outlined" size="small" onClick={() => fileRef.current?.click()}>
-                    Replace
-                  </Button>
-                  <Button size="small" color="inherit" onClick={() => setLogo(null)}>
-                    Use an icon
-                  </Button>
-                </Stack>
-              ) : (
-                <Stack direction="row" spacing={1} sx={{ flexWrap: "wrap", gap: 1 }}>
-                  {ICON_CHOICES.map(({ key, Icon }) => (
-                    <Box
-                      key={key}
-                      role="radio"
-                      aria-checked={iconKey === key}
-                      aria-label={key}
-                      tabIndex={0}
-                      onClick={() => setIconKey(iconKey === key ? "" : key)}
-                      onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") setIconKey(iconKey === key ? "" : key); }}
-                      sx={{
-                        display: "grid", placeItems: "center", width: 44, height: 44,
-                        borderRadius: 1, cursor: "pointer",
-                        border: "2px solid",
-                        borderColor: iconKey === key ? "primary.main" : "divider",
-                        color: iconKey === key ? "primary.main" : "text.secondary",
-                      }}
-                    >
-                      <Icon />
-                    </Box>
-                  ))}
-                  <Button variant="outlined" size="small" onClick={() => fileRef.current?.click()} sx={{ alignSelf: "center" }}>
-                    Upload an image
-                  </Button>
-                </Stack>
+              <Alert severity={readable ? "success" : "warning"} sx={{ py: 0 }}>
+                {readable
+                  ? `Text on buttons is easy to read (${buttonRatio.toFixed(1)}:1). It switches to dark text on light colours by itself.`
+                  : `Text on buttons is hard to read on this colour (${buttonRatio.toFixed(1)}:1). Pick a darker accent.`}
+              </Alert>
+              {anyInvalid && (
+                <Typography variant="caption" color="error">Fix the highlighted colour before saving.</Typography>
               )}
+            </Stack>
+          </Card>
 
+          <Card sx={{ p: 2.25 }}>
+            {/* One mark, one choice. These were two controls and the server silently
+                preferred the logo, so an instance could look like it had both set. */}
+            <Typography sx={{ ...sectionLabelSx, mb: 1.25 }}>Brand mark</Typography>
+            <ToggleButtonGroup
+              exclusive
+              size="small"
+              value={logo ? "image" : "icon"}
+              onChange={(_, next) => {
+                if (!next) return;
+                // Switching is what clears the other, so the two can never both be set.
+                if (next === "icon") setLogo(null);
+                else setIconKey("");
+              }}
+              sx={{ mb: 1.5 }}
+            >
+              <ToggleButton value="icon">Icon</ToggleButton>
+              <ToggleButton value="image">Image</ToggleButton>
+            </ToggleButtonGroup>
+
+            {logo ? (
+              <Stack direction="row" spacing={1.5} sx={{ alignItems: "center" }}>
+                <Box
+                  component="img"
+                  src={logo}
+                  alt=""
+                  sx={{ height: 44, maxWidth: 160, objectFit: "contain", border: "1px solid", borderColor: "divider", borderRadius: 1, p: 0.5 }}
+                />
+                <Button variant="outlined" size="small" onClick={() => fileRef.current?.click()}>
+                  Replace
+                </Button>
+                <Button size="small" color="inherit" onClick={() => setLogo(null)}>
+                  Use an icon
+                </Button>
+              </Stack>
+            ) : (
+              <Stack direction="row" spacing={1} sx={{ flexWrap: "wrap", gap: 1 }}>
+                {ICON_CHOICES.map(({ key, Icon }) => (
+                  <Box
+                    key={key}
+                    role="radio"
+                    aria-checked={iconKey === key}
+                    aria-label={key}
+                    tabIndex={0}
+                    onClick={() => setIconKey(iconKey === key ? "" : key)}
+                    onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") setIconKey(iconKey === key ? "" : key); }}
+                    sx={{
+                      display: "grid", placeItems: "center", width: 44, height: 44,
+                      borderRadius: 1, cursor: "pointer",
+                      border: "2px solid",
+                      borderColor: iconKey === key ? "primary.main" : "divider",
+                      color: iconKey === key ? "primary.main" : "text.secondary",
+                    }}
+                  >
+                    <Icon />
+                  </Box>
+                ))}
+                <Button variant="outlined" size="small" onClick={() => fileRef.current?.click()} sx={{ alignSelf: "center" }}>
+                  Upload an image
+                </Button>
+              </Stack>
+            )}
+
+            <input
+              ref={fileRef}
+              type="file"
+              accept={ACCEPTED_LOGO_TYPES.join(",")}
+              hidden
+              onChange={(e) => { const f = e.target.files?.[0]; if (f) onPickLogo(f); e.target.value = ""; }}
+            />
+            <Typography variant="caption" color="text.secondary" sx={{ mt: 1, display: "block" }}>
+              {logo
+                ? `PNG, JPEG or WebP, up to ${MAX_LOGO_BYTES / 1024} KB. SVG is not accepted.`
+                : "Pick one of the bundled icons, or upload your firm's own image."}
+            </Typography>
+          </Card>
+
+          <Card sx={{ p: 2.25 }}>
+            <Typography sx={{ ...sectionLabelSx, mb: 1.25 }}>Top bar image</Typography>
+            <Typography variant="caption" color="text.secondary" sx={{ display: "block" }}>
+              Shown behind the top bar of the public pages (landing, About, Privacy, Status) under a dark overlay.
+            </Typography>
+            <Box sx={{ mt: 1.5 }}>
+              {bannerImage && (
+                <Box
+                  component="img"
+                  src={bannerImage}
+                  alt=""
+                  sx={{ display: "block", width: "100%", maxHeight: 120, objectFit: "cover", border: "1px solid", borderColor: "divider", borderRadius: 1, mb: 1 }}
+                />
+              )}
+              <Stack direction="row" spacing={1} sx={{ flexWrap: "wrap", gap: 1 }}>
+                <Button variant="outlined" size="small" onClick={() => bannerRef.current?.click()}>
+                  {bannerImage ? "Replace top bar image" : "Upload top bar image"}
+                </Button>
+                {bannerImage && (
+                  <Button size="small" color="inherit" onClick={() => setBannerImage(null)}>
+                    Remove top bar image
+                  </Button>
+                )}
+              </Stack>
               <input
-                ref={fileRef}
+                ref={bannerRef}
+                data-testid="banner-file"
                 type="file"
                 accept={ACCEPTED_LOGO_TYPES.join(",")}
                 hidden
-                onChange={(e) => { const f = e.target.files?.[0]; if (f) onPickLogo(f); e.target.value = ""; }}
+                onChange={(e) => { const f = e.target.files?.[0]; if (f) onPickBanner(f); e.target.value = ""; }}
               />
-              <Typography variant="caption" color="text.secondary" sx={{ mt: 1, display: "block" }}>
-                {logo
-                  ? `PNG, JPEG or WebP, up to ${MAX_LOGO_BYTES / 1024} KB. SVG is not accepted.`
-                  : "Pick one of the bundled icons, or upload your firm's own image."}
+              <Typography variant="caption" color="text.secondary" sx={{ mt: 0.5, display: "block" }}>
+                PNG, JPEG or WebP, up to {MAX_BANNER_BYTES / (1024 * 1024)} MB.
               </Typography>
             </Box>
+          </Card>
 
-            <Stack direction="row" spacing={1}>
-              <Button variant="contained" onClick={save} disabled={saving || anyInvalid}>
-                {saving ? "Saving…" : "Save branding"}
-              </Button>
-              <Button color="inherit" onClick={resetAll} disabled={saving}>
-                Reset all to defaults
-              </Button>
-            </Stack>
-            {anyInvalid && (
-              <Typography variant="caption" color="error">
-                Fix the highlighted colour before saving.
-              </Typography>
-            )}
-          </Stack>
-        </Card>
+          <Button color="inherit" onClick={resetAll} disabled={saving} sx={{ alignSelf: "flex-start", textTransform: "none", color: "text.secondary" }}>
+            Reset all to defaults
+          </Button>
+        </Stack>
 
         {/* Live preview: a real ThemeProvider over the edited values, not a mock-up. */}
-        <Card sx={{ p: 2.5, flex: 1, minWidth: 0, position: { md: "sticky" }, top: 16 }}>
-          <Typography variant="subtitle2" sx={{ mb: 1.5 }}>Preview</Typography>
+        <Box
+          component="section"
+          aria-label="Preview of the dashboard"
+          data-preview-mode={previewMode}
+          sx={{ flex: "2 1 520px", minWidth: 0, display: "flex", flexDirection: "column", gap: 1.25, position: { md: "sticky" }, top: 16 }}
+        >
+          <BrandingHelper
+            productName={productName}
+            welcomeLine={welcomeLine}
+            logo={logo}
+            bannerImage={bannerImage}
+            anyInvalid={anyInvalid}
+          />
+          <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 1 }}>
+            <Typography sx={sectionLabelSx}>Preview of the dashboard</Typography>
+            <ToggleButtonGroup
+              exclusive
+              size="small"
+              value={previewMode}
+              onChange={(_, next) => { if (next) setPreviewMode(next); }}
+            >
+              <ToggleButton value="light" sx={{ textTransform: "none", px: 1.5 }}>Light</ToggleButton>
+              <ToggleButton value="dark" sx={{ textTransform: "none", px: 1.5 }}>Dark</ToggleButton>
+            </ToggleButtonGroup>
+          </Box>
+
           <ThemeProvider theme={previewTheme}>
-            <Box sx={{ borderRadius: 1.5, overflow: "hidden", border: "1px solid", borderColor: "divider" }}>
-              <Box sx={{ bgcolor: "brand.sidebar", color: "brand.onDark", px: 2, py: 1.5, display: "flex", alignItems: "center", gap: 1 }}>
-                {logo
-                  ? <Box component="img" src={logo} alt="" sx={{ height: 24, maxWidth: 110, objectFit: "contain" }} />
-                  : <ActiveIcon sx={{ fontSize: 24 }} />}
-                <Typography sx={{ fontFamily: '"Cormorant Garamond", serif', fontWeight: 700, letterSpacing: "0.02em" }}>
-                  {previewName}
+            <Box sx={{ display: "flex", minHeight: 420, borderRadius: "12px", overflow: "hidden", border: "1px solid", borderColor: "divider", bgcolor: "background.default", color: "text.primary" }}>
+              <Box sx={{ width: 190, flexShrink: 0, bgcolor: "brand.sidebar", color: "brand.onDark", p: 1.5, display: "flex", flexDirection: "column", gap: 0.25 }}>
+                <Box data-testid="header-preview" sx={{ display: "flex", alignItems: "center", gap: 1, px: 0.75, pb: 1.75 }}>
+                  {logo
+                    ? <Box component="img" src={logo} alt="" sx={{ height: 22, maxWidth: 90, objectFit: "contain" }} />
+                    : <ActiveIcon sx={{ fontSize: 22 }} />}
+                  <Typography noWrap sx={{ fontFamily: '"Cormorant Garamond", serif', fontWeight: 700, letterSpacing: "0.06em" }}>
+                    {previewName}
+                  </Typography>
+                </Box>
+                {["Lawyer onboarding", "Calendar", "Server logs", "Branding"].map((item, i) => (
+                  <Box
+                    key={item}
+                    sx={{
+                      px: 1, py: 0.9, borderRadius: "6px", fontSize: "0.8rem",
+                      ...(i === 0
+                        ? { bgcolor: "rgba(255,255,255,0.12)", boxShadow: (t) => `inset 0 -2px 0 ${t.palette.brand.gold}` }
+                        : { opacity: 0.85 }),
+                    }}
+                  >
+                    {item}
+                  </Box>
+                ))}
+              </Box>
+              <Box sx={{ flex: 1, minWidth: 0, p: 2.5, display: "flex", flexDirection: "column", gap: 1.5 }}>
+                <Typography sx={{ fontFamily: '"Cormorant Garamond", serif', fontSize: "1.6rem", fontWeight: 600 }}>
+                  Lawyer applications
+                </Typography>
+                <Typography variant="body2" color={welcomeLine.trim() ? "text.primary" : "text.disabled"}>
+                  {welcomeLine.trim() || "No welcome line"}
+                </Typography>
+                <Stack direction="row" spacing={1}>
+                  <Button size="small" variant="contained">Review</Button>
+                  <Button size="small" variant="outlined">Export</Button>
+                </Stack>
+                <Box sx={{ borderRadius: "8px", overflow: "hidden", border: "1px solid", borderColor: "divider", bgcolor: "background.paper" }}>
+                  <Box sx={{ display: "flex", justifyContent: "space-between", px: 1.75, py: 1.1, bgcolor: "brand.thead", color: "brand.onDark", fontSize: "0.6rem", letterSpacing: "0.16em", textTransform: "uppercase" }}>
+                    <span>Applicant</span><span>Status</span>
+                  </Box>
+                  {[["Atty. Maria Reyes", "3 days"], ["Atty. Jose Lim", "9 days"]].map(([who, days]) => (
+                    <Box key={who} sx={{ display: "flex", justifyContent: "space-between", alignItems: "center", px: 1.75, py: 1.1, fontSize: "0.82rem", borderTop: "1px solid", borderColor: "divider" }}>
+                      <span>{who}</span>
+                      <StatusPill halves={[{ text: "Pending", tone: "warning", icon: "clock" }, { text: days, tone: "plain" }]} />
+                    </Box>
+                  ))}
+                </Box>
+              </Box>
+            </Box>
+            {/* The landing page in miniature, built from the same helpers as the real one. */}
+            <Typography sx={{ ...sectionLabelSx, mt: 1.5 }}>Preview of the landing page</Typography>
+            <Box
+              data-testid="landing-preview"
+              sx={{ borderRadius: 1.5, overflow: "hidden", border: "1px solid", borderColor: "divider", bgcolor: "brand.desk" }}
+            >
+              <Box
+                data-testid="topbar-preview"
+                sx={{
+                  px: 1.5, py: 1, display: "flex", alignItems: "center", gap: 1,
+                  ...(bannerImage
+                    ? { background: (t) => topBarBackground(t, bannerImage), color: "brand.onDark" }
+                    : { bgcolor: "background.default", color: "text.primary", borderBottom: "1px solid", borderColor: "divider" }),
+                }}
+              >
+                {logo && (
+                  <Box component="img" src={logo} alt="" sx={{ maxHeight: 22, maxWidth: 90, objectFit: "contain" }} />
+                )}
+                <Typography sx={{ fontWeight: 700, fontSize: "0.85rem", overflowWrap: "anywhere" }}>
+                  {productName.trim() || DEFAULT_PRODUCT_NAME}
                 </Typography>
               </Box>
-              <Box sx={{ bgcolor: "background.paper", p: 2 }}>
-                <Stack spacing={1.5}>
-                  <Typography variant="body2" color="text.secondary">
-                    Consultation with a client
-                  </Typography>
-                  <Stack direction="row" spacing={1}>
-                    <Button size="small" variant="contained">Primary action</Button>
-                    <Button size="small" variant="outlined">Secondary</Button>
-                  </Stack>
-                  <Box sx={{ bgcolor: "brand.thead", color: "brand.onDark", px: 1.5, py: 0.75, borderRadius: 0.5 }}>
-                    <Typography variant="caption">Table header</Typography>
-                  </Box>
+              {/* The lawyer listings band, with placeholder cards. */}
+              <Box sx={{ background: (t) => landingBandBackground(t), px: 1.5, py: 1.25, borderBottom: "1px solid", borderColor: "divider" }}>
+                <Box sx={{ borderLeft: "3px solid", borderColor: "brand.gold", pl: 0.75, mb: 1 }}>
+                  <Typography sx={{ fontSize: "0.75rem", fontWeight: 600 }}>Find a lawyer</Typography>
+                </Box>
+                <Stack direction="row" spacing={1}>
+                  {[0, 1, 2].map((i) => (
+                    <Box key={i} sx={{ flex: 1, height: 34, borderRadius: 1, bgcolor: "background.paper", border: "1px solid", borderColor: "divider" }} />
+                  ))}
                 </Stack>
+              </Box>
+              <Box sx={{ bgcolor: (t) => landingDeepest(t), px: 1.5, py: 0.5 }}>
+                <Typography sx={{ fontSize: "0.65rem", color: (t) => alpha(t.palette.brand.onDark, 0.72) }}>
+                  © {productName.trim() || DEFAULT_PRODUCT_NAME}
+                </Typography>
               </Box>
             </Box>
           </ThemeProvider>
-          <Typography variant="caption" color="text.secondary" sx={{ mt: 1.5, display: "block" }}>
-            Preview follows your current {mode} mode. Saving applies to everyone on this deployment.
+          <Typography variant="caption" color="text.secondary">
+            Saving applies to everyone on this deployment.
           </Typography>
-        </Card>
-      </Stack>
+        </Box>
+      </Box>
+
+      <SaveBar
+        open={dirty}
+        message="Unsaved changes. Saving changes the look for everyone on this deployment."
+        saveLabel="Save for everyone"
+        saving={saving}
+        onDiscard={() => { if (saved) restore(saved); }}
+        onSave={save}
+      />
     </Box>
   );
 }

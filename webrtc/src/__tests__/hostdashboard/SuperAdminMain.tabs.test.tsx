@@ -25,9 +25,9 @@ jest.mock('../../components/Admin/Calendar/AdminCalendar', () => ({
   __esModule: true,
   default: () => <div>Schedule pane</div>,
 }));
-jest.mock('../../components/SuperAdmin/Accounts/CreateInvitePage', () => ({
+jest.mock('../../components/SuperAdmin/Accounts/AccountsPage', () => ({
   __esModule: true,
-  default: () => <div>Account Invites pane</div>,
+  default: () => <div>Accounts pane</div>,
 }));
 // The bell polls the notifications API, whose calls would consume this file's mocked responses.
 jest.mock('../../components/SuperAdmin/HostNotificationBell', () => ({
@@ -101,9 +101,9 @@ describe('SuperAdminMain tab gating', () => {
       renderAt('/host/accounts');
 
       expect(await screen.findByText(/tab not available/i)).toBeInTheDocument();
-      expect(screen.getByText(/Account Invites/)).toBeInTheDocument();
+      expect(screen.getByText(/Accounts/)).toBeInTheDocument();
       expect(screen.getByTestId('location')).toHaveTextContent('/host/accounts');
-      expect(screen.queryByText('Account Invites pane')).not.toBeInTheDocument();
+      expect(screen.queryByText('Accounts pane')).not.toBeInTheDocument();
     }
   );
 

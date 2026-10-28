@@ -14,7 +14,11 @@ use crate::components::structs::notifications::NotificationItem;
 const DEFAULT_LIMIT: i64 = 20;
 const MAX_LIMIT: i64 = 100;
 
-/// GET /api/notifications?limit=&offset=
+/// GET /api/notifications?limit=&offset=&unread=
+///
+/// Lists the caller's own notifications for the bell, newest first. `unread=true` returns only
+/// unread ones, which is all the lawyer's bell shows: filtering in the browser after taking the
+/// newest page would hide an unread notification once enough newer read ones piled up on top.
 pub async fn list_notifications(
     claims: Claims,
     pool: web::Data<PgPool>,
@@ -30,17 +34,20 @@ pub async fn list_notifications(
         .and_then(|v| v.parse::<i64>().ok())
         .unwrap_or(0)
         .max(0);
+    let unread_only = query.get("unread").is_some_and(|v| v == "true");
 
     let result = sqlx::query_as::<_, NotificationItem>(
         "SELECT id, notif_type, title, body, reference_id, created_at, read_at
          FROM notifications
          WHERE recipient_user_id = $1
+           AND ($4 = false OR read_at IS NULL)
          ORDER BY created_at DESC
          LIMIT $2 OFFSET $3",
     )
     .bind(claims.user_id)
     .bind(limit)
     .bind(offset)
+    .bind(unread_only)
     .fetch_all(pool.get_ref())
     .await
     .map_err(|e| {

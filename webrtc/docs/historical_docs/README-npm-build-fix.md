@@ -1,8 +1,8 @@
-# npm run build Fix — Auto Drafter
+# npm run build Fix — MoreInLaw - Online
 
 ## Overview
 
-The Auto Drafter frontend had 51 TypeScript errors that prevented `npm run build` from
+The MoreInLaw - Online frontend had 51 TypeScript errors that prevented `npm run build` from
 completing. All 51 errors are now fixed. The app builds cleanly to a `dist/` folder and
 is ready for production deployment. The `npm run dev` flow was untouched — all existing
 features continue to work as they did before.

@@ -8,7 +8,7 @@ import InsertDriveFileOutlinedIcon from "@mui/icons-material/InsertDriveFileOutl
 import { parseImetaTag, type ChatAttachment } from "../Utils/chatSocket";
 import type { EncryptedAttachment } from "../Utils/mlsEngine";
 import { uploadAttachmentBlob } from "../Utils/blossomBlob";
-import { getNamespacedAccountInfo } from "../Utils/AuthContext";
+import { requireChatSigner } from "../Utils/chatSignerAccount";
 import { convertToHex } from "../Utils/NostrUtilsGlobal";
 import { ATTACHMENT_ACCEPT, formatBytes, resolveAttachmentType } from "../Utils/attachmentPolicy";
 
@@ -103,16 +103,14 @@ export const AttachmentPicker = forwardRef<AttachmentPickerHandle, AttachmentPic
 					);
 
 					setQueue((prev) => prev.map((q) => (q.id === id ? { ...q, status: "uploading" as const } : q)));
-					const accountInfo = getNamespacedAccountInfo();
-					const nsec = accountInfo.nsec as string | undefined;
 					const peerPubkeyHex = convertToHex(peerNpub);
-					if (!nsec || !peerPubkeyHex) {
-						throw new Error("Sign in with your private key to send attachments");
+					if (!peerPubkeyHex) {
+						throw new Error("Couldn't tell who this attachment is for");
 					}
 					const url = await uploadAttachmentBlob(
 						attachment.ciphertext,
 						attachment.ciphertextSha256(),
-						nsec,
+						await requireChatSigner(),
 						peerPubkeyHex,
 					);
 					const tagArray = JSON.parse(await buildImetaTag(url)) as string[];

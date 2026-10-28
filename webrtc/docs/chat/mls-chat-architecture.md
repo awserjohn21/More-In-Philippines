@@ -60,16 +60,40 @@ What does what, and the one line to grep for it:
 | --- | --- | --- |
 | Real MLS state lives here | `mls-wasm/src/lib.rs` | `mdk: MDK<MdkMemoryStorage>` |
 | Snapshot export/import | `mls-wasm/src/storage/persist.rs` | `pub(crate) fn export_snapshot_bytes(storage: &MdkMemoryStorage)` |
-| JS engine API, restores from snapshot | `src/components/Utils/mlsEngine.ts` | `createEngine(secretKey: string, snapshotHex?: string, deviceId?: string)` |
+| JS engine API, restores from snapshot | `src/components/Utils/mlsEngine.ts` | `createEngine(pubkeyHex: string, snapshotHex?: string, deviceId?: string)` |
+| Everything that needs the account key | `src/components/Utils/chatSigner.ts` | `export interface ChatSigner {` |
+| Which signer this login gets | `src/components/Utils/chatSignerAccount.ts` | `export async function getChatSigner()` |
 | Chat in one tab per account | `src/components/Chat/chatTabLock.ts` | `export function createChatTabLock({` |
-| One engine per session | `src/components/Utils/mlsEngineShared.ts` | `getSharedMlsSession(nsec: string)` |
-| Relay I/O only, no own relay list | `src/components/Utils/mlsTransport.ts` | `openInbox(session, ownPubkeyHex, ownSecretKey, relays, handlers, pool)` |
+| One engine per session | `src/components/Utils/mlsEngineShared.ts` | `getSharedMlsSession(signer: ChatSigner)` |
+| Relay I/O only, no own relay list | `src/components/Utils/mlsTransport.ts` | `openInbox(session, signer, relays, handlers, pool, options)` |
 | Handshake + history replay | `src/components/Utils/mlsChatSocket.ts` | `private async loadHistory(groupId: string)` |
 | IndexedDB snapshot cache | `src/components/Utils/mlsStateCache.ts` | `putCachedMlsSnapshot(npub: string, snapshotHex: string)` |
 | Backend: pairing only, zero content | `src-rust/src/components/api/chat.rs` | `INSERT INTO conversations (user_a_id, user_b_id)` |
 
 That SQL line is the proof: two integer user ids, no message column. Nothing
 said in a chat is ever written there.
+
+**Signing: private key or extension.** The engine holds only the account's
+public key. The few things that need the secret go through one `ChatSigner`:
+signing the mailbox key (kind 30443, re-signed every 90 s), sealing and
+opening invitations (NIP-59), Blossom auth for attachments, and the logout
+deletion of this device's mailbox key. A private-key login signs with the key
+in the browser, exactly the nostr-tools calls used before; a NIP-07 extension
+login asks the extension (`signEvent`, `nip44.encrypt`/`decrypt`), which never
+hands the key over. Everything above the signer is the same code for both.
+
+- Extension requests run one at a time, each with a 60 s limit. After a
+  refusal or timeout the signer pauses: nothing reaches the extension until the
+  person presses Try again (`resumeChatSigner`), so timer-driven retries never
+  open a stack of prompts.
+- An extension user needs NIP-44 support (nos2x, Alby 3.7+) and the extension
+  set to the signed-in account; otherwise chat says which of the two is wrong.
+- Opened invitations are remembered per account (`mlsStateCache`,
+  `unwrapped:` keys), so a reload doesn't open days of replayed gift wraps
+  again: two extension round trips each. Other apps' DMs are stored only as
+  "not ours", never their content.
+- `VITE_CHAT_EXTENSION_SIGNER=false` turns extension chat off without a code
+  change.
 
 **Reload, step by step:**
 
@@ -171,10 +195,27 @@ the code deals with explicitly:
   delete). Filtered by age on the client, not actually removed.
 - A message sent into a group the peer can never join (see "Logout, relogin,
   and abandoned groups" above) is *recovered*, not *prevented*: the redelivery
-  needs the sender's socket to still be around when the peer comes back and
-  welcomes them into a new group — reopening the chat within 24h is enough,
-  since the welcome replays from the relay backlog, but logging out first wipes
-  the sender's own copy and loses it for good. Preventing it needs either a
-  join acknowledgement from the peer (so a sender queues instead of publishing
-  into an unconfirmed group) or NIP-09 deletes of one's own key packages on
-  logout, which depends on relays honoring them.
+  needs the sender's app to run again after the peer comes back and welcomes
+  them into a new group. Opening the site within 7 days is enough (the
+  invitation window with offline delivery on): the background catch-up follows
+  the invitation and re-sends without the chat being opened. Logging out first
+  wipes the sender's own copy and loses it for good. Logout now asks relays to
+  delete this device's key package (NIP-09, best effort), so fewer groups get
+  built on dead keys, but a relay may ignore the request. Preventing the case
+  entirely needs a join acknowledgement from the peer, so a sender queues
+  instead of publishing into an unconfirmed group.
+- Two rooms built at the same moment, with both people typing before either
+  switches, can leave the chat split until the next message. The smaller-key
+  side keeps its room by the tie-break (`keepOwnRoomAgainstInvite`) and the
+  other side follows its invitation (`acceptWelcomeIfMine`), but the other
+  side's typed message in its own room then moves the first side there
+  (`noteStrayMessage`, `followPeerIfMoved`), so they swap. Both messages show,
+  ticks stay at one, and the next typed message from either side converges
+  them; nothing is lost. The reload path (`groupPeerMovedTo`,
+  `followRecordedInvite`) has the same blind spot. Left as is on purpose
+  (2026-10-19): closing it needs a wait-for-proof timer plus a new "I'm here"
+  signal across the follow rule, re-sends and receipts, or a time-window rule
+  that trades it for a different rare glitch (someone who logs out and back in
+  inside the window becomes unreachable for its length). It is rare: a visible
+  chat on the larger-key side waits 9 s for the invitation before building, so
+  it takes a slow relay or two background catch-ups building at once.

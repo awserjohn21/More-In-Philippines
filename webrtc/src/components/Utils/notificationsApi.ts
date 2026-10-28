@@ -26,6 +26,9 @@ export const NOTIFICATION_TYPES = [
   'booking_rescheduled',
   'lost_key_reported',
   'lost_key_decided',
+  'referral_accepted',
+  'referral_declined',
+  'payment_received',
 ] as const;
 
 export type NotificationType = (typeof NOTIFICATION_TYPES)[number];
@@ -83,10 +86,14 @@ export interface NotificationItem {
   read_at: string | null;
 }
 
-/** Lists the caller's own notifications, most recent first. */
-export async function fetchNotifications(limit = 20, offset = 0): Promise<NotificationItem[]> {
+/** Lists the caller's own notifications, most recent first; `unread` asks the server for unread ones only. */
+export async function fetchNotifications(
+  limit = 20,
+  offset = 0,
+  opts: { unread?: boolean } = {},
+): Promise<NotificationItem[]> {
   const response = await api.get<NotificationItem[]>('/api/notifications', {
-    params: { limit, offset },
+    params: opts.unread ? { limit, offset, unread: true } : { limit, offset },
   });
   return response.data;
 }

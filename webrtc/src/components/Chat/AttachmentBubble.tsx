@@ -10,6 +10,7 @@ import RestoreIcon from "@mui/icons-material/Restore";
 import type { ChatAttachment } from "../Utils/chatSocket";
 import { BlossomHttpError, ciphertextHashFromUrl, fetchEncryptedBlob } from "../Utils/blossomBlob";
 import { getNamespacedAccountInfo } from "../Utils/AuthContext";
+import { requireChatSigner } from "../Utils/chatSignerAccount";
 import { CHAT_BLOSSOM_URL } from "../../config/api";
 import { formatBytes, isOfficeExtension } from "../Utils/attachmentPolicy";
 import { useAttachmentRestore } from "./useAttachmentRestore";
@@ -166,11 +167,7 @@ export function AttachmentBubble({ attachment, decryptAttachment, status, server
 		setState("loading");
 		setError(null);
 		try {
-			const accountInfo = getNamespacedAccountInfo();
-			const nsec = accountInfo.nsec as string | undefined;
-			if (!nsec) {
-				throw new Error("Sign in with your private key to open attachments");
-			}
+			const signer = await requireChatSigner();
 
 			let ciphertext: Uint8Array | null = null;
 			let lastError: unknown;
@@ -180,7 +177,7 @@ export function AttachmentBubble({ attachment, decryptAttachment, status, server
 						attachment.url,
 						CHAT_BLOSSOM_URL,
 						ciphertextHashFromUrl(attachment.url),
-						nsec,
+						signer,
 					);
 					break;
 				} catch (e) {

@@ -138,4 +138,50 @@ describe("performNostrLogin", () => {
     expect(body.event.content).toBe("the-challenge");
     expect(config).toEqual({ withCredentials: true });
   });
+
+  it("names this site in the signed event, so another organization refuses a replay of it", async () => {
+    const get = jest.fn().mockResolvedValue({ data: { challenge: "the-challenge" } });
+    const post = jest.fn().mockResolvedValue({ data: {} });
+    const http = { get, post } as unknown as AxiosInstance;
+    const signer = signerFromNsec(nip19.nsecEncode(generateSecretKey()));
+
+    await performNostrLogin({ signer, endpoint: "/api/login/verify_unified", http });
+
+    const body = post.mock.calls[0][1];
+    expect(body.event.tags).toContainEqual(["server", window.location.origin]);
+  });
+
+  it("hands a browser extension the server tag to sign", async () => {
+    const pubkeyHex = getPublicKey(generateSecretKey());
+    const signEvent = jest.fn().mockImplementation(async (e) => ({ ...e, id: "id", sig: "sig" }));
+    const originalNostr = window.nostr;
+    window.nostr = {
+      getPublicKey: jest.fn().mockResolvedValue(pubkeyHex),
+      signEvent,
+    } as unknown as Window["nostr"];
+
+    try {
+      const get = jest.fn().mockResolvedValue({ data: { challenge: "the-challenge" } });
+      const post = jest.fn().mockResolvedValue({ data: {} });
+      const http = { get, post } as unknown as AxiosInstance;
+
+      await performNostrLogin({
+        signer: await signerFromExtension(),
+        endpoint: "/api/login/verify_unified",
+        http,
+      });
+
+      expect(signEvent.mock.calls[0][0].tags).toContainEqual(["server", window.location.origin]);
+      expect(post.mock.calls[0][1].event.tags).toContainEqual(["server", window.location.origin]);
+    } finally {
+      window.nostr = originalNostr;
+    }
+  });
+});
+
+describe("buildLoginEvent", () => {
+  it("carries the origin of the page in a server tag", () => {
+    const ev = buildLoginEvent("ab".repeat(32), "c");
+    expect(ev.tags).toEqual([["server", window.location.origin]]);
+  });
 });

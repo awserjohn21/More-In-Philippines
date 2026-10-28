@@ -59,6 +59,7 @@ function Profile() {
     const [country, setCountry] = useState<string>("");
     const [consultationFee, setConsultationFee] = useState<number | null>(null);
     const [practiceAreas, setPracticeAreas] = useState<string[]>([]);
+    const [practicingSince, setPracticingSince] = useState<string>("");
 
     /** Fetches current user from API and Nostr metadata (name, picture, bio, lud16, banner). */
     useEffect(() => {
@@ -91,6 +92,7 @@ function Profile() {
                 setLnUrl(metadata?.lud16 || "");
                 setAddress(metadata?.address || "");
                 setCountry(metadata?.country || "");
+                setPracticingSince(metadata?.practicing_since ? String(metadata.practicing_since) : "");
                 setName(username);
                 setPicture(profilePic);
                 setPreview(profilePic);
@@ -242,6 +244,8 @@ function Profile() {
                                 isLawyer={isLawyer}
                                 practiceAreas={practiceAreas}
                                 setPracticeAreas={setPracticeAreas}
+                                practicingSince={practicingSince}
+                                setPracticingSince={setPracticingSince}
                                 isUnverifiedLawyer={isRestrictedLawyer}
                             />
                         )}

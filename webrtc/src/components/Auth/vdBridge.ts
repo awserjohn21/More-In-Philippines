@@ -1,5 +1,5 @@
 /*
-  Session handoff from MIL - Offline's embedded browser, so a lawyer or client
+  Session handoff from MoreInLaw - Offline's embedded browser, so a lawyer or client
   who is already signed in to VD does not have to paste their nsec a second
   time to reach this portal.
 
@@ -158,6 +158,17 @@ export function isVdOrigin(origin: string): boolean {
   return VD_ORIGINS.has(origin);
 }
 
+// `ApiError` bodies are `{ error, code }`; reading only `message` lost the server's sentence and
+// left the app with axios's generic status-code text. `code` lets the app tell "no account" apart.
+export function bridgeErrorReply(err: unknown): { detail: string; code?: string } {
+  const e = err as { message?: string; response?: { data?: { error?: string; message?: string; code?: string } } };
+  const data = e?.response?.data;
+  return {
+    detail: data?.error ?? data?.message ?? e?.message ?? "bridge login failed",
+    code: data?.code,
+  };
+}
+
 export function errorsForVd(): string[] {
   return getRecentLogs(MAX_CLIENT_LOG_ENTRIES)
     .filter((e) => e.level === "error" || e.level === "fatal")
@@ -187,8 +198,8 @@ export function installVdBridgeListener(): void {
     if (!isBridgeLoginMessage(ev.data) || handling) return;
     handling = true;
 
-    const reply = (status: string, detail?: string) => {
-      ev.source?.postMessage({ type: "vd-bridge-login-result", status, detail }, {
+    const reply = (status: string, detail?: string, code?: string) => {
+      ev.source?.postMessage({ type: "vd-bridge-login-result", status, detail, code }, {
         targetOrigin: ev.origin,
       } as WindowPostMessageOptions);
     };
@@ -203,7 +214,8 @@ export function installVdBridgeListener(): void {
     confirmed
       .then((ok) => (ok ? completeBridgeLogin(ev.data).then((status) => reply(status)) : reply("cancelled")))
       .catch((err) => {
-        reply("error", err?.response?.data?.message ?? err?.message ?? "bridge login failed");
+        const { detail, code } = bridgeErrorReply(err);
+        reply("error", detail, code);
       })
       .finally(() => {
         handling = false;

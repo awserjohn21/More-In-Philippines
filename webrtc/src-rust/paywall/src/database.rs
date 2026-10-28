@@ -212,6 +212,16 @@ impl Database {
         )
         .await?;
 
+        // Mirrors db/migrations/115_probono_code_counts_toward_limit.sql: the count queries
+        // read this column, so a table created here must have it too.
+        setup_query(
+            pool,
+            "adding pro_bono_codes.counts_toward_limit",
+            "ALTER TABLE pro_bono_codes
+                ADD COLUMN IF NOT EXISTS counts_toward_limit BOOLEAN NOT NULL DEFAULT TRUE",
+        )
+        .await?;
+
         tracing::info!("Verified: 'pro_bono_codes' table is ready.");
         Ok(())
     }

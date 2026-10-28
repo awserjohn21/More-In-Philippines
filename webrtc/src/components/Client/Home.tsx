@@ -39,7 +39,7 @@ import api from '../Utils/apiClient';
 import { usePracticeAreas } from '../Utils/practiceAreas';
 import { useGeolocation } from '../Utils/useGeolocation';
 import { convertToHex, fetchMetadataMany, sanitizeBio } from '../Utils/NostrUtilsGlobal';
-import { displayNameFromMetadata, directoryLawyerName } from '../Utils/npubDisplay';
+import { displayNameFromMetadata, directoryLawyerName, legalNameOf } from '../Utils/npubDisplay';
 import JoinSessionPreview from '../Video/JoinSessionPreview';
 import { useMyConsultations } from './useMyConsultations';
 import RescheduleDialog from './Calendar/RescheduleDialog';
@@ -54,13 +54,15 @@ import CancelBookingDialog from './Calendar/CancelBookingDialog';
 type PracticeArea = string;
 const ALL_AREAS = 'all';
 
-// Real lawyer record — mirrors Client/Lawyers/lawyers.tsx's shape (the only
+// Real lawyer record — mirrors the former lawyers directory's shape (the only
 // fields actually backed by `/db_api/lawyers` + Nostr kind-0 enrichment).
 // No area/tags/years/rate/next-opening: those were mockup-only fields and are
 // intentionally not fabricated for real, named attorneys.
 interface Lawyer {
   id: string;
   name: string;
+  /** Legal name from the directory; kept over any relay profile name. */
+  legalName?: string;
   image: string;
   about?: string;
   npub?: string;
@@ -99,7 +101,7 @@ const DOT_INDICATOR_LIMIT = 12;
  *  One full row at `lg`, so the strip never needs its own scrollbar. */
 const DASHBOARD_CONSULTATIONS = 3;
 
-/** Haversine distance (km) between two geohashes — same formula as lawyers.tsx. */
+/** Haversine distance (km) between two geohashes. */
 function getDistanceBetweenGeohashes(h1: string, h2: string): number {
   try {
     const c1 = geohash.decode(h1);
@@ -643,9 +645,6 @@ export function ConsultationCard({
           open={cancelOpen}
           onClose={() => setCancelOpen(false)}
           slotId={consultation.slotId}
-          lawyerNpub={consultation.lawyerNpub}
-          dateDisplay={consultation.date}
-          timeDisplay={consultation.time}
           onCancelled={() => onChanged?.()}
         />
       )}
@@ -798,7 +797,7 @@ function CHome() {
   const { status: locationStatus, geohash: clientGeohash } = useGeolocation();
 
   // Fetch real lawyer roster: /db_api/lawyers, then enrich with Nostr kind-0
-  // metadata (name/image/about/address/geohash) — same pattern as lawyers.tsx. On first mount, if the session cache already
+  // metadata (name/image/about/address/geohash) — same pattern as the landing carousel. On first mount, if the session cache already
   // had a roster, this runs as a silent background refresh — no skeleton, no
   // error banner. Re-runs whenever the practice-area filter changes, since
   // that's a fresh scoped query to the backend, not a background refresh.
@@ -832,6 +831,7 @@ function CHome() {
           id: String(l.id),
           npub: l.npub,
           name: directoryLawyerName(l),
+          legalName: legalNameOf(l),
           image: '',
           hasBadge: l.has_badge,
         }));
@@ -867,7 +867,7 @@ function CHome() {
               if (!meta) return entry;
               return {
                 ...entry,
-                name: displayNameFromMetadata(meta) ?? entry.name,
+                name: entry.legalName ?? displayNameFromMetadata(meta) ?? entry.name,
                 image: meta.picture || entry.image,
                 about: sanitizeBio(meta.about || entry.about),
                 address: meta.address || entry.address,
@@ -1013,7 +1013,7 @@ function CHome() {
           </Button>
         </Box>
 
-        {/* Same permission-request UX as the former booking page (lawyers.tsx):
+        {/* Same permission-request UX as the former lawyers directory:
             show why location is being requested before the roster reorders. */}
         {locationStatus === 'requesting' && (
           <Alert

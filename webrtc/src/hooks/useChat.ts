@@ -12,6 +12,7 @@ import { CHAT_TRANSPORT } from "../config/api";
 import { markChatOpen } from "../components/Chat/openChats";
 import { chatMayRunHere, useChatOwnership } from "../components/Chat/chatOwnership";
 import { useChatOwnerGate } from "../components/Chat/useChatOwnerGate";
+import { SIGNER_REFUSED, hasChatKey, subscribeChatSignerPaused } from "../components/Utils/chatSignerAccount";
 
 /** `elsewhere`: another tab of this account runs chat (MLS only); nothing connects here. */
 export type ChatStatus = "idle" | "connecting" | "open" | "closed" | "unavailable" | "elsewhere";
@@ -21,8 +22,8 @@ const SEND_TIMEOUT_MS = 9_000;
 const OPTIMISTIC_SENDER_ID = -1;
 /**
  * Transports keyed on the Nostr identity: `sender_user_id` is the sender's hex
- * pubkey, the peer id is `convertToHex(peerNpub)`, and an nsec-based login is
- * required (NIP-07 unsupported). Both NIP-17 (nostr) and Marmot/MLS (mls) share
+ * pubkey, and the peer id is `convertToHex(peerNpub)` (NIP-17 needs an nsec
+ * login; MLS also runs on a NIP-07 extension). Both NIP-17 (nostr) and Marmot/MLS (mls) share
  * this model, so attribution/reconciliation logic treats them identically.
  * A function (not a module-level const) so `CHAT_TRANSPORT` is read lazily at
  * call time, not at import.
@@ -74,10 +75,9 @@ const sortMessages = (list: ChatMessage[]) => {
  * Transport is chosen via `CHAT_TRANSPORT` (`src/config/api.ts`): the
  * WebSocket+Postgres backend (`ChatSocket`, default) or NIP-17 gift-wrapped
  * Nostr DMs (`NostrDmSocket`, opt-in via `VITE_CHAT_TRANSPORT=nostr`, T5).
- * The Nostr transport only supports `nsec`-based logins — a NIP-07
- * (browser-extension) signer surfaces `status: "unavailable"` instead of a
- * socket, since NIP-44/NIP-59 need raw private-key bytes NIP-07 never
- * exposes.
+ * The legacy Nostr (NIP-17) transport only supports `nsec`-based logins — a
+ * NIP-07 (browser-extension) signer surfaces `status: "unavailable"` there.
+ * MLS works with either: the chat signer asks the extension to sign and seal.
  *
  * Recent messages are also read from and written through to a per-user
  * IndexedDB cache (`chatCache.ts`), so a conversation paints instantly from
@@ -413,14 +413,15 @@ export function useChat(
 		peerPubkeyHexRef.current = convertToHex(peerNpub);
 
 		if (usesNostrIdentity()) {
-			// NIP-17/MLS do their crypto client-side and need the raw private key
-			// (nsec). Neither a NIP-07 signer (never exposes it) nor an account
-			// with no locally-stored nsec (e.g. logged in via extension, or a
-			// stale account-info blob) can drive them — surface a clear
-			// "unavailable" state instead of constructing a socket that would
-			// silently hang at "connecting" forever.
+			// No usable key for this session (NIP-17 needs the raw nsec; MLS needs the nsec or an
+			// enabled extension login): surface a clear "unavailable" state instead of constructing a
+			// socket that would silently hang at "connecting" forever.
 			const accountInfo = getNamespacedAccountInfo();
-			if (accountInfo.signerType === "nip-07" || !accountInfo.nsec) {
+			const noKey =
+				CHAT_TRANSPORT === "nostr"
+					? accountInfo.signerType === "nip-07" || !accountInfo.nsec
+					: !hasChatKey();
+			if (noKey) {
 				log(`unavailable: signerType=${accountInfo.signerType}, nsec present=${!!accountInfo.nsec}`);
 				setStatus("unavailable");
 				socketRef.current?.close();
@@ -560,6 +561,11 @@ export function useChat(
 			onError: (code) => {
 				log(`socket error: ${code}`);
 				setError(code);
+				// No usable signer (extension missing, too old, wrong account): chat can't run here.
+				// SIGNER_REFUSED is only "waiting for the extension's permission", so chat stays usable.
+				if (code.startsWith("SIGNER_") && code !== SIGNER_REFUSED) {
+					setStatus("unavailable");
+				}
 				// MLS_HANDSHAKE_TIMEOUT is a one-time "still working on it" signal
 				// fired 60s into a handshake that hasn't completed yet -- not a
 				// failure. The handshake keeps retrying indefinitely afterward
@@ -687,6 +693,14 @@ export function useChat(
 			return Promise.reject(new Error("Attachments require the MLS chat transport"));
 		}
 		return socket.decryptDownload(imetaTagJson, ciphertext);
+	}, []);
+
+	useEffect(() => {
+		if (CHAT_TRANSPORT !== "mls") return;
+		// The socket raises SIGNER_REFUSED when the extension pauses; nothing reports the resume.
+		return subscribeChatSignerPaused((paused) => {
+			if (!paused) setError((current) => (current === SIGNER_REFUSED ? null : current));
+		});
 	}, []);
 
 	return {

@@ -1,6 +1,6 @@
 # AD-101 Security Review (M7)
 
-Status: **web-only pass, complete**. MIL - Offline (mobile) parity is M6, tracked and scheduled
+Status: **web-only pass, complete**. MoreInLaw - Offline (mobile) parity is M6, tracked and scheduled
 by the VD team independently of this epic's build order (see M6's own scope note) — none of the
 cross-platform directions below could be exercised in this repo, and are called out as blocked,
 not skipped. This review should be re-run (or extended) once M6 ships.

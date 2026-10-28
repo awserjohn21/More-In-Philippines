@@ -53,6 +53,10 @@ pub enum NotifType {
     LostKeyReported,
     /// A lost-key report was decided; sent to the lawyer.
     LostKeyDecided,
+    /// A colleague accepted a referral; sent to the lawyer who made it.
+    ReferralAccepted,
+    /// A colleague declined a referral; sent to the lawyer who made it.
+    ReferralDeclined,
 }
 
 impl NotifType {
@@ -74,6 +78,8 @@ impl NotifType {
             Self::BookingRescheduled => "booking_rescheduled",
             Self::LostKeyReported => "lost_key_reported",
             Self::LostKeyDecided => "lost_key_decided",
+            Self::ReferralAccepted => "referral_accepted",
+            Self::ReferralDeclined => "referral_declined",
         }
     }
 
@@ -97,6 +103,8 @@ impl NotifType {
             Self::BookingRescheduled => "Booking rescheduled",
             Self::LostKeyReported => "Lawyer reported a lost key",
             Self::LostKeyDecided => "Your lost-key report was reviewed",
+            Self::ReferralAccepted => "Referral accepted",
+            Self::ReferralDeclined => "Referral declined",
         }
     }
 }

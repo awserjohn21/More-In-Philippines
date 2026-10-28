@@ -1,26 +1,36 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Box, Container, Typography, Button, Stack, useTheme, alpha, darken } from '@mui/material';
+import { Box, Button, Chip, Container, InputAdornment, TextField, Typography, useMediaQuery, useTheme, alpha } from '@mui/material';
+import SearchIcon from '@mui/icons-material/Search';
+import FilterListIcon from '@mui/icons-material/FilterList';
 import api from './components/Utils/apiClient';
 import LawyerShowcase from './components/Client/Lawyers/LawyerShowcase';
 import PublicNav from './components/Misc/PublicNav';
 import Logomark from './components/Misc/Logomark';
 import StatusLink from './components/Status/StatusLink';
-import { useBrandingState, useProductName } from './components/States/BrandingState';
+import { usePracticeAreas } from './components/Utils/practiceAreas';
+import { landingBandBackground, landingDeepest } from './components/Landing/landingHero';
+import { LandingMascot, LandingPromos, PracticeAreaTiles } from './components/Landing/LandingExtras';
+import type { Lawyer } from './components/Client/Lawyers/LawyerCard';
 
 // Below this height the page scrolls rather than squeezing the lawyer row.
 const ONE_SCREEN = '@media (min-height: 600px) and (min-width: 600px)';
 
-/** Landing page: redirects signed-in users by role; otherwise one screen, no scroll. Three bands:
- *  a hero in the Host's sidebar/accent colours, the lawyer listings, and a dark footer. */
+/** Landing page: redirects signed-in users by role; otherwise one screen, no scroll. Bands:
+ *  the top bar (carries the Host's image), the lawyer listings, and a dark footer. */
 function App() {
   const navigate = useNavigate();
   const theme = useTheme();
-  const productName = useProductName();
-  const welcomeLine = useBrandingState((s) => s.branding.welcome_line);
-  const logo = useBrandingState((s) => s.branding.logo_data_url);
   const [checking, setChecking] = useState(true);
-  const [expanded, setExpanded] = useState(false);
+  const [query, setQuery] = useState('');
+  const [area, setArea] = useState('');
+  const [filterOpen, setFilterOpen] = useState(false);
+  const [lawyers, setLawyers] = useState<Lawyer[]>([]);
+  // Large screens keep the promos in a sticky side column; smaller ones put them above the list.
+  const sideColumn = useMediaQuery(theme.breakpoints.up('lg'));
+  // From tablet width up the lawyer section fits the screen and pages; a phone scrolls instead.
+  const fitScreen = useMediaQuery(theme.breakpoints.up('md'));
+  const { areas } = usePracticeAreas();
 
   useEffect(() => {
     const checkSession = async () => {
@@ -29,7 +39,7 @@ function App() {
         const role = resp?.data?.role;
         // `replace`: a signed-in user only passes through this page. Pushed,
         // it stays one step back, and stepping back onto it redirects forward
-        // again, so back could never leave the portal. Inside MIL - Offline
+        // again, so back could never leave the portal. Inside MoreInLaw - Offline
         // that trapped its close button too, which was `history.back()`.
         if (role === 'lawyer') navigate('/admin/dashboard', { replace: true });
         else navigate('/home', { replace: true });
@@ -42,17 +52,20 @@ function App() {
     checkSession();
   }, [navigate]);
 
+  const pickArea = (a: string) => {
+    setArea(a);
+    setFilterOpen(false);
+    const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    document.getElementById('landing-lawyer-list')?.scrollIntoView?.({ behavior: reduce ? 'auto' : 'smooth', block: 'start' });
+  };
+
   if (checking) return null;
 
-  const { brand, primary } = theme.palette;
+  const { brand } = theme.palette;
   const onDark = brand.onDark;
   const dim = alpha(onDark, 0.72);
   // Every stop derives from the Host's sidebar/accent tokens, so a rebrand restyles the page.
-  const deepest = darken(brand.sidebar, 0.35);
-  const heroBg = [
-    `radial-gradient(120% 110% at 18% 0%, ${alpha(primary.main, 0.38)} 0%, transparent 60%)`,
-    `radial-gradient(140% 120% at 20% 0%, ${brand.sidebar} 0%, ${darken(brand.sidebar, 0.12)} 55%, ${deepest} 100%)`,
-  ].join(', ');
+  const deepest = landingDeepest(theme);
   const focusOnDark = { outline: `2px solid ${onDark}`, outlineOffset: 2 };
   const footerLink = {
     color: dim,
@@ -66,15 +79,6 @@ function App() {
     '&:hover': { color: brand.goldBright },
     '&:focus-visible': { ...focusOnDark, color: brand.goldBright },
   };
-  const ctaBase = {
-    borderRadius: 999,
-    px: 4,
-    minHeight: 44,
-    fontWeight: 600,
-    transition: 'transform 160ms ease, box-shadow 160ms ease, background-color 160ms ease',
-    '&:hover': { transform: 'translateY(-1px)' },
-    '@media (prefers-reduced-motion: reduce)': { transition: 'none', '&:hover': { transform: 'none' } },
-  };
 
   return (
     <Box
@@ -83,8 +87,8 @@ function App() {
         minHeight: '100dvh',
         display: 'flex',
         flexDirection: 'column',
-        // Collapsed: exactly one screen. Expanded: the page may grow and scroll.
-        [ONE_SCREEN]: expanded ? {} : { height: '100dvh', overflow: 'hidden' },
+        // Exactly one screen; the lawyer section scrolls inside it and pages the list.
+        [ONE_SCREEN]: { height: '100dvh', overflow: 'hidden' },
       }}
     >
       <Box component="header">
@@ -93,135 +97,152 @@ function App() {
 
       <Box component="main" sx={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
         <Box
-          data-testid="landing-hero"
-          sx={{
-            flex: '1 1 auto',
-            minHeight: 0,
-            background: heroBg,
-            color: onDark,
-            display: 'flex',
-            flexDirection: 'column',
-            justifyContent: 'center',
-            textAlign: 'center',
-            px: 2,
-            py: { xs: 4, md: 2 },
-            // Last resort on short screens: the hero scrolls, the other bands are never clipped.
-            overflowY: 'auto',
-            position: 'relative',
-            // Faint dot texture, faded toward the edges; decorative only.
-            '&::before': {
-              content: '""',
-              position: 'absolute',
-              inset: 0,
-              pointerEvents: 'none',
-              backgroundImage: `radial-gradient(${alpha(onDark, 0.09)} 1px, transparent 1px)`,
-              backgroundSize: '22px 22px',
-              maskImage: 'radial-gradient(70% 70% at 50% 45%, #000 0%, transparent 100%)',
-              WebkitMaskImage: 'radial-gradient(70% 70% at 50% 45%, #000 0%, transparent 100%)',
-            },
-          }}
-        >
-          <Box sx={{ maxWidth: 720, mx: 'auto', position: 'relative' }}>
-            {logo && (
-              <Box
-                component="img"
-                src={logo}
-                alt=""
-                sx={{ display: 'block', mx: 'auto', mb: 1.5, maxHeight: { xs: 44, md: 52 }, maxWidth: 240, objectFit: 'contain' }}
-              />
-            )}
-            <Typography
-              variant="h1"
-              sx={{ fontSize: 'clamp(2.2rem, 5.5vw, 3.6rem)', lineHeight: 1.05, letterSpacing: '-0.01em', color: onDark, mb: 1.25 }}
-            >
-              {productName}
-            </Typography>
-            <Box
-              aria-hidden
-              sx={{
-                width: 72,
-                height: 3,
-                mx: 'auto',
-                mb: 1.5,
-                borderRadius: 2,
-                background: `linear-gradient(90deg, transparent, ${brand.goldBright}, transparent)`,
-              }}
-            />
-            {welcomeLine && (
-              <Typography sx={{ fontSize: 'clamp(1.05rem, 2vw, 1.25rem)', color: dim, lineHeight: 1.5, mb: 2 }}>
-                {welcomeLine}
-              </Typography>
-            )}
-            <Stack direction="row" spacing={1.5} sx={{ justifyContent: 'center' }}>
-              <Button
-                variant="contained"
-                onClick={() => navigate('/login')}
-                sx={{
-                  ...ctaBase,
-                  bgcolor: brand.goldBright,
-                  color: theme.palette.getContrastText(brand.goldBright),
-                  boxShadow: `0 6px 20px ${alpha(brand.goldBright, 0.28)}`,
-                  '&:hover': { bgcolor: alpha(brand.goldBright, 0.88), transform: 'translateY(-1px)', boxShadow: `0 8px 24px ${alpha(brand.goldBright, 0.36)}` },
-                  '&.Mui-focusVisible': focusOnDark,
-                }}
-              >
-                Log In
-              </Button>
-              <Button
-                variant="outlined"
-                onClick={() => navigate('/signup')}
-                sx={{
-                  ...ctaBase,
-                  color: onDark,
-                  borderColor: alpha(onDark, 0.7),
-                  '&:hover': { borderColor: onDark, bgcolor: alpha(onDark, 0.1), transform: 'translateY(-1px)' },
-                  '&.Mui-focusVisible': focusOnDark,
-                }}
-              >
-                Sign Up
-              </Button>
-            </Stack>
-          </Box>
-        </Box>
-
-        <Box
           component="section"
           aria-labelledby="landing-lawyers"
           sx={{
-            flex: '0 0 auto',
-            bgcolor: 'brand.band',
+            // Takes the space the bar leaves. From tablet width up everything inside is
+            // height-bounded so the list can count the rows that fit; a phone scrolls here.
+            flex: '1 1 auto',
+            minHeight: 0,
+            overflowY: fitScreen ? 'hidden' : 'auto',
+            display: 'flex',
+            flexDirection: 'column',
+            // Vibrant brand-colour glows and a fine line texture; the cards stay solid on top.
+            background: (t) => landingBandBackground(t),
             borderBottom: '1px solid',
             borderColor: 'divider',
-            // Soft shadow where the hero ends, so the band reads as a separate layer.
-            boxShadow: `inset 0 8px 12px -10px ${alpha(theme.palette.common.black, 0.25)}`,
-            py: { xs: 2, md: 1.5 },
+            py: { xs: 1.5, md: 1.5 },
           }}
         >
-          <Container maxWidth="lg">
-            <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1, mb: 0.5 }}>
-              <Box sx={{ display: 'flex', alignItems: 'baseline', flexWrap: 'wrap', columnGap: 1.5, borderLeft: '3px solid', borderColor: 'brand.gold', pl: 1 }}>
-                <Typography
-                  id="landing-lawyers"
-                  component="h2"
-                  variant="overline"
-                  sx={{ color: 'primary.main', fontSize: '0.8rem', lineHeight: 1.6 }}
+          <Container maxWidth="xl" sx={{ flex: '1 1 auto', minHeight: 0, display: 'flex', flexDirection: 'column' }}>
+            <Box
+              sx={{
+                display: 'grid',
+                gap: 3,
+                gridTemplateColumns: sideColumn ? 'minmax(0, 1fr) 320px' : '1fr',
+                gridTemplateRows: fitScreen ? 'minmax(0, 1fr)' : undefined,
+                flex: '1 1 auto',
+                minHeight: 0,
+              }}
+            >
+              <Box sx={{ minWidth: 0, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
+                {/* Phone: title, then one full-width row of search and Filter. */}
+                <Box
+                  sx={{
+                    display: 'flex',
+                    flexDirection: { xs: 'column', md: 'row' },
+                    alignItems: { xs: 'stretch', md: 'center' },
+                    justifyContent: 'space-between',
+                    flexWrap: { md: 'wrap' },
+                    gap: 1,
+                    mb: { xs: 1, md: 0.5 },
+                  }}
                 >
-                  Verified lawyers
-                </Typography>
-                <Typography variant="caption" color="text.secondary">
-                  Log in to book a consultation
-                </Typography>
+                  <Box sx={{ display: 'flex', alignItems: 'baseline', flexWrap: 'wrap', columnGap: 1.5, borderLeft: '3px solid', borderColor: 'brand.gold', pl: 1 }}>
+                    <Typography
+                      id="landing-lawyers"
+                      component="h2"
+                      variant="overline"
+                      sx={{ color: 'primary.main', fontSize: '0.8rem', lineHeight: 1.6 }}
+                    >
+                      Verified lawyers
+                    </Typography>
+                    <Typography variant="caption" color="text.secondary">
+                      Log in to book a consultation
+                    </Typography>
+                  </Box>
+                  <Box sx={{ display: 'flex', alignItems: 'center', flexWrap: { xs: 'nowrap', md: 'wrap' }, gap: 1, ml: { md: 'auto' } }}>
+                    <TextField
+                      size="small"
+                      type="search"
+                      placeholder="Search lawyers"
+                      value={query}
+                      onChange={(e) => setQuery(e.target.value)}
+                      slotProps={{
+                        htmlInput: { 'aria-label': 'Search lawyers', maxLength: 80 },
+                        input: {
+                          startAdornment: (
+                            <InputAdornment position="start">
+                              <SearchIcon fontSize="small" />
+                            </InputAdornment>
+                          ),
+                        },
+                      }}
+                      sx={{ flex: { xs: '1 1 auto', md: '0 0 200px' }, minWidth: 0, ...thinField }}
+                    />
+                    <Button
+                      onClick={() => setFilterOpen((v) => !v)}
+                      aria-expanded={filterOpen}
+                      aria-controls="landing-area-filter"
+                      startIcon={<FilterListIcon />}
+                      endIcon={
+                        area && !filterOpen ? (
+                          <Box
+                            component="span"
+                            role="button"
+                            aria-label="Clear practice area filter"
+                            onClick={(e) => { e.stopPropagation(); setArea(''); }}
+                            sx={{ display: 'inline-flex', fontSize: '1.1rem', lineHeight: 1, px: 0.5 }}
+                          >
+                            ×
+                          </Box>
+                        ) : undefined
+                      }
+                      sx={{ textTransform: 'none', fontWeight: 600, minHeight: 44, flexShrink: 0, maxWidth: { xs: '55%', md: 'none' } }}
+                    >
+                      <Box component="span" sx={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        {area ? `Filter: ${area}` : 'Filter'}
+                      </Box>
+                    </Button>
+                  </Box>
+                </Box>
+                {filterOpen && (
+                  <Box
+                    id="landing-area-filter"
+                    role="group"
+                    aria-label="Practice area"
+                    // One swipeable row on a phone, so the chips never push the list down.
+                    sx={{ display: 'flex', flexWrap: { xs: 'nowrap', md: 'wrap' }, overflowX: { xs: 'auto', md: 'visible' }, gap: 0.75, mb: 1, pb: { xs: 0.5, md: 0 } }}
+                  >
+                    <Chip label="All" size="small" color={area ? 'default' : 'primary'} onClick={() => setArea('')} aria-pressed={!area} />
+                    {areas.map((a) => (
+                      <Chip
+                        key={a}
+                        label={a}
+                        size="small"
+                        color={area === a ? 'primary' : 'default'}
+                        aria-pressed={area === a}
+                        onClick={() => setArea(area === a ? '' : a)}
+                      />
+                    ))}
+                  </Box>
+                )}
+                {fitScreen && !sideColumn && (
+                  <Box sx={{ mt: 1, mb: 2 }}>
+                    <LandingPromos layout="strip" />
+                  </Box>
+                )}
+                <LawyerShowcase id="landing-lawyer-list" query={query} area={area} onLawyers={setLawyers} fitHeight={fitScreen} />
+                {/* Phone: the list first, then one "Get started" card; Filter covers practice areas. */}
+                {!fitScreen && (
+                  <Box sx={{ mt: 2.5 }}>
+                    <LandingPromos layout="stack" />
+                  </Box>
+                )}
               </Box>
-              <Button
-                onClick={() => setExpanded((v) => !v)}
-                aria-expanded={expanded}
-                aria-controls="landing-lawyer-list"
-                sx={{ textTransform: 'none', fontWeight: 600, minHeight: 44 }}
-              >
-                {expanded ? 'Show fewer' : 'Show all lawyers'}
-              </Button>
+              {sideColumn && (
+                // Scrolls by itself on an unusually short screen, so it never pushes the page.
+                <Box
+                  component="aside"
+                  aria-label="Pro Bono, joining and practice areas"
+                  sx={{ minHeight: 0, overflowY: 'auto', pt: 1, pr: 0.5, display: 'flex', flexDirection: 'column' }}
+                >
+                  <LandingPromos layout="stack" />
+                  <PracticeAreaTiles lawyers={lawyers} onPickArea={pickArea} />
+                  <LandingMascot />
+                </Box>
+              )}
             </Box>
-            <LawyerShowcase expanded={expanded} id="landing-lawyer-list" />
           </Container>
         </Box>
       </Box>
@@ -258,5 +279,11 @@ function App() {
     </Box>
   );
 }
+
+// Thin inputs so the filter row costs little of the one-screen height.
+const thinField = {
+  '& .MuiInputBase-root': { height: 36, fontSize: '0.875rem', bgcolor: 'background.paper', borderRadius: 999 },
+  '& .MuiSelect-select': { py: 0.75 },
+} as const;
 
 export default App;

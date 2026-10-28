@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useState } from "react";
 import {
-  Box, Button, Card, CircularProgress, Stack, Typography,
+  Box, Button, Card, CircularProgress, IconButton, Menu, MenuItem, Stack, Typography,
+  useMediaQuery, useTheme,
 } from "@mui/material";
+import MoreHorizIcon from "@mui/icons-material/MoreHoriz";
 import api, { extractApiError, extractApiErrorCode } from "../../Utils/apiClient";
 import { showAlert } from "../../Utils/AlertContext";
-import { Pager, SectionRule, SoftChip } from "../hostChrome";
+import { Pager, PillHalf, SectionRule, StatusPill } from "../hostChrome";
 
 /** One approved Paralegal, from the account-admin roster. */
 interface AccountRosterItem {
@@ -24,6 +26,12 @@ const PAGE_SIZE = 6;
 const PERSONA_LABEL: Record<AccountRosterItem["persona"], string> = {
   paralegal: "Paralegal",
 };
+
+function rosterHalves(r: AccountRosterItem): PillHalf[] {
+  const halves: PillHalf[] = [{ text: r.department ?? PERSONA_LABEL[r.persona], tone: "plain" }];
+  if (r.deactivated_at) halves.push({ text: "Deactivated", tone: "warning", icon: "cross" });
+  return halves;
+}
 
 /**
  * Super-Admin-only account administration for Paralegals: deactivate (reversible — signs the
@@ -50,9 +58,14 @@ const ROSTER_ACTION_SX = {
 } as const;
 
 function AccountRosterPanel() {
+  const theme = useTheme();
+  const isPhone = useMediaQuery(theme.breakpoints.down("sm"));
   const [roster, setRoster] = useState<AccountRosterItem[]>([]);
   const [loading, setLoading] = useState(false);
   const [page, setPage] = useState(0);
+  // The row asking "Delete …?" in place of its buttons.
+  const [confirmingDelete, setConfirmingDelete] = useState<string | null>(null);
+  const [menu, setMenu] = useState<{ anchor: HTMLElement; row: AccountRosterItem } | null>(null);
 
   const fetchRoster = useCallback(async () => {
     setLoading(true);
@@ -85,11 +98,7 @@ function AccountRosterPanel() {
   }, [fetchRoster]);
 
   const deleteAccount = useCallback(async (npub: string) => {
-    if (!window.confirm(
-      "Permanently delete this account? This cannot be undone. " +
-      "Accounts with any activity history must be deactivated instead."
-    )) return;
-
+    setConfirmingDelete(null);
     try {
       await api.delete(`/api/host/accounts/${encodeURIComponent(npub)}`);
       showAlert("Account deleted", "success");
@@ -139,78 +148,130 @@ function AccountRosterPanel() {
         <Typography variant="body2" color="text.secondary">No approved Paralegals.</Typography>
       )}
 
-      <Stack spacing={1.25}>
-        {pageRows.map((r) => (
-          <Card
-            key={r.npub}
-            elevation={0}
-            sx={{
-              display: "flex", alignItems: "center", justifyContent: "space-between",
-              flexWrap: "wrap", gap: 1.5,
-              border: "1px solid", borderColor: "divider", borderRadius: 2, p: 2,
+      <Stack component="ul" spacing={1.25} sx={{ listStyle: "none", m: 0, p: 0 }}>
+        {pageRows.map((r) => {
+          const name = r.full_name ?? "(no name)";
+          return (
+            <Card
+              key={r.npub}
+              component="li"
+              aria-label={name}
+              elevation={0}
+              sx={{
+                display: "flex", alignItems: "center", justifyContent: "space-between",
+                flexWrap: "wrap", gap: 1.5,
+                border: "1px solid", borderColor: "divider", borderRadius: 2, p: 2,
+              }}
+            >
+              <Box sx={{ minWidth: 0, flex: 1 }}>
+                <Box sx={{ display: "flex", alignItems: "center", gap: 1, flexWrap: "wrap", mb: 0.5 }}>
+                  <Typography
+                    sx={{
+                      fontFamily: '"Cormorant Garamond", Georgia, serif', fontSize: "1.05rem",
+                      color: r.deactivated_at ? "text.secondary" : "text.primary",
+                    }}
+                  >
+                    {name}
+                  </Typography>
+                  <StatusPill halves={rosterHalves(r)} />
+                </Box>
+                <Typography
+                  title={r.npub}
+                  sx={{
+                    fontSize: "0.66rem", color: "text.secondary",
+                    fontVariantNumeric: "tabular-nums", wordBreak: "break-all",
+                  }}
+                >
+                  {r.npub}
+                </Typography>
+              </Box>
+
+              {confirmingDelete === r.npub ? (
+                <Box
+                  sx={{
+                    display: "flex", alignItems: "center", gap: 1, flexWrap: "wrap",
+                    width: { xs: "100%", sm: "auto" },
+                  }}
+                >
+                  <Typography variant="body2" sx={{ flex: { xs: "1 0 100%", sm: "0 1 auto" } }}>
+                    Delete {name}? This can't be undone.
+                  </Typography>
+                  <Button size="small" variant="outlined" onClick={() => setConfirmingDelete(null)} sx={ROSTER_ACTION_SX}>
+                    Cancel
+                  </Button>
+                  <Button size="small" variant="contained" color="error" onClick={() => deleteAccount(r.npub)} sx={ROSTER_ACTION_SX}>
+                    Delete
+                  </Button>
+                </Box>
+              ) : isPhone ? (
+                <IconButton
+                  aria-label={`More actions for ${name}`}
+                  onClick={(e) => setMenu({ anchor: e.currentTarget, row: r })}
+                  sx={{ width: 44, height: 44, border: "1px solid", borderColor: "divider", borderRadius: 2 }}
+                >
+                  <MoreHorizIcon />
+                </IconButton>
+              ) : (
+                <Stack direction="row" spacing={1} sx={{ flexShrink: 0 }}>
+                  {r.deactivated_at ? (
+                    <Button
+                      size="small"
+                      variant="contained"
+                      onClick={() => setAccountActive(r.npub, true)}
+                      sx={ROSTER_ACTION_SX}
+                    >
+                      Reactivate
+                    </Button>
+                  ) : (
+                    <Button
+                      size="small"
+                      variant="outlined"
+                      color="warning"
+                      onClick={() => setAccountActive(r.npub, false)}
+                      sx={ROSTER_ACTION_SX}
+                    >
+                      Deactivate
+                    </Button>
+                  )}
+                  <Button
+                    size="small"
+                    variant="outlined"
+                    onClick={() => setConfirmingDelete(r.npub)}
+                    sx={{ ...ROSTER_ACTION_SX, color: "text.secondary", borderColor: "divider" }}
+                  >
+                    Delete
+                  </Button>
+                </Stack>
+              )}
+            </Card>
+          );
+        })}
+      </Stack>
+
+      <Menu anchorEl={menu?.anchor} open={Boolean(menu)} onClose={() => setMenu(null)}>
+        {menu && (
+          <MenuItem
+            sx={{ minHeight: 44 }}
+            onClick={() => {
+              setMenu(null);
+              setAccountActive(menu.row.npub, Boolean(menu.row.deactivated_at));
             }}
           >
-            <Box sx={{ minWidth: 0, flex: 1 }}>
-              <Box sx={{ display: "flex", alignItems: "center", gap: 1, flexWrap: "wrap", mb: 0.5 }}>
-                <Typography
-                  sx={{ fontFamily: '"Cormorant Garamond", Georgia, serif', fontSize: "1.05rem" }}
-                >
-                  {r.full_name ?? "(no name)"}
-                </Typography>
-                <SoftChip label={PERSONA_LABEL[r.persona]} tone="sage" />
-                {r.department && <SoftChip label={r.department} />}
-                {r.deactivated_at && <SoftChip label="Deactivated" tone="caution" />}
-              </Box>
-              <Typography
-                title={r.npub}
-                sx={{
-                  fontSize: "0.66rem", color: "text.secondary",
-                  fontVariantNumeric: "tabular-nums", wordBreak: "break-all",
-                }}
-              >
-                {r.npub}
-              </Typography>
-            </Box>
-
-            {/* Full width on a phone so the two actions sit on their own row under the
-                identity block rather than being squeezed beside a wrapping npub. */}
-            <Stack
-              direction="row"
-              spacing={1}
-              sx={{ flexShrink: 0, width: { xs: "100%", sm: "auto" } }}
-            >
-              {r.deactivated_at ? (
-                <Button
-                  size="small"
-                  variant="contained"
-                  onClick={() => setAccountActive(r.npub, true)}
-                  sx={ROSTER_ACTION_SX}
-                >
-                  Reactivate
-                </Button>
-              ) : (
-                <Button
-                  size="small"
-                  variant="outlined"
-                  color="warning"
-                  onClick={() => setAccountActive(r.npub, false)}
-                  sx={ROSTER_ACTION_SX}
-                >
-                  Deactivate
-                </Button>
-              )}
-              <Button
-                size="small"
-                variant="outlined"
-                onClick={() => deleteAccount(r.npub)}
-                sx={{ ...ROSTER_ACTION_SX, color: "text.secondary", borderColor: "divider" }}
-              >
-                Delete
-              </Button>
-            </Stack>
-          </Card>
-        ))}
-      </Stack>
+            {menu.row.deactivated_at ? "Reactivate" : "Deactivate"}
+          </MenuItem>
+        )}
+        {menu && (
+          <MenuItem
+            sx={{ minHeight: 44 }}
+            onClick={() => {
+              setMenu(null);
+              setConfirmingDelete(menu.row.npub);
+            }}
+          >
+            Delete
+          </MenuItem>
+        )}
+      </Menu>
     </Box>
   );
 }

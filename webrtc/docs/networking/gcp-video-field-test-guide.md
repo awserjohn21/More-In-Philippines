@@ -11,7 +11,7 @@ internals), it's linked, but everything you need for day-to-day operation is her
 
 ## 1. What this is, in one paragraph
 
-MIL - Online's WebRTC video conferencing (camera calls between clients and lawyers) was built
+MoreInLaw - Online's WebRTC video conferencing (camera calls between clients and lawyers) was built
 and tested on a local network. To find out how it behaves on the real internet — different
 networks, different ISPs, mobile data — it's deployed to a small GCP virtual machine that
 anyone can reach from anywhere. This is a **field test**, not production infrastructure: one

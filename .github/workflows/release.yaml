@@ -1,9 +1,9 @@
 name: Release
 
-# Cuts a versioned release of MIL - Online, following MIL - Offline's convention: tag vX.Y.Z
+# Cuts a versioned release of MoreInLaw - Online, following MoreInLaw - Offline's convention: tag vX.Y.Z
 # (Semantic Versioning, https://semver.org), release title "MIL - Online X.Y.Z (alpha)", and a
 # version without a pre-release part becomes the repo's "latest" release, so anything can ask
-# GitHub for the latest MIL - Online and get it.
+# GitHub for the latest MoreInLaw - Online and get it.
 #
 # Actions -> "Release" -> Run workflow (from main). It only releases a commit that already passed
 # CI on main -- and so already deployed to the test server. It never builds anything: it labels
@@ -13,7 +13,7 @@ name: Release
 # optional summary line typed in when the workflow is run.
 #
 # Numbering: 0.9.x during QA, 1.0.0-rc.N release candidates, 1.0.0 at launch. After that a bug
-# fix bumps PATCH, a new feature bumps MINOR, and a change that breaks how the MIL - Offline app
+# fix bumps PATCH, a new feature bumps MINOR, and a change that breaks how the MoreInLaw - Offline app
 # uses the API bumps MAJOR. A version with a pre-release part (1.0.0-rc.1) is marked pre-release
 # and never becomes "latest". Build metadata (+...) isn't accepted: Docker tags can't hold "+".
 #

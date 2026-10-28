@@ -1,7 +1,7 @@
 # Open-sourcing MoreInLaw: licences and legal risk
 
 Ticket [#354](https://github.com/main-dev-gh/MIL-Online/issues/354). Audited 9 October 2026 for
-MoreInLaw Online (web app, this repository) and MoreInLaw Offline (mobile app, MIL - Offline).
+MoreInLaw Online (web app, this repository) and MoreInLaw Offline (mobile app, MoreInLaw - Offline).
 For the team and the web developers. Not legal advice.
 
 **The question:** if we publish both apps' code under the MIT licence, what could make us legally
@@ -52,7 +52,7 @@ responsible, and what do we fix before we do?
 | An official certificate naming private people, with family and medical details, signature and seals | `docs/features/certificate-of-indigency/coi-input-samples/` (3 images) | Remove; use a blank or made-up sample. |
 | A photo of an identifiable person with a joke caption | `webrtc/src/assets/misc/Bayan.jpg` | Remove, or get that person's written consent. |
 | A complaint PDF, crime-sample photos, a TV audio clip | History only | Gone with the new repository. |
-| MaxMind GeoLite2 database | `webrtc/src-rust/data/GeoLite2-Country.mmdb` | Do not publish it: MaxMind's licence forbids disclosing it to third parties without written consent (section 6.1). Download it at deploy time with our own licence key. |
+| MaxMind GeoLite2 database | `webrtc/src-rust/data/GeoLite2-Country.mmdb` (history only) | **Done 2026-10-15:** removed; nothing read it since the lawyer sort moved to browser geolocation. Still in history, which the fresh repository leaves behind. |
 | GPL-3.0 rate limiter `actix-governor` 0.5.0 | `webrtc/src-rust/src/main.rs` (line 3, limiters at lines 467 to 507) | Replace with `governor` 0.6.3 (MIT), already in the dependency tree. GPL would make every built server GPL, not MIT. |
 
 ### Mobile app (MoreInLaw Offline)
@@ -94,7 +94,7 @@ responsible, and what do we fix before we do?
 - **Our own code:** MIT, "Copyright (c) 2024-2026 The MoreInLaw Authors".
 - **What ships:** 774 parts on Android and 694 on iPhone, all permissive. Every one is listed
   with its full licence under Settings > Open-source licenses, and a CI check fails the build
-  when a new part ships unlisted (MIL - Offline branch `feat/open-source-licenses`).
+  when a new part ships unlisted (MoreInLaw - Offline branch `feat/open-source-licenses`).
   - One part offers GPL as an option (`jszip`); we take MIT.
   - Eight small Rust parts are MPL-2.0; the screen shows where their source is.
   - The fonts are SIL Open Font License, the AI models Apache 2.0, and the Android robot

@@ -109,7 +109,7 @@ for the full transport comparison table.
 
 `30777` uses the addressable range specifically so revocation has real teeth (re-publish to the
 same `(pubkey, kind, d)` supersedes the prior event) — see why it moved off `10777` in the
-[historical audit](../historical_docs/nostr-nips-and-kinds-2026-07-28-audit.md#kind-30777--autodrafter-verified-lawyer-badge-proprietary).
+[historical audit](../historical_docs/nostr-nips-and-kinds-2026-07-28-audit.md#kind-30777--moreinlaw---online-verified-lawyer-badge-proprietary).
 Signing/key logic (`HOST_OPERATOR_NSEC`) is now shared with the roster feature below via
 `services::nostr_keys::host_operator_keys()`.
 
@@ -126,6 +126,12 @@ applies with a kind-30779 registration it signs itself, and the maintainer signs
 approving it. Registrations are read from, and entries published to, `REGISTRY_RELAYS` (default
 `HOST_BADGE_RELAYS`). See [host-setup.md](../badges/host-setup.md) for the env vars a new Host sets
 to apply.
+
+The public `/organizations` page reads kind-30778 events from `REGISTRY_RELAYS` authored by the
+maintainer pubkey (`GET /api/org_directory` returns `maintainer_pubkey`, `relays`, `entry_kind`;
+the pubkey comes from `MAINTAINER_NPUB`, else the key of `AUTODRAFTER_SECRET`). It keeps the newest
+entry per `d` slug and skips any carrying a `status` tag (suspended/removed). Kinds 30778 and 30779
+are also used by unrelated Nostr apps on public relays, so readers must always filter by author.
 
 Withdrawing an organization publishes a NIP-09 deletion of its entry **and** a status-tagged entry
 stamped one second later (a deletion covers events up to its own time, so the same second would

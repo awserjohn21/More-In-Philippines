@@ -26,6 +26,7 @@ import WarningAmberIcon from '@mui/icons-material/WarningAmber';
 import HelpOutlinedIcon from '@mui/icons-material/HelpOutlined';
 import { API_URL } from '../../config/api';
 import { useBrandingState } from '../States/BrandingState';
+import { topBarBackground } from '../Landing/landingHero';
 import {
   classifyDay,
   dayTooltip,
@@ -174,6 +175,8 @@ function IncidentItem({ incident }: { incident: Incident }) {
 export default function StatusPage() {
   const theme = useTheme();
   const productName = useBrandingState((s) => s.branding.product_name?.trim()) || 'MoreInLaw Online';
+  // Read from the store only, so the page still renders when the backend (and branding) is down.
+  const bannerImage = useBrandingState((s) => s.branding.banner_image_data_url);
   // Thirty ticks on a phone, as the reference pages do: ninety would be under 4px each.
   const narrow = useMediaQuery(theme.breakpoints.down('sm'));
   const days = narrow ? 30 : 90;
@@ -210,15 +213,25 @@ export default function StatusPage() {
   const bannerColor = stateColor(theme, bannerState);
 
   return (
-    <Box sx={{ minHeight: '100vh', bgcolor: 'background.default', py: { xs: 3, sm: 6 } }}>
-      <Container maxWidth="md" sx={{ px: { xs: 2, sm: 3 } }}>
-        <Typography variant="overline" color="text.secondary">
-          {productName}
-        </Typography>
-        <Typography variant="h3" component="h1" sx={{ mb: 3 }}>
-          Service status
-        </Typography>
-
+    <Box sx={{ minHeight: '100vh', bgcolor: 'background.default' }}>
+      <Box
+        component="header"
+        data-testid="status-header"
+        sx={{
+          py: { xs: 3, sm: 4 },
+          ...(bannerImage && { background: topBarBackground(theme, bannerImage), color: theme.palette.brand.onDark }),
+        }}
+      >
+        <Container maxWidth="md" sx={{ px: { xs: 2, sm: 3 } }}>
+          <Typography variant="overline" color={bannerImage ? 'inherit' : 'text.secondary'}>
+            {productName}
+          </Typography>
+          <Typography variant="h3" component="h1" sx={{ color: bannerImage ? 'inherit' : undefined }}>
+            Service status
+          </Typography>
+        </Container>
+      </Box>
+      <Container maxWidth="md" sx={{ px: { xs: 2, sm: 3 }, py: { xs: 3, sm: 4 } }}>
         {failed && !data && (
           <Alert severity="error" sx={{ mb: 3 }}>
             Could not load service status. Try again in a minute.
