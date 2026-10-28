@@ -37,7 +37,7 @@ pub async fn post_hello(
     pool: web::Data<PgPool>,
     body: web::Json<UrlBody>,
 ) -> Result<HttpResponse, ApiError> {
-    fed::add_org_by_url(pool.get_ref(), &body.url, true).await?;
+    fed::add_org_by_url(pool.get_ref(), &body.url, true, body.registration.as_ref()).await?;
     Ok(HttpResponse::Accepted().json(HelloResponse { status: "queued" }))
 }
 
@@ -122,7 +122,8 @@ pub async fn add_org(
     pool: web::Data<PgPool>,
     body: web::Json<UrlBody>,
 ) -> Result<HttpResponse, ApiError> {
-    let result = fed::add_org_by_url(pool.get_ref(), &body.url, false).await;
+    let result =
+        fed::add_org_by_url(pool.get_ref(), &body.url, false, body.registration.as_ref()).await;
     audit(
         pool.get_ref(),
         &claims,

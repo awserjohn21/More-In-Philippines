@@ -594,36 +594,98 @@ fn npub_of(hex: &str) -> Result<String, String> {
         .map_err(|e| format!("could not encode the operator key: {e}"))
 }
 
-/// Runs the address proof and records the outcome on the row.
-pub async fn run_proof(pool: &PgPool, org: &FederationOrg) -> Result<(), ApiError> {
-    let outcome = match npub_of(&org.operator_pubkey) {
-        Ok(npub) => {
-            verify_site_identity(
-                &org.slug,
-                &npub,
-                &org.portal_url,
-                org.api_url.as_deref(),
-                allow_private_urls(),
-            )
-            .await
-        }
-        Err(e) => Err(e),
+const OWN_SITE_ERROR: &str = "API address must be on the organization's own site";
+const NO_REGISTRATION_ERROR: &str = "No signed registration found for this key";
+
+/// The API the proof calls must live on the organization's own site: same host, or a subdomain
+/// of it, over https. Otherwise a registration could name a victim's URL and an attacker's API.
+pub fn api_on_own_site(portal_url: &str, api_url: Option<&str>) -> Result<(), String> {
+    let Some(api) = api_url else {
+        return Ok(());
     };
-    if let Err(reason) = &outcome {
-        warn!(slug = %org.slug, %reason, "[FEDERATION] address proof failed");
+    let (portal, api) = match (::url::Url::parse(portal_url), ::url::Url::parse(api)) {
+        (Ok(p), Ok(a)) => (p, a),
+        _ => return Err(OWN_SITE_ERROR.to_string()),
+    };
+    let (Some(ph), Some(ah)) = (portal.host_str(), api.host_str()) else {
+        return Err(OWN_SITE_ERROR.to_string());
+    };
+    let same = ah == ph;
+    let subdomain = ah.ends_with(&format!(".{ph}"));
+    let port_ok = same && api.port_or_known_default() == portal.port_or_known_default();
+    if api.scheme() == "https" && ((same && port_ok) || subdomain) {
+        Ok(())
+    } else {
+        Err(OWN_SITE_ERROR.to_string())
     }
+}
+
+/// A signed registration is acceptable for (key, slug, url) only if it parses and says exactly that.
+pub fn accept_registration(
+    event: &Event,
+    pubkey: &PublicKey,
+    slug: &str,
+    portal_url: &str,
+) -> Result<HostRegistration, String> {
+    let reg = parse_registration(event)?;
+    if &event.pubkey != pubkey || reg.slug != slug || reg.portal_url != portal_url {
+        return Err(NO_REGISTRATION_ERROR.to_string());
+    }
+    Ok(reg)
+}
+
+/// The row's stored signed registration must come from its operator key and match its address.
+fn signed_registration_matches(org: &FederationOrg) -> Result<(), String> {
+    let no_reg = || NO_REGISTRATION_ERROR.to_string();
+    let json = org.registration_event.as_ref().ok_or_else(no_reg)?;
+    let event = Event::from_json(json.to_string()).map_err(|_| no_reg())?;
+    let key = PublicKey::from_hex(&org.operator_pubkey).map_err(|_| no_reg())?;
+    let reg = accept_registration(&event, &key, &org.slug, &org.portal_url)?;
+    if reg.api_url != org.api_url {
+        return Err(no_reg());
+    }
+    Ok(())
+}
+
+/// Runs the address proof and records the outcome on the row. Proved needs a signed
+/// registration from the operator key, an API on the organization's own site, and a matching
+/// answer from `/api/host_identity`.
+pub async fn run_proof(pool: &PgPool, org: &FederationOrg) -> Result<(), ApiError> {
+    let outcome = match signed_registration_matches(org) {
+        Err(e) => Err((PROOF_UNCHECKED, e)),
+        Ok(()) => match api_on_own_site(&org.portal_url, org.api_url.as_deref()) {
+            Err(e) => Err((PROOF_FAILED, e)),
+            Ok(()) => match npub_of(&org.operator_pubkey) {
+                Ok(npub) => {
+                    verify_site_identity(
+                        &org.slug,
+                        &npub,
+                        &org.portal_url,
+                        org.api_url.as_deref(),
+                        allow_private_urls(),
+                    )
+                    .await
+                }
+                Err(e) => Err(e),
+            }
+            .map_err(|e| (PROOF_FAILED, e)),
+        },
+    };
+    if let Err((_, reason)) = &outcome {
+        warn!(slug = %org.slug, %reason, "[FEDERATION] address proof not passed");
+    }
+    let (status, error) = match outcome {
+        Ok(()) => (PROOF_PROVED, None),
+        Err((status, reason)) => (status, Some(reason)),
+    };
     sqlx::query(
         "UPDATE federation_orgs SET proof_status = $2, proof_error = $3,
             proved_at = CASE WHEN $2 = 'proved' THEN now() ELSE proved_at END, updated_at = now()
          WHERE id = $1",
     )
     .bind(org.id)
-    .bind(if outcome.is_ok() {
-        PROOF_PROVED
-    } else {
-        PROOF_FAILED
-    })
-    .bind(outcome.err())
+    .bind(status)
+    .bind(error)
     .execute(pool)
     .await?;
     Ok(())
@@ -635,6 +697,7 @@ pub async fn add_org_by_url(
     pool: &PgPool,
     raw_url: &str,
     from_hello: bool,
+    supplied: Option<&serde_json::Value>,
 ) -> Result<FederationOrg, ApiError> {
     let url = raw_url.trim();
     check_https_url("url", url, false).map_err(ApiError::BadRequest)?;
@@ -658,10 +721,17 @@ pub async fn add_org_by_url(
         ));
     }
 
-    // Best effort name and logo from the organization's own registration; hello skips the relay
-    // round trip because it is a public, rate-limited endpoint.
+    // The identity answer is unsigned, so the row only counts once a registration signed by that
+    // key (sent along, or found on the relays) says the same slug and address.
     let mut registered = None;
-    if !from_hello && !registry_relays().is_empty() {
+    if let Some(raw) = supplied {
+        registered = Event::from_json(raw.to_string()).ok().and_then(|ev| {
+            accept_registration(&ev, &pubkey, &identity.slug, url)
+                .ok()
+                .map(|r| (r, ev))
+        });
+    }
+    if registered.is_none() && !registry_relays().is_empty() {
         let filter = Filter::new()
             .kind(Kind::Custom(REGISTRATION_KIND))
             .author(pubkey)
@@ -670,8 +740,11 @@ pub async fn add_org_by_url(
         if let Ok(events) = fetch_from_relays(vec![filter]).await {
             registered = events
                 .into_iter()
-                .filter_map(|ev| parse_registration(&ev).ok().map(|r| (r, ev)))
-                .filter(|(r, _)| r.portal_url == url)
+                .filter_map(|ev| {
+                    accept_registration(&ev, &pubkey, &identity.slug, url)
+                        .ok()
+                        .map(|r| (r, ev))
+                })
                 .max_by_key(|(r, _)| r.created_at);
         }
     }
@@ -1170,5 +1243,103 @@ mod tests {
         assert!(!listable(&mk(PROOF_PROVED, PEER_BLOCKED)));
         assert!(!listable(&mk(PROOF_FAILED, PEER_NONE)));
         assert!(!listable(&mk(PROOF_UNCHECKED, PEER_ACTIVE)));
+    }
+
+    #[test]
+    fn api_must_live_on_the_organizations_own_site() {
+        let portal = "https://morein.ph";
+        let ok = |api: &str| api_on_own_site(portal, Some(api)).is_ok();
+        assert!(api_on_own_site(portal, None).is_ok());
+        assert!(ok("https://morein.ph/backend"), "same host");
+        assert!(ok("https://api.morein.ph"), "subdomain");
+        assert!(
+            ok("https://api.morein.ph:8443/backend"),
+            "subdomain, other port"
+        );
+        assert!(!ok("https://api.attacker.com/backend"), "other site");
+        assert!(!ok("https://evilmorein.ph"), "suffix trick");
+        assert!(
+            !ok("https://morein.ph:8443/backend"),
+            "same host, other port"
+        );
+        assert!(!ok("http://morein.ph/backend"), "not https");
+        assert!(!ok("https://morein.ph.attacker.com"), "prefix trick");
+        assert!(
+            api_on_own_site("https://morein.ph:8443", Some("https://morein.ph:8443/b")).is_ok()
+        );
+    }
+
+    fn reg_input(url: &str) -> crate::components::services::host_registration::RegistrationInput {
+        crate::components::services::host_registration::RegistrationInput {
+            slug: "alpha-law".into(),
+            name: "Alpha".into(),
+            portal_url: url.into(),
+            api_url: None,
+            relays: vec!["wss://nos.lol".into()],
+            geohash: None,
+            picture: None,
+        }
+    }
+
+    #[test]
+    fn a_registration_counts_only_for_its_own_key_slug_and_url() {
+        use crate::components::services::host_registration::build_registration_event;
+        let keys = Keys::generate();
+        let ev = build_registration_event(&keys, &reg_input("https://alpha.example")).unwrap();
+        let pk = keys.public_key();
+        assert!(accept_registration(&ev, &pk, "alpha-law", "https://alpha.example").is_ok());
+        assert!(accept_registration(&ev, &pk, "alpha-law", "https://victim.ph").is_err());
+        assert!(accept_registration(&ev, &pk, "other-law", "https://alpha.example").is_err());
+        let stranger = Keys::generate().public_key();
+        assert!(accept_registration(&ev, &stranger, "alpha-law", "https://alpha.example").is_err());
+    }
+
+    fn row_with(event: Option<&Event>, url: &str, api: Option<&str>) -> FederationOrg {
+        let keys_hex = event.map(|e| e.pubkey.to_hex()).unwrap_or_else(|| hex('a'));
+        FederationOrg {
+            id: 1,
+            operator_pubkey: keys_hex,
+            slug: "alpha-law".into(),
+            name: "Alpha".into(),
+            portal_url: url.into(),
+            api_url: api.map(str::to_string),
+            picture: None,
+            relays: vec![],
+            registration_event: event.map(|e| serde_json::from_str(&e.as_json()).unwrap()),
+            registration_created_at: None,
+            source: "hello".into(),
+            proof_status: PROOF_UNCHECKED.into(),
+            proved_at: None,
+            proof_error: None,
+            peer_status: PEER_PENDING.into(),
+            created_at: chrono::Utc::now(),
+            updated_at: chrono::Utc::now(),
+        }
+    }
+
+    #[test]
+    fn an_unsigned_or_mismatched_row_cannot_be_proved() {
+        use crate::components::services::host_registration::build_registration_event;
+        let keys = Keys::generate();
+        let ev = build_registration_event(&keys, &reg_input("https://alpha.example")).unwrap();
+        assert!(
+            signed_registration_matches(&row_with(Some(&ev), "https://alpha.example", None))
+                .is_ok()
+        );
+        assert_eq!(
+            signed_registration_matches(&row_with(None, "https://alpha.example", None))
+                .unwrap_err(),
+            NO_REGISTRATION_ERROR
+        );
+        // A hello cannot move a signed row to another address, or point its API elsewhere.
+        assert!(
+            signed_registration_matches(&row_with(Some(&ev), "https://victim.ph", None)).is_err()
+        );
+        assert!(signed_registration_matches(&row_with(
+            Some(&ev),
+            "https://alpha.example",
+            Some("https://api.attacker.com")
+        ))
+        .is_err());
     }
 }
