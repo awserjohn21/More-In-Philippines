@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { lazy, Suspense, useState, useEffect, useMemo } from 'react';
 import { useAppNavigate, useIsEmbedded } from '../../../hooks/useAppNavigate';
 import {
   Box,
@@ -26,6 +26,8 @@ import { reachableProfileRelays, resolveDisplayName, sanitizeBio } from '../../U
 import { directoryLawyerName } from '../../Utils/npubDisplay';
 import PublicNav from '../../Misc/PublicNav';
 import { LawyerCard, LawyerCardSkeleton, type Lawyer } from './LawyerCard';
+// Lazy: the booking pages are only needed once a lawyer is picked under /app.
+const BookingSheet = lazy(() => import('./BookingSheet'));
 import { usePracticeAreas } from '../../Utils/practiceAreas';
 
 
@@ -38,6 +40,7 @@ const LawyersPage: React.FC = () => {
   const { areas: practiceAreaOptions } = usePracticeAreas();
   const navigate = useAppNavigate();
   const embedded = useIsEmbedded();
+  const [sheetLawyer, setSheetLawyer] = useState<Lawyer | null>(null);
   const [lawyers, setLawyers] = useState<Lawyer[]>([]);
   const { status: locationStatus, geohash: clientGeohash, accuracyMeters: locationAccuracy } = useGeolocation();
   const [isLoading, setIsLoading] = useState(true);
@@ -266,7 +269,9 @@ const LawyersPage: React.FC = () => {
   }
 
   const handleSelectLawyer = (lawyer: Lawyer) =>
-    navigate(`${window.location.pathname}/${lawyer.id}/bookings`, { state: { lawyer } });
+    embedded
+      ? setSheetLawyer(lawyer)
+      : navigate(`${window.location.pathname}/${lawyer.id}/bookings`, { state: { lawyer } });
 
   const clearFilters = () => {
     setSelectedCountry(null);
@@ -594,6 +599,19 @@ const LawyersPage: React.FC = () => {
 
         </Container>
       </Box>
+
+      {embedded && sheetLawyer && (
+        <Suspense fallback={null}>
+          <BookingSheet
+            lawyer={sheetLawyer}
+            onClose={() => setSheetLawyer(null)}
+            onLeave={(to, state) => {
+              setSheetLawyer(null);
+              navigate(to, { state });
+            }}
+          />
+        </Suspense>
+      )}
     </>
   );
 };
