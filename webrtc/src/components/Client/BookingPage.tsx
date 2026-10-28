@@ -618,7 +618,7 @@ export default function BookingPage() {
                 sx={{
                   display: 'grid',
                   gridTemplateColumns: '1fr',
-                  gap: 4,
+                  gap: embedded ? 2.5 : 4,
                   // Exact ~720px stack breakpoint per the Client-View brief's
                   // mobile spec — not one of MUI's default breakpoints.
                   '@media (min-width:720px)': { gridTemplateColumns: '1fr 1fr' },
@@ -658,7 +658,7 @@ export default function BookingPage() {
                               >
                                 {group.label}
                               </Typography>
-                              <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 1 }}>
+                              <Box sx={{ display: 'grid', gridTemplateColumns: embedded ? 'repeat(3, 1fr)' : '1fr 1fr', gap: 1 }}>
                                 {group.slots.map((slot: TimeSlot) => {
                                   const isSelected = selectedSlot?.id === slot.id;
                                   const isTaken = !slot.available;
@@ -670,8 +670,9 @@ export default function BookingPage() {
                                       variant={isSelected ? 'contained' : 'outlined'}
                                       onClick={() => setSelectedSlot(slot)}
                                       sx={{
-                                        justifyContent: 'flex-start',
+                                        justifyContent: embedded ? 'center' : 'flex-start',
                                         textDecoration: isTaken ? 'line-through' : 'none',
+                                        ...(embedded && { minHeight: 44, fontFamily: '"DM Mono", ui-monospace, monospace' }),
                                       }}
                                     >
                                       {slot.display}

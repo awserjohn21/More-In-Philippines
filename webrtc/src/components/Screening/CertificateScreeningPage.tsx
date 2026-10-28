@@ -1,7 +1,7 @@
 import { ChangeEvent, FormEvent, useEffect, useMemo, useState } from "react";
 import { isCountryMismatch } from "../Utils/countryChoice";
 import { useLocation } from "react-router-dom";
-import { useAppNavigate } from "../../hooks/useAppNavigate";
+import { useAppNavigate, useIsEmbedded } from "../../hooks/useAppNavigate";
 import {
   Alert,
   Avatar,
@@ -305,6 +305,7 @@ export default function CertificateScreeningPage() {
   };
 
   const navigate = useAppNavigate();
+  const embedded = useIsEmbedded();
   const location = useLocation();
   const pendingCount = submissions.filter((submission) => submission.status === "pending").length;
 
@@ -317,7 +318,7 @@ export default function CertificateScreeningPage() {
    }, []);
 
   return (
-    <Box sx={{ maxWidth: 1100, mx: "auto", px: { xs: 2, md: 4 }, py: 5 }}>
+    <Box sx={{ maxWidth: 1100, mx: "auto", px: { xs: 2, md: 4 }, py: embedded ? 2 : 5 }}>
 
       {/* Back button + page header */}
       <Button

@@ -1,5 +1,5 @@
-import React, { lazy, Suspense, useState, useEffect, useMemo } from 'react';
-import { useAppNavigate, useIsEmbedded } from '../../../hooks/useAppNavigate';
+import React, { useState, useEffect, useMemo } from 'react';
+import { useIsEmbedded } from '../../../hooks/useAppNavigate';
 import {
   Box,
   Container,
@@ -26,8 +26,7 @@ import { reachableProfileRelays, resolveDisplayName, sanitizeBio } from '../../U
 import { directoryLawyerName, legalNameOf } from '../../Utils/npubDisplay';
 import PublicNav from '../../Misc/PublicNav';
 import { LawyerCard, LawyerCardSkeleton, type Lawyer } from './LawyerCard';
-// Lazy: the booking pages are only needed once a lawyer is picked under /app.
-const BookingSheet = lazy(() => import('./BookingSheet'));
+import { useEmbedSheet } from '../../Routes/EmbedSheet';
 import { usePracticeAreas } from '../../Utils/practiceAreas';
 
 
@@ -38,9 +37,8 @@ import { usePracticeAreas } from '../../Utils/practiceAreas';
  *  and are never stored in state, logged with coords, or sent to the server. */
 const LawyersPage: React.FC = () => {
   const { areas: practiceAreaOptions } = usePracticeAreas();
-  const navigate = useAppNavigate();
   const embedded = useIsEmbedded();
-  const [sheetLawyer, setSheetLawyer] = useState<Lawyer | null>(null);
+  const sheet = useEmbedSheet();
   const [lawyers, setLawyers] = useState<Lawyer[]>([]);
   const { status: locationStatus, geohash: clientGeohash, accuracyMeters: locationAccuracy } = useGeolocation();
   const [isLoading, setIsLoading] = useState(true);
@@ -270,9 +268,7 @@ const LawyersPage: React.FC = () => {
   }
 
   const handleSelectLawyer = (lawyer: Lawyer) =>
-    embedded
-      ? setSheetLawyer(lawyer)
-      : navigate(`${window.location.pathname}/${lawyer.id}/bookings`, { state: { lawyer } });
+    sheet.open(`/lawyers/${lawyer.id}/bookings`, { lawyer });
 
   const clearFilters = () => {
     setSelectedCountry(null);
@@ -601,18 +597,7 @@ const LawyersPage: React.FC = () => {
         </Container>
       </Box>
 
-      {embedded && sheetLawyer && (
-        <Suspense fallback={null}>
-          <BookingSheet
-            lawyer={sheetLawyer}
-            onClose={() => setSheetLawyer(null)}
-            onLeave={(to, state) => {
-              setSheetLawyer(null);
-              navigate(to, { state });
-            }}
-          />
-        </Suspense>
-      )}
+      {sheet.element}
     </>
   );
 };
