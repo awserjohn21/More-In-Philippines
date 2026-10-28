@@ -625,11 +625,14 @@ webrtc/
 | **BTCPay** | The self-hosted Bitcoin payment server the paywall uses |
 | **Certificate of indigency** | A document proving a client cannot afford a lawyer; the basis for free help |
 | **coturn** | Our relay server for video when two browsers cannot reach each other directly |
-| **Host** | The organisation running a deployment. Super Admin is being renamed Host |
+| **Host** | The Super Admin account (role `host`): the person who runs a deployment. An account that signs in with its own key, not the organisation, the server or a key |
+| **Maintainer** | The one deployment that keeps the registry of MoreInLaw organizations and signs the directory entries (kind 30778) that list them. It is identified by the maintainer key, `AUTODRAFTER_SECRET`, whose npub the MoreInLaw app pins at build time |
 | **MLS** | Messaging Layer Security: group-chat encryption where only the participants hold keys |
 | **npub / nsec** | A Nostr public key (shareable) and private key (never leaves the device) |
+| **Operator key** | `HOST_OPERATOR_NSEC`: the signing key of a deployment, held in its server's `.env` and never typed in. It signs lawyer badges, the roster and the deployment's registration for the directory (kind 30779). It is not the Host's login key. See [Host login account vs `HOST_OPERATOR_NSEC`](docs/badges/host-setup.md#host-login-account-vs-host_operator_nsec) |
+| **Organization** | A law firm or legal-aid group listed in MoreInLaw, with its own deployment and site. Its Host is the account that runs that deployment |
 | **Outbox** | A database table a background worker drains, so a slow service never blocks a request |
-| **Persona** | A staff role in the shared dashboard (Super Admin, Paralegal) |
+| **Persona** | A staff role in the shared dashboard: Host (earlier called Super Admin; the two names mean the same account) and Paralegal |
 | **Pro bono code** | A code a client gets on approval that waives the consultation fee |
 | **Relay** | A Nostr server that stores and forwards signed events |
 | **Yjs / CRDT** | The library that merges simultaneous edits to a shared document without conflicts |

@@ -1017,7 +1017,9 @@ export default function Calendar() {
                 variant="outlined"
                 fullWidth
                 startIcon={<ArticleOutlinedIcon />}
-                onClick={() => requireClient(() => setIsProBonoOpen(true))}
+                // The country-aware Pro Bono page, as from the dashboard: it asks a client
+                // outside the Philippines for a note, where the old dialog demanded a certificate.
+                onClick={() => requireClient(() => navigate('/screening/certificate-indigency', { state: { lawyer } }))}
               >
                 Apply for Pro Bono
               </Button>

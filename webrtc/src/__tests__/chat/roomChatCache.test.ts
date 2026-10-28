@@ -1,17 +1,19 @@
 import "fake-indexeddb/auto";
 import { openDB } from "idb";
 
-// Only resolveRoomChatOwnerKey reads this, and none of these tests call it. Mocked so
+// Only resolveRoomChatOwnerKey reads this (through the chat signer). Mocked so
 // the real module (and whatever it pulls in) never loads under jsdom.
 jest.mock("../../components/Utils/AuthContext", () => ({ getNamespacedAccountInfo: jest.fn(() => ({})) }));
 
 import {
 	appendRoomChatMessage,
 	clearRoomChatHistory,
+	resolveRoomChatOwnerKey,
 	getRoomChatHistory,
 	sweepStaleRoomChatHistory,
 } from "../../components/Utils/roomChatCache";
 import type { RoomChatMessage } from "../../components/Utils/roomMlsManager";
+import { getNamespacedAccountInfo } from "../../components/Utils/AuthContext";
 
 const OWNER = "a".repeat(64);
 const OTHER_OWNER = "b".repeat(64);
@@ -110,4 +112,10 @@ test("without indexedDB.databases(), clear falls back to the epoch the room was 
 	}
 
 	expect(await dbNames()).toEqual([]);
+});
+
+// An extension login has no nsec to derive the owner from; its stored pubkey files the rows.
+test("an extension login's room history is filed under its own pubkey", () => {
+	(getNamespacedAccountInfo as jest.Mock).mockReturnValueOnce({ signerType: "nip-07", pubkey: OWNER });
+	expect(resolveRoomChatOwnerKey()).toBe(OWNER);
 });

@@ -41,11 +41,12 @@ import { showAlert } from '../Utils/AlertContext';
 import { useThemeState } from '../States/ThemeState';
 import { useLawyerNotifications, type LawyerNotification } from './useLawyerNotifications';
 import { useLoginState, useTokenState } from '../States/AuthStates';
-import { clearNamespacedAccountInfo, getNamespacedAccountInfo } from '../Utils/AuthContext';
+import { clearNamespacedAccountInfo } from '../Utils/AuthContext';
 import { clearChatCache } from '../Utils/chatCache';
 import { clearMlsStateCache } from '../Utils/mlsStateCache';
 import { clearLastReadCache } from '../Utils/chatLastRead';
 import { resetSharedMlsEngine, retireThisDevice } from '../Utils/mlsEngineShared';
+import { currentChatSigner, resetChatSigner } from '../Utils/chatSignerAccount';
 import { prepareChatForLogout } from '../Chat/chatTabLock';
 import { useUnreadInTitle } from '../Chat/unreadTitle';
 import { resetIceServers } from '../Utils/iceServers';
@@ -192,8 +193,8 @@ export default function LawyerTopBar({ activeTab }: { activeTab: LawyerTab | nul
     // The tab with chat saves its keys and stops before they're cleared below.
     await prepareChatForLogout();
     const npub = useTokenState.getState().npub;
-    const nsec = getNamespacedAccountInfo().nsec;
-    if (npub && typeof nsec === 'string') await retireThisDevice(npub, nsec);
+    const chatSigner = currentChatSigner();
+    if (npub && chatSigner) await retireThisDevice(npub, chatSigner);
     try {
       await api.post('/api/logout', {}, { withCredentials: true });
     } catch (error) {
@@ -207,6 +208,7 @@ export default function LawyerTopBar({ activeTab }: { activeTab: LawyerTab | nul
       if (npub) void clearMlsStateCache(npub);
       if (npub) void clearLastReadCache(npub);
       resetSharedMlsEngine();
+      resetChatSigner();
       resetIceServers();
       navigate('/admin');
     }

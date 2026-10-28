@@ -141,13 +141,18 @@ describe("CSignup — country", () => {
   });
 });
 
+// The key screen creates the account on arrival, and only for a visitor who filled in the
+// form, so each test starts with a name in the store instead of clicking a button.
 describe("CGenerateKey — publishes the country chosen at signup", () => {
+  beforeEach(() => {
+    useRegisterState.getState().setFormData("name", "Test Client");
+  });
+
   it("includes the country in the profile signed with the nsec", async () => {
-    const user = userEvent.setup();
     useRegisterState.getState().setFormData("country", "Philippines");
     renderAt(CGenerateKey, "/generatekey");
 
-    await user.click(screen.getByRole("button", { name: /generate keys/i }));
+    await screen.findByText(/your account is ready/i);
 
     expect(mockPublishMetadata).toHaveBeenCalledWith(
       "nsec1generated",
@@ -156,12 +161,11 @@ describe("CGenerateKey — publishes the country chosen at signup", () => {
   });
 
   it("includes the country in the profile signed through the extension", async () => {
-    const user = userEvent.setup();
     useRegisterState.getState().setFormData("country", "Philippines");
     usePendingKeyState.getState().setPendingKey({ npub: "npub1ext", signerType: "nip-07" });
     renderAt(CGenerateKey, "/generatekey");
 
-    await user.click(screen.getByRole("button", { name: /register/i }));
+    await screen.findByText(/your account is ready/i);
 
     expect(mockPublishMetadataExtension).toHaveBeenCalledWith(
       expect.objectContaining({ country: "Philippines" })
@@ -169,10 +173,9 @@ describe("CGenerateKey — publishes the country chosen at signup", () => {
   });
 
   it("leaves the country out, not blank, when none was picked", async () => {
-    const user = userEvent.setup();
     renderAt(CGenerateKey, "/generatekey");
 
-    await user.click(screen.getByRole("button", { name: /generate keys/i }));
+    await screen.findByText(/your account is ready/i);
 
     expect(mockPublishMetadata).toHaveBeenCalledTimes(1);
     expect(mockPublishMetadata.mock.calls[0][1].country).toBeUndefined();
@@ -180,11 +183,14 @@ describe("CGenerateKey — publishes the country chosen at signup", () => {
 });
 
 describe("CGenerateKey — registers a supplied key instead of generating one", () => {
+  beforeEach(() => {
+    useRegisterState.getState().setFormData("name", "Test Client");
+  });
+
   it("generates a fresh keypair when there is no pending key", async () => {
-    const user = userEvent.setup();
     renderAt(CGenerateKey, "/generatekey");
 
-    await user.click(screen.getByRole("button", { name: /generate keys/i }));
+    await screen.findByText(/your account is ready/i);
 
     expect(generateSecretKey).toHaveBeenCalled();
     expect(mockedAxiosPost).toHaveBeenCalledWith(
@@ -196,7 +202,6 @@ describe("CGenerateKey — registers a supplied key instead of generating one", 
   });
 
   it("registers the pending key (nsec) instead of generating a new one", async () => {
-    const user = userEvent.setup();
     usePendingKeyState.getState().setPendingKey({
       npub: "npub1pending",
       nsec: "nsec1pending",
@@ -204,7 +209,7 @@ describe("CGenerateKey — registers a supplied key instead of generating one", 
     });
     renderAt(CGenerateKey, "/generatekey");
 
-    await user.click(screen.getByRole("button", { name: /register/i }));
+    await screen.findByText(/your account is ready/i);
 
     expect(generateSecretKey).not.toHaveBeenCalled();
     expect(mockedAxiosPost).toHaveBeenCalledWith(
@@ -219,11 +224,10 @@ describe("CGenerateKey — registers a supplied key instead of generating one", 
   });
 
   it("registers a pending nip-07 key (no nsec) by signing metadata through the extension", async () => {
-    const user = userEvent.setup();
     usePendingKeyState.getState().setPendingKey({ npub: "npub1ext", signerType: "nip-07" });
     renderAt(CGenerateKey, "/generatekey");
 
-    await user.click(screen.getByRole("button", { name: /register/i }));
+    await screen.findByText(/your account is ready/i);
 
     expect(mockedAxiosPost).toHaveBeenCalledWith(
       expect.stringContaining("/api/signup"),

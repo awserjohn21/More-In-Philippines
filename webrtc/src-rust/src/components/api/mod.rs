@@ -5,6 +5,7 @@ pub mod account_country;
 pub mod account_sessions;
 pub mod account_tour;
 pub mod affidavit_screening;
+pub mod app_download;
 pub mod approval_status;
 pub mod audit_logs;
 pub mod aws;

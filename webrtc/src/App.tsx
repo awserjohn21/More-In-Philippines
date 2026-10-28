@@ -6,6 +6,11 @@ import LawyerShowcase from './components/Client/Lawyers/LawyerShowcase';
 import PublicNav from './components/Misc/PublicNav';
 import Logomark from './components/Misc/Logomark';
 import StatusLink from './components/Status/StatusLink';
+import AndroidIcon from '@mui/icons-material/Android';
+import { ANDROID_APP_URL } from './config/androidApp';
+
+// Android's own brand green, so the badge reads as "Android" before the words do.
+const ANDROID_GREEN = '#3DDC84';
 import { useBrandingState, useProductName } from './components/States/BrandingState';
 
 // Below this height the page scrolls rather than squeezing the lawyer row.
@@ -226,16 +231,82 @@ function App() {
         </Box>
       </Box>
 
-      <Box component="footer" sx={{ bgcolor: deepest, color: dim, py: 0.5, flex: '0 0 auto' }}>
+      <Box component="footer" sx={{ bgcolor: deepest, color: dim, flex: '0 0 auto', pt: { xs: 2.5, md: 0.5 }, pb: { xs: 1, md: 0.5 } }}>
         <Container maxWidth="lg">
-          <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', columnGap: 2.5 }}>
+          <Box
+            sx={{
+              display: 'grid',
+              alignItems: 'center',
+              // Phones stack brand, badge and links; from md the badge sits centred between them,
+              // and the equal outer columns keep it centred whatever the brand and links measure.
+              gridTemplateColumns: { xs: '1fr', md: '1fr auto 1fr' },
+              rowGap: 2,
+              columnGap: 3,
+            }}
+          >
             <Box sx={{ display: 'flex', alignItems: 'center', gap: 2, flexWrap: 'wrap' }}>
               <Logomark color={onDark} />
               <Typography variant="caption" sx={{ color: dim }}>
                 © All rights reserved
               </Typography>
             </Box>
-            <Box component="nav" aria-label="Footer" sx={{ display: 'flex', alignItems: 'center', gap: 1.5, flexWrap: 'wrap' }}>
+            <Button
+              component="a"
+              href={ANDROID_APP_URL}
+              // Drive answers a request carrying a Referer with its "too large to scan for viruses"
+              // page instead of the file; without one the download starts at once.
+              referrerPolicy="no-referrer"
+              // The outline marks focus; the pulsing focus ripple turns the black badge a muddy grey.
+              disableFocusRipple
+              sx={{
+                justifySelf: { xs: 'start', md: 'center' },
+                minHeight: { xs: 52, md: 46 },
+                pl: 1.75,
+                pr: 2.25,
+                py: 0.5,
+                gap: 1.25,
+                borderRadius: '14px',
+                textTransform: 'none',
+                textAlign: 'left',
+                color: '#fff',
+                bgcolor: '#000',
+                // The footer is nearly black itself; a lighter edge keeps the badge from sinking into it.
+                border: `1px solid ${alpha(onDark, 0.4)}`,
+                transition: 'transform 160ms ease, border-color 160ms ease',
+                '&:hover': { bgcolor: '#000', borderColor: ANDROID_GREEN, transform: 'translateY(-1px)' },
+                '&.Mui-focusVisible': focusOnDark,
+                '@media (prefers-reduced-motion: reduce)': { transition: 'none', '&:hover': { transform: 'none' } },
+              }}
+            >
+              <AndroidIcon sx={{ fontSize: { xs: 30, md: 26 }, color: ANDROID_GREEN }} />
+              <Box component="span" sx={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
+                <Box
+                  component="span"
+                  sx={{ fontSize: '0.62rem', fontWeight: 500, lineHeight: 1, letterSpacing: '0.1em', textTransform: 'uppercase', opacity: 0.8 }}
+                >
+                  Get the
+                </Box>{' '}
+                <Box component="span" sx={{ fontSize: { xs: '1.125rem', md: '1rem' }, fontWeight: 600, lineHeight: 1.1, letterSpacing: '-0.005em' }}>
+                  Android app
+                </Box>
+              </Box>
+            </Button>
+            <Box
+              component="nav"
+              aria-label="Footer"
+              sx={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: { xs: 'flex-start', md: 'flex-end' },
+                gap: 1.5,
+                flexWrap: 'wrap',
+                // Each link is a 44px touch target with its text centred in it. Pulling the row out to the
+                // text edges lines it up with the logo, and on phones pulling it up evens the gap below
+                // the badge with the gap above it.
+                mx: -0.5,
+                mt: { xs: -1.5, md: 0 },
+              }}
+            >
               <Typography component="a" href="/about" sx={footerLink}>
                 About
               </Typography>
