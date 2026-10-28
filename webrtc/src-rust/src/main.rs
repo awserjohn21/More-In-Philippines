@@ -25,6 +25,9 @@ use crate::components::api::lawyer_onboarding::{
     link_lawyer_key, list_pending, reject_badge_request, reject_lawyer, reopen_submission,
     revoke_lawyer_verification,
 };
+use crate::components::api::lost_key_reports::{
+    decline_report, get_report, list_reports, reinstate_report,
+};
 use crate::components::authentication::chat_auth::require_chat_participant;
 use crate::components::authentication::client_auth::verify_login;
 use crate::components::authentication::global_auth::{
@@ -108,7 +111,7 @@ use crate::components::database::database_query::{
     get_admin_calendar_events, get_all_unavailable_slots, get_approved_lawyers_resources,
     get_booking_by_id, get_lawyer_unavailable_slots, get_lawyers, get_my_bookings,
     get_my_client_bookings, get_my_client_bookings_summary, get_my_unavailable_slots,
-    get_paralegal_resources, get_rooms, get_user_bookings_from_a_lawyer, get_users_table,
+    get_paralegal_resources, get_rooms, get_user_bookings_from_a_lawyer,
     join_room, leave_room, release_slot, reserve_slot, store_probono_docs,
     update_admin_calendar_event, update_task_status, update_unavailable_slot,
 };
@@ -464,7 +467,7 @@ async fn main() -> std::io::Result<()> {
     let server = WebSocketManager::new(pool.clone()).start();
 
     // Initialize chat WebSocket manager (encrypted, Postgres-backed DMs).
-    let chat_server = ChatManager::new(pool.clone(), chat_key.clone()).start();
+    let chat_server = ChatManager::new(pool.clone()).start();
 
     // Initialize challenge store
     let store = web::Data::new(ChallengeStore {
@@ -744,6 +747,18 @@ async fn main() -> std::io::Result<()> {
                             .wrap(from_fn(require_tab_lawyers))
                             .wrap(from_fn(bearer_auth_middleware))
                             .route("", web::get().to(list_pending))
+                            // Fixed paths before `/{npub}/...` so `lost_key_reports` is never
+                            // read as an npub.
+                            .route("/lost_key_reports", web::get().to(list_reports))
+                            .route("/lost_key_reports/{id}", web::get().to(get_report))
+                            .route(
+                                "/lost_key_reports/{id}/reinstate",
+                                web::post().to(reinstate_report),
+                            )
+                            .route(
+                                "/lost_key_reports/{id}/decline",
+                                web::post().to(decline_report),
+                            )
                             .route("/{npub}/approve", web::post().to(approve_lawyer))
                             .route("/{npub}/reject", web::post().to(reject_lawyer))
                             .route("/{npub}/revoke", web::post().to(revoke_lawyer_verification))
@@ -1088,9 +1103,8 @@ async fn main() -> std::io::Result<()> {
                     .route("/login/refresh", web::post().to(refresh_token))
                     // Unified Authentication -- one endpoint for all five personas. Resolves
                     // the role from the `users` row rather than from which URL was called, and
-                    // never auto-creates an account. The five role-specific verify_* routes
-                    // below are retained for compatibility (Postman, bookmarks, and the
-                    // frontend's silent re-auth, which already knows its own role).
+                    // never auto-creates an account. The role-specific verify_* routes below
+                    // stay for MIL - Offline (verify_lawyer) and the frontend's silent re-auth.
                     .route(
                         "/login/verify_unified",
                         web::post().to(verify_unified_login),
@@ -1253,12 +1267,7 @@ async fn main() -> std::io::Result<()> {
                             // Bookings — full route inventory (recorded per review request):
                             //   add_booked_slot             any authenticated user — a client books
                             //                                 a lawyer's open slot.
-                            //   my_bookings                  any authenticated user — zero callers
-                            //                                 found (Postman hits the distinct
-                            //                                 get_my_bookings/{lawyer_id} route below
-                            //                                 instead); left unguarded rather than
-                            //                                 guessing at intent, flagged for deletion.
-                            //   lawyer_bookings              approved lawyer only — the lawyer's own
+                            //   lawyer_bookings             approved lawyer only — the lawyer's own
                             //                                 bookings list.
                             //   confirm_booking/{id}         approved lawyer only — accept a request.
                             //   decline_booking/{id}         approved lawyer only — decline a request.
@@ -1270,7 +1279,6 @@ async fn main() -> std::io::Result<()> {
                             .route("/add_booked_slot", web::post().to(add_booked_slot))
                             .route("/reserve_slot", web::post().to(reserve_slot))
                             .route("/release_slot", web::post().to(release_slot))
-                            .route("/my_bookings", web::get().to(get_my_bookings))
                             .service(
                                 web::scope("/lawyer_bookings")
                                     .wrap(from_fn(require_approved_lawyer_role))
@@ -1368,6 +1376,24 @@ async fn main() -> std::io::Result<()> {
                                     .wrap(from_fn(require_approved_lawyer_role))
                                     .route("", web::patch().to(update_payment_settings)),
                             )
+                            // A lawyer re-registered after losing a key links the old account; works
+                            // before approval, so the plain role guard (registered before bearer auth).
+                            .service(
+                                web::scope("/lawyer/previous_account")
+                                    .wrap(from_fn(require_lawyer_role))
+                                    .route(
+                                        "",
+                                        web::get().to(
+                                            crate::components::api::lawyer_previous_account::get_previous_account,
+                                        ),
+                                    )
+                                    .route(
+                                        "/link",
+                                        web::post().to(
+                                            crate::components::api::lawyer_previous_account::link_previous_account,
+                                        ),
+                                    ),
+                            )
                             .service(
                                 web::scope("/user/practice_areas")
                                     .wrap(from_fn(require_lawyer_role))
@@ -1377,15 +1403,6 @@ async fn main() -> std::io::Result<()> {
                             .route("/user_room", web::get().to(get_user_room))
                             .route("/data", web::get().to(get_data))
                             .route("/approvals", web::get().to(fetch_approvals))
-                            // Returns the full users table, incl. role and other
-                            // users' rejection_feedback — super_admin only, not merely any
-                            // bearer token (no frontend caller found; only stale Postman
-                            // fixtures assumed the old any-authenticated-role behavior).
-                            .service(
-                                web::scope("/users")
-                                    .wrap(from_fn(require_super_admin_role))
-                                    .route("", web::get().to(get_users_table)),
-                            )
                             .service(
                                 web::scope("/approvals/{id}")
                                     .wrap(from_fn(require_approved_lawyer_role))

@@ -143,7 +143,7 @@ async fn revoke_inactive(pool: &PgPool, cache: &ApprovalCache) -> Result<(), sql
     .await?;
 
     for (user_id,) in inactive {
-        if let Err(e) = revoke_lawyer(pool, cache, user_id, "inactive", None, None).await {
+        if let Err(e) = revoke_lawyer(pool, cache, user_id, "inactive", None, None, None).await {
             error!(user_id, "[lawyer_renewal] inactivity revoke failed: {e}");
         }
     }

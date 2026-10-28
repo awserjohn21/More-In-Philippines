@@ -358,9 +358,16 @@ pub async fn get_detail(
         }
     };
 
-    let verification: Option<(String, Option<chrono::DateTime<chrono::Utc>>)> = sqlx::query_as(
-        "SELECT verification_status, last_renewed_at FROM lawyer_approval_requests
-          WHERE user_id = $1",
+    type Verification = (
+        String,
+        Option<chrono::DateTime<chrono::Utc>>,
+        Option<String>,
+        Option<String>,
+        Option<chrono::DateTime<chrono::Utc>>,
+    );
+    let verification: Option<Verification> = sqlx::query_as(
+        "SELECT verification_status, last_renewed_at, revoked_reason, revoked_note, revoked_at
+           FROM lawyer_approval_requests WHERE user_id = $1",
     )
     .bind(user.id)
     .fetch_optional(pool.get_ref())
@@ -369,14 +376,27 @@ pub async fn get_detail(
         error!(error = ?e, "DB error fetching lawyer verification state");
         ApiError::Db(e)
     })?;
-    let (verification_status, last_renewed_at) = match verification {
-        Some((status, renewed)) => (Some(status), renewed),
-        None => (None, None),
-    };
+    let (verification_status, last_renewed_at, revoked_reason, revoked_note, revoked_at) =
+        match verification {
+            Some((status, renewed, reason, note, at)) => (Some(status), renewed, reason, note, at),
+            None => (None, None, None, None, None),
+        };
     // Only meaningful while approved: the window the renewal worker and guards enforce.
     let verification_expires_at = last_renewed_at
         .filter(|_| user.approval_status == "approved")
         .map(|t| t + chrono::Duration::seconds(renewal_window_secs()));
+
+    // The newest lost-key report, so a compromised lawyer's review links to it.
+    let lost_key_report: Option<(i64, String)> = sqlx::query_as(
+        "SELECT id, status FROM lost_key_reports WHERE user_id = $1 ORDER BY id DESC LIMIT 1",
+    )
+    .bind(user.id)
+    .fetch_optional(pool.get_ref())
+    .await
+    .map_err(|e| {
+        error!(error = ?e, "DB error fetching lost-key report for lawyer detail");
+        ApiError::Db(e)
+    })?;
 
     let submissions_result = sqlx::query_as::<_, AffidavitSubmissionHistoryItem>(
         "SELECT id, status, reviewer_notes, full_name, country, lawyer_registry_website,
@@ -543,6 +563,11 @@ pub async fn get_detail(
         "rejection_feedback": user.rejection_feedback,
         "reviewed_at": user.reviewed_at,
         "verification_status": verification_status,
+        "revoked_reason": revoked_reason,
+        "revoked_note": revoked_note,
+        "revoked_at": revoked_at,
+        "lost_key_report_id": lost_key_report.as_ref().map(|r| r.0),
+        "lost_key_report_status": lost_key_report.as_ref().map(|r| r.1.clone()),
         "last_renewed_at": last_renewed_at,
         "verification_expires_at": verification_expires_at,
         "account_created_at": user.account_created_at,
@@ -1103,6 +1128,45 @@ pub struct LinkKeyRequest {
     pub submission_id: i64,
 }
 
+/// What a link needs. `approve` is the Host's call; a self-link never grants approval, so the
+/// moved submission keeps its own status.
+pub(crate) struct LinkRequest<'a> {
+    pub old_npub: &'a str,
+    pub new_npub: &'a str,
+    pub submission_id: i64,
+    pub approve: bool,
+    /// Who decided the settled lost-key report; `None` for a self-link.
+    pub decided_by: Option<i32>,
+}
+
+pub(crate) struct LinkOutcome {
+    pub old_id: i32,
+    pub moved_report: Option<i64>,
+    pub matched_by: &'static str,
+    pub approved: bool,
+}
+
+/// True when the account was approved before or holds any bookings, matters or invoices: what
+/// makes a new account non-empty for linking.
+pub(crate) async fn account_has_activity<'e, E>(
+    executor: E,
+    user_id: i32,
+) -> Result<bool, sqlx::Error>
+where
+    E: sqlx::PgExecutor<'e>,
+{
+    sqlx::query_scalar(
+        "SELECT COALESCE((SELECT previously_approved FROM lawyer_approval_requests
+                           WHERE user_id = $1), false)
+             OR EXISTS (SELECT 1 FROM lawyer_time_slots WHERE lawyer_id = $1 OR client_id = $1)
+             OR EXISTS (SELECT 1 FROM matters WHERE lawyer_id = $1 OR client_id = $1)
+             OR EXISTS (SELECT 1 FROM invoices WHERE lawyer_id = $1 OR client_id = $1)",
+    )
+    .bind(user_id as i64)
+    .fetch_one(executor)
+    .await
+}
+
 /// POST /api/host/lawyers/{old_npub}/link
 ///
 /// Moves a lawyer's account onto the key they re-registered with. The new account must be empty;
@@ -1118,6 +1182,83 @@ pub async fn link_lawyer_key(
     let old_npub = path.into_inner();
     let new_npub = body.new_npub.trim().to_string();
     let submission_id = body.submission_id;
+    let LinkOutcome {
+        old_id,
+        moved_report,
+        matched_by,
+        ..
+    } = perform_link(
+        pool.get_ref(),
+        cache.get_ref(),
+        &LinkRequest {
+            old_npub: &old_npub,
+            new_npub: &new_npub,
+            submission_id,
+            approve: true,
+            decided_by: Some(claims.user_id),
+        },
+    )
+    .await?;
+
+    log_event(
+        pool.get_ref(),
+        LogEventParams {
+            category: "account_admin",
+            event_type: "lawyer.key_linked",
+            severity: "warning",
+            actor_user_id: Some(claims.user_id),
+            actor_npub: Some(&claims.sub),
+            actor_role: Some(&claims.role),
+            message: "Lawyer account linked to a new key",
+            details: Some(serde_json::json!({
+                "user_id": old_id,
+                "old_npub": old_npub,
+                "new_npub": new_npub,
+                "submission_id": submission_id,
+                "matched_by": matched_by,
+            })),
+        },
+    )
+    .await;
+
+    if let Some(report_id) = moved_report {
+        log_event(
+            pool.get_ref(),
+            LogEventParams {
+                category: "account_admin",
+                event_type: "lost_key.moved",
+                severity: "warning",
+                actor_user_id: Some(claims.user_id),
+                actor_npub: Some(&claims.sub),
+                actor_role: Some(&claims.role),
+                message: "Lost-key report settled: account moved to a new key",
+                details: Some(serde_json::json!({
+                    "report_id": report_id,
+                    "lawyer_user_id": old_id,
+                    "old_npub": old_npub,
+                    "new_npub": new_npub,
+                    "decided_by_npub": claims.sub,
+                })),
+            },
+        )
+        .await;
+    }
+
+    Ok(HttpResponse::Ok().json(serde_json::json!({ "status": "linked", "npub": new_npub })))
+}
+
+/// The shared core of a Host link and a lawyer's self-link; one transaction, then the cache,
+/// badge and roster follow-ups.
+pub(crate) async fn perform_link(
+    pool: &PgPool,
+    cache: &ApprovalCache,
+    req: &LinkRequest<'_>,
+) -> Result<LinkOutcome, ApiError> {
+    let (old_npub, new_npub, submission_id) = (
+        req.old_npub.to_string(),
+        req.new_npub.to_string(),
+        req.submission_id,
+    );
     if old_npub == new_npub {
         return Err(ApiError::BadRequest(
             "The new key must differ from the old one".into(),
@@ -1135,10 +1276,8 @@ pub async fn link_lawyer_key(
         .await
         .map_err(db("starting link transaction"))?;
 
-    let users: Vec<(i32, String, bool)> = sqlx::query_as(
-        "SELECT id, npub,
-                COALESCE((SELECT previously_approved FROM lawyer_approval_requests
-                           WHERE user_id = users.id), false)
+    let users: Vec<(i32, String)> = sqlx::query_as(
+        "SELECT id, npub
            FROM users
           WHERE npub = ANY($1) AND role = 'lawyer' ORDER BY id FOR UPDATE",
     )
@@ -1153,10 +1292,12 @@ pub async fn link_lawyer_key(
     if !roll_number::enabled() {
         return Err(ApiError::roll_linking_disabled());
     }
-    let (old_id, new_id, new_previously_approved) = (old.0, new.0, new.2);
+    let (old_id, new_id) = (old.0, new.0);
     if key_is_compromised(&mut tx, new_id).await? {
         return Err(key_compromised_conflict());
     }
+    // The old account may be compromised: that is the point of a move.
+    let old_compromised = key_is_compromised(&mut tx, old_id).await?;
 
     sqlx::query(
         "SELECT user_id FROM lawyer_approval_requests
@@ -1182,10 +1323,17 @@ pub async fn link_lawyer_key(
     .fetch_optional(&mut *tx)
     .await
     .map_err(db("loading linking submission"))?;
-    let sub_hash = match sub {
-        Some((Some(status), Some(hash), true)) if status == "pending" => hash,
+    // The Host links a pending submission; a lawyer may also bring an already approved one
+    // (its evidence may be released, so no key is required then).
+    let (sub_status, sub_hash) = match sub {
+        Some((Some(status), Some(hash), has_key))
+            if (status == "pending" && has_key) || (!req.approve && status == "approved") =>
+        {
+            (status, hash)
+        }
         _ => return Err(not_linkable()),
     };
+    let approved = req.approve || sub_status == "approved";
 
     let old_hash: Option<String> =
         sqlx::query_scalar("SELECT roll_number_hmac FROM lawyer_profiles WHERE user_id = $1")
@@ -1205,16 +1353,10 @@ pub async fn link_lawyer_key(
         None => "reviewer",
     };
 
-    let has_history: bool = sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM lawyer_time_slots WHERE lawyer_id = $1 OR client_id = $1)
-             OR EXISTS (SELECT 1 FROM matters WHERE lawyer_id = $1 OR client_id = $1)
-             OR EXISTS (SELECT 1 FROM invoices WHERE lawyer_id = $1 OR client_id = $1)",
-    )
-    .bind(new_id as i64)
-    .fetch_one(&mut *tx)
-    .await
-    .map_err(db("probing new account history"))?;
-    if new_previously_approved || has_history {
+    if account_has_activity(&mut *tx, new_id)
+        .await
+        .map_err(db("probing new account history"))?
+    {
         return Err(ApiError::ConflictWithCode(
             "The new account already has activity".into(),
             "NEW_ACCOUNT_NOT_EMPTY",
@@ -1264,28 +1406,40 @@ pub async fn link_lawyer_key(
         .execute(&mut *tx)
         .await
         .map_err(db("re-keying the account"))?;
-    sqlx::query(
-        "UPDATE lawyer_approval_requests
-            SET approval_status = 'approved', verification_status = 'active',
-                last_renewed_at = now(), reviewed_at = now(), rejection_feedback = NULL,
-                updated_at = now()
-          WHERE user_id = $1",
-    )
-    .bind(old_id)
-    .execute(&mut *tx)
-    .await
-    .map_err(db("approving the linked account"))?;
-    sqlx::query(
-        "UPDATE affidavit_screening_submissions SET status = 'approved', updated_at = now()
-          WHERE id = $1",
-    )
-    .bind(submission_id)
-    .execute(&mut *tx)
-    .await
-    .map_err(db("approving the linking submission"))?;
-    store_verified_name(&mut tx, old_id, submission_id)
+    if approved {
+        sqlx::query(
+            "UPDATE lawyer_approval_requests
+                SET approval_status = 'approved', verification_status = 'active',
+                    last_renewed_at = now(), reviewed_at = now(), rejection_feedback = NULL,
+                    updated_at = now()
+              WHERE user_id = $1",
+        )
+        .bind(old_id)
+        .execute(&mut *tx)
         .await
-        .map_err(db("storing verified name"))?;
+        .map_err(db("approving the linked account"))?;
+        sqlx::query(
+            "UPDATE affidavit_screening_submissions SET status = 'approved', updated_at = now()
+              WHERE id = $1",
+        )
+        .bind(submission_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(db("approving the linking submission"))?;
+        store_verified_name(&mut tx, old_id, submission_id)
+            .await
+            .map_err(db("storing verified name"))?;
+    } else {
+        // The new key is clean, so the old flags no longer apply; approval stays with the Host.
+        sqlx::query(
+            "UPDATE lawyer_approval_requests SET verification_status = 'active', updated_at = now()
+              WHERE user_id = $1",
+        )
+        .bind(old_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(db("reopening the linked account for review"))?;
+    }
     sqlx::query(
         "INSERT INTO lawyer_profiles (user_id, roll_number_hmac) VALUES ($1, $2)
          ON CONFLICT (user_id) DO UPDATE
@@ -1302,48 +1456,106 @@ pub async fn link_lawyer_key(
         .await
         .map_err(db("ending old sessions"))?;
 
+    // A pending (or declined) lost-key report is settled by the move. A compromised key with no
+    // report (revoked by the Host) gets one recorded, so the retired key is still recognised.
+    let moved_report: Option<i64> = sqlx::query_scalar(
+        "UPDATE lost_key_reports
+            SET status = 'moved', new_npub = $2, decided_by_user_id = $3, decided_at = now()
+          WHERE id = (SELECT id FROM lost_key_reports
+                       WHERE user_id = $1 AND status IN ('pending', 'declined')
+                       ORDER BY (status = 'pending') DESC, id DESC LIMIT 1)
+          RETURNING id",
+    )
+    .bind(old_id)
+    .bind(&new_npub)
+    .bind(req.decided_by)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(db("settling lost-key report"))?;
+    let moved_report = match moved_report {
+        Some(id) => Some(id),
+        // A self-link always leaves a report behind: it retires the old key and gives the
+        // Host's notification something to point at.
+        None if old_compromised || !req.approve => Some(
+            sqlx::query_scalar(
+                "INSERT INTO lost_key_reports
+                    (user_id, reported_npub, status, new_npub, decided_by_user_id, decided_at)
+                 VALUES ($1, $2, 'moved', $3, $4, now()) RETURNING id",
+            )
+            .bind(old_id)
+            .bind(&old_npub)
+            .bind(&new_npub)
+            .bind(req.decided_by)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(db("recording moved lost-key report"))?,
+        ),
+        None => None,
+    };
+    if let Some(report_id) = moved_report {
+        crate::components::services::lost_key::notify_user(
+            &mut *tx,
+            old_id,
+            crate::components::services::notifications::NotifType::LostKeyDecided,
+            &crate::components::services::lost_key::decided_body("moved", Some(&new_npub)),
+            report_id,
+        )
+        .await
+        .map_err(db("notifying moved lawyer"))?;
+    }
+
     tx.commit().await.map_err(db("committing link"))?;
 
     cache.remove(old_id);
-    watermark::issue_on_approval(pool.get_ref(), old_id, &new_npub, submission_id).await;
-    attempt_account_badge(pool.get_ref(), &new_npub, "lawyer").await;
-    sync_host_group_roster(pool.get_ref(), old_id).await;
+    if approved {
+        watermark::issue_on_approval(pool, old_id, &new_npub, submission_id).await;
+        attempt_account_badge(pool, &new_npub, "lawyer").await;
+    }
+    sync_host_group_roster(pool, old_id).await;
 
-    log_event(
-        pool.get_ref(),
-        LogEventParams {
-            category: "account_admin",
-            event_type: "lawyer.key_linked",
-            severity: "warning",
-            actor_user_id: Some(claims.user_id),
-            actor_npub: Some(&claims.sub),
-            actor_role: Some(&claims.role),
-            message: "Lawyer account linked to a new key",
-            details: Some(serde_json::json!({
-                "user_id": old_id,
-                "old_npub": old_npub,
-                "new_npub": new_npub,
-                "submission_id": submission_id,
-                "matched_by": matched_by,
-            })),
-        },
-    )
-    .await;
-
-    Ok(HttpResponse::Ok().json(serde_json::json!({ "status": "linked", "npub": new_npub })))
+    Ok(LinkOutcome {
+        old_id,
+        moved_report,
+        matched_by,
+        approved,
+    })
 }
 
-/// Optional free-text note stored on the revocation audit entry.
+/// Why the Host revokes a lawyer: a required category plus optional details.
 #[derive(serde::Deserialize, Default)]
 pub struct RevokeLawyerRequest {
+    /// Free text: the details, or the whole reason for `other`.
     #[serde(default)]
     pub reason: Option<String>,
-    /// The key was lost or stolen: it can never be verified again.
+    /// Legacy flag, read as category `lost_device` when no category is sent.
     #[serde(default)]
     pub lost_device: bool,
+    #[serde(default)]
+    pub category: Option<String>,
 }
 
 const MAX_REVOKE_NOTE_LEN: usize = 500;
+
+/// Allowed revoke categories and the label stored in `revoked_note`.
+const REVOKE_CATEGORIES: [(&str, &str); 9] = [
+    ("licence_suspended", "Licence suspended"),
+    ("licence_revoked", "Licence revoked"),
+    ("disbarred", "Disbarred"),
+    ("forged_documents", "Forged documents"),
+    ("identity_unconfirmed", "Identity not confirmed"),
+    ("misconduct", "Misconduct"),
+    ("requested_by_lawyer", "Requested by the lawyer"),
+    ("lost_device", "Lost or stolen key"),
+    ("other", "Other"),
+];
+
+fn revoke_reason_required(msg: &str) -> ApiError {
+    ApiError::Coded {
+        status: actix_web::http::StatusCode::BAD_REQUEST,
+        code: "REVOKE_REASON_REQUIRED",
+        message: msg.into(),
+    }
+}
 
 /// Trims the note; blank becomes `None`, over `MAX_REVOKE_NOTE_LEN` chars is a 400.
 fn clean_revoke_note(raw: Option<&str>) -> Result<Option<String>, ApiError> {
@@ -1356,6 +1568,44 @@ fn clean_revoke_note(raw: Option<&str>) -> Result<Option<String>, ApiError> {
     }
 }
 
+/// Validates the request and returns `(category, revoked_reason, revoked_note)`. The stored
+/// reason keeps its old two values; the category is readable in the note.
+fn build_revoke(
+    req: &RevokeLawyerRequest,
+) -> Result<(&'static str, &'static str, String), ApiError> {
+    let raw = req
+        .category
+        .as_deref()
+        .map(str::trim)
+        .filter(|c| !c.is_empty());
+    let raw = raw.or(req.lost_device.then_some("lost_device"));
+    let (slug, label) = raw
+        .and_then(|c| REVOKE_CATEGORIES.iter().find(|(s, _)| *s == c))
+        .copied()
+        .ok_or_else(|| revoke_reason_required("Choose a reason for the revocation"))?;
+    let details = clean_revoke_note(req.reason.as_deref())?;
+    if slug == "other" && details.is_none() {
+        return Err(revoke_reason_required(
+            "Describe the reason for the revocation",
+        ));
+    }
+    let note = match details {
+        Some(d) => format!("{label}: {d}"),
+        None => label.to_string(),
+    };
+    if note.chars().count() > MAX_REVOKE_NOTE_LEN {
+        return Err(ApiError::BadRequest(format!(
+            "Reason must be at most {MAX_REVOKE_NOTE_LEN} characters"
+        )));
+    }
+    let reason = if slug == "lost_device" {
+        "lost_device"
+    } else {
+        "host_revoked"
+    };
+    Ok((slug, reason, note))
+}
+
 /// POST /api/host/lawyers/{npub}/revoke
 pub async fn revoke_lawyer_verification(
     claims: Claims,
@@ -1365,7 +1615,8 @@ pub async fn revoke_lawyer_verification(
     body: Option<web::Json<RevokeLawyerRequest>>,
 ) -> Result<HttpResponse, ApiError> {
     let npub = path.into_inner();
-    let note = clean_revoke_note(body.as_deref().and_then(|b| b.reason.as_deref()))?;
+    let (category, reason_code, note) =
+        build_revoke(&body.map(|b| b.into_inner()).unwrap_or_default())?;
 
     let user_id: i32 =
         sqlx::query_scalar("SELECT id FROM users WHERE npub = $1 AND role = 'lawyer'")
@@ -1387,13 +1638,10 @@ pub async fn revoke_lawyer_verification(
         pool.get_ref(),
         cache.get_ref(),
         user_id,
-        if body.as_deref().is_some_and(|b| b.lost_device) {
-            "lost_device"
-        } else {
-            "host_revoked"
-        },
+        reason_code,
         Some(actor),
-        note.as_deref(),
+        Some(&note),
+        Some(category),
     )
     .await
     .map_err(|e| {
@@ -1740,6 +1988,70 @@ pub async fn reject_badge_request(
 #[cfg(test)]
 mod revoke_note_tests {
     use super::*;
+
+    fn req(category: Option<&str>, reason: Option<&str>, lost: bool) -> RevokeLawyerRequest {
+        RevokeLawyerRequest {
+            reason: reason.map(Into::into),
+            lost_device: lost,
+            category: category.map(Into::into),
+        }
+    }
+
+    fn code(e: ApiError) -> &'static str {
+        match e {
+            ApiError::Coded { code, .. } => code,
+            _ => "other",
+        }
+    }
+
+    #[test]
+    fn category_is_required_and_known() {
+        assert_eq!(
+            code(build_revoke(&req(None, None, false)).unwrap_err()),
+            "REVOKE_REASON_REQUIRED"
+        );
+        assert_eq!(
+            code(build_revoke(&req(Some("nope"), Some("x"), false)).unwrap_err()),
+            "REVOKE_REASON_REQUIRED"
+        );
+    }
+
+    #[test]
+    fn other_needs_text() {
+        assert!(build_revoke(&req(Some("other"), Some("  "), false)).is_err());
+        let (_, reason, note) = build_revoke(&req(Some("other"), Some("Fake ID"), false)).unwrap();
+        assert_eq!((reason, note.as_str()), ("host_revoked", "Other: Fake ID"));
+    }
+
+    #[test]
+    fn note_is_label_with_optional_details() {
+        let (slug, reason, note) = build_revoke(&req(Some("disbarred"), None, false)).unwrap();
+        assert_eq!(
+            (slug, reason, note.as_str()),
+            ("disbarred", "host_revoked", "Disbarred")
+        );
+        let (_, _, note) =
+            build_revoke(&req(Some("misconduct"), Some(" see file "), false)).unwrap();
+        assert_eq!(note, "Misconduct: see file");
+    }
+
+    #[test]
+    fn lost_device_flag_and_category_map_to_lost_device() {
+        for r in [req(None, None, true), req(Some("lost_device"), None, false)] {
+            let (slug, reason, note) = build_revoke(&r).unwrap();
+            assert_eq!(
+                (slug, reason, note.as_str()),
+                ("lost_device", "lost_device", "Lost or stolen key")
+            );
+        }
+    }
+
+    #[test]
+    fn whole_note_is_length_bounded() {
+        let near = "a".repeat(MAX_REVOKE_NOTE_LEN);
+        assert!(build_revoke(&req(Some("misconduct"), Some(&near), false)).is_err());
+        assert!(build_revoke(&req(Some("other"), Some(&near), false)).is_err());
+    }
 
     #[test]
     fn note_is_trimmed_and_bounded() {

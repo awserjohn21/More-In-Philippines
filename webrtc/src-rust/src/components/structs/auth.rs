@@ -55,13 +55,6 @@ pub struct RefreshBody {
     pub refresh_token: Option<String>,
 }
 
-/// Request payload for promoting a user to lawyer status.
-#[derive(Deserialize)]
-pub struct PromotionRequest {
-    /// Nostr public key (npub) of the user to be promoted.
-    pub npub: String,
-}
-
 /// Query parameters for requesting a login challenge.
 #[derive(Deserialize)]
 pub struct ChallengeQuery {

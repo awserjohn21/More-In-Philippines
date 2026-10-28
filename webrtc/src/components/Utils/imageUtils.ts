@@ -77,12 +77,6 @@ export function fileToDataUrl(file: File): Promise<string> {
     });
 }
 
-/** Approximate decoded byte size of a base64 data URL. */
-export function base64SizeBytes(dataUrl: string): number {
-    const b64 = dataUrl.split(",")[1] ?? dataUrl;
-    return Math.round((b64.length * 3) / 4);
-}
-
 /**
  * Validate raw file size and then compress using the named preset.
  *

@@ -213,6 +213,37 @@ export default function NotificationBody({ n }: { n: NotificationItem }) {
         </Box>
       );
 
+    case 'lost_key_reported': {
+      const at = parsed.reported_at ? new Date(parsed.reported_at).toLocaleString() : null;
+      return (
+        <Box>
+          <Caption>
+            {`${parsed.lawyer_name ?? 'A lawyer'} (${parsed.role ?? 'lawyer'}) reported a lost key${at ? ` on ${at}` : ''}.`}
+          </Caption>
+          {parsed.lawyer_npub ? (
+            <Typography
+              variant="caption"
+              color="text.secondary"
+              sx={{ display: 'block', mt: 0.25, opacity: 0.6, ...NO_OVERFLOW_SX }}
+            >
+              {parsed.lawyer_npub}
+            </Typography>
+          ) : null}
+        </Box>
+      );
+    }
+
+    case 'lost_key_decided':
+      return (
+        <Caption>
+          {parsed.decision === 'reinstated'
+            ? 'Your key was reinstated. Verify again in VD to use your lawyer account.'
+            : parsed.decision === 'moved'
+              ? 'Your account was moved to your new key. Your history is kept and the old key stays refused.'
+              : 'Your lost-key report was reviewed and the key stays marked as lost. Verify with a new key to continue.'}
+        </Caption>
+      );
+
     default:
       return <Caption>{n.body}</Caption>;
   }

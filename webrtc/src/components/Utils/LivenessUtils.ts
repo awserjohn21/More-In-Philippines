@@ -33,19 +33,6 @@ export const getDistance = (p1: faceapi.Point, p2: faceapi.Point): number => {
   return Math.hypot(p1.x - p2.x, p1.y - p2.y);
 };
 
-/**
- * Calculates the Eye Aspect Ratio (EAR) for a given eye.
- * Used for detecting blinks.
- * @param eye - Array of 6 points representing the eye landmarks
- * @returns The EAR value
- */
-export const getEAR = (eye: faceapi.Point[]): number => {
-  const A = getDistance(eye[1], eye[5]);
-  const B = getDistance(eye[2], eye[4]);
-  const C = getDistance(eye[0], eye[3]);
-  return (A + B) / (2.0 * C);
-};
-
 export const isLookingLeft = (landmarks: faceapi.FaceLandmarks68): boolean => {
   const nose = landmarks.getNose()[3];
   const leftEye = landmarks.getLeftEye();

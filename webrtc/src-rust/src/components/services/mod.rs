@@ -26,6 +26,7 @@ pub mod lawyer_revocation;
 pub mod lawyer_scraper;
 pub mod lawyer_verification_worker;
 pub mod log_ring_buffer;
+pub mod lost_key;
 pub mod message_crypto;
 pub mod nostr_badge;
 pub mod nostr_badge_outbox;

@@ -25,6 +25,7 @@ import { shortNpub } from "../../Utils/npubDisplay";
 import { showAlert } from "../../Utils/AlertContext";
 import { lastActiveLabel } from "./lastActive";
 import { HostPageHeader, Pager, PhonePager, StatusPill, type PillHalf } from "../hostChrome";
+import { fetchLostKeyReports, LOST_KEYS_PATH } from "../LostKeyReports/lostKeyReportsApi";
 
 /**
  * Legacy lawyers (registered before affidavit screening existed, see the
@@ -406,6 +407,14 @@ function PendingLawyersList() {
     return () => clearTimeout(timer);
   }, [searchInput, search]);
 
+  const [lostKeyPending, setLostKeyPending] = useState(0);
+  // The count is a hint on the button; the list itself reports its own errors.
+  useEffect(() => {
+    fetchLostKeyReports("pending")
+      .then((rows) => setLostKeyPending(rows.length))
+      .catch(() => {});
+  }, []);
+
   // The server filters, searches, orders and pages; a tab, search or page change is one
   // request for six rows. Only the newest request may write state, so a slow answer for a
   // tab the user already left can't replace the one on screen.
@@ -697,7 +706,23 @@ function PendingLawyersList() {
 
   return (
     <Box>
-      <HostPageHeader title="Lawyer applications" eyebrow="Verification queue" right={searchField} />
+      <HostPageHeader
+        title="Lawyer applications"
+        eyebrow="Verification queue"
+        right={
+          <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, flexWrap: "wrap" }}>
+            {searchField}
+            <Button
+              size="small"
+              variant="outlined"
+              onClick={() => navigate(LOST_KEYS_PATH)}
+              sx={{ textTransform: "none", borderRadius: "40px", whiteSpace: "nowrap" }}
+            >
+              Lost-key reports{lostKeyPending > 0 ? ` (${lostKeyPending} pending)` : ""}
+            </Button>
+          </Box>
+        }
+      />
 
       <LawyerCleanupToggle />
 

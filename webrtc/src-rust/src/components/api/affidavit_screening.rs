@@ -343,11 +343,8 @@ pub async fn create_affidavit_submission(
 /// GET /affidavit_screening/submissions
 /// Lawyer lists their own affidavit submissions, optionally filtered by status.
 ///
-/// Scoped to the bearer token's user id. `npub` is not read: it is public, so accepting
-/// it made this endpoint an existence oracle for arbitrary npubs, and it can only ever
-/// equal the caller's own id anyway. Drop the field from `ListAffidavitQuery`, or make it
-/// `Option<String>` if any client still sends it — as a required `String` it will 400 on
-/// clients that stop.
+/// Scoped to the bearer token's user id. An `npub` query parameter is ignored: accepting it
+/// made this endpoint an existence oracle for arbitrary npubs.
 pub async fn list_affidavit_submissions(
     req: HttpRequest,
     pool: web::Data<sqlx::PgPool>,

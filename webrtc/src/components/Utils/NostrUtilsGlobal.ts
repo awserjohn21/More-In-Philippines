@@ -1,7 +1,6 @@
 import { SimplePool, nip19, kinds } from "nostr-tools";
 import { Relay, Filter } from 'nostr-tools';
 
-import { getNamespacedAccountInfo } from "./AuthContext";
 import { useNostrState, isRetiredRelay } from "../States/NostrStates";
 import { rankRelays } from "./relayScoring";
 import { readProfile, writeProfile } from "./nostrProfileCache";
@@ -18,21 +17,10 @@ export const DEFAULT_RELAYS = [
 /** Fallback Blossom server used when a user hasn't configured one yet (e.g. during signup). */
 export const DEFAULT_SERVERS = ["https://blossom.primal.net"];
 
-/** Fetches the list of media servers from the Nostr state, localStorage, or the default. */
-export function getServers(): string[] {
-  const state = useNostrState.getState();
-  const backup = JSON.parse(localStorage.getItem("servers") || "[]");
-
-  if (state.servers.length > 0) return state.servers;
-  if (backup.length > 0) return backup;
-  return DEFAULT_SERVERS;
-}
-
 /**
  * Returns the user's actively-nominated Blossom server (AD-101 M8), or `null` if they haven't
- * configured one -- distinct from `getServers()`, which falls back to `DEFAULT_SERVERS`, a
- * hardcoded default nobody actually chose. Chat attachments should route to a nominated server
- * only when this returns non-null; otherwise they go to our own default `CHAT_BLOSSOM_URL`
+ * configured one -- never `DEFAULT_SERVERS`, a hardcoded default nobody actually chose. Chat
+ * attachments should route to a nominated server only when this returns non-null; otherwise they go to our own default `CHAT_BLOSSOM_URL`
  * (M2's original, still-baseline behavior). Also `null` when the user has switched
  * `serverType` away from `"blossom"` (e.g. back to S3) -- that switch is a statement they don't
  * want Blossom used for their media at all, chat attachments included.
@@ -444,50 +432,3 @@ export const fetchDmRelays = (pubkeyHex: string): Promise<string[]> => {
   return entry.relays;
 };
 
-/** Fetches the user's media server list (kind 10063) from the primary relay. */
-export const fetchServers = async (): Promise<string[]> => {
-  const pk = getNamespacedAccountInfo();
-  const authors = [pk.pubkey as string];
-
-  const relay = await Relay.connect(DEFAULT_RELAYS[0]);
-  const foundServers = new Set<string>();
-
-  const filter: Filter = { kinds: [10063], authors, limit: 10 };
-
-  let earlyResolve!: () => void;
-  const done = new Promise<void>((res) => { earlyResolve = res; });
-
-  const sub = relay.subscribe([filter], {
-    onevent(event) {
-      const urlTags = event.tags
-        .filter(tag => tag[0] === "server")
-        .map(tag => tag[1]);
-
-      urlTags.forEach(url => foundServers.add(url));
-      if (urlTags.length > 0) {
-        earlyResolve();
-      }
-    }
-  });
-
-  await Promise.race([done, new Promise<void>(res => setTimeout(res, 5000))]);
-
-  sub.close();
-  relay.close();
-
-  const finalList = Array.from(foundServers);
-
-  if (finalList.length === 0) {
-    useNostrState.getState().setServerType("aws");
-    localStorage.setItem("serverType", "aws");
-    return [];
-  }
-
-  useNostrState.getState().setServerType("blossom");
-  localStorage.setItem("serverType", "blossom");
-
-  useNostrState.getState().setServers(finalList);
-  localStorage.setItem("servers", JSON.stringify(finalList));
-
-  return finalList;
-};

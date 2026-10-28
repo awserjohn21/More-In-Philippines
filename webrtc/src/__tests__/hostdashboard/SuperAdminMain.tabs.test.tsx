@@ -29,6 +29,11 @@ jest.mock('../../components/SuperAdmin/Accounts/AccountsPage', () => ({
   __esModule: true,
   default: () => <div>Accounts pane</div>,
 }));
+// The bell polls the notifications API, whose calls would consume this file's mocked responses.
+jest.mock('../../components/SuperAdmin/HostNotificationBell', () => ({
+  __esModule: true,
+  default: () => null,
+}));
 jest.mock('../../components/SuperAdmin/ServerLogs/ServerLogsPage', () => ({
   __esModule: true,
   default: () => <div>Logs pane</div>,

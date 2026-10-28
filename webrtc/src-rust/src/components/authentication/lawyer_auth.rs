@@ -235,7 +235,8 @@ pub async fn require_lawyer_role(
 /// Thin wrapper over the shared login core (`unified_auth::gate_and_issue_session`) for the
 /// `role = 'lawyer'` path; kept for compatibility rather than routing every lawyer through
 /// `/verify_unified`. Response shape is byte-identical to the pre-refactor handler.
-/// `get_or_create_user` is kept here deliberately, same reasoning as `client_auth::verify_login`.
+/// `get_or_create_user` is kept here deliberately: this dedicated endpoint auto-creates an unknown
+/// npub, unlike `/verify_unified`, which never does.
 ///
 /// The `needs_verification` branch is handled entirely outside the shared core: it issues a
 /// lawyer token to an account that does *not* hold the lawyer flag, which
