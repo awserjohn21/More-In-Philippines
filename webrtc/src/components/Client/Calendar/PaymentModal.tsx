@@ -25,6 +25,7 @@ import { isProBonoCodeFormat } from "../../Utils/proBonoCode";
 import { PendingPayment, persistPendingPayment, updatePendingPayment, clearPendingPayment, isLightningResumable, type PaymentMethod } from "./pendingPayment";
 import LightningPaymentModal, { type LightningInvoiceResponse } from "./LightningPaymentModal";
 import PaymentReturnView from "./PaymentReturnView";
+import PhoneMethodChoice from "./PhoneMethodChoice";
 
 
 interface PaymentModalProps {
@@ -50,6 +51,12 @@ interface PaymentModalProps {
 	 *  the legacy calendar keeps the dialog. Same flow either way — only the shell
 	 *  differs, so there is still one payment implementation. */
 	embedded?: boolean;
+	/** Phone (/app) layout of the method choice: radio cards, a Change action and a pinned
+	 *  main button. Also keeps the choice up when payments are off, so the paid route shows
+	 *  as disabled instead of the step being skipped. */
+	phoneChoice?: boolean;
+	/** The "Request pro bono" route of the phone choice; the host page owns where it goes. */
+	onRequestProBono?: () => void;
 	/**
 	 * A pro-bono code to redeem without asking. Set when the client arrived from their
 	 * "pro bono approved" notification, which already carries the code the approval reserved
@@ -143,6 +150,8 @@ export default function PaymentModal({
     resume,
 	onPaymentSuccess,
 	embedded = false,
+	phoneChoice = false,
+	onRequestProBono,
 	autoProBonoCode = null,
 }: PaymentModalProps) {
 	const theme = useTheme();
@@ -152,7 +161,7 @@ export default function PaymentModal({
 	// PAYMENT_GATE: with payments off a pro bono code is the only route, so skip the choice.
 	const [step, setStep] = useState<PaymentStep>(
 		autoProBonoCode ? 'probono-auto'
-			: !PAYMENTS_ENABLED && lawyerBadged ? 'probono-entry'
+			: !PAYMENTS_ENABLED && lawyerBadged && !phoneChoice ? 'probono-entry'
 				: 'payment-choice',
 	);
 	//const [invoiceData, setInvoiceData] = useState<InvoiceResponse | null>(null);
@@ -169,6 +178,7 @@ export default function PaymentModal({
 	// REMOVED: isBlocked, closeTimer states
 	const [agreeToTerms, setAgreeToTerms] = useState(false);
 	const [isProBono, setIsProBono] = useState(false);
+	const [phoneMethod, setPhoneMethod] = useState<'code' | 'request' | 'pay' | null>(null);
 	const [isOnchain, setIsOnchain] = useState(false);
 	const [userId, setUserId] = useState<number | null>(null);
 	const [returnCtx, setReturnCtx] = useState<PendingPayment | null>(null);
@@ -659,14 +669,32 @@ export default function PaymentModal({
     const body = (
         <>
             {/* Booking summary — same quiet strip the booking page uses. */}
-            <Box sx={{ p: 2, bgcolor: "action.hover", borderRadius: 1, mb: 3 }}>
+            <Box sx={{ p: 2, bgcolor: "action.hover", borderRadius: 1, mb: 3, ...(phoneChoice && { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 1 }) }}>
             <Typography variant="body2">
                 {[bookingWhen, timeSlotDisplay].filter(Boolean).join(" · ")}
             </Typography>
+            {phoneChoice && step === "payment-choice" && (
+                <Button size="small" onClick={handleClose} sx={{ minHeight: 44, flexShrink: 0 }}>Change</Button>
+            )}
             </Box>
 
+            {/* payment-choice, phone layout */}
+            {step === "payment-choice" && phoneChoice && (
+            <PhoneMethodChoice
+                lawyerBadged={lawyerBadged}
+                canUseCode={Boolean(userId)}
+                method={phoneMethod}
+                onMethod={setPhoneMethod}
+                onContinue={() => {
+                    if (phoneMethod === 'code') { setIsProBono(true); setStep('probono-entry'); }
+                    else if (phoneMethod === 'request') onRequestProBono?.();
+                    else if (phoneMethod === 'pay') setStep('btcpay-method');
+                }}
+            />
+            )}
+
             {/* payment-choice */}
-            {step === "payment-choice" && (
+            {step === "payment-choice" && !phoneChoice && (
             <>
                 <Stack direction={{ xs: "column", md: "row" }} spacing={2}>
                 {lawyerBadged && (

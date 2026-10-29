@@ -27,6 +27,7 @@ import { directoryLawyerName, legalNameOf } from '../../Utils/npubDisplay';
 import PublicNav from '../../Misc/PublicNav';
 import { LawyerCard, LawyerCardSkeleton, type Lawyer } from './LawyerCard';
 import { useEmbedSheet } from '../../Routes/EmbedSheet';
+import EmbedLawyerList from './EmbedLawyerList';
 import { usePracticeAreas } from '../../Utils/practiceAreas';
 
 
@@ -38,7 +39,8 @@ import { usePracticeAreas } from '../../Utils/practiceAreas';
 const LawyersPage: React.FC = () => {
   const { areas: practiceAreaOptions } = usePracticeAreas();
   const embedded = useIsEmbedded();
-  const sheet = useEmbedSheet();
+  // notice/clearNotice are added to useEmbedSheet by the Routes owner; read defensively until both land.
+  const sheet = useEmbedSheet() as ReturnType<typeof useEmbedSheet> & { notice?: string | null; clearNotice?: () => void };
   const [lawyers, setLawyers] = useState<Lawyer[]>([]);
   const { status: locationStatus, geohash: clientGeohash, accuracyMeters: locationAccuracy } = useGeolocation();
   const [isLoading, setIsLoading] = useState(true);
@@ -303,13 +305,25 @@ const LawyersPage: React.FC = () => {
           // Literal fallback for the bare MUI theme this page's test suite
           // renders under, which has no custom palette group.
           bgcolor: (t) => t.palette.brand?.desk ?? '#E2D2BF',
-          minHeight: "100vh",
-          py: { xs: 5, md: 7 },
+          minHeight: embedded ? undefined : "100vh",
+          py: embedded ? 0 : { xs: 5, md: 7 },
         }}
       >
-        <Container maxWidth="lg">
+        {embedded && !isLoading && !fetchError && (
+          <EmbedLawyerList
+            lawyers={displayedLawyers}
+            areas={practiceAreaOptions}
+            selectedArea={selectedSpecializations[0] ?? null}
+            onSelectArea={(a) => setSelectedSpecializations(a ? [a] : [])}
+            onBook={handleSelectLawyer}
+            notice={sheet.notice ?? null}
+            onDismissNotice={() => sheet.clearNotice?.()}
+          />
+        )}
+        <Container maxWidth="lg" sx={embedded ? { pt: 2 } : undefined}>
 
           {/* Page header */}
+          {!embedded && (
           <Box sx={{ mb: 4 }}>
             <Typography variant="overline" color="primary.main" sx={{ display: "block", mb: 0.75 }}>
               Legal Directory
@@ -321,6 +335,7 @@ const LawyersPage: React.FC = () => {
               Verified legal professionals ready to assist with affidavits, filings, and consultations.
             </Typography>
           </Box>
+          )}
 
           {/* Location status banners */}
           {locationStatus === "requesting" && (
@@ -482,6 +497,7 @@ const LawyersPage: React.FC = () => {
           </Box>
 
           {/* Specialty filter */}
+          {!embedded && (
           <Box
             sx={{
               bgcolor: "brand.surface2",
@@ -532,6 +548,7 @@ const LawyersPage: React.FC = () => {
               )}
             </Stack>
           </Box>
+          )}
 
           {/* Loading */}
           {isLoading && (
@@ -577,7 +594,7 @@ const LawyersPage: React.FC = () => {
           )}
 
           {/* Full directory */}
-          {!isLoading && !fetchError && displayedLawyers.length > 0 && (
+          {!embedded && !isLoading && !fetchError && displayedLawyers.length > 0 && (
             <>
               {hasFilter && (
                 <Typography sx={{ fontFamily: '"Cormorant Garamond", serif', fontSize: "1.35rem", color: "text.primary", mb: 2.5 }}>
