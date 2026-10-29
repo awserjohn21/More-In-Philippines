@@ -50,6 +50,13 @@ function Pill({ label, on, onClick, icon }: { label: string; on: boolean; onClic
   );
 }
 
+// The prototype's "Quezon City · 12 yrs practice", from whatever the profile has.
+function cardSubtitle(l: Lawyer): string {
+  const place = l.label?.municipality || l.label?.region || l.address;
+  const years = l.practicingSince ? new Date().getFullYear() - l.practicingSince : 0;
+  return [place, years > 0 ? `${years} yrs practice` : null].filter(Boolean).join(' · ');
+}
+
 export default function EmbedLawyerList({
   lawyers, areas, selectedArea, onSelectArea, onBook, notice, onDismissNotice, locationLabel, onOpenLocation, nearYou,
 }: Props) {
@@ -127,8 +134,14 @@ export default function EmbedLawyerList({
                 <Typography component="span" sx={{ display: 'block', fontFamily: SERIF, fontSize: 19, fontWeight: 600, lineHeight: 1.15, overflowWrap: 'anywhere' }}>
                   {l.name}
                 </Typography>
-                {l.address && <Typography component="span" variant="body2" color="text.secondary" sx={{ display: 'block' }}>{l.address}</Typography>}
+                {cardSubtitle(l) && <Typography component="span" variant="body2" color="text.secondary" sx={{ display: 'block' }}>{cardSubtitle(l)}</Typography>}
               </Box>
+              {/* The badge is what offers pro bono booking (the calendar gates its pro bono options on it). */}
+              {l.hasBadge && (
+                <Box component="span" sx={{ ml: 'auto', flex: 'none', alignSelf: 'flex-start', px: 1, py: '3px', borderRadius: 999, border: '1px solid', borderColor: 'currentColor', color: 'success.main', fontFamily: MONO, fontSize: 11, fontWeight: 500, whiteSpace: 'nowrap' }}>
+                  Pro bono
+                </Box>
+              )}
             </Stack>
             {l.specialization && l.specialization.length > 0 && (
               <Stack direction="row" useFlexGap sx={{ flexWrap: 'wrap', gap: 0.625 }}>

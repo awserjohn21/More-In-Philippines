@@ -100,6 +100,20 @@ describe("EmbedLawyerList", () => {
     });
   });
 
+  it("shows city, years in practice and a Pro bono pill like the prototype, and leaves out what a profile lacks", () => {
+    const year = new Date().getFullYear();
+    setup({
+      lawyers: [
+        { id: "7", name: "Atty. Villanueva", image: "", label: { municipality: "Quezon City" }, practicingSince: year - 12, hasBadge: true, specialization: ["Family Law"] },
+        { id: "8", name: "Atty. Blank", image: "" },
+      ],
+    });
+    expect(screen.getByText("Quezon City · 12 yrs practice")).toBeInTheDocument();
+    expect(screen.getAllByText("Pro bono")).toHaveLength(1);
+    const card = screen.getByRole("button", { name: /Request consult with Atty. Villanueva/ });
+    expect(card).toHaveTextContent("Family Law");
+  });
+
   it("tapping anywhere on a card books that lawyer", () => {
     const p = setup();
     fireEvent.click(screen.getByText("Atty. Reyes"));

@@ -84,7 +84,7 @@ export default function BookingActionButtons({
           size="small"
           disabled={acting}
           onClick={() => act('confirm')}
-          sx={stretch ? { flex: 1, minHeight: 44 } : undefined}
+          sx={stretch ? { flex: 1, minHeight: 44, ...(acceptDecline && { textTransform: 'none' }) } : undefined}
         >
           {acting ? 'Working…' : acceptDecline ? 'Accept' : 'Verify'}
         </Button>
@@ -94,7 +94,7 @@ export default function BookingActionButtons({
           size="small"
           disabled={acting}
           onClick={() => setDeclineOpen(true)}
-          sx={stretch ? { flex: 1, minHeight: 44, ...(acceptDecline && { borderColor: 'divider' }) } : undefined}
+          sx={stretch ? { flex: 1, minHeight: 44, ...(acceptDecline && { borderColor: 'divider', textTransform: 'none' }) } : undefined}
         >
           {acceptDecline ? 'Decline' : 'Reject'}
         </Button>

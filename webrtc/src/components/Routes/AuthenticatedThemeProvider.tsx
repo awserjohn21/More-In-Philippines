@@ -4,7 +4,7 @@ import { useIsEmbedded } from "../../hooks/useAppNavigate";
 import { ThemeProvider, CssBaseline } from "@mui/material";
 import { useThemeState } from "../States/ThemeState";
 import { useBrandingState } from "../States/BrandingState";
-import { lightTheme, darkTheme, applyBranding } from "../../theme";
+import { lightTheme, darkTheme, embedTheme, applyBranding } from "../../theme";
 import { useAlertTheme } from "../States/AlertThemeState";
 
 /**
@@ -38,7 +38,7 @@ export default function AuthenticatedThemeProvider() {
   // time and re-render the whole authenticated tree.
   const theme = useMemo(
     // MIL - Offline owns the embed's look, so a Host accent would clash with the app around it.
-    () => (embedded ? darkTheme : applyBranding(mode === "dark" ? darkTheme : lightTheme, branding)),
+    () => (embedded ? embedTheme : applyBranding(mode === "dark" ? darkTheme : lightTheme, branding)),
     [embedded, mode, branding],
   );
 

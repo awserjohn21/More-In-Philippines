@@ -50,6 +50,11 @@ export default function EmbedWeekCalendar({
       initialView="timeGridWeek"
       availableViews={["timeGridWeek"]}
       hiddenDays={WEEKDAYS_ONLY}
+      // A fixed height scrolls inside the calendar instead of stretching the page through 24 hours.
+      height="480px"
+      scrollTime="08:00"
+      allDaySlot={false}
+      dayNumbers={false}
     />
   );
 }

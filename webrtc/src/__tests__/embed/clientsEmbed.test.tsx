@@ -89,7 +89,7 @@ describe("Clients tab in the embed", () => {
     await screen.findByText("Maria Santos");
     fireEvent.click(screen.getByRole("button", { name: /^To verify/ }));
     expect(mockedApi.get).toHaveBeenCalledWith("/api/matters", {
-      params: { status: "open", limit: 10, offset: 0, filter: "verify" },
+      params: { status: "open", limit: 5, offset: 0, filter: "verify" },
     });
     expect(screen.getByRole("button", { name: /^To verify/ })).toHaveAttribute("aria-pressed", "true");
   });

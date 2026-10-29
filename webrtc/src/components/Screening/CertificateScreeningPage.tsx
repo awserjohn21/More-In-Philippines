@@ -333,7 +333,8 @@ export default function CertificateScreeningPage() {
   return (
     <Box sx={{ maxWidth: 1100, mx: "auto", px: { xs: 2, md: 4 }, py: embedded ? 2 : 5 }}>
 
-      {/* Back button + page header */}
+      {/* Back button + page header; in the embed the sheet around this page has both. */}
+      {!embedded && <>
       <Button
         variant="text"
         size="small"
@@ -346,6 +347,7 @@ export default function CertificateScreeningPage() {
       <Typography variant="h5" sx={{ fontWeight: 700, mb: 0.5, color: "text.primary" }}>
         {country && country !== "PH" ? "Request Pro Bono" : "Certificate of Indigency Screening"}
       </Typography>
+      </>}
       <Typography variant="body2" color="text.secondary" sx={{ mb: 4 }}>
         {country && country !== "PH"
           ? "Tell the lawyer why you are asking. Requests stay pending until the lawyer grants or declines them."

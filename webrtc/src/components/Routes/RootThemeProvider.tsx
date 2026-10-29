@@ -2,7 +2,7 @@ import { useEffect, useMemo, type ReactNode } from "react";
 import { ThemeProvider, CssBaseline } from "@mui/material";
 import { useBrandingState, useProductName } from "../States/BrandingState";
 import { pageTitle, useUnreadTitleCount } from "../Chat/unreadTitle";
-import { lightTheme, darkTheme, applyBranding } from "../../theme";
+import { lightTheme, embedTheme, applyBranding } from "../../theme";
 import { isEmbedPath } from "./embedRoutes";
 
 /**
@@ -47,7 +47,7 @@ export default function RootThemeProvider({ children }: { children: ReactNode })
   // router, so it reads the URL the frame was loaded with.
   const embedded = useMemo(() => isEmbedPath(window.location.pathname), []);
   const theme = useMemo(
-    () => (embedded ? darkTheme : applyBranding(lightTheme, branding)),
+    () => (embedded ? embedTheme : applyBranding(lightTheme, branding)),
     [branding, embedded],
   );
 

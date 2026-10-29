@@ -200,6 +200,7 @@ const LawyersPage: React.FC = () => {
                       image: meta.picture || meta.profileUrl || l.image,
                       about: sanitizeBio(meta.about || meta.bio || l.about),
                       address: meta.address || undefined,
+                      practicingSince: typeof meta.practicing_since === 'number' ? meta.practicing_since : undefined,
                       geohash: meta.geohash || undefined,
                       label: meta.label || undefined,
                     };
@@ -675,11 +676,11 @@ const LawyersPage: React.FC = () => {
           </Stack>
           <Stack direction="row" spacing={1} sx={{ p: 2, pb: 3, borderTop: 1, borderColor: "divider" }}>
             {locationLabel && (
-              <Button variant="outlined" color="inherit" onClick={clearLocation} sx={{ minHeight: 48, borderColor: "divider" }}>
+              <Button variant="outlined" color="inherit" onClick={clearLocation} sx={{ minHeight: 48, borderColor: "divider", textTransform: "none" }}>
                 Clear
               </Button>
             )}
-            <Button variant="contained" fullWidth onClick={() => setLocationOpen(false)} sx={{ minHeight: 48 }}>
+            <Button variant="contained" fullWidth onClick={() => setLocationOpen(false)} sx={{ minHeight: 48, textTransform: "none" }}>
               Show {displayedLawyers.length} {displayedLawyers.length === 1 ? "lawyer" : "lawyers"}
             </Button>
           </Stack>

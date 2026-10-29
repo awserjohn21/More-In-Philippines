@@ -674,7 +674,7 @@ export default function PaymentModal({
                 {[bookingWhen, timeSlotDisplay].filter(Boolean).join(" · ")}
             </Typography>
             {phoneChoice && step === "payment-choice" && (
-                <Button size="small" onClick={handleClose} sx={{ minHeight: 44, flexShrink: 0 }}>Change</Button>
+                <Button size="small" onClick={handleClose} sx={{ minHeight: 44, flexShrink: 0, textTransform: "none" }}>Change</Button>
             )}
             </Box>
 

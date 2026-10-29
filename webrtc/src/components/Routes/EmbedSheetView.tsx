@@ -11,6 +11,7 @@ import {
 import { Box, Button, Drawer, IconButton, Typography } from "@mui/material";
 import ArrowBackRoundedIcon from "@mui/icons-material/ArrowBackRounded";
 import CloseRoundedIcon from "@mui/icons-material/CloseRounded";
+import CheckRoundedIcon from "@mui/icons-material/CheckRounded";
 import { guardedEmbedPages } from "./embedGuards";
 import { EMBED_PREFIX } from "./embedRoutes";
 
@@ -87,9 +88,12 @@ function Finished({ onDone }: { onDone: (notice?: string) => void }) {
   const { title, message, notice } = (state ?? {}) as { title?: string; message?: string; notice?: string };
   return (
     <Box sx={{ textAlign: "center", p: 3, display: "grid", gap: 1.5, justifyItems: "center" }}>
-      <Typography variant="h5" component="h2">{title ?? "All done"}</Typography>
+      <Box sx={{ width: 64, height: 64, borderRadius: "50%", border: "1.5px solid", borderColor: "success.main", color: "success.main", display: "grid", placeItems: "center" }}>
+        <CheckRoundedIcon sx={{ fontSize: 30 }} />
+      </Box>
+      <Typography variant="h5" component="h2" sx={{ fontFamily: '"Cormorant Garamond", Georgia, serif', fontWeight: 600 }}>{title ?? "All done"}</Typography>
       {message && <Typography variant="body2" color="text.secondary">{message}</Typography>}
-      <Button variant="contained" fullWidth sx={{ minHeight: 48 }} onClick={() => onDone(notice)}>Done</Button>
+      <Button variant="contained" fullWidth sx={{ minHeight: 48, textTransform: "none" }} onClick={() => onDone(notice)}>Done</Button>
     </Box>
   );
 }

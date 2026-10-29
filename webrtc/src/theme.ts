@@ -380,6 +380,8 @@ export function buildTheme(mode: ThemeMode): Theme {
 
 export const lightTheme = buildTheme('light');
 export const darkTheme = buildTheme('dark');
+/** The MIL - Offline embed (/app): the dark theme with buttons in sentence case, as VD writes them. */
+export const embedTheme = createTheme(darkTheme, { typography: { button: { textTransform: 'none' } } });
 
 /** The three palette tokens a Host may override. `null` keeps the built-in value. */
 export interface BrandingOverrides {
