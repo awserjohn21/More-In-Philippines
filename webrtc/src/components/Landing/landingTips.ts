@@ -13,6 +13,9 @@ export const TIP_MS = 8000;
 
 // Up, right, down, down, down: the mascot takes the floor with one of these.
 export const OBJECTION_KEYS = ['ArrowUp', 'ArrowRight', 'ArrowDown', 'ArrowDown', 'ArrowDown'];
+// Up, down, right, left, up: the mascot sends for backup.
+export const REINFORCEMENT_KEYS = ['ArrowUp', 'ArrowDown', 'ArrowRight', 'ArrowLeft', 'ArrowUp'];
+export const REINFORCEMENT_LINE = 'Calling Reinforcements!';
 export const OBJECTION_LINES = [
   'Injection, your honor!',
   'Objection! …I forgot why.',

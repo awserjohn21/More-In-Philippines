@@ -7,7 +7,10 @@ import ChevronRightIcon from '@mui/icons-material/ChevronRight';
 import { useProductName } from '../States/BrandingState';
 import type { Lawyer } from '../Client/Lawyers/LawyerCard';
 import { areaCounts } from './areaCounts';
-import { LAST_PAGE_LINE, NO_RESULTS_LINE, OBJECTION_KEYS, OBJECTION_LINES, STARE_LINE, STARE_MS, TIP_MS, pickLine } from './landingTips';
+import {
+  LAST_PAGE_LINE, NO_RESULTS_LINE, OBJECTION_KEYS, OBJECTION_LINES, REINFORCEMENT_KEYS, REINFORCEMENT_LINE,
+  STARE_LINE, STARE_MS, TIP_MS, pickLine,
+} from './landingTips';
 import { seasonalProp, seasonalTip, tipsFor } from './seasonal';
 import PaperMascot from '../Mascot/PaperMascot';
 import { mascotSx, useBoop } from '../Mascot/mascotMotion';
@@ -206,6 +209,11 @@ export function LandingMascot({ noResults = false, pageTurn = null }: { noResult
     lastLine.current = pickLine(OBJECTION_LINES, lastLine.current);
     boop();
     say(lastLine.current);
+  });
+
+  useKeySequence(REINFORCEMENT_KEYS, OBJECTION_GAP_MS, () => {
+    boop();
+    say(REINFORCEMENT_LINE);
   });
 
   // Restarted by every move, so it only fires for a pointer resting still on the mascot.

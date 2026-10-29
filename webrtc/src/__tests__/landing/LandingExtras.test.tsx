@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { LandingMascot, LandingPromos, PracticeAreaTiles } from '../../components/Landing/LandingExtras';
 import {
-  OBJECTION_KEYS, OBJECTION_LINES, STARE_LINE, STARE_MS, pickLine,
+  OBJECTION_KEYS, OBJECTION_LINES, REINFORCEMENT_KEYS, REINFORCEMENT_LINE, STARE_LINE, STARE_MS, pickLine,
 } from '../../components/Landing/landingTips';
 import { APRIL_TIPS } from '../../components/Landing/landingTips';
 import { NEW_YEAR_TIP, PAROL_TIP } from '../../components/Landing/seasonal';
@@ -96,6 +96,12 @@ describe('landing mascot asides', () => {
     expect(bubble()).not.toBe(first);
     act(() => { jest.advanceTimersByTime(4100); });
     expect(bubble()).toBe(tip);
+  });
+
+  it('sends for reinforcements after up, down, right, left, up', () => {
+    render(<LandingMascot />);
+    press(REINFORCEMENT_KEYS);
+    expect(bubble()).toBe(REINFORCEMENT_LINE);
   });
 
   it('ignores keys typed into a field and keys in the wrong order', () => {
