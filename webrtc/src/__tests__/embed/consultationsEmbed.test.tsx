@@ -192,6 +192,12 @@ describe('Consultations on the phone (/app)', () => {
     expect(screen.queryByRole('heading', { name: /^Scheduled/ })).not.toBeInTheDocument();
   });
 
+  it("describes the client's own payments, not a lawyer's forwarded ones", async () => {
+    renderPage();
+    expect(await screen.findByText('Payments for your consultations.')).toBeInTheDocument();
+    expect(screen.queryByText(/forwarded to your account/)).not.toBeInTheDocument();
+  });
+
   it('says so plainly when there is nothing upcoming', async () => {
     serve({ active: [] });
     renderPage();
