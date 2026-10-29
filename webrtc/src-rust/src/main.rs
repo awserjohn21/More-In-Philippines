@@ -25,6 +25,9 @@ use crate::components::api::lawyer_onboarding::{
     link_lawyer_key, list_pending, reject_badge_request, reject_lawyer, reopen_submission,
     revoke_lawyer_verification,
 };
+use crate::components::api::lost_key_reports::{
+    decline_report, get_report, list_reports, reinstate_report,
+};
 use crate::components::authentication::chat_auth::require_chat_participant;
 use crate::components::authentication::client_auth::verify_login;
 use crate::components::authentication::global_auth::{
@@ -108,7 +111,7 @@ use crate::components::database::database_query::{
     get_admin_calendar_events, get_all_unavailable_slots, get_approved_lawyers_resources,
     get_booking_by_id, get_lawyer_unavailable_slots, get_lawyers, get_my_bookings,
     get_my_client_bookings, get_my_client_bookings_summary, get_my_unavailable_slots,
-    get_paralegal_resources, get_rooms, get_user_bookings_from_a_lawyer, get_users_table,
+    get_paralegal_resources, get_rooms, get_user_bookings_from_a_lawyer,
     join_room, leave_room, release_slot, reserve_slot, store_probono_docs,
     update_admin_calendar_event, update_task_status, update_unavailable_slot,
 };
@@ -123,20 +126,23 @@ use crate::components::api::blossom::{
     get_blob, list_conversation_attachments, mirror_blob, preflight_upload, restore_blob,
     upload_blob, verify_nominated_server,
 };
-use crate::components::api::host_branding::{get_host_branding, update_host_branding};
+use crate::components::api::host_branding::{
+    get_host_branding, get_host_branding_logo, update_host_branding,
+};
 use crate::components::api::host_github_config::{
     get_host_github_config, update_host_github_config,
 };
 use crate::components::api::host_group_roster::{
     get_host_group_roster, republish_host_group_roster,
 };
-use crate::components::api::host_org_directory::republish_host_org_directory;
+use crate::components::api::host_org_directory::{get_org_directory, republish_host_org_directory};
 use crate::components::api::host_registry::{
     approve_host_organization, get_host_identity, list_host_organizations,
     list_public_host_organizations, remove_host_organization, republish_all_host_entries,
     require_maintainer_instance, reverify_host_organization, suspend_host_organization,
     sync_host_registry,
 };
+use crate::components::api::org_federation as org_federation_api;
 use crate::components::services::affidavit_evidence_retention::start_affidavit_evidence_retention_worker;
 use crate::components::services::approval_cache::ApprovalCache;
 use crate::components::services::attachment_lifecycle::start_attachment_lifecycle_worker;
@@ -152,6 +158,7 @@ use crate::components::services::lawyer_renewal::start_lawyer_renewal_worker;
 use crate::components::services::lawyer_verification_worker::start_lawyer_verification_worker;
 use crate::components::services::nostr_badge_outbox::start_nostr_badge_outbox_worker;
 use crate::components::services::nostr_keys::maintainer_secret_state;
+use crate::components::services::org_federation::start_federation_worker;
 use crate::components::services::screening_retention::start_screening_retention_worker;
 use crate::components::services::session_document_lifecycle::start_session_document_lifecycle_worker;
 use crate::components::services::status_monitor::start_status_monitor;
@@ -403,6 +410,10 @@ async fn main() -> std::io::Result<()> {
         start_host_registry_worker(pool.clone());
     }
 
+    // Org federation: every instance reads the other organizations' registrations from relays
+    // and publishes its own set. Idles until the operator key and relays are configured.
+    start_federation_worker(pool.clone());
+
     // Sends each new support ticket, sealed, to the reporter's own MoreInLaw - Offline phone. Idles
     // while HOST_OPERATOR_NSEC is unset (dev, CI).
     start_vd_report_outbox_worker(pool.clone());
@@ -456,7 +467,7 @@ async fn main() -> std::io::Result<()> {
     let server = WebSocketManager::new(pool.clone()).start();
 
     // Initialize chat WebSocket manager (encrypted, Postgres-backed DMs).
-    let chat_server = ChatManager::new(pool.clone(), chat_key.clone()).start();
+    let chat_server = ChatManager::new(pool.clone()).start();
 
     // Initialize challenge store
     let store = web::Data::new(ChallengeStore {
@@ -502,6 +513,7 @@ async fn main() -> std::io::Result<()> {
     // authenticated role, so it needs a flood guard it didn't need while lawyer/super_admin
     // only). Not a global limiter.
     let invite_limiter = IpRateLimiter::new(std::time::Duration::from_secs(2), 10);
+    let hello_limiter = IpRateLimiter::new(std::time::Duration::from_secs(30), 5);
     let ticket_limiter = IpRateLimiter::new(std::time::Duration::from_secs(1), 20);
     // /idp_verify is public (called pre-account from the lawyer signup wizard) and decodes
     // an attacker-supplied image — rate-limited defense-in-depth alongside the dimension
@@ -735,6 +747,18 @@ async fn main() -> std::io::Result<()> {
                             .wrap(from_fn(require_tab_lawyers))
                             .wrap(from_fn(bearer_auth_middleware))
                             .route("", web::get().to(list_pending))
+                            // Fixed paths before `/{npub}/...` so `lost_key_reports` is never
+                            // read as an npub.
+                            .route("/lost_key_reports", web::get().to(list_reports))
+                            .route("/lost_key_reports/{id}", web::get().to(get_report))
+                            .route(
+                                "/lost_key_reports/{id}/reinstate",
+                                web::post().to(reinstate_report),
+                            )
+                            .route(
+                                "/lost_key_reports/{id}/decline",
+                                web::post().to(decline_report),
+                            )
                             .route("/{npub}/approve", web::post().to(approve_lawyer))
                             .route("/{npub}/reject", web::post().to(reject_lawyer))
                             .route("/{npub}/revoke", web::post().to(revoke_lawyer_verification))
@@ -877,6 +901,49 @@ async fn main() -> std::io::Result<()> {
                             .route("/sync", web::post().to(sync_host_registry))
                             .route("/republish_all", web::post().to(republish_all_host_entries)),
                     )
+                    // Org federation. Host side: the Federation panel's list, verifications and peers.
+                    .service(
+                        web::scope("/host/federation")
+                            .wrap(from_fn(require_super_admin_role))
+                            .wrap(from_fn(bearer_auth_middleware))
+                            .route("/orgs", web::get().to(org_federation_api::list_orgs))
+                            .route("/orgs", web::post().to(org_federation_api::add_org))
+                            .route(
+                                "/orgs/{id}/verify",
+                                web::post().to(org_federation_api::verify_org),
+                            )
+                            .route(
+                                "/orgs/{id}/verify",
+                                web::delete().to(org_federation_api::unverify_org),
+                            )
+                            .route(
+                                "/orgs/{id}/peer",
+                                web::post().to(org_federation_api::set_peer_status),
+                            )
+                            .route(
+                                "/orgs/{id}/recheck",
+                                web::post().to(org_federation_api::recheck_org),
+                            )
+                            .route("/sync", web::post().to(org_federation_api::sync_now)),
+                    )
+                    // Org federation, public: the summary, the hello (rate limited) and the
+                    // peers-only verified list (NIP-98, checked in the handler).
+                    .service(
+                        web::resource("/federation/summary")
+                            .route(web::get().to(org_federation_api::get_summary)),
+                    )
+                    .service(
+                        web::resource("/federation/hello")
+                            .wrap(from_fn({
+                                let l = hello_limiter.clone();
+                                move |req, next| l.clone().handle(req, next)
+                            }))
+                            .route(web::post().to(org_federation_api::post_hello)),
+                    )
+                    .service(
+                        web::resource("/federation/verifications")
+                            .route(web::get().to(org_federation_api::get_verifications)),
+                    )
                     // Public: who this instance says it is (the maintainer's address check), and
                     // the approved organizations (the phone app's list).
                     .service(
@@ -896,6 +963,14 @@ async fn main() -> std::io::Result<()> {
                     )
                     .service(
                         web::resource("/host_branding").route(web::get().to(get_host_branding)),
+                    )
+                    // Public descriptor for /organizations (maintainer pubkey, relays, kind).
+                    .service(
+                        web::resource("/org_directory").route(web::get().to(get_org_directory)),
+                    )
+                    .service(
+                        web::resource("/host_branding/logo")
+                            .route(web::get().to(get_host_branding_logo)),
                     )
                     .service(
                         web::resource("/tab_permissions/me")
@@ -1028,9 +1103,8 @@ async fn main() -> std::io::Result<()> {
                     .route("/login/refresh", web::post().to(refresh_token))
                     // Unified Authentication -- one endpoint for all five personas. Resolves
                     // the role from the `users` row rather than from which URL was called, and
-                    // never auto-creates an account. The five role-specific verify_* routes
-                    // below are retained for compatibility (Postman, bookmarks, and the
-                    // frontend's silent re-auth, which already knows its own role).
+                    // never auto-creates an account. The role-specific verify_* routes below
+                    // stay for MIL - Offline (verify_lawyer) and the frontend's silent re-auth.
                     .route(
                         "/login/verify_unified",
                         web::post().to(verify_unified_login),
@@ -1193,12 +1267,7 @@ async fn main() -> std::io::Result<()> {
                             // Bookings — full route inventory (recorded per review request):
                             //   add_booked_slot             any authenticated user — a client books
                             //                                 a lawyer's open slot.
-                            //   my_bookings                  any authenticated user — zero callers
-                            //                                 found (Postman hits the distinct
-                            //                                 get_my_bookings/{lawyer_id} route below
-                            //                                 instead); left unguarded rather than
-                            //                                 guessing at intent, flagged for deletion.
-                            //   lawyer_bookings              approved lawyer only — the lawyer's own
+                            //   lawyer_bookings             approved lawyer only — the lawyer's own
                             //                                 bookings list.
                             //   confirm_booking/{id}         approved lawyer only — accept a request.
                             //   decline_booking/{id}         approved lawyer only — decline a request.
@@ -1210,7 +1279,6 @@ async fn main() -> std::io::Result<()> {
                             .route("/add_booked_slot", web::post().to(add_booked_slot))
                             .route("/reserve_slot", web::post().to(reserve_slot))
                             .route("/release_slot", web::post().to(release_slot))
-                            .route("/my_bookings", web::get().to(get_my_bookings))
                             .service(
                                 web::scope("/lawyer_bookings")
                                     .wrap(from_fn(require_approved_lawyer_role))
@@ -1308,6 +1376,24 @@ async fn main() -> std::io::Result<()> {
                                     .wrap(from_fn(require_approved_lawyer_role))
                                     .route("", web::patch().to(update_payment_settings)),
                             )
+                            // A lawyer re-registered after losing a key links the old account; works
+                            // before approval, so the plain role guard (registered before bearer auth).
+                            .service(
+                                web::scope("/lawyer/previous_account")
+                                    .wrap(from_fn(require_lawyer_role))
+                                    .route(
+                                        "",
+                                        web::get().to(
+                                            crate::components::api::lawyer_previous_account::get_previous_account,
+                                        ),
+                                    )
+                                    .route(
+                                        "/link",
+                                        web::post().to(
+                                            crate::components::api::lawyer_previous_account::link_previous_account,
+                                        ),
+                                    ),
+                            )
                             .service(
                                 web::scope("/user/practice_areas")
                                     .wrap(from_fn(require_lawyer_role))
@@ -1317,15 +1403,6 @@ async fn main() -> std::io::Result<()> {
                             .route("/user_room", web::get().to(get_user_room))
                             .route("/data", web::get().to(get_data))
                             .route("/approvals", web::get().to(fetch_approvals))
-                            // Returns the full users table, incl. role and other
-                            // users' rejection_feedback — super_admin only, not merely any
-                            // bearer token (no frontend caller found; only stale Postman
-                            // fixtures assumed the old any-authenticated-role behavior).
-                            .service(
-                                web::scope("/users")
-                                    .wrap(from_fn(require_super_admin_role))
-                                    .route("", web::get().to(get_users_table)),
-                            )
                             .service(
                                 web::scope("/approvals/{id}")
                                     .wrap(from_fn(require_approved_lawyer_role))

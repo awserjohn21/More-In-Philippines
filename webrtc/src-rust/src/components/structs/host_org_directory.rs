@@ -8,3 +8,11 @@ use serde::Serialize;
 pub struct RepublishHostOrgDirectoryResponse {
     pub event_id: String,
 }
+
+/// `GET /api/org_directory` response.
+#[derive(Debug, Serialize)]
+pub struct OrgDirectoryDescriptor {
+    pub maintainer_pubkey: Option<String>,
+    pub relays: Vec<String>,
+    pub entry_kind: u16,
+}

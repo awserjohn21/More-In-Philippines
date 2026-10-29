@@ -8,8 +8,8 @@
 -- dump.sql is the CI fixture and must never be loaded into a deployment.
 --
 -- Rows kept: persona_tab_permissions, host_branding, host_github_config,
--- lawyer_cleanup_worker_config, and the seed INSERTs for practice_areas, host_group_roster_state
--- and host_org_directory_state — an instance does not function without them.
+-- lawyer_cleanup_worker_config, and the seed INSERTs for practice_areas, host_group_roster_state,
+-- host_org_directory_state and federation_state — an instance does not function without them.
 --
 -- A database loaded from this file has NO super admin. Set BOOTSTRAP_SUPER_ADMIN_NPUB
 -- before first boot; see docker-compose.deploy.yaml.
@@ -4876,6 +4876,45 @@ ALTER TABLE public.account_badges
 
 -- admin_persona_profiles.role and user_invites.invited_role (paralegal / tech) never held the Host: unchanged.
 
+-- Mirror of db/migrations/106_host_branding_banner.sql: host-set landing banner headline and image.
+
+ALTER TABLE public.host_branding ADD COLUMN IF NOT EXISTS banner_headline TEXT;
+ALTER TABLE public.host_branding ADD COLUMN IF NOT EXISTS banner_image_data_url TEXT;
+
+DO $$
+BEGIN
+    ALTER TABLE public.host_branding
+        ADD CONSTRAINT host_branding_banner_headline_len CHECK (
+            banner_headline IS NULL OR char_length(banner_headline) BETWEEN 1 AND 80
+        );
+EXCEPTION
+    WHEN duplicate_object THEN NULL;
+END $$;
+
+DO $$
+BEGIN
+    ALTER TABLE public.host_branding
+        ADD CONSTRAINT host_branding_banner_image_valid CHECK (
+            banner_image_data_url IS NULL OR (
+                (banner_image_data_url LIKE 'data:image/png;base64,%'
+                 OR banner_image_data_url LIKE 'data:image/jpeg;base64,%'
+                 OR banner_image_data_url LIKE 'data:image/webp;base64,%')
+                AND char_length(banner_image_data_url) <= 2800000
+            )
+        );
+EXCEPTION
+    WHEN duplicate_object THEN NULL;
+END $$;
+
+-- Mirror of db/migrations/108_watermark_receipt.sql: watermarked-copy download receipt.
+
+ALTER TABLE public.affidavit_screening_submissions
+    ADD COLUMN IF NOT EXISTS watermark_fetched_at TIMESTAMP WITH TIME ZONE;
+ALTER TABLE public.affidavit_screening_submissions
+    ADD COLUMN IF NOT EXISTS watermark_last_fetched_at TIMESTAMP WITH TIME ZONE;
+ALTER TABLE public.affidavit_screening_submissions
+    ADD COLUMN IF NOT EXISTS watermark_fetch_count INTEGER NOT NULL DEFAULT 0;
+
 -- ---------------------------------------------------------------------------
 -- Mirror of db/migrations/109_host_organizations.sql. Registry of the organizations the maintainer instance vouches for.
 -- CI loads only this file.
@@ -4914,6 +4953,33 @@ CREATE TABLE IF NOT EXISTS public.host_organizations (
 
 CREATE INDEX IF NOT EXISTS host_organizations_active_idx
     ON public.host_organizations (status) WHERE status = 'active';
+
+-- Mirror of db/migrations/110_lost_key_reports.sql. lost_key_reports: a lawyer's lost-key report and its review outcome.
+
+CREATE TABLE IF NOT EXISTS public.lost_key_reports (
+    id                 BIGSERIAL    PRIMARY KEY,
+    user_id            INTEGER      NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
+    reported_npub      TEXT         NOT NULL,
+    reported_at        TIMESTAMPTZ  NOT NULL DEFAULT now(),
+    status             VARCHAR(16)  NOT NULL DEFAULT 'pending'
+                                    CONSTRAINT lost_key_reports_status_check
+                                    CHECK (status IN ('pending', 'reinstated', 'moved', 'declined')),
+    decided_by_user_id INTEGER      REFERENCES public.users(id) ON DELETE SET NULL,
+    decided_at         TIMESTAMPTZ,
+    new_npub           TEXT,
+    decision_note      TEXT         CONSTRAINT lost_key_reports_note_len_check
+                                    CHECK (decision_note IS NULL OR char_length(decision_note) <= 500)
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS ux_lost_key_reports_one_pending
+    ON public.lost_key_reports (user_id) WHERE status = 'pending';
+CREATE INDEX IF NOT EXISTS idx_lost_key_reports_reported_npub
+    ON public.lost_key_reports (reported_npub);
+
+
+
+
+
 
 -- Mirror of db/migrations/111_lawyer_revocation_reason.sql. Why a lawyer's verification was
 -- revoked (reason, reviewer's note, time) on lawyer_approval_requests, backfilled from the audit
@@ -5075,5 +5141,58 @@ CREATE TABLE IF NOT EXISTS public.app_download_links (
 
 CREATE INDEX IF NOT EXISTS idx_app_download_links_issued_at
     ON public.app_download_links (issued_at);
+
+-- ---------------------------------------------------------------------------
+-- Mirror of db/migrations/120_org_federation.sql. Each instance's own list of MoreInLaw
+-- organizations, its private verifications, peers' cached lists and the sync bookkeeping.
+-- CI loads only this file.
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS public.federation_orgs (
+    id BIGSERIAL PRIMARY KEY,
+    operator_pubkey TEXT NOT NULL CHECK (operator_pubkey ~ '^[0-9a-f]{64}$'),
+    slug TEXT NOT NULL CHECK (slug ~ '^[a-z0-9-]{2,63}$'),
+    name TEXT NOT NULL,
+    portal_url TEXT NOT NULL,
+    api_url TEXT,
+    picture TEXT,
+    relays TEXT[] NOT NULL DEFAULT '{}',
+    registration_event JSONB,
+    registration_created_at BIGINT,
+    source TEXT NOT NULL CHECK (source IN ('relay', 'peer_set', 'manual', 'hello', 'self')),
+    proof_status TEXT NOT NULL DEFAULT 'unchecked'
+        CHECK (proof_status IN ('unchecked', 'proved', 'failed')),
+    proved_at TIMESTAMPTZ,
+    proof_error TEXT,
+    peer_status TEXT NOT NULL DEFAULT 'none'
+        CHECK (peer_status IN ('none', 'pending', 'active', 'blocked')),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    UNIQUE (operator_pubkey, slug)
+);
+
+CREATE TABLE IF NOT EXISTS public.org_verifications (
+    org_id BIGINT PRIMARY KEY REFERENCES public.federation_orgs (id) ON DELETE CASCADE,
+    verified_by BIGINT REFERENCES public.users (id) ON DELETE SET NULL,
+    note TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS public.peer_verification_lists (
+    org_id BIGINT PRIMARY KEY REFERENCES public.federation_orgs (id) ON DELETE CASCADE,
+    event JSONB NOT NULL,
+    coords TEXT[] NOT NULL DEFAULT '{}',
+    list_created_at BIGINT NOT NULL,
+    fetched_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS public.federation_state (
+    id SMALLINT PRIMARY KEY CHECK (id = 1),
+    last_published_set_id TEXT,
+    last_published_coords TEXT[] NOT NULL DEFAULT '{}',
+    last_sync_at TIMESTAMPTZ,
+    last_sync_error TEXT
+);
+
+INSERT INTO public.federation_state (id) VALUES (1) ON CONFLICT (id) DO NOTHING;
 
 

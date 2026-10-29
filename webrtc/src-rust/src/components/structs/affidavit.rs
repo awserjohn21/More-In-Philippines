@@ -29,7 +29,6 @@ pub struct CreateAffidavitSubmissionRequest {
 
 #[derive(Debug, Deserialize)]
 pub struct ListAffidavitQuery {
-    pub npub: String,
     pub status: Option<String>,
 }
 

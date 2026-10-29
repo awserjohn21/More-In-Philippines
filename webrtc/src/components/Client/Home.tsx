@@ -55,7 +55,7 @@ import CancelBookingDialog from './Calendar/CancelBookingDialog';
 type PracticeArea = string;
 const ALL_AREAS = 'all';
 
-// Real lawyer record — mirrors Client/Lawyers/lawyers.tsx's shape (the only
+// Real lawyer record — mirrors the former lawyers directory's shape (the only
 // fields actually backed by `/db_api/lawyers` + Nostr kind-0 enrichment).
 // No area/tags/years/rate/next-opening: those were mockup-only fields and are
 // intentionally not fabricated for real, named attorneys.
@@ -102,7 +102,7 @@ const DOT_INDICATOR_LIMIT = 12;
  *  One full row at `lg`, so the strip never needs its own scrollbar. */
 const DASHBOARD_CONSULTATIONS = 3;
 
-/** Haversine distance (km) between two geohashes — same formula as lawyers.tsx. */
+/** Haversine distance (km) between two geohashes. */
 function getDistanceBetweenGeohashes(h1: string, h2: string): number {
   try {
     const c1 = geohash.decode(h1);
@@ -799,7 +799,7 @@ function CHome() {
   const { status: locationStatus, geohash: clientGeohash } = useGeolocation();
 
   // Fetch real lawyer roster: /db_api/lawyers, then enrich with Nostr kind-0
-  // metadata (name/image/about/address/geohash) — same pattern as lawyers.tsx. On first mount, if the session cache already
+  // metadata (name/image/about/address/geohash) — same pattern as the landing carousel. On first mount, if the session cache already
   // had a roster, this runs as a silent background refresh — no skeleton, no
   // error banner. Re-runs whenever the practice-area filter changes, since
   // that's a fresh scoped query to the backend, not a background refresh.
@@ -1015,7 +1015,7 @@ function CHome() {
           </Button>
         </Box>
 
-        {/* Same permission-request UX as the former booking page (lawyers.tsx):
+        {/* Same permission-request UX as the former lawyers directory:
             show why location is being requested before the roster reorders. */}
         {locationStatus === 'requesting' && (
           <Alert

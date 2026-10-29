@@ -1,5 +1,6 @@
 import { render, screen, fireEvent } from '@testing-library/react';
 import { MemoryRouter, Routes, Route } from 'react-router-dom';
+import { DISMISSED_LINES } from '../../components/Misc/notFoundLines';
 import NotFoundPage from '../../components/Misc/NotFoundPage';
 
 jest.mock('../../components/Misc/PublicNav', () => ({
@@ -27,6 +28,13 @@ describe('NotFoundPage catch-all', () => {
     expect(screen.getByRole('img', { name: /paper mascot/i })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Go to home' }));
     expect(screen.getByText('home page')).toBeInTheDocument();
+  });
+
+  it('dismisses the case with one of four lines', () => {
+    renderAt('/no/such/page');
+    expect(screen.getByText('Case dismissed')).toBeInTheDocument();
+    const shown = DISMISSED_LINES.filter((l) => screen.queryByText(l));
+    expect(shown).toHaveLength(1);
   });
 
   it('does not shadow a defined route', () => {

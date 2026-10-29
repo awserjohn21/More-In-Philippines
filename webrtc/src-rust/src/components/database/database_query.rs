@@ -22,7 +22,7 @@ use crate::components::services::notifications::{
 };
 use crate::components::services::refunds;
 use crate::components::structs::auth::{
-    Claims, LawyerDirectoryPage, LawyerInfo, LawyerWithSpecialization, UserInfo,
+    Claims, LawyerDirectoryPage, LawyerInfo, LawyerWithSpecialization,
 };
 use crate::components::structs::database::{
     AdminCalendarEvent, AdminCalendarEventsQuery, CalendarWindowQuery, ClientBookingCursor,
@@ -54,22 +54,6 @@ use tracing::{debug, error, info, warn};
 //         }
 //     }
 // }
-
-/// Fetches the list of all users from the database.
-///
-/// Returns a JSON array of `UserInfo` objects. Requires a valid Bearer token.
-pub async fn get_users_table(pool: web::Data<sqlx::PgPool>) -> Result<HttpResponse, ApiError> {
-    let result = sqlx::query_as!(UserInfo, "SELECT u.id AS \"id!\", u.npub AS \"npub!\", u.role AS \"role!\", u.role = 'lawyer' AS \"is_lawyer!\", aa.approval_status AS \"approval_status!\", u.role = 'host' AS \"is_super_admin!\", aa.rejection_feedback, u.profile_pic_url, u.lightning_contact, lp.consultation_fee_sats, lpm.onchain_address FROM users u JOIN account_approval aa ON aa.user_id = u.id LEFT JOIN lawyer_profiles lp ON lp.user_id = u.id LEFT JOIN lawyer_payment_methods lpm ON lpm.user_id = u.id")
-        .fetch_all(pool.get_ref())
-        .await;
-
-    let users = result.map_err(|e| {
-        error!(error = ?e, "database query failed while fetching users table");
-        ApiError::Db(e)
-    })?;
-
-    Ok(HttpResponse::Ok().json(users))
-}
 
 /// Creates a dedicated room for a specific user.
 ///

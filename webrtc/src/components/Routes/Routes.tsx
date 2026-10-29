@@ -21,6 +21,7 @@ import ConsultationsPage from '../Client/Consultations';
 import ClientMessages from '../Client/ClientMessages';
 import PaymentReturn from '../Client/Calendar/PaymentReturn';
 import LawyersPage from '../Client/Lawyers/lawyers';
+import OrganizationsPage from '../Organizations/OrganizationsPage';
 import Profile from '../ProfileSettings/Profile';
 import LawyerScreeningQueuePage from '../Screening/LawyerScreeningQueuePage';
 import LawyerMessages from '../Admin/Messages/LawyerMessages';
@@ -191,8 +192,11 @@ function Main() {
             </Suspense>
           }
         />
-        <Route path='/lawyers' element={<LawyersPage />} />
+        {/* Retired directory: the landing carousel replaced it. Redirected, not removed, because
+            old links still open it. The embed keeps the page: it has no landing to fall back to. */}
+        <Route path='/lawyers' element={<Navigate to='/' replace />} />
         <Route path={`${EMBED_PREFIX}/lawyers`} element={<LawyersPage />} />
+        <Route path='/organizations' element={<OrganizationsPage />} />
         <Route
           path='/login'
           element={
@@ -354,6 +358,18 @@ function Main() {
               element={
                 <ProtectedRoute fallbackPath={fallbackPath} allowedRoles={[...TAB_ELIGIBILITY[tabKey]]}>
                     <SuperAdminMain />
+                </ProtectedRoute>
+              }
+            />
+          ))}
+          {/* Fixed segment, declared before `:npub` so it is never read as an npub. */}
+          {['/host/lawyers/lost-keys', '/host/lawyers/lost-keys/:id'].map((path) => (
+            <Route
+              key={path}
+              path={path}
+              element={
+                <ProtectedRoute fallbackPath='/superadmin/login' allowedRoles={[...TAB_ELIGIBILITY.lawyers]}>
+                  <SuperAdminMain />
                 </ProtectedRoute>
               }
             />

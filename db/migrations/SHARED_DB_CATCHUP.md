@@ -827,6 +827,18 @@ SELECT count(*) FROM case_documents WHERE matter_id IS NULL;
 SELECT count(*) FROM referrals WHERE matter_id IS NULL;
 ```
 
+## Applied to shared 2026-10-15: 102, 105, 106–108
+
+Backup first: `~/shared-db-backups/auto_db-before-102-108-20261015-1511.dump` (operator's machine). The shared DB
+answers at `192.168.1.92` when `main-org.local` does not resolve. 100, 101, 103 and 104 were already present.
+Verified by what each created: `case_documents.lawyer_id` gone and `probono_requests.client_id` NOT NULL (102, real
+NOT NULL since the legacy rows were already cleaned); no `super_admin` left in the `users` CHECKs and no user holding
+it (105); `host_branding.banner_headline` (106), `host_org_directory_state.listed_orgs` (107),
+`affidavit_screening_submissions.watermark_fetched_at` (108). After 105 a session still carrying `super_admin`
+answers 401 at refresh; the Host logs in again once.
+
+Migration 107 was later dropped before merging (the org list was replaced by the maintainer-signed registry, 109). The shared DB keeps its columns on `host_org_directory_state` (`listed_orgs`, `last_list_event_id`, `last_list_published_at`); nothing reads them, they are harmless leftovers and need no action. Never reuse number 107.
+
 ## Follow-on: migration 112 (one session per sign-in) — NOT applied to shared
 
 `112_refresh_tokens_per_session.sql` drops `refresh_tokens_unique` and adds `refresh_tokens_token_hash_key` (unique)

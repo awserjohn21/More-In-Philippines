@@ -180,19 +180,16 @@ function HostOrganizationsPanel() {
 
   if (loading && !orgs) return <CircularProgress size={20} />;
 
-  if (notMaintainer) {
-    return (
-      <Typography variant="body2" color="text.secondary" sx={{ maxWidth: 640 }}>
-        Only the MoreInLaw maintainer's site keeps the list of organizations that applied to the
-        directory, so there is nothing to review here. To list this organization, use Publishing.
-      </Typography>
-    );
-  }
+  // Every other instance answers 404 here: there is no registry to show, so render nothing.
+  if (notMaintainer) return null;
 
   if (!orgs) return null;
 
   return (
-    <Box sx={{ maxWidth: 1180 }}>
+    <Box sx={{ maxWidth: 1180, mt: 5 }}>
+      <Typography component="h2" sx={{ fontFamily: '"Cormorant Garamond", Georgia, serif', fontSize: "1.45rem", mb: 1 }}>
+        Maintainer registry
+      </Typography>
       <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
         Hosts that applied. An organization is listed in the app automatically when it applies,
         whether or not its site has proved its address; suspend or remove one that does not

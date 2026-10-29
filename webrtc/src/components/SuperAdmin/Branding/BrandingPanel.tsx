@@ -6,7 +6,7 @@ import {
   Alert, Box, Button, Card, CircularProgress, Collapse, Stack, TextField, ToggleButton,
   ToggleButtonGroup, Typography,
 } from "@mui/material";
-import { ThemeProvider, getContrastRatio } from "@mui/material/styles";
+import { ThemeProvider, alpha, getContrastRatio } from "@mui/material/styles";
 import BalanceIcon from "@mui/icons-material/Balance";
 import GavelIcon from "@mui/icons-material/Gavel";
 import AccountBalanceIcon from "@mui/icons-material/AccountBalance";
@@ -22,6 +22,8 @@ import { useThemeState } from "../../States/ThemeState";
 import { useBrandingState, type HostBranding, DEFAULT_PRODUCT_NAME } from "../../States/BrandingState";
 import { lightTheme, darkTheme, applyBranding } from "../../../theme";
 import { BRAND_PALETTES, matchPalette, isDefaultSelection, shouldExposeCustom } from "./brandingThemes";
+import BrandingHelper from "./BrandingHelper";
+import { landingBandBackground, landingDeepest, topBarBackground } from "../../Landing/landingHero";
 
 /** Must match `BRAND_ICON_KEYS` in `src-rust/.../structs/host_branding.rs`. */
 const ICON_CHOICES = [
@@ -37,6 +39,7 @@ const ICON_CHOICES = [
 /** Mirrors the server's ceiling so an oversized file is refused before it is read, not after. */
 const MAX_LOGO_BYTES = 256 * 1024;
 const ACCEPTED_LOGO_TYPES = ["image/png", "image/jpeg", "image/webp"];
+const MAX_BANNER_BYTES = 2 * 1024 * 1024;
 
 const HEX = /^#[0-9a-fA-F]{6}$/;
 
@@ -205,6 +208,7 @@ interface BrandingFields {
   highlight: string;
   iconKey: string;
   logo: string | null;
+  bannerImage: string | null;
 }
 
 const fieldsOf = (b: HostBranding): BrandingFields => ({
@@ -215,6 +219,7 @@ const fieldsOf = (b: HostBranding): BrandingFields => ({
   highlight: b.highlight_color ?? "",
   iconKey: b.icon_key ?? "",
   logo: b.logo_data_url ?? null,
+  bannerImage: b.banner_image_data_url ?? null,
 });
 
 const sectionLabelSx = { fontSize: "0.6rem", letterSpacing: "0.16em", textTransform: "uppercase", color: "text.secondary" } as const;
@@ -242,6 +247,7 @@ function BrandingPanel() {
   const [highlight, setHighlight] = useState("");
   const [iconKey, setIconKey] = useState("");
   const [logo, setLogo] = useState<string | null>(null);
+  const [bannerImage, setBannerImage] = useState<string | null>(null);
   const [saved, setSaved] = useState<BrandingFields | null>(null);
   const [previewMode, setPreviewMode] = useState<"light" | "dark">(appMode === "dark" ? "dark" : "light");
   const [loading, setLoading] = useState(true);
@@ -250,6 +256,7 @@ function BrandingPanel() {
   /** Opened on load only for colours no scheme accounts for; a manual toggle wins after that. */
   const [showCustom, setShowCustom] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
+  const bannerRef = useRef<HTMLInputElement>(null);
 
   const restore = useCallback((f: BrandingFields) => {
     setProductName(f.productName);
@@ -259,6 +266,7 @@ function BrandingPanel() {
     setHighlight(f.highlight);
     setIconKey(f.iconKey);
     setLogo(f.logo);
+    setBannerImage(f.bannerImage);
   }, []);
 
   const hydrate = useCallback((b: HostBranding) => {
@@ -304,7 +312,9 @@ function BrandingPanel() {
 
   const anyInvalid = [accent, sidebar, highlight].some((c) => c !== "" && !HEX.test(c));
 
-  const current: BrandingFields = { productName, welcomeLine, accent, sidebar, highlight, iconKey, logo };
+  const current: BrandingFields = {
+    productName, welcomeLine, accent, sidebar, highlight, iconKey, logo, bannerImage,
+  };
   const dirty = saved !== null && (Object.keys(current) as (keyof BrandingFields)[]).some((k) => current[k] !== saved[k]);
 
   const buttonRatio = getContrastRatio(previewTheme.palette.primary.main, previewTheme.palette.primary.contrastText);
@@ -321,6 +331,21 @@ function BrandingPanel() {
     }
     const reader = new FileReader();
     reader.onload = () => setLogo(typeof reader.result === "string" ? reader.result : null);
+    reader.onerror = () => showAlert("That file could not be read.", "danger");
+    reader.readAsDataURL(file);
+  };
+
+  const onPickBanner = (file: File) => {
+    if (!ACCEPTED_LOGO_TYPES.includes(file.type)) {
+      showAlert("The top bar image must be a PNG, JPEG or WebP image.", "warning");
+      return;
+    }
+    if (file.size > MAX_BANNER_BYTES) {
+      showAlert(`The top bar image must be smaller than ${MAX_BANNER_BYTES / (1024 * 1024)} MB.`, "warning");
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => setBannerImage(typeof reader.result === "string" ? reader.result : null);
     reader.onerror = () => showAlert("That file could not be read.", "danger");
     reader.readAsDataURL(file);
   };
@@ -342,6 +367,7 @@ function BrandingPanel() {
         highlight_color: highlight,
         icon_key: iconKey,
         logo_data_url: logo ?? "",
+        banner_image_data_url: bannerImage,
       });
       hydrate(data);
       // Push into the shared store so the rest of the app rebrands without a reload.
@@ -362,7 +388,7 @@ function BrandingPanel() {
   const resetAll = async () => {
     const confirmed = await showConfirm(
       "Reset branding to defaults?",
-      "This clears the name, colours and logo for everyone on this deployment, and cannot be undone.",
+      "This clears the name, colours, logo and banner for everyone on this deployment, and cannot be undone.",
       "Reset",
       "Cancel",
     );
@@ -374,6 +400,7 @@ function BrandingPanel() {
       const { data } = await api.put<HostBranding>("/api/host/branding", {
         product_name: "", welcome_line: "", accent_color: "", sidebar_color: "",
         highlight_color: "", icon_key: "", logo_data_url: "",
+        banner_headline: null, banner_image_data_url: null,
       });
       hydrate(data);
       setStoreBranding(data);
@@ -429,7 +456,7 @@ function BrandingPanel() {
                 size="small"
                 fullWidth
                 slotProps={{ htmlInput: { maxLength: 160 } }}
-                helperText={`Shown under your name on the home page. Leave empty to show nothing. ${welcomeLine.length}/160`}
+                helperText={`Shown on the About page. Leave empty to show nothing. ${welcomeLine.length}/160`}
               />
             </Stack>
           </Card>
@@ -584,6 +611,44 @@ function BrandingPanel() {
             </Typography>
           </Card>
 
+          <Card sx={{ p: 2.25 }}>
+            <Typography sx={{ ...sectionLabelSx, mb: 1.25 }}>Top bar image</Typography>
+            <Typography variant="caption" color="text.secondary" sx={{ display: "block" }}>
+              Shown behind the top bar of the public pages (landing, About, Privacy, Status) under a dark overlay.
+            </Typography>
+            <Box sx={{ mt: 1.5 }}>
+              {bannerImage && (
+                <Box
+                  component="img"
+                  src={bannerImage}
+                  alt=""
+                  sx={{ display: "block", width: "100%", maxHeight: 120, objectFit: "cover", border: "1px solid", borderColor: "divider", borderRadius: 1, mb: 1 }}
+                />
+              )}
+              <Stack direction="row" spacing={1} sx={{ flexWrap: "wrap", gap: 1 }}>
+                <Button variant="outlined" size="small" onClick={() => bannerRef.current?.click()}>
+                  {bannerImage ? "Replace top bar image" : "Upload top bar image"}
+                </Button>
+                {bannerImage && (
+                  <Button size="small" color="inherit" onClick={() => setBannerImage(null)}>
+                    Remove top bar image
+                  </Button>
+                )}
+              </Stack>
+              <input
+                ref={bannerRef}
+                data-testid="banner-file"
+                type="file"
+                accept={ACCEPTED_LOGO_TYPES.join(",")}
+                hidden
+                onChange={(e) => { const f = e.target.files?.[0]; if (f) onPickBanner(f); e.target.value = ""; }}
+              />
+              <Typography variant="caption" color="text.secondary" sx={{ mt: 0.5, display: "block" }}>
+                PNG, JPEG or WebP, up to {MAX_BANNER_BYTES / (1024 * 1024)} MB.
+              </Typography>
+            </Box>
+          </Card>
+
           <Button color="inherit" onClick={resetAll} disabled={saving} sx={{ alignSelf: "flex-start", textTransform: "none", color: "text.secondary" }}>
             Reset all to defaults
           </Button>
@@ -596,6 +661,13 @@ function BrandingPanel() {
           data-preview-mode={previewMode}
           sx={{ flex: "2 1 520px", minWidth: 0, display: "flex", flexDirection: "column", gap: 1.25, position: { md: "sticky" }, top: 16 }}
         >
+          <BrandingHelper
+            productName={productName}
+            welcomeLine={welcomeLine}
+            logo={logo}
+            bannerImage={bannerImage}
+            anyInvalid={anyInvalid}
+          />
           <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 1 }}>
             <Typography sx={sectionLabelSx}>Preview of the dashboard</Typography>
             <ToggleButtonGroup
@@ -612,7 +684,7 @@ function BrandingPanel() {
           <ThemeProvider theme={previewTheme}>
             <Box sx={{ display: "flex", minHeight: 420, borderRadius: "12px", overflow: "hidden", border: "1px solid", borderColor: "divider", bgcolor: "background.default", color: "text.primary" }}>
               <Box sx={{ width: 190, flexShrink: 0, bgcolor: "brand.sidebar", color: "brand.onDark", p: 1.5, display: "flex", flexDirection: "column", gap: 0.25 }}>
-                <Box sx={{ display: "flex", alignItems: "center", gap: 1, px: 0.75, pb: 1.75 }}>
+                <Box data-testid="header-preview" sx={{ display: "flex", alignItems: "center", gap: 1, px: 0.75, pb: 1.75 }}>
                   {logo
                     ? <Box component="img" src={logo} alt="" sx={{ height: 22, maxWidth: 90, objectFit: "contain" }} />
                     : <ActiveIcon sx={{ fontSize: 22 }} />}
@@ -656,6 +728,45 @@ function BrandingPanel() {
                     </Box>
                   ))}
                 </Box>
+              </Box>
+            </Box>
+            {/* The landing page in miniature, built from the same helpers as the real one. */}
+            <Typography sx={{ ...sectionLabelSx, mt: 1.5 }}>Preview of the landing page</Typography>
+            <Box
+              data-testid="landing-preview"
+              sx={{ borderRadius: 1.5, overflow: "hidden", border: "1px solid", borderColor: "divider", bgcolor: "brand.desk" }}
+            >
+              <Box
+                data-testid="topbar-preview"
+                sx={{
+                  px: 1.5, py: 1, display: "flex", alignItems: "center", gap: 1,
+                  ...(bannerImage
+                    ? { background: (t) => topBarBackground(t, bannerImage), color: "brand.onDark" }
+                    : { bgcolor: "background.default", color: "text.primary", borderBottom: "1px solid", borderColor: "divider" }),
+                }}
+              >
+                {logo && (
+                  <Box component="img" src={logo} alt="" sx={{ maxHeight: 22, maxWidth: 90, objectFit: "contain" }} />
+                )}
+                <Typography sx={{ fontWeight: 700, fontSize: "0.85rem", overflowWrap: "anywhere" }}>
+                  {productName.trim() || DEFAULT_PRODUCT_NAME}
+                </Typography>
+              </Box>
+              {/* The lawyer listings band, with placeholder cards. */}
+              <Box sx={{ background: (t) => landingBandBackground(t), px: 1.5, py: 1.25, borderBottom: "1px solid", borderColor: "divider" }}>
+                <Box sx={{ borderLeft: "3px solid", borderColor: "brand.gold", pl: 0.75, mb: 1 }}>
+                  <Typography sx={{ fontSize: "0.75rem", fontWeight: 600 }}>Find a lawyer</Typography>
+                </Box>
+                <Stack direction="row" spacing={1}>
+                  {[0, 1, 2].map((i) => (
+                    <Box key={i} sx={{ flex: 1, height: 34, borderRadius: 1, bgcolor: "background.paper", border: "1px solid", borderColor: "divider" }} />
+                  ))}
+                </Stack>
+              </Box>
+              <Box sx={{ bgcolor: (t) => landingDeepest(t), px: 1.5, py: 0.5 }}>
+                <Typography sx={{ fontSize: "0.65rem", color: (t) => alpha(t.palette.brand.onDark, 0.72) }}>
+                  © {productName.trim() || DEFAULT_PRODUCT_NAME}
+                </Typography>
               </Box>
             </Box>
           </ThemeProvider>

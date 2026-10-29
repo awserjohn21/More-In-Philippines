@@ -23,6 +23,9 @@ pub const BRAND_ICON_KEYS: &[&str] = &[
 pub const MAX_LOGO_BYTES: usize = 256 * 1024;
 pub const MAX_PRODUCT_NAME_LEN: usize = 60;
 pub const MAX_WELCOME_LINE_LEN: usize = 160;
+pub const MAX_BANNER_HEADLINE_LEN: usize = 80;
+/// The banner is a large hero image, so it gets a bigger decoded cap than the logo.
+pub const MAX_BANNER_IMAGE_BYTES: usize = 2 * 1024 * 1024;
 
 /// Declared MIME paired with the magic bytes that must actually be present. No SVG: it can
 /// carry `<script>` and renders inline.
@@ -41,6 +44,17 @@ pub struct HostBrandingResponse {
     pub highlight_color: Option<String>,
     pub icon_key: Option<String>,
     pub logo_data_url: Option<String>,
+    pub banner_headline: Option<String>,
+    pub banner_image_data_url: Option<String>,
+}
+
+/// Distinguishes an omitted key (`None`) from an explicit `null` (`Some(None)`), which the
+/// banner fields treat as "clear".
+fn nullable<'de, D>(d: D) -> Result<Option<Option<String>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Option::<String>::deserialize(d).map(Some)
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -52,6 +66,10 @@ pub struct UpdateHostBrandingRequest {
     pub highlight_color: Option<String>,
     pub icon_key: Option<String>,
     pub logo_data_url: Option<String>,
+    #[serde(default, deserialize_with = "nullable")]
+    pub banner_headline: Option<Option<String>>,
+    #[serde(default, deserialize_with = "nullable")]
+    pub banner_image_data_url: Option<Option<String>>,
 }
 
 /// Omitted and explicitly-emptied are different requests; a bare `Option<String>` collapses them.
@@ -165,6 +183,60 @@ pub fn validate_icon_key(raw: Option<&String>) -> Result<FieldUpdate, String> {
 /// Decoded rather than trusted: the declared MIME is caller-supplied, so the magic-byte check
 /// is the one that matters.
 pub fn validate_logo_data_url(raw: Option<&String>) -> Result<FieldUpdate, String> {
+    validate_image_data_url(raw, "logo", MAX_LOGO_BYTES)
+}
+
+/// Same checks as the logo with the banner's larger cap. Omitted leaves it, `null` clears it.
+pub fn validate_banner_image(raw: Option<&Option<String>>) -> Result<FieldUpdate, String> {
+    match raw {
+        None => Ok(FieldUpdate::Unchanged),
+        Some(None) => Ok(FieldUpdate::Clear),
+        Some(Some(v)) => validate_image_data_url(Some(v), "banner image", MAX_BANNER_IMAGE_BYTES),
+    }
+}
+
+/// Short plain-text line over the banner image; same character rules as the welcome line.
+pub fn validate_banner_headline(raw: Option<&Option<String>>) -> Result<FieldUpdate, String> {
+    match raw {
+        None => Ok(FieldUpdate::Unchanged),
+        Some(None) => Ok(FieldUpdate::Clear),
+        Some(Some(v)) => {
+            let trimmed = v.trim();
+            if trimmed.is_empty() {
+                return Ok(FieldUpdate::Clear);
+            }
+            if trimmed.chars().any(is_disallowed_in_name) {
+                return Err(
+                    "The banner headline cannot contain control or text-direction characters."
+                        .into(),
+                );
+            }
+            if trimmed.chars().count() > MAX_BANNER_HEADLINE_LEN {
+                return Err(format!(
+                    "The banner headline cannot be longer than {MAX_BANNER_HEADLINE_LEN} characters."
+                ));
+            }
+            Ok(FieldUpdate::Set(trimmed.to_string()))
+        }
+    }
+}
+
+/// Splits a stored image data URL into `(mime, bytes)`; `None` if malformed.
+pub fn decode_data_url(data_url: &str) -> Option<(String, Vec<u8>)> {
+    use base64::Engine as _;
+    let rest = data_url.strip_prefix("data:")?;
+    let (mime, payload) = rest.split_once(";base64,")?;
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(payload)
+        .ok()?;
+    Some((mime.to_string(), bytes))
+}
+
+fn validate_image_data_url(
+    raw: Option<&String>,
+    label: &str,
+    max_bytes: usize,
+) -> Result<FieldUpdate, String> {
     use base64::Engine as _;
 
     let Some(raw) = raw else {
@@ -177,25 +249,25 @@ pub fn validate_logo_data_url(raw: Option<&String>) -> Result<FieldUpdate, Strin
 
     let rest = trimmed
         .strip_prefix("data:")
-        .ok_or_else(|| "The logo must be a data: URL.".to_string())?;
+        .ok_or_else(|| format!("The {label} must be a data: URL."))?;
     let (mime, payload) = rest
         .split_once(";base64,")
-        .ok_or_else(|| "The logo must be a base64-encoded data: URL.".to_string())?;
+        .ok_or_else(|| format!("The {label} must be a base64-encoded data: URL."))?;
 
     let magics = ALLOWED_LOGO_TYPES
         .iter()
         .find(|(m, _)| *m == mime)
         .map(|(_, magics)| *magics)
-        .ok_or_else(|| "The logo must be a PNG, JPEG or WebP image.".to_string())?;
+        .ok_or_else(|| format!("The {label} must be a PNG, JPEG or WebP image."))?;
 
     let bytes = base64::engine::general_purpose::STANDARD
         .decode(payload)
-        .map_err(|_| "The logo is not valid base64.".to_string())?;
+        .map_err(|_| format!("The {label} is not valid base64."))?;
 
-    if bytes.len() > MAX_LOGO_BYTES {
+    if bytes.len() > max_bytes {
         return Err(format!(
-            "The logo must be smaller than {} KB.",
-            MAX_LOGO_BYTES / 1024
+            "The {label} must be smaller than {} KB.",
+            max_bytes / 1024
         ));
     }
     if !magics.iter().any(|m| bytes.starts_with(m)) {
@@ -388,5 +460,54 @@ mod tests {
                 "accepted {bad:?}"
             );
         }
+    }
+
+    #[test]
+    fn banner_headline_rules() {
+        assert_eq!(
+            validate_banner_headline(None).unwrap(),
+            FieldUpdate::Unchanged
+        );
+        assert_eq!(
+            validate_banner_headline(Some(&None)).unwrap(),
+            FieldUpdate::Clear
+        );
+        assert_eq!(
+            validate_banner_headline(Some(&s("  "))).unwrap(),
+            FieldUpdate::Clear
+        );
+        assert_eq!(
+            validate_banner_headline(Some(&s(" Hi "))).unwrap(),
+            FieldUpdate::Set("Hi".into())
+        );
+        assert!(validate_banner_headline(Some(&s("a\nb"))).is_err());
+        assert!(validate_banner_headline(Some(&s(&"a".repeat(81)))).is_err());
+        assert!(validate_banner_headline(Some(&s(&"a".repeat(80)))).is_ok());
+    }
+
+    #[test]
+    fn banner_image_has_its_own_larger_cap() {
+        let mut mid = PNG.to_vec();
+        mid.resize(MAX_LOGO_BYTES + 1, 0);
+        assert!(validate_banner_image(Some(&data_url("image/png", &mid))).is_ok());
+        let mut big = PNG.to_vec();
+        big.resize(MAX_BANNER_IMAGE_BYTES + 1, 0);
+        assert!(validate_banner_image(Some(&data_url("image/png", &big))).is_err());
+        assert_eq!(
+            validate_banner_image(Some(&None)).unwrap(),
+            FieldUpdate::Clear
+        );
+        assert_eq!(validate_banner_image(None).unwrap(), FieldUpdate::Unchanged);
+        assert!(validate_banner_image(Some(&s("data:image/gif;base64,AAAA"))).is_err());
+        assert!(validate_banner_image(Some(&data_url("image/png", b"nope"))).is_err());
+    }
+
+    #[test]
+    fn decode_data_url_round_trips() {
+        let u = data_url("image/png", PNG).unwrap();
+        let (mime, bytes) = decode_data_url(&u).unwrap();
+        assert_eq!(mime, "image/png");
+        assert_eq!(bytes, PNG);
+        assert!(decode_data_url("nope").is_none());
     }
 }

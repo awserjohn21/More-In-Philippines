@@ -54,6 +54,27 @@ pub fn maintainer_keys() -> Option<Keys> {
     }
 }
 
+/// Pubkey readers trust for the kind-30778 organization directory: `MAINTAINER_NPUB` (public,
+/// set on every instance), else the pubkey of `AUTODRAFTER_SECRET` on the maintainer instance.
+/// An invalid `MAINTAINER_NPUB` is ignored with a single warning.
+pub fn maintainer_pubkey() -> Option<PublicKey> {
+    static WARNED: std::sync::Once = std::sync::Once::new();
+    match std::env::var("MAINTAINER_NPUB") {
+        Ok(v) if !v.trim().is_empty() => match PublicKey::parse(v.trim()) {
+            Ok(pk) => return Some(pk),
+            Err(e) => WARNED.call_once(|| {
+                warn!(error = %e, "MAINTAINER_NPUB is not a valid npub; ignoring it");
+            }),
+        },
+        _ => {}
+    }
+    let secret = std::env::var("AUTODRAFTER_SECRET").ok()?;
+    if secret.trim().is_empty() {
+        return None;
+    }
+    Keys::parse(secret.trim()).ok().map(|k| k.public_key())
+}
+
 /// Whether this instance is the maintainer instance, judged from `AUTODRAFTER_SECRET`. An
 /// ordinary Host leaves it unset and boots normally; one that sets it to something that is not a
 /// key is refused at startup rather than failing quietly on the first publish.

@@ -33,30 +33,14 @@ pub enum ApiError {
     #[error("{0}")]
     Forbidden(String),
 
-    /// Caller has the "lawyer" role but their account isn't Super-Admin-approved yet
-    /// (still `pending` or `rejected`) — distinct from a generic Forbidden so the
-    /// frontend can branch on it specifically.
-    #[error("{0}")]
-    LawyerNotApproved(String),
-
     #[error("{0}")]
     NotFound(String),
 
     #[error("{0}")]
     BadRequest(String),
 
-    /// Nostr npub failed bech32/format validation.
-    #[error("{0}")]
-    InvalidNpub(String),
-
     #[error("{0}")]
     Conflict(String),
-
-    /// A resource that used to be actionable no longer is (e.g. an invite that
-    /// was already redeemed, revoked, or expired) — distinct from a generic
-    /// Conflict because there's no retry that would ever succeed.
-    #[error("{0}")]
-    InviteNotPending(String),
 
     #[error("{0}")]
     ConflictWithCode(String, &'static str),
@@ -98,6 +82,16 @@ pub enum ApiError {
         code: &'static str,
         reason: &'static str,
         message: String,
+    },
+
+    /// Like `Coded`, plus a `details` object built from fixed slugs and the caller's own
+    /// data (never request input or internals).
+    #[error("{message}")]
+    CodedWithDetails {
+        status: StatusCode,
+        code: &'static str,
+        message: String,
+        details: serde_json::Value,
     },
 }
 
@@ -253,12 +247,19 @@ impl ApiError {
         }
     }
 
-    /// 403 — the key was reported lost; it can never be verified again.
-    pub fn key_compromised() -> Self {
-        ApiError::Coded {
+    /// 403 — the key was reported lost; it can never be verified again. `review` is where the
+    /// review of the report stands (`pending`/`approved`/`declined`); `new_npub` is the key the
+    /// account moved to, once it has.
+    pub fn key_compromised(review: &'static str, new_npub: Option<String>) -> Self {
+        let mut details = serde_json::json!({ "review": review });
+        if let Some(n) = new_npub {
+            details["new_npub"] = serde_json::Value::String(n);
+        }
+        ApiError::CodedWithDetails {
             status: StatusCode::FORBIDDEN,
             code: "KEY_COMPROMISED",
             message: "This key was reported lost. Verify again with a new key; your account can be linked to it.".into(),
+            details,
         }
     }
 
@@ -312,19 +313,17 @@ impl ResponseError for ApiError {
             ApiError::ChallengeMismatch(_) => StatusCode::UNAUTHORIZED,
             ApiError::InvalidSignature(_) => StatusCode::UNAUTHORIZED,
             ApiError::Forbidden(_) => StatusCode::FORBIDDEN,
-            ApiError::LawyerNotApproved(_) => StatusCode::FORBIDDEN,
             ApiError::NotSuperAdmin => StatusCode::FORBIDDEN,
             ApiError::NotFound(_) => StatusCode::NOT_FOUND,
             ApiError::BadRequest(_) => StatusCode::BAD_REQUEST,
-            ApiError::InvalidNpub(_) => StatusCode::BAD_REQUEST,
             ApiError::Conflict(_) => StatusCode::CONFLICT,
             ApiError::ConflictWithCode(_, _) => StatusCode::CONFLICT,
-            ApiError::InviteNotPending(_) => StatusCode::GONE,
             ApiError::Upstream(_) => StatusCode::BAD_GATEWAY,
             ApiError::TokenCreation(_) => StatusCode::INTERNAL_SERVER_ERROR,
             ApiError::ServiceUnavailable(_) => StatusCode::SERVICE_UNAVAILABLE,
             ApiError::Coded { status, .. } => *status,
             ApiError::CodedWithReason { status, .. } => *status,
+            ApiError::CodedWithDetails { status, .. } => *status,
         }
     }
 
@@ -336,13 +335,10 @@ impl ResponseError for ApiError {
             ApiError::ChallengeMismatch(_) => "CHALLENGE_MISMATCH",
             ApiError::InvalidSignature(_) => "INVALID_SIGNATURE",
             ApiError::Forbidden(_) => "FORBIDDEN",
-            ApiError::LawyerNotApproved(_) => "LAWYER_NOT_APPROVED",
             ApiError::NotFound(_) => "NOT_FOUND",
             ApiError::BadRequest(_) => "INVALID_INPUT",
-            ApiError::InvalidNpub(_) => "INVALID_NPUB",
             ApiError::Conflict(_) => "CONFLICT",
             ApiError::ConflictWithCode(_, code) => code,
-            ApiError::InviteNotPending(_) => "INVITE_NOT_PENDING",
             ApiError::Upstream(_) => "UPSTREAM_ERROR",
             ApiError::Internal(_) => "INTERNAL_ERROR",
             ApiError::NotSuperAdmin => "NOT_SUPER_ADMIN",
@@ -350,6 +346,7 @@ impl ResponseError for ApiError {
             ApiError::ServiceUnavailable(_) => "SERVICE_UNAVAILABLE",
             ApiError::Coded { code, .. } => code,
             ApiError::CodedWithReason { code, .. } => code,
+            ApiError::CodedWithDetails { code, .. } => code,
         };
 
         // Never leak raw DB/internal error text to the client — log it, return a generic message.
@@ -377,6 +374,9 @@ impl ResponseError for ApiError {
         });
         if let ApiError::CodedWithReason { reason, .. } = self {
             body["details"] = serde_json::json!({ "reason": reason });
+        }
+        if let ApiError::CodedWithDetails { details, .. } = self {
+            body["details"] = details.clone();
         }
         let mut response = HttpResponse::build(self.status_code());
         if let Some(incident) = incident {

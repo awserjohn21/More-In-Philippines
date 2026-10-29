@@ -11,9 +11,11 @@ import {
   type Theme,
 } from '@mui/material';
 import { keyframes } from '@mui/system';
+import VerifiedIcon from '@mui/icons-material/Verified';
 import PlaceOutlinedIcon from '@mui/icons-material/PlaceOutlined';
 import VerifiedBadge from '../../Utils/VerifiedBadge';
 import { useProductName } from '../../States/BrandingState';
+import { lawyerLocation } from './lawyerLocation';
 
 export interface Lawyer {
   id: string;
@@ -79,8 +81,8 @@ const listingSx = {
   '&:hover, &:focus-within': { boxShadow: 3, borderColor: 'primary.main', transform: 'none' },
 } as const;
 
-/** Shared by the landing showcase (`compact`: no bio or address, so the landing page fits one
- *  screen) and the `/lawyers` directory. Only approved lawyers are listed, so the avatar check
+/** Shared by the landing showcase (`compact`: no bio, so the landing page fits one
+ *  screen) and anywhere a bookable card is wanted. Only approved lawyers are listed, so the avatar check
  *  is unconditional. */
 export function LawyerCard({
   lawyer,
@@ -98,6 +100,7 @@ export function LawyerCard({
   const areas = lawyer.specialization ?? [];
   const maxAreas = compact ? MAX_AREAS_COMPACT : MAX_AREAS;
   const avatar = compact ? 48 : 64;
+  const location = lawyerLocation(lawyer);
   const hasDistance = lawyer.distance !== undefined && isFinite(lawyer.distance) && lawyer.distance < 50;
 
   return (
@@ -137,6 +140,12 @@ export function LawyerCard({
                 <Box component="img" src="/badges/badge.svg" alt={`Certified by ${productName}`} sx={{ width: 20, height: 20, flexShrink: 0 }} />
               )}
             </Typography>
+            {lawyer.hasBadge && !compact && (
+              <Typography variant="caption" sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.5, color: 'primary.main', fontWeight: 600 }}>
+                <VerifiedIcon sx={{ fontSize: '0.9rem' }} aria-hidden />
+                Verified lawyer
+              </Typography>
+            )}
             {hasDistance && (
               <Chip label={`${lawyer.distance!.toFixed(1)} km away`} size="small" color="success" variant="outlined" sx={{ mt: 0.5 }} />
             )}
@@ -164,11 +173,11 @@ export function LawyerCard({
           </Typography>
         )}
 
-        {!compact && lawyer.address && (
-          <Stack direction="row" spacing={0.5} sx={{ alignItems: 'flex-start' }}>
-            <PlaceOutlinedIcon sx={{ fontSize: '0.95rem', color: 'text.secondary', mt: '2px', flexShrink: 0 }} />
-            <Typography variant="caption" color="text.secondary" sx={{ lineHeight: 1.5 }}>
-              {lawyer.address}
+        {location && (
+          <Stack direction="row" spacing={0.5} sx={{ alignItems: 'center', minWidth: 0 }}>
+            <PlaceOutlinedIcon sx={{ fontSize: '0.95rem', color: 'text.secondary', flexShrink: 0 }} />
+            <Typography variant="caption" color="text.secondary" noWrap sx={{ lineHeight: 1.5 }}>
+              {location}
             </Typography>
           </Stack>
         )}

@@ -52,7 +52,7 @@ responsible, and what do we fix before we do?
 | An official certificate naming private people, with family and medical details, signature and seals | `docs/features/certificate-of-indigency/coi-input-samples/` (3 images) | Remove; use a blank or made-up sample. |
 | A photo of an identifiable person with a joke caption | `webrtc/src/assets/misc/Bayan.jpg` | Remove, or get that person's written consent. |
 | A complaint PDF, crime-sample photos, a TV audio clip | History only | Gone with the new repository. |
-| MaxMind GeoLite2 database | `webrtc/src-rust/data/GeoLite2-Country.mmdb` | Do not publish it: MaxMind's licence forbids disclosing it to third parties without written consent (section 6.1). Download it at deploy time with our own licence key. |
+| MaxMind GeoLite2 database | `webrtc/src-rust/data/GeoLite2-Country.mmdb` (history only) | **Done 2026-10-15:** removed; nothing read it since the lawyer sort moved to browser geolocation. Still in history, which the fresh repository leaves behind. |
 | GPL-3.0 rate limiter `actix-governor` 0.5.0 | `webrtc/src-rust/src/main.rs` (line 3, limiters at lines 467 to 507) | Replace with `governor` 0.6.3 (MIT), already in the dependency tree. GPL would make every built server GPL, not MIT. |
 
 ### Mobile app (MoreInLaw Offline)

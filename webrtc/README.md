@@ -603,7 +603,7 @@ webrtc/
 │       ├── Client/                  # client home, lawyer list, booking
 │       ├── SuperAdmin/              # the shared staff dashboard
 │       ├── Screening/               # legal-aid and affidavit review
-│       ├── Badge/  ProfileSettings/
+│       ├── Badge/  ProfileSettings/  Landing/  Organizations/
 │       ├── States/                  # Zustand stores
 │       └── Utils/                   # API client, Nostr and MLS helpers
 ├── src-rust/                        # Rust workspace: API (src/) and paywall/

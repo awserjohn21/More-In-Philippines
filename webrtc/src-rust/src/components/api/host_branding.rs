@@ -12,11 +12,14 @@ use crate::components::authentication::global_auth::check_auth_bearer;
 use crate::components::errors::ApiError;
 use crate::components::services::audit_log::{log_event, LogEventParams};
 use crate::components::structs::host_branding::{
-    validate_color, validate_icon_key, validate_logo_data_url, validate_product_name,
-    validate_welcome_line, HostBrandingResponse, UpdateHostBrandingRequest,
+    decode_data_url, validate_banner_headline, validate_banner_image, validate_color,
+    validate_icon_key, validate_logo_data_url, validate_product_name, validate_welcome_line,
+    HostBrandingResponse, UpdateHostBrandingRequest,
 };
 
 type BrandingRow = (
+    Option<String>,
+    Option<String>,
     Option<String>,
     Option<String>,
     Option<String>,
@@ -28,7 +31,7 @@ type BrandingRow = (
 
 const SELECT_COLS: &str =
     "product_name, welcome_line, accent_color, sidebar_color, highlight_color, \
-                           icon_key, logo_data_url";
+                           icon_key, logo_data_url, banner_headline, banner_image_data_url";
 
 async fn load(pool: &PgPool) -> Result<HostBrandingResponse, ApiError> {
     let row: Option<BrandingRow> = sqlx::query_as(&format!(
@@ -50,6 +53,8 @@ async fn load(pool: &PgPool) -> Result<HostBrandingResponse, ApiError> {
         highlight_color,
         icon_key,
         logo_data_url,
+        banner_headline,
+        banner_image_data_url,
     ) = row.unwrap_or_default();
     Ok(HostBrandingResponse {
         product_name,
@@ -59,7 +64,40 @@ async fn load(pool: &PgPool) -> Result<HostBrandingResponse, ApiError> {
         highlight_color,
         icon_key,
         logo_data_url,
+        banner_headline,
+        banner_image_data_url,
     })
+}
+
+/// 400 carrying a machine code so the frontend can point at the offending field.
+fn bad_field(code: &'static str, message: String) -> ApiError {
+    ApiError::Coded {
+        status: actix_web::http::StatusCode::BAD_REQUEST,
+        code,
+        message,
+    }
+}
+
+/// GET /api/host_branding/logo — public. The logo as an image, so it can be a Nostr `picture`.
+pub async fn get_host_branding_logo(pool: web::Data<PgPool>) -> Result<HttpResponse, ApiError> {
+    let logo: Option<String> =
+        sqlx::query_scalar("SELECT logo_data_url FROM host_branding WHERE id = 1")
+            .fetch_optional(pool.get_ref())
+            .await
+            .map_err(|e| {
+                error!(error = ?e, "[HOST_BRANDING] failed to load logo");
+                ApiError::Db(e)
+            })?
+            .flatten();
+    let (mime, bytes) = logo
+        .as_deref()
+        .and_then(decode_data_url)
+        .ok_or_else(|| ApiError::NotFound("No logo is set.".into()))?;
+    Ok(HttpResponse::Ok()
+        .insert_header(("Content-Type", mime))
+        .insert_header(("Cache-Control", "public, max-age=300"))
+        .insert_header(("X-Content-Type-Options", "nosniff"))
+        .body(bytes))
 }
 
 /// GET /api/host_branding — public.
@@ -98,6 +136,10 @@ pub async fn update_host_branding(
         .map_err(ApiError::BadRequest)?;
     let icon = validate_icon_key(body.icon_key.as_ref()).map_err(ApiError::BadRequest)?;
     let logo = validate_logo_data_url(body.logo_data_url.as_ref()).map_err(ApiError::BadRequest)?;
+    let banner_headline = validate_banner_headline(body.banner_headline.as_ref())
+        .map_err(|m| bad_field("INVALID_BANNER_HEADLINE", m))?;
+    let banner_image = validate_banner_image(body.banner_image_data_url.as_ref())
+        .map_err(|m| bad_field("INVALID_BANNER_IMAGE", m))?;
 
     let (name_set, name_val) = name.to_bind();
     let (welcome_set, welcome_val) = welcome.to_bind();
@@ -106,14 +148,17 @@ pub async fn update_host_branding(
     let (highlight_set, highlight_val) = highlight.to_bind();
     let (icon_set, icon_val) = icon.to_bind();
     let (logo_set, logo_val) = logo.to_bind();
+    let (headline_set, headline_val) = banner_headline.to_bind();
+    let (banner_img_set, banner_img_val) = banner_image.to_bind();
 
     // The row is seeded by the migration, but an ON CONFLICT upsert means a database that
     // somehow lost it still takes the write rather than silently updating nothing.
     sqlx::query(
         "INSERT INTO host_branding (id, product_name, accent_color, sidebar_color,
                                     highlight_color, icon_key, logo_data_url,
-                                    welcome_line, updated_by_user_id, updated_at)
-         VALUES (1, $2, $4, $6, $8, $10, $12, $15, $13, now())
+                                    welcome_line, banner_headline, banner_image_data_url,
+                                    updated_by_user_id, updated_at)
+         VALUES (1, $2, $4, $6, $8, $10, $12, $15, $17, $19, $13, now())
          ON CONFLICT (id) DO UPDATE SET
              product_name    = CASE WHEN $1  THEN $2  ELSE host_branding.product_name    END,
              accent_color    = CASE WHEN $3  THEN $4  ELSE host_branding.accent_color    END,
@@ -122,6 +167,9 @@ pub async fn update_host_branding(
              icon_key        = CASE WHEN $9  THEN $10 ELSE host_branding.icon_key        END,
              logo_data_url   = CASE WHEN $11 THEN $12 ELSE host_branding.logo_data_url   END,
              welcome_line    = CASE WHEN $14 THEN $15 ELSE host_branding.welcome_line    END,
+             banner_headline = CASE WHEN $16 THEN $17 ELSE host_branding.banner_headline END,
+             banner_image_data_url =
+                 CASE WHEN $18 THEN $19 ELSE host_branding.banner_image_data_url END,
              updated_by_user_id = $13,
              updated_at         = now()",
     )
@@ -140,6 +188,10 @@ pub async fn update_host_branding(
     .bind(claims.user_id)
     .bind(welcome_set)
     .bind(welcome_val)
+    .bind(headline_set)
+    .bind(headline_val)
+    .bind(banner_img_set)
+    .bind(banner_img_val)
     .execute(pool.get_ref())
     .await
     .map_err(|e| {
@@ -166,6 +218,8 @@ pub async fn update_host_branding(
                 "highlight_changed": highlight_set,
                 "icon_changed": icon_set,
                 "logo_changed": logo_set,
+                "banner_headline_changed": headline_set,
+                "banner_image_changed": banner_img_set,
             })),
         },
     )

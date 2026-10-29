@@ -61,6 +61,16 @@ pub async fn register_user(
     // is written. Under the old independent flags the application was ORed on instead, and since
     // `approval_status` is one column shared by every persona the 'pending' it set locked the
     // account out of staff login.
+    if let Err(e) = crate::components::services::lost_key::ensure_key_not_retired(
+        pool.get_ref(),
+        &form.npub,
+        false,
+    )
+    .await
+    {
+        return e.error_response();
+    }
+
     if form.is_lawyer {
         let held = sqlx::query_scalar!("SELECT role FROM users WHERE npub = $1", form.npub)
             .fetch_optional(pool.get_ref())
@@ -1153,6 +1163,10 @@ pub async fn get_or_create_user(pool: &sqlx::PgPool, npub: &str) -> Result<UserI
     {
         return Ok(user);
     }
+
+    // A key that moved to a new account must not be able to start over as a fresh one. Both
+    // callers verify the challenge signature first, so the new key may be named.
+    crate::components::services::lost_key::ensure_key_not_retired(pool, npub, true).await?;
 
     // Create new user if non existent
     let new_user = sqlx::query_as!(

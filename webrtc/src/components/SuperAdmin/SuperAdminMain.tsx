@@ -19,6 +19,10 @@ import { useTabPermissionState } from "../States/TabPermissionStates";
 import { clearNamespacedAccountInfo, getActiveAuthContext, AuthContextRole } from "../Utils/AuthContext";
 import PendingLawyersList from "./LawyerOnboarding/PendingLawyersList";
 import LawyerReviewDetail from "./LawyerOnboarding/LawyerReviewDetail";
+import LostKeyReportsList from "./LostKeyReports/LostKeyReportsList";
+import LostKeyReportDetail from "./LostKeyReports/LostKeyReportDetail";
+import { LOST_KEYS_PATH } from "./LostKeyReports/lostKeyReportsApi";
+import HostNotificationBell from "./HostNotificationBell";
 import AdminCalendar from "../Admin/Calendar/AdminCalendar";
 import AccountsPage from "./Accounts/AccountsPage";
 import ServerLogsPage from "./ServerLogs/ServerLogsPage";
@@ -36,7 +40,12 @@ import { HostPageHeader } from "./hostChrome";
  *  `lawyers` tab, so both live behind one renderer and the sidebar stays put across the
  *  click — the detail used to render bare, dropping the shell entirely. */
 function LawyerOnboardingPane() {
-  const { npub } = useParams();
+  const { npub, id } = useParams();
+  const { pathname } = useLocation();
+  // `lost-keys` is a fixed segment, not an npub.
+  if (pathname === LOST_KEYS_PATH || pathname.startsWith(`${LOST_KEYS_PATH}/`)) {
+    return id ? <LostKeyReportDetail /> : <LostKeyReportsList />;
+  }
   return npub ? <LawyerReviewDetail /> : <PendingLawyersList />;
 }
 
@@ -161,6 +170,7 @@ function SuperAdminMain() {
             </Typography>
           </Box>
         </Box>
+        {!isMobile && <HostNotificationBell color={alpha(IVORY, 0.75)} />}
         <IconButton
           onClick={() => setDrawerOpen(false)}
           size="small"
@@ -414,6 +424,8 @@ function SuperAdminMain() {
             >
               MoreInLaw
             </Typography>
+            <Box sx={{ flexGrow: 1 }} />
+            <HostNotificationBell color={IVORY} />
           </Toolbar>
         </AppBar>
       )}

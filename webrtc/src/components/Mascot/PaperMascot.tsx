@@ -1,6 +1,7 @@
 import type { CSSProperties, ReactNode } from "react";
-import { STATUS_FACES } from "./mascotFaces";
-import type { Brows, Expression, Mouth, StatusFace } from "./mascotFaces";
+import { MASCOT_FACES } from "./mascotFaces";
+import type { SeasonalProp } from "../Landing/seasonal";
+import type { Brows, Expression, MascotMood, Mouth } from "./mascotFaces";
 
 // MoreInLaw - Offline's paper mascot, copied with its colours so it looks the same in both apps. Fixed
 // constants on purpose: a Host's branding or the light/dark theme must never recolour it.
@@ -72,18 +73,21 @@ const BURST = Array.from({ length: 7 }, (_, i) => {
 });
 
 // `held` is drawn inside the body so it hops with it; `loose` floats beside it.
-const PROPS: Record<StatusFace, { held: ReactNode; loose: ReactNode }> = {
+// Held magnifying glass: the 404 page's prop, and the landing page's finder.
+const MAGNIFIER = (
+  <>
+    <path className="pm-ink" d="M108 98 q16 6 32 -10" fill="none" stroke={ink} strokeWidth="3" strokeLinecap="round" />
+    <g className="pm-prop">
+      <line className="pm-ink" x1="134" y1="78" x2="142" y2="88" stroke={ink} strokeWidth="5" strokeLinecap="round" />
+      <circle cx="126" cy="70" r="11" fill={paperDeep} fillOpacity=".55" stroke={gold} strokeWidth="4" />
+      <path d="M120 66 q3 -4 7 -4" fill="none" stroke={paper} strokeWidth="2" strokeLinecap="round" />
+    </g>
+  </>
+);
+
+const PROPS: Record<MascotMood, { held: ReactNode; loose: ReactNode }> = {
   notFound: {
-    held: (
-      <>
-        <path className="pm-ink" d="M108 98 q16 6 32 -10" fill="none" stroke={ink} strokeWidth="3" strokeLinecap="round" />
-        <g className="pm-prop">
-          <line className="pm-ink" x1="134" y1="78" x2="142" y2="88" stroke={ink} strokeWidth="5" strokeLinecap="round" />
-          <circle cx="126" cy="70" r="11" fill={paperDeep} fillOpacity=".55" stroke={gold} strokeWidth="4" />
-          <path d="M120 66 q3 -4 7 -4" fill="none" stroke={paper} strokeWidth="2" strokeLinecap="round" />
-        </g>
-      </>
-    ),
+    held: MAGNIFIER,
     loose: (
       <text className="pm-float" x="6" y="44" fontFamily="DM Mono, ui-monospace, monospace" fontSize="22" fontWeight="500" fill={gold}>?</text>
     ),
@@ -130,12 +134,57 @@ const PROPS: Record<StatusFace, { held: ReactNode; loose: ReactNode }> = {
       </g>
     ),
   },
+  // The 404 page's magnifying glass without its floating "?": searching, not lost.
+  finder: { held: MAGNIFIER, loose: null },
+  helper: {
+    held: (
+      <>
+        <path className="pm-ink" d="M108 98 q10 2 16 -8" fill="none" stroke={ink} strokeWidth="3" strokeLinecap="round" />
+        <g className="pm-prop">
+          <line className="pm-ink" x1="122" y1="94" x2="138" y2="70" stroke={ink} strokeWidth="4" strokeLinecap="round" />
+          <line x1="138" y1="70" x2="141" y2="65.5" stroke={gold} strokeWidth="6" strokeLinecap="round" />
+          <ellipse cx="144" cy="60" rx="4" ry="6.5" transform="rotate(34 144 60)" fill={goldBright} />
+        </g>
+      </>
+    ),
+    // Paint dots, the Host's palette in waiting.
+    loose: (
+      <g className="pm-float">
+        <circle cx="12" cy="40" r="4.5" fill={blush} />
+        <circle cx="25" cy="29" r="3.4" fill={gold} />
+        <circle cx="8" cy="24" r="2.8" fill={goldBright} />
+      </g>
+    ),
+  },
 };
 
-/** Draws one of the four status-page moods. Place it inside an element carrying `mascotSx`. */
-export default function PaperMascot({ mood, booping = false }: { mood: StatusFace; booping?: boolean }) {
-  const face = STATUS_FACES[mood];
-  const { held, loose } = PROPS[mood];
+// A seasonal prop replaces the held one: a parol (five-point star lantern) or a year sign.
+const SeasonalHeld = ({ prop }: { prop: SeasonalProp }) => (
+  <>
+    <path className="pm-ink" d="M108 98 q16 6 30 -8" fill="none" stroke={ink} strokeWidth="3" strokeLinecap="round" />
+    <g className="pm-prop">
+      {prop.kind === "parol" ? (
+        <>
+          <line className="pm-ink" x1="138" y1="90" x2="138" y2="76" stroke={ink} strokeWidth="1.5" />
+          <path d="M138 52 L142 65 L156 65 L145 73 L149 87 L138 79 L127 87 L131 73 L120 65 L134 65 Z" fill={goldBright} stroke={gold} strokeWidth="1.5" strokeLinejoin="round" />
+          <path d="M138 87 l-3 8 M138 87 v9 M138 87 l3 8" fill="none" stroke={blush} strokeWidth="1.6" strokeLinecap="round" />
+        </>
+      ) : (
+        <>
+          <line className="pm-ink" x1="138" y1="90" x2="138" y2="62" stroke={ink} strokeWidth="3" strokeLinecap="round" />
+          <rect x="120" y="44" width="36" height="20" rx="3" fill={paperDeep} stroke={gold} strokeWidth="2" />
+          <text x="138" y="58" textAnchor="middle" fontFamily="DM Mono, ui-monospace, monospace" fontSize="11" fontWeight="600" fill={ink}>{prop.text}</text>
+        </>
+      )}
+    </g>
+  </>
+);
+
+/** Draws one mascot mood. Place it inside an element carrying `mascotSx`. */
+export default function PaperMascot({ mood, booping = false, prop = null }: { mood: MascotMood; booping?: boolean; prop?: SeasonalProp | null }) {
+  const face = MASCOT_FACES[mood];
+  const { held: moodHeld, loose } = PROPS[mood];
+  const held = prop ? <SeasonalHeld prop={prop} /> : moodHeld;
   return (
     <svg viewBox="-18 4 180 136" role="img" aria-label={face.label}>
       <circle className="pm-halo" cx="72" cy="74" r="58" />

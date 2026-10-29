@@ -4,7 +4,7 @@ import {
   Box, Typography, Button, Stack, Chip, LinearProgress,
   Card, CardContent, Divider, TextField, Alert,
   Avatar, Grid, Dialog, DialogContent, DialogTitle, DialogActions, IconButton, Slider, Skeleton, List,
-  Checkbox, FormControlLabel,
+  MenuItem,
 } from "@mui/material";
 import CheckCircleIcon from "@mui/icons-material/CheckCircle";
 import CancelIcon from "@mui/icons-material/Cancel";
@@ -41,11 +41,20 @@ interface LawyerDetail {
   rejection_feedback: string | null;
   reviewed_at: string | null;
   verification_status?: string | null;
+  revoked_reason?: string | null;
+  revoked_note?: string | null;
+  revoked_at?: string | null;
+  /** Newest lost-key report for this account, when one exists. */
+  lost_key_report_id?: number | null;
+  lost_key_report_status?: string | null;
   last_renewed_at?: string | null;
   verification_expires_at?: string | null;
   /** Approved: files went to the lawyer as the watermarked copy; only the hash is kept. */
   evidence_released?: boolean;
   approved_hash?: string | null;
+  /** When the lawyer's VD app first downloaded the watermarked copy; null until it has. */
+  watermark_fetched_at?: string | null;
+  watermark_fetch_count?: number;
   full_name: string | null;
   country: string | null;
   lawyer_registry_website: string | null;
@@ -98,6 +107,26 @@ interface IbpCheckResult {
   registry_url: string | null;
   linking_enabled: boolean;
   existing_account: null | { npub: string; approval_status: string; verification_status: string };
+}
+
+/** Revoke categories the server accepts, with the label the Host sees. */
+const REVOKE_CATEGORIES: { value: string; label: string }[] = [
+  { value: "licence_suspended", label: "Licence suspended" },
+  { value: "licence_revoked", label: "Licence revoked" },
+  { value: "disbarred", label: "Disbarred" },
+  { value: "forged_documents", label: "Forged documents" },
+  { value: "identity_unconfirmed", label: "Identity not confirmed" },
+  { value: "misconduct", label: "Misconduct" },
+  { value: "requested_by_lawyer", label: "Requested by the lawyer" },
+  { value: "lost_device", label: "Lost or stolen key" },
+  { value: "other", label: "Other" },
+];
+
+/** The reason line of the red revoked state. */
+function revokedReasonText(l: { revoked_reason?: string | null; revoked_note?: string | null }) {
+  if (l.revoked_reason === "inactive") return "inactive for too long";
+  if (l.revoked_reason === "lost_device") return l.revoked_note || "Lost or stolen key";
+  return l.revoked_note || "no reason recorded";
 }
 
 const KEY_COMPROMISED_MESSAGE =
@@ -270,7 +299,7 @@ function LawyerReviewDetail() {
 
   const [revokeOpen, setRevokeOpen] = useState(false);
   const [revokeReason, setRevokeReason] = useState("");
-  const [lostKey, setLostKey] = useState(false);
+  const [revokeCategory, setRevokeCategory] = useState("");
   const [revoking, setRevoking] = useState(false);
   const [heldBookings, setHeldBookings] = useState<UpcomingBooking[] | null>(null);
   const [reopening, setReopening] = useState(false);
@@ -386,14 +415,14 @@ function LawyerReviewDetail() {
   };
 
   const handleRevoke = async () => {
-    if (!npub) return;
+    if (!npub || !revokeCategory) return;
     setRevoking(true);
     try {
       const { data } = await api.post<{ status: string; upcoming_bookings: UpcomingBooking[] }>(
         `/api/host/lawyers/${encodeURIComponent(npub)}/revoke`,
         {
+          category: revokeCategory,
           ...(revokeReason.trim() ? { reason: revokeReason.trim() } : {}),
-          ...(lostKey ? { lost_device: true } : {}),
         },
       );
       setHeldBookings(data.upcoming_bookings ?? []);
@@ -412,7 +441,7 @@ function LawyerReviewDetail() {
     if (revoking) return;
     setRevokeOpen(false);
     setRevokeReason("");
-    setLostKey(false);
+    setRevokeCategory("");
     setHeldBookings(null);
   };
 
@@ -528,13 +557,30 @@ function LawyerReviewDetail() {
       />
 
       {isCompromised && (
-        <Alert severity="error" sx={{ mb: 2 }}>
+        <Alert
+          severity="error"
+          sx={{ mb: 2 }}
+          action={
+            lawyer.lost_key_report_id != null ? (
+              <Button
+                color="inherit"
+                size="small"
+                onClick={() => navigate(`/host/lawyers/lost-keys/${lawyer.lost_key_report_id}`)}
+              >
+                Open lost-key report
+              </Button>
+            ) : undefined
+          }
+        >
           This key can't be verified again. Ask the lawyer to verify with a new key, then link this account.
         </Alert>
       )}
-      {isRevoked && (
-        <Alert severity="warning" sx={{ mb: 2 }}>
-          This lawyer's verification was revoked. Only a new submission can be approved.
+      {(isRevoked || isCompromised) && (
+        <Alert severity="error" sx={{ mb: 2 }}>
+          Verification revoked
+          {lawyer.revoked_at ? ` on ${new Date(lawyer.revoked_at).toLocaleDateString()}` : ""}:{" "}
+          {revokedReasonText(lawyer)}
+          {isRevoked && ". Only a new submission can be approved."}
         </Alert>
       )}
 
@@ -568,12 +614,24 @@ function LawyerReviewDetail() {
                 <Typography variant="subtitle2" sx={{ mb: 1 }}>
                   Documents released to the lawyer
                 </Typography>
-                <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
+                <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
                   This application was approved
-                  {lawyer.reviewed_at ? ` on ${new Date(lawyer.reviewed_at).toLocaleDateString()}` : ""}. The
-                  affidavit and IBP card were handed to the lawyer as a watermarked copy and are no
-                  longer viewable here. The platform keeps only this fingerprint, which the lawyer's
-                  copy must match if it is presented again:
+                  {lawyer.reviewed_at ? ` on ${new Date(lawyer.reviewed_at).toLocaleDateString()}` : ""}. A{" "}
+                  <strong>watermarked copy</strong> of the lawyer's affidavit and IBP card was prepared
+                  for their VD app. The original files are no longer stored here. The platform keeps
+                  only the fingerprint below, so it can check that any copy the lawyer presents later
+                  is genuine.
+                </Typography>
+                <Typography
+                  variant="body2"
+                  data-testid="watermark-delivery"
+                  sx={{ mb: 1.5, fontWeight: 600, color: lawyer.watermark_fetched_at ? "success.main" : "text.secondary" }}
+                >
+                  {lawyer.watermark_fetched_at
+                    ? `Delivered to the lawyer's VD app on ${new Date(lawyer.watermark_fetched_at).toLocaleDateString()}${
+                        (lawyer.watermark_fetch_count ?? 0) > 1 ? ` · downloaded ${lawyer.watermark_fetch_count} times` : ""
+                      }`
+                    : "Waiting for the lawyer's VD app to download it."}
                 </Typography>
                 <Typography
                   component="code"
@@ -753,7 +811,7 @@ function LawyerReviewDetail() {
 
       {/* Submission history — most recent first, so a resubmission after
           rejection doesn't erase the prior attempt's review context. */}
-      {lawyer.submissions.length > 1 && (
+      {(lawyer.submissions.length > 1 || ((isRevoked || isCompromised) && lawyer.submissions.length > 0)) && (
         <Card variant="outlined" sx={{ mb: 4 }}>
           <CardContent>
             <Typography variant="subtitle2" sx={{ mb: 1.5 }}>
@@ -773,7 +831,13 @@ function LawyerReviewDetail() {
                       <Typography variant="body2" sx={{ fontWeight: 600 }}>
                         Attempt {lawyer.submissions.length - i}
                       </Typography>
-                      {isSuperseded ? <Chip label="Superseded" size="small" /> : statusChip(s.status)}
+                      {isSuperseded ? (
+                        <Chip label="Superseded" size="small" />
+                      ) : i === 0 && s.status === "approved" && (isRevoked || isCompromised) ? (
+                        <Chip label="Approved · revoked" size="small" color="error" />
+                      ) : (
+                        statusChip(s.status)
+                      )}
                       <Typography variant="caption" color="text.secondary">
                         {new Date(s.created_at).toLocaleString()}
                       </Typography>
@@ -1006,15 +1070,19 @@ function LawyerReviewDetail() {
         </Button>
       )}
 
-      {(isApproved || isRevoked) && (
+      {(isApproved || isRevoked) && !isCompromised && (
         <Box sx={{ mt: 2 }}>
           <Button
             variant="outlined"
             color="error"
-            onClick={() => setRevokeOpen(true)}
+            onClick={() => {
+              // A revoked lawyer can only be escalated, so the category is fixed.
+              if (isRevoked) setRevokeCategory("lost_device");
+              setRevokeOpen(true);
+            }}
             sx={{ textTransform: "none" }}
           >
-            Revoke verification
+            {isRevoked ? "Mark key lost or stolen" : "Revoke verification"}
           </Button>
         </Box>
       )}
@@ -1038,7 +1106,9 @@ function LawyerReviewDetail() {
       )}
 
       <Dialog open={revokeOpen} onClose={closeRevoke} fullWidth maxWidth="sm">
-        <DialogTitle>{heldBookings ? "Verification revoked" : "Revoke verification"}</DialogTitle>
+        <DialogTitle>
+          {heldBookings ? "Verification revoked" : isRevoked ? "Mark key lost or stolen" : "Revoke verification"}
+        </DialogTitle>
         <DialogContent>
           {heldBookings ? (
             <Stack spacing={1.5}>
@@ -1072,18 +1142,28 @@ function LawyerReviewDetail() {
                 submit a new verification before they can act as a lawyer again.
               </Alert>
               <TextField
-                label="Reason (optional)"
+                select
+                required
+                label="Reason"
+                fullWidth
+                value={revokeCategory}
+                onChange={(e) => setRevokeCategory(e.target.value)}
+                disabled={isRevoked}
+              >
+                {REVOKE_CATEGORIES.map((c) => (
+                  <MenuItem key={c.value} value={c.value}>{c.label}</MenuItem>
+                ))}
+              </TextField>
+              <TextField
+                label={revokeCategory === "other" ? "Details" : "Details (optional)"}
+                required={revokeCategory === "other"}
                 helperText="This is shown to the lawyer in the MoreInLaw app, word for word."
                 fullWidth
                 multiline
                 minRows={2}
                 value={revokeReason}
                 onChange={(e) => setRevokeReason(e.target.value)}
-                slotProps={{ htmlInput: { maxLength: 500 } }}
-              />
-              <FormControlLabel
-                control={<Checkbox checked={lostKey} onChange={(e) => setLostKey(e.target.checked)} />}
-                label="Lost or stolen key — never allow this key again"
+                slotProps={{ htmlInput: { maxLength: 450 } }}
               />
             </Stack>
           )}
@@ -1094,7 +1174,7 @@ function LawyerReviewDetail() {
           ) : (
             <>
               <Button onClick={closeRevoke} disabled={revoking} sx={{ textTransform: "none" }}>Cancel</Button>
-              <Button color="error" variant="contained" onClick={handleRevoke} disabled={revoking} sx={{ textTransform: "none" }}>
+              <Button color="error" variant="contained" onClick={handleRevoke} disabled={revoking || !revokeCategory || (revokeCategory === "other" && !revokeReason.trim())} sx={{ textTransform: "none" }}>
                 {revoking ? "Revoking…" : "Revoke"}
               </Button>
             </>

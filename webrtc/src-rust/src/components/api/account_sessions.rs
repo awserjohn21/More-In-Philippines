@@ -14,6 +14,7 @@ use crate::components::errors::ApiError;
 use crate::components::services::approval_cache::ApprovalCache;
 use crate::components::services::audit_log::{log_event, LogEventParams};
 use crate::components::services::lawyer_revocation::{revoke_lawyer, RevocationActor};
+use crate::components::services::lost_key;
 use crate::components::structs::auth::Claims;
 
 pub fn configure(cfg: &mut web::ServiceConfig) {
@@ -83,8 +84,9 @@ async fn sign_out_everywhere(
 
 /// POST /api/account/report_lost_device
 ///
-/// A verified lawyer is revoked (they re-verify on a new device); everyone is signed out.
-/// The role is read from the DB, not the token.
+/// A verified lawyer is revoked (they re-verify on a new device) and a pending lost-key report
+/// is opened for the Host and paralegals; everyone is signed out. The role is read from the DB,
+/// not the token.
 async fn report_lost_device(
     claims: Claims,
     pool: web::Data<PgPool>,
@@ -100,6 +102,7 @@ async fn report_lost_device(
         })?;
     let role = role.ok_or_else(|| ApiError::Forbidden("Not allowed".into()))?;
 
+    let mut report_failed = None;
     if role == "lawyer" {
         let actor = RevocationActor {
             user_id: claims.user_id,
@@ -114,12 +117,19 @@ async fn report_lost_device(
             "lost_device",
             Some(actor),
             None,
+            Some("lost_device"),
         )
         .await
         .map_err(|e| {
             error!(error = ?e, user_id = claims.user_id, "DB error revoking lawyer for lost device");
             ApiError::Db(e)
         })?;
+        // Idempotent: a repeat report adds no row and notifies no one. A failure is raised
+        // only after the sessions are gone; the caller can simply report again.
+        if let Err(e) = lost_key::record_report(pool.get_ref(), claims.user_id).await {
+            error!(error = ?e, user_id = claims.user_id, "DB error recording lost-key report");
+            report_failed = Some(e);
+        }
     }
     delete_refresh_tokens(pool.get_ref(), claims.user_id).await?;
 
@@ -137,5 +147,8 @@ async fn report_lost_device(
         },
     )
     .await;
-    Ok(cleared_session(&role))
+    match report_failed {
+        Some(e) => Err(ApiError::Db(e)),
+        None => Ok(cleared_session(&role)),
+    }
 }

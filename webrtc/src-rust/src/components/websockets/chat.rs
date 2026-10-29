@@ -61,15 +61,13 @@ pub struct ChatManager {
     /// user_id -> (session_id -> live socket).
     sessions: HashMap<i32, HashMap<u64, RegEntry>>,
     db_pool: PgPool,
-    key: ChatKey,
 }
 
 impl ChatManager {
-    pub fn new(db_pool: PgPool, key: ChatKey) -> Self {
+    pub fn new(db_pool: PgPool) -> Self {
         Self {
             sessions: HashMap::new(),
             db_pool,
-            key,
         }
     }
 }

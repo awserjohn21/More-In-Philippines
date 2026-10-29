@@ -404,6 +404,16 @@ pub async fn redeem_invite(
         );
     }
 
+    if let Err(e) = crate::components::services::lost_key::ensure_key_not_retired(
+        pool.get_ref(),
+        &body.npub,
+        false,
+    )
+    .await
+    {
+        return actix_web::ResponseError::error_response(&e);
+    }
+
     // `invited_role` is constrained to 'paralegal' (migration 045), and is written to `role`
     // verbatim. A brand-new npub is created with it; an existing *client* is promoted to it.
     // Any other existing account keeps the role it has and the redemption is refused below:

@@ -20,8 +20,12 @@ use crate::components::services::host_registration::publish_host_registration;
 use crate::components::services::host_registry::{
     ingest_events, MaintainerInstance, MAX_PENDING_ROWS,
 };
+use crate::components::services::nostr_keys::maintainer_pubkey;
+use crate::components::services::nostr_org_directory::{registry_relays, ORG_DIRECTORY_KIND};
 use crate::components::structs::auth::Claims;
-use crate::components::structs::host_org_directory::RepublishHostOrgDirectoryResponse;
+use crate::components::structs::host_org_directory::{
+    OrgDirectoryDescriptor, RepublishHostOrgDirectoryResponse,
+};
 
 /// POST /api/host/organization/directory/republish — signs and publishes this Host's
 /// registration and returns its event id. Failures are surfaced to the caller, same as the
@@ -65,4 +69,14 @@ pub async fn republish_host_org_directory(
     Ok(HttpResponse::Ok().json(RepublishHostOrgDirectoryResponse {
         event_id: event.id.to_hex(),
     }))
+}
+
+/// GET /api/org_directory (public) — where `/organizations` reads the maintainer-signed
+/// kind-30778 entries. `maintainer_pubkey` is null when none is configured.
+pub async fn get_org_directory() -> HttpResponse {
+    HttpResponse::Ok().json(OrgDirectoryDescriptor {
+        maintainer_pubkey: maintainer_pubkey().map(|pk| pk.to_hex()),
+        relays: registry_relays(),
+        entry_kind: ORG_DIRECTORY_KIND,
+    })
 }

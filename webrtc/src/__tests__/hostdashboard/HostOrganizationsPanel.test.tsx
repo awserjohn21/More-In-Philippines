@@ -44,12 +44,14 @@ describe("HostOrganizationsPanel", () => {
   });
 
   // Registration itself lives under Publishing; this tab only reviews the Hosts that applied.
-  it("says the registry is the maintainer's when this instance is not the maintainer's", async () => {
+  it("renders nothing when this instance is not the maintainer's", async () => {
     mockedApi.get.mockRejectedValueOnce(notFound());
 
-    render(<HostOrganizationsPanel />);
+    const { container } = render(<HostOrganizationsPanel />);
 
-    expect(await screen.findByText(/only the MoreInLaw maintainer's site/i)).toBeInTheDocument();
+    await waitFor(() => expect(mockedApi.get).toHaveBeenCalled());
+    await waitFor(() => expect(container).toBeEmptyDOMElement());
+    expect(screen.queryByRole("heading", { name: "Maintainer registry" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /publish registration/i })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /check relays now/i })).not.toBeInTheDocument();
     expect(showAlert).not.toHaveBeenCalled();
