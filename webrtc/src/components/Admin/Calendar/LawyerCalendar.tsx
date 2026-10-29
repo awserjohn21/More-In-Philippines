@@ -1,6 +1,9 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
-import { Box, Button, Typography } from '@mui/material';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
+import { Box, Button, IconButton, Typography, useMediaQuery } from '@mui/material';
 import { useTheme } from '@mui/material/styles';
+import AddIcon from '@mui/icons-material/Add';
+import ChevronLeftIcon from '@mui/icons-material/ChevronLeft';
+import ChevronRightIcon from '@mui/icons-material/ChevronRight';
 import api from "../../Utils/apiClient";
 import { extractApiError } from "../../Utils/apiClient";
 import { showAlert } from "../../Utils/AlertContext";
@@ -12,7 +15,41 @@ import { detectUserCountry } from '../../Calendar/timezone';
 import { useHolidays } from '../../Calendar/useHolidays';
 import LawyerMonthGrid, { LawyerDayDetailRail } from './LawyerMonthGrid';
 import { convertToHex, fetchMetadata } from '../../Utils/NostrUtilsGlobal';
-import { bookedEventTitle, bookedEventMeta, type BookedContext } from './bookedEventDetails';
+import { bookedEventTitle, bookedEventMeta, shortNpub, type BookedContext } from './bookedEventDetails';
+import ScheduleTimeGrid from './ScheduleTimeGrid';
+import { MONO_FONT, SERIF_FONT, kindLook } from './scheduleLook';
+import ScheduleSidePanel from './ScheduleSidePanel';
+import { DateStrip, MiniMonth } from './ScheduleNav';
+import {
+  addDays,
+  dayDiff,
+  dayKey,
+  daySummary,
+  dayTitle,
+  daysCovered,
+  defaultSelection,
+  eventKey,
+  eventsForDay,
+  formatHours,
+  fullDayLabel,
+  holidayOn,
+  isAllDay,
+  kindOf,
+  monthTitle,
+  relativeDays,
+  shortDayLabel,
+  startOfDay,
+  startOfWeek,
+  weekTiles,
+  weekTitle,
+  withoutMirrors,
+  type ScheduleKind,
+} from './scheduleWeek';
+import { useEmbedSheet } from '../../Routes/EmbedSheet';
+
+type ScheduleView = 'day' | 'week' | 'month';
+const VIEW_LABEL: Record<ScheduleView, string> = { day: 'Day', week: 'Week', month: 'Month' };
+const NOSTR_RELAYS = ['wss://relay.damus.io', 'wss://relay.primal.net', 'wss://nos.lol'];
 
 /**
  * A row from `GET /db_api/lawyer_unavailable_slots` — the lawyer's own merged calendar events
@@ -78,7 +115,13 @@ function markBookingPublished(id: number): void {
 
 /** Admin calendar: unavailable slots from API + Nostr, add/delete slots via FullCalendar select. */
 const LawyerCalendar: React.FC = () => {
-  const [events, setEvents] = useState<CalendarEvent[]>([]);
+  // Kept apart so the page can draw as soon as our server answers: the relays are slow, and
+  // every write below only ever touches the lawyer's own API rows.
+  const [apiEvents, setApiEvents] = useState<CalendarEvent[]>([]);
+  const [nostrEvents, setNostrEvents] = useState<CalendarEvent[]>([]);
+  const events = useMemo(() => [...apiEvents, ...nostrEvents], [apiEvents, nostrEvents]);
+  const [nostrSyncing, setNostrSyncing] = useState(false);
+  const reloadRef = useRef<() => Promise<void>>(async () => {});
   const [loading, setLoading] = useState(true);
   /** Day the month grid has highlighted — drives the detail rail and prefills Create Event. */
   const [viewSelectedDate, setViewSelectedDate] = useState<Date>(() => new Date());
@@ -147,70 +190,50 @@ const LawyerCalendar: React.FC = () => {
   const [showDeleteModal, setShowDeleteModal] = useState(false);
   const [deleteTargetId, setDeleteTargetId] = useState<number | null>(null);
 
-  /** Fetches unavailable slots from API and Nostr, merges and sets events. `showSpinner`
-   *  is false for the background 30s poll below, so an accepted reschedule (which moves a
-   *  booking's start_time/end_time server-side) shows up here without a manual reload,
-   *  without flashing the loading skeleton every poll. */
+  /** Loads the lawyer's own rows and bookings from our server, then (separately) their Nostr
+   *  calendar. The page draws as soon as the server answers; the Nostr notes join when the
+   *  relays reply, which can take seconds. `showSpinner` is false for the background 30s poll,
+   *  so an accepted reschedule (which moves a booking's start_time/end_time server-side) shows
+   *  up here without a manual reload, without flashing the loading skeleton every poll. */
   useEffect(() => {
-    const fetchAllCalendarEvents = async (showSpinner = true) => {
+    let cancelled = false;
+    // Derive the key from localStorage-backed accountInfo (survives page refresh)
+    const pubkeyHex = getNamespacedAccountInfo('lawyer')?.pubkey as string | undefined;
+
+    const loadApi = async (showSpinner: boolean) => {
       try {
         if (showSpinner) setLoading(true);
-
-        // Derive npub from localStorage-backed accountInfo (survives page refresh)
-        const accountInfo = getNamespacedAccountInfo('lawyer');
-        const pubkeyHex = accountInfo?.pubkey as string | undefined;
         if (!pubkeyHex) {
           throw new Error('No lawyer identity found. Please log in again.');
         }
 
-        // Fetch from both sources in parallel
-        const [apiEvents, nostrEvents, bookingRows] = await Promise.all([
-          // API fetch
-          (async () => {
-            const { data: bookings } = await api.get<BookingResponse[]>('/db_api/lawyer_unavailable_slots');
-
-            return bookings.map(booking => ({
-              id: booking.id,
-              client_id: booking.client_id,
-              start_time: booking.start_time,
-              end_time: booking.end_time,
-              status: booking.status,
-              reason: booking.reason,
-              event_type: booking.event_type,
-              title: booking.title,
-              description: booking.description
-            }));
-          })(),
-          // Nostr fetch (pass hex pubkey directly, no encode/decode needed)
-          fetchNostrCalendarEvents({
-            relays: ['wss://relay.damus.io', 'wss://relay.primal.net', 'wss://nos.lol'],
-            userPublicKey: pubkeyHex
-          }),
+        const [bookings, bookingRows] = await Promise.all([
+          api.get<BookingResponse[]>('/db_api/lawyer_unavailable_slots').then(r => r.data),
           // The calendar payload has no client on a booked slot; this does, keyed by the same
           // slot id. Non-fatal: a booked slot still opens, just without the client's name.
           api
             .get<BookedSlotRow[]>('/db_api/lawyer_bookings')
             .then(r => r.data)
-            .catch(() => [] as BookedSlotRow[])
+            .catch(() => [] as BookedSlotRow[]),
         ]);
+        if (cancelled) return;
 
-        // Combine events from both sources, tagging each with its origin
         // `event_type` is nullable on the API response but non-nullable on CalendarEvent;
         // normalise null to undefined rather than widening the shared type, since "absent"
         // and "explicitly null" mean the same thing to every consumer here.
-        const taggedApiEvents = apiEvents.map(e => ({
-          ...e,
-          event_type: e.event_type ?? undefined,
+        setApiEvents(bookings.map(booking => ({
+          id: booking.id,
+          client_id: booking.client_id,
+          start_time: booking.start_time,
+          end_time: booking.end_time,
+          status: booking.status,
+          reason: booking.reason,
+          event_type: booking.event_type ?? undefined,
+          title: booking.title,
+          description: booking.description,
           source: 'api' as const,
-        }));
-        const taggedNostrEvents = nostrEvents.map(e => ({ ...e, source: 'nostr' as const }));
-        const combinedEvents = [...taggedApiEvents, ...taggedNostrEvents];
-        setEvents(combinedEvents);
+        })));
 
-        // Reconcile: publish an anonymized "Busy" block for any client booking this
-        // lawyer session hasn't announced to Nostr yet (no separate confirmation step
-        // exists in the single-invoice payment flow, so the lawyer's own calendar view
-        // is what triggers the publish). Fire-and-forget, never blocks the UI.
         // Index the booking rows by slot id, then resolve each distinct client's Nostr profile
         // once. Same name-resolution chain AdminMain uses, so a client reads identically in
         // both places. Failures are swallowed: the npub is a usable fallback.
@@ -232,8 +255,12 @@ const LawyerCalendar: React.FC = () => {
             .catch(() => {});
         }
 
+        // Reconcile: publish an anonymized "Busy" block for any client booking this
+        // lawyer session hasn't announced to Nostr yet (no separate confirmation step
+        // exists in the single-invoice payment flow, so the lawyer's own calendar view
+        // is what triggers the publish). Fire-and-forget, never blocks the UI.
         const publishedIds = getPublishedBookingIds();
-        for (const booking of apiEvents) {
+        for (const booking of bookings) {
           if (booking.status === 'booked' && !publishedIds.has(booking.id)) {
             void publishCalendarEvent({
               id: booking.id,
@@ -242,21 +269,42 @@ const LawyerCalendar: React.FC = () => {
             }).then(() => markBookingPublished(booking.id));
           }
         }
-
       } catch (error) {
         console.error('Error fetching calendar events:', error);
-        if (showSpinner) {
+        if (showSpinner && !cancelled) {
           showAlert('Could not load your calendar. Please refresh to try again.', 'warning');
-          setEvents([]);
+          setApiEvents([]);
         }
       } finally {
-        if (showSpinner) setLoading(false);
+        if (showSpinner && !cancelled) setLoading(false);
       }
     };
 
-    fetchAllCalendarEvents();
-    const interval = setInterval(() => fetchAllCalendarEvents(false), 30000);
-    return () => clearInterval(interval);
+    const loadNostr = async (showSyncing: boolean) => {
+      if (!pubkeyHex) return;
+      if (showSyncing) setNostrSyncing(true);
+      try {
+        // Pass the hex pubkey directly, no encode/decode needed
+        const nostr = await fetchNostrCalendarEvents({ relays: NOSTR_RELAYS, userPublicKey: pubkeyHex });
+        if (!cancelled) setNostrEvents(nostr.map(e => ({ ...e, source: 'nostr' as const })));
+      } catch (error) {
+        console.warn('[LawyerCalendar] Nostr calendar fetch failed:', error);
+      } finally {
+        if (showSyncing && !cancelled) setNostrSyncing(false);
+      }
+    };
+
+    reloadRef.current = () => loadApi(false);
+    void loadApi(true);
+    void loadNostr(true);
+    const interval = setInterval(() => {
+      void loadApi(false);
+      void loadNostr(false);
+    }, 30000);
+    return () => {
+      cancelled = true;
+      clearInterval(interval);
+    };
   }, []);
 
   // Convert 12-hour format to 24-hour format
@@ -356,7 +404,7 @@ const LawyerCalendar: React.FC = () => {
           event_type: eventType,
         });
 
-        setEvents(events.map(e =>
+        setApiEvents(prev => prev.map(e =>
           e.id === editingEventId
             ? {
                 ...e,
@@ -398,7 +446,7 @@ const LawyerCalendar: React.FC = () => {
         source: 'api',
       };
 
-      setEvents([...events, newEvent]);
+      setApiEvents(prev => [...prev, newEvent]);
       setShowAddModal(false);
 
       // Mirror to Nostr only for 'unavailable' type (not for personal notes)
@@ -459,11 +507,11 @@ const LawyerCalendar: React.FC = () => {
     [bookedSlots, clientNames],
   );
 
-  const handleEventClick = (event: CalendarEvent) => {
+  const toSelectedEvent = (event: CalendarEvent): SelectedEvent => {
     const eventType_ = event.event_type || 'unavailable';
     const isBooked = event.status === 'booked';
 
-    setSelectedEvent({
+    return {
       eventId: event.id,
       // A booked slot carries none of these columns, so the chain below bottomed out at the
       // bare word "Event" — see `bookedEventDetails.ts`. Name it by the client instead.
@@ -480,8 +528,10 @@ const LawyerCalendar: React.FC = () => {
       canModify: isEditableEvent(event),
       status: event.status,
       eventType: eventType_,
-    });
+    };
   };
+
+  const handleEventClick = (event: CalendarEvent) => setSelectedEvent(toSelectedEvent(event));
 
   /**
    * Drag-to-reschedule from the month grid: drops keep the same time-of-day and
@@ -500,8 +550,8 @@ const LawyerCalendar: React.FC = () => {
     ));
     const newEnd = new Date(newStart.getTime() + durationMs);
 
-    const previousEvents = events;
-    setEvents(events.map(e => (
+    const previousEvents = apiEvents;
+    setApiEvents(prev => prev.map(e => (
       e.id === event.id
         ? { ...e, start_time: newStart.toISOString(), end_time: newEnd.toISOString() }
         : e
@@ -517,21 +567,20 @@ const LawyerCalendar: React.FC = () => {
       });
       showAlert('Event rescheduled', 'success');
     } catch (err) {
-      setEvents(previousEvents);
+      setApiEvents(previousEvents);
       showAlert(extractApiError(err), 'danger');
       console.error('[LawyerCalendar] Failed to reschedule event:', err);
     }
   };
 
-  /** Detail modal → Edit: reuse the Create modal, prefilled, in edit mode. */
-  const handleEditSelected = () => {
-    if (!selectedEvent) return;
-    const { start, end } = selectedEvent;
+  /** Edit from the detail modal or the side panel: reuse the Create modal, prefilled, in edit mode. */
+  const openEditFor = (target: SelectedEvent) => {
+    const { start, end } = target;
 
-    setEditingEventId(selectedEvent.eventId);
-    setEventTitle(selectedEvent.title);
-    setEventDescription(selectedEvent.description ?? '');
-    setEventType(selectedEvent.eventType);
+    setEditingEventId(target.eventId);
+    setEventTitle(target.title);
+    setEventDescription(target.description ?? '');
+    setEventType(target.eventType);
     setSelectedStartDate(start);
     setSelectedEndDate(end);
     setIsWholeDay(false);
@@ -542,12 +591,19 @@ const LawyerCalendar: React.FC = () => {
     setShowAddModal(true);
   };
 
-  /** Detail modal → Delete: hand off to the existing confirmation step. */
-  const handleDeleteSelected = () => {
-    if (!selectedEvent) return;
-    setDeleteTargetId(selectedEvent.eventId);
+  const handleEditSelected = () => {
+    if (selectedEvent) openEditFor(selectedEvent);
+  };
+
+  /** Delete from the detail modal or the side panel: hand off to the existing confirmation step. */
+  const openDeleteFor = (eventId: number) => {
+    setDeleteTargetId(eventId);
     setSelectedEvent(null);
     setShowDeleteModal(true);
+  };
+
+  const handleDeleteSelected = () => {
+    if (selectedEvent) openDeleteFor(selectedEvent.eventId);
   };
 
   // Confirm delete handler
@@ -556,7 +612,7 @@ const LawyerCalendar: React.FC = () => {
 
     try {
       await api.post(`/db_api/unavailable_slot/${deleteTargetId}/cancel`);
-      setEvents(events.filter(e => e.id !== deleteTargetId));
+      setApiEvents(prev => prev.filter(e => e.id !== deleteTargetId));
       setShowDeleteModal(false);
       setDeleteTargetId(null);
       showAlert('Unavailable slot cancelled successfully', 'success');
@@ -565,6 +621,216 @@ const LawyerCalendar: React.FC = () => {
       console.error('[LawyerCalendar] Failed to cancel slot:', err);
     }
   };
+
+  const isPhone = useMediaQuery(theme.breakpoints.down('md'), { noSsr: true });
+  const [view, setView] = useState<ScheduleView>(() => (isPhone ? 'day' : 'week'));
+  /** What the lawyer clicked; when it is not on screen the panel falls back to a sensible default. */
+  const [pickedKey, setPickedKey] = useState<string | null>(null);
+  const [miniMonth, setMiniMonth] = useState(() => new Date(viewSelectedDate.getFullYear(), viewSelectedDate.getMonth(), 1));
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    const tick = setInterval(() => setNow(new Date()), 60_000);
+    return () => clearInterval(tick);
+  }, []);
+  const sheet = useEmbedSheet();
+
+  const goTo = (day: Date) => {
+    setViewSelectedDate(day);
+    setMiniMonth(new Date(day.getFullYear(), day.getMonth(), 1));
+  };
+  const step = (direction: 1 | -1) => goTo(addDays(viewSelectedDate, direction * (view === 'week' ? 7 : 1)));
+
+  const scheduleEvents = useMemo(() => [...apiEvents, ...withoutMirrors(apiEvents, nostrEvents)], [apiEvents, nostrEvents]);
+
+  const kindFor = useCallback(
+    (e: CalendarEvent): ScheduleKind =>
+      kindOf(e, e.status === 'booked' && (e.source ?? 'api') === 'api' ? bookedSlots[e.id] : null),
+    [bookedSlots],
+  );
+  const clientOf = (e: CalendarEvent) => {
+    const npub = bookedSlots[e.id]?.client_npub ?? null;
+    return { npub, name: npub ? clientNames[npub] ?? null : null };
+  };
+  const titleFor = (e: CalendarEvent): string => {
+    if (e.status === 'booked') {
+      const { npub, name } = clientOf(e);
+      return name ?? (npub ? shortNpub(npub) : 'Client consultation');
+    }
+    return e.title || e.reason || (e.event_type === 'note' ? 'Note' : 'Unavailable');
+  };
+  const monoTitle = (e: CalendarEvent) => {
+    if (e.status !== 'booked') return false;
+    const { npub, name } = clientOf(e);
+    return !name && Boolean(npub);
+  };
+
+  const weekStart = startOfWeek(viewSelectedDate);
+  const viewDays = view === 'week'
+    ? Array.from({ length: 7 }, (_, i) => addDays(weekStart, i))
+    : [startOfDay(viewSelectedDate)];
+  const rangeFrom = viewDays[0];
+  const rangeTo = addDays(viewDays[viewDays.length - 1], 1);
+  const shownInView = (e: CalendarEvent) =>
+    isAllDay(e)
+      ? daysCovered(e).some((d) => d >= rangeFrom && d < rangeTo)
+      : new Date(e.start_time) >= rangeFrom && new Date(e.start_time) < rangeTo;
+  const selectedKey = pickedKey && scheduleEvents.some((e) => eventKey(e) === pickedKey && shownInView(e))
+    ? pickedKey
+    : defaultSelection(scheduleEvents, kindFor, rangeFrom, rangeTo, now);
+  const selected = selectedKey ? scheduleEvents.find((e) => eventKey(e) === selectedKey) ?? null : null;
+
+  const tiles = weekTiles(scheduleEvents, kindFor, weekStart, addDays(weekStart, 7));
+  const weekSummary = daySummary(
+    scheduleEvents.filter((e) => new Date(e.start_time) >= weekStart && new Date(e.start_time) < addDays(weekStart, 7)),
+    kindFor,
+    null,
+  );
+  const { allDay: dayAllDay, timed: dayTimed } = eventsForDay(scheduleEvents, viewSelectedDate);
+  const selectedDaySummary = daySummary(
+    [...dayAllDay, ...dayTimed],
+    kindFor,
+    holidayOn(viewSelectedDate, holidays)?.localName ?? null,
+  );
+
+  /** One dot per day, the most pressing kind winning: a request beats a booking beats the rest. */
+  const dayDots = useMemo(() => {
+    const rank: ScheduleKind[] = ['toVerify', 'booked', 'unavailable', 'note'];
+    const best = new Map<string, ScheduleKind>();
+    for (const e of scheduleEvents) {
+      const kind = kindFor(e);
+      for (const d of isAllDay(e) ? daysCovered(e) : [new Date(e.start_time)]) {
+        const key = dayKey(d);
+        const current = best.get(key);
+        if (!current || rank.indexOf(kind) < rank.indexOf(current)) best.set(key, kind);
+      }
+    }
+    return best;
+  }, [scheduleEvents, kindFor]);
+  const dotFor = (day: Date): string | null => {
+    const kind = dayDots.get(dayKey(day));
+    if (kind) return kindLook(theme, kind).dot;
+    return holidayOn(day, holidays) ? theme.palette.text.disabled : null;
+  };
+
+  const phoneDay = isPhone && view !== 'month';
+  const card = { bgcolor: 'background.paper', border: '1px solid', borderColor: 'divider', borderRadius: '8px' } as const;
+  const eyebrowSx = { fontFamily: MONO_FONT, fontSize: 11, fontWeight: 500, letterSpacing: '0.1em', textTransform: 'uppercase', color: 'text.secondary' } as const;
+  const actionSx = { height: 44, borderRadius: '6px', textTransform: 'none', fontWeight: 600, fontSize: 15, boxShadow: 'none' } as const;
+  const tileItems = [
+    { label: 'Booked', n: String(tiles.booked), sub: tiles.booked === 1 ? 'consultation' : 'consultations', ink: 'text.primary' },
+    { label: 'To verify', n: String(tiles.toVerify), sub: 'waiting on you', ink: tiles.toVerify ? kindLook(theme, 'toVerify').ink : 'text.primary' },
+    { label: 'Blocked', n: formatHours(tiles.blockedHours), sub: 'hours unavailable', ink: 'text.primary' },
+  ];
+  const localDate = (iso: string) => {
+    const [y, m, d] = iso.split('-').map(Number);
+    return new Date(y, m - 1, d);
+  };
+
+  const weekDayLayout = (
+    <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'minmax(0, 1fr)', md: 'minmax(0, 1fr) 320px' }, gap: 2, alignItems: 'start', mb: 1.5 }}>
+      <Box sx={{ display: 'flex', flexDirection: 'column', gap: { xs: 1.75, md: 2 }, minWidth: 0 }}>
+        {isPhone && (
+          <DateStrip start={weekStart} selected={viewSelectedDate} today={now} dotFor={dotFor} onPick={goTo} />
+        )}
+
+        <Box role="group" aria-label="This week" sx={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 1 }}>
+          {tileItems.map((t) => (
+            <Box key={t.label} sx={{ ...card, p: 1.5, display: 'grid', gap: '2px', minWidth: 0 }}>
+              <Box component="span" sx={{ ...eyebrowSx, fontSize: 10 }}>{t.label}</Box>
+              <Box component="span" sx={{ fontFamily: SERIF_FONT, fontSize: 30, fontWeight: 600, lineHeight: 1, fontVariantNumeric: 'tabular-nums', color: t.ink }}>{t.n}</Box>
+              <Box component="span" sx={{ fontSize: 12.5, color: 'text.secondary' }}>{t.sub}</Box>
+            </Box>
+          ))}
+        </Box>
+
+        <Box component="section" aria-label={view === 'week' ? 'Week' : 'Day'} sx={{ ...card, minWidth: 0, p: { xs: 1.5, md: 2 } }}>
+          {isPhone ? (
+            <Box sx={{ ...eyebrowSx, mx: 0.25, mb: 1.25 }}>{view === 'week' ? weekSummary : selectedDaySummary}</Box>
+          ) : (
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 1.5 }}>
+              <IconButton aria-label={view === 'week' ? 'Previous week' : 'Previous day'} onClick={() => step(-1)} sx={{ width: 44, height: 44, border: '1px solid', borderColor: 'divider' }}>
+                <ChevronLeftIcon />
+              </IconButton>
+              <IconButton aria-label={view === 'week' ? 'Next week' : 'Next day'} onClick={() => step(1)} sx={{ width: 44, height: 44, border: '1px solid', borderColor: 'divider' }}>
+                <ChevronRightIcon />
+              </IconButton>
+              <Box component="h2" sx={{ flex: 1, m: 0, ml: 0.75, fontFamily: SERIF_FONT, fontWeight: 600, fontSize: 26, lineHeight: 1.1 }}>
+                {view === 'week' ? weekTitle(weekStart) : `${fullDayLabel(viewSelectedDate)}, ${viewSelectedDate.getFullYear()}`}
+              </Box>
+              <Box component="span" sx={{ fontSize: 13, color: 'text.secondary' }}>
+                {view === 'week' ? weekSummary : selectedDaySummary}
+              </Box>
+            </Box>
+          )}
+          <ScheduleTimeGrid
+            days={viewDays}
+            events={scheduleEvents}
+            holidays={holidays}
+            kindFor={kindFor}
+            titleFor={titleFor}
+            monoTitle={monoTitle}
+            selectedKey={selectedKey}
+            onSelect={(e) => setPickedKey(eventKey(e))}
+            canDrag={isEditableEvent}
+            onMove={isPhone ? undefined : handleEventReschedule}
+            showDayHeader={view === 'week'}
+            hourPx={isPhone ? 56 : 48}
+            now={now}
+            minColumnWidth={isPhone && view === 'week' ? 120 : 0}
+          />
+        </Box>
+      </Box>
+
+      <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 }}>
+        {!isPhone && (
+          <MiniMonth
+            month={miniMonth}
+            onMonthChange={setMiniMonth}
+            rangeStart={rangeFrom}
+            rangeEnd={addDays(rangeTo, -1)}
+            today={now}
+            dotFor={dotFor}
+            onPick={goTo}
+          />
+        )}
+        <ScheduleSidePanel
+          event={selected}
+          kind={selected ? kindFor(selected) : null}
+          title={selected ? titleFor(selected) : ''}
+          monoTitle={selected ? monoTitle(selected) : false}
+          canModify={selected ? isEditableEvent(selected) : false}
+          canDrag={!isPhone}
+          onDetails={() => { if (selected) sheet.open(`/admin/bookings/${selected.id}`); }}
+          onEdit={() => { if (selected) openEditFor(toSelectedEvent(selected)); }}
+          onDelete={() => { if (selected) openDeleteFor(selected.id); }}
+          onActed={() => reloadRef.current()}
+        />
+        {!isPhone && (
+          <Box component="section" aria-label="Upcoming holidays" sx={{ ...card, p: 1.75 }}>
+            <Box component="h2" sx={{ m: 0, mb: 0.5, fontFamily: SERIF_FONT, fontWeight: 600, fontSize: 22, lineHeight: 1.1 }}>
+              Upcoming holidays
+            </Box>
+            {upcomingHolidays.length > 0 ? (
+              upcomingHolidays.map((holiday, i) => {
+                const day = localDate(holiday.date);
+                return (
+                  <Box key={`${holiday.date}-${holiday.localName}`} sx={{ display: 'grid', gap: '1px', py: 1.125, borderTop: i ? '1px solid' : 0, borderColor: 'divider' }}>
+                    <Box sx={{ ...eyebrowSx, display: 'flex', justifyContent: 'space-between', gap: 1, letterSpacing: '0.06em' }}>
+                      <span>{shortDayLabel(day)}</span>
+                      <span>{relativeDays(dayDiff(day, now))}</span>
+                    </Box>
+                    <Box sx={{ fontSize: 14 }}>{holiday.localName}</Box>
+                  </Box>
+                );
+              })
+            ) : (
+              <Box sx={{ fontSize: 14, color: 'text.secondary' }}>No upcoming holidays in the next period</Box>
+            )}
+          </Box>
+        )}
+      </Box>
+    </Box>
+  );
 
   return (
     // Outer chrome (wrapper/container/header/button/card) is themed via MUI `sx`
@@ -583,31 +849,60 @@ const LawyerCalendar: React.FC = () => {
     // to its natural content height, and the page scrolls normally if it's tall.
     <Box sx={{ bgcolor: 'background.default', minHeight: '100vh' }}>
       <Box sx={{ maxWidth: '90rem', mx: 'auto', px: { xs: 2, sm: 3 }, py: { xs: 2, sm: 2.5 } }}>
-        <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 2, flexWrap: 'wrap', gap: 2 }}>
-          <Box>
-            <Typography variant="overline" color="text.secondary" sx={{ display: 'block' }}>
-              My Calendar
+        <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', mb: 2, flexWrap: 'wrap', gap: 1.5 }}>
+          <Box sx={{ display: 'grid', gap: 0.25, minWidth: 0 }}>
+            <Box sx={eyebrowSx}>{phoneDay ? `Schedule · ${monthTitle(viewSelectedDate)}` : 'My calendar'}</Box>
+            <Typography component="h1" sx={{ m: 0, fontFamily: SERIF_FONT, fontWeight: 600, fontSize: { xs: 30, md: 36 }, lineHeight: 1.1, color: 'text.primary' }}>
+              {phoneDay ? dayTitle(viewSelectedDate) : 'Schedule'}
             </Typography>
-            <Typography
-              sx={{ fontFamily: '"Cormorant Garamond", serif', fontWeight: 400, fontSize: '2rem', letterSpacing: '0.03em', color: 'text.primary', lineHeight: 1.15 }}
-            >
-              Schedule
-            </Typography>
+            {nostrSyncing && (
+              <Box
+                role="status"
+                component="span"
+                sx={{ justifySelf: 'start', mt: 0.5, fontFamily: MONO_FONT, fontSize: 11, fontWeight: 500, px: 1.125, py: '3px', borderRadius: 999, border: '1px solid currentColor', color: 'info.main' }}
+              >
+                Syncing notes from Nostr…
+              </Box>
+            )}
           </Box>
-          <Button
-            variant="contained"
-            onClick={() => openCreateModalFor(viewSelectedDate)}
-            sx={{ borderRadius: 5, textTransform: 'uppercase', letterSpacing: '0.08em', fontWeight: 700 }}
-          >
-            + Create Event
-          </Button>
+          <Box sx={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 1, flex: isPhone ? '1 1 100%' : '0 1 auto' }}>
+            <Box
+              role="group"
+              aria-label="View"
+              sx={{ display: 'grid', gridAutoFlow: 'column', gridAutoColumns: '1fr', p: '3px', ...card, flex: isPhone ? '1 1 0' : '0 0 auto' }}
+            >
+              {(['day', 'week', 'month'] as const).map((v) => (
+                <Box
+                  key={v}
+                  component="button"
+                  type="button"
+                  aria-pressed={view === v}
+                  onClick={() => setView(v)}
+                  sx={{
+                    height: 38, px: 2, border: 0, borderRadius: '6px', font: 'inherit', fontSize: 14, cursor: 'pointer',
+                    bgcolor: view === v ? 'brand.surface2' : 'transparent',
+                    color: view === v ? 'text.primary' : 'text.secondary',
+                    fontWeight: view === v ? 600 : 400,
+                  }}
+                >
+                  {VIEW_LABEL[v]}
+                </Box>
+              ))}
+            </Box>
+            <Button variant="outlined" onClick={() => goTo(new Date())} sx={actionSx}>
+              Today
+            </Button>
+            <Button variant="contained" startIcon={<AddIcon />} onClick={() => openCreateModalFor(viewSelectedDate)} sx={actionSx}>
+              New event
+            </Button>
+          </Box>
         </Box>
 
         {loading ? (
           <Box sx={{ bgcolor: 'background.paper', border: '1px solid', borderColor: 'divider', borderRadius: 3, boxShadow: 1, p: 3, mb: 3 }}>
             Loading calendar...
           </Box>
-        ) : (
+        ) : view === 'month' ? (
           // Two-column body — month grid + 320px day rail — per the Lawyer View brief's
           // §4 Schedule tab spec. Purpose-built (LawyerMonthGrid), deliberately not the
           // shared AppCalendar widget, which other consumers keep with their own specs.
@@ -630,7 +925,7 @@ const LawyerCalendar: React.FC = () => {
               events={events}
               holidays={holidays}
               selectedDate={viewSelectedDate}
-              onSelectDate={setViewSelectedDate}
+              onSelectDate={goTo}
               onEventClick={handleEventClick}
               onViewMonthChange={handleViewMonthChange}
               onEventReschedule={handleEventReschedule}
@@ -663,6 +958,8 @@ const LawyerCalendar: React.FC = () => {
               </Box>
             </Box>
           </Box>
+        ) : (
+          weekDayLayout
         )}
 
         {/* Event Detail Modal — what clicking any event now opens */}
@@ -986,6 +1283,7 @@ const LawyerCalendar: React.FC = () => {
           </div>
         )}
 
+        {sheet.element}
       </Box>
     </Box>
   );
