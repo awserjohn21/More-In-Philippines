@@ -1777,6 +1777,8 @@ export default function Calendar() {
           slotStartTime={getSelectedTimeSlotTimes().start}
           slotEndTime={getSelectedTimeSlotTimes().end}
           resume={resumePayment}
+          phoneChoice={embedded}
+          onRequestProBono={() => navigate('/screening/certificate-indigency', { state: { lawyer } })}
           // The lawyer hears about the booking from the server's booking_created notification.
           onPaymentSuccess={async () => {
             refreshToCalendarView();

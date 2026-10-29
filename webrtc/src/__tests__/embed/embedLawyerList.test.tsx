@@ -16,6 +16,9 @@ function setup(over: Partial<React.ComponentProps<typeof EmbedLawyerList>> = {})
     onBook: jest.fn(),
     notice: null,
     onDismissNotice: jest.fn(),
+    locationLabel: null,
+    onOpenLocation: jest.fn(),
+    nearYou: false,
     ...over,
   };
   render(<EmbedLawyerList {...props} />);
@@ -56,5 +59,66 @@ describe("EmbedLawyerList", () => {
     expect(screen.getByText("You're booked.")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /close/i }));
     expect(p.onDismissNotice).toHaveBeenCalled();
+  });
+
+  describe("paging", () => {
+    const many: Lawyer[] = Array.from({ length: 25 }, (_, i) => ({
+      id: String(i + 1),
+      name: `Atty. Lawyer ${String(i + 1).padStart(2, "0")}`,
+      image: "",
+    }));
+
+    it("shows one page of ten and keeps the full count in the heading", () => {
+      setup({ lawyers: many });
+      expect(screen.getByText("25 lawyers available")).toBeInTheDocument();
+      expect(screen.getByText("Atty. Lawyer 10")).toBeInTheDocument();
+      expect(screen.queryByText("Atty. Lawyer 11")).not.toBeInTheDocument();
+      expect(screen.getByText("Page 1 of 3")).toBeInTheDocument();
+    });
+
+    it("next and previous move between pages", () => {
+      setup({ lawyers: many });
+      fireEvent.click(screen.getByRole("button", { name: "Next page" }));
+      expect(screen.getByText("Atty. Lawyer 11")).toBeInTheDocument();
+      expect(screen.queryByText("Atty. Lawyer 10")).not.toBeInTheDocument();
+      expect(screen.getByText("Page 2 of 3")).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "Previous page" }));
+      expect(screen.getByText("Atty. Lawyer 01")).toBeInTheDocument();
+    });
+
+    it("searching goes back to page one and hides the pager when one page is enough", () => {
+      setup({ lawyers: many });
+      fireEvent.click(screen.getByRole("button", { name: "Next page" }));
+      fireEvent.change(screen.getByRole("searchbox"), { target: { value: "Lawyer 2" } });
+      expect(screen.getByText("Atty. Lawyer 20")).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Next page" })).not.toBeInTheDocument();
+    });
+
+    it("has no pager for a short list", () => {
+      setup();
+      expect(screen.queryByText(/^Page /)).not.toBeInTheDocument();
+    });
+  });
+
+  it("tapping anywhere on a card books that lawyer", () => {
+    const p = setup();
+    fireEvent.click(screen.getByText("Atty. Reyes"));
+    expect(p.onBook).toHaveBeenCalledWith(lawyers[0]);
+  });
+
+  it("the location pill opens the location sheet and shows the chosen place", () => {
+    const p = setup();
+    fireEvent.click(screen.getByRole("button", { name: "Location" }));
+    expect(p.onOpenLocation).toHaveBeenCalled();
+  });
+
+  it("names the chosen place on the pill and marks it on", () => {
+    setup({ locationLabel: "Quezon City" });
+    expect(screen.getByRole("button", { name: "Quezon City" })).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("says the list is sorted near you once location is known", () => {
+    setup({ nearYou: true });
+    expect(screen.getByText("Near you")).toBeInTheDocument();
   });
 });

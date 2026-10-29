@@ -47,7 +47,7 @@ export default function RootThemeProvider({ children }: { children: ReactNode })
   // router, so it reads the URL the frame was loaded with.
   const embedded = useMemo(() => isEmbedPath(window.location.pathname), []);
   const theme = useMemo(
-    () => applyBranding(embedded ? darkTheme : lightTheme, branding),
+    () => (embedded ? darkTheme : applyBranding(lightTheme, branding)),
     [branding, embedded],
   );
 
