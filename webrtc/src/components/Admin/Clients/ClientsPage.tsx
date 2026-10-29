@@ -25,6 +25,7 @@ import { useIsEmbedded } from "../../../hooks/useAppNavigate";
 import api from "../../Utils/apiClient";
 import { convertToHex, fetchMetadataMany } from "../../Utils/NostrUtilsGlobal";
 import { InitialsAvatar } from "../../Utils/LawyerPrimitives";
+import { PhonePager } from "../../SuperAdmin/hostChrome";
 import { showAlert } from "../../Utils/AlertContext";
 import { resolveDocumentUrl } from "../../Utils/documentViewer";
 import { confirmBooking, declineBooking, bookingActionError } from "./bookingActions";
@@ -483,7 +484,7 @@ export default function ClientsPage() {
             </>
           )}
 
-          <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, mt: embedded ? 0 : 3, mb: 2, flexWrap: "wrap" }}>
+          {!embedded && <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, mt: 3, mb: 2, flexWrap: "wrap" }}>
             <Typography sx={{ fontFamily: SERIF, fontSize: "1.5rem", fontWeight: 500 }}>
               Active matters
             </Typography>
@@ -496,7 +497,7 @@ export default function ClientsPage() {
                 {data.counts.all} {data.counts.all === 1 ? "matter" : "matters"}
               </Typography>
             )}
-          </Box>
+          </Box>}
 
           {loadError && <Alert severity="warning" sx={{ mb: 2 }}>Could not load your clients.</Alert>}
 
@@ -582,21 +583,25 @@ export default function ClientsPage() {
                           key={m.id}
                           data-testid="client-card"
                           onClick={() => { setSelectedId(m.id); setPhoneView("file"); }}
-                          sx={{ width: "100%", display: "flex", justifyContent: "flex-start", textAlign: "left", gap: 1.5, mb: 1.25, p: 1.75, bgcolor: "background.paper", border: 1, borderColor: "divider", borderRadius: "8px" }}
+                          sx={{ width: "100%", display: "grid", gap: 1.25, textAlign: "left", mb: 1.25, p: 1.75, bgcolor: "background.paper", border: 1, borderColor: "divider", borderRadius: "8px" }}
                         >
-                          <ClientAvatar name={label.name} size={38} />
-                          <Box component="span" sx={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column" }}>
-                            <Box component="span" sx={label.name
-                              ? { fontFamily: SERIF, fontSize: "1.15rem", fontWeight: 600, lineHeight: 1.2, overflowWrap: "anywhere" }
-                              : { fontFamily: MONO, fontSize: "0.85rem", overflowWrap: "anywhere" }}>
+                          <Box component="span" sx={{ display: "flex", alignItems: "center", gap: 1.5, minWidth: 0 }}>
+                            <InitialsAvatar name={label.text} size={38} />
+                            <Box component="span" sx={{ flex: 1, minWidth: 0, fontFamily: SERIF, fontSize: 17, fontWeight: 600, lineHeight: 1.2, overflowWrap: "anywhere" }}>
                               {label.text}
                             </Box>
-                            <Box component="span" sx={{ fontSize: "0.8rem", color: "text.secondary" }}>
-                              {m.consultations} {m.consultations === 1 ? "consult" : "consults"}
+                            <Box component="span" sx={{ flexShrink: 0, px: 1, py: "3px", borderRadius: 999, border: "1px solid", borderColor: "currentColor", color: status.color, fontFamily: MONO, fontSize: 11, fontWeight: 500, whiteSpace: "nowrap" }}>
+                              {status.label}
                             </Box>
                           </Box>
-                          <Box component="span" sx={{ flexShrink: 0, px: 1, py: "3px", borderRadius: 999, border: "1px solid", borderColor: "currentColor", color: status.color, fontFamily: MONO, fontSize: 11, fontWeight: 500, whiteSpace: "nowrap" }}>
-                            {status.label}
+                          <Box component="span" sx={{ display: "flex", justifyContent: "space-between", alignItems: "center", pt: 1.25, borderTop: 1, borderColor: "divider", fontSize: 13, color: "text.secondary" }}>
+                            <Box component="span" sx={{ display: "flex", gap: 0.5 }}>
+                              <span>Consults</span>
+                              <Box component="span" sx={{ fontFamily: MONO, color: "text.primary", fontWeight: 500 }}>{m.consultations}</Box>
+                            </Box>
+                            <Box component="span" sx={{ display: "flex", alignItems: "center", gap: 0.25, color: "primary.main" }}>
+                              <span>Details</span> <ChevronRightIcon sx={{ fontSize: 16 }} />
+                            </Box>
                           </Box>
                         </ButtonBase>
                       );
@@ -638,7 +643,10 @@ export default function ClientsPage() {
                     );
                   })}
 
-                  {data && items.length > 0 && (
+                  {data && items.length > 0 && embedded && (
+                    <PhonePager page={page} pageCount={pageCount} onChange={setPage} />
+                  )}
+                  {data && items.length > 0 && !embedded && (
                     <Box sx={{ display: "flex", alignItems: "center", gap: 1, p: 1.5, borderTop: 1, borderColor: "divider" }}>
                       <IconButton
                         aria-label="Previous page"

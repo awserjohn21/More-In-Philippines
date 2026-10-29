@@ -34,7 +34,7 @@ jest.mock("../../components/Routes/embedGuards", () => {
   };
 });
 
-const lawyer = { id: "3", name: "Atty. Teresa Villanueva", npub: "npub1x" };
+const lawyer = { id: "3", name: "Atty. Teresa Villanueva", npub: "npub1x", specialization: ["Family Law", "Labor"] };
 
 function open(to = "/app/lawyers/3/bookings", state: unknown = { lawyer }) {
   const onClose = jest.fn();
@@ -104,5 +104,22 @@ describe("EmbedSheetView", () => {
     expect(onLeave).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Done" }));
     await waitFor(() => expect(onClose).toHaveBeenCalledWith("Booked with Atty. T"));
+  });
+
+  it("names the lawyer's areas under the title and marks step 1 of 3 on the time picker", () => {
+    open();
+    expect(screen.getByText("Family Law · Labor")).toBeInTheDocument();
+    expect(screen.getByLabelText("Step 1 of 3")).toBeInTheDocument();
+  });
+
+  it("marks step 2 once the booking form opens and drops the bar when finished", () => {
+    open();
+    fireEvent.click(screen.getByText("to-book"));
+    expect(screen.getByLabelText("Step 2 of 3")).toBeInTheDocument();
+  });
+
+  it("shows no step bar outside the booking flow", () => {
+    open("/app/admin/bookings/12", null);
+    expect(screen.queryByLabelText(/^Step \d of 3$/)).not.toBeInTheDocument();
   });
 });

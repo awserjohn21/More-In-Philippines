@@ -104,12 +104,14 @@ export default function GainPage() {
     <Box sx={{ minHeight: embedded ? 'auto' : '100vh', bgcolor: 'background.default', display: 'flex', flexDirection: 'column' }}>
       <Box sx={{ flex: 1, overflowY: 'auto' }}>
         <Container maxWidth={false} sx={{ maxWidth: 1100, py: embedded ? 2 : { xs: 3, md: 4 }, px: embedded ? 2 : undefined }}>
+          {!embedded && <>
           <Typography variant="caption" color="text.secondary" sx={{ textTransform: 'uppercase', letterSpacing: '0.18em' }}>
             Payout &amp; Pro Bono
           </Typography>
-          <Typography sx={{ fontFamily: '"Cormorant Garamond", serif', fontSize: embedded ? '1.9rem' : '2.3rem', mt: 0.5, mb: embedded ? 2 : 3 }}>
+          <Typography sx={{ fontFamily: '"Cormorant Garamond", serif', fontSize: '2.3rem', mt: 0.5, mb: 3 }}>
             Gain
           </Typography>
+          </>}
 
           {/* Pro-bono quota + generator — real, reused from Profile settings */}
           <Box sx={{ mb: 4 }}>

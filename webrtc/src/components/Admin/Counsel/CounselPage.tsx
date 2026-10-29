@@ -238,6 +238,8 @@ export default function CounselPage() {
   const { areas: allAreas } = usePracticeAreas();
   const sheet = useEmbedSheet();
   const embedded = useIsEmbedded();
+  // A phone gets fewer per page so the directory never becomes a long scroll.
+  const pageSize = embedded ? 5 : PAGE_SIZE;
   /** `undefined` until `/db_api/user` answers; `null` when it gave no npub. */
   const [ownNpub, setOwnNpub] = useState<string | null | undefined>(undefined);
   const [rows, setRows] = useState<LawyerRow[]>([]);
@@ -259,8 +261,19 @@ export default function CounselPage() {
   const [area, setArea] = useState<string | null>(null);
   const [page, setPage] = useState(0);
   const [tab, setTab] = useState<"received" | "sent">("received");
-  /** Only tracks the consult click, which navigates away — referral state comes from the server. */
+  /** Colleagues booked from this page's sheet; referral state comes from the server. */
   const [sentState, setSentState] = useState<Record<number, "consult">>({});
+  // Set on tapping Book, but only counts once the sheet hands back its "booked" notice: a sheet
+  // closed half way must not leave the card saying the consult is booked.
+  const bookingFor = useRef<number | null>(null);
+  const { notice: sheetNotice, clearNotice } = sheet;
+  useEffect(() => {
+    if (!sheetNotice) return;
+    const id = bookingFor.current;
+    if (id !== null) setSentState((prev) => ({ ...prev, [id]: "consult" }));
+    bookingFor.current = null;
+    clearNotice();
+  }, [sheetNotice, clearNotice]);
   const [sent, setSent] = useState<Referral[]>([]);
   const [received, setReceived] = useState<Referral[]>([]);
   /** The colleague whose refer-a-matter dialog is open. */
@@ -310,7 +323,7 @@ export default function CounselPage() {
     if (ownNpub === undefined) return;
     const seq = ++requestSeq.current;
     setPageLoading(true);
-    const params: Record<string, string | number> = { limit: PAGE_SIZE, offset: page * PAGE_SIZE };
+    const params: Record<string, string | number> = { limit: pageSize, offset: page * pageSize };
     if (ownNpub) params.exclude = ownNpub;
     if (debouncedSearch) params.q = debouncedSearch;
     if (area) params.specialization = area;
@@ -321,7 +334,7 @@ export default function CounselPage() {
         if (!Array.isArray(data?.items)) {
           throw new Error("GET /db_api/lawyers answered without a page: is the backend up to date?");
         }
-        const lastPage = Math.max(0, Math.ceil(data.total / PAGE_SIZE) - 1);
+        const lastPage = Math.max(0, Math.ceil(data.total / pageSize) - 1);
         if (page > lastPage) {
           setPage(lastPage);
           return;
@@ -344,7 +357,7 @@ export default function CounselPage() {
         setPageLoading(false);
         setLoadedOnce(true);
       });
-  }, [ownNpub, page, area, debouncedSearch]);
+  }, [ownNpub, page, area, debouncedSearch, pageSize]);
 
   /** Looks up relay profiles for these npubs, each at most once per visit. One batched query:
    *  one request per lawyer is refused by public relays ("too many concurrent REQs"). */
@@ -402,12 +415,12 @@ export default function CounselPage() {
     setPage(0);
   };
 
-  const pageCount = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  const pageCount = Math.max(1, Math.ceil(total / pageSize));
   const safePage = Math.min(page, pageCount - 1);
-  const rangeStart = safePage * PAGE_SIZE + 1;
-  const rangeEnd = safePage * PAGE_SIZE + pageRows.length;
+  const rangeStart = safePage * pageSize + 1;
+  const rangeEnd = safePage * pageSize + pageRows.length;
   // Blank cells keep a short last page three rows tall, so the pager does not jump between pages.
-  const fillerCount = pageCount > 1 && !embedded ? PAGE_SIZE - pageRows.length : 0;
+  const fillerCount = pageCount > 1 && !embedded ? pageSize - pageRows.length : 0;
   const showCards = loadedOnce && !loadError;
 
   /** Opens the picker. The matter is one of my own open matters, so the list has to load first.
@@ -495,14 +508,16 @@ export default function CounselPage() {
     <Box sx={{ minHeight: "100vh", bgcolor: "background.default", display: "flex", flexDirection: "column" }}>
       <Box sx={{ flex: 1, overflowY: "auto" }}>
         <Container maxWidth={false} sx={{ maxWidth: 1320, py: { xs: 3, md: 4 } }}>
+          {!embedded && <>
           <Typography component="h1" sx={{ fontFamily: SERIF, fontSize: { xs: "2rem", md: "2.6rem" }, fontWeight: 500, lineHeight: 1.1 }}>
             Counsel network
           </Typography>
           <Typography color="text.secondary" sx={{ mt: 1, maxWidth: 620 }}>
             Hand a matter to a specialist, or book time with one.
           </Typography>
+          </>}
 
-          <Box sx={{ mt: 3.5, display: "flex", flexDirection: { xs: "column", md: "row" }, alignItems: "stretch", gap: 3.5 }}>
+          <Box sx={{ mt: embedded ? 0 : 3.5, display: "flex", flexDirection: { xs: "column", md: "row" }, alignItems: "stretch", gap: 3.5 }}>
             <Box component="section" aria-label="Colleagues" sx={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: 2.25 }}>
               <Box sx={{ display: "flex", gap: 1.5, flexWrap: "wrap" }}>
                 <TextField
@@ -574,7 +589,7 @@ export default function CounselPage() {
                   opacity: pageLoading && loadedOnce ? 0.55 : 1, transition: "opacity 150ms",
                 }}
               >
-                {!loadedOnce && Array.from({ length: PAGE_SIZE }, (_, i) => (
+                {!loadedOnce && Array.from({ length: pageSize }, (_, i) => (
                   <Skeleton key={i} variant="rectangular" height={268} sx={{ borderRadius: "12px" }} />
                 ))}
 
@@ -626,7 +641,8 @@ export default function CounselPage() {
                         src={c.image}
                         sx={{
                           width: 54, height: 54, fontFamily: SERIF, fontSize: "1.6rem", fontWeight: 600,
-                          ...(blank
+                          ...(embedded && { width: 38, height: 38, fontSize: "1rem" }),
+                          ...(blank && !embedded
                             ? { bgcolor: "transparent", color: "text.secondary", border: "1.5px dashed", borderColor: "divider" }
                             : { bgcolor: "primary.main", color: "primary.contrastText" }),
                         }}
@@ -651,7 +667,7 @@ export default function CounselPage() {
                       </Box>
                       </Box>
                       </Box>
-                      <Box sx={{ mt: 1.75, height: 26, maxWidth: "100%", display: "flex", alignItems: "center", justifyContent: embedded ? "flex-start" : "center", gap: 0.75, overflow: "hidden" }}>
+                      <Box sx={{ mt: 1.75, height: 26, maxWidth: "100%", display: embedded && c.practiceAreas.length === 0 ? "none" : "flex", alignItems: "center", justifyContent: embedded ? "flex-start" : "center", gap: 0.75, overflow: "hidden" }}>
                         {shownAreas.map((a) => (
                           <Chip
                             key={a}
@@ -678,20 +694,27 @@ export default function CounselPage() {
                             // claimed "awaiting their response" for something never sent.
                             <StatusPill status={sentReferral.status} tall />
                           ) : (
-                            <Button variant="contained" disableElevation onClick={() => void openReferDialog(c)} sx={actionButtonSx}>
+                            <Button
+                              variant={embedded ? "outlined" : "contained"}
+                              color={embedded ? "inherit" : "primary"}
+                              disableElevation
+                              onClick={() => void openReferDialog(c)}
+                              sx={{ ...actionButtonSx, ...(embedded && { borderColor: "divider" }) }}
+                            >
                               Refer a matter
                             </Button>
                           )}
                           {sentState[c.id] === "consult" ? (
                             <Box sx={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 0.5, color: "success.main" }}>
                               <CheckIcon fontSize="small" />
-                              <Typography variant="caption" sx={{ fontWeight: 600 }}>Payment scheduled</Typography>
+                              <Typography variant="caption" sx={{ fontWeight: 600 }}>Consult booked</Typography>
                             </Box>
                           ) : (
                             <Button
-                              variant="outlined"
+                              variant={embedded ? "contained" : "outlined"}
+                              disableElevation
                               onClick={() => {
-                                setSentState((prev) => ({ ...prev, [c.id]: "consult" }));
+                                bookingFor.current = c.id;
                                 sheet.open(`/book/${c.id}`, { lawyer: { id: c.id.toString(), npub: c.npub, name: c.name } });
                               }}
                               sx={actionButtonSx}
@@ -725,7 +748,7 @@ export default function CounselPage() {
             <Box
               component="section"
               aria-label="Your referrals"
-              sx={{ width: { md: 320 }, flexShrink: 0, order: { xs: -1, md: 0 }, display: "flex", flexDirection: "column", gap: 2.25 }}
+              sx={{ width: { md: 320 }, flexShrink: 0, order: embedded && pendingReceived.length === 0 ? 1 : { xs: -1, md: 0 }, display: "flex", flexDirection: "column", gap: 2.25 }}
             >
               <ToggleButtonGroup
                 exclusive

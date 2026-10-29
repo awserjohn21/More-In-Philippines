@@ -45,11 +45,11 @@ const reschedule = {
 };
 const names: Record<string, string> = { 'hex-npub1clienta': 'Ana Reyes', 'hex-npub1clientb': 'Ben Cruz' };
 
-function mount(path: string) {
+function mount(path: string, bookings = [booking({})]) {
   (fetchMetadataMany as jest.Mock).mockImplementation(async (keys: string[]) =>
     new Map(keys.filter((k) => names[k]).map((k) => [k, { display_name: names[k] }])));
   mockedGet.mockImplementation((url: string) => {
-    if (url === '/db_api/lawyer_bookings') return Promise.resolve({ data: [booking({})] });
+    if (url === '/db_api/lawyer_bookings') return Promise.resolve({ data: bookings });
     if (url === '/db_api/lawyer_bookings/reschedule_requests') return Promise.resolve({ data: [reschedule] });
     if (url === '/db_api/lawyer_unavailable_slots') {
       return Promise.resolve({ data: [{ id: 50, client_id: null, start_time: '2030-01-09T02:00:00Z', end_time: '2030-01-09T03:00:00Z', status: 'unavailable', reason: null }] });
@@ -71,7 +71,7 @@ describe('lawyer dashboard in the embed', () => {
     expect(card).not.toBeNull();
     expect(within(card).getByText(/Unpaid wages/)).toBeInTheDocument();
     expect(within(card).getByText('Pending')).toBeInTheDocument();
-    expect(within(card).getByRole('button', { name: 'Reject' })).toBeInTheDocument();
+    expect(within(card).getByRole('button', { name: 'Decline' })).toBeInTheDocument();
     const tiles = screen.getByTestId('count-tiles');
     expect(within(tiles).getByText('Pending').previousSibling).toHaveTextContent('2');
     await waitFor(() => expect(within(tiles).getByText('Notices').previousSibling).toHaveTextContent('1'));
@@ -91,15 +91,34 @@ describe('lawyer dashboard in the embed', () => {
     expect(screen.queryByTestId('app-calendar')).not.toBeInTheDocument();
   });
 
-  it('opens the booking sheet when a card is tapped, but not when Reject is', async () => {
+  it('opens the booking sheet when a card is tapped, but not when Decline is', async () => {
     mount('/app/admin/dashboard');
     const card = (await screen.findByText('Ana Reyes')).closest('[data-testid="request-card"]') as HTMLElement;
-    await userEvent.click(within(card).getByRole('button', { name: 'Reject' }));
+    await userEvent.click(within(card).getByRole('button', { name: 'Decline' }));
     expect(await screen.findByText('Decline this booking?')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(screen.queryByText(/^sheet:/)).not.toBeInTheDocument();
     await userEvent.click(within(card).getByText(/Unpaid wages/));
     expect(await screen.findByText('sheet:/app/admin/bookings/1')).toBeInTheDocument();
+  });
+
+  it('labels a card Accept / Decline and leaves out the agenda the tiles and calendar already show', async () => {
+    mount('/app/admin/dashboard');
+    const card = (await screen.findByText('Ana Reyes')).closest('[data-testid="request-card"]') as HTMLElement;
+    expect(within(card).getByRole('button', { name: 'Accept' })).toBeInTheDocument();
+    expect(screen.queryByText('Coming up')).not.toBeInTheDocument();
+    expect(screen.queryByText('No sessions today.')).not.toBeInTheDocument();
+    expect(screen.queryByText(/couldn't be verified automatically/)).not.toBeInTheDocument();
+  });
+
+  it('pages the requests five at a time instead of one long list', async () => {
+    const many = Array.from({ length: 7 }, (_, n) => booking({ id: 100 + n, slot_id: 100 + n }));
+    mount('/app/admin/dashboard', many);
+    await screen.findAllByTestId('request-card');
+    expect(screen.getAllByTestId('request-card')).toHaveLength(5);
+    expect(screen.getByText('Page 1 of 2')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Next page' }));
+    expect(screen.getAllByTestId('request-card')).toHaveLength(3);
   });
 
   it('keeps the desktop dashboard as it was', async () => {

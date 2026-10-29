@@ -17,7 +17,7 @@ export default function ModeAwareTheme({ children }: { children: ReactNode }) {
   const branding = useBrandingState((s) => s.branding);
   const embedded = useMemo(() => isEmbedPath(window.location.pathname), []);
   const theme = useMemo(
-    () => applyBranding(embedded || (dark && signedIn) ? darkTheme : lightTheme, branding),
+    () => (embedded ? darkTheme : applyBranding(dark && signedIn ? darkTheme : lightTheme, branding)),
     [embedded, dark, signedIn, branding],
   );
   return <ThemeProvider theme={theme}>{children}</ThemeProvider>;

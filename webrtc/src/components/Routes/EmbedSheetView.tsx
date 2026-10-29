@@ -38,21 +38,44 @@ function titleFor(pathname: string, lawyerName?: string) {
   return lawyerName ?? "Book a consult";
 }
 
-function Header({ lawyerName, onClose }: { lawyerName?: string; onClose: () => void }) {
+function stepOf(pathname: string) {
+  if (pathname.endsWith("/bookings")) return 1;
+  if (pathname.includes("/book/")) return 2;
+  if (pathname.includes("/screening/")) return 3;
+  return 0;
+}
+
+function Header({ lawyerName, areas, onClose }: { lawyerName?: string; areas?: string; onClose: () => void }) {
   const navigate = useNavigate();
   const { key, pathname } = useLocation();
   const finished = pathname.endsWith("/booking-done");
+  const step = stepOf(pathname);
   return (
-    <Box sx={{ display: "flex", alignItems: "center", gap: 1, px: 1, py: 0.5, borderBottom: 1, borderColor: "divider" }}>
+    <Box sx={{ borderBottom: 1, borderColor: "divider" }}>
+    <Box sx={{ width: 40, height: 4, borderRadius: 4, bgcolor: "divider", mx: "auto", mt: 1 }} />
+    <Box sx={{ display: "flex", alignItems: "center", gap: 1, pl: 1, pr: 1, py: 0.5 }}>
       {key !== "default" && !finished && (
         <IconButton aria-label="Previous step" onClick={() => navigate(-1)}>
           <ArrowBackRoundedIcon />
         </IconButton>
       )}
-      <Typography variant="h6" sx={{ flex: 1, pl: 1 }} noWrap>{titleFor(pathname, lawyerName)}</Typography>
-      <IconButton aria-label="Close" onClick={onClose}>
+      <Box sx={{ flex: 1, minWidth: 0, pl: 1 }}>
+        <Typography component="h2" noWrap sx={{ fontFamily: '"Cormorant Garamond", Georgia, serif', fontSize: 22, fontWeight: 600, lineHeight: 1.15 }}>
+          {titleFor(pathname, lawyerName)}
+        </Typography>
+        {step === 1 && areas && <Typography variant="body2" color="text.secondary" noWrap>{areas}</Typography>}
+      </Box>
+      <IconButton aria-label="Close" onClick={onClose} sx={{ width: 44, height: 44 }}>
         <CloseRoundedIcon />
       </IconButton>
+    </Box>
+    {step > 0 && (
+      <Box aria-label={`Step ${step} of 3`} sx={{ display: "flex", gap: 0.5, px: 2, pb: 1.25 }}>
+        {[1, 2, 3].map((n) => (
+          <Box key={n} sx={{ flex: 1, height: 3, borderRadius: 3, bgcolor: n <= step ? "primary.main" : "divider" }} />
+        ))}
+      </Box>
+    )}
     </Box>
   );
 }
@@ -113,18 +136,20 @@ export default function EmbedSheetView({
     window.history.back();
   };
 
-  const lawyerName = (state as { lawyer?: { name?: string } } | null)?.lawyer?.name;
+  const sheetLawyer = (state as { lawyer?: { name?: string; specialization?: string[] } } | null)?.lawyer;
+  const lawyerName = sheetLawyer?.name;
+  const areas = sheetLawyer?.specialization?.join(" · ");
   return (
     <Drawer
       anchor="bottom"
       open
       onClose={closeViaHistory}
-      slotProps={{ paper: { sx: { height: "92dvh", borderRadius: "18px 18px 0 0", overflow: "hidden" } } }}
+      slotProps={{ paper: { sx: { height: "92dvh", borderRadius: "18px 18px 0 0", overflow: "hidden", bgcolor: "background.default", backgroundImage: "none" } } }}
     >
       <UNSAFE_LocationContext.Provider value={null as never}>
         <UNSAFE_RouteContext.Provider value={NO_ROUTE}>
           <MemoryRouter initialEntries={[{ pathname: to, state }]}>
-            <Header lawyerName={lawyerName} onClose={closeViaHistory} />
+            <Header lawyerName={lawyerName} areas={areas} onClose={closeViaHistory} />
             <Box sx={{ flex: 1, overflowY: "auto" }}>
               <Routes>
                 {PAGES.map(([path, page]) => (

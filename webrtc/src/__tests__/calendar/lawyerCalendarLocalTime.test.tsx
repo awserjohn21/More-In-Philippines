@@ -75,10 +75,16 @@ const renderPage = () =>
     </ThemeProvider>,
   );
 
+/** The chip-click and drag paths below go through the month grid, which sits behind the Month switch. */
+function renderMonth() {
+  renderPage();
+  fireEvent.click(screen.getByRole("button", { name: "Month" }));
+}
+
 async function openCreateForm() {
   renderPage();
   await waitFor(() => expect(screen.queryByText("Loading calendar...")).toBeNull());
-  fireEvent.click(screen.getByRole("button", { name: "+ Create Event" }));
+  fireEvent.click(screen.getByRole("button", { name: "New event" }));
   fireEvent.change(screen.getByPlaceholderText("Unavailable"), { target: { value: "Hearing" } });
 }
 
@@ -117,7 +123,7 @@ describe("Schedule tab: the times a lawyer types are local time", () => {
     const start = localAt(today, 13, 30);
     const end = localAt(today, 15);
     serve([ownBlock(start, end, "Hearing")]);
-    renderPage();
+    renderMonth();
 
     fireEvent.click(await screen.findByTitle(/^Hearing ·/));
     fireEvent.click(screen.getByRole("button", { name: "Edit" }));
@@ -135,7 +141,7 @@ describe("Schedule tab: the times a lawyer types are local time", () => {
   it("keeps the local time of day when a block is dragged to another day", async () => {
     const target = today < 28 ? today + 1 : today - 1;
     serve([ownBlock(localAt(today, 7, 30), localAt(today, 8, 30), "Early call")]);
-    renderPage();
+    renderMonth();
 
     const chip = await screen.findByTitle(/^Early call ·/);
     const cell = screen.getByText(String(target), { selector: "div" }).parentElement!.parentElement!;
