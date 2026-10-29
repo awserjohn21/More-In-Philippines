@@ -15,6 +15,9 @@
 -- before first boot; see docker-compose.deploy.yaml.
 --
 
+-- Made-up CI fixture, written by webrtc/scripts/gitworkshop/make-clean-fixture.py
+-- from the real dump.sql: every personal value is made up; ids, statuses, dates and
+-- amounts are kept.
 --
 -- PostgreSQL database dump
 --
