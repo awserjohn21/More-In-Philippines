@@ -39,8 +39,7 @@ import { usePracticeAreas } from '../../Utils/practiceAreas';
 const LawyersPage: React.FC = () => {
   const { areas: practiceAreaOptions } = usePracticeAreas();
   const embedded = useIsEmbedded();
-  // notice/clearNotice are added to useEmbedSheet by the Routes owner; read defensively until both land.
-  const sheet = useEmbedSheet() as ReturnType<typeof useEmbedSheet> & { notice?: string | null; clearNotice?: () => void };
+  const sheet = useEmbedSheet();
   const [lawyers, setLawyers] = useState<Lawyer[]>([]);
   const { status: locationStatus, geohash: clientGeohash, accuracyMeters: locationAccuracy } = useGeolocation();
   const [isLoading, setIsLoading] = useState(true);
@@ -317,7 +316,7 @@ const LawyersPage: React.FC = () => {
             onSelectArea={(a) => setSelectedSpecializations(a ? [a] : [])}
             onBook={handleSelectLawyer}
             notice={sheet.notice ?? null}
-            onDismissNotice={() => sheet.clearNotice?.()}
+            onDismissNotice={() => sheet.clearNotice()}
           />
         )}
         <Container maxWidth="lg" sx={embedded ? { pt: 2 } : undefined}>
