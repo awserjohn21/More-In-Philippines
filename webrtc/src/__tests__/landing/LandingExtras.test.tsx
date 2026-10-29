@@ -4,6 +4,8 @@ import { LandingMascot, LandingPromos, PracticeAreaTiles } from '../../component
 import {
   OBJECTION_KEYS, OBJECTION_LINES, STARE_LINE, STARE_MS, pickLine,
 } from '../../components/Landing/landingTips';
+import { APRIL_TIPS } from '../../components/Landing/landingTips';
+import { NEW_YEAR_TIP, PAROL_TIP } from '../../components/Landing/seasonal';
 import { areaCounts } from '../../components/Landing/areaCounts';
 import type { Lawyer } from '../../components/Client/Lawyers/LawyerCard';
 
@@ -123,5 +125,36 @@ describe('landing mascot asides', () => {
     fireEvent.mouseEnter(mascot());
     act(() => { jest.advanceTimersByTime(STARE_MS); });
     expect(bubble()).toBe(STARE_LINE);
+  });
+});
+
+describe('landing mascot seasons', () => {
+  afterEach(() => jest.useRealTimers());
+  const at = (y: number, m: number, d: number) => jest.useFakeTimers().setSystemTime(new Date(y, m, d, 12));
+  const bubble = () => screen.getByTestId('landing-mascot-tip').textContent ?? '';
+
+  it('opens with the seasonal tip once, then the normal rotation', () => {
+    at(2026, 11, 20);
+    render(<LandingMascot />);
+    expect(bubble()).toBe(PAROL_TIP);
+    fireEvent.click(screen.getByRole('button', { name: /Boop the mascot/ }));
+    expect(bubble()).not.toBe(PAROL_TIP);
+  });
+
+  it('greets the new year, and uses the legalese tips on 1 April', () => {
+    at(2027, 0, 1);
+    const { unmount } = render(<LandingMascot />);
+    expect(bubble()).toBe(NEW_YEAR_TIP);
+    unmount();
+    at(2026, 3, 1);
+    render(<LandingMascot />);
+    expect(APRIL_TIPS).toContain(bubble());
+  });
+
+  it('says nothing special on an ordinary day', () => {
+    at(2026, 5, 10);
+    render(<LandingMascot />);
+    expect([PAROL_TIP, NEW_YEAR_TIP]).not.toContain(bubble());
+    expect(APRIL_TIPS).not.toContain(bubble());
   });
 });

@@ -38,3 +38,17 @@ export function pickLine(lines: string[], previous: string | null, random: () =>
   const pool = lines.length > 1 ? lines.filter((l) => l !== previous) : lines;
   return pool[Math.floor(random() * pool.length)];
 }
+
+/** The tip rotation on 1 April. */
+export const APRIL_TIPS = [
+  'The party of the first part wishes you good morning.',
+  'Whereas the visitor seeks counsel, the directory hereinbelow is provided.',
+  'Notwithstanding the foregoing, the mascot remains adorable.',
+  'The undersigned hereby boops the visitor, hereinafter "the booped".',
+  'Let it be known, in witness whereof, that this mascot is made of paper.',
+  'Said mascot reserves the right to hop, severally and without notice.',
+  'Heretofore unmentioned: the mascot enjoys a good footnote.',
+] as const;
+
+export const NO_RESULTS_LINE = 'No precedent found. Try a broader search?';
+export const LAST_PAGE_LINE = "You've reached the end of the record.";

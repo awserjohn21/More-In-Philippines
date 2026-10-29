@@ -7,7 +7,8 @@ import ChevronRightIcon from '@mui/icons-material/ChevronRight';
 import { useProductName } from '../States/BrandingState';
 import type { Lawyer } from '../Client/Lawyers/LawyerCard';
 import { areaCounts } from './areaCounts';
-import { LANDING_TIPS, OBJECTION_KEYS, OBJECTION_LINES, STARE_LINE, STARE_MS, TIP_MS, pickLine } from './landingTips';
+import { LAST_PAGE_LINE, NO_RESULTS_LINE, OBJECTION_KEYS, OBJECTION_LINES, STARE_LINE, STARE_MS, TIP_MS, pickLine } from './landingTips';
+import { seasonalProp, seasonalTip, tipsFor } from './seasonal';
 import PaperMascot from '../Mascot/PaperMascot';
 import { mascotSx, useBoop } from '../Mascot/mascotMotion';
 
@@ -167,9 +168,18 @@ export function LandingPromos({ layout }: { layout: 'stack' | 'strip' }) {
 /** The paper mascot with a magnifying glass and a short tip, under the practice areas in the
  *  side column (web only). Shrinks on shorter windows and hides only on very short ones, so it never pushes
  *  the column into scrolling. */
-export function LandingMascot() {
+export function LandingMascot({ noResults = false, pageTurn = null }: { noResults?: boolean; pageTurn?: { n: number; last: boolean } | null }) {
   const { booping, boop } = useBoop();
-  const [tip, setTip] = useState(0);
+  // Fixed for the page load: the day's tip list, and a seasonal first tip shown once.
+  const [today] = useState(() => new Date());
+  const tips = useMemo(() => tipsFor(today), [today]);
+  const prop = useMemo(() => seasonalProp(today), [today]);
+  const [lead, setLead] = useState<string | null>(() => seasonalTip(today));
+  const [tip, setTipRaw] = useState(0);
+  const setTip = (next: (i: number) => number) => {
+    setLead(null);
+    setTipRaw(next);
+  };
   const [paused, setPaused] = useState(false);
   const reduceMotion = useMediaQuery('(prefers-reduced-motion: reduce)');
   // A line said outside the tip rotation; `n` re-keys it so a repeat still animates in.
@@ -209,9 +219,21 @@ export function LandingMascot() {
   // moves to the next one).
   useEffect(() => {
     if (paused || reduceMotion) return;
-    const id = window.setInterval(() => setTip((i) => (i + 1) % LANDING_TIPS.length), TIP_MS);
+    const id = window.setInterval(() => setTip((i) => (i + 1) % tips.length), TIP_MS);
     return () => window.clearInterval(id);
-  }, [paused, reduceMotion]);
+  }, [paused, reduceMotion, tips.length]);
+
+  // Reactions to the lawyer list; `say` is read through a ref so only the cue re-runs these.
+  const cue = useRef({ say, boop });
+  cue.current = { say, boop };
+  useEffect(() => {
+    if (noResults) cue.current.say(NO_RESULTS_LINE);
+  }, [noResults]);
+  useEffect(() => {
+    if (!pageTurn) return;
+    cue.current.boop();
+    if (pageTurn.last) cue.current.say(LAST_PAGE_LINE);
+  }, [pageTurn]);
 
   const pause = { onMouseEnter: () => setPaused(true), onMouseLeave: () => setPaused(false), onFocus: () => setPaused(true), onBlur: () => setPaused(false) };
 
@@ -277,7 +299,7 @@ export function LandingMascot() {
             '@media (prefers-reduced-motion: reduce)': { animation: 'none' },
           }}
         >
-          {aside ? aside.text : LANDING_TIPS[tip]}
+          {aside ? aside.text : lead ?? tips[tip]}
         </Typography>
       </Box>
       <Box
@@ -285,7 +307,7 @@ export function LandingMascot() {
         type="button"
         onClick={() => {
           boop();
-          setTip((i) => (i + 1) % LANDING_TIPS.length);
+          setTip((i) => (i + 1) % tips.length);
         }}
         aria-label="Boop the mascot for another tip"
         onMouseEnter={restartStare}
@@ -302,7 +324,7 @@ export function LandingMascot() {
           '& svg': { ...mascotSx['& svg'], width: 168 },
         }}
       >
-        <PaperMascot mood="finder" booping={booping} />
+        <PaperMascot mood="finder" booping={booping} prop={prop} />
       </Box>
     </Box>
   );
