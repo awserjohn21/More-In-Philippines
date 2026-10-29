@@ -16,6 +16,9 @@ import { getAccountInfoKey, normalizeWireRole, type AuthContextRole } from "../U
 
 const ROLES: AuthContextRole[] = ["client", "lawyer", "paralegal", "super_admin"];
 
+// The MoreInLaw app's own screen colour, so the frame and the app read as one surface.
+const APP_BACKGROUND = "#12181B";
+
 const shortNpub = (npub: string) => `${npub.slice(0, 12)}…${npub.slice(-6)}`;
 
 /** npubs of accounts this browser already holds, other than `pubkeyHex`. */
@@ -168,7 +171,17 @@ export default function VdBridgeNavigator() {
   };
 
   return (
-    <Dialog open onClose={cancel} maxWidth="xs" fullWidth>
+    <Dialog
+      open
+      onClose={cancel}
+      maxWidth="xs"
+      fullWidth
+      /* Inside the app the question opens on the signed-out landing page, whose own light header and
+         lawyer carousel showed through and read as the wrong screen. The app's background hides it,
+         so the question looks like part of the app. A link keeps the page visible: there the person
+         chose to open this site. */
+      slotProps={fromLink ? undefined : { backdrop: { sx: { backgroundColor: APP_BACKGROUND } } }}
+    >
       <DialogTitle>Sign in from the MoreInLaw app?</DialogTitle>
       <DialogContent>
         <Typography gutterBottom>
