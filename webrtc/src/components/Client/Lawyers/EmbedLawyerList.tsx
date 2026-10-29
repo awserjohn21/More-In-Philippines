@@ -3,14 +3,16 @@
 // sheet. It also shows the "You're booked" / "Pending review" notice handed back when a booking sheet
 // closes. If lawyers seem missing, check the search text, the location, the practice area and the page.
 import { useMemo, useState } from 'react';
-import { Alert, Box, Button, ButtonBase, InputBase, Stack, Typography } from '@mui/material';
+import { Alert, Box, ButtonBase, InputBase, Stack, Typography } from '@mui/material';
 import SearchIcon from '@mui/icons-material/Search';
 import ChevronRightIcon from '@mui/icons-material/ChevronRight';
 import PlaceOutlinedIcon from '@mui/icons-material/PlaceOutlined';
 import { InitialsAvatar } from '../../Utils/LawyerPrimitives';
+import { PhonePager } from '../../SuperAdmin/hostChrome';
 import type { Lawyer } from './LawyerCard';
 
-const PAGE_SIZE = 10;
+// Five cards fit a phone screen; more turns the list into a long scroll.
+const PAGE_SIZE = 5;
 const SERIF = '"Cormorant Garamond", Georgia, serif';
 const MONO = '"DM Mono", ui-monospace, monospace';
 
@@ -142,17 +144,7 @@ export default function EmbedLawyerList({
             </Stack>
           </ButtonBase>
         ))}
-        {pages > 1 && (
-          <Stack direction="row" sx={{ alignItems: 'center', justifyContent: 'space-between', pt: 0.5 }}>
-            <Button variant="outlined" color="inherit" aria-label="Previous page" disabled={current === 0} onClick={() => setPage(current - 1)} sx={{ minHeight: 38, borderColor: 'divider' }}>
-              Previous
-            </Button>
-            <Typography sx={{ fontFamily: MONO, fontSize: 12, color: 'text.secondary' }}>Page {current + 1} of {pages}</Typography>
-            <Button variant="outlined" color="inherit" aria-label="Next page" disabled={current >= pages - 1} onClick={() => setPage(current + 1)} sx={{ minHeight: 38, borderColor: 'divider' }}>
-              Next
-            </Button>
-          </Stack>
-        )}
+        <PhonePager page={current} pageCount={pages} onChange={setPage} />
       </Box>
     </Box>
   );

@@ -68,20 +68,20 @@ describe("EmbedLawyerList", () => {
       image: "",
     }));
 
-    it("shows one page of ten and keeps the full count in the heading", () => {
+    it("shows one page of five and keeps the full count in the heading", () => {
       setup({ lawyers: many });
       expect(screen.getByText("25 lawyers available")).toBeInTheDocument();
-      expect(screen.getByText("Atty. Lawyer 10")).toBeInTheDocument();
-      expect(screen.queryByText("Atty. Lawyer 11")).not.toBeInTheDocument();
-      expect(screen.getByText("Page 1 of 3")).toBeInTheDocument();
+      expect(screen.getByText("Atty. Lawyer 05")).toBeInTheDocument();
+      expect(screen.queryByText("Atty. Lawyer 06")).not.toBeInTheDocument();
+      expect(screen.getByText("Page 1 of 5")).toBeInTheDocument();
     });
 
     it("next and previous move between pages", () => {
       setup({ lawyers: many });
       fireEvent.click(screen.getByRole("button", { name: "Next page" }));
-      expect(screen.getByText("Atty. Lawyer 11")).toBeInTheDocument();
-      expect(screen.queryByText("Atty. Lawyer 10")).not.toBeInTheDocument();
-      expect(screen.getByText("Page 2 of 3")).toBeInTheDocument();
+      expect(screen.getByText("Atty. Lawyer 06")).toBeInTheDocument();
+      expect(screen.queryByText("Atty. Lawyer 05")).not.toBeInTheDocument();
+      expect(screen.getByText("Page 2 of 5")).toBeInTheDocument();
       fireEvent.click(screen.getByRole("button", { name: "Previous page" }));
       expect(screen.getByText("Atty. Lawyer 01")).toBeInTheDocument();
     });
@@ -89,8 +89,8 @@ describe("EmbedLawyerList", () => {
     it("searching goes back to page one and hides the pager when one page is enough", () => {
       setup({ lawyers: many });
       fireEvent.click(screen.getByRole("button", { name: "Next page" }));
-      fireEvent.change(screen.getByRole("searchbox"), { target: { value: "Lawyer 2" } });
-      expect(screen.getByText("Atty. Lawyer 20")).toBeInTheDocument();
+      fireEvent.change(screen.getByRole("searchbox"), { target: { value: "Lawyer 23" } });
+      expect(screen.getByText("Atty. Lawyer 23")).toBeInTheDocument();
       expect(screen.queryByRole("button", { name: "Next page" })).not.toBeInTheDocument();
     });
 

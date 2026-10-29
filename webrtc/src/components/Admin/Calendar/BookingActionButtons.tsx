@@ -30,6 +30,7 @@ export default function BookingActionButtons({
   onActed,
   showProofHint = true,
   stretch = false,
+  acceptDecline = false,
 }: {
   bookingId: number;
   onActed: () => void | Promise<void>;
@@ -37,6 +38,8 @@ export default function BookingActionButtons({
   showProofHint?: boolean;
   /** Phone width: the two buttons share the row and are tall enough to tap. */
   stretch?: boolean;
+  /** The phone app's wording, matching the reschedule cards beside these. Same actions. */
+  acceptDecline?: boolean;
 }) {
   const [acting, setActing] = useState(false);
   const [declineOpen, setDeclineOpen] = useState(false);
@@ -83,17 +86,17 @@ export default function BookingActionButtons({
           onClick={() => act('confirm')}
           sx={stretch ? { flex: 1, minHeight: 44 } : undefined}
         >
-          {acting ? 'Working…' : 'Verify'}
+          {acting ? 'Working…' : acceptDecline ? 'Accept' : 'Verify'}
         </Button>
         <Button
           variant="outlined"
-          color="error"
+          color={acceptDecline ? 'inherit' : 'error'}
           size="small"
           disabled={acting}
           onClick={() => setDeclineOpen(true)}
-          sx={stretch ? { flex: 1, minHeight: 44 } : undefined}
+          sx={stretch ? { flex: 1, minHeight: 44, ...(acceptDecline && { borderColor: 'divider' }) } : undefined}
         >
-          Reject
+          {acceptDecline ? 'Decline' : 'Reject'}
         </Button>
       </Box>
 

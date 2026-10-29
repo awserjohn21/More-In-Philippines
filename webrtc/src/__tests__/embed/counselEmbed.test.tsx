@@ -73,6 +73,14 @@ describe("Counsel tab in the embed", () => {
     expect(within(card).getByRole("button", { name: "Book" })).toBeInTheDocument();
   });
 
+  it("leaves the title to the embedding app, and makes Book the main action", async () => {
+    renderAt("/app/admin/counsel");
+    const card = (await screen.findByRole("heading", { name: "Maria Santos" })).closest("article") as HTMLElement;
+    expect(screen.queryByRole("heading", { name: "Counsel network" })).not.toBeInTheDocument();
+    expect(within(card).getByRole("button", { name: "Book" })).toHaveClass("MuiButton-contained");
+    expect(within(card).getByRole("button", { name: "Refer a matter" })).toHaveClass("MuiButton-outlined");
+  });
+
   it("opens the booking sheet from Book", async () => {
     renderAt("/app/admin/counsel");
     fireEvent.click(await screen.findByRole("button", { name: "Book" }));

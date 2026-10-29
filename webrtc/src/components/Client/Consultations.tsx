@@ -15,6 +15,10 @@ import { ConsultationCard, type Consultation } from './Home';
 import EmbedConsultationCard from './EmbedConsultationCard';
 import { useMyConsultations } from './useMyConsultations';
 import { CollapsibleSection } from '../Utils/LawyerPrimitives';
+import { PhonePager } from '../SuperAdmin/hostChrome';
+
+// Five cards fit a phone screen; more turns the list into a long scroll.
+const EMBED_PAGE_SIZE = 5;
 import { paywallFetch } from '../Utils/paywallClient';
 import JoinSessionPreview from '../Video/JoinSessionPreview';
 
@@ -60,6 +64,23 @@ export default function ConsultationsPage() {
   // rows are only a fallback for the moment before the totals arrive.
   const completedCount = totals?.completed ?? past.length;
   const cancelledCount = totals?.cancelled ?? cancelled.length;
+  const [embedPageIndex, setEmbedPageIndex] = useState(0);
+  const embedPage = useMemo(() => {
+    const loaded = tab === 'upcoming'
+      ? [...pendingVerification, ...scheduled]
+      // Cancelled rows wait until every completed one is in, so the pages keep the server's order.
+      : hasMore.completed ? past : [...past, ...cancelled];
+    const total = tab === 'upcoming' ? loaded.length : completedCount + cancelledCount;
+    const pages = Math.max(1, Math.ceil(total / EMBED_PAGE_SIZE));
+    const page = Math.min(embedPageIndex, pages - 1);
+    const end = (page + 1) * EMBED_PAGE_SIZE;
+    return { items: loaded.slice(page * EMBED_PAGE_SIZE, end), total, pages, page, short: loaded.length < Math.min(total, end) };
+  }, [tab, pendingVerification, scheduled, past, cancelled, hasMore.completed, completedCount, cancelledCount, embedPageIndex]);
+  useEffect(() => {
+    if (!embedded || tab !== 'completed' || !embedPage.short) return;
+    if (hasMore.completed) { if (!loadingMore.completed) void loadMore('completed'); }
+    else if (hasMore.cancelled && !loadingMore.cancelled) void loadMore('cancelled');
+  }, [embedded, tab, embedPage.short, hasMore.completed, hasMore.cancelled, loadingMore.completed, loadingMore.cancelled, loadMore]);
   const consultHours = Math.round((totals?.completedMinutes ?? past.reduce((sum, c) => sum + c.duration, 0)) / 60);
 
   /** One row of GET /client-payments — both payment rails, newest first. */
@@ -145,7 +166,7 @@ export default function ConsultationsPage() {
                 exclusive
                 fullWidth
                 value={tab}
-                onChange={(_, v) => v && setTab(v)}
+                onChange={(_, v) => { if (v) { setTab(v); setEmbedPageIndex(0); } }}
                 aria-label="Consultation list"
                 sx={{
                   mb: 2, p: '3px', gap: '3px', bgcolor: 'background.paper', border: 1, borderColor: 'divider', borderRadius: 2,
@@ -171,23 +192,10 @@ export default function ConsultationsPage() {
 
             {embedded && (
               <Box sx={{ display: 'grid', gap: 1.75, mb: 4 }}>
-                {tab === 'upcoming' ? (
-                  pendingVerification.length + scheduled.length === 0
-                    ? <EmptyNote text="No upcoming consultations." />
-                    : [...pendingVerification, ...scheduled].map(c => <CardView key={c.id} consultation={c} onChanged={refetch} />)
-                ) : (
-                  <>
-                    {past.length + cancelled.length === 0 && <EmptyNote text="No completed consultations." />}
-                    {past.map(c => <CardView key={c.id} consultation={c} onChanged={refetch} />)}
-                    {hasMore.completed && (
-                      <LoadMoreButton remaining={completedCount - past.length} loading={loadingMore.completed} onClick={() => { void loadMore('completed'); }} />
-                    )}
-                    {cancelled.map(c => <CardView key={c.id} consultation={c} onChanged={refetch} />)}
-                    {hasMore.cancelled && (
-                      <LoadMoreButton remaining={cancelledCount - cancelled.length} loading={loadingMore.cancelled} onClick={() => { void loadMore('cancelled'); }} />
-                    )}
-                  </>
-                )}
+                {embedPage.total === 0
+                  ? <EmptyNote text={tab === 'upcoming' ? 'No upcoming consultations.' : 'No completed consultations.'} />
+                  : embedPage.items.map(c => <CardView key={c.id} consultation={c} onChanged={refetch} />)}
+                <PhonePager page={embedPage.page} pageCount={embedPage.pages} onChange={setEmbedPageIndex} />
               </Box>
             )}
             {!embedded && <>

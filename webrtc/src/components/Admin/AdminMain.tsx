@@ -46,6 +46,10 @@ import {
 import type { RoomRow } from "../Utils/RoomUtils"
 import type { BookingResponse } from "./Calendar/LawyerCalendar"
 import { alpha } from "@mui/material/styles";
+import { PhonePager } from "../SuperAdmin/hostChrome";
+
+// Five cards fit a phone screen; more turns the list into a long scroll.
+const EMBED_PAGE_SIZE = 5
 
 const MAX_USERS = 5;
 
@@ -87,6 +91,7 @@ const AdminMain = () => {
     const sheet = useEmbedSheet()
     const embedded = useIsEmbedded()
     const [embedTab, setEmbedTab] = useState<"requests" | "calendar">("requests")
+    const [embedRequestPage, setEmbedRequestPage] = useState(0)
     const [name, setName] = useState("")
     const [room, setRoom] = useState<UserRoom | null>(null)
     const [roomLoading, setRoomLoading] = useState(true)
@@ -513,6 +518,7 @@ const AdminMain = () => {
                         bookingId={item.data.id}
                         showProofHint={false}
                         stretch
+                        acceptDecline
                         onActed={() => setRequests((prev) => prev.filter((x) => x.id !== item.data.id))}
                     />
                 ) : (
@@ -528,6 +534,9 @@ const AdminMain = () => {
 
     if (embedded) {
         const cards = groups.flatMap((g) => g.items.map((item) => embedRequestCard(item, g.key === "passed")))
+        const requestPages = Math.max(1, Math.ceil(cards.length / EMBED_PAGE_SIZE))
+        // Accepting or declining shrinks the list and can leave the page past the end.
+        const requestPage = Math.min(embedRequestPage, requestPages - 1)
         const tiles: [string, number][] = [["Pending", counts.all], ["Today", bookedToday.length], ["Notices", data?.length ?? 0]]
         return (
             <Box sx={{ bgcolor: "background.default", display: "flex", flexDirection: "column" }}>
@@ -573,45 +582,17 @@ const AdminMain = () => {
                     ) : requestsLoading ? (
                         <Skeleton variant="rounded" height={120} sx={{ borderRadius: "12px" }} />
                     ) : cards.length === 0 ? (
-                        <Typography variant="body2" color="text.disabled">You&apos;re all caught up.</Typography>
+                        <Box sx={{ textAlign: "center", py: 2.75, border: "1px dashed", borderColor: "divider", borderRadius: "8px", color: "text.secondary", fontSize: 14 }}>
+                            You&apos;re all caught up.
+                        </Box>
                     ) : (
                         <>
-                            <Typography variant="body2" color="text.secondary">{PROOF_HINT}</Typography>
-                            {cards}
+                            {cards.slice(requestPage * EMBED_PAGE_SIZE, (requestPage + 1) * EMBED_PAGE_SIZE)}
+                            <PhonePager page={requestPage} pageCount={requestPages} onChange={setEmbedRequestPage} />
                         </>
                     )}
 
                     {roomCard()}
-
-                    <Box sx={{ ...panelSx, p: 1.75, display: "grid", gap: 1 }}>
-                        <Typography sx={overline}>Today</Typography>
-                        {bookedToday.length === 0 ? (
-                            <Typography variant="body2" color="text.disabled">No sessions today.</Typography>
-                        ) : bookedToday.map((e) => {
-                            const w = slotWhen(e.start_time, e.end_time, now)
-                            return (
-                                <Box key={e.id} sx={{ display: "flex", gap: 1.5, alignItems: "baseline" }}>
-                                    <Typography sx={{ width: 76, flexShrink: 0, fontFamily: '"DM Mono", monospace', fontSize: 14 }}>{w.time.split(" – ")[0]}</Typography>
-                                    <Typography sx={{ fontWeight: 600, overflowWrap: "anywhere" }}>{sessionName(e)}</Typography>
-                                </Box>
-                            )
-                        })}
-                    </Box>
-
-                    <Box sx={{ ...panelSx, p: 1.75, display: "grid", gap: 1 }}>
-                        <Typography sx={overline}>Coming up</Typography>
-                        {comingUp.length === 0 ? (
-                            <Typography variant="body2" color="text.disabled">Nothing booked yet.</Typography>
-                        ) : comingUp.map((e) => {
-                            const w = slotWhen(e.start_time, e.end_time, now)
-                            return (
-                                <Box key={e.id}>
-                                    <Typography sx={{ fontWeight: 600, fontSize: 14 }}>{w.day} · {w.time}</Typography>
-                                    <Typography variant="body2" color="text.secondary" sx={{ overflowWrap: "anywhere" }}>{sessionName(e)}</Typography>
-                                </Box>
-                            )
-                        })}
-                    </Box>
 
                     {!dataLoading && data && data.length > 0 && (
                         <Box sx={{ display: "grid", gap: 1 }}>

@@ -197,4 +197,31 @@ describe('Consultations on the phone (/app)', () => {
     renderPage();
     expect(await screen.findByText('No upcoming consultations.')).toBeInTheDocument();
   });
+
+  it('pages upcoming consultations five at a time', async () => {
+    const [, upcoming] = makeBookings();
+    serve({ active: Array.from({ length: 7 }, (_, n) => ({ ...upcoming, id: 500 + n })) });
+    renderPage();
+    expect(await screen.findByText('Page 1 of 2')).toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: /npub1mic…helle/ })).toHaveLength(5);
+    await userEvent.click(screen.getByRole('button', { name: 'Next page' }));
+    expect(screen.getAllByRole('button', { name: /npub1mic…helle/ })).toHaveLength(2);
+  });
+
+  it('pages completed ones too, fetching the next batch from the server when a page needs it', async () => {
+    const [, , past] = makeBookings();
+    const batch = (from: number, n: number) => Array.from({ length: n }, (_, i) => ({ ...past, id: from + i }));
+    serve({
+      active: [],
+      completed: { items: batch(600, 5), next_cursor: { before_start: past.start_time, before_id: 600 } },
+      morePages: { 600: { items: batch(700, 2), next_cursor: null } },
+      summary: { completed: 7, completed_minutes: 0, cancelled: 0 },
+    });
+    renderPage();
+    await userEvent.click(await screen.findByRole('button', { name: 'Completed' }));
+    expect(await screen.findByText('Page 1 of 2')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Next page' }));
+    expect(await screen.findAllByRole('button', { name: /npub1jam…james/ })).toHaveLength(2);
+    expect(screen.queryByRole('button', { name: /Load more/i })).not.toBeInTheDocument();
+  });
 });
