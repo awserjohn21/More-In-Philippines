@@ -12,7 +12,7 @@ import type { AppCalendarEvent } from "../Calendar/calendarTypes";
 import type { BookingResponse } from "./Calendar/LawyerCalendar";
 import { clientLabel, type LawyerBooking } from "./dashboardRequests";
 
-const WEEKDAYS_ONLY = [0, 6];
+const WEEKDAYS_ONLY: (0 | 6)[] = [0, 6];
 
 export default function EmbedWeekCalendar({
   weekEvents, requests, clientNames,

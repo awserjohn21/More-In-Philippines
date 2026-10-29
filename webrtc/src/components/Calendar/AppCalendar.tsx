@@ -29,7 +29,7 @@ export interface AppCalendarProps {
    * resource view, or restrict a role to Day/Week/Month with no resource view at all. */
   availableViews?: string[];
   /** Weekdays (0 = Sunday) left out of the week grid. Read once at mount, like the view itself. */
-  hiddenDays?: number[];
+  hiddenDays?: (0 | 1 | 2 | 3 | 4 | 5 | 6)[];
   resources?: { id: string; title: string }[];
   businessHours?: { daysOfWeek: number[]; startTime: string; endTime: string }[];
   slotDuration?: string;
