@@ -34,3 +34,29 @@ describe("Status header", () => {
     expect(await screen.findByText(/Could not load service status/)).toBeInTheDocument();
   });
 });
+
+describe("Status banner aside", () => {
+  const respond = (overall: string) => {
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ overall, generatedAt: "2026-01-01T00:00:00Z", components: [], incidents: [] }),
+    }) as unknown as typeof fetch;
+  };
+
+  it("sustains all systems when everything is up", async () => {
+    respond("operational");
+    renderPage();
+    expect(await screen.findByText(/All systems sustained\./)).toBeInTheDocument();
+  });
+
+  it("goes into recess during an outage, and stays quiet when only degraded", async () => {
+    respond("major_outage");
+    const { unmount } = renderPage();
+    expect(await screen.findByText(/Court is in recess\. We're on it\./)).toBeInTheDocument();
+    unmount();
+    respond("degraded");
+    renderPage();
+    await screen.findByText(/Checked every minute/);
+    expect(screen.queryByText(/Court is in recess/)).not.toBeInTheDocument();
+  });
+});

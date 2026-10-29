@@ -37,9 +37,17 @@ import {
   type ComponentStatus,
   type DayState,
   type Incident,
+  type OverallState,
   type StatusResponse, COMPONENT_DESCRIPTION } from './statusModel';
 
 const POLL_MS = 60_000;
+
+// A dry aside appended to the banner's caption, so the banner keeps its size.
+const OVERALL_QUIP: Partial<Record<OverallState, string>> = {
+  operational: 'All systems sustained.',
+  partial_outage: "Court is in recess. We're on it.",
+  major_outage: "Court is in recess. We're on it.",
+};
 
 function stateColor(theme: Theme, state: ComponentState | DayState): string {
   switch (state) {
@@ -267,6 +275,7 @@ export default function StatusPage() {
                 <Typography variant="caption" color="text.secondary">
                   Checked every minute. Updated {new Date(data.generatedAt).toLocaleTimeString()}
                   {failed ? ' (last refresh failed)' : ''}
+                  {OVERALL_QUIP[data.overall] ? ` ${OVERALL_QUIP[data.overall]}` : ''}
                 </Typography>
               </Box>
             </Paper>

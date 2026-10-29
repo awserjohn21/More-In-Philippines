@@ -10,13 +10,15 @@ interface StatusPageProps {
   title: string;
   body: string;
   actions?: ReactNode;
+  /** A small extra line under the body. */
+  note?: ReactNode;
   /** Centre in the whole viewport. Leave off inside a parent that already sizes it. */
   fill?: boolean;
 }
 
 /** One layout for every status page. It takes no router, so the error boundary, which sits
  *  above the Router, can use it too. */
-export default function StatusPage({ code, face, title, body, actions, fill = false }: StatusPageProps) {
+export default function StatusPage({ code, face, title, body, actions, note, fill = false }: StatusPageProps) {
   const { booping, boop } = useBoop();
   return (
     <Box
@@ -56,6 +58,7 @@ export default function StatusPage({ code, face, title, body, actions, fill = fa
       <Typography variant="body1" color="text.secondary" sx={{ maxWidth: "36ch" }}>
         {body}
       </Typography>
+      {note}
       {actions && <Box sx={{ display: "flex", flexWrap: "wrap", justifyContent: "center", gap: 1.25, mt: 2.5 }}>{actions}</Box>}
     </Box>
   );

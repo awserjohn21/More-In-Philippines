@@ -1,5 +1,6 @@
 import type { CSSProperties, ReactNode } from "react";
 import { MASCOT_FACES } from "./mascotFaces";
+import type { SeasonalProp } from "../Landing/seasonal";
 import type { Brows, Expression, MascotMood, Mouth } from "./mascotFaces";
 
 // MoreInLaw - Offline's paper mascot, copied with its colours so it looks the same in both apps. Fixed
@@ -157,10 +158,33 @@ const PROPS: Record<MascotMood, { held: ReactNode; loose: ReactNode }> = {
   },
 };
 
+// A seasonal prop replaces the held one: a parol (five-point star lantern) or a year sign.
+const SeasonalHeld = ({ prop }: { prop: SeasonalProp }) => (
+  <>
+    <path className="pm-ink" d="M108 98 q16 6 30 -8" fill="none" stroke={ink} strokeWidth="3" strokeLinecap="round" />
+    <g className="pm-prop">
+      {prop.kind === "parol" ? (
+        <>
+          <line className="pm-ink" x1="138" y1="90" x2="138" y2="76" stroke={ink} strokeWidth="1.5" />
+          <path d="M138 52 L142 65 L156 65 L145 73 L149 87 L138 79 L127 87 L131 73 L120 65 L134 65 Z" fill={goldBright} stroke={gold} strokeWidth="1.5" strokeLinejoin="round" />
+          <path d="M138 87 l-3 8 M138 87 v9 M138 87 l3 8" fill="none" stroke={blush} strokeWidth="1.6" strokeLinecap="round" />
+        </>
+      ) : (
+        <>
+          <line className="pm-ink" x1="138" y1="90" x2="138" y2="62" stroke={ink} strokeWidth="3" strokeLinecap="round" />
+          <rect x="120" y="44" width="36" height="20" rx="3" fill={paperDeep} stroke={gold} strokeWidth="2" />
+          <text x="138" y="58" textAnchor="middle" fontFamily="DM Mono, ui-monospace, monospace" fontSize="11" fontWeight="600" fill={ink}>{prop.text}</text>
+        </>
+      )}
+    </g>
+  </>
+);
+
 /** Draws one mascot mood. Place it inside an element carrying `mascotSx`. */
-export default function PaperMascot({ mood, booping = false }: { mood: MascotMood; booping?: boolean }) {
+export default function PaperMascot({ mood, booping = false, prop = null }: { mood: MascotMood; booping?: boolean; prop?: SeasonalProp | null }) {
   const face = MASCOT_FACES[mood];
-  const { held, loose } = PROPS[mood];
+  const { held: moodHeld, loose } = PROPS[mood];
+  const held = prop ? <SeasonalHeld prop={prop} /> : moodHeld;
   return (
     <svg viewBox="-18 4 180 136" role="img" aria-label={face.label}>
       <circle className="pm-halo" cx="72" cy="74" r="58" />

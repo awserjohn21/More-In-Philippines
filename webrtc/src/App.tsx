@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Box, Button, Chip, Container, InputAdornment, TextField, Typography, useMediaQuery, useTheme, alpha } from '@mui/material';
 import SearchIcon from '@mui/icons-material/Search';
@@ -26,6 +26,10 @@ function App() {
   const [area, setArea] = useState('');
   const [filterOpen, setFilterOpen] = useState(false);
   const [lawyers, setLawyers] = useState<Lawyer[]>([]);
+  // What the list tells the mascot: no matches, and each page turn (`n` makes repeats distinct).
+  const [noResults, setNoResults] = useState(false);
+  const [pageTurn, setPageTurn] = useState<{ n: number; last: boolean } | null>(null);
+  const onPageTurn = useCallback((last: boolean) => setPageTurn((t) => ({ n: (t?.n ?? 0) + 1, last })), []);
   // Large screens keep the promos in a sticky side column; smaller ones put them above the list.
   const sideColumn = useMediaQuery(theme.breakpoints.up('lg'));
   // From tablet width up the lawyer section fits the screen and pages; a phone scrolls instead.
@@ -222,7 +226,7 @@ function App() {
                     <LandingPromos layout="strip" />
                   </Box>
                 )}
-                <LawyerShowcase id="landing-lawyer-list" query={query} area={area} onLawyers={setLawyers} fitHeight={fitScreen} />
+                <LawyerShowcase id="landing-lawyer-list" query={query} area={area} onLawyers={setLawyers} fitHeight={fitScreen} onSearchEmpty={setNoResults} onPageTurn={onPageTurn} />
                 {/* Phone: the list first, then one "Get started" card; Filter covers practice areas. */}
                 {!fitScreen && (
                   <Box sx={{ mt: 2.5 }}>
@@ -239,7 +243,7 @@ function App() {
                 >
                   <LandingPromos layout="stack" />
                   <PracticeAreaTiles lawyers={lawyers} onPickArea={pickArea} />
-                  <LandingMascot />
+                  <LandingMascot noResults={noResults} pageTurn={pageTurn} />
                 </Box>
               )}
             </Box>
