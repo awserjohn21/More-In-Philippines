@@ -35,6 +35,8 @@ export interface Lawyer {
   geohash?: string;
   distance?: number;
   specialization?: string[];
+  /** Year admitted to the bar, from the lawyer's own profile; absent when they never set it. */
+  practicingSince?: number;
   /** Active (non-revoked) verified-lawyer badge (`account_badges`). */
   hasBadge?: boolean;
 }

@@ -24,7 +24,7 @@ function Option({ on, disabled, title, hint, onClick }: { on: boolean; disabled?
       disabled={disabled}
       onClick={onClick}
       sx={{
-        display: 'flex', alignItems: 'flex-start', gap: 1.5, textAlign: 'left', p: 1.75, borderRadius: 1, border: 1, width: '100%',
+        display: 'flex', alignItems: 'flex-start', justifyContent: 'flex-start', gap: 1.5, textAlign: 'left', p: 1.75, borderRadius: 1, border: 1, width: '100%',
         borderColor: on ? 'primary.main' : 'divider', bgcolor: 'background.paper', opacity: disabled ? 0.55 : 1,
       }}
     >
@@ -73,7 +73,7 @@ export default function PhoneMethodChoice({ lawyerBadged, canUseCode, method, on
       </Box>
       {!PAYMENTS_ENABLED && !lawyerBadged && <Alert severity="info" sx={{ mt: 1.5 }}>{NO_BOOKING_ROUTE_BODY}</Alert>}
       <Box sx={{ position: 'sticky', bottom: 0, mt: 2, pt: 1.5, pb: 2, bgcolor: 'background.default', borderTop: 1, borderColor: 'divider' }}>
-        <Button variant="contained" fullWidth size="large" disabled={!method} onClick={onContinue} sx={{ minHeight: 48 }}>
+        <Button variant="contained" fullWidth size="large" disabled={!method} onClick={onContinue} sx={{ minHeight: 48, textTransform: 'none' }}>
           {method ? 'Continue' : 'Choose how to book'}
         </Button>
       </Box>

@@ -909,7 +909,6 @@ export default function Calendar() {
         {/* ── LEFT PANE ── */}
         <Box
           sx={{
-            ...(embedded && { display: "none" }),
             width: { xs: "100%", md: "42%" },
             p: { xs: 3, sm: 4 },
             borderRight: { md: "1px solid" },
@@ -917,6 +916,8 @@ export default function Calendar() {
             display: "flex",
             flexDirection: "column",
             gap: 2,
+            // Last, so it beats the display above: the sheet header already names the lawyer.
+            ...(embedded && { display: "none" }),
           }}
         >
           {/* Lawyer identity — clickable opens bottom drawer */}

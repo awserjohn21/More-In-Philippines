@@ -17,7 +17,13 @@ jest.mock("../../components/Chat/unreadTitle", () => ({
 }));
 
 function Primary() {
-  return <div data-testid="primary">{useTheme().palette.primary.main}</div>;
+  const theme = useTheme();
+  return (
+    <>
+      <div data-testid="primary">{theme.palette.primary.main}</div>
+      <div data-testid="button-case">{String(theme.typography.button.textTransform ?? "default")}</div>
+    </>
+  );
 }
 
 function renderAuthenticated(path: string) {
@@ -40,6 +46,11 @@ describe("host branding inside the embed", () => {
   it("keeps the parchment primary under /app", () => {
     renderAuthenticated("/app/lawyers");
     expect(screen.getByTestId("primary")).toHaveTextContent("#F1E9D2");
+  });
+
+  it("writes buttons in sentence case under /app, as the prototype does", () => {
+    renderAuthenticated("/app/lawyers");
+    expect(screen.getByTestId("button-case")).toHaveTextContent("none");
   });
 
   it("still applies the host accent outside /app", () => {

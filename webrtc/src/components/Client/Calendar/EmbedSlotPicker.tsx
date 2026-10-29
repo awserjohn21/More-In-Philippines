@@ -100,7 +100,7 @@ export function EmbedSlotPicker({ slotsFor, selectedDate, selectedSlotId, onSele
 export function EmbedContinueBar({ ready, onContinue }: { ready: boolean; onContinue: () => void }) {
   return (
     <Box sx={{ position: 'sticky', bottom: 0, zIndex: 3, mx: -2, mt: 2, px: 2, pt: 1.5, pb: 3, bgcolor: 'background.default', borderTop: 1, borderColor: 'divider' }}>
-      <Button variant="contained" fullWidth size="large" disabled={!ready} onClick={onContinue} sx={{ minHeight: 48 }}>
+      <Button variant="contained" fullWidth size="large" disabled={!ready} onClick={onContinue} sx={{ minHeight: 48, textTransform: 'none' }}>
         {ready ? 'Continue' : 'Pick a time to continue'}
       </Button>
     </Box>

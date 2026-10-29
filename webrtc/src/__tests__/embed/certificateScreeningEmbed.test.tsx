@@ -68,6 +68,13 @@ describe("certificate screening on the phone", () => {
     expect(screen.queryByLabelText("Assign to Lawyer")).not.toBeInTheDocument();
   });
 
+  it("leaves the back link and the title to the sheet around it", async () => {
+    renderAt("/app/screening/certificate-indigency");
+    await screen.findByText("Applying to");
+    expect(screen.queryByRole("button", { name: "Back to Home" })).not.toBeInTheDocument();
+    expect(screen.queryByText("Certificate of Indigency Screening")).not.toBeInTheDocument();
+  });
+
   it("keeps the picker on the normal site", async () => {
     renderAt("/screening/certificate-indigency");
     expect((await screen.findAllByText("Assign to Lawyer")).length).toBeGreaterThan(0);
