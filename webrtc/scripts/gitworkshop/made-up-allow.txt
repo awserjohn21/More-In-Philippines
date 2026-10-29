@@ -74,6 +74,10 @@ npub1paralegaltest00000000000000000000000000000000000000000
 # btcpay_onchain_payments.forward_error when that test ran against the dev database.
 insufficient funds
 
+# The stock placeholder name: 16 test tickets' tickets.name in the dump, and lost_key.rs's
+# unit test (2026-10-28). Not a person (checked 2026-10-29).
+Jane Doe
+
 # The four test lawyers of NOSTR_INTEGRATIONS.md's "Dummy Accounts" (Saul Goodman, Phoenix
 # Wright, Miles Edgeworth, Harvey Specter). Published on purpose: MoreInLaw - Online is the
 # development environment, real users' instances come from MoreInPhilippines (2026-10-27).

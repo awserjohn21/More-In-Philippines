@@ -89,8 +89,10 @@ jobs:
           - host_group_roster.json
           - invites.json
           - lawyer_verification.json
+          - lost_key_reports.json
           - matters.json
           - notifications.json
+          - org_directory.json
           - pro_bono.json
           - referrals.json
           - rooms.json
