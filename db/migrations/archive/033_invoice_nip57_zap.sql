@@ -5,7 +5,7 @@
 -- (see 032_lawyer_nwc_connection.sql's `direct_verification_method`). Many of those same
 -- wallets DO support NIP-57 zaps: the wallet's own LNURL-pay backend accepts a signed
 -- zap request (kind 9734) on the invoice callback and, on settlement, publishes a signed
--- kind 9735 zap receipt to the requested relays. Since MIL - Online already stores every
+-- kind 9735 zap receipt to the requested relays. Since AutoDrafter already stores every
 -- lawyer's Nostr pubkey (`users.npub`), this needs no extra lawyer setup — unlike NWC,
 -- which requires the lawyer to paste a connection string.
 --

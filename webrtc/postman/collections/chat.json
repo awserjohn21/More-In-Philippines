@@ -1,0 +1,2567 @@
+{
+  "info": {
+    "_postman_id": "autodrafter-chat",
+    "name": "autodrafter-chat",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "item": [
+    {
+      "name": "401 - no token on chat conversations",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "exec": [
+              ""
+            ],
+            "type": "text/javascript",
+            "packages": {},
+            "requests": {}
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test(\"Status code is 401\", function () {",
+              "    pm.response.to.have.status(401);",
+              "});",
+              "",
+              "pm.test(\"Body reports missing bearer token\", function () {",
+              "    pm.expect(pm.response.code).to.eql(401);",
+              "    const body = pm.response.json();",
+              "    pm.expect(body).to.have.property(\"error\", \"Missing Authorization bearer token\");",
+              "});"
+            ],
+            "type": "text/javascript",
+            "packages": {},
+            "requests": {}
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/api/chat/conversations",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "chat",
+            "conversations"
+          ]
+        },
+        "auth": {
+          "type": "noauth"
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "401 - no token on chat send",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "exec": [
+              ""
+            ],
+            "type": "text/javascript",
+            "packages": {},
+            "requests": {}
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test(\"Status code is 401\", function () {",
+              "    pm.response.to.have.status(401);",
+              "});",
+              "",
+              "pm.test(\"Body reports missing bearer token\", function () {",
+              "    pm.expect(pm.response.code).to.eql(401);",
+              "    const body = pm.response.json();",
+              "    pm.expect(body).to.have.property(\"error\", \"Missing Authorization bearer token\");",
+              "});"
+            ],
+            "type": "text/javascript",
+            "packages": {},
+            "requests": {}
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/api/chat/send",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "chat",
+            "send"
+          ]
+        },
+        "auth": {
+          "type": "noauth"
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n    \"recipient_npub\": \"npub1fl6h07u4ec0pzmjeva7d2rfme5h8fu6w5l7zvz5sqpjscl652nmqaenuuf\",\n    \"content\": \"test\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "401 - no token on chat conversation with peer",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "exec": [
+              ""
+            ],
+            "type": "text/javascript",
+            "packages": {},
+            "requests": {}
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test(\"Status code is 401\", function () {",
+              "    pm.response.to.have.status(401);",
+              "});",
+              "",
+              "pm.test(\"Body reports missing bearer token\", function () {",
+              "    pm.expect(pm.response.code).to.eql(401);",
+              "    const body = pm.response.json();",
+              "    pm.expect(body).to.have.property(\"error\", \"Missing Authorization bearer token\");",
+              "});"
+            ],
+            "type": "text/javascript",
+            "packages": {},
+            "requests": {}
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/api/chat/conversations/with/npub1fl6h07u4ec0pzmjeva7d2rfme5h8fu6w5l7zvz5sqpjscl652nmqaenuuf",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "chat",
+            "conversations",
+            "with",
+            "npub1fl6h07u4ec0pzmjeva7d2rfme5h8fu6w5l7zvz5sqpjscl652nmqaenuuf"
+          ]
+        },
+        "auth": {
+          "type": "noauth"
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "401 - no token on chat list messages",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "exec": [
+              ""
+            ],
+            "type": "text/javascript",
+            "packages": {},
+            "requests": {}
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test(\"Status code is 401\", function () {",
+              "    pm.response.to.have.status(401);",
+              "});",
+              "",
+              "pm.test(\"Body reports missing bearer token\", function () {",
+              "    pm.expect(pm.response.code).to.eql(401);",
+              "    const body = pm.response.json();",
+              "    pm.expect(body).to.have.property(\"error\", \"Missing Authorization bearer token\");",
+              "});"
+            ],
+            "type": "text/javascript",
+            "packages": {},
+            "requests": {}
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/api/chat/conversations/1/messages",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "chat",
+            "conversations",
+            "1",
+            "messages"
+          ]
+        },
+        "auth": {
+          "type": "noauth"
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "401 - no token on chat mark read",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "exec": [
+              ""
+            ],
+            "type": "text/javascript",
+            "packages": {},
+            "requests": {}
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test(\"Status code is 401\", function () {",
+              "    pm.response.to.have.status(401);",
+              "});",
+              "",
+              "pm.test(\"Body reports missing bearer token\", function () {",
+              "    pm.expect(pm.response.code).to.eql(401);",
+              "    const body = pm.response.json();",
+              "    pm.expect(body).to.have.property(\"error\", \"Missing Authorization bearer token\");",
+              "});"
+            ],
+            "type": "text/javascript",
+            "packages": {},
+            "requests": {}
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/api/chat/conversations/1/read",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "chat",
+            "conversations",
+            "1",
+            "read"
+          ]
+        },
+        "auth": {
+          "type": "noauth"
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "200 - send message to peer",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "exec": [
+              "(function(){",
+              "    const CryptoJS = require('crypto-js');",
+              "    const payload = {",
+              "        sub: 'npub1rqtlmwh07uptg6fgz2h7r6d9fvsmsyec2zgrrkpj3wgjedk358asdnuutj',",
+              "        user_id: 49,",
+              "        role: 'client',",
+              "        exp: Math.floor(Date.now() / 1000) + 3600,",
+              "        token_type: 'access'",
+              "    };",
+              "",
+              "    const secret = pm.environment.get('JWT_SECRET');",
+              "    if (!secret) { throw new Error('JWT_SECRET is not set in environment'); }",
+              "",
+              "    const header = { alg: 'HS256', typ: 'JWT' };",
+              "",
+              "    function base64url(source) {",
+              "        return CryptoJS.enc.Base64.stringify(source)",
+              "            .replace(/=+$/, '')",
+              "            .replace(/\\+/g, '-')",
+              "            .replace(/\\//g, '_');",
+              "    }",
+              "",
+              "    const encodedHeader = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(header)));",
+              "    const encodedPayload = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(payload)));",
+              "    const signatureInput = encodedHeader + '.' + encodedPayload;",
+              "    const signature = CryptoJS.HmacSHA256(signatureInput, secret);",
+              "    const encodedSignature = base64url(signature);",
+              "    const jwtToken = `${encodedHeader}.${encodedPayload}.${encodedSignature}`;",
+              "",
+              "    pm.request.headers.upsert({ key: 'Authorization', value: `Bearer ${jwtToken}` });",
+              "})();"
+            ],
+            "type": "text/javascript",
+            "packages": {},
+            "requests": {}
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test(\"Status code is 200\", function () {",
+              "    pm.response.to.have.status(200);",
+              "});",
+              "pm.test(\"Body has id and conversation_id\", function () {",
+              "    const body = pm.response.json();",
+              "    pm.expect(body).to.have.property(\"id\");",
+              "    pm.expect(body).to.have.property(\"conversation_id\");",
+              "    pm.collectionVariables.set('chatConversationId', body.conversation_id);",
+              "});"
+            ],
+            "type": "text/javascript",
+            "packages": {},
+            "requests": {}
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/api/chat/send",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "chat",
+            "send"
+          ]
+        },
+        "auth": {
+          "type": "noauth"
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n    \"peer_npub\": \"npub18ck0u2alggwhmjsx3a9q92g3xcldek676y9cs7654gwpjqg0fuussee7v3\",\n    \"body\": \"hello from happy-path test\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "400 - empty message body",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "exec": [
+              "(function(){",
+              "    const CryptoJS = require('crypto-js');",
+              "    const payload = {",
+              "        sub: 'npub1rqtlmwh07uptg6fgz2h7r6d9fvsmsyec2zgrrkpj3wgjedk358asdnuutj',",
+              "        user_id: 49,",
+              "        role: 'client',",
+              "        exp: Math.floor(Date.now() / 1000) + 3600,",
+              "        token_type: 'access'",
+              "    };",
+              "",
+              "    const secret = pm.environment.get('JWT_SECRET');",
+              "    if (!secret) { throw new Error('JWT_SECRET is not set in environment'); }",
+              "",
+              "    const header = { alg: 'HS256', typ: 'JWT' };",
+              "",
+              "    function base64url(source) {",
+              "        return CryptoJS.enc.Base64.stringify(source)",
+              "            .replace(/=+$/, '')",
+              "            .replace(/\\+/g, '-')",
+              "            .replace(/\\//g, '_');",
+              "    }",
+              "",
+              "    const encodedHeader = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(header)));",
+              "    const encodedPayload = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(payload)));",
+              "    const signatureInput = encodedHeader + '.' + encodedPayload;",
+              "    const signature = CryptoJS.HmacSHA256(signatureInput, secret);",
+              "    const encodedSignature = base64url(signature);",
+              "    const jwtToken = `${encodedHeader}.${encodedPayload}.${encodedSignature}`;",
+              "",
+              "    pm.request.headers.upsert({ key: 'Authorization', value: `Bearer ${jwtToken}` });",
+              "})();"
+            ],
+            "type": "text/javascript",
+            "packages": {},
+            "requests": {}
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test(\"Status code is 400\", function () {",
+              "    pm.response.to.have.status(400);",
+              "});",
+              "pm.test(\"Body reports error contract\", function () {",
+              "    const body = pm.response.json();",
+              "    pm.expect(body.error).to.eql(\"Message cannot be empty.\");",
+              "    pm.expect(body.code).to.eql(\"INVALID_INPUT\");",
+              "});"
+            ],
+            "type": "text/javascript",
+            "packages": {},
+            "requests": {}
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/api/chat/send",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "chat",
+            "send"
+          ]
+        },
+        "auth": {
+          "type": "noauth"
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n    \"peer_npub\": \"npub18ck0u2alggwhmjsx3a9q92g3xcldek676y9cs7654gwpjqg0fuussee7v3\",\n    \"body\": \"   \"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "400 - message too long",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "exec": [
+              "(function(){",
+              "    const CryptoJS = require('crypto-js');",
+              "    const payload = {",
+              "        sub: 'npub1rqtlmwh07uptg6fgz2h7r6d9fvsmsyec2zgrrkpj3wgjedk358asdnuutj',",
+              "        user_id: 49,",
+              "        role: 'client',",
+              "        exp: Math.floor(Date.now() / 1000) + 3600,",
+              "        token_type: 'access'",
+              "    };",
+              "",
+              "    const secret = pm.environment.get('JWT_SECRET');",
+              "    if (!secret) { throw new Error('JWT_SECRET is not set in environment'); }",
+              "",
+              "    const header = { alg: 'HS256', typ: 'JWT' };",
+              "",
+              "    function base64url(source) {",
+              "        return CryptoJS.enc.Base64.stringify(source)",
+              "            .replace(/=+$/, '')",
+              "            .replace(/\\+/g, '-')",
+              "            .replace(/\\//g, '_');",
+              "    }",
+              "",
+              "    const encodedHeader = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(header)));",
+              "    const encodedPayload = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(payload)));",
+              "    const signatureInput = encodedHeader + '.' + encodedPayload;",
+              "    const signature = CryptoJS.HmacSHA256(signatureInput, secret);",
+              "    const encodedSignature = base64url(signature);",
+              "    const jwtToken = `${encodedHeader}.${encodedPayload}.${encodedSignature}`;",
+              "",
+              "    pm.request.headers.upsert({ key: 'Authorization', value: `Bearer ${jwtToken}` });",
+              "})();"
+            ],
+            "type": "text/javascript",
+            "packages": {},
+            "requests": {}
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test(\"Status code is 400\", function () {",
+              "    pm.response.to.have.status(400);",
+              "});",
+              "pm.test(\"Body reports error contract\", function () {",
+              "    const body = pm.response.json();",
+              "    pm.expect(body.error).to.eql(\"Message is too long.\");",
+              "    pm.expect(body.code).to.eql(\"INVALID_INPUT\");",
+              "});"
+            ],
+            "type": "text/javascript",
+            "packages": {},
+            "requests": {}
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/api/chat/send",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "chat",
+            "send"
+          ]
+        },
+        "auth": {
+          "type": "noauth"
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n    \"peer_npub\": \"npub18ck0u2alggwhmjsx3a9q92g3xcldek676y9cs7654gwpjqg0fuussee7v3\",\n    \"body\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "403 - send message peer not found",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "exec": [
+              "(function(){",
+              "    const CryptoJS = require('crypto-js');",
+              "    const payload = {",
+              "        sub: 'npub1rqtlmwh07uptg6fgz2h7r6d9fvsmsyec2zgrrkpj3wgjedk358asdnuutj',",
+              "        user_id: 49,",
+              "        role: 'client',",
+              "        exp: Math.floor(Date.now() / 1000) + 3600,",
+              "        token_type: 'access'",
+              "    };",
+              "",
+              "    const secret = pm.environment.get('JWT_SECRET');",
+              "    if (!secret) { throw new Error('JWT_SECRET is not set in environment'); }",
+              "",
+              "    const header = { alg: 'HS256', typ: 'JWT' };",
+              "",
+              "    function base64url(source) {",
+              "        return CryptoJS.enc.Base64.stringify(source)",
+              "            .replace(/=+$/, '')",
+              "            .replace(/\\+/g, '-')",
+              "            .replace(/\\//g, '_');",
+              "    }",
+              "",
+              "    const encodedHeader = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(header)));",
+              "    const encodedPayload = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(payload)));",
+              "    const signatureInput = encodedHeader + '.' + encodedPayload;",
+              "    const signature = CryptoJS.HmacSHA256(signatureInput, secret);",
+              "    const encodedSignature = base64url(signature);",
+              "    const jwtToken = `${encodedHeader}.${encodedPayload}.${encodedSignature}`;",
+              "",
+              "    pm.request.headers.upsert({ key: 'Authorization', value: `Bearer ${jwtToken}` });",
+              "})();"
+            ],
+            "type": "text/javascript",
+            "packages": {},
+            "requests": {}
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test(\"Status code is 403\", function () {",
+              "    pm.response.to.have.status(403);",
+              "});",
+              "pm.test(\"Body reports error contract\", function () {",
+              "    const body = pm.response.json();",
+              "    pm.expect(body.error).to.eql(\"You can't start a conversation with this account.\");",
+              "    pm.expect(body.code).to.eql(\"FORBIDDEN\");",
+              "});"
+            ],
+            "type": "text/javascript",
+            "packages": {},
+            "requests": {}
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/api/chat/send",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "chat",
+            "send"
+          ]
+        },
+        "auth": {
+          "type": "noauth"
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n    \"peer_npub\": \"npub1doesnotexist0000000000000000000000000000000000000000000\",\n    \"body\": \"hi\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "400 - cannot message yourself",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "exec": [
+              "(function(){",
+              "    const CryptoJS = require('crypto-js');",
+              "    const payload = {",
+              "        sub: 'npub1rqtlmwh07uptg6fgz2h7r6d9fvsmsyec2zgrrkpj3wgjedk358asdnuutj',",
+              "        user_id: 49,",
+              "        role: 'client',",
+              "        exp: Math.floor(Date.now() / 1000) + 3600,",
+              "        token_type: 'access'",
+              "    };",
+              "",
+              "    const secret = pm.environment.get('JWT_SECRET');",
+              "    if (!secret) { throw new Error('JWT_SECRET is not set in environment'); }",
+              "",
+              "    const header = { alg: 'HS256', typ: 'JWT' };",
+              "",
+              "    function base64url(source) {",
+              "        return CryptoJS.enc.Base64.stringify(source)",
+              "            .replace(/=+$/, '')",
+              "            .replace(/\\+/g, '-')",
+              "            .replace(/\\//g, '_');",
+              "    }",
+              "",
+              "    const encodedHeader = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(header)));",
+              "    const encodedPayload = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(payload)));",
+              "    const signatureInput = encodedHeader + '.' + encodedPayload;",
+              "    const signature = CryptoJS.HmacSHA256(signatureInput, secret);",
+              "    const encodedSignature = base64url(signature);",
+              "    const jwtToken = `${encodedHeader}.${encodedPayload}.${encodedSignature}`;",
+              "",
+              "    pm.request.headers.upsert({ key: 'Authorization', value: `Bearer ${jwtToken}` });",
+              "})();"
+            ],
+            "type": "text/javascript",
+            "packages": {},
+            "requests": {}
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test(\"Status code is 400\", function () {",
+              "    pm.response.to.have.status(400);",
+              "});",
+              "pm.test(\"Body reports error contract\", function () {",
+              "    const body = pm.response.json();",
+              "    pm.expect(body.error).to.eql(\"Cannot open a conversation with yourself.\");",
+              "    pm.expect(body.code).to.eql(\"INVALID_INPUT\");",
+              "});"
+            ],
+            "type": "text/javascript",
+            "packages": {},
+            "requests": {}
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/api/chat/send",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "chat",
+            "send"
+          ]
+        },
+        "auth": {
+          "type": "noauth"
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n    \"peer_npub\": \"npub1rqtlmwh07uptg6fgz2h7r6d9fvsmsyec2zgrrkpj3wgjedk358asdnuutj\",\n    \"body\": \"hi me\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "200 - resolve conversation with peer",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "exec": [
+              "(function(){",
+              "    const CryptoJS = require('crypto-js');",
+              "    const payload = {",
+              "        sub: 'npub1rqtlmwh07uptg6fgz2h7r6d9fvsmsyec2zgrrkpj3wgjedk358asdnuutj',",
+              "        user_id: 49,",
+              "        role: 'client',",
+              "        exp: Math.floor(Date.now() / 1000) + 3600,",
+              "        token_type: 'access'",
+              "    };",
+              "",
+              "    const secret = pm.environment.get('JWT_SECRET');",
+              "    if (!secret) { throw new Error('JWT_SECRET is not set in environment'); }",
+              "",
+              "    const header = { alg: 'HS256', typ: 'JWT' };",
+              "",
+              "    function base64url(source) {",
+              "        return CryptoJS.enc.Base64.stringify(source)",
+              "            .replace(/=+$/, '')",
+              "            .replace(/\\+/g, '-')",
+              "            .replace(/\\//g, '_');",
+              "    }",
+              "",
+              "    const encodedHeader = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(header)));",
+              "    const encodedPayload = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(payload)));",
+              "    const signatureInput = encodedHeader + '.' + encodedPayload;",
+              "    const signature = CryptoJS.HmacSHA256(signatureInput, secret);",
+              "    const encodedSignature = base64url(signature);",
+              "    const jwtToken = `${encodedHeader}.${encodedPayload}.${encodedSignature}`;",
+              "",
+              "    pm.request.headers.upsert({ key: 'Authorization', value: `Bearer ${jwtToken}` });",
+              "})();"
+            ],
+            "type": "text/javascript",
+            "packages": {},
+            "requests": {}
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test(\"Status code is 200\", function () {",
+              "    pm.response.to.have.status(200);",
+              "});",
+              "pm.test(\"Body has conversation_id\", function () {",
+              "    pm.expect(pm.response.json()).to.have.property('conversation_id');",
+              "});"
+            ],
+            "type": "text/javascript",
+            "packages": {},
+            "requests": {}
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/api/chat/conversations/with/npub18ck0u2alggwhmjsx3a9q92g3xcldek676y9cs7654gwpjqg0fuussee7v3",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "chat",
+            "conversations",
+            "with",
+            "npub18ck0u2alggwhmjsx3a9q92g3xcldek676y9cs7654gwpjqg0fuussee7v3"
+          ]
+        },
+        "auth": {
+          "type": "noauth"
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "403 - resolve conversation peer not found",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "exec": [
+              "(function(){",
+              "    const CryptoJS = require('crypto-js');",
+              "    const payload = {",
+              "        sub: 'npub1rqtlmwh07uptg6fgz2h7r6d9fvsmsyec2zgrrkpj3wgjedk358asdnuutj',",
+              "        user_id: 49,",
+              "        role: 'client',",
+              "        exp: Math.floor(Date.now() / 1000) + 3600,",
+              "        token_type: 'access'",
+              "    };",
+              "",
+              "    const secret = pm.environment.get('JWT_SECRET');",
+              "    if (!secret) { throw new Error('JWT_SECRET is not set in environment'); }",
+              "",
+              "    const header = { alg: 'HS256', typ: 'JWT' };",
+              "",
+              "    function base64url(source) {",
+              "        return CryptoJS.enc.Base64.stringify(source)",
+              "            .replace(/=+$/, '')",
+              "            .replace(/\\+/g, '-')",
+              "            .replace(/\\//g, '_');",
+              "    }",
+              "",
+              "    const encodedHeader = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(header)));",
+              "    const encodedPayload = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(payload)));",
+              "    const signatureInput = encodedHeader + '.' + encodedPayload;",
+              "    const signature = CryptoJS.HmacSHA256(signatureInput, secret);",
+              "    const encodedSignature = base64url(signature);",
+              "    const jwtToken = `${encodedHeader}.${encodedPayload}.${encodedSignature}`;",
+              "",
+              "    pm.request.headers.upsert({ key: 'Authorization', value: `Bearer ${jwtToken}` });",
+              "})();"
+            ],
+            "type": "text/javascript",
+            "packages": {},
+            "requests": {}
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test(\"Status code is 403\", function () {",
+              "    pm.response.to.have.status(403);",
+              "});",
+              "pm.test(\"Body reports error contract\", function () {",
+              "    const body = pm.response.json();",
+              "    pm.expect(body.error).to.eql(\"You can't start a conversation with this account.\");",
+              "    pm.expect(body.code).to.eql(\"FORBIDDEN\");",
+              "});"
+            ],
+            "type": "text/javascript",
+            "packages": {},
+            "requests": {}
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/api/chat/conversations/with/npub1doesnotexist0000000000000000000000000000000000000000000",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "chat",
+            "conversations",
+            "with",
+            "npub1doesnotexist0000000000000000000000000000000000000000000"
+          ]
+        },
+        "auth": {
+          "type": "noauth"
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "400 - resolve conversation with self",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "exec": [
+              "(function(){",
+              "    const CryptoJS = require('crypto-js');",
+              "    const payload = {",
+              "        sub: 'npub1rqtlmwh07uptg6fgz2h7r6d9fvsmsyec2zgrrkpj3wgjedk358asdnuutj',",
+              "        user_id: 49,",
+              "        role: 'client',",
+              "        exp: Math.floor(Date.now() / 1000) + 3600,",
+              "        token_type: 'access'",
+              "    };",
+              "",
+              "    const secret = pm.environment.get('JWT_SECRET');",
+              "    if (!secret) { throw new Error('JWT_SECRET is not set in environment'); }",
+              "",
+              "    const header = { alg: 'HS256', typ: 'JWT' };",
+              "",
+              "    function base64url(source) {",
+              "        return CryptoJS.enc.Base64.stringify(source)",
+              "            .replace(/=+$/, '')",
+              "            .replace(/\\+/g, '-')",
+              "            .replace(/\\//g, '_');",
+              "    }",
+              "",
+              "    const encodedHeader = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(header)));",
+              "    const encodedPayload = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(payload)));",
+              "    const signatureInput = encodedHeader + '.' + encodedPayload;",
+              "    const signature = CryptoJS.HmacSHA256(signatureInput, secret);",
+              "    const encodedSignature = base64url(signature);",
+              "    const jwtToken = `${encodedHeader}.${encodedPayload}.${encodedSignature}`;",
+              "",
+              "    pm.request.headers.upsert({ key: 'Authorization', value: `Bearer ${jwtToken}` });",
+              "})();"
+            ],
+            "type": "text/javascript",
+            "packages": {},
+            "requests": {}
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test(\"Status code is 400\", function () {",
+              "    pm.response.to.have.status(400);",
+              "});",
+              "pm.test(\"Body reports error contract\", function () {",
+              "    const body = pm.response.json();",
+              "    pm.expect(body.error).to.eql(\"Cannot open a conversation with yourself.\");",
+              "    pm.expect(body.code).to.eql(\"INVALID_INPUT\");",
+              "});"
+            ],
+            "type": "text/javascript",
+            "packages": {},
+            "requests": {}
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/api/chat/conversations/with/npub1rqtlmwh07uptg6fgz2h7r6d9fvsmsyec2zgrrkpj3wgjedk358asdnuutj",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "chat",
+            "conversations",
+            "with",
+            "npub1rqtlmwh07uptg6fgz2h7r6d9fvsmsyec2zgrrkpj3wgjedk358asdnuutj"
+          ]
+        },
+        "auth": {
+          "type": "noauth"
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "200 - list conversations",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "exec": [
+              "(function(){",
+              "    const CryptoJS = require('crypto-js');",
+              "    const payload = {",
+              "        sub: 'npub1rqtlmwh07uptg6fgz2h7r6d9fvsmsyec2zgrrkpj3wgjedk358asdnuutj',",
+              "        user_id: 49,",
+              "        role: 'client',",
+              "        exp: Math.floor(Date.now() / 1000) + 3600,",
+              "        token_type: 'access'",
+              "    };",
+              "",
+              "    const secret = pm.environment.get('JWT_SECRET');",
+              "    if (!secret) { throw new Error('JWT_SECRET is not set in environment'); }",
+              "",
+              "    const header = { alg: 'HS256', typ: 'JWT' };",
+              "",
+              "    function base64url(source) {",
+              "        return CryptoJS.enc.Base64.stringify(source)",
+              "            .replace(/=+$/, '')",
+              "            .replace(/\\+/g, '-')",
+              "            .replace(/\\//g, '_');",
+              "    }",
+              "",
+              "    const encodedHeader = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(header)));",
+              "    const encodedPayload = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(payload)));",
+              "    const signatureInput = encodedHeader + '.' + encodedPayload;",
+              "    const signature = CryptoJS.HmacSHA256(signatureInput, secret);",
+              "    const encodedSignature = base64url(signature);",
+              "    const jwtToken = `${encodedHeader}.${encodedPayload}.${encodedSignature}`;",
+              "",
+              "    pm.request.headers.upsert({ key: 'Authorization', value: `Bearer ${jwtToken}` });",
+              "})();"
+            ],
+            "type": "text/javascript",
+            "packages": {},
+            "requests": {}
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test(\"Status code is 200\", function () {",
+              "    pm.response.to.have.status(200);",
+              "});",
+              "pm.test(\"Body has conversations array\", function () {",
+              "    pm.expect(pm.response.json().conversations).to.be.an('array');",
+              "});"
+            ],
+            "type": "text/javascript",
+            "packages": {},
+            "requests": {}
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/api/chat/conversations",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "chat",
+            "conversations"
+          ]
+        },
+        "auth": {
+          "type": "noauth"
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "200 - list messages in conversation",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "exec": [
+              "(function(){",
+              "    const CryptoJS = require('crypto-js');",
+              "    const payload = {",
+              "        sub: 'npub1rqtlmwh07uptg6fgz2h7r6d9fvsmsyec2zgrrkpj3wgjedk358asdnuutj',",
+              "        user_id: 49,",
+              "        role: 'client',",
+              "        exp: Math.floor(Date.now() / 1000) + 3600,",
+              "        token_type: 'access'",
+              "    };",
+              "",
+              "    const secret = pm.environment.get('JWT_SECRET');",
+              "    if (!secret) { throw new Error('JWT_SECRET is not set in environment'); }",
+              "",
+              "    const header = { alg: 'HS256', typ: 'JWT' };",
+              "",
+              "    function base64url(source) {",
+              "        return CryptoJS.enc.Base64.stringify(source)",
+              "            .replace(/=+$/, '')",
+              "            .replace(/\\+/g, '-')",
+              "            .replace(/\\//g, '_');",
+              "    }",
+              "",
+              "    const encodedHeader = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(header)));",
+              "    const encodedPayload = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(payload)));",
+              "    const signatureInput = encodedHeader + '.' + encodedPayload;",
+              "    const signature = CryptoJS.HmacSHA256(signatureInput, secret);",
+              "    const encodedSignature = base64url(signature);",
+              "    const jwtToken = `${encodedHeader}.${encodedPayload}.${encodedSignature}`;",
+              "",
+              "    pm.request.headers.upsert({ key: 'Authorization', value: `Bearer ${jwtToken}` });",
+              "})();"
+            ],
+            "type": "text/javascript",
+            "packages": {},
+            "requests": {}
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test(\"Status code is 200\", function () {",
+              "    pm.response.to.have.status(200);",
+              "});",
+              "pm.test(\"Body has messages array\", function () {",
+              "    pm.expect(pm.response.json().messages).to.be.an('array');",
+              "});"
+            ],
+            "type": "text/javascript",
+            "packages": {},
+            "requests": {}
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/api/chat/conversations/{{chatConversationId}}/messages",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "chat",
+            "conversations",
+            "{{chatConversationId}}",
+            "messages"
+          ]
+        },
+        "auth": {
+          "type": "noauth"
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "403 - list messages not a participant",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "exec": [
+              "(function(){",
+              "    const CryptoJS = require('crypto-js');",
+              "    const payload = {",
+              "        sub: 'npub1a24ku4gy4hquk3c3qeqszvun4z456zfd6hdcfu3qx6nh8hg2hfes9ajv5w',",
+              "        user_id: 18,",
+              "        role: 'client',",
+              "        exp: Math.floor(Date.now() / 1000) + 3600,",
+              "        token_type: 'access'",
+              "    };",
+              "",
+              "    const secret = pm.environment.get('JWT_SECRET');",
+              "    if (!secret) { throw new Error('JWT_SECRET is not set in environment'); }",
+              "",
+              "    const header = { alg: 'HS256', typ: 'JWT' };",
+              "",
+              "    function base64url(source) {",
+              "        return CryptoJS.enc.Base64.stringify(source)",
+              "            .replace(/=+$/, '')",
+              "            .replace(/\\+/g, '-')",
+              "            .replace(/\\//g, '_');",
+              "    }",
+              "",
+              "    const encodedHeader = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(header)));",
+              "    const encodedPayload = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(payload)));",
+              "    const signatureInput = encodedHeader + '.' + encodedPayload;",
+              "    const signature = CryptoJS.HmacSHA256(signatureInput, secret);",
+              "    const encodedSignature = base64url(signature);",
+              "    const jwtToken = `${encodedHeader}.${encodedPayload}.${encodedSignature}`;",
+              "",
+              "    pm.request.headers.upsert({ key: 'Authorization', value: `Bearer ${jwtToken}` });",
+              "})();"
+            ],
+            "type": "text/javascript",
+            "packages": {},
+            "requests": {}
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test(\"Status code is 403\", function () {",
+              "    pm.response.to.have.status(403);",
+              "});",
+              "pm.test(\"Body reports error contract\", function () {",
+              "    const body = pm.response.json();",
+              "    pm.expect(body.error).to.eql(\"You are not a participant of this conversation.\");",
+              "    pm.expect(body.code).to.eql(\"FORBIDDEN\");",
+              "});"
+            ],
+            "type": "text/javascript",
+            "packages": {},
+            "requests": {}
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/api/chat/conversations/{{chatConversationId}}/messages",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "chat",
+            "conversations",
+            "{{chatConversationId}}",
+            "messages"
+          ]
+        },
+        "auth": {
+          "type": "noauth"
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "404 - list messages conversation not found",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "exec": [
+              "(function(){",
+              "    const CryptoJS = require('crypto-js');",
+              "    const payload = {",
+              "        sub: 'npub1rqtlmwh07uptg6fgz2h7r6d9fvsmsyec2zgrrkpj3wgjedk358asdnuutj',",
+              "        user_id: 49,",
+              "        role: 'client',",
+              "        exp: Math.floor(Date.now() / 1000) + 3600,",
+              "        token_type: 'access'",
+              "    };",
+              "",
+              "    const secret = pm.environment.get('JWT_SECRET');",
+              "    if (!secret) { throw new Error('JWT_SECRET is not set in environment'); }",
+              "",
+              "    const header = { alg: 'HS256', typ: 'JWT' };",
+              "",
+              "    function base64url(source) {",
+              "        return CryptoJS.enc.Base64.stringify(source)",
+              "            .replace(/=+$/, '')",
+              "            .replace(/\\+/g, '-')",
+              "            .replace(/\\//g, '_');",
+              "    }",
+              "",
+              "    const encodedHeader = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(header)));",
+              "    const encodedPayload = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(payload)));",
+              "    const signatureInput = encodedHeader + '.' + encodedPayload;",
+              "    const signature = CryptoJS.HmacSHA256(signatureInput, secret);",
+              "    const encodedSignature = base64url(signature);",
+              "    const jwtToken = `${encodedHeader}.${encodedPayload}.${encodedSignature}`;",
+              "",
+              "    pm.request.headers.upsert({ key: 'Authorization', value: `Bearer ${jwtToken}` });",
+              "})();"
+            ],
+            "type": "text/javascript",
+            "packages": {},
+            "requests": {}
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test(\"Status code is 404\", function () {",
+              "    pm.response.to.have.status(404);",
+              "});",
+              "pm.test(\"Body reports error contract\", function () {",
+              "    const body = pm.response.json();",
+              "    pm.expect(body.error).to.eql(\"Conversation not found.\");",
+              "    pm.expect(body.code).to.eql(\"NOT_FOUND\");",
+              "});"
+            ],
+            "type": "text/javascript",
+            "packages": {},
+            "requests": {}
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/api/chat/conversations/999999999/messages",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "chat",
+            "conversations",
+            "999999999",
+            "messages"
+          ]
+        },
+        "auth": {
+          "type": "noauth"
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "200 - mark conversation read",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "exec": [
+              "(function(){",
+              "    const CryptoJS = require('crypto-js');",
+              "    const payload = {",
+              "        sub: 'npub18ck0u2alggwhmjsx3a9q92g3xcldek676y9cs7654gwpjqg0fuussee7v3',",
+              "        user_id: 26,",
+              "        role: 'lawyer',",
+              "        exp: Math.floor(Date.now() / 1000) + 3600,",
+              "        token_type: 'access'",
+              "    };",
+              "",
+              "    const secret = pm.environment.get('JWT_SECRET');",
+              "    if (!secret) { throw new Error('JWT_SECRET is not set in environment'); }",
+              "",
+              "    const header = { alg: 'HS256', typ: 'JWT' };",
+              "",
+              "    function base64url(source) {",
+              "        return CryptoJS.enc.Base64.stringify(source)",
+              "            .replace(/=+$/, '')",
+              "            .replace(/\\+/g, '-')",
+              "            .replace(/\\//g, '_');",
+              "    }",
+              "",
+              "    const encodedHeader = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(header)));",
+              "    const encodedPayload = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(payload)));",
+              "    const signatureInput = encodedHeader + '.' + encodedPayload;",
+              "    const signature = CryptoJS.HmacSHA256(signatureInput, secret);",
+              "    const encodedSignature = base64url(signature);",
+              "    const jwtToken = `${encodedHeader}.${encodedPayload}.${encodedSignature}`;",
+              "",
+              "    pm.request.headers.upsert({ key: 'Authorization', value: `Bearer ${jwtToken}` });",
+              "})();"
+            ],
+            "type": "text/javascript",
+            "packages": {},
+            "requests": {}
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test(\"Status code is 200\", function () {",
+              "    pm.response.to.have.status(200);",
+              "});",
+              "pm.test(\"Body reports marked count\", function () {",
+              "    pm.expect(pm.response.json()).to.have.property('marked');",
+              "});"
+            ],
+            "type": "text/javascript",
+            "packages": {},
+            "requests": {}
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/api/chat/conversations/{{chatConversationId}}/read",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "chat",
+            "conversations",
+            "{{chatConversationId}}",
+            "read"
+          ]
+        },
+        "auth": {
+          "type": "noauth"
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "403 - mark read not a participant",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "exec": [
+              "(function(){",
+              "    const CryptoJS = require('crypto-js');",
+              "    const payload = {",
+              "        sub: 'npub1a24ku4gy4hquk3c3qeqszvun4z456zfd6hdcfu3qx6nh8hg2hfes9ajv5w',",
+              "        user_id: 18,",
+              "        role: 'client',",
+              "        exp: Math.floor(Date.now() / 1000) + 3600,",
+              "        token_type: 'access'",
+              "    };",
+              "",
+              "    const secret = pm.environment.get('JWT_SECRET');",
+              "    if (!secret) { throw new Error('JWT_SECRET is not set in environment'); }",
+              "",
+              "    const header = { alg: 'HS256', typ: 'JWT' };",
+              "",
+              "    function base64url(source) {",
+              "        return CryptoJS.enc.Base64.stringify(source)",
+              "            .replace(/=+$/, '')",
+              "            .replace(/\\+/g, '-')",
+              "            .replace(/\\//g, '_');",
+              "    }",
+              "",
+              "    const encodedHeader = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(header)));",
+              "    const encodedPayload = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(payload)));",
+              "    const signatureInput = encodedHeader + '.' + encodedPayload;",
+              "    const signature = CryptoJS.HmacSHA256(signatureInput, secret);",
+              "    const encodedSignature = base64url(signature);",
+              "    const jwtToken = `${encodedHeader}.${encodedPayload}.${encodedSignature}`;",
+              "",
+              "    pm.request.headers.upsert({ key: 'Authorization', value: `Bearer ${jwtToken}` });",
+              "})();"
+            ],
+            "type": "text/javascript",
+            "packages": {},
+            "requests": {}
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test(\"Status code is 403\", function () {",
+              "    pm.response.to.have.status(403);",
+              "});",
+              "pm.test(\"Body reports error contract\", function () {",
+              "    const body = pm.response.json();",
+              "    pm.expect(body.error).to.eql(\"You are not a participant of this conversation.\");",
+              "    pm.expect(body.code).to.eql(\"FORBIDDEN\");",
+              "});"
+            ],
+            "type": "text/javascript",
+            "packages": {},
+            "requests": {}
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/api/chat/conversations/{{chatConversationId}}/read",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "chat",
+            "conversations",
+            "{{chatConversationId}}",
+            "read"
+          ]
+        },
+        "auth": {
+          "type": "noauth"
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "404 - mark read conversation not found",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "exec": [
+              "(function(){",
+              "    const CryptoJS = require('crypto-js');",
+              "    const payload = {",
+              "        sub: 'npub1rqtlmwh07uptg6fgz2h7r6d9fvsmsyec2zgrrkpj3wgjedk358asdnuutj',",
+              "        user_id: 49,",
+              "        role: 'client',",
+              "        exp: Math.floor(Date.now() / 1000) + 3600,",
+              "        token_type: 'access'",
+              "    };",
+              "",
+              "    const secret = pm.environment.get('JWT_SECRET');",
+              "    if (!secret) { throw new Error('JWT_SECRET is not set in environment'); }",
+              "",
+              "    const header = { alg: 'HS256', typ: 'JWT' };",
+              "",
+              "    function base64url(source) {",
+              "        return CryptoJS.enc.Base64.stringify(source)",
+              "            .replace(/=+$/, '')",
+              "            .replace(/\\+/g, '-')",
+              "            .replace(/\\//g, '_');",
+              "    }",
+              "",
+              "    const encodedHeader = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(header)));",
+              "    const encodedPayload = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(payload)));",
+              "    const signatureInput = encodedHeader + '.' + encodedPayload;",
+              "    const signature = CryptoJS.HmacSHA256(signatureInput, secret);",
+              "    const encodedSignature = base64url(signature);",
+              "    const jwtToken = `${encodedHeader}.${encodedPayload}.${encodedSignature}`;",
+              "",
+              "    pm.request.headers.upsert({ key: 'Authorization', value: `Bearer ${jwtToken}` });",
+              "})();"
+            ],
+            "type": "text/javascript",
+            "packages": {},
+            "requests": {}
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test(\"Status code is 404\", function () {",
+              "    pm.response.to.have.status(404);",
+              "});",
+              "pm.test(\"Body reports error contract\", function () {",
+              "    const body = pm.response.json();",
+              "    pm.expect(body.error).to.eql(\"Conversation not found.\");",
+              "    pm.expect(body.code).to.eql(\"NOT_FOUND\");",
+              "});"
+            ],
+            "type": "text/javascript",
+            "packages": {},
+            "requests": {}
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/api/chat/conversations/999999999/read",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "chat",
+            "conversations",
+            "999999999",
+            "read"
+          ]
+        },
+        "auth": {
+          "type": "noauth"
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "200 - participant lists conversation attachments",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "exec": [
+              "(function(){",
+              "    const CryptoJS = require('crypto-js');",
+              "    const payload = {",
+              "        sub: 'npub1rqtlmwh07uptg6fgz2h7r6d9fvsmsyec2zgrrkpj3wgjedk358asdnuutj',",
+              "        user_id: 49,",
+              "        role: 'client',",
+              "        exp: Math.floor(Date.now() / 1000) + 3600,",
+              "        token_type: 'access'",
+              "    };",
+              "",
+              "    const secret = pm.environment.get('JWT_SECRET');",
+              "    if (!secret) { throw new Error('JWT_SECRET is not set in environment'); }",
+              "",
+              "    const header = { alg: 'HS256', typ: 'JWT' };",
+              "",
+              "    function base64url(source) {",
+              "        return CryptoJS.enc.Base64.stringify(source)",
+              "            .replace(/=+$/, '')",
+              "            .replace(/\\+/g, '-')",
+              "            .replace(/\\//g, '_');",
+              "    }",
+              "",
+              "    const encodedHeader = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(header)));",
+              "    const encodedPayload = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(payload)));",
+              "    const signatureInput = encodedHeader + '.' + encodedPayload;",
+              "    const signature = CryptoJS.HmacSHA256(signatureInput, secret);",
+              "    const encodedSignature = base64url(signature);",
+              "    const jwtToken = `${encodedHeader}.${encodedPayload}.${encodedSignature}`;",
+              "",
+              "    pm.request.headers.upsert({ key: 'Authorization', value: `Bearer ${jwtToken}` });",
+              "})();"
+            ],
+            "type": "text/javascript",
+            "packages": {},
+            "requests": {}
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test(\"Status code is 200\", function () {",
+              "    pm.response.to.have.status(200);",
+              "});",
+              "pm.test(\"Body has the expected shape\", function () {",
+              "    const body = pm.response.json();",
+              "    pm.expect(body).to.have.property(\"conversation_id\");",
+              "    pm.expect(body.blobs).to.be.an('array');",
+              "    pm.expect(body.withdrawal_after_secs).to.be.a('number');",
+              "    pm.expect(body.erasure_after_secs).to.be.a('number');",
+              "    pm.expect(new Date(body.server_now).toString()).to.not.eql('Invalid Date');",
+              "});"
+            ],
+            "type": "text/javascript",
+            "packages": {},
+            "requests": {}
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/api/chat/conversations/{{chatConversationId}}/attachments",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "chat",
+            "conversations",
+            "{{chatConversationId}}",
+            "attachments"
+          ]
+        },
+        "auth": {
+          "type": "noauth"
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "403 - list attachments not a participant",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "exec": [
+              "(function(){",
+              "    const CryptoJS = require('crypto-js');",
+              "    const payload = {",
+              "        sub: 'npub1a24ku4gy4hquk3c3qeqszvun4z456zfd6hdcfu3qx6nh8hg2hfes9ajv5w',",
+              "        user_id: 18,",
+              "        role: 'client',",
+              "        exp: Math.floor(Date.now() / 1000) + 3600,",
+              "        token_type: 'access'",
+              "    };",
+              "",
+              "    const secret = pm.environment.get('JWT_SECRET');",
+              "    if (!secret) { throw new Error('JWT_SECRET is not set in environment'); }",
+              "",
+              "    const header = { alg: 'HS256', typ: 'JWT' };",
+              "",
+              "    function base64url(source) {",
+              "        return CryptoJS.enc.Base64.stringify(source)",
+              "            .replace(/=+$/, '')",
+              "            .replace(/\\+/g, '-')",
+              "            .replace(/\\//g, '_');",
+              "    }",
+              "",
+              "    const encodedHeader = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(header)));",
+              "    const encodedPayload = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(payload)));",
+              "    const signatureInput = encodedHeader + '.' + encodedPayload;",
+              "    const signature = CryptoJS.HmacSHA256(signatureInput, secret);",
+              "    const encodedSignature = base64url(signature);",
+              "    const jwtToken = `${encodedHeader}.${encodedPayload}.${encodedSignature}`;",
+              "",
+              "    pm.request.headers.upsert({ key: 'Authorization', value: `Bearer ${jwtToken}` });",
+              "})();"
+            ],
+            "type": "text/javascript",
+            "packages": {},
+            "requests": {}
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test(\"Status code is 403\", function () {",
+              "    pm.response.to.have.status(403);",
+              "});",
+              "pm.test(\"Body reports error contract\", function () {",
+              "    const body = pm.response.json();",
+              "    pm.expect(body.error).to.eql(\"You are not a participant of this conversation.\");",
+              "    pm.expect(body.code).to.eql(\"FORBIDDEN\");",
+              "});"
+            ],
+            "type": "text/javascript",
+            "packages": {},
+            "requests": {}
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/api/chat/conversations/{{chatConversationId}}/attachments",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "chat",
+            "conversations",
+            "{{chatConversationId}}",
+            "attachments"
+          ]
+        },
+        "auth": {
+          "type": "noauth"
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "404 - list attachments conversation not found",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "exec": [
+              "(function(){",
+              "    const CryptoJS = require('crypto-js');",
+              "    const payload = {",
+              "        sub: 'npub1rqtlmwh07uptg6fgz2h7r6d9fvsmsyec2zgrrkpj3wgjedk358asdnuutj',",
+              "        user_id: 49,",
+              "        role: 'client',",
+              "        exp: Math.floor(Date.now() / 1000) + 3600,",
+              "        token_type: 'access'",
+              "    };",
+              "",
+              "    const secret = pm.environment.get('JWT_SECRET');",
+              "    if (!secret) { throw new Error('JWT_SECRET is not set in environment'); }",
+              "",
+              "    const header = { alg: 'HS256', typ: 'JWT' };",
+              "",
+              "    function base64url(source) {",
+              "        return CryptoJS.enc.Base64.stringify(source)",
+              "            .replace(/=+$/, '')",
+              "            .replace(/\\+/g, '-')",
+              "            .replace(/\\//g, '_');",
+              "    }",
+              "",
+              "    const encodedHeader = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(header)));",
+              "    const encodedPayload = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(payload)));",
+              "    const signatureInput = encodedHeader + '.' + encodedPayload;",
+              "    const signature = CryptoJS.HmacSHA256(signatureInput, secret);",
+              "    const encodedSignature = base64url(signature);",
+              "    const jwtToken = `${encodedHeader}.${encodedPayload}.${encodedSignature}`;",
+              "",
+              "    pm.request.headers.upsert({ key: 'Authorization', value: `Bearer ${jwtToken}` });",
+              "})();"
+            ],
+            "type": "text/javascript",
+            "packages": {},
+            "requests": {}
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test(\"Status code is 404\", function () {",
+              "    pm.response.to.have.status(404);",
+              "});",
+              "pm.test(\"Body reports error contract\", function () {",
+              "    const body = pm.response.json();",
+              "    pm.expect(body.error).to.eql(\"Conversation not found.\");",
+              "    pm.expect(body.code).to.eql(\"NOT_FOUND\");",
+              "});"
+            ],
+            "type": "text/javascript",
+            "packages": {},
+            "requests": {}
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/api/chat/conversations/999999999/attachments",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "chat",
+            "conversations",
+            "999999999",
+            "attachments"
+          ]
+        },
+        "auth": {
+          "type": "noauth"
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "401 - no token on chat list attachments",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "exec": [
+              ""
+            ],
+            "type": "text/javascript",
+            "packages": {},
+            "requests": {}
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test(\"Status code is 401\", function () {",
+              "    pm.response.to.have.status(401);",
+              "});",
+              "",
+              "pm.test(\"Body reports missing bearer token\", function () {",
+              "    const body = pm.response.json();",
+              "    pm.expect(body).to.have.property(\"error\", \"Missing Authorization bearer token\");",
+              "});"
+            ],
+            "type": "text/javascript",
+            "packages": {},
+            "requests": {}
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/api/chat/conversations/{{chatConversationId}}/attachments",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "chat",
+            "conversations",
+            "{{chatConversationId}}",
+            "attachments"
+          ]
+        },
+        "auth": {
+          "type": "noauth"
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "403 - resolve conversation with pending lawyer",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "exec": [
+              "(function(){",
+              "    const CryptoJS = require('crypto-js');",
+              "    const payload = {",
+              "        sub: 'npub1rqtlmwh07uptg6fgz2h7r6d9fvsmsyec2zgrrkpj3wgjedk358asdnuutj',",
+              "        user_id: 49,",
+              "        role: 'client',",
+              "        exp: Math.floor(Date.now() / 1000) + 3600,",
+              "        token_type: 'access'",
+              "    };",
+              "",
+              "    const secret = pm.environment.get('JWT_SECRET');",
+              "    if (!secret) { throw new Error('JWT_SECRET is not set in environment'); }",
+              "",
+              "    const header = { alg: 'HS256', typ: 'JWT' };",
+              "",
+              "    function base64url(source) {",
+              "        return CryptoJS.enc.Base64.stringify(source)",
+              "            .replace(/=+$/, '')",
+              "            .replace(/\\+/g, '-')",
+              "            .replace(/\\//g, '_');",
+              "    }",
+              "",
+              "    const encodedHeader = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(header)));",
+              "    const encodedPayload = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(payload)));",
+              "    const signatureInput = encodedHeader + '.' + encodedPayload;",
+              "    const signature = CryptoJS.HmacSHA256(signatureInput, secret);",
+              "    const encodedSignature = base64url(signature);",
+              "    const jwtToken = `${encodedHeader}.${encodedPayload}.${encodedSignature}`;",
+              "",
+              "    pm.request.headers.upsert({ key: 'Authorization', value: `Bearer ${jwtToken}` });",
+              "})();"
+            ],
+            "type": "text/javascript",
+            "packages": {},
+            "requests": {}
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test(\"Status code is 403\", function () {",
+              "    pm.response.to.have.status(403);",
+              "});",
+              "pm.test(\"Body reports error contract\", function () {",
+              "    const body = pm.response.json();",
+              "    pm.expect(body.error).to.eql(\"You can't start a conversation with this account.\");",
+              "    pm.expect(body.code).to.eql(\"FORBIDDEN\");",
+              "});"
+            ],
+            "type": "text/javascript",
+            "packages": {},
+            "requests": {}
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/api/chat/conversations/with/npub1fhydz0x5alccrqk3v03u78jv6tuqjehdlgypmjvxgyyjad4wlh5qlgzcv2",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "chat",
+            "conversations",
+            "with",
+            "npub1fhydz0x5alccrqk3v03u78jv6tuqjehdlgypmjvxgyyjad4wlh5qlgzcv2"
+          ]
+        },
+        "auth": {
+          "type": "noauth"
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "403 - send message to pending lawyer",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "exec": [
+              "(function(){",
+              "    const CryptoJS = require('crypto-js');",
+              "    const payload = {",
+              "        sub: 'npub1rqtlmwh07uptg6fgz2h7r6d9fvsmsyec2zgrrkpj3wgjedk358asdnuutj',",
+              "        user_id: 49,",
+              "        role: 'client',",
+              "        exp: Math.floor(Date.now() / 1000) + 3600,",
+              "        token_type: 'access'",
+              "    };",
+              "",
+              "    const secret = pm.environment.get('JWT_SECRET');",
+              "    if (!secret) { throw new Error('JWT_SECRET is not set in environment'); }",
+              "",
+              "    const header = { alg: 'HS256', typ: 'JWT' };",
+              "",
+              "    function base64url(source) {",
+              "        return CryptoJS.enc.Base64.stringify(source)",
+              "            .replace(/=+$/, '')",
+              "            .replace(/\\+/g, '-')",
+              "            .replace(/\\//g, '_');",
+              "    }",
+              "",
+              "    const encodedHeader = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(header)));",
+              "    const encodedPayload = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(payload)));",
+              "    const signatureInput = encodedHeader + '.' + encodedPayload;",
+              "    const signature = CryptoJS.HmacSHA256(signatureInput, secret);",
+              "    const encodedSignature = base64url(signature);",
+              "    const jwtToken = `${encodedHeader}.${encodedPayload}.${encodedSignature}`;",
+              "",
+              "    pm.request.headers.upsert({ key: 'Authorization', value: `Bearer ${jwtToken}` });",
+              "})();"
+            ],
+            "type": "text/javascript",
+            "packages": {},
+            "requests": {}
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test(\"Status code is 403\", function () {",
+              "    pm.response.to.have.status(403);",
+              "});",
+              "pm.test(\"Body reports error contract\", function () {",
+              "    const body = pm.response.json();",
+              "    pm.expect(body.error).to.eql(\"You can't start a conversation with this account.\");",
+              "    pm.expect(body.code).to.eql(\"FORBIDDEN\");",
+              "});"
+            ],
+            "type": "text/javascript",
+            "packages": {},
+            "requests": {}
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/api/chat/send",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "chat",
+            "send"
+          ]
+        },
+        "auth": {
+          "type": "noauth"
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n    \"peer_npub\": \"npub1fhydz0x5alccrqk3v03u78jv6tuqjehdlgypmjvxgyyjad4wlh5qlgzcv2\",\n    \"body\": \"hello from happy-path test\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "403 - resolve conversation with super admin",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "exec": [
+              "(function(){",
+              "    const CryptoJS = require('crypto-js');",
+              "    const payload = {",
+              "        sub: 'npub1rqtlmwh07uptg6fgz2h7r6d9fvsmsyec2zgrrkpj3wgjedk358asdnuutj',",
+              "        user_id: 49,",
+              "        role: 'client',",
+              "        exp: Math.floor(Date.now() / 1000) + 3600,",
+              "        token_type: 'access'",
+              "    };",
+              "",
+              "    const secret = pm.environment.get('JWT_SECRET');",
+              "    if (!secret) { throw new Error('JWT_SECRET is not set in environment'); }",
+              "",
+              "    const header = { alg: 'HS256', typ: 'JWT' };",
+              "",
+              "    function base64url(source) {",
+              "        return CryptoJS.enc.Base64.stringify(source)",
+              "            .replace(/=+$/, '')",
+              "            .replace(/\\+/g, '-')",
+              "            .replace(/\\//g, '_');",
+              "    }",
+              "",
+              "    const encodedHeader = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(header)));",
+              "    const encodedPayload = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(payload)));",
+              "    const signatureInput = encodedHeader + '.' + encodedPayload;",
+              "    const signature = CryptoJS.HmacSHA256(signatureInput, secret);",
+              "    const encodedSignature = base64url(signature);",
+              "    const jwtToken = `${encodedHeader}.${encodedPayload}.${encodedSignature}`;",
+              "",
+              "    pm.request.headers.upsert({ key: 'Authorization', value: `Bearer ${jwtToken}` });",
+              "})();"
+            ],
+            "type": "text/javascript",
+            "packages": {},
+            "requests": {}
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test(\"Status code is 403\", function () {",
+              "    pm.response.to.have.status(403);",
+              "});",
+              "pm.test(\"Body reports error contract\", function () {",
+              "    const body = pm.response.json();",
+              "    pm.expect(body.error).to.eql(\"You can't start a conversation with this account.\");",
+              "    pm.expect(body.code).to.eql(\"FORBIDDEN\");",
+              "});"
+            ],
+            "type": "text/javascript",
+            "packages": {},
+            "requests": {}
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/api/chat/conversations/with/npub1superadmintest0000000000000000000000000000000000000000",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "chat",
+            "conversations",
+            "with",
+            "npub1superadmintest0000000000000000000000000000000000000000"
+          ]
+        },
+        "auth": {
+          "type": "noauth"
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "403 - resolve conversation with deactivated lawyer",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "exec": [
+              "(function(){",
+              "    const CryptoJS = require('crypto-js');",
+              "    const payload = {",
+              "        sub: 'npub1rqtlmwh07uptg6fgz2h7r6d9fvsmsyec2zgrrkpj3wgjedk358asdnuutj',",
+              "        user_id: 49,",
+              "        role: 'client',",
+              "        exp: Math.floor(Date.now() / 1000) + 3600,",
+              "        token_type: 'access'",
+              "    };",
+              "",
+              "    const secret = pm.environment.get('JWT_SECRET');",
+              "    if (!secret) { throw new Error('JWT_SECRET is not set in environment'); }",
+              "",
+              "    const header = { alg: 'HS256', typ: 'JWT' };",
+              "",
+              "    function base64url(source) {",
+              "        return CryptoJS.enc.Base64.stringify(source)",
+              "            .replace(/=+$/, '')",
+              "            .replace(/\\+/g, '-')",
+              "            .replace(/\\//g, '_');",
+              "    }",
+              "",
+              "    const encodedHeader = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(header)));",
+              "    const encodedPayload = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(payload)));",
+              "    const signatureInput = encodedHeader + '.' + encodedPayload;",
+              "    const signature = CryptoJS.HmacSHA256(signatureInput, secret);",
+              "    const encodedSignature = base64url(signature);",
+              "    const jwtToken = `${encodedHeader}.${encodedPayload}.${encodedSignature}`;",
+              "",
+              "    pm.request.headers.upsert({ key: 'Authorization', value: `Bearer ${jwtToken}` });",
+              "})();"
+            ],
+            "type": "text/javascript",
+            "packages": {},
+            "requests": {}
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test(\"Status code is 403\", function () {",
+              "    pm.response.to.have.status(403);",
+              "});",
+              "pm.test(\"Body reports error contract\", function () {",
+              "    const body = pm.response.json();",
+              "    pm.expect(body.error).to.eql(\"You can't start a conversation with this account.\");",
+              "    pm.expect(body.code).to.eql(\"FORBIDDEN\");",
+              "});"
+            ],
+            "type": "text/javascript",
+            "packages": {},
+            "requests": {}
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/api/chat/conversations/with/npub1deactivatedlawyertest00000000000000000000000000000000",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "chat",
+            "conversations",
+            "with",
+            "npub1deactivatedlawyertest00000000000000000000000000000000"
+          ]
+        },
+        "auth": {
+          "type": "noauth"
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "200 - client resolves conversation with another client",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "exec": [
+              "(function(){",
+              "    const CryptoJS = require('crypto-js');",
+              "    const payload = {",
+              "        sub: 'npub1rqtlmwh07uptg6fgz2h7r6d9fvsmsyec2zgrrkpj3wgjedk358asdnuutj',",
+              "        user_id: 49,",
+              "        role: 'client',",
+              "        exp: Math.floor(Date.now() / 1000) + 3600,",
+              "        token_type: 'access'",
+              "    };",
+              "",
+              "    const secret = pm.environment.get('JWT_SECRET');",
+              "    if (!secret) { throw new Error('JWT_SECRET is not set in environment'); }",
+              "",
+              "    const header = { alg: 'HS256', typ: 'JWT' };",
+              "",
+              "    function base64url(source) {",
+              "        return CryptoJS.enc.Base64.stringify(source)",
+              "            .replace(/=+$/, '')",
+              "            .replace(/\\+/g, '-')",
+              "            .replace(/\\//g, '_');",
+              "    }",
+              "",
+              "    const encodedHeader = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(header)));",
+              "    const encodedPayload = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(payload)));",
+              "    const signatureInput = encodedHeader + '.' + encodedPayload;",
+              "    const signature = CryptoJS.HmacSHA256(signatureInput, secret);",
+              "    const encodedSignature = base64url(signature);",
+              "    const jwtToken = `${encodedHeader}.${encodedPayload}.${encodedSignature}`;",
+              "",
+              "    pm.request.headers.upsert({ key: 'Authorization', value: `Bearer ${jwtToken}` });",
+              "})();"
+            ],
+            "type": "text/javascript",
+            "packages": {},
+            "requests": {}
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test(\"Status code is 200\", function () {",
+              "    pm.response.to.have.status(200);",
+              "});",
+              "pm.test(\"Body has conversation_id\", function () {",
+              "    pm.expect(pm.response.json()).to.have.property('conversation_id');",
+              "});"
+            ],
+            "type": "text/javascript",
+            "packages": {},
+            "requests": {}
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/api/chat/conversations/with/npub1a24ku4gy4hquk3c3qeqszvun4z456zfd6hdcfu3qx6nh8hg2hfes9ajv5w",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "chat",
+            "conversations",
+            "with",
+            "npub1a24ku4gy4hquk3c3qeqszvun4z456zfd6hdcfu3qx6nh8hg2hfes9ajv5w"
+          ]
+        },
+        "auth": {
+          "type": "noauth"
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "200 - lawyer resolves conversation with another lawyer",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "exec": [
+              "(function(){",
+              "    const CryptoJS = require('crypto-js');",
+              "    const payload = {",
+              "        sub: 'npub18ck0u2alggwhmjsx3a9q92g3xcldek676y9cs7654gwpjqg0fuussee7v3',",
+              "        user_id: 26,",
+              "        role: 'lawyer',",
+              "        exp: Math.floor(Date.now() / 1000) + 3600,",
+              "        token_type: 'access'",
+              "    };",
+              "",
+              "    const secret = pm.environment.get('JWT_SECRET');",
+              "    if (!secret) { throw new Error('JWT_SECRET is not set in environment'); }",
+              "",
+              "    const header = { alg: 'HS256', typ: 'JWT' };",
+              "",
+              "    function base64url(source) {",
+              "        return CryptoJS.enc.Base64.stringify(source)",
+              "            .replace(/=+$/, '')",
+              "            .replace(/\\+/g, '-')",
+              "            .replace(/\\//g, '_');",
+              "    }",
+              "",
+              "    const encodedHeader = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(header)));",
+              "    const encodedPayload = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(payload)));",
+              "    const signatureInput = encodedHeader + '.' + encodedPayload;",
+              "    const signature = CryptoJS.HmacSHA256(signatureInput, secret);",
+              "    const encodedSignature = base64url(signature);",
+              "    const jwtToken = `${encodedHeader}.${encodedPayload}.${encodedSignature}`;",
+              "",
+              "    pm.request.headers.upsert({ key: 'Authorization', value: `Bearer ${jwtToken}` });",
+              "})();"
+            ],
+            "type": "text/javascript",
+            "packages": {},
+            "requests": {}
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test(\"Status code is 200\", function () {",
+              "    pm.response.to.have.status(200);",
+              "});",
+              "pm.test(\"Body has conversation_id\", function () {",
+              "    pm.expect(pm.response.json()).to.have.property('conversation_id');",
+              "});"
+            ],
+            "type": "text/javascript",
+            "packages": {},
+            "requests": {}
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/api/chat/conversations/with/npub1fl6h07u4ec0pzmjeva7d2rfme5h8fu6w5l7zvz5sqpjscl652nmqaenuuf",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "chat",
+            "conversations",
+            "with",
+            "npub1fl6h07u4ec0pzmjeva7d2rfme5h8fu6w5l7zvz5sqpjscl652nmqaenuuf"
+          ]
+        },
+        "auth": {
+          "type": "noauth"
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "403 - pending lawyer with a client token cannot use chat",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "exec": [
+              "(function(){",
+              "    const CryptoJS = require('crypto-js');",
+              "    const payload = {",
+              "        sub: 'npub1fhydz0x5alccrqk3v03u78jv6tuqjehdlgypmjvxgyyjad4wlh5qlgzcv2',",
+              "        user_id: 2420,",
+              "        role: 'client',",
+              "        exp: Math.floor(Date.now() / 1000) + 3600,",
+              "        token_type: 'access'",
+              "    };",
+              "",
+              "    const secret = pm.environment.get('JWT_SECRET');",
+              "    if (!secret) { throw new Error('JWT_SECRET is not set in environment'); }",
+              "",
+              "    const header = { alg: 'HS256', typ: 'JWT' };",
+              "",
+              "    function base64url(source) {",
+              "        return CryptoJS.enc.Base64.stringify(source)",
+              "            .replace(/=+$/, '')",
+              "            .replace(/\\+/g, '-')",
+              "            .replace(/\\//g, '_');",
+              "    }",
+              "",
+              "    const encodedHeader = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(header)));",
+              "    const encodedPayload = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(payload)));",
+              "    const signatureInput = encodedHeader + '.' + encodedPayload;",
+              "    const signature = CryptoJS.HmacSHA256(signatureInput, secret);",
+              "    const encodedSignature = base64url(signature);",
+              "    const jwtToken = `${encodedHeader}.${encodedPayload}.${encodedSignature}`;",
+              "",
+              "    pm.request.headers.upsert({ key: 'Authorization', value: `Bearer ${jwtToken}` });",
+              "})();"
+            ],
+            "type": "text/javascript",
+            "packages": {},
+            "requests": {}
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test(\"Status code is 403\", function () {",
+              "    pm.response.to.have.status(403);",
+              "});",
+              "pm.test(\"Body reports error contract\", function () {",
+              "    const body = pm.response.json();",
+              "    pm.expect(body.error).to.eql(\"You are not authorized to use chat\");",
+              "    pm.expect(body.code).to.eql(\"CHAT_ACCESS_DENIED\");",
+              "});"
+            ],
+            "type": "text/javascript",
+            "packages": {},
+            "requests": {}
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/api/chat/conversations",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "chat",
+            "conversations"
+          ]
+        },
+        "auth": {
+          "type": "noauth"
+        }
+      },
+      "response": []
+    }
+  ],
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "type": "text/javascript",
+        "packages": {},
+        "requests": {},
+        "exec": [
+          ""
+        ]
+      }
+    },
+    {
+      "listen": "test",
+      "script": {
+        "type": "text/javascript",
+        "packages": {},
+        "requests": {},
+        "exec": [
+          ""
+        ]
+      }
+    }
+  ]
+}

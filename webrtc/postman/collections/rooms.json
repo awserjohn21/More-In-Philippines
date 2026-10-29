@@ -1,0 +1,919 @@
+{
+  "info": {
+    "_postman_id": "autodrafter-rooms",
+    "name": "autodrafter-rooms",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "item": [
+    {
+      "name": "200 - host is allowed on own room access",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "exec": [
+              "(function(){",
+              "    const CryptoJS = require('crypto-js');",
+              "    const payload = {",
+              "        sub: 'npub1snxffxfp4ja8e9rf0060x23txp96yy3d3zzrx9tcausljj48l9pqjrcv2p',",
+              "        user_id: 139,",
+              "        role: 'lawyer',",
+              "        exp: Math.floor(Date.now() / 1000) + 3600,",
+              "        token_type: 'access'",
+              "    };",
+              "    const secret = pm.environment.get('JWT_SECRET');",
+              "    if (!secret) { throw new Error('JWT_SECRET is not set in environment'); }",
+              "    const header = { alg: 'HS256', typ: 'JWT' };",
+              "    function base64url(source) {",
+              "        return CryptoJS.enc.Base64.stringify(source)",
+              "            .replace(/=+$/, '').replace(/\\+/g, '-').replace(/\\//g, '_');",
+              "    }",
+              "    const encodedHeader = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(header)));",
+              "    const encodedPayload = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(payload)));",
+              "    const signature = CryptoJS.HmacSHA256(encodedHeader + '.' + encodedPayload, secret);",
+              "    const jwtToken = `${encodedHeader}.${encodedPayload}.${base64url(signature)}`;",
+              "    pm.request.headers.upsert({ key: 'Authorization', value: `Bearer ${jwtToken}` });",
+              "})();"
+            ],
+            "type": "text/javascript"
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('200 OK', function () { pm.response.to.have.status(200); });",
+              "const b = pm.response.json();",
+              "pm.test('allowed is true', function () { pm.expect(b.allowed).to.eql(true); });",
+              "pm.test('role is host', function () { pm.expect(b.role).to.eql('host'); });",
+              "pm.test('echoes room_id', function () { pm.expect(b.room_id).to.eql(139); });"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/api/rooms/139/access",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "rooms",
+            "139",
+            "access"
+          ]
+        },
+        "auth": {
+          "type": "noauth"
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "setup - book a slot starting in 5 minutes with lawyer 139",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "exec": [
+              "(function(){",
+              "    const CryptoJS = require('crypto-js');",
+              "    const payload = {",
+              "        sub: 'npub1paralegaltest00000000000000000000000000000000000000000',",
+              "        user_id: 2,",
+              "        role: 'client',",
+              "        exp: Math.floor(Date.now() / 1000) + 3600,",
+              "        token_type: 'access'",
+              "    };",
+              "    const secret = pm.environment.get('JWT_SECRET');",
+              "    if (!secret) { throw new Error('JWT_SECRET is not set in environment'); }",
+              "    const header = { alg: 'HS256', typ: 'JWT' };",
+              "    function base64url(source) {",
+              "        return CryptoJS.enc.Base64.stringify(source)",
+              "            .replace(/=+$/, '').replace(/\\+/g, '-').replace(/\\//g, '_');",
+              "    }",
+              "    const encodedHeader = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(header)));",
+              "    const encodedPayload = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(payload)));",
+              "    const signature = CryptoJS.HmacSHA256(encodedHeader + '.' + encodedPayload, secret);",
+              "    const jwtToken = `${encodedHeader}.${encodedPayload}.${base64url(signature)}`;",
+              "    pm.request.headers.upsert({ key: 'Authorization', value: `Bearer ${jwtToken}` });",
+              "})();",
+              "",
+              "// lawyer_time_slots fixtures in dump.sql all carry absolute past timestamps, which a COPY",
+              "// block cannot express relative to now(). Book through the real API instead so the slot",
+              "// genuinely falls inside the policy's grace window at request time.",
+              "const start = new Date(Date.now() + 5 * 60 * 1000).toISOString();",
+              "const end = new Date(Date.now() + 35 * 60 * 1000).toISOString();",
+              "pm.environment.set('roomsSlotStart', start);",
+              "pm.environment.set('roomsSlotEnd', end);"
+            ],
+            "type": "text/javascript"
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('booking created', function () { pm.expect(pm.response.code).to.be.oneOf([200, 201]); });"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/db_api/add_booked_slot",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "db_api",
+            "add_booked_slot"
+          ]
+        },
+        "auth": {
+          "type": "noauth"
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\"start_time\": \"{{roomsSlotStart}}\", \"end_time\": \"{{roomsSlotEnd}}\", \"lawyer_id\": 139}"
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "200 - booked client is allowed on room access",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "exec": [
+              "(function(){",
+              "    const CryptoJS = require('crypto-js');",
+              "    const payload = {",
+              "        sub: 'npub1paralegaltest00000000000000000000000000000000000000000',",
+              "        user_id: 2,",
+              "        role: 'client',",
+              "        exp: Math.floor(Date.now() / 1000) + 3600,",
+              "        token_type: 'access'",
+              "    };",
+              "    const secret = pm.environment.get('JWT_SECRET');",
+              "    if (!secret) { throw new Error('JWT_SECRET is not set in environment'); }",
+              "    const header = { alg: 'HS256', typ: 'JWT' };",
+              "    function base64url(source) {",
+              "        return CryptoJS.enc.Base64.stringify(source)",
+              "            .replace(/=+$/, '').replace(/\\+/g, '-').replace(/\\//g, '_');",
+              "    }",
+              "    const encodedHeader = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(header)));",
+              "    const encodedPayload = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(payload)));",
+              "    const signature = CryptoJS.HmacSHA256(encodedHeader + '.' + encodedPayload, secret);",
+              "    const jwtToken = `${encodedHeader}.${encodedPayload}.${base64url(signature)}`;",
+              "    pm.request.headers.upsert({ key: 'Authorization', value: `Bearer ${jwtToken}` });",
+              "})();"
+            ],
+            "type": "text/javascript"
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('200 OK', function () { pm.response.to.have.status(200); });",
+              "const b = pm.response.json();",
+              "pm.test('allowed is true', function () { pm.expect(b.allowed).to.eql(true); });",
+              "pm.test('role is participant', function () { pm.expect(b.role).to.eql('participant'); });",
+              "pm.test('echoes room_id', function () { pm.expect(b.room_id).to.eql(139); });"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/api/rooms/139/access",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "rooms",
+            "139",
+            "access"
+          ]
+        },
+        "auth": {
+          "type": "noauth"
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "200 - unbooked client is denied on room access",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "exec": [
+              "(function(){",
+              "    const CryptoJS = require('crypto-js');",
+              "    const payload = {",
+              "        sub: 'npub1superadmintest0000000000000000000000000000000000000000',",
+              "        user_id: 1,",
+              "        role: 'client',",
+              "        exp: Math.floor(Date.now() / 1000) + 3600,",
+              "        token_type: 'access'",
+              "    };",
+              "    const secret = pm.environment.get('JWT_SECRET');",
+              "    if (!secret) { throw new Error('JWT_SECRET is not set in environment'); }",
+              "    const header = { alg: 'HS256', typ: 'JWT' };",
+              "    function base64url(source) {",
+              "        return CryptoJS.enc.Base64.stringify(source)",
+              "            .replace(/=+$/, '').replace(/\\+/g, '-').replace(/\\//g, '_');",
+              "    }",
+              "    const encodedHeader = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(header)));",
+              "    const encodedPayload = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(payload)));",
+              "    const signature = CryptoJS.HmacSHA256(encodedHeader + '.' + encodedPayload, secret);",
+              "    const jwtToken = `${encodedHeader}.${encodedPayload}.${base64url(signature)}`;",
+              "    pm.request.headers.upsert({ key: 'Authorization', value: `Bearer ${jwtToken}` });",
+              "})();"
+            ],
+            "type": "text/javascript"
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('200 OK (deny is a decision, not an error)', function () { pm.response.to.have.status(200); });",
+              "const b = pm.response.json();",
+              "pm.test('allowed is false', function () { pm.expect(b.allowed).to.eql(false); });",
+              "pm.test('role is omitted when denied', function () { pm.expect(b.role).to.be.undefined; });"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/api/rooms/139/access",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "rooms",
+            "139",
+            "access"
+          ]
+        },
+        "auth": {
+          "type": "noauth"
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "200 - deactivated host is denied on own room access",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "exec": [
+              "(function(){",
+              "    const CryptoJS = require('crypto-js');",
+              "    const payload = {",
+              "        sub: 'npub1deactivatedlawyertest00000000000000000000000000000000',",
+              "        user_id: 3,",
+              "        role: 'lawyer',",
+              "        exp: Math.floor(Date.now() / 1000) + 3600,",
+              "        token_type: 'access'",
+              "    };",
+              "    const secret = pm.environment.get('JWT_SECRET');",
+              "    if (!secret) { throw new Error('JWT_SECRET is not set in environment'); }",
+              "    const header = { alg: 'HS256', typ: 'JWT' };",
+              "    function base64url(source) {",
+              "        return CryptoJS.enc.Base64.stringify(source)",
+              "            .replace(/=+$/, '').replace(/\\+/g, '-').replace(/\\//g, '_');",
+              "    }",
+              "    const encodedHeader = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(header)));",
+              "    const encodedPayload = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(payload)));",
+              "    const signature = CryptoJS.HmacSHA256(encodedHeader + '.' + encodedPayload, secret);",
+              "    const jwtToken = `${encodedHeader}.${encodedPayload}.${base64url(signature)}`;",
+              "    pm.request.headers.upsert({ key: 'Authorization', value: `Bearer ${jwtToken}` });",
+              "})();"
+            ],
+            "type": "text/javascript"
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('200 OK (deny is a decision, not an error)', function () { pm.response.to.have.status(200); });",
+              "const b = pm.response.json();",
+              "pm.test('allowed is false', function () { pm.expect(b.allowed).to.eql(false); });",
+              "pm.test('role is omitted when denied', function () { pm.expect(b.role).to.be.undefined; });",
+              "pm.test('deactivation is checked before the host short-circuit', function () {",
+              "    pm.expect(pm.response.json().allowed).to.eql(false);",
+              "});"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/api/rooms/3/access",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "rooms",
+            "3",
+            "access"
+          ]
+        },
+        "auth": {
+          "type": "noauth"
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "401 - no token on room access",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('401 Unauthorized', function () { pm.response.to.have.status(401); });",
+              "pm.test('uses the JSON error contract', function () {",
+              "    const b = pm.response.json();",
+              "    pm.expect(b).to.have.property('error');",
+              "});"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/api/rooms/139/access",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "rooms",
+            "139",
+            "access"
+          ]
+        },
+        "auth": {
+          "type": "noauth"
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "400 - non-numeric room id on room access",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "exec": [
+              "(function(){",
+              "    const CryptoJS = require('crypto-js');",
+              "    const payload = {",
+              "        sub: 'npub1superadmintest0000000000000000000000000000000000000000',",
+              "        user_id: 1,",
+              "        role: 'client',",
+              "        exp: Math.floor(Date.now() / 1000) + 3600,",
+              "        token_type: 'access'",
+              "    };",
+              "    const secret = pm.environment.get('JWT_SECRET');",
+              "    if (!secret) { throw new Error('JWT_SECRET is not set in environment'); }",
+              "    const header = { alg: 'HS256', typ: 'JWT' };",
+              "    function base64url(source) {",
+              "        return CryptoJS.enc.Base64.stringify(source)",
+              "            .replace(/=+$/, '').replace(/\\+/g, '-').replace(/\\//g, '_');",
+              "    }",
+              "    const encodedHeader = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(header)));",
+              "    const encodedPayload = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(payload)));",
+              "    const signature = CryptoJS.HmacSHA256(encodedHeader + '.' + encodedPayload, secret);",
+              "    const jwtToken = `${encodedHeader}.${encodedPayload}.${base64url(signature)}`;",
+              "    pm.request.headers.upsert({ key: 'Authorization', value: `Bearer ${jwtToken}` });",
+              "})();"
+            ],
+            "type": "text/javascript"
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('400 Bad Request', function () { pm.response.to.have.status(400); });",
+              "pm.test('uses the JSON error contract, not actix plain text', function () {",
+              "    const b = pm.response.json();",
+              "    pm.expect(b).to.have.property('error');",
+              "});"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/api/rooms/not-a-number/access",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "rooms",
+            "not-a-number",
+            "access"
+          ]
+        },
+        "auth": {
+          "type": "noauth"
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "401 - no token on room occupancy",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test(\"Status code is 401\", function () {",
+              "    pm.response.to.have.status(401);",
+              "});"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/ws/rooms/139/occupancy",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "ws",
+            "rooms",
+            "139",
+            "occupancy"
+          ]
+        },
+        "auth": {
+          "type": "noauth"
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "200 - a signed-in account reads room occupancy",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "exec": [
+              "(function(){",
+              "    const CryptoJS = require('crypto-js');",
+              "    const payload = {",
+              "        sub: 'npub1superadmintest0000000000000000000000000000000000000000',",
+              "        user_id: 1,",
+              "        role: 'client',",
+              "        exp: Math.floor(Date.now() / 1000) + 3600,",
+              "        token_type: 'access'",
+              "    };",
+              "    const secret = pm.environment.get('JWT_SECRET');",
+              "    if (!secret) { throw new Error('JWT_SECRET is not set in environment'); }",
+              "    const header = { alg: 'HS256', typ: 'JWT' };",
+              "    function base64url(source) {",
+              "        return CryptoJS.enc.Base64.stringify(source)",
+              "            .replace(/=+$/, '').replace(/\\+/g, '-').replace(/\\//g, '_');",
+              "    }",
+              "    const encodedHeader = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(header)));",
+              "    const encodedPayload = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(payload)));",
+              "    const signature = CryptoJS.HmacSHA256(encodedHeader + '.' + encodedPayload, secret);",
+              "    const jwtToken = `${encodedHeader}.${encodedPayload}.${base64url(signature)}`;",
+              "    pm.request.headers.upsert({ key: 'Authorization', value: `Bearer ${jwtToken}` });",
+              "})();"
+            ],
+            "type": "text/javascript"
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test(\"Status code is 200\", function () {",
+              "    pm.response.to.have.status(200);",
+              "});",
+              "pm.test(\"Body has the live count and the session epoch\", function () {",
+              "    const body = pm.response.json();",
+              "    pm.expect(body.count).to.be.a(\"number\");",
+              "    pm.expect(body).to.have.property(\"session_epoch\");",
+              "});"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/ws/rooms/139/occupancy",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "ws",
+            "rooms",
+            "139",
+            "occupancy"
+          ]
+        },
+        "auth": {
+          "type": "noauth"
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "200 - host records a recording_started session event",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "exec": [
+              "(function(){",
+              "    const CryptoJS = require('crypto-js');",
+              "    const payload = {",
+              "        sub: 'npub1snxffxfp4ja8e9rf0060x23txp96yy3d3zzrx9tcausljj48l9pqjrcv2p',",
+              "        user_id: 139,",
+              "        role: 'lawyer',",
+              "        exp: Math.floor(Date.now() / 1000) + 3600,",
+              "        token_type: 'access'",
+              "    };",
+              "    const secret = pm.environment.get('JWT_SECRET');",
+              "    if (!secret) { throw new Error('JWT_SECRET is not set in environment'); }",
+              "    const header = { alg: 'HS256', typ: 'JWT' };",
+              "    function base64url(source) {",
+              "        return CryptoJS.enc.Base64.stringify(source)",
+              "            .replace(/=+$/, '').replace(/\\+/g, '-').replace(/\\//g, '_');",
+              "    }",
+              "    const encodedHeader = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(header)));",
+              "    const encodedPayload = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(payload)));",
+              "    const signature = CryptoJS.HmacSHA256(encodedHeader + '.' + encodedPayload, secret);",
+              "    const jwtToken = `${encodedHeader}.${encodedPayload}.${base64url(signature)}`;",
+              "    pm.request.headers.upsert({ key: 'Authorization', value: `Bearer ${jwtToken}` });",
+              "})();"
+            ],
+            "type": "text/javascript"
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('200 OK', function () { pm.response.to.have.status(200); });",
+              "pm.test('status ok', function () { pm.expect(pm.response.json().status).to.eql('ok'); });"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/api/session_events",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "session_events"
+          ]
+        },
+        "auth": {
+          "type": "noauth"
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\"room_id\": 139, \"event_type\": \"session.recording_started\"}"
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "200 - the recording_started event is actually readable back from audit_logs",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "exec": [
+              "(function(){",
+              "    const CryptoJS = require('crypto-js');",
+              "    const payload = {",
+              "        sub: 'npub1superadmintest0000000000000000000000000000000000000000',",
+              "        user_id: 1,",
+              "        role: 'host',",
+              "        exp: Math.floor(Date.now() / 1000) + 3600,",
+              "        token_type: 'access'",
+              "    };",
+              "    const secret = pm.environment.get('JWT_SECRET');",
+              "    if (!secret) { throw new Error('JWT_SECRET is not set in environment'); }",
+              "    const header = { alg: 'HS256', typ: 'JWT' };",
+              "    function base64url(source) {",
+              "        return CryptoJS.enc.Base64.stringify(source)",
+              "            .replace(/=+$/, '').replace(/\\+/g, '-').replace(/\\//g, '_');",
+              "    }",
+              "    const encodedHeader = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(header)));",
+              "    const encodedPayload = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(payload)));",
+              "    const signature = CryptoJS.HmacSHA256(encodedHeader + '.' + encodedPayload, secret);",
+              "    const jwtToken = `${encodedHeader}.${encodedPayload}.${base64url(signature)}`;",
+              "    pm.request.headers.upsert({ key: 'Authorization', value: `Bearer ${jwtToken}` });",
+              "})();"
+            ],
+            "type": "text/javascript"
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "// log_event is fire-and-forget: it swallows its own errors, so the POST above returns 200",
+              "// even when the row is rejected by the category CHECK constraint. Asserting the POST alone",
+              "// therefore proves nothing. Read the row back to prove the write survived.",
+              "pm.test('200 OK', function () { pm.response.to.have.status(200); });",
+              "const rows = pm.response.json().items;",
+              "pm.test('returns an array', function () { pm.expect(rows).to.be.an('array'); });",
+              "pm.test('the session event was persisted, not silently dropped by the CHECK', function () {",
+              "    const hit = rows.find(function (r) { return r.event_type === 'session.recording_started'; });",
+              "    pm.expect(hit, 'no session.recording_started row found in audit_logs').to.not.be.undefined;",
+              "    pm.expect(hit.category).to.eql('session');",
+              "    pm.expect(hit.actor_user_id).to.eql(139);",
+              "    pm.expect(hit.details.room_id).to.eql(139);",
+              "});"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/api/audit_logs?category=session&limit=50",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "audit_logs"
+          ],
+          "query": [
+            {
+              "key": "category",
+              "value": "session"
+            },
+            {
+              "key": "limit",
+              "value": "50"
+            }
+          ]
+        },
+        "auth": {
+          "type": "noauth"
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "400 - unknown session event type is rejected",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "exec": [
+              "(function(){",
+              "    const CryptoJS = require('crypto-js');",
+              "    const payload = {",
+              "        sub: 'npub1snxffxfp4ja8e9rf0060x23txp96yy3d3zzrx9tcausljj48l9pqjrcv2p',",
+              "        user_id: 139,",
+              "        role: 'lawyer',",
+              "        exp: Math.floor(Date.now() / 1000) + 3600,",
+              "        token_type: 'access'",
+              "    };",
+              "    const secret = pm.environment.get('JWT_SECRET');",
+              "    if (!secret) { throw new Error('JWT_SECRET is not set in environment'); }",
+              "    const header = { alg: 'HS256', typ: 'JWT' };",
+              "    function base64url(source) {",
+              "        return CryptoJS.enc.Base64.stringify(source)",
+              "            .replace(/=+$/, '').replace(/\\+/g, '-').replace(/\\//g, '_');",
+              "    }",
+              "    const encodedHeader = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(header)));",
+              "    const encodedPayload = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(payload)));",
+              "    const signature = CryptoJS.HmacSHA256(encodedHeader + '.' + encodedPayload, secret);",
+              "    const jwtToken = `${encodedHeader}.${encodedPayload}.${base64url(signature)}`;",
+              "    pm.request.headers.upsert({ key: 'Authorization', value: `Bearer ${jwtToken}` });",
+              "})();"
+            ],
+            "type": "text/javascript"
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('400 Bad Request', function () { pm.response.to.have.status(400); });",
+              "pm.test('uses the JSON error contract', function () {",
+              "    pm.expect(pm.response.json()).to.have.property('error');",
+              "});"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/api/session_events",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "session_events"
+          ]
+        },
+        "auth": {
+          "type": "noauth"
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\"room_id\": 139, \"event_type\": \"session.definitely_not_real\"}"
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "403 - cannot log a session event against a room you are not in",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "exec": [
+              "(function(){",
+              "    const CryptoJS = require('crypto-js');",
+              "    const payload = {",
+              "        sub: 'npub1superadmintest0000000000000000000000000000000000000000',",
+              "        user_id: 1,",
+              "        role: 'client',",
+              "        exp: Math.floor(Date.now() / 1000) + 3600,",
+              "        token_type: 'access'",
+              "    };",
+              "    const secret = pm.environment.get('JWT_SECRET');",
+              "    if (!secret) { throw new Error('JWT_SECRET is not set in environment'); }",
+              "    const header = { alg: 'HS256', typ: 'JWT' };",
+              "    function base64url(source) {",
+              "        return CryptoJS.enc.Base64.stringify(source)",
+              "            .replace(/=+$/, '').replace(/\\+/g, '-').replace(/\\//g, '_');",
+              "    }",
+              "    const encodedHeader = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(header)));",
+              "    const encodedPayload = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(payload)));",
+              "    const signature = CryptoJS.HmacSHA256(encodedHeader + '.' + encodedPayload, secret);",
+              "    const jwtToken = `${encodedHeader}.${encodedPayload}.${base64url(signature)}`;",
+              "    pm.request.headers.upsert({ key: 'Authorization', value: `Bearer ${jwtToken}` });",
+              "})();"
+            ],
+            "type": "text/javascript"
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('403 Forbidden', function () { pm.response.to.have.status(403); });",
+              "pm.test('uses the JSON error contract', function () {",
+              "    pm.expect(pm.response.json()).to.have.property('error');",
+              "});"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/api/session_events",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "session_events"
+          ]
+        },
+        "auth": {
+          "type": "noauth"
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\"room_id\": 3, \"event_type\": \"session.recording_started\"}"
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "401 - no token on session events",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('401 Unauthorized', function () { pm.response.to.have.status(401); });"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/api/session_events",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "session_events"
+          ]
+        },
+        "auth": {
+          "type": "noauth"
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\"room_id\": 139, \"event_type\": \"session.recording_started\"}"
+        }
+      },
+      "response": []
+    }
+  ]
+}

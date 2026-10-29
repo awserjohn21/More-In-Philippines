@@ -1,5 +1,5 @@
 -- Lawyer directory names: the name verified at approval, and the last Nostr display name the
--- lawyer saved through MIL - Online (fallback when relays are unreachable). Idempotent; no BEGIN/COMMIT.
+-- lawyer saved through AutoDrafter (fallback when relays are unreachable). Idempotent; no BEGIN/COMMIT.
 
 ALTER TABLE public.lawyer_profiles
     ADD COLUMN IF NOT EXISTS verified_name TEXT,

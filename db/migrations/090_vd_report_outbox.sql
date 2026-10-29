@@ -1,4 +1,4 @@
--- Outbox columns for sending each support ticket to the reporter's own MIL - Offline phone as a
+-- Outbox columns for sending each support ticket to the reporter's own VisionDrafter phone as a
 -- NIP-59 gift wrap (webrtc/src-rust/src/components/services/vd_report_outbox.rs). Same shape as
 -- the github_* and nostr_* outbox columns (045/069): poll, claim FOR UPDATE SKIP LOCKED,
 -- exponential backoff, abandon after max attempts.

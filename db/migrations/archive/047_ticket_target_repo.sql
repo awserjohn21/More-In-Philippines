@@ -1,7 +1,7 @@
 -- Dual-repo ticket routing (issue: maintainer/host GitHub split). Since the Tech Admin
 -- board's removal (045 / issue #272), every ticket filed to one GitHub repo configured via
 -- HOST_GITHUB_TOKEN/HOST_GITHUB_REPO_URL. That collapsed two distinct destinations into one:
--- backend/codebase/security bugs need to reach the MIL - Online maintainers' own repo, while
+-- backend/codebase/security bugs need to reach the AutoDrafter maintainers' own repo, while
 -- operational issues specific to one deployment (DB down, payments failing) need to go to
 -- that deployment's own ("Host") repo, which the Host configures via their dashboard rather
 -- than the maintainers hardcoding it per deployment.

@@ -1,0 +1,592 @@
+{
+  "info": {
+    "_postman_id": "autodrafter-blossom",
+    "name": "autodrafter-blossom",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "description": "Blossom endpoint tests (AD-101 Phase 6 chat-attachment lifecycle). Authorization here is a signed kind-24242 Nostr event, not a JWT, and Postman/Newman's sandbox cannot do secp256k1 Schnorr signing -- so every Authorization header in this file is a PRE-COMPUTED, committed token (generated once with nostr-tools against a fixed seed key, never a real identity), valid only for the fixture sha256/conversation/users seeded at the bottom of db/dump.sql. The expiration tag is year-2100 and created_at is a fixed past timestamp, so these tokens never go stale. The server tag is hardcoded to \"backend:6969\" to match the Docker Compose service name/port this suite runs against (see docker-compose.yaml's newman service) -- if that service name or port ever changes, every token here needs regenerating. db/dump.sql pre-seeds the fixture blob already in the withdrawn state, so the round trip (upload -> 404 ATTACHMENT_WITHDRAWN -> restore -> 200 -> idempotent restore) never has to wait on the hourly lifecycle sweeper. Division of labor: everything requiring a FRESH, varying signature (expiry boundaries, a second identity, per-test hash variation) is instead covered by src-rust/src/components/authentication/blossom_auth.rs's #[cfg(test)] suite, which can actually sign events."
+  },
+  "item": [
+    {
+      "name": "200 - PUT /media/upload stores a blob",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test(\"Status code is 200\", function () {",
+              "    pm.response.to.have.status(200);",
+              "});",
+              "pm.test(\"Body reports the expected sha256\", function () {",
+              "    const body = pm.response.json();",
+              "    pm.expect(body.sha256).to.eql(\"9efe4c4acde2dc404b5d2d8f86bc5b3fd3a1dfb8a8f321c91a0fe0f526690adc\");",
+              "    pm.expect(body.size).to.eql(35);",
+              "});"
+            ],
+            "type": "text/javascript",
+            "packages": {},
+            "requests": {}
+          }
+        }
+      ],
+      "request": {
+        "method": "PUT",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/octet-stream"
+          },
+          {
+            "key": "Authorization",
+            "value": "Nostr eyJraW5kIjoyNDI0MiwiY3JlYXRlZF9hdCI6MTczNTY4OTYwMCwidGFncyI6W1sidCIsInVwbG9hZCJdLFsieCIsIjllZmU0YzRhY2RlMmRjNDA0YjVkMmQ4Zjg2YmM1YjNmZDNhMWRmYjhhOGYzMjFjOTFhMGZlMGY1MjY2OTBhZGMiXSxbInNlcnZlciIsImJhY2tlbmQ6Njk2OSJdLFsiZXhwaXJhdGlvbiIsIjQxMDI0NDQ4MDAiXSxbInAiLCIzYjQxODM2MmIwOTZiZjkwNDFmMjE3MzJhMGY2N2UwMDliMzI1NjFjYzg2M2RhMGFkZGUyZDhlNzljZjA2ODBhIl1dLCJjb250ZW50IjoiIiwicHVia2V5IjoiMTc4MmNiOGRiOTk1M2I4YWRmZWM5OTlmNGVjZGI0ZGYyZTAwMzhkMWZmMWJlZTYyZWQ2NmY0MzE2YWQ0N2FhOCIsInNpZyI6ImM1MTVmYjIwYzNiM2QyZmM4MDFjYjk3OGEzY2VlNDMyZWM2ZTE0NjM2ZTQ1ZWRkMDZmNzk2MzljMzQ5MmRmMzFhMDc0MWZlYzBlMzMxYmI1NmE0YjMyNzQ3OTc3OWUzZGNhMmQ2NzBlZTYxODhjZDJkODkxOWQ1ZTM0N2QxNDRlIn0="
+          },
+          {
+            "key": "Host",
+            "value": "backend:6969"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/media/upload",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "media",
+            "upload"
+          ]
+        },
+        "auth": {
+          "type": "noauth"
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "AD-101 Postman fixture blob body v1",
+          "options": {
+            "raw": {
+              "language": "text"
+            }
+          }
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "404 - GET a withdrawn blob",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test(\"Status code is 404\", function () {",
+              "    pm.response.to.have.status(404);",
+              "});",
+              "pm.test(\"Body reports ATTACHMENT_WITHDRAWN\", function () {",
+              "    const body = pm.response.json();",
+              "    pm.expect(body.code).to.eql(\"ATTACHMENT_WITHDRAWN\");",
+              "});"
+            ],
+            "type": "text/javascript",
+            "packages": {},
+            "requests": {}
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Nostr eyJraW5kIjoyNDI0MiwiY3JlYXRlZF9hdCI6MTczNTY4OTYwMCwidGFncyI6W1sidCIsImdldCJdLFsieCIsIjllZmU0YzRhY2RlMmRjNDA0YjVkMmQ4Zjg2YmM1YjNmZDNhMWRmYjhhOGYzMjFjOTFhMGZlMGY1MjY2OTBhZGMiXSxbInNlcnZlciIsImJhY2tlbmQ6Njk2OSJdLFsiZXhwaXJhdGlvbiIsIjQxMDI0NDQ4MDAiXV0sImNvbnRlbnQiOiIiLCJwdWJrZXkiOiIxNzgyY2I4ZGI5OTUzYjhhZGZlYzk5OWY0ZWNkYjRkZjJlMDAzOGQxZmYxYmVlNjJlZDY2ZjQzMTZhZDQ3YWE4Iiwic2lnIjoiMzk3NjAxMjc0OWYxMzU3YjBkNzk4NDVjNTZlMzVmZTk0YmI3MjBkM2Y2NmNiM2I4OWM5NDhiNzUzZDA2ODc5NDJjNjkzOGU5ZTAyMTNkM2Q4Mzg5MDE3NTgyNWViZTJhZjZmMzQzMWM0NmZhNDU0ZjVmMTUyMTlkZWZhYTRkMmIifQ=="
+          },
+          {
+            "key": "Host",
+            "value": "backend:6969"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/media/9efe4c4acde2dc404b5d2d8f86bc5b3fd3a1dfb8a8f321c91a0fe0f526690adc",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "media",
+            "9efe4c4acde2dc404b5d2d8f86bc5b3fd3a1dfb8a8f321c91a0fe0f526690adc"
+          ]
+        },
+        "auth": {
+          "type": "noauth"
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "200 - POST /media/{sha}/restore",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test(\"Status code is 200\", function () {",
+              "    pm.response.to.have.status(200);",
+              "});",
+              "pm.test(\"Body reports restored:true\", function () {",
+              "    const body = pm.response.json();",
+              "    pm.expect(body.sha256).to.eql(\"9efe4c4acde2dc404b5d2d8f86bc5b3fd3a1dfb8a8f321c91a0fe0f526690adc\");",
+              "    pm.expect(body.restored).to.eql(true);",
+              "});"
+            ],
+            "type": "text/javascript",
+            "packages": {},
+            "requests": {}
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Nostr eyJraW5kIjoyNDI0MiwiY3JlYXRlZF9hdCI6MTczNTY4OTYwMCwidGFncyI6W1sidCIsInJlc3RvcmUiXSxbIngiLCI5ZWZlNGM0YWNkZTJkYzQwNGI1ZDJkOGY4NmJjNWIzZmQzYTFkZmI4YThmMzIxYzkxYTBmZTBmNTI2NjkwYWRjIl0sWyJzZXJ2ZXIiLCJiYWNrZW5kOjY5NjkiXSxbImV4cGlyYXRpb24iLCI0MTAyNDQ0ODAwIl1dLCJjb250ZW50IjoiIiwicHVia2V5IjoiMTc4MmNiOGRiOTk1M2I4YWRmZWM5OTlmNGVjZGI0ZGYyZTAwMzhkMWZmMWJlZTYyZWQ2NmY0MzE2YWQ0N2FhOCIsInNpZyI6Ijk2ZWU4NThhYTIyMGY4MTliNWQ5MmIzZmM1NTVhNTQzYzhlYmM1Y2ExOGNkZTVkNTA3ZWU2M2EwNDBmZjAzMDVmNThkMzFiYzA4NDgzZWI4ZjIwNGMxYmU1ZTcxYTdkYTI0NjRhNmYzOTE2ZTViOGUxNzY5ODhhNTNmNmU1ZTBjIn0="
+          },
+          {
+            "key": "Host",
+            "value": "backend:6969"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/media/9efe4c4acde2dc404b5d2d8f86bc5b3fd3a1dfb8a8f321c91a0fe0f526690adc/restore",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "media",
+            "9efe4c4acde2dc404b5d2d8f86bc5b3fd3a1dfb8a8f321c91a0fe0f526690adc",
+            "restore"
+          ]
+        },
+        "auth": {
+          "type": "noauth"
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "200 - GET the restored blob",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test(\"Status code is 200\", function () {",
+              "    pm.response.to.have.status(200);",
+              "});",
+              "pm.test(\"Bytes match what was uploaded\", function () {",
+              "    pm.expect(pm.response.text()).to.eql(\"AD-101 Postman fixture blob body v1\");",
+              "});"
+            ],
+            "type": "text/javascript",
+            "packages": {},
+            "requests": {}
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Nostr eyJraW5kIjoyNDI0MiwiY3JlYXRlZF9hdCI6MTczNTY4OTYwMCwidGFncyI6W1sidCIsImdldCJdLFsieCIsIjllZmU0YzRhY2RlMmRjNDA0YjVkMmQ4Zjg2YmM1YjNmZDNhMWRmYjhhOGYzMjFjOTFhMGZlMGY1MjY2OTBhZGMiXSxbInNlcnZlciIsImJhY2tlbmQ6Njk2OSJdLFsiZXhwaXJhdGlvbiIsIjQxMDI0NDQ4MDAiXV0sImNvbnRlbnQiOiIiLCJwdWJrZXkiOiIxNzgyY2I4ZGI5OTUzYjhhZGZlYzk5OWY0ZWNkYjRkZjJlMDAzOGQxZmYxYmVlNjJlZDY2ZjQzMTZhZDQ3YWE4Iiwic2lnIjoiMzk3NjAxMjc0OWYxMzU3YjBkNzk4NDVjNTZlMzVmZTk0YmI3MjBkM2Y2NmNiM2I4OWM5NDhiNzUzZDA2ODc5NDJjNjkzOGU5ZTAyMTNkM2Q4Mzg5MDE3NTgyNWViZTJhZjZmMzQzMWM0NmZhNDU0ZjVmMTUyMTlkZWZhYTRkMmIifQ=="
+          },
+          {
+            "key": "Host",
+            "value": "backend:6969"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/media/9efe4c4acde2dc404b5d2d8f86bc5b3fd3a1dfb8a8f321c91a0fe0f526690adc",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "media",
+            "9efe4c4acde2dc404b5d2d8f86bc5b3fd3a1dfb8a8f321c91a0fe0f526690adc"
+          ]
+        },
+        "auth": {
+          "type": "noauth"
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "200 - restore is idempotent",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test(\"Status code is still 200 on an already-live blob\", function () {",
+              "    pm.response.to.have.status(200);",
+              "});",
+              "pm.test(\"Body still reports restored:true\", function () {",
+              "    pm.expect(pm.response.json().restored).to.eql(true);",
+              "});"
+            ],
+            "type": "text/javascript",
+            "packages": {},
+            "requests": {}
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Nostr eyJraW5kIjoyNDI0MiwiY3JlYXRlZF9hdCI6MTczNTY4OTYwMCwidGFncyI6W1sidCIsInJlc3RvcmUiXSxbIngiLCI5ZWZlNGM0YWNkZTJkYzQwNGI1ZDJkOGY4NmJjNWIzZmQzYTFkZmI4YThmMzIxYzkxYTBmZTBmNTI2NjkwYWRjIl0sWyJzZXJ2ZXIiLCJiYWNrZW5kOjY5NjkiXSxbImV4cGlyYXRpb24iLCI0MTAyNDQ0ODAwIl1dLCJjb250ZW50IjoiIiwicHVia2V5IjoiMTc4MmNiOGRiOTk1M2I4YWRmZWM5OTlmNGVjZGI0ZGYyZTAwMzhkMWZmMWJlZTYyZWQ2NmY0MzE2YWQ0N2FhOCIsInNpZyI6Ijk2ZWU4NThhYTIyMGY4MTliNWQ5MmIzZmM1NTVhNTQzYzhlYmM1Y2ExOGNkZTVkNTA3ZWU2M2EwNDBmZjAzMDVmNThkMzFiYzA4NDgzZWI4ZjIwNGMxYmU1ZTcxYTdkYTI0NjRhNmYzOTE2ZTViOGUxNzY5ODhhNTNmNmU1ZTBjIn0="
+          },
+          {
+            "key": "Host",
+            "value": "backend:6969"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/media/9efe4c4acde2dc404b5d2d8f86bc5b3fd3a1dfb8a8f321c91a0fe0f526690adc/restore",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "media",
+            "9efe4c4acde2dc404b5d2d8f86bc5b3fd3a1dfb8a8f321c91a0fe0f526690adc",
+            "restore"
+          ]
+        },
+        "auth": {
+          "type": "noauth"
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "401 - get token replayed against restore",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "// Verifies the t=restore/t=get verb separation restore_blob's doc comment claims:",
+              "// a token minted for GET must not work at the restore endpoint.",
+              "pm.test(\"Status code is 401\", function () {",
+              "    pm.response.to.have.status(401);",
+              "});",
+              "pm.test(\"Body reports the verb mismatch\", function () {",
+              "    const body = pm.response.json();",
+              "    pm.expect(body.code).to.eql(\"UNAUTHORIZED\");",
+              "    pm.expect(body.error).to.include(\"does not match this endpoint\");",
+              "});"
+            ],
+            "type": "text/javascript",
+            "packages": {},
+            "requests": {}
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Nostr eyJraW5kIjoyNDI0MiwiY3JlYXRlZF9hdCI6MTczNTY4OTYwMCwidGFncyI6W1sidCIsImdldCJdLFsieCIsIjllZmU0YzRhY2RlMmRjNDA0YjVkMmQ4Zjg2YmM1YjNmZDNhMWRmYjhhOGYzMjFjOTFhMGZlMGY1MjY2OTBhZGMiXSxbInNlcnZlciIsImJhY2tlbmQ6Njk2OSJdLFsiZXhwaXJhdGlvbiIsIjQxMDI0NDQ4MDAiXV0sImNvbnRlbnQiOiIiLCJwdWJrZXkiOiIxNzgyY2I4ZGI5OTUzYjhhZGZlYzk5OWY0ZWNkYjRkZjJlMDAzOGQxZmYxYmVlNjJlZDY2ZjQzMTZhZDQ3YWE4Iiwic2lnIjoiMzk3NjAxMjc0OWYxMzU3YjBkNzk4NDVjNTZlMzVmZTk0YmI3MjBkM2Y2NmNiM2I4OWM5NDhiNzUzZDA2ODc5NDJjNjkzOGU5ZTAyMTNkM2Q4Mzg5MDE3NTgyNWViZTJhZjZmMzQzMWM0NmZhNDU0ZjVmMTUyMTlkZWZhYTRkMmIifQ=="
+          },
+          {
+            "key": "Host",
+            "value": "backend:6969"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/media/9efe4c4acde2dc404b5d2d8f86bc5b3fd3a1dfb8a8f321c91a0fe0f526690adc/restore",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "media",
+            "9efe4c4acde2dc404b5d2d8f86bc5b3fd3a1dfb8a8f321c91a0fe0f526690adc",
+            "restore"
+          ]
+        },
+        "auth": {
+          "type": "noauth"
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "401 - no Authorization header on GET /media/{sha}",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test(\"Status code is 401\", function () {",
+              "    pm.response.to.have.status(401);",
+              "});",
+              "pm.test(\"Body reports missing header\", function () {",
+              "    const body = pm.response.json();",
+              "    pm.expect(body.error).to.eql(\"Missing Authorization header\");",
+              "    pm.expect(body.code).to.eql(\"UNAUTHORIZED\");",
+              "});"
+            ],
+            "type": "text/javascript",
+            "packages": {},
+            "requests": {}
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Host",
+            "value": "backend:6969"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/media/9efe4c4acde2dc404b5d2d8f86bc5b3fd3a1dfb8a8f321c91a0fe0f526690adc",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "media",
+            "9efe4c4acde2dc404b5d2d8f86bc5b3fd3a1dfb8a8f321c91a0fe0f526690adc"
+          ]
+        },
+        "auth": {
+          "type": "noauth"
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "401 - malformed Blossom token",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test(\"Status code is 401\", function () {",
+              "    pm.response.to.have.status(401);",
+              "});",
+              "pm.test(\"Body reports a malformed token\", function () {",
+              "    const body = pm.response.json();",
+              "    pm.expect(body.error).to.eql(\"Malformed Blossom authorization token\");",
+              "    pm.expect(body.code).to.eql(\"UNAUTHORIZED\");",
+              "});"
+            ],
+            "type": "text/javascript",
+            "packages": {},
+            "requests": {}
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Nostr not-valid-base64!!!"
+          },
+          {
+            "key": "Host",
+            "value": "backend:6969"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/media/9efe4c4acde2dc404b5d2d8f86bc5b3fd3a1dfb8a8f321c91a0fe0f526690adc",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "media",
+            "9efe4c4acde2dc404b5d2d8f86bc5b3fd3a1dfb8a8f321c91a0fe0f526690adc"
+          ]
+        },
+        "auth": {
+          "type": "noauth"
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "401 - Authorization without the 'Nostr ' prefix",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test(\"Status code is 401\", function () {",
+              "    pm.response.to.have.status(401);",
+              "});",
+              "pm.test(\"Body reports the required scheme\", function () {",
+              "    const body = pm.response.json();",
+              "    pm.expect(body.error).to.eql(\"Authorization header must be 'Nostr <token>'\");",
+              "    pm.expect(body.code).to.eql(\"UNAUTHORIZED\");",
+              "});"
+            ],
+            "type": "text/javascript",
+            "packages": {},
+            "requests": {}
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer eyJraW5kIjoyNDI0MiwiY3JlYXRlZF9hdCI6MTczNTY4OTYwMCwidGFncyI6W1sidCIsImdldCJdLFsieCIsIjllZmU0YzRhY2RlMmRjNDA0YjVkMmQ4Zjg2YmM1YjNmZDNhMWRmYjhhOGYzMjFjOTFhMGZlMGY1MjY2OTBhZGMiXSxbInNlcnZlciIsImJhY2tlbmQ6Njk2OSJdLFsiZXhwaXJhdGlvbiIsIjQxMDI0NDQ4MDAiXV0sImNvbnRlbnQiOiIiLCJwdWJrZXkiOiIxNzgyY2I4ZGI5OTUzYjhhZGZlYzk5OWY0ZWNkYjRkZjJlMDAzOGQxZmYxYmVlNjJlZDY2ZjQzMTZhZDQ3YWE4Iiwic2lnIjoiMzk3NjAxMjc0OWYxMzU3YjBkNzk4NDVjNTZlMzVmZTk0YmI3MjBkM2Y2NmNiM2I4OWM5NDhiNzUzZDA2ODc5NDJjNjkzOGU5ZTAyMTNkM2Q4Mzg5MDE3NTgyNWViZTJhZjZmMzQzMWM0NmZhNDU0ZjVmMTUyMTlkZWZhYTRkMmIifQ=="
+          },
+          {
+            "key": "Host",
+            "value": "backend:6969"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/media/9efe4c4acde2dc404b5d2d8f86bc5b3fd3a1dfb8a8f321c91a0fe0f526690adc",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "media",
+            "9efe4c4acde2dc404b5d2d8f86bc5b3fd3a1dfb8a8f321c91a0fe0f526690adc"
+          ]
+        },
+        "auth": {
+          "type": "noauth"
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "404 - GET an unknown sha",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test(\"Status code is 404\", function () {",
+              "    pm.response.to.have.status(404);",
+              "});",
+              "pm.test(\"Body reports the generic not-found (not withdrawn -- this sha was never uploaded)\", function () {",
+              "    const body = pm.response.json();",
+              "    pm.expect(body.code).to.eql(\"NOT_FOUND\");",
+              "});"
+            ],
+            "type": "text/javascript",
+            "packages": {},
+            "requests": {}
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Nostr eyJraW5kIjoyNDI0MiwiY3JlYXRlZF9hdCI6MTczNTY4OTYwMCwidGFncyI6W1sidCIsImdldCJdLFsieCIsIjg0MmIyODZhYWQyZDhhYzI1Zjg4NjBkNGQ5OTU0Nzk2NDNiMzU1YWYxZWJmNzQ4YzFlYTY1NzY2MzI0ZDZkYWIiXSxbInNlcnZlciIsImJhY2tlbmQ6Njk2OSJdLFsiZXhwaXJhdGlvbiIsIjQxMDI0NDQ4MDAiXV0sImNvbnRlbnQiOiIiLCJwdWJrZXkiOiIxNzgyY2I4ZGI5OTUzYjhhZGZlYzk5OWY0ZWNkYjRkZjJlMDAzOGQxZmYxYmVlNjJlZDY2ZjQzMTZhZDQ3YWE4Iiwic2lnIjoiZDUxOTc0NGY1M2ZlNDVjZGUxZWY0ZGZmNjc3Nzk5ZmIxM2ZjZmU4ZDBjZGVjYjc5NDE5ZmJjMjMwMGI1NGFiMTllMWI4NWM5ZjQ1N2Q3MjI2NmIzYThmNDJjNTExYzA1OGU5NGNhNmMyNGY5ZGFlODE5ZTA5ZWFmNThmNDVhMTkifQ=="
+          },
+          {
+            "key": "Host",
+            "value": "backend:6969"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/media/842b286aad2d8ac25f8860d4d995479643b355af1ebf748c1ea65766324d6dab",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "media",
+            "842b286aad2d8ac25f8860d4d995479643b355af1ebf748c1ea65766324d6dab"
+          ]
+        },
+        "auth": {
+          "type": "noauth"
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "413 - HEAD /media/upload with an oversized X-Content-Length",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "// BUD-06 preflight -- this alone catches an oversized upload before any bytes",
+              "// are sent, and needs no auth (the reject is size-only, before authorize_blossom_request runs).",
+              "pm.test(\"Status code is 413\", function () {",
+              "    pm.response.to.have.status(413);",
+              "});",
+              "pm.test(\"X-Reason header explains why\", function () {",
+              "    pm.expect(pm.response.headers.get(\"X-Reason\")).to.eql(\"File too large\");",
+              "});"
+            ],
+            "type": "text/javascript",
+            "packages": {},
+            "requests": {}
+          }
+        }
+      ],
+      "request": {
+        "method": "HEAD",
+        "header": [
+          {
+            "key": "X-Content-Length",
+            "value": "999999999"
+          },
+          {
+            "key": "Host",
+            "value": "backend:6969"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/media/upload",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "media",
+            "upload"
+          ]
+        },
+        "auth": {
+          "type": "noauth"
+        }
+      },
+      "response": []
+    }
+  ],
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "type": "text/javascript",
+        "packages": {},
+        "requests": {},
+        "exec": [
+          ""
+        ]
+      }
+    },
+    {
+      "listen": "test",
+      "script": {
+        "type": "text/javascript",
+        "packages": {},
+        "requests": {},
+        "exec": [
+          ""
+        ]
+      }
+    }
+  ]
+}

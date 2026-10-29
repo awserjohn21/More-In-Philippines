@@ -1,7 +1,7 @@
 -- Host branding: instance-level white-labelling (product name, accent colours, icon/logo),
 -- editable by Super Admin from the Host Dashboard.
 --
--- Number claimed as 071, not 067: `teammate-a-dev` already holds 067-070
+-- Number claimed as 071, not 067: `mupada-dev` already holds 067-070
 -- (nip58_badge_award, host_group_roster_state, account_badges_nostr_outbox,
 -- host_org_directory_state). Checked against the remote branches rather than
 -- Change-Code-docs.md, whose "next free number" line still said 067.
@@ -27,7 +27,7 @@
 CREATE TABLE IF NOT EXISTS public.host_branding (
     id SMALLINT PRIMARY KEY DEFAULT 1,
 
-    -- Replaces "MIL - Online" in the wordmark, document titles and generated files.
+    -- Replaces "AutoDrafter" in the wordmark, document titles and generated files.
     -- Length-capped in the database as well as the handler: it reaches a <title>, a PDF and
     -- the chat transcript header, none of which want an unbounded string.
     product_name TEXT,

@@ -1,0 +1,56 @@
+{
+    "info": {
+        "_postman_id": "autodrafter-org_directory",
+        "name": "autodrafter-org_directory",
+        "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+    },
+    "item": [
+        {
+            "name": "200 - org_directory is public and has the descriptor shape",
+            "event": [
+                {
+                    "listen": "prerequest",
+                    "script": {
+                        "exec": [
+                            ""
+                        ],
+                        "type": "text/javascript",
+                        "packages": {},
+                        "requests": {}
+                    }
+                },
+                {
+                    "listen": "test",
+                    "script": {
+                        "exec": [
+                            "pm.test(\"Status code is 200\", function () { pm.response.to.have.status(200); });",
+                            "pm.test(\"Descriptor shape\", function () { const b = pm.response.json(); pm.expect(b.entry_kind).to.eql(30778); pm.expect(b.relays).to.be.an(\"array\"); pm.expect(b).to.have.property(\"maintainer_pubkey\"); pm.expect(b).to.not.have.property(\"list_kind\"); pm.expect(b).to.not.have.property(\"host_pubkey\"); });",
+                            "pm.test(\"No secrets in the body\", function () { pm.expect(pm.response.text()).to.not.match(/nsec1/); });"
+                        ],
+                        "type": "text/javascript",
+                        "packages": {},
+                        "requests": {}
+                    }
+                }
+            ],
+            "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                    "raw": "{{baseUrl}}/api/org_directory",
+                    "host": [
+                        "{{baseUrl}}"
+                    ],
+                    "path": [
+                        "api",
+                        "org_directory"
+                    ]
+                },
+                "auth": {
+                    "type": "noauth"
+                }
+            },
+            "response": []
+        }
+    ]
+}

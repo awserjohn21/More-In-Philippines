@@ -1,7 +1,7 @@
 -- Per-lawyer Nostr Wallet Connect (NWC / NIP-47) credential + BOLT12 offer, plus a
 -- verification-method discriminator on invoices.
 --
--- NWC lets a lawyer grant MIL - Online a read-only connection (scoped to `lookup_invoice`
+-- NWC lets a lawyer grant AutoDrafter a read-only connection (scoped to `lookup_invoice`
 -- / `list_transactions` only) into their own wallet's ledger, so payments can be
 -- auto-confirmed even when the lawyer's lud16 wallet doesn't support LUD-21 `verify`.
 -- This sits between the existing LUD-21 direct tier and the lawyer's-own-BTCPay

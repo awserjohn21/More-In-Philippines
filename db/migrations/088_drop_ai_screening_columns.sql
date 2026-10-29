@@ -1,6 +1,6 @@
 -- Drop the columns the on-device ML workers wrote.
 --
--- No AI is used in MIL - Online any more. The Gemma ONNX workers that produced these values
+-- No AI is used in AutoDrafter any more. The Gemma ONNX workers that produced these values
 -- are deleted in the same change: the certificate classifier
 -- (screening_inference.rs / screening_processor.rs) and the affidavit OCR and compliance pass
 -- (affidavit_inference.rs / affidavit_processor.rs), about 2,580 lines between them.

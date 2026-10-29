@@ -114,10 +114,10 @@ done
 ```
 
 > **Numbering note:** these were originally cut as 015–019 directly off the 008–014 delta, but
-> that range collided with migrations independently in flight on `ann-dev` (015) and `teammate-a-dev`
+> that range collided with migrations independently in flight on `ann-dev` (015) and `mupada-dev`
 > (015, 016). This series was shifted up to 018–022 to clear both — see
 > `webrtc/docs/Change-Code-docs.md` for the full branch-by-branch allocation and the still-open
-> ann↔teammate-a collision at 015, which this repo does not resolve.
+> ann↔mupada collision at 015, which this repo does not resolve.
 
 Two of these need a word of warning:
 
@@ -830,7 +830,7 @@ SELECT count(*) FROM referrals WHERE matter_id IS NULL;
 ## Applied to shared 2026-10-15: 102, 105, 106–108
 
 Backup first: `~/shared-db-backups/auto_db-before-102-108-20261015-1511.dump` (operator's machine). The shared DB
-answers at `192.168.1.92` when `main-org.local` does not resolve. 100, 101, 103 and 104 were already present.
+answers at `192.168.1.92` when `salengalaw.local` does not resolve. 100, 101, 103 and 104 were already present.
 Verified by what each created: `case_documents.lawyer_id` gone and `probono_requests.client_id` NOT NULL (102, real
 NOT NULL since the legacy rows were already cleaned); no `super_admin` left in the `users` CHECKs and no user holding
 it (105); `host_branding.banner_headline` (106), `host_org_directory_state.listed_orgs` (107),
@@ -878,4 +878,4 @@ objects they create or remove, not by any tracking table:
 `screening_submissions.client_country`, `.location_check` and `.reason` being present.
 
 Not applied: `114_lawyer_profile_geohash_years.sql` (PR #380 is still open, so its number can change before it
-merges) and `112_refresh_tokens_per_session.sql` (on `teammate-f-dev`, unmerged).
+merges) and `112_refresh_tokens_per_session.sql` (on `john-dev`, unmerged).
