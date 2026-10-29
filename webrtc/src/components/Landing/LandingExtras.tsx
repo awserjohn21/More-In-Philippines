@@ -7,11 +7,47 @@ import ChevronRightIcon from '@mui/icons-material/ChevronRight';
 import { useProductName } from '../States/BrandingState';
 import type { Lawyer } from '../Client/Lawyers/LawyerCard';
 import { areaCounts } from './areaCounts';
-import { LANDING_TIPS, TIP_MS } from './landingTips';
+import { LANDING_TIPS, OBJECTION_KEYS, OBJECTION_LINE, TIP_MS } from './landingTips';
 import PaperMascot from '../Mascot/PaperMascot';
 import { mascotSx, useBoop } from '../Mascot/mascotMotion';
 
 const headingSx = { fontSize: '0.95rem', fontWeight: 700, lineHeight: 1.3 } as const;
+
+const OBJECTION_GAP_MS = 1500;
+const OBJECTION_SHOW_MS = 4000;
+
+/** Keys typed into a field are the visitor's own, never part of the sequence. */
+function typingInField(target: EventTarget | null): boolean {
+  const el = target as HTMLElement | null;
+  return !!el && (el.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName));
+}
+
+/** True for `ms` after the visitor enters `keys` with no pause longer than `gapMs`. */
+function useKeySequence(keys: string[], gapMs: number, ms: number): boolean {
+  const [active, setActive] = useState(false);
+  useEffect(() => {
+    let step = 0;
+    let last = 0;
+    let hide: number | undefined;
+    const onKey = (e: KeyboardEvent) => {
+      if (typingInField(e.target)) return;
+      if (e.timeStamp - last > gapMs) step = 0;
+      last = e.timeStamp;
+      step = e.key === keys[step] ? step + 1 : e.key === keys[0] ? 1 : 0;
+      if (step < keys.length) return;
+      step = 0;
+      setActive(true);
+      window.clearTimeout(hide);
+      hide = window.setTimeout(() => setActive(false), ms);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      window.clearTimeout(hide);
+    };
+  }, [keys, gapMs, ms]);
+  return active;
+}
 
 /** Practice areas with a lawyer count, as chips in the side column; picking one filters the list. */
 export function PracticeAreaTiles({ lawyers, onPickArea }: { lawyers: Lawyer[]; onPickArea: (area: string) => void }) {
@@ -142,6 +178,11 @@ export function LandingMascot() {
   const [tip, setTip] = useState(0);
   const [paused, setPaused] = useState(false);
   const reduceMotion = useMediaQuery('(prefers-reduced-motion: reduce)');
+  const objecting = useKeySequence(OBJECTION_KEYS, OBJECTION_GAP_MS, OBJECTION_SHOW_MS);
+
+  useEffect(() => {
+    if (objecting) boop();
+  }, [objecting, boop]);
 
   // Rotates the tip; paused while hovered or focused, and off for reduced motion (a tap still
   // moves to the next one).
@@ -203,7 +244,7 @@ export function LandingMascot() {
         }}
       >
         <Typography
-          key={tip}
+          key={objecting ? 'objection' : tip}
           className="landing-mascot-tip"
           variant="body2"
           data-testid="landing-mascot-tip"
@@ -215,7 +256,7 @@ export function LandingMascot() {
             '@media (prefers-reduced-motion: reduce)': { animation: 'none' },
           }}
         >
-          {LANDING_TIPS[tip]}
+          {objecting ? OBJECTION_LINE : LANDING_TIPS[tip]}
         </Typography>
       </Box>
       <Box

@@ -1,6 +1,7 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
-import { LandingPromos, PracticeAreaTiles } from '../../components/Landing/LandingExtras';
+import { LandingMascot, LandingPromos, PracticeAreaTiles } from '../../components/Landing/LandingExtras';
+import { OBJECTION_KEYS, OBJECTION_LINE } from '../../components/Landing/landingTips';
 import { areaCounts } from '../../components/Landing/areaCounts';
 import type { Lawyer } from '../../components/Client/Lawyers/LawyerCard';
 
@@ -62,5 +63,33 @@ describe('Landing tiles and promos', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Log in' }));
     fireEvent.click(screen.getByRole('button', { name: /Are you a lawyer\?/ }));
     expect(mockNavigate.mock.calls.map((c) => c[0])).toEqual(['/signup', '/login', '/admin/signup']);
+  });
+});
+
+describe('landing mascot sequence', () => {
+  const press = (keys: string[], target: Window | Element = window) =>
+    keys.forEach((key) => fireEvent.keyDown(target, { key }));
+
+  it('says its line after up, right, down, down, down, then goes back to tips', () => {
+    jest.useFakeTimers();
+    render(<LandingMascot />);
+    expect(screen.queryByText(OBJECTION_LINE)).not.toBeInTheDocument();
+    press(OBJECTION_KEYS);
+    expect(screen.getByTestId('landing-mascot-tip')).toHaveTextContent(OBJECTION_LINE);
+    act(() => { jest.advanceTimersByTime(4100); });
+    expect(screen.queryByText(OBJECTION_LINE)).not.toBeInTheDocument();
+    jest.useRealTimers();
+  });
+
+  it('ignores keys typed into a field and keys in the wrong order', () => {
+    render(
+      <>
+        <input aria-label="search" />
+        <LandingMascot />
+      </>,
+    );
+    press(OBJECTION_KEYS, screen.getByLabelText('search'));
+    press(['ArrowUp', 'ArrowDown', 'ArrowRight', 'ArrowDown', 'ArrowDown']);
+    expect(screen.queryByText(OBJECTION_LINE)).not.toBeInTheDocument();
   });
 });

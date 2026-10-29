@@ -11,3 +11,7 @@ export const LANDING_TIPS = [
 
 /** How long each tip stays before the next (ms). */
 export const TIP_MS = 8000;
+
+// Up, right, down, down, down: the mascot's one courtroom line.
+export const OBJECTION_KEYS = ['ArrowUp', 'ArrowRight', 'ArrowDown', 'ArrowDown', 'ArrowDown'];
+export const OBJECTION_LINE = 'Injection, your honor!';
