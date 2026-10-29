@@ -1,3 +1,8 @@
+// Pinned so a UTC-vs-local mix-up fails here the way it fails for a lawyer in Manila; under
+// UTC the two agree and the bug hides. Set in the config because workers inherit the real
+// environment, while a test file only gets a copy of process.env.
+process.env.TZ = process.env.TZ || 'Asia/Manila';
+
 module.exports = {
   testEnvironment: 'jsdom',
   roots: ['<rootDir>/src'],
