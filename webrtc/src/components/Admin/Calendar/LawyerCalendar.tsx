@@ -318,29 +318,29 @@ const LawyerCalendar: React.FC = () => {
     return hourNum;
   };
 
-  // Populate the 12-hour time-input fields from a Date using UTC methods (matches AppCalendar's UTC timezone).
+  // Local time, like every other field in this form: the client booking page builds its slots
+  // in local time, so a block typed as 9:00 AM must be 9:00 AM local to block that slot.
   const populateTimeFields = (date: Date, setHour: (h: string) => void, setMinute: (m: string) => void, setPeriod: (p: 'AM' | 'PM') => void) => {
-    const h = date.getUTCHours();
+    const h = date.getHours();
     const period: 'AM' | 'PM' = h >= 12 ? 'PM' : 'AM';
     const hour12 = h % 12 === 0 ? 12 : h % 12;
     setHour(String(hour12).padStart(2, '0'));
-    setMinute(String(date.getUTCMinutes()).padStart(2, '0'));
+    setMinute(String(date.getMinutes()).padStart(2, '0'));
     setPeriod(period);
   };
 
   /**
-   * Open the Create modal prefilled for a given day. The month grid builds its cells as
-   * local Dates, so read local Y/M/D and re-express them as UTC — the same boundary the
-   * modal and the API both work in.
+   * Open the Create modal prefilled for a given day, at local midnight. The form's dates and
+   * times are all local; only the API boundary converts, via toISOString().
    */
   const openCreateModalFor = (day: Date) => {
-    const utcDate = new Date(Date.UTC(day.getFullYear(), day.getMonth(), day.getDate()));
+    const dayStart = new Date(day.getFullYear(), day.getMonth(), day.getDate());
 
     setEditingEventId(null);
     setEventTitle('');
     setEventDescription('');
-    setSelectedStartDate(utcDate);
-    setSelectedEndDate(utcDate);
+    setSelectedStartDate(dayStart);
+    setSelectedEndDate(dayStart);
     setIsWholeDay(false);
     setEventType('unavailable');
     setStartHour('09');
@@ -360,22 +360,22 @@ const LawyerCalendar: React.FC = () => {
     let endTime: Date;
 
     if (isWholeDay) {
-      // Whole day: 00:00:00 to 23:59:59 UTC
+      // Whole day: local 00:00:00 to 23:59:59
       startTime = new Date(selectedStartDate);
-      startTime.setUTCHours(0, 0, 0, 0);
+      startTime.setHours(0, 0, 0, 0);
 
       endTime = new Date(selectedEndDate);
-      endTime.setUTCHours(23, 59, 59, 999);
+      endTime.setHours(23, 59, 59, 999);
     } else {
       // Specific time range (can span multiple days)
       const startHour24 = convertTo24Hour(startHour, startPeriod);
       const endHour24 = convertTo24Hour(endHour, endPeriod);
 
       startTime = new Date(selectedStartDate);
-      startTime.setUTCHours(startHour24, parseInt(startMinute), 0, 0);
+      startTime.setHours(startHour24, parseInt(startMinute), 0, 0);
 
       endTime = new Date(selectedEndDate);
-      endTime.setUTCHours(endHour24, parseInt(endMinute), 0, 0);
+      endTime.setHours(endHour24, parseInt(endMinute), 0, 0);
     }
 
     // Client-side validation: ensure end time is after start time
@@ -544,10 +544,10 @@ const LawyerCalendar: React.FC = () => {
     const oldStart = new Date(event.start_time);
     const oldEnd = new Date(event.end_time);
     const durationMs = oldEnd.getTime() - oldStart.getTime();
-    const newStart = new Date(Date.UTC(
+    const newStart = new Date(
       newDate.getFullYear(), newDate.getMonth(), newDate.getDate(),
-      oldStart.getUTCHours(), oldStart.getUTCMinutes(), oldStart.getUTCSeconds(), oldStart.getUTCMilliseconds()
-    ));
+      oldStart.getHours(), oldStart.getMinutes(), oldStart.getSeconds(), oldStart.getMilliseconds()
+    );
     const newEnd = new Date(newStart.getTime() + durationMs);
 
     const previousEvents = apiEvents;
@@ -1042,11 +1042,11 @@ const LawyerCalendar: React.FC = () => {
                 <input
                   type="date"
                   className={styles.input}
-                  value={selectedStartDate ? `${String(selectedStartDate.getUTCFullYear()).padStart(4, '0')}-${String(selectedStartDate.getUTCMonth() + 1).padStart(2, '0')}-${String(selectedStartDate.getUTCDate()).padStart(2, '0')}` : ''}
+                  value={selectedStartDate ? `${String(selectedStartDate.getFullYear()).padStart(4, '0')}-${String(selectedStartDate.getMonth() + 1).padStart(2, '0')}-${String(selectedStartDate.getDate()).padStart(2, '0')}` : ''}
                   onChange={(e) => {
                     if (e.target.value) {
                       const [year, month, day] = e.target.value.split('-').map(Number);
-                      const newDate = new Date(Date.UTC(year, month - 1, day));
+                      const newDate = new Date(year, month - 1, day);
                       setSelectedStartDate(newDate);
                       // If end date isn't set yet, default it to the start date
                       if (!selectedEndDate) {
@@ -1062,11 +1062,11 @@ const LawyerCalendar: React.FC = () => {
                 <input
                   type="date"
                   className={styles.input}
-                  value={selectedEndDate ? `${String(selectedEndDate.getUTCFullYear()).padStart(4, '0')}-${String(selectedEndDate.getUTCMonth() + 1).padStart(2, '0')}-${String(selectedEndDate.getUTCDate()).padStart(2, '0')}` : ''}
+                  value={selectedEndDate ? `${String(selectedEndDate.getFullYear()).padStart(4, '0')}-${String(selectedEndDate.getMonth() + 1).padStart(2, '0')}-${String(selectedEndDate.getDate()).padStart(2, '0')}` : ''}
                   onChange={(e) => {
                     if (e.target.value) {
                       const [year, month, day] = e.target.value.split('-').map(Number);
-                      const newDate = new Date(Date.UTC(year, month - 1, day));
+                      const newDate = new Date(year, month - 1, day);
                       setSelectedEndDate(newDate);
                     }
                   }}
