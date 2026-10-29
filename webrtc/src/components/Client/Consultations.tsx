@@ -12,6 +12,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Box, Container, Typography, Button, Card, CardContent, Chip, CircularProgress, Alert, ToggleButton, ToggleButtonGroup } from '@mui/material';
 import { useIsEmbedded } from '../../hooks/useAppNavigate';
 import { ConsultationCard, type Consultation } from './Home';
+import EmbedConsultationCard from './EmbedConsultationCard';
 import { useMyConsultations } from './useMyConsultations';
 import { CollapsibleSection } from '../Utils/LawyerPrimitives';
 import { paywallFetch } from '../Utils/paywallClient';
@@ -35,6 +36,7 @@ export default function ConsultationsPage() {
   const embedded = useIsEmbedded();
   // Phone only: one list at a time instead of four stacked sections.
   const [tab, setTab] = useState<'upcoming' | 'completed'>('upcoming');
+  const CardView = embedded ? EmbedConsultationCard : ConsultationCard;
   const showUpcoming = !embedded || tab === 'upcoming';
   const showCompleted = !embedded || tab === 'completed';
 
@@ -170,7 +172,7 @@ export default function ConsultationsPage() {
                   Pending verification <Typography component="span" variant="body2" color="text.secondary">· {pendingVerification.length}</Typography>
                 </Typography>
                 <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: 'repeat(auto-fill, minmax(262px, 1fr))' }, gap: 2 }}>
-                  {pendingVerification.map(c => <ConsultationCard key={c.id} consultation={c} onChanged={refetch} />)}
+                  {pendingVerification.map(c => <CardView key={c.id} consultation={c} onChanged={refetch} />)}
                 </Box>
               </Box>
             )}
@@ -184,7 +186,7 @@ export default function ConsultationsPage() {
                 <Typography variant="body2" color="text.secondary">Nothing here yet.</Typography>
               ) : (
                 <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: 'repeat(auto-fill, minmax(262px, 1fr))' }, gap: 2 }}>
-                  {scheduled.map(c => <ConsultationCard key={c.id} consultation={c} onChanged={refetch} />)}
+                  {scheduled.map(c => <CardView key={c.id} consultation={c} onChanged={refetch} />)}
                 </Box>
               )}
             </Box>}
@@ -198,7 +200,7 @@ export default function ConsultationsPage() {
                 <Typography variant="body2" color="text.secondary">Nothing here yet.</Typography>
               ) : (
                 <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: 'repeat(auto-fill, minmax(262px, 1fr))' }, gap: 2 }}>
-                  {past.map(c => <ConsultationCard key={c.id} consultation={c} onChanged={refetch} />)}
+                  {past.map(c => <CardView key={c.id} consultation={c} onChanged={refetch} />)}
                 </Box>
               )}
               {hasMore.completed && (
@@ -217,7 +219,7 @@ export default function ConsultationsPage() {
                   Cancelled <Typography component="span" variant="body2" color="text.secondary">· {cancelledCount}</Typography>
                 </Typography>
                 <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: 'repeat(auto-fill, minmax(262px, 1fr))' }, gap: 2 }}>
-                  {cancelled.map(c => <ConsultationCard key={c.id} consultation={c} onChanged={refetch} />)}
+                  {cancelled.map(c => <CardView key={c.id} consultation={c} onChanged={refetch} />)}
                 </Box>
                 {hasMore.cancelled && (
                   <LoadMoreButton

@@ -77,6 +77,18 @@ describe('AppCalendar', () => {
     expect(content.html).toContain('15');
   });
 
+  it('passes hiddenDays through only when a caller asks for a shorter week', async () => {
+    render(<AppCalendar mode="view" events={[]} hiddenDays={[0, 6]} />);
+    await waitFor(() => expect(createCalendarMock).toHaveBeenCalled());
+    expect(getOptions()).toMatchObject({ hiddenDays: [0, 6] });
+
+    cleanup();
+    createCalendarMock.mockClear();
+    render(<AppCalendar mode="view" events={[]} />);
+    await waitFor(() => expect(createCalendarMock).toHaveBeenCalled());
+    expect(getOptions()).not.toHaveProperty('hiddenDays');
+  });
+
   it('renders the availability dot alongside the day number, not instead of it', async () => {
     render(
       <AppCalendar

@@ -792,7 +792,20 @@ export default function BookingPage() {
             slotEndTime={selectedSlot?.endTime ?? null}
             resume={resumePayment}
             autoProBonoCode={autoProBonoCode}
+            phoneChoice={embedded}
+            onRequestProBono={() => navigate('/screening/certificate-indigency', { state: { lawyer } })}
             onPaymentSuccess={async () => {
+              // The phone shows the confirmation in its own sheet, which hands the toast back to the list.
+              if (embedded) {
+                navigate('/booking-done', {
+                  state: {
+                    title: "You're booked",
+                    message: 'A receipt has been sent and your consultation is on the calendar.',
+                    notice: "You're booked.",
+                  },
+                });
+                return;
+              }
               setStep('success');
               // The slot list is now stale — the slot we just took reads as free.
               await fetchAvailability();

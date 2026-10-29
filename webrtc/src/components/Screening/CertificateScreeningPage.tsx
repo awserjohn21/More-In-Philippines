@@ -31,6 +31,7 @@ import { displayNameFromMetadata, shortNpub } from "../Utils/npubDisplay";
 import QualifiedBeneficiaryForm from "./QualifiedBeneficiaryForm";
 import CountryChooser from "./CountryChooser";
 import ProBonoRequestForm from "./ProBonoRequestForm";
+import { InitialsAvatar } from "../Utils/LawyerPrimitives";
 import { checkLocation, getAccountCountry } from "../Utils/accountCountry";
 import { renderAnnexB, annexBFileName } from "./annexB";
 import { downloadBlob } from "../Utils/downloadFile";
@@ -76,6 +77,8 @@ function lawyerLabel(lawyer: { name?: string; npub: string }): string {
 
 /** Client page for submitting Certificate of Indigency images and viewing review status. */
 export default function CertificateScreeningPage() {
+  const navigate = useAppNavigate();
+  const embedded = useIsEmbedded();
   const [lawyerId, setLawyerId] = useState<string>("");
   const [note, setNote] = useState<string>("");
   const [file, setFile] = useState<File | null>(null);
@@ -234,6 +237,16 @@ export default function CertificateScreeningPage() {
     downloadBlob(pdfToBlob(doc), annexBFileName(draft.full_name));
   };
 
+  // The phone shows the result in its own sheet; Done there hands the same text to the list as a toast.
+  const showPendingInSheet = () =>
+    navigate("/booking-done", {
+      state: {
+        title: "Pending review",
+        message: "Certificate submitted. Status is now Pending review.",
+        notice: "Certificate submitted. Status is now Pending review.",
+      },
+    });
+
   const onSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
 
@@ -288,6 +301,7 @@ export default function CertificateScreeningPage() {
       setDeclaration(EMPTY_DECLARATION);
       setSignedDeclaration(null);
       showAlert("Certificate submitted. Status is now Pending review.", "success");
+      if (embedded) showPendingInSheet();
     } catch (err) {
       const message = extractApiError(err);
       // The country changed elsewhere since this page loaded: show the form it now needs.
@@ -304,9 +318,8 @@ export default function CertificateScreeningPage() {
     }
   };
 
-  const navigate = useAppNavigate();
-  const embedded = useIsEmbedded();
   const location = useLocation();
+  const chosenLawyer = lawyers.find((l) => String(l.id) === lawyerId);
   const pendingCount = submissions.filter((submission) => submission.status === "pending").length;
 
   useEffect(() => {
@@ -344,6 +357,17 @@ export default function CertificateScreeningPage() {
         )}
       </Typography>
 
+      {embedded && chosenLawyer && (
+        <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, p: 1.5, mb: 2, borderRadius: 1, bgcolor: "action.hover" }}>
+          <InitialsAvatar name={lawyerLabel(chosenLawyer)} size={38} src={chosenLawyer.picture} />
+          <Box sx={{ flex: 1, minWidth: 0 }}>
+            <Typography variant="caption" color="text.secondary">Applying to</Typography>
+            <Typography sx={{ fontWeight: 600 }} noWrap>{lawyerLabel(chosenLawyer)}</Typography>
+          </Box>
+          <Button size="small" onClick={() => setLawyerId("")} sx={{ minHeight: 44 }}>Change</Button>
+        </Box>
+      )}
+
       {/* Two-column grid — matches original lg={7}+lg={5} proportion */}
       <Box
         sx={{
@@ -373,7 +397,10 @@ export default function CertificateScreeningPage() {
             loadingLawyers={loadingLawyers}
             initialLawyerId={lawyerId}
             onChangeCountry={() => setChoosingCountry(true)}
-            onSubmitted={(created) => setSubmissions((prev) => [created, ...prev])}
+            onSubmitted={(created) => {
+              setSubmissions((prev) => [created, ...prev]);
+              if (embedded) showPendingInSheet();
+            }}
             onCountryMismatch={() => void loadCountry()}
           />
         ) : (
@@ -455,6 +482,7 @@ export default function CertificateScreeningPage() {
               <Divider sx={{ my: 3 }} />
 
               {/* Group 1: Lawyer assignment (Hick's Law — one decision at a time) */}
+              {!(embedded && chosenLawyer) && (
               <FormControl fullWidth sx={{ mb: 3 }} disabled={uploading}>
                 <InputLabel id="lawyer-select-label">Assign to Lawyer</InputLabel>
                 {loadingLawyers ? (
@@ -514,6 +542,7 @@ export default function CertificateScreeningPage() {
                   </Select>
                 )}
               </FormControl>
+              )}
 
               {/* Group 2: Certificate image + preview (Law of Proximity — upload and preview share Box) */}
               <Box sx={{ mb: 3 }}>
@@ -532,9 +561,9 @@ export default function CertificateScreeningPage() {
                   disabled={uploading}
                   fullWidth
                   sx={{
-                    justifyContent: "flex-start",
+                    justifyContent: embedded ? "center" : "flex-start",
                     textTransform: "none",
-                    py: 1.5,
+                    py: embedded ? 3 : 1.5,
                     borderStyle: "dashed",
                     color: file ? "text.primary" : "text.secondary",
                     borderColor: file ? "primary.main" : "divider",
@@ -597,6 +626,7 @@ export default function CertificateScreeningPage() {
               )}
 
               {/* Fitts's Law — full-width primary button, anchored directly below last field */}
+              <Box sx={embedded ? { position: "sticky", bottom: 0, zIndex: 3, bgcolor: "background.paper", pt: 1.5, pb: 2, borderTop: 1, borderColor: "divider" } : undefined}>
               <Button
                 type="submit"
                 variant="contained"
@@ -620,6 +650,7 @@ export default function CertificateScreeningPage() {
                   "Submit for Screening"
                 )}
               </Button>
+              </Box>
             </form>
           </CardContent>
         </Card>

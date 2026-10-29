@@ -14,6 +14,9 @@ jest.mock("../../components/Routes/embedGuards", () => {
         <span>at:{pathname}</span>
         <button onClick={() => navigate("/book/7", { state: { lawyer: state.lawyer } })}>to-book</button>
         <button onClick={() => navigate("/consultations")}>to-consultations</button>
+        <button onClick={() => navigate("/booking-done", { state: { title: "You're booked", notice: "Booked with Atty. T" } })}>
+          to-done
+        </button>
       </div>
     );
   };
@@ -92,5 +95,14 @@ describe("EmbedSheetView", () => {
     const { onClose } = open();
     window.history.back();
     await waitFor(() => expect(onClose).toHaveBeenCalled());
+  });
+
+  it("shows the confirmation inside the sheet and hands its notice to onClose on Done", async () => {
+    const { onClose, onLeave } = open();
+    fireEvent.click(screen.getByText("to-done"));
+    expect(screen.getByRole("heading", { name: "You're booked" })).toBeInTheDocument();
+    expect(onLeave).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    await waitFor(() => expect(onClose).toHaveBeenCalledWith("Booked with Atty. T"));
   });
 });
