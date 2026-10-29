@@ -29,6 +29,8 @@ export default function LawyerShowcase({
   area = '',
   onLawyers,
   fitHeight = false,
+  onSearchEmpty,
+  onPageTurn,
 }: {
   id?: string;
   query?: string;
@@ -37,6 +39,10 @@ export default function LawyerShowcase({
   onLawyers?: (lawyers: Lawyer[]) => void;
   /** Fill the parent's height: show as many whole rows as fit and page the rest. */
   fitHeight?: boolean;
+  /** True while a search or filter matches nobody (the directory itself being non-empty). */
+  onSearchEmpty?: (empty: boolean) => void;
+  /** A page was turned by button or swipe; `last` is true on the final page of two or more. */
+  onPageTurn?: (last: boolean) => void;
 }) {
   const theme = useTheme();
   const wide = useMediaQuery(theme.breakpoints.up('md'));
@@ -181,8 +187,6 @@ export default function LawyerShowcase({
     };
   }, []);
 
-  if (error) return <Alert severity="warning">Could not load lawyers right now. Try the full list.</Alert>;
-
   const q = query.trim().toLowerCase();
   const matches = lawyers.filter((l) => {
     const areas = l.specialization ?? [];
@@ -193,8 +197,12 @@ export default function LawyerShowcase({
   const current = Math.min(page, pageCount - 1);
   const shown = matches.slice(current * perPage, (current + 1) * perPage);
 
+  const searchEmpty = !loading && lawyers.length > 0 && matches.length === 0;
+  useEffect(() => onSearchEmpty?.(searchEmpty), [searchEmpty, onSearchEmpty]);
+
   const goTo = (next: number) => {
     setPage(next);
+    onPageTurn?.(pageCount > 1 && next === pageCount - 1);
     const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
     top.current?.scrollIntoView?.({ behavior: reduce ? 'auto' : 'smooth', block: 'start' });
   };
@@ -217,6 +225,7 @@ export default function LawyerShowcase({
     else if (dx > 0 && current > 0) goTo(current - 1);
   };
 
+  if (error) return <Alert severity="warning">Could not load lawyers right now. Try the full list.</Alert>;
   if (!loading && lawyers.length === 0) {
     return <Typography color="text.secondary" sx={{ textAlign: 'center' }}>No lawyers are available yet.</Typography>;
   }
