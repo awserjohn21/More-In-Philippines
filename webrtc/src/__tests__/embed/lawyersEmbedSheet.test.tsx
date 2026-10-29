@@ -65,7 +65,8 @@ beforeEach(() => {
 describe("lawyers page booking", () => {
   it("opens the booking sheet over the list under /app", async () => {
     await renderAt("/app/lawyers");
-    fireEvent.click((await screen.findAllByRole("button", { name: /Book appointment with/ }))[0]);
+    expect(await screen.findByText("1 lawyer available")).toBeInTheDocument();
+    fireEvent.click((await screen.findAllByRole("button", { name: /Request consult with/ }))[0]);
     expect(await screen.findByText(`sheet:${lawyer.name}@/app/lawyers/${lawyer.id}/bookings`)).toBeInTheDocument();
     expect(mockNavigate).not.toHaveBeenCalled();
   });
