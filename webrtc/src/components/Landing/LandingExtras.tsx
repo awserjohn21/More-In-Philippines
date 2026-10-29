@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Box, ButtonBase, Chip, Divider, Link, Typography, alpha, useMediaQuery } from '@mui/material';
 import VolunteerActivismOutlinedIcon from '@mui/icons-material/VolunteerActivismOutlined';
@@ -7,7 +7,7 @@ import ChevronRightIcon from '@mui/icons-material/ChevronRight';
 import { useProductName } from '../States/BrandingState';
 import type { Lawyer } from '../Client/Lawyers/LawyerCard';
 import { areaCounts } from './areaCounts';
-import { LANDING_TIPS, OBJECTION_KEYS, OBJECTION_LINE, TIP_MS } from './landingTips';
+import { LANDING_TIPS, OBJECTION_KEYS, OBJECTION_LINES, STARE_LINE, STARE_MS, TIP_MS, pickLine } from './landingTips';
 import PaperMascot from '../Mascot/PaperMascot';
 import { mascotSx, useBoop } from '../Mascot/mascotMotion';
 
@@ -22,13 +22,13 @@ function typingInField(target: EventTarget | null): boolean {
   return !!el && (el.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName));
 }
 
-/** True for `ms` after the visitor enters `keys` with no pause longer than `gapMs`. */
-function useKeySequence(keys: string[], gapMs: number, ms: number): boolean {
-  const [active, setActive] = useState(false);
+/** Calls `onMatch` when the visitor enters `keys` with no pause longer than `gapMs`. */
+function useKeySequence(keys: string[], gapMs: number, onMatch: () => void) {
+  const latest = useRef(onMatch);
+  latest.current = onMatch;
   useEffect(() => {
     let step = 0;
     let last = 0;
-    let hide: number | undefined;
     const onKey = (e: KeyboardEvent) => {
       if (typingInField(e.target)) return;
       if (e.timeStamp - last > gapMs) step = 0;
@@ -36,17 +36,11 @@ function useKeySequence(keys: string[], gapMs: number, ms: number): boolean {
       step = e.key === keys[step] ? step + 1 : e.key === keys[0] ? 1 : 0;
       if (step < keys.length) return;
       step = 0;
-      setActive(true);
-      window.clearTimeout(hide);
-      hide = window.setTimeout(() => setActive(false), ms);
+      latest.current();
     };
     window.addEventListener('keydown', onKey);
-    return () => {
-      window.removeEventListener('keydown', onKey);
-      window.clearTimeout(hide);
-    };
-  }, [keys, gapMs, ms]);
-  return active;
+    return () => window.removeEventListener('keydown', onKey);
+  }, [keys, gapMs]);
 }
 
 /** Practice areas with a lawyer count, as chips in the side column; picking one filters the list. */
@@ -178,11 +172,38 @@ export function LandingMascot() {
   const [tip, setTip] = useState(0);
   const [paused, setPaused] = useState(false);
   const reduceMotion = useMediaQuery('(prefers-reduced-motion: reduce)');
-  const objecting = useKeySequence(OBJECTION_KEYS, OBJECTION_GAP_MS, OBJECTION_SHOW_MS);
+  // A line said outside the tip rotation; `n` re-keys it so a repeat still animates in.
+  const [aside, setAside] = useState<{ text: string; n: number } | null>(null);
+  const asideTimer = useRef<number | undefined>(undefined);
+  const stareTimer = useRef<number | undefined>(undefined);
+  const lastLine = useRef<string | null>(null);
 
-  useEffect(() => {
-    if (objecting) boop();
-  }, [objecting, boop]);
+  useEffect(
+    () => () => {
+      window.clearTimeout(asideTimer.current);
+      window.clearTimeout(stareTimer.current);
+    },
+    [],
+  );
+
+  const say = (text: string) => {
+    setAside((a) => ({ text, n: (a?.n ?? 0) + 1 }));
+    window.clearTimeout(asideTimer.current);
+    asideTimer.current = window.setTimeout(() => setAside(null), OBJECTION_SHOW_MS);
+  };
+
+  useKeySequence(OBJECTION_KEYS, OBJECTION_GAP_MS, () => {
+    lastLine.current = pickLine(OBJECTION_LINES, lastLine.current);
+    boop();
+    say(lastLine.current);
+  });
+
+  // Restarted by every move, so it only fires for a pointer resting still on the mascot.
+  const restartStare = () => {
+    window.clearTimeout(stareTimer.current);
+    stareTimer.current = window.setTimeout(() => say(STARE_LINE), STARE_MS);
+  };
+  const stopStare = () => window.clearTimeout(stareTimer.current);
 
   // Rotates the tip; paused while hovered or focused, and off for reduced motion (a tap still
   // moves to the next one).
@@ -244,7 +265,7 @@ export function LandingMascot() {
         }}
       >
         <Typography
-          key={objecting ? 'objection' : tip}
+          key={aside ? `aside-${aside.n}` : tip}
           className="landing-mascot-tip"
           variant="body2"
           data-testid="landing-mascot-tip"
@@ -256,7 +277,7 @@ export function LandingMascot() {
             '@media (prefers-reduced-motion: reduce)': { animation: 'none' },
           }}
         >
-          {objecting ? OBJECTION_LINE : LANDING_TIPS[tip]}
+          {aside ? aside.text : LANDING_TIPS[tip]}
         </Typography>
       </Box>
       <Box
@@ -267,6 +288,9 @@ export function LandingMascot() {
           setTip((i) => (i + 1) % LANDING_TIPS.length);
         }}
         aria-label="Boop the mascot for another tip"
+        onMouseEnter={restartStare}
+        onMouseMove={restartStare}
+        onMouseLeave={stopStare}
         sx={{
           background: 'none',
           border: 0,

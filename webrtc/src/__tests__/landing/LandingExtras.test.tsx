@@ -1,7 +1,9 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { LandingMascot, LandingPromos, PracticeAreaTiles } from '../../components/Landing/LandingExtras';
-import { OBJECTION_KEYS, OBJECTION_LINE } from '../../components/Landing/landingTips';
+import {
+  OBJECTION_KEYS, OBJECTION_LINES, STARE_LINE, STARE_MS, pickLine,
+} from '../../components/Landing/landingTips';
 import { areaCounts } from '../../components/Landing/areaCounts';
 import type { Lawyer } from '../../components/Client/Lawyers/LawyerCard';
 
@@ -66,19 +68,32 @@ describe('Landing tiles and promos', () => {
   });
 });
 
-describe('landing mascot sequence', () => {
+describe('landing mascot asides', () => {
   const press = (keys: string[], target: Window | Element = window) =>
     keys.forEach((key) => fireEvent.keyDown(target, { key }));
+  const bubble = () => screen.getByTestId('landing-mascot-tip').textContent ?? '';
+  const mascot = () => screen.getByRole('button', { name: /Boop the mascot/ });
 
-  it('says its line after up, right, down, down, down, then goes back to tips', () => {
+  afterEach(() => jest.useRealTimers());
+
+  it('picks a random line, never the previous one', () => {
+    expect(pickLine(['a', 'b', 'c'], 'a', () => 0)).toBe('b');
+    expect(pickLine(['a', 'b', 'c'], 'a', () => 0.99)).toBe('c');
+    expect(pickLine(['only'], 'only')).toBe('only');
+  });
+
+  it('says a line after up, right, down, down, down, a different one next time, then goes back to tips', () => {
     jest.useFakeTimers();
     render(<LandingMascot />);
-    expect(screen.queryByText(OBJECTION_LINE)).not.toBeInTheDocument();
+    const tip = bubble();
     press(OBJECTION_KEYS);
-    expect(screen.getByTestId('landing-mascot-tip')).toHaveTextContent(OBJECTION_LINE);
+    const first = bubble();
+    expect(OBJECTION_LINES).toContain(first);
+    press(OBJECTION_KEYS);
+    expect(OBJECTION_LINES).toContain(bubble());
+    expect(bubble()).not.toBe(first);
     act(() => { jest.advanceTimersByTime(4100); });
-    expect(screen.queryByText(OBJECTION_LINE)).not.toBeInTheDocument();
-    jest.useRealTimers();
+    expect(bubble()).toBe(tip);
   });
 
   it('ignores keys typed into a field and keys in the wrong order', () => {
@@ -88,8 +103,25 @@ describe('landing mascot sequence', () => {
         <LandingMascot />
       </>,
     );
+    const tip = bubble();
     press(OBJECTION_KEYS, screen.getByLabelText('search'));
     press(['ArrowUp', 'ArrowDown', 'ArrowRight', 'ArrowDown', 'ArrowDown']);
-    expect(screen.queryByText(OBJECTION_LINE)).not.toBeInTheDocument();
+    expect(bubble()).toBe(tip);
+  });
+
+  it('remarks on a pointer resting still on the mascot, not one that moves or leaves', () => {
+    jest.useFakeTimers();
+    render(<LandingMascot />);
+    fireEvent.mouseEnter(mascot());
+    act(() => { jest.advanceTimersByTime(STARE_MS - 1000); });
+    fireEvent.mouseMove(mascot());
+    act(() => { jest.advanceTimersByTime(STARE_MS - 1000); });
+    expect(bubble()).not.toBe(STARE_LINE);
+    fireEvent.mouseLeave(mascot());
+    act(() => { jest.advanceTimersByTime(STARE_MS); });
+    expect(bubble()).not.toBe(STARE_LINE);
+    fireEvent.mouseEnter(mascot());
+    act(() => { jest.advanceTimersByTime(STARE_MS); });
+    expect(bubble()).toBe(STARE_LINE);
   });
 });

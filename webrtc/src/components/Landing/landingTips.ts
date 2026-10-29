@@ -12,6 +12,29 @@ export const LANDING_TIPS = [
 /** How long each tip stays before the next (ms). */
 export const TIP_MS = 8000;
 
-// Up, right, down, down, down: the mascot's one courtroom line.
+// Up, right, down, down, down: the mascot takes the floor with one of these.
 export const OBJECTION_KEYS = ['ArrowUp', 'ArrowRight', 'ArrowDown', 'ArrowDown', 'ArrowDown'];
-export const OBJECTION_LINE = 'Injection, your honor!';
+export const OBJECTION_LINES = [
+  'Injection, your honor!',
+  'Objection! …I forgot why.',
+  'Overruled. By me. A piece of paper.',
+  'Sustained. Very sustained.',
+  'Let the record show I am adorable.',
+  'No further questions, your honor.',
+  'I plead the fifth… draft.',
+  'Res ipsa loquitur. The paper speaks for itself.',
+  "Habeas corpus? I don't even have a corpus.",
+  'Court is now in recess. Snack break.',
+  'Pro bono? Pro boop-o.',
+  'Exhibit A: me.',
+];
+
+// Said once the pointer has rested on the mascot this long without moving.
+export const STARE_MS = 10000;
+export const STARE_LINE = "…you've been staring. Are you cross-examining me?";
+
+/** A random line, never the one said last. */
+export function pickLine(lines: string[], previous: string | null, random: () => number = Math.random): string {
+  const pool = lines.length > 1 ? lines.filter((l) => l !== previous) : lines;
+  return pool[Math.floor(random() * pool.length)];
+}
