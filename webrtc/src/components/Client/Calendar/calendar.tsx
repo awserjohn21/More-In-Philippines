@@ -902,12 +902,14 @@ export default function Calendar() {
           borderColor: "divider",
           boxShadow: "0 2px 12px rgba(0,0,0,0.06)",
           overflow: "hidden",
+          ...(embedded && { bgcolor: "transparent", border: 0, boxShadow: "none", mx: -2 }),
+          ...(embedded && showPaymentModal && { display: "none" }),
         }}
       >
         {/* ── LEFT PANE ── */}
         <Box
           sx={{
-            order: embedded ? 1 : undefined,
+            ...(embedded && { display: "none" }),
             width: { xs: "100%", md: "42%" },
             p: { xs: 3, sm: 4 },
             borderRight: { md: "1px solid" },
@@ -1086,7 +1088,7 @@ export default function Calendar() {
         >
           {/* Calendar section */}
           <Box sx={embedded ? { order: 0, p: 2 } : undefined}>
-            <Typography
+            {!embedded && <Typography
               variant="caption"
               sx={{
                 fontWeight: 600,
@@ -1098,7 +1100,7 @@ export default function Calendar() {
               }}
             >
               Select Video Conference Date &amp; Time
-            </Typography>
+            </Typography>}
 
             {embedded ? (
               <EmbedSlotPicker
@@ -1149,7 +1151,7 @@ export default function Calendar() {
           </Box>
 
           {/* My Bookings section — 4-branch state machine */}
-          <Box sx={embedded ? { order: 2, p: 2 } : undefined}>
+          <Box sx={embedded ? { display: "none" } : undefined}>
             <Typography
               variant="caption"
               sx={{
@@ -1262,7 +1264,7 @@ export default function Calendar() {
         </Box>
       </Box>
 
-      {embedded && (
+      {embedded && !showPaymentModal && (
         <EmbedContinueBar ready={Boolean(selectedTimeSlot)} onContinue={() => requireClient(handleBookAppointment)} />
       )}
 
@@ -1763,9 +1765,10 @@ export default function Calendar() {
       </Drawer>
 
       {/* ── PAYMENT MODALS ── */}
-      {lawyerId && (
+      {lawyerId && (!embedded || showPaymentModal) && (
         <PaymentModal
           isOpen={showPaymentModal}
+          embedded={embedded}
           onClose={handleCloseModal}
           onStepChange={setStep}
           onSlotReleased={() => fetchUnavailableSlots({silent: true})}
@@ -1781,6 +1784,17 @@ export default function Calendar() {
           onRequestProBono={() => navigate('/screening/certificate-indigency', { state: { lawyer } })}
           // The lawyer hears about the booking from the server's booking_created notification.
           onPaymentSuccess={async () => {
+            // The phone shows the confirmation in its own sheet, which hands the toast back to the list.
+            if (embedded) {
+              navigate('/booking-done', {
+                state: {
+                  title: "You're booked",
+                  message: 'A receipt has been sent and your consultation is on the calendar.',
+                  notice: "You're booked.",
+                },
+              });
+              return;
+            }
             refreshToCalendarView();
           }}
         />

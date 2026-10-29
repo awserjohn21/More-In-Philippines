@@ -4,9 +4,11 @@ import { EmbedContinueBar, EmbedSlotPicker } from "../../components/Client/Calen
 import type { TimeSlot } from "../../components/Client/Calendar/bookingAvailability";
 
 const today = startOfDay(new Date());
-const slot = (day: Date, id: string, display: string): TimeSlot => ({
-  id, display, available: true, startTime: day, endTime: day,
-});
+const slot = (day: Date, id: string, display: string): TimeSlot => {
+  const start = new Date(day);
+  start.setHours(parseInt(display, 10));
+  return { id, display, available: true, startTime: start, endTime: start };
+};
 const openDay = addDays(today, 2);
 const slotsFor = (d: Date) =>
   startOfDay(d).getTime() === openDay.getTime() ? [slot(d, "a", "9:00 AM"), slot(d, "b", "10:00 AM"), slot(d, "c", "11:00 AM")] : [];
@@ -48,6 +50,26 @@ describe("EmbedSlotPicker", () => {
     const p = setup();
     fireEvent.click(screen.getAllByRole("button", { name: /^\w{3} \d+/ })[1]);
     expect(p.onSelectDay).toHaveBeenCalledWith(addDays(today, 1));
+  });
+});
+
+describe("EmbedSlotPicker labels", () => {
+  const at = (h: number, m = 0) => { const d = new Date(openDay); d.setHours(h, m); return d; };
+  const ranged = (d: Date) =>
+    startOfDay(d).getTime() === openDay.getTime()
+      ? [{ id: "r", display: "10 AM - 10:50 AM", available: true, startTime: at(10), endTime: at(10, 50) }]
+      : [];
+
+  it("shows each time as its start only, so three fit across a phone", () => {
+    setup({ slotsFor: ranged, selectedDate: openDay });
+    expect(screen.getByRole("button", { name: "10:00 AM" })).toBeInTheDocument();
+    expect(screen.queryByText("10 AM - 10:50 AM")).not.toBeInTheDocument();
+  });
+
+  it("names the month over the dates and the day and length over the times", () => {
+    setup({ slotsFor: ranged, selectedDate: openDay });
+    expect(screen.getByText(new RegExp(`Select a date · ${openDay.toLocaleString("en-US", { month: "long" })}`))).toBeInTheDocument();
+    expect(screen.getByText(/· 50 min$/)).toBeInTheDocument();
   });
 });
 

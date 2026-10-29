@@ -5,10 +5,11 @@
 // out" when no time has been tapped yet.
 import { useMemo } from 'react';
 import { Box, Button, ButtonBase, Typography } from '@mui/material';
-import { addDays, format, isSameDay, startOfDay } from 'date-fns';
+import { addDays, differenceInMinutes, format, isSameDay, startOfDay } from 'date-fns';
 import type { TimeSlot } from './bookingAvailability';
 
 const STRIP_DAYS = 60;
+const LABEL_SX = { fontFamily: '"DM Mono", monospace', fontSize: 11, letterSpacing: '0.1em', textTransform: 'uppercase', color: 'text.secondary' } as const;
 
 interface PickerProps {
   slotsFor: (date: Date) => TimeSlot[];
@@ -26,8 +27,11 @@ export function EmbedSlotPicker({ slotsFor, selectedDate, selectedSlotId, onSele
   const slots = selectedDate ? slotsFor(selectedDate) : [];
   const nextOpen = selectedDate ? days.find((d) => d > selectedDate && slotsFor(d).length > 0) : undefined;
 
+  const minutes = slots[0] ? differenceInMinutes(slots[0].endTime, slots[0].startTime) : 0;
+
   return (
     <Box sx={{ display: 'grid', gap: 2 }}>
+      <Typography sx={LABEL_SX}>Select a date · {format(selectedDate ?? days[0], 'MMMM')}</Typography>
       <Box sx={{ display: 'flex', gap: 0.75, overflowX: 'auto', mx: -2, px: 2, scrollbarWidth: 'none', '&::-webkit-scrollbar': { display: 'none' } }}>
         {days.map((d) => {
           const on = selectedDate !== null && isSameDay(d, selectedDate);
@@ -39,10 +43,10 @@ export function EmbedSlotPicker({ slotsFor, selectedDate, selectedSlotId, onSele
               aria-pressed={on}
               aria-label={format(d, 'EEE d MMM')}
               sx={{
-                flex: 'none', width: 54, height: 66, borderRadius: 1, border: 1, display: 'grid', placeContent: 'center', gap: 0.25,
-                borderColor: on ? 'text.primary' : 'divider',
-                bgcolor: on ? 'text.primary' : 'background.paper',
-                color: on ? 'background.default' : has ? 'text.primary' : 'text.secondary',
+                flex: 'none', width: 54, height: 66, borderRadius: 2, border: 1, display: 'grid', placeContent: 'center', gap: 0.25,
+                borderColor: on ? 'primary.main' : 'divider',
+                bgcolor: on ? 'primary.main' : 'background.paper',
+                color: on ? 'primary.contrastText' : has ? 'text.primary' : 'text.secondary',
               }}
             >
               <Typography sx={{ fontFamily: '"DM Mono", monospace', fontSize: 10, textTransform: 'uppercase', letterSpacing: '0.08em', opacity: 0.7 }}>{format(d, 'EEE')}</Typography>
@@ -53,6 +57,11 @@ export function EmbedSlotPicker({ slotsFor, selectedDate, selectedSlotId, onSele
         })}
       </Box>
 
+      {slots.length > 0 && selectedDate && (
+        <Typography sx={LABEL_SX}>
+          {format(selectedDate, 'EEE d MMM')}{minutes > 0 ? ` · ${minutes} min` : ''}
+        </Typography>
+      )}
       {slots.length > 0 ? (
         <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 1 }}>
           {slots.map((s) => {
@@ -64,12 +73,12 @@ export function EmbedSlotPicker({ slotsFor, selectedDate, selectedSlotId, onSele
                 aria-pressed={on}
                 sx={{
                   height: 44, borderRadius: 1, border: 1, fontFamily: '"DM Mono", monospace', fontSize: 14,
-                  borderColor: on ? 'text.primary' : 'divider',
-                  bgcolor: on ? 'text.primary' : 'transparent',
-                  color: on ? 'background.default' : 'text.primary',
+                  borderColor: on ? 'primary.main' : 'divider',
+                  bgcolor: on ? 'primary.main' : 'transparent',
+                  color: on ? 'primary.contrastText' : 'text.primary',
                 }}
               >
-                {s.display}
+                {format(s.startTime, 'h:mm a')}
               </ButtonBase>
             );
           })}
