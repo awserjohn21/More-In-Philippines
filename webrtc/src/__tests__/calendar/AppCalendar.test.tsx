@@ -89,6 +89,26 @@ describe('AppCalendar', () => {
     expect(getOptions()).not.toHaveProperty('hiddenDays');
   });
 
+  it('passes scrollTime and allDaySlot through only when a caller asks for them', async () => {
+    render(<AppCalendar mode="view" events={[]} scrollTime="08:00" allDaySlot={false} />);
+    await waitFor(() => expect(createCalendarMock).toHaveBeenCalled());
+    expect(getOptions()).toMatchObject({ scrollTime: '08:00', allDaySlot: false });
+
+    cleanup();
+    createCalendarMock.mockClear();
+    render(<AppCalendar mode="view" events={[]} />);
+    await waitFor(() => expect(createCalendarMock).toHaveBeenCalled());
+    expect(getOptions()).not.toHaveProperty('scrollTime');
+    expect(getOptions()).not.toHaveProperty('allDaySlot');
+  });
+
+  it('leaves the date number out of each week column when dayNumbers is off, since the header already names the day', async () => {
+    render(<AppCalendar mode="view" events={[]} initialView="timeGridWeek" dayNumbers={false} />);
+    await waitFor(() => expect(createCalendarMock).toHaveBeenCalled());
+    const content = getOptions().dayCellContent({ date: new Date(2026, 6, 15), allDay: false, isToday: false, resource: undefined });
+    expect(content.html).not.toContain('15');
+  });
+
   it('renders the availability dot alongside the day number, not instead of it', async () => {
     render(
       <AppCalendar

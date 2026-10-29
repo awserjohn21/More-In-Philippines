@@ -30,6 +30,13 @@ export interface AppCalendarProps {
   availableViews?: string[];
   /** Weekdays (0 = Sunday) left out of the week grid. Read once at mount, like the view itself. */
   hiddenDays?: (0 | 1 | 2 | 3 | 4 | 5 | 6)[];
+  /** Where a time grid opens scrolled to (e.g. `"08:00"`). Read once at mount. */
+  scrollTime?: string;
+  /** `false` drops the all-day row from a time grid. Read once at mount. */
+  allDaySlot?: boolean;
+  /** `false` leaves the date number out of each day cell, for a week whose header already names
+   *  the day; a month grid needs it, so it defaults on. */
+  dayNumbers?: boolean;
   resources?: { id: string; title: string }[];
   businessHours?: { daysOfWeek: number[]; startTime: string; endTime: string }[];
   slotDuration?: string;
@@ -136,6 +143,9 @@ const AppCalendar: React.FC<AppCalendarProps> = ({
   date,
   availableViews,
   hiddenDays,
+  scrollTime,
+  allDaySlot,
+  dayNumbers = true,
   resources,
   slotDuration = "00:30:00",
   height,
@@ -214,6 +224,8 @@ const AppCalendar: React.FC<AppCalendarProps> = ({
         view: resolvedInitialView,
         ...(date ? { date } : {}),
         ...(hiddenDays ? { hiddenDays } : {}),
+        ...(scrollTime ? { scrollTime } : {}),
+        ...(allDaySlot !== undefined ? { allDaySlot } : {}),
         headerToolbar: controlledDate
           ? { start: "", center: "", end: "" }
           : { start: "prev,next today", center: "title", end: resolvedEnd },
@@ -296,6 +308,7 @@ const AppCalendar: React.FC<AppCalendarProps> = ({
         // dayCellClassNames, which only added a class) — the day-of-month number must
         // be rendered explicitly here, or every day cell would render blank.
         dayCellContent: (info) => {
+          if (!dayNumbers) return { html: "" };
           const dayNumber = info.date.getDate();
           const level = callbacksRef.current.getDayAvailability?.(info.date);
           const dot = level

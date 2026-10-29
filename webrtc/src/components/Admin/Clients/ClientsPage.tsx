@@ -381,6 +381,8 @@ function ClientFile({
 export default function ClientsPage() {
   const theme = useTheme();
   const embedded = useIsEmbedded();
+  // A phone gets fewer per page so the list never becomes a long scroll.
+  const pageSize = embedded ? 5 : PAGE_SIZE;
   // The embed is always a phone, whatever width the host's webview reports.
   const isPhone = useMediaQuery(theme.breakpoints.down("md")) || embedded;
   const [query, setQuery] = useState("");
@@ -399,7 +401,7 @@ export default function ClientsPage() {
   useEffect(() => {
     const seq = ++requestSeq.current;
     api.get<MatterPage>("/api/matters", {
-      params: { status: "open", limit: PAGE_SIZE, offset: page * PAGE_SIZE, filter },
+      params: { status: "open", limit: pageSize, offset: page * pageSize, filter },
     })
       .then(({ data: next }) => {
         // A slow answer to an older page or filter must not overwrite the newer one.
@@ -407,7 +409,7 @@ export default function ClientsPage() {
         if (!Array.isArray(next?.items)) {
           throw new Error("GET /api/matters answered without a page: is the backend up to date?");
         }
-        const lastPage = Math.max(0, Math.ceil(next.total / PAGE_SIZE) - 1);
+        const lastPage = Math.max(0, Math.ceil(next.total / pageSize) - 1);
         if (page > lastPage) {
           setPage(lastPage);
           return;
@@ -421,7 +423,7 @@ export default function ClientsPage() {
         console.warn("Could not fetch matters", err);
         setLoadError(true);
       });
-  }, [filter, page, reload]);
+  }, [filter, page, reload, pageSize]);
 
   // Names for this page only, each looked up once per visit. One batched query: one request
   // per client is refused by public relays ("too many concurrent REQs").
@@ -456,9 +458,9 @@ export default function ClientsPage() {
     : allItems;
   const selected = allItems.find((m) => m.id === selectedId) ?? null;
   const total = data?.total ?? 0;
-  const pageCount = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  const pageCount = Math.max(1, Math.ceil(total / pageSize));
   const rangeText = items.length
-    ? `${page * PAGE_SIZE + 1}–${page * PAGE_SIZE + items.length} of ${total}`
+    ? `${page * pageSize + 1}–${page * pageSize + items.length} of ${total}`
     : "";
   const showList = !isPhone || phoneView === "list";
   const showFile = !!selected && (!isPhone || phoneView === "file");
@@ -583,7 +585,7 @@ export default function ClientsPage() {
                           key={m.id}
                           data-testid="client-card"
                           onClick={() => { setSelectedId(m.id); setPhoneView("file"); }}
-                          sx={{ width: "100%", display: "grid", gap: 1.25, textAlign: "left", mb: 1.25, p: 1.75, bgcolor: "background.paper", border: 1, borderColor: "divider", borderRadius: "8px" }}
+                          sx={{ width: "100%", display: "grid", gridTemplateColumns: "minmax(0, 1fr)", justifyContent: "stretch", gap: 1.25, textAlign: "left", mb: 1.25, p: 1.75, bgcolor: "background.paper", border: 1, borderColor: "divider", borderRadius: "8px" }}
                         >
                           <Box component="span" sx={{ display: "flex", alignItems: "center", gap: 1.5, minWidth: 0 }}>
                             <InitialsAvatar name={label.text} size={38} />
