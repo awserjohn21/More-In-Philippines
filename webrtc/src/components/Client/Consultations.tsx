@@ -130,7 +130,7 @@ export default function ConsultationsPage() {
   return (
     <Box sx={{ minHeight: embedded ? 'auto' : '100vh', display: 'flex', flexDirection: 'column' }}>
       <Container maxWidth="lg" sx={{ py: embedded ? 2 : 4, px: embedded ? 2 : undefined, flex: 1 }}>
-        <Typography variant={embedded ? 'h5' : 'h4'} sx={{ fontWeight: 700, mb: embedded ? 2 : 3 }}>Your Consultations.</Typography>
+        {!embedded && <Typography variant="h4" sx={{ fontWeight: 700, mb: 3 }}>Your Consultations.</Typography>}
 
         {error && <Alert severity="warning" sx={{ mb: 3 }}>{error}</Alert>}
 
@@ -147,7 +147,13 @@ export default function ConsultationsPage() {
                 value={tab}
                 onChange={(_, v) => v && setTab(v)}
                 aria-label="Consultation list"
-                sx={{ mb: 2, '& .MuiToggleButton-root': { minHeight: 44, textTransform: 'none', fontWeight: 600 } }}
+                sx={{
+                  mb: 2, p: '3px', gap: '3px', bgcolor: 'background.paper', border: 1, borderColor: 'divider', borderRadius: 2,
+                  '& .MuiToggleButton-root': {
+                    minHeight: 38, border: 0, borderRadius: '6px !important', textTransform: 'none', fontSize: 14, color: 'text.secondary',
+                    '&.Mui-selected, &.Mui-selected:hover': { bgcolor: 'brand.surface2', color: 'text.primary', fontWeight: 600 },
+                  },
+                }}
               >
                 <ToggleButton value="upcoming">Upcoming</ToggleButton>
                 <ToggleButton value="completed">Completed</ToggleButton>
@@ -155,13 +161,36 @@ export default function ConsultationsPage() {
             )}
 
             {/* Stat tiles */}
-            <Box sx={{ display: 'flex', gap: 2, flexWrap: embedded ? 'nowrap' : 'wrap', overflowX: embedded ? 'auto' : undefined, mx: embedded ? -2 : 0, px: embedded ? 2 : 0, mb: embedded ? 3 : 4 }}>
+            {!embedded && <Box sx={{ display: 'flex', gap: 2, flexWrap: embedded ? 'nowrap' : 'wrap', overflowX: embedded ? 'auto' : undefined, mx: embedded ? -2 : 0, px: embedded ? 2 : 0, mb: embedded ? 3 : 4 }}>
               <StatTile label="Pending verification" value={pendingVerification.length} accent="warning" />
               <StatTile label="Scheduled" value={scheduled.length} accent="primary" />
               <StatTile label="Ready now" value={readyCount} accent="success" />
               <StatTile label="Completed" value={completedCount} accent="info" />
               <StatTile label="Consult hours" value={`${consultHours}h`} accent="warning" />
-            </Box>
+            </Box>}
+
+            {embedded && (
+              <Box sx={{ display: 'grid', gap: 1.75, mb: 4 }}>
+                {tab === 'upcoming' ? (
+                  pendingVerification.length + scheduled.length === 0
+                    ? <EmptyNote text="No upcoming consultations." />
+                    : [...pendingVerification, ...scheduled].map(c => <CardView key={c.id} consultation={c} onChanged={refetch} />)
+                ) : (
+                  <>
+                    {past.length + cancelled.length === 0 && <EmptyNote text="No completed consultations." />}
+                    {past.map(c => <CardView key={c.id} consultation={c} onChanged={refetch} />)}
+                    {hasMore.completed && (
+                      <LoadMoreButton remaining={completedCount - past.length} loading={loadingMore.completed} onClick={() => { void loadMore('completed'); }} />
+                    )}
+                    {cancelled.map(c => <CardView key={c.id} consultation={c} onChanged={refetch} />)}
+                    {hasMore.cancelled && (
+                      <LoadMoreButton remaining={cancelledCount - cancelled.length} loading={loadingMore.cancelled} onClick={() => { void loadMore('cancelled'); }} />
+                    )}
+                  </>
+                )}
+              </Box>
+            )}
+            {!embedded && <>
 
             {showUpcoming && upNext && <UpNextCard consultation={upNext} />}
 
@@ -230,6 +259,7 @@ export default function ConsultationsPage() {
                 )}
               </Box>
             )}
+            </>}
           </>
         )}
 
@@ -302,6 +332,14 @@ function LoadMoreButton({ remaining, loading, onClick }: { remaining: number; lo
 }
 
 /** Stat tile — accent top-bar, number, label. Matches the design brief's 4-tile Bookings header row. */
+function EmptyNote({ text }: { text: string }) {
+  return (
+    <Box sx={{ textAlign: 'center', py: 2.75, px: 1.5, border: '1px dashed', borderColor: 'divider', borderRadius: 2, color: 'text.secondary', fontSize: 14 }}>
+      {text}
+    </Box>
+  );
+}
+
 function StatTile({
   label,
   value,

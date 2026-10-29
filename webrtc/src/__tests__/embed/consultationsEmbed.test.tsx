@@ -183,4 +183,18 @@ describe('Consultations on the phone (/app)', () => {
     expect(screen.getByRole('button', { name: 'Cancel' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Not yet time' })).toBeDisabled();
   });
+
+  it('leaves the title to the embedding app and shows no stat tiles or section headings', async () => {
+    renderPage();
+    await screen.findByRole('button', { name: /npub1mic…helle/ });
+    expect(screen.queryByText('Your Consultations.')).not.toBeInTheDocument();
+    expect(screen.queryByText('Consult hours')).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: /^Scheduled/ })).not.toBeInTheDocument();
+  });
+
+  it('says so plainly when there is nothing upcoming', async () => {
+    serve({ active: [] });
+    renderPage();
+    expect(await screen.findByText('No upcoming consultations.')).toBeInTheDocument();
+  });
 });
