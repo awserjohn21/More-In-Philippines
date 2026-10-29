@@ -30,7 +30,13 @@ jest.mock("../../components/Utils/NostrUtilsGlobal", () => ({
 }));
 jest.mock("../../components/Routes/EmbedSheetView", () => ({
   __esModule: true,
-  default: ({ to }: { to: string }) => <div>sheet:{to}</div>,
+  default: ({ to, onClose }: { to: string; onClose: (notice?: string) => void }) => (
+    <div>
+      sheet:{to}
+      <button onClick={() => onClose()}>close-sheet</button>
+      <button onClick={() => onClose("You're booked.")}>finish-booking</button>
+    </div>
+  ),
 }));
 
 const mockedApi = api as unknown as { get: jest.Mock; post: jest.Mock };
@@ -85,6 +91,18 @@ describe("Counsel tab in the embed", () => {
     renderAt("/app/admin/counsel");
     fireEvent.click(await screen.findByRole("button", { name: "Book" }));
     expect(await screen.findByText("sheet:/app/book/7")).toBeInTheDocument();
+  });
+
+  it("marks a colleague booked only once the booking sheet finishes, not on tapping Book", async () => {
+    renderAt("/app/admin/counsel");
+    fireEvent.click(await screen.findByRole("button", { name: "Book" }));
+    await screen.findByText("sheet:/app/book/7");
+    expect(screen.queryByText("Consult booked")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByText("close-sheet"));
+    expect(screen.queryByText("Consult booked")).not.toBeInTheDocument();
+    fireEvent.click(await screen.findByRole("button", { name: "Book" }));
+    fireEvent.click(await screen.findByText("finish-booking"));
+    expect(await screen.findByText("Consult booked")).toBeInTheDocument();
   });
 
   it("offers the practice areas as pills and filters by the one picked", async () => {

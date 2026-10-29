@@ -261,8 +261,19 @@ export default function CounselPage() {
   const [area, setArea] = useState<string | null>(null);
   const [page, setPage] = useState(0);
   const [tab, setTab] = useState<"received" | "sent">("received");
-  /** Only tracks the consult click, which navigates away — referral state comes from the server. */
+  /** Colleagues booked from this page's sheet; referral state comes from the server. */
   const [sentState, setSentState] = useState<Record<number, "consult">>({});
+  // Set on tapping Book, but only counts once the sheet hands back its "booked" notice: a sheet
+  // closed half way must not leave the card saying the consult is booked.
+  const bookingFor = useRef<number | null>(null);
+  const { notice: sheetNotice, clearNotice } = sheet;
+  useEffect(() => {
+    if (!sheetNotice) return;
+    const id = bookingFor.current;
+    if (id !== null) setSentState((prev) => ({ ...prev, [id]: "consult" }));
+    bookingFor.current = null;
+    clearNotice();
+  }, [sheetNotice, clearNotice]);
   const [sent, setSent] = useState<Referral[]>([]);
   const [received, setReceived] = useState<Referral[]>([]);
   /** The colleague whose refer-a-matter dialog is open. */
@@ -696,14 +707,14 @@ export default function CounselPage() {
                           {sentState[c.id] === "consult" ? (
                             <Box sx={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 0.5, color: "success.main" }}>
                               <CheckIcon fontSize="small" />
-                              <Typography variant="caption" sx={{ fontWeight: 600 }}>Payment scheduled</Typography>
+                              <Typography variant="caption" sx={{ fontWeight: 600 }}>Consult booked</Typography>
                             </Box>
                           ) : (
                             <Button
                               variant={embedded ? "contained" : "outlined"}
                               disableElevation
                               onClick={() => {
-                                setSentState((prev) => ({ ...prev, [c.id]: "consult" }));
+                                bookingFor.current = c.id;
                                 sheet.open(`/book/${c.id}`, { lawyer: { id: c.id.toString(), npub: c.npub, name: c.name } });
                               }}
                               sx={actionButtonSx}
