@@ -42,6 +42,12 @@ describe("Gain tab in the embed", () => {
     expect(screen.queryByText(/total earn/i)).not.toBeInTheDocument();
   });
 
+  it("leaves the page title to the embedding app", async () => {
+    renderAt("/app/admin/gain");
+    await screen.findByText("21,000 sats");
+    expect(screen.queryByText("Payout & Pro Bono")).not.toBeInTheDocument();
+  });
+
   it("keeps the payment log collapsed on the normal site", async () => {
     renderAt("/admin/gain");
     await screen.findByText("codes for 3");

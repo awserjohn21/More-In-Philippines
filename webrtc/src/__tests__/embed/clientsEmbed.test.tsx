@@ -60,12 +60,20 @@ describe("Clients tab in the embed", () => {
   it("shows a card per client with consult count and the latest status", async () => {
     renderAt("/app/admin/clients");
     const maria = (await screen.findByText("Maria Santos")).closest('[data-testid="client-card"]') as HTMLElement;
-    expect(within(maria).getByText("3 consults")).toBeInTheDocument();
+    expect(within(maria).getByText("Consults")).toBeInTheDocument();
+    expect(within(maria).getByText("3")).toBeInTheDocument();
+    expect(within(maria).getByText("Details")).toBeInTheDocument();
     expect(within(maria).getByText("Pending verification")).toBeInTheDocument();
     const juan = screen.getByText("Juan Dela Cruz").closest('[data-testid="client-card"]') as HTMLElement;
     expect(within(juan).getByText("Scheduled")).toBeInTheDocument();
     const paulo = screen.getByText("Paulo Garcia").closest('[data-testid="client-card"]') as HTMLElement;
     expect(within(paulo).getByText("Completed")).toBeInTheDocument();
+  });
+
+  it("leaves the page heading to the embedding app", async () => {
+    renderAt("/app/admin/clients");
+    await screen.findAllByTestId("client-card");
+    expect(screen.queryByText("Active matters")).not.toBeInTheDocument();
   });
 
   it("filters the cards by the search box", async () => {

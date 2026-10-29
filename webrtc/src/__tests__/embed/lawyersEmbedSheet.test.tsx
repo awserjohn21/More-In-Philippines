@@ -77,4 +77,18 @@ describe("lawyers page booking", () => {
     expect(screen.queryByText(/^sheet:/)).not.toBeInTheDocument();
     expect(mockNavigate).toHaveBeenCalledWith(expect.stringMatching(/\/bookings$/), expect.anything());
   });
+
+  it("moves the location filter into a sheet under /app", async () => {
+    await renderAt("/app/lawyers");
+    expect(await screen.findByText("1 lawyer available")).toBeInTheDocument();
+    expect(screen.queryByText(/Filter by location/i)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Location" }));
+    expect(await screen.findByRole("dialog", { name: "Filter by location" })).toBeInTheDocument();
+    expect(screen.getByLabelText("Country")).toBeInTheDocument();
+  });
+
+  it("keeps the location filter inline on the normal site", async () => {
+    await renderAt("/lawyers");
+    expect(await screen.findByText(/Filter by Location/i)).toBeInTheDocument();
+  });
 });

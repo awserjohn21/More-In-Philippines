@@ -15,6 +15,10 @@ import { ConsultationCard, type Consultation } from './Home';
 import EmbedConsultationCard from './EmbedConsultationCard';
 import { useMyConsultations } from './useMyConsultations';
 import { CollapsibleSection } from '../Utils/LawyerPrimitives';
+import { PhonePager } from '../SuperAdmin/hostChrome';
+
+// Five cards fit a phone screen; more turns the list into a long scroll.
+const EMBED_PAGE_SIZE = 5;
 import { paywallFetch } from '../Utils/paywallClient';
 import JoinSessionPreview from '../Video/JoinSessionPreview';
 
@@ -60,6 +64,23 @@ export default function ConsultationsPage() {
   // rows are only a fallback for the moment before the totals arrive.
   const completedCount = totals?.completed ?? past.length;
   const cancelledCount = totals?.cancelled ?? cancelled.length;
+  const [embedPageIndex, setEmbedPageIndex] = useState(0);
+  const embedPage = useMemo(() => {
+    const loaded = tab === 'upcoming'
+      ? [...pendingVerification, ...scheduled]
+      // Cancelled rows wait until every completed one is in, so the pages keep the server's order.
+      : hasMore.completed ? past : [...past, ...cancelled];
+    const total = tab === 'upcoming' ? loaded.length : completedCount + cancelledCount;
+    const pages = Math.max(1, Math.ceil(total / EMBED_PAGE_SIZE));
+    const page = Math.min(embedPageIndex, pages - 1);
+    const end = (page + 1) * EMBED_PAGE_SIZE;
+    return { items: loaded.slice(page * EMBED_PAGE_SIZE, end), total, pages, page, short: loaded.length < Math.min(total, end) };
+  }, [tab, pendingVerification, scheduled, past, cancelled, hasMore.completed, completedCount, cancelledCount, embedPageIndex]);
+  useEffect(() => {
+    if (!embedded || tab !== 'completed' || !embedPage.short) return;
+    if (hasMore.completed) { if (!loadingMore.completed) void loadMore('completed'); }
+    else if (hasMore.cancelled && !loadingMore.cancelled) void loadMore('cancelled');
+  }, [embedded, tab, embedPage.short, hasMore.completed, hasMore.cancelled, loadingMore.completed, loadingMore.cancelled, loadMore]);
   const consultHours = Math.round((totals?.completedMinutes ?? past.reduce((sum, c) => sum + c.duration, 0)) / 60);
 
   /** One row of GET /client-payments — both payment rails, newest first. */
@@ -130,7 +151,7 @@ export default function ConsultationsPage() {
   return (
     <Box sx={{ minHeight: embedded ? 'auto' : '100vh', display: 'flex', flexDirection: 'column' }}>
       <Container maxWidth="lg" sx={{ py: embedded ? 2 : 4, px: embedded ? 2 : undefined, flex: 1 }}>
-        <Typography variant={embedded ? 'h5' : 'h4'} sx={{ fontWeight: 700, mb: embedded ? 2 : 3 }}>Your Consultations.</Typography>
+        {!embedded && <Typography variant="h4" sx={{ fontWeight: 700, mb: 3 }}>Your Consultations.</Typography>}
 
         {error && <Alert severity="warning" sx={{ mb: 3 }}>{error}</Alert>}
 
@@ -145,9 +166,15 @@ export default function ConsultationsPage() {
                 exclusive
                 fullWidth
                 value={tab}
-                onChange={(_, v) => v && setTab(v)}
+                onChange={(_, v) => { if (v) { setTab(v); setEmbedPageIndex(0); } }}
                 aria-label="Consultation list"
-                sx={{ mb: 2, '& .MuiToggleButton-root': { minHeight: 44, textTransform: 'none', fontWeight: 600 } }}
+                sx={{
+                  mb: 2, p: '3px', gap: '3px', bgcolor: 'background.paper', border: 1, borderColor: 'divider', borderRadius: 2,
+                  '& .MuiToggleButton-root': {
+                    minHeight: 38, border: 0, borderRadius: '6px !important', textTransform: 'none', fontSize: 14, color: 'text.secondary',
+                    '&.Mui-selected, &.Mui-selected:hover': { bgcolor: 'brand.surface2', color: 'text.primary', fontWeight: 600 },
+                  },
+                }}
               >
                 <ToggleButton value="upcoming">Upcoming</ToggleButton>
                 <ToggleButton value="completed">Completed</ToggleButton>
@@ -155,13 +182,23 @@ export default function ConsultationsPage() {
             )}
 
             {/* Stat tiles */}
-            <Box sx={{ display: 'flex', gap: 2, flexWrap: embedded ? 'nowrap' : 'wrap', overflowX: embedded ? 'auto' : undefined, mx: embedded ? -2 : 0, px: embedded ? 2 : 0, mb: embedded ? 3 : 4 }}>
+            {!embedded && <Box sx={{ display: 'flex', gap: 2, flexWrap: embedded ? 'nowrap' : 'wrap', overflowX: embedded ? 'auto' : undefined, mx: embedded ? -2 : 0, px: embedded ? 2 : 0, mb: embedded ? 3 : 4 }}>
               <StatTile label="Pending verification" value={pendingVerification.length} accent="warning" />
               <StatTile label="Scheduled" value={scheduled.length} accent="primary" />
               <StatTile label="Ready now" value={readyCount} accent="success" />
               <StatTile label="Completed" value={completedCount} accent="info" />
               <StatTile label="Consult hours" value={`${consultHours}h`} accent="warning" />
-            </Box>
+            </Box>}
+
+            {embedded && (
+              <Box sx={{ display: 'grid', gap: 1.75, mb: 4 }}>
+                {embedPage.total === 0
+                  ? <EmptyNote text={tab === 'upcoming' ? 'No upcoming consultations.' : 'No completed consultations.'} />
+                  : embedPage.items.map(c => <CardView key={c.id} consultation={c} onChanged={refetch} />)}
+                <PhonePager page={embedPage.page} pageCount={embedPage.pages} onChange={setEmbedPageIndex} />
+              </Box>
+            )}
+            {!embedded && <>
 
             {showUpcoming && upNext && <UpNextCard consultation={upNext} />}
 
@@ -230,6 +267,7 @@ export default function ConsultationsPage() {
                 )}
               </Box>
             )}
+            </>}
           </>
         )}
 
@@ -302,6 +340,14 @@ function LoadMoreButton({ remaining, loading, onClick }: { remaining: number; lo
 }
 
 /** Stat tile — accent top-bar, number, label. Matches the design brief's 4-tile Bookings header row. */
+function EmptyNote({ text }: { text: string }) {
+  return (
+    <Box sx={{ textAlign: 'center', py: 2.75, px: 1.5, border: '1px dashed', borderColor: 'divider', borderRadius: 2, color: 'text.secondary', fontSize: 14 }}>
+      {text}
+    </Box>
+  );
+}
+
 function StatTile({
   label,
   value,

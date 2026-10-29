@@ -25,7 +25,8 @@ export default function AuthenticatedThemeProvider() {
   const stored = useThemeState((state) => state.mode);
   // The embedding app is only ever dark, and the toggle that sets `stored` lives in the top
   // bars the embed omits, so a stored choice there could never be changed back.
-  const mode = useIsEmbedded() ? "dark" : stored;
+  const embedded = useIsEmbedded();
+  const mode = embedded ? "dark" : stored;
   const branding = useBrandingState((s) => s.branding);
   const loadBranding = useBrandingState((s) => s.load);
 
@@ -36,8 +37,9 @@ export default function AuthenticatedThemeProvider() {
   // Memoised because `createTheme` on every render would hand ThemeProvider a new object each
   // time and re-render the whole authenticated tree.
   const theme = useMemo(
-    () => applyBranding(mode === "dark" ? darkTheme : lightTheme, branding),
-    [mode, branding],
+    // MIL - Offline owns the embed's look, so a Host accent would clash with the app around it.
+    () => (embedded ? darkTheme : applyBranding(mode === "dark" ? darkTheme : lightTheme, branding)),
+    [embedded, mode, branding],
   );
 
   // CSS modules cannot read the MUI theme, and nothing marks the mode on the DOM, so every

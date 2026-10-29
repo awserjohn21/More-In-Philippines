@@ -14,8 +14,10 @@ import {
   Chip,
   LinearProgress,
   Divider,
+  Drawer,
 } from '@mui/material';
 import ClearIcon from '@mui/icons-material/Clear';
+import CloseRoundedIcon from '@mui/icons-material/CloseRounded';
 import MyLocationIcon from '@mui/icons-material/MyLocation';
 import { SimplePool } from "nostr-tools";
 import { nip19 } from "nostr-tools";
@@ -39,6 +41,7 @@ import { usePracticeAreas } from '../../Utils/practiceAreas';
 const LawyersPage: React.FC = () => {
   const { areas: practiceAreaOptions } = usePracticeAreas();
   const embedded = useIsEmbedded();
+  const [locationOpen, setLocationOpen] = useState(false);
   const sheet = useEmbedSheet();
   const [lawyers, setLawyers] = useState<Lawyer[]>([]);
   const { status: locationStatus, geohash: clientGeohash, accuracyMeters: locationAccuracy } = useGeolocation();
@@ -284,6 +287,71 @@ const LawyersPage: React.FC = () => {
 
   // --- Sub-components ---
 
+  const locationInputs = (
+    <>
+      <Autocomplete
+        options={countries}
+        value={selectedCountry}
+        onChange={(_, value) => {
+          setSelectedCountry(value);
+          setSelectedRegion(null);
+          setSelectedCity(null);
+        }}
+        disabled={isLoading || countries.length === 0}
+        sx={{ flex: 1 }}
+        renderInput={(params) => (
+          <TextField
+            {...params}
+            label="Country"
+            placeholder="Select country"
+            size="small"
+          />
+        )}
+      />
+
+      <Autocomplete
+        options={regions}
+        value={selectedRegion}
+        onChange={(_, value) => {
+          setSelectedRegion(value);
+          setSelectedCity(null);
+        }}
+        disabled={isLoading || !selectedCountry || regions.length === 0}
+        sx={{ flex: 1 }}
+        renderInput={(params) => (
+          <TextField
+            {...params}
+            label="Region"
+            placeholder={selectedCountry ? "Select region" : "Select country first"}
+            size="small"
+          />
+        )}
+      />
+
+      <Autocomplete
+        options={cities}
+        value={selectedCity}
+        onChange={(_, value) => setSelectedCity(value)}
+        disabled={isLoading || !selectedRegion || cities.length === 0}
+        sx={{ flex: 1 }}
+        renderInput={(params) => (
+          <TextField
+            {...params}
+            label="City / Municipality"
+            placeholder={selectedRegion ? "Select city" : "Select region first"}
+            size="small"
+          />
+        )}
+      />
+    </>
+  );
+  const locationLabel = selectedCity ?? selectedRegion ?? selectedCountry;
+  const clearLocation = () => {
+    setSelectedCountry(null);
+    setSelectedRegion(null);
+    setSelectedCity(null);
+  };
+
   // --- Render ---
 
   return (
@@ -317,6 +385,9 @@ const LawyersPage: React.FC = () => {
             onBook={handleSelectLawyer}
             notice={sheet.notice ?? null}
             onDismissNotice={() => sheet.clearNotice()}
+            locationLabel={locationLabel}
+            onOpenLocation={() => setLocationOpen(true)}
+            nearYou={locationStatus === "granted" && nearbyLawyers.length > 0}
           />
         )}
         <Container maxWidth="lg" sx={embedded ? { pt: 2 } : undefined}>
@@ -336,6 +407,8 @@ const LawyersPage: React.FC = () => {
           </Box>
           )}
 
+          {!embedded && (
+          <>
           {/* Location status banners */}
           {locationStatus === "requesting" && (
             <Alert
@@ -409,60 +482,7 @@ const LawyersPage: React.FC = () => {
             </Typography>
 
             <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} sx={{ alignItems: { sm: 'center' } }}>
-              <Autocomplete
-                options={countries}
-                value={selectedCountry}
-                onChange={(_, value) => {
-                  setSelectedCountry(value);
-                  setSelectedRegion(null);
-                  setSelectedCity(null);
-                }}
-                disabled={isLoading || countries.length === 0}
-                sx={{ flex: 1 }}
-                renderInput={(params) => (
-                  <TextField
-                    {...params}
-                    label="Country"
-                    placeholder="Select country"
-                    size="small"
-                  />
-                )}
-              />
-
-              <Autocomplete
-                options={regions}
-                value={selectedRegion}
-                onChange={(_, value) => {
-                  setSelectedRegion(value);
-                  setSelectedCity(null);
-                }}
-                disabled={isLoading || !selectedCountry || regions.length === 0}
-                sx={{ flex: 1 }}
-                renderInput={(params) => (
-                  <TextField
-                    {...params}
-                    label="Region"
-                    placeholder={selectedCountry ? "Select region" : "Select country first"}
-                    size="small"
-                  />
-                )}
-              />
-
-              <Autocomplete
-                options={cities}
-                value={selectedCity}
-                onChange={(_, value) => setSelectedCity(value)}
-                disabled={isLoading || !selectedRegion || cities.length === 0}
-                sx={{ flex: 1 }}
-                renderInput={(params) => (
-                  <TextField
-                    {...params}
-                    label="City / Municipality"
-                    placeholder={selectedRegion ? "Select city" : "Select region first"}
-                    size="small"
-                  />
-                )}
-              />
+              {locationInputs}
 
               {hasFilter && (
                 <IconButton
@@ -494,6 +514,9 @@ const LawyersPage: React.FC = () => {
               </Stack>
             )}
           </Box>
+
+          </>
+          )}
 
           {/* Specialty filter */}
           {!embedded && (
@@ -612,6 +635,56 @@ const LawyersPage: React.FC = () => {
 
         </Container>
       </Box>
+
+      {embedded && (
+        <Drawer
+          anchor="bottom"
+          open={locationOpen}
+          onClose={() => setLocationOpen(false)}
+          slotProps={{
+            paper: {
+              role: "dialog",
+              "aria-modal": true,
+              "aria-labelledby": "location-sheet-title",
+              sx: { borderRadius: "18px 18px 0 0", maxHeight: "92dvh", bgcolor: "background.default", backgroundImage: "none" },
+            },
+          }}
+        >
+          <Box sx={{ width: 40, height: 4, borderRadius: 4, bgcolor: "divider", mx: "auto", mt: 1 }} />
+          <Stack direction="row" sx={{ alignItems: "center", pl: 2, pr: 1, py: 1, borderBottom: 1, borderColor: "divider" }}>
+            <Typography id="location-sheet-title" component="h3" sx={{ flex: 1, fontFamily: '"Cormorant Garamond", serif', fontSize: 22, fontWeight: 600 }}>
+              Filter by location
+            </Typography>
+            <IconButton aria-label="Close" onClick={() => setLocationOpen(false)} sx={{ width: 44, height: 44 }}>
+              <CloseRoundedIcon />
+            </IconButton>
+          </Stack>
+          <Stack spacing={2} sx={{ p: 2, overflowY: "auto" }}>
+            {locationStatus === "requesting" && (
+              <Box>
+                <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>Detecting your location to find nearby lawyers…</Typography>
+                <LinearProgress sx={{ borderRadius: 1 }} />
+              </Box>
+            )}
+            {locationStatus === "denied" && (
+              <Typography variant="body2" color="warning.main">
+                Location access denied. Enable it in your browser settings to see lawyers near you.
+              </Typography>
+            )}
+            {locationInputs}
+          </Stack>
+          <Stack direction="row" spacing={1} sx={{ p: 2, pb: 3, borderTop: 1, borderColor: "divider" }}>
+            {locationLabel && (
+              <Button variant="outlined" color="inherit" onClick={clearLocation} sx={{ minHeight: 48, borderColor: "divider" }}>
+                Clear
+              </Button>
+            )}
+            <Button variant="contained" fullWidth onClick={() => setLocationOpen(false)} sx={{ minHeight: 48 }}>
+              Show {displayedLawyers.length} {displayedLawyers.length === 1 ? "lawyer" : "lawyers"}
+            </Button>
+          </Stack>
+        </Drawer>
+      )}
 
       {sheet.element}
     </>
