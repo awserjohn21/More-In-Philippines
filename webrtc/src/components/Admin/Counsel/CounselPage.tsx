@@ -13,9 +13,10 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useEmbedSheet } from '../../Routes/EmbedSheet';
+import { useIsEmbedded } from "../../../hooks/useAppNavigate";
 import {
   Alert, Avatar, Box, Chip, Container, Typography, Button, TextField,
-  InputAdornment, Skeleton, Dialog, DialogTitle, DialogContent, DialogActions,
+  InputAdornment, Skeleton, Dialog, DialogTitle, DialogContent, DialogActions, Drawer,
   MenuItem, ToggleButton, ToggleButtonGroup, useMediaQuery, useTheme, alpha, lighten,
   type Theme,
 } from "@mui/material";
@@ -236,6 +237,7 @@ export default function CounselPage() {
   const isPhone = useMediaQuery(theme.breakpoints.down("sm"));
   const { areas: allAreas } = usePracticeAreas();
   const sheet = useEmbedSheet();
+  const embedded = useIsEmbedded();
   /** `undefined` until `/db_api/user` answers; `null` when it gave no npub. */
   const [ownNpub, setOwnNpub] = useState<string | null | undefined>(undefined);
   const [rows, setRows] = useState<LawyerRow[]>([]);
@@ -405,7 +407,7 @@ export default function CounselPage() {
   const rangeStart = safePage * PAGE_SIZE + 1;
   const rangeEnd = safePage * PAGE_SIZE + pageRows.length;
   // Blank cells keep a short last page three rows tall, so the pager does not jump between pages.
-  const fillerCount = pageCount > 1 ? PAGE_SIZE - pageRows.length : 0;
+  const fillerCount = pageCount > 1 && !embedded ? PAGE_SIZE - pageRows.length : 0;
   const showCards = loadedOnce && !loadError;
 
   /** Opens the picker. The matter is one of my own open matters, so the list has to load first.
@@ -515,6 +517,26 @@ export default function CounselPage() {
                     input: { startAdornment: <InputAdornment position="start"><SearchIcon fontSize="small" /></InputAdornment> },
                   }}
                 />
+                {embedded ? (
+                  <Box
+                    role="group"
+                    aria-label="Practice area"
+                    sx={{ flex: "1 1 100%", display: "flex", gap: 0.75, overflowX: "auto", scrollbarWidth: "none", "&::-webkit-scrollbar": { display: "none" } }}
+                  >
+                    {[null, ...allAreas].map((a) => (
+                      <Button
+                        key={a ?? "all"}
+                        aria-pressed={area === a}
+                        variant={area === a ? "contained" : "outlined"}
+                        color={area === a ? "primary" : "inherit"}
+                        onClick={() => chooseArea(a)}
+                        sx={{ flex: "none", borderRadius: 999, textTransform: "none", minHeight: 44, px: 2, whiteSpace: "nowrap", ...(area !== a && { borderColor: "divider", color: "text.secondary" }) }}
+                      >
+                        {a ?? "All areas"}
+                      </Button>
+                    ))}
+                  </Box>
+                ) : (
                 <TextField
                   select
                   size="small"
@@ -541,12 +563,13 @@ export default function CounselPage() {
                       nobody practises yet answers "No colleagues practise …" rather than hiding. */}
                   {allAreas.map((a) => <MenuItem key={a} value={a}><AreaOption area={a} /></MenuItem>)}
                 </TextField>
+                )}
               </Box>
 
               <Box
                 aria-busy={pageLoading}
                 sx={{
-                  display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(min(250px, 100%), 1fr))", gridAutoRows: "1fr", gap: 2,
+                  display: "grid", gridTemplateColumns: embedded ? "1fr" : "repeat(auto-fill, minmax(min(250px, 100%), 1fr))", gridAutoRows: embedded ? "auto" : "1fr", gap: 2,
                   // The page being left stays in place, dimmed, until the next one arrives: no skeleton flash.
                   opacity: pageLoading && loadedOnce ? 0.55 : 1, transition: "opacity 150ms",
                 }}
@@ -595,9 +618,10 @@ export default function CounselPage() {
                       sx={{
                         bgcolor: "brand.card", border: 1, borderColor: "divider", borderRadius: "12px",
                         p: "20px 16px 16px", minWidth: 0,
-                        display: "flex", flexDirection: "column", alignItems: "center", textAlign: "center",
+                        display: "flex", flexDirection: "column", alignItems: embedded ? "stretch" : "center", textAlign: embedded ? "left" : "center",
                       }}
                     >
+                      <Box sx={embedded ? { display: "flex", alignItems: "center", gap: 1.5, minWidth: 0 } : { display: "contents" }}>
                       <Avatar
                         src={c.image}
                         sx={{
@@ -609,10 +633,11 @@ export default function CounselPage() {
                       >
                         {c.name.replace(/^Atty\.\s*/, "").charAt(0).toUpperCase()}
                       </Avatar>
-                      <Typography component="h3" noWrap sx={{ mt: 1.5, width: "100%", fontFamily: SERIF, fontSize: "1.3rem", fontWeight: 600, lineHeight: 1.2 }}>
+                      <Box sx={embedded ? { flex: 1, minWidth: 0 } : { display: "contents" }}>
+                      <Typography component="h3" noWrap sx={{ mt: embedded ? 0 : 1.5, width: "100%", fontFamily: SERIF, fontSize: "1.3rem", fontWeight: 600, lineHeight: 1.2 }}>
                         {c.name}
                       </Typography>
-                      <Box sx={{ mt: 0.5, height: 20, maxWidth: "100%", display: "flex", alignItems: "center", justifyContent: "center", gap: 0.5, color: "text.secondary" }}>
+                      <Box sx={{ mt: 0.5, height: 20, maxWidth: "100%", display: "flex", alignItems: "center", justifyContent: embedded ? "flex-start" : "center", gap: 0.5, color: "text.secondary" }}>
                         {!c.profileReady ? (
                           <Skeleton variant="text" width={110} />
                         ) : (
@@ -624,7 +649,9 @@ export default function CounselPage() {
                           </>
                         )}
                       </Box>
-                      <Box sx={{ mt: 1.75, height: 26, maxWidth: "100%", display: "flex", alignItems: "center", justifyContent: "center", gap: 0.75, overflow: "hidden" }}>
+                      </Box>
+                      </Box>
+                      <Box sx={{ mt: 1.75, height: 26, maxWidth: "100%", display: "flex", alignItems: "center", justifyContent: embedded ? "flex-start" : "center", gap: 0.75, overflow: "hidden" }}>
                         {shownAreas.map((a) => (
                           <Chip
                             key={a}
@@ -669,7 +696,7 @@ export default function CounselPage() {
                               }}
                               sx={actionButtonSx}
                             >
-                              Book consult
+                              {embedded ? "Book" : "Book consult"}
                             </Button>
                           )}
                         </Box>
@@ -839,9 +866,9 @@ export default function CounselPage() {
         </Container>
       </Box>
 
-      <Dialog open={referTarget !== null} onClose={() => setReferTarget(null)} fullWidth maxWidth="sm">
-        <DialogTitle>Refer a matter to {referTarget?.name}</DialogTitle>
-        <DialogContent>
+      {(() => {
+        const referForm = (
+          <>
           {/* The matter is one of my own open matters — the case entity that ties a client to
               the lawyer handling their work. */}
           {myMatters.length === 0 ? (
@@ -883,18 +910,40 @@ export default function CounselPage() {
               </Alert>
             </>
           )}
-        </DialogContent>
-        <DialogActions>
-          <Button onClick={() => setReferTarget(null)}>Cancel</Button>
+          </>
+        );
+        const sendButton = (
           <Button
             variant="contained"
             disabled={!chosenMatter || submitting || myMatters.length === 0}
             onClick={() => void submitReferral()}
+            sx={embedded ? { minHeight: 48, width: "100%", textTransform: "none" } : undefined}
           >
             {submitting ? "Sending…" : "Send referral"}
           </Button>
-        </DialogActions>
-      </Dialog>
+        );
+        return embedded ? (
+          <Drawer
+            anchor="bottom"
+            open={referTarget !== null}
+            onClose={() => setReferTarget(null)}
+            slotProps={{ paper: { role: "dialog", "aria-label": `Refer a matter to ${referTarget?.name ?? ""}`, sx: { maxHeight: "calc(100% - 64px)", borderRadius: "18px 18px 0 0", display: "flex", flexDirection: "column" } } }}
+          >
+            <Typography component="h2" sx={{ ...panelHeadingSx, px: 2, pt: 2, pb: 1 }}>Refer a matter to {referTarget?.name}</Typography>
+            <Box sx={{ flex: 1, overflowY: "auto", px: 2, pb: 2 }}>{referForm}</Box>
+            <Box sx={{ flex: "none", p: 2, pb: 3, borderTop: 1, borderColor: "divider" }}>{sendButton}</Box>
+          </Drawer>
+        ) : (
+          <Dialog open={referTarget !== null} onClose={() => setReferTarget(null)} fullWidth maxWidth="sm">
+            <DialogTitle>Refer a matter to {referTarget?.name}</DialogTitle>
+            <DialogContent>{referForm}</DialogContent>
+            <DialogActions>
+              <Button onClick={() => setReferTarget(null)}>Cancel</Button>
+              {sendButton}
+            </DialogActions>
+          </Dialog>
+        );
+      })()}
       {sheet.element}
     </Box>
   );

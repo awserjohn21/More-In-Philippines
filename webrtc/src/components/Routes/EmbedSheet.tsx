@@ -7,7 +7,8 @@ const EmbedSheetView = lazy(() => import("./EmbedSheetView"));
 
 /**
  * Opens `to` as a sheet over the current page when embedded, and navigates to it as before
- * everywhere else. Render `element` once in the page that calls `open`.
+ * everywhere else. Render `element` once in the page that calls `open`. `notice` is what a
+ * finished flow asked the page to say after the sheet closed; show it, then `clearNotice`.
  */
 export function useEmbedSheet() {
   const embedded = useIsEmbedded();
@@ -22,7 +23,12 @@ export function useEmbedSheet() {
     },
     [embedded, navigate],
   );
-  const close = useCallback(() => setTarget(null), []);
+  const [notice, setNotice] = useState<string | undefined>();
+  const close = useCallback((finishedWith?: string) => {
+    setTarget(null);
+    if (finishedWith) setNotice(finishedWith);
+  }, []);
+  const clearNotice = useCallback(() => setNotice(undefined), []);
   const leave = useCallback(
     (to: string, state: unknown) => {
       setTarget(null);
@@ -36,5 +42,5 @@ export function useEmbedSheet() {
       <EmbedSheetView to={target.to} state={target.state} onClose={close} onLeave={leave} />
     </Suspense>
   ) : null;
-  return { open, element };
+  return { open, element, notice, clearNotice };
 }

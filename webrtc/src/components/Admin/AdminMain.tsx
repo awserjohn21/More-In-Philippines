@@ -12,15 +12,15 @@
 // account isn't verified as a lawyer yet, so the dashboard isn't available." for an account that is
 // still pending approval.
 
-import { useEffect, useState, useRef } from "react"
+import { lazy, Suspense, useEffect, useState, useRef } from "react"
 import {
   Box, Card, CardContent, Typography,
-  Button, Skeleton, Alert, Container, Avatar, IconButton, useMediaQuery, useTheme,
+  Button, ButtonBase, Skeleton, Alert, Container, Avatar, IconButton, useMediaQuery, useTheme,
 } from "@mui/material"
 import PersonOutlinedIcon from "@mui/icons-material/PersonOutlined"
 import VisibilityOutlinedIcon from "@mui/icons-material/VisibilityOutlined"
 import { useEmbedSheet } from '../Routes/EmbedSheet'
-import { useAppNavigate } from "../../hooks/useAppNavigate"
+import { useAppNavigate, useIsEmbedded } from "../../hooks/useAppNavigate"
 // The axios module, not the `api` instance below: `isAxiosError` is a static on the default
 // export and is not copied onto instances from `axios.create()`. Matches how PaymentModal, the
 // badge pages and apiClient itself narrow errors.
@@ -34,6 +34,8 @@ import { InitialsAvatar } from "../Utils/LawyerPrimitives"
 import JoinSessionPreview, { readAlwaysShowPreference } from "../Video/JoinSessionPreview"
 import BookingActionButtons, { PROOF_HINT } from "./Calendar/BookingActionButtons"
 import RescheduleActionButtons from "./Calendar/RescheduleActionButtons"
+// Lazy: the @event-calendar library is ESM-only and only the embedded Calendar switch needs it.
+const EmbedWeekCalendar = lazy(() => import("./EmbedWeekCalendar"))
 import {
   clientLabel, groupRequests, roomState, shortNpub, slotWhen,
   type LawyerBooking, type RequestFilter, type RequestItem, type RescheduleRequest,
@@ -83,6 +85,8 @@ function greeting(hour: number): string {
 const AdminMain = () => {
     const navigate = useAppNavigate()
     const sheet = useEmbedSheet()
+    const embedded = useIsEmbedded()
+    const [embedTab, setEmbedTab] = useState<"requests" | "calendar">("requests")
     const [name, setName] = useState("")
     const [room, setRoom] = useState<UserRoom | null>(null)
     const [roomLoading, setRoomLoading] = useState(true)
@@ -457,6 +461,184 @@ const AdminMain = () => {
                         />
                     )}
                 </Box>
+            </Box>
+        )
+    }
+
+    const embedPill = (label: string, tone: "warning.main" | "error.main" | "info.main") => (
+        <Box component="span" sx={{ flexShrink: 0, px: 1, py: "3px", borderRadius: 999, border: "1px solid", borderColor: "currentColor", color: tone, fontFamily: '"DM Mono", monospace', fontSize: 11, fontWeight: 500, whiteSpace: "nowrap" }}>
+            {label}
+        </Box>
+    )
+
+    const embedRequestCard = (item: RequestItem, passed: boolean) => {
+        const d = item.data
+        const label = clientLabel(d.client_id != null ? clientNames[d.client_id] : undefined, d.client_npub)
+        const isBooking = item.kind === "booking"
+        const when = item.kind === "booking"
+            ? slotWhen(item.data.start_time, item.data.end_time, now)
+            : slotWhen(item.data.requested_start_time, item.data.requested_end_time, now)
+        const head = (
+            <>
+                <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, width: "100%" }}>
+                    <Box sx={{ flex: 1, minWidth: 0, textAlign: "left" }}>
+                        <Typography sx={{ ...sectionHeading, fontSize: "1.15rem", fontWeight: 600, overflowWrap: "anywhere" }}>{label}</Typography>
+                        <Typography sx={{ fontFamily: '"DM Mono", monospace', fontSize: 13, color: "text.secondary" }}>
+                            {isBooking ? "" : "Move to "}{when.day} · {when.time}
+                        </Typography>
+                    </Box>
+                    {passed ? embedPill("Date passed", "error.main") : isBooking ? embedPill("Pending", "warning.main") : embedPill("Reschedule", "info.main")}
+                </Box>
+                {d.reason && (
+                    <Typography variant="body2" sx={{ textAlign: "left", overflowWrap: "anywhere" }}>{d.reason}</Typography>
+                )}
+            </>
+        )
+        return (
+            <Box
+                key={`${item.kind}-${d.id}`}
+                data-testid="request-card"
+                sx={{ ...panelSx, p: 1.75, display: "grid", gap: 1.25 }}
+            >
+                {item.kind === "booking" ? (
+                    <ButtonBase
+                        onClick={() => sheet.open(`/admin/bookings/${item.data.id}`)}
+                        sx={{ display: "grid", gap: 1.25, width: "100%", justifyItems: "stretch", textAlign: "left" }}
+                    >
+                        {head}
+                    </ButtonBase>
+                ) : head}
+                {item.kind === "booking" ? (
+                    <BookingActionButtons
+                        bookingId={item.data.id}
+                        showProofHint={false}
+                        stretch
+                        onActed={() => setRequests((prev) => prev.filter((x) => x.id !== item.data.id))}
+                    />
+                ) : (
+                    <RescheduleActionButtons
+                        requestId={item.data.id}
+                        stretch
+                        onActed={() => setRescheduleRequests((prev) => prev.filter((x) => x.id !== item.data.id))}
+                    />
+                )}
+            </Box>
+        )
+    }
+
+    if (embedded) {
+        const cards = groups.flatMap((g) => g.items.map((item) => embedRequestCard(item, g.key === "passed")))
+        const tiles: [string, number][] = [["Pending", counts.all], ["Today", bookedToday.length], ["Notices", data?.length ?? 0]]
+        return (
+            <Box sx={{ bgcolor: "background.default", display: "flex", flexDirection: "column" }}>
+                <Box sx={{ p: 2, pb: 5, display: "grid", gap: 1.75 }}>
+                    <Box>
+                        <Typography sx={overline}>
+                            {now.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" })}
+                        </Typography>
+                        <Typography sx={{ ...sectionHeading, fontSize: "1.9rem", fontWeight: 600, overflowWrap: "anywhere" }}>
+                            {greeting(now.getHours())}, {name || <Skeleton component="span" width={100} sx={{ display: "inline-block" }} />}
+                        </Typography>
+                    </Box>
+
+                    <Box data-testid="count-tiles" sx={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 1 }}>
+                        {tiles.map(([label, n]) => (
+                            <Box key={label} sx={{ ...panelSx, p: 1.5, display: "grid", gap: 0.25 }}>
+                                <Typography sx={{ fontFamily: '"Cormorant Garamond", serif', fontSize: 30, fontWeight: 600, lineHeight: 1, fontVariantNumeric: "tabular-nums" }}>{n}</Typography>
+                                <Typography sx={{ ...overline, fontSize: 10 }}>{label}</Typography>
+                            </Box>
+                        ))}
+                    </Box>
+
+                    <Box role="group" aria-label="Show" sx={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 0.5, p: 0.5, borderRadius: "8px", bgcolor: "background.paper", border: "1px solid", borderColor: "divider" }}>
+                        {([["requests", "Requests"], ["calendar", "Calendar"]] as const).map(([key, label]) => (
+                            <Button
+                                key={key}
+                                aria-pressed={embedTab === key}
+                                onClick={() => setEmbedTab(key)}
+                                sx={{
+                                    minHeight: 44, borderRadius: "6px", textTransform: "none", fontWeight: 600, color: "text.primary",
+                                    bgcolor: embedTab === key ? "brand.surface2" : "transparent",
+                                }}
+                            >
+                                {label}
+                            </Button>
+                        ))}
+                    </Box>
+
+                    {embedTab === "calendar" ? (
+                        <Suspense fallback={<Skeleton variant="rounded" height={320} />}>
+                            <EmbedWeekCalendar weekEvents={weekEvents} requests={requests} clientNames={clientNames} />
+                        </Suspense>
+                    ) : requestsLoading ? (
+                        <Skeleton variant="rounded" height={120} sx={{ borderRadius: "12px" }} />
+                    ) : cards.length === 0 ? (
+                        <Typography variant="body2" color="text.disabled">You&apos;re all caught up.</Typography>
+                    ) : (
+                        <>
+                            <Typography variant="body2" color="text.secondary">{PROOF_HINT}</Typography>
+                            {cards}
+                        </>
+                    )}
+
+                    {roomCard()}
+
+                    <Box sx={{ ...panelSx, p: 1.75, display: "grid", gap: 1 }}>
+                        <Typography sx={overline}>Today</Typography>
+                        {bookedToday.length === 0 ? (
+                            <Typography variant="body2" color="text.disabled">No sessions today.</Typography>
+                        ) : bookedToday.map((e) => {
+                            const w = slotWhen(e.start_time, e.end_time, now)
+                            return (
+                                <Box key={e.id} sx={{ display: "flex", gap: 1.5, alignItems: "baseline" }}>
+                                    <Typography sx={{ width: 76, flexShrink: 0, fontFamily: '"DM Mono", monospace', fontSize: 14 }}>{w.time.split(" – ")[0]}</Typography>
+                                    <Typography sx={{ fontWeight: 600, overflowWrap: "anywhere" }}>{sessionName(e)}</Typography>
+                                </Box>
+                            )
+                        })}
+                    </Box>
+
+                    <Box sx={{ ...panelSx, p: 1.75, display: "grid", gap: 1 }}>
+                        <Typography sx={overline}>Coming up</Typography>
+                        {comingUp.length === 0 ? (
+                            <Typography variant="body2" color="text.disabled">Nothing booked yet.</Typography>
+                        ) : comingUp.map((e) => {
+                            const w = slotWhen(e.start_time, e.end_time, now)
+                            return (
+                                <Box key={e.id}>
+                                    <Typography sx={{ fontWeight: 600, fontSize: 14 }}>{w.day} · {w.time}</Typography>
+                                    <Typography variant="body2" color="text.secondary" sx={{ overflowWrap: "anywhere" }}>{sessionName(e)}</Typography>
+                                </Box>
+                            )
+                        })}
+                    </Box>
+
+                    {!dataLoading && data && data.length > 0 && (
+                        <Box sx={{ display: "grid", gap: 1 }}>
+                            <Typography sx={overline}>Notices</Typography>
+                            {data.map((item, index) => (
+                                <Box key={index} sx={{ ...panelSx, p: 1.75 }}>
+                                    <Typography variant="subtitle2" sx={{ fontWeight: 700 }}>{item.ticket_number}</Typography>
+                                    <Typography variant="body2" color="text.secondary">{item.name}</Typography>
+                                    <Typography variant="body2" color="text.secondary">{item.description}</Typography>
+                                    <Typography variant="caption" color="text.secondary">{item.created_at}</Typography>
+                                </Box>
+                            ))}
+                        </Box>
+                    )}
+
+                    {room && (
+                        <JoinSessionPreview
+                            open={previewOpen}
+                            room={room.room_id.toString()}
+                            counterpartName={room.host}
+                            viewerRole="lawyer"
+                            onClose={() => setPreviewOpen(false)}
+                        />
+                    )}
+                    {!roomLoading && !room && <Alert severity="info">No room assigned yet.</Alert>}
+                </Box>
+                {sheet.element}
             </Box>
         )
     }

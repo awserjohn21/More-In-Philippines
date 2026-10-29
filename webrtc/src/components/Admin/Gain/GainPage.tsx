@@ -28,6 +28,14 @@ interface OnchainPayment {
   expires_at: string;
 }
 
+const STATUS_TONE: Record<OnchainPayment['status'], string> = {
+  forwarded: 'success.main',
+  paid: 'info.main',
+  confirming: 'warning.main',
+  expired: 'text.secondary',
+  waiting: 'text.secondary',
+};
+
 const STATUS_COLOR: Record<OnchainPayment['status'], 'success' | 'info' | 'warning' | 'default'> = {
   forwarded: 'success',
   paid: 'info',
@@ -118,6 +126,40 @@ export default function GainPage() {
 
           {/* Discreet payment log — collapsed by default, no aggregate/total
               ever rendered, per the brief's non-negotiable rule. */}
+          {embedded ? (
+            <Box component="section" role="region" aria-label="Payment Log" sx={{ display: 'grid', gap: 1.25 }}>
+              <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
+                <Typography sx={{ fontFamily: '"Cormorant Garamond", serif', fontSize: '1.4rem', fontWeight: 600 }}>Payment Log</Typography>
+                <Typography variant="caption" color="text.secondary" sx={{ textTransform: 'uppercase', letterSpacing: '0.1em' }}>Latest 5</Typography>
+              </Box>
+              {paymentsLoading ? (
+                <Skeleton variant="rounded" height={92} />
+              ) : paymentsError ? (
+                <Alert severity="error">{paymentsError}</Alert>
+              ) : payments.length === 0 ? (
+                <Typography variant="body2" color="text.secondary">No payments yet.</Typography>
+              ) : (
+                <Box sx={{ bgcolor: 'background.paper', border: '1px solid', borderColor: 'divider', borderRadius: '8px', px: 1.75 }}>
+                  {payments.map((p, i) => (
+                    <Box key={p.payment_id} sx={{ display: 'flex', alignItems: 'center', gap: 1.5, py: 1.5, borderTop: i ? '1px solid' : 0, borderColor: 'divider' }}>
+                      <Box sx={{ flex: 1, minWidth: 0 }}>
+                        <Typography sx={{ fontSize: 13, fontWeight: 600, color: STATUS_TONE[p.status], textTransform: 'capitalize' }}>{p.status}</Typography>
+                        <Typography noWrap sx={{ fontFamily: '"DM Mono", monospace', fontSize: 12, color: 'text.secondary' }}>
+                          {p.forward_txid || p.txid || '—'}
+                        </Typography>
+                      </Box>
+                      <Typography sx={{ fontFamily: '"DM Mono", monospace', fontSize: 15, fontWeight: 500, fontVariantNumeric: 'tabular-nums', flexShrink: 0 }}>
+                        {p.lawyer_amount_sats.toLocaleString()} sats
+                      </Typography>
+                    </Box>
+                  ))}
+                </Box>
+              )}
+              <Typography variant="body2" color="text.secondary">
+                Your consultation payments forwarded to your account. No running total is shown, by design.
+              </Typography>
+            </Box>
+          ) : (
           <CollapsibleSection
             label="Payment Log"
             description="Your 5 most recent on-chain payments."
@@ -168,6 +210,7 @@ export default function GainPage() {
               </Box>
             )}
           </CollapsibleSection>
+          )}
         </Container>
       </Box>
     </Box>

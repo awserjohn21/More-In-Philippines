@@ -12,14 +12,16 @@
 import { useEffect, useRef, useState } from "react";
 import { Link as RouterLink } from "react-router-dom";
 import {
-  Alert, Avatar, Box, Button, ButtonBase, Chip, Container, IconButton, Skeleton, ToggleButton,
-  ToggleButtonGroup, Typography, alpha, useMediaQuery, useTheme,
+  Alert, Avatar, Box, Button, ButtonBase, Chip, Container, IconButton, InputAdornment, Skeleton, TextField,
+  ToggleButton, ToggleButtonGroup, Typography, alpha, useMediaQuery, useTheme,
 } from "@mui/material";
+import SearchIcon from "@mui/icons-material/Search";
 import AccessTimeIcon from "@mui/icons-material/AccessTime";
 import ChatBubbleOutlineIcon from "@mui/icons-material/ChatBubbleOutlined";
 import ChevronLeftIcon from "@mui/icons-material/ChevronLeft";
 import ChevronRightIcon from "@mui/icons-material/ChevronRight";
 import PersonOutlinedIcon from "@mui/icons-material/PersonOutlined";
+import { useIsEmbedded } from "../../../hooks/useAppNavigate";
 import api from "../../Utils/apiClient";
 import { convertToHex, fetchMetadataMany } from "../../Utils/NostrUtilsGlobal";
 import { InitialsAvatar } from "../../Utils/LawyerPrimitives";
@@ -66,6 +68,14 @@ function clientLabel(m: Matter, names: Map<string, string>) {
   if (!m.client_npub) return { text: "Unknown client", name: null };
   const name = names.get(m.client_npub) ?? null;
   return { text: name ?? shortNpub(m.client_npub), name };
+}
+
+/** The newest thing known about a client, as the embed's card pill. */
+function latestStatus(m: Matter): { label: string; color: string } {
+  if (m.awaiting_confirmation > 0) return { label: "Pending verification", color: "warning.main" };
+  if (m.next_consultation) return { label: "Scheduled", color: "success.main" };
+  if (m.last_consultation) return { label: "Completed", color: "text.secondary" };
+  return { label: "No sessions", color: "text.secondary" };
 }
 
 function ClientAvatar({ name, size }: { name: string | null; size: number }) {
@@ -369,7 +379,10 @@ function ClientFile({
 // client's file when one is picked (on a phone, on its own screen with "All clients" to go back).
 export default function ClientsPage() {
   const theme = useTheme();
-  const isPhone = useMediaQuery(theme.breakpoints.down("md"));
+  const embedded = useIsEmbedded();
+  // The embed is always a phone, whatever width the host's webview reports.
+  const isPhone = useMediaQuery(theme.breakpoints.down("md")) || embedded;
+  const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<MatterFilter>("all");
   const [page, setPage] = useState(0);
   const [data, setData] = useState<MatterPage | null>(null);
@@ -434,8 +447,13 @@ export default function ClientsPage() {
       .catch((err) => console.warn("Could not look up client profiles", err));
   }, [data]);
 
-  const items = data?.items ?? [];
-  const selected = items.find((m) => m.id === selectedId) ?? null;
+  const allItems = data?.items ?? [];
+  // Search runs over the page on screen: the server has no name search, and names live on relays.
+  const needle = query.trim().toLowerCase();
+  const items = embedded && needle
+    ? allItems.filter((m) => clientLabel(m, names).text.toLowerCase().includes(needle))
+    : allItems;
+  const selected = allItems.find((m) => m.id === selectedId) ?? null;
   const total = data?.total ?? 0;
   const pageCount = Math.max(1, Math.ceil(total / PAGE_SIZE));
   const rangeText = items.length
@@ -451,17 +469,21 @@ export default function ClientsPage() {
   };
 
   return (
-    <Box sx={{ minHeight: "100vh", bgcolor: "background.default", display: "flex", flexDirection: "column" }}>
+    <Box sx={{ minHeight: embedded ? "auto" : "100vh", bgcolor: "background.default", display: "flex", flexDirection: "column" }}>
       <Box sx={{ flex: 1, overflowY: "auto" }}>
-        <Container maxWidth={false} sx={{ maxWidth: 1100, py: { xs: 3, md: 4 } }}>
-          <Typography variant="caption" color="text.secondary" sx={{ textTransform: "uppercase", letterSpacing: "0.18em" }}>
-            Your Book of Business
-          </Typography>
-          <Typography sx={{ fontFamily: SERIF, fontSize: "2.3rem", mt: 0.5 }}>
-            Clients
-          </Typography>
+        <Container maxWidth={false} sx={{ maxWidth: 1100, py: { xs: 3, md: 4 }, ...(embedded && { py: 2, px: 2 }) }}>
+          {!embedded && (
+            <>
+              <Typography variant="caption" color="text.secondary" sx={{ textTransform: "uppercase", letterSpacing: "0.18em" }}>
+                Your Book of Business
+              </Typography>
+              <Typography sx={{ fontFamily: SERIF, fontSize: "2.3rem", mt: 0.5 }}>
+                Clients
+              </Typography>
+            </>
+          )}
 
-          <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, mt: 3, mb: 2, flexWrap: "wrap" }}>
+          <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, mt: embedded ? 0 : 3, mb: 2, flexWrap: "wrap" }}>
             <Typography sx={{ fontFamily: SERIF, fontSize: "1.5rem", fontWeight: 500 }}>
               Active matters
             </Typography>
@@ -488,8 +510,39 @@ export default function ClientsPage() {
                 <Box
                   component="section"
                   aria-label="Clients"
-                  sx={{ flex: isPhone ? "1 1 100%" : "0 0 340px", minWidth: 0, bgcolor: "background.paper", border: 1, borderColor: "divider", borderRadius: "10px", overflow: "hidden" }}
+                  sx={{ flex: isPhone ? "1 1 100%" : "0 0 340px", minWidth: 0, ...(embedded ? {} : { bgcolor: "background.paper", border: 1, borderColor: "divider", borderRadius: "10px", overflow: "hidden" }) }}
                 >
+                  {embedded ? (
+                    <Box sx={{ display: "grid", gap: 1.25, pb: 1.5 }}>
+                      <TextField
+                        type="search"
+                        size="small"
+                        placeholder="Search name"
+                        value={query}
+                        onChange={(e) => setQuery(e.target.value)}
+                        slotProps={{
+                          htmlInput: { "aria-label": "Search clients" },
+                          input: { startAdornment: <InputAdornment position="start"><SearchIcon fontSize="small" /></InputAdornment> },
+                        }}
+                        sx={{ "& .MuiInputBase-root": { height: 46, bgcolor: "background.paper" } }}
+                      />
+                      <Box role="group" aria-label="Filter clients" sx={{ display: "flex", gap: 0.75, overflowX: "auto", scrollbarWidth: "none", "&::-webkit-scrollbar": { display: "none" } }}>
+                        {FILTERS.map((f) => (
+                          <Button
+                            key={f.key}
+                            aria-pressed={filter === f.key}
+                            variant={filter === f.key ? "contained" : "outlined"}
+                            color={filter === f.key ? "primary" : "inherit"}
+                            onClick={() => changeFilter(f.key)}
+                            sx={{ flex: "none", borderRadius: 999, textTransform: "none", minHeight: 44, px: 2, gap: 0.75, whiteSpace: "nowrap", ...(filter !== f.key && { borderColor: "divider", color: "text.secondary" }) }}
+                          >
+                            {f.label}
+                            {data && <Box component="span" sx={{ fontSize: "0.75rem" }}>{data.counts[f.key]}</Box>}
+                          </Button>
+                        ))}
+                      </Box>
+                    </Box>
+                  ) : (
                   <Box sx={{ p: 1.5 }}>
                     <ToggleButtonGroup
                       exclusive
@@ -509,6 +562,7 @@ export default function ClientsPage() {
                       ))}
                     </ToggleButtonGroup>
                   </Box>
+                  )}
 
                   {!data && !loadError && Array.from({ length: 4 }, (_, i) => (
                     <Skeleton key={i} variant="rectangular" height={52} sx={{ mx: 1.5, mb: 1, borderRadius: "8px" }} />
@@ -521,6 +575,32 @@ export default function ClientsPage() {
                   {items.map((m) => {
                     const label = clientLabel(m, names);
                     const on = !isPhone && m.id === selectedId;
+                    if (embedded) {
+                      const status = latestStatus(m);
+                      return (
+                        <ButtonBase
+                          key={m.id}
+                          data-testid="client-card"
+                          onClick={() => { setSelectedId(m.id); setPhoneView("file"); }}
+                          sx={{ width: "100%", display: "flex", justifyContent: "flex-start", textAlign: "left", gap: 1.5, mb: 1.25, p: 1.75, bgcolor: "background.paper", border: 1, borderColor: "divider", borderRadius: "8px" }}
+                        >
+                          <ClientAvatar name={label.name} size={38} />
+                          <Box component="span" sx={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column" }}>
+                            <Box component="span" sx={label.name
+                              ? { fontFamily: SERIF, fontSize: "1.15rem", fontWeight: 600, lineHeight: 1.2, overflowWrap: "anywhere" }
+                              : { fontFamily: MONO, fontSize: "0.85rem", overflowWrap: "anywhere" }}>
+                              {label.text}
+                            </Box>
+                            <Box component="span" sx={{ fontSize: "0.8rem", color: "text.secondary" }}>
+                              {m.consultations} {m.consultations === 1 ? "consult" : "consults"}
+                            </Box>
+                          </Box>
+                          <Box component="span" sx={{ flexShrink: 0, px: 1, py: "3px", borderRadius: 999, border: "1px solid", borderColor: "currentColor", color: status.color, fontFamily: MONO, fontSize: 11, fontWeight: 500, whiteSpace: "nowrap" }}>
+                            {status.label}
+                          </Box>
+                        </ButtonBase>
+                      );
+                    }
                     return (
                       <ButtonBase
                         key={m.id}

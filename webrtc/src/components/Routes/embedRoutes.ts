@@ -19,6 +19,7 @@ export const EMBED_PATHS = [
   "/screening/certificate-indigency",
   "/lawyers",
   "/lawyers/:lawyerId/bookings",
+  "/booking-done",
 ] as const;
 
 export function isEmbedPath(pathname: string): boolean {
