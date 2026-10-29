@@ -4,6 +4,7 @@ import { useAppNavigate, useIsEmbedded } from "../../../hooks/useAppNavigate";
 import {
   format,
   startOfDay,
+  addDays,
   isBefore,
 } from "date-fns";
 import axios from "axios";
@@ -34,6 +35,7 @@ import {
   getAvailableSlotsForDate as getAvailableSlotsForDateShared,
   getAvailabilityIndicator as getAvailabilityIndicatorShared,
 } from "./bookingAvailability";
+import { EmbedContinueBar, EmbedSlotPicker } from "./EmbedSlotPicker";
 import {
   Box,
   Typography,
@@ -480,6 +482,14 @@ export default function Calendar() {
 
   const handleTimeSlotSelect = (value: string) => setSelectedTimeSlot(value);
 
+  // The phone picker has no month grid, so it must open on a day and fetch holidays itself.
+  useEffect(() => {
+    if (!embedded) return;
+    const today = startOfDay(new Date());
+    onVisibleRangeChange(today, addDays(today, 60));
+    setSelectedDate((d) => d ?? today);
+  }, [embedded, onVisibleRangeChange]);
+
   const handleBookAppointment = async () => {
     if (!lawyerId || !selectedDate || !selectedTimeSlot) return;
 
@@ -882,6 +892,7 @@ export default function Calendar() {
       {/* Main two-column card */}
       <Box
         sx={{
+          ...(embedded && { display: "flex", flexDirection: "column" }),
           maxWidth: 1100,
           mx: "auto",
           display: "flex",
@@ -896,6 +907,7 @@ export default function Calendar() {
         {/* ── LEFT PANE ── */}
         <Box
           sx={{
+            order: embedded ? 1 : undefined,
             width: { xs: "100%", md: "42%" },
             p: { xs: 3, sm: 4 },
             borderRight: { md: "1px solid" },
@@ -1067,13 +1079,13 @@ export default function Calendar() {
           sx={{
             flex: 1,
             p: { xs: 3, sm: 4 },
-            display: "flex",
+            display: embedded ? "contents" : "flex",
             flexDirection: "column",
             gap: 3,
           }}
         >
           {/* Calendar section */}
-          <Box>
+          <Box sx={embedded ? { order: 0, p: 2 } : undefined}>
             <Typography
               variant="caption"
               sx={{
@@ -1088,6 +1100,15 @@ export default function Calendar() {
               Select Video Conference Date &amp; Time
             </Typography>
 
+            {embedded ? (
+              <EmbedSlotPicker
+                slotsFor={getAvailableSlotsForDate}
+                selectedDate={selectedDate}
+                selectedSlotId={selectedTimeSlot}
+                onSelectDay={handleDayClick}
+                onSelectSlot={handleTimeSlotSelect}
+              />
+            ) : (
             <Box
               sx={{
                 border: "1px solid",
@@ -1124,10 +1145,11 @@ export default function Calendar() {
                 </Stack>
               )}
             </Box>
+            )}
           </Box>
 
           {/* My Bookings section — 4-branch state machine */}
-          <Box>
+          <Box sx={embedded ? { order: 2, p: 2 } : undefined}>
             <Typography
               variant="caption"
               sx={{
@@ -1239,6 +1261,10 @@ export default function Calendar() {
           </Box>
         </Box>
       </Box>
+
+      {embedded && (
+        <EmbedContinueBar ready={Boolean(selectedTimeSlot)} onContinue={() => requireClient(handleBookAppointment)} />
+      )}
 
       {/* ── CHAT PANEL (slide-up MUI Paper) ── */}
       <Paper

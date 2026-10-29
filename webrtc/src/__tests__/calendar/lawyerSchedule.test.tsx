@@ -1,0 +1,195 @@
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
+import { ThemeProvider } from "@mui/material/styles";
+
+import LawyerCalendar from "../../components/Admin/Calendar/LawyerCalendar";
+import { fetchNostrCalendarEvents, type CalendarEvent } from "../../components/Admin/Calendar/NostrCalendar";
+import {
+  addDays,
+  dayTitle,
+  fullDayLabel,
+  startOfWeek,
+  weekTitle,
+} from "../../components/Admin/Calendar/scheduleWeek";
+import api from "../../components/Utils/apiClient";
+import { fetchMetadata } from "../../components/Utils/NostrUtilsGlobal";
+import { buildTheme } from "../../theme";
+
+jest.mock("../../components/Utils/apiClient", () => {
+  const actual = jest.requireActual("../../components/Utils/apiClient");
+  return {
+    __esModule: true,
+    default: { get: jest.fn(), post: jest.fn(), patch: jest.fn() },
+    extractApiError: actual.extractApiError,
+    extractApiErrorCode: actual.extractApiErrorCode,
+  };
+});
+
+jest.mock("../../components/Utils/AlertContext", () => ({
+  __esModule: true,
+  showAlert: jest.fn(),
+  showConfirm: jest.fn(() => Promise.resolve(true)),
+}));
+
+jest.mock("../../components/Utils/AuthContext", () => ({
+  ...jest.requireActual("../../components/Utils/AuthContext"),
+  getNamespacedAccountInfo: jest.fn(() => ({ pubkey: "ab".repeat(32) })),
+}));
+
+jest.mock("../../components/Utils/NostrUtilsGlobal", () => ({
+  __esModule: true,
+  convertToHex: jest.fn((npub: string) => npub),
+  fetchMetadata: jest.fn(),
+}));
+
+jest.mock("../../components/Admin/Calendar/NostrCalendar", () => ({
+  __esModule: true,
+  fetchNostrCalendarEvents: jest.fn(),
+  publishCalendarEvent: jest.fn(() => Promise.resolve()),
+}));
+
+const mockHolidayHook = { holidays: [], onVisibleRangeChange: jest.fn() };
+jest.mock("../../components/Calendar/useHolidays", () => ({
+  __esModule: true,
+  useHolidays: () => mockHolidayHook,
+}));
+
+const mockedApi = api as unknown as { get: jest.Mock; post: jest.Mock; patch: jest.Mock };
+const mockedNostr = fetchNostrCalendarEvents as jest.Mock;
+const mockedMetadata = fetchMetadata as jest.Mock;
+
+// Fixtures sit on today's date at fixed hours, so the week in view always holds them.
+const now = new Date();
+const at = (dayOffset: number, h: number, m = 0) =>
+  new Date(now.getFullYear(), now.getMonth(), now.getDate() + dayOffset, h, m).toISOString();
+
+const SLOTS = [
+  { id: 1, client_id: 7, start_time: at(0, 9), end_time: at(0, 10), status: "booked", reason: null, event_type: null, title: null, description: null },
+  { id: 2, client_id: 8, start_time: at(0, 14), end_time: at(0, 15), status: "booked", reason: null, event_type: null, title: null, description: null },
+  { id: 3, client_id: null, start_time: at(0, 11), end_time: at(0, 12), status: "unavailable", reason: "Personal time off", event_type: "unavailable", title: "Hearing, Pasig RTC", description: null },
+];
+const BOOKINGS = [
+  { id: 1, client_npub: "npub1maria", attorney_confirmed: true },
+  { id: 2, client_npub: "npub1ramon", attorney_confirmed: false },
+];
+const NAMES: Record<string, string> = { npub1maria: "Maria Santos", npub1ramon: "Ramon Bautista" };
+
+function deferred<T>() {
+  let resolve!: (v: T) => void;
+  const promise = new Promise<T>((r) => { resolve = r; });
+  return { promise, resolve };
+}
+
+/** setupTests.ts stubs `matchMedia` (writable, never matching); a phone makes every query match. */
+function setPhone(on: boolean) {
+  window.matchMedia = jest.fn().mockImplementation((query: string) => ({
+    matches: on, media: query, onchange: null,
+    addListener: jest.fn(), removeListener: jest.fn(),
+    addEventListener: jest.fn(), removeEventListener: jest.fn(), dispatchEvent: jest.fn(),
+  }));
+}
+
+const renderPage = () =>
+  render(
+    <ThemeProvider theme={buildTheme("dark")}>
+      <MemoryRouter>
+        <LawyerCalendar />
+      </MemoryRouter>
+    </ThemeProvider>,
+  );
+
+const selectedPanel = () => screen.getByRole("region", { name: "Selected" });
+
+describe("Schedule tab: week planner", () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    localStorage.clear();
+    setPhone(false);
+    mockedApi.get.mockImplementation((url: string) => {
+      if (url === "/db_api/lawyer_unavailable_slots") return Promise.resolve({ data: SLOTS });
+      if (url === "/db_api/lawyer_bookings") return Promise.resolve({ data: BOOKINGS });
+      return Promise.resolve({ data: [] });
+    });
+    mockedApi.post.mockResolvedValue({ data: {} });
+    mockedNostr.mockResolvedValue([] as CalendarEvent[]);
+    mockedMetadata.mockImplementation((hex: string) => Promise.resolve({ display_name: NAMES[hex] }));
+  });
+
+  it("shows the week as soon as our server answers, while Nostr notes are still syncing", async () => {
+    const nostr = deferred<CalendarEvent[]>();
+    mockedNostr.mockReturnValue(nostr.promise);
+    renderPage();
+
+    expect(await screen.findByRole("button", { name: /Maria Santos, Booked/ })).toBeInTheDocument();
+    expect(screen.queryByText(/Loading calendar/)).toBeNull();
+    expect(screen.getByRole("status")).toHaveTextContent("Syncing notes from Nostr");
+
+    nostr.resolve([]);
+    await waitFor(() => expect(screen.queryByText(/Syncing notes from Nostr/)).toBeNull());
+  });
+
+  it("names a booked consultation by the client instead of just saying Booked", async () => {
+    renderPage();
+    const block = await screen.findByRole("button", { name: /Maria Santos, Booked/ });
+    expect(block).toHaveTextContent("Maria Santos");
+  });
+
+  it("shows a booking waiting on you as To verify, and Verify confirms it", async () => {
+    renderPage();
+    fireEvent.click(await screen.findByRole("button", { name: /Ramon Bautista, To verify/ }));
+
+    const panel = selectedPanel();
+    expect(within(panel).getByText("To verify")).toBeInTheDocument();
+    expect(within(panel).getByRole("button", { name: "Reject" })).toBeInTheDocument();
+    fireEvent.click(within(panel).getByRole("button", { name: "Verify" }));
+
+    await waitFor(() => expect(mockedApi.post).toHaveBeenCalledWith("/db_api/confirm_booking/2", undefined));
+  });
+
+  it("offers Edit and Delete only on your own blocks", async () => {
+    renderPage();
+    fireEvent.click(await screen.findByRole("button", { name: /Maria Santos, Booked/ }));
+    expect(within(selectedPanel()).getByRole("button", { name: "Details" })).toBeInTheDocument();
+    expect(within(selectedPanel()).queryByRole("button", { name: "Edit" })).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: /Hearing, Pasig RTC, Unavailable/ }));
+    expect(within(selectedPanel()).getByRole("button", { name: "Edit" })).toBeInTheDocument();
+    fireEvent.click(within(selectedPanel()).getByRole("button", { name: "Delete" }));
+    expect(await screen.findByText("Cancel Unavailable Slot")).toBeInTheDocument();
+  });
+
+  it("counts the week's bookings and requests in the tiles", async () => {
+    renderPage();
+    await screen.findByRole("button", { name: /Ramon Bautista, To verify/ });
+    expect(screen.getByRole("group", { name: "This week" })).toHaveTextContent(/Booked\s*1/);
+    expect(screen.getByRole("group", { name: "This week" })).toHaveTextContent(/To verify\s*1/);
+    expect(screen.getByRole("group", { name: "This week" })).toHaveTextContent(/Blocked\s*1/);
+  });
+
+  it("moves a week at a time and keeps the old month grid under Month", async () => {
+    renderPage();
+    await screen.findByRole("button", { name: /Maria Santos, Booked/ });
+    const thisWeek = startOfWeek(now);
+    expect(screen.getByRole("heading", { name: weekTitle(thisWeek) })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Month" }));
+    expect(
+      screen.getByText(now.toLocaleDateString(undefined, { month: "long", year: "numeric" })),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Week" }));
+    fireEvent.click(screen.getByRole("button", { name: "Next week" }));
+    expect(screen.getByRole("heading", { name: weekTitle(addDays(thisWeek, 7)) })).toBeInTheDocument();
+  });
+
+  it("opens on one day on a phone, and the date cards change the day", async () => {
+    setPhone(true);
+    renderPage();
+    expect(await screen.findByRole("heading", { level: 1, name: dayTitle(now) })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Day" })).toHaveAttribute("aria-pressed", "true");
+
+    const tomorrow = addDays(now, 1);
+    fireEvent.click(within(screen.getByRole("group", { name: "Days" })).getByRole("button", { name: fullDayLabel(tomorrow) }));
+    expect(screen.getByRole("heading", { level: 1, name: dayTitle(tomorrow) })).toBeInTheDocument();
+  });
+});
