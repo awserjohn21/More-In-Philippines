@@ -28,6 +28,8 @@ export interface AppCalendarProps {
    * day/week/list set. Lets a caller offer a resource-timeline toggle without exposing every
    * resource view, or restrict a role to Day/Week/Month with no resource view at all. */
   availableViews?: string[];
+  /** Weekdays (0 = Sunday) left out of the week grid. Read once at mount, like the view itself. */
+  hiddenDays?: (0 | 1 | 2 | 3 | 4 | 5 | 6)[];
   resources?: { id: string; title: string }[];
   businessHours?: { daysOfWeek: number[]; startTime: string; endTime: string }[];
   slotDuration?: string;
@@ -133,6 +135,7 @@ const AppCalendar: React.FC<AppCalendarProps> = ({
   initialView,
   date,
   availableViews,
+  hiddenDays,
   resources,
   slotDuration = "00:30:00",
   height,
@@ -210,6 +213,7 @@ const AppCalendar: React.FC<AppCalendarProps> = ({
       calendarRef.current = createCalendar(containerRef.current, [DayGrid, TimeGrid, List, Interaction, ResourceTimeline, ResourceTimeGrid], {
         view: resolvedInitialView,
         ...(date ? { date } : {}),
+        ...(hiddenDays ? { hiddenDays } : {}),
         headerToolbar: controlledDate
           ? { start: "", center: "", end: "" }
           : { start: "prev,next today", center: "title", end: resolvedEnd },

@@ -67,7 +67,7 @@ struct ListPage {
 
 /// `%input%` for ILIKE, with the input's own `%`, `_` and `\` matched literally, so a
 /// search for "50%" doesn't turn into "everything containing 50".
-fn contains_pattern(input: &str) -> String {
+pub(crate) fn contains_pattern(input: &str) -> String {
     let mut out = String::with_capacity(input.len() + 2);
     out.push('%');
     for c in input.chars() {

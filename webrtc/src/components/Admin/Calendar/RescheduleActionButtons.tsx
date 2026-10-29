@@ -11,9 +11,12 @@ import { showAlert } from '../../Utils/AlertContext';
 export default function RescheduleActionButtons({
   requestId,
   onActed,
+  stretch = false,
 }: {
   requestId: number;
   onActed: () => void | Promise<void>;
+  /** Phone width: the two buttons share the row and are tall enough to tap. */
+  stretch?: boolean;
 }) {
   const [acting, setActing] = useState(false);
 
@@ -31,11 +34,24 @@ export default function RescheduleActionButtons({
   }
 
   return (
-    <Box sx={{ display: 'flex', gap: 1 }}>
-      <Button variant="contained" size="small" disabled={acting} onClick={() => act('accept')}>
+    <Box sx={{ display: 'flex', gap: 1, ...(stretch && { flex: 1 }) }}>
+      <Button
+        variant="contained"
+        size="small"
+        disabled={acting}
+        onClick={() => act('accept')}
+        sx={stretch ? { flex: 1, minHeight: 44 } : undefined}
+      >
         {acting ? 'Working…' : 'Accept'}
       </Button>
-      <Button variant="outlined" color="error" size="small" disabled={acting} onClick={() => act('decline')}>
+      <Button
+        variant="outlined"
+        color="error"
+        size="small"
+        disabled={acting}
+        onClick={() => act('decline')}
+        sx={stretch ? { flex: 1, minHeight: 44 } : undefined}
+      >
         Decline
       </Button>
     </Box>

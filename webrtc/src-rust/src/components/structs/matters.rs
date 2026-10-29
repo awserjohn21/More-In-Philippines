@@ -4,9 +4,36 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 /// `?status=` on the list endpoint. Absent means every matter the caller has.
-#[derive(Debug, Deserialize)]
+///
+/// Any one of `limit`, `offset` or `filter` switches the answer to one page (`MatterPage`) for the
+/// Clients tab. The numbers are read leniently, like Counsel's lawyer directory: junk falls back
+/// to the default rather than failing the page.
+#[derive(Debug, Default, Deserialize)]
 pub struct ListMattersQuery {
     pub status: Option<String>,
+    pub limit: Option<String>,
+    pub offset: Option<String>,
+    /// `all`, `verify` (a booking is waiting on the lawyer) or `booked` (a session is ahead).
+    pub filter: Option<String>,
+}
+
+/// How many matters fall under each Clients-tab filter, across every page.
+#[derive(Debug, Serialize)]
+pub struct MatterCounts {
+    pub all: i64,
+    pub verify: i64,
+    pub booked: i64,
+}
+
+/// One page of the lawyer's matters: `GET /api/matters` with a paging option.
+#[derive(Debug, Serialize)]
+pub struct MatterPage {
+    pub items: Vec<Matter>,
+    /// Matters matching the active filter, across every page.
+    pub total: i64,
+    pub counts: MatterCounts,
+    /// Bookings waiting on the lawyer across all their matters, for the "awaiting" chip.
+    pub awaiting: i64,
 }
 
 /// A matter joined to its client's npub.

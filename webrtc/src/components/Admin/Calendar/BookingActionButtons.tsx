@@ -14,6 +14,9 @@ import api from '../../Utils/apiClient';
 import { extractApiError } from '../../Utils/apiClient';
 import { showAlert } from '../../Utils/AlertContext';
 
+export const PROOF_HINT =
+  "The payment or pro bono code couldn't be verified automatically. Check the proof, then verify or reject.";
+
 /**
  * Confirm/Decline buttons for a single booking, shared between AdminMain.tsx's
  * booking-requests panel and the "view submission" detail page (BookingDetailPage.tsx).
@@ -25,9 +28,15 @@ import { showAlert } from '../../Utils/AlertContext';
 export default function BookingActionButtons({
   bookingId,
   onActed,
+  showProofHint = true,
+  stretch = false,
 }: {
   bookingId: number;
   onActed: () => void | Promise<void>;
+  /** A list that says it once above every row passes false, instead of repeating it per booking. */
+  showProofHint?: boolean;
+  /** Phone width: the two buttons share the row and are tall enough to tap. */
+  stretch?: boolean;
 }) {
   const [acting, setActing] = useState(false);
   const [declineOpen, setDeclineOpen] = useState(false);
@@ -61,15 +70,18 @@ export default function BookingActionButtons({
     <>
       {/* Bookings confirm themselves when the server can verify the payment or pro bono code;
           only the rest reach a lawyer, who checks the proof by eye. */}
-      <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 1 }}>
-        The payment or pro bono code couldn't be verified automatically. Check the proof, then verify or reject.
-      </Typography>
-      <Box sx={{ display: 'flex', gap: 1 }}>
+      {showProofHint && (
+        <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 1 }}>
+          {PROOF_HINT}
+        </Typography>
+      )}
+      <Box sx={{ display: 'flex', gap: 1, ...(stretch && { flex: 1 }) }}>
         <Button
           variant="contained"
           size="small"
           disabled={acting}
           onClick={() => act('confirm')}
+          sx={stretch ? { flex: 1, minHeight: 44 } : undefined}
         >
           {acting ? 'Working…' : 'Verify'}
         </Button>
@@ -79,6 +91,7 @@ export default function BookingActionButtons({
           size="small"
           disabled={acting}
           onClick={() => setDeclineOpen(true)}
+          sx={stretch ? { flex: 1, minHeight: 44 } : undefined}
         >
           Reject
         </Button>
