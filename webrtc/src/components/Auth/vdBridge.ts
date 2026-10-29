@@ -58,7 +58,13 @@
 */
 
 import api from "../Utils/apiClient";
-import { clearPendingLawyerSignupKey, setActiveAuthContext } from "../Utils/AuthContext";
+import {
+  clearNamespacedAccountInfo,
+  clearPendingLawyerSignupKey,
+  getAccountInfoKey,
+  setActiveAuthContext,
+  type AuthContextRole,
+} from "../Utils/AuthContext";
 import { getRecentLogs, MAX_CLIENT_LOG_ENTRIES } from "../ErrorHandling/clientLogBuffer";
 import { applyLoginSideEffects } from "./applyLoginSideEffects";
 import type { UnifiedLoginResponse } from "./loginPolicy";
@@ -93,6 +99,39 @@ function isBridgeLoginMessage(data: unknown): data is BridgeLoginMessage {
   );
 }
 
+const ROLES: AuthContextRole[] = ["client", "lawyer", "paralegal", "super_admin"];
+
+function savedPubkey(role: AuthContextRole): string | null {
+  try {
+    const pk = JSON.parse(localStorage.getItem(getAccountInfoKey(role)) ?? "null")?.pubkey;
+    return typeof pk === "string" && pk ? pk : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Whether this browser already holds the account behind `pubkeyHex`, under any role. */
+export function holdsAccount(pubkeyHex: string): boolean {
+  return ROLES.some((role) => savedPubkey(role) === pubkeyHex);
+}
+
+/*
+  The app is the authority on who is signed in, so a bridge sign-in replaces whoever this frame
+  held before. Without this, a phone switched from a client to a lawyer kept the client's saved
+  account, and every later sign-in warned "This browser already holds a different account" for an
+  account the app had already signed out of.
+
+  shortcut: forgets the saved account only; the old role's refresh cookie stays until it expires.
+  Nothing reaches it, because the active context is now the new role. Sign the old role out on the
+  server once VD tells this page about its own sign-out.
+*/
+export function forgetOtherAccounts(pubkeyHex: string): void {
+  for (const role of ROLES) {
+    const held = savedPubkey(role);
+    if (held && held !== pubkeyHex) clearNamespacedAccountInfo(role);
+  }
+}
+
 /**
  * Verify a signed login event against `/api/login/verify_unified` and set
  * every piece of session state a normal sign-in sets, minus the one thing this
@@ -119,6 +158,7 @@ export async function completeBridgeLogin(payload: BridgeLoginPayload): Promise<
     signerType: "vd-bridge",
   });
   clearPendingLawyerSignupKey();
+  forgetOtherAccounts(event.pubkey);
   // Also in sessionStorage, not just Zustand. apiClient's 401 handler resolves
   // which role's refresh cookie to ask for by falling back through the
   // failing request's own header, this in-memory value, then
@@ -205,7 +245,10 @@ export function installVdBridgeListener(): void {
     };
 
     let confirmed: Promise<boolean> = Promise.resolve(true);
-    if (askToConfirm) {
+    /* The question guards against signing in to someone else's account. An account this browser
+       already holds was confirmed before, and asking again on every menu tap read as the app
+       having lost the sign-in. */
+    if (askToConfirm && !holdsAccount(ev.data.event.pubkey)) {
       // First, so the app lifts its "signing you in" cover, which would hide the question.
       reply("confirm");
       confirmed = askToConfirm(ev.data);
