@@ -13,6 +13,8 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 # A developer's npub, in no real file, so only the identity check can refuse it.
 DEV_NPUB="npub1qpzry9x8gf2tvdw0s3jn54khce6mua7lqpzry9x8gf2tvdw0s3jn54khce"
 GH="12345+octo@users.noreply.github.com"
+# In no allow list, so the guard refuses it wherever it turns up.
+SECRET_NSEC="nsec1$(printf 'q%.0s' $(seq 58))"
 
 setup_test() {
   git init -q "$T/src"
@@ -20,11 +22,7 @@ setup_test() {
   git -C "$T/src" config user.email "$DEV_NPUB"
   put "$T/src" README.md "MIL - Online"; commit_all "$T/src" root
   cp "$TOOLS/hooks/pre-push" "$T/src/.git/hooks/pre-push"
-  mkdir -p "$T/private/postman/collections"
-  cp "$FIX/real.sql" "$T/private/dump.sql"
-  put "$T/private" postman/collections/auth.json "{\"npub\": \"$REAL_NPUB\"}"
   export GITWORKSHOP_TOOLS="$TOOLS"
-  export GITWORKSHOP_REAL_DUMP="$T/private/dump.sql" GITWORKSHOP_REAL_POSTMAN="$T/private/postman"
   GW="$T/npub1test/autodrafter.git"
   git init -q --bare "$GW"
   git init -q --bare "$T/plain.git"
@@ -48,49 +46,49 @@ t_a_clean_push_to_gitworkshop_passes() {
   gw_has main || fail "main was not pushed"
 }
 
-t_a_real_value_in_a_file_is_refused() {
-  put "$T/src" docs/note.md "ask $REAL_NPUB"; commit_all "$T/src"
-  if gpush "$GW" main; then fail "pushed a real npub"; return; fi
+t_an_nsec_in_a_file_is_refused() {
+  put "$T/src" docs/note.md "ask $SECRET_NSEC"; commit_all "$T/src"
+  if gpush "$GW" main; then fail "pushed an nsec"; return; fi
   grep -q "docs/note.md" "$T/out" || { fail "$(cat "$T/out")"; return; }
   ! gw_has main || fail "main was pushed"
 }
 
-t_a_real_value_in_a_commit_message_is_refused() {
-  git -C "$T/src" commit -q --allow-empty -m "for $REAL_NPUB"
-  if gpush "$GW" main; then fail "pushed a real npub in a message"; return; fi
-  grep -q "npub" "$T/out" || fail "$(cat "$T/out")"
+t_an_nsec_in_a_commit_message_is_refused() {
+  git -C "$T/src" commit -q --allow-empty -m "for $SECRET_NSEC"
+  if gpush "$GW" main; then fail "pushed an nsec in a message"; return; fi
+  grep -q "nsec" "$T/out" || fail "$(cat "$T/out")"
 }
 
-t_a_real_value_in_an_older_commit_is_refused() {
-  put "$T/src" docs/note.md "ask $REAL_NPUB"; commit_all "$T/src"
+t_an_nsec_in_an_older_commit_is_refused() {
+  put "$T/src" docs/note.md "ask $SECRET_NSEC"; commit_all "$T/src"
   git -C "$T/src" rm -q docs/note.md; commit_all "$T/src"
-  if gpush "$GW" main; then fail "pushed a real npub kept in the history"; return; fi
+  if gpush "$GW" main; then fail "pushed an nsec kept in the history"; return; fi
   grep -q "docs/note.md" "$T/out" || fail "$(cat "$T/out")"
 }
 
-t_a_real_value_in_an_annotated_tag_is_refused() {
-  git -C "$T/src" tag -a v1 -m "see $REAL_NPUB"
-  if gpush "$GW" v1; then fail "pushed a real npub in a tag"; return; fi
-  grep -q "npub" "$T/out" || fail "$(cat "$T/out")"
+t_an_nsec_in_an_annotated_tag_is_refused() {
+  git -C "$T/src" tag -a v1 -m "see $SECRET_NSEC"
+  if gpush "$GW" v1; then fail "pushed an nsec in a tag"; return; fi
+  grep -q "nsec" "$T/out" || fail "$(cat "$T/out")"
 }
 
 # No commit holds these objects, so only the tag reaches them.
-t_a_real_value_in_a_blob_only_a_tag_names_is_refused() {
+t_an_nsec_in_a_blob_only_a_tag_names_is_refused() {
   local blob
-  blob=$(printf 'ask %s\n' "$REAL_NPUB" | git -C "$T/src" hash-object -w --stdin)
+  blob=$(printf 'ask %s\n' "$SECRET_NSEC" | git -C "$T/src" hash-object -w --stdin)
   git -C "$T/src" tag -a data -m data "$blob"
-  if gpush "$GW" data; then fail "pushed a real npub in a tagged blob"; return; fi
-  grep -q "npub" "$T/out" || { fail "$(cat "$T/out")"; return; }
+  if gpush "$GW" data; then fail "pushed an nsec in a tagged blob"; return; fi
+  grep -q "nsec" "$T/out" || { fail "$(cat "$T/out")"; return; }
   ! gw_has data || fail "data was pushed"
 }
 
-t_a_real_value_in_a_tree_only_a_tag_names_is_refused() {
+t_an_nsec_in_a_tree_only_a_tag_names_is_refused() {
   local blob tree
-  blob=$(printf 'ask %s\n' "$REAL_NPUB" | git -C "$T/src" hash-object -w --stdin)
+  blob=$(printf 'ask %s\n' "$SECRET_NSEC" | git -C "$T/src" hash-object -w --stdin)
   tree=$(printf '100644 blob %s\tsecret/note.md\n' "$blob" | sed 's|secret/||' | git -C "$T/src" mktree)
   tree=$(printf '040000 tree %s\tsecret\n' "$tree" | git -C "$T/src" mktree)
   git -C "$T/src" tag -a data -m data "$tree"
-  if gpush "$GW" data; then fail "pushed a real npub in a tagged tree"; return; fi
+  if gpush "$GW" data; then fail "pushed an nsec in a tagged tree"; return; fi
   grep -q "secret/note.md" "$T/out" || { fail "$(cat "$T/out")"; return; }
   ! gw_has data || fail "data was pushed"
 }
@@ -103,7 +101,7 @@ t_a_backup_file_is_refused() {
 
 t_commits_gitworkshop_already_has_are_not_checked_again() {
   git -C "$T/src" remote add gw "$GW"
-  put "$T/src" docs/note.md "ask $REAL_NPUB"; commit_all "$T/src"
+  put "$T/src" docs/note.md "ask $SECRET_NSEC"; commit_all "$T/src"
   gpush --no-verify gw main || { fail "$(cat "$T/out")"; return; }
   put "$T/src" README.md "changed"; commit_all "$T/src"
   gpush gw main || fail "$(cat "$T/out")"
@@ -119,39 +117,20 @@ t_a_push_carrying_github_history_is_refused() {
 }
 
 t_other_remotes_are_not_checked() {
-  put "$T/src" docs/note.md "ask $REAL_NPUB"; commit_all "$T/src"
+  put "$T/src" docs/note.md "ask $SECRET_NSEC"; commit_all "$T/src"
   gpush "$T/plain.git" main || fail "$(cat "$T/out")"
 }
 
 t_a_deletion_is_not_checked() {
   gpush "$GW" main:topic || { fail "$(cat "$T/out")"; return; }
-  unset GITWORKSHOP_REAL_DUMP
   gpush "$GW" :topic || fail "$(cat "$T/out")"
 }
 
-t_no_real_files_refuses_the_push() {
-  unset GITWORKSHOP_REAL_DUMP GITWORKSHOP_REAL_POSTMAN
-  if gpush "$GW" main; then fail "pushed with nothing to check against"; return; fi
-  grep -q "no real dump.sql" "$T/out" || fail "$(cat "$T/out")"
-}
-
-t_the_clones_own_real_files_are_used_by_default() {
-  unset GITWORKSHOP_REAL_DUMP GITWORKSHOP_REAL_POSTMAN
-  mkdir -p "$T/src/webrtc/db"
-  cp "$FIX/real.sql" "$T/src/webrtc/db/dump.sql"
-  cp -r "$T/private/postman" "$T/src/webrtc/postman"
-  put "$T/src" docs/note.md "ask $REAL_NPUB"
-  git -C "$T/src" add docs/note.md; git -C "$T/src" commit -q -m note
-  if gpush "$GW" main; then fail "pushed a real npub"; return; fi
-  grep -q "docs/note.md" "$T/out" || fail "$(cat "$T/out")"
-}
-
-t_real_files_that_are_the_made_up_copy_refuse_the_push() {
-  mkdir -p "$T/src/webrtc/ci/ngit/db"
-  cp "$FIX/made-up.sql" "$T/src/webrtc/ci/ngit/db/dump.sql"
-  cp "$FIX/made-up.sql" "$T/private/dump.sql"
-  if gpush "$GW" main; then fail "checked against the made-up copy"; return; fi
-  grep -q "is the made-up copy" "$T/out" || fail "$(cat "$T/out")"
+# The data was cleaned before the move, so nothing compares against a real dump.
+t_a_push_needs_no_real_files() {
+  export GITWORKSHOP_REAL_DUMP="$T/nowhere/dump.sql" GITWORKSHOP_REAL_POSTMAN="$T/nowhere/postman"
+  put "$T/src" docs/note.md "ask $REAL_NPUB"; commit_all "$T/src"
+  gpush "$GW" main || fail "$(cat "$T/out")"
 }
 
 t_a_missing_guard_refuses_the_push() {

@@ -176,24 +176,12 @@ cp webrtc/scripts/gitworkshop/hooks/pre-push "$h/pre-push"
 
 On every push to gitworkshop, the guard refuses:
 
-- any real user data (it compares with the real `dump.sql` and Postman files)
 - any private key (`nsec1…`), backup file or env file
 - any commit whose author or committer is not an npub
 - any commit from the old GitHub history
 
-**Note: the guard needs the real test data to compare with.** After the move,
-the repository holds only made-up data. So, as the guard works today, you must
-set two variables to a private copy of the real files, kept outside the
-repository:
-
-```bash
-export GITWORKSHOP_REAL_DUMP=/path/to/private/dump.sql
-export GITWORKSHOP_REAL_POSTMAN=/path/to/private/postman
-```
-
-Without them, every push to gitworkshop is refused. This is a known problem
-and will change ([Not decided yet](#not-decided-yet)). Ask dev3 for the copy
-until then.
+It does not compare with the real `dump.sql` and Postman files: the data was
+cleaned before the move, so no developer needs a private copy of them.
 
 #### 6. Bring over unfinished work
 
@@ -401,9 +389,8 @@ go on to a step that publishes.
 | You see | What it means | What to do |
 |---|---|---|
 | `refusing to publish a name or email that is not an npub` | A commit carries your real name | Redo [step 2](#2-make-git-use-your-npub) and [step 4](#4-check-your-name), then fix the commit: `git commit --amend --reset-author --no-edit` |
-| `refusing to publish real data` | The push holds real user data | Remove it from the commits. Never push it anywhere public |
+| `refusing to publish a secret` | The push holds a private key, backup or env file | Remove it from the commits. Never push it anywhere public |
 | `refusing to publish commits that are on GitHub` | You pushed old history | Bring the work over with [step 6](#6-bring-over-unfinished-work) |
-| `no real dump.sql at …` | The guard cannot find the real data to compare with | Set `GITWORKSHOP_REAL_DUMP` and `GITWORKSHOP_REAL_POSTMAN` ([step 5](#5-install-the-push-guard)) |
 | `your Google sign-in has expired` | Your gcloud login ran out | `gcloud auth login`, then run the script again |
 | `ngit-ci has no green result for …` | The checks did not pass, or did not finish yet | Wait for ngit-ci, or fix the pull request |
 | The same check fails on every run with `error[E0786]: found invalid metadata files`, though the code did not change | ngit-ci's saved build cache is corrupt. The `code-quality` job deletes a corrupt one by itself, so this means another job's cache | A maintainer on `serverlan`, once no run is going: in `/srv/ngit-ci`, `docker compose stop coordinator`, delete that repository's folder under `work/act-job-cache/` in the `ngit-ci_coordinator-data` volume (its name is the sha256 of `30617:<owner hex>:<repository>`), then `docker compose up -d coordinator` and run the checks again |
@@ -426,9 +413,5 @@ These are open. This guide will change when they are decided.
   will provide it.
 - **The mirror copy for MoreInLaw - Online** is not built yet (GP.6).
 - **MoreInLaw - Online's Nostr accounts** are not all given out yet (GP.2).
-- **The push guard needs real user data on every developer's machine.** As
-  the guard works today, it refuses every push unless it can compare with a
-  private copy of the real data. That puts real data on more machines than
-  before. It should be fixed before migration day, as its own task.
 - **How to undo the move** is not written yet
   ([Rollback](webrtc/docs/gitworkshop/GITWORKSHOP_MIGRATION.md#rollback)).

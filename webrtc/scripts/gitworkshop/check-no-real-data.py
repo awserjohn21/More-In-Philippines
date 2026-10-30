@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Refuse a tree that holds real user data, before it can reach gitworkshop.
 
-    check-no-real-data.py --real-dump webrtc/db/dump.sql \
-        --real-postman webrtc/postman [--allow made-up-keys.txt] <tree>
+    check-no-real-data.py [--real-dump webrtc/db/dump.sql \
+        --real-postman webrtc/postman] [--allow made-up-keys.txt] <tree>
 
 Exit 0: nothing real found. Exit 1: findings, printed as path:line with the
 value masked, so the output is safe to paste anywhere. Exit 2: the check
@@ -17,7 +17,8 @@ written down, so the guard itself holds nothing worth leaking:
 Any nsec not in the --allow file is refused too, real or not, as is any
 private key block or Google service-account key, and files whose path alone
 means a backup, an env file, a TLS key or a MaxMind database (not ours to
-publish).
+publish). Without --real-dump and --real-postman only these run: the push
+guard's mode, since the team repository's data was cleaned before the move.
 """
 
 import argparse
@@ -304,8 +305,8 @@ def _read_allow(path):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--real-dump", required=True)
-    parser.add_argument("--real-postman", required=True)
+    parser.add_argument("--real-dump")
+    parser.add_argument("--real-postman")
     parser.add_argument("--allow", help="made-up keys and vetted public values, one per line")
     parser.add_argument("tree")
     args = parser.parse_args(argv)
@@ -313,7 +314,12 @@ def main(argv=None):
     try:
         if not Path(args.tree).is_dir():
             raise SourceError(f"tree to check not found: {args.tree}")
-        real = load_real_values(args.real_dump, args.real_postman)
+        if args.real_dump is None and args.real_postman is None:
+            real = RealValues({}, {})
+        elif args.real_dump is None or args.real_postman is None:
+            raise SourceError("--real-dump and --real-postman go together")
+        else:
+            real = load_real_values(args.real_dump, args.real_postman)
         allowed = _read_allow(args.allow)
     except (SourceError, OSError) as e:
         print(f"check-no-real-data: cannot check: {e}", file=sys.stderr)
