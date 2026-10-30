@@ -117,8 +117,10 @@ webrtc/docs/gitworkshop/GITWORKSHOP_STATE.md
 # Which npub is which GitHub account (to-github.sh); the .example.txt is committed
 webrtc/gitworkshop-authors.txt
 
-# Ignore the local Graphify skill configuration for Claude Code
-.claude/
+# Ignore the local Claude Code configuration, but share the project's skills
+.claude/*
+!.claude/skills/
+.claude/skills/graphify/
 
 # Ignore all generated knowledge graph outputs
 graphify-out/
