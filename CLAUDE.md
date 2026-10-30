@@ -887,12 +887,12 @@ A task is done only when:
 
 This repository is on gitworkshop; its base branch is `main`. A branch named
 `pr/<name>` opens a pull request and any other name pushes straight to the team
-repository, public for good. Work on your own branch first (`<owner>-<feature>`),
-push it, then bring `pr/<owner>-<feature>` up to it and push that. Never start the
-work on the `pr/` branch. `webrtc/scripts/gitworkshop/pr.sh start <feature>` makes
-both branches and `pr.sh push` runs `check.sh`, then does the pushes; never a raw
-`git push`, `git push --all` or `ngit send`. Set your name once with
-`git config pr.owner <your-name>`. Install the push guard first (MIGRATION_GUIDE.md, step 5).
+repository, public for good. Each developer keeps exactly two branches, their own
+(`dev4`) and its twin (`pr/dev4`). Commit on your own branch, then run
+`webrtc/scripts/gitworkshop/pr.sh push`: it runs `check.sh`, pushes your branch, moves `pr/` up
+to it and pushes that. After a maintainer merges, run `pr.sh sync`. Never start the
+work on the `pr/` branch, never make a branch per change, and never use a raw
+`git push`, `git push --all` or `ngit send`. Install the push guard first (MIGRATION_GUIDE.md, step 5).
 
 # DON'T COMMIT THIS
 
