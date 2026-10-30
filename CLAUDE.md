@@ -883,6 +883,17 @@ A task is done only when:
 6. Validate before declaring completion.
 7. When a required condition cannot be satisfied, **stop rather than guessing or silently bypassing the rule.**
 
+## Pull requests on gitworkshop
+
+This repository is on gitworkshop; its base branch is `main`. A branch named
+`pr/<name>` opens a pull request and any other name pushes straight to the team
+repository, public for good. Work on your own branch first (`<owner>-<feature>`),
+push it, then bring `pr/<owner>-<feature>` up to it and push that. Never start the
+work on the `pr/` branch. `webrtc/scripts/gitworkshop/pr.sh start <feature>` makes
+both branches and `pr.sh push` runs `check.sh`, then does the pushes; never a raw
+`git push`, `git push --all` or `ngit send`. Set your name once with
+`git config pr.owner <your-name>`. Install the push guard first (MIGRATION_GUIDE.md, step 5).
+
 # DON'T COMMIT THIS
 
 ## Commit and PR
