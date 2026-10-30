@@ -83,6 +83,9 @@ export interface Consultation {
   lawyerName: string;
   date: string;
   time: string;
+  /** ISO start time — the agenda's date block and "starts in" countdown need the real
+   *  instant, not just the preformatted date/time strings above. */
+  startTime?: string;
   duration: number;
   status: 'pending_verification' | 'ready' | 'upcoming' | 'completed' | 'cancelled';
   matter?: string;
@@ -314,13 +317,6 @@ function LawyerCard({
           : { width: '100%' }),
       }}
     >
-      <Box
-        sx={{
-          height: 5,
-          flexShrink: 0,
-          background: (theme) => `linear-gradient(90deg, ${theme.palette.primary.main}, ${alpha(theme.palette.primary.main, 0.45)})`,
-        }}
-      />
       <CardContent sx={{ display: 'flex', flexDirection: 'column', flexGrow: 1 }}>
         <Box
           sx={{
@@ -687,7 +683,7 @@ export function FilterBar({ areas, selectedArea, onAreaChange }: { areas: string
   }
 
   return (
-    <Box sx={{ mb: 3, display: 'flex', gap: 1, flexWrap: 'wrap', pb: 1 }}>
+    <Box sx={{ mb: 3, display: 'flex', gap: 1, flexWrap: 'wrap', pb: 1, justifyContent: 'center' }}>
       {options.map(({ label, value }) => {
         const isActive = selectedArea === value;
         return (

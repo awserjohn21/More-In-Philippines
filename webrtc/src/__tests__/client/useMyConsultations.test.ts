@@ -90,4 +90,11 @@ describe('useMyConsultations', () => {
     expect(mockedMany).toHaveBeenCalledTimes(1);
     expect(mockedMany).toHaveBeenCalledWith(['pk-npub1lawyer7']);
   });
+
+  it('carries the real ISO start time through, for the agenda date block and countdown', async () => {
+    const { result } = renderHook(() => useMyConsultations());
+    await waitFor(() => expect(result.current.consultations).toHaveLength(1));
+
+    expect(result.current.consultations[0].startTime).toBe(upcoming.start_time);
+  });
 });

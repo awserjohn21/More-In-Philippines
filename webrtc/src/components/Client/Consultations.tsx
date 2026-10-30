@@ -1,19 +1,22 @@
-// The client's My Consultations page: counts of consultations ready, scheduled and cancelled, an
-// Up next card with Join now, the scheduled list, past and cancelled consultations 20 at a time
-// with "Load more", and a payment history.
+// The client's My Consultations page: a one-line summary, a Ready-to-join card, an agenda
+// grouped by what still needs the client's attention (Waiting on your lawyer, Upcoming, Past,
+// Cancelled), a getting-started panel with "Find a lawyer" when the account has nothing booked
+// yet, and a payment history.
 //
 // This runs when a client opens My Consultations. It goes wrong as: a warning "Could not load your
-// consultations. Please refresh to try again.", an empty page for a client who booked, Join now
-// missing when a session should be starting, Load more missing or not adding older consultations,
-// or a payment history that says "No payments yet. Completed consultations will appear here once
-// settled." or shows an error because the payment server could not be reached.
+// consultations. Please refresh to try again.", the getting-started panel showing for a client who
+// already has bookings (or not showing for one who doesn't), Join now missing when a session
+// should be starting, a booking landing in the wrong agenda group, Load more missing or not adding
+// older consultations, or a payment history that says "No payments yet. Completed consultations
+// will appear here once settled." or shows an error because the payment server could not be reached.
 
 import { useEffect, useMemo, useState } from 'react';
 import { Box, Container, Typography, Button, Card, CardContent, Chip, CircularProgress, Alert, ToggleButton, ToggleButtonGroup } from '@mui/material';
-import { useIsEmbedded } from '../../hooks/useAppNavigate';
+import { useAppNavigate, useIsEmbedded } from '../../hooks/useAppNavigate';
 import { ConsultationCard, type Consultation } from './Home';
 import EmbedConsultationCard from './EmbedConsultationCard';
 import { useMyConsultations } from './useMyConsultations';
+import AgendaRow from './AgendaRow';
 import { CollapsibleSection } from '../Utils/LawyerPrimitives';
 import { PhonePager } from '../SuperAdmin/hostChrome';
 
@@ -22,6 +25,18 @@ const EMBED_PAGE_SIZE = 5;
 import { paywallFetch } from '../Utils/paywallClient';
 import JoinSessionPreview from '../Video/JoinSessionPreview';
 
+/** "0h" / "45m" / "1h 45m" — split out so the summary line and tests agree on the wording,
+ *  and so a bare "h" after an old-style zero (Cormorant Garamond's "0" reads as "o") is never
+ *  the only digit shown; the page root also forces lining figures as a second layer. */
+function formatAdviceTime(minutes: number): string {
+  if (minutes <= 0) return '0h';
+  const h = Math.floor(minutes / 60);
+  const m = minutes % 60;
+  if (h === 0) return `${m}m`;
+  if (m === 0) return `${h}h`;
+  return `${h}h ${m}m`;
+}
+
 /**
  * Bookings page (`/consultations`) — real data from GET /db_api/my_client_bookings
  * via the shared useMyConsultations hook (also used by the Dashboard's upcoming-
@@ -29,27 +44,24 @@ import JoinSessionPreview from '../Video/JoinSessionPreview';
  * could drift). Uses the same ConsultationCard as Home.tsx's own strip so both
  * views render identically.
  */
-// Shows the client's consultations grouped by status. The up-next card is the first one that is
-// ready to join; past and cancelled ones load a page at a time, and the tiles use the server's
-// totals. The payment history loads separately and can fail without hiding the rest.
+// Shows the client's consultations grouped by status. The up-next card is the one ready to join;
+// the agenda below it groups the rest into Waiting on your lawyer, Upcoming, Past and Cancelled,
+// with past and cancelled paged a screen at a time. The summary line and Past/Cancelled counts
+// use the server's totals, not just what has loaded. The payment history loads separately and can
+// fail without hiding the rest.
 export default function ConsultationsPage() {
   const {
     consultations, completed: past, cancelled, totals, hasMore, loadMore, loadingMore,
     loading, error, refetch, resolveLawyerNames, lawyerNameFor,
   } = useMyConsultations({ history: true });
   const embedded = useIsEmbedded();
+  const appNavigate = useAppNavigate();
   // Phone only: one list at a time instead of four stacked sections.
   const [tab, setTab] = useState<'upcoming' | 'completed'>('upcoming');
   const CardView = embedded ? EmbedConsultationCard : ConsultationCard;
-  const showUpcoming = !embedded || tab === 'upcoming';
-  const showCompleted = !embedded || tab === 'completed';
 
   const upNext = useMemo(
     () => consultations.find(c => c.status === 'ready'),
-    [consultations]
-  );
-  const readyCount = useMemo(
-    () => consultations.filter(c => c.status === 'ready').length,
     [consultations]
   );
   const scheduled = useMemo(
@@ -59,6 +71,20 @@ export default function ConsultationsPage() {
   const pendingVerification = useMemo(
     () => consultations.filter(c => c.status === 'pending_verification'),
     [consultations]
+  );
+  // Everything scheduled except the one already shown in the Ready card, split by whether
+  // the client is still waiting on their lawyer to answer a reschedule request.
+  const restOfScheduled = useMemo(
+    () => scheduled.filter(c => c.id !== upNext?.id),
+    [scheduled, upNext]
+  );
+  const waitingRows = useMemo(
+    () => [...pendingVerification, ...restOfScheduled.filter(c => c.pendingReschedule)],
+    [pendingVerification, restOfScheduled]
+  );
+  const upcomingRows = useMemo(
+    () => restOfScheduled.filter(c => !c.pendingReschedule),
+    [restOfScheduled]
   );
   // Past and cancelled are paged, so their counts come from the server's totals; the loaded
   // rows are only a fallback for the moment before the totals arrive.
@@ -81,7 +107,17 @@ export default function ConsultationsPage() {
     if (hasMore.completed) { if (!loadingMore.completed) void loadMore('completed'); }
     else if (hasMore.cancelled && !loadingMore.cancelled) void loadMore('cancelled');
   }, [embedded, tab, embedPage.short, hasMore.completed, hasMore.cancelled, loadingMore.completed, loadingMore.cancelled, loadMore]);
-  const consultHours = Math.round((totals?.completedMinutes ?? past.reduce((sum, c) => sum + c.duration, 0)) / 60);
+  const adviceMinutes = totals?.completedMinutes ?? past.reduce((sum, c) => sum + c.duration, 0);
+  const adviceText = formatAdviceTime(adviceMinutes);
+  const summaryText = [
+    `${scheduled.length} upcoming`,
+    ...(waitingRows.length > 0 ? [`${waitingRows.length} waiting on your lawyer`] : []),
+    `${completedCount} completed`,
+    `${adviceText} of advice so far`,
+  ].join(' · ');
+  // The getting-started panel replaces the agenda only once there is truly nothing: no active
+  // booking, and neither history page has ever had anything in it.
+  const isEmpty = !loading && consultations.length === 0 && completedCount === 0 && cancelledCount === 0;
 
   /** One row of GET /client-payments — both payment rails, newest first. */
   interface PaymentHistoryRow {
@@ -149,7 +185,7 @@ export default function ConsultationsPage() {
   );
 
   return (
-    <Box sx={{ minHeight: embedded ? 'auto' : '100vh', display: 'flex', flexDirection: 'column' }}>
+    <Box sx={{ minHeight: embedded ? 'auto' : '100vh', display: 'flex', flexDirection: 'column', fontVariantNumeric: 'lining-nums' }}>
       <Container maxWidth="lg" sx={{ py: embedded ? 2 : 4, px: embedded ? 2 : undefined, flex: 1 }}>
         {!embedded && <Typography variant="h4" sx={{ fontWeight: 700, mb: 3 }}>Your Consultations.</Typography>}
 
@@ -181,14 +217,12 @@ export default function ConsultationsPage() {
               </ToggleButtonGroup>
             )}
 
-            {/* Stat tiles */}
-            {!embedded && <Box sx={{ display: 'flex', gap: 2, flexWrap: embedded ? 'nowrap' : 'wrap', overflowX: embedded ? 'auto' : undefined, mx: embedded ? -2 : 0, px: embedded ? 2 : 0, mb: embedded ? 3 : 4 }}>
-              <StatTile label="Pending verification" value={pendingVerification.length} accent="warning" />
-              <StatTile label="Scheduled" value={scheduled.length} accent="primary" />
-              <StatTile label="Ready now" value={readyCount} accent="success" />
-              <StatTile label="Completed" value={completedCount} accent="info" />
-              <StatTile label="Consult hours" value={`${consultHours}h`} accent="warning" />
-            </Box>}
+            {/* Summary line: one sentence instead of the five-tile row it replaced. */}
+            {!embedded && (
+              <Typography data-testid="summary-line" variant="body2" color="text.secondary" sx={{ mb: 4 }}>
+                {summaryText}
+              </Typography>
+            )}
 
             {embedded && (
               <Box sx={{ display: 'grid', gap: 1.75, mb: 4 }}>
@@ -198,76 +232,72 @@ export default function ConsultationsPage() {
                 <PhonePager page={embedPage.page} pageCount={embedPage.pages} onChange={setEmbedPageIndex} />
               </Box>
             )}
-            {!embedded && <>
+            {!embedded && (isEmpty ? (
+              <EmptyGettingStarted onFindLawyer={() => appNavigate('/home')} />
+            ) : (
+              <>
+                {upNext && <UpNextCard consultation={upNext} />}
 
-            {showUpcoming && upNext && <UpNextCard consultation={upNext} />}
-
-            {/* Pending verification section: only shown when there is something to verify */}
-            {showUpcoming && pendingVerification.length > 0 && (
-              <Box data-testid="pending-verification-section" sx={{ mb: 4 }}>
-                <Typography variant="h6" sx={{ mb: 2 }}>
-                  Pending verification <Typography component="span" variant="body2" color="text.secondary">· {pendingVerification.length}</Typography>
-                </Typography>
-                <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: 'repeat(auto-fill, minmax(262px, 1fr))' }, gap: 2 }}>
-                  {pendingVerification.map(c => <CardView key={c.id} consultation={c} onChanged={refetch} />)}
-                </Box>
-              </Box>
-            )}
-
-            {/* Scheduled section */}
-            {showUpcoming && <Box data-testid="scheduled-section" sx={{ mb: 4 }}>
-              <Typography variant="h6" sx={{ mb: 2 }}>
-                Scheduled <Typography component="span" variant="body2" color="text.secondary">· {scheduled.length}</Typography>
-              </Typography>
-              {scheduled.length === 0 ? (
-                <Typography variant="body2" color="text.secondary">Nothing here yet.</Typography>
-              ) : (
-                <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: 'repeat(auto-fill, minmax(262px, 1fr))' }, gap: 2 }}>
-                  {scheduled.map(c => <CardView key={c.id} consultation={c} onChanged={refetch} />)}
-                </Box>
-              )}
-            </Box>}
-
-            {/* Past rooms section */}
-            {showCompleted && <Box data-testid="past-section" sx={{ mb: 4 }}>
-              <Typography variant="h6" sx={{ mb: 2 }}>
-                Past rooms <Typography component="span" variant="body2" color="text.secondary">· {completedCount}</Typography>
-              </Typography>
-              {past.length === 0 ? (
-                <Typography variant="body2" color="text.secondary">Nothing here yet.</Typography>
-              ) : (
-                <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: 'repeat(auto-fill, minmax(262px, 1fr))' }, gap: 2 }}>
-                  {past.map(c => <CardView key={c.id} consultation={c} onChanged={refetch} />)}
-                </Box>
-              )}
-              {hasMore.completed && (
-                <LoadMoreButton
-                  remaining={completedCount - past.length}
-                  loading={loadingMore.completed}
-                  onClick={() => { void loadMore('completed'); }}
-                />
-              )}
-            </Box>}
-
-            {/* Cancelled section */}
-            {showCompleted && cancelledCount > 0 && (
-              <Box data-testid="cancelled-section" sx={{ mb: 4 }}>
-                <Typography variant="h6" sx={{ mb: 2 }}>
-                  Cancelled <Typography component="span" variant="body2" color="text.secondary">· {cancelledCount}</Typography>
-                </Typography>
-                <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: 'repeat(auto-fill, minmax(262px, 1fr))' }, gap: 2 }}>
-                  {cancelled.map(c => <CardView key={c.id} consultation={c} onChanged={refetch} />)}
-                </Box>
-                {hasMore.cancelled && (
-                  <LoadMoreButton
-                    remaining={cancelledCount - cancelled.length}
-                    loading={loadingMore.cancelled}
-                    onClick={() => { void loadMore('cancelled'); }}
-                  />
+                {/* Waiting on your lawyer: pending verification, plus a scheduled booking with
+                    an open reschedule request. Hidden when there is nothing to wait on. */}
+                {waitingRows.length > 0 && (
+                  <Box data-testid="agenda-waiting" sx={{ mb: 4 }}>
+                    <AgendaGroupHeading title="Waiting on your lawyer" count={waitingRows.length} />
+                    <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
+                      {waitingRows.map(c => <AgendaRow key={c.id} consultation={c} onChanged={refetch} />)}
+                    </Box>
+                  </Box>
                 )}
-              </Box>
-            )}
-            </>}
+
+                {/* Upcoming: scheduled bookings not already shown in the Ready card or Waiting. */}
+                {upcomingRows.length > 0 && (
+                  <Box data-testid="agenda-upcoming" sx={{ mb: 4 }}>
+                    <AgendaGroupHeading title="Upcoming" count={upcomingRows.length} />
+                    <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
+                      {upcomingRows.map(c => <AgendaRow key={c.id} consultation={c} onChanged={refetch} />)}
+                    </Box>
+                  </Box>
+                )}
+
+                {/* Past: completed consultations, paged. Always shown, even empty, so a client
+                    with nothing past yet still sees the section exists. */}
+                <Box data-testid="agenda-past" sx={{ mb: 4 }}>
+                  <AgendaGroupHeading title="Past" count={completedCount} />
+                  {past.length === 0 ? (
+                    <Typography variant="body2" color="text.secondary">Nothing here yet.</Typography>
+                  ) : (
+                    <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
+                      {past.map(c => <AgendaRow key={c.id} consultation={c} onChanged={refetch} />)}
+                    </Box>
+                  )}
+                  {hasMore.completed && (
+                    <LoadMoreButton
+                      remaining={completedCount - past.length}
+                      loading={loadingMore.completed}
+                      onClick={() => { void loadMore('completed'); }}
+                    />
+                  )}
+                </Box>
+
+                {/* Cancelled: its own group and its own paging, separate from Past, matching how
+                    the server pages the two kinds of history. Hidden when there are none. */}
+                {cancelledCount > 0 && (
+                  <Box data-testid="agenda-cancelled" sx={{ mb: 4 }}>
+                    <AgendaGroupHeading title="Cancelled" count={cancelledCount} />
+                    <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
+                      {cancelled.map(c => <AgendaRow key={c.id} consultation={c} onChanged={refetch} />)}
+                    </Box>
+                    {hasMore.cancelled && (
+                      <LoadMoreButton
+                        remaining={cancelledCount - cancelled.length}
+                        loading={loadingMore.cancelled}
+                        onClick={() => { void loadMore('cancelled'); }}
+                      />
+                    )}
+                  </Box>
+                )}
+              </>
+            ))}
           </>
         )}
 
@@ -339,7 +369,9 @@ function LoadMoreButton({ remaining, loading, onClick }: { remaining: number; lo
   );
 }
 
-/** Stat tile — accent top-bar, number, label. Matches the design brief's 4-tile Bookings header row. */
+/** Dashed placeholder for an empty phone-embed page (the full page's own empty state is
+ *  `EmptyGettingStarted`, below — the embed stays a single short line since it has no room for
+ *  the fuller panel). */
 function EmptyNote({ text }: { text: string }) {
   return (
     <Box sx={{ textAlign: 'center', py: 2.75, px: 1.5, border: '1px dashed', borderColor: 'divider', borderRadius: 2, color: 'text.secondary', fontSize: 14 }}>
@@ -348,29 +380,82 @@ function EmptyNote({ text }: { text: string }) {
   );
 }
 
-function StatTile({
-  label,
-  value,
-  accent,
-}: {
-  label: string;
-  value: string | number;
-  accent: 'primary' | 'success' | 'info' | 'warning';
-}) {
+/** Section heading for one agenda group: name, its count, and a hairline that fills the rest
+ *  of the row — the same pattern repeated for Waiting / Upcoming / Past / Cancelled. */
+function AgendaGroupHeading({ title, count }: { title: string; count: number }) {
   return (
-    <Card data-testid={`stat-tile-${label}`} sx={{ borderTop: '4px solid', borderTopColor: `${accent}.main`, flex: 1, minWidth: 140 }}>
+    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, mb: 1.5 }}>
+      <Typography variant="overline" color="text.secondary">{title}</Typography>
+      <Typography variant="body2" color="text.secondary">{count}</Typography>
+      <Box sx={{ flex: 1, height: '1px', bgcolor: 'divider' }} />
+    </Box>
+  );
+}
+
+/** Replaces the whole agenda when the account has never had a booking: a short explanation,
+ *  Find a lawyer, and three cards previewing what each agenda group will hold once there's
+ *  something to show — so "no bookings yet" reads as a starting point, not a dead end. */
+function EmptyGettingStarted({ onFindLawyer }: { onFindLawyer: () => void }) {
+  return (
+    <Box data-testid="consultations-empty" sx={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+      <Box
+        sx={{
+          border: '1px dashed', borderColor: 'divider', borderRadius: 2, p: 4,
+          display: 'flex', alignItems: 'center', gap: 3, flexWrap: 'wrap',
+        }}
+      >
+        <Box sx={{ flex: 1, minWidth: 240 }}>
+          <Typography variant="h5" sx={{ fontWeight: 600, mb: 1 }}>Your first consultation starts here</Typography>
+          <Typography variant="body2" color="text.secondary">
+            Pick a lawyer and a time that suits you. Once it is booked and your lawyer confirms,
+            it appears on this page, and the Join now button turns on five minutes before the start.
+          </Typography>
+        </Box>
+        <Button
+          variant="contained"
+          onClick={onFindLawyer}
+          sx={{ textTransform: 'none', fontWeight: 600, borderRadius: 999, px: 4, whiteSpace: 'nowrap' }}
+        >
+          Find a lawyer
+        </Button>
+      </Box>
+      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: 'repeat(3, 1fr)' }, gap: 2 }}>
+        <WhatYouWillSeeCard title="Waiting on your lawyer" text="Bookings not yet confirmed, and time changes you asked for." />
+        <WhatYouWillSeeCard title="Upcoming" text="Confirmed sessions, with Reschedule and Cancel." />
+        <WhatYouWillSeeCard title="Past" text="Completed and cancelled sessions, newest first." />
+      </Box>
+    </Box>
+  );
+}
+
+function WhatYouWillSeeCard({ title, text }: { title: string; text: string }) {
+  return (
+    <Card>
       <CardContent>
-        <Typography variant="h4" sx={{ fontWeight: 700 }}>{value}</Typography>
-        <Typography variant="body2" color="text.secondary">{label}</Typography>
+        <Typography variant="subtitle2" sx={{ fontWeight: 600, mb: 0.5 }}>{title}</Typography>
+        <Typography variant="body2" color="text.secondary">{text}</Typography>
       </CardContent>
     </Card>
   );
+}
+
+/** "starts in 4 min" / "started 2 min ago" — only while a start time is known; the Ready card
+ *  renders without it rather than guessing when the server hasn't given one. */
+function formatCountdown(startTime: string | undefined): string | null {
+  if (!startTime) return null;
+  const start = new Date(startTime).getTime();
+  if (Number.isNaN(start)) return null;
+  const diffMin = Math.round((start - Date.now()) / 60_000);
+  if (diffMin > 0) return `starts in ${diffMin} min`;
+  if (diffMin < 0) return `started ${Math.abs(diffMin)} min ago`;
+  return 'starting now';
 }
 
 /** Wide highlight card for the next ready-to-join session — distinct from the Dashboard's ribbon
  *  per the design brief: a left-accent-bordered card rather than a full-width teal bar. */
 function UpNextCard({ consultation }: { consultation: Consultation }) {
   const [previewOpen, setPreviewOpen] = useState(false);
+  const countdown = formatCountdown(consultation.startTime);
   return (
     <Card data-testid="upnext-card" sx={{ mb: 4, borderLeft: '4px solid', borderLeftColor: 'primary.main' }}>
       <CardContent sx={{ display: 'flex', alignItems: 'center', gap: 2, flexWrap: 'wrap' }}>
@@ -388,10 +473,15 @@ function UpNextCard({ consultation }: { consultation: Consultation }) {
             animation: 'upNextPulse 1.4s ease-in-out infinite',
           }}
         />
-        <Box sx={{ flex: 1, minWidth: 200 }}>
-          <Typography variant="overline" color="primary.main" sx={{ fontWeight: 700 }}>
-            Ready to join
-          </Typography>
+        <Box sx={{ flex: 1, minWidth: 200, fontVariantNumeric: 'lining-nums' }}>
+          <Box sx={{ display: 'flex', alignItems: 'baseline', gap: 1, flexWrap: 'wrap' }}>
+            <Typography variant="overline" color="primary.main" sx={{ fontWeight: 700 }}>
+              Ready to join
+            </Typography>
+            {countdown && (
+              <Typography variant="caption" color="text.secondary">{countdown}</Typography>
+            )}
+          </Box>
           <Typography variant="h6" sx={{ fontWeight: 600 }}>{consultation.lawyerName}</Typography>
           <Typography variant="body2" color="text.secondary">
             {consultation.date} · {consultation.time}
