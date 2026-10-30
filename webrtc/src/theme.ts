@@ -72,8 +72,15 @@ declare module '@mui/material/styles' {
  * (same brand hues, inverted surfaces) — expect a contrast/polish revisit
  * once real design-context drops arrive for each redesigned view.
  */
-export function buildTheme(mode: ThemeMode): Theme {
+export function buildTheme(mode: ThemeMode, embed = false): Theme {
   const isDark = mode === 'dark';
+  // Inside the app, only the outer box draws a line; an outlined control inside it would be a second.
+  const tonal = (fill: string, hover: string) => ({
+    borderColor: 'transparent',
+    backgroundColor: fill,
+    '&.Mui-disabled': { borderColor: 'transparent' },
+    '@media (hover: hover)': { '&:hover': { borderColor: 'transparent', backgroundColor: hover } },
+  });
 
   // Shadow scale: near-flat. Borders define surfaces; shadows only for
   // floating layers (menus, dialogs, tooltips). Dark mode swaps the border
@@ -259,6 +266,9 @@ export function buildTheme(mode: ThemeMode): Theme {
                   },
                 },
               }),
+            ...(embed &&
+              ownerState.variant === 'outlined' &&
+              tonal(alpha(theme.palette.text.primary, 0.08), alpha(theme.palette.text.primary, 0.14))),
           }),
         },
       },
@@ -275,13 +285,21 @@ export function buildTheme(mode: ThemeMode): Theme {
           root: ({ theme }) => ({
             backgroundImage: 'none',
             ...(isDark && { border: `1px solid ${theme.palette.divider}` }),
+            // An accent stripe is drawn as a border too, and must survive inside a dialog or the sheet.
+            ...(embed && { '& .MuiPaper-root:not(.accent-edge)': { border: 0 } }),
           }),
         },
       },
       MuiChip: {
         styleOverrides: {
-          root: {
-            borderRadius: 4,
+          root: ({ theme, ownerState }) => {
+            const tone = ownerState.color && ownerState.color !== 'default'
+              ? theme.palette[ownerState.color].main
+              : theme.palette.text.primary;
+            return {
+              borderRadius: 4,
+              ...(embed && ownerState.variant === 'outlined' && tonal(alpha(tone, 0.16), alpha(tone, 0.24))),
+            };
           },
         },
       },
@@ -381,7 +399,7 @@ export function buildTheme(mode: ThemeMode): Theme {
 export const lightTheme = buildTheme('light');
 export const darkTheme = buildTheme('dark');
 /** The MIL - Offline embed (/app): the dark theme with buttons in sentence case, as VD writes them. */
-export const embedTheme = createTheme(darkTheme, { typography: { button: { textTransform: 'none' } } });
+export const embedTheme = createTheme(buildTheme('dark', true), { typography: { button: { textTransform: 'none' } } });
 
 /** The three palette tokens a Host may override. `null` keeps the built-in value. */
 export interface BrandingOverrides {

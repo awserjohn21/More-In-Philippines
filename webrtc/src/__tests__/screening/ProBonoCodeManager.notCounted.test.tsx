@@ -1,4 +1,5 @@
 import { render, screen, within } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
 
 import MonthlyProBonoCodeManager from "../../components/ProfileSettings/components/ProBonoCodeManager";
 
@@ -42,7 +43,7 @@ describe("codes given to clients outside the Philippines", () => {
       code({ id: 2, code: "ABRO-ADAB-ROAD-ABRO", description: "Outside the Philippines", counts_toward_limit: false }),
       code({ id: 1 }),
     ];
-    render(<MonthlyProBonoCodeManager lawyerId={106} />);
+    render(<MemoryRouter><MonthlyProBonoCodeManager lawyerId={106} /></MemoryRouter>);
 
     expect(await screen.findAllByText("Outside the Philippines, not counted")).not.toHaveLength(0);
     expect(screen.getByText("Codes given to clients outside the Philippines are not counted.")).toBeInTheDocument();
@@ -53,7 +54,7 @@ describe("codes given to clients outside the Philippines", () => {
       code({ id: 2, code: "ABRO-ADAB-ROAD-ABRO", description: "Outside the Philippines", counts_toward_limit: false }),
       code({ id: 1, code: "MINE-MINE-MINE-MINE" }),
     ];
-    render(<MonthlyProBonoCodeManager lawyerId={106} />);
+    render(<MemoryRouter><MonthlyProBonoCodeManager lawyerId={106} /></MemoryRouter>);
 
     const mine = await screen.findByDisplayValue("MINE-MINE-MINE-MINE");
     expect(within(mine.closest("div")!).queryByDisplayValue("ABRO-ADAB-ROAD-ABRO")).toBeNull();

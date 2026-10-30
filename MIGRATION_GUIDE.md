@@ -176,24 +176,21 @@ cp webrtc/scripts/gitworkshop/hooks/pre-push "$h/pre-push"
 
 On every push to gitworkshop, the guard refuses:
 
-- any real user data (it compares with the real `dump.sql` and Postman files)
+- any real user data, when it has the real `dump.sql` and Postman files to compare with
 - any private key (`nsec1…`), backup file or env file
 - any commit whose author or committer is not an npub
 - any commit from the old GitHub history
 
-**Note: the guard needs the real test data to compare with.** After the move,
-the repository holds only made-up data. So, as the guard works today, you must
-set two variables to a private copy of the real files, kept outside the
-repository:
+**Note: the real-data comparison is optional.** The real files are private and
+the repository holds only made-up data, so most clones do not have them. Without
+them the guard prints "skipping the real-data comparison" and the push goes on;
+the author, key, file and history checks above always run. If you do have a
+private copy, point the guard at it and it checks that too:
 
 ```bash
 export GITWORKSHOP_REAL_DUMP=/path/to/private/dump.sql
 export GITWORKSHOP_REAL_POSTMAN=/path/to/private/postman
 ```
-
-Without them, every push to gitworkshop is refused. This is a known problem
-and will change ([Not decided yet](#not-decided-yet)). Ask dev3 for the copy
-until then.
 
 #### 6. Bring over unfinished work
 
@@ -403,7 +400,7 @@ go on to a step that publishes.
 | `refusing to publish a name or email that is not an npub` | A commit carries your real name | Redo [step 2](#2-make-git-use-your-npub) and [step 4](#4-check-your-name), then fix the commit: `git commit --amend --reset-author --no-edit` |
 | `refusing to publish real data` | The push holds real user data | Remove it from the commits. Never push it anywhere public |
 | `refusing to publish commits that are on GitHub` | You pushed old history | Bring the work over with [step 6](#6-bring-over-unfinished-work) |
-| `no real dump.sql at …` | The guard cannot find the real data to compare with | Set `GITWORKSHOP_REAL_DUMP` and `GITWORKSHOP_REAL_POSTMAN` ([step 5](#5-install-the-push-guard)) |
+| `skipping the real-data comparison: …` | Your clone has no private copy of the real files | Nothing: the push goes on. To check against a copy, set `GITWORKSHOP_REAL_DUMP` and `GITWORKSHOP_REAL_POSTMAN` ([step 5](#5-install-the-push-guard)) |
 | `your Google sign-in has expired` | Your gcloud login ran out | `gcloud auth login`, then run the script again |
 | `ngit-ci has no green result for …` | The checks did not pass, or did not finish yet | Wait for ngit-ci, or fix the pull request |
 | The same check fails on every run with `error[E0786]: found invalid metadata files`, though the code did not change | ngit-ci's saved build cache is corrupt. The `code-quality` job deletes a corrupt one by itself, so this means another job's cache | A maintainer on `serverlan`, once no run is going: in `/srv/ngit-ci`, `docker compose stop coordinator`, delete that repository's folder under `work/act-job-cache/` in the `ngit-ci_coordinator-data` volume (its name is the sha256 of `30617:<owner hex>:<repository>`), then `docker compose up -d coordinator` and run the checks again |

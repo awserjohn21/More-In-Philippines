@@ -1,27 +1,26 @@
 #!/usr/bin/env bash
-# Starts and pushes a gitworkshop pull request, refusing every step that would
-# write to the team repository by accident. A branch named pr/<name> opens a
-# pull request and any other name is a direct push, which stays public for
-# good, so the checks live here instead of in habit. The same file is used by
-# MoreInLaw Offline and Online; keep the copies identical.
+# Pushes your work to gitworkshop as a pull request, refusing every step that
+# would write to the team repository by accident. A branch named pr/<name>
+# opens a pull request and any other name is a direct push, which stays public
+# for good, so the checks live here instead of in habit. The same file is used
+# by MoreInLaw Offline and Online; keep the copies identical.
 #
-# The flow is: work on your own branch, push it, then bring pr/<name> up to it
-# and push that. start makes both branches, push does the rest.
+# Every developer keeps exactly two branches: their own (dev4) and its pull
+# request twin (pr/dev4). You commit on your own branch; push sends it, then
+# moves pr/<name> up to it and pushes that, which opens or updates your one
+# pull request. The branch you are on is your name, so nothing is configured.
 #
 # Usage:
-#   scripts/pr.sh start <feature> [--new]
-#       <owner>-<feature> and pr/<owner>-<feature>, both from origin's base
-#       branch, and leaves you on <owner>-<feature>. <owner> is
-#       `git config pr.owner` (set once per clone, a name you choose) and
-#       <feature> is kebab-case, at most 20 characters. Exits 3 when the
-#       branch you are on has work the base branch lacks: ask the developer
-#       whether to keep going on it, and rerun with --new only if they say so.
 #   scripts/pr.sh push [--force]
-#       check, push your branch, move pr/<name> up to it and push that. Stops
-#       before pr/ if origin refuses your branch. --force is for after an
-#       amend or rebase and uses --force-with-lease on both branches.
+#       check, push your branch, move pr/<name> up to it (creating it the first
+#       time) and push that. Stops before pr/ if origin refuses your branch.
+#       --force is for after an amend or rebase and uses --force-with-lease on
+#       both branches.
+#   scripts/pr.sh sync
+#       merge origin's base branch into your branch, for after a maintainer
+#       merged your pull request. Never pushes and never rewrites history.
 #
-# Exit codes: 0 done, 1 refused, 2 usage, 3 the branch you are on is still open.
+# Exit codes: 0 done, 1 refused, 2 usage.
 # The commit author check lives in hooks/pre-push; this only makes sure the
 # hook is installed. PR_CHECK and PR_GUARD_SRC exist for the tests.
 set -euo pipefail
@@ -29,9 +28,8 @@ set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CHECK="${PR_CHECK:-$HERE/check.sh}"
 GUARD_SRC="${PR_GUARD_SRC:-$HERE/hooks/pre-push}"
-KEBAB='^[a-z0-9]+(-[a-z0-9]+)*$'
 
-usage() { echo "Usage: scripts/pr.sh start <feature> [--new] | push [--force]" >&2; exit 2; }
+usage() { echo "Usage: scripts/pr.sh push [--force] | sync" >&2; exit 2; }
 refuse() { echo "pr.sh: $*" >&2; exit 1; }
 
 clean_tree() { [[ -z "$(git status --porcelain)" ]] || refuse "uncommitted changes: commit or stash them first"; }
@@ -44,43 +42,22 @@ base_branch() {
   echo "${ref#origin/}"
 }
 
-have() { git show-ref --verify -q "$1"; }
-
-start() {
-  local feature="${1:-}" new=0
-  [[ "$feature" =~ $KEBAB && ${#feature} -le 20 ]] || usage
-  shift
-  for a in "$@"; do [[ "$a" == --new ]] && new=1 || usage; done
-
-  local owner; owner="$(git config --get pr.owner || true)"
-  [[ "$owner" =~ $KEBAB ]] || refuse "choose your name once: git config pr.owner <the-name-you-choose>, lower case with dashes, for example alice"
-  local name="$owner-$feature" base; base="$(base_branch)"
-
-  clean_tree
-  git fetch origin
-  local cur own; cur="$(git branch --show-current)"; own="${cur#pr/}"
-  if [[ "$new" == 0 && -n "$own" && "$own" != "$base" ]] && have "refs/heads/$own" && have "refs/heads/pr/$own" \
-    && ! git merge-base --is-ancestor "$own" "origin/$base"; then
-    echo "$own still has work $base lacks (pr/$own is its pull request); rerun with --new to start another" >&2
-    exit 3
-  fi
-  for ref in "refs/heads/$name" "refs/heads/pr/$name" "refs/remotes/origin/$name" "refs/remotes/origin/pr/$name"; do
-    ! have "$ref" || refuse "${ref#refs/*/} already exists"
-  done
-
-  git branch --no-track "pr/$name" "origin/$base"
-  git switch --no-track -c "$name" "origin/$base"
-  echo "On $name. Commit, then: scripts/pr.sh push"
+# Your own branch: not detached, not a pr/ branch, and never a shared branch,
+# because pushing one of those is a direct push to the team repository.
+own_branch() {
+  local base="$1" b; b="$(git branch --show-current)"
+  case "$b" in
+    "" ) refuse "no branch checked out: switch to your own branch" ;;
+    pr/*|main|main-dev|main-prod|"$base") refuse "on '$b': work on your own branch, not a pr/ or shared branch" ;;
+  esac
+  echo "$b"
 }
 
 push() {
   local force=0
   for a in "$@"; do [[ "$a" == --force ]] && force=1 || usage; done
 
-  local base b; base="$(base_branch)"; b="$(git branch --show-current)"
-  [[ -n "$b" && "$b" != pr/* && "$b" != "$base" ]] \
-    || refuse "on '${b:-no branch}': work on your own branch, not a pr/ branch or $base"
-  have "refs/heads/pr/$b" || refuse "there is no pr/$b: run scripts/pr.sh start <feature> first"
+  local base b; base="$(base_branch)"; b="$(own_branch "$base")"
   clean_tree
   if ! cmp -s "$(git rev-parse --git-path hooks)/pre-push" "$GUARD_SRC"; then
     local root rel; root="$(git rev-parse --show-toplevel)"; rel="${GUARD_SRC#"$root"/}"
@@ -94,7 +71,8 @@ EOF
     exit 1
   fi
   [[ -n "$(git rev-list -1 "origin/$base..HEAD")" ]] || refuse "$b has no commits beyond origin/$base"
-  if [[ "$force" == 0 ]] && ! git merge-base --is-ancestor "pr/$b" "$b"; then
+  if [[ "$force" == 0 ]] && git show-ref --verify -q "refs/heads/pr/$b" \
+    && ! git merge-base --is-ancestor "pr/$b" "$b"; then
     refuse "pr/$b is not behind $b (amended or rebased?): rerun with --force"
   fi
   "$CHECK" || refuse "checks failed, nothing pushed"
@@ -109,11 +87,24 @@ EOF
     || refuse "$b is pushed but pr/$b is not: rerun scripts/pr.sh push to send it"
 }
 
+sync() {
+  [[ "$#" == 0 ]] || usage
+  local base b; base="$(base_branch)"; b="$(own_branch "$base")"
+  clean_tree
+  git fetch origin
+  if git merge-base --is-ancestor "origin/$base" "$b"; then
+    echo "$b is up to date with $base"
+    return
+  fi
+  git merge --no-edit "origin/$base" \
+    || refuse "merge conflicts: resolve them, commit, then run scripts/pr.sh push"
+}
+
 cmd="${1:-}"
 [[ -n "$cmd" ]] || usage
 shift
 case "$cmd" in
-  start) start "$@" ;;
   push) push "$@" ;;
+  sync) sync "$@" ;;
   *) usage ;;
 esac

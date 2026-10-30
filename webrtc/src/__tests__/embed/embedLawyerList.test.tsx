@@ -33,6 +33,12 @@ describe("EmbedLawyerList", () => {
     expect(screen.getByText("Land & Property")).toBeInTheDocument();
   });
 
+  it("puts areas and place on one line under the name, with no separate request row", () => {
+    setup();
+    expect(screen.getByText("Family Law · Labor · Manila")).toBeInTheDocument();
+    expect(screen.queryByText("Request consult")).not.toBeInTheDocument();
+  });
+
   it("search narrows the list and the heading", () => {
     setup();
     fireEvent.change(screen.getByRole("searchbox"), { target: { value: "santos" } });
@@ -68,20 +74,20 @@ describe("EmbedLawyerList", () => {
       image: "",
     }));
 
-    it("shows one page of five and keeps the full count in the heading", () => {
+    it("shows one page of eight and keeps the full count in the heading", () => {
       setup({ lawyers: many });
       expect(screen.getByText("25 lawyers available")).toBeInTheDocument();
-      expect(screen.getByText("Atty. Lawyer 05")).toBeInTheDocument();
-      expect(screen.queryByText("Atty. Lawyer 06")).not.toBeInTheDocument();
-      expect(screen.getByText("Page 1 of 5")).toBeInTheDocument();
+      expect(screen.getByText("Atty. Lawyer 08")).toBeInTheDocument();
+      expect(screen.queryByText("Atty. Lawyer 09")).not.toBeInTheDocument();
+      expect(screen.getByText("Page 1 of 4")).toBeInTheDocument();
     });
 
     it("next and previous move between pages", () => {
       setup({ lawyers: many });
       fireEvent.click(screen.getByRole("button", { name: "Next page" }));
-      expect(screen.getByText("Atty. Lawyer 06")).toBeInTheDocument();
-      expect(screen.queryByText("Atty. Lawyer 05")).not.toBeInTheDocument();
-      expect(screen.getByText("Page 2 of 5")).toBeInTheDocument();
+      expect(screen.getByText("Atty. Lawyer 09")).toBeInTheDocument();
+      expect(screen.queryByText("Atty. Lawyer 08")).not.toBeInTheDocument();
+      expect(screen.getByText("Page 2 of 4")).toBeInTheDocument();
       fireEvent.click(screen.getByRole("button", { name: "Previous page" }));
       expect(screen.getByText("Atty. Lawyer 01")).toBeInTheDocument();
     });
@@ -108,7 +114,7 @@ describe("EmbedLawyerList", () => {
         { id: "8", name: "Atty. Blank", image: "" },
       ],
     });
-    expect(screen.getByText("Quezon City · 12 yrs practice")).toBeInTheDocument();
+    expect(screen.getByText("Family Law · Quezon City · 12 yrs practice")).toBeInTheDocument();
     expect(screen.getAllByText("Pro bono")).toHaveLength(1);
     const card = screen.getByRole("button", { name: /Request consult with Atty. Villanueva/ });
     expect(card).toHaveTextContent("Family Law");

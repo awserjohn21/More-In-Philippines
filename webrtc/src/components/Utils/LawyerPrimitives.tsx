@@ -129,6 +129,7 @@ export function AccentCard({
   return (
     <Card
       onClick={onClick}
+      className="accent-edge"
       sx={{
         display: 'flex',
         flexDirection: 'column',
@@ -180,7 +181,8 @@ export function CollapsibleSection({
           width: '100%',
           display: 'flex',
           justifyContent: 'space-between',
-          alignItems: 'center',
+          // On the heading's line: centred against a wrapped description it floated between the two.
+          alignItems: 'flex-start',
           py: 1,
         }}
       >
