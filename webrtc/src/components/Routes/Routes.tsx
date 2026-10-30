@@ -343,6 +343,8 @@ function Main() {
               <Route path='admin/gain' element={guarded.adminGain} />
               <Route path='admin/bookings/:id' element={guarded.bookingDetail} />
               <Route path='lawyer/screening' element={guarded.lawyerScreening} />
+              {/* The app's own name for the queue; not in EMBED_PATHS, as there is no /screening outside it. */}
+              <Route path='screening' element={guarded.lawyerScreening} />
               <Route path='profile' element={guarded.profile} />
             </Route>
           </Route>
