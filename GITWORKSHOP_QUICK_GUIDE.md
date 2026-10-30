@@ -138,6 +138,28 @@ Next time, name the branch `pr/<topic>` from the start:
 git switch -c pr/<topic>
 ```
 
+## Is there a shortcut for all this?
+
+**Yes: `webrtc/scripts/gitworkshop/pr.sh`.** It does the safe version of the steps
+above and refuses the rest. You work on your own branch, and it moves the work
+onto `pr/` for you.
+
+```bash
+git config pr.owner <your-name>                       # once per clone: lower case, letters, digits, dashes
+webrtc/scripts/gitworkshop/pr.sh start <feature>      # makes <you>-<feature> and pr/<you>-<feature>, leaves you on the first
+# ...commit on <you>-<feature>...
+webrtc/scripts/gitworkshop/pr.sh push                 # checks, pushes your branch, then pr/, which opens or updates the PR
+webrtc/scripts/gitworkshop/pr.sh push --force         # after an amend or rebase
+```
+
+The feature is short (20 characters at most), so with the name `alice`,
+`start script` makes `alice-script` and `pr/alice-script`.
+
+`start` stops if your branch has work `main` lacks, so you decide whether to
+keep going on it. `push` refuses the base branch, a `pr/` branch, unsaved
+changes, a missing push guard, or failing checks. If origin refuses your own
+branch, nothing is sent to `pr/`.
+
 ## Do I rename it back to keep using it?
 
 **No.** Keep working on `pr/<topic>`. Each push updates the same pull request.
