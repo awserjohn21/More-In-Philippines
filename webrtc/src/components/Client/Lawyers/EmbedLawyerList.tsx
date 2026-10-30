@@ -145,7 +145,7 @@ export default function EmbedLawyerList({
               </Box>
               {/* The badge is what offers pro bono booking (the calendar gates its pro bono options on it). */}
               {l.hasBadge && (
-                <Box component="span" sx={{ flex: 'none', px: 1, py: '3px', borderRadius: 999, border: '1px solid', borderColor: 'currentColor', color: 'success.main', fontFamily: MONO, fontSize: 11, fontWeight: 500, whiteSpace: 'nowrap' }}>
+                <Box component="span" sx={{ flex: 'none', px: 1, py: '3px', borderRadius: 999, backgroundColor: 'color-mix(in srgb, currentColor 16%, transparent)', color: 'success.main', fontFamily: MONO, fontSize: 11, fontWeight: 500, whiteSpace: 'nowrap' }}>
                   Pro bono
                 </Box>
               )}

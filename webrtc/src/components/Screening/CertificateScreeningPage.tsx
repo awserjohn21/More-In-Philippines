@@ -588,8 +588,7 @@ export default function CertificateScreeningPage() {
                       mt: 2,
                       borderRadius: 1,
                       overflow: "hidden",
-                      border: "1px solid",
-                      borderColor: "divider",
+                      ...(!embedded && { border: "1px solid", borderColor: "divider" }),
                     }}
                   >
                     <img

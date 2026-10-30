@@ -129,6 +129,7 @@ export function AccentCard({
   return (
     <Card
       onClick={onClick}
+      className="accent-edge"
       sx={{
         display: 'flex',
         flexDirection: 'column',

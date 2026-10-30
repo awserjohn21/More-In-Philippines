@@ -87,7 +87,7 @@ export default function EmbedWeekCalendar({
               {i.title}
             </Typography>
             {PILL[i.kind] && (
-              <Box component="span" sx={{ flex: "none", px: 1, py: "2px", borderRadius: 999, border: "1px solid currentColor", color: PILL[i.kind]!.color, fontSize: 11, whiteSpace: "nowrap" }}>
+              <Box component="span" sx={{ flex: "none", px: 1, py: "2px", borderRadius: 999, backgroundColor: "color-mix(in srgb, currentColor 16%, transparent)", color: PILL[i.kind]!.color, fontSize: 11, whiteSpace: "nowrap" }}>
                 {PILL[i.kind]!.label}
               </Box>
             )}

@@ -3,6 +3,7 @@ import { Box, Typography, IconButton, alpha } from '@mui/material';
 import ChevronLeftIcon from '@mui/icons-material/ChevronLeft';
 import ChevronRightIcon from '@mui/icons-material/ChevronRight';
 import type { CalendarEvent } from './NostrCalendar';
+import { useIsEmbedded } from '../../../hooks/useAppNavigate';
 import type { PublicHoliday } from '../../Calendar/holidays';
 
 function holidayOn(date: Date, holidays: PublicHoliday[]): PublicHoliday | undefined {
@@ -83,6 +84,7 @@ export default function LawyerMonthGrid({
    *  about which events the lawyer can actually move. */
   canModifyEvent: (event: CalendarEvent) => boolean;
 }) {
+  const embedded = useIsEmbedded();
   const [viewMonth, setViewMonth] = useState(() => startOfMonth(selectedDate));
   const [dragOverKey, setDragOverKey] = useState<string | null>(null);
   const draggedEventRef = useRef<CalendarEvent | null>(null);
@@ -126,7 +128,7 @@ export default function LawyerMonthGrid({
       <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 1.5, flexShrink: 0 }}>
         <IconButton
           onClick={() => setViewMonth((m) => new Date(m.getFullYear(), m.getMonth() - 1, 1))}
-          sx={{ width: 38, height: 38, border: '1px solid', borderColor: 'divider', borderRadius: 1.5 }}
+          sx={{ width: 38, height: 38, borderRadius: 1.5, ...(!embedded && { border: '1px solid', borderColor: 'divider' }) }}
         >
           <ChevronLeftIcon fontSize="small" />
         </IconButton>
@@ -135,7 +137,7 @@ export default function LawyerMonthGrid({
         </Typography>
         <IconButton
           onClick={() => setViewMonth((m) => new Date(m.getFullYear(), m.getMonth() + 1, 1))}
-          sx={{ width: 38, height: 38, border: '1px solid', borderColor: 'divider', borderRadius: 1.5 }}
+          sx={{ width: 38, height: 38, borderRadius: 1.5, ...(!embedded && { border: '1px solid', borderColor: 'divider' }) }}
         >
           <ChevronRightIcon fontSize="small" />
         </IconButton>
