@@ -610,7 +610,7 @@ export default function LawyerScreeningQueuePage() {
   );
 
   return (
-    <Container maxWidth={false} sx={{ py: embedded ? 2 : 4, px: { xs: 2, sm: 3, md: 4 } }}>
+    <Container maxWidth={false} sx={{ maxWidth: 1600, py: embedded ? 2 : 4, px: { xs: 2, sm: 3, md: 4 } }}>
       {/* In the app, its own menu is the way back and a pull reloads the queue. */}
       {!embedded && (
         <>

@@ -12,10 +12,14 @@ import { directoryLawyerName, legalNameOf } from '../../Utils/npubDisplay';
 const PAGE_PHONE = 6;
 // A sideways swipe of at least this many px, more horizontal than vertical, turns the page.
 const SWIPE_PX = 50;
-// With `fitHeight` the grid is always FIT_ROWS rows that share the available height, so the
-// cards resize with the window and nothing is left under the list. CARD_H is the height
-// without `fitHeight`; MIN_H keeps a card readable on a very short window.
+// With `fitHeight` the grid's rows (at least FIT_ROWS) share the available height, so the
+// cards resize with the window and nothing is left under the list. A card is never taller
+// than MAX_ASPECT × its width, nor wider than MAX_W: a tall (portrait) or very wide (4K)
+// window gets more rows or columns, not stretched cards.
+// CARD_H is the height without `fitHeight`; MIN_H keeps a card readable on a very short window.
 const FIT_ROWS = 2;
+const MAX_ASPECT = 1.3;
+const MAX_W = 480;
 const CARD_H = 240;
 const MIN_H = 180;
 const GAP = 16;
@@ -48,25 +52,30 @@ export default function LawyerShowcase({
   const wide = useMediaQuery(theme.breakpoints.up('md'));
   const xl = useMediaQuery(theme.breakpoints.up('xl'));
   // Narrow cards: three beside the side column, four on extra-wide screens.
-  const cols = xl ? 4 : 3;
+  const minCols = xl ? 4 : 3;
   // State, not a ref: the area remounts after a search that matched nobody, and must be re-observed.
   const [listArea, setListArea] = useState<HTMLDivElement | null>(null);
-  const [fitRows, setFitRows] = useState<{ rows: number; height: number } | null>(null);
+  const [fitRows, setFitRows] = useState<{ cols: number; rows: number; height: number } | null>(null);
   const fit = fitHeight && wide;
 
   useEffect(() => {
     const el = listArea;
     if (!fit || !el || typeof ResizeObserver === 'undefined') return;
     const ro = new ResizeObserver(([entry]) => {
-      const h = entry.contentRect.height - 16; // 16 = the grid's vertical padding (py: 1)
-      const rows = (h - GAP) / FIT_ROWS >= MIN_H ? FIT_ROWS : 1;
-      setFitRows({ rows, height: Math.max(MIN_H, Math.floor((h - (rows - 1) * GAP) / rows)) });
+      const { width, height } = entry.contentRect;
+      const h = height - 16; // 16 = the grid's vertical padding (py: 1)
+      const cols = Math.max(minCols, Math.ceil((width + GAP) / (MAX_W + GAP)));
+      const maxH = Math.max(MIN_H, ((width - (cols - 1) * GAP) / cols) * MAX_ASPECT);
+      const mostRows = Math.max(1, Math.floor((h + GAP) / (MIN_H + GAP)));
+      const rows = Math.min(mostRows, Math.max(FIT_ROWS, Math.ceil((h + GAP) / (maxH + GAP))));
+      setFitRows({ cols, rows, height: Math.max(MIN_H, Math.floor((h - (rows - 1) * GAP) / rows)) });
     });
     ro.observe(el);
     return () => ro.disconnect();
-  }, [fit, listArea]);
+  }, [fit, listArea, minCols]);
 
   // Until the space is measured (or where it can't be), fall back to fixed page sizes.
+  const cols = fit && fitRows ? fitRows.cols : minCols;
   const perPage = !wide ? PAGE_PHONE : cols * (fit && fitRows ? fitRows.rows : FIT_ROWS);
   const rowH = fit && fitRows ? fitRows.height : CARD_H;
   // Taller rows show more of the bio instead of empty card space.
