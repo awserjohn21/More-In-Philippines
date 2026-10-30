@@ -22,6 +22,7 @@ const mockedApi = api as unknown as { get: jest.Mock; put: jest.Mock };
 const branding = {
   product_name: null, welcome_line: null, accent_color: null, sidebar_color: null, highlight_color: null,
   icon_key: null, logo_data_url: null, banner_headline: null, banner_image_data_url: null,
+  privacy_org_name: null, privacy_org_address: null, privacy_contact_name: null, privacy_contact_email: null,
 };
 
 const renderPanel = () => render(<ThemeProvider theme={lightTheme}><BrandingPanel /></ThemeProvider>);
@@ -70,5 +71,35 @@ describe('BrandingPanel top bar image', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Remove top bar image' }));
     expect(screen.queryByRole('button', { name: 'Remove top bar image' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Upload top bar image' })).toBeInTheDocument();
+  });
+});
+
+describe('BrandingPanel privacy notice contact', () => {
+  it('loads, edits and sends the four privacy fields', async () => {
+    mockedApi.get.mockResolvedValue({ data: { ...branding, privacy_org_name: 'Cruz Law' } });
+    mockedApi.put.mockResolvedValue({ data: branding });
+    renderPanel();
+    expect(await screen.findByLabelText('Organisation name')).toHaveValue('Cruz Law');
+    fireEvent.change(screen.getByLabelText('Organisation address'), { target: { value: '1 Main St\nManila' } });
+    fireEvent.change(screen.getByLabelText('Privacy contact name'), { target: { value: 'DPO' } });
+    fireEvent.change(screen.getByLabelText('Privacy contact email'), { target: { value: 'dpo@cruz.law' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save for everyone' }));
+
+    await waitFor(() => expect(mockedApi.put).toHaveBeenCalled());
+    expect(mockedApi.put.mock.calls[0][1]).toMatchObject({
+      privacy_org_name: 'Cruz Law',
+      privacy_org_address: '1 Main St\nManila',
+      privacy_contact_name: 'DPO',
+      privacy_contact_email: 'dpo@cruz.law',
+    });
+  });
+
+  it('blocks saving a malformed contact email', async () => {
+    renderPanel();
+    fireEvent.change(await screen.findByLabelText('Privacy contact email'), { target: { value: 'not-an-email' } });
+    expect(screen.getByText(/name@example\.org/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Save for everyone' }));
+    expect(mockedApi.put).not.toHaveBeenCalled();
+    expect(showAlert).toHaveBeenCalledWith(expect.stringMatching(/privacy contact email/), 'warning');
   });
 });
