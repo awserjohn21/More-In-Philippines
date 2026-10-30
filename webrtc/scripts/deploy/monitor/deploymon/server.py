@@ -1,4 +1,5 @@
-"""Polls every source on a timer and serves the page and /api/state."""
+"""Polls every source on a timer, follows CI on the relays, and serves the page,
+/api/state and /api/stream (the same state, pushed as Server-Sent Events)."""
 
 import json
 import logging
@@ -12,20 +13,31 @@ from zoneinfo import ZoneInfo
 
 from . import sources
 from .audit import AuditClient, who_deployed
+from .board import KINDS, Board, decode_npub, pr_title, profile_name
 from .estimate import Estimator
 from .history import History
 from .journal import parse_runs
 from .status import Snapshot, build_state, sha_from_label
+from .stream import RelayStream, nak_events
 
 log = logging.getLogger("deploy-monitor")
 STATIC = Path(__file__).resolve().parent.parent / "static"
 # A production deploy builds nothing, so it borrows cd-deployer minutes before
 # the version changes; a by-hand test deploy builds first, which takes longer.
 AUDIT_WINDOW = {"production": timedelta(minutes=30), "test": timedelta(minutes=90)}
+# Two days of results give the recent table and the estimates enough runs; a
+# reconnect asks for them again, so this also bounds what a restart re-reads.
+CI_HISTORY = timedelta(days=2)
+# A PR whose title or author no relay returns stops being asked for after this.
+LOOKUP_ATTEMPTS = 3
 
 
 def env(name, default):
     return os.environ.get(name) or default
+
+
+def repo_name(nostr_url):
+    return nostr_url.rstrip("/").rsplit("/", 1)[-1]
 
 
 class Config:
@@ -38,7 +50,9 @@ class Config:
         self.test_url = env("TEST_URL", "https://34-82-219-36.sslip.io")
         self.prod_url = env("PROD_URL", "https://morein.ph")
         self.unit = env("AUTODEPLOY_UNIT", "autodeploy.service")
-        self.poll_secs = int(env("POLL_SECS", "30"))
+        self.offline_repo = env("OFFLINE_REPO_URL", "nostr://npub10s66qv7qjlrvpscqt87nguln2ug69d39j2qnk74agkgz07dswhvs0hw08v/"
+                                                    "relay.ngit.dev/MoreInLaw-Offline")
+        self.poll_secs = int(env("POLL_SECS", "10"))
         self.ci_poll_secs = int(env("CI_POLL_SECS", "60"))
         self.data = Path(env("DATA_DIR", "/data"))
         self.tz = ZoneInfo(env("TZ", "Asia/Manila"))
@@ -46,6 +60,11 @@ class Config:
         self.shutdown_at = time.fromisoformat(shutdown) if shutdown != "none" else None
         self.coordinator = env("CI_COORDINATOR", "npub13u08yw72cu3lr7404ev73smjadvwhwf7pc8yuvfpgufwfdhyy99q2wafl5")
         self.workflow = env("CI_WORKFLOW", ".ngit/act/workflows/ci.yml")
+        # NGIT_CI_MAX_CONCURRENT_JOBS on serverlan: one runner per slot.
+        self.ci_capacity = int(env("CI_CAPACITY", "2"))
+        self.ci_relays = env("CI_RELAYS", "wss://relay.ngit.dev,wss://gitnostr.com,wss://index.ngit.dev").split(",")
+        self.lookup_relays = env("LOOKUP_RELAYS", "wss://relay.ngit.dev,wss://gitnostr.com,wss://purplepag.es,"
+                                                  "wss://relay.damus.io,wss://nos.lol").split(",")
         self.audit_key = Path(env("AUDIT_KEY_FILE", "/secrets/deploy-monitor.json"))
         self.gcp_project = env("GCP_PROJECT", "white-list-504802-c8")
         self.deploy_sa = env("DEPLOY_SA", "cd-deployer@white-list-504802-c8.iam.gserviceaccount.com")
@@ -87,6 +106,29 @@ class CiWatcher(threading.Thread):
             self.wake.clear()
 
 
+class Hub:
+    """The latest state, and the browsers waiting for the next one."""
+
+    def __init__(self):
+        self.cond = threading.Condition()
+        self.version = 0
+        self.body = b"{}"
+
+    def publish(self, state):
+        body = json.dumps(state).encode()
+        with self.cond:
+            if body == self.body:
+                return
+            self.body = body
+            self.version += 1
+            self.cond.notify_all()
+
+    def wait(self, seen, timeout):
+        with self.cond:
+            self.cond.wait_for(lambda: self.version != seen, timeout)
+            return self.version, (self.body if self.version != seen else None)
+
+
 class Monitor:
     def __init__(self, cfg):
         self.cfg = cfg
@@ -95,7 +137,17 @@ class Monitor:
         self.repo = sources.Repo(cfg.data / "repo", cfg.repo)
         self.ci = CiWatcher(self.repo, cfg.ci_poll_secs)
         self.state = {"warnings": [{"level": "info", "text": "Starting up; the first check is running."}]}
+        self.hub = Hub()
         self.head = None
+        self.offline_head = None
+        self.coordinator = decode_npub(cfg.coordinator)
+        self.labels = {repo_name(cfg.repo): "Online", repo_name(cfg.offline_repo): "Offline"}
+        self.board = Board(self.coordinator, labels=self.labels, capacity=cfg.ci_capacity)
+        self.board_state = {}
+        self.prs, self.names, self.lookup_tries = {}, {}, {}
+        self.dirty = threading.Event()
+        self.started = clock.monotonic()
+        self.stream = RelayStream(self.stream_command, self.on_ci_event)
         self.runs = []
         self.audit_cache = {}
         self.audit = None
@@ -118,6 +170,79 @@ class Monitor:
             self.audit_cache[key] = who_deployed(imps, cur["changed_at"], cur["last_seen_before"], window)
         return self.audit_cache[key]
 
+    def stream_command(self):
+        since = int((datetime.now(self.cfg.tz) - CI_HISTORY).timestamp())
+        kinds = [arg for k in KINDS for arg in ("-k", str(k))]
+        return ["nak", "req", "--stream", "-a", self.coordinator, *kinds, "-s", str(since), *self.cfg.ci_relays]
+
+    def on_ci_event(self, event):
+        if not self.board.add(event):
+            return
+        commit = next((t[1] for t in event.get("tags", []) if t[:1] == ["c"] and len(t) > 1), None)
+        if commit and commit == self.head:
+            self.ci.wake.set()
+        self.dirty.set()
+
+    def current(self):
+        return {**self.state, "ci_board": self.board_state, "ci_stream": self.stream.status()}
+
+    def rebuild_board(self):
+        cfg = self.cfg
+        state = self.board.build(datetime.now(cfg.tz), heads={repo_name(cfg.repo): self.head,
+                                                               repo_name(cfg.offline_repo): self.offline_head},
+                                 tz=cfg.tz, shutdown_at=cfg.shutdown_at, prs=self.prs, names=self.names)
+        stream = self.stream.status()
+        if not stream["connected"] and clock.monotonic() - self.started > 60:
+            state["warnings"].insert(0, {"level": "error", "text": (
+                f"Not connected to the relays, so the CI view is not live: {stream['error'] or 'connecting'}.")})
+        self.board_state = state
+
+    def board_loop(self):
+        while True:
+            self.dirty.wait(self.cfg.poll_secs)
+            self.dirty.clear()
+            # Events arrive in bursts (a run's result and its jobs together).
+            clock.sleep(0.3)
+            try:
+                self.rebuild_board()
+                self.hub.publish(self.current())
+            except Exception:  # the page keeps the last good state
+                log.exception("CI board build failed")
+
+    def lookup(self, wanted, store, command, key_of, value_of):
+        if not wanted:
+            return False
+        found = {}
+        for e in nak_events(command(sorted(wanted))):
+            k, v = key_of(e), value_of(e)
+            if k in wanted and v and (k not in found or e["created_at"] > found[k][0]):
+                found[k] = (e["created_at"], v)
+        for k in wanted:
+            if k in found:
+                store[k] = found[k][1]
+            else:
+                self.lookup_tries[k] = self.lookup_tries.get(k, 0) + 1
+                if self.lookup_tries[k] >= LOOKUP_ATTEMPTS:
+                    store[k] = ""
+        return bool(found)
+
+    def lookup_loop(self):
+        relays = self.cfg.lookup_relays
+        while True:
+            try:
+                want = self.board.wanted(self.prs, self.names)
+                changed = self.lookup(want["prs"], self.prs,
+                                      lambda ids: ["nak", "req", "-k", "1618", *[a for i in ids for a in ("-i", i)], *relays],
+                                      lambda e: e.get("id"), pr_title)
+                changed |= self.lookup(want["names"], self.names,
+                                       lambda pks: ["nak", "req", "-k", "0", *[a for p in pks for a in ("-a", p)], *relays],
+                                       lambda e: e.get("pubkey"), profile_name)
+                if changed:
+                    self.dirty.set()
+            except Exception as e:  # names are a nicety; the board shows short keys without them
+                log.warning("PR and name lookup: %s", e)
+            clock.sleep(30)
+
     def poll(self):
         cfg, errors = self.cfg, []
         now = datetime.now(cfg.tz)
@@ -130,6 +255,11 @@ class Monitor:
             self.repo.ensure(self.head)
         except Exception as e:
             errors.append(f"gitworkshop: {e}")
+        try:
+            self.offline_head = sources.ls_remote_head(sources.https_url_of(cfg.offline_repo)) or self.offline_head
+        except Exception as e:
+            errors.append(f"gitworkshop (Offline): {e}")
+        self.board.prune(now - CI_HISTORY - timedelta(days=1))
         self.ci.watch(self.head)
         ci = self.ci.get(self.head)
         if self.ci.error:
@@ -185,6 +315,7 @@ class Monitor:
         )
         self.state = build_state(snap, Estimator(self.runs, self.history.ci_durations()))
         self.history.save()
+        self.dirty.set()
 
     def loop(self):
         while True:
@@ -210,11 +341,29 @@ def handler_for(monitor):
             if path in ("/", "/index.html"):
                 self.send(200, (STATIC / "index.html").read_bytes(), "text/html; charset=utf-8")
             elif path == "/api/state":
-                self.send(200, json.dumps(monitor.state).encode(), "application/json")
+                self.send(200, monitor.hub.body, "application/json")
+            elif path == "/api/stream":
+                self.stream()
             elif path == "/healthz":
                 self.send(200, b"ok\n", "text/plain")
             else:
                 self.send(404, b"not found\n", "text/plain")
+
+        def stream(self):
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            seen = None
+            try:
+                while True:
+                    # The keepalive lets a dead connection surface as an error
+                    # here, freeing its thread, instead of lingering.
+                    seen, body = monitor.hub.wait(seen, timeout=15)
+                    self.wfile.write(b"data: " + body + b"\n\n" if body else b": keepalive\n\n")
+                    self.wfile.flush()
+            except (BrokenPipeError, ConnectionResetError, TimeoutError):
+                return
 
         def log_message(self, *args):
             pass
@@ -227,9 +376,14 @@ def main():
     cfg = Config()
     monitor = Monitor(cfg)
     monitor.ci.start()
-    threading.Thread(target=monitor.loop, daemon=True).start()
+    monitor.stream.start()
+    monitor.hub.publish(monitor.current())
+    for target in (monitor.loop, monitor.board_loop, monitor.lookup_loop):
+        threading.Thread(target=target, daemon=True).start()
     log.info("listening on :%d", cfg.port)
-    ThreadingHTTPServer(("0.0.0.0", cfg.port), handler_for(monitor)).serve_forever()
+    httpd = ThreadingHTTPServer(("0.0.0.0", cfg.port), handler_for(monitor))
+    httpd.daemon_threads = True
+    httpd.serve_forever()
 
 
 if __name__ == "__main__":

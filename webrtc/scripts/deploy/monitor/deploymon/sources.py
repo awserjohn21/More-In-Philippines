@@ -43,6 +43,12 @@ def _get_json(url, timeout=10):
         return json.load(r)
 
 
+def ls_remote_head(https_url):
+    out = _run(["git", "ls-remote", https_url, "refs/heads/main"], timeout=30)
+    sha = out.split("\t")[0].strip()
+    return sha if re.fullmatch(r"[0-9a-f]{40}", sha) else None
+
+
 def read_server(base_url):
     out = {"url": base_url, "version": None, "overall": None, "error": None}
     try:
@@ -70,9 +76,7 @@ class Repo:
         return _run(["git", "-C", str(self.path), *args], timeout=timeout)
 
     def head(self):
-        out = _run(["git", "ls-remote", self.https_url, "refs/heads/main"], timeout=30)
-        sha = out.split("\t")[0].strip()
-        return sha if re.fullmatch(r"[0-9a-f]{40}", sha) else None
+        return ls_remote_head(self.https_url)
 
     def ensure(self, sha):
         if not (self.path / ".git").is_dir():

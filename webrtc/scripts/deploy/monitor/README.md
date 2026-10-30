@@ -1,9 +1,15 @@
 # Deploy monitor
 
-A read-only page on the mini PC (`serverlan`) that shows where a deploy stands:
-**http://serverlan.local:8787** (JSON for scripts at `/api/state`).
+A read-only page on the mini PC (`serverlan`) that shows where a deploy stands,
+and what ngit-ci is running for MoreInLaw - Online and Offline:
+**http://serverlan.local:8787** (`#ci` opens the CI tab; JSON for scripts at
+`/api/state`, the same pushed live as Server-Sent Events at `/api/stream`).
 
-It shows:
+The page is live: it holds `/api/stream` open and redraws on every change,
+with no refresh. The CI tab follows the relays as events arrive; the deploy
+tab's sources are checked every 10 seconds.
+
+The **Deploy** tab shows:
 
 - **The auto deploy pipeline**: `main`'s newest commit on gitworkshop, its
   ngit-ci result per job, and the step `autodeploy.service` is on: waiting for
@@ -28,12 +34,39 @@ It shows:
     something else (with the command that clears it).
   - A server is not answering.
 
+The **CI** tab shows:
+
+- **`main` of Online and Offline**: the newest commit, its CI state (queued,
+  running, passed, failed) and each job's result.
+- **The two runners on serverlan** (`NGIT_CI_MAX_CONCURRENT_JOBS=2`): what each
+  is running (repository, pull request title and author, or the branch
+  pushed), a live elapsed time, and the expected finish from the median of
+  that repository's last five green runs. ngit-ci does not publish which dind
+  (`dind` or `dind-b`) a run uses, so runners are numbered in the order their
+  runs started; a run keeps its number until it ends. Job results arrive all
+  at once when a run ends, so a running run lists its jobs as pending.
+- **The queue**, in the order runs were queued, with how long each has waited
+  and when it should start and end. Runs of the coordinator's other
+  repositories (More-In-Philippines, MoreInLaw-Download) show too: they hold
+  the same runners.
+- **Recent runs** of the last two days, filterable by repository, with the
+  failed jobs.
+- **Warnings**: the coordinator's heartbeat has stopped (serverlan or ngit-ci
+  off), a `main` is red, a run is expected to end after the 5:04 PM shutdown,
+  the relays are unreachable, more runs report running than there are
+  runners.
+- A pop-up when a `main`'s CI ends or the test server's version changes
+  (a desktop notification too, where the browser allows one: it needs HTTPS
+  or localhost, so not over plain `http://serverlan.local`).
+
 ## Where the facts come from
 
 | What | Source |
 |---|---|
 | `main` and commit details | `git ls-remote`, plus a no-checkout clone kept in the `data` volume |
-| CI | `ngit ci status --json` (ngit v3.0.5, checksum-pinned in the Dockerfile) |
+| CI result that gates the auto deploy | `ngit ci status --json` (ngit v3.0.5, checksum-pinned in the Dockerfile) |
+| The CI tab | the coordinator's signed events on the relays (Workflow Progress 39842, Workflow Result 9842, Job Result 9841, Advertisement 19843), followed live with `nak req --stream` (nak v0.20.7, checksum-pinned); PR titles (1618) and names (kind 0) looked up once each |
+| Offline's `main` | `git ls-remote` |
 | Auto deploy steps and timings | the host's journal for `autodeploy.service`, mounted read-only |
 | What each server runs | the public `/backend/api/version` and `/backend/api/status` |
 | When production changed | the monitor's own record (`/data/history.json`), from the first change it sees |

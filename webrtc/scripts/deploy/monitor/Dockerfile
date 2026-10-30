@@ -14,6 +14,14 @@ RUN curl -fsSL -o /tmp/ngit.tgz \
  && tar -xzf /tmp/ngit.tgz -C /usr/local/bin ngit git-remote-nostr \
  && rm /tmp/ngit.tgz
 
+# The relay subscription behind the live CI view (deploymon/stream.py).
+ARG NAK_VERSION=v0.20.7
+ARG NAK_SHA256=ba918fafd1b030bc50958a5b218c6386f4c3a57c1e469562d3947e858e0ba56e
+RUN curl -fsSL -o /usr/local/bin/nak \
+      "https://github.com/fiatjaf/nak/releases/download/${NAK_VERSION}/nak-${NAK_VERSION}-linux-amd64" \
+ && echo "${NAK_SHA256}  /usr/local/bin/nak" | sha256sum -c - \
+ && chmod 755 /usr/local/bin/nak
+
 RUN useradd --uid 10001 --home-dir /data/home --no-create-home monitor \
  && mkdir -p /data/home && chown -R 10001:10001 /data
 
