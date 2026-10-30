@@ -26,3 +26,19 @@ export function androidAppUrl(fileId: string, apiKey: string): string {
 }
 
 export const ANDROID_APP_URL = androidAppUrl(ANDROID_APP_FILE_ID, ANDROID_DRIVE_API_KEY);
+
+/**
+ * Every copy the button may serve, each in a different Google account. On launch day Google
+ * paused downloads of the APK for the account sharing it; copies in that same account were paused
+ * with it, copies in teammates' Drives were not. So a new copy only adds capacity from a new
+ * account, and each owner must replace theirs through "Manage versions" on every release, or the
+ * button serves an old build.
+ */
+export const ANDROID_APP_FILE_IDS: readonly string[] = [
+  ANDROID_APP_FILE_ID, // dev1
+  "12ehmwKnp6AtzcYfX7WuCEvGwfJOA6WtW", // dev2
+  "1jisQCcY-oVMQrzflHOEXXj_bKzGdn3FP", // dev3
+  "1PVz3Z8l2J8DKs8E4Nw8yiFZWckYVnH4P", // dev4
+  "1NuKSEXZifgFpqvUobYSovq_Gf6uZKHvb", // dev5
+  "1ih6EU7yLkEmVy-KtTa8y0v_oFJfILP3A", // dev6
+];
