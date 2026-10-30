@@ -1,0 +1,221 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Deploy Monitor</title>
+<style>
+:root {
+  --bg: #f6f7f9; --card: #ffffff; --text: #1d2330; --muted: #667085; --line: #e4e7ec;
+  --ok: #157f3b; --ok-bg: #e7f6ec; --info: #1d5fbf; --info-bg: #e8f0fc;
+  --warn: #9a5b00; --warn-bg: #fdf3e2; --error: #b42318; --error-bg: #fdecea;
+  --todo: #d0d5dd; --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #12151b; --card: #1b1f27; --text: #e6e8ec; --muted: #98a2b3; --line: #2b313c;
+    --ok: #5fd38a; --ok-bg: #16301f; --info: #7fb0ff; --info-bg: #182740;
+    --warn: #f3b25a; --warn-bg: #352712; --error: #ff8a80; --error-bg: #3a1a18; --todo: #3a4250;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text);
+  font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+main { max-width: 1120px; margin: 0 auto; padding: 20px 16px 48px; }
+header { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
+h1 { font-size: 20px; margin: 0; }
+h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 0 0 12px; }
+.muted { color: var(--muted); }
+.small { font-size: 13px; }
+.mono { font-family: var(--mono); font-size: 13px; }
+a { color: var(--info); }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 16px; }
+.grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 16px; }
+@media (max-width: 760px) { .grid { grid-template-columns: 1fr; } }
+.badge { display: inline-block; padding: 2px 10px; border-radius: 999px; font-size: 13px; font-weight: 600; }
+.ok { color: var(--ok); background: var(--ok-bg); }
+.info { color: var(--info); background: var(--info-bg); }
+.warn { color: var(--warn); background: var(--warn-bg); }
+.error { color: var(--error); background: var(--error-bg); }
+.warnings { display: grid; gap: 8px; margin-bottom: 16px; }
+.warnings div { padding: 10px 12px; border-radius: 8px; }
+.warnings code { font-family: var(--mono); font-size: 12.5px; word-break: break-all; }
+dl { display: grid; grid-template-columns: 130px 1fr; gap: 6px 12px; margin: 12px 0 0; }
+dt { color: var(--muted); }
+dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.big { font-size: 18px; font-weight: 600; }
+.eta { display: flex; gap: 24px; flex-wrap: wrap; margin: 12px 0; }
+.eta .n { font-size: 26px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.steps { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; margin-top: 12px; }
+@media (max-width: 760px) { .steps { grid-template-columns: 1fr; } }
+.step { border-top: 4px solid var(--todo); padding-top: 6px; font-size: 13px; }
+.step.done { border-color: var(--ok); }
+.step.current { border-color: var(--info); }
+.step.current .t { font-weight: 600; }
+.jobs { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
+table { width: 100%; border-collapse: collapse; font-size: 14px; }
+th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { color: var(--muted); font-weight: 500; font-size: 13px; }
+.table-wrap { overflow-x: auto; }
+@media (max-width: 760px) { .hide-sm { display: none; } }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Deploy Monitor · MoreInLaw - Online</h1>
+    <span class="small muted" id="updated">Loading…</span>
+  </header>
+  <div class="warnings" id="warnings"></div>
+
+  <section class="card" id="pipeline"></section>
+
+  <div class="grid">
+    <section class="card" id="test"></section>
+    <section class="card" id="production"></section>
+  </div>
+
+  <section class="card" style="margin-top:16px">
+    <h2>Recent deploys</h2>
+    <div class="table-wrap"><table>
+      <thead><tr><th>When</th><th>Server</th><th>Commit</th><th class="hide-sm">Took</th><th>Result</th><th class="hide-sm">By</th></tr></thead>
+      <tbody id="deploys"></tbody>
+    </table></div>
+  </section>
+  <p class="small muted" id="footer"></p>
+</main>
+<script>
+let state = null;
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
+
+function clock(iso) {
+  if (!iso) return "—";
+  const d = new Date(iso), today = new Date();
+  const t = d.toLocaleTimeString([], {hour: "numeric", minute: "2-digit"});
+  return d.toDateString() === today.toDateString() ? t : `${d.toLocaleDateString([], {month: "short", day: "numeric"})}, ${t}`;
+}
+function dur(secs) {
+  if (secs == null) return "—";
+  secs = Math.max(0, Math.round(secs));
+  if (secs < 60) return `${secs}s`;
+  const m = Math.round(secs / 60);
+  return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`;
+}
+function ago(iso) {
+  if (!iso) return "";
+  const s = (Date.now() - new Date(iso)) / 1000;
+  return s < 60 ? "just now" : `${dur(s)} ago`;
+}
+function commitLine(c) {
+  if (!c || !c.short) return '<span class="muted">unknown</span>';
+  const subj = c.subject ? ` ${esc(c.subject)}` : (c.on_repo === false ? ' <span class="muted">(not in the team repository; from before the move)</span>' : "");
+  return `<span class="mono">${esc(c.short)}</span>${subj}`;
+}
+const ciBadge = {success: ["ok", "CI green"], failure: ["error", "CI failed"], running: ["info", "CI running"],
+                 none: ["warn", "No CI run yet"], unknown: ["warn", "CI unknown"]};
+const jobBadge = {success: "ok", failure: "error", null: "info", skipped: "info"};
+const pipelineTitle = {deploying: "Deploying to the test server", "waiting-ci": "Waiting for CI",
+  "waiting-check": "Waiting for the auto deploy's next check", idle: "Nothing to deploy", stuck: "Stuck",
+  "ci-failed": "Not deploying: CI failed", "ci-untrusted": "Not deploying", "deploy-failed": "Deploy failed",
+  retrying: "Retrying", unreachable: "Test server not answering"};
+
+function renderPipeline() {
+  const p = state.pipeline, m = state.main;
+  const [cls, label] = ciBadge[m.ci.state] || ciBadge.unknown;
+  const jobs = (m.ci.jobs || []).map((j) => `<span class="badge ${jobBadge[j.conclusion] || "error"}">${esc(j.name)}${j.conclusion ? "" : " …"}</span>`).join("");
+  let eta = "";
+  if (p.eta) {
+    const left = (new Date(p.eta.finish_at) - Date.now()) / 1000;
+    eta = `<div class="eta">
+      <div><div class="small muted">Expected on the test server</div><div class="n">${clock(p.eta.finish_at)}</div></div>
+      <div><div class="small muted">Time left</div><div class="n" data-left="${esc(p.eta.finish_at)}">${p.eta.overdue || left < 0 ? "any minute" : "~" + dur(left)}</div></div>
+    </div>
+    <div class="small muted">${p.eta.overdue ? "Taking longer than usual. " : ""}Estimate from ${p.typical.learned ? "recent deploys" : "default timings"}: CI ~${dur(p.typical.ci_secs)}, deploy ~${dur(p.typical.deploy_secs)}.</div>`;
+  }
+  const steps = p.phases.map((s) => `<div class="step ${s.state}"><div class="t">${esc(s.label)}</div>
+    <div class="muted">${s.started ? clock(s.started) : "usually " + dur(s.typical_secs)}</div></div>`).join("");
+  $("pipeline").innerHTML = `
+    <h2>Auto deploy pipeline (main → test server)</h2>
+    <div class="big">${esc(pipelineTitle[p.state] || p.state)}</div>
+    ${p.step_text ? `<div class="small muted mono" style="margin-top:4px">${esc(p.step_text)}</div>` : ""}
+    ${eta}
+    ${p.state === "deploying" ? `<div class="steps">${steps}</div>` : ""}
+    <dl>
+      <dt>Newest on main</dt><dd>${commitLine(m)}${m.author ? ` <span class="muted">· ${esc(m.author)}, ${clock(m.date)}</span>` : ""}</dd>
+      <dt>CI</dt><dd><span class="badge ${cls}">${label}</span>${m.ci.state === "success" && !m.ci.trusted ? ' <span class="badge warn">not maintainer-directed</span>' : ""}<div class="jobs">${jobs}</div></dd>
+      <dt>Last check</dt><dd>${clock(p.last_check)} <span class="muted">(${esc(p.last_check_outcome || "—")})</span></dd>
+      <dt>Next check</dt><dd>${p.next_check ? clock(p.next_check) : (p.state === "deploying" ? "after this deploy" : p.last_check_outcome === "running" ? "checking now" : "—")}</dd>
+    </dl>`;
+}
+
+function renderServer(id, title, s) {
+  let extra = "";
+  if (id === "production") {
+    extra = s.same_as_test ? "<dt>Versus test</dt><dd>Same commit as the test server</dd>"
+      : s.behind_test != null ? `<dt>Versus test</dt><dd>${s.behind_test} commit${s.behind_test === 1 ? "" : "s"} behind the test server</dd>` : "";
+  } else if (s.behind_main) {
+    extra = `<dt>Versus main</dt><dd>${s.behind_main} commit${s.behind_main === 1 ? "" : "s"} behind main</dd>`;
+  }
+  const when = s.deployed_at ? `${clock(s.deployed_at)} <span class="muted">(${ago(s.deployed_at)}${s.deployed_at_exact ? "" : ", first seen"})</span>` : '<span class="muted">before monitoring started</span>';
+  $(id).innerHTML = `
+    <h2>${title}</h2>
+    <span class="badge ${s.status.level}">${esc(s.status.label)}</span>
+    <dl>
+      <dt>Running</dt><dd>${commitLine(s)}</dd>
+      <dt>Release</dt><dd class="mono">${esc(s.version || "—")}</dd>
+      <dt>Deployed</dt><dd>${when}</dd>
+      <dt>By</dt><dd>${esc(s.deployed_by)}</dd>
+      ${extra}
+      <dt>Health</dt><dd>${s.health ? `<span class="badge ${s.health === "up" ? "ok" : "warn"}">${esc(s.health)}</span>` : '<span class="muted">—</span>'}</dd>
+      <dt>Address</dt><dd><a href="${esc(s.url)}" target="_blank" rel="noopener">${esc(s.url)}</a></dd>
+    </dl>`;
+}
+
+const resultBadge = {deployed: ["ok", "Deployed"], seen: ["info", "Version changed"], failed: ["error", "Failed"],
+  "gave-up": ["error", "Gave up"], killed: ["warn", "Stopped"], retrying: ["warn", "Retrying"]};
+function renderDeploys() {
+  const rows = state.deploys.map((d) => {
+    const [cls, label] = resultBadge[d.result] || ["info", d.result];
+    return `<tr><td>${clock(d.at)}</td><td>${d.env === "production" ? "Production" : "Test"}</td>
+      <td>${commitLine(d)}</td><td class="hide-sm">${dur(d.duration_secs)}</td>
+      <td><span class="badge ${cls}" ${d.error ? `title="${esc(d.error)}"` : ""}>${label}</span></td>
+      <td class="hide-sm">${esc(d.by)}</td></tr>`;
+  }).join("");
+  $("deploys").innerHTML = rows || '<tr><td colspan="6" class="muted">None seen yet.</td></tr>';
+}
+
+function render() {
+  if (!state || !state.servers) {
+    $("warnings").innerHTML = (state?.warnings || []).map((w) => `<div class="${w.level}">${esc(w.text)}</div>`).join("");
+    return;
+  }
+  $("warnings").innerHTML = state.warnings.map((w) => `<div class="${w.level}">${esc(w.text).replace(/(sudo rm \S+|ngit ci trigger .+)$/, "<code>$1</code>")}</div>`).join("");
+  renderPipeline();
+  renderServer("test", "Test server", state.servers.test);
+  renderServer("production", "Production", state.servers.production);
+  renderDeploys();
+  const meta = state.meta || {};
+  const errs = (meta.errors || []).map(esc).join("; ");
+  $("footer").innerHTML = `Checks every ${meta.poll_secs || 30}s. Who deployed production: ${meta.audit_log ? "from Google Cloud's audit log" : "audit log off (no key file), so production shows only when its version changed"}.${errs ? `<br>Sources with errors: ${errs}` : ""}${state.repo_web ? `<br><a href="${esc(state.repo_web)}" target="_blank" rel="noopener">Team repository on gitworkshop</a>` : ""}`;
+}
+
+async function refresh() {
+  try {
+    const r = await fetch("api/state", {cache: "no-store"});
+    state = await r.json();
+    $("updated").textContent = `Updated ${clock(state.generated_at)}`;
+    render();
+  } catch (e) {
+    $("updated").textContent = `Cannot reach the monitor (${e.message}); retrying…`;
+  }
+}
+refresh();
+setInterval(refresh, 15000);
+setInterval(() => document.querySelectorAll("[data-left]").forEach((el) => {
+  const left = (new Date(el.dataset.left) - Date.now()) / 1000;
+  el.textContent = left < 0 ? "any minute" : "~" + dur(left);
+}), 1000);
+</script>
+</body>
+</html>
