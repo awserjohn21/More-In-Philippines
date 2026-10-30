@@ -26,6 +26,7 @@ import { useTokenState } from '../States/AuthStates';
 import { ROLE_HOME } from '../Auth/loginPolicy';
 import { useBrandingState } from '../States/BrandingState';
 import { topBarBackground } from '../Landing/landingHero';
+import { useAndroidDownload } from './useAndroidDownload';
 
 // Android's own brand green, so the link reads as "Android" before the words do.
 const ANDROID_GREEN = '#3DDC84';
@@ -51,6 +52,7 @@ export default function PublicNav() {
   const accessToken = useTokenState((s) => s.accessToken);
   const authContext = useTokenState((s) => s.authContext);
   const accountHome = accessToken && authContext ? ROLE_HOME[authContext] : null;
+  const android = useAndroidDownload(() => navigate(accountHome ?? '/signup'));
 
   const bannerImage = useBrandingState((s) => s.branding.banner_image_data_url);
   // Over the Host's image the bar is dark, so its text and buttons switch to the on-dark colour.
@@ -106,11 +108,13 @@ export default function PublicNav() {
                 </Button>
                 <Button
                   {...androidLinkProps}
+                  onClick={android.onClick}
+                  aria-busy={android.checking}
                   aria-label="Get the Android app"
                   startIcon={<AndroidIcon sx={{ color: ANDROID_GREEN }} />}
                   sx={{ color: linkInk, textTransform: 'uppercase', fontWeight: 500, fontSize: '0.78rem', letterSpacing: '0.08em' }}
                 >
-                  Android app
+                  {android.checking ? 'Checking…' : 'Android app'}
                 </Button>
                 {accountHome ? (
                   <Button
@@ -162,7 +166,7 @@ export default function PublicNav() {
               </ListItemButton>
             </ListItem>
             <ListItem disablePadding>
-              <ListItemButton {...androidLinkProps} onClick={() => setDrawerOpen(false)}>
+              <ListItemButton {...androidLinkProps} aria-busy={android.checking} onClick={(e) => { setDrawerOpen(false); android.onClick(e); }}>
                 <AndroidIcon aria-hidden sx={{ color: ANDROID_GREEN, mr: 1.5, fontSize: 20 }} />
                 <ListItemText primary="Get the Android app" />
               </ListItemButton>
@@ -186,6 +190,7 @@ export default function PublicNav() {
           </Box>
         </Box>
       </Drawer>
+      {android.feedback}
     </>
   );
 }
