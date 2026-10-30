@@ -195,7 +195,9 @@ function Main() {
         {/* Retired directory: the landing carousel replaced it. Redirected, not removed, because
             old links still open it. The embed keeps the page: it has no landing to fall back to. */}
         <Route path='/lawyers' element={<Navigate to='/' replace />} />
-        <Route path={`${EMBED_PREFIX}/lawyers`} element={<LawyersPage />} />
+        <Route element={<EmbedClientLayout />}>
+          <Route path={`${EMBED_PREFIX}/lawyers`} element={<LawyersPage />} />
+        </Route>
         <Route path='/organizations' element={<OrganizationsPage />} />
         <Route
           path='/login'
