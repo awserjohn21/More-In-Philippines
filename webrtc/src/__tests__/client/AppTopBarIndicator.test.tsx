@@ -1,6 +1,7 @@
 import { render, screen, fireEvent } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { ThemeProvider } from '@mui/material';
+import { lighten } from '@mui/material/styles';
 
 import AppTopBar from '../../components/Client/AppTopBar';
 import api from '../../components/Utils/apiClient';
@@ -89,5 +90,66 @@ describe('AppTopBar tab highlight', () => {
 
     expect(pill.style.transition).toContain('transform');
     expect(pill.style.transition).not.toContain('left');
+  });
+
+  it('floats the tab highlight inside the bar as a rounded pill', async () => {
+    renderTopBar();
+    const pill = await screen.findByTestId('tab-indicator');
+
+    expect(pill).toHaveStyle({ top: '50%', height: '56px', borderRadius: '12px' });
+  });
+
+  it('keeps the tab highlight cream, a little lighter than the bar text', async () => {
+    renderTopBar();
+    const pill = await screen.findByTestId('tab-indicator');
+
+    expect(pill).toHaveStyle({ backgroundColor: lighten(lightTheme.palette.brand.onDark, 0.25) });
+  });
+
+  it("fades the clicked tab's label in step with the highlight", async () => {
+    renderTopBar();
+    await screen.findByTestId('tab-indicator');
+
+    const tab = screen.getByRole('button', { name: /My Consultations/ });
+    expect(tab).not.toHaveStyle({ color: lightTheme.palette.brand.sidebar });
+
+    // `navigate` is mocked, so `activeTab` stays `home`: only the click can turn this label dark.
+    fireEvent.click(tab);
+
+    expect(tab.style.transition).toContain('color 260ms');
+    expect(tab).toHaveStyle({ color: lightTheme.palette.brand.sidebar });
+  });
+
+  describe('for users who ask for reduced motion', () => {
+    const realMatchMedia = window.matchMedia;
+
+    beforeEach(() => {
+      window.matchMedia = ((query: string) => ({
+        matches: query.includes('prefers-reduced-motion'),
+        media: query,
+        onchange: null,
+        addListener: jest.fn(),
+        removeListener: jest.fn(),
+        addEventListener: jest.fn(),
+        removeEventListener: jest.fn(),
+        dispatchEvent: jest.fn(),
+      })) as unknown as typeof window.matchMedia;
+    });
+
+    afterEach(() => {
+      window.matchMedia = realMatchMedia;
+    });
+
+    it('holds the highlight and labels still', async () => {
+      renderTopBar();
+      const pill = await screen.findByTestId('tab-indicator');
+      const tab = screen.getByRole('button', { name: /My Consultations/ });
+
+      expect(pill.style.transition).toBe('none');
+      expect(tab.style.transition).toBe('none');
+
+      fireEvent.click(tab);
+      expect(pill.style.transform).toBe('translateX(200px)');
+    });
   });
 });

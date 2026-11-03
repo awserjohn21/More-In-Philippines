@@ -1,10 +1,12 @@
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
+import { ThemeProvider } from '@mui/material';
 
 import AdminMain from '../../components/Admin/AdminMain';
 import LawyerTopBar from '../../components/Admin/LawyerTopBar';
 import api from '../../components/Utils/apiClient';
+import { lightTheme } from '../../theme';
 import { useLoginState, useTokenState } from '../../components/States/AuthStates';
 jest.mock('../../components/Chat/chatLogoutGuard', () => ({ confirmLogoutClearsChat: jest.fn() }));
 import { confirmLogoutClearsChat } from '../../components/Chat/chatLogoutGuard';
@@ -67,13 +69,15 @@ describe('Admin logout', () => {
     mockedApi.post.mockResolvedValue({ data: { message: 'Logout successful' } });
 
     render(
-      <MemoryRouter>
-        {/* LawyerTopBar now lives in a persistent layout route (LawyerLayout,
-            Routes.tsx) rather than being self-rendered by AdminMain — render
-            them together to match. */}
-        <LawyerTopBar activeTab="home" />
-        <AdminMain />
-      </MemoryRouter>
+      <ThemeProvider theme={lightTheme}>
+        <MemoryRouter>
+          {/* LawyerTopBar now lives in a persistent layout route (LawyerLayout,
+              Routes.tsx) rather than being self-rendered by AdminMain — render
+              them together to match. */}
+          <LawyerTopBar activeTab="home" />
+          <AdminMain />
+        </MemoryRouter>
+      </ThemeProvider>
     );
 
     // Logout now lives behind the top bar's avatar menu.
@@ -97,10 +101,12 @@ describe('Admin logout', () => {
     (confirmLogoutClearsChat as jest.Mock).mockResolvedValue(false);
 
     render(
-      <MemoryRouter>
-        <LawyerTopBar activeTab="home" />
-        <AdminMain />
-      </MemoryRouter>
+      <ThemeProvider theme={lightTheme}>
+        <MemoryRouter>
+          <LawyerTopBar activeTab="home" />
+          <AdminMain />
+        </MemoryRouter>
+      </ThemeProvider>
     );
     await userEvent.click(await screen.findByRole('button', { name: 'Lawyer Alice' }));
     await userEvent.click(await screen.findByRole('menuitem', { name: 'Logout' }));
@@ -120,13 +126,15 @@ describe('Admin logout', () => {
     mockedApi.post.mockRejectedValue(new Error('network failure'));
 
     render(
-      <MemoryRouter>
-        {/* LawyerTopBar now lives in a persistent layout route (LawyerLayout,
-            Routes.tsx) rather than being self-rendered by AdminMain — render
-            them together to match. */}
-        <LawyerTopBar activeTab="home" />
-        <AdminMain />
-      </MemoryRouter>
+      <ThemeProvider theme={lightTheme}>
+        <MemoryRouter>
+          {/* LawyerTopBar now lives in a persistent layout route (LawyerLayout,
+              Routes.tsx) rather than being self-rendered by AdminMain — render
+              them together to match. */}
+          <LawyerTopBar activeTab="home" />
+          <AdminMain />
+        </MemoryRouter>
+      </ThemeProvider>
     );
 
     // The user can still click logout even if the backend request fails.

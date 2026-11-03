@@ -1,3 +1,7 @@
+// The bar across the top of every lawyer page, with the Dashboard, Schedule, Clients, Chat,
+// Counsel and Gain tabs. When it misbehaves, the highlighted tab sits on the wrong page or a
+// count is missing. This runs when the lawyer switches tabs, opens alerts or the account
+// menu; they would report the highlight not moving or a missing chat or referral badge.
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
@@ -21,6 +25,7 @@ import {
   useTheme,
   useMediaQuery,
 } from '@mui/material';
+import { lighten } from '@mui/material/styles';
 import MenuIcon from '@mui/icons-material/Menu';
 import HomeOutlinedIcon from '@mui/icons-material/HomeOutlined';
 import CalendarMonthOutlinedIcon from '@mui/icons-material/CalendarMonthOutlined';
@@ -56,6 +61,7 @@ import { useUnreadMessages } from '../../hooks/useUnreadMessages';
 import BrandGlyph from '../Misc/BrandGlyph';
 import { useProductName } from '../States/BrandingState';
 import { confirmLogoutClearsChat } from '../Chat/chatLogoutGuard';
+import { TAB_EASE, TAB_PILL_HEIGHT, TAB_PILL_LIGHTEN, TAB_PILL_RADIUS } from '../Client/AppTopBar';
 
 export type LawyerTab = 'home' | 'schedule' | 'clients' | 'chat' | 'counsel' | 'gain';
 
@@ -124,6 +130,7 @@ export default function LawyerTopBar({ activeTab }: { activeTab: LawyerTab | nul
   const navigate = useNavigate();
   const theme = useTheme();
   const isMobile = useMediaQuery(theme.breakpoints.down('md'));
+  const reduceMotion = useMediaQuery('(prefers-reduced-motion: reduce)', { noSsr: true });
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [notifAnchor, setNotifAnchor] = useState<HTMLElement | null>(null);
   const [avatarAnchor, setAvatarAnchor] = useState<HTMLElement | null>(null);
@@ -246,22 +253,26 @@ export default function LawyerTopBar({ activeTab }: { activeTab: LawyerTab | nul
           </Box>
 
           {!isMobile && (
-            <Box sx={{ flex: 1, position: 'relative', display: 'flex', alignItems: 'flex-end', gap: 0.5, height: '100%', overflowX: 'auto', ml: 2 }}>
+            <Box sx={{ flex: 1, position: 'relative', display: 'flex', alignItems: 'center', gap: 0.5, height: '100%', overflowX: 'auto', ml: 2 }}>
               {/* Sliding active-tab pill — see Client/AppTopBar.tsx for the
-                  rationale. Background matches the destination tab's own
-                  page ground (LAWYER_PAGE_THEME) so the slide visually
-                  "arrives" at the same color the page will be. */}
+                  rationale. It floats inside the bar in one cream for every tab, so
+                  it no longer follows the page ground (LAWYER_PAGE_THEME): Chat's
+                  white page would otherwise give it a different colour. */}
               {indicator && activeTab && (
                 <Box
-                  sx={{
-                    position: 'absolute',
-                    bottom: 0,
+                  data-testid="tab-indicator"
+                  style={{
                     left: indicator.left,
                     width: indicator.width,
-                    height: '100%',
-                    bgcolor: LAWYER_PAGE_THEME[activeTab],
-                    borderRadius: '14px 14px 0 0',
-                    transition: 'left 260ms cubic-bezier(0.4,0,0.2,1), width 260ms cubic-bezier(0.4,0,0.2,1)',
+                    transition: reduceMotion ? 'none' : `left ${TAB_EASE}, width ${TAB_EASE}`,
+                  }}
+                  sx={{
+                    position: 'absolute',
+                    top: '50%',
+                    height: TAB_PILL_HEIGHT,
+                    mt: `-${TAB_PILL_HEIGHT / 2}px`,
+                    bgcolor: lighten(theme.palette.brand.onDark, TAB_PILL_LIGHTEN),
+                    borderRadius: `${TAB_PILL_RADIUS}px`,
                     zIndex: 0,
                   }}
                 />
@@ -274,22 +285,26 @@ export default function LawyerTopBar({ activeTab }: { activeTab: LawyerTab | nul
                     data-tour={`lawyer-tab-${tab}`}
                     ref={(el: HTMLButtonElement | null) => { tabRefs.current[tab] = el; }}
                     onClick={() => goToTab(tab)}
+                    style={{ transition: reduceMotion ? 'none' : `color ${TAB_EASE}` }}
                     sx={{
                       position: 'relative',
                       zIndex: 1,
                       flexDirection: 'column',
+                      justifyContent: 'center',
                       gap: 0.5,
                       minWidth: 0,
+                      height: TAB_PILL_HEIGHT,
                       px: 1.5,
-                      py: 1.4,
-                      borderRadius: '14px 14px 0 0',
+                      py: 0,
+                      borderRadius: `${TAB_PILL_RADIUS}px`,
                       fontSize: '0.72rem',
                       letterSpacing: '0.05em',
                       textTransform: 'none',
                       whiteSpace: 'nowrap',
-                      color: isActive ? 'text.primary' : 'rgba(247,237,228,0.72)',
+                      color: isActive ? 'brand.sidebar' : 'rgba(247,237,228,0.72)',
                       bgcolor: 'transparent',
-                      '&:hover': { color: isActive ? 'text.primary' : 'brand.onDark', bgcolor: isActive ? 'transparent' : 'rgba(255,255,255,0.06)' },
+                      '&:hover': { color: isActive ? 'brand.sidebar' : 'brand.onDark', bgcolor: isActive ? 'transparent' : 'rgba(255,255,255,0.06)' },
+                      '&.Mui-focusVisible': { outline: '2px solid', outlineOffset: '2px', outlineColor: theme.palette.brand.onDark },
                     }}
                   >
                     {tab === 'chat' && unreadMessages > 0 ? (
