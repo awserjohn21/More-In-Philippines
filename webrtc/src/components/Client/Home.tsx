@@ -58,6 +58,7 @@ import JoinSessionPreview from '../Video/JoinSessionPreview';
 import { useMyConsultations } from './useMyConsultations';
 import RescheduleDialog from './Calendar/RescheduleDialog';
 import CancelBookingDialog from './Calendar/CancelBookingDialog';
+import { usePageTitle } from '../Chat/unreadTitle';
 
 // ── Types (Client View data contracts) ────────────────────────────────────
 // Practice-area filtering is backed by GET /db_api/lawyers?specialization=...,
@@ -875,6 +876,7 @@ export function LawyerFilterPanel({
 // Shows the client's Dashboard. Lawyers are fetched again when the practice-area filter
 // changes; a failed fetch shows "Could not load lawyers. Please try again."
 function CHome() {
+  usePageTitle("Dashboard");
   const navigate = useAppNavigate();
   const sheet = useEmbedSheet();
   const theme = useTheme();

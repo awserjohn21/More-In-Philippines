@@ -47,6 +47,7 @@ import type { RoomRow } from "../Utils/RoomUtils"
 import type { BookingResponse } from "./Calendar/LawyerCalendar"
 import { alpha } from "@mui/material/styles";
 import { PhonePager } from "../SuperAdmin/hostChrome";
+import { usePageTitle } from "../Chat/unreadTitle";
 
 // Five cards fit a phone screen; more turns the list into a long scroll.
 const EMBED_PAGE_SIZE = 5
@@ -87,6 +88,7 @@ function greeting(hour: number): string {
 // bookings failed.
 /** Lawyer Home tab: greeting/clock, real-data stat tiles, up-next (static room), agenda, requests rail. */
 const AdminMain = () => {
+    usePageTitle("Dashboard");
     const navigate = useAppNavigate()
     const sheet = useEmbedSheet()
     const embedded = useIsEmbedded()

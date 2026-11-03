@@ -24,6 +24,7 @@ import { PhonePager } from '../SuperAdmin/hostChrome';
 const EMBED_PAGE_SIZE = 5;
 import { paywallFetch } from '../Utils/paywallClient';
 import JoinSessionPreview from '../Video/JoinSessionPreview';
+import { usePageTitle } from '../Chat/unreadTitle';
 
 /** "0h" / "45m" / "1h 45m" — split out so the summary line and tests agree on the wording,
  *  and so a bare "h" after an old-style zero (Cormorant Garamond's "0" reads as "o") is never
@@ -50,6 +51,7 @@ function formatAdviceTime(minutes: number): string {
 // use the server's totals, not just what has loaded. The payment history loads separately and can
 // fail without hiding the rest.
 export default function ConsultationsPage() {
+  usePageTitle("My Consultations");
   const {
     consultations, completed: past, cancelled, totals, hasMore, loadMore, loadingMore,
     loading, error, refetch, resolveLawyerNames, lawyerNameFor,

@@ -47,6 +47,7 @@ import { buildArchiveRows } from "../../Utils/attachmentArchive";
 import { useTokenState } from "../../States/AuthStates";
 import { triggerUnreadRefresh, useConversationListChanged } from "../../../hooks/useUnreadMessages";
 import RefundModal from "./RefundModal";
+import { usePageTitle } from "../../Chat/unreadTitle";
 
 /** Background poll cadence so unread counts / new conversations stay fresh. */
 const CONVERSATIONS_POLL_MS = 15_000;
@@ -128,6 +129,7 @@ function mapConversation(row: ConversationApiRow): Conversation {
 // ─── component ───────────────────────────────────────────────────────────────
 
 export default function LawyerMessages() {
+  usePageTitle("Chat");
   const theme = useTheme();
   const isMobile = useMediaQuery(theme.breakpoints.down("md"));
   // Below lg, a 320px list plus a 380px docked panel leaves the chat too narrow to read, so the

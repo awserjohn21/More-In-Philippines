@@ -13,6 +13,7 @@ import { PAYWALL_SERVER_URL } from '../../../config/api';
 import { CollapsibleSection } from '../../Utils/LawyerPrimitives';
 import MonthlyProBonoCodeManager from '../../ProfileSettings/components/ProBonoCodeManager';
 import { useIsEmbedded } from '../../../hooks/useAppNavigate';
+import { usePageTitle } from '../../Chat/unreadTitle';
 
 interface OnchainPayment {
   payment_id: number;
@@ -59,6 +60,7 @@ const STATUS_COLOR: Record<OnchainPayment['status'], 'success' | 'info' | 'warni
 // Shows pro bono codes and the lawyer's recent on-chain payments. The payment log is read from the
 // payment server, so it can fail on its own while the rest of the page loads.
 export default function GainPage() {
+  usePageTitle("Gain");
   const embedded = useIsEmbedded();
   const [lawyerId, setLawyerId] = useState<number | null>(null);
   const [payments, setPayments] = useState<OnchainPayment[]>([]);
