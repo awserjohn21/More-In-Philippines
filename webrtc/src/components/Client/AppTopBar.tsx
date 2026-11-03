@@ -107,16 +107,23 @@ export default function AppTopBar({ activeTab }: { activeTab: ClientTab }) {
   // Sliding active-tab indicator — measures the active button's real position/
   // width (tabs vary in width, e.g. "My Consultations" vs "Profile", so a
   // fixed-fraction slide wouldn't line up) and animates a pill behind the
-  // tabs to it via a plain CSS transition. This only visibly slides because
-  // AppTopBar now persists across navigation (Routes.tsx's ClientLayout) —
-  // recomputed on every activeTab change and on resize.
+  // tabs to it. This only visibly slides because AppTopBar persists across
+  // navigation (Routes.tsx's ClientLayout).
+  //
+  // The pill follows `shownTab`, set on the click, not `activeTab`, which comes from the URL:
+  // the router applies a navigation as a low-priority update, so the pill waited for the whole
+  // Dashboard to render before it started moving. It slides by transform, which the browser can
+  // run off the main thread, so it keeps moving while the new page renders; animating `left`
+  // froze it whenever React was busy.
   const tabRefs = useRef<Partial<Record<ClientTab, HTMLButtonElement | null>>>({});
+  const [shownTab, setShownTab] = useState<ClientTab>(activeTab);
+  useEffect(() => setShownTab(activeTab), [activeTab]);
   const [indicator, setIndicator] = useState<{ left: number; width: number } | null>(null);
 
 
   useLayoutEffect(() => {
     const measure = () => {
-      const el = tabRefs.current[activeTab];
+      const el = tabRefs.current[shownTab];
       if (el) setIndicator({ left: el.offsetLeft, width: el.offsetWidth });
     };
     measure();
@@ -126,7 +133,7 @@ export default function AppTopBar({ activeTab }: { activeTab: ClientTab }) {
       cancelAnimationFrame(rafId);
       window.removeEventListener('resize', measure);
     };
-  }, [activeTab]);
+  }, [shownTab]);
 
   useEffect(() => {
     let mounted = true;
@@ -262,6 +269,7 @@ export default function AppTopBar({ activeTab }: { activeTab: ClientTab }) {
 
   const goToTab = (tab: ClientTab) => {
     if (tab === 'messages') clearUnread();
+    setShownTab(tab);
     navigate(TAB_ROUTES[tab]);
     setDrawerOpen(false);
   };
@@ -295,15 +303,19 @@ export default function AppTopBar({ activeTab }: { activeTab: ClientTab }) {
                   flash at (0,0) before the first layout pass. */}
               {indicator && (
                 <Box
+                  data-testid="tab-indicator"
+                  style={{
+                    transform: `translateX(${indicator.left}px)`,
+                    width: indicator.width,
+                    transition: 'transform 260ms cubic-bezier(0.4,0,0.2,1), width 260ms cubic-bezier(0.4,0,0.2,1)',
+                  }}
                   sx={{
                     position: 'absolute',
                     bottom: 0,
-                    left: indicator.left,
-                    width: indicator.width,
+                    left: 0,
                     height: '100%',
                     bgcolor: 'background.default',
                     borderRadius: '14px 14px 0 0',
-                    transition: 'left 260ms cubic-bezier(0.4,0,0.2,1), width 260ms cubic-bezier(0.4,0,0.2,1)',
                     zIndex: 0,
                   }}
                 />

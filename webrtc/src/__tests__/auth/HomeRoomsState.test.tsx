@@ -808,7 +808,85 @@ describe('Client home dashboard', () => {
     });
   });
 
+  describe('carousel mounts only nearby cards', () => {
+    const serveLawyers = (count: number) =>
+      mockedApi.get.mockImplementation((url: string) => {
+        if (url === '/db_api/user') return Promise.resolve({ data: { user: { npub: 'npub1client', display_name: 'Alice' } } });
+        if (url === '/db_api/lawyers') return Promise.resolve({ data: manyLawyers(count) });
+        if (url === '/db_api/my_client_bookings') return Promise.resolve({ data: [] });
+        return Promise.reject(new Error(`unexpected url: ${url}`));
+      });
+    const mounted = (n: number) => screen.queryByLabelText(`Atty. Lawyer ${n}`) !== null;
+
+    it('mounts only the cards next to the focused lawyer', async () => {
+      serveLawyers(30);
+      renderHome();
+      await within(await screen.findByTestId('lawyer-roster')).findByText('Atty. Lawyer 1');
+
+      // Two each way on a phone: the visible neighbour, and the one waiting behind it.
+      expect([29, 30, 1, 2, 3].every(mounted)).toBe(true);
+      expect(mounted(10)).toBe(false);
+      expect(screen.getAllByRole('article', { hidden: true })).toHaveLength(5);
+    });
+
+    it('brings the next card in as the carousel moves', async () => {
+      serveLawyers(30);
+      renderHome();
+      await within(await screen.findByTestId('lawyer-roster')).findByText('Atty. Lawyer 1');
+
+      fireEvent.click(screen.getByRole('button', { name: 'Next lawyer' }));
+
+      expect(mounted(4)).toBe(true);
+      expect(mounted(29)).toBe(false);
+      expect(screen.getByText('Lawyer 2 of 30')).toBeInTheDocument();
+    });
+  });
+
   describe('roster session cache', () => {
+    it('keeps a cached lawyer\'s photo while the roster refreshes', async () => {
+      sessionStorage.setItem(
+        'clientDashboardLawyers',
+        JSON.stringify([{ id: '9', npub: 'npub1cachedz', name: 'Cached Attorney', legalName: 'Cached Attorney', image: 'https://img.example/cached.png' }])
+      );
+      mockedApi.get.mockImplementation((url: string) => {
+        if (url === '/db_api/user') return Promise.resolve({ data: { user: { npub: 'npub1client', display_name: 'Alice' } } });
+        if (url === '/db_api/lawyers') return Promise.resolve({ data: [{ id: 9, npub: 'npub1cachedz', verified_name: 'Cached Attorney' }] });
+        if (url === '/db_api/my_client_bookings') return Promise.resolve({ data: [] });
+        return Promise.reject(new Error(`unexpected url: ${url}`));
+      });
+      renderHome();
+      await waitFor(() => expect(mockedApi.get).toHaveBeenCalledWith('/db_api/lawyers', expect.anything()));
+      await act(async () => {});
+
+      const photo = screen.getByLabelText('Atty. Cached Attorney').querySelector('img');
+      expect(photo).toHaveAttribute('src', 'https://img.example/cached.png');
+    });
+
+    it('does not re-render the cards when a refresh brings nothing new', async () => {
+      const cached = [1, 2, 3].map((n) => ({ id: String(n), npub: `npub1same${n}`, name: `Same ${n}`, legalName: `Same ${n}`, image: '' }));
+      sessionStorage.setItem('clientDashboardLawyers', JSON.stringify(cached));
+      let release!: () => void;
+      const held = new Promise<void>((resolve) => { release = resolve; });
+      mockedApi.get.mockImplementation((url: string) => {
+        if (url === '/db_api/user') return Promise.resolve({ data: { user: { npub: 'npub1client', display_name: 'Alice' } } });
+        if (url === '/db_api/lawyers') {
+          return held.then(() => ({ data: cached.map((l) => ({ id: Number(l.id), npub: l.npub, verified_name: l.legalName })) }));
+        }
+        if (url === '/db_api/my_client_bookings') return Promise.resolve({ data: [] });
+        return Promise.reject(new Error(`unexpected url: ${url}`));
+      });
+      renderHome();
+      await screen.findByLabelText('Atty. Same 1');
+      await act(async () => {});
+
+      mockAvatarRenders = 0;
+      await act(async () => { release(); });
+
+      // Same lawyers as the cache already shows: swapping in equal-looking new objects would
+      // rebuild every card while the tab highlight is still sliding.
+      expect(mockAvatarRenders).toBe(0);
+    });
+
     it('renders instantly from the session cache, skipping the loading state', async () => {
       sessionStorage.setItem(
         'clientDashboardLawyers',

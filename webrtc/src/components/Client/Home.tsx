@@ -169,6 +169,33 @@ function persistCachedLawyers(lawyers: Lawyer[]) {
   }
 }
 
+/** Whether two roster entries show the same thing. Merges hand back the previous object when
+ *  they do, so the memoised carousel cards skip a render that would change nothing. */
+function sameLawyer(a: Lawyer, b: Lawyer): boolean {
+  return (
+    a.id === b.id &&
+    a.npub === b.npub &&
+    a.name === b.name &&
+    a.legalName === b.legalName &&
+    a.image === b.image &&
+    a.about === b.about &&
+    a.address === b.address &&
+    a.geohash === b.geohash &&
+    a.hasBadge === b.hasBadge
+  );
+}
+
+/** `next` with the old object's identity wherever nothing changed, and the old array itself when
+ *  every entry and the order are unchanged. */
+function keepUnchanged(prev: Lawyer[], next: Lawyer[]): Lawyer[] {
+  const byId = new Map(prev.map(l => [l.id, l]));
+  const merged = next.map(l => {
+    const old = byId.get(l.id);
+    return old && sameLawyer(old, l) ? old : l;
+  });
+  return merged.length === prev.length && merged.every((l, i) => l === prev[i]) ? prev : merged;
+}
+
 // Cosmetic display only — navigation always uses the real room id as-is.
 // Matches the app's own SAL-XXXX-XX room-code convention (see genRoom())
 // for seed rows whose id is a bare number.
@@ -270,6 +297,9 @@ const CAROUSEL = {
   wide: { width: 340, height: 300, spacing: 356, range: 2, neighbourOpacity: 0.92 },
   narrow: { width: 280, height: 344, spacing: 292, range: 1, neighbourOpacity: 0.55 },
 } as const;
+/** Cards kept mounted past the last visible one: a card sliding in still starts from its old spot,
+ *  while the rest of a long roster is not built at all. */
+const MOUNTED_BEYOND_RANGE = 1;
 const SLIDE_MS = 620;
 /** Longer than the slide, so the carousel is at rest between moves: with a shorter gap it is
  *  always animating, and a slow device drops frames (measured under CPU throttling). */
@@ -1155,7 +1185,18 @@ function CHome() {
           image: '',
           hasBadge: l.has_badge,
         }));
-        setLawyers(initial);
+        // The profile fields come from the relays, not this reply: starting from `''` blanked
+        // every photo the cache had already put on screen, to be fetched again a moment later.
+        setLawyers(prev => {
+          const known = new Map(prev.map(l => [l.id, l]));
+          return keepUnchanged(
+            prev,
+            initial.map(l => {
+              const old = known.get(l.id);
+              return old ? { ...l, image: old.image, about: old.about, address: old.address, geohash: old.geohash } : l;
+            }),
+          );
+        });
         setIsLawyersLoading(false);
         lawyersFetchedForRef.current = selectedArea;
 
@@ -1182,18 +1223,21 @@ function CHome() {
           const profiles = await fetchMetadataMany([...hexByNpub.values()]);
           if (cancelled) return;
           setLawyers(prev =>
-            prev.map(entry => {
-              const meta = entry.npub ? profiles.get(hexByNpub.get(entry.npub) ?? '') : undefined;
-              if (!meta) return entry;
-              return {
-                ...entry,
-                name: entry.legalName ?? displayNameFromMetadata(meta) ?? entry.name,
-                image: meta.picture || entry.image,
-                about: sanitizeBio(meta.about || entry.about),
-                address: meta.address || entry.address,
-                geohash: meta.geohash || entry.geohash,
-              };
-            })
+            keepUnchanged(
+              prev,
+              prev.map(entry => {
+                const meta = entry.npub ? profiles.get(hexByNpub.get(entry.npub) ?? '') : undefined;
+                if (!meta) return entry;
+                return {
+                  ...entry,
+                  name: entry.legalName ?? displayNameFromMetadata(meta) ?? entry.name,
+                  image: meta.picture || entry.image,
+                  about: sanitizeBio(meta.about || entry.about),
+                  address: meta.address || entry.address,
+                  geohash: meta.geohash || entry.geohash,
+                };
+              }),
+            )
           );
         } catch {
           // Unreachable relays leave the fallback names; that is not a roster failure.
@@ -1658,6 +1702,7 @@ function CHome() {
                   let offset = i - currentCard;
                   offset = ((offset % rosterCount) + rosterCount) % rosterCount;
                   if (offset > rosterCount / 2) offset -= rosterCount;
+                  if (Math.abs(offset) > carousel.range + MOUNTED_BEYOND_RANGE) return null;
                   return (
                     <CarouselSlide
                       key={lawyer.id}
