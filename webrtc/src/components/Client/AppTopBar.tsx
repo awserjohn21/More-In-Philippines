@@ -22,8 +22,6 @@ import {
   ListItemText,
   ListItemIcon,
   Divider,
-  Menu,
-  MenuItem,
   useTheme,
   useMediaQuery,
 } from '@mui/material';
@@ -37,6 +35,7 @@ import LightModeOutlinedIcon from '@mui/icons-material/LightModeOutlined';
 import DarkModeOutlinedIcon from '@mui/icons-material/DarkModeOutlined';
 import LogoutIcon from '@mui/icons-material/Logout';
 import PrivacyTipOutlinedIcon from '@mui/icons-material/PrivacyTipOutlined';
+import KeyboardArrowDownRoundedIcon from '@mui/icons-material/KeyboardArrowDownRounded';
 import api from '../Utils/apiClient';
 import { convertToHex, fetchMetadata } from '../Utils/NostrUtilsGlobal';
 import { useTokenState } from '../States/AuthStates';
@@ -61,6 +60,7 @@ import {
 } from '../Utils/notificationsApi';
 import NotificationBody from './NotificationBody';
 import BrandGlyph from '../Misc/BrandGlyph';
+import AccountMenu, { AccountIdentity, logoutColor, logoutHint } from '../Misc/AccountMenu';
 import { useProductName } from '../States/BrandingState';
 import { confirmLogoutClearsChat } from '../Chat/chatLogoutGuard';
 
@@ -110,6 +110,8 @@ export default function AppTopBar({ activeTab }: { activeTab: ClientTab }) {
   const [notifAnchor, setNotifAnchor] = useState<HTMLElement | null>(null);
   const [avatarAnchor, setAvatarAnchor] = useState<HTMLElement | null>(null);
   const [displayName, setDisplayName] = useState('');
+  const accountNpub = useTokenState((s) => s.npub);
+  const logoutNote = logoutHint();
   const [unreadNotifications, setUnreadNotifications] = useState(0);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
 
@@ -414,7 +416,23 @@ export default function AppTopBar({ activeTab }: { activeTab: ClientTab }) {
           {!isMobile && (
             <Button
               onClick={(e) => setAvatarAnchor(e.currentTarget)}
-              sx={{ ml: 1, textTransform: 'none', color: 'brand.onDark' }}
+              aria-haspopup="menu"
+              aria-controls={avatarAnchor ? 'client-account-menu' : undefined}
+              aria-expanded={Boolean(avatarAnchor)}
+              sx={{
+                ml: 1,
+                textTransform: 'none',
+                color: 'brand.onDark',
+                bgcolor: avatarAnchor ? 'rgba(255,255,255,0.12)' : undefined,
+              }}
+              endIcon={
+                <KeyboardArrowDownRoundedIcon
+                  sx={{
+                    transform: avatarAnchor ? 'rotate(180deg)' : 'none',
+                    transition: reduceMotion ? 'none' : 'transform 160ms',
+                  }}
+                />
+              }
               startIcon={
                 <Avatar
                   data-testid="user-avatar"
@@ -428,20 +446,16 @@ export default function AppTopBar({ activeTab }: { activeTab: ClientTab }) {
             </Button>
           )}
 
-          <Menu anchorEl={avatarAnchor} open={Boolean(avatarAnchor)} onClose={() => setAvatarAnchor(null)}>
-            <MenuItem onClick={() => { setAvatarAnchor(null); navigate('/profile'); }}>
-              <ListItemIcon><PersonOutlineIcon fontSize="small" /></ListItemIcon>
-              Profile
-            </MenuItem>
-            <MenuItem onClick={() => { setAvatarAnchor(null); navigate('/privacy'); }}>
-              <ListItemIcon><PrivacyTipOutlinedIcon fontSize="small" /></ListItemIcon>
-              Privacy Notice
-            </MenuItem>
-            <MenuItem onClick={() => { setAvatarAnchor(null); handleLogout(); }}>
-              <ListItemIcon><LogoutIcon fontSize="small" /></ListItemIcon>
-              Logout
-            </MenuItem>
-          </Menu>
+          <AccountMenu
+            id="client-account-menu"
+            anchorEl={avatarAnchor}
+            onClose={() => setAvatarAnchor(null)}
+            name={displayName || 'User'}
+            roleLabel="Client"
+            npub={accountNpub}
+            profilePath="/profile"
+            onLogout={handleLogout}
+          />
         </Toolbar>
       </AppBar>
 
@@ -515,9 +529,7 @@ export default function AppTopBar({ activeTab }: { activeTab: ClientTab }) {
               </Typography>
             </Box>
           </ListItem>
-          <ListItem>
-            <ListItemText primary={`Hi, ${displayName}`} />
-          </ListItem>
+          <AccountIdentity name={displayName || 'User'} roleLabel="Client" npub={accountNpub} />
           <Divider />
           {TAB_ITEMS.map(({ tab, label, icon }) => (
             <ListItemButton
@@ -545,9 +557,23 @@ export default function AppTopBar({ activeTab }: { activeTab: ClientTab }) {
             <ListItemIcon sx={{ minWidth: 36, color: 'inherit' }}><PersonOutlineIcon fontSize="small" /></ListItemIcon>
             <ListItemText primary="Profile" />
           </ListItemButton>
-          <ListItemButton onClick={handleLogout}>
+          <ListItemButton onClick={() => { setDrawerOpen(false); navigate('/privacy'); }}>
+            <ListItemIcon sx={{ minWidth: 36, color: 'inherit' }}><PrivacyTipOutlinedIcon fontSize="small" /></ListItemIcon>
+            <ListItemText primary="Privacy Notice" />
+          </ListItemButton>
+          <Divider />
+          <ListItemButton
+            aria-label="Logout"
+            aria-describedby={logoutNote ? 'client-drawer-logout-hint' : undefined}
+            onClick={handleLogout}
+            sx={{ color: logoutColor }}
+          >
             <ListItemIcon sx={{ minWidth: 36, color: 'inherit' }}><LogoutIcon fontSize="small" /></ListItemIcon>
-            <ListItemText primary="Logout" />
+            <ListItemText
+              primary="Logout"
+              secondary={logoutNote}
+              slotProps={{ secondary: { id: 'client-drawer-logout-hint' } }}
+            />
           </ListItemButton>
         </List>
       </Drawer>

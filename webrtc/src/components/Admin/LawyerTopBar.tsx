@@ -20,8 +20,6 @@ import {
   ListItemText,
   ListItemIcon,
   Divider,
-  Menu,
-  MenuItem,
   useTheme,
   useMediaQuery,
 } from '@mui/material';
@@ -59,6 +57,7 @@ import { InitialsAvatar } from '../Utils/LawyerPrimitives';
 import VerifiedBadge from '../Utils/VerifiedBadge';
 import { useUnreadMessages } from '../../hooks/useUnreadMessages';
 import BrandGlyph from '../Misc/BrandGlyph';
+import AccountMenu, { AccountIdentity, logoutColor, logoutHint } from '../Misc/AccountMenu';
 import { useProductName } from '../States/BrandingState';
 import { confirmLogoutClearsChat } from '../Chat/chatLogoutGuard';
 import { TAB_EASE, TAB_PILL_HEIGHT, TAB_PILL_LIGHTEN, TAB_PILL_RADIUS } from '../Client/AppTopBar';
@@ -136,6 +135,8 @@ export default function LawyerTopBar({ activeTab }: { activeTab: LawyerTab | nul
   const [avatarAnchor, setAvatarAnchor] = useState<HTMLElement | null>(null);
   const [isApproved, setIsApproved] = useState(false);
   const [displayName, setDisplayName] = useState('');
+  const accountNpub = useTokenState((s) => s.npub);
+  const logoutNote = logoutHint();
   // One source for the bell and both badges — the bar used to poll approvals on its own,
   // which could disagree with the Requests rail about what was outstanding.
   const notifications = useLawyerNotifications();
@@ -371,7 +372,14 @@ export default function LawyerTopBar({ activeTab }: { activeTab: LawyerTab | nul
             </Badge>
           </IconButton>
 
-          <IconButton onClick={(e) => setAvatarAnchor(e.currentTarget)} sx={{ p: 0 }} aria-label={displayName || 'Attorney'}>
+          <IconButton
+            onClick={(e) => setAvatarAnchor(e.currentTarget)}
+            sx={{ p: 0 }}
+            aria-label={displayName || 'Attorney'}
+            aria-haspopup="menu"
+            aria-controls={avatarAnchor ? 'lawyer-account-menu' : undefined}
+            aria-expanded={Boolean(avatarAnchor)}
+          >
             <VerifiedBadge verified={isApproved} avatarSize={36}>
               <InitialsAvatar
                 name={displayName || 'Attorney'}
@@ -381,20 +389,17 @@ export default function LawyerTopBar({ activeTab }: { activeTab: LawyerTab | nul
             </VerifiedBadge>
           </IconButton>
 
-          <Menu anchorEl={avatarAnchor} open={Boolean(avatarAnchor)} onClose={() => setAvatarAnchor(null)}>
-            <MenuItem onClick={() => { setAvatarAnchor(null); navigate('/admin/profile'); }}>
-              <ListItemIcon><PersonOutlineIcon fontSize="small" /></ListItemIcon>
-              Profile
-            </MenuItem>
-            <MenuItem onClick={() => { setAvatarAnchor(null); navigate('/privacy'); }}>
-              <ListItemIcon><PrivacyTipOutlinedIcon fontSize="small" /></ListItemIcon>
-              Privacy Notice
-            </MenuItem>
-            <MenuItem onClick={() => { setAvatarAnchor(null); handleLogout(); }}>
-              <ListItemIcon><LogoutIcon fontSize="small" /></ListItemIcon>
-              Logout
-            </MenuItem>
-          </Menu>
+          <AccountMenu
+            id="lawyer-account-menu"
+            anchorEl={avatarAnchor}
+            onClose={() => setAvatarAnchor(null)}
+            name={displayName || 'Attorney'}
+            roleLabel="Attorney"
+            npub={accountNpub}
+            verified={isApproved}
+            profilePath="/admin/profile"
+            onLogout={handleLogout}
+          />
         </Toolbar>
       </AppBar>
 
@@ -475,9 +480,7 @@ export default function LawyerTopBar({ activeTab }: { activeTab: LawyerTab | nul
               </Typography>
             </Box>
           </Box>
-          <Box sx={{ px: 2, py: 1.5 }}>
-            <Typography variant="body2" sx={{ fontWeight: 600 }}>{displayName || 'Attorney'}</Typography>
-          </Box>
+          <AccountIdentity name={displayName || 'Attorney'} roleLabel="Attorney" npub={accountNpub} verified={isApproved} />
           <Divider />
           {TAB_ITEMS.map(({ tab, label, icon }) => (
             <ListItemButton key={tab} selected={activeTab === tab} onClick={() => goToTab(tab)}>
@@ -503,9 +506,23 @@ export default function LawyerTopBar({ activeTab }: { activeTab: LawyerTab | nul
             <ListItemIcon sx={{ minWidth: 36, color: 'inherit' }}><PersonOutlineIcon fontSize="small" /></ListItemIcon>
             <ListItemText primary="Profile" />
           </ListItemButton>
-          <ListItemButton onClick={handleLogout}>
+          <ListItemButton onClick={() => { setDrawerOpen(false); navigate('/privacy'); }}>
+            <ListItemIcon sx={{ minWidth: 36, color: 'inherit' }}><PrivacyTipOutlinedIcon fontSize="small" /></ListItemIcon>
+            <ListItemText primary="Privacy Notice" />
+          </ListItemButton>
+          <Divider />
+          <ListItemButton
+            aria-label="Logout"
+            aria-describedby={logoutNote ? 'lawyer-drawer-logout-hint' : undefined}
+            onClick={handleLogout}
+            sx={{ color: logoutColor }}
+          >
             <ListItemIcon sx={{ minWidth: 36, color: 'inherit' }}><LogoutIcon fontSize="small" /></ListItemIcon>
-            <ListItemText primary="Logout" />
+            <ListItemText
+              primary="Logout"
+              secondary={logoutNote}
+              slotProps={{ secondary: { id: 'lawyer-drawer-logout-hint' } }}
+            />
           </ListItemButton>
         </List>
       </Drawer>
