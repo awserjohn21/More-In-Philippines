@@ -162,6 +162,10 @@ These are load-bearing and each cost real debugging time.
   see whether a migration landed, look for what it created (`\dt`, `\d+ table`).
 - **Code that stops using a structure ships one deploy before the migration that
   drops it**, so the rollback image still runs on the new schema.
+- **`webrtc/public/app/version.json` is a release contract with the MoreInLaw Android
+  app.** Raise `version` only AFTER the new APK has replaced the old one on Google Drive:
+  raised first, phones download the old APK and reject it as "not the new version". Never
+  lower it. Notes are plain words, at most 500 characters.
 - **`audit_logs.category` is a DB `CHECK`, and writes are fire-and-forget**, so a
   category missing from it silently drops the event. It has broken three times:
   every migration that touches it must write the **full union** of every category.
