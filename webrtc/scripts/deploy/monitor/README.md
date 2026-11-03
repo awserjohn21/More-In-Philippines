@@ -36,7 +36,9 @@ device's setting), Light and Dark, remembered per browser. The finer facts
   fails a few of a part's ~400 daily checks, which is not an outage.
 - **CI**, laid out like GitHub Actions: runs of the last two days, filterable
   by repository, with status, title, commit, author, branch, age and length,
-  and one line for the two runners and the queue. A run opens to its jobs, a
+  one line for the two runners, and the queue in start order with each run's
+  estimated start and end (a repository filter keeps a run's place in the
+  whole line, since both share the runners). A run opens to its jobs, a
   job to its steps and their log, with the failed step open. A job's log
   arrives when the job ends, since ngit-ci publishes it with the job's result,
   and can be only the end of a long log, shown as "Earlier output".
