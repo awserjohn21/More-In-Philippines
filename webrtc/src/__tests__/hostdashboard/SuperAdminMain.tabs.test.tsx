@@ -6,6 +6,7 @@ import SuperAdminMain from '../../components/SuperAdmin/SuperAdminMain';
 import { useTabPermissionState } from '../../components/States/TabPermissionStates';
 import { setActiveAuthContext } from '../../components/Utils/AuthContext';
 import { useThemeState } from '../../components/States/ThemeState';
+import { useUnreadTitleCount } from '../../components/Chat/unreadTitle';
 
 jest.mock('../../components/Utils/apiClient', () => ({
   __esModule: true,
@@ -170,5 +171,53 @@ describe('SuperAdminMain tab gating', () => {
 
     fireEvent.click(toggle);
     expect(useThemeState.getState().mode).toBe('light');
+  });
+});
+
+describe('SuperAdminMain tab title', () => {
+  beforeEach(() => {
+    mockedApi.get.mockReset();
+    useTabPermissionState.getState().reset();
+    setActiveAuthContext('paralegal');
+  });
+  afterEach(() => useUnreadTitleCount.setState({ unread: 0, label: null }));
+
+  it('names the open tab once the matrix says it is granted', async () => {
+    mockedApi.get.mockResolvedValue({ data: { tab_keys: ['schedule'] } });
+
+    renderAt('/host/schedule');
+
+    await screen.findByText('Schedule pane');
+    expect(useUnreadTitleCount.getState().label).toBe('Calendar');
+  });
+
+  it('says the tab is not available when the account has no access to it', async () => {
+    mockedApi.get.mockResolvedValue({ data: { tab_keys: ['badge'] } });
+
+    renderAt('/host/accounts');
+
+    await screen.findByText(/tab not available/i);
+    expect(useUnreadTitleCount.getState().label).toBe('Tab not available');
+  });
+
+  it('keeps the plain product name while the matrix is loading, so a granted tab is never announced as denied', async () => {
+    let resolveRequest: (value: unknown) => void = () => {};
+    mockedApi.get.mockReturnValue(new Promise((resolve) => { resolveRequest = resolve; }));
+
+    renderAt('/host/accounts');
+
+    expect(useUnreadTitleCount.getState().label).toBeNull();
+
+    resolveRequest({ data: { tab_keys: [] } });
+    await waitFor(() => expect(useTabPermissionState.getState().status).toBe('ready'));
+  });
+
+  it('keeps the plain product name when the matrix cannot be fetched', async () => {
+    mockedApi.get.mockRejectedValue(new Error('network down'));
+
+    renderAt('/host/lawyers');
+
+    await screen.findByText('error');
+    expect(useUnreadTitleCount.getState().label).toBeNull();
   });
 });
