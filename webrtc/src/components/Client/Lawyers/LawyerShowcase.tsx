@@ -257,7 +257,7 @@ export default function LawyerShowcase({
       ref={top}
       sx={{ scrollMarginTop: 8, ...(fit ? { flex: '1 1 auto', minHeight: 0, display: 'flex', flexDirection: 'column' } : {}) }}
     >
-      <Box ref={setListArea} sx={fit ? { flex: '1 1 auto', minHeight: 0, overflow: 'hidden' } : undefined}>
+      <Box ref={setListArea} sx={fit ? { flex: '1 1 auto', minHeight: 0, overflow: 'hidden', overscrollBehaviorY: 'contain' } : undefined}>
       <Box
         role="list"
         aria-label="Verified lawyers"

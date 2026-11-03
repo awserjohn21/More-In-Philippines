@@ -107,6 +107,23 @@ describe("landing bands", () => {
     expect(within(footer).getByText(ANDROID_FOOTER_NOTICE)).toBeInTheDocument();
   });
 
+  it("the lawyer section does not chain a bounce to the page behind it", async () => {
+    renderApp();
+    await screen.findByTestId("public-nav");
+    const section = document.querySelector('section[aria-labelledby="landing-lawyers"]');
+    expect(section).toHaveStyle({ overscrollBehaviorY: "contain" });
+  });
+
+  it("paints the body in the desk colour while mounted, so a bounce shows no strip", async () => {
+    const before = document.body.style.backgroundColor;
+    const { unmount } = renderApp();
+    await screen.findByTestId("public-nav");
+    expect(document.body.style.backgroundColor).not.toBe(before);
+    expect(document.body).toHaveStyle({ backgroundColor: lightTheme.palette.brand.desk });
+    unmount();
+    expect(document.body.style.backgroundColor).toBe(before);
+  });
+
   it("footer has no Android download", async () => {
     renderApp();
     const footer = await screen.findByRole("contentinfo");
