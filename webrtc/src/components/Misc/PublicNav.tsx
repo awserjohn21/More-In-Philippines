@@ -114,7 +114,7 @@ export default function PublicNav() {
                   startIcon={<AndroidIcon sx={{ color: ANDROID_GREEN }} />}
                   sx={{ color: linkInk, textTransform: 'uppercase', fontWeight: 500, fontSize: '0.78rem', letterSpacing: '0.08em' }}
                 >
-                  {android.checking ? 'Checking…' : 'Android app'}
+                  {android.checking ? 'Checking…' : 'Android™ app'}
                 </Button>
                 {accountHome ? (
                   <Button
@@ -168,7 +168,7 @@ export default function PublicNav() {
             <ListItem disablePadding>
               <ListItemButton {...androidLinkProps} aria-busy={android.checking} onClick={(e) => { setDrawerOpen(false); android.onClick(e); }}>
                 <AndroidIcon aria-hidden sx={{ color: ANDROID_GREEN, mr: 1.5, fontSize: 20 }} />
-                <ListItemText primary="Get the Android app" />
+                <ListItemText primary="Get the Android™ app" />
               </ListItemButton>
             </ListItem>
           </List>

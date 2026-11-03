@@ -2,6 +2,7 @@ import { render, screen, fireEvent, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { ThemeProvider } from "@mui/material/styles";
 import { lightTheme } from "../../theme";
+import { ANDROID_ROBOT_CC_NOTICE, ANDROID_TRADEMARK_NOTICE } from "../../config/androidApp";
 import AboutPage from "../../components/About/AboutPage";
 import { EMPTY_BRANDING, useBrandingState } from "../../components/States/BrandingState";
 
@@ -69,5 +70,17 @@ describe("About page", () => {
     // The site footer's "© All rights reserved" covers the site's content, not the code.
     const licence = screen.getByRole("region", { name: "Software licence" });
     expect(within(licence).queryByText(/all rights reserved/i)).toBeNull();
+  });
+
+  it("has a Trademarks section with Google's Android notices and the licence link", () => {
+    renderPage();
+    expect(screen.getByRole("heading", { name: "Trademarks" })).toBeInTheDocument();
+    expect(screen.getByText(ANDROID_TRADEMARK_NOTICE)).toBeInTheDocument();
+    // The licence name is a link inside the sentence, so match the paragraph by its whole text.
+    expect(screen.getByText((_, el) => el?.tagName === "P" && el.textContent === ANDROID_ROBOT_CC_NOTICE)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Creative Commons 3.0 Attribution License" })).toHaveAttribute(
+      "href",
+      "https://creativecommons.org/licenses/by/3.0/",
+    );
   });
 });

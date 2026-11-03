@@ -91,6 +91,12 @@ t_push_refuses_outdated_guard() {
   refused 1 push
 }
 
+t_the_install_text_never_moves_a_marked_guard_aside() {
+  own; echo '# old' >"$T/work/.git/hooks/pre-push"
+  refused 1 push
+  grep -q "grep -q '^# moreinlaw-push-guard'" "$T/out" || fail "install text: $(cat "$T/out")"
+}
+
 t_push_refuses_empty_work() {
   install_guard; w switch -q -c dev4
   refused 1 push
