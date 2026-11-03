@@ -24,6 +24,16 @@ const CARD_H = 240;
 const MIN_H = 180;
 const GAP = 16;
 
+/** Columns, rows and row height that fill a list area of `width` x `height` px with cards. */
+export function fitLawyerGrid(width: number, height: number, minCols: number): { cols: number; rows: number; height: number } {
+  const h = height - 16; // 16 = the grid's vertical padding (py: 1)
+  const cols = Math.max(minCols, Math.ceil((width + GAP) / (MAX_W + GAP)));
+  const maxH = Math.max(MIN_H, ((width - (cols - 1) * GAP) / cols) * MAX_ASPECT);
+  const mostRows = Math.max(1, Math.floor((h + GAP) / (MIN_H + GAP)));
+  const rows = Math.min(mostRows, Math.max(FIT_ROWS, Math.ceil((h + GAP) / (maxH + GAP))));
+  return { cols, rows, height: Math.max(MIN_H, Math.floor((h - (rows - 1) * GAP) / rows)) };
+}
+
 /** Landing-page lawyer listing: approved lawyers from `/db_api/lawyers`, enriched with Nostr
  *  kind-0 profiles, one page at a time: profile cards in a grid, a tile gallery on a phone.
  *  `query` matches name or practice area; `area` keeps lawyers listing that exact area. */
@@ -63,12 +73,7 @@ export default function LawyerShowcase({
     if (!fit || !el || typeof ResizeObserver === 'undefined') return;
     const ro = new ResizeObserver(([entry]) => {
       const { width, height } = entry.contentRect;
-      const h = height - 16; // 16 = the grid's vertical padding (py: 1)
-      const cols = Math.max(minCols, Math.ceil((width + GAP) / (MAX_W + GAP)));
-      const maxH = Math.max(MIN_H, ((width - (cols - 1) * GAP) / cols) * MAX_ASPECT);
-      const mostRows = Math.max(1, Math.floor((h + GAP) / (MIN_H + GAP)));
-      const rows = Math.min(mostRows, Math.max(FIT_ROWS, Math.ceil((h + GAP) / (maxH + GAP))));
-      setFitRows({ cols, rows, height: Math.max(MIN_H, Math.floor((h - (rows - 1) * GAP) / rows)) });
+      setFitRows(fitLawyerGrid(width, height, minCols));
     });
     ro.observe(el);
     return () => ro.disconnect();
@@ -252,7 +257,7 @@ export default function LawyerShowcase({
       ref={top}
       sx={{ scrollMarginTop: 8, ...(fit ? { flex: '1 1 auto', minHeight: 0, display: 'flex', flexDirection: 'column' } : {}) }}
     >
-      <Box ref={setListArea} sx={fit ? { flex: '1 1 auto', minHeight: 0, overflow: 'hidden' } : undefined}>
+      <Box ref={setListArea} sx={fit ? { flex: '1 1 auto', minHeight: 0, overflow: 'hidden', overscrollBehaviorY: 'contain' } : undefined}>
       <Box
         role="list"
         aria-label="Verified lawyers"

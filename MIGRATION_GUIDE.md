@@ -170,7 +170,7 @@ From the new clone:
 
 ```bash
 h="$(git rev-parse --git-path hooks)"
-[ -e "$h/pre-push.previous" ] || [ ! -e "$h/pre-push" ] || mv "$h/pre-push" "$h/pre-push.previous"
+[ ! -e "$h/pre-push" ] || grep -q '^# moreinlaw-push-guard' "$h/pre-push" || mv "$h/pre-push" "$h/pre-push.previous"
 cp webrtc/scripts/gitworkshop/hooks/pre-push "$h/pre-push"
 ```
 
