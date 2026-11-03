@@ -311,7 +311,9 @@ const TOOLBAR_CONTROL_HEIGHT = { xs: 44, sm: 36 } as const;
 /** An `xl` screen has room for a fifth column, so the page grows past the 1200px container. */
 const DASHBOARD_WIDTH_SX = { maxWidth: { xl: 1536 } } as const;
 const VISUALLY_HIDDEN = {
-  position: 'absolute', width: 1, height: 1, p: 0, m: '-1px', overflow: 'hidden', clip: 'rect(0 0 0 0)', whiteSpace: 'nowrap', border: 0,
+  // '1px', never the number 1: in `sx` that is 100%, a window-tall box that clipped away but still
+  // stretched the page with a screenful of blank scroll.
+  position: 'absolute', width: '1px', height: '1px', p: 0, m: '-1px', overflow: 'hidden', clip: 'rect(0 0 0 0)', whiteSpace: 'nowrap', border: 0,
 } as const;
 
 // Same band as the landing page's LawyerProfileCard, so a Host's accent and sidebar colours
@@ -1341,7 +1343,7 @@ function CHome() {
   } as const;
 
   return (
-    <Box sx={{ minHeight: '100vh', display: 'flex', flexDirection: 'column' }}>
+    <Box data-testid="client-dashboard">
       <Container maxWidth="lg" sx={{ pt: 4, ...DASHBOARD_WIDTH_SX }}>
         {/* Upcoming Consultation Ribbon */}
         <UpcomingRibbon consultation={upNextConsultation} />
@@ -1553,7 +1555,7 @@ function CHome() {
       {/* Lawyer roster. The carousel is its own full-width section rather than a breakout
           from the Container: a `100vw` breakout counts the vertical scrollbar and pushed the
           page into a horizontal scroll. */}
-      <Box data-testid="lawyer-roster" sx={{ mb: 5 }}>
+      <Box data-testid="lawyer-roster" sx={{ mb: 3 }}>
         {isLawyersLoading ? (
           <CarouselSkeleton config={carousel} wide={isWideCarousel} reduceMotion={reduceMotion} />
         ) : lawyersError ? (
@@ -1694,9 +1696,9 @@ function CHome() {
         )}
       </Box>
 
-      <Container maxWidth="lg" sx={{ pb: 4, flex: 1, ...DASHBOARD_WIDTH_SX }}>
+      <Container maxWidth="lg" sx={{ pb: 4, ...DASHBOARD_WIDTH_SX }}>
         {/* Section: My Consultations */}
-        <Box data-testid="my-consultations-strip" sx={{ mb: 4 }}>
+        <Box data-testid="my-consultations-strip">
           <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 1.5, mb: 2 }}>
             <Typography
               component="h2"

@@ -702,6 +702,31 @@ describe('Client home dashboard', () => {
     });
   });
 
+  it('ends the page where its content ends instead of stretching to the window height', async () => {
+    mockedApi.get.mockImplementation((url: string) => {
+      if (url === '/db_api/user') return Promise.resolve({ data: { user: { npub: 'npub1client', display_name: 'Alice' } } });
+      if (url === '/db_api/lawyers') return Promise.resolve({ data: [] });
+      if (url === '/db_api/my_client_bookings') return Promise.resolve({ data: [] });
+      return Promise.reject(new Error(`unexpected url: ${url}`));
+    });
+    renderHome();
+
+    const page = await screen.findByTestId('client-dashboard');
+    // A client with no bookings saw a screenful of empty space under "My Consultations".
+    expect(getComputedStyle(page).minHeight).not.toBe('100vh');
+    expect(getComputedStyle(screen.getByTestId('my-consultations-strip').parentElement as HTMLElement).flexGrow).not.toBe('1');
+  });
+
+  // `width: 1` in MUI's `sx` is 100%, not 1px: the screen-reader-only lines were as tall as the
+  // window, clipped out of sight but still stretching the page with a screenful of blank scroll.
+  it('keeps the screen-reader-only carousel position line one pixel tall', async () => {
+    renderHome();
+
+    const line = await screen.findByText(/^Lawyer 1 of 4$/);
+    expect(getComputedStyle(line).height).toBe('1px');
+    expect(getComputedStyle(line).width).toBe('1px');
+  });
+
   describe('roster loading skeleton', () => {
     const holdLawyersPending = () =>
       mockedApi.get.mockImplementation((url: string) => {
@@ -738,7 +763,8 @@ describe('Client home dashboard', () => {
       const skeleton = await screen.findByTestId('roster-skeleton');
       expect(skeleton).toHaveAttribute('aria-busy', 'true');
       expect(within(skeleton).getAllByTestId('skeleton-card')).toHaveLength(3);
-      expect(screen.getByRole('status', { name: 'Loading lawyers…' })).toBeInTheDocument();
+      const status = screen.getByRole('status', { name: 'Loading lawyers…' });
+      expect(getComputedStyle(status).height).toBe('1px');
       expect(screen.queryByText('Loading…')).not.toBeInTheDocument();
     });
 
