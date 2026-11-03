@@ -471,7 +471,8 @@ function SuperAdminMain() {
           minWidth: 0,
         }}
       >
-        {renderPane()}
+        {/* Capped so tables and forms don't run the full width of a 4K screen. */}
+        <Box sx={{ maxWidth: 1800, mx: "auto" }}>{renderPane()}</Box>
       </Box>
     </Box>
   );

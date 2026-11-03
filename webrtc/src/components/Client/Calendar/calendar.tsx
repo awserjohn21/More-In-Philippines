@@ -1277,7 +1277,7 @@ export default function Calendar() {
           bottom: chatOpen ? 0 : "-60vh",
           left: { xs: "4%", md: "23%" },
           width: { xs: "92%", md: 410 },
-          height: "54vh",
+          height: { xs: "54vh", md: "min(54vh, 560px)" },
           transition: "bottom 0.35s ease",
           display: "flex",
           flexDirection: "column",

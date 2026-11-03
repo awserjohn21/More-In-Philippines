@@ -615,7 +615,7 @@ export default function LawyerMessages() {
             <Box sx={{ display: "flex", justifyContent: isMe ? "flex-end" : "flex-start" }}>
               <Box
                 sx={{
-                  maxWidth: "72%",
+                  maxWidth: "min(72%, 720px)",
                   px: 2,
                   py: 1.25,
                   borderRadius: isMe ? "18px 18px 4px 18px" : "18px 18px 18px 4px",
