@@ -1,15 +1,17 @@
-// The client's Dashboard: the next consultation, a carousel of lawyers sorted nearest first with
-// a practice-area filter, and a preview of My Consultations with a Join now button when a session
-// is about to start.
+// The client's Dashboard: the next consultation, a carousel of lawyers (nearest first when the
+// location is known) with a search box, a Filter menu for practice area and sort order, a View all
+// grid shown 12 lawyers at a time, and a preview of My Consultations with a Join now button when a
+// session is about to start.
 //
 // This runs when a client signs in or opens the Dashboard. It goes wrong as: "Could not load
-// lawyers. Please try again." or "No lawyers available right now." when lawyers exist, the lawyers
-// in the wrong order, a lawyer shown as not in their room when they are (room status refreshes
-// every 15 seconds), "Location access denied — showing lawyers in default order." after the
-// location prompt is refused, or a consultation card with the wrong status (Ready, Upcoming,
-// Completed, Cancelled).
+// lawyers. Please try again." or "No lawyers available right now." when lawyers exist, "No lawyers
+// match your search." for a name that is listed, the lawyers in the wrong order, "Nearest first"
+// greyed out with "Location is off" after the location prompt is refused, a lawyer shown as not in
+// their room when they are (room status refreshes every 15 seconds), the carousel or the View all
+// pages not moving, or a consultation card with the wrong status (Ready, Upcoming, Completed,
+// Cancelled).
 
-import { useState, useEffect, useMemo, useRef } from 'react';
+import { memo, useCallback, useState, useEffect, useMemo, useRef } from 'react';
 import { useEmbedSheet } from '../Routes/EmbedSheet';
 import { useAppNavigate } from '../../hooks/useAppNavigate';
 import {
@@ -23,22 +25,33 @@ import {
   Avatar,
   Skeleton,
   Alert,
-  LinearProgress,
   IconButton,
   useMediaQuery,
   Chip,
   TextField,
-  MenuItem,
+  InputAdornment,
+  Popover,
+  FormControl,
+  FormLabel,
+  RadioGroup,
+  Radio,
+  FormControlLabel,
 } from '@mui/material';
-import { alpha, useTheme } from '@mui/material/styles';
-import MyLocationIcon from '@mui/icons-material/MyLocation';
+import { alpha, useTheme, type Theme } from '@mui/material/styles';
 import PlaceOutlinedIcon from '@mui/icons-material/PlaceOutlined';
 import ChevronLeftIcon from '@mui/icons-material/ChevronLeft';
 import ChevronRightIcon from '@mui/icons-material/ChevronRight';
+import VerifiedIcon from '@mui/icons-material/Verified';
+import SearchIcon from '@mui/icons-material/Search';
+import FilterListIcon from '@mui/icons-material/FilterList';
+import GridViewOutlinedIcon from '@mui/icons-material/GridViewOutlined';
+import ViewCarouselOutlinedIcon from '@mui/icons-material/ViewCarouselOutlined';
 import * as geohash from 'ngeohash';
 import api from '../Utils/apiClient';
 import { usePracticeAreas } from '../Utils/practiceAreas';
-import { useGeolocation } from '../Utils/useGeolocation';
+import { useGeolocation, type GeolocationStatus } from '../Utils/useGeolocation';
+import VerifiedBadge from '../Utils/VerifiedBadge';
+import { Pager } from '../SuperAdmin/hostChrome';
 import { convertToHex, fetchMetadataMany, sanitizeBio } from '../Utils/NostrUtilsGlobal';
 import { displayNameFromMetadata, directoryLawyerName, legalNameOf } from '../Utils/npubDisplay';
 import JoinSessionPreview from '../Video/JoinSessionPreview';
@@ -96,10 +109,6 @@ export interface Consultation {
   /** An open (non-cancelled) refund record against this booking, if any. */
   pendingRefund?: { id: number; status: string; amountSats: number; originalRail: string };
 }
-
-/** Above this many lawyers the carousel shows a counter instead of one dot each —
- *  20 dots plus gaps is already ~290px, and the row cannot shrink. */
-const DOT_INDICATOR_LIMIT = 12;
 
 /** Consultation cards the dashboard previews before deferring to the Consultations page.
  *  One full row at `lg`, so the strip never needs its own scrollbar. */
@@ -247,221 +256,341 @@ function UpcomingRibbon({ consultation }: { consultation: Consultation | null })
   );
 }
 
-/** Capped by the three-up layout: 3 * 360 + gutters ≈ 1120, inside the `lg`
- *  Container's ~1152px of usable width. Wider than this and the outer cards clip. */
-const CAROUSEL_CARD_WIDTH = 360;
+type SortMode = 'nearest' | 'default';
+
+/** Desktop: three cards across the full page width, the outer pair centred far enough out that
+ *  only a faded sliver of each shows. Phones: one card with its neighbours peeking in. The
+ *  spacing is wider than the card so neighbours never overlap at their reduced scale. */
+const CAROUSEL = {
+  wide: { width: 340, height: 300, spacing: 356, range: 2, neighbourOpacity: 0.92 },
+  narrow: { width: 280, height: 344, spacing: 292, range: 1, neighbourOpacity: 0.55 },
+} as const;
+const SLIDE_MS = 620;
+/** Longer than the slide, so the carousel is at rest between moves: with a shorter gap it is
+ *  always animating, and a slow device drops frames (measured under CPU throttling). */
+const CARD_MOVE_COOLDOWN_MS = 900;
+const EASE = 'cubic-bezier(0.22, 1, 0.36, 1)';
+const EDGE_FADE = 'linear-gradient(to right, transparent 0, #000 100px, #000 calc(100% - 100px), transparent 100%)';
+/** View all shows this many lawyers per page. */
+const ROSTER_PAGE_SIZE = 12;
+const VISUALLY_HIDDEN = {
+  position: 'absolute', width: 1, height: 1, p: 0, m: '-1px', overflow: 'hidden', clip: 'rect(0 0 0 0)', whiteSpace: 'nowrap', border: 0,
+} as const;
+
+// Same band as the landing page's LawyerProfileCard, so a Host's accent and sidebar colours
+// carry onto the dashboard too.
+const cardBand = (t: Theme) => `linear-gradient(110deg, ${t.palette.brand.sidebar}, ${t.palette.primary.main})`;
+const restingShadow = (t: Theme) =>
+  t.palette.mode === 'dark' ? '0 4px 12px rgba(0,0,0,0.30)' : `0 4px 12px ${alpha(t.palette.text.primary, 0.06)}`;
+// The card in focus is marked by lift, not a coloured border: a deep two-layer shadow it
+// casts as it rises.
+const liftedShadow = (t: Theme) =>
+  t.palette.mode === 'dark'
+    ? '0 24px 44px -12px rgba(0,0,0,0.80), 0 8px 18px -6px rgba(0,0,0,0.50)'
+    : `0 24px 44px -12px ${alpha(t.palette.primary.main, 0.38)}, 0 8px 18px -6px ${alpha(t.palette.text.primary, 0.14)}`;
+
+const liveDotSx = {
+  width: 8,
+  height: 8,
+  borderRadius: '50%',
+  bgcolor: 'success.main',
+  '@keyframes lawyerCardLive': {
+    '0%': { boxShadow: (theme: Theme) => `0 0 0 0 ${alpha(theme.palette.success.main, 0.6)}` },
+    '70%': { boxShadow: (theme: Theme) => `0 0 0 6px ${alpha(theme.palette.success.main, 0)}` },
+    '100%': { boxShadow: (theme: Theme) => `0 0 0 0 ${alpha(theme.palette.success.main, 0)}` },
+  },
+  animation: 'lawyerCardLive 1.8s ease-out infinite',
+  '@media (prefers-reduced-motion: reduce)': { animation: 'none' },
+} as const;
 
 /**
- * Lawyer card — real fields only (name, photo, location, distance, bio).
- * No fabricated practice area/tags/years/rate: those aren't backed by any
- * data source for real attorneys, so they're not shown (see Phase B decision).
+ * Lawyer card in the landing page's brand style — real fields only (name, photo, location,
+ * distance, bio). No fabricated practice area/tags/years/rate: those aren't backed by any data
+ * source for real attorneys. One filled action per card: Join when the lawyer is in their room,
+ * otherwise Book on the card in focus.
  */
-function LawyerCard({
+const LawyerCard = memo(function LawyerCard({
   lawyer,
   onBook,
   onJoin,
+  onCardClick,
   roomActive = false,
-  variant = 'carousel',
+  active = false,
+  stacked = false,
 }: {
   lawyer: Lawyer;
   onBook: (lawyer: Lawyer) => void;
-  /** Opens the same real, pre-booking chat drawer BookingPage.tsx now carries
-   *  (no booking required on the backend) — lets a client ask a question
-   *  before committing to a slot. */
   /** Real room-join handler — only rendered when roomActive is true. */
   onJoin?: (lawyer: Lawyer) => void;
+  /** Overrides what a click on the card body does; the carousel uses it to bring a side card into focus. */
+  onCardClick?: () => void;
   /** Whether this lawyer's real static room (/db_api/rooms) is currently active. */
   roomActive?: boolean;
-  /** 'carousel': fixed-width scroll-snap item. 'grid': fills its grid cell (View all). */
-  variant?: 'carousel' | 'grid';
+  /** The card in focus: lifted, with a filled Book button. */
+  active?: boolean;
+  /** Phone layout: buttons stacked full width instead of side by side. */
+  stacked?: boolean;
 }) {
-  // Touch devices have no hover, so the CTA would never reach its filled
-  // "primary" state if it only swapped on hover — default it to primary here.
-  const noHover = useMediaQuery('(hover: none)');
+  const location = lawyer.address?.trim();
+  const distance = typeof lawyer.distance === 'number' && isFinite(lawyer.distance) ? lawyer.distance : null;
+  const canJoin = roomActive && !!onJoin;
+  const buttonSx = {
+    minHeight: 44,
+    borderRadius: 2.5,
+    textTransform: 'none',
+    fontWeight: 600,
+    // `flex: 1` would collapse a stacked (column) button's height to its content.
+    flex: stacked ? 'none' : '1 1 0',
+    minWidth: 0,
+    whiteSpace: 'nowrap',
+  } as const;
+
   return (
     <Card
-      onClick={() => onBook(lawyer)}
+      component="article"
+      elevation={0}
+      aria-label={`Atty. ${lawyer.name}`}
+      onClick={onCardClick ?? (() => onBook(lawyer))}
       sx={{
+        height: '100%',
         display: 'flex',
         flexDirection: 'column',
-        borderRadius: 4,
-        border: '1px solid',
-        borderColor: 'divider',
         overflow: 'hidden',
         cursor: 'pointer',
-        transition: 'transform 200ms ease, box-shadow 200ms ease, border-color 200ms ease',
-        ...(variant === 'carousel'
-          // 312 + ~44px reserved for the optional "Join conference" row (only
-          // rendered when roomActive) — without this, that extra button
-          // pushed the fixed-height card's content past its own boundary,
-          // clipping "Book Consultation" underneath it (Card has
-          // overflow: hidden). Fixed uniformly so every carousel card is
-          // still the same height regardless of any one lawyer's room state.
-          ? { height: { xs: 'auto', sm: 356 }, minHeight: { xs: 356, sm: 'auto' } }
-          : { minHeight: 312 }),
-        '&:hover': {
-          transform: 'translateY(-4px)',
-          boxShadow: (theme) => `0 18px 40px ${alpha(theme.palette.primary.main, 0.3)}`,
-          borderColor: (theme) => alpha(theme.palette.text.primary, 0.2),
-          '& .lawyer-card-cta': {
-            backgroundColor: 'success.dark',
-            color: 'common.white',
-            borderColor: 'success.dark',
-          },
-        },
-        ...(variant === 'carousel'
-          // maxWidth caps it below the fixed width on phones narrower than
-          // ~386px — this stopped being a native scroll-snap item once the
-          // carousel became transform-driven, so scrollSnapAlign is gone too.
-          ? { width: CAROUSEL_CARD_WIDTH, maxWidth: '88vw', flex: '0 0 auto' }
-          : { width: '100%' }),
+        border: '1px solid',
+        borderColor: 'divider',
+        borderRadius: 4,
+        bgcolor: 'brand.card',
+        boxShadow: active ? liftedShadow : restingShadow,
+        transition: `box-shadow ${SLIDE_MS}ms ease, border-color ${SLIDE_MS}ms ease`,
+        '&:has(:focus-visible)': { outline: '2px solid', outlineColor: 'primary.main', outlineOffset: 2 },
+        '@media (prefers-reduced-motion: reduce)': { transition: 'none' },
       }}
     >
-      <CardContent sx={{ display: 'flex', flexDirection: 'column', flexGrow: 1 }}>
-        <Box
-          sx={{
-            width: 64,
-            height: 64,
-            borderRadius: 2,
-            overflow: 'hidden',
-            border: '1px solid',
-            borderColor: 'divider',
-            mb: 1.5,
-          }}
-        >
+      <Box aria-hidden sx={{ height: stacked ? 56 : 60, flexShrink: 0, background: cardBand }} />
+      {/* Flex, not a text line: an inline-flex photo would sit on the text baseline and drop
+          below the band's edge. Half the photo overlaps the band. */}
+      <Box sx={{ px: 2.5, mt: '-34px', display: 'flex' }}>
+        <VerifiedBadge verified avatarSize={68}>
           <Avatar
             src={lawyer.image || undefined}
-            variant="square"
-            sx={{ width: '100%', height: '100%', bgcolor: 'primary.main', color: 'primary.contrastText', fontSize: '1.5rem' }}
+            alt=""
+            sx={{
+              width: 68,
+              height: 68,
+              fontSize: '1.5rem',
+              bgcolor: 'brand.band',
+              color: 'primary.main',
+              border: '3px solid',
+              borderColor: 'brand.card',
+            }}
           >
             {lawyer.name.charAt(0).toUpperCase()}
           </Avatar>
-        </Box>
-        <Typography
-          variant="h6"
-          noWrap
-          sx={{ overflow: 'hidden', textOverflow: 'ellipsis', display: 'flex', alignItems: 'center', gap: 0.5 }}
-        >
+        </VerifiedBadge>
+      </Box>
+      <Box sx={{ px: 2.5, pt: 1, pb: 2.5, display: 'flex', flexDirection: 'column', gap: 0.5, flexGrow: 1, minWidth: 0, minHeight: 0 }}>
+        <Typography component="h3" noWrap sx={{ fontSize: '1.05rem', fontWeight: 700, lineHeight: 1.3 }}>
           Atty. {lawyer.name}
-          {lawyer.hasBadge && (
-            <Box
-              component="img"
-              src="/badges/badge.svg"
-              alt="Certified MoreInLawyer"
-              sx={{ width: 20, height: 20, flexShrink: 0 }}
-            />
-          )}
         </Typography>
-        <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, mt: 0.5, minHeight: 20, minWidth: 0 }}>
-          <PlaceOutlinedIcon sx={{ fontSize: 16, color: 'text.secondary', flexShrink: 0 }} />
-          <Typography
-            variant="caption"
-            color="text.secondary"
-            sx={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}
-          >
-            {lawyer.address || 'Location not listed'}
+        {lawyer.hasBadge && (
+          <Typography variant="caption" sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.5, color: 'primary.main', fontWeight: 600 }}>
+            <VerifiedIcon sx={{ fontSize: '0.95rem' }} aria-hidden />
+            Verified lawyer
           </Typography>
-        </Box>
-        <Box sx={{ minHeight: 28, mt: 1, display: 'flex', alignItems: 'center' }}>
-          {typeof lawyer.distance === 'number' && isFinite(lawyer.distance) && (
-            <Box
-              sx={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                px: 1.25,
-                py: 0.25,
-                borderRadius: 999,
-                fontSize: '0.72rem',
-                fontWeight: 600,
-                whiteSpace: 'nowrap',
-                bgcolor: 'success.light',
-                color: 'success.dark',
-              }}
-            >
-              {lawyer.distance.toFixed(1)} km away
-            </Box>
-          )}
-        </Box>
-        <Box sx={{ borderTop: '1px solid', borderColor: 'divider', my: 1 }} />
+        )}
+        <Typography variant="caption" color="text.secondary" sx={{ display: 'flex', alignItems: 'center', gap: 0.5, minWidth: 0 }}>
+          <PlaceOutlinedIcon sx={{ fontSize: '0.95rem', flexShrink: 0 }} aria-hidden />
+          <Box component="span" sx={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+            {location || 'Location not listed'}
+            {distance !== null && ` · ${distance.toFixed(1)} km away`}
+          </Box>
+        </Typography>
         {lawyer.about && (
           <Typography
             variant="body2"
             color="text.secondary"
-            sx={{
-              mt: 1,
-              display: '-webkit-box',
-              WebkitBoxOrient: 'vertical',
-              WebkitLineClamp: 2,
-              overflow: 'hidden',
-            }}
+            sx={{ mt: 0.5, display: '-webkit-box', WebkitBoxOrient: 'vertical', WebkitLineClamp: 2, overflow: 'hidden' }}
           >
             {lawyer.about}
           </Typography>
         )}
-        <Box sx={{ mt: 'auto', pt: 2, display: 'flex', flexDirection: 'column', gap: 1 }}>
-          {roomActive && onJoin && (
+        <Box sx={{ mt: 'auto', pt: 1.5, display: 'flex', flexDirection: stacked ? 'column' : 'row', gap: 0.75 }}>
+          {canJoin && (
             <Button
               variant="contained"
-              fullWidth
-              // Deep ink rather than a palette colour: the live dot on this button is green,
-              // and it only reads as "live" against a dark ground. `brand.sidebar`/`onDark`
-              // are chrome tokens that stay dark in both modes, so the pairing holds either way.
-              sx={{
-                bgcolor: 'brand.sidebar',
-                color: 'brand.onDark',
-                '&:hover': { bgcolor: 'brand.thead' },
-              }}
-              startIcon={
-                <Box
-                  sx={{
-                    width: 8,
-                    height: 8,
-                    borderRadius: '50%',
-                    bgcolor: 'success.main',
-                    // Stock MUI green (76,175,80) before — a different green from the dot
-                    // it was meant to be haloing.
-                    '@keyframes lawyerCardLive': {
-                      '0%': { boxShadow: (theme) => `0 0 0 0 ${alpha(theme.palette.success.main, 0.6)}` },
-                      '70%': { boxShadow: (theme) => `0 0 0 6px ${alpha(theme.palette.success.main, 0)}` },
-                      '100%': { boxShadow: (theme) => `0 0 0 0 ${alpha(theme.palette.success.main, 0)}` },
-                    },
-                    animation: 'lawyerCardLive 1.8s ease-out infinite',
-                  }}
-                />
-              }
+              aria-label={`Join conference with Atty. ${lawyer.name}`}
+              // Deep ink rather than a palette colour: the live dot is green, and it only reads
+              // as "live" against a dark ground. `brand.sidebar`/`onDark` stay dark in both modes.
+              sx={{ ...buttonSx, bgcolor: 'brand.sidebar', color: 'brand.onDark', '&:hover': { bgcolor: 'brand.thead' } }}
+              startIcon={<Box component="span" aria-hidden sx={liveDotSx} />}
               onClick={(e) => {
                 e.stopPropagation();
-                onJoin(lawyer);
+                onJoin?.(lawyer);
               }}
             >
-              Join conference
+              {stacked ? 'Join conference' : 'Join'}
             </Button>
           )}
-          <Box sx={{ display: 'flex', gap: 1 }}>
-            <Button
-              variant={roomActive ? 'outlined' : noHover ? 'contained' : 'outlined'}
-              fullWidth
-              className="lawyer-card-cta"
-              // Deep green rather than primary: it sits directly under the live-room dot,
-              // so the CTA and that glow now read as one signal instead of two colours
-              // competing. Dark enough to carry light text in either mode.
-              sx={{
-                transition: 'background-color 200ms ease, color 200ms ease, border-color 200ms ease',
-                borderColor: 'success.dark',
-                color: noHover ? 'common.white' : 'success.dark',
-                ...(noHover && !roomActive ? { backgroundColor: 'success.dark' } : {}),
-              }}
-              onClick={(e) => {
-                e.stopPropagation();
-                onBook(lawyer);
-              }}
-            >
-              Book Consultation
-            </Button>
-          </Box>
+          <Button
+            variant={active && !canJoin ? 'contained' : 'outlined'}
+            color="primary"
+            sx={{
+              ...buttonSx,
+              transition: 'background-color 300ms ease, color 300ms ease, border-color 300ms ease',
+              // A Host accent is applied as-is in dark mode, so a dark one as outline text on a
+              // dark card is barely legible; the border keeps the accent.
+              ...(!(active && !canJoin) && {
+                color: (t: Theme) => (t.palette.mode === 'dark' ? t.palette.text.primary : t.palette.primary.main),
+              }),
+            }}
+            onClick={(e) => {
+              e.stopPropagation();
+              onBook(lawyer);
+            }}
+          >
+            {canJoin && !stacked ? 'Book' : 'Book consultation'}
+          </Button>
         </Box>
-      </CardContent>
+      </Box>
     </Card>
+  );
+});
+
+/** One card on the carousel stage. Memoised with stable handlers so a step re-renders the two
+ *  cards whose focus changed, not all of them: the slide's first frames carry most of its travel,
+ *  so a long render there reads as a skipped beat. */
+const CarouselSlide = memo(function CarouselSlide({
+  lawyer,
+  index,
+  offset,
+  config,
+  reduceMotion,
+  stacked,
+  roomActive,
+  onJoin,
+  onBook,
+  onFocus,
+}: {
+  lawyer: Lawyer;
+  index: number;
+  /** Signed circular distance from the focused card. */
+  offset: number;
+  config: (typeof CAROUSEL)[keyof typeof CAROUSEL];
+  reduceMotion: boolean;
+  stacked: boolean;
+  roomActive: boolean;
+  onJoin: (lawyer: Lawyer) => void;
+  onBook: (lawyer: Lawyer) => void;
+  onFocus: (index: number) => void;
+}) {
+  const distance = Math.abs(offset);
+  const isActive = offset === 0;
+  const visible = distance <= config.range;
+  const scale = isActive ? 1 : distance === 1 ? 0.96 : 0.92;
+  const opacity = !visible ? 0 : isActive ? 1 : distance === 1 ? config.neighbourOpacity : 0.62;
+  const focusCard = useCallback(() => onFocus(index), [onFocus, index]);
+  return (
+    // A plain element with inline styles, not `Box sx`: every step has a new transform, and `sx`
+    // would mint and inject a fresh CSS class per card per step, which stutters the slide.
+    <div
+      aria-hidden={visible ? undefined : true}
+      style={{
+        position: 'absolute',
+        top: 16,
+        left: '50%',
+        width: config.width,
+        height: config.height,
+        marginLeft: -config.width / 2,
+        transform: `translateX(${offset * config.spacing}px) translateY(${isActive ? -6 : 0}px) scale(${scale})`,
+        opacity,
+        willChange: 'transform, opacity',
+        zIndex: 100 - distance,
+        // Hidden cards leave the tab order once they have faded out.
+        visibility: visible ? 'visible' : 'hidden',
+        pointerEvents: visible ? 'auto' : 'none',
+        transition: reduceMotion
+          ? 'none'
+          : `transform ${SLIDE_MS}ms ${EASE}, opacity ${SLIDE_MS}ms ${EASE}, visibility 0s linear ${visible ? 0 : SLIDE_MS}ms`,
+      }}
+    >
+      <LawyerCard
+        lawyer={lawyer}
+        active={isActive}
+        stacked={stacked}
+        roomActive={roomActive}
+        onJoin={onJoin}
+        onBook={onBook}
+        // A side card's body brings it into focus; its buttons still act directly.
+        onCardClick={isActive ? undefined : focusCard}
+      />
+    </div>
+  );
+});
+
+const RING_SLOT = 22;
+const RING_WINDOW = 7;
+const ringGlow = (t: Theme) =>
+  `0 0 0 4px ${alpha(t.palette.primary.main, 0.16)}, 0 0 14px ${alpha(t.palette.primary.main, 0.35)}`;
+
+/** Carousel position as a strip of rings that slides with the cards: the current lawyer is a
+ *  filled pill, a ring at an edge with more lawyers beyond it is drawn smaller, and only seven
+ *  are ever shown however long the roster is. */
+function RingIndicator({
+  count,
+  index,
+  onSelect,
+  reduceMotion,
+}: {
+  count: number;
+  index: number;
+  onSelect: (index: number) => void;
+  reduceMotion: boolean;
+}) {
+  if (count < 2) return null;
+  const windowSize = Math.min(RING_WINDOW, count);
+  const start = Math.min(Math.max(index - Math.floor(RING_WINDOW / 2), 0), count - windowSize);
+  const ease = (props: string) =>
+    reduceMotion ? 'none' : props.split(',').map((p) => `${p.trim()} ${SLIDE_MS}ms ${EASE}`).join(', ');
+  return (
+    <Box sx={{ width: windowSize * RING_SLOT, overflow: 'hidden', flexShrink: 0 }}>
+      <Box sx={{ display: 'flex', transform: `translateX(${-start * RING_SLOT}px)`, transition: ease('transform') }}>
+        {Array.from({ length: count }, (_, i) => {
+          const inWindow = i >= start && i < start + windowSize;
+          const atEdge = inWindow && ((i === start && start > 0) || (i === start + windowSize - 1 && start + windowSize < count));
+          const current = i === index;
+          const size = current ? 9 : !inWindow ? 4 : atEdge ? 6 : 9;
+          return (
+            <ButtonBase
+              key={i}
+              disabled={!inWindow}
+              aria-hidden={inWindow ? undefined : true}
+              aria-label={`Show lawyer ${i + 1} of ${count}`}
+              aria-current={current ? 'true' : undefined}
+              onClick={() => onSelect(i)}
+              sx={{ flex: `0 0 ${RING_SLOT}px`, height: 44, borderRadius: 1 }}
+            >
+              <Box
+                component="span"
+                sx={{
+                  display: 'block',
+                  boxSizing: 'border-box',
+                  width: current ? 20 : size,
+                  height: size,
+                  borderRadius: 999,
+                  border: `${size <= 6 ? 1.5 : 2}px solid`,
+                  borderColor: 'primary.main',
+                  bgcolor: current ? 'primary.main' : 'transparent',
+                  opacity: inWindow ? 1 : 0,
+                  boxShadow: current ? ringGlow : 'none',
+                  transition: ease('width, height, opacity, box-shadow, background-color'),
+                }}
+              />
+            </ButtonBase>
+          );
+        })}
+      </Box>
+    </Box>
   );
 }
 
@@ -649,64 +778,89 @@ export function ConsultationCard({
   );
 }
 
-/**
- * Filter — backed by GET /db_api/lawyers?specialization=.
- *
- * A select on phones: eight wrapped chips took three or four ragged rows and pushed the
- * attorney list off-screen. Chips from `sm` up, where they fit and staying visible is worth
- * the space. Not a scroll strip — that clipped "Criminal Defense" and put a scrollbar
- * mid-page.
- */
-export function FilterBar({ areas, selectedArea, onAreaChange }: { areas: string[]; selectedArea: PracticeArea; onAreaChange: (area: PracticeArea) => void }) {
-  const theme = useTheme();
-  const options = [{ label: 'All Attorneys', value: ALL_AREAS }, ...areas.map((name) => ({ label: name, value: name }))];
-  const isPhone = useMediaQuery(theme.breakpoints.down('sm'));
+const LOCATION_NOTES: Record<GeolocationStatus, string> = {
+  granted: 'Uses an approximate area only. Your exact location is never stored or sent.',
+  requesting: 'Finding your location…',
+  denied: 'Location is off. Allow it in your browser settings to sort by distance.',
+  unavailable: "Your location isn't available on this device.",
+  idle: "Your location isn't available on this device.",
+};
 
-  if (isPhone) {
-    return (
-      <TextField
-        select
-        fullWidth
-        size="small"
-        label="Practice area"
-        value={selectedArea}
-        onChange={(e) => onAreaChange(e.target.value)}
-        sx={{ mb: 3 }}
-      >
-        {options.map(({ label, value }) => (
-          <MenuItem key={value} value={value}>
-            {label}
-          </MenuItem>
-        ))}
-      </TextField>
-    );
-  }
+/**
+ * Filter menu — practice area (backed by GET /db_api/lawyers?specialization=) and sort order.
+ * A menu rather than a row of chips: nine chips always left one stranded on a second line, and
+ * on a phone they pushed the attorney list off-screen.
+ */
+// The Filter menu on the client Dashboard. Picking a practice area re-fetches the lawyers for
+// it; "Nearest first" is greyed out with "Location is off…" when location access was refused.
+export function LawyerFilterPanel({
+  areas,
+  selectedArea,
+  onAreaChange,
+  sort,
+  onSortChange,
+  locationStatus,
+  resultCount,
+  onReset,
+  onDone,
+}: {
+  areas: string[];
+  selectedArea: PracticeArea;
+  onAreaChange: (area: PracticeArea) => void;
+  sort: SortMode;
+  onSortChange: (sort: SortMode) => void;
+  locationStatus: GeolocationStatus;
+  resultCount?: number;
+  onReset?: () => void;
+  onDone?: () => void;
+}) {
+  const nearestAvailable = locationStatus === 'granted';
+  const effectiveSort = nearestAvailable ? sort : 'default';
+  const legendSx = { typography: 'overline', color: 'primary.main', mb: 0.5, '&.Mui-focused': { color: 'primary.main' } } as const;
+  const options = [{ label: 'All Attorneys', value: ALL_AREAS }, ...areas.map((name) => ({ label: name, value: name }))];
 
   return (
-    <Box sx={{ mb: 3, display: 'flex', gap: 1, flexWrap: 'wrap', pb: 1, justifyContent: 'center' }}>
-      {options.map(({ label, value }) => {
-        const isActive = selectedArea === value;
-        return (
-          <Button
-            key={value}
-            onClick={() => onAreaChange(value)}
-            sx={{
-              whiteSpace: 'nowrap',
-              borderRadius: 999,
-              textTransform: 'none',
-              fontWeight: 600,
-              px: 2,
-              border: '1px solid',
-              borderColor: isActive ? 'transparent' : 'divider',
-              color: isActive ? 'primary.contrastText' : 'text.primary',
-              bgcolor: isActive ? 'primary.main' : 'transparent',
-              '&:hover': { bgcolor: isActive ? 'primary.dark' : 'action.hover' },
-            }}
-          >
-            {label}
+    // Tall enough for every area and both sort options without scrolling on a laptop or phone.
+    <Box sx={{ display: 'flex', flexDirection: 'column', maxHeight: 'min(760px, calc(100vh - 120px))' }}>
+      <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', px: 2.5, py: 1.25, borderBottom: '1px solid', borderColor: 'divider' }}>
+        <Typography sx={{ fontWeight: 700 }}>Filter</Typography>
+        {onReset && (
+          <Button size="small" onClick={onReset} sx={{ textTransform: 'none', fontWeight: 600, minHeight: 36 }}>
+            Reset
           </Button>
-        );
-      })}
+        )}
+      </Box>
+      <Box sx={{ overflowY: 'auto', px: 2.5, py: 1.5 }}>
+        <FormControl component="fieldset" sx={{ display: 'flex' }}>
+          <FormLabel id="lawyer-filter-area" component="legend" sx={legendSx}>
+            Practice area
+          </FormLabel>
+          <RadioGroup aria-labelledby="lawyer-filter-area" value={selectedArea} onChange={(e) => onAreaChange(e.target.value)}>
+            {options.map(({ label, value }) => (
+              <FormControlLabel key={value} value={value} control={<Radio size="small" />} label={label} sx={{ my: -0.25 }} />
+            ))}
+          </RadioGroup>
+        </FormControl>
+        <FormControl component="fieldset" sx={{ display: 'flex', mt: 2 }}>
+          <FormLabel id="lawyer-filter-sort" component="legend" sx={legendSx}>
+            Sort
+          </FormLabel>
+          <RadioGroup aria-labelledby="lawyer-filter-sort" value={effectiveSort} onChange={(e) => onSortChange(e.target.value as SortMode)}>
+            <FormControlLabel value="nearest" disabled={!nearestAvailable} control={<Radio size="small" />} label="Nearest first" />
+            <Typography variant="caption" color="text.secondary" sx={{ pl: 4, mt: -0.5, mb: 0.5 }}>
+              {LOCATION_NOTES[locationStatus]}
+            </Typography>
+            <FormControlLabel value="default" control={<Radio size="small" />} label="Default order" />
+          </RadioGroup>
+        </FormControl>
+      </Box>
+      {onDone && (
+        <Box sx={{ px: 2.5, py: 1.5, borderTop: '1px solid', borderColor: 'divider' }}>
+          <Button variant="contained" fullWidth onClick={onDone} sx={{ minHeight: 44, textTransform: 'none', fontWeight: 600 }}>
+            {resultCount === undefined ? 'Done' : `Show ${resultCount} ${resultCount === 1 ? 'lawyer' : 'lawyers'}`}
+          </Button>
+        </Box>
+      )}
     </Box>
   );
 }
@@ -724,27 +878,34 @@ function CHome() {
   const navigate = useAppNavigate();
   const sheet = useEmbedSheet();
   const theme = useTheme();
-  // Mobile pass: tighter spacing + fewer visible neighbors so peeking cards
-  // don't overflow a phone-width viewport (the stage now clips via
-  // overflow: hidden below, but the offsets themselves should shrink too).
-  // Wide enough for three 340px cards plus gutters (1060px) inside the `lg` Container.
+  // Below `md` the arrows move under the cards: a full-width card leaves them nothing to sit on
+  // but the card itself.
   const isWideCarousel = useMediaQuery(theme.breakpoints.up('md'));
-  // Side by side, not stacked: one card's full width plus a gutter, so a neighbour sits
-  // beside the active card rather than behind it. The old 220 against a 340 card overlapped
-  // them by 120px, which is what made it read as a pile.
-  const carouselSpacing = CAROUSEL_CARD_WIDTH + 20;
-  // Three up where they fit, otherwise exactly one. A partially-visible neighbour below `md`
-  // has nowhere to go but under the arrows, which is what was swallowing them on phones.
-  const carouselVisibleRange = isWideCarousel ? 1 : 0;
+  const carousel = isWideCarousel ? CAROUSEL.wide : CAROUSEL.narrow;
+  const reduceMotion = useMediaQuery('(prefers-reduced-motion: reduce)');
   const [activeCardIndex, setActiveCardIndex] = useState(0);
   // Index-driven, transform-based carousel — no real DOM scrolling, so there's no native
   // scroll-snap boundary/animation fight to get stuck on. Wraparound is pure
   // modulo math over activeCardIndex; it always reaches the first/last card.
+  // A move is ignored for just under a second after the last one: the slide runs 620ms and most of its
+  // travel is in the first frames, so a burst of clicks restarts it before it can settle and
+  // reads as jumping. A ref, not state, so the buttons do not re-render or grey out on each press.
+  const lastMoveAtRef = useRef(0);
+  const tryMove = useCallback(() => {
+    const now = Date.now();
+    if (now - lastMoveAtRef.current < CARD_MOVE_COOLDOWN_MS) return false;
+    lastMoveAtRef.current = now;
+    return true;
+  }, []);
   const advanceCard = (dir: 1 | -1) => {
     const count = filteredLawyers.length;
-    if (!count) return;
+    if (!count || !tryMove()) return;
     setActiveCardIndex((i) => ((i + dir) % count + count) % count);
   };
+  // Stable identity: the memoised carousel cards take it as a prop.
+  const jumpToCard = useCallback((i: number) => {
+    if (tryMove()) setActiveCardIndex(i);
+  }, [tryMove]);
 
   // Swipe, because below `md` the arrows move off the cards and onto the indicator row —
   // and dragging is the gesture people already expect from a card carousel anyway. Tracked
@@ -770,6 +931,10 @@ function CHome() {
   // carousel — matches the design brief (§3: "View all swaps to a static
   // 3-per-row grid... Show carousel toggle"), not a navigation to another page.
   const [showAllGrid, setShowAllGrid] = useState(false);
+  const [rosterPage, setRosterPage] = useState(0);
+  const [query, setQuery] = useState('');
+  const [sortMode, setSortMode] = useState<SortMode>('nearest');
+  const [filterAnchor, setFilterAnchor] = useState<HTMLElement | null>(null);
   // Seed from the session cache so returning to the Dashboard (or a fast
   // reload) shows the roster instantly instead of a fresh skeleton/fetch.
   const [lawyers, setLawyers] = useState<Lawyer[]>(() => loadCachedLawyers());
@@ -944,272 +1109,351 @@ function CHome() {
   // only on clientGeohash could run once while every lawyer's geohash was
   // still unknown and never get a second chance — every distance would stay
   // pinned at Infinity. Falls back to fetch order if location is
-  // denied/unavailable.
+  // denied/unavailable, or when the client picks "Default order" in the Filter menu
+  // (distances still show on the cards then).
+  const sortByDistance = sortMode === 'nearest' && !!clientGeohash;
   const sortedLawyers = useMemo(() => {
     if (!clientGeohash) return lawyers;
-    return [...lawyers]
-      .map(l => ({
-        ...l,
-        distance: l.geohash ? getDistanceBetweenGeohashes(clientGeohash, l.geohash) : Infinity,
-      }))
-      .sort((a, b) => (a.distance ?? Infinity) - (b.distance ?? Infinity));
-  }, [lawyers, clientGeohash]);
+    const withDistance = lawyers.map(l => ({
+      ...l,
+      distance: l.geohash ? getDistanceBetweenGeohashes(clientGeohash, l.geohash) : Infinity,
+    }));
+    return sortByDistance
+      ? withDistance.sort((a, b) => (a.distance ?? Infinity) - (b.distance ?? Infinity))
+      : withDistance;
+  }, [lawyers, clientGeohash, sortByDistance]);
 
   // Practice-area filtering already happened server-side (the fetch above is
-  // re-run with ?specialization= whenever selectedArea changes), so `lawyers`
-  // is already scoped — this is just the distance-sorted view of it.
-  const filteredLawyers = sortedLawyers;
+  // re-run with ?specialization= whenever selectedArea changes); the search box
+  // narrows that by name here, without another request.
+  const normalizedQuery = query.trim().toLowerCase();
+  const filteredLawyers = useMemo(
+    () => (normalizedQuery ? sortedLawyers.filter(l => l.name.toLowerCase().includes(normalizedQuery)) : sortedLawyers),
+    [sortedLawyers, normalizedQuery],
+  );
 
-  // Keep the carousel anchored at the first lawyer — re-sorting (geolocation)
-  // or filtering shouldn't leave it scrolled to the middle of the previous set.
+  // `lawyers` is replaced three times on load (cache, API, then relay profiles a few seconds
+  // later), and the profiles also re-sort the roster by distance. Resetting to card 0 on each
+  // snapped the carousel back mid-slide, so the focus follows the lawyer instead of the index.
+  // Declared before the reset below: when both fire, the reset wins.
+  const focusedLawyerIdRef = useRef<string | null>(null);
+  useEffect(() => {
+    const id = focusedLawyerIdRef.current;
+    const at = id === null ? -1 : filteredLawyers.findIndex((l) => l.id === id);
+    if (at >= 0) setActiveCardIndex(at);
+    else setActiveCardIndex(0);
+  }, [filteredLawyers]);
+
+  // A different search, practice area or sort order starts again from the first lawyer.
   useEffect(() => {
     setActiveCardIndex(0);
-  }, [selectedArea, lawyers]);
+  }, [selectedArea, normalizedQuery, sortByDistance]);
+
+  // A new search, filter or sort starts View all again from its first page.
+  useEffect(() => {
+    setRosterPage(0);
+  }, [selectedArea, normalizedQuery, sortByDistance]);
+
+  const rosterCount = filteredLawyers.length;
+  // Clamped for the one render between a search narrowing the list and the reset effect above.
+  const currentCard = rosterCount ? Math.min(activeCardIndex, rosterCount - 1) : 0;
+  // After the re-anchor effect above, which must read the previous list's focus.
+  useEffect(() => {
+    focusedLawyerIdRef.current = filteredLawyers[currentCard]?.id ?? null;
+  }, [filteredLawyers, currentCard]);
+  const pageCount = Math.max(1, Math.ceil(rosterCount / ROSTER_PAGE_SIZE));
+  const currentPage = Math.min(rosterPage, pageCount - 1);
+  const pageStart = currentPage * ROSTER_PAGE_SIZE;
+  const pageLawyers = filteredLawyers.slice(pageStart, pageStart + ROSTER_PAGE_SIZE);
+  // Stable identity: a new function each render would defeat the memoised lawyer cards.
+  const openBooking = (l: Lawyer) => sheet.open(`/book/${l.id}`, { lawyer: l });
+  const openBookingRef = useRef(openBooking);
+  openBookingRef.current = openBooking;
+  const bookLawyer = useCallback((l: Lawyer) => openBookingRef.current(l), []);
+  const resetFilters = () => {
+    setSelectedArea(ALL_AREAS);
+    setSortMode('nearest');
+  };
+  const arrowSx = {
+    width: 44,
+    height: 44,
+    bgcolor: 'background.paper',
+    border: '1px solid',
+    borderColor: 'divider',
+    color: 'primary.main',
+    boxShadow: 3,
+    '&:hover': { bgcolor: 'background.paper' },
+  } as const;
 
   return (
     <Box sx={{ minHeight: '100vh', display: 'flex', flexDirection: 'column' }}>
-      {/* Main Content */}
-      <Container maxWidth="lg" sx={{ py: 4, flex: 1 }}>
+      <Container maxWidth="lg" sx={{ pt: 4 }}>
         {/* Upcoming Consultation Ribbon */}
         <UpcomingRibbon consultation={upNextConsultation} />
 
-        {/* Section: Choose your Counsel */}
-        {/* Wraps on narrow screens. Every item here used to be unshrinkable — both
-            Typographies `nowrap`, the Button `flexShrink: 0` — in a row that could not
-            wrap, so the minimum width ran to roughly 580px and a phone viewport simply
-            overflowed. Nothing clips horizontal overflow globally, so the whole page
-            scrolled sideways and "View all" sat off-screen until you dragged to it. */}
-        <Box sx={{ display: 'flex', alignItems: 'baseline', gap: 1.5, mb: 3, flexWrap: 'wrap' }}>
-          <Typography variant="h5" sx={{ whiteSpace: 'nowrap' }}>Choose your counsel</Typography>
-          {/* Allowed to wrap: it is the longest item and the least important to keep on
-              one line. */}
-          <Typography variant="body2" color="text.secondary" sx={{ minWidth: 0 }}>
-            {isLawyersLoading ? 'Loading…' : `${filteredLawyers.length} attorneys`}
-            {' · '}
-            {selectedArea === ALL_AREAS ? 'All Attorneys' : selectedArea}
-          </Typography>
-          {/* Decorative rule. Hidden once the row wraps, where it would either eat a line
-              of its own or sit stranded beside a half-empty one. */}
+        {/* Section: Choose your counsel. One row on a desktop; on a phone the title takes its
+            own line and search, Filter and View all share the next, so nothing here can push
+            the page wider than the screen. */}
+        <Box sx={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 1.5, mb: 3 }}>
           <Box
             sx={{
-              flex: 1,
-              minWidth: 24,
-              borderTop: '1px solid',
-              borderColor: 'divider',
-              display: { xs: 'none', sm: 'block' },
+              display: 'flex',
+              alignItems: 'baseline',
+              flexWrap: 'wrap',
+              columnGap: 1.5,
+              borderLeft: '3px solid',
+              borderColor: 'brand.gold',
+              pl: 1,
+              flex: '1 1 260px',
+              minWidth: 0,
             }}
-          />
-          <Button
-            variant="outlined"
-            size="small"
-            onClick={() => setShowAllGrid(v => !v)}
-            // `ml: auto` keeps it right-aligned on its own line once wrapped, since the
-            // divider that used to push it there is hidden at that width.
-            sx={{ textTransform: 'none', borderRadius: 999, flexShrink: 0, ml: { xs: 'auto', sm: 0 } }}
           >
-            {showAllGrid ? 'Show carousel' : 'View all'}
-          </Button>
+            <Typography component="h2" variant="overline" sx={{ color: 'primary.main', fontSize: '0.8rem', lineHeight: 1.6 }}>
+              Choose your counsel
+            </Typography>
+            <Typography variant="caption" color="text.secondary">
+              {isLawyersLoading ? 'Loading…' : `${rosterCount} ${rosterCount === 1 ? 'attorney' : 'attorneys'}`}
+              {selectedArea !== ALL_AREAS && ` · ${selectedArea}`}
+            </Typography>
+          </Box>
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flex: { xs: '1 1 100%', sm: '0 1 auto' }, minWidth: 0 }}>
+            <TextField
+              size="small"
+              type="search"
+              placeholder="Search lawyers"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              slotProps={{
+                htmlInput: { 'aria-label': 'Search lawyers', maxLength: 80 },
+                input: {
+                  startAdornment: (
+                    <InputAdornment position="start">
+                      <SearchIcon fontSize="small" />
+                    </InputAdornment>
+                  ),
+                },
+              }}
+              sx={{
+                flex: { xs: '1 1 auto', sm: '0 0 240px' },
+                minWidth: 0,
+                '& .MuiOutlinedInput-root': { borderRadius: 999, bgcolor: 'background.paper', minHeight: 44 },
+              }}
+            />
+            <Button
+              onClick={(e) => setFilterAnchor(e.currentTarget)}
+              aria-haspopup="dialog"
+              aria-expanded={Boolean(filterAnchor)}
+              startIcon={<FilterListIcon />}
+              // The search box gives way, not this: a squeezed button read as "Fil…".
+              sx={{ textTransform: 'none', fontWeight: 600, minHeight: 44, minWidth: 0, flexShrink: 0, maxWidth: { xs: '45%', sm: 220 } }}
+            >
+              <Box component="span" sx={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                {selectedArea === ALL_AREAS ? 'Filter' : `Filter: ${selectedArea}`}
+              </Box>
+            </Button>
+            <Button
+              variant="outlined"
+              onClick={() => setShowAllGrid((v) => !v)}
+              aria-pressed={showAllGrid}
+              aria-label={showAllGrid ? 'Show carousel' : 'View all lawyers'}
+              startIcon={showAllGrid ? <ViewCarouselOutlinedIcon /> : <GridViewOutlinedIcon />}
+              sx={{
+                textTransform: 'none',
+                fontWeight: 600,
+                minHeight: 44,
+                minWidth: 44,
+                flexShrink: 0,
+                borderRadius: 999,
+                px: { xs: 1.25, sm: 2 },
+                // Icon only on a phone: the label would wrap the row.
+                '& .MuiButton-startIcon': { mr: { xs: 0, sm: 1 }, ml: { xs: 0, sm: -0.5 } },
+              }}
+            >
+              <Box component="span" sx={{ display: { xs: 'none', sm: 'inline' } }}>
+                {showAllGrid ? 'Show carousel' : 'View all'}
+              </Box>
+            </Button>
+          </Box>
         </Box>
 
-        {/* Same permission-request UX as the former lawyers directory:
-            show why location is being requested before the roster reorders. */}
-        {locationStatus === 'requesting' && (
-          <Alert
-            severity="info"
-            variant="filled"
-            icon={<MyLocationIcon fontSize="small" />}
-            sx={{ mb: 2, borderRadius: 2 }}
-          >
-            <Typography variant="body2" sx={{ mb: 0.5, fontWeight: 600 }}>
-              Detecting your location to find nearby lawyers…
-            </Typography>
-            <Typography variant="caption" sx={{ display: 'block', mb: 1, opacity: 0.9 }}>
-              Only a location area hash is used — your exact coordinates are never stored or transmitted.
-            </Typography>
-            <LinearProgress
-              color="inherit"
-              sx={{ borderRadius: 1, bgcolor: 'rgba(255,255,255,0.3)' }}
-            />
-          </Alert>
-        )}
+        <Popover
+          open={Boolean(filterAnchor)}
+          anchorEl={filterAnchor}
+          onClose={() => setFilterAnchor(null)}
+          anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
+          transformOrigin={{ vertical: 'top', horizontal: 'right' }}
+          slotProps={{ paper: { sx: { width: 340, maxWidth: 'calc(100vw - 32px)', borderRadius: 3 } } }}
+        >
+          <LawyerFilterPanel
+            areas={practiceAreas}
+            selectedArea={selectedArea}
+            onAreaChange={setSelectedArea}
+            sort={sortMode}
+            onSortChange={setSortMode}
+            locationStatus={locationStatus}
+            resultCount={rosterCount}
+            onReset={resetFilters}
+            onDone={() => setFilterAnchor(null)}
+          />
+        </Popover>
+      </Container>
 
-        {locationStatus === 'denied' && (
-          <Alert severity="warning" variant="filled" sx={{ mb: 2 }}>
-            Location access denied — showing lawyers in default order. Enable location to see nearest first.
-          </Alert>
-        )}
-
-        {/* Filter Bar */}
-        <FilterBar areas={practiceAreas} selectedArea={selectedArea} onAreaChange={setSelectedArea} />
-
-        {/* Lawyer Roster — horizontal carousel with arrow navigation */}
-        <Box data-testid="lawyer-roster" sx={{ mb: 4, position: 'relative' }}>
-          {isLawyersLoading && (
-            <Box sx={{ display: 'flex', gap: 2 }}>
-              {[1, 2, 3].map(i => (
-                <Skeleton key={i} variant="rounded" width={300} height={220} />
+      {/* Lawyer roster. The carousel is its own full-width section rather than a breakout
+          from the Container: a `100vw` breakout counts the vertical scrollbar and pushed the
+          page into a horizontal scroll. */}
+      <Box data-testid="lawyer-roster" sx={{ mb: 5 }}>
+        {isLawyersLoading ? (
+          <Container maxWidth="lg">
+            <Box sx={{ display: 'flex', gap: 2.5, justifyContent: 'center', overflow: 'hidden' }}>
+              {[0, 1, 2].map((i) => (
+                <Skeleton key={i} variant="rounded" width={carousel.width} height={carousel.height} sx={{ borderRadius: 4, flexShrink: 0 }} />
               ))}
             </Box>
-          )}
-          {!isLawyersLoading && lawyersError && (
+          </Container>
+        ) : lawyersError ? (
+          <Container maxWidth="lg">
             <Alert severity="error">{lawyersError}</Alert>
-          )}
-          {!isLawyersLoading && !lawyersError && filteredLawyers.length === 0 && (
+          </Container>
+        ) : lawyers.length === 0 ? (
+          <Container maxWidth="lg">
             <Typography variant="body2" color="textSecondary">No lawyers available right now.</Typography>
-          )}
-          {!isLawyersLoading && !lawyersError && filteredLawyers.length > 0 && (
-            showAllGrid ? (
-              <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, 1fr)', md: 'repeat(3, 1fr)' }, gap: 2.5 }}>
-                {filteredLawyers.map(lawyer => (
+          </Container>
+        ) : rosterCount === 0 ? (
+          <Container maxWidth="lg">
+            <Typography role="status" variant="body2" color="text.secondary" sx={{ textAlign: 'center', py: 4 }}>
+              No lawyers match your search.
+            </Typography>
+          </Container>
+        ) : showAllGrid ? (
+          <Container maxWidth="lg">
+            <Box
+              role="list"
+              aria-label="All lawyers"
+              sx={{
+                display: 'grid',
+                gridTemplateColumns: {
+                  xs: 'minmax(0, 1fr)',
+                  sm: 'repeat(2, minmax(0, 1fr))',
+                  md: 'repeat(3, minmax(0, 1fr))',
+                  lg: 'repeat(4, minmax(0, 1fr))',
+                },
+                gap: 2.5,
+              }}
+            >
+              {pageLawyers.map((lawyer) => (
+                // Equal heights only where cards share a row; a phone's single column stays compact.
+                <Box role="listitem" key={lawyer.id} sx={{ minWidth: 0, minHeight: { xs: 0, sm: 290 } }}>
                   <LawyerCard
-                    key={lawyer.id}
                     lawyer={lawyer}
-                    variant="grid"
+                    stacked={!isWideCarousel}
                     roomActive={!!activeLawyerRooms[lawyer.id]}
-                    onJoin={(l) => setPreviewLawyer(l)}
-                    onBook={(l) => sheet.open(`/book/${l.id}`, { lawyer: l })}
+                    onJoin={setPreviewLawyer}
+                    onBook={bookLawyer}
                   />
-                ))}
+                </Box>
+              ))}
+            </Box>
+            <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: { xs: 'center', sm: 'space-between' }, flexWrap: 'wrap', gap: 1.5, mt: 3 }}>
+              <Typography variant="body2" color="text.secondary" role="status">
+                Showing {pageStart + 1}–{pageStart + pageLawyers.length} of {rosterCount}
+              </Typography>
+              <Pager page={currentPage} pageCount={pageCount} onChange={setRosterPage} ellipsis />
+            </Box>
+          </Container>
+        ) : (
+          <>
+            <Box sx={{ position: 'relative' }}>
+              {isWideCarousel && rosterCount > 1 && (
+                <>
+                  <IconButton
+                    aria-label="Previous lawyer"
+                    onClick={() => advanceCard(-1)}
+                    sx={{ ...arrowSx, position: 'absolute', zIndex: 200, left: 24, top: 16 + carousel.height / 2 - 22 }}
+                  >
+                    <ChevronLeftIcon />
+                  </IconButton>
+                  <IconButton
+                    aria-label="Next lawyer"
+                    onClick={() => advanceCard(1)}
+                    sx={{ ...arrowSx, position: 'absolute', zIndex: 200, right: 24, top: 16 + carousel.height / 2 - 22 }}
+                  >
+                    <ChevronRightIcon />
+                  </IconButton>
+                </>
+              )}
+              <Box
+                role="region"
+                aria-roledescription="carousel"
+                aria-label="Lawyers"
+                onTouchStart={handleCarouselTouchStart}
+                onTouchEnd={handleCarouselTouchEnd}
+                sx={{
+                  position: 'relative',
+                  // Room above for the focused card's lift and below for its shadow.
+                  height: carousel.height + 64,
+                  overflow: 'hidden',
+                  touchAction: 'pan-y',
+                  ...(isWideCarousel && { maskImage: EDGE_FADE, WebkitMaskImage: EDGE_FADE }),
+                }}
+              >
+                {filteredLawyers.map((lawyer, i) => {
+                  // Shortest signed circular distance from the focused card; pure state and
+                  // transform, so wraparound always reaches the first and last card.
+                  let offset = i - currentCard;
+                  offset = ((offset % rosterCount) + rosterCount) % rosterCount;
+                  if (offset > rosterCount / 2) offset -= rosterCount;
+                  return (
+                    <CarouselSlide
+                      key={lawyer.id}
+                      lawyer={lawyer}
+                      index={i}
+                      offset={offset}
+                      config={carousel}
+                      reduceMotion={reduceMotion}
+                      stacked={!isWideCarousel}
+                      roomActive={!!activeLawyerRooms[lawyer.id]}
+                      onJoin={setPreviewLawyer}
+                      onBook={bookLawyer}
+                      onFocus={jumpToCard}
+                    />
+                  );
+                })}
               </Box>
-            ) : (
-              <>
-                {filteredLawyers.length > 1 && isWideCarousel && (
-                  <>
-                    <IconButton
-                      aria-label="Scroll lawyers left"
-                      onClick={() => advanceCard(-1)}
-                      sx={{
-                        position: 'absolute', left: { xs: -8, sm: -18 }, top: '40%', transform: 'translateY(-50%)', zIndex: 20,
-                        bgcolor: 'background.paper', border: '1px solid', borderColor: 'divider', boxShadow: 2,
-                      }}
-                    >
-                      <ChevronLeftIcon />
-                    </IconButton>
-                    <IconButton
-                      aria-label="Scroll lawyers right"
-                      onClick={() => advanceCard(1)}
-                      sx={{
-                        position: 'absolute', right: { xs: -8, sm: -18 }, top: '40%', transform: 'translateY(-50%)', zIndex: 20,
-                        bgcolor: 'background.paper', border: '1px solid', borderColor: 'divider', boxShadow: 2,
-                      }}
-                    >
-                      <ChevronRightIcon />
-                    </IconButton>
-                  </>
-                )}
-                <Box
-                  onTouchStart={handleCarouselTouchStart}
-                  onTouchEnd={handleCarouselTouchEnd}
-                  sx={{ position: 'relative', width: '100%', minHeight: 384, overflow: 'hidden' }}
-                >
-                  {filteredLawyers.map((lawyer, i) => {
-                    const n = filteredLawyers.length;
-                    // Shortest signed circular distance from the active index
-                    // — pure state + transform, no real DOM
-                    // scrolling, so there's no scroll-snap boundary/animation
-                    // fight that can get stuck short of the first/last card.
-                    let offset = i - activeCardIndex;
-                    offset = ((offset % n) + n) % n;
-                    if (offset > n / 2) offset -= n;
+            </Box>
+            <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 1.25, mt: 0.5 }}>
+              {!isWideCarousel && rosterCount > 1 && (
+                <IconButton aria-label="Previous lawyer" onClick={() => advanceCard(-1)} sx={arrowSx}>
+                  <ChevronLeftIcon />
+                </IconButton>
+              )}
+              <RingIndicator count={rosterCount} index={currentCard} onSelect={jumpToCard} reduceMotion={reduceMotion} />
+              {!isWideCarousel && rosterCount > 1 && (
+                <IconButton aria-label="Next lawyer" onClick={() => advanceCard(1)} sx={arrowSx}>
+                  <ChevronRightIcon />
+                </IconButton>
+              )}
+            </Box>
+            <Box component="span" aria-live="polite" sx={VISUALLY_HIDDEN}>
+              Lawyer {currentCard + 1} of {rosterCount}
+            </Box>
+          </>
+        )}
+      </Box>
 
-                    const distance = Math.abs(offset);
-                    const isActive = offset === 0;
-                    const visible = distance <= carouselVisibleRange;
-                    // Barely scaled now that neighbours no longer overlap — they are peers
-                    // in a row of three, not cards receding into a stack. The dimming alone
-                    // is enough to say which one is active.
-                    const restScale = isActive ? 1 : 0.95;
-                    const restOpacity = visible ? (isActive ? 1 : 0.62) : 0;
-                    const baseTransform = `translate(-50%, -50%) translateX(${offset * carouselSpacing}px) scale(${restScale})`;
-
-                    return (
-                      <Box
-                        key={lawyer.id}
-                        sx={{
-                          position: 'absolute',
-                          top: '50%',
-                          left: '50%',
-                          transform: baseTransform,
-                          opacity: restOpacity,
-                          zIndex: 100 - distance,
-                          // Every card on screen is usable, not just the middle one. The
-                          // neighbours render at 62% opacity and were silently swallowing
-                          // clicks, which reads as broken rather than as depth.
-                          pointerEvents: visible ? 'auto' : 'none',
-                          cursor: isActive ? 'default' : 'pointer',
-                          transition: 'transform 500ms cubic-bezier(0.22, 1, 0.36, 1), opacity 500ms cubic-bezier(0.22, 1, 0.36, 1)',
-                          '&:hover': isActive ? {
-                            transform: `translate(-50%, -50%) translateX(${offset * carouselSpacing}px) translateY(-8px) scale(${restScale})`,
-                          } : undefined,
-                        }}
-                        onClick={(e: React.MouseEvent) => {
-                          if (isActive) return;
-                          // A click on the card's own button is that button's, not a request
-                          // to rotate — otherwise a neighbour's Book/Join could never be
-                          // reached, only centred.
-                          if ((e.target as HTMLElement).closest('button, a')) return;
-                          setActiveCardIndex(i);
-                        }}
-                      >
-                        <LawyerCard
-                          lawyer={lawyer}
-                          roomActive={!!activeLawyerRooms[lawyer.id]}
-                          onJoin={(l) => setPreviewLawyer(l)}
-                          onBook={(l) => sheet.open(`/book/${l.id}`, { lawyer: l })}
-                        />
-                      </Box>
-                    );
-                  })}
-                </Box>
-                {/* Below `md` the arrows sit here rather than over the cards. A single card
-                    fills the width at that size, so an overlaid arrow has nothing to sit on
-                    but the card itself — it covered the content and was awkward to hit.
-                    Swiping the cards does the same job; these stay for discoverability. */}
-                <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 1.5, mt: 1.5 }}>
-                  {!isWideCarousel && filteredLawyers.length > 1 && (
-                    <IconButton size="small" aria-label="Previous lawyer" onClick={() => advanceCard(-1)}>
-                      <ChevronLeftIcon />
-                    </IconButton>
-                  )}
-                  {/* One dot per lawyer is unbounded: a dot's specified size IS its minimum,
-                      so the row cannot shrink and crosses a phone viewport at ~23 lawyers.
-                      Past that a counter says the same thing in constant width. */}
-                  {filteredLawyers.length > DOT_INDICATOR_LIMIT ? (
-                    <Typography variant="caption" color="text.secondary">
-                      {activeCardIndex + 1} / {filteredLawyers.length}
-                    </Typography>
-                  ) : (
-                    <Box sx={{ display: 'flex', justifyContent: 'center', gap: 0.75 }}>
-                      {filteredLawyers.map((lawyer, i) => (
-                        <Box
-                          key={lawyer.id}
-                          sx={{
-                            width: i === activeCardIndex ? 22 : 8,
-                            height: 8,
-                            borderRadius: 999,
-                            bgcolor: i === activeCardIndex ? 'primary.main' : 'divider',
-                            transition: 'width 150ms ease, background-color 150ms ease',
-                          }}
-                        />
-                      ))}
-                    </Box>
-                  )}
-                  {!isWideCarousel && filteredLawyers.length > 1 && (
-                    <IconButton size="small" aria-label="Next lawyer" onClick={() => advanceCard(1)}>
-                      <ChevronRightIcon />
-                    </IconButton>
-                  )}
-                </Box>
-              </>
-            )
-          )}
-        </Box>
-
+      <Container maxWidth="lg" sx={{ pb: 4, flex: 1 }}>
         {/* Section: My Consultations */}
         <Box data-testid="my-consultations-strip" sx={{ mb: 4 }}>
-          <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 2 }}>
-            <Typography variant="h6">My Consultations</Typography>
-            <Button onClick={() => navigate('/consultations')}>See all →</Button>
+          <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 1.5, mb: 2 }}>
+            <Typography
+              component="h2"
+              variant="overline"
+              sx={{ color: 'primary.main', fontSize: '0.8rem', lineHeight: 1.6, borderLeft: '3px solid', borderColor: 'brand.gold', pl: 1 }}
+            >
+              My Consultations
+            </Typography>
+            <Button onClick={() => navigate('/consultations')} sx={{ textTransform: 'none', fontWeight: 600, flexShrink: 0 }}>
+              See all →
+            </Button>
           </Box>
           {/* Preview upcoming sessions only — completed and cancelled ones belong on the
               Bookings page's "Past rooms" section, not this "what's next" strip. Same hook
