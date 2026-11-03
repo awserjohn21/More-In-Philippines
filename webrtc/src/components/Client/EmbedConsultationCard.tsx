@@ -45,7 +45,7 @@ export default function EmbedConsultationCard({ consultation, onChanged }: { con
       </ButtonBase>
 
       <Collapse in={open} unmountOnExit>
-        <Box sx={{ display: 'grid', gap: 1.25, px: 1.75, pb: 1.75, pt: 1.25, borderTop: 1, borderColor: 'divider' }}>
+        <Box sx={{ display: 'grid', gap: 1.25, px: 1.75, pb: 1.75, pt: 0.5 }}>
           {consultation.matter && <Typography variant="body2" color="text.secondary">§ {consultation.matter}</Typography>}
           {(consultation.pendingReschedule || consultation.pendingRefund) && (
             <Box sx={{ display: 'flex', gap: 0.75, flexWrap: 'wrap' }}>

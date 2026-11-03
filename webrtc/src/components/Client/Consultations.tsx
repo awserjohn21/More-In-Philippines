@@ -304,7 +304,7 @@ export default function ConsultationsPage() {
         {/* Payment history — hidden by default, expandable. Ready for real payment data. */}
         <CollapsibleSection
           label="Payment History"
-          description="Your consultation payments forwarded to your account."
+          description="Payments for your consultations."
           countLabel={paymentHistory.length > 0 ? `${paymentHistory.length} transaction${paymentHistory.length === 1 ? '' : 's'}` : 'None yet'}
         >
           {paymentsError ? (

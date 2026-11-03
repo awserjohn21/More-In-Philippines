@@ -471,7 +471,7 @@ const AdminMain = () => {
     }
 
     const embedPill = (label: string, tone: "warning.main" | "error.main" | "info.main") => (
-        <Box component="span" sx={{ flexShrink: 0, px: 1, py: "3px", borderRadius: 999, border: "1px solid", borderColor: "currentColor", color: tone, fontFamily: '"DM Mono", monospace', fontSize: 11, fontWeight: 500, whiteSpace: "nowrap" }}>
+        <Box component="span" sx={{ flexShrink: 0, px: 1, py: "3px", borderRadius: 999, backgroundColor: "color-mix(in srgb, currentColor 16%, transparent)", color: tone, fontFamily: '"DM Mono", monospace', fontSize: 11, fontWeight: 500, whiteSpace: "nowrap" }}>
             {label}
         </Box>
     )

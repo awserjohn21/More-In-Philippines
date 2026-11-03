@@ -632,7 +632,8 @@ export default function CounselPage() {
                       key={c.id}
                       sx={{
                         bgcolor: "brand.card", border: 1, borderColor: "divider", borderRadius: "12px",
-                        p: "20px 16px 16px", minWidth: 0,
+                        // Tighter on the phone: at desktop spacing three and a half colleagues filled the screen.
+                        p: embedded ? 1.5 : "20px 16px 16px", minWidth: 0,
                         display: "flex", flexDirection: "column", alignItems: embedded ? "stretch" : "center", textAlign: embedded ? "left" : "center",
                       }}
                     >
@@ -650,7 +651,7 @@ export default function CounselPage() {
                         {c.name.replace(/^Atty\.\s*/, "").charAt(0).toUpperCase()}
                       </Avatar>
                       <Box sx={embedded ? { flex: 1, minWidth: 0 } : { display: "contents" }}>
-                      <Typography component="h3" noWrap sx={{ mt: embedded ? 0 : 1.5, width: "100%", fontFamily: SERIF, fontSize: "1.3rem", fontWeight: 600, lineHeight: 1.2 }}>
+                      <Typography component="h3" noWrap sx={{ mt: embedded ? 0 : 1.5, width: "100%", fontFamily: SERIF, fontSize: embedded ? "1.15rem" : "1.3rem", fontWeight: 600, lineHeight: 1.2 }}>
                         {c.name}
                       </Typography>
                       <Box sx={{ mt: 0.5, height: 20, maxWidth: "100%", display: "flex", alignItems: "center", justifyContent: embedded ? "flex-start" : "center", gap: 0.5, color: "text.secondary" }}>
@@ -667,7 +668,7 @@ export default function CounselPage() {
                       </Box>
                       </Box>
                       </Box>
-                      <Box sx={{ mt: 1.75, height: 26, maxWidth: "100%", display: embedded && c.practiceAreas.length === 0 ? "none" : "flex", alignItems: "center", justifyContent: embedded ? "flex-start" : "center", gap: 0.75, overflow: "hidden" }}>
+                      <Box sx={{ mt: embedded ? 1 : 1.75, height: 26, maxWidth: "100%", display: embedded && c.practiceAreas.length === 0 ? "none" : "flex", alignItems: "center", justifyContent: embedded ? "flex-start" : "center", gap: 0.75, overflow: "hidden" }}>
                         {shownAreas.map((a) => (
                           <Chip
                             key={a}
@@ -687,8 +688,8 @@ export default function CounselPage() {
                           </Typography>
                         )}
                       </Box>
-                      <Box sx={{ mt: "auto", pt: 2, width: "100%" }}>
-                        <Box sx={{ pt: 2, borderTop: 1, borderColor: "divider", display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: "14px" }}>
+                      <Box sx={{ mt: "auto", pt: embedded ? 1.25 : 2, width: "100%" }}>
+                        <Box sx={{ pt: embedded ? 0 : 2, borderTop: embedded ? 0 : 1, borderColor: "divider", display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: embedded ? "8px" : "14px" }}>
                           {sentReferral ? (
                             // Server state, so it survives a reload — the old local flag did not, and
                             // claimed "awaiting their response" for something never sent.
@@ -699,7 +700,7 @@ export default function CounselPage() {
                               color={embedded ? "inherit" : "primary"}
                               disableElevation
                               onClick={() => void openReferDialog(c)}
-                              sx={{ ...actionButtonSx, ...(embedded && { borderColor: "divider" }) }}
+                              sx={{ ...actionButtonSx, ...(embedded && { borderColor: "divider", minHeight: 40, height: 40 }) }}
                             >
                               Refer a matter
                             </Button>
@@ -717,7 +718,7 @@ export default function CounselPage() {
                                 bookingFor.current = c.id;
                                 sheet.open(`/book/${c.id}`, { lawyer: { id: c.id.toString(), npub: c.npub, name: c.name } });
                               }}
-                              sx={actionButtonSx}
+                              sx={{ ...actionButtonSx, ...(embedded && { minHeight: 40, height: 40 }) }}
                             >
                               {embedded ? "Book" : "Book consult"}
                             </Button>

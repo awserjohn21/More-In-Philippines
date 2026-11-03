@@ -129,10 +129,18 @@ t_a_deletion_is_not_checked() {
   gpush "$GW" :topic || fail "$(cat "$T/out")"
 }
 
-t_no_real_files_refuses_the_push() {
+t_no_real_files_skips_the_comparison_with_a_warning() {
   unset GITWORKSHOP_REAL_DUMP GITWORKSHOP_REAL_POSTMAN
-  if gpush "$GW" main; then fail "pushed with nothing to check against"; return; fi
-  grep -q "no real dump.sql" "$T/out" || fail "$(cat "$T/out")"
+  gpush "$GW" main || { fail "$(cat "$T/out")"; return; }
+  grep -q "skipping the real-data comparison" "$T/out" || fail "no warning: $(cat "$T/out")"
+}
+
+t_no_real_files_still_refuses_a_name_that_is_not_an_npub() {
+  unset GITWORKSHOP_REAL_DUMP GITWORKSHOP_REAL_POSTMAN
+  GIT_AUTHOR_NAME="Juan D." GIT_AUTHOR_EMAIL=juan@gmail.com GIT_COMMITTER_NAME="Juan D." GIT_COMMITTER_EMAIL=juan@gmail.com \
+    git -C "$T/src" commit -q --allow-empty -m "by a person"
+  if gpush "$GW" main; then fail "pushed a real name"; return; fi
+  grep -q "not an npub" "$T/out" || fail "$(cat "$T/out")"
 }
 
 t_the_clones_own_real_files_are_used_by_default() {
@@ -146,11 +154,12 @@ t_the_clones_own_real_files_are_used_by_default() {
   grep -q "docs/note.md" "$T/out" || fail "$(cat "$T/out")"
 }
 
-t_real_files_that_are_the_made_up_copy_refuse_the_push() {
+t_real_files_that_are_the_made_up_copy_are_skipped_with_a_warning() {
   mkdir -p "$T/src/webrtc/ci/ngit/db"
   cp "$FIX/made-up.sql" "$T/src/webrtc/ci/ngit/db/dump.sql"
   cp "$FIX/made-up.sql" "$T/private/dump.sql"
-  if gpush "$GW" main; then fail "checked against the made-up copy"; return; fi
+  gpush "$GW" main || { fail "$(cat "$T/out")"; return; }
+  grep -q "skipping the real-data comparison" "$T/out" || fail "no warning: $(cat "$T/out")"
   grep -q "is the made-up copy" "$T/out" || fail "$(cat "$T/out")"
 }
 

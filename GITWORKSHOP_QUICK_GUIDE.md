@@ -38,9 +38,9 @@ all work as before. What changes:
 
 | | GitHub | gitworkshop |
 |---|---|---|
-| Branch name | anything | `pr/<topic>`, for example `pr/fix-login` |
-| Open a pull request | push, then click a button | `git push -u origin pr/<topic>` opens it |
-| Update it | push more commits | change your commit, then `git push --force origin pr/<topic>` |
+| Branch name | anything | your own branch, plus a dated twin `pr/<your-branch>-<YYYYMMDD>` |
+| Open a pull request | push, then click a button | `pr.sh push` opens it |
+| Update it | push more commits | `pr.sh push` again; after an amend, `pr.sh push --force` |
 | Approve | the Approve button | write "approved" in a comment |
 | Merge | | a maintainer does it on gitworkshop |
 
@@ -56,13 +56,18 @@ That is how gitworkshop knows it is a pull request.
 
 ## How do I create a branch?
 
-Start from the latest `main`:
+**Once, your own branch.** Every developer works on one branch, named
+after them. Its pull request twin `pr/<your-name>-<YYYYMMDD>` is made for you:
 
 ```bash
 git switch main
 git pull
-git switch -c pr/<topic>          # creates the branch and moves you onto it
+git switch -c <your-name>         # for example: git switch -c alice
 ```
+
+`pr.sh push` creates the twin the first time. You never create it by hand. After a
+merge the next push makes a new dated twin, because pushing again to the name of a
+merged pull request would only add a revision to that merged one.
 
 ## How do I change to another branch?
 
@@ -79,14 +84,14 @@ Move off it first, then:
 
 ```bash
 git switch main
-git branch -d pr/<topic>
+git branch -d <branch>
 ```
 
 If git says the branch is "not fully merged", it holds work that is not in
 `main` yet. Only if you are sure you do not need it:
 
 ```bash
-git branch -D pr/<topic>          # deletes it anyway; that work is lost
+git branch -D <branch>            # deletes it anyway; that work is lost
 ```
 
 This deletes the branch on your computer only. A pull request you already
@@ -94,22 +99,21 @@ pushed stays on gitworkshop.
 
 ## How do I push?
 
-Always push one `pr/` branch at a time:
+Always with `pr.sh push`. It pushes your branch and its twin `pr/<your-name>-<YYYYMMDD>` together:
 
 | When | Command |
 |---|---|
-| The first push of a branch (opens the pull request) | `git push -u origin pr/<topic>` |
-| After a new commit | `git push` |
-| After you changed a commit (amend or rebase) | `git push --force origin pr/<topic>` |
+| The first push (opens the pull request) | `webrtc/scripts/gitworkshop/pr.sh push` |
+| After a new commit | `webrtc/scripts/gitworkshop/pr.sh push` |
+| After you changed a commit (amend or rebase) | `webrtc/scripts/gitworkshop/pr.sh push --force` |
 
-**Do not use `git push --all`.** It also pushes your branches that are not
-`pr/` ones.
+**Do not use `git push --all`.** It also pushes branches that are not `pr/` ones.
 
 ## How do I push to `main`?
 
 **You don't.** Changes reach `main` only through a pull request:
 
-1. You push your `pr/<topic>` branch.
+1. `pr.sh push` sends your `pr/<your-name>-<YYYYMMDD>` branch.
 2. The checks run on it.
 3. A maintainer presses **Merge** once the checks pass.
 
@@ -120,36 +124,35 @@ There is no branch protection on gitworkshop to stop a direct push to `main`,
 so this rule is the only protection. A direct push skips the review and the
 checks.
 
-## I have a branch. How do I open a pull request?
+## How do I open a pull request?
 
-Rename it, then push it. **You do not make a second branch, and you do not
-merge into `main` yourself.**
-
-```bash
-git branch -m pr/<topic>          # rename the branch you are on
-git push -u origin pr/<topic>     # opens the pull request
-```
+Run `pr.sh push` from your own branch. **You do not merge into `main` yourself.**
+It runs the checks, pushes your branch, moves its twin up to it and pushes
+that, which opens the pull request.
 
 A maintainer merges it once the checks pass and someone wrote "approved".
 
-Next time, name the branch `pr/<topic>` from the start:
+## Is there a shortcut for all this?
+
+**Yes: `webrtc/scripts/gitworkshop/pr.sh`.** It does the safe version of the steps above
+and refuses the rest.
 
 ```bash
-git switch -c pr/<topic>
+webrtc/scripts/gitworkshop/pr.sh push           # checks, pushes your branch, then its pr/ twin
+webrtc/scripts/gitworkshop/pr.sh push --force   # after an amend or rebase
+webrtc/scripts/gitworkshop/pr.sh sync           # after a merge: brings main into your branch
 ```
 
-## Do I rename it back to keep using it?
+`push` refuses a `pr/` branch, `main`, unsaved changes, a missing push guard, or
+failing checks. If origin refuses your own branch, nothing is sent to the twin. If your
+branch is pushed but the twin is not, run `push` again.
 
-**No.** Keep working on `pr/<topic>`. Each push updates the same pull request.
+## What happens after my pull request is merged?
 
-**Once it is merged, start a new branch from `main`** for your next change:
+**Keep your branch.** Run `pr.sh sync`: it merges the latest `main` into your
+branch and never rewrites history. Then commit and run `pr.sh push` as before. It
+sees the old twin is merged, makes a new `pr/<your-name>-<YYYYMMDD>` (with `-2` for a
+second one the same day) and removes the old twin from your computer. The old one stays
+on gitworkshop, because a branch cannot be deleted there through `nostr://`.
 
-```bash
-git switch main
-git pull
-git switch -c pr/<next-topic>
-git branch -d pr/<topic>          # optional: remove the merged one
-```
-
-There are no long-lived personal branches on gitworkshop. One change, one
-`pr/` branch.
+There is one branch per developer, and a new dated twin for every pull request.

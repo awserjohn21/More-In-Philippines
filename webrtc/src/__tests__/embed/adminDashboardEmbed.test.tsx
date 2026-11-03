@@ -1,5 +1,6 @@
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { format } from 'date-fns';
 import { MemoryRouter } from 'react-router-dom';
 
 import AdminMain from '../../components/Admin/AdminMain';
@@ -79,16 +80,20 @@ describe('lawyer dashboard in the embed', () => {
     expect(screen.queryByText('Needs your decision')).not.toBeInTheDocument();
   });
 
-  it('swaps Requests for the week calendar and back', async () => {
+  it('swaps Requests for a month calendar that lists the chosen day, and back', async () => {
     mount('/app/admin/dashboard');
     await screen.findByText('Ana Reyes');
-    await userEvent.click(screen.getByRole('button', { name: 'Calendar' }));
-    expect(screen.getByTestId('app-calendar')).toHaveTextContent('Unavailable');
-    expect(screen.getByTestId('app-calendar')).toHaveTextContent('Ana Reyes');
+    await userEvent.click(await screen.findByRole('button', { name: 'Calendar' }));
+    expect(await screen.findByTestId('month-grid')).toBeInTheDocument();
+    // Opens on the first day with something on it: the blocked hour.
+    expect(screen.getByText('Unavailable')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: format(new Date('2030-01-10T02:00:00Z'), 'EEE d MMM') }));
+    expect(screen.getByText('Ana Reyes')).toBeInTheDocument();
+    expect(screen.getByText('Waiting on you')).toBeInTheDocument();
     expect(screen.queryByTestId('request-card')).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Requests' }));
-    expect(await screen.findByText('Ana Reyes')).toBeInTheDocument();
-    expect(screen.queryByTestId('app-calendar')).not.toBeInTheDocument();
+    expect((await screen.findAllByTestId('request-card')).length).toBeGreaterThan(0);
+    expect(screen.queryByTestId('month-grid')).not.toBeInTheDocument();
   });
 
   it('opens the booking sheet when a card is tapped, but not when Decline is', async () => {

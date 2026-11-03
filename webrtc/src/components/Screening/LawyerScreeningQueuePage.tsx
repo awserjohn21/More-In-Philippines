@@ -1,6 +1,9 @@
+// The lawyer's list of pro bono and indigency requests to approve or deny, with each applicant's
+// form and documents. This runs when the user opens Eligibility Review, or Screening in the app. If a
+// request is missing, a document will not open, or Approve does nothing, look here.
 import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { useAppNavigate } from "../../hooks/useAppNavigate";
+import { useAppNavigate, useIsEmbedded } from "../../hooks/useAppNavigate";
 import {
   Alert,
   Box,
@@ -133,9 +136,11 @@ function typeChip(row: QueueRow) {
  */
 export default function LawyerScreeningQueuePage() {
   const navigate = useAppNavigate();
+  const embedded = useIsEmbedded();
   const theme = useTheme();
   const isMobile = useMediaQuery(theme.breakpoints.down("md"));
-  const isPhone = useMediaQuery(theme.breakpoints.down("sm"));
+  // The embed is always a phone, whatever width the host's webview reports.
+  const isPhone = useMediaQuery(theme.breakpoints.down("sm")) || embedded;
 
   const [items, setItems] = useState<QueueRow[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
@@ -605,26 +610,31 @@ export default function LawyerScreeningQueuePage() {
   );
 
   return (
-    <Container maxWidth={false} sx={{ py: 4, px: { xs: 2, sm: 3, md: 4 } }}>
-      {/* This route is not one of LawyerTopBar's tabs, so the top bar offers no
-          way back to the dashboard from here. */}
-      <Button
-        startIcon={<ArrowBackIcon />}
-        onClick={() => navigate("/admin/dashboard")}
-        sx={{ mb: 2, textTransform: "none", color: "text.secondary" }}
-      >
-        Back to Dashboard
-      </Button>
-
-      <HostPageHeader
-        title="Eligibility Review"
-        eyebrow="PRO BONO & INDIGENCY"
-        right={
-          <Button variant="outlined" onClick={loadQueue} disabled={loading}>
-            Refresh
+    <Container maxWidth={false} sx={{ maxWidth: 1600, py: embedded ? 2 : 4, px: { xs: 2, sm: 3, md: 4 } }}>
+      {/* In the app, its own menu is the way back and a pull reloads the queue. */}
+      {!embedded && (
+        <>
+          {/* This route is not one of LawyerTopBar's tabs, so the top bar offers no
+              way back to the dashboard from here. */}
+          <Button
+            startIcon={<ArrowBackIcon />}
+            onClick={() => navigate("/admin/dashboard")}
+            sx={{ mb: 2, textTransform: "none", color: "text.secondary" }}
+          >
+            Back to Dashboard
           </Button>
-        }
-      />
+
+          <HostPageHeader
+            title="Eligibility Review"
+            eyebrow="PRO BONO & INDIGENCY"
+            right={
+              <Button variant="outlined" onClick={loadQueue} disabled={loading}>
+                Refresh
+              </Button>
+            }
+          />
+        </>
+      )}
 
       <Box
         sx={{
@@ -645,6 +655,7 @@ export default function LawyerScreeningQueuePage() {
         >
           <TextField
             size="small"
+            type="search"
             label="Search"
             placeholder="Search by request, applicant, type, status"
             value={searchQuery}
