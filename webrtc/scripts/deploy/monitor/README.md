@@ -12,7 +12,10 @@ deploy sources are checked every 10 seconds.
 It reads top to bottom: one sentence saying what the auto deploy is doing,
 anything that needs attention, a row per server and per `main`, and the
 runners. The tables (recent deploys, recent CI runs, the queue) and the
-finer facts are folded underneath; whichever you open stays open.
+finer facts are folded underneath; whichever you open stays open. A sidebar
+jumps to each section (`#deploy`, `#ci`, `#deploys`, `#runs`, `#queue`) and
+shows each one's status; below it, Night mode switches between Auto (the
+device's setting), Light and Dark, remembered per browser.
 
 The deploy part shows:
 
