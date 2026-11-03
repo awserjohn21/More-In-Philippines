@@ -1,0 +1,19 @@
+{
+  "ci": {
+    "conclusion": null,
+    "coverage": "complete",
+    "revision_matched": true,
+    "runs": [],
+    "state": "none"
+  },
+  "command_status": "ok",
+  "entity": "ci",
+  "target": {
+    "commit": "8636f40a4d4f5213b9e87e7a1cac4ee78b1e8629",
+    "commit_ish": "8636f40 (8636f40a)",
+    "kind": "commit",
+    "queried": [
+      "8636f40a4d4f5213b9e87e7a1cac4ee78b1e8629"
+    ]
+  }
+}

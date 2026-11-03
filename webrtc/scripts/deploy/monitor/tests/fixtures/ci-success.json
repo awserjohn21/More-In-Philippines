@@ -1,0 +1,82 @@
+{
+  "ci": {
+    "conclusion": "success",
+    "coverage": "complete",
+    "revision_matched": true,
+    "runs": [
+      {
+        "attempt_of": 1,
+        "classification": "maintainer-directed",
+        "commit": "7e74f38b1758a6ec07011acc8a6ddf5f7f9c20d2",
+        "conclusion": "success",
+        "coordinator": "npub13u08yw72cu3lr7404ev73smjadvwhwf7pc8yuvfpgufwfdhyy99q2wafl5",
+        "evidence": [
+          {
+            "authors": [
+              "npub1esv6qa96hzu2dpt4rc9p40esq3pldd5h2p2jlp93p8nr7ykdsuasqr8pqx"
+            ],
+            "classification": "maintainer-directed",
+            "kind": "maintainer-request",
+            "scope": "run",
+            "summary": "Covered by a maintainer request"
+          }
+        ],
+        "integrity": {
+          "commit_present": true,
+          "workflow_hash_matches": true
+        },
+        "jobs": [
+          {
+            "classification": "maintainer-directed",
+            "conclusion": "success",
+            "job": "build-backend",
+            "logs": null,
+            "provider": "npub13u08yw72cu3lr7404ev73smjadvwhwf7pc8yuvfpgufwfdhyy99q2wafl5"
+          },
+          {
+            "classification": "maintainer-directed",
+            "conclusion": "success",
+            "job": "code-quality",
+            "logs": null,
+            "provider": "npub13u08yw72cu3lr7404ev73smjadvwhwf7pc8yuvfpgufwfdhyy99q2wafl5"
+          },
+          {
+            "classification": "maintainer-directed",
+            "conclusion": "success",
+            "job": "frontend",
+            "logs": null,
+            "provider": "npub13u08yw72cu3lr7404ev73smjadvwhwf7pc8yuvfpgufwfdhyy99q2wafl5"
+          },
+          {
+            "classification": "maintainer-directed",
+            "conclusion": "success",
+            "job": "integration-tests",
+            "logs": null,
+            "provider": "npub13u08yw72cu3lr7404ev73smjadvwhwf7pc8yuvfpgufwfdhyy99q2wafl5"
+          },
+          {
+            "classification": "maintainer-directed",
+            "conclusion": "success",
+            "job": "migrations",
+            "logs": null,
+            "provider": "npub13u08yw72cu3lr7404ev73smjadvwhwf7pc8yuvfpgufwfdhyy99q2wafl5"
+          }
+        ],
+        "run_id": "c7aefc497a676751251aa082bb5088715ca73ff959b739cf4105e1b4509d2ef2",
+        "state": "concluded",
+        "workflow": ".ngit/act/workflows/ci.yml"
+      }
+    ],
+    "state": "concluded"
+  },
+  "command_status": "ok",
+  "entity": "ci",
+  "target": {
+    "commit": "7e74f38b1758a6ec07011acc8a6ddf5f7f9c20d2",
+    "commit_ish": "7e74f38 (7e74f38b)",
+    "kind": "commit",
+    "queried": [
+      "7e74f38b1758a6ec07011acc8a6ddf5f7f9c20d2"
+    ]
+  }
+}
