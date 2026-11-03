@@ -432,8 +432,68 @@ describe('Client home dashboard', () => {
 
       expect(within(roster).getByText('Atty. James Chen')).toBeInTheDocument();
       expect(within(roster).queryByText('Atty. Sarah Martinez')).not.toBeInTheDocument();
-      expect(screen.getByText((text) => text.includes('1 attorney'))).toBeInTheDocument();
+      expect(screen.getByText((text) => text.includes('1 of 4 attorneys'))).toBeInTheDocument();
     });
+
+    it('clears the search with its clear button', async () => {
+      renderHome();
+      const roster = await screen.findByTestId('lawyer-roster');
+      await within(roster).findByText('Atty. Sarah Martinez');
+      expect(screen.queryByRole('button', { name: 'Clear search' })).not.toBeInTheDocument();
+
+      const box = screen.getByRole('searchbox', { name: 'Search lawyers' });
+      fireEvent.change(box, { target: { value: 'james' } });
+      expect(within(roster).queryByText('Atty. Sarah Martinez')).not.toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole('button', { name: 'Clear search' }));
+
+      expect(box).toHaveValue('');
+      expect(within(roster).getByText('Atty. Sarah Martinez')).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Clear search' })).not.toBeInTheDocument();
+    });
+
+    // Picks Litigation in the Filter menu and closes it, the way a client does. The two tests that
+    // use it get a longer timeout: opening the popover takes ~1.4s alone and passed the default
+    // 5s only when the whole suite was not running in parallel.
+    const POPOVER_TEST_TIMEOUT_MS = 15_000;
+    const pickLitigation = async () => {
+      await openFilter();
+      fireEvent.click(screen.getByRole('radio', { name: 'Litigation' }));
+      fireEvent.click(screen.getByRole('button', { name: /^Show \d+ lawyers?$/ }));
+    };
+
+    it('shows a picked practice area as a count on Filter and a chip that removes it', async () => {
+      renderHome();
+      await within(await screen.findByTestId('lawyer-roster')).findByText('Atty. Sarah Martinez');
+      expect(screen.queryByTestId('active-filters')).not.toBeInTheDocument();
+
+      await pickLitigation();
+
+      expect(await screen.findByRole('button', { name: 'Filter, 1 active' })).toBeInTheDocument();
+      expect(within(screen.getByTestId('active-filters')).getByText('Litigation')).toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole('button', { name: 'Remove Litigation filter' }));
+
+      expect(screen.queryByTestId('active-filters')).not.toBeInTheDocument();
+      expect(await screen.findByRole('button', { name: 'Filter' })).toBeInTheDocument();
+      await waitFor(() => {
+        expect(mockedApi.get).toHaveBeenLastCalledWith('/db_api/lawyers', { params: {} });
+      });
+    }, POPOVER_TEST_TIMEOUT_MS);
+
+    it('Clear all removes the practice area and the search together', async () => {
+      renderHome();
+      await within(await screen.findByTestId('lawyer-roster')).findByText('Atty. Sarah Martinez');
+      await pickLitigation();
+      const box = screen.getByRole('searchbox', { name: 'Search lawyers' });
+      fireEvent.change(box, { target: { value: 'james' } });
+
+      fireEvent.click(await screen.findByRole('button', { name: 'Clear all' }));
+
+      expect(box).toHaveValue('');
+      expect(screen.queryByTestId('active-filters')).not.toBeInTheDocument();
+      expect(await screen.findByRole('button', { name: 'Filter' })).toBeInTheDocument();
+    }, POPOVER_TEST_TIMEOUT_MS);
 
     it('says so when the search matches nobody', async () => {
       renderHome();
@@ -537,7 +597,64 @@ describe('Client home dashboard', () => {
       }
     });
 
-    it('shows every lawyer in pages of 12 under View all, and goes back to the carousel', async () => {
+    it('switches between the carousel and a grid with a control that shows which view is on', async () => {
+      renderHome();
+      await within(await screen.findByTestId('lawyer-roster')).findByText('Atty. Sarah Martinez');
+
+      const carouselView = screen.getByRole('button', { name: 'Carousel view' });
+      const gridView = screen.getByRole('button', { name: 'Grid view' });
+      expect(carouselView).toHaveAttribute('aria-pressed', 'true');
+      expect(gridView).toHaveAttribute('aria-pressed', 'false');
+      expect(screen.queryByRole('list', { name: 'All lawyers' })).not.toBeInTheDocument();
+
+      fireEvent.click(gridView);
+
+      expect(screen.getByRole('list', { name: 'All lawyers' })).toBeInTheDocument();
+      expect(gridView).toHaveAttribute('aria-pressed', 'true');
+      expect(carouselView).toHaveAttribute('aria-pressed', 'false');
+
+      // Pressing the view already on must not switch it off.
+      fireEvent.click(gridView);
+      expect(screen.getByRole('list', { name: 'All lawyers' })).toBeInTheDocument();
+    });
+
+    it('shows 15 lawyers a page on a screen 1536 px or wider', async () => {
+      mockedApi.get.mockImplementation((url: string) => {
+        if (url === '/db_api/user') return Promise.resolve({ data: { user: { npub: 'npub1client', display_name: 'Alice' } } });
+        if (url === '/db_api/lawyers') return Promise.resolve({ data: manyLawyers(17) });
+        if (url === '/db_api/my_client_bookings') return Promise.resolve({ data: [] });
+        return Promise.reject(new Error(`unexpected url: ${url}`));
+      });
+      const originalMatchMedia = window.matchMedia;
+      // A 1920 px wide screen: every `min-width` query up to 1920 holds.
+      window.matchMedia = jest.fn().mockImplementation((query: string) => {
+        const min = /min-width:\s*(\d+)px/.exec(query);
+        return {
+          matches: !!min && Number(min[1]) <= 1920,
+          media: query,
+          onchange: null,
+          addListener: jest.fn(),
+          removeListener: jest.fn(),
+          addEventListener: jest.fn(),
+          removeEventListener: jest.fn(),
+          dispatchEvent: jest.fn(),
+        };
+      });
+      try {
+        renderHome();
+        await within(await screen.findByTestId('lawyer-roster')).findByText('Atty. Lawyer 1');
+
+        fireEvent.click(screen.getByRole('button', { name: 'Grid view' }));
+
+        const grid = screen.getByRole('list', { name: 'All lawyers' });
+        expect(within(grid).getAllByRole('listitem')).toHaveLength(15);
+        expect(screen.getByTestId('roster-range')).toHaveTextContent('Showing 1–15 of 17');
+      } finally {
+        window.matchMedia = originalMatchMedia;
+      }
+    });
+
+    it('shows every lawyer in pages of 12 in the grid view, and goes back to the carousel', async () => {
       mockedApi.get.mockImplementation((url: string) => {
         if (url === '/db_api/user') return Promise.resolve({ data: { user: { npub: 'npub1client', display_name: 'Alice' } } });
         if (url === '/db_api/lawyers') return Promise.resolve({ data: manyLawyers(14) });
@@ -547,25 +664,25 @@ describe('Client home dashboard', () => {
       renderHome();
       await within(await screen.findByTestId('lawyer-roster')).findByText('Atty. Lawyer 1');
 
-      fireEvent.click(screen.getByRole('button', { name: 'View all lawyers' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Grid view' }));
 
       const grid = screen.getByRole('list', { name: 'All lawyers' });
       expect(within(grid).getAllByRole('listitem')).toHaveLength(12);
-      expect(screen.getByText('Showing 1–12 of 14')).toBeInTheDocument();
+      expect(screen.getByTestId('roster-range')).toHaveTextContent('Showing 1–12 of 14');
       expect(screen.getByRole('button', { name: 'Previous page' })).toBeDisabled();
 
       fireEvent.click(screen.getByRole('button', { name: 'Next page' }));
       expect(within(grid).getAllByRole('listitem')).toHaveLength(2);
       expect(within(grid).getByText('Atty. Lawyer 14')).toBeInTheDocument();
-      expect(screen.getByText('Showing 13–14 of 14')).toBeInTheDocument();
+      expect(screen.getByTestId('roster-range')).toHaveTextContent('Showing 13–14 of 14');
       expect(screen.getByRole('button', { name: 'Next page' })).toBeDisabled();
 
-      fireEvent.click(screen.getByRole('button', { name: 'Show carousel' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Carousel view' }));
       expect(screen.queryByRole('list', { name: 'All lawyers' })).not.toBeInTheDocument();
       expect(screen.getByText('Lawyer 1 of 14')).toBeInTheDocument();
     });
 
-    it('starts View all again from page 1 when the search changes', async () => {
+    it('starts the grid again from page 1 when the search changes', async () => {
       mockedApi.get.mockImplementation((url: string) => {
         if (url === '/db_api/user') return Promise.resolve({ data: { user: { npub: 'npub1client', display_name: 'Alice' } } });
         if (url === '/db_api/lawyers') return Promise.resolve({ data: manyLawyers(14) });
@@ -575,13 +692,13 @@ describe('Client home dashboard', () => {
       renderHome();
       await within(await screen.findByTestId('lawyer-roster')).findByText('Atty. Lawyer 1');
 
-      fireEvent.click(screen.getByRole('button', { name: 'View all lawyers' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Grid view' }));
       fireEvent.click(screen.getByRole('button', { name: 'Next page' }));
-      expect(screen.getByText('Showing 13–14 of 14')).toBeInTheDocument();
+      expect(screen.getByTestId('roster-range')).toHaveTextContent('Showing 13–14 of 14');
 
       // "Lawyer 1" also matches Lawyer 10–14: six results, one page.
       fireEvent.change(screen.getByRole('searchbox', { name: 'Search lawyers' }), { target: { value: 'Lawyer 1' } });
-      expect(screen.getByText('Showing 1–6 of 6')).toBeInTheDocument();
+      expect(screen.getByTestId('roster-range')).toHaveTextContent('Showing 1–6 of 6');
     });
   });
 

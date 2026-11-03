@@ -1,13 +1,13 @@
 // The client's Dashboard: the next consultation, a carousel of lawyers (nearest first when the
-// location is known) with a search box, a Filter menu for practice area and sort order, a View all
-// grid shown 12 lawyers at a time, and a preview of My Consultations with a Join now button when a
-// session is about to start.
+// location is known) with a search box, a Filter menu for practice area and sort order, a grid view
+// shown 12 lawyers at a time (15 on a wide screen), and a preview of My Consultations with a Join
+// now button when a session is about to start.
 //
 // This runs when a client signs in or opens the Dashboard. It goes wrong as: "Could not load
 // lawyers. Please try again." or "No lawyers available right now." when lawyers exist, "No lawyers
 // match your search." for a name that is listed, the lawyers in the wrong order, "Nearest first"
 // greyed out with "Location is off" after the location prompt is refused, a lawyer shown as not in
-// their room when they are (room status refreshes every 15 seconds), the carousel or the View all
+// their room when they are (room status refreshes every 15 seconds), the carousel or the grid
 // pages not moving, or a consultation card with the wrong status (Ready, Upcoming, Completed,
 // Cancelled).
 
@@ -31,6 +31,8 @@ import {
   TextField,
   InputAdornment,
   Popover,
+  ToggleButton,
+  ToggleButtonGroup,
   FormControl,
   FormLabel,
   RadioGroup,
@@ -41,6 +43,7 @@ import { alpha, useTheme, type Theme } from '@mui/material/styles';
 import PlaceOutlinedIcon from '@mui/icons-material/PlaceOutlined';
 import ChevronLeftIcon from '@mui/icons-material/ChevronLeft';
 import ChevronRightIcon from '@mui/icons-material/ChevronRight';
+import CloseIcon from '@mui/icons-material/Close';
 import VerifiedIcon from '@mui/icons-material/Verified';
 import SearchIcon from '@mui/icons-material/Search';
 import FilterListIcon from '@mui/icons-material/FilterList';
@@ -272,8 +275,14 @@ const SLIDE_MS = 620;
 const CARD_MOVE_COOLDOWN_MS = 900;
 const EASE = 'cubic-bezier(0.22, 1, 0.36, 1)';
 const EDGE_FADE = 'linear-gradient(to right, transparent 0, #000 100px, #000 calc(100% - 100px), transparent 100%)';
-/** View all shows this many lawyers per page. */
-const ROSTER_PAGE_SIZE = 12;
+/** The grid's page size is three full rows: 4 across, or 5 across on an `xl` screen. */
+const ROSTER_PAGE_SIZE = { regular: 12, wide: 15 } as const;
+/** Corner of the search box, Filter, the view switch and the active-filter chip. */
+const TOOLBAR_RADIUS = '16px';
+/** One height for the search box, Filter and the view switch; a finger still gets 44px on a phone. */
+const TOOLBAR_CONTROL_HEIGHT = { xs: 44, sm: 36 } as const;
+/** An `xl` screen has room for a fifth column, so the page grows past the 1200px container. */
+const DASHBOARD_WIDTH_SX = { maxWidth: { xl: 1536 } } as const;
 const VISUALLY_HIDDEN = {
   position: 'absolute', width: 1, height: 1, p: 0, m: '-1px', overflow: 'hidden', clip: 'rect(0 0 0 0)', whiteSpace: 'nowrap', border: 0,
 } as const;
@@ -318,6 +327,7 @@ const LawyerCard = memo(function LawyerCard({
   roomActive = false,
   active = false,
   stacked = false,
+  inGrid = false,
 }: {
   lawyer: Lawyer;
   onBook: (lawyer: Lawyer) => void;
@@ -331,13 +341,17 @@ const LawyerCard = memo(function LawyerCard({
   active?: boolean;
   /** Phone layout: buttons stacked full width instead of side by side. */
   stacked?: boolean;
+  /** The grid's tighter card: smaller corners and buttons than the carousel's. */
+  inGrid?: boolean;
 }) {
   const location = lawyer.address?.trim();
   const distance = typeof lawyer.distance === 'number' && isFinite(lawyer.distance) ? lawyer.distance : null;
   const canJoin = roomActive && !!onJoin;
   const buttonSx = {
-    minHeight: 44,
-    borderRadius: 2.5,
+    // A finger still gets 44px on a phone; the grid's desktop buttons are 40.
+    minHeight: inGrid ? { xs: 44, sm: 40 } : 44,
+    borderRadius: inGrid ? '8px' : 2.5,
+    ...(inGrid && { fontSize: '0.875rem' }),
     textTransform: 'none',
     fontWeight: 600,
     // `flex: 1` would collapse a stacked (column) button's height to its content.
@@ -360,7 +374,7 @@ const LawyerCard = memo(function LawyerCard({
         cursor: 'pointer',
         border: '1px solid',
         borderColor: 'divider',
-        borderRadius: 4,
+        borderRadius: inGrid ? '18px' : 4,
         bgcolor: 'brand.card',
         boxShadow: active ? liftedShadow : restingShadow,
         transition: `box-shadow ${SLIDE_MS}ms ease, border-color ${SLIDE_MS}ms ease`,
@@ -831,12 +845,27 @@ export function LawyerFilterPanel({
           </Button>
         )}
       </Box>
-      <Box sx={{ overflowY: 'auto', px: 2.5, py: 1.5 }}>
+      {/* Two columns on a wider menu keep every row at its normal height. The scroll bar is
+          hidden, but a very short window or a phone can still scroll by wheel or touch. */}
+      <Box
+        sx={{
+          overflowY: 'auto',
+          px: 2.5,
+          py: 1.5,
+          scrollbarWidth: 'none',
+          '&::-webkit-scrollbar': { display: 'none' },
+        }}
+      >
         <FormControl component="fieldset" sx={{ display: 'flex' }}>
           <FormLabel id="lawyer-filter-area" component="legend" sx={legendSx}>
             Practice area
           </FormLabel>
-          <RadioGroup aria-labelledby="lawyer-filter-area" value={selectedArea} onChange={(e) => onAreaChange(e.target.value)}>
+          <RadioGroup
+            aria-labelledby="lawyer-filter-area"
+            value={selectedArea}
+            onChange={(e) => onAreaChange(e.target.value)}
+            sx={{ display: 'grid', gridTemplateColumns: { xs: 'minmax(0, 1fr)', sm: 'repeat(2, minmax(0, 1fr))' }, columnGap: 1 }}
+          >
             {options.map(({ label, value }) => (
               <FormControlLabel key={value} value={value} control={<Radio size="small" />} label={label} sx={{ my: -0.25 }} />
             ))}
@@ -883,6 +912,8 @@ function CHome() {
   // Below `md` the arrows move under the cards: a full-width card leaves them nothing to sit on
   // but the card itself.
   const isWideCarousel = useMediaQuery(theme.breakpoints.up('md'));
+  const isWideGrid = useMediaQuery(theme.breakpoints.up('xl'));
+  const rosterPageSize = isWideGrid ? ROSTER_PAGE_SIZE.wide : ROSTER_PAGE_SIZE.regular;
   const carousel = isWideCarousel ? CAROUSEL.wide : CAROUSEL.narrow;
   const reduceMotion = useMediaQuery('(prefers-reduced-motion: reduce)');
   const [activeCardIndex, setActiveCardIndex] = useState(0);
@@ -929,10 +960,10 @@ function CHome() {
   };
   const [selectedArea, setSelectedArea] = useState<PracticeArea>(ALL_AREAS);
   const { areas: practiceAreas } = usePracticeAreas();
-  // "View all" toggles an in-place static grid of every lawyer, vs the default
-  // carousel — matches the design brief (§3: "View all swaps to a static
-  // 3-per-row grid... Show carousel toggle"), not a navigation to another page.
-  const [showAllGrid, setShowAllGrid] = useState(false);
+  // The Grid / Carousel switch swaps the carousel for an in-place static grid of every lawyer,
+  // not a navigation to another page. The carousel stays the default.
+  const [rosterView, setRosterView] = useState<'carousel' | 'grid'>('carousel');
+  const showAllGrid = rosterView === 'grid';
   const [rosterPage, setRosterPage] = useState(0);
   const [query, setQuery] = useState('');
   const [sortMode, setSortMode] = useState<SortMode>('nearest');
@@ -1151,7 +1182,7 @@ function CHome() {
     setActiveCardIndex(0);
   }, [selectedArea, normalizedQuery, sortByDistance]);
 
-  // A new search, filter or sort starts View all again from its first page.
+  // A new search, filter or sort starts the grid again from its first page.
   useEffect(() => {
     setRosterPage(0);
   }, [selectedArea, normalizedQuery, sortByDistance]);
@@ -1163,10 +1194,10 @@ function CHome() {
   useEffect(() => {
     focusedLawyerIdRef.current = filteredLawyers[currentCard]?.id ?? null;
   }, [filteredLawyers, currentCard]);
-  const pageCount = Math.max(1, Math.ceil(rosterCount / ROSTER_PAGE_SIZE));
+  const pageCount = Math.max(1, Math.ceil(rosterCount / rosterPageSize));
   const currentPage = Math.min(rosterPage, pageCount - 1);
-  const pageStart = currentPage * ROSTER_PAGE_SIZE;
-  const pageLawyers = filteredLawyers.slice(pageStart, pageStart + ROSTER_PAGE_SIZE);
+  const pageStart = currentPage * rosterPageSize;
+  const pageLawyers = filteredLawyers.slice(pageStart, pageStart + rosterPageSize);
   // Stable identity: a new function each render would defeat the memoised lawyer cards.
   const openBooking = (l: Lawyer) => sheet.open(`/book/${l.id}`, { lawyer: l });
   const openBookingRef = useRef(openBooking);
@@ -1189,7 +1220,7 @@ function CHome() {
 
   return (
     <Box sx={{ minHeight: '100vh', display: 'flex', flexDirection: 'column' }}>
-      <Container maxWidth="lg" sx={{ pt: 4 }}>
+      <Container maxWidth="lg" sx={{ pt: 4, ...DASHBOARD_WIDTH_SX }}>
         {/* Upcoming Consultation Ribbon */}
         <UpcomingRibbon consultation={upNextConsultation} />
 
@@ -1214,15 +1245,18 @@ function CHome() {
               Choose your counsel
             </Typography>
             <Typography variant="caption" color="text.secondary">
-              {isLawyersLoading ? 'Loading…' : `${rosterCount} ${rosterCount === 1 ? 'attorney' : 'attorneys'}`}
-              {selectedArea !== ALL_AREAS && ` · ${selectedArea}`}
+              {isLawyersLoading
+                ? 'Loading…'
+                : normalizedQuery
+                  ? `${rosterCount} of ${lawyers.length} attorneys`
+                  : `${rosterCount} ${rosterCount === 1 ? 'attorney' : 'attorneys'}`}
             </Typography>
           </Box>
-          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flex: { xs: '1 1 100%', sm: '0 1 auto' }, minWidth: 0 }}>
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, flex: { xs: '1 1 100%', sm: '0 1 auto' }, minWidth: 0 }}>
             <TextField
               size="small"
               type="search"
-              placeholder="Search lawyers"
+              placeholder="Search by name"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               slotProps={{
@@ -1233,50 +1267,144 @@ function CHome() {
                       <SearchIcon fontSize="small" />
                     </InputAdornment>
                   ),
+                  endAdornment: query ? (
+                    <InputAdornment position="end">
+                      <IconButton size="small" aria-label="Clear search" onClick={() => setQuery('')} edge="end">
+                        <CloseIcon fontSize="small" />
+                      </IconButton>
+                    </InputAdornment>
+                  ) : undefined,
                 },
               }}
               sx={{
-                flex: { xs: '1 1 auto', sm: '0 0 240px' },
+                flex: { xs: '1 1 auto', sm: '0 0 280px' },
                 minWidth: 0,
-                '& .MuiOutlinedInput-root': { borderRadius: 999, bgcolor: 'background.paper', minHeight: 44 },
+                '& .MuiOutlinedInput-root': { borderRadius: TOOLBAR_RADIUS, bgcolor: 'background.paper', minHeight: TOOLBAR_CONTROL_HEIGHT },
+                // The clear button above replaces the browser's own, so there is one ×, not two.
+                '& input::-webkit-search-cancel-button': { display: 'none' },
               }}
             />
             <Button
+              variant="outlined"
               onClick={(e) => setFilterAnchor(e.currentTarget)}
               aria-haspopup="dialog"
               aria-expanded={Boolean(filterAnchor)}
+              aria-label={selectedArea === ALL_AREAS ? 'Filter' : 'Filter, 1 active'}
               startIcon={<FilterListIcon />}
-              // The search box gives way, not this: a squeezed button read as "Fil…".
-              sx={{ textTransform: 'none', fontWeight: 600, minHeight: 44, minWidth: 0, flexShrink: 0, maxWidth: { xs: '45%', sm: 220 } }}
-            >
-              <Box component="span" sx={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                {selectedArea === ALL_AREAS ? 'Filter' : `Filter: ${selectedArea}`}
-              </Box>
-            </Button>
-            <Button
-              variant="outlined"
-              onClick={() => setShowAllGrid((v) => !v)}
-              aria-pressed={showAllGrid}
-              aria-label={showAllGrid ? 'Show carousel' : 'View all lawyers'}
-              startIcon={showAllGrid ? <ViewCarouselOutlinedIcon /> : <GridViewOutlinedIcon />}
+              // Matches the view switch beside it: one pill height and border for the whole row.
               sx={{
                 textTransform: 'none',
                 fontWeight: 600,
-                minHeight: 44,
-                minWidth: 44,
+                minHeight: TOOLBAR_CONTROL_HEIGHT,
+                minWidth: 0,
                 flexShrink: 0,
-                borderRadius: 999,
-                px: { xs: 1.25, sm: 2 },
-                // Icon only on a phone: the label would wrap the row.
-                '& .MuiButton-startIcon': { mr: { xs: 0, sm: 1 }, ml: { xs: 0, sm: -0.5 } },
+                borderRadius: TOOLBAR_RADIUS,
+                px: 2,
+                ...(selectedArea !== ALL_AREAS && {
+                  borderColor: 'primary.main',
+                  bgcolor: (t: Theme) => alpha(t.palette.primary.main, 0.08),
+                }),
               }}
             >
-              <Box component="span" sx={{ display: { xs: 'none', sm: 'inline' } }}>
-                {showAllGrid ? 'Show carousel' : 'View all'}
-              </Box>
+              Filter
+              {selectedArea !== ALL_AREAS && (
+                <Box
+                  component="span"
+                  aria-hidden
+                  sx={{
+                    ml: 1,
+                    minWidth: 22,
+                    height: 22,
+                    borderRadius: 11,
+                    bgcolor: 'primary.main',
+                    color: 'primary.contrastText',
+                    fontSize: '0.75rem',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                  }}
+                >
+                  1
+                </Box>
+              )}
             </Button>
+            <ToggleButtonGroup
+              exclusive
+              size="small"
+              value={rosterView}
+              // Pressing the view that is already on reports null; ignore it so one view is always on.
+              onChange={(_, next: 'carousel' | 'grid' | null) => next && setRosterView(next)}
+              aria-label="Lawyer view"
+              sx={{
+                flexShrink: 0,
+                height: TOOLBAR_CONTROL_HEIGHT,
+                bgcolor: 'background.paper',
+                border: '1px solid',
+                borderColor: 'divider',
+                borderRadius: TOOLBAR_RADIUS,
+                // Square inner buttons clipped by the group's corners: a segmented control, not two pills.
+                overflow: 'hidden',
+                '& .MuiToggleButton-root': {
+                  textTransform: 'none',
+                  fontWeight: 600,
+                  minWidth: 44,
+                  px: { xs: 1.25, sm: 2 },
+                  gap: 0.75,
+                  border: 0,
+                  borderRadius: 0,
+                  '&.Mui-selected, &.Mui-selected:hover': { bgcolor: 'brand.sidebar', color: 'brand.onDark' },
+                },
+              }}
+            >
+              <ToggleButton value="grid" aria-label="Grid view">
+                <GridViewOutlinedIcon fontSize="small" />
+                <Box component="span" sx={{ display: { xs: 'none', sm: 'inline' } }}>Grid</Box>
+              </ToggleButton>
+              <ToggleButton value="carousel" aria-label="Carousel view">
+                <ViewCarouselOutlinedIcon fontSize="small" />
+                <Box component="span" sx={{ display: { xs: 'none', sm: 'inline' } }}>Carousel</Box>
+              </ToggleButton>
+            </ToggleButtonGroup>
           </Box>
         </Box>
+
+        {selectedArea !== ALL_AREAS && (
+          <Box data-testid="active-filters" sx={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 1, mt: -1.5, mb: 2 }}>
+            {/* Not MUI's Chip onDelete: that × is an unlabelled icon, not a button a screen reader
+                or a test can find by name. */}
+            <Box
+              sx={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 0.5,
+                height: 34,
+                pl: 1.75,
+                pr: 0.5,
+                borderRadius: TOOLBAR_RADIUS,
+                border: '1px solid',
+                borderColor: 'divider',
+                bgcolor: 'background.paper',
+                fontSize: '0.875rem',
+                fontWeight: 500,
+              }}
+            >
+              {selectedArea}
+              <IconButton size="small" aria-label={`Remove ${selectedArea} filter`} onClick={() => setSelectedArea(ALL_AREAS)}>
+                <CloseIcon sx={{ fontSize: '0.95rem' }} />
+              </IconButton>
+            </Box>
+            <Button
+              size="small"
+              onClick={() => {
+                setSelectedArea(ALL_AREAS);
+                setQuery('');
+              }}
+              sx={{ textTransform: 'none', fontWeight: 600, minHeight: 34 }}
+            >
+              Clear all
+            </Button>
+          </Box>
+        )}
 
         <Popover
           open={Boolean(filterAnchor)}
@@ -1284,7 +1412,7 @@ function CHome() {
           onClose={() => setFilterAnchor(null)}
           anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
           transformOrigin={{ vertical: 'top', horizontal: 'right' }}
-          slotProps={{ paper: { sx: { width: 340, maxWidth: 'calc(100vw - 32px)', borderRadius: 3 } } }}
+          slotProps={{ paper: { sx: { width: 460, maxWidth: 'calc(100vw - 32px)', borderRadius: 3 } } }}
         >
           <LawyerFilterPanel
             areas={practiceAreas}
@@ -1305,7 +1433,7 @@ function CHome() {
           page into a horizontal scroll. */}
       <Box data-testid="lawyer-roster" sx={{ mb: 5 }}>
         {isLawyersLoading ? (
-          <Container maxWidth="lg">
+          <Container maxWidth="lg" sx={DASHBOARD_WIDTH_SX}>
             <Box sx={{ display: 'flex', gap: 2.5, justifyContent: 'center', overflow: 'hidden' }}>
               {[0, 1, 2].map((i) => (
                 <Skeleton key={i} variant="rounded" width={carousel.width} height={carousel.height} sx={{ borderRadius: 4, flexShrink: 0 }} />
@@ -1313,21 +1441,21 @@ function CHome() {
             </Box>
           </Container>
         ) : lawyersError ? (
-          <Container maxWidth="lg">
+          <Container maxWidth="lg" sx={DASHBOARD_WIDTH_SX}>
             <Alert severity="error">{lawyersError}</Alert>
           </Container>
         ) : lawyers.length === 0 ? (
-          <Container maxWidth="lg">
+          <Container maxWidth="lg" sx={DASHBOARD_WIDTH_SX}>
             <Typography variant="body2" color="textSecondary">No lawyers available right now.</Typography>
           </Container>
         ) : rosterCount === 0 ? (
-          <Container maxWidth="lg">
+          <Container maxWidth="lg" sx={DASHBOARD_WIDTH_SX}>
             <Typography role="status" variant="body2" color="text.secondary" sx={{ textAlign: 'center', py: 4 }}>
               No lawyers match your search.
             </Typography>
           </Container>
         ) : showAllGrid ? (
-          <Container maxWidth="lg">
+          <Container maxWidth="lg" sx={DASHBOARD_WIDTH_SX}>
             <Box
               role="list"
               aria-label="All lawyers"
@@ -1338,15 +1466,18 @@ function CHome() {
                   sm: 'repeat(2, minmax(0, 1fr))',
                   md: 'repeat(3, minmax(0, 1fr))',
                   lg: 'repeat(4, minmax(0, 1fr))',
+                  xl: 'repeat(5, minmax(0, 1fr))',
                 },
                 gap: 2.5,
               }}
             >
               {pageLawyers.map((lawyer) => (
-                // Equal heights only where cards share a row; a phone's single column stays compact.
-                <Box role="listitem" key={lawyer.id} sx={{ minWidth: 0, minHeight: { xs: 0, sm: 290 } }}>
+                // The grid stretches each row's cards to one height; a fixed minimum only added
+                // empty space above the buttons.
+                <Box role="listitem" key={lawyer.id} sx={{ minWidth: 0 }}>
                   <LawyerCard
                     lawyer={lawyer}
+                    inGrid
                     stacked={!isWideCarousel}
                     roomActive={!!activeLawyerRooms[lawyer.id]}
                     onJoin={setPreviewLawyer}
@@ -1356,10 +1487,22 @@ function CHome() {
               ))}
             </Box>
             <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: { xs: 'center', sm: 'space-between' }, flexWrap: 'wrap', gap: 1.5, mt: 3 }}>
-              <Typography variant="body2" color="text.secondary" role="status">
-                Showing {pageStart + 1}–{pageStart + pageLawyers.length} of {rosterCount}
+              <Typography
+                variant="body2"
+                color="text.secondary"
+                role="status"
+                data-testid="roster-range"
+                // The accent face of the "Choose your counsel" label; it is monospaced, so the line
+                // keeps its width as the page changes.
+                sx={{ fontFamily: (t: Theme) => t.typography.overline.fontFamily, fontSize: '0.75rem', letterSpacing: '0.02em' }}
+              >
+                Showing{' '}
+                <Box component="span" sx={{ color: 'text.primary', fontWeight: 500 }}>
+                  {pageStart + 1}–{pageStart + pageLawyers.length}
+                </Box>{' '}
+                of {rosterCount}
               </Typography>
-              <Pager page={currentPage} pageCount={pageCount} onChange={setRosterPage} ellipsis />
+              <Pager page={currentPage} pageCount={pageCount} onChange={setRosterPage} ellipsis size="large" />
             </Box>
           </Container>
         ) : (
@@ -1442,7 +1585,7 @@ function CHome() {
         )}
       </Box>
 
-      <Container maxWidth="lg" sx={{ pb: 4, flex: 1 }}>
+      <Container maxWidth="lg" sx={{ pb: 4, flex: 1, ...DASHBOARD_WIDTH_SX }}>
         {/* Section: My Consultations */}
         <Box data-testid="my-consultations-strip" sx={{ mb: 4 }}>
           <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 1.5, mb: 2 }}>
