@@ -233,13 +233,13 @@ dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 
     <nav class="nav" id="nav" aria-label="Sections">
       <a href="#overview" data-section="overview"><span class="nav-ico"></span><span class="nav-label">Overview</span><span class="nav-note"></span></a>
-      <a href="#attention" data-section="attention"><span class="nav-ico"></span><span class="nav-label">Needs attention</span><span class="nav-note"></span></a>
       <a href="#deploy" data-section="deploy"><span class="nav-ico"></span><span class="nav-label">Servers</span><span class="nav-note"></span></a>
       <a href="#ci" data-section="ci"><span class="nav-ico"></span><span class="nav-label">CI</span><span class="nav-note"></span></a>
       <div class="nav-sep" role="presentation"></div>
+      <a href="#queue" data-section="queue"><span class="nav-ico"></span><span class="nav-label">CI queue</span><span class="nav-note"></span></a>
       <a href="#deploys" data-section="deploys"><span class="nav-ico"></span><span class="nav-label">Recent deploys</span><span class="nav-note"></span></a>
       <a href="#runs" data-section="runs"><span class="nav-ico"></span><span class="nav-label">Recent CI runs</span><span class="nav-note"></span></a>
-      <a href="#queue" data-section="queue"><span class="nav-ico"></span><span class="nav-label">CI queue</span><span class="nav-note"></span></a>
+      <a href="#attention" data-section="attention"><span class="nav-ico"></span><span class="nav-label">Needs attention</span><span class="nav-note"></span></a>
       <a href="#about" data-section="about"><span class="nav-ico"></span><span class="nav-label">About</span><span class="nav-note"></span></a>
     </nav>
 
@@ -257,11 +257,6 @@ dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
     <div class="column">
       <section class="answer none" id="overview" aria-live="polite"><div class="answer-body"><h2>Connecting to the monitor…</h2></div></section>
 
-      <section class="panel" id="attention" hidden>
-        <h2>Needs attention</h2>
-        <ul class="attention" id="attention-list"></ul>
-      </section>
-
       <div class="pair">
         <section class="panel" id="deploy">
           <h2>Servers</h2>
@@ -274,6 +269,14 @@ dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
           <div class="runners" id="runners" hidden></div>
         </section>
       </div>
+
+      <details id="queue">
+        <summary>CI queue <span class="count" id="queue-count"></span></summary>
+        <div class="details-body table-wrap"><table>
+          <thead><tr><th>#</th><th>Repo</th><th>What</th><th>Waiting</th><th>Starts</th><th class="hide-sm">Ends</th></tr></thead>
+          <tbody id="queue-rows"></tbody>
+        </table><p class="muted" id="queue-note"></p></div>
+      </details>
 
       <details id="deploys">
         <summary>Recent deploys <span class="count" id="deploys-count"></span></summary>
@@ -296,13 +299,10 @@ dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
         </div>
       </details>
 
-      <details id="queue">
-        <summary>CI queue <span class="count" id="queue-count"></span></summary>
-        <div class="details-body table-wrap"><table>
-          <thead><tr><th>#</th><th>Repo</th><th>What</th><th>Waiting</th><th>Starts</th><th class="hide-sm">Ends</th></tr></thead>
-          <tbody id="queue-rows"></tbody>
-        </table><p class="muted" id="queue-note"></p></div>
-      </details>
+      <section class="panel" id="attention" hidden>
+        <h2>Needs attention</h2>
+        <ul class="attention" id="attention-list"></ul>
+      </section>
 
       <details id="about">
         <summary>About this page</summary>

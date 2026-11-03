@@ -10,10 +10,11 @@ with no refresh. The CI section follows the relays as events arrive; the
 deploy sources are checked every 10 seconds.
 
 It reads top to bottom: one sentence saying what the auto deploy is doing,
-anything that needs attention, a row per server and per `main`, and the
-runners. The tables (recent deploys, recent CI runs, the queue) and the
-finer facts are folded underneath; whichever you open stays open. A sidebar
-jumps to each section (`#deploy`, `#ci`, `#deploys`, `#runs`, `#queue`) and
+then the servers and CI side by side (a row per server and per `main`, and
+the runners), then the folded tables (the CI queue, recent deploys, recent
+CI runs), anything that needs attention, and the finer facts; whichever
+fold you open stays open. A sidebar jumps to each section (`#deploy`,
+`#ci`, `#queue`, `#deploys`, `#runs`, `#attention`) and
 shows each one's status; below it, Night mode switches between Auto (the
 device's setting), Light and Dark, remembered per browser.
 
