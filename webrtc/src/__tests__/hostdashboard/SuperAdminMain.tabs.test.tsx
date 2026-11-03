@@ -118,6 +118,19 @@ describe('SuperAdminMain tab gating', () => {
     expect(screen.getByText('My Badge')).toBeInTheDocument();
   });
 
+  it('marks the active sidebar row with its fill alone, with no inset bar down its left edge', async () => {
+    mockedApi.get.mockResolvedValue({ data: { tab_keys: ['lawyers', 'badge'] } });
+
+    renderAt('/host/lawyers');
+    await screen.findByText('Lawyer Onboarding pane');
+
+    const activeRows = screen.getAllByRole('button', { name: 'Lawyer Onboarding' });
+    expect(activeRows.length).toBeGreaterThan(0);
+    activeRows.forEach((row) => {
+      expect(getComputedStyle(row).boxShadow).not.toContain('inset');
+    });
+  });
+
   it('shows an empty-state message and keeps sign-out reachable when no tabs are granted', async () => {
     mockedApi.get.mockResolvedValue({ data: { tab_keys: [] } });
 

@@ -223,7 +223,6 @@ function SuperAdminMain() {
                   py: { xs: 1.4, md: 1.25 },
                   minHeight: { xs: 44, md: 0 },
                   bgcolor: isActive ? alpha(IVORY, 0.13) : "transparent",
-                  boxShadow: isActive ? `inset 3px 0 0 ${theme.palette.primary.main}` : "none",
                   "& .MuiSvgIcon-root": { fontSize: 17 },
                   "&:hover": { bgcolor: alpha(IVORY, isActive ? 0.16 : 0.07) },
                 }}
