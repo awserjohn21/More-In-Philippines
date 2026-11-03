@@ -95,7 +95,9 @@ a { color: var(--info); }
 .theme-switch svg { width: 16px; height: 16px; flex: none; }
 
 .content { min-width: 0; padding-block: 28px 56px; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
-.column { max-width: 900px; margin: 0 auto; display: grid; gap: 16px; }
+.column { max-width: 1120px; margin: 0 auto; display: grid; gap: 16px; container-type: inline-size; }
+.pair { display: grid; gap: 16px; }
+@container (min-width: 760px) { .pair { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } }
 
 .answer { display: flex; gap: 16px; align-items: flex-start; padding: 20px 22px; border-radius: 12px;
   background: var(--c-bg, var(--panel)); border: 1px solid var(--line); border-left: 6px solid var(--c, var(--line)); }
@@ -106,7 +108,7 @@ a { color: var(--info); }
 .bar { height: 8px; border-radius: 4px; background: var(--line); overflow: hidden; margin-top: 14px; }
 .bar > div { height: 100%; width: 0; background: var(--c, var(--info)); border-radius: 4px; transition: width .9s linear; }
 
-.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 6px 22px 10px; }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 6px 22px 10px; container-type: inline-size; }
 .panel > h2 { font-size: 13px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: var(--muted); margin: 14px 0 4px; }
 
 .rows { list-style: none; margin: 0; padding: 0; }
@@ -120,6 +122,10 @@ a { color: var(--info); }
 .rows .state { grid-area: state; font-weight: 600; color: var(--c, var(--text)); }
 .rows .ver { grid-area: ver; font-family: var(--mono); font-size: 15px; }
 .rows .ctx { grid-area: ctx; color: var(--muted); min-width: 0; overflow-wrap: anywhere; }
+/* Sized by the panel, not the screen: a half-width column and a phone both stack the row. */
+@container (max-width: 600px) {
+  .rows li { grid-template-columns: 24px minmax(0, 1fr) auto; grid-template-areas: "ico name state" ". ver ver" ". ctx ctx"; }
+}
 
 .runners { padding: 13px 0 6px; border-top: 1px solid var(--line); }
 .runners-line { display: flex; gap: 10px; align-items: center; }
@@ -199,7 +205,6 @@ dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
   .panel { padding: 4px 16px 8px; }
   summary { padding: 14px 16px; }
   .details-body { padding: 0 16px 14px; }
-  .rows li { grid-template-columns: 24px minmax(0, 1fr) auto; grid-template-areas: "ico name state" ". ver ver" ". ctx ctx"; }
   dl { grid-template-columns: 1fr; gap: 2px; }
   dd { margin-bottom: 8px; }
   .hide-sm { display: none; }
@@ -257,16 +262,18 @@ dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
         <ul class="attention" id="attention-list"></ul>
       </section>
 
-      <section class="panel" id="deploy">
-        <h2>Servers</h2>
-        <ul class="rows" id="servers"><li><span></span><span class="muted">Reading the servers…</span></li></ul>
-      </section>
+      <div class="pair">
+        <section class="panel" id="deploy">
+          <h2>Servers</h2>
+          <ul class="rows" id="servers"><li><span></span><span class="muted">Reading the servers…</span></li></ul>
+        </section>
 
-      <section class="panel" id="ci">
-        <h2>CI</h2>
-        <ul class="rows" id="mains"><li><span></span><span class="muted">Reading CI from the relays…</span></li></ul>
-        <div class="runners" id="runners" hidden></div>
-      </section>
+        <section class="panel" id="ci">
+          <h2>CI</h2>
+          <ul class="rows" id="mains"><li><span></span><span class="muted">Reading CI from the relays…</span></li></ul>
+          <div class="runners" id="runners" hidden></div>
+        </section>
+      </div>
 
       <details id="deploys">
         <summary>Recent deploys <span class="count" id="deploys-count"></span></summary>
