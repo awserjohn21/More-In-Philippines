@@ -9,6 +9,7 @@
 #   /peerjs*    -> peerjs   (not stripped: the PeerJS server itself is mounted at /peerjs)
 #   /paywall/*  -> paywall  (prefix stripped: its routes start at the root -- payments, refunds,
 #                            monthly pro bono codes)
+#   /app/version.json -> the Android app's update file, a static file with its own cache rule
 #   anything else -> the static SPA
 # The web build points the bundle at these paths (docker-compose.deploy.yaml, ci.yaml).
 
@@ -31,6 +32,15 @@ handle @peerjs {
 
 handle_path /paywall/* {
 	reverse_proxy paywall:8084
+}
+
+# Release contract with the MoreInLaw Android app (see CLAUDE.md). Its own block so a missing
+# file is a real 404, never index.html with a 200, which the app reads as "Could not check";
+# and short-lived so a release reaches phones within minutes.
+handle /app/version.json {
+	root * /usr/share/caddy
+	header Cache-Control "public, max-age=300"
+	file_server
 }
 
 # The static SPA. root and gzip sit inside these two blocks, not at the top, so they stay
