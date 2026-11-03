@@ -750,7 +750,9 @@ function renderJobPanel(r, job) {
   else if (!log || log.loading) body = `<div class="job-empty">Loading the log…</div>`;
   else if (!log.steps) body = `<div class="job-empty">ngit-ci didn't publish a log for this job.</div>`;
   else body = log.steps.map((s, i) => stepHtml(key, s, i)).join("");
-  const secs = log && log.steps ? log.steps.reduce((t, s) => t + (s.secs || 0), 0) : null;
+  // A log cut to its tail ("Earlier output") leaves out most steps, so its steps don't add up to the job's time.
+  const whole = log && log.steps && log.steps.length && log.steps[0].name !== "Earlier output";
+  const secs = whole ? log.steps.reduce((t, s) => t + (s.secs || 0), 0) : null;
   panel.innerHTML = `<div class="job-head"><h2>${esc(job.name)}</h2><p>${word}${secs ? ` in ${dur(secs)}` : ""}</p></div>${body}`;
   panel.querySelectorAll("details.step").forEach((d) => d.addEventListener("toggle", () => openSteps.set(d.dataset.key, d.open)));
   panel.querySelectorAll(".show-all").forEach((b) => { b.onclick = () => { showAll.add(b.dataset.key); renderedPanel = null; renderJobPanel(r, job); }; });
