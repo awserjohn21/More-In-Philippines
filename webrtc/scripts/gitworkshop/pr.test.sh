@@ -35,101 +35,21 @@ refused() { # <exit code> <args...>
 
 install_guard() { cp "$T/guard" "$T/work/.git/hooks/pre-push"; }
 
-# A started pair with one commit on the own branch, guard installed.
-begin() { install_guard; pr start topic-a || { cat "$T/out"; return 1; }; commit; }
+# The developer's own branch (dev4) with one commit, guard installed.
+own() { install_guard; w switch -q -c dev4; commit; }
+
+# Advance origin's base branch by one commit, then return to where you were.
+advance_base() {
+  local was; was="$(w branch --show-current)"
+  w switch -q main-dev; commit; w push -q origin main-dev; w switch -q "$was"
+}
 
 on_remote() { git -C "$T/remote.git" show-ref --verify -q "refs/heads/$1"; }
 remote_tip() { git -C "$T/remote.git" rev-parse "refs/heads/$1"; }
 reject() { echo "refs/heads/$1" >"$T/reject"; }
 
-t_start_bad_feature_is_usage() { refused 2 start Fix_Login; }
-
-t_start_without_feature_is_usage() { refused 2 start; }
-
-t_start_feature_over_twenty_characters_is_usage() { refused 2 start abcdefghij-abcdefghij; }
-
-t_start_feature_of_twenty_characters_is_accepted() {
-  pr start abcdefghij-abcdefghi || fail "$(cat "$T/out")"
-  [[ "$(w branch --show-current)" == dev4-abcdefghij-abcdefghi ]] || fail "on $(w branch --show-current)"
-}
-
-t_start_without_owner_is_refused() {
-  w config --unset pr.owner
-  refused 1 start topic-a
-  grep -q "pr.owner" "$T/out" || fail "no hint: $(cat "$T/out")"
-}
-
-t_start_refuses_dirty_tree() {
-  echo x >"$T/work/f"; w add f
-  refused 1 start topic-a
-  [[ "$(w branch --show-current)" == main-dev ]] || fail "moved off main-dev"
-}
-
-t_start_creates_own_branch_and_pr_twin_from_base() {
-  pr start topic-a || fail "$(cat "$T/out")"
-  [[ "$(w branch --show-current)" == dev4-topic-a ]] || fail "on $(w branch --show-current)"
-  [[ "$(w rev-parse dev4-topic-a)" == "$(w rev-parse origin/main-dev)" ]] || fail "own branch not at origin/main-dev"
-  [[ "$(w rev-parse pr/dev4-topic-a)" == "$(w rev-parse origin/main-dev)" ]] || fail "twin not at origin/main-dev"
-}
-
-t_start_stops_when_own_branch_work_is_open() {
-  begin
-  refused 3 start topic-b
-  w show-ref --verify -q refs/heads/dev4-topic-b && fail "dev4-topic-b was created"
-  [[ "$(w branch --show-current)" == dev4-topic-a ]] || fail "left dev4-topic-a"
-}
-
-t_start_new_overrides_open_work() {
-  begin
-  pr start topic-b --new || fail "$(cat "$T/out")"
-  [[ "$(w branch --show-current)" == dev4-topic-b ]] || fail "on $(w branch --show-current)"
-  w show-ref --verify -q refs/heads/pr/dev4-topic-b || fail "no pr twin"
-}
-
-t_start_allows_a_fresh_pair_with_no_work() {
-  install_guard; pr start topic-a
-  pr start topic-b || fail "$(cat "$T/out")"
-}
-
-t_start_allows_when_the_work_is_merged() {
-  begin
-  w push -q origin HEAD:refs/heads/main-dev
-  pr start topic-b || fail "$(cat "$T/out")"
-}
-
-t_start_refuses_existing_own_branch() {
-  w branch dev4-topic-a
-  refused 1 start topic-a
-}
-
-t_start_refuses_existing_pr_twin() {
-  w branch pr/dev4-topic-a
-  refused 1 start topic-a
-}
-
-t_start_refuses_name_already_on_origin() {
-  git -C "$T/remote.git" update-ref refs/heads/dev4-topic-a "$(w rev-parse HEAD)"
-  refused 1 start topic-a
-}
-
-t_start_reads_the_base_from_origin_head() {
-  git -C "$T/remote.git" branch main main-dev
-  git -C "$T/remote.git" symbolic-ref HEAD refs/heads/main
-  commit; w push -q origin HEAD:refs/heads/main-dev
-  w fetch -q origin; w remote set-head origin main >/dev/null
-  pr start topic-a || fail "$(cat "$T/out")"
-  [[ "$(w rev-parse dev4-topic-a)" == "$(w rev-parse origin/main)" ]] || fail "not from origin/main"
-  [[ "$(w rev-parse dev4-topic-a)" != "$(w rev-parse origin/main-dev)" ]] || fail "branched from main-dev"
-}
-
-t_start_refuses_when_origin_head_is_unset() {
-  w remote set-head origin -d >/dev/null
-  refused 1 start topic-a
-  grep -q "set-head" "$T/out" || fail "no hint: $(cat "$T/out")"
-}
-
 t_push_refuses_on_a_pr_branch() {
-  begin; w switch -q pr/dev4-topic-a
+  install_guard; w switch -q -c pr/x; commit
   refused 1 push
 }
 
@@ -140,102 +60,175 @@ t_push_refuses_on_the_base() {
   return 0
 }
 
-t_push_refuses_without_a_pr_twin() {
-  install_guard; w switch -q -c lone; commit
+t_push_refuses_on_a_protected_name() {
+  install_guard; w switch -q -c main-prod; commit
   refused 1 push
-  grep -q "pr.sh start" "$T/out" || fail "no hint: $(cat "$T/out")"
+  on_remote main-prod && fail "main-prod was pushed"
+  return 0
+}
+
+t_push_refuses_a_detached_head() {
+  own; w switch -q --detach
+  refused 1 push
 }
 
 t_push_refuses_dirty_tree() {
-  begin; echo x >"$T/work/f"; w add f
+  own; echo x >"$T/work/f"; w add f
   refused 1 push
-  on_remote dev4-topic-a && fail "pushed"
+  on_remote dev4 && fail "pushed"
   return 0
 }
 
 t_push_refuses_missing_guard() {
-  pr start topic-a; commit
+  w switch -q -c dev4; commit
   refused 1 push
   grep -q "pre-push" "$T/out" || fail "no install hint: $(cat "$T/out")"
 }
 
 t_push_refuses_outdated_guard() {
-  begin; echo '# old' >"$T/work/.git/hooks/pre-push"
+  own; echo '# old' >"$T/work/.git/hooks/pre-push"
   refused 1 push
 }
 
 t_push_refuses_empty_work() {
-  install_guard; pr start topic-a
+  install_guard; w switch -q -c dev4
   refused 1 push
 }
 
 t_push_refuses_failing_check() {
-  begin
+  own
   PR_CHECK=false refused 1 push
-  on_remote dev4-topic-a && fail "own branch pushed after a failing check"
-  on_remote pr/dev4-topic-a && fail "pr branch pushed after a failing check"
+  on_remote dev4 && fail "own branch pushed after a failing check"
+  on_remote pr/dev4 && fail "pr branch pushed after a failing check"
   return 0
 }
 
-t_push_sends_own_branch_then_pr_branch() {
-  begin
+t_push_refuses_when_origin_head_is_unset() {
+  own; w remote set-head origin -d >/dev/null
+  refused 1 push
+  grep -q "set-head" "$T/out" || fail "no hint: $(cat "$T/out")"
+}
+
+t_push_first_push_creates_the_pr_twin() {
+  own
+  w show-ref --verify -q refs/heads/pr/dev4 && fail "twin existed before the push"
   pr push || fail "$(cat "$T/out")"
-  [[ "$(remote_tip dev4-topic-a)" == "$(w rev-parse HEAD)" ]] || fail "own branch not on origin"
-  [[ "$(remote_tip pr/dev4-topic-a)" == "$(w rev-parse HEAD)" ]] || fail "pr branch not on origin"
-  [[ "$(w branch --show-current)" == dev4-topic-a ]] || fail "left the own branch"
+  [[ "$(w rev-parse pr/dev4)" == "$(w rev-parse HEAD)" ]] || fail "local twin not at HEAD"
+}
+
+t_push_sends_own_branch_then_pr_branch() {
+  own
+  pr push || fail "$(cat "$T/out")"
+  [[ "$(remote_tip dev4)" == "$(w rev-parse HEAD)" ]] || fail "own branch not on origin"
+  [[ "$(remote_tip pr/dev4)" == "$(w rev-parse HEAD)" ]] || fail "pr branch not on origin"
+  [[ "$(w branch --show-current)" == dev4 ]] || fail "left the own branch"
+}
+
+t_push_second_commit_updates_both() {
+  own; pr push || fail "$(cat "$T/out")"
+  commit; pr push || fail "$(cat "$T/out")"
+  [[ "$(remote_tip dev4)" == "$(w rev-parse HEAD)" ]] || fail "own branch behind"
+  [[ "$(remote_tip pr/dev4)" == "$(w rev-parse HEAD)" ]] || fail "pr branch behind"
 }
 
 t_push_sends_nothing_else() {
-  begin; w branch other
+  own; w branch other
   pr push || fail "$(cat "$T/out")"
   on_remote other && fail "other branch was pushed"
   return 0
 }
 
-t_push_second_commit_updates_both() {
-  begin; pr push || fail "$(cat "$T/out")"
-  commit; pr push || fail "$(cat "$T/out")"
-  [[ "$(remote_tip pr/dev4-topic-a)" == "$(w rev-parse HEAD)" ]] || fail "pr branch behind"
-}
-
 t_push_refused_own_branch_sends_no_pr_branch() {
-  begin; reject dev4-topic-a
+  own; reject dev4
   refused 1 push
-  on_remote pr/dev4-topic-a && fail "pr branch was sent"
+  on_remote pr/dev4 && fail "pr branch was sent"
   return 0
 }
 
 t_push_failed_pr_push_is_finished_by_a_rerun() {
-  begin; reject pr/dev4-topic-a
+  own; reject pr/dev4
   refused 1 push
-  on_remote dev4-topic-a || fail "own branch not pushed"
+  on_remote dev4 || fail "own branch not pushed"
   grep -q "rerun" "$T/out" || fail "no rerun hint: $(cat "$T/out")"
   rm "$T/reject"
   pr push || fail "$(cat "$T/out")"
-  [[ "$(remote_tip pr/dev4-topic-a)" == "$(w rev-parse HEAD)" ]] || fail "rerun did not finish"
+  [[ "$(remote_tip pr/dev4)" == "$(w rev-parse HEAD)" ]] || fail "rerun did not finish"
 }
 
 t_push_after_amend_needs_force() {
-  begin; pr push || fail "$(cat "$T/out")"
+  own; pr push || fail "$(cat "$T/out")"
   w commit -q --amend --allow-empty -m "amended"
   refused 1 push
   grep -q "force" "$T/out" || fail "no force hint: $(cat "$T/out")"
 }
 
 t_push_force_moves_both_branches() {
-  begin; pr push || fail "$(cat "$T/out")"
+  own; pr push || fail "$(cat "$T/out")"
   w commit -q --amend --allow-empty -m "amended"
   pr push --force || fail "$(cat "$T/out")"
-  [[ "$(remote_tip dev4-topic-a)" == "$(w rev-parse HEAD)" ]] || fail "own branch did not move"
-  [[ "$(remote_tip pr/dev4-topic-a)" == "$(w rev-parse HEAD)" ]] || fail "pr branch did not move"
+  [[ "$(remote_tip dev4)" == "$(w rev-parse HEAD)" ]] || fail "own branch did not move"
+  [[ "$(remote_tip pr/dev4)" == "$(w rev-parse HEAD)" ]] || fail "pr branch did not move"
 }
 
 t_push_force_refuses_when_remote_moved() {
-  begin; pr push || fail "$(cat "$T/out")"
-  git -C "$T/remote.git" update-ref refs/heads/dev4-topic-a "$(w rev-parse origin/main-dev)"
+  own; pr push || fail "$(cat "$T/out")"
+  git -C "$T/remote.git" update-ref refs/heads/dev4 "$(w rev-parse main-dev)"
   w commit -q --amend --allow-empty -m "amended"
   refused 1 push --force
-  [[ "$(remote_tip pr/dev4-topic-a)" != "$(w rev-parse HEAD)" ]] || fail "pr branch moved anyway"
+  [[ "$(remote_tip pr/dev4)" != "$(w rev-parse HEAD)" ]] || fail "pr branch moved anyway"
+}
+
+# A maintainer's merge deletes the remote pr/ branch; the next push brings it back.
+t_push_after_a_merge_reopens_the_pr() {
+  own; pr push || fail "$(cat "$T/out")"
+  w push -q origin HEAD:refs/heads/main-dev
+  git -C "$T/remote.git" update-ref -d refs/heads/pr/dev4
+  w fetch -q origin
+  commit; pr push || fail "$(cat "$T/out")"
+  [[ "$(remote_tip pr/dev4)" == "$(w rev-parse HEAD)" ]] || fail "pr branch not back on origin"
+}
+
+t_sync_refuses_dirty_tree() {
+  own; echo x >"$T/work/f"; w add f
+  refused 1 sync
+}
+
+t_sync_refuses_on_a_pr_branch() {
+  install_guard; w switch -q -c pr/x
+  refused 1 sync
+}
+
+t_sync_refuses_on_the_base() {
+  refused 1 sync
+}
+
+t_sync_merges_the_base_into_the_own_branch() {
+  own; advance_base
+  pr sync || fail "$(cat "$T/out")"
+  w merge-base --is-ancestor origin/main-dev dev4 || fail "base not merged in"
+  [[ "$(w branch --show-current)" == dev4 ]] || fail "left the own branch"
+}
+
+t_sync_up_to_date_is_ok() {
+  own
+  pr sync || fail "$(cat "$T/out")"
+  grep -qi "up to date" "$T/out" || fail "no message: $(cat "$T/out")"
+}
+
+t_sync_never_pushes() {
+  own; advance_base
+  pr sync || fail "$(cat "$T/out")"
+  on_remote dev4 && fail "sync pushed"
+  return 0
+}
+
+t_sync_conflict_stops_with_a_hint() {
+  echo base >"$T/work/f"; w add f; w commit -q -m base-file; w push -q origin main-dev
+  own; echo own >"$T/work/f"; w commit -q -am own-edit
+  w switch -q main-dev; echo other >"$T/work/f"; w commit -q -am other-edit; w push -q origin main-dev; w switch -q dev4
+  refused 1 sync
+  w rev-parse -q --verify MERGE_HEAD >/dev/null || fail "no merge left in progress"
+  grep -q "resolve" "$T/out" || fail "no hint: $(cat "$T/out")"
 }
 
 for t in $(declare -F | awk '{print $3}' | grep '^t_'); do
@@ -250,7 +243,6 @@ for t in $(declare -F | awk '{print $3}' | grep '^t_'); do
   chmod +x "$T/remote.git/hooks/update"
   git init -q "$T/work"
   git -C "$T/work" remote add origin "$T/remote.git"
-  git -C "$T/work" config pr.owner dev4
   git -C "$T/work" commit -q --allow-empty -m seed
   git -C "$T/work" push -q origin main-dev
   git -C "$T/work" fetch -q origin

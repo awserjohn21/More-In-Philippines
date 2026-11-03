@@ -458,7 +458,7 @@ export default function OnchainPaymentModal({
                   const isPaid = payment.paid;
                   const accent = hasError ? 'error.main' : isPaid ? 'success.main' : payment.txid ? 'primary.main' : 'text.disabled';
                   return (
-                    <Card key={payment.payment_id} variant="outlined" sx={{ borderLeft: 4, borderLeftColor: accent, flexShrink: 0 }}>
+                    <Card key={payment.payment_id} variant="outlined" className="accent-edge" sx={{ borderLeft: 4, borderLeftColor: accent, flexShrink: 0 }}>
                       <CardActionArea onClick={() => loadPaymentById(payment.payment_id)}>
                         <CardContent sx={{ py: 1, px: 1.5, '&:last-child': { pb: 1 } }}>
                           <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 0.5 }}>

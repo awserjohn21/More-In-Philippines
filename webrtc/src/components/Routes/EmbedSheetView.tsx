@@ -148,7 +148,9 @@ export default function EmbedSheetView({
       anchor="bottom"
       open
       onClose={closeViaHistory}
-      slotProps={{ paper: { sx: { height: "92dvh", borderRadius: "18px 18px 0 0", overflow: "hidden", bgcolor: "background.default", backgroundImage: "none" } } }}
+      /* A ceiling, not a height: fixed at 92dvh, a short step left its Continue button mid-sheet over
+         empty space. */
+      slotProps={{ paper: { sx: { maxHeight: "92dvh", borderRadius: "18px 18px 0 0", overflow: "hidden", bgcolor: "background.default", backgroundImage: "none" } } }}
     >
       <UNSAFE_LocationContext.Provider value={null as never}>
         <UNSAFE_RouteContext.Provider value={NO_ROUTE}>

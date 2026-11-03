@@ -1,5 +1,5 @@
 import { fireEvent, render, screen } from "@testing-library/react";
-import { addDays, startOfDay } from "date-fns";
+import { addDays, format, isSameMonth, startOfDay } from "date-fns";
 import { EmbedContinueBar, EmbedSlotPicker } from "../../components/Client/Calendar/EmbedSlotPicker";
 import type { TimeSlot } from "../../components/Client/Calendar/bookingAvailability";
 
@@ -46,10 +46,31 @@ describe("EmbedSlotPicker", () => {
     expect(screen.getAllByTestId("day-dot")).toHaveLength(1);
   });
 
-  it("tapping a date selects it", () => {
+  it("tapping a day with times selects it", () => {
     const p = setup();
-    fireEvent.click(screen.getAllByRole("button", { name: /^\w{3} \d+/ })[1]);
-    expect(p.onSelectDay).toHaveBeenCalledWith(addDays(today, 1));
+    fireEvent.click(screen.getByRole("button", { name: format(openDay, "EEE d MMM") }));
+    expect(p.onSelectDay).toHaveBeenCalledWith(openDay);
+  });
+
+  it("shows a whole month as a seven-column grid", () => {
+    setup();
+    expect(screen.getByTestId("month-grid")).toBeInTheDocument();
+    expect(screen.getAllByTestId("weekday")).toHaveLength(7);
+  });
+
+  it("greys out a day without times so it cannot be picked", () => {
+    const closed = isSameMonth(addDays(openDay, -1), openDay) ? addDays(openDay, -1) : addDays(openDay, 1);
+    setup();
+    expect(screen.getByRole("button", { name: format(closed, "EEE d MMM") })).toBeDisabled();
+  });
+
+  it("opens on the month of the first open time, and the arrows change month", () => {
+    const far = addDays(today, 40);
+    const farSlots = (d: Date) => (startOfDay(d).getTime() === far.getTime() ? [slot(d, "f", "9:00 AM")] : []);
+    setup({ slotsFor: farSlots });
+    expect(screen.getByText(`Select a date · ${format(far, "MMMM yyyy")}`)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Previous month" }));
+    expect(screen.queryByText(`Select a date · ${format(far, "MMMM yyyy")}`)).not.toBeInTheDocument();
   });
 });
 

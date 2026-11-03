@@ -18,6 +18,7 @@ import {
   DialogContentText,
   DialogActions,
   LinearProgress,
+  alpha,
 } from "@mui/material";
 import AddCircleIcon from "@mui/icons-material/AddCircle";
 import ContentCopyIcon from "@mui/icons-material/ContentCopy";
@@ -27,6 +28,7 @@ import CalendarMonthIcon from "@mui/icons-material/CalendarMonth";
 import EditIcon from "@mui/icons-material/Edit";
 import axios from "axios";
 import api from "../../Utils/apiClient";
+import { useIsEmbedded } from "../../../hooks/useAppNavigate";
 import { paywallFetch } from "../../Utils/paywallClient";
 
 interface MonthlyProBonoCode {
@@ -75,6 +77,7 @@ export default function MonthlyProBonoCodeManager({ lawyerId, surface = "sage" }
   const [error, setError] = useState("");
   const [successMessage, setSuccessMessage] = useState("");
   const [copiedCode, setCopiedCode] = useState<string | null>(null);
+  const embedded = useIsEmbedded();
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [editingLimit, setEditingLimit] = useState(false);
   const [limitInput, setLimitInput] = useState("");
@@ -387,8 +390,9 @@ export default function MonthlyProBonoCodeManager({ lawyerId, surface = "sage" }
                   disabled={!activeCode.code}
                   onClick={() => copyToClipboard(activeCode.code)}
                   sx={{
-                    border: "1px solid",
-                    borderColor: copiedCode === activeCode.code ? "success.main" : "divider",
+                    ...(embedded
+                      ? { bgcolor: (t) => alpha(copiedCode === activeCode.code ? t.palette.success.main : t.palette.text.primary, 0.12) }
+                      : { border: "1px solid", borderColor: copiedCode === activeCode.code ? "success.main" : "divider" }),
                     borderRadius: 1,
                     px: 1.5,
                     flexShrink: 0,
