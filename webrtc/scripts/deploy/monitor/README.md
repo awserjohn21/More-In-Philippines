@@ -2,14 +2,19 @@
 
 A read-only page on the mini PC (`serverlan`) that shows where a deploy stands,
 and what ngit-ci is running for MoreInLaw - Online and Offline:
-**http://serverlan.local:8787** (`#ci` opens the CI tab; JSON for scripts at
+**http://serverlan.local:8787** (`#ci` jumps to the CI section; JSON for scripts at
 `/api/state`, the same pushed live as Server-Sent Events at `/api/stream`).
 
 The page is live: it holds `/api/stream` open and redraws on every change,
-with no refresh. The CI tab follows the relays as events arrive; the deploy
-tab's sources are checked every 10 seconds.
+with no refresh. The CI section follows the relays as events arrive; the
+deploy sources are checked every 10 seconds.
 
-The **Deploy** tab shows:
+It reads top to bottom: one sentence saying what the auto deploy is doing,
+anything that needs attention, a row per server and per `main`, and the
+runners. The tables (recent deploys, recent CI runs, the queue) and the
+finer facts are folded underneath; whichever you open stays open.
+
+The deploy part shows:
 
 - **The auto deploy pipeline**: `main`'s newest commit on gitworkshop, its
   ngit-ci result per job, and the step `autodeploy.service` is on: waiting for
@@ -34,7 +39,7 @@ The **Deploy** tab shows:
     something else (with the command that clears it).
   - A server is not answering.
 
-The **CI** tab shows:
+The CI part shows:
 
 - **`main` of Online and Offline**: the newest commit, its CI state (queued,
   running, passed, failed) and each job's result.
@@ -65,7 +70,7 @@ The **CI** tab shows:
 |---|---|
 | `main` and commit details | `git ls-remote`, plus a no-checkout clone kept in the `data` volume |
 | CI result that gates the auto deploy | `ngit ci status --json` (ngit v3.0.5, checksum-pinned in the Dockerfile) |
-| The CI tab | the coordinator's signed events on the relays (Workflow Progress 39842, Workflow Result 9842, Job Result 9841, Advertisement 19843), followed live with `nak req --stream` (nak v0.20.7, checksum-pinned); PR titles (1618) and names (kind 0) looked up once each |
+| The CI section | the coordinator's signed events on the relays (Workflow Progress 39842, Workflow Result 9842, Job Result 9841, Advertisement 19843), followed live with `nak req --stream` (nak v0.20.7, checksum-pinned); PR titles (1618) and names (kind 0) looked up once each |
 | Offline's `main` | `git ls-remote` |
 | Auto deploy steps and timings | the host's journal for `autodeploy.service`, mounted read-only |
 | What each server runs | the public `/backend/api/version` and `/backend/api/status` |

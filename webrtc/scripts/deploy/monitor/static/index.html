@@ -4,304 +4,206 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Deploy Monitor</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
 <style>
 :root {
   color-scheme: light;
-  --bg: #f4f6fb; --card: #ffffff; --raise: #f7f8fc; --text: #101828; --muted: #667085; --line: #e6e9f2; --todo: #d5d9e4;
-  --accent: #4f6bff;
-  --ok: #067647; --ok-bg: #e9f9ef; --ok-dot: #17b26a;
-  --info: #175cd3; --info-bg: #ebf4ff; --info-dot: #2e90fa;
-  --warn: #b54708; --warn-bg: #fff6e5; --warn-dot: #f79009;
-  --error: #b42318; --error-bg: #fef0ef; --error-dot: #f04438;
-  --violet: #5925dc; --violet-bg: #f3f1ff; --violet-dot: #7a5af8;
-  --side: #0e1530; --side-line: #1d2647; --side-text: #d5dbef; --side-muted: #8590b0; --side-hover: #172045; --side-active: #1f2b5c;
-  --shadow: 0 1px 2px rgba(16, 24, 40, .05), 0 1px 3px rgba(16, 24, 40, .07);
+  --bg: #f8fafc; --panel: #ffffff; --text: #0f172a; --muted: #475569; --line: #e2e8f0; --soft: #f1f5f9;
+  --ok: #15803d; --ok-bg: #f0fdf4; --error: #b91c1c; --error-bg: #fef2f2;
+  --warn: #b45309; --warn-bg: #fffbeb; --info: #1d4ed8; --info-bg: #eff6ff; --none: #64748b; --none-bg: #f1f5f9;
+  --focus: #2563eb;
   --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
 @media (prefers-color-scheme: dark) {
   :root {
     color-scheme: dark;
-    --bg: #0a0f1f; --card: #111a30; --raise: #162038; --text: #e7ebf6; --muted: #8e99b8; --line: #222d4a; --todo: #2b3656;
-    --accent: #7b8fff;
-    --ok: #4fd890; --ok-bg: rgba(23, 178, 106, .14); --ok-dot: #2fd07f;
-    --info: #7cb8ff; --info-bg: rgba(46, 144, 250, .15); --info-dot: #4aa3ff;
-    --warn: #fdb54b; --warn-bg: rgba(247, 144, 9, .15); --warn-dot: #f9a23b;
-    --error: #ff8a80; --error-bg: rgba(240, 68, 56, .16); --error-dot: #f97066;
-    --violet: #b8a6ff; --violet-bg: rgba(122, 90, 248, .18); --violet-dot: #9b85ff;
-    --side: #070b18; --side-line: #161e38; --side-hover: #121a36; --side-active: #1a2450;
-    --shadow: 0 1px 2px rgba(0, 0, 0, .35);
+    --bg: #0b1120; --panel: #111827; --text: #f1f5f9; --muted: #a3b1c6; --line: #243041; --soft: #1a2333;
+    --ok: #4ade80; --ok-bg: rgba(34, 197, 94, .12); --error: #f87171; --error-bg: rgba(239, 68, 68, .13);
+    --warn: #fbbf24; --warn-bg: rgba(245, 158, 11, .12); --info: #60a5fa; --info-bg: rgba(59, 130, 246, .13);
+    --none: #94a3b8; --none-bg: #1a2333; --focus: #60a5fa;
   }
 }
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--bg); color: var(--text);
-  font: 15px/1.45 Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  font: 16px/1.5 Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
 a { color: var(--info); }
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 4px; }
 [hidden] { display: none !important; }
 .muted { color: var(--muted); }
-.small { font-size: 13px; }
-.mono { font-family: var(--mono); font-size: 13px; }
+.mono { font-family: var(--mono); font-size: .94em; }
 .tnum { font-variant-numeric: tabular-nums; }
 .nowrap { white-space: nowrap; }
 
-.ok { color: var(--ok); background: var(--ok-bg); --dot: var(--ok-dot); }
-.info { color: var(--info); background: var(--info-bg); --dot: var(--info-dot); }
-.warn { color: var(--warn); background: var(--warn-bg); --dot: var(--warn-dot); }
-.error { color: var(--error); background: var(--error-bg); --dot: var(--error-dot); }
+.ok { --c: var(--ok); --c-bg: var(--ok-bg); }
+.error { --c: var(--error); --c-bg: var(--error-bg); }
+.warn { --c: var(--warn); --c-bg: var(--warn-bg); }
+.info { --c: var(--info); --c-bg: var(--info-bg); }
+.none { --c: var(--none); --c-bg: var(--none-bg); }
 
-.shell { display: grid; grid-template-columns: 232px minmax(0, 1fr); min-height: 100vh; }
-.side { background: var(--side); color: var(--side-text); padding: 20px 14px; display: flex; flex-direction: column; gap: 28px;
-  position: sticky; top: 0; height: 100vh; border-right: 1px solid var(--side-line); }
-.brand { display: flex; gap: 10px; align-items: center; padding: 0 6px; }
-.brand b { display: block; font-size: 15px; color: #fff; }
-.brand span { display: block; font-size: 12px; color: var(--side-muted); }
-.mark { width: 32px; height: 32px; flex: none; }
-.mark rect { fill: var(--accent); }
-.nav-h { font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--side-muted); padding: 0 10px 8px; }
-.tabs { display: grid; gap: 4px; }
-.tabs button { display: flex; gap: 10px; align-items: flex-start; width: 100%; text-align: left; font: inherit; font-size: 14px;
-  color: var(--side-text); background: none; border: 0; border-radius: 8px; padding: 9px 10px; cursor: pointer; }
-.tabs button:hover { background: var(--side-hover); }
-.tabs button[aria-selected="true"] { background: var(--side-active); color: #fff; font-weight: 600; box-shadow: inset 3px 0 0 var(--accent); }
-.tabs svg { flex: none; width: 18px; height: 18px; margin-top: 1px; }
-.tabs .count { display: block; font-size: 12px; font-weight: 400; color: var(--side-muted); }
-.side-foot { margin-top: auto; font-size: 12px; color: var(--side-muted); padding: 0 6px; display: grid; gap: 6px; }
-.side-foot a { color: var(--side-text); }
-
-.content { width: 100%; max-width: 1280px; margin: 0 auto; padding: 24px 28px 48px; min-width: 0; }
+.wrap { max-width: 920px; margin: 0 auto; padding: 28px 16px 56px; }
 .top { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 20px; }
-h1 { font-size: 22px; margin: 0; letter-spacing: -.01em; }
-.top p { margin: 2px 0 0; }
-.live-pill { display: inline-flex; align-items: center; gap: 8px; padding: 6px 12px; border-radius: 999px; font-size: 13px;
-  color: var(--muted); background: var(--card); border: 1px solid var(--line); box-shadow: var(--shadow); }
-.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--todo); display: inline-block; flex: none; }
-.dot.on { background: var(--ok-dot); animation: pulse 2s ease-out infinite; }
-.dot.off { background: var(--warn-dot); }
-@keyframes pulse { 0% { box-shadow: 0 0 0 0 rgba(23, 178, 106, .5); } 100% { box-shadow: 0 0 0 7px rgba(23, 178, 106, 0); } }
+h1 { font-size: 20px; font-weight: 600; margin: 0; }
+.live { display: inline-flex; align-items: center; gap: 8px; font-size: 14px; color: var(--muted); }
+.dot { width: 10px; height: 10px; border-radius: 50%; background: var(--none); }
+.dot.on { background: var(--ok); }
+.dot.off { background: var(--warn); }
 
-.tiles { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 14px; margin-bottom: 20px; }
-@media (max-width: 1240px) { .tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
-.tile { display: block; color: inherit; text-decoration: none; background: var(--card); border: 1px solid var(--line);
-  border-radius: 12px; padding: 14px 16px; box-shadow: var(--shadow); min-width: 0; transition: border-color .15s; }
-.tile:hover { border-color: var(--accent); }
-.tile .k { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--muted); }
-.tile .v { margin-top: 6px; font-size: 20px; font-weight: 700; letter-spacing: -.01em; font-variant-numeric: tabular-nums; }
-.tile .v.mono { font-size: 19px; }
-.tile .v, .tile .s { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.tile .s { margin-top: 2px; font-size: 12.5px; color: var(--muted); }
-/* span.sdot outranks the level classes, which would otherwise paint it with their pale background. */
-span.sdot { width: 8px; height: 8px; border-radius: 50%; background: var(--dot, var(--todo)); display: inline-block; flex: none; }
+.answer { display: flex; gap: 16px; align-items: flex-start; padding: 20px 22px; border-radius: 12px;
+  background: var(--c-bg, var(--panel)); border: 1px solid var(--line); border-left: 6px solid var(--c, var(--line)); }
+.answer .ico { width: 30px; height: 30px; margin-top: 1px; }
+.answer h2 { font-size: 22px; font-weight: 600; line-height: 1.3; margin: 0; }
+.answer p { margin: 6px 0 0; color: var(--muted); }
+.answer-body { flex: 1; min-width: 0; }
+.bar { height: 8px; border-radius: 4px; background: var(--line); overflow: hidden; margin-top: 14px; }
+.bar > div { height: 100%; width: 0; background: var(--c, var(--info)); border-radius: 4px; transition: width .9s linear; }
 
-.stack { display: grid; gap: 16px; }
-.card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 18px 20px; box-shadow: var(--shadow); min-width: 0; }
-.card-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 14px; }
-.card-head .badge { white-space: normal; }
-h2 { font-size: 15px; font-weight: 650; margin: 0; }
-.grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
-@media (max-width: 760px) { .grid { grid-template-columns: 1fr; } }
+.ico { width: 22px; height: 22px; flex: none; color: var(--c, var(--none)); }
+.ico.spin { animation: spin 1.4s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
 
-.badge { display: inline-flex; align-items: center; gap: 6px; padding: 2px 10px 2px 8px; border-radius: 999px;
-  font-size: 12.5px; font-weight: 600; line-height: 20px; white-space: nowrap; }
-.badge::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--dot, currentColor); flex: none; }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 6px 22px 10px; margin-top: 16px; }
+.panel > h2 { font-size: 14px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); margin: 14px 0 4px; }
 
-.warnings { display: grid; gap: 8px; }
-.warnings:empty { display: none; }
-.warnings div { display: flex; gap: 10px; align-items: flex-start; padding: 10px 14px; border-radius: 10px;
-  border: 1px solid color-mix(in srgb, var(--dot) 35%, transparent); }
-.warnings div::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--dot); margin-top: 7px; flex: none; }
-.warnings code { font-family: var(--mono); font-size: 12.5px; word-break: break-all; }
+.rows { list-style: none; margin: 0; padding: 0; }
+.rows li { display: grid; grid-template-columns: 24px 150px 130px 100px 1fr; grid-template-areas: "ico name state ver ctx";
+  gap: 4px 14px; align-items: center; padding: 13px 0; border-top: 1px solid var(--line); }
+.rows li:first-child { border-top: 0; }
+.rows .ico { grid-area: ico; }
+.rows .name { grid-area: name; font-weight: 600; }
+.rows .name a { color: inherit; text-decoration: none; }
+.rows .name a:hover { text-decoration: underline; }
+.rows .state { grid-area: state; font-weight: 600; color: var(--c, var(--text)); }
+.rows .ver { grid-area: ver; font-family: var(--mono); font-size: 15px; }
+.rows .ctx { grid-area: ctx; color: var(--muted); min-width: 0; overflow-wrap: anywhere; }
+@media (max-width: 640px) {
+  .rows li { grid-template-columns: 24px 1fr auto; grid-template-areas: "ico name state" ". ver ver" ". ctx ctx"; }
+}
 
-dl { display: grid; grid-template-columns: 130px 1fr; gap: 8px 12px; margin: 0; }
+.runners { padding: 13px 0 6px; border-top: 1px solid var(--line); }
+.runners-line { display: flex; gap: 10px; align-items: center; }
+.run { margin: 12px 0 4px 34px; }
+.run .what { font-weight: 500; overflow-wrap: anywhere; }
+.run .meta { color: var(--muted); font-size: 15px; }
+.run .bar { margin-top: 8px; }
+.repo { display: inline-block; padding: 0 7px; border-radius: 5px; font-size: 13px; font-weight: 600; background: var(--soft); color: var(--muted); }
+
+.attention { list-style: none; margin: 0; padding: 0; }
+.attention li { display: flex; gap: 12px; align-items: flex-start; padding: 12px 0; border-top: 1px solid var(--line); }
+.attention li:first-child { border-top: 0; }
+.attention .ico { margin-top: 1px; }
+.attention code { font-family: var(--mono); font-size: 14px; background: var(--soft); padding: 1px 5px; border-radius: 4px; word-break: break-all; }
+
+details { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; margin-top: 12px; }
+summary { cursor: pointer; padding: 14px 22px; font-weight: 600; list-style: none; display: flex; align-items: center; gap: 10px; }
+summary::-webkit-details-marker { display: none; }
+summary::before { content: ""; width: 8px; height: 8px; border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted);
+  transform: rotate(-45deg); transition: transform .15s; margin-right: 4px; }
+details[open] summary::before { transform: rotate(45deg); }
+summary .count { font-weight: 400; color: var(--muted); }
+.details-body { padding: 0 22px 16px; }
+
+table { width: 100%; border-collapse: collapse; font-size: 15px; }
+th, td { text-align: left; padding: 10px 8px; border-top: 1px solid var(--line); vertical-align: top; }
+th { font-size: 13px; font-weight: 600; color: var(--muted); border-top: 0; }
+.table-wrap { overflow-x: auto; }
+@media (max-width: 640px) {
+  .hide-sm { display: none; }
+  /* Columns squeezed to phone width wrap every word, so each row stacks instead. */
+  thead { display: none; }
+  tr { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; padding: 12px 0; border-top: 1px solid var(--line); }
+  td { display: block; padding: 0; border: 0; }
+  td.wide { order: 9; flex-basis: 100%; }
+}
+.st { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; color: var(--c, var(--text)); white-space: nowrap; }
+.st .ico { width: 18px; height: 18px; }
+.failed-jobs { font-size: 14px; color: var(--muted); }
+
+.filters { display: flex; gap: 6px; margin: 4px 0 8px; }
+.filters button { font: inherit; font-size: 14px; padding: 6px 14px; min-height: 36px; border-radius: 8px; cursor: pointer;
+  border: 1px solid var(--line); background: var(--panel); color: var(--muted); }
+.filters button[aria-pressed="true"] { color: var(--text); border-color: var(--text); font-weight: 600; }
+
+dl { display: grid; grid-template-columns: 150px 1fr; gap: 8px 14px; margin: 0 0 12px; }
 dt { color: var(--muted); }
 dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
-.meta { margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--line); }
-@media (max-width: 480px) { dl { grid-template-columns: 104px 1fr; } }
+@media (max-width: 640px) { dl { grid-template-columns: 1fr; gap: 2px; } dd { margin-bottom: 8px; } }
+.about p { margin: 8px 0; color: var(--muted); font-size: 15px; }
 
-.hero { display: flex; justify-content: space-between; align-items: flex-end; gap: 16px 32px; flex-wrap: wrap; }
-.hero-main { min-width: 0; flex: 1 1 320px; }
-.hero-title { display: flex; align-items: center; gap: 10px; font-size: 20px; font-weight: 650; }
-.hero-title span.sdot { width: 10px; height: 10px; box-shadow: 0 0 0 4px color-mix(in srgb, var(--dot) 22%, transparent); }
-.step-text { margin-top: 6px; overflow-wrap: anywhere; }
-.eta { display: flex; gap: 32px; flex-wrap: wrap; }
-.eta .k { font-size: 12.5px; color: var(--muted); }
-.eta .n { font-size: 28px; font-weight: 700; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
-.estimate { margin-top: 8px; }
+.toast { position: fixed; right: 16px; bottom: 16px; z-index: 10; max-width: min(420px, calc(100vw - 32px)); padding: 14px 16px;
+  border-radius: 10px; cursor: pointer; background: var(--panel); color: var(--text); border: 1px solid var(--line);
+  border-left: 5px solid var(--c, var(--info)); box-shadow: 0 8px 24px rgba(15, 23, 42, .18); }
 
-.stepper { display: grid; grid-template-columns: repeat(5, 1fr); margin-top: 20px; }
-.step { position: relative; padding: 34px 10px 0 0; font-size: 13px; counter-increment: step; }
-.step::before { content: counter(step); position: absolute; top: 0; left: 0; z-index: 1; width: 26px; height: 26px; border-radius: 50%;
-  display: grid; place-items: center; font-size: 12px; font-weight: 700; color: var(--muted); background: var(--card); border: 2px solid var(--todo); }
-.step::after { content: ""; position: absolute; top: 12px; left: 26px; right: 0; height: 2px; background: var(--todo); }
-.step:last-child::after { display: none; }
-.step.done::before { content: "✓"; color: #fff; background: var(--ok-dot); border-color: var(--ok-dot); }
-.step.done::after { background: var(--ok-dot); }
-.step.current::before { color: var(--info); border-color: var(--info-dot); box-shadow: 0 0 0 4px var(--info-bg); }
-.step.current .t { font-weight: 600; }
-.stepper { counter-reset: step; }
-@media (max-width: 760px) {
-  .stepper { grid-template-columns: 1fr; gap: 14px; }
-  .step { padding: 2px 0 0 40px; min-height: 26px; }
-  .step::after { top: 30px; left: 12px; right: auto; width: 2px; height: calc(100% - 18px); }
-}
-
-.bar { height: 8px; border-radius: 4px; background: var(--todo); overflow: hidden; margin: 14px 0 0; }
-.bar > div { height: 100%; width: 0; border-radius: 4px; background: linear-gradient(90deg, var(--info-dot), var(--accent)); transition: width .9s linear; }
-.bar.over > div { background: var(--warn-dot); }
-
-.ver { font-family: var(--mono); font-size: 22px; font-weight: 600; margin-bottom: 14px; }
-.ver span { font-family: inherit; font-size: 12.5px; font-weight: 400; color: var(--muted); margin-left: 8px; }
-
-.history { display: flex; gap: 4px; margin-bottom: 6px; }
-.history i { flex: 1 1 0; min-width: 4px; max-width: 30px; height: 30px; border-radius: 4px; background: var(--dot, var(--todo)); }
-.history i:hover { outline: 2px solid var(--text); outline-offset: 1px; }
-.history:empty, .history:empty + .history-meta { display: none; }
-.history-meta { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--muted); margin-bottom: 14px; }
-
-table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 14px; }
-th, td { text-align: left; padding: 11px 10px; vertical-align: top; }
-th { font-size: 11.5px; font-weight: 600; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); background: var(--raise); padding: 9px 10px; }
-th:first-child { border-radius: 8px 0 0 8px; }
-th:last-child { border-radius: 0 8px 8px 0; }
-td { border-bottom: 1px solid var(--line); }
-tbody tr:last-child td { border-bottom: 0; }
-tbody tr:hover td { background: var(--raise); }
-.table-wrap { overflow-x: auto; }
-@media (max-width: 760px) { .hide-sm { display: none; } }
-
-.jobs { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
-.repo { display: inline-block; padding: 1px 8px; border-radius: 6px; font-size: 12px; font-weight: 700; color: var(--text); background: var(--todo); }
-.repo.Online { color: var(--info); background: var(--info-bg); }
-.repo.Offline { color: var(--violet); background: var(--violet-bg); }
-.chip { display: inline-flex; align-items: center; gap: 5px; padding: 1px 9px 1px 7px; border-radius: 999px; font-size: 12px;
-  color: var(--muted); border: 1px solid var(--line); }
-.chip::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--dot, var(--todo)); }
-.chip.success { color: var(--ok); background: var(--ok-bg); border-color: transparent; --dot: var(--ok-dot); }
-.chip.running { color: var(--info); background: var(--info-bg); border-color: transparent; --dot: var(--info-dot); }
-.chip.failure, .chip.cancelled, .chip.timed_out, .chip.startup_failure { color: var(--error); background: var(--error-bg); border-color: transparent; --dot: var(--error-dot); }
-
-.runners { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
-@media (max-width: 760px) { .runners { grid-template-columns: 1fr; } }
-.runner { position: relative; overflow: hidden; min-width: 0; padding: 14px 14px 14px 18px; border: 1px solid var(--line);
-  border-radius: 10px; background: var(--raise); --dot: var(--muted); }
-.runner::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 4px; background: var(--dot); }
-.runner.Online { --dot: var(--info-dot); }
-.runner.Offline { --dot: var(--violet-dot); }
-.runner.idle { border-style: dashed; background: none; color: var(--muted); }
-.runner.idle::before { display: none; }
-.runner .what { font-weight: 600; margin: 8px 0 2px; overflow-wrap: anywhere; }
-.runner .n { font-size: 24px; font-weight: 700; font-variant-numeric: tabular-nums; }
-.row { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
-.row.end { align-items: flex-end; margin-top: 8px; }
-
-.filters { display: inline-flex; padding: 2px; border-radius: 8px; background: var(--raise); border: 1px solid var(--line); }
-.filters button { font: inherit; font-size: 13px; padding: 3px 12px; border: 0; border-radius: 6px; background: none; color: var(--muted); cursor: pointer; }
-.filters button[aria-pressed="true"] { background: var(--card); color: var(--text); font-weight: 600; box-shadow: var(--shadow); }
-
-.foot { margin: 4px 0 0; font-size: 13px; color: var(--muted); }
-
-/* After the level classes, so a toast keeps the card's colours and shows its level only in the stripe. */
-.toast { position: fixed; right: 16px; bottom: 16px; z-index: 10; max-width: min(420px, calc(100vw - 32px)); padding: 12px 14px 12px 16px;
-  border-radius: 10px; cursor: pointer; color: var(--text); background: var(--card); border: 1px solid var(--line);
-  border-left: 4px solid var(--dot, var(--accent)); box-shadow: 0 8px 24px rgba(16, 24, 40, .18); }
-
-@media (max-width: 860px) {
-  .shell { grid-template-columns: 1fr; }
-  .side { position: sticky; top: 0; z-index: 5; height: auto; flex-direction: row; align-items: center; gap: 12px;
-    padding: 10px 16px; border-right: 0; border-bottom: 1px solid var(--side-line); }
-  .brand { padding: 0; }
-  .brand span, .nav-h, .side-foot, .tabs .count { display: none; }
-  .side nav { margin-left: auto; }
-  .tabs { display: flex; }
-  .tabs button { align-items: center; padding: 7px 10px; }
-  .tabs button[aria-selected="true"] { box-shadow: inset 0 -2px 0 var(--accent); }
-  .content { padding: 16px 16px 40px; }
-  .card { padding: 16px; }
-  th, td { padding-left: 6px; padding-right: 6px; }
-  .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
-}
 @media (prefers-reduced-motion: reduce) {
-  .dot.on { animation: none; box-shadow: 0 0 0 3px var(--ok-bg); }
-  .bar > div, .tile { transition: none; }
+  .ico.spin { animation: none; }
+  .bar > div, summary::before { transition: none; }
 }
 </style>
 </head>
 <body>
-<div class="shell">
-  <aside class="side">
-    <div class="brand">
-      <svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8"/><path d="M6 17h5l2.5-6 4 11 3-8 1.5 3H26" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-      <div><b>MoreInLaw</b><span>Deploy monitor</span></div>
-    </div>
-    <nav>
-      <div class="nav-h">Monitor</div>
-      <div class="tabs" role="tablist" aria-orientation="vertical">
-        <button role="tab" id="tab-btn-deploy" aria-controls="tab-deploy" data-tab="deploy">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V4m0 0L8 8m4-4 4 4"/><path d="M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></svg>
-          <span>Deploy<span class="count" id="deploy-count"></span></span></button>
-        <button role="tab" id="tab-btn-ci" aria-controls="tab-ci" data-tab="ci">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="7" r="2"/><path d="M6 7v10"/><path d="M18 9c0 5-7 4-11.2 8.4"/></svg>
-          <span>CI<span class="count" id="ci-count"></span></span></button>
+<main class="wrap">
+  <header class="top">
+    <h1>MoreInLaw deploy monitor</h1>
+    <span class="live"><span class="dot" id="live-dot"></span><span id="updated">Connecting…</span></span>
+  </header>
+
+  <section class="answer none" id="answer" aria-live="polite"><div class="answer-body"><h2>Connecting to the monitor…</h2></div></section>
+
+  <section class="panel" id="attention-panel" hidden>
+    <h2>Needs attention</h2>
+    <ul class="attention" id="attention"></ul>
+  </section>
+
+  <section class="panel" id="deploy">
+    <h2>Servers</h2>
+    <ul class="rows" id="servers"><li><span></span><span class="muted">Reading the servers…</span></li></ul>
+  </section>
+
+  <section class="panel" id="ci">
+    <h2>CI</h2>
+    <ul class="rows" id="mains"><li><span></span><span class="muted">Reading CI from the relays…</span></li></ul>
+    <div class="runners" id="runners" hidden></div>
+  </section>
+
+  <details id="d-deploys">
+    <summary>Recent deploys <span class="count" id="deploys-count"></span></summary>
+    <div class="details-body table-wrap"><table>
+      <thead><tr><th>When</th><th>Server</th><th>Commit</th><th class="hide-sm">Took</th><th>Result</th><th class="hide-sm">By</th></tr></thead>
+      <tbody id="deploys"></tbody>
+    </table></div>
+  </details>
+
+  <details id="d-runs">
+    <summary>Recent CI runs <span class="count" id="runs-count"></span></summary>
+    <div class="details-body">
+      <div class="filters" id="recent-filter">
+        <button data-f="all" aria-pressed="true">All</button><button data-f="Online" aria-pressed="false">Online</button><button data-f="Offline" aria-pressed="false">Offline</button>
       </div>
-    </nav>
-    <div class="side-foot" id="side-foot"><a href="api/state">State as JSON</a></div>
-  </aside>
-
-  <main class="content">
-    <header class="top">
-      <div><h1 id="page-title">Deploy</h1><p class="small muted" id="page-sub"></p></div>
-      <span class="live-pill"><span class="dot" id="live-dot"></span><span id="updated">Connecting…</span></span>
-    </header>
-    <div class="tiles" id="tiles"></div>
-
-    <div id="tab-ci" class="stack" role="tabpanel" aria-labelledby="tab-btn-ci" hidden>
-      <div class="warnings" id="ci-warnings"></div>
-      <div class="grid" id="mains"></div>
-      <section class="card">
-        <div class="card-head"><h2>Runners on serverlan</h2><span class="small muted" id="capacity"></span></div>
-        <div class="runners" id="runners"><div class="muted">Reading CI from the relays…</div></div>
-        <div id="extra-running"></div>
-      </section>
-      <section class="card">
-        <div class="card-head"><h2>Queue</h2><span class="small muted" id="queue-note"></span></div>
-        <div class="table-wrap"><table>
-          <thead><tr><th>#</th><th>Repo</th><th>What</th><th>Waiting</th><th>Starts</th><th class="hide-sm">Ends</th></tr></thead>
-          <tbody id="queue"></tbody>
-        </table></div>
-      </section>
-      <section class="card">
-        <div class="card-head"><h2>Recent runs</h2>
-          <div class="filters" id="recent-filter">
-            <button data-f="all" aria-pressed="true">All</button><button data-f="Online" aria-pressed="false">Online</button><button data-f="Offline" aria-pressed="false">Offline</button>
-          </div></div>
-        <div class="history" id="run-history" aria-hidden="true"></div>
-        <div class="history-meta"><span id="run-summary"></span><span>newest →</span></div>
-        <div class="table-wrap"><table>
-          <thead><tr><th>Ended</th><th>Repo</th><th>What</th><th class="hide-sm">Took</th><th>Result</th></tr></thead>
-          <tbody id="recent"></tbody>
-        </table></div>
-      </section>
-      <p class="foot" id="ci-footer"></p>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Ended</th><th>Repo</th><th>What</th><th class="hide-sm">Took</th><th>Result</th></tr></thead>
+        <tbody id="recent"></tbody>
+      </table></div>
     </div>
+  </details>
 
-    <div id="tab-deploy" class="stack" role="tabpanel" aria-labelledby="tab-btn-deploy">
-      <div class="warnings" id="warnings"></div>
-      <section class="card" id="pipeline"><span class="muted">Connecting…</span></section>
-      <div class="grid">
-        <section class="card" id="test"><span class="muted">Test server: connecting…</span></section>
-        <section class="card" id="production"><span class="muted">Production: connecting…</span></section>
-      </div>
-      <section class="card">
-        <div class="card-head"><h2>Recent deploys</h2></div>
-        <div class="history" id="deploy-history" aria-hidden="true"></div>
-        <div class="history-meta"><span id="deploy-summary"></span><span>newest →</span></div>
-        <div class="table-wrap"><table>
-          <thead><tr><th>When</th><th>Server</th><th>Commit</th><th class="hide-sm">Took</th><th>Result</th><th class="hide-sm">By</th></tr></thead>
-          <tbody id="deploys"></tbody>
-        </table></div>
-      </section>
-      <p class="foot" id="footer"></p>
+  <details id="d-queue">
+    <summary>CI queue <span class="count" id="queue-count"></span></summary>
+    <div class="details-body table-wrap"><table>
+      <thead><tr><th>#</th><th>Repo</th><th>What</th><th>Waiting</th><th>Starts</th><th class="hide-sm">Ends</th></tr></thead>
+      <tbody id="queue"></tbody>
+    </table><p class="muted" id="queue-note"></p></div>
+  </details>
+
+  <details id="d-about">
+    <summary>About this page</summary>
+    <div class="details-body about">
+      <dl id="pipeline-facts"></dl>
+      <p id="footer"></p>
+      <p id="ci-footer"></p>
     </div>
-  </main>
-</div>
+  </details>
+</main>
 <div class="toast" id="toast" role="status" hidden></div>
 <script>
 let state = null;
@@ -309,6 +211,19 @@ const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
 // Authors are often a bare npub, 63 characters that push every column apart.
 const people = (s) => esc(s).replace(/npub1[a-z0-9]{58}/g, (n) => `<span title="${n}">${n.slice(0, 10)}…${n.slice(-4)}</span>`);
+
+const ICONS = {
+  ok: '<circle cx="12" cy="12" r="10"/><path d="m8.5 12.5 2.5 2.5 4.5-5"/>',
+  error: '<circle cx="12" cy="12" r="10"/><path d="m15 9-6 6M9 9l6 6"/>',
+  warn: '<path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z"/><path d="M12 9v4M12 17h.01"/>',
+  run: '<path d="M21 12a9 9 0 1 1-6.2-8.6"/>',
+  wait: '<circle cx="12" cy="12" r="10"/><path d="M12 7v5l3 2"/>',
+  none: '<circle cx="12" cy="12" r="10"/><path d="M8 12h8"/>',
+  note: '<circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/>',
+};
+// Every status pairs its colour with a shape and a word, so it reads without colour.
+const icon = (kind) => `<svg class="ico${kind === "run" ? " spin" : ""}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[kind] || ICONS.none}</svg>`;
+const KIND = {ok: "ok", error: "error", warn: "warn", info: "run", none: "none"};
 
 function clock(iso) {
   if (!iso) return "—";
@@ -328,141 +243,124 @@ function ago(iso) {
   const s = (Date.now() - new Date(iso)) / 1000;
   return s < 60 ? "just now" : `${dur(s)} ago`;
 }
-function commitLine(c) {
-  if (!c || !c.short) return '<span class="muted">unknown</span>';
-  const subj = c.subject ? ` ${esc(c.subject)}` : (c.on_repo === false ? ' <span class="muted">(not in the team repository; from before the move)</span>' : "");
-  return `<span class="mono">${esc(c.short)}</span>${subj}`;
-}
-function strip(items, levelOf, tipOf, slots) {
-  const cells = items.slice().reverse().map((x) => `<i class="${levelOf(x)}" title="${esc(tipOf(x))}"></i>`);
-  while (cells.length < slots) cells.unshift("<i></i>");
-  return cells.join("");
-}
-const ciBadge = {success: ["ok", "CI green"], failure: ["error", "CI failed"], running: ["info", "CI running"],
-                 none: ["warn", "No CI run yet"], unknown: ["warn", "CI unknown"]};
-const jobBadge = {success: "ok", failure: "error", null: "info", skipped: "info"};
-const pipelineTitle = {deploying: "Deploying to the test server", "waiting-ci": "Waiting for CI",
-  "waiting-check": "Waiting for the auto deploy's next check", idle: "Nothing to deploy", stuck: "Stuck",
-  "ci-failed": "Not deploying: CI failed", "ci-untrusted": "Not deploying", "deploy-failed": "Deploy failed",
-  retrying: "Retrying", unreachable: "Test server not answering"};
-const pipelineShort = {deploying: "Deploying", "waiting-ci": "Waiting for CI", "waiting-check": "Waiting", idle: "Up to date",
-  stuck: "Stuck", "ci-failed": "CI failed", "ci-untrusted": "Not deploying", "deploy-failed": "Deploy failed",
-  retrying: "Retrying", unreachable: "No answer"};
-const pipelineLevel = {deploying: "info", "waiting-ci": "info", "waiting-check": "info", idle: "ok", stuck: "warn",
-  "ci-failed": "error", "ci-untrusted": "warn", "deploy-failed": "error", retrying: "warn", unreachable: "error"};
-
-function renderPipeline() {
-  const p = state.pipeline, m = state.main;
-  const [cls, label] = ciBadge[m.ci.state] || ciBadge.unknown;
-  const jobs = (m.ci.jobs || []).map((j) => `<span class="badge ${jobBadge[j.conclusion] || "error"}">${esc(j.name)}${j.conclusion ? "" : " …"}</span>`).join("");
-  const deploying = p.state === "deploying";
-  let eta = "", estimate = "", bar = "";
-  if (p.eta) {
-    const left = (new Date(p.eta.finish_at) - Date.now()) / 1000;
-    eta = `<div class="eta">
-      <div><div class="k">Expected on the test server</div><div class="n">${clock(p.eta.finish_at)}</div></div>
-      <div><div class="k">Time left</div><div class="n" data-left="${esc(p.eta.finish_at)}">${p.eta.overdue || left < 0 ? "any minute" : "~" + dur(left)}</div></div>
-    </div>`;
-    estimate = `<div class="small muted estimate">${p.eta.overdue ? "Taking longer than usual. " : ""}Estimate from ${p.typical.learned ? "recent deploys" : "default timings"}: CI ~${dur(p.typical.ci_secs)}, deploy ~${dur(p.typical.deploy_secs)}.</div>`;
-    if (deploying && p.run_started) {
-      const total = Math.max(1, (Date.parse(p.eta.finish_at) - Date.parse(p.run_started)) / 1000);
-      bar = `<div class="bar${p.eta.overdue ? " over" : ""}"><div data-progress="${esc(p.run_started)}" data-secs="${total}"></div></div>`;
-    }
-  }
-  const steps = p.phases.map((s) => `<div class="step ${s.state}"><div class="t">${esc(s.label)}</div>
-    <div class="muted">${s.started ? clock(s.started) : "usually " + dur(s.typical_secs)}</div></div>`).join("");
-  $("pipeline").innerHTML = `
-    <div class="card-head"><h2>Auto deploy · main → test server</h2></div>
-    <div class="hero">
-      <div class="hero-main">
-        <div class="hero-title"><span class="sdot ${pipelineLevel[p.state] || "info"}"></span>${esc(pipelineTitle[p.state] || p.state)}</div>
-        ${p.step_text ? `<div class="small muted mono step-text">${esc(p.step_text)}</div>` : ""}
-      </div>
-      ${eta}
-    </div>
-    ${bar}${estimate}
-    ${deploying ? `<div class="stepper">${steps}</div>` : ""}
-    <dl class="meta">
-      <dt>Newest on main</dt><dd>${commitLine(m)}${m.author ? ` <span class="muted">· ${people(m.author)}, ${clock(m.date)}</span>` : ""}</dd>
-      <dt>CI</dt><dd><span class="badge ${cls}">${label}</span>${m.ci.state === "success" && !m.ci.trusted ? ' <span class="badge warn">not maintainer-directed</span>' : ""}<div class="jobs">${jobs}</div></dd>
-      <dt>Last check</dt><dd>${clock(p.last_check)} <span class="muted">(${esc(p.last_check_outcome || "—")})</span></dd>
-      <dt>Next check</dt><dd>${p.next_check ? clock(p.next_check) : (deploying ? "after this deploy" : p.last_check_outcome === "running" ? "checking now" : "—")}</dd>
-    </dl>`;
-}
-
-function renderServer(id, title, s) {
-  let extra = "";
-  if (id === "production") {
-    extra = s.same_as_test ? "<dt>Versus test</dt><dd>Same commit as the test server</dd>"
-      : s.behind_test != null ? `<dt>Versus test</dt><dd>${s.behind_test} commit${s.behind_test === 1 ? "" : "s"} behind the test server</dd>` : "";
-  } else if (s.behind_main) {
-    extra = `<dt>Versus main</dt><dd>${s.behind_main} commit${s.behind_main === 1 ? "" : "s"} behind main</dd>`;
-  }
-  const when = s.deployed_at ? `${clock(s.deployed_at)} <span class="muted">(${ago(s.deployed_at)}${s.deployed_at_exact ? "" : ", first seen"})</span>` : '<span class="muted">before monitoring started</span>';
-  $(id).innerHTML = `
-    <div class="card-head"><h2>${title}</h2><span class="badge ${s.status.level}">${esc(s.status.label)}</span></div>
-    <div class="ver">${esc(s.version || "—")}<span>release</span></div>
-    <dl>
-      <dt>Running</dt><dd>${commitLine(s)}</dd>
-      <dt>Deployed</dt><dd>${when}</dd>
-      <dt>By</dt><dd>${people(s.deployed_by)}</dd>
-      ${extra}
-      <dt>Health</dt><dd>${s.health ? `<span class="badge ${s.health === "up" ? "ok" : "warn"}">${esc(s.health)}</span>` : '<span class="muted">—</span>'}</dd>
-      <dt>Address</dt><dd><a href="${esc(s.url)}" target="_blank" rel="noopener">${esc(s.url)}</a></dd>
-    </dl>`;
-}
-
-const resultBadge = {deployed: ["ok", "Deployed"], seen: ["info", "Version changed"], failed: ["error", "Failed"],
-  "gave-up": ["error", "Gave up"], killed: ["warn", "Stopped"], retrying: ["warn", "Retrying"]};
-const resultOf = (d) => resultBadge[d.result] || ["info", d.result];
-function renderDeploys() {
-  const rows = state.deploys.map((d) => {
-    const [cls, label] = resultOf(d);
-    return `<tr><td class="nowrap">${clock(d.at)}</td><td>${d.env === "production" ? "Production" : "Test"}</td>
-      <td>${commitLine(d)}</td><td class="hide-sm nowrap">${dur(d.duration_secs)}</td>
-      <td><span class="badge ${cls}" ${d.error ? `title="${esc(d.error)}"` : ""}>${label}</span></td>
-      <td class="hide-sm">${people(d.by)}</td></tr>`;
-  }).join("");
-  $("deploys").innerHTML = rows || '<tr><td colspan="6" class="muted">None seen yet.</td></tr>';
-  $("deploy-history").innerHTML = strip(state.deploys, (d) => resultOf(d)[0],
-    (d) => `${clock(d.at)} · ${d.env === "production" ? "Production" : "Test"} · ${d.short || ""} · ${resultOf(d)[1]}`, 10);
-  const ok = state.deploys.filter((d) => d.result === "deployed").length;
-  const bad = state.deploys.filter((d) => ["failed", "gave-up"].includes(d.result)).length;
-  $("deploy-summary").textContent = state.deploys.length ? `Last ${state.deploys.length}: ${ok} deployed, ${bad} failed` : "";
-}
-
-function renderDeploy() {
-  if (!state || !state.servers) {
-    $("warnings").innerHTML = (state?.warnings || []).map((w) => `<div class="${w.level}">${esc(w.text)}</div>`).join("");
-    return;
-  }
-  $("warnings").innerHTML = state.warnings.map((w) => `<div class="${w.level}">${esc(w.text).replace(/(sudo rm \S+|ngit ci trigger .+)$/, "<code>$1</code>")}</div>`).join("");
-  renderPipeline();
-  renderServer("test", "Test server", state.servers.test);
-  renderServer("production", "Production", state.servers.production);
-  renderDeploys();
-  const meta = state.meta || {};
-  const errs = (meta.errors || []).map(esc).join("; ");
-  $("footer").innerHTML = `Checks every ${meta.poll_secs || 30}s. Who deployed production: ${meta.audit_log ? "from Google Cloud's audit log" : "audit log off (no key file), so production shows only when its version changed"}.${errs ? `<br>Sources with errors: ${errs}` : ""}${state.repo_web ? `<br><a href="${esc(state.repo_web)}" target="_blank" rel="noopener">Team repository on gitworkshop</a>` : ""}`;
-  const off = meta.shutdown_at && /^(\d+):(\d+)$/.exec(meta.shutdown_at);
-  const offAt = off ? new Date().setHours(Number(off[1]), Number(off[2]), 0, 0) : null;
-  $("side-foot").innerHTML = `${offAt ? `<span>serverlan shuts down at ${clock(new Date(offAt).toISOString())}</span>` : ""}
-    ${state.repo_web ? `<a href="${esc(state.repo_web)}" target="_blank" rel="noopener">Team repository</a>` : ""}<a href="api/state">State as JSON</a>`;
-}
-
-const runBadge = {success: ["ok", "Passed"], failure: ["error", "Failed"], running: ["info", "Running"],
-  queued: ["warn", "Queued"], cancelled: ["warn", "Cancelled"], timed_out: ["error", "Timed out"],
-  startup_failure: ["error", "Did not start"], none: ["warn", "No run yet"], unknown: ["warn", "Not read yet"],
-  neutral: ["info", "Neutral"], skipped: ["info", "Skipped"]};
-const badgeOf = (s) => runBadge[s] || ["info", s];
-const DONE = ["success", "failure", "cancelled", "timed_out", "startup_failure", "neutral", "skipped"];
-let recentFilter = "all", isLive = false;
-
 function hms(secs) {
   secs = Math.max(0, Math.floor(secs));
   const h = Math.floor(secs / 3600), m = Math.floor(secs / 60) % 60, s = secs % 60;
   return (h ? `${h}:${String(m).padStart(2, "0")}` : `${m}`) + `:${String(s).padStart(2, "0")}`;
 }
+function commitLine(c) {
+  if (!c || !c.short) return '<span class="muted">unknown</span>';
+  const subj = c.subject ? ` ${esc(c.subject)}` : (c.on_repo === false ? ' <span class="muted">(not in the team repository; from before the move)</span>' : "");
+  return `<span class="mono">${esc(c.short)}</span>${subj}`;
+}
+const status = (level, text, kind) => `<span class="st ${level}">${icon(kind || KIND[level])}${text}</span>`;
+
+const answerTitle = {deploying: "Deploying to the test server", "waiting-ci": "Waiting for CI before deploying",
+  "waiting-check": "CI passed: the auto deploy starts at its next check", idle: "All good: nothing to deploy",
+  stuck: "The auto deploy looks stuck", "ci-failed": "Not deploying: CI failed on main",
+  "ci-untrusted": "Not deploying: this CI run was not maintainer-directed", "deploy-failed": "The last deploy failed",
+  retrying: "Retrying the deploy", unreachable: "The test server is not answering"};
+const answerLevel = {deploying: "info", "waiting-ci": "info", "waiting-check": "info", idle: "ok", stuck: "warn",
+  "ci-failed": "error", "ci-untrusted": "warn", "deploy-failed": "error", retrying: "warn", unreachable: "error"};
+const answerIcon = {deploying: "run", retrying: "run", "waiting-ci": "wait", "waiting-check": "wait"};
+
+function renderAnswer() {
+  const p = state.pipeline, m = state.main;
+  const level = answerLevel[p.state] || "info";
+  const short = (p.sha || m.sha || "").slice(0, 8);
+  const title = p.state === "deploying" && short ? `Deploying <span class="mono">${esc(short)}</span> to the test server`
+    : esc(answerTitle[p.state] || p.state);
+  const lines = [];
+  if (p.state === "deploying") {
+    const i = p.phases.findIndex((s) => s.state === "current");
+    lines.push(i >= 0 ? `Step ${i + 1} of ${p.phases.length}: ${esc(p.phases[i].label)}` : esc(p.step_text || ""));
+  } else if (p.step_text && level !== "ok") {
+    lines.push(`<span class="mono">${esc(p.step_text)}</span>`);
+  }
+  if (p.state === "ci-failed" && m.ci.failed_jobs && m.ci.failed_jobs.length) lines.push(`Failed: ${m.ci.failed_jobs.map(esc).join(", ")}`);
+  if (p.eta) {
+    lines.push(p.eta.overdue ? "Taking longer than usual; it should be on the test server any minute."
+      : `On the test server at about ${clock(p.eta.finish_at)} (<span data-left="${esc(p.eta.finish_at)}"></span>)`);
+  } else if (p.state === "idle") {
+    lines.push(`Newest main <span class="mono">${esc(m.short || "—")}</span> · checked ${clock(p.last_check)}${p.next_check ? `, next check ${clock(p.next_check)}` : ""}`);
+  }
+  let bar = "";
+  if (p.state === "deploying" && p.eta && p.run_started) {
+    const total = Math.max(1, (Date.parse(p.eta.finish_at) - Date.parse(p.run_started)) / 1000);
+    bar = `<div class="bar"><div data-progress="${esc(p.run_started)}" data-secs="${total}"></div></div>`;
+  }
+  $("answer").className = `answer ${level}`;
+  $("answer").innerHTML = `${icon(answerIcon[p.state] || KIND[level])}<div class="answer-body"><h2>${title}</h2>
+    ${lines.filter(Boolean).map((l) => `<p>${l}</p>`).join("")}${bar}</div>`;
+}
+
+function serverRow(name, s, id) {
+  const deploying = s.status.key === "deploying";
+  const level = s.status.level === "error" ? "error" : deploying ? "info" : s.health && s.health !== "up" ? "warn" : s.status.level;
+  const word = s.status.level === "error" ? s.status.label : deploying ? "Deploying"
+    : s.health ? s.health[0].toUpperCase() + s.health.slice(1) : s.status.label;
+  const by = (s.deployed_by || "").split(" (")[0];
+  const ctx = [];
+  ctx.push(s.deployed_at ? `Deployed ${s.deployed_at_exact ? ago(s.deployed_at) : clock(s.deployed_at) + " (first seen)"}${by ? " by " + people(by) : ""}`
+    : "Deployed before monitoring started");
+  if (id === "production") {
+    if (s.same_as_test) ctx.push("same as test");
+    else if (s.behind_test) ctx.push(`${s.behind_test} commit${s.behind_test === 1 ? "" : "s"} behind test`);
+  } else if (s.behind_main) {
+    ctx.push(`${s.behind_main} commit${s.behind_main === 1 ? "" : "s"} behind main`);
+  }
+  const subject = s.subject ? `${s.short} ${s.subject}` : s.short || "";
+  return `<li class="${level}">${icon(deploying ? "run" : KIND[level])}
+    <span class="name"><a href="${esc(s.url)}" target="_blank" rel="noopener" title="${esc(s.url)}">${name}</a></span>
+    <span class="state">${esc(word)}</span>
+    <span class="ver" title="${esc(subject)}">${esc(s.version || "—")}</span>
+    <span class="ctx" title="${esc(s.deployed_by || "")}">${ctx.join(" · ")}</span></li>`;
+}
+
+const resultBadge = {deployed: ["ok", "Deployed"], seen: ["info", "Version changed"], failed: ["error", "Failed"],
+  "gave-up": ["error", "Gave up"], killed: ["warn", "Stopped"], retrying: ["warn", "Retrying"]};
+function renderDeploys() {
+  $("deploys").innerHTML = state.deploys.map((d) => {
+    const [cls, label] = resultBadge[d.result] || ["info", d.result];
+    return `<tr><td class="nowrap">${clock(d.at)}</td><td>${d.env === "production" ? "Production" : "Test"}</td>
+      <td class="wide">${commitLine(d)}</td><td class="hide-sm nowrap">${dur(d.duration_secs)}</td>
+      <td${d.error ? ` title="${esc(d.error)}"` : ""}>${status(cls, label, cls === "info" ? "ok" : undefined)}</td>
+      <td class="hide-sm">${people(d.by)}</td></tr>`;
+  }).join("") || '<tr><td colspan="6" class="muted">None seen yet.</td></tr>';
+  const failed = state.deploys.filter((d) => ["failed", "gave-up"].includes(d.result)).length;
+  $("deploys-count").textContent = `· ${state.deploys.length}${failed ? `, ${failed} failed` : ""}`;
+}
+
+function renderDeploy() {
+  const warnings = [...(state.warnings || []), ...((state.ci_board && state.ci_board.warnings) || [])];
+  $("attention-panel").hidden = !warnings.length;
+  $("attention").innerHTML = warnings.map((w) => `<li class="${w.level}">${icon(w.level === "info" ? "note" : KIND[w.level])}<span>${
+    esc(w.text).replace(/(sudo rm \S+|ngit ci trigger .+)$/, "<code>$1</code>")}</span></li>`).join("");
+  if (!state.servers) return;
+  renderAnswer();
+  $("servers").innerHTML = serverRow("Test server", state.servers.test, "test") + serverRow("Production", state.servers.production, "production");
+  renderDeploys();
+  const p = state.pipeline, m = state.main, meta = state.meta || {};
+  const jobs = (m.ci.jobs || []).map((j) => esc(j.name) + (j.conclusion === "failure" ? " (failed)" : j.conclusion ? "" : " (running)")).join(", ");
+  $("pipeline-facts").innerHTML = `
+    <dt>Newest on main</dt><dd>${commitLine(m)}${m.author ? ` <span class="muted">· ${people(m.author)}, ${clock(m.date)}</span>` : ""}</dd>
+    <dt>Its CI</dt><dd>${esc(m.ci.state)}${m.ci.state === "success" && !m.ci.trusted ? " (not maintainer-directed)" : ""}${jobs ? ` · ${jobs}` : ""}</dd>
+    <dt>Auto deploy</dt><dd>last check ${clock(p.last_check)} (${esc(p.last_check_outcome || "—")}) · next ${p.next_check ? clock(p.next_check) : p.state === "deploying" ? "after this deploy" : "—"}</dd>
+    <dt>Typical times</dt><dd>CI ~${dur(p.typical.ci_secs)}, deploy ~${dur(p.typical.deploy_secs)} (${p.typical.learned ? "from recent deploys" : "defaults"})</dd>
+    <dt>Test server</dt><dd>${people(state.servers.test.deployed_by)}</dd>`;
+  const errs = (meta.errors || []).map(esc).join("; ");
+  $("footer").innerHTML = `Checks every ${meta.poll_secs || 30}s; serverlan shuts down at ${esc(meta.shutdown_at || "17:04")}. Who deployed production: ${meta.audit_log ? "from Google Cloud's audit log" : "audit log off (no key file), so production shows only when its version changed"}.${errs ? `<br>Sources with errors: ${errs}` : ""}${state.repo_web ? `<br><a href="${esc(state.repo_web)}" target="_blank" rel="noopener">Team repository on gitworkshop</a> · <a href="api/state">State as JSON</a>` : ""}`;
+}
+
+const runBadge = {success: ["ok", "Passed"], failure: ["error", "Failed"], running: ["info", "Running"],
+  queued: ["info", "Queued"], cancelled: ["warn", "Cancelled"], timed_out: ["error", "Timed out"],
+  startup_failure: ["error", "Did not start"], none: ["none", "No run yet"], unknown: ["none", "Not read yet"],
+  neutral: ["ok", "Neutral"], skipped: ["none", "Skipped"]};
+const badgeOf = (s) => runBadge[s] || ["info", s];
+const runIcon = (s) => s === "queued" ? "wait" : KIND[badgeOf(s)[0]];
+const DONE = ["success", "failure", "cancelled", "timed_out", "startup_failure", "neutral", "skipped"];
+let recentFilter = "all", isLive = false;
+
 function what(r) {
   let title = r.pr ? (r.pr.title ? esc(r.pr.title) : "Pull request")
     : r.trigger === "push" ? `Push to ${esc(r.branch || "?")}`
@@ -471,129 +369,78 @@ function what(r) {
   const who = r.pr && r.pr.author ? ` <span class="muted">· ${people(r.pr.author)}</span>` : "";
   return `${title} <span class="mono muted">${esc(r.short || "")}</span>${who}`;
 }
-function jobChips(r) {
-  return (r.jobs || []).map((j) => `<span class="chip ${esc(j.state)}" title="${esc(j.state)}">${esc(j.name)}${
-    j.legs_total > 1 ? ` ${j.legs_done}/${j.legs_total}` : ""}</span>`).join(" ");
-}
-const repoTag = (r) => `<span class="repo ${esc(r.label)}">${esc(r.label)}</span>`;
+const repoTag = (r) => `<span class="repo">${esc(r.label)}</span>`;
+const failedJobs = (r) => r.failed_jobs && r.failed_jobs.length ? r.failed_jobs
+  : (r.jobs || []).filter((j) => ["failure", "cancelled", "timed_out", "startup_failure"].includes(j.state)).map((j) => j.name);
 
-function renderMain(m) {
+function mainRow(m) {
   const [cls, label] = badgeOf(m.state), r = m.run;
-  const when = !r ? "" : r.finished_at ? `ended ${clock(r.finished_at)} (${ago(r.finished_at)})`
-    : r.started_at ? `started ${clock(r.started_at)}` : `queued ${clock(r.queued_at)}`;
-  return `<section class="card"><div class="card-head"><h2>${esc(m.label)} · main</h2><span class="badge ${cls}">${label}</span></div>
-    <dl><dt>Newest commit</dt><dd class="mono">${esc(m.short || "—")}</dd>
-    ${r ? `<dt>CI run</dt><dd>${what(r)} <span class="muted">· ${when}</span></dd>
-      <dt>Jobs</dt><dd><div class="jobs" style="margin:0">${jobChips(r) || '<span class="muted">—</span>'}</div></dd>`
-      : `<dt>CI run</dt><dd class="muted">${m.state === "unknown" ? "main has not been read yet" : "CI has not started for this commit"}</dd>`}
-    </dl></section>`;
+  let ctx = m.state === "unknown" ? "main has not been read yet" : "CI has not started for this commit";
+  if (r) {
+    const bad = failedJobs(r);
+    ctx = r.finished_at ? (bad.length && m.state !== "success" ? `Failed: ${bad.map(esc).join(", ")} · ${ago(r.finished_at)}` : `${ago(r.finished_at)} · took ${dur(r.duration_secs)}`)
+      : r.started_at ? `Started ${clock(r.started_at)}${r.jobs_done ? ` · ${r.jobs_done} of ${r.jobs_total || "?"} jobs done` : ""}`
+      : `Queued ${clock(r.queued_at)}`;
+  }
+  return `<li class="${cls}">${icon(runIcon(m.state))}<span class="name">${esc(m.label)} main</span>
+    <span class="state">${label}</span><span class="ver">${esc(m.short || "—")}</span><span class="ctx">${ctx}</span></li>`;
 }
-function renderRunner(slot) {
+function runBlock(slot) {
   const r = slot.run;
-  if (!r) return `<div class="runner idle"><div class="row"><b>Runner ${slot.slot}</b><span class="badge">Idle</span></div>
-    <div class="small" style="margin-top:8px">Free: the next queued run starts here.</div></div>`;
-  return `<div class="runner ${esc(r.label)}">
-    <div class="row"><b>Runner ${slot.slot}</b>${repoTag(r)}</div>
-    <div class="what">${what(r)}</div>
-    <div class="row end tnum"><span><span class="n" data-since="${esc(r.started_at)}"></span> <span class="small muted">elapsed</span></span><span class="small" data-ends="${esc(r.eta_finish)}"></span></div>
-    <div class="bar${r.overdue ? " over" : ""}" style="margin:8px 0 8px"><div data-progress="${esc(r.started_at)}" data-secs="${r.expected_secs}"></div></div>
-    <div class="small muted">Started ${clock(r.started_at)} · usually ~${dur(r.expected_secs)} · ${r.jobs_done
-      ? `${r.jobs_done}/${r.jobs_total || "?"} jobs done` : "job results arrive when the run ends"}</div>
-    <div class="jobs">${jobChips(r)}</div></div>`;
+  return `<div class="run ${r.overdue ? "warn" : "info"}"><div class="what">${repoTag(r)} ${what(r)}</div>
+    <div class="meta tnum">Runner ${slot.slot} · <span data-since="${esc(r.started_at)}"></span> elapsed · <span data-ends="${esc(r.eta_finish)}"></span></div>
+    <div class="bar"><div data-progress="${esc(r.started_at)}" data-secs="${r.expected_secs}"></div></div></div>`;
 }
 function renderCi() {
   const b = state && state.ci_board;
-  if (!b || !b.runners) {
-    $("runners").innerHTML = '<div class="muted">Reading CI from the relays…</div>';
-    return;
-  }
-  $("ci-warnings").innerHTML = b.warnings.map((w) => `<div class="${w.level}">${esc(w.text)}</div>`).join("");
-  $("mains").innerHTML = b.mains.map(renderMain).join("");
-  const busy = b.runners.filter((s) => s.run).length;
-  $("capacity").textContent = `${busy} of ${b.capacity} busy`;
-  $("runners").innerHTML = b.runners.map(renderRunner).join("");
-  $("extra-running").innerHTML = b.extra_running.length ? `<p class="small muted">Also reported running: ${
-    b.extra_running.map((r) => `${esc(r.label)} ${esc(r.short)}`).join(", ")}</p>` : "";
-  $("queue-note").textContent = b.queue.length ? "Start and end times are estimates from recent runs" : "";
-  $("queue").innerHTML = b.queue.map((r, i) => `<tr><td>${i + 1}</td><td>${repoTag(r)}</td><td>${what(r)}</td>
+  if (!b || !b.runners) return;
+  $("mains").innerHTML = b.mains.map(mainRow).join("");
+  const busy = b.runners.filter((s) => s.run);
+  const level = !b.coordinator.online ? "warn" : busy.length ? "info" : "ok";
+  const line = !b.coordinator.online ? `CI coordinator silent since ${clock(b.coordinator.seen_at)}`
+    : `${busy.length} of ${b.capacity} runners busy · ${b.queue.length ? `${b.queue.length} waiting` : "nothing queued"}`;
+  $("runners").hidden = false;
+  $("runners").innerHTML = `<div class="runners-line ${level}">${icon(KIND[level])}<span>${line}</span></div>
+    ${busy.map(runBlock).join("")}${b.extra_running.length ? `<p class="muted">Also reported running: ${
+    b.extra_running.map((r) => `${esc(r.label)} ${esc(r.short)}`).join(", ")}</p>` : ""}`;
+
+  $("queue-count").textContent = `· ${b.queue.length ? `${b.queue.length} waiting` : "empty"}`;
+  $("queue-note").textContent = b.queue.length ? "Start and end times are estimates from recent runs." : "";
+  $("queue").innerHTML = b.queue.map((r, i) => `<tr><td>${i + 1}</td><td>${repoTag(r)}</td><td class="wide">${what(r)}</td>
     <td class="tnum"><span data-since="${esc(r.queued_at)}"></span></td>
     <td class="nowrap">${Date.parse(r.eta_start) <= Date.now() + 30000 ? "next" : "~" + clock(r.eta_start)}</td>
     <td class="hide-sm nowrap">~${clock(r.eta_finish)}</td></tr>`).join("")
     || '<tr><td colspan="6" class="muted">Nothing waiting.</td></tr>';
+
   const recent = b.recent.filter((r) => recentFilter === "all" || r.label === recentFilter);
   $("recent").innerHTML = recent.map((r) => {
-    const [cls, label] = badgeOf(r.state);
-    const failed = r.failed_jobs.length ? `<div class="small muted">${r.failed_jobs.map(esc).join(", ")}</div>` : "";
-    return `<tr><td class="nowrap">${clock(r.finished_at)}</td><td>${repoTag(r)}</td><td>${what(r)}</td>
-      <td class="hide-sm nowrap">${dur(r.duration_secs)}</td><td><span class="badge ${cls}">${label}</span>${failed}</td></tr>`;
+    const [cls, label] = badgeOf(r.state), bad = failedJobs(r);
+    return `<tr><td class="nowrap">${clock(r.finished_at)}</td><td>${repoTag(r)}</td><td class="wide">${what(r)}</td>
+      <td class="hide-sm nowrap">${dur(r.duration_secs)}</td><td>${status(cls, label, runIcon(r.state))}${
+      bad.length ? `<div class="failed-jobs">${bad.map(esc).join(", ")}</div>` : ""}</td></tr>`;
   }).join("") || '<tr><td colspan="5" class="muted">None in the last two days.</td></tr>';
-  const shown = recent.slice(0, 40);
-  $("run-history").innerHTML = strip(shown, (r) => badgeOf(r.state)[0],
-    (r) => `${clock(r.finished_at)} · ${r.label} · ${r.short || ""} · ${badgeOf(r.state)[1]}`, 20);
-  const passed = recent.filter((r) => r.state === "success").length;
-  $("run-summary").textContent = recent.length ? `${recent.length} in two days: ${passed} passed, ${recent.length - passed} did not` : "";
+  const notPassed = b.recent.filter((r) => r.state !== "success").length;
+  $("runs-count").textContent = `· ${b.recent.length} in two days${notPassed ? `, ${notPassed} not passed` : ""}`;
+
   const c = b.coordinator, st = state.ci_stream || {};
   const typical = Object.entries(b.typical_secs || {}).map(([k, v]) => `${esc(k.replace("MoreInLaw-", ""))} ~${dur(v)}`).join(", ");
   const canNotify = "Notification" in window && window.isSecureContext && Notification.permission === "default";
   $("ci-footer").innerHTML = `CI coordinator heartbeat: ${c.seen_at ? clock(c.seen_at) : "not seen"} (${c.online ? "online" : "silent"}).
     Relays: ${st.connected ? "connected, live" : "reconnecting"}.${typical ? ` Typical green run: ${typical}.` : ""}
-    <br>Runners are numbered in the order their runs started: ngit-ci does not publish which dind (dind or dind-b) a run uses.
+    Runners are numbered in the order their runs started: ngit-ci does not publish which dind (dind or dind-b) a run uses.
     ${canNotify ? '<br><a href="#" id="notify">Also tell me with a desktop notification</a>' : ""}`;
   const n = $("notify");
   if (n) n.onclick = (e) => { e.preventDefault(); Notification.requestPermission().then(renderCi); };
 }
 
-function tile(href, level, key, value, sub, opts = {}) {
-  return `<a class="tile" href="${href}"><div class="k"><span class="sdot ${level}"></span>${key}</div>
-    <div class="v${opts.mono ? " mono" : ""}">${value}</div><div class="s"${opts.title ? ` title="${esc(opts.title)}"` : ""}>${sub}</div></a>`;
-}
-function renderTiles() {
-  const p = state && state.pipeline, sv = state && state.servers, b = state && state.ci_board;
-  if (!p && !sv && !(b && b.runners)) {
-    $("tiles").innerHTML = ["Auto deploy", "Test server", "Production", "Online main", "Offline main", "Runners"]
-      .map((k) => tile("#deploy", "", k, "—", "Connecting…")).join("");
-    return;
-  }
-  const t = [];
-  if (p) {
-    const short = esc(pipelineShort[p.state] || p.state);
-    t.push(p.eta ? tile("#deploy", pipelineLevel[p.state] || "info", "Auto deploy", clock(p.eta.finish_at),
-      `${short} · <span data-left="${esc(p.eta.finish_at)}"></span>`)
-      : tile("#deploy", pipelineLevel[p.state] || "info", "Auto deploy", short, `checked ${clock(p.last_check)}`));
-  }
-  for (const [id, name] of [["test", "Test server"], ["production", "Production"]]) {
-    const s = sv && sv[id];
-    if (!s) continue;
-    const level = s.status.level === "ok" && s.health && s.health !== "up" ? "warn" : s.status.level;
-    const sub = `${s.status.label}${s.health ? " · " + s.health : ""}`;
-    t.push(tile("#deploy", level, name, esc(s.version || "—"), esc(sub), {mono: true, title: sub}));
-  }
-  for (const m of (b && b.mains) || []) {
-    const [cls, label] = badgeOf(m.state), r = m.run;
-    const when = !r ? "" : r.finished_at ? ` · ${ago(r.finished_at)}` : r.started_at ? ` · started ${clock(r.started_at)}` : "";
-    t.push(tile("#ci", cls, `${esc(m.label)} main`, label, `${esc(m.short || "—")}${when}`));
-  }
-  if (b && b.runners) {
-    const busy = b.runners.filter((s) => s.run).length;
-    const sub = !b.coordinator.online ? "coordinator silent"
-      : b.queue.length ? `${b.queue.length} queued` : "nothing queued";
-    t.push(tile("#ci", !b.coordinator.online ? "error" : busy ? "info" : "ok", "Runners busy", `${busy} / ${b.capacity}`, sub));
-  }
-  $("tiles").innerHTML = t.join("");
-}
-
 function counts() {
   const b = state && state.ci_board, p = state && state.pipeline;
   const running = b && b.runners ? b.runners.filter((s) => s.run).length : 0, queued = b && b.queue ? b.queue.length : 0;
-  const red = b && b.mains ? b.mains.some((m) => DONE.includes(m.state) && !["success", "neutral", "skipped"].includes(m.state)) : false;
-  $("ci-count").textContent = b && b.runners ? `${running} running · ${queued} queued${red ? " · main red" : ""}` : "";
-  $("deploy-count").textContent = p ? pipelineShort[p.state] || p.state : "";
   const bits = [running && `${running} running`, queued && `${queued} queued`, p && p.state === "deploying" && "deploying"].filter(Boolean);
   document.title = (bits.length ? `(${bits.join(", ")}) ` : "") + "Deploy Monitor";
 }
 
 function render() {
-  renderTiles();
   renderDeploy();
   renderCi();
   counts();
@@ -679,21 +526,12 @@ function connect() {
   };
 }
 
-const pageHead = {deploy: ["Deploy", "main → test server → production"], ci: ["CI", "ngit-ci on serverlan, for Online and Offline"]};
-function showTab(name) {
-  for (const t of ["deploy", "ci"]) {
-    $(`tab-${t}`).hidden = t !== name;
-    $(`tab-btn-${t}`).setAttribute("aria-selected", String(t === name));
-  }
-  [$("page-title").textContent, $("page-sub").textContent] = pageHead[name];
-  try { localStorage.setItem("deploy-monitor-tab", name); } catch (e) { /* private window */ }
-  if (location.hash !== `#${name}`) history.replaceState(null, "", `#${name}`);
+function rememberOpen() {
+  const open = [...document.querySelectorAll("details[open]")].map((d) => d.id);
+  try { localStorage.setItem("deploy-monitor-open", JSON.stringify(open)); } catch (e) { /* private window */ }
 }
-function savedTab() {
-  try { return localStorage.getItem("deploy-monitor-tab"); } catch (e) { return null; }
-}
-document.querySelectorAll(".tabs button").forEach((b) => { b.onclick = () => showTab(b.dataset.tab); });
-window.addEventListener("hashchange", () => showTab(location.hash === "#ci" ? "ci" : "deploy"));
+try { (JSON.parse(localStorage.getItem("deploy-monitor-open")) || []).forEach((id) => { if ($(id)) $(id).open = true; }); } catch (e) { /* none saved */ }
+document.querySelectorAll("details").forEach((d) => d.addEventListener("toggle", rememberOpen));
 document.querySelectorAll("#recent-filter button").forEach((b) => {
   b.onclick = () => {
     recentFilter = b.dataset.f;
@@ -702,8 +540,6 @@ document.querySelectorAll("#recent-filter button").forEach((b) => {
   };
 });
 $("toast").onclick = () => { $("toast").hidden = true; };
-showTab(location.hash === "#ci" || (!location.hash && savedTab() === "ci") ? "ci" : "deploy");
-renderTiles();
 connect();
 setInterval(tick, 1000);
 </script>
