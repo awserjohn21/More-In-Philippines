@@ -38,7 +38,7 @@ all work as before. What changes:
 
 | | GitHub | gitworkshop |
 |---|---|---|
-| Branch name | anything | your own branch, plus its twin `pr/<your-branch>` |
+| Branch name | anything | your own branch, plus a dated twin `pr/<your-branch>-<YYYYMMDD>` |
 | Open a pull request | push, then click a button | `pr.sh push` opens it |
 | Update it | push more commits | `pr.sh push` again; after an amend, `pr.sh push --force` |
 | Approve | the Approve button | write "approved" in a comment |
@@ -56,8 +56,8 @@ That is how gitworkshop knows it is a pull request.
 
 ## How do I create a branch?
 
-**Once, your own branch.** Every developer has two branches: their own, named
-after them, and its twin `pr/<your-name>`. You only create the first:
+**Once, your own branch.** Every developer works on one branch, named
+after them. Its pull request twin `pr/<your-name>-<YYYYMMDD>` is made for you:
 
 ```bash
 git switch main
@@ -65,7 +65,9 @@ git pull
 git switch -c <your-name>         # for example: git switch -c alice
 ```
 
-`pr.sh push` creates `pr/<your-name>` the first time. You never create it by hand.
+`pr.sh push` creates the twin the first time. You never create it by hand. After a
+merge the next push makes a new dated twin, because pushing again to the name of a
+merged pull request would only add a revision to that merged one.
 
 ## How do I change to another branch?
 
@@ -97,7 +99,7 @@ pushed stays on gitworkshop.
 
 ## How do I push?
 
-Always with `pr.sh push`. It pushes your branch and `pr/<your-name>` together:
+Always with `pr.sh push`. It pushes your branch and its twin `pr/<your-name>-<YYYYMMDD>` together:
 
 | When | Command |
 |---|---|
@@ -111,7 +113,7 @@ Always with `pr.sh push`. It pushes your branch and `pr/<your-name>` together:
 
 **You don't.** Changes reach `main` only through a pull request:
 
-1. `pr.sh push` sends your `pr/<your-name>` branch.
+1. `pr.sh push` sends your `pr/<your-name>-<YYYYMMDD>` branch.
 2. The checks run on it.
 3. A maintainer presses **Merge** once the checks pass.
 
@@ -125,7 +127,7 @@ checks.
 ## How do I open a pull request?
 
 Run `pr.sh push` from your own branch. **You do not merge into `main` yourself.**
-It runs the checks, pushes your branch, moves `pr/<your-name>` up to it and pushes
+It runs the checks, pushes your branch, moves its twin up to it and pushes
 that, which opens the pull request.
 
 A maintainer merges it once the checks pass and someone wrote "approved".
@@ -136,20 +138,21 @@ A maintainer merges it once the checks pass and someone wrote "approved".
 and refuses the rest.
 
 ```bash
-webrtc/scripts/gitworkshop/pr.sh push           # checks, pushes your branch, then pr/<your-name>
+webrtc/scripts/gitworkshop/pr.sh push           # checks, pushes your branch, then its pr/ twin
 webrtc/scripts/gitworkshop/pr.sh push --force   # after an amend or rebase
 webrtc/scripts/gitworkshop/pr.sh sync           # after a merge: brings main into your branch
 ```
 
 `push` refuses a `pr/` branch, `main`, unsaved changes, a missing push guard, or
-failing checks. If origin refuses your own branch, nothing is sent to `pr/`. If your
-branch is pushed but `pr/` is not, run `push` again.
+failing checks. If origin refuses your own branch, nothing is sent to the twin. If your
+branch is pushed but the twin is not, run `push` again.
 
 ## What happens after my pull request is merged?
 
-**Keep your pair.** Nothing to rename or delete. Run `pr.sh sync`: it merges the
-latest `main` into your branch and never rewrites history. Then commit and run
-`pr.sh push` as before. The push opens your next pull request from the same
-`pr/<your-name>`.
+**Keep your branch.** Run `pr.sh sync`: it merges the latest `main` into your
+branch and never rewrites history. Then commit and run `pr.sh push` as before. It
+sees the old twin is merged, makes a new `pr/<your-name>-<YYYYMMDD>` (with `-2` for a
+second one the same day) and removes the old twin from your computer. The old one stays
+on gitworkshop, because a branch cannot be deleted there through `nostr://`.
 
-There is one pair per developer, not one branch per change.
+There is one branch per developer, and a new dated twin for every pull request.

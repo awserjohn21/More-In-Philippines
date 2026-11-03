@@ -5,24 +5,26 @@
 # for good, so the checks live here instead of in habit. The same file is used
 # by MoreInLaw Offline and Online; keep the copies identical.
 #
-# Every developer keeps exactly two branches: their own (dev4) and its pull
-# request twin (pr/dev4). You commit on your own branch; push sends it, then
-# moves pr/<name> up to it and pushes that, which opens or updates your one
-# pull request. The branch you are on is your name, so nothing is configured.
+# You commit on your own branch. push sends it, then moves its pull
+# request twin up to it and pushes that. The twin is pr/<branch>-<YYYYMMDD>, made by
+# the first push and reused while its pull request is open. Once the pull request
+# is merged the next push makes a new dated twin and drops the merged one locally
+# (a branch cannot be deleted on origin through nostr://, so that one stays).
+# The branch you are on is your name, so nothing is configured.
 #
 # Usage:
 #   scripts/pr.sh push [--force]
-#       check, push your branch, move pr/<name> up to it (creating it the first
-#       time) and push that. Stops before pr/ if origin refuses your branch.
-#       --force is for after an amend or rebase and uses --force-with-lease on
-#       both branches.
+#       check, push your branch, move its twin up to it (making a dated one when
+#       there is none or the last is merged) and push that. Stops before the
+#       twin if origin refuses your branch. --force is for after an amend or
+#       rebase and uses --force-with-lease on both branches.
 #   scripts/pr.sh sync
 #       merge origin's base branch into your branch, for after a maintainer
 #       merged your pull request. Never pushes and never rewrites history.
 #
 # Exit codes: 0 done, 1 refused, 2 usage.
 # The commit author check lives in hooks/pre-push; this only makes sure the
-# hook is installed. PR_CHECK and PR_GUARD_SRC exist for the tests.
+# hook is installed. PR_CHECK, PR_GUARD_SRC and PR_TODAY exist for the tests.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -53,6 +55,25 @@ own_branch() {
   echo "$b"
 }
 
+# The newest local pr/<branch>, dated or not. Newest by version order, so a
+# date suffix and a -2 on the same day both sort after what they follow.
+current_twin() {
+  git for-each-ref --format='%(refname:short)' refs/heads/pr/ \
+    | grep -E "^pr/$1(-[0-9]{8}(-[0-9]+)?)?$" | sort -V | tail -1 || true
+}
+
+# A merged pull request keeps its name in ngit: pushing to that name again adds a
+# revision to the merged one instead of opening a new one. So every pull request
+# gets a branch name never used before, and a second one on the same day a suffix.
+new_twin() {
+  local name="pr/$1-${PR_TODAY:-$(date +%Y%m%d)}" n=1 base
+  base="$name"
+  while git show-ref --verify -q "refs/heads/$name" || git show-ref --verify -q "refs/remotes/origin/${name}"; do
+    n=$((n + 1)); name="$base-$n"
+  done
+  echo "$name"
+}
+
 push() {
   local force=0
   for a in "$@"; do [[ "$a" == --force ]] && force=1 || usage; done
@@ -70,21 +91,34 @@ pr.sh: the push guard is missing or out of date. Install it, then rerun:
 EOF
     exit 1
   fi
+  # Only the base: fetching your own branch would refresh origin/<branch> and
+  # make --force-with-lease accept a remote that someone else moved.
+  git fetch origin "$base"
   [[ -n "$(git rev-list -1 "origin/$base..HEAD")" ]] || refuse "$b has no commits beyond origin/$base"
-  if [[ "$force" == 0 ]] && git show-ref --verify -q "refs/heads/pr/$b" \
-    && ! git merge-base --is-ancestor "pr/$b" "$b"; then
-    refuse "pr/$b is not behind $b (amended or rebased?): rerun with --force"
+
+  local twin merged="" fresh=0
+  twin="$(current_twin "$b")"
+  if [[ -n "$twin" ]] && git merge-base --is-ancestor "$twin" "origin/$base"; then
+    merged="$twin"; twin=""
+  fi
+  if [[ -z "$twin" ]]; then
+    twin="$(new_twin "$b")"; fresh=1
+  elif [[ "$force" == 0 ]] && ! git merge-base --is-ancestor "$twin" "$b"; then
+    refuse "$twin is not behind $b (amended or rebased?): rerun with --force"
   fi
   "$CHECK" || refuse "checks failed, nothing pushed"
 
   local own_lease=() pr_lease=()
-  [[ "$force" == 1 ]] && { own_lease=("--force-with-lease=$b"); pr_lease=("--force-with-lease=pr/$b"); }
+  [[ "$force" == 1 ]] && own_lease=("--force-with-lease=$b")
+  [[ "$force" == 1 && "$fresh" == 0 ]] && pr_lease=("--force-with-lease=$twin")
 
   git push -u "${own_lease[@]}" origin "refs/heads/$b:refs/heads/$b" \
-    || refuse "origin did not accept $b; nothing was sent to pr/$b"
-  git branch -f "pr/$b" "$b"
-  git push -u "${pr_lease[@]}" origin "refs/heads/pr/$b:refs/heads/pr/$b" \
-    || refuse "$b is pushed but pr/$b is not: rerun scripts/pr.sh push to send it"
+    || refuse "origin did not accept $b; nothing was sent to $twin"
+  git branch -f "$twin" "$b"
+  git push -u "${pr_lease[@]}" origin "refs/heads/$twin:refs/heads/$twin" \
+    || refuse "$b is pushed but $twin is not: rerun scripts/pr.sh push to send it"
+  [[ -z "$merged" ]] || git branch -D "$merged" >/dev/null
+  echo "pull request branch: $twin"
 }
 
 sync() {
