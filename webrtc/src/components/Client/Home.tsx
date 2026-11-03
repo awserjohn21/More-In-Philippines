@@ -3,13 +3,14 @@
 // shown 12 lawyers at a time (15 on a wide screen), and a preview of My Consultations with a Join
 // now button when a session is about to start.
 //
-// This runs when a client signs in or opens the Dashboard. It goes wrong as: "Could not load
-// lawyers. Please try again." or "No lawyers available right now." when lawyers exist, "No lawyers
-// match your search." for a name that is listed, the lawyers in the wrong order, "Nearest first"
-// greyed out with "Location is off" after the location prompt is refused, a lawyer shown as not in
-// their room when they are (room status refreshes every 15 seconds), the carousel or the grid
-// pages not moving, or a consultation card with the wrong status (Ready, Upcoming, Completed,
-// Cancelled).
+// This runs when a client signs in or opens the Dashboard. While lawyers load it shows grey
+// placeholder cards shaped like the real ones. It goes wrong as: the grey cards never giving way to
+// lawyers, "Could not load lawyers. Please try again." or "No lawyers available right now." when
+// lawyers exist, "No lawyers match your search." for a name that is listed, the lawyers in the
+// wrong order, "Nearest first" greyed out with "Location is off" after the location prompt is
+// refused, a lawyer shown as not in their room when they are (room status refreshes every 15
+// seconds), the carousel or the grid pages not moving, or a consultation card with the wrong
+// status (Ready, Upcoming, Completed, Cancelled).
 
 import { memo, useCallback, useState, useEffect, useMemo, useRef } from 'react';
 import { useEmbedSheet } from '../Routes/EmbedSheet';
@@ -275,6 +276,32 @@ const SLIDE_MS = 620;
 const CARD_MOVE_COOLDOWN_MS = 900;
 const EASE = 'cubic-bezier(0.22, 1, 0.36, 1)';
 const EDGE_FADE = 'linear-gradient(to right, transparent 0, #000 100px, #000 calc(100% - 100px), transparent 100%)';
+
+type CarouselConfig = (typeof CAROUSEL)[keyof typeof CAROUSEL];
+
+/** Where a card sits `offset` steps from the focused one. The loading skeleton draws from this
+ *  too, so its placeholders land exactly where the cards will and nothing jumps on arrival. */
+function slidePose(offset: number, config: CarouselConfig) {
+  const distance = Math.abs(offset);
+  const isActive = offset === 0;
+  const visible = distance <= config.range;
+  const scale = isActive ? 1 : distance === 1 ? 0.96 : 0.92;
+  return {
+    transform: `translateX(${offset * config.spacing}px) translateY(${isActive ? -6 : 0}px) scale(${scale})`,
+    opacity: !visible ? 0 : isActive ? 1 : distance === 1 ? config.neighbourOpacity : 0.62,
+    zIndex: 100 - distance,
+    visible,
+  };
+}
+
+const carouselStageSx = (config: CarouselConfig, wide: boolean) =>
+  ({
+    position: 'relative',
+    // Room above for the focused card's lift and below for its shadow.
+    height: config.height + 64,
+    overflow: 'hidden',
+    ...(wide && { maskImage: EDGE_FADE, WebkitMaskImage: EDGE_FADE }),
+  }) as const;
 /** The grid's page size is three full rows: 4 across, or 5 across on an `xl` screen. */
 const ROSTER_PAGE_SIZE = { regular: 12, wide: 15 } as const;
 /** Corner of the search box, Filter, the view switch and the active-filter chip. */
@@ -499,11 +526,8 @@ const CarouselSlide = memo(function CarouselSlide({
   onBook: (lawyer: Lawyer) => void;
   onFocus: (index: number) => void;
 }) {
-  const distance = Math.abs(offset);
   const isActive = offset === 0;
-  const visible = distance <= config.range;
-  const scale = isActive ? 1 : distance === 1 ? 0.96 : 0.92;
-  const opacity = !visible ? 0 : isActive ? 1 : distance === 1 ? config.neighbourOpacity : 0.62;
+  const { transform, opacity, zIndex, visible } = slidePose(offset, config);
   const focusCard = useCallback(() => onFocus(index), [onFocus, index]);
   return (
     // A plain element with inline styles, not `Box sx`: every step has a new transform, and `sx`
@@ -517,10 +541,10 @@ const CarouselSlide = memo(function CarouselSlide({
         width: config.width,
         height: config.height,
         marginLeft: -config.width / 2,
-        transform: `translateX(${offset * config.spacing}px) translateY(${isActive ? -6 : 0}px) scale(${scale})`,
+        transform,
         opacity,
         willChange: 'transform, opacity',
-        zIndex: 100 - distance,
+        zIndex,
         // Hidden cards leave the tab order once they have faded out.
         visibility: visible ? 'visible' : 'hidden',
         pointerEvents: visible ? 'auto' : 'none',
@@ -542,6 +566,104 @@ const CarouselSlide = memo(function CarouselSlide({
     </div>
   );
 });
+
+/** LawyerCard's shape in grey: same shell, band, overlapping photo, text rows and button, so the
+ *  card that replaces it fills in without moving anything. */
+function LawyerCardSkeleton({ active, stacked, animation }: { active: boolean; stacked: boolean; animation: 'wave' | false }) {
+  const line = { borderRadius: '6px', flexShrink: 0 } as const;
+  return (
+    <Card
+      data-testid="skeleton-card"
+      elevation={0}
+      sx={{
+        height: '100%',
+        display: 'flex',
+        flexDirection: 'column',
+        overflow: 'hidden',
+        border: '1px solid',
+        borderColor: 'divider',
+        borderRadius: 4,
+        bgcolor: 'brand.card',
+        boxShadow: active ? liftedShadow : restingShadow,
+      }}
+    >
+      <Skeleton
+        variant="rectangular"
+        animation={animation}
+        height={stacked ? 56 : 60}
+        // A shade darker than the rows, as the real band is darker than the card.
+        sx={{ flexShrink: 0, bgcolor: (t: Theme) => alpha(t.palette.text.primary, t.palette.mode === 'dark' ? 0.2 : 0.17) }}
+      />
+      <Box sx={{ px: 2.5, mt: '-34px', display: 'flex' }}>
+        <Skeleton
+          variant="circular"
+          animation={animation}
+          width={68}
+          height={68}
+          sx={{ boxSizing: 'border-box', border: '3px solid', borderColor: 'brand.card' }}
+        />
+      </Box>
+      <Box sx={{ px: 2.5, pt: 1, pb: 2.5, display: 'flex', flexDirection: 'column', flexGrow: 1, minWidth: 0, minHeight: 0 }}>
+        <Skeleton variant="rounded" animation={animation} width="62%" height={18} sx={{ ...line, mt: 0.5 }} />
+        <Skeleton variant="rounded" animation={animation} width="48%" height={12} sx={{ ...line, mt: 1.25 }} />
+        <Skeleton variant="rounded" animation={animation} width="100%" height={12} sx={{ ...line, mt: 1.75 }} />
+        <Skeleton variant="rounded" animation={animation} width="78%" height={12} sx={{ ...line, mt: 1 }} />
+        <Skeleton variant="rounded" animation={animation} height={44} sx={{ mt: 'auto', borderRadius: 2.5, flexShrink: 0 }} />
+      </Box>
+    </Card>
+  );
+}
+
+/** The roster while it loads: the carousel's own stage, poses and indicator row, drawn in grey.
+ *  The wave starts at the left card and reaches the right one a beat later. */
+function CarouselSkeleton({ config, wide, reduceMotion }: { config: CarouselConfig; wide: boolean; reduceMotion: boolean }) {
+  // MUI's Skeleton does not read prefers-reduced-motion on its own.
+  const animation = reduceMotion ? false : 'wave';
+  const offsets = Array.from({ length: config.range * 2 + 1 }, (_, slot) => slot - config.range);
+  return (
+    <Box data-testid="roster-skeleton" aria-busy="true">
+      <Box role="status" aria-label="Loading lawyers…" sx={VISUALLY_HIDDEN}>
+        Loading lawyers…
+      </Box>
+      <Box aria-hidden sx={carouselStageSx(config, wide)}>
+        {offsets.map((offset, slot) => {
+          const { transform, opacity, zIndex } = slidePose(offset, config);
+          return (
+            <Box
+              key={offset}
+              sx={{
+                position: 'absolute',
+                top: 16,
+                left: '50%',
+                width: config.width,
+                height: config.height,
+                marginLeft: `${-config.width / 2}px`,
+                transform,
+                opacity,
+                zIndex,
+                // MUI starts every wave 0.5s in; the stagger rides on top of that.
+                '& .MuiSkeleton-wave::after': { animationDelay: `${0.5 + slot * 0.12}s` },
+              }}
+            >
+              <LawyerCardSkeleton active={offset === 0} stacked={!wide} animation={animation} />
+            </Box>
+          );
+        })}
+      </Box>
+      <Box data-testid="skeleton-indicator" aria-hidden sx={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 1.25, mt: 0.5 }}>
+        {!wide && <Skeleton variant="circular" animation={animation} width={44} height={44} />}
+        <Box sx={{ display: 'flex', width: RING_WINDOW * RING_SLOT, flexShrink: 0 }}>
+          {Array.from({ length: RING_WINDOW }, (_, i) => (
+            <Box key={i} sx={{ flex: `0 0 ${RING_SLOT}px`, height: 44, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+              <Skeleton variant="rounded" animation={animation} width={i === 3 ? 20 : 9} height={9} sx={{ borderRadius: 999 }} />
+            </Box>
+          ))}
+        </Box>
+        {!wide && <Skeleton variant="circular" animation={animation} width={44} height={44} />}
+      </Box>
+    </Box>
+  );
+}
 
 const RING_SLOT = 22;
 const RING_WINDOW = 7;
@@ -1246,7 +1368,7 @@ function CHome() {
             </Typography>
             <Typography variant="caption" color="text.secondary">
               {isLawyersLoading
-                ? 'Loading…'
+                ? <Skeleton aria-hidden variant="rounded" animation={reduceMotion ? false : 'wave'} width={64} height={12} sx={{ borderRadius: '6px' }} />
                 : normalizedQuery
                   ? `${rosterCount} of ${lawyers.length} attorneys`
                   : `${rosterCount} ${rosterCount === 1 ? 'attorney' : 'attorneys'}`}
@@ -1433,13 +1555,7 @@ function CHome() {
           page into a horizontal scroll. */}
       <Box data-testid="lawyer-roster" sx={{ mb: 5 }}>
         {isLawyersLoading ? (
-          <Container maxWidth="lg" sx={DASHBOARD_WIDTH_SX}>
-            <Box sx={{ display: 'flex', gap: 2.5, justifyContent: 'center', overflow: 'hidden' }}>
-              {[0, 1, 2].map((i) => (
-                <Skeleton key={i} variant="rounded" width={carousel.width} height={carousel.height} sx={{ borderRadius: 4, flexShrink: 0 }} />
-              ))}
-            </Box>
-          </Container>
+          <CarouselSkeleton config={carousel} wide={isWideCarousel} reduceMotion={reduceMotion} />
         ) : lawyersError ? (
           <Container maxWidth="lg" sx={DASHBOARD_WIDTH_SX}>
             <Alert severity="error">{lawyersError}</Alert>
@@ -1532,14 +1648,7 @@ function CHome() {
                 aria-label="Lawyers"
                 onTouchStart={handleCarouselTouchStart}
                 onTouchEnd={handleCarouselTouchEnd}
-                sx={{
-                  position: 'relative',
-                  // Room above for the focused card's lift and below for its shadow.
-                  height: carousel.height + 64,
-                  overflow: 'hidden',
-                  touchAction: 'pan-y',
-                  ...(isWideCarousel && { maskImage: EDGE_FADE, WebkitMaskImage: EDGE_FADE }),
-                }}
+                sx={{ ...carouselStageSx(carousel, isWideCarousel), touchAction: 'pan-y' }}
               >
                 {filteredLawyers.map((lawyer, i) => {
                   // Shortest signed circular distance from the focused card; pure state and

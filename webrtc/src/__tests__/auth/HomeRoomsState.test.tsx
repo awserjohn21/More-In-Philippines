@@ -702,6 +702,86 @@ describe('Client home dashboard', () => {
     });
   });
 
+  describe('roster loading skeleton', () => {
+    const holdLawyersPending = () =>
+      mockedApi.get.mockImplementation((url: string) => {
+        if (url === '/db_api/user') return Promise.resolve({ data: { user: { npub: 'npub1client', display_name: 'Alice' } } });
+        if (url === '/db_api/lawyers') return new Promise(() => {});
+        if (url === '/db_api/my_client_bookings') return Promise.resolve({ data: [] });
+        return Promise.reject(new Error(`unexpected url: ${url}`));
+      });
+
+    /** Runs `body` with `matchMedia` answering from `matches`, restoring it afterwards. */
+    const withMedia = async (matches: (query: string) => boolean, body: () => Promise<void>) => {
+      const originalMatchMedia = window.matchMedia;
+      window.matchMedia = jest.fn().mockImplementation((query: string) => ({
+        matches: matches(query),
+        media: query,
+        onchange: null,
+        addListener: jest.fn(),
+        removeListener: jest.fn(),
+        addEventListener: jest.fn(),
+        removeEventListener: jest.fn(),
+        dispatchEvent: jest.fn(),
+      }));
+      try {
+        await body();
+      } finally {
+        window.matchMedia = originalMatchMedia;
+      }
+    };
+
+    it('shows a carousel-shaped skeleton while lawyers load on a phone', async () => {
+      holdLawyersPending();
+      renderHome();
+
+      const skeleton = await screen.findByTestId('roster-skeleton');
+      expect(skeleton).toHaveAttribute('aria-busy', 'true');
+      expect(within(skeleton).getAllByTestId('skeleton-card')).toHaveLength(3);
+      expect(screen.getByRole('status', { name: 'Loading lawyers…' })).toBeInTheDocument();
+      expect(screen.queryByText('Loading…')).not.toBeInTheDocument();
+    });
+
+    it('shows five skeleton cards and the indicator placeholder on a wide screen', async () => {
+      holdLawyersPending();
+      await withMedia(
+        (query) => {
+          const min = /min-width:\s*(\d+)px/.exec(query);
+          return !!min && Number(min[1]) <= 1920;
+        },
+        async () => {
+          renderHome();
+
+          const skeleton = await screen.findByTestId('roster-skeleton');
+          expect(within(skeleton).getAllByTestId('skeleton-card')).toHaveLength(5);
+          expect(within(skeleton).getByTestId('skeleton-indicator')).toBeInTheDocument();
+        }
+      );
+    });
+
+    it('swaps the skeleton for the carousel once the lawyers arrive', async () => {
+      renderHome();
+
+      const roster = await screen.findByTestId('lawyer-roster');
+      await within(roster).findByText('Atty. Sarah Martinez');
+      expect(screen.queryByTestId('roster-skeleton')).not.toBeInTheDocument();
+    });
+
+    it('does not animate the skeleton when reduced motion is requested', async () => {
+      holdLawyersPending();
+      await withMedia(
+        (query) => query.includes('prefers-reduced-motion'),
+        async () => {
+          renderHome();
+
+          const skeleton = await screen.findByTestId('roster-skeleton');
+          expect(skeleton.querySelectorAll('.MuiSkeleton-root').length).toBeGreaterThan(0);
+          expect(skeleton.querySelector('.MuiSkeleton-wave')).toBeNull();
+        }
+      );
+    });
+  });
+
   describe('roster session cache', () => {
     it('renders instantly from the session cache, skipping the loading state', async () => {
       sessionStorage.setItem(
@@ -720,8 +800,9 @@ describe('Client home dashboard', () => {
 
       renderHome();
 
-      // The cached roster should appear immediately — no "Loading…" count text.
-      expect(screen.queryByText('Loading…')).not.toBeInTheDocument();
+      // The cached roster should appear immediately — no skeleton and no loading status.
+      expect(screen.queryByTestId('roster-skeleton')).not.toBeInTheDocument();
+      expect(screen.queryByRole('status', { name: 'Loading lawyers…' })).not.toBeInTheDocument();
       const roster = await screen.findByTestId('lawyer-roster');
       expect(within(roster).getByText('Atty. Cached Attorney')).toBeInTheDocument();
     });
