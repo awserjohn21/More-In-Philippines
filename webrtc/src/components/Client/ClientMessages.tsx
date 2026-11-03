@@ -597,7 +597,7 @@ export default function ClientMessages() {
             key={msg.id}
             sx={{
               alignSelf: isMine ? "flex-end" : "flex-start",
-              maxWidth: "72%",
+              maxWidth: "min(72%, 720px)",
               px: 2,
               py: 1.25,
               // Champagne bubble for own messages and a tail on the sender's
