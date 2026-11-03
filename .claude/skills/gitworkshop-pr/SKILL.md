@@ -9,6 +9,7 @@ one branch; its pull request twin is the dated `pr/<branch>-<YYYYMMDD>`.
 
 - **Work and commit on your own branch** only, following "Commits" in CLAUDE.md. Never work on
   the `pr/` branch, and never create another branch for a change.
+- **Before pushing a migration:** if the branch adds or changes a file in `db/migrations/`, `webrtc/docs/database/db-design.md` must have changed too ("Things that will bite you" in CLAUDE.md). If it hasn't, update it first.
 - **Push:** only when the user asked this turn, and only `webrtc/scripts/gitworkshop/pr.sh push`. It runs the
   checks, pushes your branch, then moves the twin up to it and pushes that. It reuses the
   twin while its pull request is open and makes a new dated one once it is merged, dropping

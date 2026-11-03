@@ -24,6 +24,10 @@ pub const MAX_LOGO_BYTES: usize = 256 * 1024;
 pub const MAX_PRODUCT_NAME_LEN: usize = 60;
 pub const MAX_WELCOME_LINE_LEN: usize = 160;
 pub const MAX_BANNER_HEADLINE_LEN: usize = 80;
+pub const MAX_PRIVACY_ORG_NAME_LEN: usize = 120;
+pub const MAX_PRIVACY_ORG_ADDRESS_LEN: usize = 400;
+pub const MAX_PRIVACY_CONTACT_NAME_LEN: usize = 120;
+pub const MAX_PRIVACY_CONTACT_EMAIL_LEN: usize = 254;
 /// The banner is a large hero image, so it gets a bigger decoded cap than the logo.
 pub const MAX_BANNER_IMAGE_BYTES: usize = 2 * 1024 * 1024;
 
@@ -35,7 +39,7 @@ const ALLOWED_LOGO_TYPES: &[(&str, &[&[u8]])] = &[
     ("image/webp", &[b"RIFF"]), // second marker checked below
 ];
 
-#[derive(Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Default, Serialize, Deserialize, PartialEq, Eq, sqlx::FromRow)]
 pub struct HostBrandingResponse {
     pub product_name: Option<String>,
     pub welcome_line: Option<String>,
@@ -46,6 +50,10 @@ pub struct HostBrandingResponse {
     pub logo_data_url: Option<String>,
     pub banner_headline: Option<String>,
     pub banner_image_data_url: Option<String>,
+    pub privacy_org_name: Option<String>,
+    pub privacy_org_address: Option<String>,
+    pub privacy_contact_name: Option<String>,
+    pub privacy_contact_email: Option<String>,
 }
 
 /// Distinguishes an omitted key (`None`) from an explicit `null` (`Some(None)`), which the
@@ -70,6 +78,10 @@ pub struct UpdateHostBrandingRequest {
     pub banner_headline: Option<Option<String>>,
     #[serde(default, deserialize_with = "nullable")]
     pub banner_image_data_url: Option<Option<String>>,
+    pub privacy_org_name: Option<String>,
+    pub privacy_org_address: Option<String>,
+    pub privacy_contact_name: Option<String>,
+    pub privacy_contact_email: Option<String>,
 }
 
 /// Omitted and explicitly-emptied are different requests; a bare `Option<String>` collapses them.
@@ -162,6 +174,97 @@ pub fn validate_welcome_line(raw: Option<&String>) -> Result<FieldUpdate, String
         return Err(format!(
             "The welcome line cannot be longer than {MAX_WELCOME_LINE_LEN} characters."
         ));
+    }
+    Ok(FieldUpdate::Set(trimmed.to_string()))
+}
+
+/// Single-line free text: same character rules as the name, with a per-field label and cap.
+fn validate_single_line(
+    raw: Option<&String>,
+    label: &str,
+    max: usize,
+) -> Result<FieldUpdate, String> {
+    let Some(raw) = raw else {
+        return Ok(FieldUpdate::Unchanged);
+    };
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(FieldUpdate::Clear);
+    }
+    if trimmed.chars().any(is_disallowed_in_name) {
+        return Err(format!(
+            "The {label} cannot contain control or text-direction characters."
+        ));
+    }
+    if trimmed.chars().count() > max {
+        return Err(format!(
+            "The {label} cannot be longer than {max} characters."
+        ));
+    }
+    Ok(FieldUpdate::Set(trimmed.to_string()))
+}
+
+pub fn validate_privacy_org_name(raw: Option<&String>) -> Result<FieldUpdate, String> {
+    validate_single_line(raw, "organisation name", MAX_PRIVACY_ORG_NAME_LEN)
+}
+
+pub fn validate_privacy_contact_name(raw: Option<&String>) -> Result<FieldUpdate, String> {
+    validate_single_line(raw, "privacy contact name", MAX_PRIVACY_CONTACT_NAME_LEN)
+}
+
+/// Postal address: line breaks are kept ("\r\n" folded to "\n"), every other control and
+/// text-direction character is refused.
+pub fn validate_privacy_org_address(raw: Option<&String>) -> Result<FieldUpdate, String> {
+    let Some(raw) = raw else {
+        return Ok(FieldUpdate::Unchanged);
+    };
+    let normalised = raw.replace("\r\n", "\n");
+    let trimmed = normalised.trim();
+    if trimmed.is_empty() {
+        return Ok(FieldUpdate::Clear);
+    }
+    if trimmed
+        .chars()
+        .any(|c| c != '\n' && is_disallowed_in_name(c))
+    {
+        return Err("The address cannot contain control or text-direction characters.".into());
+    }
+    if trimmed.chars().count() > MAX_PRIVACY_ORG_ADDRESS_LEN {
+        return Err(format!(
+            "The address cannot be longer than {MAX_PRIVACY_ORG_ADDRESS_LEN} characters."
+        ));
+    }
+    Ok(FieldUpdate::Set(trimmed.to_string()))
+}
+
+/// Shape check only (one '@', local part, dotted domain, no whitespace); not deliverability.
+pub fn validate_privacy_contact_email(raw: Option<&String>) -> Result<FieldUpdate, String> {
+    let Some(raw) = raw else {
+        return Ok(FieldUpdate::Unchanged);
+    };
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(FieldUpdate::Clear);
+    }
+    if trimmed.chars().count() > MAX_PRIVACY_CONTACT_EMAIL_LEN {
+        return Err(format!(
+            "The privacy contact email cannot be longer than {MAX_PRIVACY_CONTACT_EMAIL_LEN} characters."
+        ));
+    }
+    let looks_ok = !trimmed
+        .chars()
+        .any(|c| c.is_whitespace() || is_disallowed_in_name(c))
+        && trimmed.matches('@').count() == 1
+        && trimmed.split_once('@').is_some_and(|(local, domain)| {
+            !local.is_empty()
+                && domain.contains('.')
+                && !domain.starts_with('.')
+                && !domain.ends_with('.')
+        });
+    if !looks_ok {
+        return Err(
+            "The privacy contact email must be an email address like name@example.org.".into(),
+        );
     }
     Ok(FieldUpdate::Set(trimmed.to_string()))
 }
@@ -374,6 +477,70 @@ mod tests {
         );
         assert!(validate_product_name(s(&"a".repeat(MAX_PRODUCT_NAME_LEN + 1)).as_ref()).is_err());
         assert!(validate_product_name(s(&"ñ".repeat(MAX_PRODUCT_NAME_LEN)).as_ref()).is_ok());
+    }
+
+    #[test]
+    fn privacy_contact_rules() {
+        assert_eq!(
+            validate_privacy_org_name(None).unwrap(),
+            FieldUpdate::Unchanged
+        );
+        assert_eq!(
+            validate_privacy_org_name(s("  ").as_ref()).unwrap(),
+            FieldUpdate::Clear
+        );
+        assert_eq!(
+            validate_privacy_org_name(s(" Acme Law ").as_ref()).unwrap(),
+            FieldUpdate::Set("Acme Law".into())
+        );
+        assert!(validate_privacy_org_name(s("a\nb").as_ref()).is_err());
+        assert!(validate_privacy_contact_name(s("a\u{202E}b").as_ref()).is_err());
+        assert!(validate_privacy_org_name(s(&"a".repeat(121)).as_ref()).is_err());
+        assert!(validate_privacy_contact_name(s(&"a".repeat(120)).as_ref()).is_ok());
+    }
+
+    #[test]
+    fn privacy_address_keeps_line_breaks() {
+        assert_eq!(
+            validate_privacy_org_address(s("1 Main St\r\nManila").as_ref()).unwrap(),
+            FieldUpdate::Set("1 Main St\nManila".into())
+        );
+        assert!(validate_privacy_org_address(s("a\tb").as_ref()).is_err());
+        assert!(validate_privacy_org_address(s("a\u{200B}b").as_ref()).is_err());
+        assert!(validate_privacy_org_address(s(&"a".repeat(401)).as_ref()).is_err());
+        assert!(validate_privacy_org_address(s(&"a".repeat(400)).as_ref()).is_ok());
+    }
+
+    #[test]
+    fn privacy_email_rules() {
+        assert_eq!(
+            validate_privacy_contact_email(s(" dpo@example.org ").as_ref()).unwrap(),
+            FieldUpdate::Set("dpo@example.org".into())
+        );
+        assert_eq!(
+            validate_privacy_contact_email(s("").as_ref()).unwrap(),
+            FieldUpdate::Clear
+        );
+        for bad in [
+            "dpo",
+            "@example.org",
+            "a@b",
+            "a@@b.org",
+            "a b@c.org",
+            "a@b.org\n",
+            "a@.org",
+            "a@b.",
+        ] {
+            let r = validate_privacy_contact_email(s(bad).as_ref());
+            // trailing newline is trimmed, so that one is valid
+            if bad == "a@b.org\n" {
+                assert!(r.is_ok());
+            } else {
+                assert!(r.is_err(), "{bad}");
+            }
+        }
+        let long = format!("{}@example.org", "a".repeat(250));
+        assert!(validate_privacy_contact_email(s(&long).as_ref()).is_err());
     }
 
     #[test]

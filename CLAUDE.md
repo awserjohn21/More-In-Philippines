@@ -146,6 +146,14 @@ These are load-bearing and each cost real debugging time.
   DBs) **and** mirrored into `webrtc/db/dump.sql` (CI loads only that). The
   `migrations` CI job fails the PR if they disagree. Then regenerate
   `db/schema.sql` and run `cargo sqlx prepare` *after* applying the migration.
+- **Every migration updates `webrtc/docs/database/db-design.md` in the same change.**
+  New table: a `## **`name`** — <purpose>` section under its category, with the
+  Column/Type/Nullable/Default grid, constraint and index bullets, and a `> Note:` on
+  what it is for (from the migration header and the code using it; if unclear, ask
+  the author, don't guess). Changed column/constraint/index: edit that row or bullet
+  only. Dropped table/column: delete it. Update "Last checked", then run
+  `webrtc/docs/database/check-schema-vs-design.py` against a DB with the migration
+  applied; it must report nothing but `_sqlx_migrations`.
 - **Migration numbers are shared across branches.** Check the allocation table in
   `webrtc/docs/Change-Code-docs.md` before claiming one. Once merged a migration is
   frozen (deploy tracks it by filename): fix forward, never edit or rename. No

@@ -1,5 +1,5 @@
-import { Container, Paper } from "@mui/material";
-import PublicNav from "../Misc/PublicNav";
+import PublicPageShell from "../Landing/PublicPageShell";
+import { useProductName } from "../States/BrandingState";
 import PrivacyNoticeContent from "./PrivacyNoticeContent";
 
 /**
@@ -9,18 +9,18 @@ import PrivacyNoticeContent from "./PrivacyNoticeContent";
  * citing it.
  *
  * All the content lives in `PrivacyNoticeContent` so the two surfaces cannot disagree. This
- * file is only page chrome; `PublicNav` is here rather than there because it calls
- * `useNavigate`, and the dialog renders outside any router.
+ * file is only page chrome; the shell (with `PublicNav`) is here rather than there because it
+ * calls `useNavigate`, and the dialog renders outside any router.
  */
 export default function PrivacyNotice() {
+  const productName = useProductName();
   return (
-    <>
-      <PublicNav />
-      <Container maxWidth="md" sx={{ py: { xs: 4, md: 6 } }}>
-        <Paper variant="outlined" sx={{ p: { xs: 2.5, md: 4 }, borderRadius: 2 }}>
-          <PrivacyNoticeContent />
-        </Paper>
-      </Container>
-    </>
+    <PublicPageShell
+      eyebrow="Legal"
+      title="Privacy Notice"
+      subtitle={`How ${productName} handles your personal information.`}
+    >
+      <PrivacyNoticeContent heading={false} />
+    </PublicPageShell>
   );
 }

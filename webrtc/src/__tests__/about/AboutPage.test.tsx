@@ -1,5 +1,7 @@
-import { render, screen, fireEvent } from "@testing-library/react";
+import { render, screen, fireEvent, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
+import { ThemeProvider } from "@mui/material/styles";
+import { lightTheme } from "../../theme";
 import AboutPage from "../../components/About/AboutPage";
 import { EMPTY_BRANDING, useBrandingState } from "../../components/States/BrandingState";
 
@@ -13,12 +15,18 @@ jest.mock("virtual:oss-notices", () => ({
 
 const renderPage = () =>
   render(
-    <MemoryRouter>
-      <AboutPage />
-    </MemoryRouter>,
+    <ThemeProvider theme={lightTheme}>
+      <MemoryRouter>
+        <AboutPage />
+      </MemoryRouter>
+    </ThemeProvider>,
   );
 
 describe("About page", () => {
+  // The footer's status dot asks the backend; the page must render without one.
+  beforeEach(() => {
+    global.fetch = jest.fn().mockRejectedValue(new Error("down")) as unknown as typeof fetch;
+  });
   afterEach(() => {
     useBrandingState.setState({ branding: EMPTY_BRANDING });
     mockProjectLicense.value = null;
@@ -58,6 +66,8 @@ describe("About page", () => {
     mockProjectLicense.value = { title: "MIT License", text: "Permission is hereby granted" };
     renderPage();
     expect(screen.getByText("MoreInLaw's own code is released under the MIT License.")).toBeInTheDocument();
-    expect(screen.queryByText(/all rights reserved/i)).toBeNull();
+    // The site footer's "© All rights reserved" covers the site's content, not the code.
+    const licence = screen.getByRole("region", { name: "Software licence" });
+    expect(within(licence).queryByText(/all rights reserved/i)).toBeNull();
   });
 });
