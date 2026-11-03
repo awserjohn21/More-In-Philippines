@@ -4,6 +4,7 @@ import re
 from dataclasses import dataclass, field
 from datetime import datetime, time, timedelta, tzinfo
 
+from .board import author_name
 from .ci import CiStatus
 from .estimate import Estimator
 from .history import History
@@ -39,6 +40,7 @@ class Snapshot:
     timer_silent_secs: int = 15 * 60
     ci_stall_secs: int = 10 * 60
     meta: dict = field(default_factory=dict)
+    names: dict = field(default_factory=dict)
 
 
 def sha_from_label(label):
@@ -89,7 +91,7 @@ class _Builder:
             "sha": sha,
             "short": sha[:8] if sha else None,
             "subject": c.get("subject") if c else None,
-            "author": c.get("author") if c else None,
+            "author": author_name(c.get("author"), self.s.names) if c else None,
             "date": c.get("date") if c else None,
             "on_repo": bool(c),
         }
@@ -178,7 +180,7 @@ class _Builder:
         run = self.deployed_run(test_full) if test_full else None
         cur = self.s.history.current("test")
         if run:
-            author = (self.s.commits.get(run.sha) or {}).get("author")
+            author = author_name((self.s.commits.get(run.sha) or {}).get("author"), self.s.names)
             by = "auto deploy (test-deployer)" + (f", merged by {author}" if author else "")
             out = self.server("test", status, run.finished, True, by, test_full)
         elif cur and cur["version"] == srv.get("version") and cur["changed_at"]:
@@ -267,6 +269,7 @@ class _Builder:
                 out.append({
                     "env": "test", "sha": r.sha, "short": r.sha[:8], "label": r.label,
                     "subject": (self.s.commits.get(r.sha) or {}).get("subject"),
+                    "author": author_name((self.s.commits.get(r.sha) or {}).get("author"), self.s.names),
                     "at": end, "duration_secs": round((end - begin).total_seconds()) if end else None,
                     "result": r.outcome, "by": "auto deploy", "error": r.error,
                 })
@@ -280,6 +283,7 @@ class _Builder:
                 out.append({
                     "env": env, "sha": full, "short": full[:8] if full else None, "label": c["version"],
                     "subject": (self.s.commits.get(full) or {}).get("subject"),
+                    "author": author_name((self.s.commits.get(full) or {}).get("author"), self.s.names),
                     "at": c["changed_at"], "duration_secs": None, "result": "seen",
                     "by": self.who_by_hand(env), "error": None,
                 })

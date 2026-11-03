@@ -5,6 +5,7 @@ from datetime import datetime, time, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+from deploymon.board import encode_npub
 from deploymon.ci import parse_ci
 from deploymon.estimate import Estimator
 from deploymon.history import History
@@ -241,6 +242,26 @@ class Pipeline(Base):
         state = self.state(self.snap(records, ci("ci-success.json"), test_version="v0.9.0-651-g4f6dc925"))
         self.assertEqual([d["sha"] for d in state["deploys"][:2]], [HEAD, OLD])
         self.assertEqual(state["deploys"][0]["duration_secs"], 600)
+
+
+class Authors(Base):
+    KEN = "e60afe59c1baae207049beac29389cf47e4b0ce40cf90903577d307d6e722827"
+
+    def test_each_deploy_names_its_commits_author(self):
+        records = deployed_run(OLD, "2026-10-30T08:00:00+08:00") + deployed_run(HEAD, "2026-10-30T09:30:00+08:00")
+        state = self.state(self.snap(records, ci("ci-success.json"), test_version="v0.9.0-651-g4f6dc925"))
+        self.assertEqual([d["author"] for d in state["deploys"][:2]], ["teammate-b", "teammate-b"])
+
+    def test_npub_authors_are_shown_by_their_profile_name(self):
+        npub = encode_npub(self.KEN)
+        commits = {HEAD: {"sha": HEAD, "subject": "fix: something", "author": npub, "date": "2026-10-30T09:20:00+08:00"}}
+        snap = self.snap(deployed_run(HEAD, "2026-10-30T09:30:00+08:00"), ci("ci-success.json"),
+                         test_version="v0.9.0-651-g4f6dc925", commits=commits, names={self.KEN: "teammate-c"})
+        state = self.state(snap)
+        self.assertEqual(state["deploys"][0]["author"], "teammate-c")
+        self.assertEqual(state["main"]["author"], "teammate-c")
+        self.assertEqual(state["servers"]["test"]["author"], "teammate-c")
+        self.assertIn("merged by teammate-c", state["servers"]["test"]["deployed_by"])
 
 
 class Production(Base):

@@ -76,6 +76,7 @@ The CI part shows:
 | CI result that gates the auto deploy | `ngit ci status --json` (ngit v3.0.5, checksum-pinned in the Dockerfile) |
 | The CI section | the coordinator's signed events on the relays (Workflow Progress 39842, Workflow Result 9842, Job Result 9841, Advertisement 19843), followed live with `nak req --stream` (nak v0.20.7, checksum-pinned); PR titles (1618) and names (kind 0) looked up once each |
 | Offline's `main` | `git ls-remote` |
+| Who wrote a commit (deploys, servers, Online's push runs) | the commit's author in the no-checkout clone, so not for Offline, which has none; an npub shows as its kind 0 profile name once one is found |
 | Auto deploy steps and timings | the host's journal for `autodeploy.service`, mounted read-only |
 | What each server runs | the public `/backend/api/version` and `/backend/api/status` |
 | When production changed | the monitor's own record (`/data/history.json`), from the first change it sees |

@@ -121,6 +121,7 @@ a { color: var(--info); }
 .rows .name a:hover { text-decoration: underline; }
 .rows .state { grid-area: state; font-weight: 600; color: var(--c, var(--text)); }
 .rows .ver { grid-area: ver; font-family: var(--mono); font-size: 15px; }
+.rows .ver .by { font-family: var(--font); font-size: 14px; color: var(--muted); }
 .rows .ctx { grid-area: ctx; color: var(--muted); min-width: 0; overflow-wrap: anywhere; }
 /* Sized by the panel, not the screen: a half-width column and a phone both stack the row. */
 @container (max-width: 600px) {
@@ -213,6 +214,8 @@ dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
   tr { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; padding: 12px 0; border-top: 1px solid var(--line); }
   td { display: block; padding: 0; border: 0; }
   td.wide { order: 9; flex-basis: 100%; }
+  td.author:empty { display: none; }
+  td.author::before { content: "by "; color: var(--muted); }
 }
 @media (prefers-reduced-motion: reduce) {
   .ico.spin { animation: none; }
@@ -281,7 +284,7 @@ dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
       <details id="deploys">
         <summary>Recent deploys <span class="count" id="deploys-count"></span></summary>
         <div class="details-body table-wrap"><table>
-          <thead><tr><th>When</th><th>Server</th><th>Commit</th><th class="hide-sm">Took</th><th>Result</th><th class="hide-sm">By</th></tr></thead>
+          <thead><tr><th>When</th><th>Server</th><th>Commit</th><th>Author</th><th class="hide-sm">Took</th><th>Result</th><th class="hide-sm">Deployed by</th></tr></thead>
           <tbody id="deploys-rows"></tbody>
         </table></div>
       </details>
@@ -293,7 +296,7 @@ dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
             <button data-f="all" aria-pressed="true">All</button><button data-f="Online" aria-pressed="false">Online</button><button data-f="Offline" aria-pressed="false">Offline</button>
           </div>
           <div class="table-wrap"><table>
-            <thead><tr><th>Ended</th><th>Repo</th><th>What</th><th class="hide-sm">Took</th><th>Result</th></tr></thead>
+            <thead><tr><th>Ended</th><th>Repo</th><th>What</th><th>Author</th><th class="hide-sm">Took</th><th>Result</th></tr></thead>
             <tbody id="recent"></tbody>
           </table></div>
         </div>
@@ -434,7 +437,7 @@ function serverRow(name, s, id) {
   return `<li class="${level}">${icon(deploying ? "run" : KIND[level])}
     <span class="name"><a href="${esc(s.url)}" target="_blank" rel="noopener" title="${esc(s.url)}">${name}</a></span>
     <span class="state">${esc(word)}</span>
-    <span class="ver" title="${esc(subject)}">${esc(s.version || "—")}</span>
+    <span class="ver" title="${esc(subject)}">${esc(s.version || "—")}${s.author ? ` <span class="by">by ${people(s.author)}</span>` : ""}</span>
     <span class="ctx" title="${esc(s.deployed_by || "")}">${ctx.join(" · ")}</span></li>`;
 }
 
@@ -445,10 +448,10 @@ function renderDeploys() {
   $("deploys-rows").innerHTML = state.deploys.map((d) => {
     const [cls, label] = resultBadge[d.result] || ["info", d.result];
     return `<tr><td class="nowrap">${clock(d.at)}</td><td>${d.env === "production" ? "Production" : "Test"}</td>
-      <td class="wide">${commitLine(d)}</td><td class="hide-sm nowrap">${dur(d.duration_secs)}</td>
+      <td class="wide">${commitLine(d)}</td><td class="author">${d.author ? people(d.author) : ""}</td><td class="hide-sm nowrap">${dur(d.duration_secs)}</td>
       <td${d.error ? ` title="${esc(d.error)}"` : ""}>${status(cls, label, cls === "info" ? "ok" : undefined)}</td>
       <td class="hide-sm">${people(d.by)}</td></tr>`;
-  }).join("") || '<tr><td colspan="6" class="muted">None seen yet.</td></tr>';
+  }).join("") || '<tr><td colspan="7" class="muted">None seen yet.</td></tr>';
   const failed = state.deploys.filter(deployFailed).length;
   $("deploys-count").textContent = `· ${state.deploys.length}${failed ? `, ${failed} failed` : ""}`;
 }
@@ -484,12 +487,13 @@ const runIcon = (s) => s === "queued" ? "wait" : KIND[badgeOf(s)[0]];
 const DONE = ["success", "failure", "cancelled", "timed_out", "startup_failure", "neutral", "skipped"];
 let recentFilter = "all", isLive = false;
 
-function what(r) {
+function what(r, withAuthor = true) {
   let title = r.pr ? (r.pr.title ? esc(r.pr.title) : "Pull request")
     : r.trigger === "push" ? `Push to ${esc(r.branch || "?")}`
     : r.trigger === "manual" ? `Manual re-run${r.branch ? " of " + esc(r.branch) : ""}` : esc(r.trigger || "Run");
   if (r.link) title = `<a href="${esc(r.link)}" target="_blank" rel="noopener">${title}</a>`;
-  const who = r.pr && r.pr.author ? ` <span class="muted">· ${people(r.pr.author)}</span>` : "";
+  const author = r.author || (r.pr && r.pr.author);
+  const who = withAuthor && author ? ` <span class="muted">· by ${people(author)}</span>` : "";
   return `${title} <span class="mono muted">${esc(r.short || "")}</span>${who}`;
 }
 const repoTag = (r) => `<span class="repo">${esc(r.label)}</span>`;
@@ -505,6 +509,9 @@ function mainRow(m) {
       : r.started_at ? `Started ${clock(r.started_at)}${r.jobs_done ? ` · ${r.jobs_done} of ${r.jobs_total || "?"} jobs done` : ""}`
       : `Queued ${clock(r.queued_at)}`;
   }
+  // Without a run of its own, Online's main still knows its newest commit's author.
+  const author = (r && r.author) || (state.main && state.main.sha === m.sha ? state.main.author : null);
+  if (author) ctx += ` · by ${people(author)}`;
   return `<li class="${cls}">${icon(runIcon(m.state))}<span class="name">${esc(m.label)} main</span>
     <span class="state">${label}</span><span class="ver">${esc(m.short || "—")}</span><span class="ctx">${ctx}</span></li>`;
 }
@@ -538,10 +545,10 @@ function renderCi() {
   const recent = b.recent.filter((r) => recentFilter === "all" || r.label === recentFilter);
   $("recent").innerHTML = recent.map((r) => {
     const [cls, label] = badgeOf(r.state), bad = failedJobs(r);
-    return `<tr><td class="nowrap">${clock(r.finished_at)}</td><td>${repoTag(r)}</td><td class="wide">${what(r)}</td>
-      <td class="hide-sm nowrap">${dur(r.duration_secs)}</td><td>${status(cls, label, runIcon(r.state))}${
+    return `<tr><td class="nowrap">${clock(r.finished_at)}</td><td>${repoTag(r)}</td><td class="wide">${what(r, false)}</td>
+      <td class="author">${r.author ? people(r.author) : ""}</td><td class="hide-sm nowrap">${dur(r.duration_secs)}</td><td>${status(cls, label, runIcon(r.state))}${
       bad.length ? `<div class="failed-jobs">${bad.map(esc).join(", ")}</div>` : ""}</td></tr>`;
-  }).join("") || '<tr><td colspan="5" class="muted">None in the last two days.</td></tr>';
+  }).join("") || '<tr><td colspan="6" class="muted">None in the last two days.</td></tr>';
   const notPassed = b.recent.filter((r) => r.state !== "success").length;
   $("runs-count").textContent = `· ${b.recent.length} in two days${notPassed ? `, ${notPassed} not passed` : ""}`;
 

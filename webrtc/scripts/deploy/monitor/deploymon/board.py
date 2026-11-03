@@ -80,6 +80,16 @@ def encode_nevent(hex_id):
     return _bech32("nevent", bytes([0, 32]) + bytes.fromhex(hex_id))
 
 
+def author_name(author, names):
+    """A commit author as the team knows them: the profile name behind an npub, once one is published."""
+    if author and author.startswith("npub1"):
+        try:
+            return names.get(decode_npub(author)) or author
+        except ValueError:
+            return author
+    return author or None
+
+
 def pr_title(event):
     subject = next((t[1] for t in event.get("tags", []) if t[0] == "subject" and len(t) > 1), None)
     if subject:
@@ -263,22 +273,36 @@ class Board:
             runs[run_id] = run
         return runs
 
-    def wanted(self, prs, names):
-        """PR titles and author names the board would show but does not know."""
+    def wanted(self, prs, names, authors=None, repo=None):
+        """PR titles, author names and commit authors the board would show but does not know.
+
+        Commit authors are wanted only for `repo`, the one repository the monitor keeps a copy of.
+        """
+        authors = authors or {}
         with self.lock:
             runs = self._runs(0).values()
+        npubs = set()
+        for author in authors.values():
+            if author and author.startswith("npub1"):
+                try:
+                    npubs.add(decode_npub(author))
+                except ValueError:
+                    pass
         return {"prs": {r.pr for r in runs if r.pr and r.pr not in prs},
-                "names": {r.pr_author for r in runs if r.pr_author and r.pr_author not in names}}
+                "names": {r.pr_author for r in runs if r.pr_author and r.pr_author not in names}
+                         | {k for k in npubs if k not in names},
+                "commits": {r.commit for r in runs
+                            if repo and r.repo == repo and not r.pr and r.commit and r.commit not in authors}}
 
-    def build(self, now, heads, tz, shutdown_at, prs, names):
+    def build(self, now, heads, tz, shutdown_at, prs, names, authors=None):
         with self.lock:
-            return _Build(self, now, heads, tz, shutdown_at, prs, names).state()
+            return _Build(self, now, heads, tz, shutdown_at, prs, names, authors or {}).state()
 
 
 class _Build:
-    def __init__(self, board, now, heads, tz, shutdown_at, prs, names):
+    def __init__(self, board, now, heads, tz, shutdown_at, prs, names, authors):
         self.b, self.now, self.heads, self.tz = board, now, heads, tz
-        self.shutdown_at, self.prs, self.names = shutdown_at, prs, names
+        self.shutdown_at, self.prs, self.names, self.authors = shutdown_at, prs, names, authors
         self.now_ts = now.timestamp()
         self.runs = self._sorted(board._runs(self.now_ts).values())
         self.warnings = []
@@ -360,6 +384,8 @@ class _Build:
             "branch": r.ref.removeprefix("refs/heads/") if r.ref else None,
             "commit": r.commit, "short": r.commit[:8] if r.commit else None, "workflow": r.workflow,
             "pr": pr, "link": link, "state": r.state, "slot": slot,
+            # A pull request names who opened it; a push or re-run, whoever wrote (or merged) its commit.
+            "author": pr["author"] if pr else author_name(self.authors.get(r.commit), self.names),
             "queued_at": self.loc(r.queued_at), "started_at": self.loc(r.started_at),
             "finished_at": self.loc(r.finished_at), "duration_secs": r.secs, "expected_secs": expected,
             "eta_start": self.loc(eta_start), "eta_finish": self.loc(eta_finish),
