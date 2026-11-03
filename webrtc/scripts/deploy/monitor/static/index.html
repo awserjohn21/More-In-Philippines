@@ -9,246 +9,323 @@
 // Set before the first paint, so a saved night mode never flashes the light page.
 try { const t = localStorage.getItem("deploy-monitor-theme"); if (t === "light" || t === "dark") document.documentElement.dataset.theme = t; } catch (e) { /* storage blocked */ }
 </script>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
 <style>
-/* Sidebar of sections beside one reading column; status colours only ever mean status. */
+/* Sidebar of three tabs beside one column; GitHub's Primer palette, where colour only ever means status. */
 :root {
   color-scheme: light;
-  --bg: #f8fafc; --panel: #ffffff; --text: #0f172a; --muted: #475569; --line: #e2e8f0; --soft: #f1f5f9;
-  --ok: #15803d; --ok-bg: #f0fdf4; --error: #b91c1c; --error-bg: #fef2f2;
-  --warn: #b45309; --warn-bg: #fffbeb; --info: #1d4ed8; --info-bg: #eff6ff; --none: #64748b; --none-bg: #f1f5f9;
-  --focus: #2563eb; --shadow: rgba(15, 23, 42, .18);
-  --font: Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --bg: #ffffff; --bg-subtle: #f6f8fa; --hover: #eff2f5; --selected: #e7ebef; --border: #d1d9e0; --border-muted: #e5e9ed;
+  --fg: #1f2328; --fg-muted: #59636e; --accent: #0969da; --accent-subtle: #ddf4ff;
+  --success: #1a7f37; --success-em: #1f883d; --success-subtle: #dafbe1; --success-border: #8ddb8c;
+  --danger: #d1242f; --danger-em: #cf222e; --danger-subtle: #ffebe9; --danger-border: #ff818266;
+  --attention: #9a6700; --attention-em: #bf8700; --attention-subtle: #fff8c5; --attention-border: #d4a72c66;
+  --info-subtle: #ddf4ff; --info-border: #54aeff66; --neutral: #818b98; --bar-none: #e5e9ed;
+  --log-bg: #24292f; --log-head: #2e343b; --log-fg: #f0f6fc; --log-muted: #8c959f; --log-hover: #32383f; --log-err: #ff9492;
+  --shadow: rgba(31, 35, 40, .15);
+  --font: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif;
+  --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     color-scheme: dark;
-    --bg: #0b1120; --panel: #111827; --text: #f1f5f9; --muted: #a3b1c6; --line: #243041; --soft: #1a2333;
-    --ok: #4ade80; --ok-bg: rgba(34, 197, 94, .12); --error: #f87171; --error-bg: rgba(239, 68, 68, .13);
-    --warn: #fbbf24; --warn-bg: rgba(245, 158, 11, .12); --info: #60a5fa; --info-bg: rgba(59, 130, 246, .13);
-    --none: #94a3b8; --none-bg: #1a2333; --focus: #60a5fa; --shadow: rgba(0, 0, 0, .5);
+    --bg: #0d1117; --bg-subtle: #151b23; --hover: #1c2129; --selected: #262c36; --border: #3d444d; --border-muted: #2a313a;
+    --fg: #f0f6fc; --fg-muted: #9198a1; --accent: #4493f8; --accent-subtle: rgba(56, 139, 253, .15);
+    --success: #3fb950; --success-em: #238636; --success-subtle: rgba(46, 160, 67, .15); --success-border: rgba(46, 160, 67, .4);
+    --danger: #f85149; --danger-em: #da3633; --danger-subtle: rgba(248, 81, 73, .1); --danger-border: rgba(248, 81, 73, .4);
+    --attention: #d29922; --attention-em: #bb8009; --attention-subtle: rgba(187, 128, 9, .15); --attention-border: rgba(187, 128, 9, .4);
+    --info-subtle: rgba(56, 139, 253, .1); --info-border: rgba(56, 139, 253, .4); --neutral: #9198a1; --bar-none: #2a313a;
+    --log-bg: #010409; --log-head: #0d1117; --log-fg: #e6edf3; --log-muted: #6e7681; --log-hover: #161b22; --log-err: #ff7b72;
+    --shadow: rgba(1, 4, 9, .6);
   }
 }
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --bg: #0b1120; --panel: #111827; --text: #f1f5f9; --muted: #a3b1c6; --line: #243041; --soft: #1a2333;
-  --ok: #4ade80; --ok-bg: rgba(34, 197, 94, .12); --error: #f87171; --error-bg: rgba(239, 68, 68, .13);
-  --warn: #fbbf24; --warn-bg: rgba(245, 158, 11, .12); --info: #60a5fa; --info-bg: rgba(59, 130, 246, .13);
-  --none: #94a3b8; --none-bg: #1a2333; --focus: #60a5fa; --shadow: rgba(0, 0, 0, .5);
+  --bg: #0d1117; --bg-subtle: #151b23; --hover: #1c2129; --selected: #262c36; --border: #3d444d; --border-muted: #2a313a;
+  --fg: #f0f6fc; --fg-muted: #9198a1; --accent: #4493f8; --accent-subtle: rgba(56, 139, 253, .15);
+  --success: #3fb950; --success-em: #238636; --success-subtle: rgba(46, 160, 67, .15); --success-border: rgba(46, 160, 67, .4);
+  --danger: #f85149; --danger-em: #da3633; --danger-subtle: rgba(248, 81, 73, .1); --danger-border: rgba(248, 81, 73, .4);
+  --attention: #d29922; --attention-em: #bb8009; --attention-subtle: rgba(187, 128, 9, .15); --attention-border: rgba(187, 128, 9, .4);
+  --info-subtle: rgba(56, 139, 253, .1); --info-border: rgba(56, 139, 253, .4); --neutral: #9198a1; --bar-none: #2a313a;
+  --log-bg: #010409; --log-head: #0d1117; --log-fg: #e6edf3; --log-muted: #6e7681; --log-hover: #161b22; --log-err: #ff7b72;
+  --shadow: rgba(1, 4, 9, .6);
 }
 * { box-sizing: border-box; }
 html { scroll-padding-top: 16px; }
-body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.5 var(--font); }
-a { color: var(--info); }
-:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 4px; }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 14px/1.5 var(--font); }
+a { color: var(--accent); text-decoration: none; }
+a:hover { text-decoration: underline; }
+button { font: inherit; color: inherit; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: 6px; }
 [hidden] { display: none !important; }
-.muted { color: var(--muted); }
-.mono { font-family: var(--mono); font-size: .94em; }
+.muted { color: var(--fg-muted); }
+.mono { font-family: var(--mono); font-size: 12px; }
 .tnum { font-variant-numeric: tabular-nums; }
-.nowrap { white-space: nowrap; }
-.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 
-.ok { --c: var(--ok); --c-bg: var(--ok-bg); }
-.error { --c: var(--error); --c-bg: var(--error-bg); }
-.warn { --c: var(--warn); --c-bg: var(--warn-bg); }
-.info { --c: var(--info); --c-bg: var(--info-bg); }
-.none { --c: var(--none); --c-bg: var(--none-bg); }
+.k-success { --k: var(--success); --k-subtle: var(--success-subtle); --k-border: var(--success-border); }
+.k-failure { --k: var(--danger); --k-subtle: var(--danger-subtle); --k-border: var(--danger-border); }
+.k-running { --k: var(--attention-em); --k-subtle: var(--attention-subtle); --k-border: var(--attention-border); }
+.k-warning { --k: var(--attention); --k-subtle: var(--attention-subtle); --k-border: var(--attention-border); }
+.k-info { --k: var(--accent); --k-subtle: var(--info-subtle); --k-border: var(--info-border); }
+.k-queued, .k-neutral { --k: var(--neutral); --k-subtle: var(--bg-subtle); --k-border: var(--border); }
 
-.ico { width: 22px; height: 22px; flex: none; color: var(--c, var(--none)); }
-.ico.spin { animation: spin 1.4s linear infinite; }
+.ico { width: 16px; height: 16px; flex: none; color: var(--k, var(--neutral)); }
+.ico .cut { stroke: var(--cut, var(--bg)); }
+.ico .spin { animation: spin 1s linear infinite; transform-origin: 8px 8px; }
 @keyframes spin { to { transform: rotate(360deg); } }
+.ui { width: 16px; height: 16px; flex: none; color: var(--fg-muted); }
 
-.shell { display: grid; grid-template-columns: 248px minmax(0, 1fr); min-height: 100vh; }
+.shell { display: grid; grid-template-columns: 232px minmax(0, 1fr); min-height: 100vh; }
+.side-wrap { background: var(--bg-subtle); border-right: 1px solid var(--border); min-width: 0; --cut: var(--bg-subtle); }
+.side { position: sticky; top: 0; height: 100vh; overflow-y: auto; display: flex; flex-direction: column; gap: 16px; padding: 16px 12px; }
+.brand { display: flex; align-items: center; gap: 10px; padding: 4px 8px; }
+.brand svg { width: 28px; height: 28px; flex: none; color: var(--fg); }
+.brand b { display: block; font-size: 14px; line-height: 1.2; }
+.brand span { display: block; font-size: 12px; color: var(--fg-muted); }
+.live { display: flex; align-items: center; gap: 8px; padding: 0 8px; font-size: 12px; color: var(--fg-muted); }
+.dot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--neutral); }
+.dot.on { background: var(--success-em); }
+.dot.off { background: var(--attention-em); }
 
-.side-wrap { background: var(--panel); border-right: 1px solid var(--line); min-width: 0; }
-.side { position: sticky; top: 0; height: 100vh; overflow-y: auto; display: flex; flex-direction: column; gap: 20px; padding: 22px 14px 18px; }
-.side-top { display: grid; gap: 10px; padding: 0 8px; }
-.brand { display: flex; align-items: center; gap: 10px; }
-.brand svg { width: 30px; height: 30px; flex: none; color: var(--text); }
-.brand h1 { font-size: 16px; font-weight: 700; margin: 0; line-height: 1.2; }
-.brand span { display: block; font-size: 13px; color: var(--muted); }
-.live { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); }
-.dot { width: 10px; height: 10px; border-radius: 50%; flex: none; background: var(--none); }
-.dot.on { background: var(--ok); }
-.dot.off { background: var(--warn); }
-
-/* Positioned so the visually hidden labels stay inside the phone's scrolling nav instead of widening the page. */
 .nav { display: grid; gap: 2px; position: relative; }
-.nav a { display: flex; align-items: center; gap: 10px; min-height: 42px; padding: 8px 10px; border-radius: 8px;
-  color: var(--text); text-decoration: none; font-size: 15px; }
-.nav a:hover { background: var(--soft); }
-.nav a[aria-current="true"] { background: var(--soft); font-weight: 600; }
-.nav .ico { width: 20px; height: 20px; }
+.nav a, .filter a { position: relative; display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 6px 8px; border-radius: 6px;
+  color: var(--fg); text-decoration: none; }
+.nav a:hover, .filter a:hover { background: var(--hover); }
+.nav a[aria-current="page"], .filter a[aria-current="page"] { background: var(--selected); font-weight: 600; }
+.nav a[aria-current="page"]::after, .filter a[aria-current="page"]::after { content: ""; position: absolute; left: -12px; top: 6px; bottom: 6px; width: 4px;
+  border-radius: 6px; background: var(--accent); }
 .nav-label { flex: 1; min-width: 0; }
-.nav-note { font-size: 13px; color: var(--c, var(--muted)); white-space: nowrap; }
-.nav-sep { height: 1px; background: var(--line); margin: 8px 10px; }
+.nav-note { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; font-weight: 400; color: var(--fg-muted); }
 
-.theme { margin-top: auto; display: grid; gap: 6px; padding: 0 8px; }
-.theme-label { font-size: 13px; color: var(--muted); }
-.theme-switch { display: grid; grid-template-columns: repeat(3, 1fr); padding: 3px; gap: 3px; border-radius: 10px; background: var(--soft); }
-.theme-switch button { display: flex; align-items: center; justify-content: center; gap: 6px; min-height: 36px; padding: 4px 6px;
-  font: inherit; font-size: 13px; color: var(--muted); background: none; border: 0; border-radius: 7px; cursor: pointer; }
-.theme-switch button[aria-checked="true"] { background: var(--panel); color: var(--text); font-weight: 600; box-shadow: 0 1px 2px var(--shadow); }
-.theme-switch svg { width: 16px; height: 16px; flex: none; }
+.side-foot { margin-top: auto; display: grid; gap: 10px; padding: 0 8px; }
+.btn-plain { display: flex; align-items: center; gap: 8px; padding: 6px 0; background: none; border: 0; color: var(--fg-muted); cursor: pointer; font-size: 12px; }
+.btn-plain:hover { color: var(--accent); }
+.seg { display: grid; grid-template-columns: repeat(3, 1fr); padding: 2px; gap: 2px; border-radius: 6px; background: var(--hover); border: 1px solid var(--border); }
+.seg button { display: flex; align-items: center; justify-content: center; gap: 4px; min-height: 28px; padding: 2px 4px; border: 0; border-radius: 5px;
+  background: none; color: var(--fg-muted); font-size: 12px; cursor: pointer; }
+.seg button[aria-checked="true"] { background: var(--bg); color: var(--fg); font-weight: 600; box-shadow: 0 1px 0 var(--shadow); }
+.seg svg { width: 14px; height: 14px; }
 
-.content { min-width: 0; padding-block: 28px 56px; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
-.column { max-width: 1120px; margin: 0 auto; display: grid; gap: 16px; container-type: inline-size; }
-.pair { display: grid; gap: 16px; }
-@container (min-width: 760px) { .pair { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } }
+.content { min-width: 0; padding-block: 24px 48px; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+.column { max-width: 1180px; margin: 0 auto; display: grid; gap: 16px; container-type: inline-size; }
+.view { display: grid; gap: 16px; min-width: 0; }
+.page-title { font-size: 20px; font-weight: 600; margin: 0; line-height: 1.4; }
 
-.answer { display: flex; gap: 16px; align-items: flex-start; padding: 20px 22px; border-radius: 12px;
-  background: var(--c-bg, var(--panel)); border: 1px solid var(--line); border-left: 6px solid var(--c, var(--line)); }
-.answer .ico { width: 30px; height: 30px; margin-top: 1px; }
-.answer h2 { font-size: 22px; font-weight: 600; line-height: 1.3; margin: 0; text-wrap: balance; }
-.answer p { margin: 6px 0 0; color: var(--muted); }
-.answer-body { flex: 1; min-width: 0; }
-.bar { height: 8px; border-radius: 4px; background: var(--line); overflow: hidden; margin-top: 14px; }
-.bar > div { height: 100%; width: 0; background: var(--c, var(--info)); border-radius: 4px; transition: width .9s linear; }
+.box { border: 1px solid var(--border); border-radius: 6px; background: var(--bg); min-width: 0; }
+.box-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 12px 16px; background: var(--bg-subtle);
+  border-bottom: 1px solid var(--border); border-radius: 6px 6px 0 0; font-weight: 600; --cut: var(--bg-subtle); }
+.box-head .muted { font-weight: 400; font-size: 12px; }
+.box-foot { padding: 8px 16px; border-top: 1px solid var(--border-muted); font-size: 12px; color: var(--fg-muted); display: flex; justify-content: space-between; }
 
-.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 6px 22px 10px; container-type: inline-size; }
-.panel > h2 { font-size: 13px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: var(--muted); margin: 14px 0 4px; }
+.flash { display: flex; gap: 12px; align-items: flex-start; padding: 16px; border-radius: 6px; border: 1px solid var(--k-border); background: var(--k-subtle); --cut: var(--bg); }
+.flash .ico { width: 20px; height: 20px; margin-top: 2px; }
+.flash-body { flex: 1; min-width: 0; }
+.flash h2 { font-size: 16px; font-weight: 600; margin: 0; }
+.flash p { margin: 4px 0 0; color: var(--fg-muted); }
+.bar { height: 6px; border-radius: 3px; background: var(--border-muted); overflow: hidden; margin-top: 12px; }
+.bar > div { height: 100%; width: 0; background: var(--k, var(--accent)); transition: width .9s linear; }
+
+.notice { display: flex; gap: 8px; align-items: flex-start; padding: 8px 12px; border-radius: 6px; border: 1px solid var(--border); font-size: 13px; }
+.notice .ico { margin-top: 2px; }
+.notice ul { margin: 6px 0 0; padding: 0; list-style: none; display: grid; gap: 6px; }
+.notice li { display: flex; gap: 8px; align-items: flex-start; }
+.notice code { font-family: var(--mono); font-size: 12px; background: var(--bg-subtle); padding: 1px 4px; border-radius: 4px; word-break: break-all; }
+.link-btn { background: none; border: 0; padding: 0; color: var(--accent); cursor: pointer; font-size: 13px; }
+
+.label { display: inline-flex; align-items: center; gap: 4px; padding: 0 7px; border: 1px solid var(--k-border, var(--border)); border-radius: 2em;
+  font-size: 12px; font-weight: 500; line-height: 20px; color: var(--k, var(--fg-muted)); white-space: nowrap; }
+.branch { display: inline-block; max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: middle;
+  font-family: var(--mono); font-size: 12px; line-height: 18px; padding: 0 6px; border-radius: 6px; background: var(--accent-subtle); color: var(--accent); }
+.repo { display: inline-block; font-size: 12px; font-weight: 600; color: var(--fg-muted); }
+
+.tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; }
+.tile { display: grid; gap: 4px; padding: 16px; border: 1px solid var(--border); border-radius: 6px; color: var(--fg); text-decoration: none; min-width: 0; }
+.tile:hover { border-color: var(--accent); text-decoration: none; }
+.tile-label { font-size: 12px; font-weight: 600; color: var(--fg-muted); }
+.tile-status { display: flex; align-items: center; gap: 8px; font-size: 20px; font-weight: 600; line-height: 1.3; }
+.tile-status .ico { width: 20px; height: 20px; }
+.tile-meta { font-size: 12px; color: var(--fg-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.grid2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+
+.strip { display: flex; gap: 2px; height: 28px; }
+.strip i { flex: 1 1 0; min-width: 2px; border-radius: 2px; background: var(--bar-none); }
+.strip.thin { height: 20px; gap: 1px; }
+.strip i.d-up { background: var(--success-em); }
+.strip i.d-degraded { background: var(--attention-em); }
+.strip i.d-down { background: var(--danger-em); }
+.strip i:hover { opacity: .7; }
 
 .rows { list-style: none; margin: 0; padding: 0; }
-.rows li { display: grid; grid-template-columns: 24px 140px 120px 96px minmax(0, 1fr); grid-template-areas: "ico name state ver ctx";
-  gap: 4px 14px; align-items: center; padding: 13px 0; border-top: 1px solid var(--line); }
-.rows li:first-child { border-top: 0; }
-.rows .ico { grid-area: ico; }
-.rows .name { grid-area: name; font-weight: 600; }
-.rows .name a { color: inherit; text-decoration: none; }
-.rows .name a:hover { text-decoration: underline; }
-.rows .state { grid-area: state; font-weight: 600; color: var(--c, var(--text)); }
-.rows .ver { grid-area: ver; font-family: var(--mono); font-size: 15px; }
-.rows .ver .by { font-family: var(--font); font-size: 14px; color: var(--muted); }
-.rows .ctx { grid-area: ctx; color: var(--muted); min-width: 0; overflow-wrap: anywhere; }
-/* Sized by the panel, not the screen: a half-width column and a phone both stack the row. */
-@container (max-width: 600px) {
-  .rows li { grid-template-columns: 24px minmax(0, 1fr) auto; grid-template-areas: "ico name state" ". ver ver" ". ctx ctx"; }
-}
+.row { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; gap: 4px 12px; align-items: start; padding: 12px 16px;
+  border-top: 1px solid var(--border-muted); color: var(--fg); text-decoration: none; }
+.rows > li:first-child, .rows > li:first-child .row { border-top: 0; }
+a.row:hover, summary.row:hover { background: var(--bg-subtle); text-decoration: none; --cut: var(--bg-subtle); }
+a.row:hover .row-title { color: var(--accent); }
+.row .ico { margin-top: 2px; }
+.row-title { font-weight: 600; overflow-wrap: anywhere; }
+.row-meta { font-size: 12px; color: var(--fg-muted); overflow-wrap: anywhere; }
+.row-side { display: grid; gap: 2px; justify-items: end; font-size: 12px; color: var(--fg-muted); white-space: nowrap; }
+.row-side span { display: inline-flex; align-items: center; gap: 4px; }
 
-.runners { padding: 13px 0 6px; border-top: 1px solid var(--line); }
-.runners-line { display: flex; gap: 10px; align-items: center; }
-.run { margin: 12px 0 4px 34px; }
-.run .what { font-weight: 500; overflow-wrap: anywhere; }
-.run .meta { color: var(--muted); font-size: 15px; }
-.run .bar { margin-top: 8px; }
-.repo { display: inline-block; padding: 0 7px; border-radius: 5px; font-size: 13px; font-weight: 600; background: var(--soft); color: var(--muted); }
+.pipe { display: grid; grid-template-columns: minmax(0, 1fr) 104px minmax(0, 1fr) 104px minmax(0, 1fr); align-items: stretch; }
+.pipe-link { display: grid; justify-items: center; align-content: center; gap: 2px; padding: 0 6px; text-align: center; font-size: 12px; color: var(--k, var(--fg-muted)); }
+.pipe-link svg { width: 40px; height: 16px; }
+.stage { display: flex; flex-direction: column; }
+.stage .box-head > span { display: flex; align-items: center; gap: 8px; }
+.stage-body { padding: 12px 16px 16px; display: grid; gap: 6px; align-content: start; }
+.stage-ver { font: 600 16px/1.4 var(--mono); overflow-wrap: anywhere; }
+.stage-subject { overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.stage-meta { list-style: none; margin: 2px 0 0; padding: 0; display: grid; gap: 4px; font-size: 12px; color: var(--fg-muted); }
+.stage-meta li { display: flex; align-items: center; gap: 6px; }
+.server-sum { padding: 12px 16px; border-bottom: 1px solid var(--border-muted); color: var(--fg-muted); font-size: 13px; }
+.server-sum b { color: var(--fg); font-weight: 600; }
+.parts { list-style: none; margin: 0; padding: 4px 16px 12px; display: grid; }
+.part { display: grid; gap: 6px; padding: 10px 0; border-top: 1px solid var(--border-muted); }
+.part:first-child { border-top: 0; }
+.part-head { display: flex; align-items: center; gap: 8px; }
+.part-name { flex: 1; min-width: 0; font-weight: 600; }
+.part-meta { font-size: 12px; color: var(--fg-muted); white-space: nowrap; }
+.part-detail { font-size: 12px; color: var(--fg-muted); }
+.empty { padding: 24px 16px; text-align: center; color: var(--fg-muted); }
 
-.attention { list-style: none; margin: 0; padding: 0; }
-.attention li { display: flex; gap: 12px; align-items: flex-start; padding: 12px 0; border-top: 1px solid var(--line); }
-.attention li:first-child { border-top: 0; }
-.attention .ico { margin-top: 1px; }
-.attention code { font-family: var(--mono); font-size: 14px; background: var(--soft); padding: 1px 5px; border-radius: 4px; word-break: break-all; }
+details.deploy > summary { list-style: none; cursor: pointer; grid-template-columns: 16px 16px minmax(0, 1fr) auto; }
+details.deploy > summary::-webkit-details-marker { display: none; }
+.chev { transition: transform .15s; margin-top: 2px; }
+details[open] > summary .chev { transform: rotate(90deg); }
+.row.static { grid-template-columns: 16px 16px minmax(0, 1fr) auto; }
+.steps { list-style: none; margin: 0; padding: 4px 16px 12px 60px; display: grid; gap: 2px; }
+.steps li { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto auto; gap: 10px; align-items: center; padding: 4px 0; font-size: 13px; }
+.steps .t { color: var(--fg-muted); font-size: 12px; }
 
-details { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; }
-summary { cursor: pointer; padding: 14px 22px; font-weight: 600; list-style: none; display: flex; align-items: center; gap: 10px; }
-summary::-webkit-details-marker { display: none; }
-summary::before { content: ""; width: 8px; height: 8px; border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted);
-  transform: rotate(-45deg); transition: transform .15s; margin-right: 4px; }
-details[open] summary::before { transform: rotate(45deg); }
-summary .count { font-weight: 400; color: var(--muted); }
-.details-body { padding: 0 22px 16px; }
+.ci-layout { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 24px; align-items: start; }
+.filter { display: grid; gap: 2px; padding-left: 12px; }
+.filter-title { font-size: 12px; font-weight: 600; color: var(--fg-muted); padding: 0 8px 6px; }
+.filter .count { margin-left: auto; font-size: 12px; padding: 0 6px; border-radius: 2em; background: var(--hover); color: var(--fg-muted); font-weight: 500; }
+.runner-line { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--fg-muted); }
+.run-grid { grid-template-columns: 16px minmax(0, 1fr) auto 128px; align-items: center; }
+.run-grid .row-side { justify-items: start; }
 
-table { width: 100%; border-collapse: collapse; font-size: 15px; }
-th, td { text-align: left; padding: 10px 8px; border-top: 1px solid var(--line); vertical-align: top; }
-th { font-size: 13px; font-weight: 600; color: var(--muted); border-top: 0; }
-.table-wrap { overflow-x: auto; }
-.st { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; color: var(--c, var(--text)); white-space: nowrap; }
-.st .ico { width: 18px; height: 18px; }
-.failed-jobs { font-size: 14px; color: var(--muted); }
+.back { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; width: fit-content; }
+.run-head { display: flex; align-items: center; gap: 12px; }
+.run-head .ico { width: 24px; height: 24px; }
+.summary { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.summary > div { padding: 12px 16px; border-left: 1px solid var(--border-muted); min-width: 0; }
+.summary > div:first-child { border-left: 0; }
+.summary .k { font-size: 12px; color: var(--fg-muted); }
+.summary .v { font-weight: 600; overflow-wrap: anywhere; }
+.run-body { display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: 16px; align-items: start; }
+.jobs { display: grid; gap: 2px; }
+.jobs-title { font-size: 12px; font-weight: 600; color: var(--fg-muted); padding: 0 8px 6px; }
+.jobs button { position: relative; display: flex; align-items: center; gap: 8px; width: 100%; min-height: 32px; padding: 6px 8px; border: 0; border-radius: 6px;
+  background: none; text-align: left; cursor: pointer; color: var(--fg); }
+.jobs button:hover { background: var(--hover); --cut: var(--hover); }
+.jobs button[aria-pressed="true"] { background: var(--selected); font-weight: 600; --cut: var(--selected); }
+.jobs .jname { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.jobs .jdur { font-size: 12px; color: var(--fg-muted); font-weight: 400; }
 
-.filters { display: flex; gap: 6px; margin: 4px 0 8px; }
-.filters button { font: inherit; font-size: 14px; padding: 6px 14px; min-height: 36px; border-radius: 8px; cursor: pointer;
-  border: 1px solid var(--line); background: var(--panel); color: var(--muted); }
-.filters button[aria-pressed="true"] { color: var(--text); border-color: var(--text); font-weight: 600; }
+.job-panel { border-radius: 6px; background: var(--log-bg); color: var(--log-fg); overflow: hidden; min-width: 0; --cut: var(--log-bg); }
+.job-head { padding: 16px; border-bottom: 1px solid var(--log-hover); }
+.job-head h2 { margin: 0; font-size: 16px; font-weight: 600; }
+.job-head p { margin: 2px 0 0; font-size: 12px; color: var(--log-muted); }
+.job-empty { padding: 24px 16px; color: var(--log-muted); }
+details.step > summary { display: flex; align-items: center; gap: 8px; padding: 8px 16px; cursor: pointer; list-style: none; font-size: 13px; }
+details.step > summary::-webkit-details-marker { display: none; }
+details.step > summary:hover { background: var(--log-hover); --cut: var(--log-hover); }
+details.step > summary .ui { color: var(--log-muted); }
+details.step .sname { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+details.step .sdur { font-size: 12px; color: var(--log-muted); font-family: var(--mono); }
+.log { margin: 0; padding: 4px 0 12px; font: 12px/20px var(--mono); overflow-x: auto; }
+.log div { white-space: pre; padding-right: 16px; }
+.log div:hover { background: var(--log-hover); }
+.log .ln { display: inline-block; width: 56px; padding-right: 16px; text-align: right; color: var(--log-muted); user-select: none; }
+.log .err { color: var(--log-err); }
+.show-all { margin: 0 16px 12px 56px; background: none; border: 1px solid var(--log-hover); border-radius: 6px; padding: 4px 10px; color: var(--log-fg); cursor: pointer; font-size: 12px; }
 
-dl { display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: 8px 14px; margin: 0 0 12px; }
-dt { color: var(--muted); }
-dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
-.about p { margin: 8px 0; color: var(--muted); font-size: 15px; }
+dialog { width: min(560px, calc(100vw - 32px)); border: 1px solid var(--border); border-radius: 12px; padding: 0; background: var(--bg); color: var(--fg); box-shadow: 0 8px 24px var(--shadow); }
+dialog::backdrop { background: rgba(1, 4, 9, .45); }
+.dialog-head { display: flex; justify-content: space-between; align-items: center; padding: 12px 16px; border-bottom: 1px solid var(--border); font-weight: 600; }
+.dialog-body { padding: 8px 16px 16px; font-size: 13px; color: var(--fg-muted); }
+.dialog-body p { margin: 8px 0; }
+.icon-btn { display: inline-grid; place-items: center; width: 32px; height: 32px; border: 0; border-radius: 6px; background: none; cursor: pointer; color: var(--fg-muted); }
+.icon-btn:hover { background: var(--hover); }
 
 .toast { position: fixed; right: max(16px, env(safe-area-inset-right, 0px)); bottom: calc(16px + env(safe-area-inset-bottom, 0px)); z-index: 20;
-  max-width: min(420px, calc(100vw - 32px)); padding: 14px 16px; border-radius: 10px; cursor: pointer; background: var(--panel); color: var(--text);
-  border: 1px solid var(--line); border-left: 5px solid var(--c, var(--info)); box-shadow: 0 8px 24px var(--shadow); }
+  max-width: min(400px, calc(100vw - 32px)); display: flex; gap: 8px; align-items: flex-start; padding: 12px 16px; border-radius: 6px; cursor: pointer;
+  background: var(--bg); color: var(--fg); border: 1px solid var(--border); box-shadow: 0 8px 24px var(--shadow); }
+.toast .ico { margin-top: 2px; }
 
-/* Below 1000px the sidebar keeps only its icons, so the reading column stays wide. */
+@container (max-width: 860px) {
+  .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .grid2, .ci-layout, .run-body { grid-template-columns: minmax(0, 1fr); }
+  .filter { display: flex; flex-wrap: wrap; gap: 4px; padding-left: 0; }
+  .filter-title { display: none; }
+  .filter a { border: 1px solid var(--border); }
+  .filter a[aria-current="page"]::after { display: none; }
+  .summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .summary > div:nth-child(3) { border-left: 0; }
+  .summary > div:nth-child(n+3) { border-top: 1px solid var(--border-muted); }
+}
+@container (max-width: 860px) {
+  .pipe { grid-template-columns: minmax(0, 1fr); }
+  .pipe-link { display: flex; justify-content: center; align-items: center; gap: 6px; padding: 6px 0; }
+  .pipe-link svg { width: 16px; transform: rotate(90deg); }
+}
+@container (max-width: 560px) {
+  .run-grid { grid-template-columns: 16px minmax(0, 1fr); }
+  .run-grid > .branch, .run-grid > .row-side { grid-column: 2; justify-self: start; }
+  .run-grid .row-side { display: flex; gap: 12px; }
+  .steps { padding-left: 16px; }
+}
 @media (max-width: 999px) {
-  .shell { grid-template-columns: 76px minmax(0, 1fr); }
-  .side { padding: 18px 10px; align-items: center; }
-  .side-top { padding: 0; justify-items: center; }
-  .brand div, .live #updated, .nav-label, .nav-note, .theme-label, .theme-switch .lbl { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-  .nav a { justify-content: center; padding: 10px; }
-  .nav-sep { margin: 8px 4px; }
-  .theme { padding: 0; }
-  .theme-switch { grid-template-columns: 1fr; }
+  .shell { grid-template-columns: 64px minmax(0, 1fr); }
+  .side { padding: 16px 8px; align-items: center; }
+  .brand { padding: 0; }
+  .brand div, #updated, .nav-label, .nav-note, .side-foot .lbl { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .live { padding: 0; }
+  .nav a { justify-content: center; padding: 8px; }
+  .nav a[aria-current="page"]::after { left: -8px; }
+  .side-foot { padding: 0; justify-items: center; }
+  .btn-plain { padding: 6px; }
+  .seg { grid-template-columns: 1fr; }
 }
 @media (max-width: 640px) {
   .shell { grid-template-columns: minmax(0, 1fr); }
-  .side-wrap { position: sticky; top: env(safe-area-inset-top, 0px); z-index: 10; border-right: 0; border-bottom: 1px solid var(--line); }
-  .side { position: relative; height: auto; overflow: visible; flex-direction: column; align-items: stretch;
-    gap: 8px; padding-block: 10px 8px; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
-  body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-area-inset-top, 0px); z-index: 10; background: var(--panel); }
-  .side-top { display: flex; align-items: center; justify-content: space-between; }
+  .side-wrap { position: sticky; top: env(safe-area-inset-top, 0px); z-index: 10; border-right: 0; border-bottom: 1px solid var(--border); }
+  body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-area-inset-top, 0px); z-index: 10; background: var(--bg-subtle); }
+  .side { position: relative; height: auto; overflow: visible; flex-direction: row; flex-wrap: wrap; align-items: center; gap: 4px 8px;
+    padding-block: 8px; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
   .brand div { position: static; width: auto; height: auto; overflow: visible; clip: auto; }
   .brand span { display: none; }
-  .nav { display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; }
-  .nav a { flex: none; min-height: 40px; padding: 6px 12px; }
+  .nav { display: flex; order: 3; flex-basis: 100%; gap: 4px; }
+  .nav a { flex: 1; justify-content: center; }
   .nav-label { position: static; width: auto; height: auto; overflow: visible; clip: auto; }
-  .nav-sep { display: none; }
-  .theme { position: absolute; top: 10px; right: max(16px, env(safe-area-inset-right, 0px)); margin: 0; }
-  .theme-switch { grid-template-columns: repeat(3, 40px); }
-  .side-top { padding-right: 140px; }
-  html { scroll-padding-top: 120px; }
+  .nav a[aria-current="page"]::after { left: 8px; right: 8px; top: auto; bottom: -8px; width: auto; height: 3px; }
+  .side-foot { margin: 0 0 0 auto; display: flex; align-items: center; gap: 4px; }
+  .seg { grid-template-columns: repeat(3, 32px); }
+  html { scroll-padding-top: 110px; }
   .content { padding-block: 16px 40px; }
-  .answer { padding: 16px; }
-  .panel { padding: 4px 16px 8px; }
-  summary { padding: 14px 16px; }
-  .details-body { padding: 0 16px 14px; }
-  dl { grid-template-columns: 1fr; gap: 2px; }
-  dd { margin-bottom: 8px; }
-  .hide-sm { display: none; }
-  /* Columns squeezed to phone width wrap every word, so each row stacks instead. */
-  thead { display: none; }
-  tr { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; padding: 12px 0; border-top: 1px solid var(--line); }
-  td { display: block; padding: 0; border: 0; }
-  td.wide { order: 9; flex-basis: 100%; }
-  td.author:empty { display: none; }
-  td.author::before { content: "by "; color: var(--muted); }
 }
 @media (prefers-reduced-motion: reduce) {
-  .ico.spin { animation: none; }
-  .bar > div, summary::before { transition: none; }
+  .ico .spin { animation: none; }
+  .bar > div, .chev { transition: none; }
 }
 </style>
 </head>
 <body>
 <div class="shell">
   <aside class="side-wrap"><div class="side">
-    <div class="side-top">
-      <div class="brand">
-        <svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2" width="28" height="28" rx="8"/><path d="M8 17h4l2.5-6 4 11 2.5-7 1.5 2H24"/></svg>
-        <div><h1>MoreInLaw</h1><span>Deploy monitor</span></div>
-      </div>
-      <span class="live" id="live"><span class="dot" id="live-dot"></span><span id="updated">Connecting…</span></span>
+    <div class="brand">
+      <svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2" width="28" height="28" rx="8"/><path d="M8 17h4l2.5-6 4 11 2.5-7 1.5 2H24"/></svg>
+      <div><b>MoreInLaw</b><span>Deploy monitor</span></div>
     </div>
-
-    <nav class="nav" id="nav" aria-label="Sections">
-      <a href="#overview" data-section="overview"><span class="nav-ico"></span><span class="nav-label">Overview</span><span class="nav-note"></span></a>
-      <a href="#deploy" data-section="deploy"><span class="nav-ico"></span><span class="nav-label">Servers</span><span class="nav-note"></span></a>
-      <a href="#ci" data-section="ci"><span class="nav-ico"></span><span class="nav-label">CI</span><span class="nav-note"></span></a>
-      <div class="nav-sep" role="presentation"></div>
-      <a href="#queue" data-section="queue"><span class="nav-ico"></span><span class="nav-label">CI queue</span><span class="nav-note"></span></a>
-      <a href="#deploys" data-section="deploys"><span class="nav-ico"></span><span class="nav-label">Recent deploys</span><span class="nav-note"></span></a>
-      <a href="#runs" data-section="runs"><span class="nav-ico"></span><span class="nav-label">Recent CI runs</span><span class="nav-note"></span></a>
-      <a href="#attention" data-section="attention"><span class="nav-ico"></span><span class="nav-label">Needs attention</span><span class="nav-note"></span></a>
-      <a href="#about" data-section="about"><span class="nav-ico"></span><span class="nav-label">About</span><span class="nav-note"></span></a>
+    <div class="live" id="live"><span class="dot" id="live-dot"></span><span id="updated">Connecting…</span></div>
+    <nav class="nav" aria-label="Tabs">
+      <a href="#overview" data-tab="overview"><svg class="ui" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><rect x="1.75" y="1.75" width="5" height="5" rx="1"/><rect x="9.25" y="1.75" width="5" height="5" rx="1"/><rect x="1.75" y="9.25" width="5" height="5" rx="1"/><rect x="9.25" y="9.25" width="5" height="5" rx="1"/></svg><span class="nav-label">Overview</span><span class="nav-note"></span></a>
+      <a href="#servers" data-tab="servers"><svg class="ui" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><rect x="1.75" y="2" width="12.5" height="5" rx="1.2"/><rect x="1.75" y="9" width="12.5" height="5" rx="1.2"/><path d="M4.5 4.5h.01M4.5 11.5h.01"/></svg><span class="nav-label">Servers</span><span class="nav-note"></span></a>
+      <a href="#health" data-tab="health"><svg class="ui" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1.5 8h2.5l1.5-3 2.5 6 2-4 1 1h3.5"/></svg><span class="nav-label">Health</span><span class="nav-note"></span></a>
+      <a href="#ci" data-tab="ci"><svg class="ui" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="6.25"/><path d="M6.6 5.6v4.8L10.3 8Z"/></svg><span class="nav-label">CI</span><span class="nav-note"></span></a>
     </nav>
-
-    <div class="theme">
-      <span class="theme-label" id="theme-label">Night mode</span>
-      <div class="theme-switch" role="radiogroup" aria-labelledby="theme-label">
+    <div class="side-foot">
+      <button class="btn-plain" type="button" id="about-open"><svg class="ui" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="8" r="6.25"/><path d="M8 7.3v4M8 4.9v.1"/></svg><span class="lbl">About this page</span></button>
+      <div class="seg" role="radiogroup" aria-label="Night mode">
         <button role="radio" data-theme-choice="auto" title="Follow this device"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg><span class="lbl">Auto</span></button>
         <button role="radio" data-theme-choice="light" title="Light"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg><span class="lbl">Light</span></button>
         <button role="radio" data-theme-choice="dark" title="Dark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5Z"/></svg><span class="lbl">Dark</span></button>
@@ -258,89 +335,52 @@ dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 
   <main class="content">
     <div class="column">
-      <section class="answer none" id="overview" aria-live="polite"><div class="answer-body"><h2>Connecting to the monitor…</h2></div></section>
-
-      <div class="pair">
-        <section class="panel" id="deploy">
-          <h2>Servers</h2>
-          <ul class="rows" id="servers"><li><span></span><span class="muted">Reading the servers…</span></li></ul>
-        </section>
-
-        <section class="panel" id="ci">
-          <h2>CI</h2>
-          <ul class="rows" id="mains"><li><span></span><span class="muted">Reading CI from the relays…</span></li></ul>
-          <div class="runners" id="runners" hidden></div>
-        </section>
-      </div>
-
-      <details id="queue">
-        <summary>CI queue <span class="count" id="queue-count"></span></summary>
-        <div class="details-body table-wrap"><table>
-          <thead><tr><th>#</th><th>Repo</th><th>What</th><th>Waiting</th><th>Starts</th><th class="hide-sm">Ends</th></tr></thead>
-          <tbody id="queue-rows"></tbody>
-        </table><p class="muted" id="queue-note"></p></div>
-      </details>
-
-      <details id="deploys">
-        <summary>Recent deploys <span class="count" id="deploys-count"></span></summary>
-        <div class="details-body table-wrap"><table>
-          <thead><tr><th>When</th><th>Server</th><th>Commit</th><th>Author</th><th class="hide-sm">Took</th><th>Result</th><th class="hide-sm">Deployed by</th></tr></thead>
-          <tbody id="deploys-rows"></tbody>
-        </table></div>
-      </details>
-
-      <details id="runs">
-        <summary>Recent CI runs <span class="count" id="runs-count"></span></summary>
-        <div class="details-body">
-          <div class="filters" id="recent-filter">
-            <button data-f="all" aria-pressed="true">All</button><button data-f="Online" aria-pressed="false">Online</button><button data-f="Offline" aria-pressed="false">Offline</button>
-          </div>
-          <div class="table-wrap"><table>
-            <thead><tr><th>Ended</th><th>Repo</th><th>What</th><th>Author</th><th class="hide-sm">Took</th><th>Result</th></tr></thead>
-            <tbody id="recent"></tbody>
-          </table></div>
-        </div>
-      </details>
-
-      <section class="panel" id="attention" hidden>
-        <h2>Needs attention</h2>
-        <ul class="attention" id="attention-list"></ul>
-      </section>
-
-      <details id="about">
-        <summary>About this page</summary>
-        <div class="details-body about">
-          <dl id="pipeline-facts"></dl>
-          <p id="footer"></p>
-          <p id="ci-footer"></p>
-        </div>
-      </details>
+      <section class="view" id="view-overview" aria-label="Overview"><h1 class="page-title">Overview</h1><div class="flash k-neutral"><div class="flash-body"><h2>Connecting to the monitor…</h2></div></div></section>
+      <section class="view" id="view-servers" aria-label="Servers" hidden></section>
+      <section class="view" id="view-health" aria-label="Health" hidden></section>
+      <section class="view" id="view-ci" aria-label="CI" hidden></section>
+      <section class="view" id="view-run" aria-label="CI run" hidden></section>
     </div>
   </main>
 </div>
+
+<dialog id="about" aria-labelledby="about-title">
+  <div class="dialog-head"><span id="about-title">About this page</span>
+    <button class="icon-btn" type="button" id="about-close" aria-label="Close"><svg class="ui" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>
+  </div>
+  <div class="dialog-body" id="about-body"></div>
+</dialog>
 <div class="toast" id="toast" role="status" hidden></div>
+
 <script>
-let state = null;
+let state = null, isLive = false;
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
 // Authors are often a bare npub, 63 characters that push every column apart.
 const people = (s) => esc(s).replace(/npub1[a-z0-9]{58}/g, (n) => `<span title="${n}">${n.slice(0, 10)}…${n.slice(-4)}</span>`);
 
-const ICONS = {
-  ok: '<circle cx="12" cy="12" r="10"/><path d="m8.5 12.5 2.5 2.5 4.5-5"/>',
-  error: '<circle cx="12" cy="12" r="10"/><path d="m15 9-6 6M9 9l6 6"/>',
-  warn: '<path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z"/><path d="M12 9v4M12 17h.01"/>',
-  run: '<path d="M21 12a9 9 0 1 1-6.2-8.6"/>',
-  wait: '<circle cx="12" cy="12" r="10"/><path d="M12 7v5l3 2"/>',
-  none: '<circle cx="12" cy="12" r="10"/><path d="M8 12h8"/>',
-  note: '<circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/>',
-  history: '<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5M12 7v5l3 2"/>',
-  list: '<path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>',
-  queue: '<rect x="3" y="4" width="18" height="4" rx="1"/><rect x="3" y="10" width="18" height="4" rx="1"/><rect x="3" y="16" width="18" height="4" rx="1"/>',
+const SHAPES = {
+  success: '<circle cx="8" cy="8" r="7.5" fill="currentColor"/><path class="cut" d="M4.9 8.3l2.1 2.1 4.2-4.5" fill="none" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>',
+  failure: '<circle cx="8" cy="8" r="7.5" fill="currentColor"/><path class="cut" d="M5.6 5.6l4.8 4.8M10.4 5.6l-4.8 4.8" fill="none" stroke-width="1.6" stroke-linecap="round"/>',
+  running: '<g class="spin"><circle cx="8" cy="8" r="6.4" fill="none" stroke="currentColor" stroke-width="2" stroke-dasharray="29 12" stroke-linecap="round"/></g><circle cx="8" cy="8" r="2.4" fill="currentColor"/>',
+  queued: '<circle cx="8" cy="8" r="6.5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M8 4.8V8l2.2 1.4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>',
+  warning: '<path d="M7.1 1.9a1 1 0 0 1 1.8 0l6.3 11.5a1 1 0 0 1-.9 1.5H1.7a1 1 0 0 1-.9-1.5Z" fill="currentColor"/><path class="cut" d="M8 5.8v3.5M8 11.7v.1" fill="none" stroke-width="1.6" stroke-linecap="round"/>',
+  neutral: '<circle cx="8" cy="8" r="6.5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M5 8h6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>',
+  info: '<circle cx="8" cy="8" r="6.5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M8 7.3v4M8 4.9v.1" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>',
 };
 // Every status pairs its colour with a shape and a word, so it reads without colour.
-const icon = (kind) => `<svg class="ico${kind === "run" ? " spin" : ""}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[kind] || ICONS.none}</svg>`;
-const KIND = {ok: "ok", error: "error", warn: "warn", info: "run", none: "none"};
+const st = (kind, shape) => `<svg class="ico k-${kind}" viewBox="0 0 16 16" aria-hidden="true">${SHAPES[shape || kind] || SHAPES.neutral}</svg>`;
+const UI = {
+  branch: '<circle cx="4.5" cy="3.5" r="1.5"/><circle cx="4.5" cy="12.5" r="1.5"/><circle cx="11.5" cy="4.5" r="1.5"/><path d="M4.5 5v6M11.5 6c0 3.5-7 2.5-7 5"/>',
+  calendar: '<rect x="2" y="3" width="12" height="11" rx="1.5"/><path d="M2 6.5h12M5.5 1.5v3M10.5 1.5v3"/>',
+  stopwatch: '<circle cx="8" cy="9" r="5.25"/><path d="M8 9V6.5M6.5 1.75h3"/>',
+  chevron: '<path d="M6 4l4 4-4 4"/>',
+  back: '<path d="M13 8H3M7 4L3 8l4 4"/>',
+  commit: '<circle cx="8" cy="8" r="2.5"/><path d="M1.5 8h4M10.5 8h4"/>',
+  deploy: '<path d="M8 10.5V2.5M4.75 5.75 8 2.5l3.25 3.25M2.5 10.5v2a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1v-2"/>',
+  external: '<path d="M9.5 2.5h4v4M13.5 2.5 8 8M11.5 9.5v3a1 1 0 0 1-1 1h-7a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1h3"/>',
+};
+const ui = (name, cls = "") => `<svg class="ui ${cls}" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${UI[name]}</svg>`;
 
 function clock(iso) {
   if (!iso) return "—";
@@ -348,260 +388,438 @@ function clock(iso) {
   const t = d.toLocaleTimeString([], {hour: "numeric", minute: "2-digit"});
   return d.toDateString() === today.toDateString() ? t : `${d.toLocaleDateString([], {month: "short", day: "numeric"})}, ${t}`;
 }
+// Durations read like GitHub's: "29m 3s", "13s", "1h 4m".
 function dur(secs) {
   if (secs == null) return "—";
   secs = Math.max(0, Math.round(secs));
   if (secs < 60) return `${secs}s`;
-  const m = Math.round(secs / 60);
-  return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`;
+  if (secs < 3600) return `${Math.floor(secs / 60)}m ${secs % 60}s`;
+  return `${Math.floor(secs / 3600)}h ${Math.floor(secs / 60) % 60}m`;
 }
 function ago(iso) {
   if (!iso) return "";
-  const s = (Date.now() - new Date(iso)) / 1000;
-  return s < 60 ? "just now" : `${dur(s)} ago`;
+  const s = (Date.now() - Date.parse(iso)) / 1000;
+  if (s < 60) return "just now";
+  if (s < 3600) return `${Math.floor(s / 60)} min ago`;
+  if (s < 86400) return `${Math.floor(s / 3600)} h ago`;
+  return `${Math.floor(s / 86400)} d ago`;
 }
-function hms(secs) {
-  secs = Math.max(0, Math.floor(secs));
-  const h = Math.floor(secs / 3600), m = Math.floor(secs / 60) % 60, s = secs % 60;
-  return (h ? `${h}:${String(m).padStart(2, "0")}` : `${m}`) + `:${String(s).padStart(2, "0")}`;
-}
-function commitLine(c) {
-  if (!c || !c.short) return '<span class="muted">unknown</span>';
-  const subj = c.subject ? ` ${esc(c.subject)}` : (c.on_repo === false ? ' <span class="muted">(not in the team repository; from before the move)</span>' : "");
-  return `<span class="mono">${esc(c.short)}</span>${subj}`;
-}
-const status = (level, text, kind) => `<span class="st ${level}">${icon(kind || KIND[level])}${text}</span>`;
-const RANK = {error: 4, warn: 3, info: 2, ok: 1, none: 0};
-const worst = (levels) => levels.reduce((a, b) => (RANK[b] > RANK[a] ? b : a), "none");
+const by = (author) => author ? ` by ${people(author)}` : "";
 
-const answerTitle = {deploying: "Deploying to the test server", "waiting-ci": "Waiting for CI before deploying",
-  "waiting-check": "CI passed: the auto deploy starts at its next check", idle: "All good: nothing to deploy",
-  stuck: "The auto deploy looks stuck", "ci-failed": "Not deploying: CI failed on main",
-  "ci-untrusted": "Not deploying: this CI run was not maintainer-directed", "deploy-failed": "The last deploy failed",
-  retrying: "Retrying the deploy", unreachable: "The test server is not answering"};
-const answerShort = {deploying: "Deploying", "waiting-ci": "Waiting for CI", "waiting-check": "Next check", idle: "All good",
-  stuck: "Stuck", "ci-failed": "CI failed", "ci-untrusted": "Not deploying", "deploy-failed": "Failed", retrying: "Retrying",
-  unreachable: "No answer"};
-const answerLevel = {deploying: "info", "waiting-ci": "info", "waiting-check": "info", idle: "ok", stuck: "warn",
-  "ci-failed": "error", "ci-untrusted": "warn", "deploy-failed": "error", retrying: "warn", unreachable: "error"};
-const answerIcon = {deploying: "run", retrying: "run", "waiting-ci": "wait", "waiting-check": "wait"};
+const RUN_KIND = {success: "success", failure: "failure", timed_out: "failure", startup_failure: "failure", cancelled: "neutral",
+  running: "running", queued: "queued", none: "neutral", unknown: "neutral", neutral: "success", skipped: "neutral"};
+const RUN_WORD = {success: "Success", failure: "Failure", timed_out: "Timed out", startup_failure: "Didn't start", cancelled: "Cancelled",
+  running: "In progress", queued: "Queued", none: "No run yet", unknown: "Not read yet", neutral: "Neutral", skipped: "Skipped"};
+const runKind = (s) => RUN_KIND[s] || "neutral";
+const JOB_KIND = (s) => s === "pending" ? "queued" : s === "not-run" ? "neutral" : runKind(s);
+const DONE = ["success", "failure", "cancelled", "timed_out", "startup_failure", "neutral", "skipped"];
 
-function renderAnswer() {
+const PIPE = {
+  deploying: ["info", "running", "Deploying to the test server"], retrying: ["warning", "running", "Retrying the deploy"],
+  "waiting-ci": ["info", "queued", "Waiting for CI before deploying"], "waiting-check": ["info", "queued", "CI passed: the auto deploy starts at its next check"],
+  idle: ["success", "success", "All good: nothing to deploy"], stuck: ["warning", "warning", "The auto deploy looks stuck"],
+  "ci-failed": ["failure", "failure", "Not deploying: CI failed on main"], "ci-untrusted": ["warning", "warning", "Not deploying: this CI run was not maintainer-directed"],
+  "deploy-failed": ["failure", "failure", "The last deploy failed"], unreachable: ["failure", "failure", "The test server is not answering"],
+};
+const PIPE_SHORT = {deploying: "Deploying", retrying: "Retrying", "waiting-ci": "Waiting", "waiting-check": "Waiting", idle: "All good", stuck: "Stuck",
+  "ci-failed": "CI failed", "ci-untrusted": "Not deploying", "deploy-failed": "Failed", unreachable: "No answer"};
+
+// Servers and Overview show what a server runs; how well it runs belongs to the Health tab.
+function serverKind(s) {
+  if (!s) return "neutral";
+  return s.status.level === "error" ? "failure" : s.status.key === "deploying" ? "info" : s.status.level === "warn" ? "warning" : "success";
+}
+function serverWord(s) {
+  if (s.status.level === "error") return "Not answering";
+  if (s.status.key === "deploying") return "Deploying";
+  return s.status.level === "warn" ? s.status.label : "Live";
+}
+function healthKind(s) {
+  if (!s || s.status.level === "error") return "failure";
+  return s.health === "up" ? "success" : s.health === "down" ? "failure" : s.health ? "warning" : "neutral";
+}
+function healthWord(s) {
+  if (s.status.level === "error") return "Not answering";
+  return s.health ? s.health[0].toUpperCase() + s.health.slice(1) : "Unknown";
+}
+const PART_KIND = {up: "success", degraded: "warning", down: "failure"};
+
+// A part runs ~400 checks a day, and a deploy's restart fails a few of them. Colouring a day
+// by any failed check painted almost every day red, so a day turns red at 1% down and yellow
+// at 5% not up; the tooltip still gives the counts.
+const KIND_RANK = {none: 0, up: 1, degraded: 2, down: 3};
+function partDayKind(d) {
+  const all = d.up + d.degraded + d.down;
+  if (!all) return "none";
+  if (d.down / all >= .01) return "down";
+  return (d.degraded + d.down) / all >= .05 ? "degraded" : "up";
+}
+function serverDays(s, n) {
+  const comps = (s && s.components) || [];
+  if (!comps.length) return [];
+  const len = Math.min(...comps.map((c) => (c.days || []).length));
+  const out = [];
+  for (let i = Math.max(0, len - n); i < len; i++) {
+    const d = {date: comps[0].days[i].date, up: 0, degraded: 0, down: 0, kind: "none"};
+    for (const c of comps) {
+      const cd = c.days[i], k = partDayKind(cd);
+      d.up += cd.up; d.degraded += cd.degraded; d.down += cd.down;
+      if (KIND_RANK[k] > KIND_RANK[d.kind]) d.kind = k;
+    }
+    out.push(d);
+  }
+  return out;
+}
+const dayKind = (d) => d.kind || partDayKind(d);
+function dayText(d) {
+  const date = new Date(d.date + "T12:00:00").toLocaleDateString([], {month: "short", day: "numeric"});
+  if (!d.up && !d.degraded && !d.down) return `${date}: no checks`;
+  if (!d.down && !d.degraded) return `${date}: no problems`;
+  return `${date}: ${[d.degraded && `${d.degraded} degraded`, d.down && `${d.down} down`].filter(Boolean).join(", ")} checks`;
+}
+function uptimeOf(days) {
+  let ok = 0, all = 0;
+  for (const d of days) { ok += d.up + d.degraded; all += d.up + d.degraded + d.down; }
+  return all ? `${(Math.floor(ok / all * 10000) / 100).toFixed(2)}% up` : "no checks yet";
+}
+const strip = (days, label, thin) => `<div class="strip${thin ? " thin" : ""}" role="img" aria-label="${esc(label)}">${
+  days.map((d) => `<i class="d-${dayKind(d)}" title="${esc(dayText(d))}"></i>`).join("")}</div>`;
+
+function allRuns() {
+  const b = state && state.ci_board;
+  if (!b || !b.runners) return [];
+  const seen = new Set(), out = [];
+  for (const r of [...b.runners.filter((s) => s.run).map((s) => s.run), ...b.queue, ...b.recent]) {
+    if (!seen.has(r.id)) { seen.add(r.id); out.push(r); }
+  }
+  return out;
+}
+const runHref = (r) => `#run-${r.id.slice(0, 8)}`;
+function runTitle(r) {
+  if (r.pr) return r.pr.title || "Pull request";
+  if (r.trigger === "push") return `Push to ${r.branch || "?"}`;
+  if (r.trigger === "manual") return `Re-run of ${r.branch || "?"}`;
+  return r.trigger || "Run";
+}
+function runMeta(r) {
+  const author = r.author || (r.pr && r.pr.author);
+  const what = r.pr ? "pull request" : r.trigger === "push" ? "pushed" : r.trigger === "manual" ? "re-run" : "";
+  return `<span class="repo">${esc(r.label)}</span> · <span class="mono">${esc(r.short || "")}</span> ${what}${by(author)}`;
+}
+function runWhen(r) {
+  if (r.state === "queued") return `<span>${ui("calendar")}queued ${ago(r.queued_at)}</span><span>${ui("stopwatch")}waiting <span data-elapsed="${esc(r.queued_at)}"></span></span>`;
+  if (!r.finished_at) return `<span>${ui("calendar")}${ago(r.started_at)}</span><span>${ui("stopwatch")}<span data-elapsed="${esc(r.started_at)}"></span></span>`;
+  return `<span>${ui("calendar")}${ago(r.finished_at)}</span><span>${ui("stopwatch")}${dur(r.duration_secs)}</span>`;
+}
+
+function deployKind(d) {
+  return {deployed: "success", seen: "info", failed: "failure", "gave-up": "failure", killed: "warning", retrying: "warning"}[d.result] || "neutral";
+}
+function deployText(d) {
+  const where = d.env === "production" ? "Production" : "the test server";
+  if (d.result === "seen") return `${d.env === "production" ? "Production" : "Test server"} now runs ${d.label || d.short}`;
+  if (d.result === "deployed") return `Deployed ${d.short} to ${where}`;
+  if (d.result === "killed") return `Deploy of ${d.short} stopped part-way`;
+  return `Deploy of ${d.short} failed`;
+}
+// The same commit can be deployed twice, so a repeat gets its position too.
+function deployIds() {
+  const seen = {};
+  return (state.deploys || []).map((d) => {
+    const base = `deploy-${d.env}-${(d.short || "unknown").slice(0, 8)}`;
+    seen[base] = (seen[base] || 0) + 1;
+    return seen[base] > 1 ? `${base}-${seen[base]}` : base;
+  });
+}
+const allWarnings = () => [...((state && state.warnings) || []), ...((state && state.ci_board && state.ci_board.warnings) || [])]
+  .sort((a, b) => ({error: 0, warn: 1, info: 2}[a.level] ?? 3) - ({error: 0, warn: 1, info: 2}[b.level] ?? 3));
+const warnKind = (l) => l === "error" ? "failure" : l === "warn" ? "warning" : "info";
+const warnText = (w) => esc(w.text).replace(/(sudo rm \S+|ngit ci trigger .+)$/, "<code>$1</code>");
+
+let view = "overview", ciFilter = "all", runKey = null, noticeOpen = false, selectedJob = null;
+const openDeploys = new Set(), openSteps = new Map(), showAll = new Set(), logs = new Map();
+
+function renderOverview() {
+  const el = $("view-overview");
+  if (!state || !state.pipeline) return;
   const p = state.pipeline, m = state.main;
-  const level = answerLevel[p.state] || "info";
-  const short = (p.sha || m.sha || "").slice(0, 8);
-  const title = p.state === "deploying" && short ? `Deploying <span class="mono">${esc(short)}</span> to the test server`
-    : esc(answerTitle[p.state] || p.state);
+  const [kind, shape, text] = PIPE[p.state] || ["info", "info", p.state];
   const lines = [];
   if (p.state === "deploying") {
     const i = p.phases.findIndex((s) => s.state === "current");
-    lines.push(i >= 0 ? `Step ${i + 1} of ${p.phases.length}: ${esc(p.phases[i].label)}` : esc(p.step_text || ""));
-  } else if (p.step_text && level !== "ok") {
-    lines.push(`<span class="mono">${esc(p.step_text)}</span>`);
+    if (i >= 0) lines.push(`Step ${i + 1} of ${p.phases.length}: ${esc(p.phases[i].label)}`);
   }
   if (p.state === "ci-failed" && m.ci.failed_jobs && m.ci.failed_jobs.length) lines.push(`Failed: ${m.ci.failed_jobs.map(esc).join(", ")}`);
-  if (p.eta) {
-    lines.push(p.eta.overdue ? "Taking longer than usual; it should be on the test server any minute."
-      : `On the test server at about ${clock(p.eta.finish_at)} (<span data-left="${esc(p.eta.finish_at)}"></span>)`);
-  } else if (p.state === "idle") {
-    lines.push(`Newest main <span class="mono">${esc(m.short || "—")}</span> · checked ${clock(p.last_check)}${p.next_check ? `, next check ${clock(p.next_check)}` : ""}`);
-  }
-  let bar = "";
-  if (p.state === "deploying" && p.eta && p.run_started) {
-    const total = Math.max(1, (Date.parse(p.eta.finish_at) - Date.parse(p.run_started)) / 1000);
-    bar = `<div class="bar"><div data-progress="${esc(p.run_started)}" data-secs="${total}"></div></div>`;
-  }
-  $("overview").className = `answer ${level}`;
-  $("overview").innerHTML = `${icon(answerIcon[p.state] || KIND[level])}<div class="answer-body"><h2>${title}</h2>
-    ${lines.filter(Boolean).map((l) => `<p>${l}</p>`).join("")}${bar}</div>`;
-}
+  if (p.eta) lines.push(p.eta.overdue ? "Taking longer than usual; it should be on the test server any minute."
+    : `On the test server at about ${clock(p.eta.finish_at)} (<span data-left="${esc(p.eta.finish_at)}"></span>)`);
+  else if (p.state === "idle") lines.push(`Newest main <span class="mono">${esc(m.short || "—")}</span>${by(m.author)} · next check ${p.next_check ? clock(p.next_check) : "soon"}`);
+  const bar = p.state === "deploying" && p.eta && p.run_started
+    ? `<div class="bar"><div data-progress="${esc(p.run_started)}" data-secs="${Math.max(1, (Date.parse(p.eta.finish_at) - Date.parse(p.run_started)) / 1000)}"></div></div>` : "";
 
-function serverLevel(s) {
-  return s.status.level === "error" ? "error" : s.status.key === "deploying" ? "info" : s.health && s.health !== "up" ? "warn" : s.status.level;
-}
-function serverRow(name, s, id) {
-  const deploying = s.status.key === "deploying", level = serverLevel(s);
-  const word = s.status.level === "error" ? s.status.label : deploying ? "Deploying"
-    : s.health ? s.health[0].toUpperCase() + s.health.slice(1) : s.status.label;
-  const by = (s.deployed_by || "").split(" (")[0];
-  const ctx = [];
-  ctx.push(s.deployed_at ? `Deployed ${s.deployed_at_exact ? ago(s.deployed_at) : clock(s.deployed_at) + " (first seen)"}${by ? " by " + people(by) : ""}`
-    : "Deployed before monitoring started");
-  if (id === "production") {
-    if (s.same_as_test) ctx.push("same as test");
-    else if (s.behind_test) ctx.push(`${s.behind_test} commit${s.behind_test === 1 ? "" : "s"} behind test`);
-  } else if (s.behind_main) {
-    ctx.push(`${s.behind_main} commit${s.behind_main === 1 ? "" : "s"} behind main`);
-  }
-  const subject = s.subject ? `${s.short} ${s.subject}` : s.short || "";
-  return `<li class="${level}">${icon(deploying ? "run" : KIND[level])}
-    <span class="name"><a href="${esc(s.url)}" target="_blank" rel="noopener" title="${esc(s.url)}">${name}</a></span>
-    <span class="state">${esc(word)}</span>
-    <span class="ver" title="${esc(subject)}">${esc(s.version || "—")}${s.author ? ` <span class="by">by ${people(s.author)}</span>` : ""}</span>
-    <span class="ctx" title="${esc(s.deployed_by || "")}">${ctx.join(" · ")}</span></li>`;
-}
-
-const resultBadge = {deployed: ["ok", "Deployed"], seen: ["info", "Version changed"], failed: ["error", "Failed"],
-  "gave-up": ["error", "Gave up"], killed: ["warn", "Stopped"], retrying: ["warn", "Retrying"]};
-const deployFailed = (d) => ["failed", "gave-up"].includes(d.result);
-function renderDeploys() {
-  $("deploys-rows").innerHTML = state.deploys.map((d) => {
-    const [cls, label] = resultBadge[d.result] || ["info", d.result];
-    return `<tr><td class="nowrap">${clock(d.at)}</td><td>${d.env === "production" ? "Production" : "Test"}</td>
-      <td class="wide">${commitLine(d)}</td><td class="author">${d.author ? people(d.author) : ""}</td><td class="hide-sm nowrap">${dur(d.duration_secs)}</td>
-      <td${d.error ? ` title="${esc(d.error)}"` : ""}>${status(cls, label, cls === "info" ? "ok" : undefined)}</td>
-      <td class="hide-sm">${people(d.by)}</td></tr>`;
-  }).join("") || '<tr><td colspan="7" class="muted">None seen yet.</td></tr>';
-  const failed = state.deploys.filter(deployFailed).length;
-  $("deploys-count").textContent = `· ${state.deploys.length}${failed ? `, ${failed} failed` : ""}`;
-}
-
-const allWarnings = () => [...(state.warnings || []), ...((state.ci_board && state.ci_board.warnings) || [])];
-function renderDeploy() {
   const warnings = allWarnings();
-  $("attention").hidden = !warnings.length;
-  $("attention-list").innerHTML = warnings.map((w) => `<li class="${w.level}">${icon(w.level === "info" ? "note" : KIND[w.level])}<span>${
-    esc(w.text).replace(/(sudo rm \S+|ngit ci trigger .+)$/, "<code>$1</code>")}</span></li>`).join("");
-  if (!state.servers) return;
-  renderAnswer();
-  $("servers").innerHTML = serverRow("Test server", state.servers.test, "test") + serverRow("Production", state.servers.production, "production");
-  renderDeploys();
-  const p = state.pipeline, m = state.main, meta = state.meta || {};
-  const jobs = (m.ci.jobs || []).map((j) => esc(j.name) + (j.conclusion === "failure" ? " (failed)" : j.conclusion ? "" : " (running)")).join(", ");
-  $("pipeline-facts").innerHTML = `
-    <dt>Newest on main</dt><dd>${commitLine(m)}${m.author ? ` <span class="muted">· ${people(m.author)}, ${clock(m.date)}</span>` : ""}</dd>
-    <dt>Its CI</dt><dd>${esc(m.ci.state)}${m.ci.state === "success" && !m.ci.trusted ? " (not maintainer-directed)" : ""}${jobs ? ` · ${jobs}` : ""}</dd>
-    <dt>Auto deploy</dt><dd>last check ${clock(p.last_check)} (${esc(p.last_check_outcome || "—")}) · next ${p.next_check ? clock(p.next_check) : p.state === "deploying" ? "after this deploy" : "—"}</dd>
-    <dt>Typical times</dt><dd>CI ~${dur(p.typical.ci_secs)}, deploy ~${dur(p.typical.deploy_secs)} (${p.typical.learned ? "from recent deploys" : "defaults"})</dd>
-    <dt>Test server</dt><dd>${people(state.servers.test.deployed_by)}</dd>`;
-  const errs = (meta.errors || []).map(esc).join("; ");
-  $("footer").innerHTML = `Checks every ${meta.poll_secs || 30}s; serverlan shuts down at ${esc(meta.shutdown_at || "17:04")}. Who deployed production: ${meta.audit_log ? "from Google Cloud's audit log" : "audit log off (no key file), so production shows only when its version changed"}.${errs ? `<br>Sources with errors: ${errs}` : ""}${state.repo_web ? `<br><a href="${esc(state.repo_web)}" target="_blank" rel="noopener">Team repository on gitworkshop</a> · <a href="api/state">State as JSON</a>` : ""}`;
-}
+  const notice = warnings.length ? `<div class="notice">${st(warnKind(warnings[0].level), warnKind(warnings[0].level) === "info" ? "info" : undefined)}<div>
+      ${warnText(warnings[0])}${warnings.length > 1 ? ` <button class="link-btn" type="button" id="notice-more" aria-expanded="${noticeOpen}">${noticeOpen ? "Show less" : `and ${warnings.length - 1} more`}</button>` : ""}
+      ${noticeOpen ? `<ul>${warnings.slice(1).map((w) => `<li>${st(warnKind(w.level), warnKind(w.level) === "info" ? "info" : undefined)}<span>${warnText(w)}</span></li>`).join("")}</ul>` : ""}
+    </div></div>` : "";
 
-const runBadge = {success: ["ok", "Passed"], failure: ["error", "Failed"], running: ["info", "Running"],
-  queued: ["info", "Queued"], cancelled: ["warn", "Cancelled"], timed_out: ["error", "Timed out"],
-  startup_failure: ["error", "Did not start"], none: ["none", "No run yet"], unknown: ["none", "Not read yet"],
-  neutral: ["ok", "Neutral"], skipped: ["none", "Skipped"]};
-const badgeOf = (s) => runBadge[s] || ["info", s];
-const runIcon = (s) => s === "queued" ? "wait" : KIND[badgeOf(s)[0]];
-const DONE = ["success", "failure", "cancelled", "timed_out", "startup_failure", "neutral", "skipped"];
-let recentFilter = "all", isLive = false;
-
-function what(r, withAuthor = true) {
-  let title = r.pr ? (r.pr.title ? esc(r.pr.title) : "Pull request")
-    : r.trigger === "push" ? `Push to ${esc(r.branch || "?")}`
-    : r.trigger === "manual" ? `Manual re-run${r.branch ? " of " + esc(r.branch) : ""}` : esc(r.trigger || "Run");
-  if (r.link) title = `<a href="${esc(r.link)}" target="_blank" rel="noopener">${title}</a>`;
-  const author = r.author || (r.pr && r.pr.author);
-  const who = withAuthor && author ? ` <span class="muted">· by ${people(author)}</span>` : "";
-  return `${title} <span class="mono muted">${esc(r.short || "")}</span>${who}`;
-}
-const repoTag = (r) => `<span class="repo">${esc(r.label)}</span>`;
-const failedJobs = (r) => r.failed_jobs && r.failed_jobs.length ? r.failed_jobs
-  : (r.jobs || []).filter((j) => ["failure", "cancelled", "timed_out", "startup_failure"].includes(j.state)).map((j) => j.name);
-
-function mainRow(m) {
-  const [cls, label] = badgeOf(m.state), r = m.run;
-  let ctx = m.state === "unknown" ? "main has not been read yet" : "CI has not started for this commit";
-  if (r) {
-    const bad = failedJobs(r);
-    ctx = r.finished_at ? (bad.length && m.state !== "success" ? `Failed: ${bad.map(esc).join(", ")} · ${ago(r.finished_at)}` : `${ago(r.finished_at)} · took ${dur(r.duration_secs)}`)
-      : r.started_at ? `Started ${clock(r.started_at)}${r.jobs_done ? ` · ${r.jobs_done} of ${r.jobs_total || "?"} jobs done` : ""}`
-      : `Queued ${clock(r.queued_at)}`;
+  const tiles = [];
+  for (const [env, name] of [["test", "Test server"], ["production", "Production"]]) {
+    const s = state.servers[env], k = serverKind(s);
+    tiles.push(`<a class="tile" href="#servers"><span class="tile-label">${name}</span><span class="tile-status">${st(k, k === "info" ? "running" : undefined)}${esc(serverWord(s))}</span>
+      <span class="tile-meta"><span class="mono">${esc(s.version || "—")}</span>${by(s.author)}</span></a>`);
   }
-  // Without a run of its own, Online's main still knows its newest commit's author.
-  const author = (r && r.author) || (state.main && state.main.sha === m.sha ? state.main.author : null);
-  if (author) ctx += ` · by ${people(author)}`;
-  return `<li class="${cls}">${icon(runIcon(m.state))}<span class="name">${esc(m.label)} main</span>
-    <span class="state">${label}</span><span class="ver">${esc(m.short || "—")}</span><span class="ctx">${ctx}</span></li>`;
+  for (const mm of (state.ci_board && state.ci_board.mains) || []) {
+    const r = mm.run, k = runKind(mm.state);
+    const when = !r ? "" : r.finished_at ? ` · ${ago(r.finished_at)}` : " · running";
+    tiles.push(`<a class="tile" href="${r ? runHref(r) : `#ci-${mm.label.toLowerCase()}`}"><span class="tile-label">${esc(mm.label)} CI</span>
+      <span class="tile-status">${st(k)}${RUN_WORD[mm.state] || esc(mm.state)}</span>
+      <span class="tile-meta">main <span class="mono">${esc((mm.short || "—").slice(0, 7))}</span>${when}</span></a>`);
+  }
+
+  const ids = deployIds();
+  const items = [
+    ...(state.deploys || []).map((d, i) => ({at: d.at, kind: deployKind(d), text: deployText(d), author: d.author, href: `#${ids[i]}`})),
+    ...allRuns().filter((r) => r.finished_at).map((r) => ({at: r.finished_at, kind: runKind(r.state), text: `${r.label} CI: ${runTitle(r)}`, author: r.author || (r.pr && r.pr.author), href: runHref(r)})),
+  ].filter((x) => x.at).sort((a, b) => Date.parse(b.at) - Date.parse(a.at)).slice(0, 5);
+
+  el.innerHTML = `<h1 class="page-title">Overview</h1>
+    <div class="flash k-${kind}">${st(kind, shape)}<div class="flash-body"><h2>${p.state === "deploying" && p.sha ? `Deploying <span class="mono">${esc(p.sha.slice(0, 8))}</span> to the test server` : esc(text)}</h2>
+      ${lines.map((l) => `<p>${l}</p>`).join("")}${bar}</div></div>
+    ${notice}
+    <div class="tiles">${tiles.join("")}</div>
+    <section class="box"><div class="box-head">Latest activity</div><ul class="rows">${items.map((x) => `<li><a class="row" href="${x.href}">${st(x.kind)}
+        <span><span class="row-title">${esc(x.text)}</span><br><span class="row-meta">${by(x.author).replace(/^ by /, "by ") || "&nbsp;"}</span></span>
+        <span class="row-side">${ago(x.at)}</span></a></li>`).join("") || `<li class="empty">Nothing yet.</li>`}</ul></section>`;
+  const more = $("notice-more");
+  if (more) more.onclick = () => { noticeOpen = !noticeOpen; renderOverview(); };
 }
-function runBlock(slot) {
-  const r = slot.run;
-  return `<div class="run ${r.overdue ? "warn" : "info"}"><div class="what">${repoTag(r)} ${what(r)}</div>
-    <div class="meta tnum">Runner ${slot.slot} · <span data-since="${esc(r.started_at)}"></span> elapsed · <span data-ends="${esc(r.eta_finish)}"></span></div>
-    <div class="bar"><div data-progress="${esc(r.started_at)}" data-secs="${r.expected_secs}"></div></div></div>`;
+
+// The 90 days of each part come from /api/health, fetched only while this tab is open.
+let healthData = null, healthTimer = null;
+async function loadHealth() {
+  try {
+    const res = await fetch("api/health", {cache: "no-store"});
+    healthData = await res.json();
+  } catch (e) { /* keep the last answer */ }
+  if (view === "health") renderHealth();
 }
+function healthCard(env, name) {
+  const s = state.servers[env], k = healthKind(s);
+  const comps = s.status.level === "error" ? [] : (healthData && healthData[env]) || s.components || [];
+  const parts = comps.map((c) => {
+    const pk = PART_KIND[c.status] || "neutral";
+    const days = (c.days || []).slice(-90);
+    return `<li class="part"><div class="part-head">${st(pk)}<span class="part-name">${esc(c.name)}</span>
+        <span class="part-meta">${c.latencyMs != null ? `${c.latencyMs} ms · ` : ""}${c.uptimePercent != null ? `${c.uptimePercent}% up` : ""}</span></div>
+      ${c.detail ? `<div class="part-detail">${esc(c.detail)}</div>` : ""}
+      ${days.length ? strip(days, `${c.name}, last 90 days`, true) : ""}</li>`;
+  }).join("");
+  const days = serverDays({components: comps}, 90);
+  return `<section class="box"><div class="box-head"><span style="display:flex;align-items:center;gap:8px">${st(k)}
+      <a href="${esc(s.url)}" target="_blank" rel="noopener" style="color:inherit">${name}</a></span><span class="label k-${k}">${esc(healthWord(s))}</span></div>
+    ${days.length ? `<div class="server-sum">${uptimeOf(days)} over 90 days</div>` : ""}
+    ${parts ? `<ul class="parts">${parts}</ul><div class="box-foot"><span>90 days ago</span><span>Today</span></div>`
+      : `<div class="empty">${s.status.level === "error" ? `Not answering${s.error ? `: ${esc(s.error)}` : ""}.` : "No health checks to show."}</div>`}</section>`;
+}
+function renderHealth() {
+  const el = $("view-health");
+  if (!state || !state.servers) { el.innerHTML = `<h1 class="page-title">Health</h1><div class="box empty">Reading the servers…</div>`; return; }
+  el.innerHTML = `<h1 class="page-title">Health</h1><div class="grid2">${healthCard("test", "Test server")}${healthCard("production", "Production")}</div>`;
+}
+
+const ARROW = '<svg viewBox="0 0 40 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 8h35M31 3l6 5-6 5"/></svg>';
+const behindText = (n, what) => `${n} commit${n === 1 ? "" : "s"} behind ${what}`;
+function stage(name, kind, word, version, subject, meta, href) {
+  return `<section class="box stage"><div class="box-head"><span>${st(kind, kind === "info" ? "running" : undefined)}${href
+      ? `<a href="${esc(href)}" target="_blank" rel="noopener" style="color:inherit">${name}</a>` : name}</span><span class="label k-${kind}">${esc(word)}</span></div>
+    <div class="stage-body"><div class="stage-ver">${esc(version || "—")}</div>${subject ? `<div class="stage-subject">${esc(subject)}</div>` : ""}
+      <ul class="stage-meta">${meta.filter(Boolean).map((l) => `<li>${l}</li>`).join("")}</ul></div></section>`;
+}
+function renderPipeline() {
+  const m = state.main, t = state.servers.test, p = state.servers.production;
+  const ciKind = {success: "success", failure: "failure", running: "running"}[m.ci.state] || "neutral";
+  const ciWord = {success: "CI passed", failure: "CI failed", running: "CI running", none: "No CI yet"}[m.ci.state] || "CI unknown";
+  const deployed = (s) => s.deployed_at ? `${ui("deploy")}deployed ${s.deployed_at_exact ? ago(s.deployed_at) : clock(s.deployed_at) + " (first seen)"}${
+    s.deployed_by ? ` by ${people(s.deployed_by.split(" (")[0])}` : ""}` : `${ui("deploy")}deployed before monitoring began`;
+  const toTest = t.status.key === "deploying" ? ["info", "deploying now"] : t.behind_main ? ["neutral", behindText(t.behind_main, "main")] : ["success", "up to date"];
+  const toProd = p.same_as_test ? ["success", "same as test"] : p.behind_test ? ["neutral", behindText(p.behind_test, "test")] : ["neutral", ""];
+  return `<div class="pipe">
+    ${stage("main", ciKind, ciWord, m.short, m.subject, [m.author && `${ui("commit")}by ${people(m.author)}`, m.date && `${ui("calendar")}committed ${ago(m.date)}`])}
+    <div class="pipe-link k-${toTest[0]}">${ARROW}<span>${esc(toTest[1])}</span></div>
+    ${stage("Test server", serverKind(t), serverWord(t), t.version, t.subject, [t.author && `${ui("commit")}by ${people(t.author)}`, deployed(t)], t.url)}
+    <div class="pipe-link k-${toProd[0]}">${ARROW}<span>${esc(toProd[1])}</span></div>
+    ${stage("Production", serverKind(p), serverWord(p), p.version, p.subject, [p.author && `${ui("commit")}by ${people(p.author)}`, deployed(p)], p.url)}
+  </div>`;
+}
+function renderServers() {
+  const el = $("view-servers");
+  if (!state || !state.servers) { el.innerHTML = `<h1 class="page-title">Servers</h1><div class="box empty">Reading the servers…</div>`; return; }
+  const ids = deployIds();
+  const rows = (state.deploys || []).map((d, i) => {
+    const k = deployKind(d), id = ids[i];
+    const title = esc(d.subject || deployText(d));
+    const meta = `${d.env === "production" ? "Production" : "Test server"} · <span class="mono">${esc(d.short || "—")}</span>${by(d.author)} · ${
+      d.result === "seen" ? "version changed" : esc(d.by || "")}`;
+    const side = `<span class="row-side"><span>${ui("calendar")}${ago(d.at)}</span>${d.duration_secs != null ? `<span>${ui("stopwatch")}${dur(d.duration_secs)}</span>` : ""}</span>`;
+    if (!d.steps || !d.steps.length) {
+      return `<li id="${id}"><div class="row static"><span></span>${st(k, k === "info" ? "info" : undefined)}<span><span class="row-title">${title}</span><br><span class="row-meta">${meta}</span></span>${side}</div></li>`;
+    }
+    const steps = d.steps.map((s) => `<li>${st(s.state === "failed" ? "failure" : s.state === "current" ? "running" : "success")}<span>${esc(s.label)}</span>
+      <span class="t">${clock(s.started)}</span><span class="t mono">${dur(s.secs)}</span></li>`).join("");
+    return `<li><details class="deploy" id="${id}"${openDeploys.has(id) ? " open" : ""}><summary class="row">${ui("chevron", "chev")}${st(k)}
+      <span><span class="row-title">${title}</span><br><span class="row-meta">${meta}</span></span>${side}</summary><ol class="steps">${steps}</ol></details></li>`;
+  }).join("");
+  el.innerHTML = `<h1 class="page-title">Servers</h1>
+    ${renderPipeline()}
+    <section class="box"><div class="box-head">Version history <span class="muted">${(state.deploys || []).length}</span></div>
+      <ul class="rows">${rows || `<li class="empty">None seen yet.</li>`}</ul></section>`;
+  el.querySelectorAll("details.deploy").forEach((d) => d.addEventListener("toggle", () => { if (d.open) openDeploys.add(d.id); else openDeploys.delete(d.id); }));
+}
+
 function renderCi() {
+  const el = $("view-ci"), b = state && state.ci_board;
+  if (!b || !b.runners) { el.innerHTML = `<h1 class="page-title">CI</h1><div class="box empty">Reading CI from the relays…</div>`; return; }
+  const runs = allRuns(), shown = runs.filter((r) => ciFilter === "all" || r.label === ciFilter);
+  const busy = b.runners.filter((s) => s.run).length;
+  const count = (f) => runs.filter((r) => f === "all" || r.label === f).length;
+  const tab = (f, label, href) => `<a href="${href}"${ciFilter === f ? ' aria-current="page"' : ""}>${label}<span class="count">${count(f)}</span></a>`;
+  const line = !b.coordinator.online ? `${st("warning")}The CI coordinator has gone quiet (last heard ${clock(b.coordinator.seen_at)})`
+    : `${st(busy ? "running" : "success")}${busy} of ${b.capacity} runners busy · ${b.queue.length ? `${b.queue.length} queued` : "nothing queued"}`;
+  el.innerHTML = `<div class="ci-layout">
+      <nav class="filter" aria-label="Repositories"><div class="filter-title">Runs</div>${tab("all", "All runs", "#ci")}${tab("Online", "Online", "#ci-online")}${tab("Offline", "Offline", "#ci-offline")}</nav>
+      <div class="view">
+        <h1 class="page-title">${ciFilter === "all" ? "All runs" : `${ciFilter} runs`}</h1>
+        <div class="runner-line">${line}</div>
+        <section class="box"><div class="box-head">${shown.length} run${shown.length === 1 ? "" : "s"} <span class="muted">last two days</span></div>
+          <ul class="rows">${shown.map((r) => `<li><a class="row run-grid" href="${runHref(r)}">${st(runKind(r.state))}
+            <span><span class="row-title">${esc(runTitle(r))}</span><br><span class="row-meta">${runMeta(r)}</span></span>
+            ${r.branch ? `<span class="branch" title="${esc(r.branch)}">${esc(r.branch)}</span>` : "<span></span>"}
+            <span class="row-side">${runWhen(r)}</span></a></li>`).join("") || `<li class="empty">No runs in the last two days.</li>`}</ul></section>
+      </div></div>`;
+}
+
+let renderedPanel = null;
+function renderRun() {
+  const el = $("view-run");
+  const r = allRuns().find((x) => x.id.startsWith(runKey || "~"));
+  if (!r) {
+    el.innerHTML = `<a class="back" href="#ci">${ui("back")}All runs</a><div class="box empty">${state && state.ci_board && state.ci_board.runners
+      ? "This run is no longer in the last two days of CI." : "Reading CI from the relays…"}</div>`;
+    renderedPanel = null;
+    return;
+  }
+  const jobs = r.jobs || [];
+  if (!selectedJob || !jobs.some((j) => j.name === selectedJob)) {
+    selectedJob = (jobs.find((j) => JOB_KIND(j.state) === "failure") || jobs[0] || {}).name || null;
+  }
+  const author = r.author || (r.pr && r.pr.author);
+  const via = r.pr ? "pull request" : r.trigger === "manual" ? "re-run" : r.trigger || "—";
+  const total = r.finished_at ? dur(r.duration_secs) : r.started_at ? `<span data-elapsed="${esc(r.started_at)}"></span>` : "not started";
+  if (!el.querySelector(".run-shell") || el.dataset.run !== r.id) {
+    el.dataset.run = r.id;
+    renderedPanel = null;
+    el.innerHTML = `<div class="view run-shell"><a class="back" href="${r.label === "Offline" ? "#ci-offline" : r.label === "Online" ? "#ci-online" : "#ci"}">${ui("back")}${esc(r.label)} runs</a>
+      <div id="run-top"></div><div class="run-body"><nav class="jobs" aria-label="Jobs" id="run-jobs"></nav><section class="job-panel" id="job-panel"></section></div></div>`;
+  }
+  $("run-top").innerHTML = `<div class="run-head">${st(runKind(r.state))}<h1 class="page-title">${esc(runTitle(r))} <span class="muted mono">#${esc((r.short || "").slice(0, 7))}</span></h1></div>
+    <section class="box summary" style="margin-top:16px">
+      <div><div class="k">Triggered via ${esc(via)}</div><div class="v">${r.link ? `<a href="${esc(r.link)}" target="_blank" rel="noopener">${esc(r.label)}</a>` : esc(r.label)}${by(author)}</div></div>
+      <div><div class="k">Status</div><div class="v">${RUN_WORD[r.state] || esc(r.state)}</div></div>
+      <div><div class="k">Total duration</div><div class="v tnum">${total}</div></div>
+      <div><div class="k">Branch</div><div class="v">${r.branch ? `<span class="branch">${esc(r.branch)}</span>` : "—"}</div></div>
+    </section>`;
+  $("run-jobs").innerHTML = `<div class="jobs-title">Jobs</div>${jobs.map((j) => `<button type="button" data-job="${esc(j.name)}" aria-pressed="${j.name === selectedJob}">
+      ${st(JOB_KIND(j.state))}<span class="jname">${esc(j.name)}${j.legs_total > 1 ? ` (${j.legs_done}/${j.legs_total})` : ""}</span></button>`).join("")
+    || `<div class="muted" style="padding:0 8px">No jobs reported yet.</div>`}`;
+  $("run-jobs").querySelectorAll("button").forEach((b) => { b.onclick = () => { selectedJob = b.dataset.job; renderRun(); }; });
+  renderJobPanel(r, jobs.find((j) => j.name === selectedJob));
+}
+
+function renderJobPanel(r, job) {
+  const panel = $("job-panel");
+  if (!job) { panel.innerHTML = `<div class="job-empty">Pick a job to see its steps.</div>`; renderedPanel = null; return; }
+  const key = `${r.id}/${job.name}`, finished = !["pending", "running"].includes(job.state);
+  const log = logs.get(key);
+  if (finished && (!log || log.state !== job.state)) loadLog(r, job);
+  const stamp = `${key}:${job.state}:${log ? (log.loading ? "loading" : "ready") : "none"}`;
+  if (renderedPanel === stamp) return;
+  renderedPanel = stamp;
+  const word = {success: "Succeeded", failure: "Failed", running: "Running", pending: "Waiting to start", "not-run": "Did not run"}[job.state] || RUN_WORD[job.state] || job.state;
+  let body;
+  if (!finished) body = `<div class="job-empty">${job.state === "running" ? "This job is still running. Its log appears here when it finishes." : "This job hasn't started yet."}</div>`;
+  else if (!log || log.loading) body = `<div class="job-empty">Loading the log…</div>`;
+  else if (!log.steps) body = `<div class="job-empty">ngit-ci didn't publish a log for this job.</div>`;
+  else body = log.steps.map((s, i) => stepHtml(key, s, i)).join("");
+  const secs = log && log.steps ? log.steps.reduce((t, s) => t + (s.secs || 0), 0) : null;
+  panel.innerHTML = `<div class="job-head"><h2>${esc(job.name)}</h2><p>${word}${secs ? ` in ${dur(secs)}` : ""}</p></div>${body}`;
+  panel.querySelectorAll("details.step").forEach((d) => d.addEventListener("toggle", () => openSteps.set(d.dataset.key, d.open)));
+  panel.querySelectorAll(".show-all").forEach((b) => { b.onclick = () => { showAll.add(b.dataset.key); renderedPanel = null; renderJobPanel(r, job); }; });
+}
+const LOG_LIMIT = 200;
+function stepHtml(key, s, i) {
+  const k = `${key}#${i}`, kind = s.state === "failure" ? "failure" : s.state === "success" ? "success" : "neutral";
+  const open = openSteps.has(k) ? openSteps.get(k) : kind === "failure";
+  const lines = s.lines || [], cut = showAll.has(k) ? 0 : Math.max(0, lines.length - LOG_LIMIT);
+  const shown = lines.slice(cut).map((l, j) => `<div><span class="ln">${cut + j + 1}</span><span${/❌|exitcode|error/i.test(l) ? ' class="err"' : ""}>${esc(l)}</span></div>`).join("");
+  return `<details class="step" data-key="${esc(k)}"${open ? " open" : ""}><summary>${ui("chevron", "chev")}${st(kind)}<span class="sname">${esc(s.name)}</span>
+      <span class="sdur">${s.secs != null ? dur(s.secs) : ""}</span></summary>
+    ${cut ? `<button class="show-all" type="button" data-key="${esc(k)}">Show all ${lines.length} lines</button>` : ""}
+    <div class="log">${shown || `<div><span class="ln"></span><span>No output.</span></div>`}</div></details>`;
+}
+async function loadLog(r, job) {
+  const key = `${r.id}/${job.name}`;
+  logs.set(key, {state: job.state, loading: true});
+  try {
+    const res = await fetch(`api/job-log?run=${encodeURIComponent(r.id)}&job=${encodeURIComponent(job.name)}`, {cache: "no-store"});
+    const data = await res.json();
+    logs.set(key, {state: job.state, steps: data.steps || null});
+  } catch (e) {
+    logs.set(key, {state: job.state, steps: null});
+  }
+  if (view === "run" && r.id.startsWith(runKey || "~") && selectedJob === job.name) renderJobPanel(r, job);
+}
+
+function renderNav() {
+  const set = (tab, kind, note) => {
+    const a = document.querySelector(`.nav a[data-tab="${tab}"]`);
+    a.querySelector(".nav-note").innerHTML = kind ? `${st(kind, kind === "info" ? "running" : undefined)}${esc(note || "")}` : "";
+    a.setAttribute("aria-label", `${a.querySelector(".nav-label").textContent}${note ? ": " + note : ""}`);
+    a.title = a.getAttribute("aria-label");
+  };
+  const p = state && state.pipeline;
+  set("overview", p ? (PIPE[p.state] || ["info"])[0] : null, p ? PIPE_SHORT[p.state] || p.state : "");
+  if (state && state.servers) {
+    const sv = [state.servers.test, state.servers.production];
+    const kinds = sv.map(serverKind), health = sv.map(healthKind);
+    set("servers", kinds.includes("failure") ? "failure" : kinds.includes("info") ? "info" : "success",
+      kinds.includes("failure") ? "not answering" : kinds.includes("info") ? "deploying" : "live");
+    const bad = health.filter((k) => k === "warning" || k === "failure").length;
+    set("health", health.includes("failure") ? "failure" : bad ? "warning" : "success", bad ? `${bad} not up` : "all up");
+  } else { set("servers", null, ""); set("health", null, ""); }
   const b = state && state.ci_board;
-  if (!b || !b.runners) return;
-  $("mains").innerHTML = b.mains.map(mainRow).join("");
-  const busy = b.runners.filter((s) => s.run);
-  const level = !b.coordinator.online ? "warn" : busy.length ? "info" : "ok";
-  const line = !b.coordinator.online ? `CI coordinator silent since ${clock(b.coordinator.seen_at)}`
-    : `${busy.length} of ${b.capacity} runners busy · ${b.queue.length ? `${b.queue.length} waiting` : "nothing queued"}`;
-  $("runners").hidden = false;
-  $("runners").innerHTML = `<div class="runners-line ${level}">${icon(KIND[level])}<span>${line}</span></div>
-    ${busy.map(runBlock).join("")}${b.extra_running.length ? `<p class="muted">Also reported running: ${
-    b.extra_running.map((r) => `${esc(r.label)} ${esc(r.short)}`).join(", ")}</p>` : ""}`;
+  if (b && b.runners) {
+    const red = b.mains.some((m) => runKind(m.state) === "failure"), busy = b.runners.filter((s) => s.run).length;
+    set("ci", red ? "failure" : busy ? "running" : "success", red ? "main red" : busy ? `${busy} running` : "green");
+  } else set("ci", null, "");
+  const current = view === "run" ? "ci" : view;
+  document.querySelectorAll(".nav a").forEach((a) => {
+    if (a.dataset.tab === current) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
+  });
+}
 
-  $("queue-count").textContent = `· ${b.queue.length ? `${b.queue.length} waiting` : "empty"}`;
-  $("queue-note").textContent = b.queue.length ? "Start and end times are estimates from recent runs." : "";
-  $("queue-rows").innerHTML = b.queue.map((r, i) => `<tr><td>${i + 1}</td><td>${repoTag(r)}</td><td class="wide">${what(r)}</td>
-    <td class="tnum"><span data-since="${esc(r.queued_at)}"></span></td>
-    <td class="nowrap">${Date.parse(r.eta_start) <= Date.now() + 30000 ? "next" : "~" + clock(r.eta_start)}</td>
-    <td class="hide-sm nowrap">~${clock(r.eta_finish)}</td></tr>`).join("")
-    || '<tr><td colspan="6" class="muted">Nothing waiting.</td></tr>';
-
-  const recent = b.recent.filter((r) => recentFilter === "all" || r.label === recentFilter);
-  $("recent").innerHTML = recent.map((r) => {
-    const [cls, label] = badgeOf(r.state), bad = failedJobs(r);
-    return `<tr><td class="nowrap">${clock(r.finished_at)}</td><td>${repoTag(r)}</td><td class="wide">${what(r, false)}</td>
-      <td class="author">${r.author ? people(r.author) : ""}</td><td class="hide-sm nowrap">${dur(r.duration_secs)}</td><td>${status(cls, label, runIcon(r.state))}${
-      bad.length ? `<div class="failed-jobs">${bad.map(esc).join(", ")}</div>` : ""}</td></tr>`;
-  }).join("") || '<tr><td colspan="6" class="muted">None in the last two days.</td></tr>';
-  const notPassed = b.recent.filter((r) => r.state !== "success").length;
-  $("runs-count").textContent = `· ${b.recent.length} in two days${notPassed ? `, ${notPassed} not passed` : ""}`;
-
-  const c = b.coordinator, st = state.ci_stream || {};
+function renderAbout() {
+  const s = state || {}, b = s.ci_board || {}, meta = s.meta || {}, p = s.pipeline || {}, c = b.coordinator || {};
   const typical = Object.entries(b.typical_secs || {}).map(([k, v]) => `${esc(k.replace("MoreInLaw-", ""))} ~${dur(v)}`).join(", ");
   const canNotify = "Notification" in window && window.isSecureContext && Notification.permission === "default";
-  $("ci-footer").innerHTML = `CI coordinator heartbeat: ${c.seen_at ? clock(c.seen_at) : "not seen"} (${c.online ? "online" : "silent"}).
-    Relays: ${st.connected ? "connected, live" : "reconnecting"}.${typical ? ` Typical green run: ${typical}.` : ""}
-    Runners are numbered in the order their runs started: ngit-ci does not publish which dind (dind or dind-b) a run uses.
-    ${canNotify ? '<br><a href="#" id="notify">Also tell me with a desktop notification</a>' : ""}`;
+  $("about-body").innerHTML = `
+    <p>The page updates by itself. Deploy facts are checked every ${meta.poll_secs || 10}s; CI follows the relays live${s.ci_stream ? ` (${s.ci_stream.connected ? "connected" : "reconnecting"})` : ""}.</p>
+    <p>The mini PC shuts down at ${esc(meta.shutdown_at || "17:04")}; a deploy or run still going then is warned about.</p>
+    <p>Estimates come from recent runs${p.typical ? `: CI ~${dur(p.typical.ci_secs)}, a deploy ~${dur(p.typical.deploy_secs)}` : ""}${typical ? `; typical green run ${typical}` : ""}.</p>
+    <p>CI coordinator last heard ${c.seen_at ? clock(c.seen_at) : "—"}. Runners are numbered in the order their runs started: ngit-ci doesn't say which machine a run uses.</p>
+    <p>Who deployed production: ${meta.audit_log ? "from Google Cloud's audit log" : "unknown until the audit-log key is added, so production only shows when its version changed"}.</p>
+    <p>${s.repo_web ? `<a href="${esc(s.repo_web)}" target="_blank" rel="noopener">Team repository</a> · ` : ""}<a href="api/state">State as JSON</a>${canNotify ? ` · <a href="#" id="notify">Tell me with desktop notifications</a>` : ""}</p>`;
   const n = $("notify");
-  if (n) n.onclick = (e) => { e.preventDefault(); Notification.requestPermission().then(renderCi); };
-}
-
-function navItem(id, kind, level, note, label) {
-  const a = document.querySelector(`.nav a[data-section="${id}"]`);
-  a.className = level;
-  a.querySelector(".nav-ico").innerHTML = icon(kind);
-  a.querySelector(".nav-note").textContent = note;
-  // The icon-only sidebar hides the words, so the link's name carries the status.
-  a.setAttribute("aria-label", `${label}${note ? ": " + note : ""}`);
-  a.title = a.getAttribute("aria-label");
-}
-function renderNav() {
-  const p = state && state.pipeline, sv = state && state.servers, b = state && state.ci_board;
-  const label = (id) => document.querySelector(`.nav a[data-section="${id}"] .nav-label`).textContent;
-  if (p) {
-    const level = answerLevel[p.state] || "info";
-    navItem("overview", answerIcon[p.state] || KIND[level], level, answerShort[p.state] || p.state, label("overview"));
-  } else navItem("overview", "none", "none", "", label("overview"));
-  const warnings = state ? allWarnings() : [];
-  const wl = worst(warnings.map((w) => w.level));
-  navItem("attention", warnings.length ? (wl === "info" ? "note" : KIND[wl]) : "ok", warnings.length ? wl : "ok",
-    warnings.length ? String(warnings.length) : "none", label("attention"));
-  if (sv) {
-    const levels = [serverLevel(sv.test), serverLevel(sv.production)], sl = worst(levels);
-    const off = levels.filter((l) => l === "warn" || l === "error").length;
-    navItem("deploy", sl === "info" ? "run" : KIND[sl], sl, off ? `${off} not up` : sl === "info" ? "deploying" : "all up", label("deploy"));
-  } else navItem("deploy", "none", "none", "", label("deploy"));
-  if (b && b.runners) {
-    const levels = b.mains.map((m) => badgeOf(m.state)[0]).concat(b.coordinator.online ? [] : ["warn"]), cl = worst(levels);
-    const note = cl === "error" ? "main red" : !b.coordinator.online ? "silent" : cl === "info" ? "running" : cl === "ok" ? "green" : "no runs";
-    navItem("ci", KIND[cl], cl, note, label("ci"));
-    navItem("runs", "list", "none", String(b.recent.length), label("runs"));
-    navItem("queue", "queue", "none", b.queue.length ? `${b.queue.length} waiting` : "empty", label("queue"));
-  } else {
-    navItem("ci", "none", "none", "", label("ci"));
-    navItem("runs", "list", "none", "", label("runs"));
-    navItem("queue", "queue", "none", "", label("queue"));
-  }
-  const failed = state && state.deploys ? state.deploys.filter(deployFailed).length : 0;
-  navItem("deploys", "history", failed ? "error" : "none", failed ? `${failed} failed` : "", label("deploys"));
-  navItem("about", "note", "none", "", label("about"));
+  if (n) n.onclick = (e) => { e.preventDefault(); Notification.requestPermission().then(renderAbout); };
 }
 
 function counts() {
@@ -610,21 +828,41 @@ function counts() {
   const bits = [running && `${running} running`, queued && `${queued} queued`, p && p.state === "deploying" && "deploying"].filter(Boolean);
   document.title = (bits.length ? `(${bits.join(", ")}) ` : "") + "Deploy Monitor";
 }
-
 function render() {
-  renderDeploy();
-  renderCi();
   renderNav();
+  if (view === "overview") renderOverview();
+  else if (view === "servers") renderServers();
+  else if (view === "health") renderHealth();
+  else if (view === "ci") renderCi();
+  else renderRun();
   counts();
   tick();
-  spy();
 }
 
+function route() {
+  const h = location.hash.slice(1) || "overview";
+  const before = view;
+  // "#deploy" is the old page's deploy tab; links to it still land on the versions.
+  if (h === "servers" || h === "deploy" || h.startsWith("deploy-")) view = "servers";
+  else if (h === "health") view = "health";
+  else if (h === "ci" || h === "ci-online" || h === "ci-offline") { view = "ci"; ciFilter = h === "ci-online" ? "Online" : h === "ci-offline" ? "Offline" : "all"; }
+  else if (h.startsWith("run-")) { view = "run"; runKey = h.slice(4); }
+  else view = "overview";
+  for (const v of ["overview", "servers", "health", "ci", "run"]) $(`view-${v}`).hidden = v !== view;
+  clearInterval(healthTimer);
+  if (view === "health") { loadHealth(); healthTimer = setInterval(loadHealth, 60000); }
+  if (h.startsWith("deploy-")) openDeploys.add(h);
+  render();
+  const target = h.startsWith("deploy-") && $(h);
+  if (target) target.scrollIntoView({block: "center"});
+  else if (before !== view || view === "run") window.scrollTo(0, 0);
+}
+window.addEventListener("hashchange", route);
+
 let toastTimer = null;
-function announce(level, text) {
+function announce(kind, text) {
   const t = $("toast");
-  t.className = `toast ${level}`;
-  t.textContent = text;
+  t.innerHTML = `${st(kind)}<span>${esc(text)}</span>`;
   t.hidden = false;
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => { t.hidden = true; }, 20000);
@@ -636,25 +874,20 @@ function announceChanges(before, after) {
   for (const m of after.ci_board?.mains || []) {
     const o = old[m.repo];
     if (o && o.sha === m.sha && !DONE.includes(o.state) && DONE.includes(m.state)) {
-      const ok = m.state === "success";
-      announce(ok ? "ok" : "error", `${m.label} main ${m.short}: CI ${ok ? "passed" : badgeOf(m.state)[1].toLowerCase()}.`);
+      announce(m.state === "success" ? "success" : "failure", `${m.label} main ${m.short}: CI ${(RUN_WORD[m.state] || m.state).toLowerCase()}.`);
     }
   }
   const t0 = before.servers?.test, t1 = after.servers?.test;
-  if (t0 && t1 && t0.version !== t1.version && t1.version) announce("ok", `The test server now runs ${t1.version}.`);
+  if (t0 && t1 && t0.version !== t1.version && t1.version) announce("success", `The test server now runs ${t1.version}.`);
 }
 
 function tick() {
   const now = Date.now();
   document.querySelectorAll("[data-left]").forEach((el) => {
-    const left = (new Date(el.dataset.left) - now) / 1000;
-    el.textContent = left < 0 ? "any minute" : "~" + dur(left);
+    const left = (Date.parse(el.dataset.left) - now) / 1000;
+    el.textContent = left < 0 ? "any minute" : `in ${dur(left)}`;
   });
-  document.querySelectorAll("[data-since]").forEach((el) => { el.textContent = hms((now - Date.parse(el.dataset.since)) / 1000); });
-  document.querySelectorAll("[data-ends]").forEach((el) => {
-    const left = (Date.parse(el.dataset.ends) - now) / 1000;
-    el.textContent = left < 0 ? `over by ${dur(-left)}` : `~${dur(left)} left · ends ${clock(el.dataset.ends)}`;
-  });
+  document.querySelectorAll("[data-elapsed]").forEach((el) => { el.textContent = dur((now - Date.parse(el.dataset.elapsed)) / 1000); });
   document.querySelectorAll("[data-progress]").forEach((el) => {
     const f = (now - Date.parse(el.dataset.progress)) / 1000 / Number(el.dataset.secs);
     el.style.width = `${Math.min(100, Math.max(2, f * 100))}%`;
@@ -700,44 +933,6 @@ function connect() {
   };
 }
 
-const SECTIONS = [...document.querySelectorAll(".nav a")].map((a) => a.dataset.section);
-// A section near the end of a short page can never scroll to the top, so a
-// clicked link stays current until the reader scrolls by hand.
-let spyQueued = false, pinned = null;
-["wheel", "touchmove", "keydown"].forEach((ev) => window.addEventListener(ev, () => { pinned = null; }, {passive: true}));
-function spy() {
-  let current = SECTIONS[0];
-  for (const id of SECTIONS) {
-    const el = $(id);
-    if (el && !el.hidden && el.getBoundingClientRect().top <= 160) current = id;
-  }
-  if (pinned) current = pinned;
-  document.querySelectorAll(".nav a").forEach((a) => {
-    if (a.dataset.section === current) a.setAttribute("aria-current", "true"); else a.removeAttribute("aria-current");
-  });
-}
-window.addEventListener("scroll", () => {
-  if (spyQueued) return;
-  spyQueued = true;
-  requestAnimationFrame(() => { spyQueued = false; spy(); });
-}, {passive: true});
-
-function goTo(id, smooth) {
-  const el = $(id);
-  if (!el) return;
-  if (el.tagName === "DETAILS") el.open = true;
-  el.scrollIntoView({behavior: smooth && !matchMedia("(prefers-reduced-motion: reduce)").matches ? "smooth" : "auto", block: "start"});
-}
-document.querySelectorAll(".nav a").forEach((a) => {
-  a.onclick = (e) => {
-    e.preventDefault();
-    pinned = a.dataset.section;
-    goTo(a.dataset.section, true);
-    spy();
-    if (location.hash !== `#${a.dataset.section}`) history.replaceState(null, "", `#${a.dataset.section}`);
-  };
-});
-
 function setTheme(choice, save) {
   if (choice === "auto") delete document.documentElement.dataset.theme;
   else document.documentElement.dataset.theme = choice;
@@ -753,22 +948,11 @@ document.querySelectorAll("[data-theme-choice]").forEach((b) => { b.onclick = ()
   else document.querySelectorAll("[data-theme-choice]").forEach((b) => b.setAttribute("aria-checked", String(b.dataset.themeChoice === "auto")));
 })();
 
-function rememberOpen() {
-  const open = [...document.querySelectorAll("details[open]")].map((d) => d.id);
-  try { localStorage.setItem("deploy-monitor-open", JSON.stringify(open)); } catch (e) { /* private window */ }
-}
-try { (JSON.parse(localStorage.getItem("deploy-monitor-open")) || []).forEach((id) => { if ($(id) && $(id).tagName === "DETAILS") $(id).open = true; }); } catch (e) { /* none saved */ }
-document.querySelectorAll("details").forEach((d) => d.addEventListener("toggle", () => { rememberOpen(); spy(); }));
-document.querySelectorAll("#recent-filter button").forEach((b) => {
-  b.onclick = () => {
-    recentFilter = b.dataset.f;
-    document.querySelectorAll("#recent-filter button").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
-    renderCi();
-  };
-});
+$("about-open").onclick = () => { renderAbout(); $("about").showModal(); };
+$("about-close").onclick = () => $("about").close();
+$("about").addEventListener("click", (e) => { if (e.target === $("about")) $("about").close(); });
 $("toast").onclick = () => { $("toast").hidden = true; };
-renderNav();
-if (location.hash && SECTIONS.includes(location.hash.slice(1))) goTo(location.hash.slice(1), false);
+route();
 connect();
 setInterval(tick, 1000);
 </script>
