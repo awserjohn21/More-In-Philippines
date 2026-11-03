@@ -20,6 +20,9 @@ KINDS = (KIND_JOB_RESULT, KIND_RESULT, KIND_PROGRESS, KIND_ADVERT)
 # Fifteen minutes until the board has seen a green run of that repository.
 DEFAULT_SECS = 15 * 60
 RECENT_RUNS = 5
+# The advertisement's own lifetime; a coordinator with queued or running work
+# also renews its progress markers well inside it.
+HEARTBEAT_SECS = 30 * 60
 GREEN = ("success", "skipped", "neutral")
 QUOTE_MARKERS = ("service-request", "manual-trigger")
 
@@ -196,6 +199,7 @@ class Board:
         self.results = {}
         self.jobs = {}
         self.advert = None
+        self.last_activity = None
         self.slot_of = {}
 
     def add(self, event):
@@ -206,6 +210,7 @@ class Board:
             if event["id"] in self.seen:
                 return False
             self.seen.add(event["id"])
+            self.last_activity = max(self.last_activity or 0, event["created_at"])
             kind, t = event["kind"], _tags(event)
             if kind == KIND_ADVERT:
                 if not self.advert or event["created_at"] >= self.advert["created_at"]:
@@ -402,7 +407,11 @@ class _Build:
         for repo, label in self.b.labels.items():
             head = self.heads.get(repo)
             on_head = [r for r in self.runs if head and r.commit == head and r.repo == repo]
-            run = self.run(on_head[-1]) if on_head else None
+            # A queued re-run of a commit whose run is still going says less
+            # about main than the running one does.
+            rank = {"running": 2, "queued": 1}
+            pick = max(on_head, key=lambda r: (rank.get(r.state, 0), r.order, r.event["created_at"]), default=None)
+            run = self.run(pick) if pick else None
             state = run["state"] if run else ("none" if head else "unknown")
             out.append({"repo": repo, "label": label, "sha": head, "short": head[:8] if head else None,
                         "state": state, "run": run})
@@ -414,17 +423,18 @@ class _Build:
     def coordinator(self):
         advert = self.b.advert
         expires = _int(_first(_tags(advert), "expiration")) if advert else None
-        online = bool(advert and (expires is None or expires > self.now_ts))
-        if not advert:
+        seen = self.b.last_activity
+        online = bool(advert and (expires is None or expires > self.now_ts)) or bool(
+            seen and self.now_ts - seen < HEARTBEAT_SECS)
+        if not seen:
             self.warnings.append({"level": "warn", "text": (
                 "No heartbeat from the CI coordinator yet. If this lasts, serverlan or its ngit-ci may be off, "
                 "and nothing queued will start.")})
         elif not online:
             self.warnings.append({"level": "error", "text": (
-                f"The CI coordinator on serverlan has been silent since {self.clock(advert['created_at'])}, "
+                f"The CI coordinator on serverlan has been silent since {self.clock(seen)}, "
                 "so queued runs will not start. Is serverlan on, and ngit-ci running?")})
-        return {"online": online, "seen_at": self.loc(advert["created_at"]) if advert else None,
-                "expires_at": self.loc(expires)}
+        return {"online": online, "seen_at": self.loc(seen), "expires_at": self.loc(expires)}
 
     def shutdown_checks(self, runs):
         if not self.shutdown_at:

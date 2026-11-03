@@ -189,6 +189,13 @@ class Mains(unittest.TestCase):
         offline = next(m for m in mains if m["repo"] == "MoreInLaw-Offline")
         self.assertEqual(offline["state"], "queued")
 
+    def test_main_prefers_its_running_run_over_a_later_queued_rerun(self):
+        commit = "ddcd9571cc75a89934638ce4d1c923b9e2719461"
+        b = board_with([queued("bb" * 32, 1793331100, repo="MoreInLaw-Online", commit=commit)])
+        mains = build(b, heads={"MoreInLaw-Online": commit})["mains"]
+        self.assertEqual(mains[0]["state"], "running")
+        self.assertEqual(mains[0]["run"]["id"], RUNNING)
+
 
 class Warnings(unittest.TestCase):
     def texts(self, state):
@@ -207,6 +214,18 @@ class Warnings(unittest.TestCase):
     def test_no_advertisement_at_all(self):
         b = Board(COORD, labels=LABELS)
         self.assertFalse(build(b)["coordinator"]["online"])
+
+    def test_recent_activity_counts_as_a_heartbeat(self):
+        # The advertisement reaches only index.ngit.dev (gitnostr.com refuses
+        # it), so a missed one must not read as a dead coordinator while its
+        # progress markers keep coming.
+        b = Board(COORD, labels=LABELS)
+        b.add(running_event())
+        state = build(b)
+        self.assertTrue(state["coordinator"]["online"])
+        self.assertNotIn("coordinator", self.texts(state))
+        self.assertEqual(datetime.fromisoformat(state["coordinator"]["seen_at"]).timestamp(),
+                         running_event()["created_at"])
 
     def test_a_run_ending_after_the_shutdown(self):
         state = build(board_with(), shutdown_at=time(11, 40))

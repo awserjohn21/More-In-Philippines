@@ -13,7 +13,7 @@ from zoneinfo import ZoneInfo
 
 from . import sources
 from .audit import AuditClient, who_deployed
-from .board import KINDS, Board, decode_npub, pr_title, profile_name
+from .board import KIND_ADVERT, KINDS, Board, decode_npub, pr_title, profile_name
 from .estimate import Estimator
 from .history import History
 from .journal import parse_runs
@@ -30,6 +30,7 @@ AUDIT_WINDOW = {"production": timedelta(minutes=30), "test": timedelta(minutes=9
 CI_HISTORY = timedelta(days=2)
 # A PR whose title or author no relay returns stops being asked for after this.
 LOOKUP_ATTEMPTS = 3
+ADVERT_REFRESH_SECS = 5 * 60
 
 
 def env(name, default):
@@ -228,6 +229,7 @@ class Monitor:
 
     def lookup_loop(self):
         relays = self.cfg.lookup_relays
+        next_advert = 0
         while True:
             try:
                 want = self.board.wanted(self.prs, self.names)
@@ -239,8 +241,15 @@ class Monitor:
                                        lambda e: e.get("pubkey"), profile_name)
                 if changed:
                     self.dirty.set()
-            except Exception as e:  # names are a nicety; the board shows short keys without them
-                log.warning("PR and name lookup: %s", e)
+                if clock.monotonic() >= next_advert:
+                    # The advertisement lives only on index.ngit.dev, whose
+                    # connection drops; the stream does not win it back on its own.
+                    next_advert = clock.monotonic() + ADVERT_REFRESH_SECS
+                    for event in nak_events(["nak", "req", "-k", str(KIND_ADVERT), "-a", self.coordinator, "-l", "1",
+                                             *self.cfg.ci_relays]):
+                        self.on_ci_event(event)
+            except Exception as e:  # names and the advertisement are niceties; the board works without them
+                log.warning("PR, name and advertisement lookup: %s", e)
             clock.sleep(30)
 
     def poll(self):
