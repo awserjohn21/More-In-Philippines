@@ -166,6 +166,8 @@ class _Builder:
             "deployed_at_exact": exact,
             "deployed_by": deployed_by,
             "health": srv.get("overall"),
+            # The 90 days of history stay out of the pushed state; the Health tab fetches them.
+            "components": [{k: v for k, v in c.items() if k != "days"} for c in srv["components"]] if srv.get("components") else None,
             "error": srv.get("error"),
         }
 
@@ -260,6 +262,17 @@ class _Builder:
                         "learned": est.learned},
         }
 
+    def steps(self, run, end):
+        """Each deploy step with its start and length; a deploy that failed stopped on its last one."""
+        phases = run.phases()
+        out = []
+        for i, p in enumerate(phases):
+            nxt = phases[i + 1].at if i + 1 < len(phases) else end
+            last_failed = i == len(phases) - 1 and run.outcome in FINAL_FAILURES + ("killed", "retrying")
+            out.append({"label": PHASE_LABELS[p.key], "started": self.loc(p.at),
+                        "secs": round((nxt - p.at).total_seconds()) if nxt else None, "state": "failed" if last_failed else "done"})
+        return out
+
     def deploys(self):
         out = []
         for r in self.s.runs:
@@ -271,7 +284,7 @@ class _Builder:
                     "subject": (self.s.commits.get(r.sha) or {}).get("subject"),
                     "author": author_name((self.s.commits.get(r.sha) or {}).get("author"), self.s.names),
                     "at": end, "duration_secs": round((end - begin).total_seconds()) if end else None,
-                    "result": r.outcome, "by": "auto deploy", "error": r.error,
+                    "result": r.outcome, "by": "auto deploy", "error": r.error, "steps": self.steps(r, end),
                 })
         auto_shas = {d["sha"][:7] for d in out if d["result"] == "deployed"}
         for env in ("test", "production"):

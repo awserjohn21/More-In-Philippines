@@ -273,6 +273,12 @@ class Board:
             runs[run_id] = run
         return runs
 
+    def job_log(self, run_id, job):
+        """The log ngit-ci published with a job's newest result in a run, if it published one."""
+        with self.lock:
+            found = [e for e in self.jobs.get(run_id, {}).values() if _first(_tags(e), "job") == job]
+        return max(found, key=lambda e: e["created_at"]).get("content") or None if found else None
+
     def wanted(self, prs, names, authors=None, repo=None):
         """PR titles, author names and commit authors the board would show but does not know.
 

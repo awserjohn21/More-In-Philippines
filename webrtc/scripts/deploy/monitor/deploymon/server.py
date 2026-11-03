@@ -1,5 +1,7 @@
 """Polls every source on a timer, follows CI on the relays, and serves the page,
-/api/state and /api/stream (the same state, pushed as Server-Sent Events)."""
+/api/state and /api/stream (the same state, pushed as Server-Sent Events), and on
+request a CI job's log split into steps (/api/job-log) and the servers' 90 days of
+health checks (/api/health), both kept out of the pushed state for their size."""
 
 import json
 import logging
@@ -9,9 +11,11 @@ import time as clock
 from datetime import datetime, time, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import parse_qs
 from zoneinfo import ZoneInfo
 
 from . import sources
+from .actlog import parse_act_log
 from .audit import AuditClient, who_deployed
 from .board import KIND_ADVERT, KINDS, Board, decode_npub, pr_title, profile_name
 from .estimate import Estimator
@@ -147,6 +151,7 @@ class Monitor:
         self.board_state = {}
         self.prs, self.names, self.lookup_tries = {}, {}, {}
         self.authors = {}
+        self.health_parts = {"test": None, "production": None}
         self.dirty = threading.Event()
         self.started = clock.monotonic()
         self.stream = RelayStream(self.stream_command, self.on_ci_event)
@@ -187,6 +192,13 @@ class Monitor:
 
     def current(self):
         return {**self.state, "ci_board": self.board_state, "ci_stream": self.stream.status()}
+
+    def job_steps(self, run_id, job):
+        log = self.board.job_log(run_id, job) if run_id and job else None
+        return parse_act_log(log) if log else None
+
+    def health(self):
+        return self.health_parts
 
     def rebuild_board(self):
         cfg = self.cfg
@@ -260,6 +272,7 @@ class Monitor:
         servers = {"test": sources.read_server(cfg.test_url), "production": sources.read_server(cfg.prod_url)}
         for name, srv in servers.items():
             self.history.observe_server(name, srv["version"], now)
+        self.health_parts = {name: srv["components"] for name, srv in servers.items()}
 
         try:
             self.head = self.repo.head() or self.head
@@ -365,6 +378,12 @@ def handler_for(monitor):
                 self.send(200, monitor.hub.body, "application/json")
             elif path == "/api/stream":
                 self.stream()
+            elif path == "/api/job-log":
+                q = parse_qs(self.path.partition("?")[2])
+                steps = monitor.job_steps((q.get("run") or [None])[0], (q.get("job") or [None])[0])
+                self.send(200, json.dumps({"steps": steps}).encode(), "application/json")
+            elif path == "/api/health":
+                self.send(200, json.dumps(monitor.health()).encode(), "application/json")
             elif path == "/healthz":
                 self.send(200, b"ok\n", "text/plain")
             else:

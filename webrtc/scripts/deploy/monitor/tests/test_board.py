@@ -316,6 +316,20 @@ class Authors(unittest.TestCase):
         self.assertEqual(want["commits"], set())
 
 
+class JobLogs(unittest.TestCase):
+    def test_a_runs_job_log_is_its_published_log(self):
+        job = next(e for e in events() if e["kind"] == 9841 and ["job", "budgets"] in [t[:2] for t in e["tags"]])
+        run_id = next(t[1] for t in job["tags"] if t[0] == "q" and t[1].startswith("39842:")).rsplit(":", 1)[-1]
+        self.assertEqual(board_with().job_log(run_id, "budgets"), job["content"])
+
+    def test_an_unknown_run_or_job_has_no_log(self):
+        b = board_with()
+        self.assertIsNone(b.job_log("0" * 64, "budgets"))
+        job = next(e for e in events() if e["kind"] == 9841)
+        run_id = next(t[1] for t in job["tags"] if t[0] == "q" and t[1].startswith("39842:")).rsplit(":", 1)[-1]
+        self.assertIsNone(b.job_log(run_id, "no-such-job"))
+
+
 class Pruning(unittest.TestCase):
     def test_old_events_are_dropped(self):
         b = board_with()

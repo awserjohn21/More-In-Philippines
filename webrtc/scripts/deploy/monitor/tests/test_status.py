@@ -244,6 +244,60 @@ class Pipeline(Base):
         self.assertEqual(state["deploys"][0]["duration_secs"], 600)
 
 
+def failed_run(sha, start):
+    s = at(start)
+    t = lambda m: (s + timedelta(minutes=m)).isoformat()
+    return [
+        rec(t(0), START, ident="systemd"),
+        rec(t(0), f"==> new commit on main: {sha}"),
+        rec(t(1), "==> building the four images"),
+        rec(t(4), "auto-deploy-test: the web image did not build"),
+        rec(t(4), "autodeploy.service: Failed with result 'exit-code'.", ident="systemd"),
+    ]
+
+
+class DeploySteps(Base):
+    def test_a_deploy_lists_its_steps_with_their_times(self):
+        state = self.state(self.snap(deployed_run(HEAD, "2026-10-30T09:30:00+08:00"), ci("ci-success.json"),
+                                     test_version="v0.9.0-651-g4f6dc925"))
+        steps = state["deploys"][0]["steps"]
+        self.assertEqual([s["label"] for s in steps], ["Cloning and checking CI", "Building the four images", "Pushing the images",
+                                                       "Copying the deploy files", "Backup, migrate, roll and health check"])
+        self.assertEqual([s["secs"] for s in steps], [60, 360, 60, 60, 60])
+        self.assertEqual(sum(s["secs"] for s in steps), state["deploys"][0]["duration_secs"])
+        self.assertEqual(steps[0]["started"], "2026-10-30T09:30:00+08:00")
+        self.assertEqual({s["state"] for s in steps}, {"done"})
+
+    def test_a_failed_deploy_marks_the_step_it_stopped_on(self):
+        state = self.state(self.snap(failed_run(HEAD, "2026-10-30T09:30:00+08:00"), ci("ci-success.json"),
+                                     test_version="v0.9.0-651-g4f6dc925"))
+        d = state["deploys"][0]
+        self.assertEqual(d["result"], "failed")
+        self.assertEqual([(s["label"], s["state"]) for s in d["steps"]],
+                         [("Cloning and checking CI", "done"), ("Building the four images", "failed")])
+        self.assertEqual(d["steps"][1]["secs"], 180)
+
+    def test_a_version_change_has_no_steps(self):
+        self.history.observe_server("production", "v0.9.0-129-gcf12fb0a", self.now - timedelta(hours=2))
+        self.history.observe_server("production", "v0.9.0-651-g4f6dc925", self.now - timedelta(minutes=5))
+        state = self.state(self.snap(idle_run("2026-10-30T09:55:00+08:00"), ci("ci-success.json"),
+                                     test_version="v0.9.0-651-g4f6dc925", prod_version="v0.9.0-651-g4f6dc925"))
+        prod = [d for d in state["deploys"] if d["env"] == "production"]
+        self.assertTrue(prod)
+        self.assertTrue(all("steps" not in d for d in prod))
+
+
+class Health(Base):
+    def test_a_server_carries_its_health_parts_without_their_history(self):
+        snap = self.snap(idle_run("2026-10-30T09:55:00+08:00"), ci("ci-success.json"), test_version="v0.9.0-651-g4f6dc925")
+        snap.servers["test"]["components"] = [{"key": "api", "name": "API and sign-in", "status": "up", "latencyMs": 6,
+                                               "uptimePercent": 99.99, "detail": None, "days": [{"date": "2026-11-02", "up": 1, "degraded": 0, "down": 0}]}]
+        test = self.state(snap)["servers"]["test"]
+        self.assertEqual(test["components"], [{"key": "api", "name": "API and sign-in", "status": "up", "latencyMs": 6,
+                                               "uptimePercent": 99.99, "detail": None}])
+        self.assertIsNone(self.state(snap)["servers"]["production"]["components"])
+
+
 class Authors(Base):
     KEN = "e60afe59c1baae207049beac29389cf47e4b0ce40cf90903577d307d6e722827"
 
