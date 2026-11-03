@@ -15,11 +15,16 @@
 #
 # Install, keeping whatever pre-push hook the clone had. Safe to rerun:
 #   h="$(git rev-parse --git-path hooks)"
-#   [ -e "$h/pre-push.previous" ] || [ ! -e "$h/pre-push" ] || mv "$h/pre-push" "$h/pre-push.previous"
+#   [ ! -e "$h/pre-push" ] || grep -q '^# moreinlaw-push-guard' "$h/pre-push" || mv "$h/pre-push" "$h/pre-push.previous"
 #   cp webrtc/scripts/gitworkshop/hooks/pre-push "$h/pre-push"
 #
 # git passes the remote's name and address as arguments, and one line per
 # ref on standard input: "<local ref> <local id> <remote ref> <remote id>".
+
+# moreinlaw-push-guard
+# The line above marks this file as the guard. A reinstall moves an old hook aside as
+# pre-push.previous only when it lacks the marker; otherwise an old guard became its own
+# "previous" hook and the push never finished.
 
 set -uo pipefail
 
@@ -97,6 +102,6 @@ fi
 # The hook that was here before this one (renamed pre-push.previous at
 # install). Its exit code becomes this hook's, so it can still cancel the push.
 previous="$(git rev-parse --git-path hooks)/pre-push.previous"
-if [[ -x "$previous" ]]; then
+if [[ -x "$previous" ]] && ! grep -q '^# moreinlaw-push-guard' "$previous"; then
   printf '%s' "$refs${refs:+$'\n'}" | "$previous" "$@"
 fi
